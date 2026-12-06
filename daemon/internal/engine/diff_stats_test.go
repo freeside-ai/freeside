@@ -50,9 +50,6 @@ func TestDeriveDiffStatsCountsTextAndBinaryChanges(t *testing.T) {
 	}
 }
 
-// TestDeriveDiffStatsFromPatchRebuildsAnAbsentCommit pins the review-round
-// case: the checkout holds the base and the new head, never the previous head,
-// and the stored base-to-previous patch is enough to count from it.
 func TestDeriveDiffStatsFromPatchRebuildsAnAbsentCommit(t *testing.T) {
 	t.Parallel()
 	source := t.TempDir()
@@ -105,8 +102,6 @@ func TestDeriveDiffStatsFromPatchRebuildsAnAbsentCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// From the previous tree: kept.txt gains two lines, binary.bin goes away,
-	// and removed.txt comes back.
 	want := &domain.DiffStats{
 		FilesChanged: 3, Additions: 3, BaseSHA: previousSHA, HeadSHA: headSHA,
 	}
@@ -117,8 +112,6 @@ func TestDeriveDiffStatsFromPatchRebuildsAnAbsentCommit(t *testing.T) {
 		t.Fatalf("rebuild wrote to the checkout's object store:\n%s\nwas:\n%s", after, before)
 	}
 
-	// A work directory may hold the characters git gives meaning to in its
-	// alternates list: the separator, the quote, and the quote's escape.
 	awkward := filepath.Join(t.TempDir(), `with:colon "quote" back\slash`)
 	if err := os.Mkdir(awkward, 0o700); err != nil {
 		t.Fatal(err)

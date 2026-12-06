@@ -79,7 +79,6 @@ func TestScreenIssueTitleRefusals(t *testing.T) {
 	}
 }
 
-// An identifier outside the registry fails closed, whatever the text.
 func TestScreenIssueTextUnknownRulesetFailsClosed(t *testing.T) {
 	for _, ruleset := range []domain.IssueTextRuleset{"", "github-issue/2", "github/1"} {
 		if err := ScreenIssueBody(ruleset, "plain text", issueBodyMax); err == nil ||
@@ -93,8 +92,6 @@ func TestScreenIssueTextUnknownRulesetFailsClosed(t *testing.T) {
 	}
 }
 
-// Every registered ruleset has screening rules: a registry member the
-// dispatch does not handle would otherwise refuse all text silently.
 func TestEveryRegisteredIssueRulesetScreens(t *testing.T) {
 	for _, ruleset := range domain.AllIssueTextRulesets {
 		if err := ScreenIssueBody(ruleset, "plain text", issueBodyMax); err != nil {

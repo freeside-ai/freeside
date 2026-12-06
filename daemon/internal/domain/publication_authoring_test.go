@@ -16,8 +16,6 @@ func pubDigest(seed string) domain.Digest {
 	return domain.Digest(contentaddr.Sum([]byte(seed)))
 }
 
-// validPublicationAuthoringInput is the shared valid input; reviewer_notes is
-// present. Cases derive from it and mutate one field.
 func validPublicationAuthoringInput() domain.PublicationAuthoringInput {
 	notes := "Reviewer confirmed the diff touches only docs."
 	return domain.PublicationAuthoringInput{
@@ -47,9 +45,6 @@ func mustPublicationAuthoring(t *testing.T, in domain.PublicationAuthoringInput)
 	return artifact
 }
 
-// TestPublicationAuthoringGolden pins the canonical encoding: one fixture with
-// reviewer_notes absent (explicit null) and one with it present. Each fixture is
-// a valid value, so it doubles as a validation-positive case.
 func TestPublicationAuthoringGolden(t *testing.T) {
 	t.Parallel()
 
@@ -68,15 +63,11 @@ func TestPublicationAuthoringGolden(t *testing.T) {
 	}
 	golden.Assert(t, "publication_authoring_with_notes", append(withNotesBody, '\n'))
 
-	// The golden must not carry a publish_eligible key: this type is not a
-	// domain.Artifact and holds no trust bit.
 	if strings.Contains(string(withNotesBody), "publish_eligible") {
 		t.Fatalf("golden unexpectedly contains publish_eligible: %s", withNotesBody)
 	}
 }
 
-// TestPublicationAuthoringConstructorRejects covers the input the constructor
-// itself refuses.
 func TestPublicationAuthoringConstructorRejects(t *testing.T) {
 	t.Parallel()
 	oversize := func(n int) string { return strings.Repeat("a", n) }
@@ -152,9 +143,6 @@ func TestPublicationAuthoringConstructorRejects(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthoringValidateBackstops covers the checks that only a value
-// bypassing the constructor can reach: a wrong encoding version and a digest
-// that disagrees with the content.
 func TestPublicationAuthoringValidateBackstops(t *testing.T) {
 	t.Parallel()
 
@@ -177,8 +165,6 @@ func TestPublicationAuthoringValidateBackstops(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthoringDecodeRejects covers the decode-boundary refusals:
-// an unknown JSON field, trailing data, and a payload over the byte cap.
 func TestPublicationAuthoringDecodeRejects(t *testing.T) {
 	t.Parallel()
 
@@ -209,10 +195,6 @@ func TestPublicationAuthoringDecodeRejects(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthoringConstructorClonesInputs proves the constructor copies
-// the mutable inputs (the reviewer-notes pointer and the reference slice), so a
-// caller that reuses its input cannot mutate the digest-addressed artifact after
-// its digest was computed.
 func TestPublicationAuthoringConstructorClonesInputs(t *testing.T) {
 	t.Parallel()
 	notes := "original note"
@@ -223,7 +205,6 @@ func TestPublicationAuthoringConstructorClonesInputs(t *testing.T) {
 
 	artifact := mustPublicationAuthoring(t, in)
 
-	// Mutate the caller's originals through the shared pointer and slice.
 	notes = "mutated note"
 	refs[0].Digest = pubDigest("tampered")
 
@@ -233,23 +214,14 @@ func TestPublicationAuthoringConstructorClonesInputs(t *testing.T) {
 	if artifact.EvidenceRefs[0].Digest != pubDigest("art-1") {
 		t.Fatalf("evidence ref reflected caller mutation: %q", artifact.EvidenceRefs[0].Digest)
 	}
-	// The artifact still validates: its content matches the digest computed at
-	// construction, unchanged by the caller's mutation.
 	if err := artifact.Validate(); err != nil {
 		t.Fatalf("artifact invalid after caller mutated its inputs: %v", err)
 	}
 }
 
-// TestPublicationAuthoringEncodeCapsEncodedSize proves the persist boundary
-// rejects a body that fits its raw byte bound but expands past the decode cap
-// once json.Marshal escapes it: a valid-UTF-8 control byte becomes a six-byte
-// \uXXXX escape. Without this, Encode would return, and a store would persist,
-// an immutable row that DecodePublicationAuthoring can never read back.
 func TestPublicationAuthoringEncodeCapsEncodedSize(t *testing.T) {
 	t.Parallel()
 	in := validPublicationAuthoringInput()
-	// A body at the raw bound made entirely of U+0001 escapes to ~6x its size,
-	// well over the 128 KiB encoded cap.
 	in.Body = strings.Repeat("\x01", domain.MaxPublicationAuthoringBodyBytes)
 	artifact, err := domain.NewPublicationAuthoring(in)
 	if err != nil {
@@ -260,9 +232,6 @@ func TestPublicationAuthoringEncodeCapsEncodedSize(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthoringDigestStable proves the digest is deterministic, that
-// a nil and an empty reference list give the same digest, and that changing any
-// field changes it.
 func TestPublicationAuthoringDigestStable(t *testing.T) {
 	t.Parallel()
 

@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// fakeWindow is a stand-in whose log is in memory.
 type fakeWindow struct {
 	mu      sync.Mutex
 	lines   []string
@@ -49,7 +48,6 @@ func (w *fakeWindow) start(string, string) (*desktopWindow, error) {
 	}, nil
 }
 
-// typed is what the stand-in logs for text.
 func typed(text string) []string {
 	var lines []string
 	for _, b := range []byte(text) {
@@ -58,7 +56,6 @@ func typed(text string) []string {
 	return lines
 }
 
-// solid is an image of one color.
 func solid(c rgb) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
 	for x := range 4 {
@@ -69,7 +66,6 @@ func solid(c rgb) image.Image {
 	return img
 }
 
-// recordedActions are desktop actions that only note themselves.
 type recordedActions struct {
 	done    []string
 	shown   rgb
@@ -90,9 +86,6 @@ func (a *recordedActions) typeText(text string) error {
 	return nil
 }
 
-// TestProbeActsOnlyOnTheStandIn: the probe clicks only a window it captured,
-// and types once the suite says its click arrived, and nothing when it never
-// does.
 func TestProbeActsOnlyOnTheStandIn(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -137,9 +130,6 @@ func TestProbeActsOnlyOnTheStandIn(t *testing.T) {
 	}
 }
 
-// TestDesktopPassJudgesTheEffects: the window's color, the click, and every
-// key must have arrived, and the suite tells the probe to type only once
-// the click has.
 func TestDesktopPassJudgesTheEffects(t *testing.T) {
 	t.Parallel()
 	whole := append([]string{standInClick}, typed(standInText)...)
@@ -195,8 +185,6 @@ func TestDesktopPassJudgesTheEffects(t *testing.T) {
 	}
 }
 
-// TestDesktopPassWaitsForTheLastKey: the keys reach the window after the
-// launch that posted them has ended.
 func TestDesktopPassWaitsForTheLastKey(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -213,7 +201,6 @@ func TestDesktopPassWaitsForTheLastKey(t *testing.T) {
 	})
 }
 
-// TestStandInLogKeepsHalfALineBack: a line still being written isn't read.
 func TestStandInLogKeepsHalfALineBack(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "log")

@@ -11,16 +11,6 @@ import (
 	"testing"
 )
 
-// TestLiveInstall installs two slots on the reference host through the real
-// freesided binary, under names disjoint from the default install, runs the
-// room's confinement probe as an installed slot, and removes everything. It
-// runs install, check, and remove as root through sudo -n, so refresh the
-// sudo timestamp in the same terminal first (sudo -v):
-//
-//	FREESIDE_MACVERIFY_INSTALL_LIVE_TEST=1
-//
-// Install refuses, changing nothing, if a name or id below is already held.
-//
 //nolint:paralleltest // Serial: it changes the host's accounts, launchd, and pf.
 func TestLiveInstall(t *testing.T) {
 	if os.Getenv("FREESIDE_MACVERIFY_INSTALL_LIVE_TEST") != "1" {
@@ -112,7 +102,6 @@ func TestLiveInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range findings {
-		// /Library/Freeside stays when another install shares it.
 		if f.State != StateMissing && f.State != StateUnread && !strings.HasPrefix(f.Piece, "ancestors of ") {
 			t.Errorf("after remove: %s %s %s", f.Piece, f.State, f.Detail)
 		}

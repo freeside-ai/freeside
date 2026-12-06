@@ -17,35 +17,25 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestLaunchBoundOfAComposition: a composition that starts no VM reserves
-// with no overhead, and an unbudgeted one reads no runtime at all.
 func TestLaunchBoundOfAComposition(t *testing.T) {
 	t.Parallel()
 	bound, err := StartOptions{MemoryBudgetMiB: 4096}.launchBound(t.Context())
 	if err != nil || bound != (ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: ward.RuntimeNone}) {
 		t.Fatalf("scenario bound = %+v, %v", bound, err)
 	}
-	// A budget no default writer launch fits could run no writer at all.
 	if _, err := (StartOptions{MemoryBudgetMiB: 1024}).launchBound(t.Context()); !errors.Is(err, domain.ErrLaunchNeverFits) {
 		t.Fatalf("1024 MiB bound = %v, want a never-fits refusal", err)
 	}
-	// An unbudgeted composition that starts no VM still names its runtime,
-	// so a budget recorded while it runs reserves with no overhead.
 	bound, err = StartOptions{}.launchBound(t.Context())
 	if err != nil || bound != (ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}) {
 		t.Fatalf("unbudgeted scenario bound = %+v, %v", bound, err)
 	}
-	// A Claude composition with no budget never runs the container binary,
-	// which does not exist here.
 	bound, err = StartOptions{Claude: &ClaudeDriverConfig{ContainerBin: "/nonexistent/container"}}.launchBound(t.Context())
 	if err != nil || bound.Budgeted() {
 		t.Fatalf("unbudgeted bound = %+v, %v", bound, err)
 	}
 }
 
-// TestPolicySizeBoundSkipsAnUnrecordedRuntime: with no recorded overhead the
-// start checks nothing, leaving the launch to raise the item naming the
-// version.
 func TestPolicySizeBoundSkipsAnUnrecordedRuntime(t *testing.T) {
 	t.Parallel()
 	known := ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "apple-container 1.1.0"}
@@ -57,9 +47,6 @@ func TestPolicySizeBoundSkipsAnUnrecordedRuntime(t *testing.T) {
 	}
 }
 
-// TestStartupLaunchBoundPrefersTheRecordedBudget: a budget recorded with
-// set-memory-budget wins over the declared one, the start logs both, and the
-// start's checks run against it, naming the command when it refuses.
 func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -87,19 +74,15 @@ func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
 		!strings.Contains(line, "declared_budget_mib=4096") {
 		t.Fatalf("start log = %q, want both budgets", line)
 	}
-	// An unbudgeted composition takes a recorded budget too.
 	if bound, err := (StartOptions{}).startupLaunchBound(t.Context(), st, nil); err != nil || bound.BudgetMiB != 8192 {
 		t.Fatalf("unbudgeted start bound = %+v, %v; want the recorded 8192", bound, err)
 	}
 
-	// A recorded budget no default launch fits refuses the start, naming the
-	// command, even when the declared one would fit.
 	recordBudget(1024)
 	_, err = declared.startupLaunchBound(t.Context(), st, nil)
 	if !errors.Is(err, domain.ErrLaunchNeverFits) || !strings.Contains(err.Error(), "freesided set-memory-budget") {
 		t.Fatalf("recorded 1024 MiB start = %v, want a never-fits refusal naming the command", err)
 	}
-	// So does a configured project's size under the recorded budget.
 	recordBudget(4096)
 	projects := map[domain.ProjectID]engine.ManualInitiator{
 		"project-big": {PolicyKeys: []domain.PolicyKey{{Key: ward.PolicyWriterMemoryMiB, Value: "8192"}}},
@@ -111,10 +94,6 @@ func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
 	}
 }
 
-// TestDaemonWorkFitsRefusesABudgetTooSmallForTheDaemonsOwnWork: a budget
-// that fits a default launch but not a proof pass's two VMs, or not a build
-// beside its loopback registry, refuses the start; unbudgeted, nothing is
-// checked.
 func TestDaemonWorkFitsRefusesABudgetTooSmallForTheDaemonsOwnWork(t *testing.T) {
 	t.Parallel()
 	pass := proofPassSize.MemoryMiB * proofPassVMs

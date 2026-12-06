@@ -13,26 +13,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// TestNoCredentialValueRenders is the package-wide redaction sweep
-// (issue #80 acceptance 4): every exported credential-bearing value is
-// rendered through every fmt verb and encoding/json, and no needle —
-// the key's PEM base64, its private exponent in the decimal form
-// fmt.%+v gives big integers, the token, the webhook and client
-// secrets — may appear in any rendering.
 func TestNoCredentialValueRenders(t *testing.T) {
 	t.Parallel()
 	key := fixtureKey(t)
 	pemRaw := fixtureKeyPEM(t)
-	// A middle line of the PEM body: pure base64 key material.
 	pemNeedle := strings.Split(strings.TrimSpace(string(pemRaw)), "\n")[3]
 
 	needles := map[string]string{ //nolint:gosec // leak-detection needles built from committed fixtures, not credentials
-		"pem base64":         pemNeedle,
-		"private exponent":   key.D.String(),
-		"prime factor":       key.Primes[0].String(),
-		"installation token": fixtureTokenValue,
-		// %x hex-encodes the strings it reaches, so a token leaked under
-		// %x appears only in this form.
+		"pem base64":             pemNeedle,
+		"private exponent":       key.D.String(),
+		"prime factor":           key.Primes[0].String(),
+		"installation token":     fixtureTokenValue,
 		"hex installation token": hex.EncodeToString([]byte(fixtureTokenValue)),
 		"webhook secret":         "whsec_WEBHOOKWEBHOOK",
 		"client secret":          "cs_CLIENTSECRETCLIENTSECRET",
@@ -65,9 +56,6 @@ func TestNoCredentialValueRenders(t *testing.T) {
 		ExpiresAt:      fixtureTime.Add(time.Hour),
 	}
 
-	// Each caching token source renders with a populated cache, so its
-	// cached token goes through the sweep along with the source's own
-	// fields. Each mint server answers with the grant its source validates.
 	coveredMinter := func(scopes map[string]string) *publish.Minter {
 		srv := newMintServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			writeFilingTokenResponse(t, w, scopes)
@@ -127,10 +115,6 @@ func TestNoCredentialValueRenders(t *testing.T) {
 		"Secret":            creds.WebhookSecret,
 		"IssueReadToken":    issueReadToken,
 	}
-	// A holder keeps its source in an unexported field, as Transport and
-	// the publish forge do. Under a verb a pointer does not support, fmt
-	// prints the source's struct without calling its Format, so the
-	// source's own fields must not reach a token either.
 	type tokenSourceHolder struct{ source publish.TokenSource }
 	for name, source := range sources {
 		values[name] = source
@@ -156,8 +140,6 @@ func TestNoCredentialValueRenders(t *testing.T) {
 		}
 	}
 
-	// The sweep is only meaningful if the needles are real: the same
-	// values rendered deliberately must contain them.
 	if !strings.Contains(creds.WebhookSecret.Reveal(), "whsec_") {
 		t.Error("needle self-check failed: Reveal does not return the value")
 	}

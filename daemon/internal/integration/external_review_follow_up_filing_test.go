@@ -20,9 +20,6 @@ func (issueReadTestTokens) Token(context.Context, string) (publish.InstallationT
 	return publish.InstallationToken{Token: publish.Secret("issue-read-token")}, nil
 }
 
-// stubNoOpenIssues gives the next engine a lister whose repository has no
-// open issues, so each follow-up filing's duplicate search records "new"
-// without a site call and the filing is proposed.
 func (p *productionPublicationHarness) stubNoOpenIssues(t *testing.T) {
 	t.Helper()
 	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -32,9 +29,6 @@ func (p *productionPublicationHarness) stubNoOpenIssues(t *testing.T) {
 	p.openIssues = publish.NewOpenIssueLister(issueReadTestTokens{}, srv.Client(), srv.URL)
 }
 
-// openFollowUpFilings returns the open follow_up_filing cards and the filings
-// their batches hold. A filing proposal needs the run's work-unit
-// declaration, so these tests submit with a bound issue.
 func (p *productionPublicationHarness) openFollowUpFilings(
 	t *testing.T,
 ) ([]domain.AttentionItem, []domain.FollowUpFilingParameters) {
@@ -77,8 +71,6 @@ func (p *productionPublicationHarness) openFollowUpFilings(
 	return cards, filings
 }
 
-// assertExternalFiling checks that one filing names the finding as its source
-// under kind and carries the reviewer's words only quoted.
 func assertExternalFiling(
 	t *testing.T, filing domain.FollowUpFilingParameters, finding domain.Finding, kind domain.FollowUpSourceKind,
 ) {
@@ -100,10 +92,6 @@ func assertExternalFiling(
 	}
 }
 
-// TestExternalReviewDeferralProposesOneFollowUpFiling: adjudication defers an
-// admitted external finding, so the cycle's first round records its deferred
-// outcome and, in the same transaction, proposes one follow-up issue for it
-// (issue #1787). The run is ready again, and a replay proposes nothing more.
 func TestExternalReviewDeferralProposesOneFollowUpFiling(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithBoundIssue(t, "", 79)
@@ -138,10 +126,6 @@ func TestExternalReviewDeferralProposesOneFollowUpFiling(t *testing.T) {
 	}
 }
 
-// TestExternalReviewSeparateWorkProposesOneFollowUpFiling: adjudication parks
-// an admitted external finding as separate work. Once the person accepts the
-// card, the cycle proposes one follow-up issue for it and still ends on the
-// handoff item, because the finding has no outcome in this pull request.
 func TestExternalReviewSeparateWorkProposesOneFollowUpFiling(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithBoundIssue(t, "", 79)

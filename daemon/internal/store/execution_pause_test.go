@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestExecutionPauseReadsTheSectionAlone pins the read prod's start makes on
-// a store that holds no run settings: none, then each state, then none after
-// a clear.
 func TestExecutionPauseReadsTheSectionAlone(t *testing.T) {
 	t.Parallel()
 	s := openSettingsStore(t)
@@ -56,9 +53,6 @@ func TestExecutionPauseReadsTheSectionAlone(t *testing.T) {
 	}
 }
 
-// TestRequireNewWorkOpenRefusesADrainOrAPause: new work is open only with
-// neither a drain nor a pause in force; the drain's refusal wins when both
-// are, and NewWorkClosed recognizes each refusal, wrapped or not.
 func TestRequireNewWorkOpenRefusesADrainOrAPause(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

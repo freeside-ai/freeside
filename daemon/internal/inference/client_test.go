@@ -36,16 +36,11 @@ func testClientWithCredential(
 	return newTestClient(t, driver, auditedTestSites(calls), credential, 16<<10)
 }
 
-// testClientWholeSamples is testClient with the production sample bound: its
-// advisory store admits an audit sample as large as any registered site's
-// output, so only the sites' own limits decide whether a large answer is
-// usable.
 func testClientWholeSamples(t *testing.T, driver inference.Driver, calls int64) (*inference.Client, *advisory.Store, string) {
 	sites := auditedTestSites(calls)
 	return newTestClient(t, driver, sites, "token-value", inference.MaxSiteOutputBytes(sites))
 }
 
-// auditedTestSites is every real site, each sampling every call.
 func auditedTestSites(calls int64) []inference.Site {
 	sites := []inference.Site{
 		inference.ClassifierSite(testBudget(calls)),
@@ -613,8 +608,6 @@ func TestClientEnforcesHardTimeoutWhenDriverIgnoresContext(t *testing.T) {
 	if !decision.Fallback || time.Since(started) > time.Second {
 		t.Fatalf("hard-timeout decision = %#v after %s", decision, time.Since(started))
 	}
-	// The orphaned provider call keeps its place, so the next call waits
-	// for it and stops when its own context ends.
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	second, err := client.ClassifyFinding(ctx, "project-1", "run-1", finding("high"), 2)
@@ -1179,10 +1172,6 @@ func TestAmbiguousLedgerWriteDisablesLaterInference(t *testing.T) {
 	}
 }
 
-// holdStateDir moves the ledger's state directory aside and leaves a regular
-// file at its path, so the next persist fails creating its temporary file
-// (open: not a directory), for root too, which a read-only directory would
-// not. restore puts the directory back.
 func holdStateDir(t *testing.T, stateDir string) (restore func()) {
 	t.Helper()
 	held := stateDir + ".held"

@@ -21,8 +21,6 @@ func TestSignetWireGoldens(t *testing.T) {
 	taskID := domain.TaskID("task-569")
 	conversationID := domain.ConversationID("conversation-569")
 	intervalSeconds := int64(3600)
-	// The task's implementer line, written by the router at first admission
-	// on the second-soonest reset after it passed over a marked pool.
 	taskLine, err := domain.NewTaskLine(domain.TaskLineInput{
 		TaskID: taskID, Role: domain.RoleImplementer, Agent: "claude-b",
 		Source: domain.TaskLineSourceRouter, SetBy: "router:" + string(taskID),
@@ -69,9 +67,6 @@ func TestSignetWireGoldens(t *testing.T) {
 	invocationID := domain.InvocationID("inv-569")
 	publicationInvocationID := domain.ProductionPublicationInvocationID(runID)
 	mergedAt := createdAt.Add(3 * time.Hour)
-	// The observation pins a completed run (#1134): the timeline ends with
-	// work_unit_completed, and the projection facts carry the completion,
-	// the superseding attempt, and the spend figure.
 	observation := domain.RunObservation{
 		RunID: runID,
 		Milestones: []domain.RunMilestone{
@@ -145,8 +140,6 @@ func TestSignetWireGoldens(t *testing.T) {
 		}
 	}
 
-	// The run timeline's admitted facts (#979): the implementer's, every fact
-	// recorded, and a reviewer of another lineage group.
 	timelineFacts := facts
 	timelineFacts.admissions = []domain.InvocationAdmissionFacts{
 		{
@@ -173,8 +166,6 @@ func TestSignetWireGoldens(t *testing.T) {
 			},
 		},
 	}
-	// A verification of a project with no image: every command ran as a
-	// cordoned check, so the verdict is shown as cordoned.
 	timelineFacts.verifications = []RunVerificationFacts{{
 		InvocationID: "verify-569-1", IsolationClass: new(domain.BackendCordonedHostProcess),
 		Commands: []VerificationCommandFacts{
@@ -287,9 +278,6 @@ func TestSignetWireGoldens(t *testing.T) {
 			},
 		},
 		{
-			// One active device with recorded activity and notifications on,
-			// and one revoked device with neither: last_seen_at renders an
-			// instant and an explicit null, notifications_enabled both values.
 			name: "device-list",
 			value: []DeviceListEntry{
 				{
@@ -356,27 +344,18 @@ func TestSignetWireGoldens(t *testing.T) {
 			value: effectProposalFactsFixture(domain.ClosureProvenanceRecommended, domain.ClosureFlagOriginProposeSite, true, true),
 		},
 		{
-			// A daemon_fallback proposal always carries resolves=false and, as an
-			// initially admitted proposal, no supersedes, so this case also pins
-			// the null supersedes rendering.
 			name:  "effect-proposal-facts-fallback",
 			value: effectProposalFactsFixture(domain.ClosureProvenanceVerified, domain.ClosureFlagOriginDaemonFallback, false, false),
 		},
 		{
-			// The filing arm with a policy milestone; source_issue_closure and
-			// supersedes render explicit null.
 			name:  "effect-proposal-facts-filing",
 			value: followUpFilingFactsFixture(),
 		},
 		{
-			// The adoption arm naming both a recipe digest and a host; the
-			// closure and filing arms and supersedes render explicit null.
 			name:  "effect-proposal-facts-adoption",
 			value: imagePolicyAdoptionFactsFixture(),
 		},
 		{
-			// The comment arm; the other arms and supersedes render explicit
-			// null.
 			name:  "effect-proposal-facts-comment",
 			value: issueCommentFactsFixture(),
 		},
@@ -385,8 +364,6 @@ func TestSignetWireGoldens(t *testing.T) {
 		name  string
 		value any
 	}{
-		// A daemon with no usage pool, no routing policy, and no committed
-		// agent tree: an empty list and explicit nulls, never an absent field.
 		name: "bootstrap-snapshot-empty",
 		value: BootstrapSnapshot{
 			SyncEpoch: "sync-epoch-569", Revision: 1,
@@ -411,9 +388,6 @@ func TestSignetWireGoldens(t *testing.T) {
 	}
 }
 
-// invocationTranscriptFixture is a fixed, valid transcript read: a failed
-// writer's retained transcript, available, beside its prompt. Its claim and
-// availability double as validation-positive cases.
 func invocationTranscriptFixture(t *testing.T) InvocationTranscript {
 	t.Helper()
 	invocation := domain.InvocationID("writer-569")
@@ -453,8 +427,6 @@ func invocationTranscriptFixture(t *testing.T) InvocationTranscript {
 	}
 }
 
-// operatorMessageFixtures are two settled messages to writer-570 of
-// run-570: the first delivered, the second refused.
 func operatorMessageFixtures(t *testing.T) []domain.OperatorMessage {
 	t.Helper()
 	recordedAt := time.Date(2026, 11, 26, 17, 0, 0, 0, time.UTC)
@@ -483,8 +455,6 @@ func operatorMessageFixtures(t *testing.T) []domain.OperatorMessage {
 	return out
 }
 
-// liveInvocationTranscriptFixture is a running writer's answer: two
-// records after an earlier read, one withheld record counted, and a prompt.
 func liveInvocationTranscriptFixture(t *testing.T) InvocationTranscript {
 	t.Helper()
 	prompt := "Implement the approved work item."
@@ -500,10 +470,6 @@ func liveInvocationTranscriptFixture(t *testing.T) InvocationTranscript {
 	}
 }
 
-// effectProposalFactsFixture builds a fixed, valid EffectProposalFactsSnapshot
-// with UTC-independent constant values. withSupersedes renders the revised-card
-// shape (a non-null supersedes carrying the prior digest and prior resolves);
-// without it the initially admitted shape (null supersedes).
 func effectProposalFactsFixture(
 	provenance domain.ClosureProvenance, origin domain.ClosureFlagOrigin, resolves, withSupersedes bool,
 ) EffectProposalFactsSnapshot {
@@ -533,9 +499,6 @@ func effectProposalFactsFixture(
 	return snapshot
 }
 
-// followUpFilingFactsFixture builds a fixed, valid follow_up_filing facts
-// snapshot: the daemon-derived target, both screened text fields, and the
-// source link.
 func followUpFilingFactsFixture() EffectProposalFactsSnapshot {
 	milestone := "1B"
 	return EffectProposalFactsSnapshot{
@@ -563,8 +526,6 @@ func followUpFilingFactsFixture() EffectProposalFactsSnapshot {
 	}
 }
 
-// issueCommentFactsFixture builds a fixed, valid comment-arm facts
-// snapshot.
 func issueCommentFactsFixture() EffectProposalFactsSnapshot {
 	return EffectProposalFactsSnapshot{
 		AsOfRevision: 27, EntityVersion: 5, ItemVersion: 1,
@@ -586,8 +547,6 @@ func issueCommentFactsFixture() EffectProposalFactsSnapshot {
 	}
 }
 
-// imagePolicyAdoptionFactsFixture builds a fixed, valid adoption-arm
-// facts snapshot.
 func imagePolicyAdoptionFactsFixture() EffectProposalFactsSnapshot {
 	recipe := domain.Digest("sha256:" + strings.Repeat("d", 64))
 	return EffectProposalFactsSnapshot{
@@ -603,9 +562,6 @@ func imagePolicyAdoptionFactsFixture() EffectProposalFactsSnapshot {
 	}
 }
 
-// TestEffectProposalFactsProvenanceGoldensDiffer proves the verified and
-// recommended provenance render distinct payloads, so a client can tell the two
-// trust levels apart (issue acceptance).
 func TestEffectProposalFactsProvenanceGoldensDiffer(t *testing.T) {
 	t.Parallel()
 	verified, err := json.Marshal(effectProposalFactsFixture(
@@ -623,22 +579,6 @@ func TestEffectProposalFactsProvenanceGoldensDiffer(t *testing.T) {
 	}
 }
 
-// usagePoolsFixture projects the four pool shapes the bootstrap golden pins,
-// as of ten minutes after at with a 30-minute refresh age:
-//   - claude-a: readings, a model map, a second enrollment with no
-//     availability answer yet, and one window that holds both an older
-//     refusal and a newer exhausted reading resetting before the refusal;
-//   - claude-c: a reading two hours old with no reset, stale before the
-//     fixture clock, kept through a failed refresh;
-//   - codex-b: a collector that answered unsupported, so statuses and no
-//     windows;
-//   - spare: no record and no enrollment, so no collector and version 0.
-//
-// Each record is a valid domain record, so the fixtures double as
-// validation-positive cases.
-// bootstrapCatalogFixture is the bootstrap's catalog over tree (nil for no
-// committed tree): the tree's enrollments, one with a discovery record and
-// one the daemon has not discovered yet, as agentCatalogSnapshot reads them.
 func bootstrapCatalogFixture(t *testing.T, tree *AgentCatalog, at time.Time) AgentCatalog {
 	t.Helper()
 	catalog := AgentCatalog{Lineup: []AgentCatalogLineupLine{}}
@@ -751,8 +691,6 @@ func usagePoolsFixture(t *testing.T, at time.Time) []UsagePoolSnapshot {
 	for _, pool := range pools {
 		snapshots = append(snapshots, projectUsagePool(pool, 23, refreshAge))
 	}
-	// The goldens' claims, checked here so a regenerated golden can't
-	// silently drop one.
 	if marks := snapshots[0].Pool.RecordedExhaustedMarks; len(marks) != 2 ||
 		marks[0].Source != domain.ExhaustedMarkProviderRefusal || marks[1].Source != domain.ExhaustedMarkUsageReading {
 		t.Fatalf("claude-a recorded exhausted marks = %+v, want provider_refusal then usage_reading", marks)
@@ -766,10 +704,6 @@ func usagePoolsFixture(t *testing.T, at time.Time) []UsagePoolSnapshot {
 	return snapshots
 }
 
-// routingPolicyFixture is a client-set policy revision ordering two roles'
-// enrollments, which the wire carries as ids.
-// workflowPolicyFixture shows each origin: a general value, a project value
-// over it, and the defaults.
 func workflowPolicyFixture(t *testing.T, at time.Time) WorkflowPolicySnapshot {
 	t.Helper()
 	project := domain.ProjectID("project-569")
@@ -811,8 +745,6 @@ func routingPolicyFixture(t *testing.T, at time.Time) *RoutingPolicySnapshot {
 	}
 }
 
-// runOutcomesFixture holds one post in every state the daemon serves and one
-// finding of each kind the list carries.
 func runOutcomesFixture() RunOutcomes {
 	repository := &domain.FollowUpFilingRepository{Repo: "freeside-ai/freeside", RepositoryID: 4242}
 	refused := domain.FollowUpFilingRefusalRetryBoundSpent
@@ -857,8 +789,6 @@ func runOutcomesFixture() RunOutcomes {
 	}
 }
 
-// configuredProjectsFixture holds one bound project and one configured
-// project with no task, run, item, or schedule in the bootstrap fixture.
 func configuredProjectsFixture() []ConfiguredProject {
 	return []ConfiguredProject{
 		{

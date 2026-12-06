@@ -81,8 +81,6 @@ func TestDoctorCommandReportsTheCordonedClass(t *testing.T) {
 	}
 }
 
-// TestCordonHoldsCommand covers the exit codes the fleet repository acts on:
-// only a launcher's whole answer that names no run exits 0.
 func TestCordonHoldsCommand(t *testing.T) {
 	t.Parallel()
 	hello := map[string]any{"kind": "hello", "hello": map[string]any{
@@ -132,11 +130,8 @@ func TestCordonHoldsCommand(t *testing.T) {
 	}
 }
 
-// framesSocket is a launcher's socket that answers each frame it reads with
-// the next of frames, and closes once they run out.
 func framesSocket(t *testing.T, frames []map[string]any) string {
 	t.Helper()
-	// Short, since a Unix socket's path is limited to 104 bytes.
 	dir, err := os.MkdirTemp("", "ch")
 	if err != nil {
 		t.Fatal(err)

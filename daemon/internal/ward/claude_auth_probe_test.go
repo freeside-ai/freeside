@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// claudeResultLine is a one-line `claude -p --output-format json` result.
 func claudeResultLine(isError bool, result string) []byte {
 	body, err := json.Marshal(map[string]any{"type": "result", "is_error": isError, "result": result})
 	if err != nil {
@@ -25,9 +24,7 @@ func TestClassifyEnrollmentProbe(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		out  LineupProbeOutput
-		// want is the sentinel the error wraps; nil wants a pass.
 		want error
-		// says is text the error must carry.
 		says string
 	}{
 		{
@@ -61,8 +58,6 @@ func TestClassifyEnrollmentProbe(t *testing.T) {
 			want: ErrClaudeProviderUnavailable, says: "Segmentation fault",
 		},
 		{
-			// The CLI can print an auth-shaped hint without hearing from the
-			// provider; only the provider can reject the token.
 			name: "provider never reached",
 			out: LineupProbeOutput{
 				Stdout: claudeResultLine(true, "API Error: Connection error. Please run /login"), ExitStatus: 1,
@@ -96,9 +91,6 @@ func TestClassifyEnrollmentProbe(t *testing.T) {
 	}
 }
 
-// TestClassifyEnrollmentProbeWithholdsARefusalCarryingTheToken proves a
-// refusal that echoes the token, whole or cut by the judge's length cap, is
-// replaced by a fixed placeholder and still classified.
 func TestClassifyEnrollmentProbeWithholdsARefusalCarryingTheToken(t *testing.T) {
 	t.Parallel()
 	token := lineupProbeTestToken(t)

@@ -96,8 +96,6 @@ func TestOutcomeOf(t *testing.T) {
 	}
 }
 
-// TestHelperScriptConstants keeps the daemon's copies of slot-run's
-// constants in step with the script.
 func TestHelperScriptConstants(t *testing.T) {
 	t.Parallel()
 	for _, line := range []string{

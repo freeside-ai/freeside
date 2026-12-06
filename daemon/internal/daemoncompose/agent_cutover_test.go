@@ -20,10 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// TestReviewCredentialReadsTheAdmittedGeneration: the routed Claude source
-// reads another identity's token from the enrollment generation the request
-// was admitted under, refuses a read the store refuses, and never prints the
-// token. A Codex source reads no other identity's credential.
 func TestReviewCredentialReadsTheAdmittedGeneration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -48,8 +44,6 @@ func TestReviewCredentialReadsTheAdmittedGeneration(t *testing.T) {
 		t.Fatalf("a formatted credential prints the token: %s", printed)
 	}
 
-	// A store that is not the admitted one refuses the review; a store that
-	// is changing, or a read that did not finish, is retried.
 	for cause, want := range map[error]domain.ReviewFailureClass{
 		wardstore.ErrCredentialReadDigestMismatch:    domain.ReviewFailureConfiguration,
 		wardstore.ErrCredentialReadGenerationChanged: domain.ReviewFailureConfiguration,
@@ -85,10 +79,6 @@ func TestReviewCredentialReadsTheAdmittedGeneration(t *testing.T) {
 	}
 }
 
-// TestWriterRoleItemSaysWhatClosesIt: both producers of a writer role's item
-// tell the operator that the next start whose writer-role check passes
-// closes it and reruns the adapter proof, and the item's id is one prelaunch
-// counts as closing on a deputy start.
 func TestWriterRoleItemSaysWhatClosesIt(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
@@ -123,9 +113,6 @@ func TestWriterRoleItemSaysWhatClosesIt(t *testing.T) {
 	}
 }
 
-// testAdmissionRefusal stands in for a CheckRole refusal at check. engine
-// sets a refusal's error itself, so the wrapper gives the text and
-// errors.As still finds the refusal underneath.
 type testAdmissionRefusal struct{ *engine.AgentAdmissionRefusal }
 
 func (r testAdmissionRefusal) Error() string {
@@ -134,12 +121,6 @@ func (r testAdmissionRefusal) Error() string {
 
 func (r testAdmissionRefusal) Unwrap() error { return r.AgentAdmissionRefusal }
 
-// TestAgentSelectionGateRechecksALaunchCoverageHold pins the Tier A gate
-// #3574 adds: a start's writer-role failure lifts only when it was a
-// launch-coverage refusal and the full writer-role check now passes, and
-// lifting it resolves the role's item but not a retired identity's. Any
-// other failure is never rechecked, and a check that still fails keeps the
-// gate closed.
 func TestAgentSelectionGateRechecksALaunchCoverageHold(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
@@ -212,8 +193,6 @@ func TestAgentSelectionGateRechecksALaunchCoverageHold(t *testing.T) {
 		})
 	}
 
-	// The items must resolve before the gate opens, so a store that refuses
-	// the write keeps it closed.
 	t.Run("a store that refuses the item write holds", func(t *testing.T) {
 		t.Parallel()
 		st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})

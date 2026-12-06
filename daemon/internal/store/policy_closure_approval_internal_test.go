@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// closurePolicyFixture is the closable-source graph a policy approval binds to:
-// a store at head, one source_issue_closure instance, and a valid prospective
-// merge. No attention item is created; a policy approval needs none.
 type closurePolicyFixture struct {
 	st       *Store
 	instance domain.ProposalInstance
@@ -102,7 +99,6 @@ func seedClosurePolicyFixture(
 	return closurePolicyFixture{st: st, instance: instance, proposal: proposal, merge: merge, at: at}
 }
 
-// recordPolicyApproval runs RecordPolicyClosureApproval in a write transaction.
 func (f closurePolicyFixture) recordPolicyApproval(t *testing.T, ctx context.Context, merge domain.ProspectiveMerge) (domain.ClosureApproval, error) {
 	t.Helper()
 	var approval domain.ClosureApproval
@@ -114,10 +110,6 @@ func (f closurePolicyFixture) recordPolicyApproval(t *testing.T, ctx context.Con
 	return approval, err
 }
 
-// seedDeclineCommand binds an effect_proposal item to the instance and stores a
-// decline command against it, without recording the decision. The caller then
-// records the decline itself, so a test can observe the second-actor guard on
-// the RecordProposalDecision call.
 func (f closurePolicyFixture) seedDeclineCommand(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	if err := f.st.Write(ctx, func(tx *WriteTx) error {
@@ -174,12 +166,6 @@ func (f closurePolicyFixture) reconstruct(t *testing.T, ctx context.Context) (*d
 	return approval, err
 }
 
-// TestRecordPolicyClosureApprovalReconstructs proves the policy write records a
-// binding that reconstructs with the policy actor and the instance's current
-// proposal digest, and authorizes the close for the merge it was recorded
-// against. It covers both origins the write admits: policy_default, which the
-// default policy now mints, and propose_site, which rows stored before #3023
-// carry.
 func TestRecordPolicyClosureApprovalReconstructs(t *testing.T) {
 	t.Parallel()
 	for _, origin := range []domain.ClosureFlagOrigin{
@@ -223,9 +209,6 @@ func testRecordPolicyClosureApprovalReconstructs(t *testing.T, origin domain.Clo
 	}
 }
 
-// TestRecordPolicyClosureApprovalReplacesMovedMerge proves a second write for a
-// moved merge upserts one row: the reconstruction binds the new merge, and
-// neither binding authorizes the old merge.
 func TestRecordPolicyClosureApprovalReplacesMovedMerge(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -256,8 +239,6 @@ func TestRecordPolicyClosureApprovalReplacesMovedMerge(t *testing.T) {
 	}
 }
 
-// TestRecordPolicyClosureApprovalRefusesFallback proves a daemon_fallback
-// closure is refused: that path gets the notice item, never an approval.
 func TestRecordPolicyClosureApprovalRefusesFallback(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -268,14 +249,10 @@ func TestRecordPolicyClosureApprovalRefusesFallback(t *testing.T) {
 	}
 }
 
-// TestRecordPolicyClosureApprovalReGatesUnclosableSource proves the write and the
-// read both fail closed when the closable source can no longer be confirmed: the
-// project's lookup column is tampered so the re-gate refuses it.
 func TestRecordPolicyClosureApprovalReGatesUnclosableSource(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// Write path: an unconfirmable source admits no approval.
 	fw := seedClosurePolicyFixture(t, ctx, domain.ClosureFlagOriginProposeSite, true)
 	if _, err := fw.st.db.ExecContext(ctx,
 		`UPDATE projects SET repository_id = repository_id + 1 WHERE project_id = 'proj-1'`); err != nil {
@@ -285,8 +262,6 @@ func TestRecordPolicyClosureApprovalReGatesUnclosableSource(t *testing.T) {
 		t.Fatalf("write on unclosable source error = %v, want row inconsistency", err)
 	}
 
-	// Read path: a source that becomes unconfirmable after the approval was
-	// recorded fails closed on reconstruction too.
 	fr := seedClosurePolicyFixture(t, ctx, domain.ClosureFlagOriginProposeSite, true)
 	if _, err := fr.recordPolicyApproval(t, ctx, fr.merge); err != nil {
 		t.Fatalf("record before tamper: %v", err)
@@ -300,9 +275,6 @@ func TestRecordPolicyClosureApprovalReGatesUnclosableSource(t *testing.T) {
 	}
 }
 
-// TestClosureApprovalActorConflict proves the two recorders never coexist: each
-// write refuses once the other actor recorded, and a reconstruction with both
-// rows present fails closed.
 func TestClosureApprovalActorConflict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -339,9 +311,6 @@ func TestClosureApprovalActorConflict(t *testing.T) {
 		if _, err := f.recordPolicyApproval(t, ctx, f.merge); err != nil {
 			t.Fatalf("record policy approval: %v", err)
 		}
-		// Force a decision row in beside the policy row, bypassing the write guard
-		// (its foreign keys are satisfied by the real command seeded above), to
-		// prove the read fails closed on the corrupt both-actors state.
 		if _, err := f.st.db.ExecContext(ctx,
 			`INSERT INTO effect_proposal_decisions (instance_id, command_id, action, selected_digest, decided_at)
 			 VALUES (?, ?, 'decline', NULL, '2026-09-22T12:00:00Z')`, f.instance.ID, commandID); err != nil {
@@ -353,9 +322,6 @@ func TestClosureApprovalActorConflict(t *testing.T) {
 	})
 }
 
-// TestPolicyClosureApprovalReconstructionFailsClosed proves a policy row whose
-// digest disagrees with the current proposal, or whose merge column is
-// malformed, is refused rather than reconstructed into a weakened approval.
 func TestPolicyClosureApprovalReconstructionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -380,8 +346,6 @@ func TestPolicyClosureApprovalReconstructionFailsClosed(t *testing.T) {
 		if _, err := f.recordPolicyApproval(t, ctx, f.merge); err != nil {
 			t.Fatalf("record: %v", err)
 		}
-		// A non-empty but non-content-addressable publication_identity passes the
-		// column CHECK yet fails ClosureApproval.Validate on read.
 		if _, err := f.st.db.ExecContext(ctx,
 			`UPDATE effect_proposal_policy_approvals SET publication_identity = 'not-a-digest' WHERE instance_id = ?`,
 			f.instance.ID); err != nil {

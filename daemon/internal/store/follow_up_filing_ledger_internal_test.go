@@ -13,13 +13,6 @@ import (
 
 var ledgerTables = []string{"follow_up_filing_intents", "follow_up_filing_attempts", "follow_up_filed_issues"}
 
-// TestEncryptedRestoreRoundTripsFollowUpFilingLedger covers the
-// encrypted-checkpoint restore path, which shares the delete guards with the
-// plaintext path but copies rows through its own loop. The rows are written
-// directly under a task proposal instance, so they would not reconstruct;
-// that is deliberate: this test is about the wholesale copy and the guards.
-// TestFollowUpFilingLedgerSurvivesPlaintextRestore reads a restored ledger
-// back through the store.
 func TestEncryptedRestoreRoundTripsFollowUpFilingLedger(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -50,8 +50,6 @@ func TestHTTPHealthIsMinimalAndUnauthenticated(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	startedAt := time.Date(2026, 8, 10, 12, 13, 14, 0, time.UTC)
-	// A configured digest, compatibility level or floor, or feature list is
-	// overridden, not served.
 	handler := signet.NewHTTPHandler(f.service, nil, signet.HealthResponse{
 		Status: "ok", Version: "v1.2.3", StartedAt: startedAt,
 		ContractDigest:     "sha256:configured",
@@ -70,10 +68,6 @@ func TestHTTPHealthIsMinimalAndUnauthenticated(t *testing.T) {
 	if len(body) != 7 {
 		t.Fatalf("health keys = %v, want exactly status, contract_digest, compatibility_level, compatibility_floor, features, version, started_at", body)
 	}
-	// The handler forces the contract digest, compatibility level, and floor
-	// to the compiled-in constants and the features to the registry, so no
-	// caller can serve an identity or compatibility that disagrees with the
-	// built spec or a feature the build doesn't serve.
 	wantDigest := `"` + signet.APIContractDigest + `"`
 	wantLevel := strconv.Itoa(signet.APIContractCompatibilityLevel)
 	wantFloor := strconv.Itoa(signet.APIContractCompatibilityFloor)
@@ -91,12 +85,6 @@ func TestHTTPHealthIsMinimalAndUnauthenticated(t *testing.T) {
 	}
 }
 
-// TestHTTPOnlyHealthAndPairingAreUnauthenticated probes every route in the
-// production route table, so a route registered there without
-// h.authenticated fails here unless it joins the allowlist. A request with no
-// Authorization header must get 401 Bearer from everything else. Each probe
-// must reach its own pattern: a probe that a neighbouring authenticated route
-// wins would pass while the route under test stays open.
 func TestHTTPOnlyHealthAndPairingAreUnauthenticated(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -112,14 +100,10 @@ func TestHTTPOnlyHealthAndPairingAreUnauthenticated(t *testing.T) {
 			t.Errorf("allowlisted route %q is not in the route table", allowed)
 		}
 	}
-	// The probe mux matches requests exactly as the served mux does, because
-	// it holds the same patterns; it only reports which pattern won.
 	probeMux := http.NewServeMux()
 	for _, pattern := range patterns {
 		probeMux.Handle(pattern, http.NotFoundHandler())
 	}
-	// {$} matches only the bare trailing slash, and {name...} takes two
-	// segments so a single-segment {name} beside it can't win the probe.
 	probePath := strings.NewReplacer("{$}", "").Replace
 	remainder := regexp.MustCompile(`\{[^}]*\.\.\.\}`)
 	segment := regexp.MustCompile(`\{[^}]*\}`)
@@ -154,10 +138,6 @@ func TestHTTPOnlyHealthAndPairingAreUnauthenticated(t *testing.T) {
 	}
 }
 
-// TestHTTPPartialRefetchPreservesRevisionGap is §5.14 test 11's server half.
-// A single-entity response carries only that row's metadata, never the global
-// full-snapshot cursor; the heartbeat still reveals a write the refetch did
-// not cover, so the client must bootstrap or refetch every affected resource.
 func TestHTTPPartialRefetchPreservesRevisionGap(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -329,8 +309,6 @@ func TestHTTPCommandRejectsMalformedBodiesWithoutStateChange(t *testing.T) {
 	}{
 		{"unknown field", strings.Replace(valid, `"command_id"`, `"unexpected":true,"command_id"`, 1), http.StatusBadRequest},
 		{"unknown payload field", strings.Replace(valid, `"item_id"`, `"unexpected":true,"item_id"`, 1), http.StatusBadRequest},
-		// unknown is in the spec's Action enum for an older client to decode
-		// a newer member as; the daemon registers no such action.
 		{"unknown action", strings.Replace(valid, `"action":"open_pr"`, `"action":"unknown"`, 1), http.StatusBadRequest},
 		{"missing expected bindings", strings.Replace(valid, `"expected_bindings":{},`, "", 1), http.StatusBadRequest},
 		{"empty expected binding", strings.Replace(valid, `"expected_bindings":{}`, `"expected_bindings":{"evidence":""}`, 1), http.StatusBadRequest},
@@ -357,9 +335,6 @@ func TestHTTPCommandRejectsMalformedBodiesWithoutStateChange(t *testing.T) {
 	}
 }
 
-// TestHTTPCommandRefusesAnUnknownKindByReason: a command kind this build
-// doesn't serve, as a newer app may send, answers a 400 whose reason tells
-// the app to drop the command rather than retry it, and changes no state.
 func TestHTTPCommandRefusesAnUnknownKindByReason(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -389,8 +364,6 @@ func TestHTTPCommandRefusesAnUnknownKindByReason(t *testing.T) {
 	}
 }
 
-// closureCommandBody builds a POST /commands body for a closure item, with an
-// optional effect_proposal_revision wire arm (a nil revision omits the field).
 func closureCommandBody(
 	commandID string, item domain.AttentionItem, action domain.Action, revision map[string]any,
 ) []byte {
@@ -407,10 +380,6 @@ func closureCommandBody(
 	})
 }
 
-// TestHTTPApproveWithChangesRecordsRevisedClosureApproval proves the wire
-// effect_proposal_revision round-trips into the service command: an
-// approve_with_changes carrying it records an approval bound to the revised
-// digest, not the prior one.
 func TestHTTPApproveWithChangesRecordsRevisedClosureApproval(t *testing.T) {
 	t.Parallel()
 	f := newClosureFixture(t, false, domain.ClosureFlagOriginProposeSite)
@@ -432,11 +401,6 @@ func TestHTTPApproveWithChangesRecordsRevisedClosureApproval(t *testing.T) {
 	}
 }
 
-// TestHTTPEffectProposalRevisionRejectedOnWrongActionOrNullArm proves
-// effect_proposal_revision on any other action is a 400; an approve_with_changes
-// whose source_issue_closure arm is null is a 400; and an arm that omits the
-// required resolves member is a 400 rather than a silent revision to false.
-// None advances the server revision.
 func TestHTTPEffectProposalRevisionRejectedOnWrongActionOrNullArm(t *testing.T) {
 	t.Parallel()
 	f := newClosureFixture(t, false, domain.ClosureFlagOriginProposeSite)
@@ -456,9 +420,6 @@ func TestHTTPEffectProposalRevisionRejectedOnWrongActionOrNullArm(t *testing.T) 
 		t.Fatalf("null closure arm status = %d body=%s, want 400", r.Code, r.Body.String())
 	}
 
-	// resolves is required (openapi.yaml): an empty arm must not decode to a
-	// resolves:false revision, which would record an approval flipping a
-	// resolves:true proposal.
 	missingResolves := closureCommandBody("cmd-awc-empty", item, domain.ActionApproveWithChanges,
 		map[string]any{"source_issue_closure": map[string]any{}})
 	if r := authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader(missingResolves)); r.Code != http.StatusBadRequest {
@@ -472,9 +433,6 @@ func TestHTTPEffectProposalRevisionRejectedOnWrongActionOrNullArm(t *testing.T) 
 
 const maxTestCommandBodyBytes = (1 << 20) + 1
 
-// bearerRequest performs one request under an arbitrary Authorization header
-// (or none, when header is empty); the pairing and revocation flows exercise
-// the real authorizer rather than the test stub.
 func bearerRequest(t *testing.T, handler http.Handler, method, target, header string, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	var reader io.Reader
@@ -490,11 +448,6 @@ func bearerRequest(t *testing.T, handler http.Handler, method, target, header st
 	return response
 }
 
-// TestHTTPPairingFlowEndToEnd walks the whole device lifecycle over the wire
-// with the real request authorizer: exchange a minted code (201, the
-// OpenAPI PairingGrant envelope), read with the granted token, revoke the
-// device (200, DeviceSnapshot), and observe the credential stop working
-// (401) while a second device's re-revoke returns the recorded snapshot.
 func TestHTTPPairingFlowEndToEnd(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -550,7 +503,6 @@ func TestHTTPPairingFlowEndToEnd(t *testing.T) {
 		t.Fatalf("revoked token read status = %d, want 401", after.Code)
 	}
 
-	// A surviving device re-revokes the dead one: same recorded snapshot.
 	secondToken, _ := pairedDevice(t, f, "Second device")
 	again := bearerRequest(t, handler, http.MethodPost, "/devices/"+string(deviceID)+"/revoke",
 		"Bearer "+secondToken, nil)
@@ -560,9 +512,6 @@ func TestHTTPPairingFlowEndToEnd(t *testing.T) {
 	}
 }
 
-// TestHTTPPairingRejectionsAreUndifferentiated: unknown, expired, and
-// consumed codes produce byte-identical 403 responses (the anti-probing
-// contract), and malformed requests fail 400 before touching pairing state.
 func TestHTTPPairingRejectionsAreUndifferentiated(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -617,10 +566,6 @@ func TestHTTPPairingRejectionsAreUndifferentiated(t *testing.T) {
 	}
 }
 
-// TestHTTPPreviewPairingReportsFactsAndLeavesTheCodeRedeemable walks the
-// preview over the wire: 200 with the OpenAPI PairingFacts envelope for a
-// live code, no revision movement, and the same code then pairs with a grant
-// carrying the same facts.
 func TestHTTPPreviewPairingReportsFactsAndLeavesTheCodeRedeemable(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -671,11 +616,6 @@ func TestHTTPPreviewPairingReportsFactsAndLeavesTheCodeRedeemable(t *testing.T) 
 	}
 }
 
-// TestHTTPPreviewPairingRejectionsAreUndifferentiated mirrors
-// TestHTTPPairingRejectionsAreUndifferentiated for the preview: unknown,
-// expired, and consumed codes produce byte-identical 403 responses,
-// malformed requests fail 400, and an oversized body fails 413, none of it
-// touching pairing state.
 func TestHTTPPreviewPairingRejectionsAreUndifferentiated(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -737,9 +677,6 @@ func TestHTTPPreviewPairingRejectionsAreUndifferentiated(t *testing.T) {
 	}
 }
 
-// TestHTTPRevokeRequiresAuthAndKnownDevice: revocation sits behind the
-// credential (only /pairing is unauthenticated), and an unknown device is
-// 404.
 func TestHTTPRevokeRequiresAuthAndKnownDevice(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -755,9 +692,6 @@ func TestHTTPRevokeRequiresAuthAndKnownDevice(t *testing.T) {
 	}
 }
 
-// TestHTTPRevokedDeviceCommandRejected is §5.14 test 15 over the wire: with
-// the real authorizer, a revoked device's prepared command dies at the
-// credential (401) before the service gate even runs.
 func TestHTTPRevokedDeviceCommandRejected(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -783,13 +717,6 @@ func TestHTTPRevokedDeviceCommandRejected(t *testing.T) {
 	}
 }
 
-// TestHTTPReportDeliveryOpened is #130's wire path: a paired device reports
-// the opened receipt on its own attempt (200, the recorded snapshot, the
-// item's timing aggregates moved in the same transaction), a replay returns
-// the byte-identical snapshot without consuming revision, and the failure
-// surface stays closed — a malformed attempt is 400, an unknown or
-// other-device attempt is 404 (the device comes from the credential, never
-// the path).
 func TestHTTPReportDeliveryOpened(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -855,11 +782,6 @@ func TestHTTPReportDeliveryOpened(t *testing.T) {
 	}
 }
 
-// TestHTTPReportDeliveryOpenedRevokedDevice is §5.14 test 15's posture for
-// receipts: with the real authorizer a revoked credential dies at 401 before
-// the service runs, and when an authorizer still vouches for the revoked
-// device (a revocation racing authentication) the in-transaction gate refuses
-// with 403 and no effect.
 func TestHTTPReportDeliveryOpenedRevokedDevice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -898,17 +820,6 @@ func TestHTTPReportDeliveryOpenedRevokedDevice(t *testing.T) {
 	}
 }
 
-// TestHTTPLateNotificationDeepLinksToCanonicalState is §5.14 test 9 over the
-// wire: a notification goes out to a second device, the item is resolved on
-// another device before the notification is acted on, and the late
-// notification still leads only to truth. Its link (the published Click URL,
-// read as the app reads it and followed against the real handler) returns the
-// canonical resolved snapshot, and the decision the notification had invited — prepared against
-// the notified state — is refused with the canonical replacement and no side
-// effect. The notification was a read-only hint; canonical state lives only
-// behind the link. The link's channel/attempt query identity still
-// yields a working late receipt (#130): opening a resolved item's attempt is
-// honest telemetry, recorded after the refused decision.
 func TestHTTPLateNotificationDeepLinksToCanonicalState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -948,8 +859,6 @@ func TestHTTPLateNotificationDeepLinksToCanonicalState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse click URL %q: %v", requests[0].click, err)
 	}
-	// The app reads freeside://attention/items/<id> as the item to fetch: the
-	// link's host and path together are the API path.
 	if click.Scheme != "freeside" || click.Host != "attention" {
 		t.Fatalf("click URL %q, want a freeside://attention link", requests[0].click)
 	}
@@ -1007,9 +916,6 @@ func TestHTTPLateNotificationDeepLinksToCanonicalState(t *testing.T) {
 			finalItem.ItemVersion, finalSnap.EntityVersion, resolvedItem.ItemVersion, resolvedSnap.EntityVersion)
 	}
 
-	// The identity the click URL carries constructs the exact receipt PUT,
-	// and the late receipt on the resolved item is accepted: resolution
-	// gates decisions, never telemetry.
 	channel, attempt := click.Query().Get("channel"), click.Query().Get("attempt")
 	if channel != "ntfy" || attempt != "1" {
 		t.Fatalf("click identity = channel %q attempt %q, want ntfy/1", channel, attempt)

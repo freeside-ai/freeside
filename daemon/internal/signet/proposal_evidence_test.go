@@ -20,8 +20,6 @@ func requireEvidenceBody(t *testing.T, blobs *signet.BlobStore, digest domain.Di
 	}
 }
 
-// reviseClosure approves a non-resolving closure with changes and returns the
-// revised proposal digest the approval binds.
 func reviseClosure(t *testing.T, f closureFixture, service *signet.Service) (domain.Digest, error) {
 	t.Helper()
 	item := f.open(t, f.merge)
@@ -33,8 +31,6 @@ func reviseClosure(t *testing.T, f closureFixture, service *signet.Service) (dom
 	return f.approval(t).ProposalDigest, nil
 }
 
-// Every production path that writes a proposal evidence carrier also writes
-// the body its digest names, so a checkpoint's artifact closure verifies.
 func TestProposalEvidenceBodyPersistsOnEveryPath(t *testing.T) {
 	t.Parallel()
 	t.Run("closure card", func(t *testing.T) {
@@ -81,8 +77,6 @@ func TestProposalEvidenceBodyPersistsOnEveryPath(t *testing.T) {
 	})
 }
 
-// No proposal path silently skips the body: without a blob store the write
-// fails and its transaction leaves no carrier row behind.
 func TestProposalEvidenceWithoutBlobStoreFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -124,10 +118,6 @@ func TestProposalEvidenceWithoutBlobStoreFailsClosed(t *testing.T) {
 	})
 }
 
-// A store written before proposal paths persisted their bodies holds the rows
-// but not the bytes. The recovery pass rebuilds exactly the missing bodies,
-// is idempotent, and never rewrites a present blob, so a corrupt one still
-// fails verification.
 func TestRestoreProposalEvidenceRebuildsMissingBodies(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -181,8 +171,6 @@ func TestRestoreProposalEvidenceRebuildsMissingBodies(t *testing.T) {
 	}
 }
 
-// backupClosure seals a real local checkpoint of the fixture's store and
-// reports its artifact-closure verdict against blobs.
 func backupClosure(t *testing.T, f fixture, blobs *signet.BlobStore) domain.BackupHealthStatus {
 	t.Helper()
 	ctx := context.Background()
@@ -208,9 +196,6 @@ func backupClosure(t *testing.T, f fixture, blobs *signet.BlobStore) domain.Back
 	return health.ArtifactClosure
 }
 
-// The backup's artifact closure is healthy after proposal activity, because
-// every carrier row's body is in the blob store; a truncated body or a store
-// that predates persisted bodies is unhealthy until the bytes are back.
 func TestProposalEvidenceBackupClosure(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -232,10 +217,6 @@ func TestProposalEvidenceBackupClosure(t *testing.T) {
 			t.Fatalf("artifact closure = %q, want healthy", got)
 		}
 	})
-	// A follow-up filing card is absent here: its source is a finding
-	// disposition, and a store holding one fails the checkpoint restore test
-	// for an unrelated reason (#2012). TestProposalEvidenceBodyPersistsOnEveryPath
-	// covers its body.
 	t.Run("truncated body", func(t *testing.T) {
 		t.Parallel()
 		f := newClosureFixture(t, true, domain.ClosureFlagOriginProposeSite)

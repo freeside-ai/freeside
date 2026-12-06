@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// memRecorder is an in-memory ConformanceRecorder. failAt fails the call with
-// that 1-based index.
 type memRecorder struct {
 	mu      sync.Mutex
 	calls   int
@@ -44,9 +42,6 @@ func (r *memRecorder) outcomes() []domain.ConformanceOutcome {
 	return out
 }
 
-// newTestSuite builds a suite over a fake-launcher room whose positive
-// controls all pass: a local TCP listener and a local DNS echo stand in for
-// the off-host targets.
 func newTestSuite(t *testing.T, fake *fakeLauncher, slots ...string) (*Suite, *memRecorder) {
 	t.Helper()
 	room := newTestRoom(t, fake, slots...)
@@ -117,8 +112,6 @@ func TestFullProvesEverySlotAndDeclares(t *testing.T) {
 		t.Fatalf("jobs =\n%q\nwant\n%q", got, want)
 	}
 	sandbox, filter := specFromArgv(runs[0].Argv), specFromArgv(runs[1].Argv)
-	// Each slot proves its own ports and that the next slot's first port
-	// is refused.
 	wantTail := append([]string{
 		defaultResolverHost, s.fx.OffHostTCP, s.fx.OffHostUDP, "47000,47001,47002,47003", "47004",
 	}, s.room.outsideDirs...)
@@ -135,9 +128,6 @@ func TestFullProvesEverySlotAndDeclares(t *testing.T) {
 	}
 }
 
-// TestFullFailsEachConfinement fails one check of each confinement on the
-// second slot: the pass stops there, records a failure, declares nothing,
-// and names the confinement and slot.
 func TestFullFailsEachConfinement(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -188,10 +178,6 @@ func TestFullFailsEachConfinement(t *testing.T) {
 	}
 }
 
-// TestFullFailsAFailedPositiveControl fails each control the daemon user
-// runs: a slot's refusal of an unreachable target proves nothing, so the
-// pass fails before any slot runs and names the confinement the control
-// stands for.
 func TestFullFailsAFailedPositiveControl(t *testing.T) {
 	t.Parallel()
 	unreachable := errors.New("network is unreachable")
@@ -359,9 +345,6 @@ func TestFullWithoutRecorderNeverDeclares(t *testing.T) {
 	}
 }
 
-// TestFullSupersededPublishesNothing starts a newer pass, or fails a
-// pre-job probe, while a pass is running: the older pass records and
-// declares nothing and says so.
 func TestFullSupersededPublishesNothing(t *testing.T) {
 	t.Parallel()
 	for name, supersede := range map[string]func(b *Backend){
@@ -391,8 +374,6 @@ func TestFullSupersededPublishesNothing(t *testing.T) {
 	}
 }
 
-// TestFullWithdrawsTheDeclarationWhenItBegins: a declared backend loses its
-// declaration, in memory and durably, the moment a newer pass begins.
 func TestFullWithdrawsTheDeclarationWhenItBegins(t *testing.T) {
 	t.Parallel()
 	fake := newFakeLauncher()

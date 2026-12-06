@@ -21,24 +21,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The drift replay (#1053) audits real over-hardened pull requests from this
-// repository's history and compares the audit's reversal list with the owner's
-// own judgment. Codex reviewed those pull requests on GitHub and no Freeside
-// run did, so each fixture under testdata/drift_replay is a hand-built audit
-// input: its manifest names the pull request, the commits, and the commands
-// that produced the files.
-//
-// The replay audits the merged head as the round after the last round with
-// findings, so every finding can be cited. Production audits only a round
-// that has findings.
-
 const (
 	driftReplayRoot    = "testdata/drift_replay"
 	driftReplayProject = "freeside-drift-replay"
 )
 
-// driftReplayManifest names what a fixture was built from. A rebased pull
-// request has two bases, so the round-1 diff records its own pair.
 type driftReplayManifest struct {
 	PR                  int                           `json:"pr"`
 	Title               string                        `json:"title"`
@@ -54,9 +41,6 @@ type driftReplayManifest struct {
 	Commands            []string                      `json:"commands"`
 }
 
-// driftReplayFinding is one Codex inline comment and its outcome, transcribed
-// from the pull request's review thread. Title and the URLs are for the reader
-// checking the transcription; the auditor is shown only the disposition.
 type driftReplayFinding struct {
 	ID          domain.FindingID         `json:"id"`
 	Round       int                      `json:"round"`
@@ -85,10 +69,6 @@ type driftReplayAssessment struct {
 	Note       string                              `json:"note"`
 }
 
-// driftReplayOwnerJudgment holds the owner's side of the comparison. The
-// expectation is written before the live run, so the audit's answer cannot
-// anchor it; ExpectationSource says where that earlier record is. The
-// assessments mark each reversal the audit proposed, in the shadow arm's words.
 type driftReplayOwnerJudgment struct {
 	ExpectationSource   string                        `json:"expectation_source"`
 	ExpectedVerdict     domain.DriftVerdict           `json:"expected_verdict"`
@@ -96,7 +76,6 @@ type driftReplayOwnerJudgment struct {
 	ReversalAssessments []driftReplayAssessment       `json:"reversal_assessments"`
 }
 
-// driftReplayRecording is one live run's raw answer.
 type driftReplayRecording struct {
 	Model        string          `json:"model"`
 	RecordedAt   time.Time       `json:"recorded_at"`
@@ -113,9 +92,8 @@ type driftReplayFixture struct {
 	RoundOneDiff  string
 	CurrentDiff   string
 	History       driftReplayHistory
-	// Judgment and Recording are nil until the owner and a live run supply them.
-	Judgment  *driftReplayOwnerJudgment
-	Recording *driftReplayRecording
+	Judgment      *driftReplayOwnerJudgment
+	Recording     *driftReplayRecording
 }
 
 func loadDriftReplayFixtures(t *testing.T) []driftReplayFixture {
@@ -187,18 +165,8 @@ func (f driftReplayFixture) runID() domain.RunID {
 	return domain.RunID(fmt.Sprintf("replay-pr-%d", f.Manifest.PR))
 }
 
-// auditedRound is the round after the last one with findings, so the audit
-// judges the merged head and may cite every finding (issue #1053). Production
-// never audits such a round: it audits only a round with findings, and the
-// gate refuses a reversal of that round's own batch. The gate answer pinned
-// here is therefore the store gate's on a round no run reaches, and says
-// nothing of the engine's further conditions.
 func (f driftReplayFixture) auditedRound() int { return f.Manifest.LastFindingRound + 1 }
 
-// dispositions renders the transcribed outcomes as the daemon's records. The
-// remediation and adjudication bindings are synthetic: GitHub review had no
-// remediation invocation and no adjudicator, and a valid record needs one or
-// the other.
 func (f driftReplayFixture) dispositions(t *testing.T) []domain.ReviewDispositionRecord {
 	t.Helper()
 	seen := make(map[domain.FindingID]bool, len(f.History.Findings))
@@ -250,10 +218,6 @@ func (f driftReplayFixture) auditInput(t *testing.T) inference.DriftAuditorInput
 	}
 }
 
-// driftReplayPolicy is the policy the replay asks the route gate about:
-// drift_audit_route auto at the recorded medium threshold. These pull requests
-// never ran under a round limit, so the limit sits one round past the audited
-// one and is never what parks a verdict.
 func driftReplayPolicy(auditedRound int) store.ReviewConvergencePolicy {
 	return store.ReviewConvergencePolicy{
 		Digest:                          domain.Digest(contentaddr.Sum([]byte("drift replay: drift_audit_route=auto"))),
@@ -267,7 +231,6 @@ func (f driftReplayFixture) routeInput(t *testing.T, audit domain.DriftAudit) st
 	t.Helper()
 	input := store.DriftRouteInput{
 		Audit: audit,
-		// The audited round reported nothing, so its batch is empty.
 		Record: domain.ReviewRecord{
 			RunID: f.runID(), Round: f.auditedRound(),
 			BaseSHA: f.Manifest.BaseSHA, HeadSHA: f.Manifest.HeadSHA,
@@ -287,8 +250,6 @@ func (f driftReplayFixture) routeInput(t *testing.T, audit domain.DriftAudit) st
 	return input
 }
 
-// driftReplayClient builds an inference client around the real drift-auditor
-// site, with the advisory sizing the daemon composes.
 func driftReplayClient(t *testing.T, roles fake.Roles, now func() time.Time) *inference.Client {
 	t.Helper()
 	dir := t.TempDir()
@@ -331,8 +292,6 @@ type driftReplayPRSummary struct {
 	Auto            bool                          `json:"auto"`
 }
 
-// driftReplayAgreement pools the owner's marks across the replayed pull
-// requests. The agreement rate is Accurate over Accurate plus Inaccurate.
 type driftReplayAgreement struct {
 	Accurate      int `json:"accurate"`
 	Inaccurate    int `json:"inaccurate"`
@@ -346,8 +305,6 @@ type driftReplaySummary struct {
 	Agreement       driftReplayAgreement   `json:"agreement"`
 }
 
-// summarize joins the audit, the gate's answer, and the owner's judgment. It
-// fails unless the owner marked exactly the reversals the audit proposed.
 func (f driftReplayFixture) summarize(
 	t *testing.T, audit domain.DriftAudit, gate store.DriftRouteGate, inputBytes int,
 ) driftReplayPRSummary {
@@ -402,8 +359,6 @@ func (f driftReplayFixture) summarize(
 func (a *driftReplayAgreement) add(summary driftReplayPRSummary) {
 	a.Missed += len(summary.Missed)
 	for _, reversal := range summary.Reversals {
-		// The switch dispatches on the assessment, so it omits default; summarize
-		// already refused a value outside the set.
 		switch reversal.Assessment {
 		case domain.ClassifierAssessmentAccurate:
 			a.Accurate++
@@ -415,10 +370,6 @@ func (a *driftReplayAgreement) add(summary driftReplayPRSummary) {
 	}
 }
 
-// TestDriftReplay replays each recorded live answer through the real site and
-// the real route gate. The site re-runs its size limit, schema check, and
-// citation check on the real input, and the golden pins the verdicts, the
-// gate's answers under drift_audit_route auto, and the owner's marks.
 func TestDriftReplay(t *testing.T) {
 	fixtures := loadDriftReplayFixtures(t)
 	if len(fixtures) == 0 {

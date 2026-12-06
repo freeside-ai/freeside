@@ -17,9 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// submittedTaskLines reads the lines and creation time of the task a CLI
-// submission created. It opens and closes the store per read so the next
-// submission opens it alone.
 func submittedTaskLines(t *testing.T, dbPath string, result submitResult) ([]domain.TaskLine, domain.Task) {
 	t.Helper()
 	ctx := t.Context()
@@ -45,10 +42,6 @@ func submittedTaskLines(t *testing.T, dbPath string, result submitResult) ([]dom
 	return lines, task
 }
 
-// lineLessFingerprint is the fingerprint a CLI submission that declared
-// smallestWorkUnit was digested over before the task-lines field existed.
-// It hashes the -policy file's policy digest (the request identity's policy),
-// not the layer-overlaid stored policy digest.
 func lineLessFingerprint(t *testing.T, project domain.ProjectID, policyPath string, result submitResult) []byte {
 	t.Helper()
 	policyFile, err := readSubmissionFile(policyPath)
@@ -97,9 +90,6 @@ func recordedRequestDigest(t *testing.T, dbPath, submissionID string) domain.Dig
 	return recordedManualSubmission(t, dbPath, submissionID).RequestDigest
 }
 
-// TestSubmitCommandRecordsTaskLines covers the CLI's --task-line path: the
-// submission that creates the task records its lines once, and no replay,
-// reordered repeat, or manual retry appends a second version.
 func TestSubmitCommandRecordsTaskLines(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -131,14 +121,10 @@ func TestSubmitCommandRecordsTaskLines(t *testing.T) {
 	if want := map[domain.RoleName]string{domain.RoleReviewer: "codex", domain.RoleImplementer: "claude-b"}; !reflect.DeepEqual(agents, want) {
 		t.Fatalf("recorded lines = %v, want %v", agents, want)
 	}
-	// The submission record holds the lines in canonical role order.
 	if got, want := recordedManualSubmission(t, cfg.DBPath, cfg.SubmissionID).TaskLines,
 		([]domain.TaskLineChoice{implementer, reviewer}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("submission lines = %+v, want %+v", got, want)
 	}
-	// The fingerprint covers the lines in canonical role order under their
-	// wire names; a change to either strands every recorded submission that
-	// carries a line.
 	lineLess := lineLessFingerprint(t, cfg.ProjectID, policyPath, first)
 	pinned := string(lineLess[:len(lineLess)-1]) +
 		`,"TaskLines":[{"role":"implementer","agent":"claude-b"},{"role":"reviewer","agent":"codex"}]}`
@@ -165,8 +151,6 @@ func TestSubmitCommandRecordsTaskLines(t *testing.T) {
 		}
 	}
 
-	// The same identity with another choice is refused, by the saved journal
-	// and, once that is gone, by the recorded submission's fingerprint.
 	changed := cfg
 	changed.TaskLines = []domain.TaskLineChoice{reviewer, {Role: domain.RoleImplementer, Agent: "codex"}}
 	none := cfg
@@ -183,7 +167,6 @@ func TestSubmitCommandRecordsTaskLines(t *testing.T) {
 		if _, err := runSubmitCommand(ctx, other); !errors.Is(err, store.ErrImmutableConflict) {
 			t.Fatalf("%s against the record: error = %v, want ErrImmutableConflict", name, err)
 		}
-		// Each refused attempt saved its own journal; clear it for the next.
 		if err := os.Remove(submissionJournalPath(cfg.DBPath, cfg.SubmissionID)); err != nil {
 			t.Fatal(err)
 		}
@@ -193,10 +176,6 @@ func TestSubmitCommandRecordsTaskLines(t *testing.T) {
 	}
 }
 
-// TestSubmitFingerprintWithoutLinesIsUnchanged pins the recorded request
-// digest of a line-less CLI submission to the fingerprint taken before the
-// task-lines field existed. A recorded submission replays only while a retry
-// reproduces that digest.
 func TestSubmitFingerprintWithoutLinesIsUnchanged(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -256,8 +235,6 @@ func TestSubmitCommandRefusesBadTaskLines(t *testing.T) {
 			t.Fatalf("%s: error = %v, want %v", name, err, tc.want)
 		}
 	}
-	// A refused set saves no journal and creates no database, so the identity
-	// is still free for a corrected request.
 	if _, err := os.Stat(submissionJournalPath(base.DBPath, base.SubmissionID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("journal after refused lines: %v, want absent", err)
 	}
@@ -303,10 +280,6 @@ func TestTaskLineFlag(t *testing.T) {
 	}
 }
 
-// TestValidateSubmitApplyChecksTaskLines covers the daemon side of the
-// control socket: a prepared request's lines are validated again, must be in
-// the canonical order the fingerprint digests, and never ride a legacy
-// lookup.
 func TestValidateSubmitApplyChecksTaskLines(t *testing.T) {
 	t.Parallel()
 	reviewer := domain.TaskLineChoice{Role: domain.RoleReviewer, Agent: "codex"}
@@ -323,11 +296,6 @@ func TestValidateSubmitApplyChecksTaskLines(t *testing.T) {
 	}
 }
 
-// TestSubmitCommandTaskLinesHoldAtAdmission reads the lines a real
-// submission records the way admission does. Admission honors a line only
-// when it holds against the submission that set it, so a line this command
-// writes must pass that check from the specification run on, which runs
-// before the implementation run the submission names is stored.
 func TestSubmitCommandTaskLinesHoldAtAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -358,7 +326,6 @@ func TestSubmitCommandTaskLinesHoldAtAdmission(t *testing.T) {
 					t.Fatalf("%s line at admission = %+v, %t, %v; want agent %q", want.Role, line, found, err, want.Agent)
 				}
 			}
-			// A role the submission named no line for stays on the lineup.
 			if _, found, err := engine.RunTaskLine(ctx, tx, agenttree.Tree{}, runID, domain.RoleImplementer); err != nil || found {
 				t.Fatalf("implementer line at admission = %t, %v; want none", found, err)
 			}
@@ -377,7 +344,6 @@ func TestSubmitCommandTaskLinesHoldAtAdmission(t *testing.T) {
 	}
 	check(result.SpecificationRunID)
 
-	// The implementation run, once stored, reads the same lines.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		specification, err := tx.GetRun(ctx, result.SpecificationRunID)
 		if err != nil {

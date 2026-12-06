@@ -42,8 +42,6 @@ func TestAdapterConformanceValidate(t *testing.T) {
 			c.ProvedCapabilities = domain.LaunchCapabilitySet{"telepathy"}
 		}, domain.ErrInvalidLaunchCapability},
 		{
-			// A failed pass proves nothing; letting it keep capabilities
-			// would let a broken adapter keep admitting.
 			"capabilities on a failed pass",
 			func(c *domain.AdapterConformance) { c.Outcome = domain.ConformanceFailed },
 			domain.ErrConformanceCapabilitiesWithoutPass,
@@ -61,9 +59,6 @@ func TestAdapterConformanceValidate(t *testing.T) {
 	}
 }
 
-// TestValidateAdapterLaunchCoverage is the acceptance fixture: a launch whose
-// required capabilities exceed the record's proved set fails admission with a
-// typed error.
 func TestValidateAdapterLaunchCoverage(t *testing.T) {
 	record := adapterConformanceRecord(t)
 	adapter := adapterFragment(t)
@@ -118,9 +113,6 @@ func agentBinding() domain.AdmissionAgentBinding {
 	}
 }
 
-// codexInstructionInput is the shared admission input with its stage inputs
-// rebuilt to carry the explicit codex vendor-instruction binding every
-// agent-bound (v4) admission must record.
 func codexInstructionInput(t *testing.T) domain.ExecutionAdmissionInput {
 	t.Helper()
 	return vendorInstructionInput(t, domain.AgentVendorCodex)
@@ -193,8 +185,6 @@ func TestAdmissionAgentBindingValidate(t *testing.T) {
 		{"harness_default recorded as a sent effort", func(b *domain.AdmissionAgentBinding) {
 			b.RequestedEffort, b.NativeEffort = domain.EffortHarnessDefault, "high"
 		}, domain.ErrInvalidEffortLevel},
-		// The valid case above carries no source: a binding admitted before
-		// the field existed must keep validating.
 		{"lineup source", func(b *domain.AdmissionAgentBinding) {
 			b.SelectionSource = domain.AgentSelectionSourceLineup
 		}, nil},
@@ -219,8 +209,6 @@ func TestAdmissionAgentBindingValidate(t *testing.T) {
 		{"unknown source", func(b *domain.AdmissionAgentBinding) {
 			b.SelectionSource = "intake"
 		}, domain.ErrInvalidAgentSelectionSource},
-		// The valid case above carries no selection either: a binding
-		// admitted before the selection existed must keep validating.
 		{"a whole selection", func(b *domain.AdmissionAgentBinding) {
 			b.SelectionDigest, b.SelectionModelID, b.SelectionEffort = otherSelectionDigest, "gpt-5.6-sol", "xhigh"
 		}, nil},
@@ -236,8 +224,6 @@ func TestAdmissionAgentBindingValidate(t *testing.T) {
 		{"a selection digest that is a name", func(b *domain.AdmissionAgentBinding) {
 			b.SelectionDigest, b.SelectionModelID, b.SelectionEffort = "sol-xhigh", "gpt-5.6-sol", "xhigh"
 		}, domain.ErrInvalidDigest},
-		// Admitted under a selection, the agent digest is the selection's,
-		// and neither an offer's pricing nor a Freeside effort level rides it.
 		{"admitted under a selection", func(b *domain.AdmissionAgentBinding) {
 			selectionAdmitted(b)
 		}, nil},
@@ -265,13 +251,8 @@ func TestAdmissionAgentBindingValidate(t *testing.T) {
 	}
 }
 
-// otherSelectionDigest is a selection digest that is not agentBinding's
-// agent digest, so the binding reads as admitted under an agent.
 const otherSelectionDigest domain.Digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
-// selectionAdmitted turns agentBinding into a binding admitted under a
-// selection: the agent digest is the selection digest, with a native effort
-// and no requested level or pricing revision.
 func selectionAdmitted(b *domain.AdmissionAgentBinding) {
 	b.SelectionDigest, b.SelectionModelID, b.SelectionEffort = manifestDigest, "gpt-5.6-sol", "xhigh"
 	b.AgentDigest = manifestDigest
@@ -279,10 +260,6 @@ func selectionAdmitted(b *domain.AdmissionAgentBinding) {
 	b.RouteModelID, b.NativeEffort = "gpt-5.6-sol", "xhigh"
 }
 
-// TestAdmissionAgentEncoding pins the v4 encoding: an agent-bound admission
-// round-trips under a new identity, a legacy admission's identity is
-// untouched by the field's existence, and the versioned canonical encodings
-// stay distinct.
 func TestAdmissionAgentEncoding(t *testing.T) {
 	legacy := mustAdmission(t, admissionInput())
 
@@ -312,9 +289,6 @@ func TestAdmissionAgentEncoding(t *testing.T) {
 		t.Fatalf("round-trip lost the binding: %+v", decoded.AgentBinding)
 	}
 
-	// The legacy encoding is untouched: a body written before the field
-	// existed decodes to the same identity it was written with (the permanent
-	// legacy reader's substrate).
 	legacyBody, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -330,8 +304,6 @@ func TestAdmissionAgentEncoding(t *testing.T) {
 		t.Fatal("legacy identity moved")
 	}
 
-	// Canonicalization: an unsorted egress list converges on the same body
-	// and identity.
 	shuffled := codexInstructionInput(t)
 	shuffledBinding := agentBinding()
 	shuffledBinding.EffectiveEgress = []string{"chatgpt.com", "chatgpt.com"}
@@ -344,9 +316,6 @@ func TestAdmissionAgentEncoding(t *testing.T) {
 
 func TestAdmissionAgentBindingCrossChecks(t *testing.T) {
 	t.Run("agent binding requires instruction provenance", func(t *testing.T) {
-		// Both provenance-less shapes are valid history for a legacy
-		// admission and incoherent for a newly written v4 one: absent stage
-		// inputs, and a pre-v2 snapshot with no vendor-instruction claim.
 		for name, mutate := range map[string]func(*domain.ExecutionAdmissionInput){
 			"nil stage inputs": func(in *domain.ExecutionAdmissionInput) {
 				in.StageInputs = nil
@@ -376,10 +345,6 @@ func TestAdmissionAgentBindingCrossChecks(t *testing.T) {
 	})
 }
 
-// selectionClosure builds one coherent selection-admitted closure around the
-// shared agent resolution's enrollment, adapter, and route: the selection
-// resolved under the bridge (no catalog), the stage's launch, and a v4
-// admission whose binding names the selection as its agent digest.
 func selectionClosure(t *testing.T) (
 	domain.ExecutionAdmission, domain.AgentSelection, domain.AdapterFragment, domain.RouteFragment,
 	domain.LaunchSpec, domain.ClientEnrollment, domain.EnrollmentGeneration, domain.AuthIdentity,
@@ -422,10 +387,6 @@ func selectionClosure(t *testing.T) (
 		resolution.Enrollment, generationEntry, resolution.Identity
 }
 
-// TestValidateAdmissionSelectionDerivations pins the recheck of a binding
-// admitted under a selection: every recorded field must be what the
-// selection's closure derives, and a binding admitted under an agent never
-// passes as one admitted under a selection.
 func TestValidateAdmissionSelectionDerivations(t *testing.T) {
 	admission, selection, adapter, route, launch, enrollment, generationEntry, identity := selectionClosure(t)
 	if err := domain.ValidateAdmissionSelectionDerivations(

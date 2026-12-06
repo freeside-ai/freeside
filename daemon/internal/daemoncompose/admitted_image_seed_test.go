@@ -45,8 +45,6 @@ func readSeededPointer(t *testing.T, st *store.Store, repositoryID int64) (domai
 	return pointer, found
 }
 
-// The configured agent image seeds a repository's pointer only when it has
-// none; once a pointer exists, a start with another configured image keeps it.
 func TestSeedAdmittedImagePointerSeedsOnlyWhenAbsent(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})

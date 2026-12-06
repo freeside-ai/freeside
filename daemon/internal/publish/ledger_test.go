@@ -10,13 +10,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// memoryLedger is the in-memory IntentLedger fake: a map of committed
-// intents plus injectable failure, mirroring the store outbox's
-// insert-or-converge contract.
 type memoryLedger struct {
 	rows  map[string][]byte
 	kinds map[string]string
-	keys  []string // insertion order, for before-dispatch assertions
+	keys  []string
 	err   error
 }
 
@@ -24,9 +21,6 @@ func newMemoryLedger() *memoryLedger {
 	return &memoryLedger{rows: map[string][]byte{}, kinds: map[string]string{}}
 }
 
-// Record ignores nothing it is given: an in-memory ledger cannot see the
-// reservation namespace, so per the port contract it refuses a claim rather
-// than writing past a reservation it never checked.
 func (l *memoryLedger) Record(_ context.Context, key, kind string, payload []byte, claim *publish.Reservation) ([]byte, bool, error) {
 	if claim != nil {
 		return nil, false, errors.New("memory ledger cannot honour an invocation reservation")
@@ -57,9 +51,6 @@ func fixtureIntent() publish.Intent {
 	}
 }
 
-// TestIntentGolden pins the encoded ledger payload: the outbox row
-// outlives any single daemon build, so a recovery scan after an
-// upgrade must decode what an older build recorded.
 func TestIntentGolden(t *testing.T) {
 	t.Parallel()
 	payload, err := fixtureIntent().Encode()
@@ -69,8 +60,6 @@ func TestIntentGolden(t *testing.T) {
 	golden.Assert(t, "publication-intent", append(payload, '\n'))
 }
 
-// TestIntentRoundTrip: Encode then DecodeIntent returns the same
-// intent.
 func TestIntentRoundTrip(t *testing.T) {
 	t.Parallel()
 	payload, err := fixtureIntent().Encode()
@@ -86,9 +75,6 @@ func TestIntentRoundTrip(t *testing.T) {
 	}
 }
 
-// TestIntentValidation: a malformed intent neither encodes nor
-// decodes; a decoded outbox row is a reconstructed value, so decode
-// re-validates rather than trusting it.
 func TestIntentValidation(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(*publish.Intent){
@@ -120,8 +106,6 @@ func TestIntentValidation(t *testing.T) {
 	if _, err := publish.DecodeIntent([]byte(`not json`)); err == nil {
 		t.Error("DecodeIntent accepted non-JSON, want error")
 	}
-	// Unknown fields fail closed: a payload this build cannot fully
-	// interpret must not drive convergence.
 	payload, err := fixtureIntent().Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -130,9 +114,6 @@ func TestIntentValidation(t *testing.T) {
 	if _, err := publish.DecodeIntent([]byte(widened)); err == nil {
 		t.Error("DecodeIntent accepted an unknown field, want error")
 	}
-	// Trailing data fails closed the same way: a valid intent followed
-	// by anything else is a payload this package cannot fully
-	// interpret, so it must not drive convergence.
 	for name, trailer := range map[string]string{
 		"second JSON value": ` {"other":true}`,
 		"garbage":           `garbage`,
@@ -143,8 +124,6 @@ func TestIntentValidation(t *testing.T) {
 	}
 }
 
-// TestIntentKey pins the key shape and its fail-fast checks: an empty
-// component would compose a key that can collide across invocations.
 func TestIntentKey(t *testing.T) {
 	t.Parallel()
 	key, err := publish.IntentKey("inv-0001", publish.IntentKindPublication)
@@ -162,9 +141,6 @@ func TestIntentKey(t *testing.T) {
 	}
 }
 
-// TestMemoryLedgerConverges: the fake honors the port contract its
-// consumers rely on — a second Record under the same key returns the
-// original payload, not the new one.
 func TestMemoryLedgerConverges(t *testing.T) {
 	t.Parallel()
 	l := newMemoryLedger()
@@ -178,7 +154,6 @@ func TestMemoryLedgerConverges(t *testing.T) {
 	}
 }
 
-// memoryLedger must satisfy the port it fakes.
 var _ publish.IntentLedger = (*memoryLedger)(nil)
 
 func TestValidateIntentDispositionHistoryRefusesHistoryTheCandidateLacks(t *testing.T) {

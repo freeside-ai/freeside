@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// bootLogKilling is the real memory-limit boot log fixture, retargeted at the
-// named container: the kernel names the killed cgroup by container id.
 func bootLogKilling(t *testing.T, id string) []byte {
 	t.Helper()
 	return bytes.ReplaceAll(readBootLogFixture(t, "boot-log-memory-limit-kill.txt"),
@@ -77,9 +75,6 @@ func TestHandoffNamesAWriterKilledAtItsMemoryLimit(t *testing.T) {
 	if limit.Class != LaunchWriter || limit.Size != hs.Size {
 		t.Fatalf("named %s at %s, want writer at %s", limit.Class, limit.Size, hs.Size)
 	}
-	// The journal carries the kill, amended before the delete erases the
-	// boot log, so a crash at any point before the result commits still
-	// recovers it.
 	if rec := j.snapshot(hs.RunID); rec == nil || !rec.WriterMemoryLimitKill {
 		t.Fatalf("journal record = %+v, want the kill amended", rec)
 	}
@@ -106,7 +101,6 @@ func TestHandoffDoesNotNameAnOrdinaryWriterFailure(t *testing.T) {
 	hs := markerWriterSpec(fx, "137")
 	fx.rt.writerStatus = 137
 	names := namesFor(hs.RunID)
-	// A host SIGKILL also exits 137 and leaves no memcg report.
 	fx.rt.bootLogs = map[string][]byte{names.Agent: readBootLogFixture(t, "boot-log-sigkill.txt")}
 
 	_, err := fx.runSpec(t, hs)
@@ -125,8 +119,6 @@ func TestHandoffRecordsAKillTheWriterSurvived(t *testing.T) {
 	fx.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	hs := testHandoffSpec()
 	names := namesFor(hs.RunID)
-	// A build child killed at the limit while the agent carried on to a
-	// clean finish: the launch succeeds and its record keeps the kill.
 	fx.rt.bootLogs = map[string][]byte{names.Agent: bootLogKilling(t, names.Agent)}
 	if _, err := fx.runSpec(t, hs); err != nil {
 		t.Fatalf("Handoff = %v, want success", err)
@@ -168,7 +160,6 @@ func TestHandoffRecordsAnUnreadBootLogWhenTheWriterNeverStops(t *testing.T) {
 	if _, err := fx.runSpec(t, hs); err == nil {
 		t.Fatal("Handoff succeeded with a writer that never started")
 	}
-	// The record must say the kill question went unanswered, not "no".
 	if !strings.Contains(logs.String(), "boot_log_error=") || !strings.Contains(logs.String(), "ended=failed") {
 		t.Fatalf("launch record does not report the unread boot log:\n%s", logs.String())
 	}
@@ -209,10 +200,6 @@ func TestHandoffRefusesAnUnsizedSpec(t *testing.T) {
 	}
 }
 
-// TestRecoverEndsARecordJournaledBeforeSizes pins that a record whose
-// digest bound a spec without Class and Size, the encoding before launch
-// sizes were declared, never resumes as the current shape (#3326): its
-// digest no longer matches, so recovery ends it as a loss (#385).
 func TestRecoverEndsARecordJournaledBeforeSizes(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -235,8 +222,6 @@ func TestRecoverEndsARecordJournaledAtAnotherSize(t *testing.T) {
 	wantUnmatchedSpecLoss(t, fx, hs)
 }
 
-// wantUnmatchedSpecLoss recovers hs against a record journalled for another
-// spec and asserts the mismatch ended it as a committed loss.
 func wantUnmatchedSpecLoss(t *testing.T, fx *recoveryFixture, hs HandoffSpec) {
 	t.Helper()
 	res, err := fx.recover(t, hs.RunID, hs)
@@ -259,8 +244,6 @@ func TestCodexReviewKilledAtItsMemoryLimitFailsAsConfiguration(t *testing.T) {
 	}{
 		{"nonzero exit", "137", "partial transcript\n", true, domain.ReviewFailureConfiguration, ""},
 		{"missing status", "", "partial transcript\n", false, domain.ReviewFailureConfiguration, ""},
-		// A failure the provider reported keeps its class and leads the
-		// message; the kill is still named.
 		{
 			"provider quota", "1", `{"type":"turn.failed","error":{"message":"rate limit reached"}}` + "\n", true,
 			domain.ReviewFailureQuota, "rate limit reached",
@@ -355,7 +338,6 @@ func TestProjectImageRoomDeclaresItsSizeAndNamesAMemoryLimitKill(t *testing.T) {
 				nil, verify.DefaultMaxRoomOutputBytes, size,
 			)
 			room.logger = slog.New(slog.NewTextHandler(&logs, nil))
-			// The runner names its containers verification-1, verification-2.
 			runtime.bootLogs = map[string][]byte{"verification-2": tc.bootLog(t, "verification-2")}
 
 			result, err := room.Run(t.Context(), t.TempDir(), []string{"verify"})
@@ -386,10 +368,6 @@ func TestProjectImageRoomDeclaresItsSizeAndNamesAMemoryLimitKill(t *testing.T) {
 	}
 }
 
-// The engine's disposition matches the kill on the error verify.Verify
-// returns, so the room's MemoryLimitError must survive the verifier's
-// wrapping: a recipe command whose container the guest kernel killed at the
-// limit reaches the caller as the kill, not as a failed step (#1617).
 func TestVerifyReturnsTheRoomsMemoryLimitKill(t *testing.T) {
 	t.Parallel()
 	size := DefaultLaunchSize(LaunchVerification)
@@ -415,9 +393,6 @@ func TestVerifyReturnsTheRoomsMemoryLimitKill(t *testing.T) {
 	}
 }
 
-// verificationCandidateRepo builds a checkout at a base commit with a
-// candidate commit on top, as the importer leaves it, under a git
-// environment that inherits nothing but PATH.
 func verificationCandidateRepo(t *testing.T) (dir, base, head string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -455,8 +430,6 @@ func verificationCandidateRepo(t *testing.T) (dir, base, head string) {
 	return dir, base, head
 }
 
-// A production room is always bound to verification ownership, whose finish
-// cancels the command context before the boot log is read.
 func TestBoundProjectImageRoomNamesAMemoryLimitKill(t *testing.T) {
 	t.Parallel()
 	size := DefaultLaunchSize(LaunchVerification)
@@ -482,8 +455,6 @@ func TestBoundProjectImageRoomNamesAMemoryLimitKill(t *testing.T) {
 	}
 }
 
-// A helper runs no child whose kill its launch could survive, so a kill fails
-// the launch as that failure even though the fake's helpers exit cleanly.
 func TestHandoffFailsWhenAHelperIsKilledAtItsMemoryLimit(t *testing.T) {
 	t.Parallel()
 	for _, helper := range []string{"instruction seeder", "exporter"} {
@@ -513,7 +484,6 @@ func TestHandoffFailsWhenAHelperIsKilledAtItsMemoryLimit(t *testing.T) {
 func TestReviewHelperKillClassifiesAsConfiguration(t *testing.T) {
 	t.Parallel()
 	killed := &MemoryLimitError{Class: LaunchReview, Size: DefaultLaunchSize(LaunchReview), Cause: errors.New("helper x")}
-	// A kill never softens a contradiction joined to it.
 	joined := errors.Join(killed, failf(CheckTeardown, "observer cleanup"))
 	for name, classify := range map[string]func(error) domain.ReviewFailureClass{
 		"launch": classifyCodexLaunchFailure, "observation": classifyCodexObservationFailure,
@@ -530,8 +500,6 @@ func TestReviewHelperKillClassifiesAsConfiguration(t *testing.T) {
 func TestReviewLaunchFailsWhenAHelperIsKilledAtItsMemoryLimit(t *testing.T) {
 	t.Parallel()
 	id := domain.InvocationID("review-memory-limit")
-	// The workspace seed's observer, a review observer, and the snapshot
-	// seeder stop at three distinct helper sites.
 	for _, helper := range []string{
 		"freeside-handoff-review-memory-limit-observer",
 		"freeside-review-review-memory-limit-ws-obs",
@@ -561,7 +529,6 @@ func TestReviewLaunchFailsWhenAHelperIsKilledAtItsMemoryLimit(t *testing.T) {
 				!errors.Is(err, ErrMemoryLimit) || !strings.Contains(err.Error(), helper) {
 				t.Fatalf("RequestReview = %v, want a configuration failure naming %s", err, helper)
 			}
-			// The attempt never reaches collection, so the launch records it.
 			for _, want := range []string{"class=review", "ended=memory_limit", "memory_limit_kill=true"} {
 				if !strings.Contains(logs.String(), want) {
 					t.Errorf("launch record lacks %q:\n%s", want, logs.String())
@@ -571,8 +538,6 @@ func TestReviewLaunchFailsWhenAHelperIsKilledAtItsMemoryLimit(t *testing.T) {
 	}
 }
 
-// A runner that cannot prove its process gone still ran a container the
-// runtime identified, so that launch is recorded and a kill is still named.
 func TestProjectImageRoomRecordsALaunchWhoseRunnerFailed(t *testing.T) {
 	t.Parallel()
 	for _, killed := range []bool{false, true} {

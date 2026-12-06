@@ -81,8 +81,6 @@ func pinnedRunner(t *testing.T, gitPath, dir string) *Runner {
 	return runner
 }
 
-// fakeRunner is a runner whose git is a script, pinned by hand to sha1 so
-// the script needs to speak only the batch protocol.
 func fakeRunner(t *testing.T, script string) *Runner {
 	t.Helper()
 	scratch := t.TempDir()
@@ -96,8 +94,6 @@ func fakeRunner(t *testing.T, script string) *Runner {
 	return runner
 }
 
-// requireStopped proves no process the reader started outlives it: each
-// was waited on and its whole process group, descendants included, is gone.
 func requireStopped(t *testing.T, o *ObjectReader) {
 	t.Helper()
 	for _, p := range []*batchProcess{o.check, o.content} {
@@ -110,8 +106,6 @@ func requireStopped(t *testing.T, o *ObjectReader) {
 	}
 }
 
-// requireFailed checks the reader's error carries the runner's class, then
-// that the reader stays failed and left no process behind.
 func requireFailed(t *testing.T, o *ObjectReader, err error, want error) {
 	t.Helper()
 	if !errors.Is(err, errTestClass) || (want != nil && !errors.Is(err, want)) {
@@ -191,8 +185,6 @@ func TestObjectReaderMissingObjectFails(t *testing.T) {
 	}
 }
 
-// Every refused ID is refused before the reader starts git, so no request
-// reaches a process.
 func TestObjectReaderRefusesNonHexIDs(t *testing.T) {
 	repo := newObjectRepo(t)
 	for name, id := range map[string]string{
@@ -232,8 +224,6 @@ func TestObjectReaderRefusesAnUnpinnedRunner(t *testing.T) {
 	requireFailed(t, o, err, nil)
 }
 
-// A size check never makes git stream the object, and content larger than
-// the caller's cap streams through a bounded buffer rather than being held.
 func TestObjectReaderStreamsALargeBlob(t *testing.T) {
 	repo := newObjectRepo(t)
 	ctx := t.Context()
@@ -261,7 +251,6 @@ func TestObjectReaderStreamsALargeBlob(t *testing.T) {
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > largeBlobSize/8 {
 		t.Fatalf("streaming %d bytes allocated %d", repo.largeSize, allocated)
 	}
-	// The stream stays aligned after a full drain.
 	if _, body, err = o.Open(ctx, repo.blob); err != nil {
 		t.Fatal(err)
 	}
@@ -269,8 +258,6 @@ func TestObjectReaderStreamsALargeBlob(t *testing.T) {
 		t.Fatalf("next object = %q, %v", content, err)
 	}
 
-	// A caller that stops at its cap leaves content unread, and the next
-	// call fails rather than reading the rest as a header.
 	_, body, err = o.Open(ctx, repo.large)
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +270,6 @@ func TestObjectReaderStreamsALargeBlob(t *testing.T) {
 	requireFailed(t, o, err, nil)
 }
 
-// countingGit wraps the real git and logs each invocation's arguments.
 func countingGit(t *testing.T) (string, func() []string) {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
@@ -344,11 +330,6 @@ func TestObjectReaderStartsOneProcessPerMode(t *testing.T) {
 	}
 }
 
-// Each fake git breaks the protocol a different way. A fake that must stay
-// alive execs sleep rather than forking it: on macOS a child forked while
-// the group kill lands can escape it, and an orphaned child lingers as a
-// zombie that keeps the group probe from proving absence. Real cat-file
-// forks nothing; procbound's own tests cover the group kill.
 func TestObjectReaderFailsClosedOnBrokenResponses(t *testing.T) {
 	const id = "1111111111111111111111111111111111111111"
 	const other = "2222222222222222222222222222222222222222"
@@ -382,7 +363,6 @@ func TestObjectReaderFailsClosedOnBrokenResponses(t *testing.T) {
 	}
 }
 
-// A git that answers the first request and exits during the second.
 func TestObjectReaderFailsWhenGitExitsMidStream(t *testing.T) {
 	const id = "1111111111111111111111111111111111111111"
 	o := fakeRunner(t, "read id; printf '%s blob 3\\nabc\\n' \"$id\"; read id; exit 0\n").Objects(t.Context())
@@ -397,9 +377,6 @@ func TestObjectReaderFailsWhenGitExitsMidStream(t *testing.T) {
 	requireFailed(t, o, err, io.ErrUnexpectedEOF)
 }
 
-// hangingGit answers nothing after signalling, through a FIFO, that the
-// request arrived, so a test can cancel exactly while a call waits on git.
-// prefix is what git writes before it hangs.
 func hangingGit(t *testing.T, prefix string) (*Runner, <-chan struct{}) {
 	t.Helper()
 	fifo := filepath.Join(t.TempDir(), "request-read")
@@ -446,9 +423,6 @@ func TestObjectReaderCancellation(t *testing.T) {
 		_, err := o.Info(t.Context(), id)
 		requireFailed(t, o, err, context.Canceled)
 	})
-	// git has answered in full, so only the cancellation check after the
-	// read can fail the call; the content and delimiter arrive in one
-	// write, so the delimiter is already buffered when the context ends.
 	t.Run("call context after git answered", func(t *testing.T) {
 		o := fakeRunner(t, "read id; printf '%s blob 3\\nabc\\n' \"$id\"; exec sleep 600\n").Objects(t.Context())
 		ctx, cancel := context.WithCancel(t.Context())

@@ -33,11 +33,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// The usage read calls the CLI's self-refreshing authentication path, which
-// refreshes once expiry is five minutes away or less (upstream
-// CHATGPT_ACCESS_TOKEN_REFRESH_WINDOW_MINUTES). A collection launch must stay
-// outside that window for its whole bounded invocation, with room for the
-// host and guest clocks to disagree.
 const (
 	codexUsageRefreshWindow      = 5 * time.Minute
 	codexUsageInvocationDeadline = 60 * time.Second
@@ -48,9 +43,6 @@ const (
 	codexUsageTurnRoute = "POST /backend-api/codex/responses"
 )
 
-// codexUsageLaunchGate decides whether a production-shaped collection may
-// launch. A missing expiry defers exactly like a short one, so the caller
-// never starts the app-server to find out.
 func codexUsageLaunchGate(expiry *time.Time, now time.Time) (bool, time.Duration) {
 	if expiry == nil || expiry.IsZero() {
 		return false, 0
@@ -89,8 +81,6 @@ func TestCodexUsageLaunchGate(t *testing.T) {
 	}
 }
 
-// Only this closed vocabulary crosses the container boundary: field names,
-// JSON types, the plan enum, counts, and flags. No usage value does.
 type codexUsageCapture struct {
 	Version       string            `json:"version"`
 	Mode          string            `json:"mode"`
@@ -109,24 +99,18 @@ type codexUsageCapture struct {
 	InitSeconds   int               `json:"initSeconds"`
 	ReadSeconds   int               `json:"readSeconds"`
 	TotalSeconds  int               `json:"totalSeconds"`
-	// Container clock at session start minus host clock at the last gate
-	// check: launch latency plus clock offset, both spent from the skew
-	// allowance.
-	LaunchSeconds int  `json:"launchSeconds"`
-	RPCError      bool `json:"rpcError"`
-	Malformed     bool `json:"malformed"`
-	TimedOut      bool `json:"timedOut"`
-	Overflow      bool `json:"overflow"`
-	DriverFailed  bool `json:"driverFailed"`
-	AuthUnchanged bool `json:"authUnchanged"`
-	SymlinkSame   bool `json:"symlinkSame"`
-	AppendDenied  bool `json:"appendDenied"`
-	UnlinkDenied  bool `json:"unlinkDenied"`
+	LaunchSeconds int               `json:"launchSeconds"`
+	RPCError      bool              `json:"rpcError"`
+	Malformed     bool              `json:"malformed"`
+	TimedOut      bool              `json:"timedOut"`
+	Overflow      bool              `json:"overflow"`
+	DriverFailed  bool              `json:"driverFailed"`
+	AuthUnchanged bool              `json:"authUnchanged"`
+	SymlinkSame   bool              `json:"symlinkSame"`
+	AppendDenied  bool              `json:"appendDenied"`
+	UnlinkDenied  bool              `json:"unlinkDenied"`
 }
 
-// Gate is "admitted" or "deferred" for a real credential and "not_applied"
-// for the synthetic experiment. HostStore is "unchanged" or "changed" for a
-// real credential and "not_read" otherwise. A deferred launch has no capture.
 type codexUsageEvidence struct {
 	Case       string             `json:"case"`
 	Credential string             `json:"credential"`
@@ -164,9 +148,6 @@ var codexUsageSnapshotTypes = map[string]string{ //nolint:gosec // G101: respons
 	".individualLimit.resetsAt":         "integer",
 }
 
-// codexUsageFieldsValid mirrors testdata/codex_usage_sanitize.jq against the
-// upstream v2 schema at rust-v0.147.0. A notification carries one snapshot;
-// a read also carries the per-limit buckets and the reset-credit summary.
 func codexUsageFieldsValid(fields map[string]string, notification bool) bool {
 	reviewed := map[string]string{}
 	for suffix, types := range codexUsageSnapshotTypes {
@@ -238,14 +219,8 @@ func codexUsageLabelFailed(label string) bool {
 		strings.HasSuffix(label, " relay_failed") || strings.Contains(label, " upstream_transport_failed")
 }
 
-// codexUsageAnalyze returns pass, fail, probe_failed, event_not_observed, or
-// deferred. fail is a safety or support finding: a token-endpoint POST on a
-// launch that was meant to avoid one, a lost protection, or a provider that
-// refuses the access-only credential. probe_failed is a broken or incomplete
-// measurement and proves nothing either way.
 func codexUsageAnalyze(e codexUsageEvidence) string {
 	if e.Gate == "deferred" {
-		// The gate refused before any launch; anything observed contradicts that.
 		if e.Credential != "real" || e.Capture != nil || len(e.Requests) != 0 || e.Failures != 0 {
 			return "probe_failed"
 		}
@@ -277,8 +252,6 @@ func codexUsageAnalyze(e codexUsageEvidence) string {
 	if e.Case == "real_turn" {
 		wantMode = "turn"
 	}
-	// A launch that took longer than the skew allowance may have run inside
-	// the refresh window, so a refresh it shows says nothing about the gate.
 	skew := int(codexUsageSkewAllowance / time.Second)
 	if failures != e.Failures || !codexUsageCaptureValid(c) || c.Mode != wantMode ||
 		c.DriverFailed || c.Malformed || c.Overflow || !c.Initialized || c.LaunchSeconds > skew || c.LaunchSeconds < -skew {
@@ -288,23 +261,17 @@ func codexUsageAnalyze(e codexUsageEvidence) string {
 		return "fail"
 	}
 	if e.Case == "synthetic_near_expiry" {
-		// This case is the detector control: inside the refresh window the
-		// usage read must show the token-endpoint POST the gate schedules around.
 		if refresh && c.Answered {
 			return "pass"
 		}
 		return "probe_failed"
 	}
-	// A transport error prevents proving absence; it cannot erase a refresh
-	// that was decoded and blocked.
 	if refresh {
 		return "fail"
 	}
 	if real && refused && c.Answered && c.RPCError && failures == 0 {
 		return "fail"
 	}
-	// An answer the proxy did not carry came by a route this measurement
-	// cannot see.
 	if failures != 0 || c.TimedOut || !c.Answered || c.RPCError || !c.Usage || !slices.Contains(e.Requests, codexUsageReadRoute) {
 		return "probe_failed"
 	}
@@ -320,9 +287,6 @@ func codexUsageAnalyze(e codexUsageEvidence) string {
 	return "pass"
 }
 
-// codexUsageOverall needs every case. The synthetic cases prove only refresh
-// behavior, so without both real cases the result is never pass. A fail is a
-// positive finding, so an incomplete measurement elsewhere cannot hide it.
 func codexUsageOverall(verdicts map[string]string) string {
 	cases := []string{"synthetic_fresh", "synthetic_near_expiry", "real_idle", "real_turn"}
 	for _, verdict := range []string{"fail", "", "probe_failed", "deferred", "event_not_observed"} {
@@ -338,12 +302,6 @@ func codexUsageOverall(verdicts map[string]string) string {
 	return "pass"
 }
 
-// The CLI's only route out is this proxy on a host-only network. It
-// terminates TLS with an ephemeral test CA, forwards the reviewed usage read
-// (and, in turn mode, the inference call) to chatgpt.com with provider TLS
-// verified normally, and answers everything else 403 itself. Nothing is ever
-// forwarded to auth.openai.com. No header, body, query, or unreviewed path
-// is recorded.
 type codexUsageProxy struct {
 	mu          sync.Mutex
 	requests    []string
@@ -384,8 +342,6 @@ func newCodexUsageProxy(t *testing.T, turn bool, subnet string, transport http.R
 		t.Fatal(err)
 	}
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	// Rust's verifier rejects a CA used as a server leaf, so the root and the
-	// server certificate stay separate.
 	leaf := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "Freeside usage proxy"},
 		DNSNames: template.DNSNames, NotBefore: template.NotBefore, NotAfter: template.NotAfter,
@@ -429,11 +385,6 @@ func newCodexUsageProxy(t *testing.T, turn bool, subnet string, transport http.R
 	return p
 }
 
-// codexUsageRequestLabel names a request by a fixed string. Only an exact
-// reviewed route on chatgpt.com is forwarded, and its label is that route: a
-// query or an escaped path would forward something the label does not name.
-// A token-endpoint POST on either admitted host is a refresh and is never
-// forwarded.
 func codexUsageRequestLabel(connectHost string, turn bool, method string, target *url.URL) (string, bool) {
 	if label := codexAccountRequestLabel(method, target.Path); label == "blocked_refresh" {
 		return label, false
@@ -450,8 +401,6 @@ func (p *codexUsageProxy) record(label string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, label)
-	// A denied route is the intended policy, and an upstream status is the
-	// provider's answer. Only a broken exchange counts against the measurement.
 	if codexUsageLabelFailed(label) {
 		p.failures++
 	}
@@ -478,7 +427,6 @@ func (p *codexUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 		p.record("transport_failed")
 		return
 	}
-	// Register before hijacking removes this handler from Server.Close's wait.
 	p.wg.Add(1)
 	defer p.wg.Done()
 	conn, _, err := hijacker.Hijack()
@@ -496,12 +444,6 @@ func (p *codexUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{p.certificate}, MinVersion: tls.VersionTLS12})
-	// A peer that hangs up before sending a request transmitted none, but it
-	// may have meant to. On the auth host that request could have been a
-	// refresh, so the hang-up counts against the measurement. On chatgpt.com
-	// a lost request shows up as a failed read or turn instead. The pinned
-	// CLI abandons handshakes routinely; the hang-up arrives as a reset when
-	// the proxy's flight was still unread.
 	closed := func(label string) {
 		if r.Host == "auth.openai.com:443" {
 			label = "auth_" + label
@@ -516,13 +458,8 @@ func (p *codexUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// The forwarded body is delimited by connection close. Without a TLS
-	// close_notify the pinned Rust client discards it as truncated.
 	defer func() { _ = secure.Close() }()
 	reader := bufio.NewReader(secure)
-	// Prove zero HTTP bytes before accepting a shutdown EOF. ReadRequest can
-	// return EOF after consuming an unterminated first line; that is a broken
-	// measurement, not an idle connection.
 	if _, err := reader.Peek(1); errors.Is(err, io.EOF) {
 		closed("connection_closed")
 		return
@@ -542,7 +479,6 @@ func (p *codexUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), codexUsageInvocationDeadline)
 	defer cancel()
 	request = request.WithContext(ctx)
-	// The upstream authority is fixed here, never taken from the inner request.
 	request.URL.Scheme, request.URL.Host = "https", "chatgpt.com"
 	request.Host, request.RequestURI = "chatgpt.com", ""
 	request.Header.Del("Proxy-Authorization")
@@ -565,8 +501,6 @@ func (p *codexUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 	if response.StatusCode >= 400 {
 		p.record(fmt.Sprintf("%s upstream_status_%d", label, response.StatusCode))
 	}
-	// The CLI-facing connection speaks HTTP/1.1 whatever upstream negotiated,
-	// and carries one request so every request is labeled.
 	response.Close = true
 	response.Proto, response.ProtoMajor, response.ProtoMinor = "HTTP/1.1", 1, 1
 	if err := response.Write(secure); err != nil {
@@ -750,7 +684,6 @@ func codexUsageProxySecure(t *testing.T, p *codexUsageProxy, authority string) *
 	return secure
 }
 
-// The inner request cannot choose where a forwarded route goes.
 func TestCodexUsageProxyFixesAuthority(t *testing.T) {
 	t.Parallel()
 	var authorities []string
@@ -797,7 +730,6 @@ func TestCodexUsageProxyHandshake(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.reset {
-				// Zero linger turns the close into a reset.
 				if err := conn.(*net.TCPConn).SetLinger(0); err != nil {
 					t.Fatal(err)
 				}
@@ -813,8 +745,6 @@ func TestCodexUsageProxyHandshake(t *testing.T) {
 	}
 }
 
-// The forwarded body has no length and ends with the connection. A client
-// that requires a TLS close_notify, as the pinned CLI does, must get one.
 func TestCodexUsageProxyClosesCleanly(t *testing.T) {
 	t.Parallel()
 	p := newCodexUsageProxy(t, false, "127.0.0.0/8", codexAuthRoundTripFunc(codexUsageSyntheticUpstream))
@@ -1030,8 +960,6 @@ func TestCodexUsageCaptureStrict(t *testing.T) {
 	}
 }
 
-// Exercise the actual in-container reducer with synthetic values. jq is also
-// a declared image/runtime tool; this test needs no provider or network.
 func TestCodexUsageSanitizer(t *testing.T) {
 	t.Parallel()
 	jq, err := exec.LookPath("jq")

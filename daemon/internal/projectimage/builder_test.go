@@ -26,9 +26,7 @@ const (
 type fakeSource struct {
 	fetches int
 	copies  int
-	// sources records the repository each copy read from.
 	sources []string
-	// fixture writes each copied tree; nil writes the npm fixture.
 	fixture func(string) error
 }
 
@@ -79,41 +77,31 @@ func writeNPMFixture(directory string) error {
 }
 
 type fakeBackend struct {
-	baseDigest     string
-	localDigest    string
-	published      domain.ImageRef
-	allowlist      []string
-	provenance     []string
-	provenanceSpec provenanceSpec
-	pins           [][3]string
-	releases       []string
-	runs           []runSpec
-	builds         []buildSpec
-	publishes      []publishSpec
-	// probe is the argv the fake treats as the cache-masked negative probe.
-	probe          []string
-	negativeOutput []byte
-	negativeErr    error
-	// probes, when set, answers a layout with one probe per toolchain: it
-	// maps each masked cache to its probe, in place of probe and
-	// negativeOutput.
-	probes        map[string]fakeProbe
-	maskedFailure string
-	maskedRunErr  bool
-	failRecipe    string
-	// recipeOutput, when set, is the failing recipe command's whole output.
-	recipeOutput []byte
-	// runFault, when it holds for a run, makes the runtime fail to run it.
-	runFault func(runSpec) bool
-	// runAnswer, when it answers a run, replaces the fake's default result.
-	runAnswer     func(runSpec) (runResult, bool)
-	preflightExit int
-	buildErr      error
-	// buildDelay is how long the fake build takes.
-	buildDelay   time.Duration
-	allowlistErr error
-	// publishedAllowlistErr answers the allowlist check of the published
-	// reference only.
+	baseDigest            string
+	localDigest           string
+	published             domain.ImageRef
+	allowlist             []string
+	provenance            []string
+	provenanceSpec        provenanceSpec
+	pins                  [][3]string
+	releases              []string
+	runs                  []runSpec
+	builds                []buildSpec
+	publishes             []publishSpec
+	probe                 []string
+	negativeOutput        []byte
+	negativeErr           error
+	probes                map[string]fakeProbe
+	maskedFailure         string
+	maskedRunErr          bool
+	failRecipe            string
+	recipeOutput          []byte
+	runFault              func(runSpec) bool
+	runAnswer             func(runSpec) (runResult, bool)
+	preflightExit         int
+	buildErr              error
+	buildDelay            time.Duration
+	allowlistErr          error
 	publishedAllowlistErr error
 	provenanceErr         error
 	removeLocalErr        error
@@ -127,7 +115,6 @@ type fakeBackend struct {
 	publicationLog        []string
 }
 
-// fakeProbe is one toolchain's cache-masked negative probe and its answer.
 type fakeProbe struct {
 	argv     []string
 	output   []byte
@@ -235,8 +222,6 @@ func (f *fakeBackend) Run(_ context.Context, spec runSpec) (runResult, error) {
 	return runResult{Output: []byte("ok")}, nil
 }
 
-// emit writes a run's whole output to the step's writer, as the runner's tee
-// does, and returns the result with its output cut to the runner's tail.
 func (f *fakeBackend) emit(spec runSpec, result runResult) runResult {
 	if spec.Output != nil {
 		_, _ = spec.Output.Write(result.Output)
@@ -374,9 +359,6 @@ func TestBuildBindsExactInputsAndProvesEveryFreshWorkspace(t *testing.T) {
 	if source.fetches != 1 || source.copies != 5 {
 		t.Fatalf("source fetch/copies = %d/%d, want 1/5", source.fetches, source.copies)
 	}
-	// The record names the exact manifest bytes the context baked and this
-	// binary's preparation implementation, and the image was proven against
-	// the same hashes before anything was recorded.
 	wantEnvironment := domain.ProjectImageEnvironment{
 		PackageJSONSHA256: manifestSHA256([]byte(`{"scripts":{}}`)),
 		PackageLockSHA256: manifestSHA256([]byte(`{"lockfileVersion":3}`)),
@@ -567,9 +549,6 @@ func TestValidateRegistry(t *testing.T) {
 	}
 }
 
-// A proof that ran and failed is a verdict on the candidate. The runtime
-// faults that once shared this class are in
-// TestBuildKeepsRuntimeFaultsOutOfProofFailures.
 func TestBuildRefutesProofFailures(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -614,8 +593,6 @@ func TestBuildRefutesProofFailures(t *testing.T) {
 	}
 }
 
-// The bounded tail often starts past the failing test, so the error lists the
-// failing Go tests from the whole stream (#3442, F63).
 func TestBuildListsFailingGoTestsTheTailCutOff(t *testing.T) {
 	t.Parallel()
 	backend := newFakeBackend()
@@ -632,9 +609,6 @@ func TestBuildListsFailingGoTestsTheTailCutOff(t *testing.T) {
 	}
 }
 
-// A drifted base tag and a runtime that couldn't run a proof's command fail
-// the build without a verdict, so the publication lane retries them. These
-// cases asserted ErrProofFailed before #1792 narrowed it to a proof that ran.
 func TestBuildKeepsRuntimeFaultsOutOfProofFailures(t *testing.T) {
 	t.Parallel()
 	runtimeFailure := runtimeFault{errors.New("inspect image: exit status 1")}
@@ -727,10 +701,6 @@ func TestBuildProvesCacheIndependentRecipeInFreshMaskedWorkspaces(t *testing.T) 
 	}
 }
 
-// TestBuildProvesOnlyProjectImageCommands pins that the offline proof
-// runs only the recipe's project_image commands: the image never runs a
-// macos_host command, so its argv must not reach the build backend in
-// either the positive or the cache-masked pass.
 func TestBuildProvesOnlyProjectImageCommands(t *testing.T) {
 	t.Parallel()
 	backend := newFakeBackend()
@@ -756,9 +726,6 @@ func TestBuildProvesOnlyProjectImageCommands(t *testing.T) {
 	}
 }
 
-// TestBuildProofSkipsHistoryCommands pins that the offline proof leaves
-// out a project_image command that asks for history: the proof has no
-// candidate, so it has no base and head to give the command.
 func TestBuildProofSkipsHistoryCommands(t *testing.T) {
 	t.Parallel()
 	backend := newFakeBackend()
@@ -787,13 +754,10 @@ func TestBuildProofSkipsHistoryCommands(t *testing.T) {
 
 func TestBuildContextWithRestrictiveUmask(t *testing.T) {
 	if os.Getenv("FREESIDE_TEST_BUILD_CONTEXT_UMASK") == "1" {
-		// The child runs only this test; the test it delegates to calls
-		// t.Parallel() itself, and a second call panics.
 		TestBuildContextPreparationBindsNPMInputs(t)
 		return
 	}
 	t.Parallel()
-	// Change the process-wide umask only in a child, isolated from other tests.
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", `umask 077; exec "$@"`, "sh", os.Args[0], "-test.run=^TestBuildContextWithRestrictiveUmask$") //nolint:gosec // G204: this test executable and fixed shell script
 	cmd.Env = append(os.Environ(), "FREESIDE_TEST_BUILD_CONTEXT_UMASK=1")
 	if output, err := cmd.CombinedOutput(); err != nil {
@@ -1023,14 +987,11 @@ func TestBuildContextPreparationBindsNPMInputs(t *testing.T) {
 			t.Errorf("Node toolchain launcher omits fresh bound execution step %q", freshBinding)
 		}
 	}
-	// Every process in a project room gets the baked npm configuration, not
-	// only the preparation helper, so a writer's own npm ci stays offline.
 	const launcherConfig = "export NPM_CONFIG_GLOBALCONFIG=/usr/local/etc/npmrc NPM_CONFIG_USERCONFIG=/dev/null\n" +
 		"case \"${0##*/}\" in"
 	if !strings.Contains(string(launcher), launcherConfig) {
 		t.Errorf("Node toolchain launcher does not fix the npm configuration before dispatch")
 	}
-	// The writer runs unprivileged, and npm writes the cache owner-only.
 	if !strings.Contains(string(containerfile), "chmod -R a+rX "+NPMCachePath+"\n") {
 		t.Error("cache warming does not open the baked cache for reading")
 	}
@@ -1080,9 +1041,6 @@ func TestBuildContextPreparationBindsNPMInputs(t *testing.T) {
 			t.Errorf("generated Containerfile omits toolchain binding %q", toolchainBinding)
 		}
 	}
-	// The launcher paths must be cleared by a base-independent mechanism before
-	// the COPY lands each fresh regular file, so COPY never follows a symlink an
-	// approved base carries at those paths (#518).
 	clearLaunchers := `RUN ["/usr/bin/busybox", "rm", "-f", "` + nodeLauncherPath + `", "` +
 		npmLauncherPath + `", "` + npxLauncherPath + `"]`
 	clearAt := strings.Index(string(containerfile), clearLaunchers)
@@ -1110,8 +1068,6 @@ func TestBuildFromLocalSourceMakesNoForgeRequest(t *testing.T) {
 		t.Fatalf("fetches = %d, identity checks = %d; a local-source build makes neither",
 			source.fetches, resolver.calls)
 	}
-	// Every workspace, the build context's and each proof's, is materialized
-	// from the caller's checkout at the requested commit.
 	if source.copies != 5 || slices.ContainsFunc(source.sources, func(dir string) bool {
 		return dir != request.SourceDir
 	}) {

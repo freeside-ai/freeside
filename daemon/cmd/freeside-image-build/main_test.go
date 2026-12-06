@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// fakeContainer writes a stand-in container CLI that answers the build
-// network inspection and, for `build`, records its arguments, reports whether
-// the managed proxy is accepting connections, and exits with buildExit.
 func fakeContainer(t *testing.T, network string, buildExit int) (path, argsFile string) {
 	t.Helper()
 	dir := t.TempDir()

@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// projectGate is a readiness gate that refuses the projects a test names,
-// with trust_profile failed, and passes every other.
 type projectGate struct {
 	mu      sync.Mutex
 	refused map[domain.ProjectID]bool
@@ -44,8 +42,6 @@ func (g *projectGate) gate(ctx context.Context, tx *store.ReadTx, project domain
 	return notReadyGate(domain.ProjectReadinessTrustProfile)(ctx, tx, project)
 }
 
-// readinessDispatchRun is one specification run of the two-project
-// fixture.
 type readinessDispatchRun struct {
 	run        domain.RunID
 	project    domain.ProjectID
@@ -57,11 +53,6 @@ var readinessDispatchRuns = []readinessDispatchRun{
 	{run: "gadgets-run", project: "project-2", invocation: specificationInvocationID("gadgets-run", 1)},
 }
 
-// newReadinessDispatchEngine is an unattended engine whose admissions the
-// backend proves, with a pending specification attempt in each of two
-// projects and gate as its readiness gate. projects answers each project's
-// settings, both on the trusted repository until a test edits one. A started
-// invocation reads as running for runningInspects reads.
 func newReadinessDispatchEngine(
 	t *testing.T, gate *projectGate, runningInspects int,
 ) (f specificationFixture, engine *Engine, projects map[domain.ProjectID]ProjectAuthority) {
@@ -76,7 +67,6 @@ func newReadinessDispatchEngine(
 		}
 	}
 	f.submit(t)
-	// A resolved policy names its run, so the second run has its own.
 	policy, err := domain.NewResolvedPolicy("gadgets-run", f.policy.Keys)
 	if err != nil {
 		t.Fatal(err)
@@ -158,15 +148,6 @@ func requireAttempt(t *testing.T, st *store.Store, r readinessDispatchRun, want 
 	}
 }
 
-// TestProjectNotReadyHoldsOnlyItsOwnLaunch: unattended, a project that is
-// not ready holds its own new attempt under blocking_system_health and
-// records no admission for it, and the other project's attempt starts in
-// the same pass, whichever of the two the pass reaches first (#3212). Its
-// settings name a repository no trust profile covers, whose admission
-// refusal would end the pass for both projects, so the start also pins
-// the gate ahead of admission's own policy checks. Once the project is
-// ready and its settings repaired, the next pass starts it and clears the
-// hold.
 func TestProjectNotReadyHoldsOnlyItsOwnLaunch(t *testing.T) {
 	t.Parallel()
 	for i, refused := range readinessDispatchRuns {
@@ -203,11 +184,6 @@ func TestProjectNotReadyHoldsOnlyItsOwnLaunch(t *testing.T) {
 	}
 }
 
-// TestProjectNotReadyHoldsARecordedAttempt: an unattended attempt recorded
-// while its project was ready and never started is held, not started, once
-// the project is not ready, whether its stored admission replays or is
-// admitted again under a changed configuration; the stored admission is
-// kept. Once ready, the next pass starts it.
 func TestProjectNotReadyHoldsARecordedAttempt(t *testing.T) {
 	t.Parallel()
 	for name, reconfigure := range map[string]bool{"replayed": false, "re-admitted": true} {
@@ -246,14 +222,6 @@ func TestProjectNotReadyHoldsARecordedAttempt(t *testing.T) {
 	}
 }
 
-// TestProjectNotReadyReleasesOnlyAnUnstartedReservation: at a pool limit of
-// one, an attempt recorded with its reservation standing is held when its
-// project is not ready. When the driver has no record of it, the reservation
-// is released and the other project's attempt starts in the same pass, even
-// when the recorded admission no longer passes current policy, which would
-// otherwise end the pass. When the driver does have a record, or can't say,
-// the reservation stays and the other project's attempt waits for the slot
-// (#3213).
 func TestProjectNotReadyReleasesOnlyAnUnstartedReservation(t *testing.T) {
 	t.Parallel()
 	held, other := readinessDispatchRuns[0], readinessDispatchRuns[1]
@@ -284,8 +252,6 @@ func TestProjectNotReadyReleasesOnlyAnUnstartedReservation(t *testing.T) {
 			t.Parallel()
 			gate := &projectGate{}
 			gate.refuse(other.project)
-			// A started invocation keeps running: one that finished would
-			// free its slot by its recorded export.
 			f, engine, _ := newReadinessDispatchEngine(t, gate, 1000)
 			recordTestUsagePoolLimit(t, f.store, 1, f.now.Add(time.Second))
 			lock, err := daemonlock.Acquire(f.dbPath)
@@ -299,8 +265,6 @@ func TestProjectNotReadyReleasesOnlyAnUnstartedReservation(t *testing.T) {
 				t.Fatal("the injected start failure did not surface")
 			}
 			requireAttempt(t, f.store, held, true)
-			// A crash after the reservation and before the refused start
-			// released it leaves the row dispatching.
 			if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
 				return tx.MarkOutboxDispatching(t.Context(), string(held.invocation))
 			}); err != nil {
@@ -337,10 +301,6 @@ func TestProjectNotReadyReleasesOnlyAnUnstartedReservation(t *testing.T) {
 	}
 }
 
-// TestReadyAgainAttemptIsReservedBeforeItStarts: a recorded attempt whose
-// reservation was released takes it again before the driver is asked to start
-// it, so the pool counts the slot even when the daemon stops before it
-// records the start (#3213).
 func TestReadyAgainAttemptIsReservedBeforeItStarts(t *testing.T) {
 	t.Parallel()
 	gate := &projectGate{}
@@ -361,8 +321,6 @@ func TestReadyAgainAttemptIsReservedBeforeItStarts(t *testing.T) {
 	}
 }
 
-// statusAtStart records each started invocation's outbox status as the
-// driver is asked to start it.
 type statusAtStart struct {
 	exec.StageDriver
 	store    *store.Store
@@ -380,8 +338,6 @@ func (d *statusAtStart) Start(ctx context.Context, id domain.InvocationID, spec 
 	return d.StageDriver.Start(ctx, id, spec)
 }
 
-// supersedeTestTrustProfile records a newer trust profile for repo, so the
-// admission invocation was recorded under no longer passes current policy.
 func supersedeTestTrustProfile(t *testing.T, st *store.Store, repo string, invocation domain.InvocationID) {
 	t.Helper()
 	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
@@ -413,15 +369,12 @@ func supersedeTestTrustProfile(t *testing.T, st *store.Store, repo string, invoc
 	}
 }
 
-// inspectFails is a driver whose record of its invocations can't be read.
 type inspectFails struct{ exec.StageDriver }
 
 func (inspectFails) Inspect(context.Context, domain.InvocationID) (exec.Inspection, error) {
 	return exec.Inspection{}, errors.New("injected inspect failure")
 }
 
-// recordTestUsagePoolLimit lowers the specification fixture's pool to limit
-// concurrent launches.
 func recordTestUsagePoolLimit(t *testing.T, st *store.Store, limit int, at time.Time) {
 	t.Helper()
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {

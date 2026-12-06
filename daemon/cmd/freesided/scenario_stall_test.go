@@ -16,17 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestScenarioStalledProjectHoldsUpNoOther proves that one project's stalled
-// network calls hold up no other project (#3230). Each row plays the
-// two-projects scenario on its own daemon and holds some of project A's
-// transports, so A stops at a different call in each row; then B's task must
-// run from submission to its pull request while A's call is still held.
-//
-// A wait on the call a row stops A at fails that row: B's work waits behind
-// A's held call until scenarioWaitBound. The rows can't see a wait behind
-// those calls, which A never makes; no row stops A at the publisher's own
-// GitHub calls or its push, for example. Nor can they see a wait that gives up
-// on its own timer before scenarioWaitBound, rather than when the call ends.
 func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 	t.Parallel()
 	const (
@@ -35,14 +24,10 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 	projects := daemoncompose.TwoProjectsScenario().Projects()
 	a, b := projects[0], projects[1]
 	for _, row := range []struct {
-		name string
-		held []string
-		// fromDelivery starts the hold as A's implementer delivers, rather
-		// than at the daemon's start.
+		name         string
+		held         []string
 		fromDelivery bool
-		// stopsAt is the call A must reach, so a row can't pass without
-		// testing the wait it names.
-		stopsAt outboundCall
+		stopsAt      outboundCall
 	}{
 		{
 			name: "git", held: []string{git},
@@ -83,8 +68,6 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 			cfg := scenarioConfig(t, &two)
 			h := startDaemon(t, cfg)
 			t.Cleanup(func() {
-				// The daemon's close waits for the calls it made, so a row
-				// that failed releases them first.
 				hold.release()
 				if err := h.Close(); err != nil {
 					t.Errorf("close: %v", err)
@@ -122,17 +105,11 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 	}
 }
 
-// approveResearchedSpecification approves the specification of a run whose
-// specifier first asked for research: the engine's second iteration, which
-// it starts once it has accepted the first one's research.
 func approveResearchedSpecification(t *testing.T, h *daemon, run domain.RunID) {
 	t.Helper()
 	approveScenarioSpecificationItem(t, h, run, domain.SpecificationApprovalItemID(run, 2))
 }
 
-// assertScenarioResearch reads the research the specifier invocation was
-// given. A fetch that fails is accepted too, as a record of the failure, so
-// only the stored page shows that the request reached its transport.
 func assertScenarioResearch(t *testing.T, h *daemon, cfg config, specifier domain.InvocationID, url string) {
 	t.Helper()
 	id := domain.ArtifactID("research-" + string(specifier) + "-1")
@@ -166,23 +143,18 @@ func assertScenarioResearch(t *testing.T, h *daemon, cfg config, specifier domai
 	}
 }
 
-// outboundCall is one call daemoncompose.ScenarioOutbound.Before sees.
 type outboundCall struct{ transport, call string }
 
-// outboundHold holds one project's calls on some transports, from start until
-// release.
 type outboundHold struct {
 	project    domain.ProjectID
 	transports []string
-	// reached receives the first held call, and released closes on release.
-	reached  chan outboundCall
-	released chan struct{}
+	reached    chan outboundCall
+	released   chan struct{}
 
-	mu      sync.Mutex
-	started bool
-	ended   bool
-	held    int
-	// returned counts the held calls that returned.
+	mu       sync.Mutex
+	started  bool
+	ended    bool
+	held     int
 	returned int
 }
 
@@ -208,7 +180,6 @@ func (h *outboundHold) release() {
 	}
 }
 
-// before is the scenario's Outbound.Before.
 func (h *outboundHold) before(project domain.ProjectID, transport, call string) {
 	if project != h.project || !slices.Contains(h.transports, transport) || !h.hold(outboundCall{transport, call}) {
 		return
@@ -219,7 +190,6 @@ func (h *outboundHold) before(project domain.ProjectID, transport, call string) 
 	h.returned++
 }
 
-// hold records the call as held when the hold is on.
 func (h *outboundHold) hold(call outboundCall) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -233,7 +203,6 @@ func (h *outboundHold) hold(call outboundCall) bool {
 	return true
 }
 
-// waitReached waits for the first held call.
 func (h *outboundHold) waitReached(t *testing.T) outboundCall {
 	t.Helper()
 	select {
@@ -245,7 +214,6 @@ func (h *outboundHold) waitReached(t *testing.T) outboundCall {
 	}
 }
 
-// holding reports whether every held call is still held.
 func (h *outboundHold) holding() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -254,7 +222,6 @@ func (h *outboundHold) holding() bool {
 
 const scenarioResearchPage = "A scenario research page.\n"
 
-// researchPage answers every research request with scenarioResearchPage.
 type researchPage struct{}
 
 func (researchPage) RoundTrip(request *http.Request) (*http.Response, error) {

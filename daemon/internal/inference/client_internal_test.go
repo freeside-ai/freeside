@@ -7,8 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// decodeStrictObject refuses a repeated member at any depth through
-// strictjson, so model output can't pick which of two copies a gate reads.
 func TestDecodeStrictObjectRejectsDuplicateNames(t *testing.T) {
 	t.Parallel()
 	type inner struct {

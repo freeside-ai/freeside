@@ -13,10 +13,6 @@ import (
 
 const externalDispositionTrigger = "external_finding_disposition_requires_admitted_cycle"
 
-// rewindHandBackExternalDispositions returns a migrated store to the schema
-// 0139 leaves: the external-finding disposition guard as 0090 wrote it,
-// which admits an external_review round only. The migration baseline holds
-// that guard verbatim, since nothing changed it before 0140.
 func rewindHandBackExternalDispositions(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindIssueCommentPolicyApprovals(t, ctx, db)
@@ -40,11 +36,6 @@ func rewindHandBackExternalDispositions(t *testing.T, ctx context.Context, db *s
 	}
 }
 
-// TestHandBackDispositionMigrationAdmitsHandBackRound proves migration 0140
-// widens the guard to a hand_back cycle's round and nothing else: under the
-// guard 0090 wrote, a disposition for a round a dispatched hand_back
-// authority names is refused by direct SQL, and after the migration it is
-// admitted (issue #3160).
 func TestHandBackDispositionMigrationAdmitsHandBackRound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

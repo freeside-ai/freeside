@@ -17,13 +17,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// pastSettle outlasts the default settle interval.
 const pastSettle = 11 * time.Minute
 
-// unprovenCommitted is a create that committed and answered 500.
 var unprovenCommitted = fakeCreateResponse{Status: http.StatusInternalServerError, Commit: true}
 
-// unprovenLost is a create that answered 500 and created nothing.
 var unprovenLost = fakeCreateResponse{Status: http.StatusInternalServerError}
 
 func TestFollowUpFilerFilesAnApprovedFilingOnce(t *testing.T) {
@@ -183,8 +180,6 @@ func TestFollowUpFilerClosureRetiresProvenUnsentReservation(t *testing.T) {
 				h.mustPass()
 			}
 			if response == "recorded definite rejection" {
-				// Recover the durable state between a proven response and
-				// terminal refusal, without reclassifying an unknown send.
 				if err := h.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
 					if _, err := tx.StartFollowUpFilingAttempt(t.Context(), instance.ID, h.now); err != nil {
 						return err
@@ -222,19 +217,6 @@ func TestFollowUpFilerClosureRetiresProvenUnsentReservation(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerSurvivesAKillInEveryDurableState stops a filing once in
-// each durable state a filing passes through, then restarts the daemon.
-// Whatever the stop, recovery ends in one issue and one ledger row, or in the
-// ambiguous outcome and its notice, and never sends a second create.
-//
-// A kill can only land where the filer reaches outside the store, and every
-// such point leaves the filing in one of four states: an open intent, a
-// recorded pre-dispatch set, a dispatched create the forge never saw, or a
-// dispatched create the forge answered. Each stop is named by its step and the
-// store state it must see, so a stop the filing no longer reaches fails rather
-// than passing unexercised. The pinned step list stands in for killing at
-// every step: a new step fails the test until someone decides whether it
-// reaches a new durable state and, if it does, adds a stop for it.
 func TestFollowUpFilerSurvivesAKillInEveryDurableState(t *testing.T) {
 	t.Parallel()
 	const createPath = "POST " + testRepoPath + "/issues"
@@ -308,8 +290,6 @@ func TestFollowUpFilerSurvivesAKillInEveryDurableState(t *testing.T) {
 			if got := h.creates(); got > 1 || len(issues) > 1 {
 				t.Fatalf("stopped at %q: %d create requests, %d issues", stop.step, got, len(issues))
 			}
-			// Only a create that was marked dispatched and never reached the
-			// forge leaves nothing to adopt.
 			if stop.step == "send "+createPath {
 				if len(issues) != 0 {
 					t.Fatalf("stopped at %q: forge holds %+v", stop.step, issues)
@@ -358,9 +338,7 @@ func TestFollowUpFilerValidatesCandidates(t *testing.T) {
 	t.Parallel()
 	const adopted, none = "adopted", "ambiguous"
 	cases := []struct {
-		name string
-		// before plants issues before the create, after plants them once the
-		// create went unproven.
+		name          string
 		before, after func(h *filingHarness)
 		want          string
 		wantNumber    int
@@ -388,9 +366,6 @@ func TestFollowUpFilerValidatesCandidates(t *testing.T) {
 			h.plant(issue)
 		}, want: none},
 		{name: "in the pre-dispatch set", before: func(h *filingHarness) { h.plant(h.botIssue(900)) }, want: none},
-		// The window opens a clock-skew allowance before the intent: an issue
-		// stamped inside it is the filing's own if it appeared after the
-		// create was sent, and is not if it was already there.
 		{name: "stamped inside the skew allowance after the create", after: func(h *filingHarness) {
 			issue := h.botIssue(900)
 			issue.CreatedAt = issue.CreatedAt.Add(-2 * time.Minute)
@@ -515,8 +490,6 @@ func TestFollowUpFilerBoundsAnIncompleteListing(t *testing.T) {
 	})
 }
 
-// Membership must be proved from the returned resource, even when its number
-// also exists in the target repository. A number lookup cannot prove lineage.
 func TestFollowUpFilerRequiresRepositoryMembership(t *testing.T) {
 	t.Parallel()
 	const target = "http://github.test/repos/" + filingRepo
@@ -536,7 +509,6 @@ func TestFollowUpFilerRequiresRepositoryMembership(t *testing.T) {
 			t.Run("create remains unproven then recovers after restart", func(t *testing.T) {
 				h := newFilingHarness(t)
 				instance := h.approve(h.seedRun("run-a", nil, nil), 0)
-				// The fake commits target issue 500 but returns conflicting identity.
 				h.respond(fakeCreateResponse{Membership: membership})
 				h.mustPass()
 				if h.filed(instance.ID) != nil || h.intent(instance.ID).Terminal != nil {
@@ -632,8 +604,6 @@ func TestFollowUpFilerKeepsListingOnTheResolvedRepository(t *testing.T) {
 				h.gh.filing.pageSize = 1
 				h.gh.filing.namedNext = true
 			}
-			// Rebind only the public name after the ID lookup. Its replacement
-			// has matching URLs and an otherwise admissible issue from this bot.
 			h.step = func(name string) {
 				if name == "receive GET "+testRepoPath {
 					h.gh.filing.reboundIssues = []fakeFiledIssue{h.botIssue(501)}
@@ -701,15 +671,10 @@ func TestFollowUpFilerRejectsForeignCollectionLinks(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerHoldsAFilingToItsDispatchingIdentity pins issue #1777: a
-// filing's pre-dispatch set and its create belong to one GitHub App, so once
-// the repository is registered to another App the filing neither sends a
-// create under the new one nor adopts one of its issues.
 func TestFollowUpFilerHoldsAFilingToItsDispatchingIdentity(t *testing.T) {
 	t.Parallel()
 	assertCreates := func(t *testing.T, h *filingHarness, want int) {
 		t.Helper()
-		// Nothing later changes the outcome or sends anything more.
 		h.advance(pastSettle)
 		h.mustPass()
 		h.restart()
@@ -722,13 +687,9 @@ func TestFollowUpFilerHoldsAFilingToItsDispatchingIdentity(t *testing.T) {
 		t.Parallel()
 		h := newFilingHarness(t)
 		instance := h.approve(h.seedRun("run-a", nil, nil), 0)
-		// The create committed under the first App, so its issue exists and
-		// the second App's listing cannot show it.
 		h.respond(unprovenCommitted)
 		h.mustPass()
 		h.reregister()
-		// The only issue the second App authored in the window: the single
-		// candidate a listing under it would adopt.
 		h.plant(h.otherBotIssue(900))
 		h.advance(pastSettle)
 		h.mustPass()
@@ -759,8 +720,6 @@ func TestFollowUpFilerHoldsAFilingToItsDispatchingIdentity(t *testing.T) {
 		t.Parallel()
 		h := newFilingHarness(t)
 		instance := h.approve(h.seedRun("run-a", nil, nil), 0)
-		// The set is listed under the first App and the create's token is
-		// minted after the registration changed.
 		h.atCreateToken(h.reregister)
 		h.mustPass()
 		h.step = nil
@@ -806,18 +765,12 @@ func TestFollowUpFilerHoldsAFilingToItsDispatchingIdentity(t *testing.T) {
 	})
 }
 
-// TestFollowUpFilerFailsClosedWithoutARecordedIdentity pins the rows that
-// predate migration 0093: a recorded pre-dispatch set that names no
-// dispatching identity proves no authorship, so its filing sends no create
-// and adopts nothing, whatever the repository's App is now.
 func TestFollowUpFilerFailsClosedWithoutARecordedIdentity(t *testing.T) {
 	t.Parallel()
 	t.Run("an unproven create ends ambiguous", func(t *testing.T) {
 		t.Parallel()
 		h := newFilingHarness(t)
 		instance := h.approve(h.seedRun("run-a", nil, nil), 0)
-		// The committed issue is the single candidate an identity-blind settle
-		// would adopt.
 		h.respond(unprovenCommitted)
 		h.mustPass()
 		h.forgetIdentity(instance.ID)
@@ -859,9 +812,6 @@ func TestFollowUpFilerFailsClosedWithoutARecordedIdentity(t *testing.T) {
 			t.Fatalf("create requests = %d, want 1", got)
 		}
 	})
-	// The ledger alone fixes each of those outcomes, so the pass that records
-	// one asks GitHub nothing. A repository or App that cannot be read then
-	// holds neither the filing nor the later filings its intent blocks.
 	offline := map[string]struct {
 		arrange func(h *filingHarness, id domain.ProposalInstanceID)
 		outcome domain.FollowUpFilingOutcome
@@ -914,15 +864,12 @@ func TestFollowUpFilerAmbiguousRepositoryAdoptsNothing(t *testing.T) {
 	h.mustPass()
 	h.assertTerminal(first.ID, domain.FollowUpFilingAmbiguous, "", "follow_up_filing_ambiguous")
 
-	// A later unproven create in the repository has exactly one candidate,
-	// and still ends ambiguous without waiting the settle interval.
 	second := h.approve(run, 1)
 	h.respond(unprovenCommitted)
 	h.mustPass()
 	h.mustPass()
 	h.assertTerminal(second.ID, domain.FollowUpFilingAmbiguous, "", "follow_up_filing_ambiguous")
 
-	// A confirmed create response still ledgers there.
 	third := h.approve(run, 2)
 	h.mustPass()
 	issues := h.forgeIssues()
@@ -950,7 +897,6 @@ func TestFollowUpFilerRefusesADefiniteRejection(t *testing.T) {
 			if !strings.Contains(item.Reason, fmt.Sprint(status)) || strings.Contains(item.Reason, "SECRET-BODY") {
 				t.Fatalf("refusal notice = %q", item.Reason)
 			}
-			// A refusal frees the repository for the next filing at once.
 			h.assertLedgered(next.ID, h.forgeIssues()[0].Number)
 			h.advance(pastSettle)
 			h.mustPass()
@@ -976,7 +922,6 @@ func TestFollowUpFilerRetriesATransientRejectionWithinTheBound(t *testing.T) {
 			h.respond(response, response, response)
 			for attempt := 1; attempt <= 3; attempt++ {
 				h.mustPass()
-				// A pass inside the backoff sends nothing.
 				h.advance(30 * time.Second)
 				h.mustPass()
 				if got := h.creates(); got != attempt {
@@ -1031,8 +976,6 @@ func TestFollowUpFilerNeverResendsAnUnprovenCreate(t *testing.T) {
 				t.Parallel()
 				h := newFilingHarness(t)
 				instance := h.approve(h.seedRun("run-a", nil, nil), 0)
-				// A 201 override always commits in the fake; drop the issue
-				// again for the case where the create did not.
 				create := response
 				create.Commit = committed
 				h.respond(create)
@@ -1058,12 +1001,6 @@ func TestFollowUpFilerNeverResendsAnUnprovenCreate(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerDoesNotFileAnInstanceThatFailsTheScreen rewrites an
-// approved filing's stored body to text the screen rejects, with the row's
-// digests kept consistent. The store refuses the instance on every read (the
-// card's bound digest no longer matches, and the instance gate re-screens the
-// text), so the filer never sends it; the pass raises a notice, reports the
-// error, and still files the other instances.
 func TestFollowUpFilerDoesNotFileAnInstanceThatFailsTheScreen(t *testing.T) {
 	t.Parallel()
 	const rejected = "Closes #12. Ask @octocat."
@@ -1076,8 +1013,6 @@ func TestFollowUpFilerDoesNotFileAnInstanceThatFailsTheScreen(t *testing.T) {
 		if item == nil || !strings.Contains(item.Reason, string(instance.ID)) || strings.Contains(item.Reason, "octocat") {
 			t.Fatalf("rewritten filing notice = %+v", item)
 		}
-		// The intent does not read either, so the notice cannot know whether
-		// a create was sent and must not say that none was.
 		if !strings.Contains(item.Reason, "the issue may exist") {
 			t.Fatalf("rewritten filing notice does not warn that an issue may exist: %q", item.Reason)
 		}
@@ -1103,16 +1038,12 @@ func TestFollowUpFilerDoesNotFileAnInstanceThatFailsTheScreen(t *testing.T) {
 		}
 		h.assertLedgered(intact.ID, h.forgeIssues()[0].Number)
 
-		// Repaired rows read again: the filing files and its notice resolves.
 		h.assertNotice(rewritten.ID, "follow_up_filing_unreadable", domain.StatusOpen)
 		h.rewriteBody(rewritten, run, 0, filingBody)
 		h.mustPass()
 		h.assertLedgered(rewritten.ID, h.forgeIssues()[1].Number)
 		h.assertNotice(rewritten.ID, "follow_up_filing_unreadable", domain.StatusResolved)
 	})
-	// Every ledger write re-runs the instance gate, so an intent that is
-	// already open cannot be refused once its instance stops reading: it
-	// stays outstanding, and the notice says why.
 	t.Run("after the intent opens", func(t *testing.T) {
 		t.Parallel()
 		h := newFilingHarness(t)
@@ -1125,9 +1056,6 @@ func TestFollowUpFilerDoesNotFileAnInstanceThatFailsTheScreen(t *testing.T) {
 
 		assertNotFiled(t, h, rewritten, 1)
 
-		// The store rebuilds every intent in a repository before it opens
-		// another, so a later filing there waits: nothing is sent for it, and
-		// the stall notice says it is not finished.
 		behind := h.approve(run, 1)
 		assertNotFiled(t, h, rewritten, 1)
 		h.advance(16 * time.Minute)
@@ -1175,8 +1103,6 @@ func TestFollowUpFilerWaitingNoticeClearsWhileRepositoryBusy(t *testing.T) {
 				t.Fatalf("uncapped busy filing: intent = %+v, creates = %d", intent, h.creates())
 			}
 
-			// A newly approved filing sorts ahead of held and fills the cap
-			// after the older intent settles. Recurrence survives a restart.
 			h.restart()
 			ahead := h.approve(run, 1)
 			h.mustPass()
@@ -1219,8 +1145,6 @@ func TestFollowUpFilerWaitingNoticeSurvivesStoreErrors(t *testing.T) {
 			h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusOpen)
 			first := *h.healthItem(held.ID, "follow_up_filing_waiting")
 
-			// Corrupt only the ledger row, so proposal discovery still visits
-			// older and the held filing's cap count encounters the read error.
 			setNumbers := func(numbers string) {
 				h.raw(func(raw *sql.DB) {
 					var trigger string
@@ -1321,12 +1245,8 @@ func TestFollowUpFilerRateCap(t *testing.T) {
 		h.advance(2 * time.Second)
 		h.mustPass()
 		h.assertLedgered(filings[2].ID, h.forgeIssues()[2].Number)
-		// The wait is over, so its notice does not stay open.
 		h.assertNotice(filings[2].ID, "follow_up_filing_waiting", domain.StatusResolved)
 	})
-	// The window counts from when a create was sent. An intent that waited
-	// open through an outage longer than the window still holds its slot once
-	// it files.
 	t.Run("intent opened before the window", func(t *testing.T) {
 		t.Parallel()
 		h := newFilingHarness(t)
@@ -1371,10 +1291,6 @@ func TestFollowUpFilerRateCap(t *testing.T) {
 	})
 }
 
-// TestFollowUpFilerRefusalAfterAWaitHasItsOwnNotice holds a filing at the
-// rate cap and then refuses it at the per-run cap: the refusal's notice is
-// not the waiting notice it already had. The waiting notice resolves; the
-// refusal's records an outcome and stays open.
 func TestFollowUpFilerRefusalAfterAWaitHasItsOwnNotice(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -1398,11 +1314,6 @@ func TestFollowUpFilerRefusalAfterAWaitHasItsOwnNotice(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerToleratesAClockAheadOfTheForge runs the daemon's clock
-// ahead of the forge's, so the filing's own issue is stamped before the
-// intent opened. Inside the allowance the filing still completes, from the
-// create response and from the settled listing alike; beyond it the filing
-// fails closed.
 func TestFollowUpFilerToleratesAClockAheadOfTheForge(t *testing.T) {
 	t.Parallel()
 	skewed := func(t *testing.T, behind time.Duration) (*filingHarness, domain.ProposalInstance) {
@@ -1439,11 +1350,6 @@ func TestFollowUpFilerToleratesAClockAheadOfTheForge(t *testing.T) {
 	})
 }
 
-// TestFollowUpFilerNoticesAStalledFiling fails a filing's precondition reads
-// without a definite answer. The filing keeps its intent and is retried; a
-// notice appears once it has failed for the stall interval and resolves when
-// the reads recover, a second stall raises a new notice, and the filing
-// completes in the end.
 func TestFollowUpFilerNoticesAStalledFiling(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -1478,14 +1384,11 @@ func TestFollowUpFilerNoticesAStalledFiling(t *testing.T) {
 		t.Fatalf("filing behind the stalled one opened %+v; create requests = %d", intent, h.creates())
 	}
 
-	// The reads recover and GitHub rate-limits the create: the filing is
-	// moving again though not finished, so the notice resolves.
 	h.tokens = working
 	h.respond(fakeCreateResponse{Status: http.StatusTooManyRequests})
 	h.mustPass()
 	h.assertNotice(stalled.ID, "follow_up_filing_stalled", domain.StatusResolved)
 
-	// A resolved item is final, so a second stall raises its own notice.
 	h.tokens = failing
 	for range 2 {
 		h.advance(16 * time.Minute)
@@ -1537,7 +1440,6 @@ func TestFollowUpFilerPerRunCap(t *testing.T) {
 					t.Fatalf("per-run refusal notice = %q", item.Reason)
 				}
 			}
-			// The cap is per origin run: another run's filing is unaffected.
 			if filed := h.filed(other.ID); filed == nil {
 				t.Fatal("another run's filing was not filed")
 			}
@@ -1547,8 +1449,6 @@ func TestFollowUpFilerPerRunCap(t *testing.T) {
 
 func TestFollowUpFilerDepthCap(t *testing.T) {
 	t.Parallel()
-	// file runs one filing from a run bound to parent and returns the issue
-	// number it filed, or 0 when it was refused.
 	file := func(h *filingHarness, name string, policy map[string]string, parent *int) (domain.ProposalInstance, int) {
 		instance := h.approve(h.seedRun(name, policy, parent), 0)
 		h.mustPass()
@@ -1580,7 +1480,6 @@ func TestFollowUpFilerDepthCap(t *testing.T) {
 		if got := h.creates(); got != 2 {
 			t.Fatalf("create requests = %d, want 2", got)
 		}
-		// An issue Freeside did not file starts a fresh ancestry.
 		human := 77
 		if _, number := file(h, "run-d", nil, &human); number == 0 {
 			t.Fatal("a filing under a human-filed issue was refused")
@@ -1676,9 +1575,6 @@ func TestFollowUpFilerRefusesAnUnresolvableTarget(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerRunSweepsAtStartOnTickAndOnWake pins Run's real-time
-// behavior: a sweep when it starts, which is the recovery after a restart,
-// one per tick, and one as soon as it is woken.
 func TestFollowUpFilerRunSweepsAtStartOnTickAndOnWake(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1686,7 +1582,6 @@ func TestFollowUpFilerRunSweepsAtStartOnTickAndOnWake(t *testing.T) {
 		run := h.seedRun("run-a", nil, nil)
 		first := h.approve(run, 0)
 		h.respond(unprovenCommitted)
-		// The daemon restarts with the approval durable and nothing begun.
 		h.restart()
 
 		ctx, cancel := context.WithCancel(context.Background())

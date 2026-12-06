@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestRestartReadinessCountsHeldReviewSlot: a review admission holding its
-// slot blocks a restart, and once its slot is released it no longer does.
 func TestRestartReadinessCountsHeldReviewSlot(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// probeScript answers --version without a credential, and otherwise checks
-// that the call is the judgment launch with the probe's fixed conversation
-// before printing body and exiting with status.
 func probeScript(body, status string) string {
 	return `if [ "$1" = --version ]; then
   test -z "$CLAUDE_CODE_OAUTH_TOKEN$CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR" || exit 9

@@ -25,8 +25,6 @@ import (
 
 type submitSpecificationBackend struct{}
 
-// wardedSubmitProject is the specification fixtures' project authority:
-// owner/repo, whose writers run warded on the fake backend.
 func wardedSubmitProject() engine.Option {
 	return engine.WithProjectAuthority(engine.FixedProjectAuthority(engine.ProjectAuthority{
 		Repo: "owner/repo", RepositoryID: 1, BaseRef: "refs/heads/main",
@@ -112,9 +110,6 @@ func testSubmitCommandSpecificationDigest(
 		initialAttempt.ApprovedSpecDigest != implementationRun.SpecDigest {
 		t.Fatalf("initial production attempt = %+v, want submitted/approved lineage", initialAttempt)
 	}
-	// Approval carries the submitted declaration onto the implementation run.
-	// It is the record a merge completes: the completion tests start from a
-	// run holding this criterion (capturedRunWithCriterion).
 	var declaration domain.WorkUnitDeclaration
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
@@ -373,11 +368,6 @@ func testSubmitCommandSpecificationDigest(
 	if err != nil {
 		t.Fatal(err)
 	}
-	// These two subtests prove the attended composition holds the allocation
-	// without losing it; neither reaches admission, so neither is evidence
-	// that the selected manifest is rechecked there. That proof is
-	// TestCapabilityRetryAdmitsUnderTheSelectedManifest and its siblings in
-	// daemon/internal/integration/capability_retry_test.go (issue #1102).
 	for name, restarted := range map[string]*engine.Engine{
 		"admission disabled":       withoutAdmission,
 		"selected profile removed": withoutSelectedProfile,
@@ -394,10 +384,6 @@ func testSubmitCommandSpecificationDigest(
 	}
 }
 
-// approvedSubmission is a task the submit command accepted whose
-// specification ran under a scripted fake driver and was approved from a
-// paired device, so its implementation run exists on an authenticated
-// campaign. It carries what a test needs to keep driving the same engine.
 type approvedSubmission struct {
 	cfg               submitCommandConfig
 	submitted         submitResult
@@ -414,8 +400,6 @@ type approvedSubmission struct {
 	implementationRun domain.Run
 }
 
-// approveSubmittedSpecification submits "implementation-from-submit", lets
-// the specification produce acceptedBody, and approves it.
 func approveSubmittedSpecification(t *testing.T, acceptedBody string) approvedSubmission {
 	t.Helper()
 	root := t.TempDir()

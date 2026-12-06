@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestCopyDatabaseFileIgnoresSchema copies a database an older build left,
-// which OpenExisting refuses, into an owner-only file, and refuses to write
-// over an existing one.
 func TestCopyDatabaseFileIgnoresSchema(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -77,8 +74,6 @@ func TestCopyDatabaseFileIgnoresSchema(t *testing.T) {
 	}
 }
 
-// TestCopyDatabaseFileNeverCreatesSource refuses a missing source rather
-// than copying an empty database it created.
 func TestCopyDatabaseFileNeverCreatesSource(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

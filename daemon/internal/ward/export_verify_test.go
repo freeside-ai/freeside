@@ -17,7 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// tarEntry is one archive member for buildTar fixtures.
 type tarEntry struct {
 	name     string
 	typeflag byte
@@ -66,7 +65,6 @@ func buildTar(t *testing.T, entries []tarEntry) string {
 	return p
 }
 
-// fixtureBlob is the one exported file the fixture manifest references.
 var fixtureBlob = []byte("agent-output\n")
 
 func fixtureManifest(t *testing.T, blob []byte) ([]byte, string) {
@@ -93,9 +91,6 @@ func fixtureManifest(t *testing.T, blob []byte) ([]byte, string) {
 	return raw, hexDigest
 }
 
-// fixtureArchive is a valid exported rootfs: OS noise the gate must ignore
-// (including a stray handoff-proof.txt, no longer part of the per-handoff path),
-// and a handoff tree whose blob matches the manifest.
 func fixtureArchive(t *testing.T) []tarEntry {
 	t.Helper()
 	manifest, hexDigest := fixtureManifest(t, fixtureBlob)
@@ -131,8 +126,6 @@ func TestVerifyExportValid(t *testing.T) {
 	}
 }
 
-// fixtureEvidence builds a valid evidence channel (canonical evidence.json plus
-// its one blob) and returns the entries to append to a repo-channel archive.
 func fixtureEvidence(t *testing.T) (entries []tarEntry, body []byte, hexDigest string, blob []byte) {
 	t.Helper()
 	blob = []byte("evidence-screenshot-bytes")
@@ -166,16 +159,12 @@ func fixtureEvidence(t *testing.T) (entries []tarEntry, body []byte, hexDigest s
 	return entries, body, hexDigest, blob
 }
 
-// evidenceArchive is a valid two-channel export: the repo fixture plus the
-// evidence channel.
 func evidenceArchive(t *testing.T) []tarEntry {
 	t.Helper()
 	ev, _, _, _ := fixtureEvidence(t)
 	return append(fixtureArchive(t), ev...)
 }
 
-// TestVerifyExportEvidenceValid proves a valid evidence channel is accepted,
-// verified, and surfaced on the export output.
 func TestVerifyExportEvidenceValid(t *testing.T) {
 	t.Parallel()
 	out, err := runVerifyExport(t, newTestBackend(t), evidenceArchive(t))
@@ -188,14 +177,11 @@ func TestVerifyExportEvidenceValid(t *testing.T) {
 	if len(out.Evidence.Entries) != 1 || out.Evidence.Entries[0].Label != "after-shot" {
 		t.Errorf("evidence = %+v, want the one after-shot entry", out.Evidence)
 	}
-	// The repo channel is unaffected.
 	if len(out.Manifest.Entries) != 1 || out.Manifest.Entries[0].Path != "result.txt" {
 		t.Errorf("repo manifest = %+v, want the one result.txt entry", out.Manifest)
 	}
 }
 
-// TestVerifyExportNoEvidence proves an absent evidence channel is the
-// pre-evidence shape, not an error.
 func TestVerifyExportNoEvidence(t *testing.T) {
 	t.Parallel()
 	out, err := runVerifyExport(t, newTestBackend(t), fixtureArchive(t))
@@ -268,8 +254,6 @@ func TestVerifyExportCommitPlanDeclaredMemberAndScan(t *testing.T) {
 	}
 }
 
-// TestVerifyExportEvidenceViolations induces evidence-channel check-7
-// violations and asserts each fails closed as export_verification.
 func TestVerifyExportEvidenceViolations(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -288,8 +272,6 @@ func TestVerifyExportEvidenceViolations(t *testing.T) {
 		{"evidence manifest not canonical", func(t *testing.T) []tarEntry {
 			es := evidenceArchive(t)
 			_, body, _, _ := fixtureEvidence(t)
-			// Strip the trailing newline Encode appends: valid JSON, but not the
-			// canonical byte form DecodeEvidenceManifest requires.
 			es[len(es)-4].body = bytes.TrimRight(body, "\n")
 			return es
 		}},
@@ -302,10 +284,7 @@ func TestVerifyExportEvidenceViolations(t *testing.T) {
 			})
 		}},
 		{"evidence file with no channel", func(t *testing.T) []tarEntry {
-			// evidence.json present but decodes empty is valid; here we drop the
-			// evidence.json so a lone evidence/ blob is an orphan.
 			es := evidenceArchive(t)
-			// Remove the evidence.json entry (index len-4), leaving evidence/ blobs.
 			return append(es[:len(es)-4], es[len(es)-3:]...)
 		}},
 	}
@@ -320,18 +299,6 @@ func TestVerifyExportEvidenceViolations(t *testing.T) {
 	}
 }
 
-// TestVerifyExportViolations induces check 7 violations in the exported
-// archive and asserts each fails closed with the right check (acceptance 2 for
-// check 7). Check 5's proof is no longer part of this path: it is attested by
-// the conformance probe (TestSuiteInExporterProbe), not per handoff.
-// TestVerifyBlobClassifiesMismatchVsIO: only verified content facts
-// (missing, wrong size, wrong digest) carry the mismatch mark; a present
-// but unreadable blob is host I/O and must stay unmarked, so recovery
-// never converts it into a committed loss.
-// TestVerifyManifestMissingIsContentEvidence: a verified export with no
-// required manifest is a deterministic fact about the output — the helper
-// never emitted one — so it carries the evidence mark and recovery can
-// commit loss instead of retrying forever.
 func TestVerifyManifestMissingIsContentEvidence(t *testing.T) {
 	t.Parallel()
 	b := &Backend{cfg: testConfig()}
@@ -362,9 +329,6 @@ func TestVerifyBlobClassifiesMismatchVsIO(t *testing.T) {
 	if err := verifyBlob(blob, strings.Repeat("0", 64), 4); !errors.Is(err, errBlobMismatch) {
 		t.Errorf("digest mismatch = %v, want the mismatch mark", err)
 	}
-	// The I/O failures must refuse root too, which a permission-stripped
-	// file would not. A path through a regular file fails to open with
-	// ENOTDIR, which is not absence; a directory opens but fails to read.
 	if err := verifyBlob(filepath.Join(blob, "b"), want, 4); err == nil || errors.Is(err, errBlobMismatch) {
 		t.Errorf("unopenable blob = %v, want an unmarked operational error", err)
 	}
@@ -520,7 +484,6 @@ func TestVerifyExportViolations(t *testing.T) {
 		{
 			"blob stored under wrong digest path",
 			func(_ *testing.T, es []tarEntry) []tarEntry {
-				// Same bytes, but a lying path: referenced blob absent.
 				es[8].name = "handoff/blobs/sha256/" + wantHex[:32] + wantHex[:32]
 				return es
 			},
@@ -542,15 +505,9 @@ func TestVerifyExportViolations(t *testing.T) {
 	}
 }
 
-// TestVerifyExportScannerRefusal proves the §5.4 hook gates the export: a
-// scanner error is a check 7 failure and no output is released. The
-// scanner's error text is withheld from the failure reason, since it may
-// quote the matched secret (ConformanceFailure reasons never carry
-// credential material).
 func TestVerifyExportScannerRefusal(t *testing.T) {
 	t.Parallel()
 	const secret = "FREESIDE_FAKE_PROVIDER_CREDENTIAL_DO_NOT_EXPORT" //nolint:gosec // inert test marker, not a credential
-	// Built at runtime: a workspace path that is itself a GitHub token.
 	tokenPath := "ghp_" + strings.Repeat("a", 36) + ".txt"
 	fixtureHex := func(t *testing.T) string {
 		_, hexDigest := fixtureManifest(t, fixtureBlob)
@@ -560,9 +517,8 @@ func TestVerifyExportScannerRefusal(t *testing.T) {
 		name    string
 		archive func(t *testing.T) []tarEntry
 		refusal func(t *testing.T) error
-		// want is the whole reason; hidden must not appear in it.
-		want   string
-		hidden string
+		want    string
+		hidden  string
 	}{
 		{
 			name:    "untyped error stays withheld",
@@ -636,7 +592,6 @@ func TestVerifyExportScannerRefusal(t *testing.T) {
 			if out != nil {
 				t.Error("scanner refusal still released output")
 			}
-			// Recovery's committed-loss rule stands on the evidence mark.
 			if !errors.Is(err, errContentEvidence) {
 				t.Errorf("scanner refusal lost its content-evidence mark: %v", err)
 			}
@@ -650,9 +605,6 @@ func TestVerifyExportScannerRefusal(t *testing.T) {
 	}
 }
 
-// sharedBlobArchive is fixtureArchive with one manifest entry per path, all
-// carrying fixtureBlob's content, so they share one blob. paths must be in
-// bytewise order.
 func sharedBlobArchive(t *testing.T, paths ...string) []tarEntry {
 	t.Helper()
 	sum := sha256.Sum256(fixtureBlob)
@@ -679,9 +631,6 @@ func sharedBlobArchive(t *testing.T, paths ...string) []tarEntry {
 	return entries
 }
 
-// TestVerifyExportScannerSeesOutput proves the scanner runs against the
-// extracted output directory (the live test greps it for the credential
-// marker).
 func TestVerifyExportScannerSeesOutput(t *testing.T) {
 	t.Parallel()
 	var scanned string
@@ -703,9 +652,6 @@ func TestVerifyExportScannerSeesOutput(t *testing.T) {
 	}
 }
 
-// TestVerifyExportRedactsPaths proves an archive-derived filename (which is
-// workspace content and could itself embed a credential) never appears in a
-// conformance failure reason.
 func TestVerifyExportRedactsPaths(t *testing.T) {
 	t.Parallel()
 	const secretName = "AKIAFREESIDEFAKESECRET"
@@ -722,8 +668,6 @@ func TestVerifyExportRedactsPaths(t *testing.T) {
 		t.Errorf("failure reason leaked the archive filename: %v", err)
 	}
 
-	// Directory names are workspace content too, and are redacted under the
-	// exact-tree allowlist just like file names.
 	dirEntries := append(fixtureArchive(t), tarEntry{
 		name:     "handoff/" + secretName + "/",
 		typeflag: tar.TypeDir,
@@ -733,7 +677,6 @@ func TestVerifyExportRedactsPaths(t *testing.T) {
 		t.Errorf("directory reason leaked or did not fail: %v", err)
 	}
 
-	// A traversal entry's raw name is redacted too.
 	trav := append(fixtureArchive(t), tarEntry{name: "../" + secretName, body: []byte("x")})
 	_, err = runVerifyExport(t, newTestBackend(t), trav)
 	if err == nil || strings.Contains(err.Error(), secretName) {
@@ -741,7 +684,6 @@ func TestVerifyExportRedactsPaths(t *testing.T) {
 	}
 }
 
-// TestVerifyExportCap proves the tar-bomb budget fails closed.
 func TestVerifyExportCap(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -763,10 +705,6 @@ func TestVerifyExportCap(t *testing.T) {
 	}
 }
 
-// dupEntryArchive returns a valid archive whose manifest references one blob
-// from two distinct paths, which is legal for identical files. When
-// secondSize is non-nil it overrides the second entry's declared size, modeling
-// a hostile manifest that claims two different lengths for one shared digest.
 func dupEntryArchive(t *testing.T, secondSize *int64) []tarEntry {
 	t.Helper()
 	sum := sha256.Sum256(fixtureBlob)
@@ -799,10 +737,6 @@ func dupEntryArchive(t *testing.T, secondSize *int64) []tarEntry {
 	}
 }
 
-// TestVerifyExportSharedDigest covers the (digest, size) blob dedup: two paths
-// citing the same digest and size verify against one blob (no per-entry
-// re-hash), while a second entry claiming a different size for that digest
-// still fails closed rather than being skipped by a per-digest shortcut.
 func TestVerifyExportSharedDigest(t *testing.T) {
 	t.Parallel()
 	t.Run("identical files share one blob", func(t *testing.T) {
@@ -825,13 +759,9 @@ func TestVerifyExportSharedDigest(t *testing.T) {
 	})
 }
 
-// TestVerifyExportRedactsBlobDigest proves a blob-verification failure never
-// echoes the manifest digest: a regular entry's 64-hex digest is
-// archive-derived and could encode a credential, so it must not reach the
-// conformance reason (or logs).
 func TestVerifyExportRedactsBlobDigest(t *testing.T) {
 	t.Parallel()
-	secretHex := strings.Repeat("dead", 16) // 64 hex chars, credential-shaped
+	secretHex := strings.Repeat("dead", 16)
 	mode := "0644"
 	size := int64(1)
 	digest := export.Digest("sha256:" + secretHex)
@@ -845,7 +775,6 @@ func TestVerifyExportRedactsBlobDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No blob for secretHex, so verifyBlob fails "missing".
 	entries := []tarEntry{
 		{name: "handoff-proof.txt", body: validProof()},
 		{name: "handoff/", typeflag: tar.TypeDir},
@@ -863,11 +792,6 @@ func TestVerifyExportRedactsBlobDigest(t *testing.T) {
 	}
 }
 
-// TestVerifyExportRejectsDuplicateManifestKeys proves a manifest whose raw
-// bytes carry a duplicate key fails closed even though encoding/json would
-// collapse it to a valid last-value-wins struct with a matching blob. The raw
-// bytes are the artifact released to the gauntlet, so the validated view must
-// not be allowed to diverge from them.
 func TestVerifyExportRejectsDuplicateManifestKeys(t *testing.T) {
 	t.Parallel()
 	sum := sha256.Sum256(fixtureBlob)
@@ -883,9 +807,6 @@ func TestVerifyExportRejectsDuplicateManifestKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A contradictory decoy digest before the real one: last-value-wins keeps
-	// the real (blob-matching) digest, so the manifest would otherwise validate;
-	// only the duplicate-key gate rejects it.
 	marker := `"digest":"` + string(digest) + `"`
 	dup := strings.Replace(string(raw), marker, `"digest":"sha256:`+strings.Repeat("0", 64)+`",`+marker, 1)
 	if dup == string(raw) {
@@ -909,12 +830,10 @@ func TestVerifyExportRejectsDuplicateManifestKeys(t *testing.T) {
 	}
 }
 
-// TestVerifyExportManifestCap proves a manifest larger than MaxManifestBytes
-// fails closed instead of being read whole into the daemon heap.
 func TestVerifyExportManifestCap(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
-	cfg.MaxManifestBytes = 8 // any real manifest exceeds this
+	cfg.MaxManifestBytes = 8
 	b, err := New(stubRuntime{}, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -929,8 +848,6 @@ func TestVerifyExportManifestCap(t *testing.T) {
 	}
 }
 
-// TestExtractHandoffMetadataBudgets proves zero-byte directory floods and
-// pathological names fail before the corresponding host objects are created.
 func TestExtractHandoffMetadataBudgets(t *testing.T) {
 	t.Parallel()
 	t.Run("entry count", func(t *testing.T) {
@@ -991,8 +908,6 @@ func TestExtractHandoffMetadataBudgets(t *testing.T) {
 	})
 }
 
-// TestExtractFileCapBoundary distinguishes an exact fit from a one-byte
-// overflow, including an empty file after the byte budget is fully consumed.
 func TestExtractFileCapBoundary(t *testing.T) {
 	t.Parallel()
 	t.Run("exact fit", func(t *testing.T) {

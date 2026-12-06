@@ -14,9 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// seedComment extends the filing fixture with a finding whose duplicate
-// search named an open issue: the pending deferred finding gets its deferred
-// disposition and a search that answered issue 41. It returns that record.
 func seedComment(t *testing.T, ctx context.Context, st *store.Store, fx filingFixture) domain.DuplicateSearch {
 	t.Helper()
 	finding := fx.findings[3].ID
@@ -50,8 +47,6 @@ func (f filingFixture) commentProposal(t *testing.T, search domain.DuplicateSear
 	return proposal
 }
 
-// forgeComment applies mutate to a copy of proposal's comment parameters and
-// recomputes the content digest, so only the store's gate can refuse it.
 func forgeComment(
 	t *testing.T, proposal domain.EffectProposal, mutate func(*domain.IssueCommentParameters),
 ) domain.EffectProposal {
@@ -93,29 +88,21 @@ func TestIssueCommentAdmissionRoundTrip(t *testing.T) {
 	}
 }
 
-// TestIssueCommentGateRefusesTamper is the comment's Tier A tamper case: a
-// proposal whose issue is not the duplicate its search record names, whose
-// source names another record digest, whose finding's search answered "new",
-// or whose body marked passed carries a mention is refused at admission and,
-// written past admission into the row, at reconstruction.
 func TestIssueCommentGateRefusesTamper(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	cases := []struct {
-		name string
-		// mutate receives the "new" search seeded for findings[0].
+		name   string
 		mutate func(filingFixture, domain.DuplicateSearch, *domain.IssueCommentParameters)
 		want   error
 	}{
 		{"issue off the record", func(_ filingFixture, _ domain.DuplicateSearch, c *domain.IssueCommentParameters) {
-			c.IssueNumber = 7 // the record's other candidate, not its answer
+			c.IssueNumber = 7
 		}, domain.ErrIssueCommentTargetMismatch},
 		{"another record digest", func(fx filingFixture, _ domain.DuplicateSearch, c *domain.IssueCommentParameters) {
 			c.Source.SearchDigest = fx.adjudication.Digest
 		}, domain.ErrIssueCommentSourceMismatch},
 		{"search answered new", func(fx filingFixture, fresh domain.DuplicateSearch, c *domain.IssueCommentParameters) {
-			// findings[0]'s seeded search answered "new"; point the source at
-			// that record with its own digest so only the answer refuses.
 			c.Source.FindingID = fx.findings[0].ID
 			c.Source.SearchDigest = fresh.Digest
 		}, domain.ErrIssueCommentNotDuplicate},
@@ -183,11 +170,6 @@ func TestIssueCommentGateRefusesTamper(t *testing.T) {
 	}
 }
 
-// TestIssueCommentDecisions shows approve and decline decide a comment card,
-// a revision command never does, and an approval re-checks that the source
-// still backs the comment: once a later round fixes the finding, the card
-// stays readable and declinable but can no longer be approved, and a new
-// comment is refused.
 func TestIssueCommentDecisions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

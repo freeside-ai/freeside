@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// The file protocol carries a prompt far past the argument limit whole, on
-// stdin, and enforces its own finite limit.
 func TestPromptFileCarriesTheCompletePrompt(t *testing.T) {
 	t.Parallel()
 	inputs := stage.ProviderPromptInputs{
@@ -42,13 +40,8 @@ func TestPromptFileCarriesTheCompletePrompt(t *testing.T) {
 	}
 }
 
-// Only file_v8 renders or launches. A removed delivery, including the empty
-// value an intent written before deliveries existed carries, is refused and
-// never read as the current one.
 func TestUnknownPromptDeliveryIsRejected(t *testing.T) {
 	t.Parallel()
-	// The same fixtures pass on file_v8, so each refusal below is the
-	// delivery's.
 	current := stage.ProviderPromptInputs{
 		Delivery: launchDelivery, PromptPackage: []byte("prompt"),
 		Specification: []byte("specification"), Policy: []byte("policy"),

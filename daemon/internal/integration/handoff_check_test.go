@@ -21,9 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// advanceBaseBeforePublication moves the target branch after the run was
-// admitted and before its publication's handoff, and rebuilds the engine so
-// the handoff's audit observes the new tip.
 func (p *productionPublicationHarness) advanceBaseBeforePublication(
 	t *testing.T, name, content string,
 ) (string, *reviewedTree) {
@@ -33,8 +30,6 @@ func (p *productionPublicationHarness) advanceBaseBeforePublication(
 	return advanced, p.recordReviews(t)
 }
 
-// handoffCheck reads the sealed handoff check of the run's current
-// publication.
 func (p *productionPublicationHarness) handoffCheck(t *testing.T) domain.HandoffCheck {
 	t.Helper()
 	var check domain.HandoffCheck
@@ -51,9 +46,6 @@ func (p *productionPublicationHarness) handoffCheck(t *testing.T) domain.Handoff
 	return check
 }
 
-// assertHandoffVerified checks that the current publication's handoff sealed
-// tip over the run's admitted base and recorded a verified merge of the
-// unchanged head into it.
 func (p *productionPublicationHarness) assertHandoffVerified(t *testing.T, tip string) {
 	t.Helper()
 	check := p.handoffCheck(t)
@@ -64,9 +56,6 @@ func (p *productionPublicationHarness) assertHandoffVerified(t *testing.T, tip s
 	}
 }
 
-// assertReadyDetailNamesHandoff checks that the ready item's readiness detail
-// names tip as the target tip its handoff checked and, when merge is not
-// empty, the verified merge of the head into it (#1735).
 func (p *productionPublicationHarness) assertReadyDetailNamesHandoff(t *testing.T, tip, merge string) {
 	t.Helper()
 	detail := p.currentReadyItem(t).ReadinessDetail
@@ -85,9 +74,6 @@ func (p *productionPublicationHarness) assertReadyDetailNamesHandoff(t *testing.
 	}
 }
 
-// assertHandoffBlocked checks that the first publication stopped with an open
-// publish_blocked item naming reason, that nothing reached the forge, and
-// that the run sealed no successor.
 func (p *productionPublicationHarness) assertHandoffBlocked(t *testing.T, reason string) {
 	t.Helper()
 	blocked, err := p.attention.GetAttentionItem(p.ctx, domain.ProductionBlockedItemID(p.runID))
@@ -118,8 +104,6 @@ func (p *productionPublicationHarness) assertHandoffBlocked(t *testing.T, reason
 	}
 }
 
-// assertNoReviewAtTheTip checks every review the run requested after the
-// advance was at the admitted base: the handoff reviews nothing.
 func (p *productionPublicationHarness) assertNoReviewAtTheTip(t *testing.T, reviews *reviewedTree) {
 	t.Helper()
 	for _, request := range reviews.requests {
@@ -130,8 +114,6 @@ func (p *productionPublicationHarness) assertNoReviewAtTheTip(t *testing.T, revi
 	}
 }
 
-// assertReviewedOnce checks the run kept the one review round it earned at
-// the admitted base: the handoff reviews nothing.
 func (p *productionPublicationHarness) assertReviewedOnce(t *testing.T, reviews *reviewedTree) {
 	t.Helper()
 	p.assertNoReviewAtTheTip(t, reviews)
@@ -153,10 +135,6 @@ func (p *productionPublicationHarness) assertReviewedOnce(t *testing.T, reviews 
 	}
 }
 
-// TestHandoffAtAMovedTipPublishesTheVerifiedHead: plan revision 110 §6. A
-// target that advanced before the first publication's handoff does not
-// re-enter the run: the unchanged head's merge into the tip is verified and
-// the head is published once, with no review round.
 func TestHandoffAtAMovedTipPublishesTheVerifiedHead(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -181,7 +159,6 @@ func TestHandoffAtAMovedTipPublishesTheVerifiedHead(t *testing.T) {
 		t.Fatalf("verification runs = %d, merges = %d, want 2 and 1",
 			p.room.runs, p.transport.MergeCount())
 	}
-	// The handoff verifies the merge under its own invocation.
 	if steps := assertVerificationResults(t, p.store, p.runID,
 		domain.MilestoneVerificationPassed, domain.MilestoneVerificationPassed,
 	); !strings.HasPrefix(string(steps[1].invocation), "verify-handoff-") {
@@ -213,12 +190,6 @@ func TestHandoffAtAMovedTipPublishesTheVerifiedHead(t *testing.T) {
 	}
 }
 
-// TestHandoffSkipsAStepOnlyTheTipAlreadyHolds: the handoff reads the change
-// set of the prospective merge against the moved tip, not the head's against
-// its admitted base. The candidate changes README.md and SHARED.md, and the
-// tip already holds the candidate's SHARED.md, so the merge changes README.md
-// alone: the command limited to SHARED.md runs on the first cycle and is
-// recorded as not applicable at the handoff.
 func TestHandoffSkipsAStepOnlyTheTipAlreadyHolds(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[["/usr/bin/true"],` +
@@ -231,7 +202,6 @@ func TestHandoffSkipsAStepOnlyTheTipAlreadyHolds(t *testing.T) {
 
 	p.assertHandoffVerified(t, advanced)
 	merge := p.handoffCheck(t).Merge.MergeSHA
-	// Two commands on the first cycle, then the always-run command alone.
 	if p.room.runs != 3 {
 		t.Fatalf("verification runs = %d, want 3", p.room.runs)
 	}
@@ -251,7 +221,6 @@ func TestHandoffSkipsAStepOnlyTheTipAlreadyHolds(t *testing.T) {
 	}
 }
 
-// storedReports returns every verification report the store holds.
 func storedReports(t *testing.T, p *productionPublicationHarness) []verify.Report {
 	t.Helper()
 	db, err := sql.Open("sqlite", p.dbPath)
@@ -295,8 +264,6 @@ func storedReports(t *testing.T, p *productionPublicationHarness) []verify.Repor
 	return reports
 }
 
-// TestHandoffAtAnUnchangedTipPublishesAsBefore: a tip that did not move
-// needs no merge; the handoff seals it and publishes with one verification.
 func TestHandoffAtAnUnchangedTipPublishesAsBefore(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -312,8 +279,6 @@ func TestHandoffAtAnUnchangedTipPublishesAsBefore(t *testing.T) {
 	}
 }
 
-// TestHandoffAtTheRoundLimitPublishes: the handoff spends no review round,
-// so a run that used its last round before the advance still publishes.
 func TestHandoffAtTheRoundLimitPublishes(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
@@ -330,9 +295,6 @@ func TestHandoffAtTheRoundLimitPublishes(t *testing.T) {
 	p.assertReviewedOnce(t, reviews)
 }
 
-// TestHandoffBindsTheClosureToTheTip: the publication's policy-approved
-// close binds the merge into the tip it publishes against, never the
-// admitted base.
 func TestHandoffBindsTheClosureToTheTip(t *testing.T) {
 	t.Parallel()
 	source := engine.ProductionPublication{SourceIssue: "https://github.com/" + fakePublicationRepo + "/issues/82"}
@@ -388,8 +350,6 @@ func TestHandoffBindsTheClosureToTheTip(t *testing.T) {
 	}
 }
 
-// failHandoffVerification rebuilds the engine so the room fails every
-// verification after the run's own, which the handoff's verification is.
 func (p *productionPublicationHarness) failHandoffVerification(t *testing.T, fail func(*productionRoom)) {
 	t.Helper()
 	p.workflow = p.newEngine(t, productionCrashSeams{
@@ -400,10 +360,6 @@ func (p *productionPublicationHarness) failHandoffVerification(t *testing.T, fai
 	}, true)
 }
 
-// assertHandoffStopEvidence checks a handoff the tip stopped: it blocked on
-// the handoff-verification reason, recorded no merge, and its one evidence
-// artifact begins with firstLine and names the head and the tip. It returns
-// the evidence text.
 func (p *productionPublicationHarness) assertHandoffStopEvidence(t *testing.T, tip, firstLine string) string {
 	t.Helper()
 	p.assertHandoffBlocked(t, domain.PublicationBlockHandoffVerification)
@@ -419,11 +375,6 @@ func (p *productionPublicationHarness) assertHandoffStopEvidence(t *testing.T, t
 	return text
 }
 
-// TestHandoffStopsOnATipTheImageCannotServe: plan §5.7 at handoff. An upstream
-// change to the dependency manifests leaves the admitted image unable to
-// serve the tip, and no recorded image serves it with nothing pending in
-// image upkeep. The run blocks as a failed merge verification does, and its
-// evidence names the tip the image cannot serve. No room is built.
 func TestHandoffStopsOnATipTheImageCannotServe(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -440,10 +391,6 @@ func TestHandoffStopsOnATipTheImageCannotServe(t *testing.T) {
 	}
 }
 
-// TestHandoffStopsOnAMergeTheRoomCannotMaterialize: a merged tree that does
-// not materialize faithfully in the room is the tip's cause, not the lane's.
-// The run blocks on the handoff-verification reason with evidence that names
-// the cause.
 func TestHandoffStopsOnAMergeTheRoomCannotMaterialize(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -464,9 +411,6 @@ func TestHandoffStopsOnAMergeTheRoomCannotMaterialize(t *testing.T) {
 	}
 }
 
-// TestHandoffStopRecoversWithoutVerifyingAgain: a daemon lost after the stop
-// row, or after the item, converges on the same item from the row, and never
-// verifies the merge again.
 func TestHandoffStopRecoversWithoutVerifyingAgain(t *testing.T) {
 	t.Parallel()
 	for _, crash := range []string{"after the stop row", "after the item"} {
@@ -484,7 +428,6 @@ func TestHandoffStopRecoversWithoutVerifyingAgain(t *testing.T) {
 			}}
 			lost := errors.New("process lost")
 			if crash == "after the stop row" {
-				// The run's own evidence is written before the handoff's.
 				seams.transitionHook = func(transition engine.DurableTransition, side engine.DurableTransitionSide) error {
 					if transition == engine.DurableTransitionVerificationEvidence &&
 						side == engine.DurableTransitionAfter && p.room.runs == 2 {
@@ -521,9 +464,6 @@ func TestHandoffStopRecoversWithoutVerifyingAgain(t *testing.T) {
 	}
 }
 
-// TestHandoffVerificationMemoryLimitBlocks: a merge whose verification room
-// is killed at its memory limit would meet the same limit on every retry, so
-// the run blocks naming the limit.
 func TestHandoffVerificationMemoryLimitBlocks(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -548,17 +488,11 @@ func TestHandoffVerificationMemoryLimitBlocks(t *testing.T) {
 		domain.MilestoneVerificationPassed, domain.MilestoneVerificationFailed)
 }
 
-// TestHandoffDoesNotReresolveAnAdvanceAfterTheSeal: the tip is resolved once
-// per publication. A target that advances again while the merge is verified
-// does not restart the check: the handoff proves the merge into the sealed
-// tip and publishes.
 func TestHandoffDoesNotReresolveAnAdvanceAfterTheSeal(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)
 	first, reviews := p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
-	// The handoff's verification is the run's second; stop the process right
-	// after it, before the merge is proved.
 	p.workflow = p.newEngine(t, productionCrashSeams{
 		afterVerification: func() error {
 			if p.room.runs >= 2 {
@@ -580,8 +514,6 @@ func TestHandoffDoesNotReresolveAnAdvanceAfterTheSeal(t *testing.T) {
 
 	p.assertHandoffVerified(t, first)
 	p.assertReviewedOnce(t, reviews)
-	// The resumed pass rebuilds the same merge into the sealed tip and finds
-	// its verification checkpoint, so nothing is verified again.
 	if p.room.runs != 2 || p.transport.MergeCount() != 2 {
 		t.Fatalf("verification runs = %d, merges = %d, want 2 and 2 after the further advance",
 			p.room.runs, p.transport.MergeCount())
@@ -591,12 +523,6 @@ func TestHandoffDoesNotReresolveAnAdvanceAfterTheSeal(t *testing.T) {
 	}
 }
 
-// TestHandoffRecoversAPublicationAgainstTheSealedTip: a process stopped right
-// after the publication effect, at a target that advanced before the handoff,
-// resumes through the recovery branch. The recovered candidate binds the
-// sealed tip, so the policy-approved close, bound to the merge into that tip,
-// still renders, and the pass converges on the one ref and PR the interrupted
-// pass published without rewriting its body.
 func TestHandoffRecoversAPublicationAgainstTheSealedTip(t *testing.T) {
 	t.Parallel()
 	source := engine.ProductionPublication{SourceIssue: "https://github.com/" + fakePublicationRepo + "/issues/82"}
@@ -632,8 +558,6 @@ func TestHandoffRecoversAPublicationAgainstTheSealedTip(t *testing.T) {
 	p.assertHandoffVerified(t, advanced)
 	p.assertReviewedOnce(t, reviews)
 	p.assertReadyDetailNamesHandoff(t, advanced, p.handoffCheck(t).Merge.MergeSHA)
-	// Recovery verifies nothing and builds no merge: it binds the check the
-	// interrupted pass sealed.
 	if p.room.runs != 2 || p.transport.MergeCount() != 1 {
 		t.Fatalf("verification runs = %d, merges = %d, want 2 and 1",
 			p.room.runs, p.transport.MergeCount())
@@ -646,18 +570,11 @@ func TestHandoffRecoversAPublicationAgainstTheSealedTip(t *testing.T) {
 	}
 }
 
-// TestHandoffTipIsBoundToItsOwnAudit: the sealed check names the audit row
-// its tip came from, an audit of the run's own target ref (#2073). An audit
-// of another ref of the same repository, recorded after the seal at another
-// commit, changes neither the audit the check names nor the tip the merge is
-// verified into, and the publication lands against that tip.
 func TestHandoffTipIsBoundToItsOwnAudit(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)
 	first, _ := p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
-	// Stop right after the handoff's verification, before the merge is
-	// proved, so the foreign audit lands between the seal and the proof.
 	p.workflow = p.newEngine(t, productionCrashSeams{
 		afterVerification: func() error {
 			if p.room.runs >= 2 {
@@ -714,9 +631,6 @@ func TestHandoffTipIsBoundToItsOwnAudit(t *testing.T) {
 	}
 }
 
-// advanceBaseDuringThePass rebuilds the engine so the target advances while
-// the pass verifies the head: after the pass fetched its checkout and before
-// the handoff's audit. It returns the tip the audit then observes.
 func (p *productionPublicationHarness) advanceBaseDuringThePass(t *testing.T) string {
 	t.Helper()
 	tip := ""
@@ -745,10 +659,6 @@ func (p *productionPublicationHarness) advanceBaseDuringThePass(t *testing.T) st
 	return tip
 }
 
-// TestHandoffAtATipNewerThanTheCheckoutRetries: a push to the target between
-// the pass's fetch and the handoff's audit seals a tip that checkout lacks.
-// The pass retries, and the next fetch holds the tip, so the handoff verifies
-// the merge into it and publishes.
 func TestHandoffAtATipNewerThanTheCheckoutRetries(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -765,9 +675,6 @@ func TestHandoffAtATipNewerThanTheCheckoutRetries(t *testing.T) {
 	}
 }
 
-// TestHandoffAtARewrittenTipBlocks: a sealed tip the target branch no longer
-// holds when a later pass fetches it was rewritten away. The tip is not
-// re-resolved, so the run blocks.
 func TestHandoffAtARewrittenTipBlocks(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -787,10 +694,6 @@ func TestHandoffAtARewrittenTipBlocks(t *testing.T) {
 	p.assertHandoffBlocked(t, domain.PublicationBlockBaseAdvanced)
 }
 
-// TestHandoffPublishesTheUnresolvedFindings: the run's one round declined a
-// finding and deferred another at the admitted base; the base advanced
-// before publication, and the handoff publishes that round's review outcome
-// and both findings unchanged.
 func TestHandoffPublishesTheUnresolvedFindings(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -808,8 +711,6 @@ func TestHandoffPublishesTheUnresolvedFindings(t *testing.T) {
 		},
 	}
 	p.startAndRecordExport(t)
-	// The rebuilt engine scripts a clean first round, so the findings round
-	// is scripted after it.
 	advanced, _ := p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
 	p.reviewer.Script(engine.ProductionReviewInvocationID(p.runID, 1), fake.ReviewScript{
 		Outcome: fake.OutcomeComplete,
@@ -819,8 +720,6 @@ func TestHandoffPublishesTheUnresolvedFindings(t *testing.T) {
 			Findings: findings,
 		},
 	})
-	// Low materiality keeps both findings off the remediation fast path, so
-	// the adjudicator's routes decide them.
 	classified := inferencefake.Script{Response: inference.Response{
 		Output:       []byte(`{"materiality":"low","confidence":"high","note":"minor"}`),
 		ComputeUnits: 3,
@@ -834,9 +733,6 @@ func TestHandoffPublishesTheUnresolvedFindings(t *testing.T) {
 		t.Fatalf("publication effects = %d refs, %d prs, want one of each", refs, prs)
 	}
 	body := p.forge.PullRequests()[0].Body
-	// Since #3022 the review reaches the body through Verification: the one
-	// round the handoff ran, and each declined or deferred finding with its
-	// message as a labeled claim.
 	for _, want := range []string{
 		"- Passed: independent review, 1 round, 2 findings (0 fixed, 1 declined, 1 deferred)\n",
 		"  - Declined", "reviewer said (claim) <code>outside the approved task</code>",
@@ -851,11 +747,6 @@ func TestHandoffPublishesTheUnresolvedFindings(t *testing.T) {
 	}
 }
 
-// TestHandoffAfterARemediationPublishes: a remediation continuation whose
-// target advanced verifies the remediated head's merge into the tip and
-// publishes it, keeping the rounds the remediation spent. Its remediation
-// marker names the admitted base, so it authenticates instead of
-// quarantining the task.
 func TestHandoffAfterARemediationPublishes(t *testing.T) {
 	t.Parallel()
 	p, _ := prepareDispatchedRemediationPublicationTask(t)
@@ -882,11 +773,6 @@ func TestHandoffAfterARemediationPublishes(t *testing.T) {
 	}
 }
 
-// TestHandoffRefusesAnIntentCommittedBeforeHandoffChecks: a publication
-// intent an earlier daemon committed before handoff checks existed has no
-// sealed tip. After the target moves it is refused on every pass, never
-// published against the later tip: no tip is sealed, no merge is built, and
-// nothing reaches the forge (issue #3341).
 func TestHandoffRefusesAnIntentCommittedBeforeHandoffChecks(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -935,11 +821,6 @@ func TestHandoffRefusesAnIntentCommittedBeforeHandoffChecks(t *testing.T) {
 	}
 }
 
-// TestHandoffRefusesAPublishedIntentWithoutASealedCheck: recovery of a
-// publication whose intent already reached the forge refuses when no handoff
-// check was sealed for it, rather than naming the evidence base as the tip
-// (issue #3341). Every publication seals its check before it commits an
-// intent, so a published one without a check is a broken invariant.
 func TestHandoffRefusesAPublishedIntentWithoutASealedCheck(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

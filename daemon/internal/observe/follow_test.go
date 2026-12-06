@@ -17,9 +17,7 @@ const (
 	fixtureRun                   domain.RunID        = "run-follow"
 	fixtureInvocation            domain.InvocationID = "inv-1"
 	fixturePublicationInvocation domain.InvocationID = "publish-production-run-follow"
-	// testInterval keeps the follow loop's waits negligible; the scenarios
-	// are driven by the scripted reads, never by wall time.
-	testInterval = time.Millisecond
+	testInterval                                     = time.Millisecond
 )
 
 var fixtureBase = time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
@@ -75,8 +73,6 @@ func hold(reason domain.RunHoldReason, first, last int) *domain.RunHoldObservati
 	}
 }
 
-// snapshot builds one aggregate and asserts it is valid, so every scenario
-// fixture doubles as a validation-positive case for the contract's shapes.
 func snapshot(
 	t *testing.T,
 	milestones []domain.RunMilestone,
@@ -93,18 +89,13 @@ func snapshot(
 	return o
 }
 
-// scriptedObserver serves one snapshot per read and cancels the follow once
-// the last one has been served, so a scenario whose run never concludes ends
-// exactly as an operator's interrupt would.
 type scriptedObserver struct {
 	t         *testing.T
 	snapshots []domain.RunObservation
 	stop      context.CancelFunc
 	err       error
 	calls     int
-	// runID is the run the scenario expects to be followed; zero means the
-	// ordinary fixture run.
-	runID domain.RunID
+	runID     domain.RunID
 }
 
 type authenticatedScriptedObserver struct {
@@ -144,9 +135,6 @@ func (o *scriptedObserver) ObserveRun(
 	return o.snapshots[index], nil
 }
 
-// stepClock reads the reader's clock once per follow iteration, so liveness
-// and elapsed time are compared against the instant that scenario step
-// describes rather than against wall time.
 type stepClock struct {
 	times []time.Time
 	calls int
@@ -222,8 +210,6 @@ func assertOutput(t *testing.T, got, want string) {
 	t.Fatalf("output = %q, want %q", got, want)
 }
 
-// assertNoCompletionFraction pins the contract's refusal to invent progress:
-// no percentage can appear because no model field carries one.
 func assertNoCompletionFraction(t *testing.T, output string) {
 	t.Helper()
 	for _, invented := range []string{"%", "percent", "complete=", "progress"} {
@@ -233,11 +219,6 @@ func assertNoCompletionFraction(t *testing.T, output string) {
 	}
 }
 
-// TestFollowNormalRunToPublishedOutcome is the normal-run scenario: the
-// timeline is emitted as it grows, the status block reprints only when the
-// observed state changes, and the follow ends on the run's final outcome. It
-// also pins the settling read: publication converges before the terminal
-// record lands, and the later milestone is emitted rather than truncated.
 func TestFollowNormalRunToPublishedOutcome(t *testing.T) {
 	t.Parallel()
 	submitted := invocationMilestone(domain.MilestoneRunSubmitted, 0)
@@ -294,13 +275,6 @@ outcome  published
 	assertNoCompletionFraction(t, got.output)
 }
 
-// TestFollowHeldRunShowsTheClosedReason is the held-run scenario: the hold
-// displays the contract's closed cause code with the span it has been
-// observed over, and an invocation the daemon never looked at reads as
-// never_observed. The refreshed hold instant is deliberately part of the
-// displayed state: a run held before any invocation was observed has nothing
-// else that advances, so without it the display would go silent and an
-// operator could not tell a standing hold from a stopped daemon.
 func TestFollowHeldRunShowsTheClosedReason(t *testing.T) {
 	t.Parallel()
 	submitted := invocationMilestone(domain.MilestoneRunSubmitted, 0)
@@ -325,9 +299,6 @@ outcome  pending
 	assertNoCompletionFraction(t, got.output)
 }
 
-// TestFollowTerminalFailure is the terminal-failure scenario: a failed
-// execution is a final outcome with no publication to wait for, and the
-// recorded terminal class rides the outcome line.
 func TestFollowTerminalFailure(t *testing.T) {
 	t.Parallel()
 	submitted := invocationMilestone(domain.MilestoneRunSubmitted, 0)
@@ -364,10 +335,6 @@ outcome  failed  terminal=failed
 	assertNoCompletionFraction(t, got.output)
 }
 
-// TestFollowDistinguishesLivenessFromAnObservationGap is the daemon-restart
-// scenario: nothing about the durable rows changes, but the last observation
-// ages past the freshness window, so the display stops claiming the execution
-// is observed and says so structurally.
 func TestFollowDistinguishesLivenessFromAnObservationGap(t *testing.T) {
 	t.Parallel()
 	submitted := invocationMilestone(domain.MilestoneRunSubmitted, 0)
@@ -394,10 +361,6 @@ outcome  pending
 `)
 }
 
-// TestFollowReconnectReplaysTheObservedTimeline is the reconnect scenario: a
-// follow started after the run finished still shows every milestone the
-// daemon durably observed, because the timeline is persisted rather than
-// derived from a live join.
 func TestFollowReconnectReplaysTheObservedTimeline(t *testing.T) {
 	t.Parallel()
 	blocked := []domain.RunMilestone{
@@ -432,8 +395,6 @@ outcome  blocked  reason=verification_findings
 	assertNoCompletionFraction(t, got.output)
 }
 
-// TestFollowRefusesAnUnobservedRun keeps a mistyped run id from following
-// nothing forever.
 func TestFollowRefusesAnUnobservedRun(t *testing.T) {
 	t.Parallel()
 	got := runFollow(t, []domain.RunObservation{{RunID: fixtureRun}},
@@ -454,9 +415,6 @@ func TestFollowRequiresARunID(t *testing.T) {
 	}
 }
 
-// interruptingObserver cancels the follow's own context and then fails the
-// read with it, which is what an operator's interrupt looks like when it
-// lands inside a read rather than between two.
 type interruptingObserver struct {
 	snapshot domain.RunObservation
 	stop     context.CancelFunc
@@ -474,12 +432,6 @@ func (o *interruptingObserver) ObserveRun(
 	return domain.RunObservation{}, context.Canceled
 }
 
-// TestFollowInterruptedDuringAReadEndsCleanly keeps the ordinary way to stop
-// a follow from reporting a command failure, and holds that path to the same
-// closing behaviour as an interrupt between reads: a status block dated to
-// the interrupt, then the outcome. A blocking read can sit for a long time,
-// so dating that block to the read before it would leave elapsed time and
-// liveness stale by the interval plus however long the read was blocked.
 func TestFollowInterruptedDuringAReadEndsCleanly(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -512,9 +464,6 @@ outcome  pending
 `)
 }
 
-// TestFollowPropagatesReadFailures keeps a failing read loud: the read
-// surface fails closed on a row the vocabulary cannot express, and the
-// command must not present that as an idle run.
 func TestFollowPropagatesReadFailures(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("row names an unknown milestone kind")
@@ -584,8 +533,6 @@ func TestConcludeClassifiesTheTimeline(t *testing.T) {
 			if got.Outcome != tc.want.Outcome || got.Final != tc.want.Final {
 				t.Fatalf("conclude = %+v, want %+v", got, tc.want)
 			}
-			// The production path must never build a shape its own contract
-			// rejects, so every classification is checked against it.
 			if err := got.Validate(); err != nil {
 				t.Errorf("Conclude built an invalid conclusion: %v", err)
 			}
@@ -778,9 +725,6 @@ func TestAllSupervisionStatesAreValidAndUnique(t *testing.T) {
 		}
 		seen[state] = true
 	}
-	// Every outcome derives a registered state: most by name, handed_off as
-	// implementation_bound. An outcome whose bare non-final shape doesn't
-	// validate is a final outcome, so it is derived as final.
 	for _, outcome := range domain.AllRunOutcomes {
 		conclusion := Conclusion{Outcome: outcome}
 		conclusion.Final = conclusion.Validate() != nil
@@ -804,11 +748,6 @@ func equalTerminal(got, want *domain.ObservedInvocationStatus) bool {
 	return *got == *want
 }
 
-// TestFollowEscapesHostileIdentifiers is the display-integrity case. Run and
-// invocation ids are the only rendered values a caller chooses
-// (domain.Run.Validate requires only non-empty), so a durable id holding a
-// newline or an ANSI escape must not be able to forge a line in this display
-// or drive the operator's terminal.
 func TestFollowEscapesHostileIdentifiers(t *testing.T) {
 	t.Parallel()
 	const (
@@ -847,10 +786,6 @@ func TestFollowEscapesHostileIdentifiers(t *testing.T) {
 	if strings.ContainsAny(got, "\x1b\r") {
 		t.Errorf("terminal control bytes reached the display:\n%q", got)
 	}
-	// The escaped id keeps its payload on one line, which is the point: the
-	// bytes may still read as "outcome  published" inside a quoted id, but no
-	// line of the display can be manufactured from them. The real outcome is
-	// the last line, so any other line claiming one is a forgery.
 	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
 	for i, line := range lines {
 		if i < len(lines)-1 && strings.HasPrefix(line, "outcome  ") {
@@ -871,8 +806,6 @@ func TestFollowEscapesHostileIdentifiers(t *testing.T) {
 	}
 }
 
-// TestIdentifierLeavesOrdinaryIdsAlone keeps the escaping from taxing the
-// normal case: an ordinary id renders verbatim, unquoted.
 func TestIdentifierLeavesOrdinaryIdsAlone(t *testing.T) {
 	t.Parallel()
 	for _, id := range []string{
@@ -892,12 +825,6 @@ func TestIdentifierLeavesOrdinaryIdsAlone(t *testing.T) {
 	}
 }
 
-// TestFollowResamplesTheClockOnInterrupt covers the long-interval interrupt:
-// the wait the follow just left can be an entire interval, so the closing
-// status block must be dated to the interrupt rather than to the read before
-// it. Dating it to the stale instant would understate elapsed time and,
-// because the block would compare equal to the one already on screen, print
-// no closing status at all.
 func TestFollowResamplesTheClockOnInterrupt(t *testing.T) {
 	t.Parallel()
 	running := snapshot(t, []domain.RunMilestone{
@@ -924,8 +851,6 @@ outcome  pending
 `)
 }
 
-// TestConclusionValidatesItsOutcomeContract pins the enum's registration and
-// the outcome-scoped detail fields, so a new outcome has to declare both.
 func TestConclusionValidatesItsOutcomeContract(t *testing.T) {
 	t.Parallel()
 	if got, want := AllOutcomes, domain.AllRunOutcomes; !slices.Equal(got, want) {

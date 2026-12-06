@@ -328,10 +328,6 @@ func TestCodexReviewJournalRoundTripsLifecycleAcrossStoreReopen(t *testing.T) {
 	}
 	outcome := ward.CodexReviewSourceOutcome{
 		InvocationID: domain.InvocationID(runID), Result: &result, CollectionEvidence: collectionEvidence,
-		// #1182: a result outcome must retain the raw collection alongside its
-		// digest, or the stricter Validate refuses the write. wardstore runs the
-		// shape gate, not the provider-aware evidence recompute, so any
-		// bounds-valid collection satisfies the write here.
 		Collection: &ward.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
 	}
 	if err := adapters.Journal.PutCodexReviewOutcome(ctx, runID, outcome); err != nil {
@@ -384,10 +380,6 @@ func TestCodexReviewJournalRoundTripsLifecycleAcrossStoreReopen(t *testing.T) {
 	}
 }
 
-// TestPutCodexReviewOutcomeRefusesUnresolvableEvidence pins the #1182 write gate:
-// a result outcome that carries a collection_evidence digest but no retained
-// collection cannot be resolved, so PutCodexReviewOutcome (which runs the shape
-// gate) refuses it and nothing unresolvable reaches the durable store.
 func TestPutCodexReviewOutcomeRefusesUnresolvableEvidence(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -410,7 +402,6 @@ func TestPutCodexReviewOutcomeRefusesUnresolvableEvidence(t *testing.T) {
 	}
 	outcome := ward.CodexReviewSourceOutcome{
 		InvocationID: domain.InvocationID(runID), Result: &result, CollectionEvidence: collectionEvidence,
-		// Collection deliberately omitted: the digest resolves to nothing.
 	}
 	if err := adapters.Journal.PutCodexReviewOutcome(ctx, runID, outcome); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
 		t.Fatalf("put outcome without retained collection = %v, want ErrInvalidReviewCompletionEvidence", err)
@@ -522,8 +513,6 @@ func TestEnrollmentAdapterCreatesExclusiveRecoverableOperation(t *testing.T) {
 	}
 }
 
-// codexEnrollmentAdapterFixture opens a store with a project and run, so a
-// test can mark a revocation as well as enroll.
 func codexEnrollmentAdapterFixture(t *testing.T) (*wardstore.Adapters, domain.AuthIdentity, domain.RunID) {
 	t.Helper()
 	ctx := context.Background()
@@ -549,8 +538,6 @@ func codexEnrollmentAdapterFixture(t *testing.T) (*wardstore.Adapters, domain.Au
 	return adapters, identity, run.ID
 }
 
-// enrollCodexThroughAdapter runs one adapter enrollment to a verified,
-// projected result and releases its lease.
 func enrollCodexThroughAdapter(
 	t *testing.T, adapters *wardstore.Adapters, identity domain.AuthIdentity,
 	holder domain.InvocationID, at time.Time,
@@ -576,9 +563,6 @@ func enrollCodexThroughAdapter(
 	return item, initial
 }
 
-// TestFirstCodexEnrollmentLeavesNoHold proves an identity's first verified
-// enrollment resolves its own marker and clears admission, and that a later
-// revocation still opens a new hold that the paired client must resolve.
 func TestFirstCodexEnrollmentLeavesNoHold(t *testing.T) {
 	ctx := context.Background()
 	adapters, identity, runID := codexEnrollmentAdapterFixture(t)
@@ -593,8 +577,6 @@ func TestFirstCodexEnrollmentLeavesNoHold(t *testing.T) {
 		t.Fatalf("first enrollment hold = %t, %v", needs, err)
 	}
 
-	// A rerun whose first run finished but never reported (a crash after the
-	// projection committed) recovers the same result, not a new operation.
 	recovery, found, err := adapters.Enrollment.RecoverableVerified(ctx, identity)
 	if err != nil || !found || !recovery.Finished || recovery.Binding != *item.CodexReenrollmentRecoveryBinding {
 		t.Fatalf("finished first enrollment recovery = %+v, %t, %v", recovery, found, err)
@@ -621,17 +603,12 @@ func TestFirstCodexEnrollmentLeavesNoHold(t *testing.T) {
 	if needs, err := adapters.AuthState.NeedsCodexAuthReenrollment(ctx, identity.ID); err != nil || !needs {
 		t.Fatalf("revoked chain replacement hold before resolve = %t, %v", needs, err)
 	}
-	// The replacement's open marker is pending, never finished: auth add
-	// must not adopt over a store the paired client has not resolved.
 	if recovery, found, err := adapters.Enrollment.RecoverableVerified(ctx, identity); err != nil || !found ||
 		recovery.Finished {
 		t.Fatalf("revoked chain replacement recovery = %+v, %t, %v; want pending", recovery, found, err)
 	}
 }
 
-// TestRevokedCodexChainKeepsResolveStep proves a marker a revocation opened is
-// never initial, even as the identity's first occurrence: its replacement
-// stays open for the paired client.
 func TestRevokedCodexChainKeepsResolveStep(t *testing.T) {
 	ctx := context.Background()
 	adapters, identity, runID := codexEnrollmentAdapterFixture(t)
@@ -648,9 +625,6 @@ func TestRevokedCodexChainKeepsResolveStep(t *testing.T) {
 	}
 }
 
-// TestFirstCodexEnrollmentRetryAfterFailureStaysInitial proves a retry that
-// reuses the marker a failed first enrollment opened is still the first
-// enrollment, so it too leaves no hold.
 func TestFirstCodexEnrollmentRetryAfterFailureStaysInitial(t *testing.T) {
 	ctx := context.Background()
 	adapters, identity, _ := codexEnrollmentAdapterFixture(t)
@@ -1087,8 +1061,6 @@ func TestCodexReenrollmentOperationCannotCrossMarkerOccurrences(t *testing.T) {
 	}
 	first := markers()[0]
 	firstOp := verify(first.ID, "enroll-first", at)
-	// A new revocation after verification but before projection must retire the
-	// unbound carrier rather than inheriting its completed operation.
 	if err := adapters.AuthState.MarkCodexAuthNeedsReenrollment(ctx, run.ID, identity.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1110,8 +1082,6 @@ func TestCodexReenrollmentOperationCannotCrossMarkerOccurrences(t *testing.T) {
 	if err != nil || projected.ID != got[1].ID {
 		t.Fatalf("second occurrence projection = %s, %v", projected.ID, err)
 	}
-	// A revocation while that projected marker is still open must also rotate
-	// the occurrence, making its operation unavailable to the new failure.
 	if err := adapters.AuthState.MarkCodexAuthNeedsReenrollment(ctx, run.ID, identity.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1124,12 +1094,6 @@ func TestCodexReenrollmentOperationCannotCrossMarkerOccurrences(t *testing.T) {
 	}
 }
 
-// TestCodexReviewIntentTransitionFromStates pins, for every registered launch
-// state, exactly which persistence transitions accept it as a from-state (a
-// forward move to the transition's target). The expectations map is keyed by
-// ward.AllCodexReviewIntentStates: a state absent from the map fails the test,
-// so a future durable state cannot merge without its from-state decision being
-// made here rather than silently inherited by the explicit close list.
 func TestCodexReviewIntentTransitionFromStates(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -1158,8 +1122,6 @@ func TestCodexReviewIntentTransitionFromStates(t *testing.T) {
 		}},
 	}
 
-	// acceptedFrom[state] lists the transitions that move that state forward.
-	// Every ward.AllCodexReviewIntentStates member must appear.
 	acceptedFrom := map[ward.CodexReviewIntentState][]string{
 		ward.CodexReviewIntentPreparing: {"MarkPrepared", "Close"},
 		ward.CodexReviewIntentPrepared:  {"MarkStarting", "Close"},
@@ -1174,8 +1136,6 @@ func TestCodexReviewIntentTransitionFromStates(t *testing.T) {
 		}
 	}
 
-	// driveTo begins a fresh intent and advances it to target through the
-	// forward transitions, so each (state, transition) probe starts isolated.
 	driveTo := func(id string, target ward.CodexReviewIntentState) {
 		t.Helper()
 		intent := ward.CodexReviewLaunchIntent{
@@ -1228,14 +1188,11 @@ func TestCodexReviewIntentTransitionFromStates(t *testing.T) {
 			}
 			switch {
 			case shouldAccept:
-				// forward move already asserted by acceptedAsFrom above.
 			case s == tr.to:
-				// idempotent self-transition: no error, state unchanged.
 				if err != nil || got.State != s {
 					t.Errorf("%s on already-%q: err=%v state=%q, want no-op", tr.name, s, err, got.State)
 				}
 			default:
-				// rejected from-state: immutable conflict, state unchanged.
 				if !errors.Is(err, store.ErrImmutableConflict) || got.State != s {
 					t.Errorf("%s from %q: err=%v state=%q, want ErrImmutableConflict and unchanged",
 						tr.name, s, err, got.State)
@@ -1245,10 +1202,6 @@ func TestCodexReviewIntentTransitionFromStates(t *testing.T) {
 	}
 }
 
-// TestReadHoldAdaptersShareIdentityAndExcludeTheLease drives #1585's read
-// holds through the ward seams: two holders share an identity, the lease is
-// refused while either is live, the journal carries the hold across a read
-// back, and a release after the window maps to the ward's ended sentinel.
 func TestReadHoldAdaptersShareIdentityAndExcludeTheLease(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})

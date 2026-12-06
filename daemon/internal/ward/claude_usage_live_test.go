@@ -17,9 +17,6 @@ import (
 	"time"
 )
 
-// CI deliberately skips the experiment. Missing inputs in an opted-in run
-// fail, so a skipped or broken run cannot become an unsupported verdict.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveClaudeUsage(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -49,8 +46,6 @@ func TestLiveClaudeUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := NewCLIRuntime(bin)
-	// Evidence from the variants that ran, for the per-path window verdicts.
-	// Subtests run in order, never in parallel.
 	ran := map[string]claudeUsageEvidence{}
 	for _, mode := range claudeUsageVariants {
 		t.Run(mode, func(t *testing.T) {
@@ -79,8 +74,6 @@ func TestLiveClaudeUsage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// This directory contains no secrets. Unlike t.TempDir mounts, its
-			// ownership record must survive an incomplete cleanup or process exit.
 			t.Cleanup(func() {
 				if len(pending) != 0 {
 					t.Errorf("resources may remain; recovery manifest: %s", filepath.Join(recovery, "resources.json"))
@@ -91,8 +84,6 @@ func TestLiveClaudeUsage(t *testing.T) {
 				}
 			})
 			save()
-			// A killed run skips every cleanup, so name the manifest before anything
-			// exists.
 			t.Logf("recovery manifest until cleanup: %s", filepath.Join(recovery, "resources.json"))
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
@@ -183,8 +174,6 @@ func TestLiveClaudeUsage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// A killed run skips t.TempDir cleanup too, so the manifest names this
-			// copy before it exists and until it is removed.
 			manifest["host_snapshot_copy"] = filepath.Join(auth, "token")
 			save()
 			if err := os.WriteFile(filepath.Join(auth, "token"), []byte(token), 0o400); err != nil { //nolint:gosec // fixed basename in private t.TempDir; token taints contents, never the path
@@ -269,13 +258,11 @@ func TestLiveClaudeUsage(t *testing.T) {
 				}
 			}
 			waitFile(seeder, "/seeded")
-			// From here the only copy is the read-only volume the manifest names.
 			if err := os.Remove(filepath.Join(auth, "token")); err != nil {
 				t.Fatal("remove private token input")
 			}
 			manifest["host_snapshot_copy"] = "removed"
 			save()
-			// Stop the only writable attachment before mounting the snapshot read-only.
 			if err := rt.StopContainer(ctx, seeder); err != nil {
 				t.Fatal(err)
 			}
@@ -289,7 +276,6 @@ func TestLiveClaudeUsage(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitFile(name, "/completed")
-			// Capture through a private pipe, never container logs or tool output.
 			command := exec.CommandContext(ctx, bin, "exec", name, "cat", "/capture/result.json") //nolint:gosec // fixed command and test-owned container
 			pipe, err := command.StdoutPipe()
 			if err != nil {
@@ -312,8 +298,6 @@ func TestLiveClaudeUsage(t *testing.T) {
 			if err := json.NewDecoder(bytes.NewReader(body)).Decode(&result); err != nil {
 				t.Fatal("invalid private capture")
 			}
-			// Read the token back from the snapshot the same way; it never leaves
-			// memory.
 			read := exec.CommandContext(ctx, bin, "exec", name, "cat", "/probe/token") //nolint:gosec // fixed command and test-owned container
 			tokenPipe, err := read.StdoutPipe()
 			if err != nil {
@@ -330,8 +314,6 @@ func TestLiveClaudeUsage(t *testing.T) {
 			if !claudeUsageAuthUnchanged(snapshotToken, config, token) {
 				t.Fatal("auth input or store changed")
 			}
-			// The CLI and descendants have exited; include late body/relay errors
-			// before taking the verdict snapshot. Every handler has a deadline.
 			proxy.server.Close()
 			proxy.wg.Wait()
 			proxy.mu.Lock()
@@ -367,8 +349,6 @@ func TestLiveClaudeUsage(t *testing.T) {
 			}
 		})
 	}
-	// A path's verdict covers only the variants that ran; a skipped variant,
-	// such as a withheld turn, is named so it is never read as unsupported.
 	for _, direct := range []bool{false, true} {
 		probes, names := []claudeUsageEvidence{}, []string{}
 		for _, variant := range claudeUsageVariants {

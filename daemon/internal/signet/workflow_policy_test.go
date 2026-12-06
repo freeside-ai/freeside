@@ -20,7 +20,6 @@ import (
 
 const servedProject domain.ProjectID = "project-served"
 
-// engineWorkflowPolicySetter binds the hook the way daemoncompose does.
 func engineWorkflowPolicySetter(
 	ctx context.Context, tx *store.WriteTx, change signet.WorkflowPolicyChange, now time.Time,
 ) (signet.WorkflowPolicyOutcome, error) {
@@ -57,11 +56,6 @@ func workflowSetting(t *testing.T, settings []signet.WorkflowPolicySettingWire, 
 	return signet.WorkflowPolicySettingWire{}
 }
 
-// TestSetWorkflowPolicyRecordsLayersAndHoldsTheRevision: a change at either
-// scope records a revision set by the device, the projection shows each
-// key's value and the layer it came from, a repeat records nothing, a stale
-// expectation is refused with the current projection, and a clear falls
-// back to the general layer.
 func TestSetWorkflowPolicyRecordsLayersAndHoldsTheRevision(t *testing.T) {
 	t.Parallel()
 	svc, st, _ := newOperatorService(t, withWorkflowPolicy...)
@@ -170,10 +164,6 @@ func TestSetWorkflowPolicyRecordsLayersAndHoldsTheRevision(t *testing.T) {
 	}
 }
 
-// TestSetWorkflowPolicyRefusesBeforeRecording: an unknown key or scope, a
-// value the key does not take, a scope and project that disagree, and a
-// project the daemon does not serve are refused, nothing is recorded, and
-// no refusal repeats the value or project.
 func TestSetWorkflowPolicyRefusesBeforeRecording(t *testing.T) {
 	t.Parallel()
 	svc, st, _ := newOperatorService(t, withWorkflowPolicy...)
@@ -217,9 +207,6 @@ func TestSetWorkflowPolicyRefusesBeforeRecording(t *testing.T) {
 	}
 }
 
-// TestSetWorkflowPolicyHTTP: the wire record flattens the change beside its
-// kind, a stale expectation is a 409 carrying current_workflow_policy, and a
-// refusal is a 400.
 func TestSetWorkflowPolicyHTTP(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := newOperatorService(t, withWorkflowPolicy...)

@@ -49,9 +49,6 @@ func mintHoldEqual(a, b store.InstallationMintHold) bool {
 		a.RequestedAt.Equal(b.RequestedAt) && a.HeldUntil.Equal(b.HeldUntil)
 }
 
-// TestInstallationMintHoldLifecycle: a recorded hold reads back as the same
-// instants, a second record replaces the deadline, release removes it, and an
-// installation never held reads as absent.
 func TestInstallationMintHoldLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -62,7 +59,6 @@ func TestInstallationMintHoldLifecycle(t *testing.T) {
 	}
 
 	first := installationMintHoldFixture()
-	// A non-UTC wall clock must round-trip as the same instant.
 	first.RequestedAt = first.RequestedAt.In(time.FixedZone("PDT", -7*60*60))
 	if err := recordMintHold(t, s, first); err != nil {
 		t.Fatalf("record: %v", err)
@@ -103,7 +99,6 @@ func TestInstallationMintHoldLifecycle(t *testing.T) {
 	if got, found := readMintHold(t, s, other.InstallationID); !found || !mintHoldEqual(got, other) {
 		t.Fatalf("release removed another installation's hold: %+v, %v", got, found)
 	}
-	// Releasing an absent hold is not an error.
 	err = s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.ReleaseInstallationMintHold(ctx, first.InstallationID)
 	})
@@ -112,8 +107,6 @@ func TestInstallationMintHoldLifecycle(t *testing.T) {
 	}
 }
 
-// TestInstallationMintHoldRejections: malformed holds fail before the write
-// and name the problem.
 func TestInstallationMintHoldRejections(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, store.Options{})
@@ -140,8 +133,6 @@ func TestInstallationMintHoldRejections(t *testing.T) {
 	}
 }
 
-// TestInstallationMintHoldPersistsAcrossReopen: the hold survives a daemon
-// restart, which is the point of persisting it.
 func TestInstallationMintHoldPersistsAcrossReopen(t *testing.T) {
 	t.Parallel()
 	path := tempDBPath(t)

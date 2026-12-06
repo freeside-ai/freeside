@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// troubleStore is a store holding one named host in no condition.
 func troubleStore(t *testing.T) *countingStore {
 	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{
@@ -36,8 +35,6 @@ func troubleStore(t *testing.T) *countingStore {
 	return &countingStore{Store: st}
 }
 
-// holdLaunch admits name's cordoned launch onto the named host and queues
-// its dispatch, so the host holds it, and returns its invocation.
 func holdLaunch(t *testing.T, st *store.Store, name string) domain.InvocationID {
 	t.Helper()
 	runID, stageID := domain.RunID("run-"+name), domain.StageID("stage-"+name)
@@ -115,7 +112,6 @@ func setHostCondition(
 	}
 }
 
-// troubleItems are the open health items by id without the filing revision.
 func troubleItems(t *testing.T, st *store.Store) map[string]domain.AttentionItem {
 	t.Helper()
 	items := map[string]domain.AttentionItem{}
@@ -148,7 +144,6 @@ func testTrouble(st hostConditionStore) *hostTrouble {
 	return h
 }
 
-// converges runs a pass that must open the given number of Writes.
 func (h *hostTrouble) converges(t *testing.T, st *countingStore, writes int32) {
 	t.Helper()
 	before := st.writes.Load()
@@ -160,9 +155,6 @@ func (h *hostTrouble) converges(t *testing.T, st *countingStore, writes int32) {
 	}
 }
 
-// Each condition on each host has one open advisory notice of its own, which
-// is resolved when the host leaves the condition or is removed. A pass that
-// changes nothing opens no Write.
 func TestHostTroubleLifecycle(t *testing.T) {
 	t.Parallel()
 	st := troubleStore(t)
@@ -173,7 +165,6 @@ func TestHostTroubleLifecycle(t *testing.T) {
 		setHostCondition(t, st.Store, namedTestHost, condition, true)
 	}
 	setHostCondition(t, st.Store, domain.DaemonHostID, domain.ExecutionHostProofNotCurrent, true)
-	// A condition that has no notice.
 	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostNoSimulator, true)
 	h.converges(t, st, 1)
 	items := troubleItems(t, st.Store)
@@ -189,8 +180,6 @@ func TestHostTroubleLifecycle(t *testing.T) {
 		if !ok {
 			t.Fatalf("no open notice %s", key)
 		}
-		// Only a blocking notice stops admission, so advisory is what keeps
-		// one host's trouble from closing another.
 		if item.Posture == nil || *item.Posture != domain.HealthPostureAdvisory ||
 			item.Subject.Type != domain.SubjectSystem || item.HealthDiagnostic.Impairs != domain.ImpairedCapabilityNone ||
 			!slices.Equal(item.RequestedDecision, []domain.Action{domain.ActionAcknowledge}) {
@@ -207,7 +196,6 @@ func TestHostTroubleLifecycle(t *testing.T) {
 		!strings.Contains(unreachable.Reason, "studio") || !strings.Contains(unreachable.Reason, string(namedTestHost)) {
 		t.Errorf("unreachable notice = %+v, want one that names the host", unreachable)
 	}
-	// Only proof_not_current leaves uncordoned launches open.
 	for _, condition := range hostTroubleConditions {
 		reason := items[troubleKey(condition, namedTestHost)].Reason
 		cordoned := condition == domain.ExecutionHostProofNotCurrent
@@ -217,7 +205,6 @@ func TestHostTroubleLifecycle(t *testing.T) {
 		}
 	}
 
-	// Acknowledging leaves it open with no twin.
 	if err := st.Store.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-1", DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: activeResourceTestTime,
@@ -260,8 +247,6 @@ func TestHostTroubleLifecycle(t *testing.T) {
 	}
 }
 
-// The unreachable notice names the launches the host holds and is rewritten
-// in place when one joins or leaves; the host's other notices name none.
 func TestHostTroubleNamesTheHeldLaunches(t *testing.T) {
 	t.Parallel()
 	st := troubleStore(t)
@@ -272,8 +257,6 @@ func TestHostTroubleNamesTheHeldLaunches(t *testing.T) {
 	key := troubleKey(domain.ExecutionHostUnreachable, namedTestHost)
 	first := troubleItems(t, st.Store)[key]
 
-	// The host takes a launch only while it is open, so each joins between
-	// two passes that both find it unreachable.
 	join := func(name string) domain.InvocationID {
 		for _, condition := range []domain.ExecutionHostCondition{
 			domain.ExecutionHostUnreachable, domain.ExecutionHostNoDesktopSession,
@@ -306,8 +289,6 @@ func TestHostTroubleNamesTheHeldLaunches(t *testing.T) {
 	}
 }
 
-// The unreachable notice offers the declaration only while the host holds a
-// launch and isn't lost, and its binding follows the launches.
 func TestHostTroubleOffersTheDeclaration(t *testing.T) {
 	t.Parallel()
 	st := troubleStore(t)
@@ -317,8 +298,6 @@ func TestHostTroubleOffersTheDeclaration(t *testing.T) {
 	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostProofNotCurrent, true)
 	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostUnreachable, true)
 	h.converges(t, st, 1)
-	// shows requires the one open unreachable notice to bind exactly the
-	// launches given, and to offer the declaration only if there are any.
 	shows := func(launches ...domain.InvocationID) domain.AttentionItem {
 		t.Helper()
 		items := troubleItems(t, st.Store)
@@ -362,7 +341,6 @@ func TestHostTroubleOffersTheDeclaration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The host is still unreachable, and nothing is left to declare.
 	h.converges(t, st, 1)
 	if lost := shows(); lost.ID == left.ID || !strings.Contains(lost.Reason, "declared lost") {
 		t.Fatalf("notice = %+v, want a new one that says the host was declared lost", lost)
@@ -371,10 +349,6 @@ func TestHostTroubleOffersTheDeclaration(t *testing.T) {
 	h.converges(t, st, 0)
 }
 
-// The other-build notice names both builds, the launcher's quoted, and the
-// launches the host holds, and offers the declaration over them. Until this
-// process has heard the launcher's build, an open notice keeps its text, but
-// not its offer, and a new one says the build isn't known.
 func TestHostTroubleNamesBothBuilds(t *testing.T) {
 	t.Parallel()
 	st := troubleStore(t)
@@ -439,7 +413,6 @@ func TestHostTroubleNamesBothBuilds(t *testing.T) {
 	shows("the build heard", []string{`"a\nbuild"`, "until the builds match"}, a, b)
 	h.converges(t, st, 0)
 
-	// A restart forgets the build, and the host may stay silent.
 	launcher, heard = "", false
 	h = compose()
 	h.converges(t, st, 0)
@@ -447,7 +420,6 @@ func TestHostTroubleNamesBothBuilds(t *testing.T) {
 	cancelLaunch(t, st.Store, a)
 	h.converges(t, st, 1)
 	shows("a launch left, no build heard", []string{unknown}, b)
-	// A launcher too old to name its build was heard, so no text is kept.
 	launcher, heard = "next", true
 	h.converges(t, st, 1)
 	shows("the next build heard", []string{`"next"`}, b)
@@ -465,8 +437,6 @@ func TestHostTroubleNamesBothBuilds(t *testing.T) {
 	}
 }
 
-// A host in both states shows both notices over one binding. Declaring
-// through one concludes it, and the next pass takes the offer off the other.
 func TestHostTroubleDeclaresThroughEitherNotice(t *testing.T) {
 	t.Parallel()
 	for declared, other := range map[domain.ExecutionHostCondition]domain.ExecutionHostCondition{
@@ -527,8 +497,6 @@ func TestHostTroubleDeclaresThroughEitherNotice(t *testing.T) {
 	}
 }
 
-// The loop's first pass needs no change to act, and a change is shown at
-// once instead of at the next interval.
 func TestHostTroubleLoopFollowsChanges(t *testing.T) {
 	t.Parallel()
 	st := namedHostStore(t)
@@ -545,7 +513,6 @@ func TestHostTroubleLoopFollowsChanges(t *testing.T) {
 	}
 }
 
-// notifyingStore reports each Write once it has committed.
 type notifyingStore struct {
 	*store.Store
 	wrote chan struct{}

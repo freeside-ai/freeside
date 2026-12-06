@@ -36,14 +36,10 @@ var (
 	upkeepIntegrity = "sha512-" + strings.Repeat("A", 86) + "=="
 	upkeepLeft      = `"node_modules/left":` + upkeepPinned("left", "1.0.0", "https")
 	upkeepLock      = upkeepLockfile(upkeepPackageJSON, upkeepLeft)
-	// upkeepAddedLock adds a pinned package from the declared registry.
 	upkeepAddedLock = upkeepLockfile(upkeepHeadJSON, upkeepLeft,
 		`"node_modules/right":`+upkeepPinned("right", "2.0.0", "https"))
-	// upkeepUnpinnedLock adds the same package over plain http.
 	upkeepUnpinnedLock = upkeepLockfile(upkeepHeadJSON, upkeepLeft,
 		`"node_modules/right":`+upkeepPinned("right", "2.0.0", "http"))
-	// upkeepStaleDigest stands for the preparation sources of an earlier
-	// binary: what a daemon upgrade leaves behind.
 	upkeepStaleDigest = domain.Digest("sha256:" + strings.Repeat("6", 64))
 )
 
@@ -61,8 +57,6 @@ func upkeepSHA256(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// upkeepRepo is the repository's default branch, which the fake checkout
-// clones.
 type upkeepRepo struct {
 	t   *testing.T
 	dir string
@@ -95,7 +89,6 @@ func runUpkeepGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(output))
 }
 
-// commit applies changes and returns the new commit.
 func (r upkeepRepo) commit(changes map[string]string) string {
 	r.t.Helper()
 	for path, content := range changes {
@@ -119,7 +112,6 @@ func (r upkeepRepo) npmBase() string {
 	})
 }
 
-// upkeepImage is an npm image of the test repository built at commit.
 func upkeepImage(t *testing.T, commit string, edit func(*domain.ProjectImageInput)) domain.ProjectImage {
 	t.Helper()
 	input := domain.ProjectImageInput{
@@ -143,20 +135,13 @@ func upkeepImage(t *testing.T, commit string, edit func(*domain.ProjectImageInpu
 	return image
 }
 
-// upkeepBuilder records an image for the requested commit from the
-// manifests the checkout it was handed holds, as the real builder does.
 type upkeepBuilder struct {
 	st       *store.Store
 	requests []projectimage.Request
 	fail     error
 	stall    bool
-	// during runs inside the build, before the image is recorded.
-	during func()
-	// prepared, when set, is the preparation digest the record names
-	// instead of the current one: a builder whose record disagrees with
-	// the build it was asked for.
+	during   func()
 	prepared domain.Digest
-	// goModule builds a Go image of the root module instead of an npm one.
 	goModule bool
 }
 
@@ -224,14 +209,12 @@ func (upkeepRoom) Run(context.Context, string, []string) (verify.StepResult, err
 func (r upkeepRoom) ReadRecipe(context.Context) ([]byte, error) { return r.recipe, r.err }
 
 type upkeepHarness struct {
-	t       *testing.T
-	st      *store.Store
-	repo    upkeepRepo
-	builder *upkeepBuilder
-	upkeep  *ImageUpkeep
-	// faults is every Health call, "" for a verdict.
-	faults []string
-	// checkouts counts fetches; beforeCheckout runs at the start of each.
+	t              *testing.T
+	st             *store.Store
+	repo           upkeepRepo
+	builder        *upkeepBuilder
+	upkeep         *ImageUpkeep
+	faults         []string
 	checkouts      int
 	beforeCheckout func()
 }
@@ -282,7 +265,6 @@ func openUpkeepStore(t *testing.T) *store.Store {
 	return st
 }
 
-// seed records image and points the repository at it.
 func (h *upkeepHarness) seed(image domain.ProjectImage) {
 	h.t.Helper()
 	if err := h.st.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
@@ -350,10 +332,6 @@ func (h *upkeepHarness) upkeepTip() string {
 	return observation.UpkeepTipSHA
 }
 
-// A daemon upgrade changes the preparation digest. Whether the image was
-// built at the tip or at an older commit with the same manifests, the start
-// pass rebuilds it at the tip and advances the pointer with no host fault,
-// records the tip it ran at, and the next pass finds the image current.
 func TestImageUpkeepRebuildsAnImageAnUpgradeLeftBehind(t *testing.T) {
 	t.Parallel()
 	for _, olderBuild := range []bool{false, true} {
@@ -396,8 +374,6 @@ func TestImageUpkeepRebuildsAnImageAnUpgradeLeftBehind(t *testing.T) {
 	}
 }
 
-// A dependency change inside the project's policy is rebuilt for and
-// admitted, as the publication lane's rebuild is.
 func TestImageUpkeepAdvancesForAWithinPolicyDependencyChange(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -423,8 +399,6 @@ func TestImageUpkeepAdvancesForAWithinPolicyDependencyChange(t *testing.T) {
 	}
 }
 
-// A Go module change pinned in go.sum is rebuilt for too, once the project
-// declares the module proxy. The go.sum lines are go mod tidy output.
 func TestImageUpkeepAdvancesForAWithinPolicyGoModuleChange(t *testing.T) {
 	t.Parallel()
 	const (
@@ -461,26 +435,20 @@ func TestImageUpkeepAdvancesForAWithinPolicyGoModuleChange(t *testing.T) {
 	}
 }
 
-// Each refusal is classified and recorded once: a rerun at the same tip
-// converges on the first record. Only a host fault files the health item.
 func TestImageUpkeepRecordsEachRefusalClassOnce(t *testing.T) {
 	t.Parallel()
 	const otherRecipe = `{"commands":[["true"]],"capture":"none"}`
 	const goMod = "module example.test/app\n\ngo 1.22\n"
 	const goSum = "example.test/dep v1.0.0 h1:" + "AAAA" + "=\n"
 	tests := []struct {
-		name string
-		// registrySet defaults to the declared one; "none" declares none.
+		name        string
 		registrySet string
-		// base replaces the npm files the image is built from; image edits
-		// the seeded npm image; tip changes the base.
-		base  map[string]string
-		image func(*domain.ProjectImageInput)
-		tip   map[string]string
-		// harness adjusts the job before it runs.
-		harness   func(*upkeepHarness)
-		want      domain.ImageUpkeepRefusalClass
-		wantFault bool
+		base        map[string]string
+		image       func(*domain.ProjectImageInput)
+		tip         map[string]string
+		harness     func(*upkeepHarness)
+		want        domain.ImageUpkeepRefusalClass
+		wantFault   bool
 	}{
 		{
 			name: "a recipe change is policy",
@@ -571,8 +539,6 @@ func TestImageUpkeepRecordsEachRefusalClassOnce(t *testing.T) {
 			wantFault: true,
 		},
 		{
-			// A seeded image built off the branch leaves no build commit to
-			// measure a change from.
 			name: "an image whose build commit the branch lacks",
 			image: func(input *domain.ProjectImageInput) {
 				input.CommitSHA = strings.Repeat("e", 40)
@@ -625,8 +591,6 @@ func TestImageUpkeepRecordsEachRefusalClassOnce(t *testing.T) {
 			if len(h.faults) != 2 || (h.faults[1] != "") != test.wantFault {
 				t.Fatalf("health = %q, want a host fault %v", h.faults, test.wantFault)
 			}
-			// A host fault is retried on the next trigger, so it does not
-			// count as having run at the tip.
 			wantTip := tip
 			if test.wantFault {
 				wantTip = ""
@@ -635,9 +599,6 @@ func TestImageUpkeepRecordsEachRefusalClassOnce(t *testing.T) {
 				t.Fatalf("upkeep tip = %q, want %q", got, wantTip)
 			}
 
-			// The schedule takes a settled verdict as standing instead of
-			// fetching and building the same tip again; a host fault is
-			// measured again.
 			checkouts, builds := h.checkouts, len(h.builder.requests)
 			if err := h.upkeep.RunScheduled(t.Context()); err != nil {
 				t.Fatal(err)
@@ -655,8 +616,6 @@ func TestImageUpkeepRecordsEachRefusalClassOnce(t *testing.T) {
 	}
 }
 
-// A pass whose pointer another pass moved, before it took the gate or
-// during its build, neither builds over it nor moves it back.
 func TestImageUpkeepYieldsToAPointerAnotherPassMoved(t *testing.T) {
 	t.Parallel()
 	for _, when := range []string{"before the gate", "during the build"} {
@@ -693,9 +652,6 @@ func TestImageUpkeepYieldsToAPointerAnotherPassMoved(t *testing.T) {
 	}
 }
 
-// Upkeep and a publication rebuild share one builder. While upkeep builds,
-// the lane finds the builder busy and moves on; afterwards it reuses the
-// image upkeep built when that serves its commit, without building.
 func TestImageUpkeepAndPublicationNeverBuildTogether(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -741,8 +697,6 @@ func TestImageUpkeepAndPublicationNeverBuildTogether(t *testing.T) {
 	}
 }
 
-// The hour bound ends a build that never finishes as a host fault, which the
-// next trigger retries.
 func TestImageUpkeepBoundsAStuckBuildAsAHostFault(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -768,8 +722,6 @@ func TestImageUpkeepBoundsAStuckBuildAsAHostFault(t *testing.T) {
 	})
 }
 
-// A pass cancelled during its build reached no verdict on the tip, so it
-// records no refusal and leaves the health item alone.
 func TestImageUpkeepRecordsNothingForACancelledBuild(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -788,10 +740,6 @@ func TestImageUpkeepRecordsNothingForACancelledBuild(t *testing.T) {
 	}
 }
 
-// A recorded image that serves the tip is reused only when its build commit
-// is on the branch: the next pass measures the tip from that commit, and one
-// built off the branch (at a pull request's head) leaves none to measure
-// from.
 func TestImageUpkeepReusesOnlyAnImageBuiltOnTheBranch(t *testing.T) {
 	t.Parallel()
 	for _, onBranch := range []bool{true, false} {
@@ -834,10 +782,6 @@ func TestImageUpkeepReusesOnlyAnImageBuiltOnTheBranch(t *testing.T) {
 	}
 }
 
-// PendingResolution says what an attempt whose base no image serves waits
-// on: a rebuild until this process settles a verdict at the observed tip,
-// the card or task that answers a settled refusal, and nothing once the
-// verdict stands with no answer.
 func TestImageUpkeepPendingResolution(t *testing.T) {
 	t.Parallel()
 	const otherRecipe = `{"commands":[["true"]],"capture":"none"}`
@@ -888,8 +832,6 @@ func TestImageUpkeepPendingResolution(t *testing.T) {
 	if hold := pending(); hold != nil {
 		t.Fatalf("a refusal nothing answers = %+v, want nothing pending", hold)
 	}
-	// The open task may answer an earlier refusal measured from the same
-	// image; the hold names that refusal, not the settled one.
 	answered := domain.Digest(contentaddr.Sum([]byte("earlier refusal")))
 	h.upkeep.MaintenancePending = func(
 		_ context.Context, refusal domain.ImageUpkeepRefusal,
@@ -909,9 +851,6 @@ func TestImageUpkeepPendingResolution(t *testing.T) {
 	}
 }
 
-// A settled repair refusal submits its maintenance task on every pass that
-// reaches it, the scheduled pass that reuses the verdict included, and a
-// failed submit is the pass's error. Other classes submit nothing.
 func TestImageUpkeepSubmitsMaintenanceForARepairRefusal(t *testing.T) {
 	t.Parallel()
 	const otherRecipe = `{"commands":[["true"]],"capture":"none"}`
@@ -969,7 +908,6 @@ func TestImageUpkeepSubmitsMaintenanceForARepairRefusal(t *testing.T) {
 	}
 }
 
-// A host fault is not a verdict: an attempt keeps waiting on a rebuild.
 func TestImageUpkeepPendingResolutionTreatsAHostFaultAsARebuild(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)

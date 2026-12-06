@@ -31,10 +31,6 @@ func validTrustProfileInput() domain.AutomationTrustProfileInput {
 	}
 }
 
-// TestTrustProfileDigest: the profile digest is an authenticated content
-// address (plan §5.5 binds runs and publication to it), verified rather than
-// trusted at every boundary that re-runs Validate, so a forged digest and
-// content altered under a bound digest both fail closed.
 func TestTrustProfileDigest(t *testing.T) {
 	base, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
 	if err != nil {
@@ -47,43 +43,30 @@ func TestTrustProfileDigest(t *testing.T) {
 		t.Fatalf("constructed profile rejected: %v", err)
 	}
 
-	// A forged digest is rejected on a path that bypasses the constructor
-	// (what decode hits on read and a struct literal hits on write).
 	forged := base
 	forged.ProfileDigest = "sha256:forged"
 	if err := forged.Validate(); !errors.Is(err, domain.ErrProfileDigestMismatch) {
 		t.Fatalf("forged digest error = %v, want ErrProfileDigestMismatch", err)
 	}
 
-	// Content altered under the bound digest is drift and fails closed: every
-	// posture field participates in the address.
 	drifted := base
 	drifted.AllowSelfHostedCI = true
 	if err := drifted.Validate(); !errors.Is(err, domain.ErrProfileDigestMismatch) {
 		t.Fatalf("drifted content error = %v, want ErrProfileDigestMismatch", err)
 	}
 
-	// The immutable repository identity participates in the address, so a
-	// caller cannot retain approval while redirecting a profile to another
-	// repository that later occupies the same owner/name.
 	rebound := base
 	rebound.RepositoryID++
 	if err := rebound.Validate(); !errors.Is(err, domain.ErrProfileDigestMismatch) {
 		t.Fatalf("repository-ID flip error = %v, want ErrProfileDigestMismatch", err)
 	}
 
-	// A commit-plan policy flip under the bound digest is the same drift
-	// class: the §5.6 gating keys participate in the address, so flipping the
-	// mode requires owner re-approval of a new digest.
 	planFlipped := base
 	planFlipped.CommitPlan = domain.CommitPlanPlanPreferred
 	if err := planFlipped.Validate(); !errors.Is(err, domain.ErrProfileDigestMismatch) {
 		t.Fatalf("commit-plan flip error = %v, want ErrProfileDigestMismatch", err)
 	}
 
-	// The issue_comment key and each audited entry participate in the
-	// address: accepting a workflow, or a different closure for one, is a new
-	// digest the owner has to approve.
 	withSet := validTrustProfileInput()
 	withSet.AllowIssueCommentWorkflows = true
 	withSet.IssueCommentWorkflows = []domain.IssueCommentWorkflow{
@@ -119,7 +102,6 @@ func TestTrustProfileDigest(t *testing.T) {
 		t.Fatalf("issue_comment entry edit error = %v, want ErrProfileDigestMismatch", err)
 	}
 
-	// The issues key and each audited entry participate in the address as well.
 	withIssues := validTrustProfileInput()
 	withIssues.AllowIssueWorkflows = true
 	withIssues.IssueWorkflows = []domain.IssueCommentWorkflow{
@@ -155,8 +137,6 @@ func TestTrustProfileDigest(t *testing.T) {
 		t.Fatalf("issues entry edit error = %v, want ErrProfileDigestMismatch", err)
 	}
 
-	// Pattern order and duplication do not change the address: the
-	// constructor canonicalizes, so equal content converges on one digest.
 	in := validTrustProfileInput()
 	in.ProtectedPaths.ExtraAutomationControlPatterns = []string{"deploy/**", "ci/*.sh"}
 	in.ProtectedPaths.ExtraEgressAndTrustPatterns = []string{"egress.yaml", "trust/**"}
@@ -173,8 +153,6 @@ func TestTrustProfileDigest(t *testing.T) {
 	if sorted.ProfileDigest != reordered.ProfileDigest {
 		t.Fatalf("digest depends on pattern order: %q vs %q", sorted.ProfileDigest, reordered.ProfileDigest)
 	}
-	// Nil and empty widening are one representation: canonicalize collapses
-	// an empty list to nil, so "no widening" has a single digest.
 	in.ProtectedPaths = domain.ProtectedPathConfig{}
 	nilConfig, err := domain.NewAutomationTrustProfile(in)
 	if err != nil {
@@ -190,7 +168,6 @@ func TestTrustProfileDigest(t *testing.T) {
 	}
 }
 
-// TestTrustProfileValidation rejects each malformed field with its sentinel.
 func TestTrustProfileValidation(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -301,16 +278,12 @@ func TestTrustProfileValidation(t *testing.T) {
 		})
 	}
 
-	// A malformed glob is rejected with path.Match's syntax error.
 	in := validTrustProfileInput()
 	in.ProtectedPaths.ExtraGitMetadataPatterns = []string{"[unclosed"}
 	if _, err := domain.NewAutomationTrustProfile(in); err == nil {
 		t.Fatal("malformed glob accepted")
 	}
 
-	// A literal that bypasses the constructor with unsorted or duplicated
-	// patterns is rejected: canonical order is what makes the stored body
-	// carry exactly the content the digest addresses.
 	base, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
 	if err != nil {
 		t.Fatalf("NewAutomationTrustProfile: %v", err)
@@ -325,17 +298,12 @@ func TestTrustProfileValidation(t *testing.T) {
 	if err := dup.Validate(); !errors.Is(err, domain.ErrPatternsNotCanonical) {
 		t.Fatalf("duplicate patterns error = %v, want ErrPatternsNotCanonical", err)
 	}
-	// A non-nil empty list is the nil content in a different encoding; one
-	// representation per content is what write-once replay convergence
-	// depends on, so the literal path rejects it (the constructor
-	// canonicalizes it away).
 	emptyList := base
 	emptyList.ProtectedPaths.ExtraGitMetadataPatterns = []string{}
 	if err := emptyList.Validate(); !errors.Is(err, domain.ErrPatternsNotCanonical) {
 		t.Fatalf("empty-list patterns error = %v, want ErrPatternsNotCanonical", err)
 	}
 
-	// The issue_comment set has the same one-representation rule.
 	withSet := validTrustProfileInput()
 	withSet.AllowIssueCommentWorkflows = true
 	withSet.IssueCommentWorkflows = []domain.IssueCommentWorkflow{
@@ -379,10 +347,6 @@ func TestTrustProfileValidation(t *testing.T) {
 	}
 }
 
-// TestTrustProfileIssueCommentWorkflowsDecode: the key and set round-trip
-// through a stored body in every state, and a profile that accepts no comment
-// stores neither member, so its body is the one it had before the fields
-// existed and decodes back as false and empty.
 func TestTrustProfileIssueCommentWorkflowsDecode(t *testing.T) {
 	withSet := validTrustProfileInput()
 	withSet.AllowIssueCommentWorkflows = true
@@ -450,9 +414,6 @@ func TestTrustProfileIssueCommentWorkflowsDecode(t *testing.T) {
 	})
 }
 
-// TestEvaluateIssueCommentWorkflowDrift: the comment precondition approves
-// only the set the owner accepted, compared by path and digest, and names the
-// first differing path. Its refusal is not publication drift.
 func TestEvaluateIssueCommentWorkflowDrift(t *testing.T) {
 	triage := domain.IssueCommentWorkflow{Path: ".github/workflows/triage.yml", Digest: "sha256:triage"}
 	bot := domain.IssueCommentWorkflow{Path: ".github/workflows/bot.yml", Digest: "sha256:bot"}
@@ -479,8 +440,6 @@ func TestEvaluateIssueCommentWorkflowDrift(t *testing.T) {
 		wantPath   string
 		wantChange domain.IssueCommentWorkflowChange
 	}{
-		// A profile without the key, as every profile reviewed before it
-		// existed is, approves no comment even on a repository that runs none.
 		{name: "key false, none observed", profile: none, wantChange: domain.IssueCommentWorkflowUnaccepted},
 		{
 			name: "key false, one observed", profile: none, observed: []domain.IssueCommentWorkflow{triage},
@@ -537,9 +496,6 @@ func TestEvaluateIssueCommentWorkflowDrift(t *testing.T) {
 	}
 }
 
-// TestTrustProfileIssueWorkflowsDecode: the issues key and set round-trip
-// through a stored body in every state, and a profile without them omits both
-// members so its body and digest stay unchanged.
 func TestTrustProfileIssueWorkflowsDecode(t *testing.T) {
 	withSet := validTrustProfileInput()
 	withSet.AllowIssueWorkflows = true
@@ -607,10 +563,6 @@ func TestTrustProfileIssueWorkflowsDecode(t *testing.T) {
 	})
 }
 
-// TestEvaluateIssueWorkflowDrift: the autonomous-filing precondition approves
-// only the set the owner accepted, compared by path and digest, and names the
-// first differing path. Its refusal is distinct from publication drift and
-// from an issue_comment refusal.
 func TestEvaluateIssueWorkflowDrift(t *testing.T) {
 	label := domain.IssueCommentWorkflow{Path: ".github/workflows/label.yml", Digest: "sha256:label"}
 	auto := domain.IssueCommentWorkflow{Path: ".github/workflows/auto.yml", Digest: "sha256:auto"}
@@ -696,9 +648,6 @@ func TestEvaluateIssueWorkflowDrift(t *testing.T) {
 	}
 }
 
-// TestTrustProfileRoundTrip: a serialized widened profile decodes to the
-// same value and passes Validate's digest recompute — the path a store read
-// takes (decode re-runs Validate), covered here for every pattern list.
 func TestTrustProfileRoundTrip(t *testing.T) {
 	in := validTrustProfileInput()
 	in.ProtectedPaths = domain.ProtectedPathConfig{
@@ -730,9 +679,6 @@ func TestTrustProfileRoundTrip(t *testing.T) {
 	}
 }
 
-// fullyPopulatedTrustProfileInput is the digest-stability fixture: every
-// field non-zero where the posture allows it. It is also what the stale-v2
-// re-approval test perturbs, so both pins describe one content.
 func fullyPopulatedTrustProfileInput() domain.AutomationTrustProfileInput {
 	return domain.AutomationTrustProfileInput{
 		Repo:                       "freeside-ai/demo",
@@ -770,11 +716,6 @@ func fullyPopulatedTrustProfileInput() domain.AutomationTrustProfileInput {
 	}
 }
 
-// TestTrustProfileDigestStability pins the v6 canonical form: a fixed,
-// fully-populated profile resolves to this digest on every build. A mismatch
-// means the canonical encoding changed without a version bump (or a bump
-// without repinning), either of which would read unchanged profiles as drift
-// across a daemon upgrade (plan §5.5).
 func TestTrustProfileDigestStability(t *testing.T) {
 	p, err := domain.NewAutomationTrustProfile(fullyPopulatedTrustProfileInput())
 	if err != nil {
@@ -786,12 +727,6 @@ func TestTrustProfileDigestStability(t *testing.T) {
 	}
 }
 
-// TestTrustProfileAdvisoryAutomationChanges: the advisory stance joined the
-// profile without an encoding bump. A block profile keeps the v6 pin above,
-// an advisory profile is a different digest (so approving it is a fresh
-// profile review), flipping a stored block profile to advisory under its old
-// digest fails the digest recompute, and a stance value this build does not
-// know fails Validate before any digest is trusted.
 func TestTrustProfileAdvisoryAutomationChanges(t *testing.T) {
 	in := fullyPopulatedTrustProfileInput()
 	if in.CandidateAutomationChanges != domain.AutomationChangesBlocked {
@@ -825,13 +760,6 @@ func TestTrustProfileAdvisoryAutomationChanges(t *testing.T) {
 	}
 }
 
-// TestTrustProfileDigestStableWithoutIssueCommentWorkflows: the issue_comment
-// key and set joined the profile without an encoding bump, which is sound
-// only while a profile without them encodes to the bytes it always had. The
-// fully populated fixture without them resolves to the pin it had before
-// they existed, so every stored profile keeps its approved digest and every
-// in-flight publication can still read the profile it was admitted under;
-// such a profile approves no comment (TestEvaluateIssueCommentWorkflowDrift).
 func TestTrustProfileDigestStableWithoutIssueCommentWorkflows(t *testing.T) {
 	in := fullyPopulatedTrustProfileInput()
 	in.AllowIssueCommentWorkflows, in.IssueCommentWorkflows = false, nil
@@ -845,9 +773,6 @@ func TestTrustProfileDigestStableWithoutIssueCommentWorkflows(t *testing.T) {
 	}
 }
 
-// TestTrustProfileV4DigestRequiresReapproval pins the v5 repository-ID
-// binding: approval under v4 named only owner/repo, so it cannot authorize a
-// canonical repository ID without owner re-approval.
 func TestTrustProfileV4DigestRequiresReapproval(t *testing.T) {
 	p, err := domain.NewAutomationTrustProfile(fullyPopulatedTrustProfileInput())
 	if err != nil {
@@ -861,8 +786,6 @@ func TestTrustProfileV4DigestRequiresReapproval(t *testing.T) {
 	}
 }
 
-// TestTrustProfileV3DigestRequiresReapproval pins the earlier v4 allow-axis
-// expansion: approval under v3 did not cover the three new privileges.
 func TestTrustProfileV3DigestRequiresReapproval(t *testing.T) {
 	p, err := domain.NewAutomationTrustProfile(fullyPopulatedTrustProfileInput())
 	if err != nil {
@@ -876,19 +799,11 @@ func TestTrustProfileV3DigestRequiresReapproval(t *testing.T) {
 	}
 }
 
-// TestTrustProfileV2DigestRequiresReapproval is a migration-path proof for
-// profile encoding bumps: a digest a human approved under v2 (the pinned v2
-// stability digest, computed over this same content before commit_plan and
-// message_ruleset existed) no longer validates, so every stored profile
-// fails closed until an owner records a re-approved current profile. The
-// conservative single_commit default therefore arrives only through that
-// re-approval, never by silent injection into an already-approved digest.
 func TestTrustProfileV2DigestRequiresReapproval(t *testing.T) {
 	p, err := domain.NewAutomationTrustProfile(fullyPopulatedTrustProfileInput())
 	if err != nil {
 		t.Fatalf("NewAutomationTrustProfile: %v", err)
 	}
-	// The v2 pin from TestTrustProfileDigestStability before the bump.
 	const v2Digest = domain.Digest("sha256:47ea9bd9d11adf9daf2f5861b87a54feb1d6a47829fef78bc32c7bef9e5d9ea3")
 	stale := p
 	stale.ProfileDigest = v2Digest
@@ -897,12 +812,6 @@ func TestTrustProfileV2DigestRequiresReapproval(t *testing.T) {
 	}
 }
 
-// TestTrustProfileDigestStableWithoutExternalReviewers: the allowlist joined
-// the profile without an encoding bump, which is sound only while a profile
-// without one encodes to the bytes it always had. The fully populated
-// fixture has no allowlist, so its digest is still the v6 pin above; nil and
-// empty input are the same content; and the serialized body carries no
-// external_reviewers member, so a stored row is byte-identical too.
 func TestTrustProfileDigestStableWithoutExternalReviewers(t *testing.T) {
 	in := fullyPopulatedTrustProfileInput()
 	in.ExternalReviewers = []domain.ExternalReviewer{}
@@ -933,8 +842,6 @@ func externalReviewer(accountID int64, login string) domain.ExternalReviewer {
 	}
 }
 
-// TestTrustProfileExternalReviewers: the allowlist is part of the content
-// address, canonical by construction, and admits only an exact identity.
 func TestTrustProfileExternalReviewers(t *testing.T) {
 	base, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
 	if err != nil {
@@ -957,22 +864,17 @@ func TestTrustProfileExternalReviewers(t *testing.T) {
 	if listed.ProfileDigest == base.ProfileDigest {
 		t.Fatal("adding external reviewers left the profile digest unchanged")
 	}
-	// The constructor detaches the list from the caller's backing array.
 	in.ExternalReviewers[1].Login = "someone-else"
 	if listed.ExternalReviewers[0].Login != "codex[bot]" {
 		t.Fatal("profile allowlist aliases the caller's slice")
 	}
 
-	// Entries added under a bound digest are drift, like any posture field:
-	// nobody is admitted without the owner approving a new digest.
 	smuggled := base
 	smuggled.ExternalReviewers = want
 	if err := smuggled.Validate(); !errors.Is(err, domain.ErrProfileDigestMismatch) {
 		t.Fatalf("allowlist under a bound digest error = %v, want ErrProfileDigestMismatch", err)
 	}
 
-	// A serialized profile with entries decodes to the same value and passes
-	// the digest recompute, which is the store's read path.
 	body, err := json.Marshal(listed)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -1021,9 +923,6 @@ func TestTrustProfileExternalReviewers(t *testing.T) {
 	}
 }
 
-// TestTrustProfileExternalReviewersValidation rejects each malformed entry
-// through the constructor and each non-canonical list on the literal path
-// that decode and exported structs take.
 func TestTrustProfileExternalReviewersValidation(t *testing.T) {
 	entries := []struct {
 		name   string
@@ -1054,8 +953,6 @@ func TestTrustProfileExternalReviewersValidation(t *testing.T) {
 		})
 	}
 
-	// One account with two logins is a contradiction the constructor refuses
-	// to settle: it cannot know which spelling the owner approved.
 	in := validTrustProfileInput()
 	in.ExternalReviewers = []domain.ExternalReviewer{
 		externalReviewer(41, "codex[bot]"), externalReviewer(41, "codex-renamed[bot]"),
@@ -1089,8 +986,6 @@ func TestTrustProfileExternalReviewersValidation(t *testing.T) {
 	}
 }
 
-// TestWorkflowAuditValidation: the audit snapshot is an observation record;
-// every attested fact must be present and well-formed.
 func TestWorkflowAuditValidation(t *testing.T) {
 	valid := domain.WorkflowAudit{
 		Repo:                "freeside-ai/demo",
@@ -1102,8 +997,6 @@ func TestWorkflowAuditValidation(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid audit rejected: %v", err)
 	}
-	// read_write is representable: an audit records a drifted, more
-	// permissive reality rather than failing to express it.
 	drifted := valid
 	drifted.EffectiveTokenPerms = domain.TokenPermissionsReadWrite
 	if err := drifted.Validate(); err != nil {
@@ -1156,9 +1049,6 @@ func TestWorkflowAuditValidation(t *testing.T) {
 	}
 }
 
-// conformantWorkflowAudit returns an audit that matches validTrustProfileInput
-// on every axis: the approved surface digest, read_only token permissions, and
-// no privilege the profile does not allow.
 func conformantWorkflowAudit() domain.WorkflowAudit {
 	return domain.WorkflowAudit{
 		Repo:                "freeside-ai/demo",
@@ -1170,18 +1060,12 @@ func conformantWorkflowAudit() domain.WorkflowAudit {
 	}
 }
 
-// TestEvaluateTrustDrift: the publication decision-point comparison (plan
-// §5.5) passes a conformant observation and fails closed on each axis where
-// the observed audit exceeds the approved profile, naming the drifted axis.
 func TestEvaluateTrustDrift(t *testing.T) {
 	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
 	if err != nil {
 		t.Fatalf("NewAutomationTrustProfile: %v", err)
 	}
 
-	// A conformant audit is not drift, even when it lists issues workflows the
-	// profile has not accepted: EvaluateTrustDrift never gates publication on
-	// the issues set.
 	conformant := conformantWorkflowAudit()
 	conformant.IssueWorkflows = []domain.IssueCommentWorkflow{
 		{Path: ".github/workflows/label.yml", Digest: "sha256:label"},
@@ -1190,9 +1074,6 @@ func TestEvaluateTrustDrift(t *testing.T) {
 		t.Fatalf("conformant audit reported drift: %v", err)
 	}
 
-	// A less-permissive-than-allowed observation is not drift: a profile that
-	// approves read_write tolerates a read_only reality. WorkflowAuditDigest is
-	// unchanged by the token-mode field, so the surface digest still matches.
 	rwInput := validTrustProfileInput()
 	rwInput.PRGitHubTokenPermissions = domain.TokenPermissionsReadWrite
 	rwProfile, err := domain.NewAutomationTrustProfile(rwInput)
@@ -1203,11 +1084,6 @@ func TestEvaluateTrustDrift(t *testing.T) {
 		t.Fatalf("read_only observation under read_write profile reported drift: %v", err)
 	}
 
-	// The file surface and repository settings folded into it (workflows,
-	// branch protection, rulesets) have no attested bool, so they are guarded
-	// by the WorkflowAuditDigest equality check. Every attested privilege is
-	// compared explicitly, including reusable workflows, package publishing,
-	// and artifact consumers.
 	tests := []struct {
 		name     string
 		mutate   func(*domain.WorkflowAudit)

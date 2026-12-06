@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// movedHandoffCheck is a proved handoff at a tip that moved past the
-// evidence base.
 func movedHandoffCheck() domain.HandoffCheck {
 	return domain.HandoffCheck{
 		RunID: "run-1", PublicationID: "publish-run-1", HeadSHA: "head-1",
@@ -66,8 +64,6 @@ func TestHandoffCheckValidation(t *testing.T) {
 	}
 }
 
-// TestHandoffCheckProved pins when the record alone satisfies the handoff:
-// an unchanged tip needs nothing, and a moved tip needs a recorded merge.
 func TestHandoffCheckProved(t *testing.T) {
 	t.Parallel()
 	moved := movedHandoffCheck()

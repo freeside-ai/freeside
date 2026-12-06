@@ -14,16 +14,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// checkCandidate is a recorded candidate whose verification runs its
-// macos_host command as a check.
 type checkCandidate struct {
 	inputFilesFixture
 	w    *productionPublicationWorkflow
 	task productionPublicationTask
 }
 
-// newCheckCandidate is the candidate writer wrote for f's run, with ports for
-// its checks.
 func newCheckCandidate(f inputFilesFixture, writer domain.ExecutionAdmission, ports CordonedCheckPorts) checkCandidate {
 	c := checkCandidate{inputFilesFixture: f, task: verificationTask(f.run.ID, writer.InvocationID)}
 	c.task.ProjectID = f.run.ProjectID
@@ -35,14 +31,10 @@ func newCheckCandidate(f inputFilesFixture, writer domain.ExecutionAdmission, po
 	return c
 }
 
-// exitedPort is a check port whose every check exits 0.
 func exitedPort() *fakeCheckPort {
 	return &fakeCheckPort{end: CordonedCheckEnd{EndedBy: stage.CordonEndedByExited}}
 }
 
-// uncordonedCandidate is a candidate an uncordoned Simulator run wrote on
-// attic, which is off now; studio is open, and both hosts and the daemon's
-// have a check port.
 type uncordonedCandidate struct {
 	checkCandidate
 	daemon, attic, studio *fakeCheckPort
@@ -77,7 +69,6 @@ func (c checkCandidate) rooms(t *testing.T) (verificationRoomSet, error) {
 	return c.w.verificationRooms(t.Context(), c.task, productionBinding{}, hostRoomForTest{}, selfCheckRecipe, nil, "candidate-sha")
 }
 
-// held is the verification's open check admission, if any.
 func (c checkCandidate) held(t *testing.T) *domain.CordonedCheckAdmission {
 	t.Helper()
 	var (
@@ -97,8 +88,6 @@ func (c checkCandidate) held(t *testing.T) *domain.CordonedCheckAdmission {
 	return &admission
 }
 
-// requireHold checks err is retryable and records reason under the
-// verification's invocation, and returns the recorded hold.
 func (c checkCandidate) requireHold(t *testing.T, err error, reason domain.RunHoldReason) domain.RunHoldObservation {
 	t.Helper()
 	if !productionPublicationRetryableFailure(err) {
@@ -115,10 +104,6 @@ func (c checkCandidate) requireHold(t *testing.T, err error, reason domain.RunHo
 	return *hold
 }
 
-// TestUncordonedCandidateIsCheckedOnAnotherHost: a candidate an uncordoned run
-// wrote runs its macos_host command as a check of the writer's class, on the
-// host that takes it and never the daemon's, while its project_image command
-// stays in the ward.
 func TestUncordonedCandidateIsCheckedOnAnotherHost(t *testing.T) {
 	t.Parallel()
 	c := newUncordonedCandidate(t)
@@ -154,10 +139,6 @@ func TestUncordonedCandidateIsCheckedOnAnotherHost(t *testing.T) {
 	}
 }
 
-// TestUncordonedCheckWaitsForTheSetting: once the project's settings stop
-// allowing the candidate's class, its verification holds with a notice that
-// names the setting, admits nothing, and never moves to a weaker class. The
-// notice retires when the setting is on again.
 func TestUncordonedCheckWaitsForTheSetting(t *testing.T) {
 	t.Parallel()
 	c := newUncordonedCandidate(t)
@@ -193,9 +174,6 @@ func TestUncordonedCheckWaitsForTheSetting(t *testing.T) {
 	}
 }
 
-// TestARefusedCheckGivesItsPlaceBack: a place an earlier pass holds, and the
-// Simulator with it, is given back when the settings stop allowing the class,
-// and only once every check is proven ended.
 func TestARefusedCheckGivesItsPlaceBack(t *testing.T) {
 	t.Parallel()
 	c := newUncordonedCandidate(t)
@@ -217,10 +195,6 @@ func TestARefusedCheckGivesItsPlaceBack(t *testing.T) {
 	}
 }
 
-// TestUncordonedCheckWaitsForAHost: with no host that can take the check, the
-// verification holds under the cordoned launch cap's reason, naming every host
-// and what closes it, joins no launch order, and admits nothing. A host with
-// no port in this process is closed as unreachable, never offered.
 func TestUncordonedCheckWaitsForAHost(t *testing.T) {
 	t.Parallel()
 	c := newUncordonedCandidate(t)
@@ -243,9 +217,6 @@ func TestUncordonedCheckWaitsForAHost(t *testing.T) {
 	}
 }
 
-// TestChecksOfAnotherClassEndFirst: a place an earlier pass holds for cordoned
-// checks is given back before the candidate's uncordoned ones are admitted,
-// and while one's end isn't proven nothing is admitted and no command starts.
 func TestChecksOfAnotherClassEndFirst(t *testing.T) {
 	t.Parallel()
 	c := newUncordonedCandidate(t)
@@ -281,8 +252,6 @@ func TestChecksOfAnotherClassEndFirst(t *testing.T) {
 	}
 }
 
-// TestUncordonedCheckGateRefusesTheJob: the gate admits only the task's own
-// verification, and only as an uncordoned class.
 func TestUncordonedCheckGateRefusesTheJob(t *testing.T) {
 	t.Parallel()
 	c := newUncordonedCandidate(t)

@@ -104,9 +104,6 @@ func TestCleanShadowReviewCannotSatisfyRoutedReviewEvidence(t *testing.T) {
 		if len(shadowHistory) != 1 || shadowHistory[0].InvocationID != record.InvocationID {
 			t.Fatalf("shadow history = %#v", shadowHistory)
 		}
-		// assertReviewedCandidate and latestReviewState consume only these two
-		// routed-review accessors. A clean shadow pass is absent from both, so it
-		// cannot satisfy publication readiness or advance the routed round.
 		routedHistory, err := tx.ListReviewRecords(ctx, run.ID)
 		if err != nil {
 			return err
@@ -179,12 +176,6 @@ func TestShadowReviewRejectsFindingOutsideSourceSchema(t *testing.T) {
 	}
 }
 
-// TestShadowReviewPersistsWholeFileFinding is the #855 regression guard at the
-// store trust boundary: a candidate-deleted-file shadow finding carries the
-// whole-file location (0,0), and both persistence boundaries — the
-// PutShadowReviewRecord write and GetShadowReviewRecord's re-validation on read
-// — must admit it in lockstep with the shared ward normalization, not discard
-// the pass as a non-positive range.
 func TestShadowReviewPersistsWholeFileFinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -274,7 +265,6 @@ func TestClassifierAccuracySampleRoundTripAndStableJoins(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A byte-identical replay converges.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutClassifierAccuracySample(ctx, sample)
 	}); err != nil {

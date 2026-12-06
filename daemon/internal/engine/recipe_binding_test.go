@@ -26,9 +26,6 @@ func noImageBinding() productionBinding {
 	return binding
 }
 
-// TestBoundRecipeIsThePinnedBindingsDigest: the resolver every proof reads
-// answers the pinned binding's digest for a no-image run, even beside an
-// image record, and the image's for an image run.
 func TestBoundRecipeIsThePinnedBindingsDigest(t *testing.T) {
 	t.Parallel()
 	binding := noImageBinding()
@@ -42,10 +39,6 @@ func TestBoundRecipeIsThePinnedBindingsDigest(t *testing.T) {
 	}
 }
 
-// TestBindAdmittedRecipeLooksUpNoImageForAPinnedBinding: a store with no
-// project-image record binds an admission that pins a binding, and refuses
-// one that names an image; the binding's repository is then checked against
-// the admitted base.
 func TestBindAdmittedRecipeLooksUpNoImageForAPinnedBinding(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -87,9 +80,6 @@ func TestBindAdmittedRecipeLooksUpNoImageForAPinnedBinding(t *testing.T) {
 	}
 }
 
-// TestReentryCheckpointLoaderBindsTheNoImageRecipe: a stored re-entry
-// verdict for a no-image run is accepted at the pinned binding's digest and
-// refused at any other.
 func TestReentryCheckpointLoaderBindsTheNoImageRecipe(t *testing.T) {
 	t.Parallel()
 	successor := reentrySuccessorForTest(
@@ -154,11 +144,6 @@ func TestReentryCheckpointLoaderBindsTheNoImageRecipe(t *testing.T) {
 	}
 }
 
-// TestRecipeAtBindingReadsTheReviewedCommit: a no-image run's recipe is the
-// default recipe at its binding's commit. A digest other than the binding's
-// is a contradiction and a commit without the recipe is durable, while a
-// commit the checkout lacks is retried, as git can't tell it from a
-// transient fault.
 func TestRecipeAtBindingReadsTheReviewedCommit(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}` + "\n")
@@ -171,10 +156,8 @@ func TestRecipeAtBindingReadsTheReviewedCommit(t *testing.T) {
 	w := &productionPublicationWorkflow{recipeReadTimeout: time.Minute}
 	digest := verify.RecipeDigest(recipe)
 	for name, tc := range map[string]struct {
-		commit string
-		digest domain.Digest
-		// fails is whether the read fails; want, when set, is the error it
-		// wraps; retried is whether the next pass reads again.
+		commit         string
+		digest         domain.Digest
 		fails, retried bool
 		want           error
 	}{
@@ -206,10 +189,6 @@ func TestRecipeAtBindingReadsTheReviewedCommit(t *testing.T) {
 	}
 }
 
-// TestNoImageHoldComesBeforeTheHistoryRefusal: in a project with no image,
-// a candidate a writer of a class with no verification room wrote waits
-// under the hold even when its recipe asks for history, rather than
-// failing on the recipe, since the writer's class is what blocks it.
 func TestNoImageHoldComesBeforeTheHistoryRefusal(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)

@@ -20,10 +20,6 @@ import (
 
 const undoDrainBuild domain.Digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 
-// undoUpdateFixture is a drained database, its checkpoint, and the
-// checkpoint's sha256. The command's own resume and lift cases are covered
-// against the files in internal/store; this pins the command's flags, exit
-// codes, and lock.
 type undoUpdateFixture struct {
 	db, checkpoint, sha256 string
 }

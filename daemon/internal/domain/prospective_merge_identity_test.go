@@ -9,7 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// reentryMerge is a valid prospective merge identity: three distinct commits.
 func reentryMerge() domain.ProspectiveMergeIdentity {
 	return domain.ProspectiveMergeIdentity{BaseSHA: "base-2", HeadSHA: "head-1", MergeSHA: "merge-1"}
 }

@@ -16,11 +16,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// blobSpec describes one regular manifest entry for handoff fixtures.
 type blobSpec struct {
 	path    string
 	content string
-	mode    string // "" means 0644
+	mode    string
 	omitted bool
 }
 
@@ -29,9 +28,6 @@ func sha256Digest(content string) export.Digest {
 	return export.Digest("sha256:" + hex.EncodeToString(sum[:]))
 }
 
-// buildHandoff lays out a handoff directory exactly as the exporter
-// would: an encoded manifest plus one content-addressed blob per
-// non-omitted regular entry.
 func buildHandoff(t *testing.T, specs []blobSpec) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -81,7 +77,6 @@ func loadFixtureManifest(t *testing.T, dir string) export.Manifest {
 
 func verifyBlobsForTest(t *testing.T, dir string, m export.Manifest, pol Policy) (map[export.Digest]blobInfo, error) {
 	t.Helper()
-	// These tests exercise the repo channel; no evidence channel is present.
 	repo, _, err := verifyBlobs(dir, t.TempDir(), m, export.EvidenceManifest{}, false, false, pol)
 	return repo, err
 }
@@ -90,7 +85,7 @@ func TestVerifyBlobsClean(t *testing.T) {
 	t.Parallel()
 	dir := buildHandoff(t, []blobSpec{
 		{path: "a.txt", content: "hello\n"},
-		{path: "b/copy.txt", content: "hello\n"}, // dedup: one blob, two entries
+		{path: "b/copy.txt", content: "hello\n"},
 		{path: "c.bin", content: "\x00\x01\x02"},
 	})
 	blobs, err := verifyBlobsForTest(t, dir, loadFixtureManifest(t, dir), Policy{}.withDefaults())
@@ -100,8 +95,6 @@ func TestVerifyBlobsClean(t *testing.T) {
 	if len(blobs) != 2 {
 		t.Fatalf("got %d verified blobs, want 2 (dedup)", len(blobs))
 	}
-	// Known git object name for "hello\n" pins the blob-oid derivation
-	// against real git (`git hash-object` of the same bytes).
 	const helloOID = "ce013625030ba8dba906f756967f9e9ca394464a"
 	info := blobs[sha256Digest("hello\n")]
 	if info.gitOID != helloOID || info.size != 6 {
@@ -109,13 +102,8 @@ func TestVerifyBlobsClean(t *testing.T) {
 	}
 }
 
-// smallDirBatch makes a store of a few dozen blobs span several ReadDir
-// batches, so the multi-batch path runs without thousands of files.
 const smallDirBatch = 8
 
-// TestVerifyBlobsManyBatches exercises the batched blob-store
-// enumeration across more than one ReadDir batch, so the multi-batch
-// path is covered and a large legitimate store still audits clean.
 func TestVerifyBlobsManyBatches(t *testing.T) {
 	t.Parallel()
 	specs := make([]blobSpec, 0, 60)
@@ -132,8 +120,6 @@ func TestVerifyBlobsManyBatches(t *testing.T) {
 	}
 }
 
-// TestVerifyBlobsRejectsOrphanAmongMany confirms a single orphan is
-// still caught when the store spans multiple batches.
 func TestVerifyBlobsRejectsOrphanAmongMany(t *testing.T) {
 	t.Parallel()
 	specs := make([]blobSpec, 0, 60)
@@ -150,16 +136,12 @@ func TestVerifyBlobsRejectsOrphanAmongMany(t *testing.T) {
 	}
 }
 
-// TestVerifyBlobsRejectsOverCap is the Codex round-6 regression: a
-// stored blob whose declared size exceeds the per-file or total cap is
-// rejected before it is opened or hashed, so the importer never streams
-// an over-cap forged blob at the untrusted boundary.
 func TestVerifyBlobsRejectsOverCap(t *testing.T) {
 	t.Parallel()
 	t.Run("per-file cap", func(t *testing.T) {
 		dir := buildHandoff(t, []blobSpec{{path: "a.txt", content: "hello\n"}})
 		m := loadFixtureManifest(t, dir)
-		pol := Policy{MaxBlobBytes: 3}.withDefaults() // below the 6-byte blob
+		pol := Policy{MaxBlobBytes: 3}.withDefaults()
 		if _, err := verifyBlobsForTest(t, dir, m, pol); !errors.Is(err, ErrBlobTooLarge) {
 			t.Fatalf("verifyBlobs = %v, want %v", err, ErrBlobTooLarge)
 		}
@@ -170,14 +152,12 @@ func TestVerifyBlobsRejectsOverCap(t *testing.T) {
 			{path: "b.txt", content: "bbbb\n"},
 		})
 		m := loadFixtureManifest(t, dir)
-		pol := Policy{MaxTotalBytes: 7}.withDefaults() // two 5-byte blobs = 10
+		pol := Policy{MaxTotalBytes: 7}.withDefaults()
 		if _, err := verifyBlobsForTest(t, dir, m, pol); !errors.Is(err, ErrBlobTooLarge) {
 			t.Fatalf("verifyBlobs = %v, want %v", err, ErrBlobTooLarge)
 		}
 	})
 	t.Run("dedup counts once", func(t *testing.T) {
-		// Same content twice: 6 bytes total, not 12, so a 7-byte total
-		// cap passes.
 		dir := buildHandoff(t, []blobSpec{
 			{path: "a.txt", content: "hello\n"},
 			{path: "b.txt", content: "hello\n"},
@@ -230,8 +210,6 @@ func TestVerifyBlobsRejects(t *testing.T) {
 			want: ErrSizeMismatch,
 		},
 		{
-			// A blob file far larger than its claimed manifest size must
-			// fail closed on length without streaming the whole file.
 			name: "oversized blob",
 			mutate: func(t *testing.T, dir string) {
 				t.Helper()
@@ -316,7 +294,6 @@ func TestVerifyBlobsRejects(t *testing.T) {
 func TestVerifyBlobsRejectsOmittedBlobPresent(t *testing.T) {
 	t.Parallel()
 	dir := buildHandoff(t, []blobSpec{{path: "big.bin", content: "oversized", omitted: true}})
-	// The exporter never writes a blob for an omitted entry; plant one.
 	name := filepath.Join(dir, "blobs", "sha256", string(sha256Digest("oversized"))[len("sha256:"):])
 	if err := os.WriteFile(name, []byte("oversized"), 0o600); err != nil {
 		t.Fatal(err)
@@ -356,10 +333,6 @@ func TestOpenDirectoryRejectsSpecialDirectory(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "replaced")
 			tc.plant(t, path)
-			// openDirectory is the pathname boundary the importer opens the
-			// handoff root through; O_NONBLOCK must make even a FIFO open
-			// return at once instead of blocking for a writer, so the
-			// goroutine + timeout proves it never hangs.
 			done := make(chan error, 1)
 			go func() {
 				d, err := openDirectory(path, ErrHandoffUnreadable)
@@ -370,9 +343,6 @@ func TestOpenDirectoryRejectsSpecialDirectory(t *testing.T) {
 			}()
 			select {
 			case err := <-done:
-				// A symlink is refused by O_NOFOLLOW (ELOOP); a FIFO fails
-				// O_DIRECTORY (ENOTDIR). Either way the special inode never
-				// becomes a scannable handoff directory.
 				if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
 					t.Fatalf("openDirectory = %v, want ELOOP or ENOTDIR", err)
 				}
@@ -400,9 +370,6 @@ func TestOpenDirectoryAtPinsAndRejectsChildren(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = blobs.Close() })
 
-	// Replace the pathname for the already-open parent. The pinned blobs
-	// descriptor must still open its original sha256 child, never traverse
-	// through the replacement symlink.
 	if err := os.Rename(filepath.Join(rootPath, "blobs"), filepath.Join(rootPath, "original")); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +388,6 @@ func TestOpenDirectoryAtPinsAndRejectsChildren(t *testing.T) {
 
 func TestVerifyBlobsRejectsConflictingSizes(t *testing.T) {
 	t.Parallel()
-	// Two entries claim the same digest at different sizes: one lies.
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "blobs", "sha256"), 0o750); err != nil {
 		t.Fatal(err)

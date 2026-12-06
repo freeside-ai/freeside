@@ -8,11 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestCountActiveProjectRuns proves the WIP-cap projection counts exactly the
-// non-final runs of one project, using the same milestone-derived conclusion
-// (domain.ConcludeRun) the run-observation surface reports: pending runs count,
-// published/blocked/failed runs do not, and another project's runs never leak
-// into the count.
 func TestCountActiveProjectRuns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -39,7 +34,6 @@ func TestCountActiveProjectRuns(t *testing.T) {
 	blockReason := domain.HoldPublicationEnvironment
 
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		// project-1: two active, three concluded.
 		putRun(tx, "run-submitted", "project-1")
 		milestone(tx, "run-submitted", domain.RunMilestone{Kind: domain.MilestoneRunSubmitted, InvocationID: &inv})
 
@@ -61,7 +55,6 @@ func TestCountActiveProjectRuns(t *testing.T) {
 			Kind: domain.MilestoneTerminalRecorded, InvocationID: &inv, Terminal: &failed,
 		})
 
-		// project-2: an active run that must not leak into project-1's count.
 		putRun(tx, "run-other", "project-2")
 		milestone(tx, "run-other", domain.RunMilestone{Kind: domain.MilestoneRunSubmitted, InvocationID: &inv})
 		return nil

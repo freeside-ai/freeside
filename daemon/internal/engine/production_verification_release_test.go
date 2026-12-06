@@ -19,9 +19,6 @@ import (
 
 var errProbeRollback = errors.New("probe rollback")
 
-// releaseFixture holds one task's verification reservation under a budget
-// that fits a single verification job, so whether it is still held shows in
-// whether a second job of that size fits beside it.
 type releaseFixture struct {
 	w      *productionPublicationWorkflow
 	task   productionPublicationTask
@@ -29,7 +26,6 @@ type releaseFixture struct {
 	budget int
 	size   int
 	at     time.Time
-	// proved is what the fake ward proof reports for the invocation.
 	proved error
 	asked  []domain.InvocationID
 }
@@ -73,8 +69,6 @@ func newReleaseFixture(t *testing.T, bound bool) *releaseFixture {
 	return rf
 }
 
-// held probes, in a rolled-back write, whether a second verification job
-// fits beside the task's.
 func (rf *releaseFixture) held(t *testing.T) bool {
 	t.Helper()
 	probe := domain.LaunchReservation{
@@ -96,8 +90,6 @@ func (rf *releaseFixture) held(t *testing.T) bool {
 
 func (rf *releaseFixture) release(t *testing.T, roomErr error) error {
 	t.Helper()
-	// The pass's own context is already done, as at a shutdown mid-pass; the
-	// proof must still run.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	return rf.w.releaseVerification(ctx, rf.task, rf.run, roomErr)
@@ -105,9 +97,6 @@ func (rf *releaseFixture) release(t *testing.T, roomErr error) error {
 
 var unproven = ward.ErrVerificationAbsenceUnproven
 
-// TestVerificationReleaseWaitsForEveryRoom: a clean retry does not release
-// the reservation while the first pass's room is still unproven; the release
-// comes once the proof covers that room too.
 func TestVerificationReleaseWaitsForEveryRoom(t *testing.T) {
 	t.Parallel()
 	rf := newReleaseFixture(t, true)
@@ -132,9 +121,6 @@ func TestVerificationReleaseWaitsForEveryRoom(t *testing.T) {
 	}
 }
 
-// TestVerificationReleaseAfterMemoryLimitKill: a kill whose room cleanup
-// failed is released when the proof's second cleanup attempt proves absence,
-// and stays held when that attempt fails too, until a confirmed task stop.
 func TestVerificationReleaseAfterMemoryLimitKill(t *testing.T) {
 	t.Parallel()
 	kill := errors.Join(ward.ErrMemoryLimit, unproven)
@@ -160,8 +146,6 @@ func TestVerificationReleaseAfterMemoryLimitKill(t *testing.T) {
 	}
 }
 
-// TestVerificationReleaseReturnsAProofFailure: a proof that fails for a
-// reason other than absence keeps the reservation and reports the failure.
 func TestVerificationReleaseReturnsAProofFailure(t *testing.T) {
 	t.Parallel()
 	rf := newReleaseFixture(t, true)
@@ -171,8 +155,6 @@ func TestVerificationReleaseReturnsAProofFailure(t *testing.T) {
 	}
 }
 
-// TestVerificationReleaseWithoutBoundRooms: unbound rooms write no records,
-// so their own return is the proof.
 func TestVerificationReleaseWithoutBoundRooms(t *testing.T) {
 	t.Parallel()
 	rf := newReleaseFixture(t, false)
@@ -184,11 +166,6 @@ func TestVerificationReleaseWithoutBoundRooms(t *testing.T) {
 	}
 }
 
-// TestVerificationReleaseHoldsForAnUnprovenHostSlot: the host executor
-// writes no ownership records, so a pass whose slot absence is unproven keeps
-// the reservation even when ward proves every container gone, after ward's
-// proof has run its cleanup. The hold covers that pass alone: a later pass
-// whose own proofs pass releases it (#3000).
 func TestVerificationReleaseHoldsForAnUnprovenHostSlot(t *testing.T) {
 	t.Parallel()
 	slot := fmt.Errorf("slot teardown: %w", macverify.ErrAbsenceUnproven)
@@ -209,8 +186,6 @@ func TestVerificationReleaseHoldsForAnUnprovenHostSlot(t *testing.T) {
 	}
 }
 
-// fakeTransport and fakeArtifacts satisfy the config's nil checks only; the
-// refusal comes before either is used.
 type (
 	fakeTransport struct{ PublicationTransport }
 	fakeArtifacts struct{ ArtifactStore }
@@ -243,10 +218,6 @@ func TestProductionPublicationRefusesBoundRoomsWithoutAbsenceProof(t *testing.T)
 	}
 }
 
-// TestProductionPublicationPreparesVerifyScratchDir pins that the workflow
-// needs a scratch directory for verification and sweeps it when built: an
-// empty one is refused, and a stale verification scratch in a named one
-// is removed before any verification can run.
 func TestProductionPublicationPreparesVerifyScratchDir(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 4)

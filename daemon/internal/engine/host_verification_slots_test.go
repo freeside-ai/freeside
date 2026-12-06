@@ -23,18 +23,12 @@ func hostSlotsNotice(t *testing.T, w *productionPublicationWorkflow, runID domai
 	return item, found
 }
 
-// slotRefusal is a lease refusal wrapped the way it reaches the reconcile
-// loop: verify's recipe-command wrap, then runVerification's.
 func slotRefusal(quarantined ...string) error {
 	refused := &macverify.NoFreeSlotError{ExecutorRoot: "/executor", Slots: 2, Quarantined: quarantined}
 	return fmt.Errorf("clean production verification: %w", productionPublicationRetryableError(
 		fmt.Errorf("recipe command %q: %w", "xcodebuild", refused)))
 }
 
-// TestQuarantinedHostSlotsRaiseOneNotice: a verification job whose executor
-// has every slot quarantined keeps the publication_environment hold and
-// raises one notice naming the executor and the count; a second pass
-// converges on it. A busy executor holds the same way and raises none (#3004).
 func TestQuarantinedHostSlotsRaiseOneNotice(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -82,10 +76,6 @@ func TestQuarantinedHostSlotsRaiseOneNotice(t *testing.T) {
 	}
 }
 
-// TestHostSlotsNoticeRetiresOnceASlotServes: the notice stays open until a
-// host command gets past slot leasing and the job does not end on the
-// all-quarantined refusal; a pass that never asked the executor, or an
-// image-only recipe, leaves it alone.
 func TestHostSlotsNoticeRetiresOnceASlotServes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -134,8 +124,6 @@ func TestHostSlotsNoticeRetiresOnceASlotServes(t *testing.T) {
 	}
 }
 
-// TestHostSlotsRoomRecordsAServedCommand: the room counts a command served
-// unless the executor refused it with every slot quarantined.
 func TestHostSlotsRoomRecordsAServedCommand(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

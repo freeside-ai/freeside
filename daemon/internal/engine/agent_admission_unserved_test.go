@@ -15,24 +15,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// An admission refusal of a task line the daemon does not serve names which
-// part failed: the enrollment, the model, or the effort (issue #2992). It
-// names the held enrollment for a model or effort, and never what the
-// operator typed: a credential can be pasted into a line.
-
-// unservedCanary stands for a credential pasted into a line's selection.
 const unservedCanary = "sk-ant-" + "oat01-unserved-canary"
 
-// unservedCatalogModel is the model the fixture catalog lists. The effort
-// leg types the canary as this model, which the catalog then lists too: an
-// effort no adapter can send is refused before the served-tuple rule runs
-// (ErrNoAdapterForLaunch, which names no part), so the effort leg needs a
-// native effort, and the canary rides on the model instead.
 const unservedCatalogModel = "claude-implementer-test"
 
-// refusalHoldAndNotice records refusal as an admission hold on a run, ages
-// the hold past the notice threshold, and returns the stored hold and the
-// held-work notice it raised.
 func refusalHoldAndNotice(t *testing.T, refusal error) (domain.RunHoldObservation, domain.AttentionItem) {
 	t.Helper()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -44,7 +30,6 @@ func refusalHoldAndNotice(t *testing.T, refusal error) (domain.RunHoldObservatio
 	}
 	observe(f.newEngine(t, f.driver))
 	backdateRunHold(t, f.store, f.run.ID, heldWorkNoticeAfter+time.Minute)
-	// A fresh engine, so the pacer does not hold back the second pass.
 	observe(f.newEngine(t, f.driver))
 	var hold domain.RunHoldObservation
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -66,7 +51,7 @@ func TestUnservedTaskLineNamesThePart(t *testing.T) {
 	enrollment := domain.ClientEnrollmentID(agentTestEnrollment)
 	cases := []struct {
 		name      string
-		catalog   string // the model the catalog lists, with efforts low and high
+		catalog   string
 		selection domain.TaskLineSelection
 		want      domain.AdmissionUnserved
 		clause    string
@@ -136,9 +121,6 @@ func TestUnservedTaskLineNamesThePart(t *testing.T) {
 	}
 }
 
-// TestOtherResolutionRefusalsNameNoPart: a resolution refusal outside the
-// served-tuple rule records no part: a route model list that does not admit
-// the model, and an effort no adapter can send.
 func TestOtherResolutionRefusalsNameNoPart(t *testing.T) {
 	t.Parallel()
 	t.Run("a route model list that does not admit the model", func(t *testing.T) {
@@ -177,9 +159,6 @@ func assertNoPart(t *testing.T, err error) {
 	}
 }
 
-// TestUnservedPartChangesThePaceState: a held line whose unserved part or
-// enrollment changes is a changed hold, so the pacer writes it at once
-// rather than leaving the old part on the Mac until the next refresh.
 func TestUnservedPartChangesThePaceState(t *testing.T) {
 	t.Parallel()
 	held := func(id domain.ClientEnrollmentID) *domain.ClientEnrollmentID { return &id }
@@ -202,10 +181,6 @@ func TestUnservedPartChangesThePaceState(t *testing.T) {
 	}
 }
 
-// TestCardRefusalNamesNoPart: a refusal from an attempt's alternate-agent
-// card names no part, whether the card's enrollment is gone or its catalog
-// no longer serves its model, because changing the task's agent would not
-// reach the attempt the card governs. A task line's same refusal does.
 func TestCardRefusalNamesNoPart(t *testing.T) {
 	t.Parallel()
 	notHeld := enrollmentNotHeld{err: store.ErrNotFound}

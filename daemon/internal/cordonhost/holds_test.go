@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 )
 
-// Only a complete report that names no run says a launcher holds no launch.
-// Which runs the backend names, and that an ended one isn't among them, is
-// the backend's own test.
 func TestHolds(t *testing.T) {
 	t.Parallel()
 	const device = "00000000-0000-0000-0000-00000000000A"
@@ -57,7 +54,6 @@ func TestHolds(t *testing.T) {
 	}
 }
 
-// What doesn't answer, or answers wrongly, never reads as no launch.
 func TestHoldsCannotTell(t *testing.T) {
 	t.Parallel()
 	other := serve(t, "build-b", &fakeServed{digest: digestOf("config")})
@@ -74,7 +70,6 @@ func TestHoldsCannotTell(t *testing.T) {
 		t.Fatalf("Holds of an empty reply = %v, %v; want ErrProtocol", got, err)
 	}
 
-	// One that accepts and never answers holds the check until ctx ends.
 	socket := filepath.Join(shortDir(t), "silent.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {

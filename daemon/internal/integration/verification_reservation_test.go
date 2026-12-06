@@ -14,24 +14,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// memoryHolder is the invocation of another launch's reservation that a test
-// holds to fill the memory budget.
 const memoryHolder domain.InvocationID = "inv-memory-holder"
 
 var errProbeRolledBack = errors.New("memory probe rolled back")
 
-// budgetMemory makes the next engine reserve under a recorded budget of
-// budgetMiB, with no per-VM overhead, as a composition that starts no VM.
-// Launches before it ran unbudgeted and reserved nothing.
 func (p *productionPublicationHarness) budgetMemory(t *testing.T, budgetMiB int) {
 	t.Helper()
 	p.machineCapacity = &ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}
 	p.recordMemoryBudget(t, budgetMiB)
 }
 
-// recordMemoryBudget records the instance's budget as
-// freesided set-memory-budget does; an engine bounded by machineCapacity
-// applies it from its next pass.
 func (p *productionPublicationHarness) recordMemoryBudget(t *testing.T, budgetMiB int) {
 	t.Helper()
 	if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
@@ -41,8 +33,6 @@ func (p *productionPublicationHarness) recordMemoryBudget(t *testing.T, budgetMi
 	}
 }
 
-// holdMemory reserves memoryMiB for another launch, so a verification that
-// needs more than what is left of budgetMiB waits.
 func (p *productionPublicationHarness) holdMemory(t *testing.T, budgetMiB, memoryMiB int) {
 	t.Helper()
 	holder := domain.LaunchReservation{
@@ -55,7 +45,6 @@ func (p *productionPublicationHarness) holdMemory(t *testing.T, budgetMiB, memor
 	}
 }
 
-// freeMemory ends the reservation holdMemory took.
 func (p *productionPublicationHarness) freeMemory(t *testing.T) {
 	t.Helper()
 	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
@@ -65,9 +54,6 @@ func (p *productionPublicationHarness) freeMemory(t *testing.T) {
 	}
 }
 
-// memoryFits reports whether a launch of memoryMiB would be granted under
-// budgetMiB now, beside every reservation held. The probe's own reservation
-// is rolled back. It is meaningful only while no launch waits ahead of it.
 func (p *productionPublicationHarness) memoryFits(t *testing.T, budgetMiB, memoryMiB int) bool {
 	t.Helper()
 	probe := domain.LaunchReservation{
@@ -89,9 +75,6 @@ func (p *productionPublicationHarness) memoryFits(t *testing.T, budgetMiB, memor
 	return false
 }
 
-// probeMemoryOnRead makes the room report, at each recipe read, whether a
-// launch of 1 MiB still fit under budgetMiB: false means the room's job held
-// the budget while its container ran.
 func (p *productionPublicationHarness) probeMemoryOnRead(t *testing.T, budgetMiB int) *[]bool {
 	t.Helper()
 	var fits []bool
@@ -116,8 +99,6 @@ func (p *productionPublicationHarness) launchWaiting(t *testing.T, id domain.Inv
 	return waiting
 }
 
-// capacityHold returns the invocation the run's machine_capacity hold names,
-// failing when the run holds for anything else or not at all.
 func (p *productionPublicationHarness) capacityHold(t *testing.T) domain.InvocationID {
 	t.Helper()
 	var (
@@ -150,7 +131,6 @@ func (p *productionPublicationHarness) runHeld(t *testing.T) bool {
 	return present
 }
 
-// memoryNotice reads the run's first can-never-fit notice.
 func (p *productionPublicationHarness) memoryNotice(t *testing.T) (domain.AttentionItem, bool) {
 	t.Helper()
 	id := domain.ItemID(fmt.Sprintf("launch-memory-refused-1-%s", p.runID))
@@ -164,8 +144,6 @@ func (p *productionPublicationHarness) memoryNotice(t *testing.T) (domain.Attent
 	return item.Item, true
 }
 
-// startHeadChangeReentry pushes to the published pull request and starts the
-// re-entry that verifies the pushed head, scripting its clean review.
 func (p *productionPublicationHarness) startHeadChangeReentry(t *testing.T) (domain.AttentionItem, string) {
 	t.Helper()
 	pushed := p.pushToPullRequest(t, "FOLLOWUP.md", "pushed after readiness\n")
@@ -179,12 +157,6 @@ func (p *productionPublicationHarness) startHeadChangeReentry(t *testing.T) (dom
 	return superseded, pushed
 }
 
-// TestReentryVerificationWaitsForMemory: a re-entry's verification reserves
-// its memory before its room. With the budget full it builds no room and
-// waits in the memory order under its own invocation, holding the run as
-// machine_capacity rather than stopping the cycle; a budget lowered below its
-// size refuses it for good without stopping the cycle either. Once memory
-// frees it holds the reservation while its room runs and releases it after.
 func TestReentryVerificationWaitsForMemory(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -241,10 +213,6 @@ func TestReentryVerificationWaitsForMemory(t *testing.T) {
 	}
 }
 
-// TestReentryVerificationKeepsMemoryUntilItsRoomIsProvedGone: a room that
-// fails to read its recipe releases the reservation it took; one that cannot
-// prove its container gone keeps it, and the next room that returns proves it
-// and releases it.
 func TestReentryVerificationKeepsMemoryUntilItsRoomIsProvedGone(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -284,11 +252,6 @@ func TestReentryVerificationKeepsMemoryUntilItsRoomIsProvedGone(t *testing.T) {
 	}
 }
 
-// TestHandoffVerificationWaitsForMemory: a handoff reserves for its merge's
-// verification under its own invocation, verify-handoff-<publication>. With
-// the budget full it waits under that invocation; a budget lowered below its
-// size refuses it for good and takes that invocation's wait out of the order;
-// a raised budget lets it verify and publish.
 func TestHandoffVerificationWaitsForMemory(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -296,8 +259,6 @@ func TestHandoffVerificationWaitsForMemory(t *testing.T) {
 	advanced, _ := p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
 	review := ward.DefaultLaunchSize(ward.LaunchReview).MemoryMiB
 	var size, budget int
-	// After the candidate's own verification, which ran unbudgeted, fill
-	// the budget so the review still fits but no verification does.
 	p.machineCapacity = &ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}
 	filled := false
 	p.workflow = p.newEngine(t, productionCrashSeams{afterVerification: func() error {
@@ -367,11 +328,6 @@ func TestHandoffVerificationWaitsForMemory(t *testing.T) {
 	}
 }
 
-// TestRebuildRecipeReadWaitsForMemory: reading the recipe a rebuild keeps runs
-// a container at the verification size, so it reserves first. With the budget
-// full nothing is read or built and the run waits; once memory frees the
-// read holds the reservation, the build runs, and the job releases it. A read
-// that fails releases what it took.
 func TestRebuildRecipeReadWaitsForMemory(t *testing.T) {
 	t.Parallel()
 	p, builder := newProjectImageRebuildHarness(t, rebuildCandidate("registry.npmjs.org"), rebuildDeclaredSet)
@@ -411,7 +367,6 @@ func TestRebuildRecipeReadWaitsForMemory(t *testing.T) {
 	if len(builder.requests) != 1 {
 		t.Fatalf("builds = %d, want 1", len(builder.requests))
 	}
-	// The rebuild's read, then the verification room's: each held the memory.
 	if len(*fits) != 2 || (*fits)[0] || (*fits)[1] {
 		t.Fatalf("memory fit during each recipe read = %v, want both reads holding it", *fits)
 	}

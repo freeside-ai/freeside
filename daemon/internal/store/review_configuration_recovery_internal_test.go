@@ -247,9 +247,6 @@ func TestReviewConfigurationRecoveryReadFailsClosedOnTamper(t *testing.T) {
 			want: domain.ErrReviewConfigRecoveryBindingMismatch,
 		},
 		"command action": {
-			// The transition repointed at a real accepted command whose action
-			// is not the authorizing adoption: the snapshot reads cleanly, so
-			// the rejection is the action re-gate, not row consistency.
 			tamper: func(st *Store, tr domain.ReviewConfigurationRecoveryTransition) error {
 				stop, err := domain.NewCommand(domain.CommandInput{
 					CommandID: "command-stop", DeviceID: "device-1",
@@ -278,9 +275,6 @@ func TestReviewConfigurationRecoveryReadFailsClosedOnTamper(t *testing.T) {
 			want: errRowInconsistent,
 		},
 		"command body malformed": {
-			// A malformed (not merely mismatched) referent body: reconstruction
-			// fails structural validation, which must classify as ineffective
-			// like every other determinate rejection.
 			tamper: func(st *Store, _ domain.ReviewConfigurationRecoveryTransition) error {
 				_, err := st.db.ExecContext(ctx,
 					`UPDATE commands SET body = json_set(body, '$.command.device_id', '')`)
@@ -289,9 +283,6 @@ func TestReviewConfigurationRecoveryReadFailsClosedOnTamper(t *testing.T) {
 			want: domain.ErrEmptyID,
 		},
 		"superseding profile body": {
-			// A self-consistent forgery: the superseded revision's body carrying
-			// the superseding row's digest field decodes cleanly, so the
-			// rejection is the recomputed content address.
 			tamper: func(st *Store, tr domain.ReviewConfigurationRecoveryTransition) error {
 				_, err := st.db.ExecContext(ctx,
 					`UPDATE trust_profiles
@@ -318,9 +309,6 @@ func TestReviewConfigurationRecoveryReadFailsClosedOnTamper(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("tampered read = %v, want %v", err, tc.want)
 			}
-			// Every determinate rejection additionally carries the single
-			// classification sentinel consumers park on instead of
-			// error-looping.
 			if !errors.Is(err, domain.ErrReviewConfigRecoveryIneffective) {
 				t.Fatalf("tampered read = %v, want %v", err, domain.ErrReviewConfigRecoveryIneffective)
 			}
@@ -441,10 +429,6 @@ func TestReviewConfigurationRecoveryRequiresConfigurationClass(t *testing.T) {
 	}
 }
 
-// TestReviewConfigurationRecoveryReadFailsClosedWhenProfileMovesOn pins the
-// re-derived latest check: an accepted adoption stops authorizing the resume
-// the moment a newer profile revision is activated, so a stale decision can
-// never carry a run onto a revision the operator has since superseded.
 func TestReviewConfigurationRecoveryReadFailsClosedWhenProfileMovesOn(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -467,10 +451,6 @@ func TestReviewConfigurationRecoveryReadFailsClosedWhenProfileMovesOn(t *testing
 	}
 }
 
-// TestReviewConfigurationRecoveryWriteRejectsTrustWideningSupersession pins
-// the narrow-delta gate at the write boundary: a superseding revision that
-// changes anything beyond the review configuration digest cannot ride a
-// review recovery, however the operator command was carried.
 func TestReviewConfigurationRecoveryWriteRejectsTrustWideningSupersession(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -483,7 +463,6 @@ func TestReviewConfigurationRecoveryWriteRejectsTrustWideningSupersession(t *tes
 	}
 	forged := transition
 	forged.SupersedingProfileDigest = widened.ProfileDigest
-	// A fresh run/invocation so the unique row constraint is not what rejects.
 	err := st.WriteInternal(ctx, func(tx *InternalTx) error {
 		return tx.RecordReviewConfigurationRecoveryTransition(ctx, forged)
 	})

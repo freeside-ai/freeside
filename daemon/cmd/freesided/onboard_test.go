@@ -282,8 +282,7 @@ func TestParseOnboardConfigProtectedPaths(t *testing.T) {
 			ExtraVerificationControlPatterns: []string{".freeside/**", "scripts/check.sh"},
 			ExtraPromptsAndPolicyPatterns:    []string{"prompts/**"},
 			ExtraEgressAndTrustPatterns:      []string{"egress/**"},
-			// The value splits at the first "=", so a pattern may hold one.
-			ExtraMaterialityRulesPatterns: []string{"docs/plan.md", "docs/rule=x.md"},
+			ExtraMaterialityRulesPatterns:    []string{"docs/plan.md", "docs/rule=x.md"},
 		}
 		if got := onboardPolicy(cfg).ProtectedPaths; !reflect.DeepEqual(got, want) {
 			t.Fatalf("policy ProtectedPaths = %+v, want %+v", got, want)
@@ -309,11 +308,6 @@ func TestParseOnboardConfigProtectedPaths(t *testing.T) {
 	}
 }
 
-// TestOnboardRejectsNonCanonicalProtectedPathsBeforeStoreWork pins that the
-// command refuses a widening the profile would otherwise canonicalize or
-// record as unmatchable, with the profile validator's error, before it opens
-// the store: the -db parent does not exist, so any store work would fail
-// with a different error.
 func TestOnboardRejectsNonCanonicalProtectedPathsBeforeStoreWork(t *testing.T) {
 	t.Parallel()
 	recipePath := filepath.Join(t.TempDir(), "verify.json")
@@ -426,9 +420,6 @@ func TestParseOnboardConfigRepositoryPosition(t *testing.T) {
 	})
 }
 
-// TestParseOnboardConfigNoImage: a no-image request needs the project whose
-// settings it writes and takes no flag that shapes a project image, and a
-// project is named only with it.
 func TestParseOnboardConfigNoImage(t *testing.T) {
 	t.Parallel()
 	base := []string{
@@ -446,9 +437,8 @@ func TestParseOnboardConfigNoImage(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no project": {[]string{"-no-image", "-source", "/tmp/source"}, "-project is required"},
-		"no source":  {[]string{"-no-image", "-project", "project-x"}, "-source is required"},
-		// The binding names the recipe the commit holds, so a file can't stand in.
+		"no project":  {[]string{"-no-image", "-source", "/tmp/source"}, "-project is required"},
+		"no source":   {[]string{"-no-image", "-project", "project-x"}, "-source is required"},
 		"recipe file": {append(slices.Clone(noImage), "-recipe", "/tmp/verify.json"), "drop -recipe"},
 		"project with an image": {
 			[]string{"-source", "/tmp/source", "-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test", "-project", "project-x"},
@@ -472,9 +462,6 @@ func TestParseOnboardConfigNoImage(t *testing.T) {
 	}
 }
 
-// TestWriteRecipeBindingPassesTheSettingsGate: onboarding's binding write is
-// the settings write, so it records who set it and refuses what settings set
-// refuses.
 func TestWriteRecipeBindingPassesTheSettingsGate(t *testing.T) {
 	t.Parallel()
 	setBy := settingsTestSetBy(t)
@@ -519,12 +506,9 @@ func TestOnboardStoreCanPassSubmitTopicKeyGate(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	// Setup creates the App state directory onboarding locks.
 	if err := os.Mkdir(filepath.Join(root, "state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// From empty on purpose: the store onboard creates is what submit's
-	// topic-key gate must accept.
 	err := runOnboardCommand(t.Context(), []string{
 		"example/repo",
 		"-db", dbPath,
@@ -562,10 +546,6 @@ func TestOnboardStoreCanPassSubmitTopicKeyGate(t *testing.T) {
 	}
 }
 
-// TestOnboardRefusesOutOfOrder: onboarding a project on a serving instance
-// pauses execution and stops the daemon first. Onboarding refuses while the
-// daemon's lock is held, and while anything holds the App authority writer
-// lock, and either way writes nothing (#3213).
 func TestOnboardRefusesOutOfOrder(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -613,8 +593,6 @@ func TestOnboardRefusesOutOfOrder(t *testing.T) {
 			if err := st.Close(); err != nil {
 				t.Fatal(err)
 			}
-			// Both locks exist before the snapshot, so the files that carry
-			// them are in it.
 			locks := []func() (io.Closer, error){
 				func() (io.Closer, error) { return daemonlock.Acquire(dbPath) },
 				func() (io.Closer, error) { return publish.AcquireAuthorityWriterLock(stateDir) },
@@ -649,7 +627,6 @@ func TestOnboardRefusesOutOfOrder(t *testing.T) {
 	}
 }
 
-// treeDigests maps every file under root to its content's digest.
 func treeDigests(t *testing.T, root string) map[string][sha256.Size]byte {
 	t.Helper()
 	digests := map[string][sha256.Size]byte{}
@@ -680,8 +657,6 @@ func TestOnboardRejectsInvalidPolicyFlagsBeforeStoreWork(t *testing.T) {
 			); err != nil {
 				t.Fatal(err)
 			}
-			// The database path's parent does not exist, so any store work
-			// would fail differently: the flag is refused first.
 			err := runOnboardCommand(t.Context(), []string{
 				"example/repo",
 				"-db", filepath.Join(t.TempDir(), "missing", "freeside.db"),
@@ -703,8 +678,6 @@ func TestOnboardRejectsInvalidPolicyFlagsBeforeStoreWork(t *testing.T) {
 	}
 }
 
-// TestParseOnboardConfigAutomationChanges: the stance defaults to block, the
-// owner's value reaches the proposed policy, and so the approval digest.
 func TestParseOnboardConfigAutomationChanges(t *testing.T) {
 	t.Parallel()
 	baseArgs := []string{
@@ -833,9 +806,6 @@ func TestTrustedInstallationChecksEveryLocalRegistration(t *testing.T) {
 	}
 }
 
-// TestMovedTipCommandReviewsTheTip: the next command after a moved tip keeps
-// every other argument, names the tip as -commit, and drops -approve, in
-// either flag form.
 func TestMovedTipCommandReviewsTheTip(t *testing.T) {
 	t.Parallel()
 	const tip = "2223456789012345678901234567890123456789"
@@ -864,10 +834,6 @@ func TestMovedTipCommandReviewsTheTip(t *testing.T) {
 	}
 }
 
-// TestOnboardRecipeReadsTheMovedTip: an approval at a moved tip compares the
-// tip's recipe with the reviewed one. A -recipe file is the recipe at every
-// commit; otherwise the reader takes .freeside/verify.json at the commit from
-// -source, and a commit the checkout lacks says to fetch it.
 func TestOnboardRecipeReadsTheMovedTip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -901,8 +867,6 @@ func TestOnboardRecipeReadsTheMovedTip(t *testing.T) {
 			tip      = `{"commands":[["npm","run","check"]],"capture":"none"}`
 		)
 		reviewedCommit, tipCommit := commit(reviewed), commit(tip)
-		// The bytes read at start are the reviewed commit's; the reader
-		// ignores them without -recipe.
 		read := onboardRecipe(onboardConfig{SourceDir: checkout, BaseRef: "main"}, []byte(reviewed))
 		for commitSHA, want := range map[string]string{reviewedCommit: reviewed, tipCommit: tip} {
 			got, err := read(ctx, commitSHA)

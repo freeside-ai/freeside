@@ -17,23 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The live suite reaches a real execution host over a real forward (#3625).
-// The owner runs it; it needs:
-//
-//   - FREESIDE_EXECUTION_HOST_LIVE_TEST=1.
-//   - FREESIDE_EXECUTION_HOST_ADDRESS, the host's SSH address (host or
-//     host:port), and FREESIDE_EXECUTION_HOST_ACCOUNT, its run account.
-//   - FREESIDE_EXECUTION_HOST_IDENTITY, the daemon's private key
-//     (<state-dir>/execution-hosts/ssh/id_ed25519), installed on the host.
-//   - FREESIDE_EXECUTION_HOST_LAUNCHER_SOCKET, the launcher's socket on the
-//     host, and FREESIDE_EXECUTION_HOST_BUILD, the launcher's build.
-//   - FREESIDE_EXECUTION_HOST_LAUNCHER_SERVICE, the launcher's launchd
-//     target, such as gui/501/<label>. The test restarts it with
-//     `launchctl kickstart -k` over the owner's own ssh login to the run
-//     account, with the owner's ssh config and keys, not the daemon's key,
-//     which needs no shell on the host. That login needs a key the host
-//     lets run a command; one restricted as daemon/README.md suggests for
-//     the daemon's key can't.
 type liveHost struct {
 	address, account, identity, launcherSocket, build, service string
 }
@@ -58,8 +41,6 @@ func requireLiveHost(t *testing.T) liveHost {
 	}
 }
 
-// liveForward starts a forward to h that pins key, and returns it with its
-// local socket. It runs until the test ends.
 func liveForward(t *testing.T, h liveHost, key string) (*Forward, string) {
 	t.Helper()
 	dir := shortDir(t)
@@ -85,10 +66,6 @@ func liveForward(t *testing.T, h liveHost, key string) (*Forward, string) {
 	return forward, socket
 }
 
-// TestLiveForwardReachesTheHost: a forward that pins another key never
-// comes up, so nothing reaches the launcher; the forward that pins the
-// host's key carries the suite's full pass; and a check started over it
-// survives `launchctl kickstart -k` of the launcher, which recovers it.
 func TestLiveForwardReachesTheHost(t *testing.T) {
 	t.Parallel()
 	h := requireLiveHost(t)
@@ -103,8 +80,6 @@ func TestLiveForwardReachesTheHost(t *testing.T) {
 	}
 	t.Logf("the host's key: %s", fingerprint)
 
-	// A changed host key: ssh refuses the host, so the local socket is
-	// never bound and no client operation reaches a launcher.
 	wrong, wrongSocket := liveForward(t, h, otherHostKey)
 	time.Sleep(15 * time.Second)
 	if wrong.Up() || bound(wrongSocket) {

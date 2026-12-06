@@ -20,9 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// checkPort stands in for the cordon's check launches: every check exits
-// with exitCode and is recorded. With refuse set, Check starts and records
-// nothing and returns it.
 type checkPort struct {
 	mu       sync.Mutex
 	checks   []engine.CordonedCheck
@@ -52,19 +49,11 @@ func (p *checkPort) count() int {
 	return len(p.checks)
 }
 
-// newNoImageHarness is a project with no project image: the recipe is
-// committed in the base at the commit its recipe binding names, the writer
-// runs in the daemon host's cordon, and every check runs through port. The
-// harness still records an image, which nothing on a recipe binding's path
-// may read: its room counts every read and run.
 func newNoImageHarness(t *testing.T, recipe []byte) (*productionPublicationHarness, *checkPort) {
 	t.Helper()
 	return newNoImageHarnessOn(t, recipe, domain.DaemonHostID)
 }
 
-// newNoImageHarnessOn is newNoImageHarness with the writer and the checks on
-// host. With a named one the daemon composes no cordon of its own, and the
-// host is recorded, proven, and the daemon's only one.
 func newNoImageHarnessOn(
 	t *testing.T, recipe []byte, host domain.ExecutionHostID,
 ) (*productionPublicationHarness, *checkPort) {
@@ -133,8 +122,6 @@ func newNoImageHarnessOn(
 	return p, port
 }
 
-// verificationRuns counts the commands verification ran, in the image's
-// room or as checks.
 func (p *productionPublicationHarness) verificationRuns() int {
 	if p.checks == nil {
 		return p.room.runs
@@ -142,7 +129,6 @@ func (p *productionPublicationHarness) verificationRuns() int {
 	return p.room.runs + p.checks.count()
 }
 
-// assertNoImageRoom fails when anything built or used the image's room.
 func assertNoImageRoom(t *testing.T, p *productionPublicationHarness) {
 	t.Helper()
 	if p.room.runs != 0 || p.room.reads != 0 {
@@ -150,10 +136,6 @@ func assertNoImageRoom(t *testing.T, p *productionPublicationHarness) {
 	}
 }
 
-// TestNoImageRunVerifiesEveryCommandAsACheck: a project with no image
-// publishes, its recipe read at the binding's commit, and every command of
-// either class runs as a cordoned check on the daemon's host, the report
-// naming each step's class and the cordon's placement.
 func TestNoImageRunVerifiesEveryCommandAsACheck(t *testing.T) {
 	t.Parallel()
 	p, port := newNoImageHarness(t, mixedRecipe)
@@ -175,11 +157,6 @@ func TestNoImageRunVerifiesEveryCommandAsACheck(t *testing.T) {
 	}
 }
 
-// TestNoImageRunVerifiesOnANamedHost: a daemon with a named host and no cordon
-// of its own runs a no-image project's checks on that host, and the report
-// names it. A probe the host refuses before a check starts fails nothing: the
-// pass keeps going, the candidate gets no verdict, and the next attempt
-// verifies it.
 func TestNoImageRunVerifiesOnANamedHost(t *testing.T) {
 	t.Parallel()
 	const host = domain.ExecutionHostID("studio")
@@ -192,7 +169,6 @@ func TestNoImageRunVerifiesOnANamedHost(t *testing.T) {
 		t.Fatalf("a refused check's cycle = %#v, %v; want no verdict and no error", result, err)
 	}
 	port.refuse = nil
-	// The next attempt, past the retry window, which a new engine forgets.
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 	if result, err = p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 1 {
 		t.Fatalf("the next attempt's cycle = %#v, %v", result, err)
@@ -209,9 +185,6 @@ func TestNoImageRunVerifiesOnANamedHost(t *testing.T) {
 	}
 }
 
-// TestNoImageFailedCheckBlocksPublication: a check whose command exits
-// non-zero fails the verification, and the run is blocked under the
-// failed-verification rule as any failed check blocks it.
 func TestNoImageFailedCheckBlocksPublication(t *testing.T) {
 	t.Parallel()
 	p, port := newNoImageHarness(t, mixedRecipe)
@@ -235,9 +208,6 @@ func TestNoImageFailedCheckBlocksPublication(t *testing.T) {
 	}
 }
 
-// TestNoImageRemediationRoundVerifiesAsChecks: a remediation round of a
-// no-image run sources the verified head from a checkpoint that names no
-// image and verifies its own head as a check, one per verified head.
 func TestNoImageRemediationRoundVerifiesAsChecks(t *testing.T) {
 	t.Parallel()
 	p, _ := newNoImageHarness(t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`))
@@ -245,8 +215,6 @@ func TestNoImageRemediationRoundVerifiesAsChecks(t *testing.T) {
 	assertNoImageRoom(t, p)
 }
 
-// TestNoImageReentryVerifiesAsChecks: a readiness re-entry of a no-image run
-// reads the recipe at the binding's commit and verifies as checks.
 func TestNoImageReentryVerifiesAsChecks(t *testing.T) {
 	t.Parallel()
 	p, port := newNoImageHarness(t, mixedRecipe)
@@ -270,9 +238,6 @@ func TestNoImageReentryVerifiesAsChecks(t *testing.T) {
 	}
 }
 
-// TestNoImageHistoryCommandFailsVerification: a no-image recipe whose
-// command asks for history fails its first cycle's verification by name, as
-// the ordinary failed-verification block, before any check runs.
 func TestNoImageHistoryCommandFailsVerification(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[{"argv":["/usr/bin/git","log"],"room":"project_image","history":true}],"capture":"none"}`)
@@ -297,10 +262,6 @@ func TestNoImageHistoryCommandFailsVerification(t *testing.T) {
 	}
 }
 
-// TestNoImageStoredSettingsReachAVerdict walks a no-image project from its
-// stored settings to a verified candidate: the installed daemon's project
-// authority grants its tasks the recipe binding the record holds, and the
-// candidate verifies as checks with no image room.
 func TestNoImageStoredSettingsReachAVerdict(t *testing.T) {
 	t.Parallel()
 	p, port := newNoImageHarness(t, mixedRecipe)
@@ -331,8 +292,6 @@ func TestNoImageStoredSettingsReachAVerdict(t *testing.T) {
 		ctx context.Context, tx *store.ReadTx, project domain.ProjectID,
 	) (engine.ProjectAuthority, error) {
 		authority, err := daemoncompose.StoredProjectAuthority(ctx, tx, project)
-		// The harness composes no instance settings, so its admissions
-		// record no settings revisions.
 		authority.SettingsRevision = 0
 		return authority, err
 	}))

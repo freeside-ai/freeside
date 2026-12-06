@@ -24,10 +24,6 @@ func memoryRefusal(ahead int) error {
 	}}
 }
 
-// TestLaunchOrderRefreshesAWaitOnlyWhenDue: a launch refused for memory every
-// pass refreshes its wait once per store.LaunchWaitRefresh, so the gate keeps
-// counting it without each pass moving the revision, and a refusal for
-// anything else leaves the order.
 func TestLaunchOrderRefreshesAWaitOnlyWhenDue(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -86,8 +82,6 @@ func TestLaunchOrderRefreshesAWaitOnlyWhenDue(t *testing.T) {
 	}
 }
 
-// TestLaunchMemoryNoticeClearsAMachineCapacityHold: a run an earlier start
-// held for memory shows the notice alone once a launch is refused for good.
 func TestLaunchMemoryNoticeClearsAMachineCapacityHold(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -124,9 +118,6 @@ func TestLaunchMemoryNoticeClearsAMachineCapacityHold(t *testing.T) {
 	}
 }
 
-// TestExecutionMemoryReservesOnlyAnIdentity: an admission that names no
-// identity starts no ward writer, so it reserves nothing and draws no notice
-// even under a runtime with no recorded overhead.
 func TestExecutionMemoryReservesOnlyAnIdentity(t *testing.T) {
 	t.Parallel()
 	e := &Engine{launchBound: ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"}}
@@ -137,10 +128,6 @@ func TestExecutionMemoryReservesOnlyAnIdentity(t *testing.T) {
 	}
 }
 
-// TestCordonedExecutionReservesNoMemory: a cordoned writer runs as a host
-// process, not a ward VM, so its admission reserves nothing though it names
-// an identity and a budget applies. The nil transaction proves the skip comes
-// before any budget read.
 func TestCordonedExecutionReservesNoMemory(t *testing.T) {
 	t.Parallel()
 	e := &Engine{launchBound: ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"}}
@@ -154,10 +141,6 @@ func TestCordonedExecutionReservesNoMemory(t *testing.T) {
 	}
 }
 
-// TestReviewUnderAnUnrecordedRuntimeIsRefusedForGood: a review admission
-// under a runtime with no recorded overhead is a launch memory refusal, which
-// the callers report under the notice, not a wait or a source failure, and it
-// admits nothing.
 func TestReviewUnderAnUnrecordedRuntimeIsRefusedForGood(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -183,8 +166,6 @@ func TestReviewUnderAnUnrecordedRuntimeIsRefusedForGood(t *testing.T) {
 	}
 }
 
-// TestLaunchMemoryNoticeNamesTheRefusal: the notice names the numbers of a
-// launch that can never fit, or the runtime version with no recorded overhead.
 func TestLaunchMemoryNoticeNamesTheRefusal(t *testing.T) {
 	t.Parallel()
 	never := launchMemoryRefusalReason(&domain.LaunchNeverFitsError{SizeMiB: 8192, OverheadMiB: 256, BudgetMiB: 4096})
@@ -197,10 +178,6 @@ func TestLaunchMemoryNoticeNamesTheRefusal(t *testing.T) {
 	}
 }
 
-// keptWaitFixture is an older task whose verification waits for memory behind
-// a holder, and a newer task whose writer asks the gate for memory that fits
-// beside the holder, so only the order can refuse it. Every time is the
-// synctest bubble's clock.
 type keptWaitFixture struct {
 	store    *store.Store
 	lane     *productionPublicationWorkflow
@@ -212,8 +189,6 @@ type keptWaitFixture struct {
 const (
 	keptWaitHolderMiB = 1024
 	keptWaitWriterMiB = 1024
-	// The budget fits the holder and the newer writer, not the holder and
-	// the older verification (2048 MiB), which fits once the holder goes.
 	keptWaitBudgetMiB = keptWaitHolderMiB + keptWaitWriterMiB + 512
 )
 
@@ -247,7 +222,7 @@ func newKeptWaitFixture(t *testing.T) *keptWaitFixture {
 		}
 	}
 	seedRun("run-older", 1)
-	time.Sleep(time.Second) // the newer task is submitted a second later
+	time.Sleep(time.Second)
 	seedRun("run-newer", 2)
 	fillMemory(t, st, "run-older", keptWaitBudgetMiB, keptWaitHolderMiB, time.Now())
 	return &keptWaitFixture{
@@ -261,15 +236,12 @@ func newKeptWaitFixture(t *testing.T) *keptWaitFixture {
 	}
 }
 
-// reserveOlder runs the older verification's memory reservation as the lane
-// does, which records its wait when memory refuses it.
 func (f *keptWaitFixture) reserveOlder(t *testing.T) error {
 	t.Helper()
 	_, err := f.lane.reserveVerification(t.Context(), f.older, productionBinding{})
 	return err
 }
 
-// reserveNewer asks the gate for the newer task's writer reservation now.
 func (f *keptWaitFixture) reserveNewer(t *testing.T) error {
 	t.Helper()
 	return f.store.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -280,8 +252,6 @@ func (f *keptWaitFixture) reserveNewer(t *testing.T) error {
 	})
 }
 
-// pass starts a publication pass whose task goroutine works on another task
-// for busy.
 func (f *keptWaitFixture) pass(t *testing.T, busy time.Duration, during func()) {
 	t.Helper()
 	end := f.startTask(t, f.keeper.startPass(time.Now()))
@@ -292,7 +262,6 @@ func (f *keptWaitFixture) pass(t *testing.T, busy time.Duration, during func()) 
 	}
 }
 
-// startTask counts a task goroutine a pass started with since as running.
 func (f *keptWaitFixture) startTask(t *testing.T, since time.Time) (end func()) {
 	t.Helper()
 	return f.keeper.keep(t.Context(), f.store, time.Now, slog.New(slog.DiscardHandler), since)
@@ -306,11 +275,6 @@ func wantBehindOne(t *testing.T, err error, what string) {
 	}
 }
 
-// TestPublicationPassKeepsAnOlderVerificationAhead: an older task's
-// verification waits for memory while a publication task goroutine spends 45
-// minutes, far past the wait's lease, on another task's verification. A newer
-// task's writer that asks meanwhile, and again once memory frees after the
-// pass, still waits behind it, and the older launch reserves first (#2953).
 func TestPublicationPassKeepsAnOlderVerificationAhead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -333,11 +297,6 @@ func TestPublicationPassKeepsAnOlderVerificationAhead(t *testing.T) {
 	})
 }
 
-// TestPublicationPassKeepsAWaitFirstRefusedDuringIt: the lane refuses an
-// older verification partway through a pass, as it does when the pass reaches
-// that task first, and then spends the rest of the pass on another task. The
-// keepalive picks the wait up from its next tick, so a newer writer still
-// waits behind it.
 func TestPublicationPassKeepsAWaitFirstRefusedDuringIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -352,13 +311,8 @@ func TestPublicationPassKeepsAWaitFirstRefusedDuringIt(t *testing.T) {
 	})
 }
 
-// TestKeptWaitLapsesOnceNothingKeepsIt: a kept wait still lapses, so a dead
-// one cannot block newer launches. With no pass running it lapses one lease
-// after its last keepalive; and while passes keep running long, one the lane
-// stopped pursuing drops out of the kept set after two passes and lapses.
 func TestKeptWaitLapsesOnceNothingKeepsIt(t *testing.T) {
 	t.Parallel()
-	// The lease is five refreshes (store.launchWaitLease).
 	const lease = 5 * store.LaunchWaitRefresh
 	t.Run("no-pass-running", func(t *testing.T) {
 		t.Parallel()
@@ -367,8 +321,6 @@ func TestKeptWaitLapsesOnceNothingKeepsIt(t *testing.T) {
 			if err := f.reserveOlder(t); !errors.Is(err, domain.ErrMachineCapacity) {
 				t.Fatalf("older verification = %v, want it waiting for memory", err)
 			}
-			// Keepalives at one, two, and three minutes; the pass returns
-			// before the fourth.
 			f.pass(t, 3*store.LaunchWaitRefresh+30*time.Second, nil)
 			lastKept := time.Now().Add(-30 * time.Second)
 			time.Sleep(time.Until(lastKept.Add(lease - time.Second)))
@@ -389,9 +341,6 @@ func TestKeptWaitLapsesOnceNothingKeepsIt(t *testing.T) {
 			if err := f.reserveOlder(t); !errors.Is(err, domain.ErrMachineCapacity) {
 				t.Fatalf("older verification = %v, want it waiting for memory", err)
 			}
-			// No pass retries the older verification again. The second pass
-			// still keeps it, since it was refused after the first pass's
-			// start; the third does not.
 			f.pass(t, 45*time.Minute, nil)
 			f.pass(t, 45*time.Minute, func() {
 				wantBehindOne(t, f.reserveNewer(t), "newer writer during the second pass")
@@ -408,13 +357,6 @@ func TestKeptWaitLapsesOnceNothingKeepsIt(t *testing.T) {
 	})
 }
 
-// TestATaskThatOutlivesItsPassKeepsAnOlderVerificationAhead: the lane's
-// passes no longer wait for their tasks (#3214), so while one task goroutine
-// spends 50 minutes on a verification, passes keep starting every 30 seconds
-// and another task goroutine starts 35 minutes in. The waits the first
-// goroutine's run pursues stay kept for as long as it runs, from the earliest
-// pass a running goroutine came from, so a newer writer near the end still
-// waits behind the older verification.
 func TestATaskThatOutlivesItsPassKeepsAnOlderVerificationAhead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -437,9 +379,6 @@ func TestATaskThatOutlivesItsPassKeepsAnOlderVerificationAhead(t *testing.T) {
 	})
 }
 
-// TestTheKeepaliveStopsWithTheLastTask: once no task goroutine runs, nothing
-// keeps the older verification's wait, which lapses with its lease, so a
-// newer writer that asks then is no longer behind it.
 func TestTheKeepaliveStopsWithTheLastTask(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

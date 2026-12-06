@@ -20,9 +20,6 @@ func TestComposeClaudeInstructionsBindsTrustedBaseScopes(t *testing.T) {
 	writeInstructionFixture(t, snapshot, "CLAUDE.md", "root instruction\n")
 	writeInstructionFixture(t, snapshot, "service/CLAUDE.md", "service instruction\n")
 	writeInstructionFixture(t, snapshot, ".git/CLAUDE.md", "git metadata poison\n")
-	// A nested .git is ordinary repository content (a vendored checkout, a
-	// committed fixture). Walking into it would hit expansion's fatal .git
-	// refusal and make every run on such a repository unstartable.
 	writeInstructionFixture(t, snapshot, "vendor/dep/.git/CLAUDE.md", "nested git poison\n")
 	host := []byte("operator instruction\n")
 	hostSum := sha256.Sum256(host)
@@ -285,12 +282,6 @@ func TestComposeClaudeInstructionsRefusesUnboundedOrIrregularSources(t *testing.
 	}
 }
 
-// A managed repository's CLAUDE.md is ordinary markdown, and ordinary
-// markdown starts lines with "@": a decorator in a fenced example, a CSS
-// at-rule, a handle, an asset suffix. None of those name an instruction file,
-// and refusing to compose over them would make every run against such a
-// repository unstartable. They keep their literal text; the hostile shapes
-// above still fail closed.
 func TestComposeClaudeInstructionsKeepsUnresolvableAtLinesLiteral(t *testing.T) {
 	t.Parallel()
 	snapshot := t.TempDir()
@@ -330,17 +321,10 @@ func TestComposeClaudeInstructionsKeepsUnresolvableAtLinesLiteral(t *testing.T) 
 	}
 }
 
-// TestComposeClaudeInstructionsIsolatesMarkdownConstructs is the #946 core
-// case: an unclosed or maximal Markdown fence inside an earlier trusted-base
-// CLAUDE.md must not capture the later path scopes or the operator-host block.
-// The bundle wraps every body in a backtick fence sized past the body's own
-// runs, so no generated boundary is ever left inside a fence.
 func TestComposeClaudeInstructionsIsolatesMarkdownConstructs(t *testing.T) {
 	t.Parallel()
 	snapshot := t.TempDir()
 	rootBody := "root instruction\n```go\nunclosed backtick fence\n"
-	// A nested source whose maximal internal run is six backticks and which
-	// ends without a trailing newline: the wrapper must still out-length it.
 	nestedBody := "nested instruction\n```\n````\n`````\n``````\nno trailing newline"
 	writeInstructionFixture(t, snapshot, "CLAUDE.md", rootBody)
 	writeInstructionFixture(t, snapshot, "vendor/lib/CLAUDE.md", nestedBody)
@@ -360,13 +344,8 @@ func TestComposeClaudeInstructionsIsolatesMarkdownConstructs(t *testing.T) {
 		t.Fatalf("composeClaudeInstructions: %v", err)
 	}
 
-	// The security property: no scope header, BEGIN, or END boundary, nor the
-	// operator-host heading, survives inside any wrapper fence. Three blocks:
-	// root, vendor/lib, operator host.
 	assertClaudeInstructionBlocksIsolated(t, body, 3)
 
-	// Digests still bind the raw bodies, upstream of the fence framing: fencing
-	// changed the bundle bytes but not the source-manifest or host authority.
 	if binding.HostDigest != hex.EncodeToString(hostSum[:]) {
 		t.Fatalf("host digest %q no longer binds the raw host body", binding.HostDigest)
 	}
@@ -386,7 +365,6 @@ func TestComposeClaudeInstructionsIsolatesMarkdownConstructs(t *testing.T) {
 			binding.RepositoryManifestDigest)
 	}
 
-	// Deterministic: identical trusted input yields identical bytes and digest.
 	again, againBinding, err := composeClaudeInstructions(
 		hs, &runState{seedSnapshotDir: snapshot},
 	)
@@ -398,9 +376,6 @@ func TestComposeClaudeInstructionsIsolatesMarkdownConstructs(t *testing.T) {
 	}
 }
 
-// TestWriteClaudeInstructionLiteralSizesFence pins the wrapper-fence rule
-// directly: the fence is one backtick longer than the body's longest backtick
-// run, with a floor of three, so an N-backtick construct can never close it.
 func TestWriteClaudeInstructionLiteralSizesFence(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -425,8 +400,6 @@ func TestWriteClaudeInstructionLiteralSizesFence(t *testing.T) {
 			if open != tc.wantFence {
 				t.Fatalf("opening fence = %d backticks, want %d", open, tc.wantFence)
 			}
-			// The wrapper opens and closes with the same fence, and every
-			// body line strictly between them has a shorter backtick run.
 			closeIdx := -1
 			for i := len(lines) - 1; i >= 1; i-- {
 				if testBacktickFenceRun(lines[i]) > 0 {
@@ -449,11 +422,6 @@ func TestWriteClaudeInstructionLiteralSizesFence(t *testing.T) {
 	}
 }
 
-// assertClaudeInstructionBlocksIsolated walks the composed bundle and fails if
-// any generated boundary (the bundle/section headings, a scope header, or a
-// BEGIN/END marker) appears inside a wrapper fence, proving each instruction
-// body's Markdown cannot reach past its own fence. Mirror of exec's
-// assertReviewInstructionBlocksIsolated (#949), adapted to the Claude headings.
 func assertClaudeInstructionBlocksIsolated(t *testing.T, bundle []byte, wantBlocks int) {
 	t.Helper()
 	insideFence := false
@@ -513,9 +481,6 @@ func assertClaudeInstructionBlocksIsolated(t *testing.T, bundle []byte, wantBloc
 	}
 }
 
-// testBacktickFenceRun returns the length of a line that is a run of three or
-// more backticks and nothing else, and zero otherwise. Mirror of exec's
-// helper of the same shape (#949).
 func testBacktickFenceRun(line string) int {
 	if len(line) < 3 || strings.Trim(line, "`") != "" {
 		return 0

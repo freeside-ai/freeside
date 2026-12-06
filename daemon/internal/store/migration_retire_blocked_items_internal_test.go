@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 )
 
-// plantClosedBlockedWait stores a run, its specification approval, and a
-// superseded blocked item waiting on that approval, and returns the blocked
-// item's ID. The name keeps one fixture's rows apart from another's.
 func plantClosedBlockedWait(t *testing.T, ctx context.Context, st *Store, name string) domain.ItemID {
 	t.Helper()
 	at := time.Date(2026, 10, 10, 9, 26, 0, 0, time.UTC)
@@ -23,9 +20,6 @@ func plantClosedBlockedWait(t *testing.T, ctx context.Context, st *Store, name s
 	}
 	runID := run.ID
 	subject := domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(run.ID), RunID: &runID}
-	// The store's specification-approval gate binds these identities: the
-	// artifact and the approval are named for the implementation run and
-	// iteration, and the specification run's terminal record names them both.
 	invocationID := domain.SpecificationInvocationID(run.ID, 1)
 	implementation := "implementation-retire-blocked-" + name + "-1"
 	specification, err := domain.NewArtifact(domain.ArtifactInput{
@@ -62,8 +56,6 @@ func plantClosedBlockedWait(t *testing.T, ctx context.Context, st *Store, name s
 		ID: "blocked-" + approval.ID, ProjectID: run.ProjectID,
 		Subject: subject,
 		Type:    domain.AttentionBlocked, Priority: domain.PriorityNormal,
-		// The characters Go's JSON encoder escapes prove json_set's
-		// re-serialization keeps the body decodable.
 		Reason: "Specification approval has been waiting & <still> is.", RequestedDecision: []domain.Action{},
 		BlockedOn: &domain.BlockedWait{
 			Kind: domain.BlockedWaitSpecApproval, Since: at, ItemID: &approvalID,

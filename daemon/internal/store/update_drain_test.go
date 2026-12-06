@@ -37,8 +37,6 @@ func drainInForce(t *testing.T, s *store.Store) *domain.UpdateDrainTransition {
 	return drain
 }
 
-// TestUpdateDrainLatestRowWins: an empty log is no drain, and each appended
-// row replaces the state the one before it set.
 func TestUpdateDrainLatestRowWins(t *testing.T) {
 	t.Parallel()
 	s := storetest.Open(t, tempDBPath(t), store.Options{})
@@ -65,8 +63,6 @@ func TestUpdateDrainLatestRowWins(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainRefusesInvalidRow: the write validates before it reaches the
-// table.
 func TestUpdateDrainRefusesInvalidRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -83,9 +79,6 @@ func TestUpdateDrainRefusesInvalidRow(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainLeavesOperatorStop: the drain and the operator stop never
-// share a row, so with a stop in force neither a drain nor its lift changes
-// what the operator-stop gate reports.
 func TestUpdateDrainLeavesOperatorStop(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -117,8 +110,6 @@ func TestUpdateDrainLeavesOperatorStop(t *testing.T) {
 	assertStopped("after lifted")
 }
 
-// TestRequireNoUpdateDrainRefusesWhileDraining: the launch check refuses with
-// the sentinel only while a drain is in force.
 func TestRequireNoUpdateDrainRefusesWhileDraining(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -143,8 +134,6 @@ func TestRequireNoUpdateDrainRefusesWhileDraining(t *testing.T) {
 	}
 }
 
-// TestClearUpdateDrainHoldsLeavesOtherCauses: the lift's clear removes a
-// run's update_drain hold and leaves a hold that names another cause.
 func TestClearUpdateDrainHoldsLeavesOtherCauses(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

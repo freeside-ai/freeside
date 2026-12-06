@@ -61,8 +61,6 @@ func TestBootstrapProjectsStoredTaskAndNewestRun(t *testing.T) {
 	}
 }
 
-// Task.issue is the intake issue of an issue_subject task, the recorded
-// submitted issue of a work_item_artifact task, and null for any other task.
 func TestTaskProjectsItsIssue(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)

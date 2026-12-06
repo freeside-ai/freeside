@@ -31,7 +31,6 @@ func TestListOpenAttentionItemRecordsForTask(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A malformed unrelated row must not prevent retirement of this task.
 	if _, err := st.db.ExecContext(ctx, `UPDATE attention_items SET body = '{' WHERE id = ?`, other.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +130,6 @@ func TestListOpenAttentionItemTaskIDs(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A malformed row selects its own task; it must not hide the others.
 	if _, err := st.db.ExecContext(ctx, `UPDATE attention_items SET body = '{' WHERE id = ?`, second.ID); err != nil {
 		t.Fatal(err)
 	}

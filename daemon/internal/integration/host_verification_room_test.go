@@ -20,28 +20,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// mixedRecipe runs one command in the project image, then one on the macOS
-// host executor.
 var mixedRecipe = []byte(`{"commands":[["/usr/bin/true"],{"argv":["/usr/bin/true"],"room":"macos_host"}],"capture":"none"}`)
 
-// hostExecutor stands in for the macOS verification executor: a backend of
-// the executor's class and the room its admitted jobs run in.
 type hostExecutor struct {
 	backend *countingHostBackend
-	// room counts the commands run on the executor; its runErr is the
-	// executor's own failure.
-	room *productionRoom
-	// down, when set, is the room constructor's failure: the executor
-	// refuses every job until it is cleared.
-	down error
-	// onRun runs inside each executor command, before it returns.
-	onRun func()
-	// rooms counts the room constructions, one per admitted job.
-	rooms int
+	room    *productionRoom
+	down    error
+	onRun   func()
+	rooms   int
 }
 
-// countingHostBackend counts the gate's reads of the executor's
-// configuration, so a test can show the gate was never asked.
 type countingHostBackend struct {
 	fake.RunnerBackend
 	digestReads int
@@ -61,9 +49,6 @@ func (r hostRoom) Run(ctx context.Context, workdir string, argv []string) (verif
 	return r.executor.room.Run(ctx, workdir, argv)
 }
 
-// newHostExecutor installs a conformant executor on every engine p builds
-// from now on. The harness runs unattended, so the executor needs its
-// declaration and a passed record for its configuration.
 func newHostExecutor(t *testing.T, p *productionPublicationHarness) *hostExecutor {
 	t.Helper()
 	h := &hostExecutor{
@@ -107,8 +92,6 @@ func newMixedRecipeHarness(t *testing.T) *productionPublicationHarness {
 	return newProductionPublicationHarnessFromBase(t, h, "", nil, nil, nil)
 }
 
-// readyReport returns the verification report among the ready item's
-// evidence.
 func readyReport(t *testing.T, p *productionPublicationHarness) verify.Report {
 	t.Helper()
 	for _, evidence := range p.currentReadyItem(t).EvidenceSnapshot {
@@ -129,8 +112,6 @@ func readyReport(t *testing.T, p *productionPublicationHarness) verify.Report {
 	return verify.Report{}
 }
 
-// readyReportRooms returns the room each step of the ready item's
-// verification report names.
 func readyReportRooms(t *testing.T, p *productionPublicationHarness) []verify.ExecutionClass {
 	t.Helper()
 	report := readyReport(t, p)
@@ -141,9 +122,6 @@ func readyReportRooms(t *testing.T, p *productionPublicationHarness) []verify.Ex
 	return rooms
 }
 
-// TestMixedRecipeRunsEachCommandInItsRoom: a recipe naming both classes runs
-// its project_image command in the project image and its macos_host command
-// on the admitted executor, and the report names each step's room.
 func TestMixedRecipeRunsEachCommandInItsRoom(t *testing.T) {
 	t.Parallel()
 	p := newMixedRecipeHarness(t)
@@ -158,9 +136,6 @@ func TestMixedRecipeRunsEachCommandInItsRoom(t *testing.T) {
 	}
 }
 
-// TestProjectImageRecipeNeverAsksTheHostExecutor: a recipe naming only
-// project_image publishes as before, even beside a configured executor, and
-// the host gate is never consulted.
 func TestProjectImageRecipeNeverAsksTheHostExecutor(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -172,11 +147,6 @@ func TestProjectImageRecipeNeverAsksTheHostExecutor(t *testing.T) {
 	}
 }
 
-// TestUnadmittedHostExecutorFailsVerification: with no executor admitted, a
-// recipe naming macos_host fails its first cycle's verification by name
-// before any command runs. The block is the ordinary failed-verification
-// block, with its rerun actions, and its evidence names the class and the
-// refusal.
 func TestUnadmittedHostExecutorFailsVerification(t *testing.T) {
 	t.Parallel()
 	p := newMixedRecipeHarness(t)
@@ -209,11 +179,6 @@ func TestUnadmittedHostExecutorFailsVerification(t *testing.T) {
 	}
 }
 
-// TestHostExecutorReservation: a mixed recipe's verification job takes its
-// one verification reservation before the recipe read and holds it across
-// both rooms, so the executor's command runs inside it with nothing more
-// reserved. The job releases it once every room proved its work absent, and
-// keeps it when the executor could not prove its slot empty.
 func TestHostExecutorReservation(t *testing.T) {
 	t.Parallel()
 	for name, absenceUnproven := range map[string]bool{"released": false, "kept": true} {
@@ -221,8 +186,6 @@ func TestHostExecutorReservation(t *testing.T) {
 			t.Parallel()
 			p := newMixedRecipeHarness(t)
 			host := newHostExecutor(t, p)
-			// The writer starts before any budget, so only verification
-			// reserves.
 			p.startAndRecordExport(t)
 			bound := ward.LaunchBound{RuntimeVersion: ward.RuntimeNone, BudgetMiB: 1}
 			job, _, err := bound.LaunchReservation("verification-probe", p.runID,
@@ -230,7 +193,6 @@ func TestHostExecutorReservation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// One job's reservation fits; a second beside it does not.
 			bound.BudgetMiB = 2*job.TotalMiB() - 1
 			probe := func() error {
 				return p.store.Write(p.ctx, func(tx *store.WriteTx) error {
@@ -267,8 +229,6 @@ func TestHostExecutorReservation(t *testing.T) {
 				}
 				return
 			}
-			// The unproven slot keeps the job's reservation and the task
-			// pending for a later pass.
 			if err := probe(); !errors.Is(err, domain.ErrMachineCapacity) {
 				t.Fatalf("reservation after an unproven slot = %v, want the job's kept", err)
 			}
@@ -285,9 +245,6 @@ func TestHostExecutorReservation(t *testing.T) {
 	}
 }
 
-// TestRemediationRoundSelectsRoomsThroughTheSameHelper: a remediation round's
-// verification runs its macos_host command on the executor as the first
-// cycle's does.
 func TestRemediationRoundSelectsRoomsThroughTheSameHelper(t *testing.T) {
 	t.Parallel()
 	p := newMixedRecipeHarness(t)
@@ -298,9 +255,6 @@ func TestRemediationRoundSelectsRoomsThroughTheSameHelper(t *testing.T) {
 	}
 }
 
-// TestReadinessReentrySelectsRoomsThroughTheSameHelper: a re-entry verifies
-// its mixed recipe in both rooms; with the executor refusing, the cycle stops
-// on a reason naming the class, and no command runs.
 func TestReadinessReentrySelectsRoomsThroughTheSameHelper(t *testing.T) {
 	t.Parallel()
 	for name, refuse := range map[string]bool{"admitted": false, "refused": true} {
@@ -347,17 +301,12 @@ func TestReadinessReentrySelectsRoomsThroughTheSameHelper(t *testing.T) {
 	}
 }
 
-// TestHandoffStopsWhenTheHostExecutorRefuses: the handoff merge check selects
-// rooms through the same helper. An executor that refuses the merge's job
-// stops the handoff on evidence naming the class, before any command runs.
 func TestHandoffStopsWhenTheHostExecutorRefuses(t *testing.T) {
 	t.Parallel()
 	p := newMixedRecipeHarness(t)
 	host := newHostExecutor(t, p)
 	p.startAndRecordExport(t)
 	tip, _ := p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
-	// The candidate's own verification runs; the executor goes down before
-	// the merge's.
 	p.workflow = p.newEngine(t, productionCrashSeams{
 		afterVerification: func() error {
 			host.down = errors.New("executor root is gone")
@@ -379,8 +328,6 @@ func TestHandoffStopsWhenTheHostExecutorRefuses(t *testing.T) {
 	}
 }
 
-// hostSlotsNotices returns every attention item on p's run that reports its
-// executor's slots quarantined, open or concluded.
 func hostSlotsNotices(t *testing.T, p *productionPublicationHarness) []domain.AttentionItem {
 	t.Helper()
 	var notices []domain.AttentionItem
@@ -399,8 +346,6 @@ func hostSlotsNotices(t *testing.T, p *productionPublicationHarness) []domain.At
 	return notices
 }
 
-// assertHostSlotsRetrying checks that a pass refused a slot left the task
-// pending under the generic environmental hold, ready for a later pass.
 func assertHostSlotsRetrying(t *testing.T, p *productionPublicationHarness) {
 	t.Helper()
 	assertRunHoldReason(t, p, domain.HoldPublicationEnvironment)
@@ -415,11 +360,6 @@ func assertHostSlotsRetrying(t *testing.T, p *productionPublicationHarness) {
 	}
 }
 
-// TestQuarantinedHostExecutorRaisesANotice: a job whose executor has every
-// slot quarantined keeps retrying under the publication_environment hold and
-// raises one execution_failure notice naming the executor and the count; a
-// second pass converges on it. Once the executor serves the job again (after
-// a restart, in practice), the job verifies and the notice is superseded.
 func TestQuarantinedHostExecutorRaisesANotice(t *testing.T) {
 	t.Parallel()
 	p := newMixedRecipeHarness(t)
@@ -464,9 +404,6 @@ func TestQuarantinedHostExecutorRaisesANotice(t *testing.T) {
 	}
 }
 
-// TestBusyHostExecutorRetriesQuietly: a job refused because a slot is leased,
-// with the rest quarantined, retries with no notice and verifies once the
-// slot frees.
 func TestBusyHostExecutorRetriesQuietly(t *testing.T) {
 	t.Parallel()
 	p := newMixedRecipeHarness(t)
@@ -493,10 +430,6 @@ func TestBusyHostExecutorRetriesQuietly(t *testing.T) {
 	}
 }
 
-// TestReentryRaisesAndRetiresTheHostSlotsNotice: a readiness re-entry, which
-// verifies through the path the handoff merge check shares, raises the
-// notice while every slot is quarantined and retires it once the executor
-// serves the job again.
 func TestReentryRaisesAndRetiresTheHostSlotsNotice(t *testing.T) {
 	t.Parallel()
 	p := newMixedRecipeHarness(t)

@@ -15,10 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// This file is an internal test (package store): the failure paths exercise
-// migrate and openDB directly with a substitute fs.FS, so no broken SQL is
-// ever embedded in daemon/migrations.
-
 func mapFS(files map[string]string) fstest.MapFS {
 	fsys := fstest.MapFS{}
 	for name, body := range files {
@@ -62,12 +58,6 @@ func assertAtHead(t *testing.T, db *sql.DB) {
 	}
 }
 
-// TestCurrentSchemaVersion requires every non-Go file checked into
-// daemon/migrations to be embedded, and the head to be the last file's
-// version. The files are listed from the directory on disk, not from
-// migrations.FS, so a file the go:embed patterns miss (a wrong extension or
-// case) fails here instead of shipping a binary without it, and adding a
-// migration needs no edit to this test.
 func TestCurrentSchemaVersion(t *testing.T) {
 	t.Parallel()
 	got, err := CurrentSchemaVersion()
@@ -109,17 +99,12 @@ func TestCurrentSchemaVersion(t *testing.T) {
 	}
 }
 
-// TestFailingMigrationRollsBack is acceptance fixture 3: a deliberately
-// failing migration leaves the database at the prior version, with none of
-// the failed file's earlier statements applied.
 func TestFailingMigrationRollsBack(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := openRaw(t)
 	fsys := mapFS(map[string]string{
-		"0001_ok.sql": "CREATE TABLE ok (id INTEGER PRIMARY KEY) STRICT;",
-		// The first statement succeeds, the second is a syntax error: the
-		// whole file must roll back, not just the failing statement.
+		"0001_ok.sql":  "CREATE TABLE ok (id INTEGER PRIMARY KEY) STRICT;",
 		"0002_bad.sql": "CREATE TABLE partial (id INTEGER PRIMARY KEY) STRICT;\nCREATE TABLE oops (;",
 	})
 
@@ -145,8 +130,6 @@ func assertTableExists(t *testing.T, db *sql.DB, name string, want bool) {
 	}
 }
 
-// TestMigrationFileValidation pins the naming and ordering rules and the
-// shape of the squashed history.
 func TestMigrationFileValidation(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -197,10 +180,6 @@ func TestMigrationFileValidation(t *testing.T) {
 	}
 }
 
-// TestMigrateRejectsDivergedHistory: an applied migration whose recorded name
-// or content digest differs from the embedded file of the same version is a
-// hard error; a same-name rewrite must not silently diverge existing and
-// fresh databases.
 func TestMigrateRejectsDivergedHistory(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -230,9 +209,6 @@ func TestMigrateRejectsDivergedHistory(t *testing.T) {
 	}
 }
 
-// TestPragmasOnEveryConnection widens the pool to prove the DSN applies the
-// pragmas to each new connection, not just the first: with database/sql
-// pooling, every pragma except journal_mode is per-connection state.
 func TestPragmasOnEveryConnection(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -252,7 +228,7 @@ func TestPragmasOnEveryConnection(t *testing.T) {
 		t.Fatalf("first conn: %v", err)
 	}
 	defer func() { _ = first.Close() }()
-	second, err := db.Conn(ctx) // held concurrently, so it is a distinct connection
+	second, err := db.Conn(ctx)
 	if err != nil {
 		t.Fatalf("second conn: %v", err)
 	}
@@ -269,8 +245,6 @@ func TestPragmasOnEveryConnection(t *testing.T) {
 	}
 }
 
-// TestMigrationErrorNamesTheFile: a failing migration reports its file
-// through MigrationError, with the text migrate has always returned.
 func TestMigrationErrorNamesTheFile(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

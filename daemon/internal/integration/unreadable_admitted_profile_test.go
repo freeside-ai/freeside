@@ -14,11 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// staleAdmittedTrustProfile rewrites the body of the profile the run was
-// admitted under so the row no longer reconstructs under this build, as a
-// profile encoding bump leaves every row recorded before it (#3171). The
-// digest key stays, so the run stays bound to it. The row is also the
-// repository's active profile, as it would be after a real bump.
 func staleAdmittedTrustProfile(t *testing.T, p *productionPublicationHarness) domain.Digest {
 	t.Helper()
 	digest := p.profile.ProfileDigest
@@ -55,10 +50,6 @@ func staleAdmittedTrustProfile(t *testing.T, p *productionPublicationHarness) do
 	return digest
 }
 
-// blockOnUnreadableAdmittedProfile runs the first publication pass of a run
-// whose admitted profile no longer reads, and checks the per-run outcome: the
-// definitive trust block, its milestone, a completed task, and no
-// publication state at all.
 func blockOnUnreadableAdmittedProfile(t *testing.T, p *productionPublicationHarness) signet.AttentionItemSnapshot {
 	t.Helper()
 	p.startAndRecordExport(t)
@@ -94,11 +85,6 @@ func blockOnUnreadableAdmittedProfile(t *testing.T, p *productionPublicationHarn
 	return blocked
 }
 
-// assertNothingAuthorizedUnder checks that no candidate authorization names
-// the stale digest, and that no publication intent, forge effect, or ready
-// item exists. The invocation's reservation, which export recorded under the
-// intent's key before the profile went stale, may stay: it authorizes
-// nothing, and a rerun upgrades it.
 func assertNothingAuthorizedUnder(t *testing.T, p *productionPublicationHarness, stale domain.Digest) {
 	t.Helper()
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
@@ -130,11 +116,6 @@ func assertNothingAuthorizedUnder(t *testing.T, p *productionPublicationHarness,
 	}
 }
 
-// TestUnreadableAdmittedProfileBlocksOneRun: a profile encoding bump leaves a
-// pending publication bound to a profile row this build can't read. That run
-// ends in the definitive trust block instead of failing the lane, which would
-// stop the daemon; after the owner approves a current profile, the block's
-// rerun_trust_evaluation carries the run to a published pull request under it.
 func TestUnreadableAdmittedProfileBlocksOneRun(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -176,9 +157,6 @@ func TestUnreadableAdmittedProfileBlocksOneRun(t *testing.T) {
 	}
 }
 
-// TestUnreadableAdmittedProfileRerunCanStillBlock: the rerun is gated like any
-// other publication, so a current trust state that refuses the candidate ends
-// it in a definitive block, not a pull request.
 func TestUnreadableAdmittedProfileRerunCanStillBlock(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -214,10 +192,6 @@ func TestUnreadableAdmittedProfileRerunCanStillBlock(t *testing.T) {
 	assertNothingAuthorizedUnder(t, p, stale)
 }
 
-// TestUnreadableAdmittedProfileHoldsACommittedIntent: when the publication
-// intent is already committed, a forge effect may be in flight or a pull
-// request may already exist, so the run holds instead of ending in a
-// definitive block, and nothing stops the lane. The intent stays as it was.
 func TestUnreadableAdmittedProfileHoldsACommittedIntent(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -240,7 +214,7 @@ func TestUnreadableAdmittedProfileHoldsACommittedIntent(t *testing.T) {
 			p := newProductionPublicationHarness(t, "")
 			p.workflow = p.newEngine(t, tc.interrupt(p), true)
 			p.startAndRecordExport(t)
-			_, _ = p.reconcileLanes() // the interruption is the setup; the intent state below proves it
+			_, _ = p.reconcileLanes()
 			key, err := publish.IntentKey(domain.ProductionPublicationInvocationID(p.runID), publish.IntentKindPublication)
 			if err != nil {
 				t.Fatal(err)
@@ -301,8 +275,6 @@ func TestUnreadableAdmittedProfileHoldsACommittedIntent(t *testing.T) {
 	}
 }
 
-// TestUnreadableAdmittedProfileStopsAReenteredCycle: a cycle re-entered on a
-// published pull request stops on that pull request.
 func TestUnreadableAdmittedProfileStopsAReenteredCycle(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -324,10 +296,6 @@ func TestUnreadableAdmittedProfileStopsAReenteredCycle(t *testing.T) {
 	}
 }
 
-// TestUnreadableAdmittedProfileMakesFeedbackUndeliverable: return_to_agent
-// on a published run rebuilds the candidate patch from its admitted binding.
-// With that profile unreadable, the one command is undeliverable and the lane
-// keeps running.
 func TestUnreadableAdmittedProfileMakesFeedbackUndeliverable(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

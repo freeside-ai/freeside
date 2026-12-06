@@ -33,11 +33,7 @@ func judgmentFixture(t *testing.T) (daemoncompose.JudgmentConfig, string) {
 	return daemoncompose.JudgmentConfig{CLI: claudeinference.Config{Binary: bin, SHA256: hex.EncodeToString(h[:])}}, root
 }
 
-// The judgment flags name the CLI pin and no model. -judgment-auth-snapshot
-// is gone with the host token file it named (#1426), and -judgment-model
-// with the fallback it fed (#1964): a command line that still passes either
-// is refused, not silently ignored.
-func TestJudgmentFlags(t *testing.T) {
+func TestJudgmentFlagsRefuseTheRemovedAuthSnapshotAndModelFlags(t *testing.T) {
 	t.Parallel()
 	cfg, _ := judgmentFixture(t)
 	args := []string{"-judgment-claude-bin", cfg.CLI.Binary, "-judgment-claude-sha256", cfg.CLI.SHA256}
@@ -66,9 +62,6 @@ func TestJudgmentFlags(t *testing.T) {
 	}
 }
 
-// Preflight binds the judgment configuration and refuses one whose CLI pin
-// does not hold. It reads no host token file and names no model: the removed
-// flags are unknown to it too.
 func TestJudgmentPreflightBindsAndRejectsConfiguration(t *testing.T) {
 	t.Parallel()
 	base, environment := preflightFixture(t)

@@ -16,18 +16,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// fixtureTime is the fixed instant every deterministic fixture in this
-// package signs at.
 var fixtureTime = time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 
 const fixtureAppID = int64(12345)
 
-// fixtureKeyPEM returns the committed test-only signing key as PKCS #1 PEM.
-// The key was generated for these fixtures and has never authenticated
-// anything; it is test data, not a secret. The file holds only the base64
-// body and the armor is added here, so the repository tracks no
-// credential-shaped line an agent working on it could quote into an export
-// the credential scan would refuse (#3305).
 func fixtureKeyPEM(t *testing.T) []byte {
 	t.Helper()
 	body, err := os.ReadFile("testdata/test-signing-key.pem.body")
@@ -38,7 +30,6 @@ func fixtureKeyPEM(t *testing.T) []byte {
 	return []byte("-----BEGIN " + label + "-----\n" + string(body) + "-----END " + label + "-----\n")
 }
 
-// fixtureKey parses fixtureKeyPEM.
 func fixtureKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
 	block, _ := pem.Decode(fixtureKeyPEM(t))
@@ -53,9 +44,6 @@ func fixtureKey(t *testing.T) *rsa.PrivateKey {
 	return key
 }
 
-// TestAppJWTVerifiesAndClaims verifies the signature against the public
-// key and checks the claim contract: iss is the app ID, iat is
-// backdated 60s for clock skew, exp stays under GitHub's 10-minute cap.
 func TestAppJWTVerifiesAndClaims(t *testing.T) {
 	t.Parallel()
 	key := fixtureKey(t)
@@ -111,7 +99,6 @@ func TestAppJWTVerifiesAndClaims(t *testing.T) {
 	}
 }
 
-// TestAppJWTNoKey covers the fail-closed path.
 func TestAppJWTNoKey(t *testing.T) {
 	t.Parallel()
 	if _, err := publish.AppJWT(nil, fixtureAppID, fixtureTime); err == nil {

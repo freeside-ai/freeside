@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestSubmissionStartsTheTaskAtItsOwnInstant: a submission that starts its
-// task stamps the start with the run_submitted milestone's instant (#3039).
-// The timeline orders same-instant events by kind, which puts the start below
-// the submission; two clock reads microseconds apart would put it above.
 func TestSubmissionStartsTheTaskAtItsOwnInstant(t *testing.T) {
 	t.Parallel()
 	t.Run("specification artifact", func(t *testing.T) {
@@ -31,8 +27,6 @@ func TestSubmissionStartsTheTaskAtItsOwnInstant(t *testing.T) {
 	t.Run("issue subject after a released start", func(t *testing.T) {
 		t.Parallel()
 		r := newIssueSubjectReservation(t)
-		// Label intake admitted the reserved run's start, then released it
-		// while the card was undecided (#1770); submission starts it again.
 		if err := r.store.Write(t.Context(), func(tx *store.WriteTx) error {
 			run, err := tx.GetRun(t.Context(), r.specificationRunID)
 			if err != nil {
@@ -74,8 +68,6 @@ func TestSubmissionStartsTheTaskAtItsOwnInstant(t *testing.T) {
 	})
 }
 
-// requireTaskStartAtSubmission fails unless the run's task holds a current
-// start bound to the run, recorded at the run's run_submitted instant.
 func requireTaskStartAtSubmission(t *testing.T, st *store.Store, runID domain.RunID) {
 	t.Helper()
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {

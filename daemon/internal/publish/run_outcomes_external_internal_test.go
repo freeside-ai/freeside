@@ -9,10 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestRunOutcomesListADeferredExternalFinding shows the run outcome list
-// carries an external finding's deferral, marked external, with the
-// finding's message and the disposition's reason. The external review
-// fixture lives in this package, so the test does too.
 func TestRunOutcomesListADeferredExternalFinding(t *testing.T) {
 	t.Parallel()
 	h := newReplyHarness(t, "review/42", domain.ReviewDispositionDeferred, "Tracked for the next release.")

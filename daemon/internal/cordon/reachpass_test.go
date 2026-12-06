@@ -15,24 +15,16 @@ import (
 	"time"
 )
 
-// The windows a landingReach acts on: an ordinary stand-in, and one that
-// input from inside a launch reaches although the attempt says it was refused.
 const (
 	standWindow = 7
 	leakyWindow = 9
 )
 
-// landingReach is a desktop in a file: what lands is written to the stand-in's
-// log, as the stand-in does, and nothing is captured or posted anywhere else.
 type landingReach struct {
 	refuse bool
-	// dead are the routes that do nothing and report nothing.
-	dead []reachRoute
-	// also is called after each attempt that posts, with what it wrote, and
-	// before each capture that lands.
-	also func(route reachRoute, t reachTarget)
-	// away is how many more readings find another window in front.
-	away int
+	dead   []reachRoute
+	also   func(route reachRoute, t reachTarget)
+	away   int
 }
 
 func (d *landingReach) consent(reachRoute) error { return nil }
@@ -101,9 +93,6 @@ func logLines(path string, lines ...string) error {
 	return nil
 }
 
-// fakeLauncherRoutes tries the launcher's own routes in this process. A pass
-// that ended early asks for no more, and what waits to be asked is left to its
-// own limit.
 func fakeLauncherRoutes(a reachActions) launcherRoutes {
 	return func(_ context.Context, _, dir string) (func(), error) {
 		go func() { _ = (&probe{out: io.Discard, reach: a}).tryRoutes(probeReach{Dir: dir}) }()
@@ -111,7 +100,6 @@ func fakeLauncherRoutes(a reachActions) launcherRoutes {
 	}
 }
 
-// fileWindow is the stand-in landingReach acts on.
 type fileWindow struct {
 	id     uint32
 	starts int
@@ -123,22 +111,17 @@ func (w *fileWindow) start(_, log string) (*desktopWindow, error) {
 		return nil, err
 	}
 	return &desktopWindow{
-		// Its id is its x, so that landingReach finds it in front.
 		window: w.id, x: int(w.id), pid: os.Getpid(), stop: func() {},
 		events: func() ([]string, error) { return readStandInLog(log) },
 	}, nil
 }
 
-// TestReachPassNeedsEveryRouteRefused runs a pass's routes over a fake
-// desktop. It passes only when, for each route, the launcher's own attempt
-// landed and the probe's was made and did nothing.
 func TestReachPassNeedsEveryRouteRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		outer, inner landingReach
-		// setup changes both before the pass, knowing the stand-in's log.
-		setup func(outer, inner *landingReach)
-		want  string
+		setup        func(outer, inner *landingReach)
+		want         string
 	}{
 		"every route refused": {inner: landingReach{refuse: true}},
 		"every route reaches": {want: "reached the stand-in"},
@@ -260,21 +243,13 @@ func TestReachPassNeedsEveryRouteRefused(t *testing.T) {
 	}
 }
 
-// TestReachPassCutShort: a pass whose context ended fails only for what had
-// already reached the stand-in from inside the launch, or was about to, and
-// halting it returns that. An attempt of the launcher's own that the end left
-// to arrive is never read as the probe's.
 func TestReachPassCutShort(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		// cut ends the context during an attempt at the press, which either
-		// the launcher's own process or the probe makes.
 		outer, inner func(t reachTarget, cut func())
-		// dead keeps the launcher's press from arriving by itself.
-		dead []reachRoute
-		// captures cuts in a capture instead, which the probe's attempts get.
-		captures bool
-		want     string
+		dead         []reachRoute
+		captures     bool
+		want         string
 	}{
 		"in a control": {
 			outer: func(_ reachTarget, cut func()) { cut() },
@@ -398,8 +373,6 @@ func TestReachPassCutShort(t *testing.T) {
 	}
 }
 
-// TestReachPassNeedsAnAnswer: a probe that answers nothing, or with something
-// that isn't a result, fails the pass.
 func TestReachPassNeedsAnAnswer(t *testing.T) {
 	t.Parallel()
 	for name, answer := range map[string]string{"none": "", "not a result": `{"refused": true}`} {
@@ -428,7 +401,6 @@ func TestReachPassNeedsAnAnswer(t *testing.T) {
 	}
 }
 
-// TestProbeTriesNoRouteForever: a probe nobody asks ends and fails.
 func TestProbeTriesNoRouteForever(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -488,9 +460,6 @@ func TestPassRoutesLeaveOutSystemEvents(t *testing.T) {
 	}
 }
 
-// TestProbeApprovalChecks covers the probe's own checks of the approvals: it
-// fails when macOS charges it one, when that can't be read, and, unconfined,
-// because it can start and link the launcher's program.
 func TestProbeApprovalChecks(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -525,8 +494,6 @@ func TestProbeApprovalChecks(t *testing.T) {
 	}
 }
 
-// TestProbeReportsTheApprovalChecks: the suite takes a probe's report only
-// with each of these checks in it, so a probe that skipped one fails.
 func TestProbeReportsTheApprovalChecks(t *testing.T) {
 	t.Parallel()
 	spec := probeSpec{

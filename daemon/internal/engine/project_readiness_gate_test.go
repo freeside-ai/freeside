@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// notReadyGate is a readiness gate that refuses every project, naming
-// checks as the ones that failed.
 func notReadyGate(checks ...domain.ProjectReadinessCheck) ProjectReadinessGate {
 	return func(_ context.Context, _ *store.ReadTx, project domain.ProjectID) error {
 		refusal := &domain.ProjectNotReadyError{ProjectID: project}
@@ -24,9 +22,6 @@ func notReadyGate(checks ...domain.ProjectReadinessCheck) ProjectReadinessGate {
 	}
 }
 
-// TestImageRepairTaskWaivesOnlyWriterImage: the image-repair task is opened
-// while writer_image is its project's only failed check, since that is
-// what it repairs, and refused, writing nothing, when anything else failed.
 func TestImageRepairTaskWaivesOnlyWriterImage(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -68,8 +63,6 @@ func TestImageRepairTaskWaivesOnlyWriterImage(t *testing.T) {
 	}
 }
 
-// TestProjectNotReadyErrorNamesTheChecks: a refusal's message names each
-// check that did not pass, and the waiver reads only a record's results.
 func TestProjectNotReadyErrorNamesTheChecks(t *testing.T) {
 	t.Parallel()
 	err := notReadyGate(domain.ProjectReadinessTrustProfile, domain.ProjectReadinessWriterImage)(

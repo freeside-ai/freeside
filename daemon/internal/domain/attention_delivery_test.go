@@ -10,9 +10,6 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
-// TestTimingAggregates is acceptance criterion 2: item timing aggregates are
-// derived from a delivery set (never settable directly), and a fixture of N
-// deliveries produces the expected aggregates independent of slice order.
 func TestTimingAggregates(t *testing.T) {
 	base := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	accepted := base.Add(1 * time.Minute)
@@ -44,7 +41,6 @@ func TestTimingAggregates(t *testing.T) {
 		SubmitToFirstOpen: ptr(gap),
 	}
 
-	// Order independence: forward and reversed inputs must agree.
 	got := domain.TimingAggregates(deliveries)
 	assertTiming(t, "forward", got, want)
 
@@ -62,9 +58,6 @@ func TestTimingAggregatesEmpty(t *testing.T) {
 	}
 }
 
-// TestWithTimingIsOnlyWriter checks that a freshly constructed item carries no
-// timing (it is never settable through the constructor input) and that
-// WithTiming is what fills it.
 func TestWithTimingIsOnlyWriter(t *testing.T) {
 	item, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
 	if err != nil {
@@ -89,9 +82,6 @@ func TestWithTimingIsOnlyWriter(t *testing.T) {
 	}
 }
 
-// TestWithTimingRejectsUntrustedDeliveries checks that timing is derived only
-// from valid deliveries that belong to the item: a malformed delivery or one
-// naming another item is rejected rather than counted as this item's history.
 func TestWithTimingRejectsUntrustedDeliveries(t *testing.T) {
 	item, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
 	if err != nil {
@@ -106,21 +96,17 @@ func TestWithTimingRejectsUntrustedDeliveries(t *testing.T) {
 		t.Errorf("WithTiming accepted a foreign delivery: %v", err)
 	}
 	malformed := domain.AttentionDelivery{
-		ItemID: item.ID, DeviceID: "d", SubmittedAt: base, Status: domain.DeliverySubmitted, // no channel/attempt
+		ItemID: item.ID, DeviceID: "d", SubmittedAt: base, Status: domain.DeliverySubmitted,
 	}
 	if _, err := item.WithTiming([]domain.AttentionDelivery{malformed}); !errors.Is(err, domain.ErrEmptyField) {
 		t.Errorf("WithTiming accepted a malformed delivery: %v", err)
 	}
-	// A duplicated attempt (same device/channel/attempt) must not be counted twice.
 	one := domain.AttentionDelivery{ItemID: item.ID, DeviceID: "d", Channel: "ntfy", Attempt: 1, SubmittedAt: base, Status: domain.DeliverySubmitted}
 	if _, err := item.WithTiming([]domain.AttentionDelivery{one, one}); !errors.Is(err, domain.ErrDuplicate) {
 		t.Errorf("WithTiming counted a duplicate delivery attempt: %v", err)
 	}
 }
 
-// TestWithTimingCrossDeliveryValidates is the regression for the round-9 fix:
-// timing derived from individually valid deliveries whose aggregate opened
-// precedes aggregate accepted (independent minima) must survive Validate.
 func TestWithTimingCrossDeliveryValidates(t *testing.T) {
 	item, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
 	if err != nil {
@@ -144,9 +130,6 @@ func TestWithTimingCrossDeliveryValidates(t *testing.T) {
 	}
 }
 
-// TestDeliveryStatusRequiresReceipt checks the honesty invariant: a status may
-// not claim a receipt the row cannot prove. Opened needs opened_at,
-// channel-accepted needs channel_accepted_at; submitted needs only submitted_at.
 func TestDeliveryStatusRequiresReceipt(t *testing.T) {
 	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	tests := []struct {
@@ -202,9 +185,6 @@ func TestDeliveryStatusRequiresReceipt(t *testing.T) {
 	}
 }
 
-// TestDeliveryRequiredFields checks the per-channel, per-attempt keys are
-// required: a delivery with an empty channel or a non-positive attempt is
-// rejected before its telemetry can be attributed.
 func TestDeliveryRequiredFields(t *testing.T) {
 	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	valid := domain.AttentionDelivery{
@@ -234,8 +214,6 @@ func TestDeliveryRequiredFields(t *testing.T) {
 	}
 }
 
-// TestDeliveryTimestampOrdering checks receipts are monotonically ordered along
-// the lifecycle, so timing can never report a receipt before submission.
 func TestDeliveryTimestampOrdering(t *testing.T) {
 	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	tests := []struct {
@@ -277,8 +255,6 @@ func TestDeliveryTimestampOrdering(t *testing.T) {
 	}
 }
 
-// TestTimingSummaryValidate is the reconstruction backstop for the timing
-// shape: a summary the store decodes must be one TimingAggregates could produce.
 func TestTimingSummaryValidate(t *testing.T) {
 	base := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	sub, acc, opn := base, base.Add(time.Minute), base.Add(5*time.Minute)
@@ -291,9 +267,6 @@ func TestTimingSummaryValidate(t *testing.T) {
 	if err := (domain.TimingSummary{}).Validate(); err != nil {
 		t.Fatalf("zero timing rejected: %v", err)
 	}
-	// Valid: first_opened (an opened-only delivery) precedes first_accepted (a
-	// different, later channel-accepted delivery). These are independent minima,
-	// so the shape is legitimate and must not be rejected.
 	cross := domain.TimingSummary{DeliveryCount: 2, FirstSubmittedAt: &sub, FirstAcceptedAt: ptr(base.Add(9 * time.Minute)), FirstOpenedAt: &opn, SubmitToFirstOpen: &gap}
 	if err := cross.Validate(); err != nil {
 		t.Fatalf("valid cross-delivery timing (opened before accepted) rejected: %v", err)

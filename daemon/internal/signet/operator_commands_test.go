@@ -25,9 +25,7 @@ import (
 )
 
 var (
-	operatorAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	// operatorLineup is the implementer's lineup line: the model and effort
-	// a policy's enrollments run on.
+	operatorAt     = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	operatorLineup = domain.TaskLineSelection{EnrollmentID: "line-other/codex_cli", ModelID: "model-lineup", Effort: "high"}
 	operatorTree   = agenttree.Tree{Lineup: []agenttree.LineupLine{{
 		Key: string(domain.RoleImplementer),
@@ -39,7 +37,6 @@ var (
 		},
 	}}}
 	operatorTreeRev = domain.Digest("sha256:" + strings.Repeat("a", 64))
-	// operatorCatalog is operatorTree's catalog.
 	operatorCatalog = signet.AgentCatalog{
 		LineupRevision: &operatorTreeRev,
 		Lineup:         []signet.AgentCatalogLineupLine{{Role: domain.RoleImplementer, Selection: operatorLineup}},
@@ -48,9 +45,6 @@ var (
 	errOperatorFails    = errors.New("operator failed")
 )
 
-// recordingUsageOperator records each call it receives, and fails every call
-// when err is set. Every call, failed or not, returns an after-commit effect
-// that counts its runs in afters.
 type recordingUsageOperator struct {
 	refreshed []domain.UsagePoolID
 	reassigns []domain.ClientEnrollmentID
@@ -72,8 +66,6 @@ func (o *recordingUsageOperator) ReassignCollector(
 	return func() { o.afters++ }, o.err
 }
 
-// engineTaskLineChanger and engineRoutingPolicySetter bind the hooks the way
-// the daemon does, so these tests drive the engine's real rules.
 func engineTaskLineChanger(
 	ctx context.Context, tx *store.WriteTx, change signet.TaskLineChange, now time.Time,
 ) (signet.TaskLineChangeOutcome, error) {
@@ -92,15 +84,11 @@ func engineRoutingPolicySetter(
 	return signet.RoutingPolicyOutcome{Recorded: result.Recorded, Policy: result.Policy}, err
 }
 
-// newOperatorService opens a store with an active device-1, the usage pools
-// seedUsageEnrollment declares, and one task, composed with opts.
 func newOperatorService(t *testing.T, opts ...signet.Option) (*signet.Service, *store.Store, domain.TaskID) {
 	t.Helper()
 	return newOperatorServiceAt(t, filepath.Join(t.TempDir(), "store.db"), opts...)
 }
 
-// newOperatorServiceAt is newOperatorService over the store at path, for a
-// test that writes a row the store's own API no longer writes.
 func newOperatorServiceAt(
 	t *testing.T, path string, opts ...signet.Option,
 ) (*signet.Service, *store.Store, domain.TaskID) {
@@ -139,8 +127,6 @@ func reassignCommand(id string, pool domain.UsagePoolID, enrollment domain.Clien
 	return in
 }
 
-// lineCommand changes task's implementer line to the selection that runs
-// name (lineSelectionOf), or clears it when name is nil.
 func lineCommand(id string, task domain.TaskID, name *string) signet.ClientCommand {
 	in := operatorCommand(id, domain.CommandKindChangeTaskLine)
 	in.ChangeTaskLine = signet.ChangeTaskLinePayload{TaskID: task, Role: domain.RoleImplementer}
@@ -151,17 +137,12 @@ func lineCommand(id string, task domain.TaskID, name *string) signet.ClientComma
 	return in
 }
 
-// moveCommand moves task to enrollment at the lineup's model and effort.
 func moveCommand(id string, task domain.TaskID, enrollment domain.ClientEnrollmentID) signet.ClientCommand {
 	in := operatorCommand(id, domain.CommandKindMoveParkedTask)
 	in.MoveParkedTask = signet.MoveParkedTaskPayload{TaskID: task, Choice: &signet.AlternateAgentChoice{EnrollmentID: enrollment}}
 	return in
 }
 
-// fakeParkedTaskMover answers a move with the receipt a move to the request's
-// choice on pool-b would record, under a lineup of claude-move-test at high
-// effort, writing nothing: the engine's move has its own tests, and these
-// exercise only the command's envelope.
 func fakeParkedTaskMover(
 	_ context.Context, _ *store.WriteTx, request domain.ParkedTaskMoveRequest, now time.Time,
 ) (domain.ParkedTaskMoveReceipt, error) {
@@ -192,8 +173,6 @@ func fakeParkedTaskMover(
 	return domain.ParkedTaskMoveReceipt{ParkedTaskMoveRequest: request, Retry: record, Lines: []domain.TaskLine{line}}, nil
 }
 
-// The enrollments operatorCatalog's agents run: codex-primary's on pool-a
-// and claude-primary's on its identity's own pool.
 const (
 	codexPrimary  domain.ClientEnrollmentID = "enrollment-usage-1"
 	claudePrimary domain.ClientEnrollmentID = "line-claude-primary/codex_cli"
@@ -208,8 +187,6 @@ func policyCommand(id string, expected *int, enrollments ...domain.ClientEnrollm
 	return in
 }
 
-// wantEnrollments checks that a routing policy receipt renders the
-// implementer's order on the wire as enrollments, with agents null.
 func wantEnrollments(t *testing.T, result signet.CommandResult, enrollments ...domain.ClientEnrollmentID) {
 	t.Helper()
 	body, err := json.Marshal(result)
@@ -239,9 +216,6 @@ func serverRevision(t *testing.T, st *store.Store) int64 {
 	return state.Revision
 }
 
-// Each operator command commits its receipt at a new revision; a replay of
-// its command_id returns that result unchanged and writes nothing, and the
-// same command_id with another body is an immutable conflict.
 func TestOperatorCommandsAcceptAndReplay(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -312,8 +286,6 @@ func TestOperatorCommandsAcceptAndReplay(t *testing.T) {
 	}
 }
 
-// A move's choice is refused before the mover runs when it is missing or
-// malformed; the refusal names the field and never echoes the value.
 func TestMoveParkedTaskRefusesAMalformedChoice(t *testing.T) {
 	t.Parallel()
 	svc, st, id := newOperatorService(t, signet.WithParkedTaskMover(fakeParkedTaskMover))
@@ -376,7 +348,6 @@ func TestUsageCommandsCheckThePoolAndEnrollment(t *testing.T) {
 	if !reflect.DeepEqual(operator.reassigns, []domain.ClientEnrollmentID{"enrollment-usage-1"}) {
 		t.Fatalf("reassignments = %v", operator.reassigns)
 	}
-	// An operator failure rolls the receipt back with it.
 	operator.err = errOperatorFails
 	if _, err := svc.Submit(t.Context(), refreshCommand("g", "pool-a")); !errors.Is(err, errOperatorFails) {
 		t.Fatalf("failed refresh = %v", err)
@@ -386,8 +357,6 @@ func TestUsageCommandsCheckThePoolAndEnrollment(t *testing.T) {
 	}
 }
 
-// The operator's after-commit effect, such as starting a collection, runs
-// once for each command that committed and for nothing else.
 func TestUsageCommandsRunTheirEffectOnlyAfterCommit(t *testing.T) {
 	t.Parallel()
 	operator := &recordingUsageOperator{}
@@ -418,8 +387,6 @@ func TestUsageCommandsRunTheirEffectOnlyAfterCommit(t *testing.T) {
 			t.Fatalf("after %s the effect ran %d times, want %d", step.name, operator.afters, step.afters)
 		}
 	}
-	// An operator that fails rolls the transaction back, so its effect never
-	// runs even though it returned one.
 	operator.err = errOperatorFails
 	for _, command := range []signet.ClientCommand{
 		refreshCommand("x", "pool-a"), reassignCommand("y", "pool-a", "enrollment-usage-1"),
@@ -484,8 +451,6 @@ func TestChangeTaskLineRecordsRepeatsAndClears(t *testing.T) {
 	}
 }
 
-// A role whose attempt runs refuses the change with the current task
-// projection, so the client can replace its stale copy.
 func TestChangeTaskLineRefusesARunningRole(t *testing.T) {
 	t.Parallel()
 	running := func(context.Context, *store.WriteTx, signet.TaskLineChange, time.Time) (signet.TaskLineChangeOutcome, error) {
@@ -536,9 +501,6 @@ func TestSetRoutingPolicyHoldsTheExpectedRevision(t *testing.T) {
 		}}) {
 		t.Fatalf("stale expectation = %v, want the current policy", err)
 	}
-	// The setter refuses an enrollment the store does not hold by the role
-	// and the entry's position; the id, here a pasted credential, never
-	// comes back.
 	pasted := domain.ClientEnrollmentID(pastedRole)
 	if _, err := svc.Submit(t.Context(), policyCommand("policy-unknown", new(1), codexPrimary, pasted)); !errors.Is(
 		err, domain.ErrRoutingPolicyEnrollmentUnknown) || !strings.Contains(err.Error(), "role implementer enrollment 2") ||
@@ -578,8 +540,6 @@ func TestSetRoutingPolicyHoldsTheExpectedRevision(t *testing.T) {
 		t.Fatal("a refused policy change committed")
 	}
 
-	// The orders the current revision holds record no new revision; the
-	// receipt still commits.
 	repeat, err := svc.Submit(t.Context(), policyCommand("policy-repeat", new(1), codexPrimary, claudePrimary))
 	if err != nil {
 		t.Fatal(err)
@@ -598,9 +558,6 @@ func TestSetRoutingPolicyHoldsTheExpectedRevision(t *testing.T) {
 		t.Fatalf("second policy = %+v", got)
 	}
 
-	// The same orders with a drain-first account are a new revision. The
-	// account is the pool of claude-primary's identity, the one enrollment
-	// the order names.
 	drained := policyCommand("policy-3", new(2), claudePrimary)
 	drained.SetRoutingPolicy.DrainFirstAccount = new(domain.UsagePoolID("identity:line-claude-primary"))
 	third, err := svc.Submit(t.Context(), drained)
@@ -614,8 +571,6 @@ func TestSetRoutingPolicyHoldsTheExpectedRevision(t *testing.T) {
 	if replay, err := svc.Submit(t.Context(), drained); err != nil || !reflect.DeepEqual(replay.Receipt, third.Receipt) {
 		t.Fatalf("replay = %+v, %v, want the recorded receipt", replay.Receipt, err)
 	}
-	// The account is part of the request, so the command id with another
-	// account is another command.
 	reused := drained
 	reused.SetRoutingPolicy.DrainFirstAccount = nil
 	if _, err := svc.Submit(t.Context(), reused); !errors.Is(err, store.ErrImmutableConflict) {
@@ -623,10 +578,6 @@ func TestSetRoutingPolicyHoldsTheExpectedRevision(t *testing.T) {
 	}
 }
 
-// TestRoutingPolicyRendersAPreEnrollmentRevision: a revision stored before
-// routing policy ordered enrollments (#2736) holds agent names, and the wire
-// carries them as stored, with enrollments null, in the bootstrap snapshot
-// and in a stale-revision rejection. Nothing translates them through a tree.
 func TestRoutingPolicyRendersAPreEnrollmentRevision(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "store.db")
@@ -666,7 +617,6 @@ VALUES (1, 'cli_routing_set', 'cli:operator', '2026-01-02T03:04:05Z', ?, NULL, ?
 		t.Fatalf("stale expectation = %v, want the agents-form policy", err)
 	}
 
-	// A change over it records enrollments, and the receipt renders them.
 	next, err := svc.Submit(t.Context(), policyCommand("policy-2", new(1), claudePrimary))
 	if err != nil {
 		t.Fatal(err)
@@ -674,8 +624,6 @@ VALUES (1, 'cli_routing_set', 'cli:operator', '2026-01-02T03:04:05Z', ?, NULL, ?
 	wantEnrollments(t, next, claudePrimary)
 }
 
-// A service composed without a hook fails closed: the command records nothing,
-// and the request's own refusals still come first.
 func TestOperatorCommandsFailClosedWithoutTheirHook(t *testing.T) {
 	t.Parallel()
 	svc, st, id := newOperatorService(t)
@@ -698,8 +646,6 @@ func TestOperatorCommandsFailClosedWithoutTheirHook(t *testing.T) {
 		t.Fatal("a command without its hook committed")
 	}
 
-	// An id another kind holds is refused before the hook is consulted, so
-	// it answers as a reused id, not as an unavailable operation.
 	if _, err := svc.Submit(t.Context(), stopCommand(t, st, id, "stopped")); err != nil {
 		t.Fatal(err)
 	}
@@ -713,7 +659,6 @@ func TestOperatorCommandsFailClosedWithoutTheirHook(t *testing.T) {
 	}
 }
 
-// pastedRole reads like a credential pasted where a role belongs.
 const pastedRole = "sk-ant-" + "oat01-fixture-not-a-token"
 
 func TestOperatorCommandsHTTP(t *testing.T) {
@@ -735,9 +680,6 @@ func TestOperatorCommandsHTTP(t *testing.T) {
 	}
 	task := string(id)
 
-	// The setter refuses an enrollment whose identity is disabled, and one
-	// whose discovery lacks the implementer's lineup model, with 400 by the
-	// role and the entry's position, never the id.
 	const disabled, unserved domain.ClientEnrollmentID = "line-codex-pro/codex_cli", "line-codex-reviewer/codex_cli"
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		identity, err := tx.GetAuthIdentity(t.Context(), "line-codex-pro")
@@ -782,10 +724,9 @@ func TestOperatorCommandsHTTP(t *testing.T) {
 		"unknown enrollment":   {command("h9", `{"kind":"set_routing_policy","roles":[{"role":"implementer","enrollments":["`+pastedRole+`"]}],"expected_revision":null}`), 400},
 		"repeated enrollment":  {command("h10", `{"kind":"set_routing_policy","roles":[{"role":"implementer","enrollments":["enrollment-usage-1","enrollment-usage-1"]}],"expected_revision":null}`), 400},
 		"ineligible line role": {command("h11", `{"kind":"change_task_line","task_id":"`+task+`","role":"verifier","selection":{"enrollment_id":"line-codex-primary/codex_cli","model_id":"model-codex-primary","effort":"high"}}`), 400},
-		// A role orders enrollments only; the strict decoder refuses agents.
-		"agents member":      {command("h12", `{"kind":"set_routing_policy","roles":[{"role":"implementer","agents":["codex-primary"]}],"expected_revision":null}`), 400},
-		"pasted role":        {command("h13", `{"kind":"set_routing_policy","roles":[{"role":"`+pastedRole+`","enrollments":["enrollment-usage-1"]}],"expected_revision":null}`), 400},
-		"pasted role repeat": {command("h14", `{"kind":"set_routing_policy","roles":[{"role":"`+pastedRole+`","enrollments":["enrollment-usage-1","enrollment-usage-1"]}],"expected_revision":null}`), 400},
+		"agents member":        {command("h12", `{"kind":"set_routing_policy","roles":[{"role":"implementer","agents":["codex-primary"]}],"expected_revision":null}`), 400},
+		"pasted role":          {command("h13", `{"kind":"set_routing_policy","roles":[{"role":"`+pastedRole+`","enrollments":["enrollment-usage-1"]}],"expected_revision":null}`), 400},
+		"pasted role repeat":   {command("h14", `{"kind":"set_routing_policy","roles":[{"role":"`+pastedRole+`","enrollments":["enrollment-usage-1","enrollment-usage-1"]}],"expected_revision":null}`), 400},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, body := post(t, tc.body)
@@ -810,7 +751,6 @@ func TestOperatorCommandsHTTP(t *testing.T) {
 		body["revision"] != float64(before+1) {
 		t.Fatalf("line change: %d %v", code, body)
 	}
-	// The generated client omits a nil selection, so an absent selection clears.
 	code, body = post(t, command("h-clear", `{"kind":"change_task_line","task_id":"`+task+`","role":"implementer"}`))
 	if record, _ := body["record"].(map[string]any); code != 200 || record["selection"] != nil || record["line"] != nil {
 		t.Fatalf("line clear: %d %v", code, body)
@@ -861,8 +801,6 @@ func TestOperatorCommandsHTTP(t *testing.T) {
 	unwired, _, _ := newOperatorService(t)
 	response = authenticatedRequest(t, signet.NewHTTPHandler(unwired, testAuthorizer), http.MethodPost, "/commands",
 		bytes.NewReader([]byte(command("h-unwired", `{"kind":"refresh_usage","pool":"pool-a"}`))))
-	// An unbound hook refuses inside the transaction, before anything is
-	// written, so the refusal is a definite 400, not an ambiguous 500.
 	if response.Code != 400 {
 		t.Fatalf("unwired refresh: %d %s", response.Code, response.Body.String())
 	}

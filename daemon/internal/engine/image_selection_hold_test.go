@@ -16,19 +16,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// selectionHoldFixture is a submitted specification run whose writer
-// attempt is admitted through an image selection the test controls.
 type selectionHoldFixture struct {
 	fixture      specificationFixture
 	engine       *Engine
 	invocationID domain.InvocationID
-	// selected is what the selection returns; selectErr, when set, wins.
-	selected  domain.ImageRef
-	selectErr error
-	// repairs and bases record the repair refusal and the run's base each
-	// selection was passed.
-	repairs []*domain.ImageUpkeepRefusal
-	bases   []domain.BaseRevision
+	selected     domain.ImageRef
+	selectErr    error
+	repairs      []*domain.ImageUpkeepRefusal
+	bases        []domain.BaseRevision
 }
 
 func newSelectionHoldFixture(t *testing.T) *selectionHoldFixture {
@@ -36,8 +31,6 @@ func newSelectionHoldFixture(t *testing.T) *selectionHoldFixture {
 	return newSelectionHoldFixtureSubmitting(t, specificationFixture.submit)
 }
 
-// newSelectionHoldFixtureSubmitting submits the specification run with
-// submit instead of the fixture's default submission.
 func newSelectionHoldFixtureSubmitting(
 	t *testing.T, submit func(specificationFixture, *testing.T),
 ) *selectionHoldFixture {
@@ -100,8 +93,6 @@ func (h *selectionHoldFixture) admission(t *testing.T) (domain.ExecutionAdmissio
 
 var selectionTestImage = domain.ImageRef("ghcr.io/owner/project@sha256:" + strings.Repeat("e", 64))
 
-// An attempt waiting on a rebuild holds visibly under image_upkeep_pending,
-// starts once an image serves its base, and the hold clears on dispatch.
 func TestImageUpkeepHoldClearsWhenTheAttemptDispatches(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)
@@ -131,9 +122,6 @@ func TestImageUpkeepHoldClearsWhenTheAttemptDispatches(t *testing.T) {
 	}
 }
 
-// A base fetch in flight holds the attempt without recording a reason or an
-// admission, and the pass goes on. The next pass selects again at the run's
-// base, re-read like the first, and admits the attempt.
 func TestPendingBaseFetchHoldsWithoutAReason(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)
@@ -164,9 +152,6 @@ func TestPendingBaseFetchHoldsWithoutAReason(t *testing.T) {
 	}
 }
 
-// A base no image serves, with nothing pending, holds visibly under
-// admission_policy_refused with no check detail, and resumes once an image
-// serves it.
 func TestUnservedBaseHoldsAndResumes(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)
@@ -185,8 +170,6 @@ func TestUnservedBaseHoldsAndResumes(t *testing.T) {
 	}
 }
 
-// imageBoundBackend is a runner backend that holds a published proof for
-// each image in proved, each image under its own digest.
 type imageBoundBackend struct {
 	exec.RunnerBackend
 	proved []string
@@ -210,13 +193,6 @@ func (b imageBoundBackend) ConformanceFor(image string) (domain.Digest, exec.Cap
 	return b.digestFor(image), caps, proved
 }
 
-// An unattended admission never names an image the backend does not prove:
-// it is refused and held under backend_not_conformant, with no admission
-// recorded.
-// An unattended attempt on an image the backend holds no published proof
-// of holds under backend_not_conformant, and holds alone: ward proves each
-// image on its own, so the dispatch pass goes on to the intent queued
-// behind it.
 func TestAdmissionRefusesAnImageTheBackendDoesNotProve(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -227,8 +203,6 @@ func TestAdmissionRefusesAnImageTheBackendDoesNotProve(t *testing.T) {
 		proved:        []string{"ghcr.io/owner/project@sha256:" + strings.Repeat("d", 64)},
 	}
 	h.selected = selectionTestImage
-	// An undecodable production marker for a later run. The pass quarantines
-	// it only if it goes on past the held intent.
 	laterRun := domain.RunID("zz-later-run")
 	if err := h.fixture.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutRun(ctx, domain.Run{

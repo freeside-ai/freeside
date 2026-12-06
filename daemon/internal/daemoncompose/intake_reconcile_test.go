@@ -42,8 +42,6 @@ func newIntakeFixture(t *testing.T) intakeFixture {
 	return openIntakeFixture(t, t.TempDir())
 }
 
-// openIntakeFixture opens (or reopens) a fixture over the given directory, so a
-// test can simulate a daemon restart against the same durable store and blobs.
 func openIntakeFixture(t *testing.T, root string) intakeFixture {
 	t.Helper()
 	st := storetest.Open(t, root+"/state.db", store.Options{
@@ -62,8 +60,6 @@ func openIntakeFixture(t *testing.T, root string) intakeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Production wires intake only beside specification, which gives the
-	// engine the artifact store proposal admission writes evidence into.
 	fetcher, err := specify.NewFetcher(st, blobs, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -78,8 +74,6 @@ func openIntakeFixture(t *testing.T, root string) intakeFixture {
 	return intakeFixture{store: st, blobs: blobs, attention: attention, engine: workflow, now: now}
 }
 
-// reconciler builds a loop over the fixture with a fixed label observation and a
-// per-issue state lookup, and a single initiator carrying the given mode.
 func (f intakeFixture) reconciler(
 	initiators []IntakeInitiator, labeled []publish.LabelIssue, issueState map[int]string,
 ) *intakeReconciler {
@@ -136,7 +130,6 @@ func labeledOpen(numbers ...int) []publish.LabelIssue {
 	return issues
 }
 
-// latestOccurrence reads the highest-ordinal occurrence for an issue.
 func (f intakeFixture) latestOccurrence(t *testing.T, issue int) domain.IntakeOccurrence {
 	t.Helper()
 	var o domain.IntakeOccurrence
@@ -176,10 +169,6 @@ func (f intakeFixture) proposalItem(t *testing.T, o domain.IntakeOccurrence) dom
 	return item
 }
 
-// TestIntakeProposeCreatesOneProposalPerOccurrence covers acceptance #1 and #2:
-// a labeled issue in propose mode yields exactly one open task_proposal, and
-// repeated passes and a restart converge on the same admission (no duplicate
-// proposal, no start).
 func TestIntakeProposeCreatesOneProposalPerOccurrence(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -205,11 +194,6 @@ func TestIntakeProposeCreatesOneProposalPerOccurrence(t *testing.T) {
 	}
 }
 
-// TestIntakeKillRecoveryConvergesOnAdmissionKey covers acceptance #1's stated
-// mechanism: a daemon restart mid-flight re-derives the same occurrence-keyed
-// admission and run identities, so re-observing the same labeled issue after a
-// restart converges on the one admitted proposal and the one started run rather
-// than admitting or starting a second.
 func TestIntakeKillRecoveryConvergesOnAdmissionKey(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -225,7 +209,6 @@ func TestIntakeKillRecoveryConvergesOnAdmissionKey(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 
-	// Restart: a fresh store, engine, and reconciler over the same durable files.
 	second := openIntakeFixture(t, root)
 	second.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil).reconcile(t.Context(), nil)
 	after := second.latestOccurrence(t, 7)
@@ -237,10 +220,6 @@ func TestIntakeKillRecoveryConvergesOnAdmissionKey(t *testing.T) {
 	}
 }
 
-// TestIntakeFailsClosedOnReboundRepository proves the §5.18 rebinding guard: a
-// label scan whose observed canonical repository id does not match the
-// configured RepositoryID admits nothing, so intake never records authority
-// under a name that now resolves to a different repository.
 func TestIntakeFailsClosedOnReboundRepository(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -248,7 +227,6 @@ func TestIntakeFailsClosedOnReboundRepository(t *testing.T) {
 	r := &intakeReconciler{
 		store: f.store, blobs: f.blobs, engine: f.engine, attention: f.attention,
 		observeLabel: func(_ context.Context, _, _ string) (publish.LabelIssuesObservation, error) {
-			// The name now resolves to a different repository id.
 			return publish.LabelIssuesObservation{Issues: labeledOpen(7), RepositoryID: intakeTestRepoID + 1}, nil
 		},
 		observeIssue: func(_ context.Context, _ string, number int) (publish.IssueObservation, error) {
@@ -270,9 +248,6 @@ func TestIntakeFailsClosedOnReboundRepository(t *testing.T) {
 	}
 }
 
-// TestIntakeProposalDoesNotOfferStartWithChanges proves the label proposal omits
-// start_with_changes (decision note Decision 4): the subject is fixed to the
-// occurrence's issue, so offering a subject revision would strand the occurrence.
 func TestIntakeProposalDoesNotOfferStartWithChanges(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -285,16 +260,12 @@ func TestIntakeProposalDoesNotOfferStartWithChanges(t *testing.T) {
 			t.Fatalf("label proposal offers start_with_changes: %v", item.RequestedDecision)
 		}
 	}
-	// It still offers the actions a label proposal supports.
 	if !slices.Contains(item.RequestedDecision, domain.ActionStart) ||
 		!slices.Contains(item.RequestedDecision, domain.ActionDecline) {
 		t.Fatalf("label proposal offered set = %v, want start + decline", item.RequestedDecision)
 	}
 }
 
-// TestIntakeAutoStartUnderCapStarts covers acceptance #2: an override-authorized
-// auto_start below the WIP cap launches specification (the dispatch marker exists)
-// and resolves the proposal card.
 func TestIntakeAutoStartUnderCapStarts(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -312,13 +283,9 @@ func TestIntakeAutoStartUnderCapStarts(t *testing.T) {
 	if item := f.proposalItem(t, o); item.Status != domain.StatusResolved {
 		t.Fatalf("auto_start card status = %q, want resolved", item.Status)
 	}
-	// Idempotent: a second pass does not double-start or error.
 	r.reconcile(t.Context(), nil)
 }
 
-// TestIntakeAutoStartPresetDowngrades covers acceptance #2's "explicit recorded
-// preset override": a preset-sourced auto_start is not authorized, so it is
-// recorded as a mode_not_authorized refusal and left an ordinary proposal.
 func TestIntakeAutoStartPresetDowngrades(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -338,10 +305,6 @@ func TestIntakeAutoStartPresetDowngrades(t *testing.T) {
 	}
 }
 
-// TestIntakeAutoStartWIPCapRefusesBeyondAndSerializes covers acceptance #2's
-// "refused beyond WIP caps" and the WIP-cap race: with a cap of one, the first
-// occurrence starts (its run fills the slot), the second is refused
-// wip_cap_exhausted and left an ordinary proposal.
 func TestIntakeAutoStartWIPCapRefusesBeyondAndSerializes(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -365,24 +328,15 @@ func TestIntakeAutoStartWIPCapRefusesBeyondAndSerializes(t *testing.T) {
 	}
 }
 
-// TestIntakeAutoStartReleasesWIPWhenDecisionDoesNotTake covers the cap-gate
-// ordering (issue #1318): the auto_start write records the task's start under
-// the atomic WIP-cap check, but if the start decision does not take (the card
-// was declined or superseded between the cap gate and the decision), no run
-// launches, so the recorded start must be released rather than strand the slot.
 func TestIntakeAutoStartReleasesWIPWhenDecisionDoesNotTake(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
 	init := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
-	// Pass 1 (propose): admit an open proposal and reserve its run; no start yet.
 	f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil).reconcile(t.Context(), nil)
 	o := f.latestOccurrence(t, 7)
 	if o.Admission == nil {
 		t.Fatal("occurrence was not admitted")
 	}
-	// The proposal departs while still open and undecided: the reconciler
-	// supersedes the card, so the start decision below cannot take (a non-start
-	// decision, exactly the decline/supersession race the cap gate must survive).
 	f.reconciler([]IntakeInitiator{init}, nil, map[int]string{7: "open"}).reconcile(t.Context(), nil)
 	superseded := f.latestOccurrence(t, 7)
 	if item := f.proposalItem(t, superseded); item.Status == domain.StatusOpen {
@@ -401,9 +355,6 @@ func TestIntakeAutoStartReleasesWIPWhenDecisionDoesNotTake(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Drive autoStart directly: its cap write records the start (claiming a slot),
-	// then StartTaskProposalUnattended finds the card no longer open and records no
-	// start, so the compensating release must free the slot.
 	r := f.reconciler([]IntakeInitiator{init}, nil, map[int]string{7: "open"})
 	if err := r.autoStart(t.Context(), init, superseded, policy); err != nil {
 		t.Fatalf("autoStart: %v", err)
@@ -439,18 +390,12 @@ func TestIntakeAutoStartReleasesWIPWhenDecisionDoesNotTake(t *testing.T) {
 	}
 }
 
-// intakeRepoFiling places a seeded follow-up filing in the intake fixture's
-// repository. The filing gets a project of its own, so the intake project's
-// tasks and WIP count are untouched and only the filing ledger changes.
 func intakeRepoFiling() storetest.FollowUpFiling {
 	return storetest.FollowUpFiling{
 		ProjectID: "project-follow-up-filing", Repo: intakeTestRepo, RepositoryID: intakeTestRepoID,
 	}
 }
 
-// assertOriginDemoted checks the durable result of the §5.17 origin gate on
-// an issue's latest occurrence: a mode_not_authorized refusal, no launch, and
-// the card still an open proposal an operator can decide.
 func (f intakeFixture) assertOriginDemoted(t *testing.T, issue int) domain.IntakeOccurrence {
 	t.Helper()
 	o := f.latestOccurrence(t, issue)
@@ -469,11 +414,6 @@ func (f intakeFixture) assertOriginDemoted(t *testing.T, issue int) domain.Intak
 	return o
 }
 
-// TestIntakeNeverAutoStartsDaemonFiledIssue covers plan §5.17's per-issue
-// rule at every observation: an issue the filing ledger records as
-// daemon-filed is demoted under an authorized auto_start, and removing and
-// re-adding the initiator label (a new occurrence, with no refusal carried
-// over) is demoted again.
 func TestIntakeNeverAutoStartsDaemonFiledIssue(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -487,7 +427,6 @@ func TestIntakeNeverAutoStartsDaemonFiledIssue(t *testing.T) {
 		t.Fatalf("first occurrence ordinal = %d, want 1", first.Ordinal)
 	}
 
-	// The label is removed, then added again.
 	f.reconciler([]IntakeInitiator{init}, nil, map[int]string{7: "open"}).reconcile(t.Context(), nil)
 	if departed := f.latestOccurrence(t, 7); departed.State != domain.IntakeOccurrenceAbsent {
 		t.Fatalf("occurrence state after the label left = %q, want %q", departed.State, domain.IntakeOccurrenceAbsent)
@@ -502,11 +441,6 @@ func TestIntakeNeverAutoStartsDaemonFiledIssue(t *testing.T) {
 	}
 }
 
-// TestIntakeDemotesEveryIssueWhereDaemonMayHaveFiled covers §5.17's
-// repository rule. With no issue-event authority profile, every labeled issue
-// in a repository the daemon may have filed in is demoted, whether the filing
-// is ledgered or is a create whose answer never arrived (an intent with a
-// started attempt and no ledger row). The labeled issue is not the filed one.
 func TestIntakeDemotesEveryIssueWhereDaemonMayHaveFiled(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -529,16 +463,12 @@ func TestIntakeDemotesEveryIssueWhereDaemonMayHaveFiled(t *testing.T) {
 
 			r.reconcile(t.Context(), nil)
 			f.assertOriginDemoted(t, 7)
-			// A later pass leaves the demoted card alone.
 			r.reconcile(t.Context(), nil)
 			f.assertOriginDemoted(t, 7)
 		})
 	}
 }
 
-// TestIntakeAutoStartsWhereDaemonNeverFiled is the control for the repository
-// rule: a filing ledgered in another repository, under the same issue number,
-// demotes nothing here.
 func TestIntakeAutoStartsWhereDaemonNeverFiled(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -557,9 +487,6 @@ func TestIntakeAutoStartsWhereDaemonNeverFiled(t *testing.T) {
 	}
 }
 
-// TestIntakeOperatorStartLaunchesDemotedCard covers the explicit human
-// admission: the origin gate stops the daemon's own start, not a start an
-// operator decides on the demoted card.
 func TestIntakeOperatorStartLaunchesDemotedCard(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -580,16 +507,11 @@ func TestIntakeOperatorStartLaunchesDemotedCard(t *testing.T) {
 	}
 }
 
-// TestIntakeOriginGateRunsInTheStartWrite pins where the gate sits. decide
-// has already chosen auto_start for the occurrence when a filing commits;
-// autoStart, the final transition, must still see it, because it reads the
-// ledger under the write that would record the start.
 func TestIntakeOriginGateRunsInTheStartWrite(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
 	init := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
 	r := f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil)
-	// Admit an open, undecided proposal while the repository has no filing.
 	r.reconcile(t.Context(), nil)
 	o := f.latestOccurrence(t, 7)
 	if o.Admission == nil || o.Refusal != nil {
@@ -604,7 +526,6 @@ func TestIntakeOriginGateRunsInTheStartWrite(t *testing.T) {
 		t.Fatalf("autoStart: %v", err)
 	}
 	f.assertOriginDemoted(t, 7)
-	// The refusal replaced the start record: the task holds no WIP slot.
 	var wip int
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
@@ -618,17 +539,11 @@ func TestIntakeOriginGateRunsInTheStartWrite(t *testing.T) {
 	}
 }
 
-// TestIntakeOriginGateFailsClosedOnUnreadableLedger covers the ledger read
-// error: a filing whose rows no longer reconstruct is not "no filing", so the
-// pass starts nothing and records nothing, and a pass after the ledger reads
-// again decides the occurrence.
 func TestIntakeOriginGateFailsClosedOnUnreadableLedger(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	f := openIntakeFixture(t, root)
 	instance := storetest.DispatchFollowUpFiling(t, f.store, intakeRepoFiling())
-	// Rewrite the filing's approve decision as a decline, as an editor of the
-	// database file could, and keep what it takes to put the approval back.
 	raw, err := sql.Open("sqlite", root+"/state.db")
 	if err != nil {
 		t.Fatal(err)
@@ -671,16 +586,11 @@ func TestIntakeOriginGateFailsClosedOnUnreadableLedger(t *testing.T) {
 		t.Fatalf("decide over an unreadable ledger: err = %v, want %v", err, store.ErrRowInconsistent)
 	}
 
-	// The ledger reads again: the retry decides, and the dispatched create
-	// demotes the occurrence.
 	rewrite(string(domain.ActionApprove), approvedDigest)
 	r.reconcile(t.Context(), nil)
 	f.assertOriginDemoted(t, 7)
 }
 
-// TestCountProjectWIPTasksCountsTasksNotRuns covers issue #1318: the WIP cap
-// counts tasks holding a slot, not runs, so several runs of one task use one
-// slot. A second, unstarted task holds none; the admitted task is excluded.
 func TestCountProjectWIPTasksCountsTasksNotRuns(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -697,9 +607,6 @@ func TestCountProjectWIPTasksCountsTasksNotRuns(t *testing.T) {
 		}
 		wipTask = task.ID
 		for _, run := range []domain.RunID{"run-a", "run-b"} {
-			// The runs must be the task's own runs: RecordTaskStart records a fact
-			// only for a run it read from the store, and reconstruction re-gates each
-			// fact against task_runs (issue #1318 D1).
 			if err := tx.PutRun(ctx, domain.Run{
 				ID: run, ProjectID: "project", TaskID: task.ID,
 				SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy", Stages: []domain.Stage{},
@@ -736,17 +643,10 @@ func TestCountProjectWIPTasksCountsTasksNotRuns(t *testing.T) {
 	}
 }
 
-// TestIntakeWorkItemCarriesNoIssueContent covers acceptance #4 / §5.13: the
-// daemon-authored work-item document delivered in the specification role is a
-// pure function of the occurrence coordinates. LabelIssue has no field for a
-// title or body, so no observed issue content can reach it. The publication
-// is likewise coordinate-derived.
 func TestIntakeWorkItemCarriesNoIssueContent(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
 	init := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
-	// A hostile observation cannot inject content: LabelIssue carries only the
-	// number, state, and label presence. There is no field for a title or body.
 	r := f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil)
 	r.reconcile(t.Context(), nil)
 
@@ -755,7 +655,6 @@ func TestIntakeWorkItemCarriesNoIssueContent(t *testing.T) {
 	if !strings.Contains(doc, "issue: 7") || !strings.Contains(doc, "initiator_label: freeside") {
 		t.Fatalf("work-item document missing coordinates: %q", doc)
 	}
-	// The reserved run's spec digest is exactly the coordinate document's digest.
 	var run domain.Run
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
@@ -776,9 +675,6 @@ func TestIntakeWorkItemCarriesNoIssueContent(t *testing.T) {
 	}
 }
 
-// TestIntakeSupersedesDepartedProposal covers acceptance #3: an open admitted
-// proposal whose issue leaves the labeled-open set is superseded — absent when
-// the label was removed (issue still open), closed when the issue closed.
 func TestIntakeSupersedesDepartedProposal(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -793,14 +689,12 @@ func TestIntakeSupersedesDepartedProposal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newIntakeFixture(t)
 			init := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
-			// Pass 1: labeled-open, admit a propose card.
 			present := f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil)
 			present.reconcile(t.Context(), nil)
 			before := f.latestOccurrence(t, 7)
 			if before.Admission == nil {
 				t.Fatal("occurrence was not admitted")
 			}
-			// Pass 2: the issue is gone from the labeled-open set.
 			departed := f.reconciler([]IntakeInitiator{init}, nil, map[int]string{7: tc.state})
 			departed.reconcile(t.Context(), nil)
 			after := f.latestOccurrence(t, 7)
@@ -817,9 +711,6 @@ func TestIntakeSupersedesDepartedProposal(t *testing.T) {
 	}
 }
 
-// TestIntakeDoesNotSupersedeDecidedProposal covers acceptance #3's boundary: a
-// proposal already decided (auto-started) before the departure is left
-// untouched — no supersession withdraws a running run.
 func TestIntakeDoesNotSupersedeDecidedProposal(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -830,7 +721,6 @@ func TestIntakeDoesNotSupersedeDecidedProposal(t *testing.T) {
 	if !f.started(t, o.Admission.Subject.SpecificationRunID) {
 		t.Fatal("occurrence should have auto-started")
 	}
-	// Now the label is removed.
 	departed := f.reconciler([]IntakeInitiator{init}, nil, map[int]string{7: "open"})
 	departed.reconcile(t.Context(), nil)
 	after := f.latestOccurrence(t, 7)
@@ -839,9 +729,6 @@ func TestIntakeDoesNotSupersedeDecidedProposal(t *testing.T) {
 	}
 }
 
-// TestIntakeLaunchesDepartedDecidedStart proves a start decided (by an operator)
-// between the present pass and a departure still launches: retiring the
-// occurrence must not strand the recorded start.
 func TestIntakeLaunchesDepartedDecidedStart(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -849,8 +736,6 @@ func TestIntakeLaunchesDepartedDecidedStart(t *testing.T) {
 	f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil).reconcile(t.Context(), nil)
 	o := f.latestOccurrence(t, 7)
 
-	// An operator decides start (records the decision, resolves the card); the
-	// loop has not launched it yet.
 	if _, err := f.attention.StartTaskProposalUnattended(t.Context(),
 		domain.ItemID(o.Admission.ProposalInstanceID), "operator-start-7"); err != nil {
 		t.Fatal(err)
@@ -859,7 +744,6 @@ func TestIntakeLaunchesDepartedDecidedStart(t *testing.T) {
 		t.Fatal("recording the decision must not itself launch")
 	}
 
-	// The issue departs (label removed) before the loop launched it.
 	f.reconciler([]IntakeInitiator{init}, nil, map[int]string{7: "open"}).reconcile(t.Context(), nil)
 	after := f.latestOccurrence(t, 7)
 	if !f.started(t, after.Admission.Subject.SpecificationRunID) {
@@ -870,10 +754,6 @@ func TestIntakeLaunchesDepartedDecidedStart(t *testing.T) {
 	}
 }
 
-// TestIntakeDefersDepartureUntilDecidedStartLaunches proves the atomic guard: a
-// start decided but not yet launched (no dispatch marker) is not retired by a
-// departure, so the recorded start is never stranded. advanceDeparture defers
-// and leaves the occurrence present for a later pass to launch then retire.
 func TestIntakeDefersDepartureUntilDecidedStartLaunches(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -881,13 +761,10 @@ func TestIntakeDefersDepartureUntilDecidedStartLaunches(t *testing.T) {
 	f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil).reconcile(t.Context(), nil)
 	o := f.latestOccurrence(t, 7)
 
-	// A start is decided (card resolved) but the run has not launched (no marker).
 	if _, err := f.attention.StartTaskProposalUnattended(t.Context(),
 		domain.ItemID(o.Admission.ProposalInstanceID), "op-7"); err != nil {
 		t.Fatal(err)
 	}
-	// advanceDeparture alone must DEFER, atomically, rather than retire and strand
-	// the decided start.
 	r := f.reconciler([]IntakeInitiator{init}, nil, map[int]string{7: "open"})
 	if err := r.advanceDeparture(t.Context(), o); !errors.Is(err, errIntakeDeferDepartureRetire) {
 		t.Fatalf("advanceDeparture on a decided-but-unstarted proposal: err = %v, want defer", err)
@@ -897,16 +774,13 @@ func TestIntakeDefersDepartureUntilDecidedStartLaunches(t *testing.T) {
 	}
 }
 
-// TestIntakeRequiresForgeHostInAllowlist proves the loop fails admission closed
-// when the initiator's research allowlist omits the forge host, rather than
-// silently widening the operator's policy under its original provenance.
 func TestIntakeRequiresForgeHostInAllowlist(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
 	init := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
 	for i := range init.PolicyKeys {
 		if init.PolicyKeys[i].Key == specify.PolicyResearchAllowlist {
-			init.PolicyKeys[i].Value = "https://docs.example" // no forge host
+			init.PolicyKeys[i].Value = "https://docs.example"
 		}
 	}
 	f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil).reconcile(t.Context(), nil)
@@ -924,13 +798,9 @@ func TestIntakeRequiresForgeHostInAllowlist(t *testing.T) {
 	}
 }
 
-// TestIntakeCrossRepoProjectRefusedAtMint covers the project-authority acceptance
-// (issue #740 tie): an initiator whose project is registered to a different
-// repository cannot be admitted — the mint gate fails closed.
 func TestIntakeCrossRepoProjectRefusedAtMint(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
-	// Pre-register the project against a DIFFERENT repository.
 	foreign, err := domain.NewProject(intakeTestProj, "someone/other", 99999999)
 	if err != nil {
 		t.Fatal(err)
@@ -942,7 +812,6 @@ func TestIntakeCrossRepoProjectRefusedAtMint(t *testing.T) {
 	}
 	init := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
 	r := f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil)
-	// A cross-repo project makes admission fail; the pass isolates the failure.
 	r.reconcile(t.Context(), nil)
 	o := f.latestOccurrence(t, 7)
 	if o.Admission != nil {
@@ -950,16 +819,9 @@ func TestIntakeCrossRepoProjectRefusedAtMint(t *testing.T) {
 	}
 }
 
-// TestIntakeUnadmittedDepartureAdvances covers the admission-failure departure:
-// an occurrence whose admission never completed (a cross-repo mint refusal) is
-// advanced out of present when its issue departs, instead of lingering present
-// forever. A stuck-present occurrence would let a later re-label reuse its
-// ordinal rather than allocate a fresh occurrence, so the re-label allocates
-// ordinal 2 here.
 func TestIntakeUnadmittedDepartureAdvances(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
-	// Pre-register the project against a DIFFERENT repository so admission fails.
 	foreign, err := domain.NewProject(intakeTestProj, "someone/other", 99999999)
 	if err != nil {
 		t.Fatal(err)
@@ -970,7 +832,6 @@ func TestIntakeUnadmittedDepartureAdvances(t *testing.T) {
 		t.Fatal(err)
 	}
 	init := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
-	// Pass 1: labeled-open, admission fails, occurrence left present + unadmitted.
 	f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil).reconcile(t.Context(), nil)
 	before := f.latestOccurrence(t, 7)
 	if before.Admission != nil {
@@ -979,15 +840,11 @@ func TestIntakeUnadmittedDepartureAdvances(t *testing.T) {
 	if before.State != domain.IntakeOccurrencePresent {
 		t.Fatalf("unadmitted occurrence state = %q, want present", before.State)
 	}
-	// Pass 2: the label is removed (issue still open); the departure advances the
-	// unadmitted occurrence to absent rather than skipping it.
 	f.reconciler([]IntakeInitiator{init}, nil, map[int]string{7: "open"}).reconcile(t.Context(), nil)
 	after := f.latestOccurrence(t, 7)
 	if after.State != domain.IntakeOccurrenceAbsent {
 		t.Fatalf("departed unadmitted occurrence state = %q, want absent", after.State)
 	}
-	// Pass 3: the label is re-added; a fresh occurrence (next ordinal) is
-	// allocated, not the stale one.
 	f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil).reconcile(t.Context(), nil)
 	relabeled := f.latestOccurrence(t, 7)
 	if relabeled.Ordinal != before.Ordinal+1 {
@@ -995,14 +852,6 @@ func TestIntakeUnadmittedDepartureAdvances(t *testing.T) {
 	}
 }
 
-// TestIntakeUnregisteredProjectFailsClosed proves an occurrence whose project was
-// never registered is not admitted (GetProject ErrNotFound propagates, nothing
-// defaults open). This fixture registers no project of its own, so a fresh
-// initiator that also cannot register — because the id is taken by a foreign
-// repo — exercises the closed path; the plain unregistered path is the mint
-// gate's GetProject miss, covered here by leaving the store empty and asserting
-// the loop registers-then-mints in one pass (admission succeeds when the project
-// is the occurrence's own).
 func TestIntakeRegistersOwnProjectAndAdmits(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -1026,13 +875,10 @@ func TestIntakeRegistersOwnProjectAndAdmits(t *testing.T) {
 	}
 }
 
-// authorizedAutoStart is an override-authorized auto_start policy, for driving
-// autoStart directly on a card a propose-mode pass admitted.
 func authorizedAutoStart(wipCap int) intake.IntakePolicy {
 	return intake.IntakePolicy{WIPCap: wipCap, Mode: domain.InitiatorModeAutoStart, ModeProvenance: domain.ProvenanceOverride}
 }
 
-// holdsSlot reports whether the occurrence's task holds a WIP admission slot.
 func (f intakeFixture) holdsSlot(t *testing.T, o domain.IntakeOccurrence) bool {
 	t.Helper()
 	var wip bool
@@ -1050,9 +896,6 @@ func (f intakeFixture) holdsSlot(t *testing.T, o domain.IntakeOccurrence) bool {
 	return wip
 }
 
-// strandStart records the occurrence's start with no start decision: the state
-// a crash, or a failed decision write, between autoStart's two writes leaves
-// (#1770).
 func (f intakeFixture) strandStart(t *testing.T, o domain.IntakeOccurrence) {
 	t.Helper()
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -1065,8 +908,6 @@ func (f intakeFixture) strandStart(t *testing.T, o domain.IntakeOccurrence) {
 	}
 }
 
-// operatorStartLaunches decides start on the occurrence's card as an operator
-// and checks that the next pass launches it and the task takes its slot again.
 func (f intakeFixture) operatorStartLaunches(t *testing.T, r *intakeReconciler, o domain.IntakeOccurrence) {
 	t.Helper()
 	started, err := f.attention.StartTaskProposalUnattended(t.Context(),
@@ -1083,10 +924,6 @@ func (f intakeFixture) operatorStartLaunches(t *testing.T, r *intakeReconciler, 
 	}
 }
 
-// TestIntakeReleasesStrandedStartOnOriginDemotion covers the review finding on
-// PR #1769: a retry that the origin gate demotes releases the start a prior
-// pass recorded but never decided, and the released card still launches when
-// an operator starts it.
 func TestIntakeReleasesStrandedStartOnOriginDemotion(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -1107,9 +944,6 @@ func TestIntakeReleasesStrandedStartOnOriginDemotion(t *testing.T) {
 	f.operatorStartLaunches(t, r, o)
 }
 
-// TestIntakeReleasesStrandedStartOnWIPCapRefusal covers a retry refused because
-// other tasks took the remaining slots: the stranded start is released and the
-// other task keeps its slot.
 func TestIntakeReleasesStrandedStartOnWIPCapRefusal(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -1134,9 +968,6 @@ func TestIntakeReleasesStrandedStartOnWIPCapRefusal(t *testing.T) {
 	}
 }
 
-// TestIntakeReleasesStrandedStartOnSubjectInputRefusal covers a retry refused
-// because the policy artifact or work-item source is missing or stale. No
-// reconciler test makes an input go missing, so refuse is called directly.
 func TestIntakeReleasesStrandedStartOnSubjectInputRefusal(t *testing.T) {
 	t.Parallel()
 	for _, reason := range []domain.IntakeStartRefusalReason{
@@ -1164,9 +995,6 @@ func TestIntakeReleasesStrandedStartOnSubjectInputRefusal(t *testing.T) {
 	}
 }
 
-// TestIntakeReleasesStrandedStartOnDeparture covers a departure before the
-// retry: no later pass revisits the occurrence, so the supersession releases
-// the stranded start.
 func TestIntakeReleasesStrandedStartOnDeparture(t *testing.T) {
 	t.Parallel()
 	for _, state := range []string{"open", "closed"} {
@@ -1190,10 +1018,6 @@ func TestIntakeReleasesStrandedStartOnDeparture(t *testing.T) {
 	}
 }
 
-// TestIntakeReleasesStrandedStartRefusedBeforeTheFix covers an occurrence
-// refused, with its start stranded, before refusals released it: the next
-// pass releases the slot, a later pass changes nothing, and an operator start
-// still launches.
 func TestIntakeReleasesStrandedStartRefusedBeforeTheFix(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -1235,10 +1059,6 @@ func TestIntakeReleasesStrandedStartRefusedBeforeTheFix(t *testing.T) {
 	f.operatorStartLaunches(t, r, o)
 }
 
-// TestIntakeKeepsDecidedStartSlot covers the boundary: a start that was decided
-// but has not launched is not stranded, so it keeps its slot through a
-// departure and through its launch. The store already rejects a refusal on a
-// decided card, so the release every refusal runs is checked directly.
 func TestIntakeKeepsDecidedStartSlot(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -1273,12 +1093,6 @@ func TestIntakeKeepsDecidedStartSlot(t *testing.T) {
 	}
 }
 
-// TestIntakeOperatorAbandonedDecidedStartStaysDown covers `freesided abandon`
-// on a decided, unlaunched start whose closure write has not committed (#2696):
-// the abandonment commits alone, as the command leaves it when its closure
-// fails or the reconciler runs between its two writes. The next pass must not
-// relaunch the run under a new episode, so closing the abandoned episode, the
-// command's repair, still succeeds.
 func TestIntakeOperatorAbandonedDecidedStartStaysDown(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -1330,10 +1144,6 @@ func TestIntakeOperatorAbandonedDecidedStartStaysDown(t *testing.T) {
 	}
 }
 
-// TestIntakeReleaseLeavesAnotherOccurrencesStart covers the wrong-episode
-// hazard: a relabeled issue's new occurrence shares the task, whose newest
-// start belongs to the first occurrence's launched run, so refusing or
-// retiring the new occurrence releases nothing.
 func TestIntakeReleaseLeavesAnotherOccurrencesStart(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -1366,9 +1176,6 @@ func TestIntakeReleaseLeavesAnotherOccurrencesStart(t *testing.T) {
 	}
 }
 
-// TestIntakeDefersOccurrenceWhileProjectNotReady: a labeled issue for a
-// project that is not ready is not admitted; the occurrence stays
-// unadmitted, and the first pass after the project is ready admits it.
 func TestIntakeDefersOccurrenceWhileProjectNotReady(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)

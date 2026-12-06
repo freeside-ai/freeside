@@ -12,10 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestApprovalsRefuseLaunchesAndPasses shows the backend refuses a launch
-// and a check, and the suite's preconditions fail, while the launching
-// program holds either approval or the approvals can't be read, before
-// either launch claims anything; a program holding neither launches.
 func TestApprovalsRefuseLaunchesAndPasses(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -70,18 +66,12 @@ func TestApprovalsRefuseLaunchesAndPasses(t *testing.T) {
 	}
 }
 
-// TestApprovalsAreHeldToTheClass: only a class that takes desktop control
-// runs where the launching program holds the approvals, and it needs both
-// and the console; every other class is refused there whether or not the
-// console is held, and runs where neither approval is.
 func TestApprovalsAreHeldToTheClass(t *testing.T) {
 	t.Parallel()
 	all := HostFacts{ScreenRecording: true, Accessibility: true, Console: true}
 	cases := map[string]struct {
-		facts HostFacts
-		err   error
-		// desktop and other are whether a class that takes desktop control,
-		// and one that doesn't, may start.
+		facts          HostFacts
+		err            error
 		desktop, other bool
 	}{
 		"approved, at the console":  {facts: all, desktop: true},
@@ -108,11 +98,6 @@ func TestApprovalsAreHeldToTheClass(t *testing.T) {
 	}
 }
 
-// TestDesktopControlLaunchesRunOnAnApprovedHostOnly: where the launching
-// program holds both approvals and the console, the desktop and combined
-// classes launch under their own rule files and the other two are refused;
-// where it holds neither, the reverse. The combined class's run is a
-// Simulator run too: its supervisor shuts down the device it left.
 func TestDesktopControlLaunchesRunOnAnApprovedHostOnly(t *testing.T) {
 	t.Parallel()
 	const left = "00000000-0000-4000-8000-00000000000A"

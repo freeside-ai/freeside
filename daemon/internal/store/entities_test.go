@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestGoldenRoundTrip is acceptance fixture 7: every persisted domain shape
-// has a stable golden form and round-trips store -> domain equal. All the
-// puts share one Write, which doubles as the multi-put half of fixture 5:
-// one client-visible transaction, one revision bump.
 func TestGoldenRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -32,7 +28,6 @@ func TestGoldenRoundTrip(t *testing.T) {
 		t.Fatalf("ServerState: %v", err)
 	}
 	err = s.Write(ctx, func(tx *store.WriteTx) error {
-		// Referential order: parents before their foreign-key dependents.
 		if err := tx.PutRun(ctx, f.run); err != nil {
 			return err
 		}
@@ -78,7 +73,7 @@ func TestGoldenRoundTrip(t *testing.T) {
 
 	cases := []struct {
 		name string
-		put  any // the fixture that went in
+		put  any
 		get  func(tx *store.ReadTx) (any, error)
 	}{
 		{"run", f.run, func(tx *store.ReadTx) (any, error) { return tx.GetRun(ctx, f.run.ID) }},
@@ -108,8 +103,6 @@ func TestGoldenRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("get: %v", err)
 			}
-			// Compare serialized forms: JSON equality is the round-trip
-			// contract, and it sidesteps time.Time's DeepEqual pitfalls.
 			gotJSON := marshalIndent(t, got)
 			wantJSON := marshalIndent(t, tc.put)
 			if string(gotJSON) != string(wantJSON) {
@@ -129,20 +122,6 @@ func marshalIndent(t *testing.T, v any) []byte {
 	return append(b, '\n')
 }
 
-// TestPutImmutableConflict: write-once records tolerate a byte-identical
-// replay (a retry converges on the original row) but refuse an in-place
-// rewrite: the domain corrects them with new versions or identities, so a
-// same-key write with different content is a contract violation, not an
-// update. A rewritten classification version, for example, would erase the
-// historical materiality/confidence while sync saw only an ordinary update.
-//
-// resolved_policy is intentionally absent: its digest is a content address of
-// its canonically-ordered keys and the run pins exactly one digest, so a
-// same-run write is either identical canonical content (an idempotent replay
-// that converges) or different content (a different digest, rejected by content
-// validation or the run binding). A distinct persisted body under one run
-// cannot be expressed, so the write-once check is unreachable here. That
-// stronger invariant is covered by TestResolvedPolicyDigestMatchesRun.
 func TestPutImmutableConflict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -169,8 +148,8 @@ func TestPutImmutableConflict(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		replay  func(tx *store.WriteTx) error // byte-identical re-put
-		rewrite func(tx *store.WriteTx) error // same key, different content
+		replay  func(tx *store.WriteTx) error
+		rewrite func(tx *store.WriteTx) error
 	}{
 		{
 			"artifact",
@@ -226,13 +205,6 @@ func TestPutImmutableConflict(t *testing.T) {
 	}
 }
 
-// TestCommandIdempotentAndStale covers the command record's two guarantees
-// (issue #32 acceptance 3; §5.14 tests 2 and 4):
-//   - a retried command_id converges on the original record, and a different
-//     body under that id is a conflict;
-//   - a new command whose pinned bindings no longer match the live item is
-//     rejected as stale, carrying the current item as the replacement;
-//   - a command for an absent item is not found.
 func TestCommandIdempotentAndStale(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -277,7 +249,7 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 		s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
 		seed(s)
 		changed := f.command
-		changed.Action = domain.ActionReturnToAgent // same command_id, different decision
+		changed.Action = domain.ActionReturnToAgent
 		err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutCommand(ctx, changed) })
 		if !errors.Is(err, store.ErrImmutableConflict) {
 			t.Fatalf("changed-body replay error = %v, want ErrImmutableConflict", err)
@@ -285,11 +257,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 	})
 
 	t.Run("committed command still converges after the item advanced", func(t *testing.T) {
-		// The crux of §5.14 test 4: a lost-response retry of an already-committed
-		// command_id must return the original result even though the item has since
-		// advanced past the version the command bound. This is what the
-		// idempotency-before-binding order in PutCommand guarantees; without it the
-		// retry would be wrongly re-judged stale.
 		s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
 		seed(s)
 		advanced := f.item
@@ -299,7 +266,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 		if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, advanced) }); err != nil {
 			t.Fatalf("advance item: %v", err)
 		}
-		// Retrying the original command (still bound to v1) converges, not stale.
 		if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutCommand(ctx, f.command) }); err != nil {
 			t.Fatalf("retry after advance errored, want convergence: %v", err)
 		}
@@ -319,14 +285,11 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 	t.Run("stale bindings rejected with the replacement item", func(t *testing.T) {
 		s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
 		seed(s)
-		// Advance the still-open item to v2 (a legitimate transition) after the
-		// command bound v1; the item stays open so only staleness is at fault.
 		advanced := f.item
 		advanced.ItemVersion = 2
 		if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, advanced) }); err != nil {
 			t.Fatalf("advance item: %v", err)
 		}
-		// A genuinely new command still binding v1 is stale.
 		stale := f.command
 		stale.CommandID = "cmd-stale"
 		err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutCommand(ctx, stale) })
@@ -343,10 +306,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 	})
 
 	t.Run("new command on a closed item rejected with the canonical item", func(t *testing.T) {
-		// The current-version half of issue #55: a command prepared against the
-		// resolved item's live bindings passes BindsSameAs, so without the status
-		// gate it would be durably recorded as a decision on an already-closed
-		// item. Version advance alone does not catch this.
 		s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
 		seed(s)
 		resolved := f.item
@@ -356,8 +315,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 		if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, resolved) }); err != nil {
 			t.Fatalf("resolve item: %v", err)
 		}
-		// A genuinely new command bound to the resolved item's current v2 (same
-		// head and digest set, so its bindings match exactly).
 		current := f.command
 		current.CommandID = "cmd-on-closed"
 		current.ItemVersion = 2
@@ -373,9 +330,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 			t.Errorf("canonical item = %s v%d, want resolved v2", cie.Item.Status, cie.Item.ItemVersion)
 		}
 
-		// A stale-bound new command against the closed item also reports closure,
-		// not staleness: the openness gate runs first, since a replacement item
-		// inviting a rebind-and-retry can never lead to an accepted command.
 		staleOnClosed := f.command
 		staleOnClosed.CommandID = "cmd-stale-on-closed"
 		err = s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutCommand(ctx, staleOnClosed) })
@@ -393,7 +347,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 
 	t.Run("action not offered by the item is rejected", func(t *testing.T) {
 		s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
-		// Seed the item (and its conversation) but not a command.
 		if err := s.Write(ctx, func(tx *store.WriteTx) error {
 			if err := tx.PutConversation(ctx, f.conversation); err != nil {
 				return err
@@ -402,9 +355,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
-		// The fixture item offers open_pr / return_to_agent / dismiss; a command
-		// for the valid-but-unoffered "stop" action must be refused even though it
-		// binds the current version, head, and digests.
 		unoffered, err := domain.NewCommand(domain.CommandInput{
 			CommandID: "cmd-unoffered", DeviceID: "device-1", ItemID: f.item.ID,
 			ItemVersion: f.item.ItemVersion, PRHeadSHA: f.item.PRHeadSHA,
@@ -421,7 +371,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 
 	t.Run("command for an absent item is not found", func(t *testing.T) {
 		s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
-		// No item seeded.
 		orphan := f.command
 		orphan.CommandID = "cmd-orphan"
 		orphan.ItemID = "no-such-item"
@@ -432,9 +381,6 @@ func TestCommandIdempotentAndStale(t *testing.T) {
 	})
 }
 
-// TestPutAgainUpdates: a second Put of the same identity on a current-state
-// aggregate replaces the body (the upsert path) when the change is a
-// legitimate evolution: here a run gaining a retry attempt and a new stage.
 func TestPutAgainUpdates(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -467,9 +413,6 @@ func TestPutAgainUpdates(t *testing.T) {
 	}
 }
 
-// TestRunFixedBindingsAndHistory: a run's project, spec digest, and policy
-// digest are fixed at creation, and its recorded stages and attempts only
-// append; a Put that would retarget or rewrite any of them fails.
 func TestRunFixedBindingsAndHistory(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -522,9 +465,6 @@ func TestRunFixedBindingsAndHistory(t *testing.T) {
 	}
 }
 
-// TestRunBaseRecordedOnce pins #3203 at the store: a run stored with no base
-// decodes, a later write may record one, and a write after that may neither
-// change nor clear it.
 func TestRunBaseRecordedOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -574,8 +514,6 @@ func TestRunBaseRecordedOnce(t *testing.T) {
 	}
 }
 
-// TestConversationAppendOnly: stored messages are immutable (§5.14); an
-// update must carry them unchanged and may only append.
 func TestConversationAppendOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -626,9 +564,6 @@ func TestConversationAppendOnly(t *testing.T) {
 	}
 }
 
-// TestAttentionItemFixedBindings: what an item is about (project, subject,
-// type) is fixed at creation; transitions evolve status and evidence on the
-// same identity, and a different subject is a new superseding item.
 func TestAttentionItemFixedBindings(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -729,7 +664,6 @@ func TestAttentionItemCardFactReplayPreservesStoredRepresentation(t *testing.T) 
 				t.Fatal(err)
 			}
 			defer func() { _ = db.Close() }()
-			// Reproduce the stored null from before task labels were derived.
 			if !tc.named {
 				if _, err := db.ExecContext(ctx, `UPDATE attention_items SET body = json_set(body, '$.display_names', NULL) WHERE id = ?`, tc.stored.ID); err != nil {
 					t.Fatal(err)
@@ -765,11 +699,6 @@ func TestAttentionItemCardFactReplayPreservesStoredRepresentation(t *testing.T) 
 	}
 }
 
-// TestAttentionItemReplayConvergesAcrossProjectRegistration: an item created
-// before its project had an authority row carries the identifier label. After
-// admission or the 0081 backfill registers the project (#1535), a
-// same-version constructor replay derives the repository label; it must
-// converge on the stored item rather than be refused as stale.
 func TestAttentionItemReplayConvergesAcrossProjectRegistration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -796,10 +725,6 @@ func TestAttentionItemReplayConvergesAcrossProjectRegistration(t *testing.T) {
 	}
 }
 
-// TestAttentionItemStaleWriteRejected: a changed item body must advance
-// item_version, or a stale copy could roll back a later transition (a
-// resolved v2 overwritten by an open v1); a byte-identical replay converges
-// silently.
 func TestAttentionItemStaleWriteRejected(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -817,7 +742,7 @@ func TestAttentionItemStaleWriteRejected(t *testing.T) {
 			return err
 		}
 		resolved = domaintest.MustConclude(resolved)
-		return tx.PutAttentionItem(ctx, resolved) // v1 -> v2 transition
+		return tx.PutAttentionItem(ctx, resolved)
 	})
 	if err != nil {
 		t.Fatalf("seed and transition: %v", err)
@@ -826,7 +751,7 @@ func TestAttentionItemStaleWriteRejected(t *testing.T) {
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, resolved) }); err != nil {
 		t.Fatalf("identical replay errored, want silent convergence: %v", err)
 	}
-	err = s.Write(ctx, func(tx *store.WriteTx) error { return f.putItem(ctx, tx) }) // stale v1
+	err = s.Write(ctx, func(tx *store.WriteTx) error { return f.putItem(ctx, tx) })
 	if !errors.Is(err, store.ErrStaleWrite) {
 		t.Fatalf("stale v1 write error = %v, want ErrStaleWrite", err)
 	}
@@ -838,10 +763,6 @@ func TestAttentionItemStaleWriteRejected(t *testing.T) {
 	}
 }
 
-// TestAttentionItemConclusionGate covers the store side of #2097: a closed
-// item is never created without a conclusion, a close without one is refused,
-// a closed replay that omits the recorded conclusion keeps it, and a replay
-// that substitutes another one is refused rather than repaired.
 func TestAttentionItemConclusionGate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -891,8 +812,6 @@ func TestAttentionItemConclusionGate(t *testing.T) {
 		t.Fatalf("stored conclusion = %+v, want %+v", stored.Conclusion, closed.Conclusion)
 	}
 
-	// The restore applies only to closed writes: a pre-close open copy
-	// still fails as stale rather than converging on the closed row.
 	err = s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, f.item) })
 	if !errors.Is(err, store.ErrStaleWrite) {
 		t.Fatalf("stale open copy after close = %v, want ErrStaleWrite", err)
@@ -910,8 +829,6 @@ func TestAttentionItemConclusionGate(t *testing.T) {
 		t.Fatalf("substituted conclusion = %v, want ErrImmutableTransition", err)
 	}
 
-	// A decoded conclusion is a trust bit: a row planted with a decision
-	// conclusion on an expired item fails to read instead of being repaired.
 	forged := stored
 	decision, err := domain.NewDecisionConclusion(domaintest.ConcludedAt, domain.ConclusionDecision{
 		CommandID: "forged", Action: domain.ActionApprove, DeviceID: "device-x", DeviceDisplayName: "Forged",
@@ -941,11 +858,6 @@ func TestAttentionItemConclusionGate(t *testing.T) {
 	}
 }
 
-// TestAttentionItemTimingChangesOnlyThroughTimingWrite: timing moves without
-// item_version (#1946), so the version check cannot protect it from a stale
-// copy. The store does instead: PutAttentionItemTiming is the one write that
-// changes an existing item's timing, and PutAttentionItem keeps the stored
-// summary whatever its caller passed.
 func TestAttentionItemTimingChangesOnlyThroughTimingWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1031,8 +943,6 @@ func TestAttentionItemTimingChangesOnlyThroughTimingWrite(t *testing.T) {
 	}
 	assertUnwritten("unchanged timing write")
 
-	// A rebuilt item carries no timing, and a copy read before the delivery
-	// carries the old one. At the stored version both are replays.
 	rebuilt := f.item
 	rebuilt.Timing = domain.TimingSummary{}
 	for name, replay := range map[string]domain.AttentionItem{"zero timing": rebuilt, "stale timing": f.item} {
@@ -1050,8 +960,6 @@ func TestAttentionItemTimingChangesOnlyThroughTimingWrite(t *testing.T) {
 	}
 	assertUnwritten("refused same-version change")
 
-	// A real transition built from the stale copy, then one built with no
-	// timing at all, advance the item and leave the stored timing alone.
 	for _, timing := range []domain.TimingSummary{f.item.Timing, {}} {
 		previous, _ := read()
 		next := f.item
@@ -1079,11 +987,6 @@ func TestAttentionItemTimingChangesOnlyThroughTimingWrite(t *testing.T) {
 	}
 }
 
-// TestAttentionItemTimingWriteKeepsStoredDerivedFields: the timing write
-// re-persists the stored body, and a put refreshes the task name from the
-// task. A rename moves that name without the item, so a timing write that
-// refreshed it would change a second field under an unchanged item_version,
-// which engine code comparing the stored record reads as drift (#1946).
 func TestAttentionItemTimingWriteKeepsStoredDerivedFields(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1135,7 +1038,6 @@ func TestAttentionItemTimingWriteKeepsStoredDerivedFields(t *testing.T) {
 	if !reflect.DeepEqual(after, want) {
 		t.Errorf("timing write changed more than timing in the stored record:\n got %+v\nwant %+v", after, want)
 	}
-	// The read a client gets still shows the current name.
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		item, err := tx.GetAttentionItem(ctx, f.item.ID)
 		if err == nil && item.DisplayNames.Task != renamed {
@@ -1147,9 +1049,6 @@ func TestAttentionItemTimingWriteKeepsStoredDerivedFields(t *testing.T) {
 	}
 }
 
-// TestDeliveryLifecycleForwardOnly: a delivery's lifecycle only advances
-// (submitted -> channel_accepted -> opened) and recorded receipts never
-// change; a stale retry must not roll an opened delivery back to submitted.
 func TestDeliveryLifecycleForwardOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1174,22 +1073,16 @@ func TestDeliveryLifecycleForwardOnly(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	// Advance to opened (the fixture carries all receipts, same key).
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionDelivery(ctx, f.delivery) }); err != nil {
 		t.Fatalf("advance to opened: %v", err)
 	}
-	// An identical replay converges silently.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionDelivery(ctx, f.delivery) }); err != nil {
 		t.Fatalf("identical replay errored, want silent convergence: %v", err)
 	}
-	// A stale retry regressing to submitted is rejected.
 	err = s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionDelivery(ctx, submitted) })
 	if !errors.Is(err, store.ErrStaleWrite) {
 		t.Fatalf("regression error = %v, want ErrStaleWrite", err)
 	}
-	// An advance that rewrites an already-recorded receipt is rejected.
-	// Rebuild from the submitted row: fresh store, seed submitted, then
-	// advance with a shifted SubmittedAt.
 	s2 := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
 	err = s2.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.PutConversation(ctx, f.conversation); err != nil {
@@ -1211,12 +1104,6 @@ func TestDeliveryLifecycleForwardOnly(t *testing.T) {
 	}
 }
 
-// TestResolvedPolicyDigestMatchesRun: the digest is a verified content address
-// and the run binds its policy by that digest (§5.3, §5.12). Two rejections
-// guard the boundary, and the store's binding is the second: a forged digest
-// (content changed, old digest kept) fails content validation on encode; an
-// authentic policy whose content does not match the run's pinned policy_digest
-// fails the store's run binding; only the run's own policy is accepted.
 func TestResolvedPolicyDigestMatchesRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1227,17 +1114,12 @@ func TestResolvedPolicyDigestMatchesRun(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	// A forged digest (content changed under the run's expected digest) is
-	// rejected by content validation, before the run binding is even consulted.
 	forged := f.policy
 	forged.Digest = "sha256:policy-other"
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutResolvedPolicy(ctx, forged) }); !errors.Is(err, domain.ErrPolicyDigestMismatch) {
 		t.Fatalf("forged policy digest error = %v, want ErrPolicyDigestMismatch", err)
 	}
 
-	// An authentic policy for different content has a valid digest of its own,
-	// so it passes content validation, but that digest is not what the run
-	// pinned: the store's run binding rejects it.
 	otherContent, err := domain.NewResolvedPolicy(f.policy.RunID, []domain.PolicyKey{{
 		Key: "rein", Value: "loose",
 		Provenance: domain.KeyProvenance{Source: domain.ProvenanceOverride, Digest: "sha256:override"},
@@ -1255,7 +1137,6 @@ func TestResolvedPolicyDigestMatchesRun(t *testing.T) {
 	}
 }
 
-// TestGetNotFound: every Get wraps ErrNotFound for a missing row.
 func TestGetNotFound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1268,8 +1149,6 @@ func TestGetNotFound(t *testing.T) {
 	}
 }
 
-// TestForeignKeysEnforced is acceptance fixture 6: an orphaning write fails,
-// proving foreign_keys=ON is effective on the write path, not merely set.
 func TestForeignKeysEnforced(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1292,12 +1171,12 @@ func TestForeignKeysEnforced(t *testing.T) {
 			return tx.PutResolvedPolicy(ctx, f.policy)
 		}},
 		{"item with dangling conversation", func(tx *store.WriteTx) error {
-			return f.putItem(ctx, tx) // conversation_id conv-1 never inserted
+			return f.putItem(ctx, tx)
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()}) // fresh store per case
+			s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
 			before, err := s.ServerState(ctx)
 			if err != nil {
 				t.Fatalf("ServerState: %v", err)
@@ -1316,10 +1195,6 @@ func TestForeignKeysEnforced(t *testing.T) {
 	}
 }
 
-// TestDecisionInstantsSurviveReopen is issue #171 acceptance 5, the fixture
-// the open-to-decision derivation (#164) consumes: after a restart, both
-// endpoints of the metric — the delivery's opened receipt and the item's
-// decision instant — read back from durable state alone, no test clock.
 func TestDecisionInstantsSurviveReopen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1338,9 +1213,6 @@ func TestDecisionInstantsSurviveReopen(t *testing.T) {
 
 	s := storetest.Open(t, path, opts)
 	err = s.Write(ctx, func(tx *store.WriteTx) error {
-		// Referential order: the item's foreign keys, then the item (open,
-		// v1), its opened delivery, and the concluding transition (v2,
-		// stamped) over the stored v1, as the accepting transaction writes it.
 		if err := tx.PutRun(ctx, f.run); err != nil {
 			return err
 		}
@@ -1369,8 +1241,6 @@ func TestDecisionInstantsSurviveReopen(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// The restart: a fresh handle on the same file is all the derivation may
-	// rely on.
 	reopened := openStoreAt(t, path, opts)
 	err = reopened.Read(ctx, func(tx *store.ReadTx) error {
 		item, err := tx.GetAttentionItem(ctx, f.item.ID)

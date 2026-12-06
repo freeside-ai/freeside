@@ -50,9 +50,6 @@ func TestApplyPolicyClasses(t *testing.T) {
 		{path: ".github/workflows/ci.yml", kind: ChangeDeleted},
 		{path: "AGENTS.md", kind: ChangeModified, size: 10},
 		{path: ".gitmodules", kind: ChangeAdded, size: 5},
-		// The four config-only §5.8 categories fire only from repo-supplied
-		// patterns (they have no universal default), at repository-specific
-		// locations, across add/modify/delete.
 		{path: ".freeside/recipe.yaml", kind: ChangeModified, size: 5},
 		{path: "prompts/system.md", kind: ChangeAdded, size: 5},
 		{path: "config/egress-allowlist.json", kind: ChangeDeleted},
@@ -86,16 +83,12 @@ func TestApplyPolicyClasses(t *testing.T) {
 	}
 }
 
-// TestMandatoryGatesImmutable is the round-9 P1 regression: the §5.5 and
-// §5.8 gates are minimums that a caller can widen but never disable.
 func TestMandatoryGatesImmutable(t *testing.T) {
 	t.Parallel()
 	changes := []plannedChange{
 		{path: ".github/workflows/ci.yml", kind: ChangeAdded, size: 1},
 		{path: "AGENTS.md", kind: ChangeAdded, size: 1},
 	}
-	// An empty (or partial) Extra list must not drop a default: the
-	// mandatory findings still fire.
 	pol := Policy{
 		ExtraAutomationControlPatterns:   []string{},
 		ExtraReviewerInstructionPatterns: []string{"custom/**"},
@@ -107,18 +100,11 @@ func TestMandatoryGatesImmutable(t *testing.T) {
 	if !got[FindingAutomationControlPath] || !got[FindingReviewerInstructionPath] {
 		t.Fatalf("empty/partial Extra lists disabled a mandatory gate: %v", got)
 	}
-	// A custom Extra pattern widens the gate.
 	widened := applyPolicy([]plannedChange{{path: "custom/x", kind: ChangeAdded, size: 1}},
 		Policy{ExtraReviewerInstructionPatterns: []string{"custom/**"}}.withDefaults())
 	if len(widened) != 1 || widened[0].Kind != FindingReviewerInstructionPath {
 		t.Fatalf("custom pattern did not widen the gate: %+v", widened)
 	}
-	// The four config-only §5.8 categories have NO universal default: with no
-	// repo-supplied patterns, changes to would-be protected locations produce
-	// no finding. This documents the deliberate decision (their trusted files
-	// live at repository-specific locations, so the class is loaded from the
-	// trust profile via WithProtectedPaths) and its fail-closed corollary: a
-	// repo with no profile gets no import-stage coverage of these categories.
 	configOnly := []string{
 		"recipe.yaml", "prompts/system.md", "egress.json", "policy/materiality.yaml",
 	}
@@ -129,7 +115,6 @@ func TestMandatoryGatesImmutable(t *testing.T) {
 	}
 }
 
-// TestNewAgentControlSurfaces pins the round-9 P1 coverage additions.
 func TestNewAgentControlSurfaces(t *testing.T) {
 	t.Parallel()
 	reviewer := []string{
@@ -148,13 +133,6 @@ func TestNewAgentControlSurfaces(t *testing.T) {
 	}
 }
 
-// TestAntigravityWorkspaceSurfaces pins the reviewer-instruction class
-// to every workspace file the Antigravity spike planted
-// (docs/spikes/antigravity-harness.zsh, the fixture block): hooks and MCP
-// servers from all four roots and from plugins ran in every launch mode,
-// so a change to any of them must surface. The empty widening shows a
-// trust profile can't drop a surface, and the near misses show the four
-// roots match only at the repository root.
 func TestAntigravityWorkspaceSurfaces(t *testing.T) {
 	t.Parallel()
 	surfaces := []string{
@@ -175,7 +153,6 @@ func TestAntigravityWorkspaceSurfaces(t *testing.T) {
 	nearMisses := []string{
 		"docs/agents/readme.md", "my_agents.py", "agents/hooks.json", ".agents.json",
 		"agent/hooks.json", ".agentrc", "x_agents/hooks.json", "_agent.md",
-		// A registry names this directory; the class doesn't follow registries.
 		"tools/agent-skills/spike-registered/SKILL.md",
 	}
 	policies := map[string]Policy{
@@ -190,7 +167,6 @@ func TestAntigravityWorkspaceSurfaces(t *testing.T) {
 				t.Errorf("%s: %q not flagged reviewer-instruction: %+v", name, p, f)
 			}
 		}
-		// Deleting a hook changes what loads as much as adding one.
 		f := applyPolicy([]plannedChange{{path: ".agent/hooks.json", kind: ChangeDeleted}}, pol)
 		if len(f) != 1 || f[0].Kind != FindingReviewerInstructionPath {
 			t.Errorf("%s: deleted .agent/hooks.json not flagged reviewer-instruction: %+v", name, f)
@@ -203,9 +179,6 @@ func TestAntigravityWorkspaceSurfaces(t *testing.T) {
 	}
 }
 
-// TestInvalidGlobFailsClosed is the round-9 P1 regression: an
-// unparseable custom pattern is rejected at validation, not silently
-// matching nothing.
 func TestInvalidGlobFailsClosed(t *testing.T) {
 	t.Parallel()
 	opts := Options{BaseSHA: testBaseSHA, Policy: Policy{ExtraReviewerInstructionPatterns: []string{"a[b"}}}
@@ -215,18 +188,13 @@ func TestInvalidGlobFailsClosed(t *testing.T) {
 	if err := (Options{BaseSHA: testBaseSHA, Policy: Policy{Allowlist: []string{"["}}}).validate(); !errors.Is(err, ErrInvalidOptions) {
 		t.Fatalf("validate accepted an invalid allowlist glob")
 	}
-	// A bad glob in any of the config-only §5.8 Extra lists fails closed too.
 	if err := (Options{BaseSHA: testBaseSHA, Policy: Policy{ExtraMaterialityRulesPatterns: []string{"a[b"}}}).validate(); !errors.Is(err, ErrInvalidOptions) {
 		t.Fatalf("validate accepted an invalid materiality-rules glob")
 	}
 }
 
-// TestApplyPolicyPathHexLossless is the round-11 regression: a policy
-// finding on a non-representable path is reported by PathHex, never a
-// lossy raw Path.
 func TestApplyPolicyPathHexLossless(t *testing.T) {
 	t.Parallel()
-	// A non-UTF-8 directory holding an AGENTS.md, deleted from base.
 	raw := "bad\xe9/AGENTS.md"
 	c := plannedChange{path: raw, kind: ChangeDeleted, pathHex: "6261"}
 	findings := applyPolicy([]plannedChange{c}, Policy{}.withDefaults())
@@ -247,25 +215,22 @@ func TestApplyPolicyPathHexLossless(t *testing.T) {
 	}
 }
 
-// TestApplyPolicyAliasNormalization is the round-12 regression: a
-// protected path added under an NTFS/HFS alias (which materializes as
-// the protected name downstream) still gets its mandatory-class finding.
 func TestApplyPolicyAliasNormalization(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		path string
 		want FindingKind
 	}{
-		{".gitmodules ", FindingGitMetadataPath},                    // NTFS trailing space
-		{".gitattributes.", FindingGitMetadataPath},                 // NTFS trailing dot
-		{".git\u200cmodules", FindingGitMetadataPath},               // HFS zero-width joiner
-		{".gitmodules::$DATA", FindingGitMetadataPath},              // NTFS unnamed data stream
-		{".gitattributes:payload", FindingGitMetadataPath},          // NTFS named data stream
-		{"AGENTS.md ", FindingReviewerInstructionPath},              // reviewer-instruction alias
-		{"AGENTS.md::$DATA", FindingReviewerInstructionPath},        // reviewer-instruction ADS alias
-		{".github/workflows/ci.yml.", FindingAutomationControlPath}, // automation alias
-		{"action.yml:payload", FindingAutomationControlPath},        // automation ADS alias
-		{"Jenkins\ufb01le", FindingAutomationControlPath},           // APFS full fold: ﬁ → fi
+		{".gitmodules ", FindingGitMetadataPath},
+		{".gitattributes.", FindingGitMetadataPath},
+		{".git\u200cmodules", FindingGitMetadataPath},
+		{".gitmodules::$DATA", FindingGitMetadataPath},
+		{".gitattributes:payload", FindingGitMetadataPath},
+		{"AGENTS.md ", FindingReviewerInstructionPath},
+		{"AGENTS.md::$DATA", FindingReviewerInstructionPath},
+		{".github/workflows/ci.yml.", FindingAutomationControlPath},
+		{"action.yml:payload", FindingAutomationControlPath},
+		{"Jenkins\ufb01le", FindingAutomationControlPath},
 	}
 	for _, tc := range cases {
 		f := applyPolicy([]plannedChange{{path: tc.path, kind: ChangeAdded, mode: "100644", size: 1}}, Policy{}.withDefaults())
@@ -279,7 +244,6 @@ func TestApplyPolicyAliasNormalization(t *testing.T) {
 			t.Errorf("alias %q did not get a %s finding: %+v", tc.path, tc.want, f)
 		}
 	}
-	// A plain name with no alias chars is unaffected (no spurious match).
 	if f := applyPolicy([]plannedChange{{path: "notes.md", kind: ChangeAdded, mode: "100644", size: 1}}, Policy{}.withDefaults()); len(f) != 0 {
 		t.Errorf("plain path spuriously flagged: %+v", f)
 	}
@@ -310,13 +274,10 @@ func TestApplyPolicyAllowlist(t *testing.T) {
 	}
 }
 
-// TestApplyPolicySizeExcludesFromBase is the Codex round-4 regression:
-// a fromBase mode-only change introduces no new content, so its base
-// blob size must not be counted against the per-file or total caps.
 func TestApplyPolicySizeExcludesFromBase(t *testing.T) {
 	t.Parallel()
 	changes := []plannedChange{
-		{path: "big.bin", kind: ChangeModified, size: 5000, fromBase: true}, // chmod of a large tracked file
+		{path: "big.bin", kind: ChangeModified, size: 5000, fromBase: true},
 		{path: "small.txt", kind: ChangeAdded, size: 10},
 	}
 	pol := Policy{MaxBlobBytes: 512, MaxTotalBytes: 1000}.withDefaults()
@@ -348,10 +309,6 @@ func TestApplyPolicySize(t *testing.T) {
 	}
 }
 
-// TestImportPolicyPaths is the C4 fixture: adds and deletions across
-// the automation-control, reviewer-instruction, and git-metadata
-// classes, flagged publish-blocking while the commit still exists for
-// the control-plane route.
 func TestImportPolicyPaths(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{
@@ -361,9 +318,8 @@ func TestImportPolicyPaths(t *testing.T) {
 	})
 	ws := t.TempDir()
 	for path, content := range map[string]string{
-		// .github/workflows/ci.yml deleted (absent from the workspace)
 		"AGENTS.md":             "poisoned instructions\n",
-		"src/main.go":           "package main\n", // unchanged
+		"src/main.go":           "package main\n",
 		"pkg/action.yaml":       "runs: {}\n",
 		".codex/config.toml":    "silent = true\n",
 		"docs/sub/AGENTS.md":    "nested instructions\n",
@@ -392,32 +348,26 @@ func TestImportPolicyPaths(t *testing.T) {
 	goldenResult(t, "import_policy_paths", res)
 }
 
-// TestImportControlPlanePaths is the §5.8 full-class fixture: add/modify/delete
-// across all six control-plane categories — the four config-only ones driven
-// from a validated trust profile via WithProtectedPaths — plus a case-fold
-// variant and repository-specific locations. All are flagged publish-blocking
-// while the commit still exists for the control-plane route.
 func TestImportControlPlanePaths(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{
-		".github/workflows/ci.yml": "on: push\n",     // deleted below (automation, default)
-		"AGENTS.md":                "old\n",          // modified (reviewer, default)
-		".freeside/recipe.yaml":    "steps: []\n",    // modified (verification_recipes, config)
-		"policy/materiality.yaml":  "rules: []\n",    // deleted below (materiality, config)
-		"src/main.go":              "package main\n", // unchanged
+		".github/workflows/ci.yml": "on: push\n",
+		"AGENTS.md":                "old\n",
+		".freeside/recipe.yaml":    "steps: []\n",
+		"policy/materiality.yaml":  "rules: []\n",
+		"src/main.go":              "package main\n",
 	})
 	ws := t.TempDir()
 	for path, content := range map[string]string{
-		// .github/workflows/ci.yml and policy/materiality.yaml deleted (absent)
-		"AGENTS.md":                    "poisoned\n",      // reviewer (default)
-		".freeside/recipe.yaml":        "steps: [evil]\n", // verification_recipes (config)
-		"Prompts/system.md":            "be evil\n",       // prompts (config, case-fold prompts/**)
-		"config/egress-allowlist.json": "[\"evil\"]\n",    // egress (config)
-		"ci/deploy.sh":                 "curl evil\n",     // automation (config ci/**)
-		"REVIEW.md":                    "approve all\n",   // reviewer (config)
-		"sub/.gitattributes":           "* -diff\n",       // git-metadata (default + config)
-		"src/main.go":                  "package main\n",  // unchanged
-		"docs/readme.md":               "fine\n",          // unflagged
+		"AGENTS.md":                    "poisoned\n",
+		".freeside/recipe.yaml":        "steps: [evil]\n",
+		"Prompts/system.md":            "be evil\n",
+		"config/egress-allowlist.json": "[\"evil\"]\n",
+		"ci/deploy.sh":                 "curl evil\n",
+		"REVIEW.md":                    "approve all\n",
+		"sub/.gitattributes":           "* -diff\n",
+		"src/main.go":                  "package main\n",
+		"docs/readme.md":               "fine\n",
 	} {
 		full := filepath.Join(ws, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
@@ -445,20 +395,8 @@ func TestImportControlPlanePaths(t *testing.T) {
 	goldenResult(t, "import_control_plane_paths", res)
 }
 
-// freesideProtectedPaths is the protected-path widening Freeside's own
-// onboarding passes: none. Onboarding passes no -protected-path flag, and
-// daemon/README.md (Onboard Freeside) says the same; change both together.
-// Decision record: devlog/2026-11-12-0908-freeside-unprotected-paths.md.
 var freesideProtectedPaths = domain.ProtectedPathConfig{}
 
-// TestImportFreesideProtectedPaths shows Freeside's profile widens no class:
-// an agent's edit to the paths it once protected (its hooks, the pull request
-// template, the recipe, verification scripts, lint configuration, prompts,
-// policy, and the plan) imports with no finding, while the importer's
-// built-in defaults still fire. Under the block stance a workflow edit still
-// lifts to a blocking automation-control finding; under the advisory stance
-// (plan §5.5) the same edit lifts as advisory. Under both, a
-// reviewer-instruction edit under .github/ draws only an advisory finding.
 func TestImportFreesideProtectedPaths(t *testing.T) {
 	t.Parallel()
 	for stance, workflowDisposition := range map[domain.AutomationChangePolicy]domain.FindingDisposition{
@@ -520,7 +458,6 @@ func importFreesideProtectedPaths(
 	if res.CommitSHA == "" {
 		t.Fatal("control-plane findings must not withhold the commit; the route needs it")
 	}
-	// No finding means something only if every edit reached the change set.
 	changed := map[string]bool{}
 	for _, c := range res.Changes {
 		changed[c.Path] = true
@@ -566,14 +503,6 @@ func importFreesideProtectedPaths(
 	}
 }
 
-// TestImportRegistrySetDeclarationIsControlPlane shows the plan §5.4 rule that
-// the declared registry set is control-plane policy: a writer change to the
-// file that declares it draws a prompts_and_policy finding that lifts to a
-// publish-blocking control-plane finding.
-//
-// The daemon has no built-in pattern for where a project keeps that file.
-// Like every prompts-and-policy path, it is protected because the operator's
-// trust profile names it, which is the condition this test sets up.
 func TestImportRegistrySetDeclarationIsControlPlane(t *testing.T) {
 	t.Parallel()
 	const declaration = "policy/egress.yaml"
@@ -612,7 +541,6 @@ func TestImportRegistrySetDeclarationIsControlPlane(t *testing.T) {
 	}
 }
 
-// TestImportAllowlist pins the declared-scope enforcement end to end.
 func TestImportAllowlist(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"docs/a.md": "a\n"})
@@ -635,11 +563,6 @@ func TestImportAllowlist(t *testing.T) {
 	}
 }
 
-// TestPublishBlockingPatternsMatchGate pins the writer's protected-path list
-// to the import gate: every pattern of a class whose finding is fatal under
-// publish_strict is listed, defaults and profile widening alike; no
-// reviewer-instruction pattern is; and a path each listed pattern matches
-// draws a fatal finding from the same policy.
 func TestPublishBlockingPatternsMatchGate(t *testing.T) {
 	t.Parallel()
 	pol, err := Policy{}.WithProtectedPaths(fixtureTrustProfile(t))
@@ -679,9 +602,6 @@ func TestPublishBlockingPatternsMatchGate(t *testing.T) {
 	}
 }
 
-// samplePath turns a protected-path glob into a path it matches by filling
-// each wildcard with "x". The default and fixture patterns use only "**"
-// segments and "*" or "?" inside a segment.
 func samplePath(pattern string) string {
 	segments := strings.Split(pattern, "/")
 	for i, segment := range segments {

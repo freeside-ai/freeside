@@ -68,8 +68,6 @@ func TestExecRunnerSeparatesHostExitStatusFromCommandOutput(t *testing.T) {
 
 func TestExecRunnerTeesWholeOutputWhileKeepingABoundedTail(t *testing.T) {
 	t.Parallel()
-	// Past the tail buffer on each stream, so the tee must carry bytes the
-	// tail drops.
 	var full bytes.Buffer
 	output, err := (execRunner{}).Run(t.Context(), commandSpec{
 		Path:   "/bin/sh",
@@ -124,12 +122,6 @@ func TestGitFetchScrubsAmbientConfigurationAndAllowsOnlyHTTPS(t *testing.T) {
 	}
 }
 
-// TestGitFetchHandsTheTokenOnlyInAHeaderFile proves an authenticated
-// clone's one credential crossing: git gets the token only in the 0600
-// header file its GIT_CONFIG_GLOBAL names inside the credential
-// directory, never in argv or any environment entry, and the file is gone
-// once Fetch returns, whether the clone succeeded or failed. A failure
-// leaks the token into no error.
 func TestGitFetchHandsTheTokenOnlyInAHeaderFile(t *testing.T) {
 	t.Parallel()
 	basic := base64.StdEncoding.EncodeToString(
@@ -205,9 +197,6 @@ func TestGitFetchHandsTheTokenOnlyInAHeaderFile(t *testing.T) {
 	}
 }
 
-// TestNewRequiresAPrivateCredentialDirWithTokens proves an authenticated
-// builder can't start without a credential directory only its owner can
-// enter.
 func TestNewRequiresAPrivateCredentialDirWithTokens(t *testing.T) {
 	t.Parallel()
 	tokens := &projectImageTokenSource{token: testProjectImageToken()}

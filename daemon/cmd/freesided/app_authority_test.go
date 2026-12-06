@@ -18,10 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// openTestKeystore opens the keystore under an App authority writer lock it
-// releases at once, so a command the test runs next can take the lock itself.
-// The keystore keeps working: the lock gates opening the authority, not using
-// what was opened.
 func openTestKeystore(t *testing.T, stateDir, credentialsDir string) (*publish.Keystore, error) {
 	t.Helper()
 	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
@@ -32,8 +28,6 @@ func openTestKeystore(t *testing.T, stateDir, credentialsDir string) (*publish.K
 	return publish.NewKeystore(lock, credentialsDir)
 }
 
-// openTestAuthorityStore opens the installation authority store as
-// openTestKeystore opens the keystore.
 func openTestAuthorityStore(t *testing.T, stateDir string) (*publish.InstallationAuthorityStore, error) {
 	t.Helper()
 	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
@@ -44,8 +38,6 @@ func openTestAuthorityStore(t *testing.T, stateDir string) (*publish.Installatio
 	return publish.NewInstallationAuthorityStore(lock)
 }
 
-// holdAppAuthority takes the writer lock on stateDir as another process
-// would, for the rest of the test.
 func holdAppAuthority(t *testing.T, stateDir string) {
 	t.Helper()
 	lock, err := publish.AcquireAuthorityWriterLock(stateDir)

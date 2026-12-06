@@ -11,12 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
-// handoffRoleOrder is the observable behavior of every hand-kept list of
-// handoff roles: the order teardown and recovery's adoption reap act in,
-// which claims recovery marks attempted for each spec feature, and the name
-// sets the exported namespace functions return. Its golden is written
-// against the hand-kept lists and must not change when they move to one
-// table.
 type handoffRoleOrder struct {
 	Teardown             []string                 `json:"teardown"`
 	RecoveryAdoptionReap []string                 `json:"recovery_adoption_reap"`
@@ -70,9 +64,6 @@ func TestHandoffRoleOrder(t *testing.T) {
 	golden.Assert(t, "handoff-role-order", append(body, '\n'))
 }
 
-// handoffRoleTeardownDeletes runs teardown with every claim attempted and
-// every handoff object standing as this run's, and returns the deletes in
-// the order teardown issued them.
 func handoffRoleTeardownDeletes(t *testing.T) []string {
 	t.Helper()
 	fx := newRecoveryFixture(t)
@@ -101,11 +92,6 @@ func handoffRoleTeardownDeletes(t *testing.T) []string {
 	return deletes
 }
 
-// handoffRoleAdoptionReaps runs recovery's adoption on a writer-complete
-// record with every reapable container standing as this run's, and returns
-// the container deletes up to the first create, which is where adoption
-// starts rerunning roles. The agent stays absent: a standing writer
-// contradicts the completion claim and refuses adoption before the reaps.
 func handoffRoleAdoptionReaps(t *testing.T) []string {
 	t.Helper()
 	fx := newRecoveryFixture(t)
@@ -120,8 +106,6 @@ func handoffRoleAdoptionReaps(t *testing.T) []string {
 	delete(fx.rt.ctrs, names.Agent)
 	fx.rt.mu.Unlock()
 	start := fx.rt.callCount()
-	// The outcome is not the subject here; only the reaps before the first
-	// rerun are.
 	_, _ = fx.recover(t, hs.RunID, hs)
 	reaps := handoffRoleDeletes(fx, hs.RunID, start, "create-container ")
 	if len(reaps) != 16 {
@@ -130,11 +114,6 @@ func handoffRoleAdoptionReaps(t *testing.T) []string {
 	return reaps
 }
 
-// handoffRoleCanceledRecoveryDeletes runs recovery on a cancellation-
-// requested record with every handoff object standing as this run's.
-// Recovery returns before acting, so its deferred teardown deletes exactly
-// the claims it marked attempted. Objects it did not mark survive and fail
-// recovery's token audit; that error is expected and not the subject.
 func handoffRoleCanceledRecoveryDeletes(t *testing.T, enable func(*HandoffSpec)) []string {
 	t.Helper()
 	fx := newRecoveryFixture(t)
@@ -154,9 +133,6 @@ func handoffRoleCanceledRecoveryDeletes(t *testing.T, enable func(*HandoffSpec))
 	return handoffRoleDeletes(fx, hs.RunID, start, "")
 }
 
-// standEveryHandoffObject places every object a handoff may create in the
-// fake runtime, labeled as this run's, so a delete list shows exactly which
-// names a path acts on.
 func standEveryHandoffObject(t *testing.T, fx *recoveryFixture, runID string, names handoffNames) {
 	t.Helper()
 	ctx := context.Background()
@@ -187,9 +163,6 @@ func standEveryHandoffObject(t *testing.T, fx *recoveryFixture, runID string, na
 	}
 }
 
-// handoffRoleDeletes returns the runtime deletes recorded since start, each
-// as its kind and role, stopping at the first call that begins with stop
-// when stop is set.
 func handoffRoleDeletes(fx *recoveryFixture, runID string, start int, stop string) []string {
 	fx.rt.mu.Lock()
 	defer fx.rt.mu.Unlock()

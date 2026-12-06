@@ -196,12 +196,6 @@ func reviewSourceKnownDivergences() []contract.KnownDivergence {
 
 var _ contract.ReviewSourceHarness = (*reviewSourceContractHarness)(nil)
 
-// TestClaudeReviewLaunchesUnderAReadCredential: a request admitted under an
-// identity the source was not composed with launches end to end on the
-// credential read for it (#1981). The host snapshot is gone, so only the read
-// body can reach the snapshot volume; the binding records that body's digest
-// and the request's identity, and the host stage holding the plaintext is
-// wiped once the launch starts.
 func TestClaudeReviewLaunchesUnderAReadCredential(t *testing.T) {
 	t.Parallel()
 	read := []byte("sk-ant-oat01-" + "readFromTheEnrollmentVolume0123456789")

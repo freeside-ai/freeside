@@ -55,9 +55,6 @@ func newActiveResolver(
 	)
 }
 
-// TestInstallationResolverPublicRegistrationMatchesOwner proves one public
-// registration may carry several installations and resolution selects by the
-// canonical installation account rather than by registration owner.
 func TestInstallationResolverPublicRegistrationMatchesOwner(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -100,10 +97,6 @@ func TestInstallationResolverPublicRegistrationMatchesOwner(t *testing.T) {
 	}
 }
 
-// TestInstallationResolverSurvivesFinderArtifact drives the repaired defect at
-// its harm site (#284). Resolution reads the complete registration set, so a
-// keystore enumeration that failed on the .DS_Store an operating system writes
-// into any directory a human displays denied credentials for every owner.
 func TestInstallationResolverSurvivesFinderArtifact(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -127,8 +120,6 @@ func TestInstallationResolverSurvivesFinderArtifact(t *testing.T) {
 	}
 }
 
-// TestInstallationResolverUnknownOwnerFailsClosed proves the resolver never
-// falls back to an unrelated installation when no account matches.
 func TestInstallationResolverUnknownOwnerFailsClosed(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -144,8 +135,6 @@ func TestInstallationResolverUnknownOwnerFailsClosed(t *testing.T) {
 	}
 }
 
-// TestInstallationResolverRejectsPrivateOwnerMismatch covers the
-// returned-object boundary and its auditable, non-reflective error carrier.
 func TestInstallationResolverRejectsPrivateOwnerMismatch(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -173,9 +162,6 @@ func TestInstallationResolverRejectsPrivateOwnerMismatch(t *testing.T) {
 	}
 }
 
-// TestInstallationResolverRejectsUnknownRegistrationIdentity proves an
-// installation returned under a different App ID is not adopted by the only
-// locally known registration.
 func TestInstallationResolverRejectsUnknownRegistrationIdentity(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -191,10 +177,6 @@ func TestInstallationResolverRejectsUnknownRegistrationIdentity(t *testing.T) {
 	}
 }
 
-// TestInstallationResolverRejectsBroadRepositorySelection proves the
-// pre-token gate accepts only a selected-repositories installation. Missing,
-// all-repositories, and unknown modes fail as the same closed, auditable
-// returned-object class without reflecting the observed value.
 func TestInstallationResolverRejectsBroadRepositorySelection(t *testing.T) {
 	t.Parallel()
 	for _, selection := range []string{"", "all", "future-mode"} {
@@ -224,9 +206,6 @@ func TestInstallationResolverRejectsBroadRepositorySelection(t *testing.T) {
 	}
 }
 
-// TestInstallationResolverRejectsAmbiguousRegistrations proves a repository
-// owner installed under two locally known public registrations is never chosen
-// by registration order.
 func TestInstallationResolverRejectsAmbiguousRegistrations(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)

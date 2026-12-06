@@ -117,7 +117,6 @@ func TestRecordRegistryBuildLifecycle(t *testing.T) {
 	db1 := filepath.Join(lockDir, "db1.db")
 	db2 := filepath.Join(lockDir, "db2.db")
 
-	// Reuse build with no record writes nothing and succeeds.
 	if err := recordRegistryBuild(lockDir, port, "legacy-owner", db1, false); err != nil {
 		t.Fatalf("reuse without record: %v", err)
 	}
@@ -125,15 +124,12 @@ func TestRecordRegistryBuildLifecycle(t *testing.T) {
 		t.Fatalf("reuse without record created a record file (stat err = %v)", err)
 	}
 
-	// Starting build writes a fresh record.
 	if err := recordRegistryBuild(lockDir, port, "owner-1", db1, true); err != nil {
 		t.Fatalf("starting build: %v", err)
 	}
-	// Repeated build from db1 does not duplicate.
 	if err := recordRegistryBuild(lockDir, port, "owner-1", db1, false); err != nil {
 		t.Fatalf("repeated build: %v", err)
 	}
-	// Second database's reuse build appends once.
 	if err := recordRegistryBuild(lockDir, port, "owner-1", db2, false); err != nil {
 		t.Fatalf("second db reuse: %v", err)
 	}
@@ -145,8 +141,6 @@ func TestRecordRegistryBuildLifecycle(t *testing.T) {
 		t.Fatalf("record = %+v, want owner-1 with [%s %s]", rec, db1, db2)
 	}
 
-	// Reuse build on a registry whose owner differs from the record writes
-	// nothing and leaves the record untouched.
 	db3 := filepath.Join(lockDir, "db3.db")
 	if err := recordRegistryBuild(lockDir, port, "other-owner", db3, false); err != nil {
 		t.Fatalf("reuse with different owner: %v", err)
@@ -159,7 +153,6 @@ func TestRecordRegistryBuildLifecycle(t *testing.T) {
 		t.Fatalf("mismatched reuse mutated record to %+v", rec)
 	}
 
-	// Starting build replaces a stale record naming an earlier owner.
 	if err := recordRegistryBuild(lockDir, port, "owner-2", db3, true); err != nil {
 		t.Fatalf("replacement starting build: %v", err)
 	}
@@ -171,7 +164,6 @@ func TestRecordRegistryBuildLifecycle(t *testing.T) {
 		t.Fatalf("replaced record = %+v, want owner-2 with [%s]", rec, db3)
 	}
 
-	// Reuse build with an undecodable record fails.
 	if err := os.WriteFile(registryBuildRecordPath(lockDir, port), []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -179,10 +171,6 @@ func TestRecordRegistryBuildLifecycle(t *testing.T) {
 		t.Fatal("reuse build with corrupt record succeeded")
 	}
 
-	// Starting build fails when the record cannot be written. A regular file
-	// as the lock directory fails the write for every user; a read-only
-	// directory would not stop root, and the project-image room runs this
-	// package's tests as root (#3835).
 	notADirectory := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(notADirectory, nil, 0o600); err != nil {
 		t.Fatal(err)

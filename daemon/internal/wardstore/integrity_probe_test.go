@@ -19,14 +19,11 @@ func probeDigest(seed string) domain.Digest {
 	return domain.Digest(contentaddr.Sum([]byte(seed)))
 }
 
-// probeRig is a store with enrollments and a probe whose observations are
-// test-owned. The clock is the probe's injected clock; the test advances it.
 type probeRig struct {
-	t        *testing.T
-	st       *store.Store
-	adapters *wardstore.Adapters
-	clock    time.Time
-	// setupToken and codex answer an observation by store locator.
+	t          *testing.T
+	st         *store.Store
+	adapters   *wardstore.Adapters
+	clock      time.Time
 	setupToken map[string]func() (ward.SetupTokenIntegrity, error)
 	codex      map[string]func() (ward.CodexStoreIntegrity, error)
 	observed   []string
@@ -81,8 +78,6 @@ func (r *probeRig) run() map[domain.ClientEnrollmentID]wardstore.IntegrityProbeR
 	return byEnrollment
 }
 
-// enrollClaude records a Claude setup-token enrollment whose generation one
-// carries recorded as its store digest.
 func (r *probeRig) enrollClaude(id domain.AuthIdentityID, recorded domain.Digest) domain.ClientEnrollmentID {
 	r.t.Helper()
 	identity, bootstrap := claudeEnrollmentFixture(id, "acct-"+string(id))
@@ -94,8 +89,6 @@ func (r *probeRig) enrollClaude(id domain.AuthIdentityID, recorded domain.Digest
 	return bootstrap.Enrollment.ID
 }
 
-// enrollCodex records a Codex OAuth enrollment, the store the daemon
-// refreshes, whose generation one carries recorded as its store digest.
 func (r *probeRig) enrollCodex(id domain.AuthIdentityID, path string, recorded domain.Digest) domain.ClientEnrollmentID {
 	r.t.Helper()
 	enrollmentID := domain.ClientEnrollmentID(string(id) + "/codex_cli")
@@ -143,8 +136,6 @@ func (r *probeRig) bootstrap(identity domain.AuthIdentity, bootstrap ward.Enroll
 	}
 }
 
-// appendGeneration appends the enrollment's next generation under a mutation
-// lease taken and released at the given instant.
 func (r *probeRig) appendGeneration(
 	identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID, digest domain.Digest, at time.Time,
 ) error {
@@ -208,17 +199,11 @@ func sameFindings(got []domain.GenerationIntegrityMark, want ...domain.Credentia
 	return true
 }
 
-// TestIntegrityProbeLeavesIntactStoresUnmarked: a Claude generation recorded
-// under either digest convention (the token hash from auth add, the tree
-// digest from auth adopt) is intact when the store still matches it, and a
-// refreshed Codex store is not compared at all.
 func TestIntegrityProbeLeavesIntactStoresUnmarked(t *testing.T) {
 	r := newProbeRig(t)
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	added := r.enrollClaude("claude-added", tokenHash)
 	adopted := r.enrollClaude("claude-adopted", tree)
-	// A refresh rewrote this store, so its bytes no longer match generation
-	// one's digest.
 	refreshed := r.enrollCodex("codex-main", "/codex/auth.json", probeDigest("before the refresh"))
 	intact := func() (ward.SetupTokenIntegrity, error) {
 		return ward.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree}, nil
@@ -248,9 +233,6 @@ func TestIntegrityProbeLeavesIntactStoresUnmarked(t *testing.T) {
 	}
 }
 
-// TestIntegrityProbeMarksEachFinding: a short token marks truncation, a
-// changed token marks corruption, a cut-off auth.json marks truncation, and
-// a repeat pass keeps the first observation.
 func TestIntegrityProbeMarksEachFinding(t *testing.T) {
 	r := newProbeRig(t)
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
@@ -258,7 +240,6 @@ func TestIntegrityProbeMarksEachFinding(t *testing.T) {
 	changed := r.enrollClaude("claude-changed", tree)
 	cutOff := r.enrollCodex("codex-main", "/codex/auth.json", probeDigest("auth.json"))
 	r.setupToken["claude-short-auth"] = func() (ward.SetupTokenIntegrity, error) {
-		// The digest still matches, so the length verdict alone marks.
 		return ward.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree, Truncated: true}, nil
 	}
 	r.setupToken["claude-changed-auth"] = func() (ward.SetupTokenIntegrity, error) {
@@ -298,11 +279,6 @@ func TestIntegrityProbeMarksEachFinding(t *testing.T) {
 	}
 }
 
-// TestIntegrityProbeConfirmsCorruptionBeforeMarking: the observer's tree
-// digest moves when a tool fails inside it, and the proof still parses. A
-// corruption finding has to reproduce before it marks. One that does not is
-// dropped alone: a truncation both observations report still marks, and an
-// intact store costs one observation.
 func TestIntegrityProbeConfirmsCorruptionBeforeMarking(t *testing.T) {
 	type observation = func() (ward.SetupTokenIntegrity, error)
 	recorded := probeDigest("volume tree")
@@ -401,8 +377,6 @@ func TestIntegrityProbeConfirmsCorruptionBeforeMarking(t *testing.T) {
 			if result.CorruptionChecked != (tc.skipped == "" && !tc.unconfirmed) {
 				t.Errorf("corruption checked = %t on %+v", result.CorruptionChecked, result)
 			}
-			// The store lists a generation's marks by finding, the pass in
-			// the order it recorded them.
 			stored, want := findingsOf(r.marks(id, 1)), slices.Clone(tc.marks)
 			slices.Sort(stored)
 			slices.Sort(want)
@@ -413,8 +387,6 @@ func TestIntegrityProbeConfirmsCorruptionBeforeMarking(t *testing.T) {
 	}
 }
 
-// TestIntegrityProbeMarksBothFindingsOnOneGeneration: a store that is both
-// short and changed carries both marks.
 func TestIntegrityProbeMarksBothFindingsOnOneGeneration(t *testing.T) {
 	r := newProbeRig(t)
 	id := r.enrollClaude("claude-main", probeDigest("token bytes"))
@@ -424,17 +396,12 @@ func TestIntegrityProbeMarksBothFindingsOnOneGeneration(t *testing.T) {
 		}, nil
 	}
 	r.run()
-	// The store lists marks in finding order.
 	if marks := r.marks(id, 1); !sameFindings(marks,
 		domain.CredentialIntegrityCorruption, domain.CredentialIntegrityTruncation) {
 		t.Errorf("marks = %+v, want corruption and truncation", marks)
 	}
 }
 
-// TestIntegrityProbeNeverMarksAnUnobservedStore covers every way a pass can
-// fall short of a finished observation. Each is a skip with a fixed reason
-// and no mark, even though the observation it could not finish would have
-// reported damage.
 func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 	damaged := func() (ward.SetupTokenIntegrity, error) {
 		return ward.SetupTokenIntegrity{
@@ -489,7 +456,6 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 			t.Errorf("result = %+v after %d observations, want a mutation_lease_live skip and no read",
 				result, len(r.observed))
 		}
-		// The probe neither took over nor disturbed the mutator's lease.
 		current, err := r.adapters.Leaser.Get(ctx, identity)
 		if err != nil || current.Holder != lease.Holder || current.Fence != lease.Fence || !current.HeldAt(r.clock) {
 			t.Errorf("mutation lease after the pass = %+v, %v; want the mutator's own", current, err)
@@ -518,9 +484,6 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollClaude(identity, recorded)
 		r.setupToken[volume] = func() (ward.SetupTokenIntegrity, error) {
-			// A writer whose clock runs ahead of the probe's sees the hold
-			// as over and appends, while the probe's clock still shows it
-			// live.
 			ahead := r.clock.Add(2 * wardstore.DefaultIntegrityProbeHold)
 			if err := r.appendGeneration(identity, id, probeDigest("re-enrolled"), ahead); err != nil {
 				t.Fatal(err)
@@ -556,9 +519,6 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 	})
 }
 
-// TestIntegrityProbeReadsOnlyUnderTheReadHold: while a store is observed its
-// identity's read hold is live, so no mutation can start; once the pass ends
-// the hold is released; and the probe never holds the mutation lease.
 func TestIntegrityProbeReadsOnlyUnderTheReadHold(t *testing.T) {
 	r := newProbeRig(t)
 	const identity = domain.AuthIdentityID("claude-main")
@@ -574,7 +534,6 @@ func TestIntegrityProbeReadsOnlyUnderTheReadHold(t *testing.T) {
 		if err := acquireMutation(); !errors.As(err, &held) {
 			t.Errorf("a mutation started during the observation: %v", err)
 		}
-		// The only lease row is the released enrollment lease.
 		if lease, err := r.adapters.Leaser.Get(ctx, identity); err != nil || lease.HeldAt(r.clock) {
 			t.Errorf("mutation lease during the observation = %+v, %v; want none live", lease, err)
 		}
@@ -589,9 +548,6 @@ func TestIntegrityProbeReadsOnlyUnderTheReadHold(t *testing.T) {
 	}
 }
 
-// TestIntegrityProbeSkipsAnEnrollmentWithNoGeneration: an enrollment that
-// never appended a generation has no store, so it is neither observed nor
-// reported.
 func TestIntegrityProbeSkipsAnEnrollmentWithNoGeneration(t *testing.T) {
 	r := newProbeRig(t)
 	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-claude-main")
@@ -608,17 +564,12 @@ func TestIntegrityProbeSkipsAnEnrollmentWithNoGeneration(t *testing.T) {
 	}
 }
 
-// TestIntegrityProbeCancelsAnObserverThatOutlivesTheHold: the observation's
-// context ends with the hold window, so an observer that hangs is cancelled
-// instead of reading a store nothing holds, and the store is not marked.
 func TestIntegrityProbeCancelsAnObserverThatOutlivesTheHold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollClaude("claude-main", probeDigest("token bytes"))
 		probe := r.probe()
 		probe.HoldDuration = 30 * time.Second
-		// The bubble's clock starts before the fixture's lease history, so
-		// the probe's clock is the fixture instant plus bubble time elapsed.
 		start := time.Now()
 		probe.Now = func() time.Time { return r.clock.Add(time.Since(start)) }
 		probe.ObserveSetupToken = func(ctx context.Context, _ string) (ward.SetupTokenIntegrity, error) {
@@ -656,9 +607,6 @@ func TestIntegrityProbeRequiresItsDependencies(t *testing.T) {
 	}
 }
 
-// TestIntegrityProbeChecksAntigravitySignIn: an Antigravity enrollment is
-// checked through the sign-in hook alone, under the read hold, and never
-// marked; with no hook it is skipped.
 func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 	const (
 		identity = domain.AuthIdentityID("agy-main")
@@ -733,8 +681,6 @@ func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 		})
 	}
 
-	// A sign-in in flight holds the identity's mutation lease, so the pass
-	// takes no read hold and never runs the CLI against a home being written.
 	t.Run("live sign-in lease", func(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollAntigravity(identity, volume)

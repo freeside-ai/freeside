@@ -13,7 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// reviewRoundMetricsRepo returns a checkout with a base commit and one head.
 func reviewRoundMetricsRepo(t *testing.T) (repo, baseSHA, headSHA string) {
 	t.Helper()
 	repo = t.TempDir()
@@ -48,7 +47,6 @@ func TestReviewRoundDiffMetricsFirstRoundAndRetry(t *testing.T) {
 		t.Fatalf("first round metrics = %#v, want both pairs %#v", metrics, want)
 	}
 
-	// A head the checkout cannot resolve is a deterministic refusal: a gap.
 	absent := record
 	absent.HeadSHA = strings.Repeat("0", 40)
 	if metrics, err := workflow.reviewRoundDiffMetrics(
@@ -57,8 +55,6 @@ func TestReviewRoundDiffMetricsFirstRoundAndRetry(t *testing.T) {
 		t.Fatalf("unresolvable head = %#v, %v; want a gap", metrics, err)
 	}
 
-	// Metrics are never backfilled, so a failure a retry can clear must stop
-	// the pass before the record is written instead of becoming a gap.
 	unwritable := &productionPublicationWorkflow{
 		store: st, workDir: filepath.Join(t.TempDir(), "missing"),
 	}
@@ -90,7 +86,6 @@ func TestDiffStatsSincePreviousRound(t *testing.T) {
 		}}
 	}
 
-	// A round on an unchanged head counts an empty round pair directly.
 	same, err := workflow.diffStatsSincePreviousRound(
 		t.Context(), task, productionBinding{}, repo,
 		domain.ReviewRecord{Round: 1, BaseSHA: baseSHA, HeadSHA: headSHA}, record)
@@ -100,8 +95,6 @@ func TestDiffStatsSincePreviousRound(t *testing.T) {
 
 	previous := domain.ReviewRecord{Round: 1, BaseSHA: baseSHA, HeadSHA: otherHead}
 	for name, binding := range map[string]productionBinding{
-		// An operator-feedback successor changes the head without a
-		// remediation input.
 		"no remediation":            {},
 		"remediation of other head": remediated(baseSHA, strings.Repeat("b", 40)),
 		"remediation on other base": remediated(strings.Repeat("c", 40), otherHead),

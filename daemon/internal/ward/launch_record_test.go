@@ -10,10 +10,6 @@ import (
 	"testing"
 )
 
-// The fixtures are real Apple container 1.1.0 boot logs. The memory-limit one
-// ran `tail /dev/zero` under --cpus 2 --memory 256M; the SIGKILL one was
-// killed from the host with `container kill --signal KILL`. Both exited 137,
-// so only the kernel's memcg report tells them apart.
 func readBootLogFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	body, err := os.ReadFile("testdata/" + name) //nolint:gosec // fixed testdata names
@@ -29,8 +25,6 @@ func TestBootLogNamesAMemoryLimitKillInTheContainersOwnCgroup(t *testing.T) {
 	if !bootLogReportsMemoryLimitKill(killed, "memory-limit-fixture") {
 		t.Fatal("the real memory-limit kill was not recognized")
 	}
-	// The report names the cgroup exactly: another container's id, or one
-	// that merely shares a prefix, does not match.
 	for _, id := range []string{"sigkill-fixture", "memory-limit", "memory-limit-fixture-2"} {
 		if bootLogReportsMemoryLimitKill(killed, id) {
 			t.Fatalf("a kill in /container/memory-limit-fixture matched %q", id)

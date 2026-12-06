@@ -36,8 +36,6 @@ func testRegistrationTarget() publish.RegistrationTarget {
 	}
 }
 
-// conversionServer serves the recorded manifest-conversion fixture and
-// captures the request path.
 func conversionServer(t *testing.T, gotPath *string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,9 +60,6 @@ func conversionServer(t *testing.T, gotPath *string) *httptest.Server {
 	})))
 }
 
-// TestExchangeCodeVerifiesVisibility proves a relayed code cannot substitute a
-// public App for the private work-account posture or vice versa. A public
-// observation is also bound back to the converted numeric App ID.
 func TestExchangeCodeVerifiesVisibility(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -222,8 +217,6 @@ func TestExchangeCodeVerifiesVisibility(t *testing.T) {
 	}
 }
 
-// TestManifestForm pins both owner endpoint forms and their topology-derived
-// visibility, while proving caller-supplied authority fields are overwritten.
 func TestManifestForm(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -305,8 +298,6 @@ func TestManifestForm(t *testing.T) {
 	}
 }
 
-// TestGeneratedAppName pins the 34-character cap, the truncation precedence
-// (prefix, then owner, then operator), and the increasing collision sequence.
 func TestGeneratedAppName(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -341,9 +332,6 @@ func TestGeneratedAppName(t *testing.T) {
 	}
 }
 
-// TestGeneratedAppNameBoundaries exhausts GitHub's login-length boundary over
-// both owner legs and several collision widths. It is a refute-first check for
-// truncation panics, over-cap names, and lost numeric retry suffixes.
 func TestGeneratedAppNameBoundaries(t *testing.T) {
 	t.Parallel()
 	for operatorLength := 1; operatorLength <= 39; operatorLength++ {
@@ -373,9 +361,6 @@ func TestGeneratedAppNameBoundaries(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeFixture drives the conversion exchange against the
-// recorded fixture (issue #80 acceptance 1): the credentials decode,
-// the key parses, and the pem's only landing place is the keystore.
 func TestExchangeCodeFixture(t *testing.T) {
 	t.Parallel()
 	var gotPath string
@@ -407,7 +392,6 @@ func TestExchangeCodeFixture(t *testing.T) {
 		t.Error("conversion secrets do not match the fixture")
 	}
 
-	// The registration's key material is already in protected storage.
 	loaded, err := ks.LoadApp(creds.OwnerID)
 	if err != nil {
 		t.Fatalf("LoadApp after exchange: %v", err)
@@ -425,9 +409,6 @@ func TestExchangeCodeFixture(t *testing.T) {
 	}
 }
 
-// TestRegistrationRelay proves form production and conversion redemption do
-// not share browser or listener state. An organization owner can submit the
-// form elsewhere and relay the resulting one-time code to this daemon.
 func TestRegistrationRelay(t *testing.T) {
 	t.Parallel()
 	var gotPath string
@@ -456,9 +437,6 @@ func TestRegistrationRelay(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeRejectsOwnerMismatch keeps an App created through the wrong
-// personal or organization settings page from being stored under that
-// unexpected account.
 func TestExchangeCodeRejectsOwnerMismatch(t *testing.T) {
 	t.Parallel()
 	var gotPath string
@@ -484,10 +462,6 @@ func TestExchangeCodeRejectsOwnerMismatch(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeRejectsOwnerTypeMismatch binds a relayed conversion code to
-// the personal or organization endpoint that produced its manifest. Matching
-// owner login and numeric ID are insufficient because GitHub's namespaces and
-// the private-only organization posture carry different policy.
 func TestExchangeCodeRejectsOwnerTypeMismatch(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -545,8 +519,6 @@ func TestExchangeCodeRejectsOwnerTypeMismatch(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeRedactsReturnedOwner keeps an untrusted conversion response
-// from smuggling sensitive text into an error through its owner field.
 func TestExchangeCodeRedactsReturnedOwner(t *testing.T) {
 	t.Parallel()
 	const secret = "SECRET_RETURNED_OWNER_VALUE"
@@ -576,8 +548,6 @@ func TestExchangeCodeRedactsReturnedOwner(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeRejectsOwnerIDMismatch prevents a renamed or login-reused
-// account from being accepted as the expected registration owner.
 func TestExchangeCodeRejectsOwnerIDMismatch(t *testing.T) {
 	t.Parallel()
 	var gotPath string
@@ -603,8 +573,6 @@ func TestExchangeCodeRejectsOwnerIDMismatch(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeAPIError asserts a failed conversion surfaces as the
-// APIError carrier and writes nothing to the keystore.
 func TestExchangeCodeAPIError(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -624,14 +592,9 @@ func TestExchangeCodeAPIError(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeTransportErrorRedactsCode asserts a transport
-// failure never renders the manifest code: an unconsumed code is
-// credential-equivalent (it exchanges for the App key), and Go wraps
-// transport errors in *url.Error, which carries the full request URL.
 func TestExchangeCodeTransportErrorRedactsCode(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
-	// A closed port: the connect fails before any request leaves.
 	r := publish.NewRegistrar(ks, &http.Client{Timeout: time.Second}, "http://127.0.0.1:1", "https://github.example")
 	_, err := r.ExchangeCode(context.Background(), "SECRETMANIFESTCODE123", testRegistrationTarget())
 	if err == nil {
@@ -642,10 +605,6 @@ func TestExchangeCodeTransportErrorRedactsCode(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeRefusesRedirect asserts a 3xx from the conversion
-// endpoint is never followed: following it would send the code-bearing
-// URL as the Referer to the redirect target. The 3xx surfaces as the
-// redacted APIError.
 func TestExchangeCodeRefusesRedirect(t *testing.T) {
 	t.Parallel()
 	var targetHits int
@@ -671,10 +630,6 @@ func TestExchangeCodeRefusesRedirect(t *testing.T) {
 	}
 }
 
-// fetchRedirectURL plays the browser far enough to learn this
-// attempt's callback: it fetches the form page and extracts the
-// manifest's redirect_url, exactly what GitHub would receive and
-// redirect to.
 func fetchRedirectURL(t *testing.T, formURL string) string {
 	t.Helper()
 	resp, err := http.Get(formURL) //nolint:gosec // scripted test browser fetching the local one-shot page
@@ -700,10 +655,6 @@ func fetchRedirectURL(t *testing.T, formURL string) string {
 	return m.RedirectURL
 }
 
-// TestExchangeCodeRejectsMissingAppID covers the conversion's
-// returned-object boundary: a valid PEM with no app id must not
-// overwrite the keystore, since issuer-0 credentials would replace
-// working ones and fail every later mint.
 func TestExchangeCodeRejectsMissingAppID(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -731,8 +682,6 @@ func TestExchangeCodeRejectsMissingAppID(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeRejectsMissingCanonicalMetadata keeps an incomplete
-// returned App identity from becoming the owner-keyed registration record.
 func TestExchangeCodeRejectsMissingCanonicalMetadata(t *testing.T) {
 	t.Parallel()
 	for _, field := range []string{"name", "slug"} {
@@ -764,21 +713,14 @@ func TestExchangeCodeRejectsMissingCanonicalMetadata(t *testing.T) {
 	}
 }
 
-// TestExchangeCodeRejectsPermissionMismatch verifies the converted App
-// reports exactly the pinned manifest permissions before its one-time
-// credentials can replace the keystore.
 func TestExchangeCodeRejectsPermissionMismatch(t *testing.T) {
 	t.Parallel()
 	for name, permissions := range map[string]map[string]string{
 		"metadata only": {"metadata": "read"},
-		// A conversion that withheld workflows:write could never publish
-		// under an advisory profile (plan §5.5), so it is refused too.
 		"no workflows": {
 			"actions": "write", "administration": "read", "contents": "write", "environments": "read",
 			"pull_requests": "write", "metadata": "read", "issues": "write",
 		},
-		// The set an App registered before #3598 holds: without
-		// actions:write it could never rerun a required check.
 		"actions read": {
 			"actions": "read", "administration": "read", "contents": "write", "environments": "read",
 			"pull_requests": "write", "metadata": "read", "issues": "write", "workflows": "write",
@@ -813,10 +755,6 @@ func TestExchangeCodeRejectsPermissionMismatch(t *testing.T) {
 	}
 }
 
-// TestRegisterOrchestration runs the whole local flow with a scripted
-// "browser": fetch the form page, then follow GitHub's redirect to the
-// per-attempt callback with the temporary code. A request to a wrong
-// callback path first must be ignored, not abort the flow.
 func TestRegisterOrchestration(t *testing.T) {
 	t.Parallel()
 	var gotPath string
@@ -839,10 +777,6 @@ func TestRegisterOrchestration(t *testing.T) {
 				if redirect == "" {
 					return errors.New("no redirect URL")
 				}
-				// An unrelated local request must learn nothing and
-				// change nothing: the root discloses no manifest (and
-				// so no callback nonce), and a guessed callback path
-				// is ignored rather than injecting a code.
 				for _, probe := range []string{"/", "/callback/0000?code=EVIL"} {
 					resp, err := http.Get("http://" + l.Addr().String() + probe)
 					if err != nil {
@@ -853,7 +787,6 @@ func TestRegisterOrchestration(t *testing.T) {
 						t.Errorf("probe %s = %d, want 404", probe, resp.StatusCode)
 					}
 				}
-				// GitHub's post-approval redirect:
 				resp, err := http.Get(redirect + "?code=CODE123")
 				if err != nil {
 					return err
@@ -896,10 +829,6 @@ func (l *addrOnlyListener) Accept() (net.Conn, error) { return nil, errors.New("
 func (l *addrOnlyListener) Close() error              { return nil }
 func (l *addrOnlyListener) Addr() net.Addr            { return l.addr }
 
-// TestRegisterRejectsNonLoopbackListener keeps the manifest and its
-// callback nonce off wildcard and externally reachable listeners. A
-// successful bind is not enough; the advertised callback must be an
-// explicit loopback address.
 func TestRegisterRejectsNonLoopbackListener(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -920,9 +849,7 @@ func TestRegisterRejectsNonLoopbackListener(t *testing.T) {
 	}
 }
 
-// TestRegisterDenied covers the cancelled flow: a redirect without a
-// code must not reach the conversion API.
-func TestRegisterDenied(t *testing.T) {
+func TestRegisterWithoutCodeIsDeniedBeforeConversion(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
 	r := publish.NewRegistrar(ks, http.DefaultClient, "http://unreachable.invalid", "https://github.example")

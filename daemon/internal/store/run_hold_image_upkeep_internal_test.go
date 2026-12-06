@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestRunHoldImageUpkeepRoundTripsAndFailsClosed: each image_upkeep_pending
-// arm reads back exactly, and a row whose upkeep columns the contract cannot
-// express fails the read instead of dropping the fact.
 func TestRunHoldImageUpkeepRoundTripsAndFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

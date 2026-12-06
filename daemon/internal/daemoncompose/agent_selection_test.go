@@ -37,10 +37,6 @@ func (v conformanceVolumes) AuthStoreVolume(context.Context, domain.AuthIdentity
 	return string(v), nil
 }
 
-// TestAdapterProofPastItsBudgetSaysSo pins #3337: a proof the 3-minute
-// budget ends says so, names the budget to the runtime calls it kills, and
-// keeps the gate's error in the chain; a failure before the budget ends reads
-// as it did.
 func TestAdapterProofPastItsBudgetSaysSo(t *testing.T) {
 	t.Parallel()
 	input := claude.ConformanceInput{
@@ -74,7 +70,6 @@ func TestAdapterProofPastItsBudgetSaysSo(t *testing.T) {
 			if !adapterProofOverran(err) || errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("error %v is not an overrun with the deadline kept out of its chain", err)
 			}
-			// A release that did not land fails the pass as itself.
 			if joined := errors.Join(err, errors.New("release the reservation")); adapterProofOverran(joined) {
 				t.Fatalf("error %v reads as an overrun alone", joined)
 			}
@@ -131,7 +126,6 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 			if runErr == nil {
 				t.Fatal("incomplete run passed")
 			}
-			// Only the timeout is an overrun the daemon retries.
 			err := proveAdapterOnCandidates(t.Context(), st, []engine.RoleAgent{{Adapter: adapter}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return observed, runErr })
 			if overran := kind == "timeout"; adapterProofOverran(err) != overran || (!overran && err != nil) {
 				t.Fatalf("proof = %v, want an overrun only for a timeout", err)
@@ -168,11 +162,6 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 	}
 }
 
-// TestAdapterProofRetriesOnlyAnOverrunEverywhere pins #3574: a proof that
-// ran out its budget on every subscription records its failure and returns
-// an overrun for the daemon to retry; one that also failed on its merits on
-// any subscription records its failure and returns nil, since no retry would
-// change it.
 func TestAdapterProofRetriesOnlyAnOverrunEverywhere(t *testing.T) {
 	t.Parallel()
 	adapter, err := agentbaseline.ClaudeWardAdapter()
@@ -226,13 +215,8 @@ func TestAdapterProofRetriesOnlyAnOverrunEverywhere(t *testing.T) {
 	}
 }
 
-// noRecheck passes every candidate's launch-time recheck: these candidates
-// are not in the store.
 func noRecheck(engine.RoleAgent) error { return nil }
 
-// TestAdapterProofSkipsAnExpiringCredential: a subscription whose observable
-// expiry falls inside the proof's budget is not launched. The proof goes to
-// the next subscription, or records nothing when there is none.
 func TestAdapterProofSkipsAnExpiringCredential(t *testing.T) {
 	t.Parallel()
 	adapter, err := agentbaseline.ClaudeWardAdapter()
@@ -278,9 +262,6 @@ func TestAdapterProofSkipsAnExpiringCredential(t *testing.T) {
 	}
 }
 
-// TestAdapterRecoveryPendingStopsTheProof: a proof whose cleanup is still
-// pending records its failure and returns at once, so recovery runs before
-// any other subscription launches a proof.
 func TestAdapterRecoveryPendingStopsTheProof(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -317,8 +298,6 @@ func TestAdapterRecoveryPendingStopsTheProof(t *testing.T) {
 	}
 }
 
-// These fixtures test admission, not a real harness. Their proof is explicit
-// so changing an adapter declaration cannot silently grow fixture coverage.
 func recordTestClaudeAdapterConformance(ctx context.Context, st *store.Store, at time.Time) error {
 	return RecordObservedAdapterConformance(ctx, st, testObservedClaudeCapabilities(), nil, at)
 }
@@ -362,7 +341,6 @@ func TestRecordObservedAdapterConformance(t *testing.T) {
 		if err := domain.ValidateAdapterLaunchCoverage(record, adapter.Digest, implementation); !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
 			t.Fatalf("writer coverage = %v", err)
 		}
-		// Even a canceled pass must append a newer failed generation.
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if err := RecordObservedAdapterConformance(ctx, st, testObservedClaudeCapabilities(), context.DeadlineExceeded, provedAt); err != nil {

@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// seedManualSubmissionTarget stores the project and specification artifact a
-// manual submission binds to, and returns a lineless record for them.
 func seedManualSubmissionTarget(t *testing.T, ctx context.Context, st *Store) domain.ManualSubmission {
 	t.Helper()
 	digest := domain.Digest("sha256:" + strings.Repeat("ab", 32))
@@ -67,8 +65,6 @@ func readManualSubmission(t *testing.T, ctx context.Context, st *Store, identity
 	return s, err
 }
 
-// TestManualSubmissionLinesRoundTrip: a request with lines stores them and a
-// lineless one stores NULL. Another request under the identity conflicts.
 func TestManualSubmissionLinesRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -111,9 +107,6 @@ func TestManualSubmissionLinesRoundTrip(t *testing.T) {
 	}
 }
 
-// TestManualSubmissionLinesOutOfFormFailClosed: the read re-runs the record's
-// validation, so an edited column is an inconsistent row, not a set of lines
-// admission would bind to. A task that names the submission fails with it.
 func TestManualSubmissionLinesOutOfFormFailClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

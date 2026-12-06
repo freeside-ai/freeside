@@ -122,7 +122,7 @@ func TestTaskCancellationDuringRecoveryDoesNotRepeatStaleIntent(t *testing.T) {
 		if err := launch(ctx); err == nil {
 			t.Fatal("fixture recovery did not fail")
 		}
-		return ErrTaskCancelled // The engine normalizes task-local cancellation.
+		return ErrTaskCancelled
 	})
 	if err := reconcileHeld(t, t.Context(), d); !errors.Is(err, ErrRecoveryRetryable) {
 		t.Fatalf("interrupted recovery = %v", err)
@@ -247,10 +247,6 @@ func TestCancelBoundedWaitDoesNotInventTermination(t *testing.T) {
 	})
 }
 
-// TestCancelLiveHandoffCommitsBeforeReturning: StageDriver.Cancel promises a
-// committed canceled result. A live handoff that unwinds canceled leaves the
-// intent phaseRunning, so Cancel recovers ward's closed journal before it
-// returns and the result is collectable at once.
 func TestCancelLiveHandoffCommitsBeforeReturning(t *testing.T) {
 	entered := make(chan struct{})
 	cancellationRecorded := false
@@ -293,9 +289,6 @@ func TestCancelLiveHandoffCommitsBeforeReturning(t *testing.T) {
 	}
 }
 
-// TestCloseKeepsLiveHandoffRunningForRecovery: daemon shutdown is not a
-// cancellation instruction. Close unwinds a live handoff but leaves its
-// intent phaseRunning, with no inline recovery, for the next process.
 func TestCloseKeepsLiveHandoffRunningForRecovery(t *testing.T) {
 	entered := make(chan struct{})
 	recoveryCalls := 0

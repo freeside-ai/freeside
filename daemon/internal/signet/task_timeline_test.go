@@ -92,8 +92,6 @@ func TestTaskTimelineSpecificationOnly(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		// An update drain held the run first; the changed cause ends it at
-		// the second hold's first instant.
 		if err := tx.RecordRunHold(ctx, domain.RunHoldObservation{
 			RunID: specification, Reason: domain.HoldUpdateDrain,
 			FirstObservedAt: at.Add(10 * time.Second), LastObservedAt: at.Add(40 * time.Second),
@@ -156,9 +154,6 @@ func TestTaskTimelineSpecificationOnly(t *testing.T) {
 	if len(run.Milestones) != 1 || run.Hold == nil || run.Hold.Reason != domain.HoldAttendedModeActive || len(run.Events) != 0 {
 		t.Fatalf("specification observations = %+v", run)
 	}
-	// The run timeline serves the hold history oldest first, ending with the
-	// current hold, and the task timeline serves the same history and clocks
-	// for the run at the same as_of (#3236).
 	runTimeline, err := f.service.GetRunTimeline(ctx, specification)
 	if err != nil {
 		t.Fatal(err)
@@ -173,8 +168,6 @@ func TestTaskTimelineSpecificationOnly(t *testing.T) {
 		!current.FirstObservedAt.Equal(hold.FirstObservedAt) || !current.LastObservedAt.Equal(hold.LastObservedAt) {
 		t.Fatalf("last hold span = %+v, want the current hold %+v", current, hold)
 	}
-	// Submitted and never started: the clocks count to as_of, none of it
-	// active.
 	if c := runTimeline.Clocks; c == nil || !c.StartedAt.Equal(at) || c.EndedAt != nil || c.ActiveSeconds != 0 ||
 		c.ElapsedSeconds != int64(runTimeline.AsOf.Sub(at)/time.Second) {
 		t.Fatalf("clocks = %+v at as_of %s", runTimeline.Clocks, runTimeline.AsOf)
@@ -203,8 +196,6 @@ func TestTaskTimelineSpecificationOnly(t *testing.T) {
 		t.Fatalf("HTTP timeline = %+v: %v", decoded, err)
 	}
 
-	// The task's triage record shows as one task-scoped event at its
-	// instant, with the record's outcome, tier, reason, and escalated bit.
 	reason := "Changes the API schema."
 	record := domain.TaskTriage{
 		TaskID: task.ID, Outcome: domain.TriageOutcomeAnswered, Tier: new(domain.TriageTierEscalated),
@@ -258,8 +249,6 @@ func TestTaskTimelineUnknownAndEmptyTask(t *testing.T) {
 	}
 }
 
-// TestTaskTimelineShowsStoredTaskLines: the timeline read reaches the
-// task's stored lines, so a router line shows with its provenance.
 func TestTaskTimelineShowsStoredTaskLines(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)
@@ -315,8 +304,6 @@ func TestTaskTimelineRejectsFutureTaskRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A raw connection models inconsistent restore metadata that the write
-	// boundary cannot produce. No run exists to catch it indirectly.
 	db, err := sql.Open("sqlite", f.dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -470,8 +457,6 @@ func TestTaskTimelineRejectsMissingApprovedImplementation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	// Both membership sources lose the implementation, but the approved
-	// attempt still records that it was submitted in the approval transaction.
 	for _, statement := range []string{
 		`DELETE FROM task_runs WHERE run_id = ?`,
 		`DELETE FROM runs WHERE id = ?`,
@@ -590,8 +575,6 @@ func TestTaskTimelineAuthenticatesOpenedPRWithoutCompletionMilestone(t *testing.
 			f.seedAuthIdentity(t)
 			runID := domain.RunID("task-opened-pr")
 			policy := f.seedPublishedRun(t, runID, "inv-task-opened-pr")
-			// This fixture can persist internally consistent PR records that
-			// disagree with the independently authenticated ready resource.
 			f.seedCompletionRecordsForPR(t, runID, policy, test.prNumber)
 			if test.milestone {
 				f.appendPublicationReady(t, runID)
@@ -628,11 +611,6 @@ func TestTaskTimelineAuthenticatesOpenedPRWithoutCompletionMilestone(t *testing.
 	}
 }
 
-// TestBootstrapTaskCarriesCurrentLinesInRoleOrder: the synced task carries
-// each role's current line in TaskLineRoles order, not the store's
-// alphabetical role order, and only the latest version of a changed role.
-// Each line goes out in its own encoding with no tree bound: a v1 line its
-// agent name, a v2 line its selection.
 func TestBootstrapTaskCarriesCurrentLinesInRoleOrder(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)

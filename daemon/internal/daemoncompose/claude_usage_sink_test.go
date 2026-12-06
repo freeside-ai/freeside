@@ -67,10 +67,6 @@ func TestUsageCollectorsForAddsAntigravityOnlyForAnUnattendedCLIHeldReviewer(t *
 	}
 }
 
-// TestClaudeUsageSinkCollectsAKeptCapture covers the production sink over the
-// real collector, coordinator, and store: a capture under the pool's
-// collector lands in its record, and a capture the collector drops (here one
-// with no get_usage answer) starts nothing and leaves the record.
 func TestClaudeUsageSinkCollectsAKeptCapture(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})

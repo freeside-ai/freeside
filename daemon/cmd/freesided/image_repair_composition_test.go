@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// The upkeep hold names the maintenance task while it exists and is not
-// cancelled, and a later repair refusal measured from the same image names
-// the same task and the refusal it was opened for. A refusal of another
-// class from that image names none: the repair task cannot resolve it.
 func TestPendingImageRepairTaskFollowsTheTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

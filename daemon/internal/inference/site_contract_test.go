@@ -21,9 +21,6 @@ func allSites() []inference.Site {
 	}
 }
 
-// The golden pins each site's contract digest, so an edit to a site's
-// instruction or a bump of its output contract shows up as a reviewed diff
-// here and never as a silent change to what calls are compared under.
 func TestSiteContractDigestsGolden(t *testing.T) {
 	type entry struct {
 		SiteID         string        `json:"site_id"`
@@ -48,8 +45,6 @@ func TestSiteContractDigestsGolden(t *testing.T) {
 	golden.Assert(t, "site_contracts", append(body, '\n'))
 }
 
-// The digest covers each part of the site contract and nothing a budget or a
-// deployment sets.
 func TestSiteContractDigestCoversTheContractOnly(t *testing.T) {
 	site := inference.ClassifierSite(inference.Budget{})
 	base := site.ContractDigest()
@@ -69,9 +64,6 @@ func TestSiteContractDigestCoversTheContractOnly(t *testing.T) {
 	}
 }
 
-// The largest output cap among the real sites is the drift auditor's today,
-// so a store opened at MaxSiteOutputBytes admits every site's whole output
-// as a sample.
 func TestMaxSiteOutputBytesIsTheLargestSiteCap(t *testing.T) {
 	if got := inference.MaxSiteOutputBytes(allSites()); got != domain.MaxDriftAuditBytes {
 		t.Fatalf("MaxSiteOutputBytes = %d, want the drift auditor's %d", got, domain.MaxDriftAuditBytes)

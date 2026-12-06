@@ -18,8 +18,7 @@ import (
 )
 
 const (
-	sourceTestIssue = "https://github.com/example/project/issues/82"
-	// The record a client-composed task saves, written by hand for a CLI task.
+	sourceTestIssue           = "https://github.com/example/project/issues/82"
 	declaredSourcePublication = `{"recipe":"freeside.client-publication/v2","source_issue":"` + sourceTestIssue +
 		`","commit_author":{"app_slug":"freeside-test","bot_user_id":12345}}`
 	undeclaredSourcePublication = `{"recipe":"freeside.client-publication/v2","commit_author":{"app_slug":"freeside-test","bot_user_id":12345}}`
@@ -28,9 +27,7 @@ const (
 
 type submissionSourceCase struct {
 	name, task, publication string
-	// wantIssue and wantOmitted are the accepted result; both empty means the
-	// submission is refused.
-	wantIssue, wantOmitted string
+	wantIssue, wantOmitted  string
 }
 
 func (tc submissionSourceCase) refused() bool { return tc.wantIssue == "" && tc.wantOmitted == "" }
@@ -64,8 +61,6 @@ func checkSourceRefusal(t *testing.T, err error) {
 	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "source_issue") {
 		t.Fatalf("error = %v, want a source reference refusal naming source_issue", err)
 	}
-	// The refusal is printed into the composition manifest, so it must not
-	// repeat the submitted source.
 	if strings.Contains(err.Error(), "example/project") {
 		t.Fatalf("refusal repeats submitted input: %v", err)
 	}
@@ -82,8 +77,6 @@ func TestSubmitCommandSourceReference(t *testing.T) {
 				DBPath: filepath.Join(root, "state.db"), SubmissionID: "source", ProjectID: "proj-source",
 				TaskPath: task, PolicyPath: policy, WorkUnitPath: declaredWorkUnit(t), PublicationPath: publication,
 			}
-			// A refusal must leave no store, so only an accepted case starts
-			// from the template.
 			if !tc.refused() {
 				seedTemplateStore(t, cfg.DBPath)
 			}
@@ -104,8 +97,6 @@ func TestSubmitCommandSourceReference(t *testing.T) {
 				t.Fatalf("result source = %q, omitted = %q; want %q, %q",
 					result.SourceIssue, result.SourceReferenceOmitted, tc.wantIssue, tc.wantOmitted)
 			}
-			// The saved record is the operator's file and nothing else: its
-			// digest, which joins the run identity, is the file's own.
 			var written engine.ProductionPublication
 			if err := json.Unmarshal([]byte(tc.publication), &written); err != nil {
 				t.Fatal(err)
@@ -136,9 +127,6 @@ func TestSubmitCommandSourceReference(t *testing.T) {
 	}
 }
 
-// TestSubmitCommandRefusesMixedPublicationForms pins the refusal for the
-// exit-run file: a literal title and body that also carry a recipe. The
-// operator sees which keys belong to which form, behind submit's own prefix.
 func TestSubmitCommandRefusesMixedPublicationForms(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -164,9 +152,6 @@ func TestSubmitCommandRefusesMixedPublicationForms(t *testing.T) {
 	}
 }
 
-// sourceApplyRequest is the request a CLI prepares for one task and
-// publication, with every digest and derived identity bound, so a refusal
-// exercises the source rule and not a binding error.
 func sourceApplyRequest(t *testing.T, tc submissionSourceCase) submitApplyRequest {
 	t.Helper()
 	req := egressApplyRequest(t, nil)
@@ -213,8 +198,6 @@ func assertNoSubmittedWork(t *testing.T, st *store.Store, req submitApplyRequest
 	}
 }
 
-// A CLI that predates the rule prepares a request the daemon must still
-// refuse: the check runs on both sides of the control socket.
 func TestSubmitApplySourceReference(t *testing.T) {
 	t.Parallel()
 	for _, tc := range submissionSourceCases() {
@@ -251,8 +234,6 @@ func refusedSourceCases() []submissionSourceCase {
 	return refused
 }
 
-// retainHistoricalSource saves the journal a CLI wrote before the rule
-// existed, for a submission the rule would now refuse as new.
 func retainHistoricalSource(t *testing.T, tc submissionSourceCase) (submitCommandConfig, submitApplyRequest) {
 	t.Helper()
 	req := sourceApplyRequest(t, tc)
@@ -294,8 +275,6 @@ func TestHistoricalSourceSubmissionStillReplays(t *testing.T) {
 				t.Fatal(err)
 			}
 			seedHistoricalManualSubmission(t, st, blobs, req)
-			// The stored record is unchanged, so the result says what it does:
-			// name the issue it declared, or none.
 			wantIssue, wantOmitted := req.Publication.SourceIssue, ""
 			if wantIssue == "" {
 				wantOmitted = sourceOmittedBeforeRule
@@ -318,8 +297,6 @@ func TestHistoricalSourceSubmissionStillReplays(t *testing.T) {
 	}
 }
 
-// A journal alone is not acceptance: one that never reached the database is
-// a new submission, and the rule refuses it without creating work.
 func TestRetainedSourceSubmissionDoesNotCreateWork(t *testing.T) {
 	t.Parallel()
 	for _, tc := range refusedSourceCases() {
@@ -383,8 +360,6 @@ func TestPreflightSourceReference(t *testing.T) {
 			if !errors.Is(err, errCompositionPreflight) || manifest.Status != compositionFailed || check.Status != compositionFailed {
 				t.Fatalf("preflight = %v, status %s, identity check %s; want a failed manifest", err, manifest.Status, check.Status)
 			}
-			// The operator reads the manifest, so the check carries the same
-			// message submit prints.
 			_, submitErr := submittedSourceReference([]byte(tc.task), mustDecodePublication(t, tc.publication))
 			if submitErr == nil || check.Evidence != submitErr.Error() {
 				t.Fatalf("identity check evidence = %q, want submit's refusal %v", check.Evidence, submitErr)
@@ -402,9 +377,6 @@ func mustDecodePublication(t *testing.T, body string) engine.ProductionPublicati
 	return publication
 }
 
-// `freesided preflight -submission-id` re-checks a finished session's
-// retained inputs. A session that submitted before the rule
-// must still resume, and only with the inputs its journal saved.
 func TestPreflightResumesRetainedSourceSubmission(t *testing.T) {
 	t.Parallel()
 	for _, tc := range refusedSourceCases() {
@@ -421,14 +393,12 @@ func TestPreflightResumesRetainedSourceSubmission(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// The authenticated rig names the database whose journal counts.
 			env.rig.Resources.DatabasePath = saved.DBPath
 			manifest, err := runSourcePreflight(t, args, env)
 			if check := sourceIdentityCheck(t, manifest); err != nil || check.Status != compositionPassed {
 				t.Fatalf("resumed preflight = %v, identity check %s (%s), want passed", err, check.Status, check.Evidence)
 			}
 
-			// The same identity with a different task is not that submission.
 			if err := os.WriteFile(cfg.TaskPath, []byte("https://github.com/example/project/issues/84\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -437,9 +407,6 @@ func TestPreflightResumesRetainedSourceSubmission(t *testing.T) {
 				t.Fatalf("preflight with a changed task = %v, identity check %s, want failed", err, check.Status)
 			}
 
-			// Without the rig there is no database path to find the journal
-			// under, so the saved inputs fail too; the remediation says the
-			// refusal may be the missing rig's.
 			if err := os.WriteFile(cfg.TaskPath, []byte(tc.task), 0o600); err != nil {
 				t.Fatal(err)
 			}

@@ -38,8 +38,6 @@ func TestFailedWriterEvidenceCommitsLiveAndRecovers(t *testing.T) {
 	if !bytes.Equal(d.artifacts.(*stubArtifacts).blobs[got.Artifacts[0]], body) {
 		t.Fatal("transcript bytes changed")
 	}
-	// A crash after outcome persistence but before private phase persistence
-	// must reconstruct the same diagnostic, without calling a provider.
 	in.Phase = phaseRunning
 	restored, ok, err := d.restoreDurableOutcome(context.Background(), in)
 	if err != nil || !ok || len(restored.Result.Artifacts) != 1 || restored.Result.Artifacts[0] != got.Artifacts[0] {

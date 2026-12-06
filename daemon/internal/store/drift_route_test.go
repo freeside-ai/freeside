@@ -15,9 +15,6 @@ import (
 
 var driftRouteAt = time.Date(2026, 10, 2, 14, 0, 0, 0, time.UTC)
 
-// driftRouteBaseline is a gate input that routes automatically: round 2's
-// over_hardened audit reverses a medium finding round 1 fixed, under a policy
-// that routes automatically with rounds to spare.
 func driftRouteBaseline(t *testing.T) store.DriftRouteInput {
 	t.Helper()
 	runID := domain.RunID("run-route")
@@ -42,8 +39,6 @@ func driftRouteBaseline(t *testing.T) store.DriftRouteInput {
 	}
 }
 
-// TestEvaluateDriftAuditRoute changes one thing at a time in an input that
-// routes automatically, so each case names the one condition that parks it.
 func TestEvaluateDriftAuditRoute(t *testing.T) {
 	t.Parallel()
 	type gate struct{ listValid, roundRemains, auto bool }
@@ -188,8 +183,6 @@ func readDiminishingDecision(st *store.Store, id domain.ItemID) (store.ReviewDim
 	return decision, err
 }
 
-// TestDriftDiminishingDecisionLoadsByVerdict shows the decision load accepts
-// cause drift_audit only for a verdict that parks, and needs the audit.
 func TestDriftDiminishingDecisionLoadsByVerdict(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -231,15 +224,12 @@ func TestDriftDiminishingDecisionLoadsByVerdict(t *testing.T) {
 			`DELETE FROM drift_audits WHERE content_digest = ?`, string(audit.Digest))
 		defer func() { _ = st.Close() }()
 		_, err := readDiminishingDecision(st, seeded.Item.ID)
-		// A missing audit must not read as a missing item.
 		if !errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("decision without its audit = %v, want ErrParentKeyMismatch and not ErrNotFound", err)
 		}
 	})
 }
 
-// driftSupersession is the record a routed round writes for the seeded drift
-// run's finding-a.
 func driftSupersession(
 	decision store.ReviewDiminishingDecision, audit domain.DriftAudit,
 	authority domain.DispositionSupersessionAuthority,
@@ -263,9 +253,6 @@ func humanAuthority(decision store.ReviewDiminishingDecision) domain.Disposition
 	}
 }
 
-// TestDispositionSupersessionAutoRouteIsReDerived shows the store accepts the
-// automatic authority exactly when the route gate, re-derived from stored
-// records, routes the round automatically.
 func TestDispositionSupersessionAutoRouteIsReDerived(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -303,8 +290,6 @@ func TestDispositionSupersessionAutoRouteIsReDerived(t *testing.T) {
 			if err != nil {
 				t.Fatalf("put: %v", err)
 			}
-			// The record names the audited round, so the gate that authorized
-			// it still derives once the record exists.
 			if err := st.Read(ctx, func(tx *store.ReadTx) error {
 				got, err := tx.GetFindingDispositionSupersession(ctx, "finding-a", 1)
 				if err != nil {
@@ -350,10 +335,6 @@ func TestDriftAuditRouteGateWithoutAnAuditIsNotFound(t *testing.T) {
 	}
 }
 
-// TestDispositionSupersessionHumanAuthorityNeedsADriftStop shows a
-// continue_under_policy on a stop of any other cause orders an ordinary review
-// round, never a reversal, even when the round carries an over_hardened audit
-// whose list would pass the gate.
 func TestDispositionSupersessionHumanAuthorityNeedsADriftStop(t *testing.T) {
 	t.Parallel()
 	fx := seedDiminishingFacts(
@@ -369,8 +350,6 @@ func TestDispositionSupersessionHumanAuthorityNeedsADriftStop(t *testing.T) {
 	}
 }
 
-// TestDispositionSupersessionHumanAuthorityNeedsAValidList shows a command
-// orders the round but cannot make an invalid reversal list actionable.
 func TestDispositionSupersessionHumanAuthorityNeedsAValidList(t *testing.T) {
 	t.Parallel()
 	st, decision, audit := seedDriftDiminishingDecision(
@@ -383,9 +362,6 @@ func TestDispositionSupersessionHumanAuthorityNeedsAValidList(t *testing.T) {
 	}
 }
 
-// TestDispositionSupersessionHumanAuthorityNeedsThePromise shows a continue on
-// a drift card that promised no simplification round is not authority for a
-// reversal, even when the reversal list would pass the gate.
 func TestDispositionSupersessionHumanAuthorityNeedsThePromise(t *testing.T) {
 	t.Parallel()
 	st, decision, audit := seedDriftDiminishingDecision(
@@ -398,15 +374,9 @@ func TestDispositionSupersessionHumanAuthorityNeedsThePromise(t *testing.T) {
 	}
 }
 
-// TestSimplificationPromiseIsReDerived shows the store accepts card facts that
-// promise a simplification round only when the route gate derives a valid list
-// and a remaining round, on write and on every read.
 func TestSimplificationPromiseIsReDerived(t *testing.T) {
 	t.Parallel()
 
-	// A decided item carrying the promise reads through both tiers and loads as
-	// a decision: its gate reads only records older than its round, never the
-	// item it is rebuilding.
 	t.Run("proven promise loads", func(t *testing.T) {
 		t.Parallel()
 		st, seeded, _ := seedDriftDiminishingDecision(
@@ -445,8 +415,6 @@ func TestSimplificationPromiseIsReDerived(t *testing.T) {
 			facts := driftFactsOf(audit)
 			next.ReviewDiminishing = &facts
 			next.ItemVersion++
-			// The same facts without the promise are accepted: parking is
-			// always allowed.
 			promised := next
 			promisedFacts := driftFactsOf(audit)
 			promisedFacts.DriftAudit.SimplificationOnContinue = true
@@ -461,8 +429,6 @@ func TestSimplificationPromiseIsReDerived(t *testing.T) {
 	}
 }
 
-// putReemittedRound records round 3 of the seeded drift run with one finding
-// whose fingerprint is finding-a's, the fix round 2's audit reversed.
 func putReemittedRound(
 	t *testing.T, st *store.Store, decision store.ReviewDiminishingDecision,
 ) domain.ReviewRecord {
@@ -511,13 +477,6 @@ func evaluateConvergence(
 	return cause, stop
 }
 
-// TestReversedFixIsNotARecurrence is the supersession rule at the convergence
-// boundary: the re-emission of a fix a drift audit reversed is a known decline.
-// Without the record the same round stops on fixed_recurrence.
-//
-// The human-authority case doubles as the loop test. Its record names round
-// 2's item, and round 3's rebuild loads round 2's decision, so a rebuild that
-// followed the authority would re-enter itself.
 func TestReversedFixIsNotARecurrence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -566,9 +525,6 @@ func TestReversedFixIsNotARecurrence(t *testing.T) {
 				t.Fatalf("round 3 = %q stop %t, want stop %t", cause, stop, tc.wantStop)
 			}
 
-			// Round 2's own rebuild never applies its own record: the stored
-			// item still re-derives, and so does every read that follows the
-			// record's authority.
 			if _, _, err := readItemBothTiers(st, decision.Item.ID); err != nil {
 				t.Fatalf("read round 2's item after round 3: %v", err)
 			}

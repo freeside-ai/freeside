@@ -11,13 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
-// These tests tie ward's runtime names to the namespace the production rig
-// admits (wardname.RigShapes, rendered into internal/daemonlock's patterns).
-// A new ward role fails here until it is registered there, and a registered
-// role ward no longer produces fails here until it is removed.
-
-// wardRigNameSource is one enumerator's output for a sample ID of the shape
-// its production caller mints.
 type wardRigNameSource struct {
 	enumerator string
 	names      RuntimeResourceNames
@@ -79,7 +72,6 @@ type wardRigClass struct {
 	bare    func(wardname.Shape) bool
 }
 
-// wardRigClasses compiles the leaf's patterns exactly as daemonlock does.
 func wardRigClasses() []wardRigClass {
 	return []wardRigClass{
 		{
@@ -117,9 +109,6 @@ func TestWardRigNamesAreAdmittedByTheRig(t *testing.T) {
 	}
 }
 
-// TestRigShapesAreProducedByWard fails for a shape-and-role pair the rig
-// admits but no ward enumerator produces, so the rig never admits more than
-// ward creates.
 func TestRigShapesAreProducedByWard(t *testing.T) {
 	t.Parallel()
 	sources := wardRigNameSources(t)
@@ -145,9 +134,6 @@ func TestRigShapesAreProducedByWard(t *testing.T) {
 	}
 }
 
-// TestWardNameStructsReachAnEnumerator fails when a field of a name struct is
-// built but no enumerator lists it: such a name would never be bound to the
-// rig, so the two tests above couldn't see it.
 func TestWardNameStructsReachAnEnumerator(t *testing.T) {
 	t.Parallel()
 	produced := map[string]bool{}
@@ -177,8 +163,6 @@ func TestWardNameStructsReachAnEnumerator(t *testing.T) {
 			if field.Type.Kind() != reflect.String {
 				t.Fatalf("%s.%s is not a name string; extend this test", s.label, field.Name)
 			}
-			// Every current generation names every resource; only the
-			// six-resource generations #3326 removed left fields empty.
 			if name := value.Field(i).String(); name == "" || !produced[name] {
 				t.Errorf("%s.%s = %q reaches no rig enumerator", s.label, field.Name, name)
 			}

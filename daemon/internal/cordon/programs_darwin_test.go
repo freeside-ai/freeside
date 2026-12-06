@@ -14,8 +14,6 @@ import (
 	"testing"
 )
 
-// fakeCLIVerb makes the test binary an agent CLI that runs its SessionStart
-// hooks, as the CLI does before it finds it has no credential.
 const fakeCLIVerb = "-p"
 
 func init() {
@@ -40,8 +38,6 @@ func init() {
 	})
 }
 
-// askedFrom stages the test binary as a probe in a new run root and returns
-// the questions a cordoned backend asks there about programs.
 func askedFrom(t *testing.T, cfg Config, programs ...string) []probeQuestion {
 	t.Helper()
 	runsRoot, err := filepath.EvalSymlinks(t.TempDir())
@@ -67,9 +63,6 @@ func askedFrom(t *testing.T, cfg Config, programs ...string) []probeQuestion {
 	return b.programQuestions(l)
 }
 
-// TestTheAgentCLIAnswersThroughItsHook: the CLI's question is answered by the
-// probe its SessionStart hook runs, started disclaimed as a run could start
-// it, and a CLI that doesn't run the hook gives no answer, which fails.
 func TestTheAgentCLIAnswersThroughItsHook(t *testing.T) {
 	t.Parallel()
 	self, err := os.Executable()
@@ -96,10 +89,6 @@ func TestTheAgentCLIAnswersThroughItsHook(t *testing.T) {
 	}
 }
 
-// TestProgramsAreAskedInsideALaunch: an attended launch's question runs in a
-// probe launch of its own, under the rule file, and the hook's probe answers
-// from there. Only the CLI's stand-in is asked: the real shells' answers are
-// the host's (TestLiveProgramQuestions).
 func TestProgramsAreAskedInsideALaunch(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)

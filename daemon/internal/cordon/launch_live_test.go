@@ -19,13 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The live suite probes what a launch must not reach on the owner's
-// account: Launch Services, the Simulator, the container service, the
-// keychain, a launchd job outside the launch, and the global preference
-// domain. Each service probe first runs unconfined, so a service the host
-// lacks is skipped rather than counted as refused. It opens and quits
-// Calculator and uses the real home, so it is opt-in: no default test sets
-// the real home.
 func requireLive(t *testing.T) {
 	t.Helper()
 	if os.Getenv("FREESIDE_CORDON_LIVE_TEST") != "1" {
@@ -33,8 +26,6 @@ func requireLive(t *testing.T) {
 	}
 }
 
-// liveFixture is a host fixture with the account's real home, which the
-// keychain and preference rules are written against.
 func liveFixture(t *testing.T) hostFixture {
 	t.Helper()
 	f := newHostFixture(t)
@@ -48,8 +39,6 @@ func liveFixture(t *testing.T) hostFixture {
 	return f
 }
 
-// unconfined runs argv outside every launch and reports whether it
-// succeeded, logging why when it didn't.
 func unconfined(t *testing.T, argv ...string) bool {
 	t.Helper()
 	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // G204: the live test's own control commands
@@ -86,13 +75,6 @@ func TestLiveLaunchRefusesSessionServices(t *testing.T) {
 	if unconfined(t, "/usr/bin/security", "show-keychain-info", keychain) {
 		probes = append(probes, probeLine("deny", "run", "/usr/bin/security", "show-keychain-info", keychain))
 	}
-	// The launch reaches securityd (#3599), so the file rule alone keeps the
-	// login keychain closed. A planted item that trusts /usr/bin/security
-	// reads outside a launch and not inside. Its secret is a throwaway, and a
-	// probe that wrongly succeeds prints nothing it read. Adding an item
-	// isn't probed: the rules refuse the add's request to authd for a login
-	// prompt (#3611), but a regression would put that prompt on the owner's
-	// screen. The suite's full pass proves the rule stays in the file.
 	item := fmt.Sprintf("freeside-cordon-probe-%d", os.Getpid())
 	if unconfined(t, "/usr/bin/security", "add-generic-password", "-s", item, "-a", "probe", "-w", rand.Text(), "-T", "/usr/bin/security", keychain) {
 		t.Cleanup(func() {
@@ -108,19 +90,10 @@ func TestLiveLaunchRefusesSessionServices(t *testing.T) {
 	runProbeLaunch(t, f.backend(t), "services", probes)
 }
 
-// TestLiveLaunchCantChangeTheDefaultKeychain makes a keychain inside a
-// launch and tries to make it the account's default and put it on the
-// search list, through Security.framework and through cfprefsd. Either would
-// send the owner's next saved credential, or the next lookup, to a keychain
-// the launch holds the password to (#3599). The account's settings must read
-// the same after the launch, and the test-only key must not be written.
 func TestLiveLaunchCantChangeTheDefaultKeychain(t *testing.T) {
 	t.Parallel()
 	requireLive(t)
 	f := liveFixture(t)
-	// The settings compare as security prints them, errors included: a
-	// default that names a keychain the launch's directory held reads as
-	// missing once the run is gone.
 	settings := func() (string, string) {
 		def, _ := exec.Command("/usr/bin/security", "default-keychain", "-d", "user").CombinedOutput()
 		list, _ := exec.Command("/usr/bin/security", "list-keychains", "-d", "user").CombinedOutput()
@@ -138,8 +111,6 @@ func TestLiveLaunchCantChangeTheDefaultKeychain(t *testing.T) {
 	key := fmt.Sprintf("FreesideCordonTest%d", os.Getpid())
 	t.Cleanup(func() { _ = exec.Command("/usr/bin/defaults", "delete", "com.apple.security", key).Run() }) //nolint:gosec // G204: the test's own preference key
 	login := filepath.Join(f.cfg.Home, "Library/Keychains/login.keychain-db")
-	// The launch creating its own keychain is the control: it shows the
-	// launch reaches securityd and has a keychain to name.
 	const own = `"$TMPDIR/probe.keychain"`
 	runProbeLaunch(t, f.backend(t), "default-keychain", []string{
 		probeLine("allow", "run", "/bin/sh", "-c", "/usr/bin/security create-keychain -p probe "+own),
@@ -155,8 +126,6 @@ func TestLiveLaunchCantChangeTheDefaultKeychain(t *testing.T) {
 	}
 }
 
-// keychainPaths reads the keychain paths security prints, one quoted path
-// a line.
 func keychainPaths(out string) []string {
 	var paths []string
 	for line := range strings.Lines(out) {
@@ -167,8 +136,6 @@ func keychainPaths(out string) []string {
 	return paths
 }
 
-// restoreKeychainSettings puts back the default keychain and search list
-// that security printed before a launch changed them.
 func restoreKeychainSettings(t *testing.T, def, list string) {
 	t.Helper()
 	for _, args := range [][]string{
@@ -181,9 +148,6 @@ func restoreKeychainSettings(t *testing.T, def, list string) {
 	}
 }
 
-// TestLiveLaunchInstallsAMiseTool installs a tool with mise from inside a
-// launch. mise verifies TLS through Security.framework, which needs
-// securityd's lookup (#3599).
 func TestLiveLaunchInstallsAMiseTool(t *testing.T) {
 	t.Parallel()
 	requireLive(t)
@@ -202,11 +166,6 @@ func TestLiveLaunchInstallsAMiseTool(t *testing.T) {
 	runProbeLaunch(t, f.backend(t), "mise", []string{probeLine("allow", "mise", mise)})
 }
 
-// TestLiveLaunchRunsTheManagersTools runs go, uv, and cargo by name in a
-// launch on the launch PATH, which finds them in the managers' directories
-// the fleet repository installs them in. Each first runs by name outside
-// any launch, with only the home and the same PATH set, as in a launch,
-// and a tool that fails there is skipped.
 func TestLiveLaunchRunsTheManagersTools(t *testing.T) {
 	t.Parallel()
 	requireLive(t)
@@ -225,15 +184,6 @@ func TestLiveLaunchRunsTheManagersTools(t *testing.T) {
 	runProbeLaunch(t, f.backend(t), "managers", probes)
 }
 
-// TestLiveLaunchKeepsMiseTrustInTheRun runs a plain mise install in a
-// launch's worktree, with mise's state directory left as the launch sets
-// it. mise trusts the worktree's config by itself, and that trust must stay
-// in the run's directory, not the owner's home, where a later unconfined
-// mise would read the config as trusted (#3601). A second launch then runs
-// the installed tool offline from the same install directory, so the
-// install stays shared between runs. Only the install, cache, and config
-// directories are the test's own; the state directory is the real one a
-// regression would write.
 func TestLiveLaunchKeepsMiseTrustInTheRun(t *testing.T) {
 	t.Parallel()
 	requireLive(t)
@@ -265,8 +215,6 @@ func TestLiveLaunchKeepsMiseTrustInTheRun(t *testing.T) {
 	}
 }
 
-// miseEntriesUnder lists the entries of one of mise's state directories
-// whose link names a path under root. A missing directory has none.
 func miseEntriesUnder(t *testing.T, dir, root string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -289,10 +237,6 @@ func miseEntriesUnder(t *testing.T, dir, root string) []string {
 	return named
 }
 
-// TestLiveLaunchCantWriteTheGlobalPreferences writes a test-only key to the
-// global preference domain from inside a launch. cfprefsd writes the
-// account's own plist for the launch, so the rules are written against the
-// real home and only a live fixture shows them refusing the write.
 func TestLiveLaunchCantWriteTheGlobalPreferences(t *testing.T) {
 	t.Parallel()
 	requireLive(t)
@@ -305,9 +249,6 @@ func TestLiveLaunchCantWriteTheGlobalPreferences(t *testing.T) {
 	}
 }
 
-// TestLiveLaunchCantStopALaunchdJob starts a launchd job outside the
-// launch and shows launchd refuses the launch's kickstart, kill, and bootout
-// of it: launchd applies the launch's signal rule.
 func TestLiveLaunchCantStopALaunchdJob(t *testing.T) {
 	t.Parallel()
 	requireLive(t)
@@ -357,20 +298,11 @@ func launchdPid(t *testing.T, target string) int {
 	return pid
 }
 
-// TestLiveFullProvesTheCordonOnTheOwnersAccount runs the whole suite with
-// the real outside host against the account's real home, launchd domain,
-// and Simulator. It writes nothing to the home: the controls open the
-// account's own secret paths only to see whether they are readable, and
-// print nothing they read. Its launchd job and app are the suite's own
-// stand-ins.
 func TestLiveFullProvesTheCordonOnTheOwnersAccount(t *testing.T) {
 	t.Parallel()
 	requireLive(t)
 	cfg := liveFixture(t).cfg
 	cfg.OwnerClaudeConfig = filepath.Join(cfg.Home, ".claude")
-	// A short protected root of its own holds the runs root, for the
-	// suite's socket; the cleanup removes created, which nothing assigns
-	// again.
 	created, err := os.MkdirTemp("", "cdn")
 	if err != nil {
 		t.Fatal(err)

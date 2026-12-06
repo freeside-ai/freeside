@@ -124,17 +124,12 @@ func TestLocalBackupProducerCreatesRefreshesAndVerifiesEvidence(t *testing.T) {
 	}
 	assertLegacyPlaintextRemoved()
 
-	// Simulate a crash after the encrypted checkpoint and restore-test
-	// timestamp were published but before legacy cleanup completed. A no-op
-	// maintenance pass must retry the idempotent cleanup.
 	seedLegacyPlaintext()
 	if err := producer.Maintain(ctx); err != nil {
 		t.Fatalf("Maintain after interrupted cleanup: %v", err)
 	}
 	assertLegacyPlaintextRemoved()
 
-	// The other interruption point, after checkpoint publication but before
-	// its restore-test timestamp, must also clean up once the test completes.
 	if err := store.SetEncryptedCheckpointTimesForTest(files, time.Now(), nil); err != nil {
 		t.Fatalf("clear restore-test timestamp: %v", err)
 	}
@@ -172,8 +167,6 @@ func TestLocalBackupProducerCreatesRefreshesAndVerifiesEvidence(t *testing.T) {
 		t.Fatalf("corrupted blob closure = %q, want unhealthy", health.ArtifactClosure)
 	}
 
-	// Refute deletion-before-proof: an invalid encrypted checkpoint must fail
-	// before cleanup touches the last legacy fallback.
 	legacyFallbackPath := filepath.Join(checkpointDir, "latest.db")
 	if err := os.WriteFile(
 		legacyFallbackPath, []byte("legacy credential-bearing bytes"), 0o600,
@@ -404,11 +397,6 @@ func TestLocalBackupHealthPinsCheckpointAndRestoreGeneration(t *testing.T) {
 	assertHealthyLocalBackup(t, s)
 }
 
-// A downgrade past a durable row a newer daemon wrote must leave every caller
-// working: maintenance reports the gap instead of failing the daemon, no
-// checkpoint claims a closure it could not compute, unattended admission is
-// refused while the gap holds, and the upgrade that repairs it needs no
-// operator step (#430).
 func TestLocalBackupProducerReportsUnreadableDurableRowAndRecovers(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -447,9 +435,6 @@ func TestLocalBackupProducerReportsUnreadableDurableRowAndRecovers(t *testing.T)
 		t.Fatalf("read proven checkpoint: %v", err)
 	}
 
-	// The row lands after that checkpoint, so the checkpoint on disk stays
-	// verifiable: only the live database holds something this binary cannot
-	// describe, and the closure dimension alone must carry the refusal.
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, _, err := tx.EnqueueOutbox(ctx, "marker-1", "backup.marker", []byte("payload"))
 		return err
@@ -485,8 +470,6 @@ func TestLocalBackupProducerReportsUnreadableDurableRowAndRecovers(t *testing.T)
 		t.Fatalf("unattended admission = %v, want the closure refusal", err)
 	}
 
-	// Restarting the same binary re-establishes the same verdict rather than
-	// inheriting a wedge, so the daemon that cannot read the row still runs.
 	restartedFiles, err := store.NewDefaultLocalBackupFiles(dbPath)
 	if err != nil {
 		t.Fatalf("NewDefaultLocalBackupFiles after restart: %v", err)
@@ -521,10 +504,6 @@ func TestLocalBackupProducerReportsUnreadableDurableRowAndRecovers(t *testing.T)
 	assertHealthyLocalBackup(t, s)
 }
 
-// A stored checkpoint holding a row this binary cannot read is unusable even
-// when its manifest still compares equal: the skipped row may contribute no
-// digest the rest of the scan lacks, so equality proves nothing. A daemon that
-// can read the live database repairs it instead of carrying it (#430).
 func TestLocalBackupProducerReplacesACheckpointItCannotVerify(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -547,9 +526,6 @@ func TestLocalBackupProducerReplacesACheckpointItCannotVerify(t *testing.T) {
 	}
 	assertHealthyLocalBackup(t, s)
 
-	// The row exists only in the checkpoint, and contributes nothing to the
-	// manifest that checkpoint already carries, so the digest comparison alone
-	// cannot tell that the scan skipped it.
 	if err := store.MutateEncryptedCheckpointForTest(ctx, files,
 		`INSERT INTO outbox (idempotency_key, kind, payload, created_at)
 		 VALUES ('future-1', 'backup.kind-this-binary-lacks', x'00', ?)`,
@@ -574,11 +550,6 @@ func TestLocalBackupProducerReplacesACheckpointItCannotVerify(t *testing.T) {
 	assertHealthyLocalBackup(t, s)
 }
 
-// Startup admits work before it maintains backup evidence (orphan
-// reconciliation resumes writers through the unattended admission gate), so a
-// file set with a live database behind it must refuse the closure until a pass
-// has actually scanned that database. Answering from a valid pre-downgrade
-// checkpoint would open the gate this unit exists to hold (#430).
 func TestLocalBackupProducerRefusesClosureUntilItScansTheLiveStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -601,9 +572,6 @@ func TestLocalBackupProducerRefusesClosureUntilItScansTheLiveStore(t *testing.T)
 	}
 	assertHealthyLocalBackup(t, s)
 
-	// The daemon restarts: the proven checkpoint is still on disk, and on its
-	// own it answers healthy, which is exactly the answer that must not reach
-	// the admission gate before this process has read the live outbox.
 	state, err := s.ServerState(ctx)
 	if err != nil {
 		t.Fatalf("ServerState: %v", err)
@@ -665,8 +633,6 @@ func TestLocalBackupProducerReportsAnUnregisteredDurableKind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProducer: %v", err)
 	}
-	// Deletion before proof: a pass that proves no checkpoint must leave the
-	// last legacy fallback in place, exactly as a failed inspection does.
 	checkpointDir := dbPath + ".checkpoints"
 	if err := os.MkdirAll(checkpointDir, 0o700); err != nil {
 		t.Fatalf("create checkpoint directory: %v", err)

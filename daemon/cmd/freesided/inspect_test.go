@@ -21,9 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// TestInspectIndexGolden pins the index's bytes. A change to the index's
-// fields changes inspectIndexVersion; a read added to the list is content and
-// changes only the bytes.
 func TestInspectIndexGolden(t *testing.T) {
 	t.Parallel()
 	latest := domain.RunID("run-freeside-656")
@@ -43,8 +40,6 @@ func TestInspectIndexGolden(t *testing.T) {
 	golden.Assert(t, "inspect_index", append(got, '\n'))
 }
 
-// TestInspectIndexNamesItsReads holds the index to the versions the reads
-// print, so the list cannot name a shape the command no longer writes.
 func TestInspectIndexNamesItsReads(t *testing.T) {
 	t.Parallel()
 	versions := map[string]string{}
@@ -88,8 +83,6 @@ func inspect[T any](t *testing.T, ctx context.Context, args ...string) T {
 	return value
 }
 
-// TestInspectReadsThroughRunningDaemon fails any attempt to open the database
-// while a daemon holds it: every read must come over the control socket.
 func TestInspectReadsThroughRunningDaemon(t *testing.T) {
 	t.Parallel()
 	h, dbPath := startSeededDaemon(t)
@@ -145,7 +138,6 @@ func TestInspectReadsThroughRunningDaemon(t *testing.T) {
 	}
 }
 
-// unknownInspectReads are the reads by id, each naming an id the seed lacks.
 func unknownInspectReads(dbPath string) [][]string {
 	return [][]string{
 		{"task", "-db", dbPath, "-task", "task-unknown"},
@@ -158,8 +150,6 @@ func equalInspectReads(a, b inspectRead) bool {
 	return a.Name == b.Name && a.Command == b.Command && slices.Equal(a.IDs, b.IDs) && equalPointers(a.Version, b.Version)
 }
 
-// TestInspectReadsStoreWithNoDaemon reads each record through a daemon,
-// stops it, and expects the command to read the same record from the file.
 func TestInspectReadsStoreWithNoDaemon(t *testing.T) {
 	t.Parallel()
 	h, dbPath := startSeededDaemon(t)
@@ -189,7 +179,6 @@ func TestInspectReadsStoreWithNoDaemon(t *testing.T) {
 			t.Errorf("task %s: direct record differs from the served one\ndirect: %s\nserved: %s",
 				id, comparableRecord(t, got), comparableRecord(t, want))
 		}
-		// The revision moves when the daemon stops; the conversations must not.
 		gotConversations := inspect[taskConversations](t, ctx, "conversations", "-db", dbPath, "-task", string(id))
 		wantConversations := servedConversations[id]
 		gotConversations.AsOfRevision, wantConversations.AsOfRevision = 0, 0
@@ -210,18 +199,11 @@ func TestInspectReadsStoreWithNoDaemon(t *testing.T) {
 			t.Fatalf("%s of an unknown id with no daemon: %v", args[0], err)
 		}
 	}
-	// The reads above moved nothing.
 	if after := inspect[inspectIndex](t, ctx, "-db", dbPath); after.AsOfRevision != direct.AsOfRevision {
 		t.Fatalf("revision moved from %d to %d across reads", direct.AsOfRevision, after.AsOfRevision)
 	}
 }
 
-// TestInspectReadsStoppedRootWithRecipeEvidence is the exit-run case: a
-// stopped root holding items whose evidence names the daemon's recipe, this
-// task's and another task's. With no -approved-recipe the direct read still
-// lists the task's items, shows the refused one as its id and error, leaves
-// the other task's refused item out, and says on stderr what the read
-// needs. With the daemon's digest the record equals the served one.
 func TestInspectReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 	t.Parallel()
 	recipe := domain.Digest("sha256:" + strings.Repeat("e", 64))
@@ -261,13 +243,11 @@ func TestInspectReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 		t.Fatalf("items = %d (served %d), foreign present = %t, items_error = %+v",
 			len(refused.Items), len(served.Items), recordItem(refused, foreign) != nil, refused.ItemsError)
 	}
-	// The other task's refused row is counted, not shown.
 	if !equalPointers(refused.Counts.UnattributedRefusedItems, new(1)) ||
 		!equalPointers(served.Counts.UnattributedRefusedItems, new(0)) {
 		t.Fatalf("unattributed refused items: direct %v, served %v",
 			refused.Counts.UnattributedRefusedItems, served.Counts.UnattributedRefusedItems)
 	}
-	// The timeline is the client's, unchanged, and still fails whole.
 	if refused.TimelineError == nil || refused.TimelineError.Kind != taskRecordErrorUnapprovedRecipe {
 		t.Fatalf("timeline error = %+v", refused.TimelineError)
 	}
@@ -275,8 +255,6 @@ func TestInspectReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 		t.Fatalf("stderr = %q, want the approved-recipe note", note)
 	}
 
-	// The item read refuses the same item the same way: its id and error,
-	// every other field null, and the same note.
 	stdout.Reset()
 	stderr.Reset()
 	if err := runInspectCommand(ctx, []string{"item", "-db", dbPath, "-item", string(own)}, &stdout, &stderr); err != nil {
@@ -315,9 +293,6 @@ func TestInspectReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 	}
 }
 
-// putRecipeEvidenceItem writes an execution-failure item on runID, creating
-// the run when it is new, whose evidence names recipe. The store must
-// approve recipe.
 func putRecipeEvidenceItem(t *testing.T, st *store.Store, recipe domain.Digest, runID domain.RunID, id domain.ItemID) {
 	t.Helper()
 	approved := map[domain.Digest]bool{recipe: true}
@@ -348,8 +323,6 @@ func putRecipeEvidenceItem(t *testing.T, st *store.Store, recipe domain.Digest, 
 	}
 }
 
-// recipeEvidenceArtifact is a verifier artifact for item id whose
-// provenance names recipe.
 func recipeEvidenceArtifact(t *testing.T, recipe domain.Digest, id domain.ItemID) domain.Artifact {
 	t.Helper()
 	at := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
@@ -371,16 +344,12 @@ func recipeEvidenceArtifact(t *testing.T, recipe domain.Digest, id domain.ItemID
 	return artifact
 }
 
-// comparableRecord is the record without the read's wall-clock stamps and
-// revision, which differ between two reads of unchanged task state.
 func comparableRecord(t *testing.T, record taskRecord) []byte {
 	t.Helper()
 	record.AsOf, record.AsOfRevision = time.Time{}, 0
 	if record.Timeline != nil {
 		timeline := *record.Timeline
 		timeline.AsOf, timeline.AsOfRevision = time.Time{}, 0
-		// An unfinished run's totals count to as_of, so they move with it;
-		// its instants don't.
 		timeline.Sections = slices.Clone(timeline.Sections)
 		for i := range timeline.Sections {
 			runs := slices.Clone(timeline.Sections[i].Runs)
@@ -432,7 +401,6 @@ func TestInspectUsageErrors(t *testing.T) {
 			}
 		})
 	}
-	// A read never creates the database it is pointed at.
 	err := runInspectCommand(t.Context(), []string{"-db", dbPath}, io.Discard, io.Discard)
 	if err == nil || errors.Is(err, observe.ErrUsage) {
 		t.Fatalf("missing database: %v", err)

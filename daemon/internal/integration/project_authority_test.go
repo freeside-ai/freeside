@@ -15,11 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestReviewApprovalReadsTheRunsProjectRepository: two projects name two
-// repositories, the composed one's trust profile approving the daemon's
-// review configuration and the run's project's profile pinning another.
-// Admission reads the profile of the run's project's repository, so the run
-// holds unstarted; once that profile approves the configuration, it starts.
 func TestReviewApprovalReadsTheRunsProjectRepository(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -36,8 +31,6 @@ func TestReviewApprovalReadsTheRunsProjectRepository(t *testing.T) {
 	env.ReviewConfigurationDigest = composed.Review.ConfigDigest
 	env.Base.Repo, env.Base.RepositoryID = composed.Repo, composed.RepositoryID
 	warded := domain.BackendFreshVMReadOnlyVolumeHandoff
-	// Every project but the composed one names the other repository, so the
-	// fixture's run belongs to it.
 	projects := func(_ context.Context, _ *store.ReadTx, id domain.ProjectID) (engine.ProjectAuthority, error) {
 		authority := engine.ProjectAuthority{
 			ProjectID: id, Repo: other.Repo, RepositoryID: other.RepositoryID,
@@ -89,10 +82,6 @@ func TestReviewApprovalReadsTheRunsProjectRepository(t *testing.T) {
 	}
 }
 
-// TestPublishGateRefusesAnotherProjectsRepository: a run admitted at its
-// project's repository whose project names another repository ID by
-// publication time holds at the publish gate with nothing pushed or opened.
-// Once the project names the admitted repository again, it publishes.
 func TestPublishGateRefusesAnotherProjectsRepository(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -129,11 +118,6 @@ func TestPublishGateRefusesAnotherProjectsRepository(t *testing.T) {
 	}
 }
 
-// recipeAuthority installs a project authority source on p in which the
-// run's project approves the recipe current holds and another project
-// approves the harness's real recipe, so a gate that read the other project,
-// or a union of every project's recipe, would pass where the run's own
-// project's recipe fails.
 func recipeAuthority(p *productionPublicationHarness, current *atomic.Pointer[domain.Digest]) {
 	p.engineOptions = append(p.engineOptions, engine.WithProjectAuthority(func(
 		_ context.Context, _ *store.ReadTx, id domain.ProjectID,
@@ -149,11 +133,6 @@ func recipeAuthority(p *productionPublicationHarness, current *atomic.Pointer[do
 	}))
 }
 
-// TestUnattendedPublicationNeedsARecipeSource: an unattended, non-hold-only
-// publication lane with an empty operator recipe set and no project
-// authority source refuses to start, since its recipe set would approve
-// nothing. With a source, the same empty set starts the lane (#3973,
-// TestRecipeGateReadsTheRunsProjectRecipe).
 func TestUnattendedPublicationNeedsARecipeSource(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -166,13 +145,6 @@ func TestUnattendedPublicationNeedsARecipeSource(t *testing.T) {
 	}
 }
 
-// TestRecipeGateReadsTheRunsProjectRecipe: the publication lane's recipe set
-// is the operator's recipes plus the run's own project's current recipe
-// (#3209). Another project approving the run's recipe never counts, and an
-// edit to the run's project's recipe holds or releases the run at its next
-// recipe gate, with the same engine and no restart. The operator set is
-// empty, as on the installed daemon, whose stored settings supply each
-// project's recipe and whose LaunchAgent passes no recipe flag (#3973).
 func TestRecipeGateReadsTheRunsProjectRecipe(t *testing.T) {
 	t.Parallel()
 	unrelated := productionDigest([]byte("unrelated recipe"))

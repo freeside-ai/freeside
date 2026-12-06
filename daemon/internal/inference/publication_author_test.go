@@ -14,15 +14,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 )
 
-// controlFile builds a digest-consistent control file with a trusted-base
-// commit, the shape a resolved template or instruction snapshot has.
 func controlFile(content string) inference.ControlFile {
 	return inference.ControlFile{
 		Content: content, Digest: contentaddr.Sum([]byte(content)), TrustedBaseCommit: "base-sha",
 	}
 }
 
-// authorInput is a valid public-target input with no evidence.
 func authorInput() inference.PublicationAuthorInput {
 	return inference.PublicationAuthorInput{
 		Project: "p", RootLineage: "r",
@@ -37,8 +34,6 @@ func authorInput() inference.PublicationAuthorInput {
 	}
 }
 
-// evidenceArtifact builds a well-formed verifier artifact whose publish-
-// eligibility bit is computed from approved against the given recipe.
 func evidenceArtifact(
 	t *testing.T, id string, class domain.SensitivityClass, recipe domain.Digest, approved map[domain.Digest]bool,
 ) domain.Artifact {
@@ -89,11 +84,6 @@ func TestPublicationAuthorSiteContracts(t *testing.T) {
 		propose.Annotation != nil {
 		t.Fatalf("propose contract = %+v", propose)
 	}
-	// The explain instruction names the publisher-owned parts, forbids
-	// mentioning their omission, keeps the other template sections, and keeps
-	// verification and review out of the body (#3022); the
-	// digest golden alone would let a reword drop any of these and just be
-	// regenerated.
 	for _, part := range []string{
 		"source-issue reference", "Verification section", "never mention the omission", "keep every other template section",
 		"Don't describe how the change was verified or reviewed",
@@ -102,7 +92,6 @@ func TestPublicationAuthorSiteContracts(t *testing.T) {
 			t.Errorf("explain instruction does not carry %q", part)
 		}
 	}
-	// Both sites register together with the five existing sites.
 	client, _, _ := testClient(t, nil, 10)
 	if !client.SupportsSite(inference.PublicationAuthorExplainSiteID) ||
 		!client.SupportsSite(inference.PublicationAuthorProposeSiteID) {
@@ -136,8 +125,6 @@ func TestAuthorPublicationValidWithReference(t *testing.T) {
 		result.InputClasses["diff"] != domain.SensitivityNormal {
 		t.Fatalf("classes = %q, %+v", result.TargetClass, result.InputClasses)
 	}
-	// Exactly the declared allowlist crosses the boundary, and a sampled audit
-	// entry records the untrusted-input call.
 	requests := driver.Requests()
 	if len(requests) != 1 || len(requests[0].Fields) != 12 {
 		t.Fatalf("outbound fields = %+v", requests)
@@ -220,7 +207,7 @@ func TestAuthorOutputRefusalsBeforeAudit(t *testing.T) {
 				}
 				driver := fake.New()
 				scriptExplain(driver, string(raw))
-				client, claims, statePath := testClient(t, driver, 10) // Every call is audit-due.
+				client, claims, statePath := testClient(t, driver, 10)
 				result, err := client.AuthorPublication(t.Context(), authorInput())
 				want := "publication author " + field + ": " + tc.category
 				if err != nil || !result.Fallback || result.OutputRefusalReason != want {
@@ -244,7 +231,6 @@ func TestAuthorOutputRefusalsBeforeAudit(t *testing.T) {
 						t.Fatal("refusal retained rejected content")
 					}
 				}
-				// Refusal must not consume the next accepted answer's audit obligation.
 				scriptExplain(driver, `{"title":"Safe title","body":"Safe body.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"Safe summary."}`)
 				accepted, err := client.AuthorPublication(t.Context(), authorInput())
 				if err != nil || accepted.Fallback {
@@ -368,8 +354,6 @@ func TestPublicationAuthorSitesFailIndependently(t *testing.T) {
 func TestAuthorInputVisibilityClasses(t *testing.T) {
 	valid := `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`
 
-	// Private target: diff and both control files are sensitive; a public source
-	// issue keeps its own repository's (normal) class.
 	driver := fake.New()
 	scriptExplain(driver, valid)
 	client, _, _ := testClient(t, driver, 10)
@@ -385,7 +369,6 @@ func TestAuthorInputVisibilityClasses(t *testing.T) {
 		t.Fatalf("private-target classes = %q, %+v, %v", result.TargetClass, result.InputClasses, err)
 	}
 
-	// Private source issue under a public target contributes only its reference.
 	driver = fake.New()
 	scriptExplain(driver, valid)
 	client, _, _ = testClient(t, driver, 10)
@@ -399,7 +382,6 @@ func TestAuthorInputVisibilityClasses(t *testing.T) {
 		t.Fatalf("cross-visibility fields = %+v", fields)
 	}
 
-	// Unknown visibility falls back before any call.
 	driver = fake.New()
 	client, _, _ = testClient(t, driver, 10)
 	input = authorInput()
@@ -470,7 +452,6 @@ func boolToInt(value bool) int {
 func TestAuthorEvidenceFiltering(t *testing.T) {
 	recipe := domain.Digest(contentaddr.Sum([]byte("recipe")))
 	approved := map[domain.Digest]bool{recipe: true}
-	// A legally publish-eligible-false artifact: an agent artifact.
 	ineligible, err := domain.NewArtifact(domain.ArtifactInput{
 		ID: "ev-agent", Type: domain.ArtifactKindEvidence, Digest: domain.Digest(contentaddr.Sum([]byte("ev-agent"))),
 		Provenance: domain.Provenance{
@@ -488,7 +469,6 @@ func TestAuthorEvidenceFiltering(t *testing.T) {
 	eligibleNormal := evidenceArtifact(t, "ev-normal", domain.SensitivityNormal, recipe, approved)
 	eligibleSensitive := evidenceArtifact(t, "ev-sensitive", domain.SensitivitySensitive, recipe, approved)
 
-	// Public target: only the normal eligible artifact survives.
 	driver := fake.New()
 	scriptExplain(driver, `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`)
 	client, _, _ := testClient(t, driver, 10)
@@ -503,7 +483,6 @@ func TestAuthorEvidenceFiltering(t *testing.T) {
 		t.Fatalf("public-target kept evidence = %v", got)
 	}
 
-	// Private target: the sensitive eligible artifact is also kept.
 	driver = fake.New()
 	scriptExplain(driver, `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`)
 	client, _, _ = testClient(t, driver, 10)
@@ -520,8 +499,6 @@ func TestAuthorEvidenceFiltering(t *testing.T) {
 	}
 }
 
-// TestAuthorForgedBitExcluded isolates the stale-bit case: a true publish_eligible
-// bit that policy over the current approved set would not produce is excluded.
 func TestAuthorForgedBitExcluded(t *testing.T) {
 	recipe := domain.Digest(contentaddr.Sum([]byte("recipe")))
 	forged := evidenceArtifact(t, "ev-forged", domain.SensitivityNormal, recipe, map[domain.Digest]bool{recipe: true})
@@ -530,7 +507,7 @@ func TestAuthorForgedBitExcluded(t *testing.T) {
 	client, _, _ := testClient(t, driver, 10)
 	input := authorInput()
 	input.Evidence = []domain.Artifact{forged}
-	input.ApprovedRecipes = map[domain.Digest]bool{} // recipe no longer approved
+	input.ApprovedRecipes = map[domain.Digest]bool{}
 	if _, err := client.AuthorPublication(t.Context(), input); err != nil {
 		t.Fatal(err)
 	}
@@ -555,8 +532,6 @@ func evidenceIDs(t *testing.T, field string) []string {
 	return ids
 }
 
-// TestAuthorResultFitsDomainArtifact confirms an accepted explain result builds
-// a valid domain.PublicationAuthoring.
 func TestAuthorResultFitsDomainArtifact(t *testing.T) {
 	recipe := domain.Digest(contentaddr.Sum([]byte("recipe")))
 	approved := map[domain.Digest]bool{recipe: true}

@@ -241,8 +241,6 @@ func TestPrepareCodexReviewAuthRotatesUnderLease(t *testing.T) {
 	}
 }
 
-// Codex 0.167 and later write oauth_provenance and login_owner_id under
-// tokens; a rotation must carry both through unchanged.
 func TestPrepareCodexReviewAuthKeepsCodex0167TokenMembers(t *testing.T) {
 	t.Parallel()
 	lifecycle, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
@@ -274,8 +272,6 @@ func TestPrepareCodexReviewAuthKeepsCodex0167TokenMembers(t *testing.T) {
 	assertCodex0167TokenMembers(t, body)
 }
 
-// The provider may rotate the access and refresh tokens without issuing a new
-// ID token; the stored one must survive the rotation.
 func TestPrepareCodexReviewAuthKeepsStoredIDTokenWhenProviderOmitsIt(t *testing.T) {
 	t.Parallel()
 	lifecycle, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
@@ -529,9 +525,6 @@ func TestPrepareCodexReviewAuthKeepsPrecallIntentFailureRetryable(t *testing.T) 
 	cfg.AuthRefresher = refresher
 	cfg.AuthState = state
 	cfg.AccessTokenRefreshThreshold = 2 * time.Hour
-	// A non-empty directory named like a stale intent stage cannot be
-	// removed, for root too, so the intent write fails before any stage
-	// or intent exists.
 	planted := codexAuthRefreshIntentPath(launch.AuthSnapshot, launch.AuthIdentityID) + ".stage-planted"
 	if err := os.Mkdir(planted, 0o700); err != nil {
 		t.Fatal(err)
@@ -1207,8 +1200,6 @@ func codexHostAuthBody(
 	return marshalCodexHostAuthDocument(t, codexHostAuthDocument(t, refresh, expires, lastRefresh))
 }
 
-// codexHostAuthDocument is the pre-0.167 host store as a generic document, for
-// a test to mutate before marshalling.
 func codexHostAuthDocument(
 	t *testing.T, refresh string, expires, lastRefresh time.Time,
 ) map[string]any {
@@ -1223,9 +1214,6 @@ func codexHostAuthDocument(
 	}
 }
 
-// codex0167HostAuthDocument adds the two token members Codex 0.167 and later
-// write. The provenance is spelled out rather than built from the refresher's
-// constants, so a change to those constants fails against what Codex writes.
 func codex0167HostAuthDocument(
 	t *testing.T, refresh string, expires, lastRefresh time.Time,
 ) map[string]any {
@@ -1252,8 +1240,6 @@ func marshalCodexHostAuthDocument(t *testing.T, doc map[string]any) []byte {
 	return body
 }
 
-// codexAuthTokenMembers decodes the members under tokens as generic JSON, so a
-// test sees exactly what a re-encode kept or added.
 func codexAuthTokenMembers(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var doc struct {

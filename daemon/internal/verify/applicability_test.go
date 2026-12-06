@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// TestRecipeSkips is the evaluation table: which of rulesRecipeBytes'
-// commands (docs always, go test on daemon/ or api/openapi.yaml, app test
-// on app/) each change set runs.
 func TestRecipeSkips(t *testing.T) {
 	t.Parallel()
 	r, err := ParseRecipe([]byte(rulesRecipeBytes))
@@ -33,8 +30,6 @@ func TestRecipeSkips(t *testing.T) {
 		{"docs only", changed(importer.ChangeModified, "docs/plan.md", "README.md"), []bool{true, false, false}},
 		{"run_all_on file", changed(importer.ChangeModified, "docs/plan.md", ".freeside/verify.json"), []bool{true, true, true}},
 		{"run_all_on prefix", changed(importer.ChangeAdded, ".github/workflows/new.yml"), []bool{true, true, true}},
-		// Without rename detection a move is a delete on one side and an
-		// add on the other, so both sides' commands run.
 		{"rename across components", append(
 			changed(importer.ChangeDeleted, "daemon/internal/x.go"),
 			changed(importer.ChangeAdded, "app/x.go")...), []bool{true, true, true}},
@@ -46,8 +41,6 @@ func TestRecipeSkips(t *testing.T) {
 		{"sibling of a prefix", changed(importer.ChangeAdded, "daemon-tools/x", "application/y"), []bool{true, false, false}},
 		{"prefix names a directory not a file", changed(importer.ChangeAdded, "daemon"), []bool{true, false, false}},
 		{"exact file", changed(importer.ChangeModified, "api/openapi.yaml"), []bool{true, true, false}},
-		// A case- or normalization-insensitive checkout puts these under
-		// daemon/, api/openapi.yaml, and app/, so they run those commands.
 		{"case-folded prefix", changed(importer.ChangeAdded, "DAEMON/internal/x_test.go"), []bool{true, true, false}},
 		{"case-folded exact file", changed(importer.ChangeModified, "API/OpenAPI.yaml"), []bool{true, true, false}},
 		{"alias-normalized prefix", changed(importer.ChangeAdded, "app\u200c/x.swift"), []bool{true, false, true}},
@@ -72,9 +65,6 @@ func TestRecipeSkips(t *testing.T) {
 	}
 }
 
-// TestRecipeSkipProof pins what the proof binds: the changes digest is a
-// function of the set of changed paths alone, and the rule digest tells
-// commands with different rules apart and changes with run_all_on.
 func TestRecipeSkipProof(t *testing.T) {
 	t.Parallel()
 	r, err := ParseRecipe([]byte(rulesRecipeBytes))

@@ -9,11 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// InvocationPrompt serves the prompt a started intent recorded, reports an
-// invocation the driver never started as not found, and serves nothing from
-// an intent the reconstruction gate refuses. The gate's own tamper cases live
-// in TestRestartEnumerationReGatesIntents; the edited prompt here asserts once
-// that this read goes through it.
 func TestInvocationPrompt(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())

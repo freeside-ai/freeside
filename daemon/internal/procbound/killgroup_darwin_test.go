@@ -14,7 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// SRUN in darwin's <sys/proc.h>.
 const stateRunning = 2
 
 func TestOnlyZombies(t *testing.T) {
@@ -37,14 +36,6 @@ func TestOnlyZombies(t *testing.T) {
 	}
 }
 
-// TestBindCancelReportsAZombieOnlyGroupAsDone guards the darwin window
-// between a command's exit and its reap. There the group's only member is
-// the zombie leader, and darwin refuses the group kill with EPERM, not
-// ESRCH, so a cancellation landing then would wrap EPERM as "exec:
-// canceling Cmd: operation not permitted" on a command that succeeded.
-//
-// Holding off Wait until the leader is a zombie puts the callback in that
-// state deterministically.
 func TestBindCancelReportsAZombieOnlyGroupAsDone(t *testing.T) {
 	cmd := exec.CommandContext(context.Background(), "true")
 	Bind(cmd, 0)
@@ -61,9 +52,6 @@ func TestBindCancelReportsAZombieOnlyGroupAsDone(t *testing.T) {
 	}
 }
 
-// TestGroupOnlyZombiesSeesALiveMember shows the lookup is what keeps a
-// live member from reading as done: with the leader a zombie and a
-// background sleep still in its group, the group is not zombie-only.
 func TestGroupOnlyZombiesSeesALiveMember(t *testing.T) {
 	cmd := exec.Command("sh", "-c", "sleep 30 & exit 0")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -86,8 +74,6 @@ func TestGroupOnlyZombiesSeesALiveMember(t *testing.T) {
 	}
 }
 
-// awaitZombie polls until pid has exited and awaits its reap. The code
-// under test uses no timers, so a bounded real-clock poll is enough.
 func awaitZombie(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

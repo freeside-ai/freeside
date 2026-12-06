@@ -22,7 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// cordonProvider is testProvider with the cordoned launch hook.
 type cordonProvider struct {
 	testProvider
 	mutate func(*CordonLaunch, *CordonExportRequest)
@@ -46,18 +45,16 @@ func (p cordonProvider) CordonLaunch(
 	return launch, req, nil
 }
 
-// fakeCordon is a scripted CordonGate that records what the driver asked.
 type fakeCordon struct {
-	mu        sync.Mutex
-	runsRoot  string
-	launchFn  func(context.Context, CordonLaunch) (CordonEnd, error)
-	exportFn  func(CordonExportRequest) (CordonExport, error)
-	cancelErr error
-	startedFn func(string) (bool, error)
-	recoverFn func(CordonExportRequest) (CordonRecovery, error)
-	authFn    func(runID, dir string) error
-	sendFn    func(runID string, ordinal int64, commandID, text string) error
-	// liveReadFn answers ReadLiveTranscript; nil reads nothing.
+	mu         sync.Mutex
+	runsRoot   string
+	launchFn   func(context.Context, CordonLaunch) (CordonEnd, error)
+	exportFn   func(CordonExportRequest) (CordonExport, error)
+	cancelErr  error
+	startedFn  func(string) (bool, error)
+	recoverFn  func(CordonExportRequest) (CordonRecovery, error)
+	authFn     func(runID, dir string) error
+	sendFn     func(runID string, ordinal int64, commandID, text string) error
 	liveReadFn func(runID string, offset int64, maxBytes int) ([]byte, error)
 	preJobErr  error
 	launches   []CordonLaunch
@@ -120,9 +117,6 @@ func (c *fakeCordon) Recover(_ context.Context, req CordonExportRequest) (Cordon
 	return c.recoverFn(req)
 }
 
-// AuthenticateReleasedExport defaults to the real backend's contract: it
-// reads the export's members and its record in the run's directory, so it
-// refuses once the driver removed the export or ReleaseFinished the run.
 func (c *fakeCordon) AuthenticateReleasedExport(_ context.Context, runID, dir string) error {
 	c.called()
 	if c.authFn != nil {
@@ -153,7 +147,6 @@ func (c *fakeCordon) ReadLiveTranscript(_ context.Context, runID string, offset 
 	return c.liveReadFn(runID, offset, maxBytes)
 }
 
-// ReleaseFinished removes each run's directory, as the real backend does.
 func (c *fakeCordon) ReleaseFinished(_ context.Context, runIDs []string) {
 	c.called()
 	c.mu.Lock()
@@ -170,8 +163,6 @@ func (c *fakeCordon) snapshot() (launches []CordonLaunch, cancels, releases []st
 	return slices.Clone(c.launches), slices.Clone(c.cancels), slices.Clone(c.releases), c.calls
 }
 
-// newCordonDriver is newTestDriver with a cordon composed, its runs root a
-// fresh directory, and a seeder over a real base for the import lane.
 func newCordonDriver(t *testing.T, cordon *fakeCordon, gate *stubGate, exports *stubExports) (*Driver, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -208,8 +199,6 @@ func cordonSpec(base string) exec.StartSpec {
 	return spec
 }
 
-// cordonExport writes a real export of one candidate file at the run's
-// export directory, as the cordon would.
 func cordonExport(t *testing.T, runsRoot, runID, base string) CordonExport {
 	t.Helper()
 	workspace := t.TempDir()
@@ -234,7 +223,6 @@ func startCordoned(t *testing.T, d *Driver, spec exec.StartSpec) error {
 		func(context.Context) (exec.StageInputs, error) { return inputs, nil })
 }
 
-// awaitPipeline waits for the invocation's live pipeline to end.
 func awaitPipeline(t *testing.T, d *Driver) {
 	t.Helper()
 	d.mu.Lock()
@@ -301,9 +289,6 @@ func TestCordonedStartLaunchesExportsAndImports(t *testing.T) {
 	if !slices.Contains(releases, runID) {
 		t.Fatalf("cordon releases = %v, want %s once terminal", releases, runID)
 	}
-	// The committed intent still reads once its export and run are gone,
-	// and after the cordon is unconfigured: its durable export is its
-	// authority.
 	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusCompleted {
 		t.Fatalf("Collect after release = %+v, %v; want completed", result, err)
 	}
@@ -343,8 +328,6 @@ func TestCordonedWriterEndsThatDontExport(t *testing.T) {
 			exec.StatusFailed, "stalled",
 		},
 		{"canceled", CordonEnd{EndedBy: CordonEndedByCanceled, ExitCode: -1}, nil, exec.StatusCanceled, "canceled"},
-		// A stop that raced the writer's clean exit: Launch saw exited 0, and
-		// the cancellation landed before Export.
 		{
 			"canceled after a clean exit",
 			CordonEnd{EndedBy: CordonEndedByExited},
@@ -385,9 +368,6 @@ func TestCordonedWriterEndsThatDontExport(t *testing.T) {
 	}
 }
 
-// TestCordonedDetachLeavesTheIntentRunning shows a shutdown that detached
-// the cordon mid-launch records nothing, and that Close asks the cordon to
-// cancel nothing: the run is its supervisor's until the next Recover.
 func TestCordonedDetachLeavesTheIntentRunning(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -428,15 +408,9 @@ func TestCordonedLaunchErrors(t *testing.T) {
 		startedErr error
 		phase      phase
 	}{
-		// Refused before the run's directory: nothing ran, so it fails.
 		{"unstarted", nil, false, nil, phaseCommitted},
-		// A directory exists, so only recovery may end the run.
 		{"started", nil, true, nil, phaseRunning},
-		// A named host's forward is down, so neither the launch nor the
-		// question whether it started reaches the host: nothing is
-		// recorded, and recovery asks again once the forward is back.
 		{"host unreachable", unreachable, false, unreachable, phaseRunning},
-		// The forward dropped mid-launch: the run keeps running there.
 		{"forward dropped", fmt.Errorf("%w: connection closed mid-launch", ErrCordonDetached), false, nil, phaseRunning},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -480,10 +454,8 @@ func TestCordonedRecovery(t *testing.T) {
 		outcome CordonRecoveryOutcome
 		end     CordonEnd
 		status  domain.ExecutionOutcomeStatus
-		// err is Recover's error in place of an outcome.
-		err error
+		err     error
 	}{
-		// An exported run records its export, not an outcome.
 		{"exported", CordonRecoveryExported, CordonEnd{EndedBy: CordonEndedByExited}, "", nil},
 		{"failed", CordonRecoveryFailed, CordonEnd{
 			EndedBy: CordonEndedByExited, ExitCode: 2,
@@ -495,8 +467,6 @@ func TestCordonedRecovery(t *testing.T) {
 			domain.ExecutionOutcomeCanceled, nil,
 		},
 		{"lost", CordonRecoveryLost, CordonEnd{EndedBy: CordonEndedByLost, ExitCode: -1}, domain.ExecutionOutcomeLost, nil},
-		// The cancellation landed between Recover's read of a clean end and
-		// its export.
 		{
 			"canceled before the export", "",
 			CordonEnd{},
@@ -524,8 +494,6 @@ func TestCordonedRecovery(t *testing.T) {
 				return rec, nil
 			}
 			orphanWithSpec(t, d, phaseRunning, nil, cordonSpec(base))
-			// Startup's pass never waits on a run that may still be alive; the
-			// attempt's Inspect recovers it.
 			if err := reconcileHeld(t, ctx, d); !errors.Is(err, ErrRecoveryRetryable) || recovered.Load() {
 				t.Fatalf("Reconcile held %v, recovered %v; want a retryable hold and no Recover", err, recovered.Load())
 			}
@@ -539,12 +507,10 @@ func TestCordonedRecovery(t *testing.T) {
 			} else if got, ok := exports.outcomes[testInvoke]; !ok || got.Status != tc.status {
 				t.Fatalf("outcome = %+v (recorded %v), want %s", got, ok, tc.status)
 			}
-			// As for a warded run, the pass after a terminal commit releases it.
 			reconcileClean(t, ctx, d)
 			if _, _, releases, _ := cordon.snapshot(); !slices.Contains(releases, runID) {
 				t.Fatalf("cordon releases = %v, want %s", releases, runID)
 			}
-			// The released intent still loads.
 			reconcileClean(t, ctx, d)
 		})
 	}
@@ -682,9 +648,6 @@ func TestCancelAndConfirmOfACordonedRunAsksWardNoQuiescence(t *testing.T) {
 	}
 }
 
-// TestCordonedSendMessageGoesThroughThePort shows a message reaches the
-// port under the intent's run, and that a writer yet to start refuses as
-// not started however the driver learns it.
 func TestCordonedSendMessageGoesThroughThePort(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -744,10 +707,6 @@ func TestCordonedReleasedExportPath(t *testing.T) {
 	}
 }
 
-// TestCordonedExportAuthenticationAfterRemoval covers a crash partway
-// through the driver's removal of a released export: the partial directory
-// stays refused until a durable export record shows the import finished,
-// and a directory that is gone has nothing left to read.
 func TestCordonedExportAuthenticationAfterRemoval(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -777,9 +736,6 @@ func TestCordonedExportAuthenticationAfterRemoval(t *testing.T) {
 	}
 }
 
-// TestCordonedUnauthenticatedExportIsRefusedForGood shows an export the
-// cordon won't authenticate is never imported, and the next reconcile
-// quarantines its intent instead of holding it for a retry.
 func TestCordonedUnauthenticatedExportIsRefusedForGood(t *testing.T) {
 	t.Parallel()
 	cordon := &fakeCordon{}
@@ -806,9 +762,6 @@ func TestCordonedUnauthenticatedExportIsRefusedForGood(t *testing.T) {
 	}
 }
 
-// TestCordonedStartRefusals: each start is refused with nothing saved or
-// launched, and a start refused for its host says so, before the cordon is
-// touched.
 func TestCordonedStartRefusals(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -871,8 +824,6 @@ func TestCordonedStartRefusals(t *testing.T) {
 	}
 }
 
-// The cordon has no input volume, so a launch that would drop the stage's
-// attachments is refused; start's dry run builds the same launch.
 func TestCordonedLaunchRefusesAttachments(t *testing.T) {
 	t.Parallel()
 	d, base := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
@@ -893,8 +844,6 @@ func TestCordonedPreJobRefusalHolds(t *testing.T) {
 	}
 }
 
-// TestWardedStartNeverTouchesTheCordon runs a warded start on a driver
-// that composes a cordon.
 func TestWardedStartNeverTouchesTheCordon(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -923,10 +872,6 @@ func TestWardedStartNeverTouchesTheCordon(t *testing.T) {
 	}
 }
 
-// TestCordonedStartsRouteByHost composes gates for the daemon's host and a
-// named host B: a start naming B launches, exports, recovers, and releases
-// through B's gate alone, and a start naming a host with no gate is
-// refused for its host before any gate is called.
 func TestCordonedStartsRouteByHost(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -957,7 +902,6 @@ func TestCordonedStartsRouteByHost(t *testing.T) {
 		t.Fatalf("a start on host B made %d calls to the daemon's host's gate", calls)
 	}
 
-	// A journaled run on B recovers through B's gate.
 	d2, base2 := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
 	recoverer := &fakeCordon{runsRoot: d2.cordonRunsRoot}
 	d2.cordons[hostB] = recoverer
@@ -979,7 +923,6 @@ func TestCordonedStartsRouteByHost(t *testing.T) {
 		t.Fatalf("Inspect = %v, recovered on B %t; want B's gate to recover it", err, recovered.Load())
 	}
 
-	// No gate on C.
 	d3, base3 := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
 	onC := cordonSpec(base3)
 	onC.ExecutionHostID = hostC
@@ -988,10 +931,6 @@ func TestCordonedStartsRouteByHost(t *testing.T) {
 	}
 }
 
-// liveDuringLaunch runs a cordoned start whose launch reads its live view
-// once through read, and returns that answer. It fails the test if the
-// view is still served once the launch has returned, at the export or
-// after the run.
 func liveDuringLaunch(t *testing.T, read func(offset int64, maxBytes int) ([]byte, error)) LiveTranscript {
 	t.Helper()
 	ctx := context.Background()
@@ -1038,9 +977,6 @@ func liveDuringLaunch(t *testing.T, read func(offset int64, maxBytes int) ([]byt
 	return during
 }
 
-// TestCordonedLiveTranscriptLastsOnlyAsLongAsTheLaunch: the pipeline opens
-// the tailer before the cordoned launch, serves the writer's records through
-// the cordon's port while it runs, and drops it when the launch returns.
 func TestCordonedLiveTranscriptLastsOnlyAsLongAsTheLaunch(t *testing.T) {
 	t.Parallel()
 	transcript := []byte(`{"a":1}` + "\n" + `{"b":2}` + "\n")
@@ -1053,9 +989,6 @@ func TestCordonedLiveTranscriptLastsOnlyAsLongAsTheLaunch(t *testing.T) {
 	}
 }
 
-// TestCordonedLiveTranscriptWithholdsAMatch: a cordoned writer's transcript
-// goes through the same scan as a warded one's, so a credential withholds
-// the view.
 func TestCordonedLiveTranscriptWithholdsAMatch(t *testing.T) {
 	t.Parallel()
 	got := liveDuringLaunch(t, func(offset int64, _ int) ([]byte, error) {
@@ -1069,8 +1002,6 @@ func TestCordonedLiveTranscriptWithholdsAMatch(t *testing.T) {
 	}
 }
 
-// TestCordonedLiveTranscriptBeforeTheRunExists: a read that arrives before
-// the launch has claimed its directory answers live and empty.
 func TestCordonedLiveTranscriptBeforeTheRunExists(t *testing.T) {
 	t.Parallel()
 	got := liveDuringLaunch(t, func(int64, int) ([]byte, error) {
@@ -1081,8 +1012,6 @@ func TestCordonedLiveTranscriptBeforeTheRunExists(t *testing.T) {
 	}
 }
 
-// TestCordonedLiveTranscriptCancelsAReadInFlight: a read still in flight
-// when the launch returns is canceled, so none outlives the launch.
 func TestCordonedLiveTranscriptCancelsAReadInFlight(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1110,14 +1039,11 @@ func TestCordonedLiveTranscriptCancelsAReadInFlight(t *testing.T) {
 		<-rc.Done()
 		canceled <- rc.Err()
 	}()
-	// A read that outlives the launch blocks here until the test times out.
 	if err := <-canceled; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the read in flight ended with %v, want canceled", err)
 	}
 }
 
-// blockingLiveRead is a fakeCordon whose live read blocks until its context
-// ends, after handing that context over.
 type blockingLiveRead struct {
 	*fakeCordon
 	reading chan struct{}

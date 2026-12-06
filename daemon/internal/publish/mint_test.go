@@ -22,7 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// fixtureTokenValue must match testdata/token-response.json.
 const fixtureTokenValue = "ghs_" + "FIXTURETOKENFIXTURETOKEN0000"
 
 type captureRecorder struct {
@@ -38,8 +37,6 @@ func (r *captureRecorder) RecordMint(rec publish.MintRecord) error {
 	return nil
 }
 
-// newRegisteredKeystore returns a keystore already holding the fixture
-// App credentials, as registration would leave it.
 func newRegisteredKeystore(t *testing.T) *publish.Keystore {
 	t.Helper()
 	ks := newTestKeystore(t)
@@ -81,8 +78,6 @@ func newCoveredMinter(
 	)
 }
 
-// newMintServer serves the App-authenticated installation discovery endpoint
-// before delegating the token request to handler.
 func newMintServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,11 +93,6 @@ func newMintServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	})))
 }
 
-// TestMintInstallationToken drives the full lifecycle against the
-// recorded fixture (issue #80 acceptance 1): the request carries the
-// App JWT and the pinned minimum scope body, the fixture response
-// decodes into a redaction-safe token, and the mint lands one audit
-// record with both requested and granted scopes (acceptance 3).
 func TestMintInstallationToken(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -142,8 +132,6 @@ func TestMintInstallationToken(t *testing.T) {
 		t.Fatalf("MintInstallationToken: %v", err)
 	}
 
-	// The request body golden is the durable statement of the minimum
-	// scope set the publish path requests.
 	golden.Assert(t, "mint-request", gotBody)
 
 	if tok.Token.Reveal() != fixtureTokenValue {
@@ -180,7 +168,6 @@ func TestMintInstallationToken(t *testing.T) {
 		t.Errorf("MintedAt = %v, want %v", r.MintedAt, fixtureTime)
 	}
 
-	// The audit shape cannot carry the token: no field exists for it.
 	line, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -190,13 +177,6 @@ func TestMintInstallationToken(t *testing.T) {
 	}
 }
 
-// TestMintRejectsGrantMismatch asserts any grant differing from the
-// request fails closed with the token discarded and nothing audited:
-// a narrower grant would fail the publish path halfway, and a broader
-// one (extra permission key, all-repositories selection, different
-// repository set) would circulate more authority than the audit
-// records. The permission object decodes losslessly, so an unknown
-// key cannot be dropped before the comparison.
 func TestMintRejectsGrantMismatch(t *testing.T) {
 	t.Parallel()
 	const (
@@ -212,8 +192,6 @@ func TestMintRejectsGrantMismatch(t *testing.T) {
 			`"permissions":{"contents":"write","metadata":"read"},` + wantRepos + `}`},
 		{"extra permission key", `{"token":"` + fixtureTokenValue + `",` + expiry + `,` +
 			`"permissions":{"actions":"read","administration":"read","contents":"write","environments":"read","pull_requests":"write","metadata":"read","issues":"write"},` + wantRepos + `}`},
-		// A block profile never requests workflows, so a grant carrying it
-		// is broader than the request.
 		{"workflows under block", `{"token":"` + fixtureTokenValue + `",` + expiry + `,` +
 			`"permissions":{"actions":"read","administration":"read","contents":"write","environments":"read","pull_requests":"write","metadata":"read","workflows":"write"},` + wantRepos + `}`},
 		{"credential-shaped permission", `{"token":"` + fixtureTokenValue + `",` + expiry + `,` +
@@ -256,9 +234,6 @@ func TestMintRejectsGrantMismatch(t *testing.T) {
 	}
 }
 
-// TestMintRejectsUnusableToken covers the returned-object boundary: a
-// syntactically valid 201 whose token is missing or already expired
-// must not advance the audit barrier or circulate as a credential.
 func TestMintRejectsUnusableToken(t *testing.T) {
 	t.Parallel()
 	const wantPerms = `"permissions":{"actions":"read","administration":"read","contents":"write","environments":"read","pull_requests":"write","metadata":"read"}`
@@ -303,8 +278,6 @@ func TestMintRejectsUnusableToken(t *testing.T) {
 	}
 }
 
-// TestMintAPIError asserts a non-201 surfaces as the APIError carrier
-// with no audit record and no body content in the error.
 func TestMintAPIError(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -332,8 +305,6 @@ func TestMintAPIError(t *testing.T) {
 	}
 }
 
-// TestMintFailsWhenRecorderFails: an unauditable token must not
-// circulate.
 func TestMintFailsWhenRecorderFails(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -351,7 +322,6 @@ func TestMintFailsWhenRecorderFails(t *testing.T) {
 	}
 }
 
-// TestMintValidation covers the fail-fast argument checks.
 func TestMintValidation(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -364,8 +334,6 @@ func TestMintValidation(t *testing.T) {
 	}
 }
 
-// TestMintRejectsRepositoryOutsideTrustedSet proves the onboarded trust source
-// gates every mint before installation discovery or token exchange.
 func TestMintRejectsRepositoryOutsideTrustedSet(t *testing.T) {
 	t.Parallel()
 	requests := 0
@@ -390,9 +358,6 @@ func TestMintRejectsRepositoryOutsideTrustedSet(t *testing.T) {
 	}
 }
 
-// TestMintRejectsRegistrationChangeAfterResolution attacks the seam between
-// live installation discovery and signing. A locally replaced registration
-// cannot inherit a binding resolved under the prior App ID.
 func TestMintRejectsRegistrationChangeAfterResolution(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -430,16 +395,11 @@ func TestMintRejectsRegistrationChangeAfterResolution(t *testing.T) {
 	}
 }
 
-// newTestStore opens a real temp-file store; SQLite needs a file (a
-// pooled :memory: DSN would give each connection its own database).
 func newTestStore(t *testing.T) *store.Store {
 	t.Helper()
 	return storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
 }
 
-// TestStoreRecorder drives a full mint through the production audit
-// path (issue #107 acceptance 2): the record lands on the store-owned
-// SQLite surface and reads back field-identical.
 func TestStoreRecorder(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -491,9 +451,6 @@ func TestStoreRecorder(t *testing.T) {
 	}
 }
 
-// TestStoreRecorderFailsClosed: the #80 invariant against the real
-// recorder rather than a fake — an audit write that cannot commit
-// fails the mint, and a nil store fails at construction.
 func TestStoreRecorderFailsClosed(t *testing.T) {
 	t.Parallel()
 	if _, err := publish.NewStoreRecorder(nil); err == nil {

@@ -25,9 +25,6 @@ func submitTaskCommandWithLines(commandID string, lines ...domain.TaskLineChoice
 	return cmd
 }
 
-// TestSubmitTaskCommandBindsTaskLinesToItsIdentity covers the replay rule for
-// lines: the same set under the same command_id returns the recorded result
-// whatever order it is sent in, and any other set is an immutable conflict.
 func TestSubmitTaskCommandBindsTaskLinesToItsIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -40,7 +37,6 @@ func TestSubmitTaskCommandBindsTaskLinesToItsIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	// The submitter receives the lines in canonical role order.
 	if want := []domain.TaskLineChoice{implementer, reviewer}; !reflect.DeepEqual(submitter.last.TaskLines, want) {
 		t.Fatalf("submitter lines = %+v, want %+v", submitter.last.TaskLines, want)
 	}
@@ -66,8 +62,6 @@ func TestSubmitTaskCommandBindsTaskLinesToItsIdentity(t *testing.T) {
 		}
 	}
 
-	// The reverse: a submission recorded without lines does not replay for a
-	// retry that adds one.
 	if _, err := service.Submit(ctx, submitTaskCommandWithLines("cmd-2")); err != nil {
 		t.Fatalf("submit without lines: %v", err)
 	}
@@ -79,10 +73,6 @@ func TestSubmitTaskCommandBindsTaskLinesToItsIdentity(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskRequestDigestWithoutLinesIsUnchanged pins the request digest
-// of a submission that carries no lines to the bytes it was taken over before
-// the field existed. A recorded submission replays only while a retry
-// reproduces its digest, so a change here strands every recorded command.
 func TestSubmitTaskRequestDigestWithoutLinesIsUnchanged(t *testing.T) {
 	t.Parallel()
 	submitter := &fakeTaskSubmitter{}
@@ -96,10 +86,6 @@ func TestSubmitTaskRequestDigestWithoutLinesIsUnchanged(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskRequestDigestWithLinesIsPinned pins the bytes a submission
-// with lines is digested over: the lines in canonical role order, each its
-// selection, under their wire names. Reordering the eligible roles or renaming a field would change
-// the replay identity of every recorded submission that carries a line.
 func TestSubmitTaskRequestDigestWithLinesIsPinned(t *testing.T) {
 	t.Parallel()
 	submitter := &fakeTaskSubmitter{}
@@ -152,9 +138,6 @@ func TestSubmitTaskCommandRejectsMalformedTaskLines(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskCommandHTTPRecordsTaskLines runs the engine-backed submitter
-// behind the HTTP handler: an accepted command records one line per role in
-// the transaction that creates the task, and a retry appends none.
 func TestSubmitTaskCommandHTTPRecordsTaskLines(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -204,8 +187,6 @@ func TestSubmitTaskCommandHTTPRecordsTaskLines(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("read task: %v", err)
 	}
-	// The wire record carries the lines in canonical role order, under the
-	// names the contract gives them: each its selection, with a null agent.
 	recordOf := func(response *httptest.ResponseRecorder) string {
 		t.Helper()
 		var envelope struct {
@@ -244,7 +225,6 @@ func TestSubmitTaskCommandHTTPRecordsTaskLines(t *testing.T) {
 		t.Fatalf("recorded lines = %v, want %v", agents, want)
 	}
 
-	// Both records the command wrote hold the lines in canonical role order.
 	canonical := []domain.TaskLineChoice{
 		selectionChoice(domain.RoleImplementer, "claude-b"), selectionChoice(domain.RoleReviewer, "codex"),
 	}
@@ -267,9 +247,6 @@ func TestSubmitTaskCommandHTTPRecordsTaskLines(t *testing.T) {
 		t.Fatalf("read the records: %v", err)
 	}
 
-	// Admission honors a line only when it holds against the command that
-	// set it, so the lines this command writes must pass that read, at the
-	// specification run and at a later run of the task.
 	const laterRun domain.RunID = "run-later"
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutRun(ctx, domain.Run{
@@ -293,7 +270,6 @@ func TestSubmitTaskCommandHTTPRecordsTaskLines(t *testing.T) {
 		t.Fatalf("read the lines as admission does: %v", err)
 	}
 
-	// A retry returns the same record and appends no second version.
 	retry := post("cmd-lines", chosen)
 	if retry.Code != http.StatusOK || recordOf(retry) != recordOf(ok) {
 		t.Fatalf("retry status = %d body=%s, want the original record %s", retry.Code, retry.Body.String(), recordOf(ok))
@@ -302,8 +278,6 @@ func TestSubmitTaskCommandHTTPRecordsTaskLines(t *testing.T) {
 		t.Fatalf("lines after retry = %+v, want %+v", after, lines)
 	}
 
-	// The same command_id with another choice is refused, and the recorded
-	// choice stands.
 	changed := post("cmd-lines", `,"task_lines":[`+wireChoice(t, domain.RoleReviewer, "claude-b")+`,`+
 		wireChoice(t, domain.RoleImplementer, "claude-b")+`]`)
 	if changed.Code != http.StatusBadRequest {
@@ -313,7 +287,6 @@ func TestSubmitTaskCommandHTTPRecordsTaskLines(t *testing.T) {
 		t.Fatalf("lines after refused change = %+v, want %+v", after, lines)
 	}
 
-	// A submission without lines records none.
 	plain := post("cmd-plain", "")
 	if plain.Code != http.StatusOK {
 		t.Fatalf("line-less status = %d body=%s, want 200", plain.Code, plain.Body.String())
@@ -326,10 +299,6 @@ func TestSubmitTaskCommandHTTPRecordsTaskLines(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskCommandHTTPRejectsMalformedTaskLines covers the wire shapes
-// the contract forbids, and selections the daemon doesn't serve. Each
-// answers 400, writes no submission, and never echoes the refused text,
-// which may be a credential pasted into the wrong field.
 func TestSubmitTaskCommandHTTPRejectsMalformedTaskLines(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -350,8 +319,6 @@ func TestSubmitTaskCommandHTTPRejectsMalformedTaskLines(t *testing.T) {
 		"unknown enrollment": `[{"role":"reviewer","selection":{"enrollment_id":"` + secret + `/codex_cli",` +
 			`"model_id":"model-codex","effort":"high"}}]`,
 		"unknown field": `[{"role":"reviewer","selection":` + codex + `,"prompt":"review"}]`,
-		// TaskLineSelection is open in responses (api/README.md, Response
-		// Tolerance); the daemon still refuses an unknown field in it.
 		"unknown selection field": `[{"role":"reviewer","selection":{"enrollment_id":"line-codex/codex_cli",` +
 			`"model_id":"model-codex","effort":"high","prompt":"review"}}]`,
 	} {
@@ -374,7 +341,6 @@ func TestSubmitTaskCommandHTTPRejectsMalformedTaskLines(t *testing.T) {
 	}
 }
 
-// wireChoice is the choice a client sends for role run by name.
 func wireChoice(t *testing.T, role domain.RoleName, name string) string {
 	t.Helper()
 	selection, err := json.Marshal(lineSelectionOf(name))
@@ -384,11 +350,6 @@ func wireChoice(t *testing.T, role domain.RoleName, name string) string {
 	return `{"role":"` + string(role) + `","selection":` + string(selection) + `}`
 }
 
-// TestSubmitTaskCommandHTTPRefusesAnUnservedModel: a selection naming a
-// model the enrollment's discovered catalog lacks answers a classified 400
-// that names the field by the client's own index, not the canonical role
-// order, without the model text, and writes nothing. With no discovery
-// record the same model is accepted.
 func TestSubmitTaskCommandHTTPRefusesAnUnservedModel(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

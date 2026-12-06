@@ -445,8 +445,6 @@ func (inactiveJanitorStatus) AllowsRepository(int64, int64, int64) bool {
 	return false
 }
 
-// faultedJanitorStatus is an inactive janitor that also reports why, the way
-// the real one does for a registration its latest pass could not complete.
 type faultedJanitorStatus struct {
 	inactiveJanitorStatus
 	registrationID int64
@@ -544,9 +542,6 @@ func TestCredentialOnboardingNormalizesTrailingSlashBaseURLs(t *testing.T) {
 	forge := newCredentialForge(t)
 	srv := httptest.NewServer(strayrequest.Ignore(forge))
 	t.Cleanup(srv.Close)
-	// Trailing slashes on both bases must not survive into emitted URLs: the
-	// registrar and the onboarder's own builders concatenate leading-slash
-	// paths, so a raw trailing slash would produce a doubled separator.
 	onboarder := publish.NewCredentialOnboarder(
 		ks, srv.Client(), srv.URL+"/", "https://github.example/", fixedNow, activeJanitorStatus{},
 	)
@@ -585,9 +580,6 @@ func TestCredentialOnboardingNextTreatsInactiveJanitorAsNotReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	onboarder, forge, _ := newTestOnboarder(t, ks, inactiveJanitorStatus{})
-	// Even with an installation present on the forge, an inactive janitor must
-	// route to the install/resume step rather than a fatal error: coverage has
-	// not yet confirmed the binding.
 	forge.setInstalled(true)
 	registration := publicFixtureRegistration()
 	step, err := onboarder.Next(context.Background(), publish.CredentialRequest{
@@ -635,10 +627,6 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		assertFinding(t, findings, publish.CredentialFindingBadPermissions)
 	})
 
-	// A keystore-wide failure has no owner to name; a per-record one always
-	// does, whichever finding code it lands on. Without the owner the
-	// operator cannot tell which of several registrations blocks every
-	// resolver and janitor cycle, which is the whole point of #271.
 	t.Run("per-record failures name their owner", func(t *testing.T) {
 		cases := []struct {
 			name   string
@@ -692,8 +680,6 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
 			t.Fatal(err)
 		}
-		// Widening the registration root, not one record: the failure belongs
-		// to no single owner, so the finding must not name one.
 		if err := os.Chmod(filepath.Join(ks.Dir(), "github-app"), 0o755); err != nil { //nolint:gosec // deliberately exposed doctor fixture
 			t.Fatal(err)
 		}
@@ -727,10 +713,6 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		}
 	})
 
-	// Enumeration skips the artifact an operating system writes into a
-	// directory it merely displays (#284), so the doctor is the only place it
-	// stays visible. It must not read as a permissions problem: the keystore's
-	// permissions are intact, and that diagnosis routes the operator nowhere.
 	t.Run("unexpected keystore entry", func(t *testing.T) {
 		ks := newTestKeystore(t)
 		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
@@ -751,10 +733,6 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		}
 	})
 
-	// A damaged record and a stray artifact are independent problems, and
-	// enumeration still fails closed on the record. That early return must
-	// carry the artifact too, or fixing the record is the only way to learn
-	// the artifact was ever there.
 	t.Run("unexpected entry survives a damaged record", func(t *testing.T) {
 		ks := newTestKeystore(t)
 		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
@@ -801,9 +779,6 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		assertFinding(t, findings, publish.CredentialFindingJanitorInactive)
 	})
 
-	// The loop survives a per-registration failure (#281), so a registration
-	// it keeps failing is inactive forever and looks exactly like one waiting
-	// for its first pass. Only the fault tells them apart.
 	t.Run("janitor failing this registration", func(t *testing.T) {
 		ks := newTestKeystore(t)
 		credentials := publicFixtureCredentials(t)
@@ -825,8 +800,6 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		}
 	})
 
-	// A registration the janitor is not failing keeps the generic code even
-	// when another registration has a fault.
 	t.Run("janitor failing another registration", func(t *testing.T) {
 		ks := newTestKeystore(t)
 		credentials := publicFixtureCredentials(t)
@@ -987,8 +960,6 @@ func TestCredentialDoctorDetections(t *testing.T) {
 	})
 }
 
-// plantFinderArtifact reproduces what Finder leaves behind whenever it
-// displays the credentials directory.
 func plantFinderArtifact(t *testing.T, ks *publish.Keystore) {
 	t.Helper()
 	artifact := filepath.Join(ks.Dir(), "github-app", ".DS_Store")

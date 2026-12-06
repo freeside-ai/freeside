@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// StageCancellationTestFixture connects external-package stage tests to the
-// controlled ward runtime without exposing test plumbing in production code.
 type StageCancellationTestFixture struct {
 	Backend    *Backend
 	SeedRoot   string
@@ -41,8 +39,6 @@ func NewStageCancellationTestFixture(t *testing.T) *StageCancellationTestFixture
 		}
 		return nil
 	}
-	// This fixture models a valid setup-token volume; the generic fake
-	// observer otherwise emits only the opaque credential proof fields.
 	fx.rt.observerProof = func(id string, proof []byte) []byte {
 		if strings.HasSuffix(id, "-cred-pre") || strings.HasSuffix(id, "-cred-post") {
 			return append(proof, []byte("cred_manifest=setup_token\n")...)

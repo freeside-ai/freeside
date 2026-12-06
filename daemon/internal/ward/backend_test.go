@@ -14,25 +14,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// declaredCapabilities is the frozen declaration list from issue #76;
-// backend_test asserts the backend matches it exactly, member for member.
 var declaredCapabilities = []exec.Capability{
 	exec.CapDetachableWorkspace,
 	exec.CapPostExitExport,
 	exec.CapReadOnlyRemount,
 }
 
-// conformancePendingCapabilities are valid vocabulary members this backend
-// declares only after their live probe passes.
 var conformancePendingCapabilities = []exec.Capability{
 	exec.CapNetworklessExport,
 	exec.CapEnforcedProviderEgress,
 }
 
-// refusedCapabilities must never be declared: the first two are refuted on
-// the reference runtime (the same-VM fallback class and volume snapshots),
-// the third belongs to the host verification executor's class, and the last
-// four to the cordoned class, not the ward's.
 var refusedCapabilities = []exec.Capability{
 	exec.CapCredentialVolumeDetach,
 	exec.CapWorkspaceSnapshot,
@@ -44,20 +36,16 @@ var refusedCapabilities = []exec.Capability{
 	exec.CapCordonedRunEndProof,
 }
 
-// testImageA and testImageB are two digest-pinned writer images, each with
-// its own configuration and proof.
 var (
 	testImageA = "example.test/agent@sha256:" + strings.Repeat("1", 64)
 	testImageB = "example.test/agent@sha256:" + strings.Repeat("2", 64)
 )
 
-// capabilitiesFor is the declaration admission reads for image.
 func capabilitiesFor(b *Backend, image string) exec.CapabilitySet {
 	_, caps, _ := b.ConformanceFor(image)
 	return caps
 }
 
-// passedRecordFor is a persisted passed record of image's configuration.
 func passedRecordFor(t *testing.T, b *Backend, image string, generation uint64) domain.BackendConformance {
 	t.Helper()
 	record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
@@ -83,10 +71,6 @@ func newTestBackend(t *testing.T) *Backend {
 	return b
 }
 
-// TestCapabilitySnapshot is acceptance 4: the spawn snapshot matches the
-// declaration list exactly, and every capability in the registry is
-// accounted for as either declared or refused, so registering a sixth
-// capability forces this test to place it.
 func TestCapabilitySnapshot(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
@@ -128,7 +112,6 @@ func TestNetworklessCapabilityRequiresConformance(t *testing.T) {
 		append(declaredCapabilities, exec.CapNetworklessExport)); err != nil {
 		t.Fatalf("proven networkless capability = %v, want admission", err)
 	}
-	// The base declaration never carries an image's earned capabilities.
 	if b.Capabilities().Has(exec.CapNetworklessExport) {
 		t.Fatal("base declaration carries supports_networkless_export")
 	}
@@ -166,9 +149,6 @@ func TestRestoreConformancePublishesDurableCapabilitiesOnce(t *testing.T) {
 	}
 }
 
-// TestRestoreIsPerImage: a live proof of one image leaves another image's
-// restore open, and a restore is refused only once its own image's proof
-// began.
 func TestRestoreIsPerImage(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
@@ -185,9 +165,6 @@ func TestRestoreIsPerImage(t *testing.T) {
 	}
 }
 
-// TestRestoreRefusesAPreviousConfigurationVersion: a row written under the
-// per-backend rule (/v4) for the same image neither restores nor matches
-// the image's digest, so the image proves again (#3211).
 func TestRestoreRefusesAPreviousConfigurationVersion(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
@@ -270,7 +247,6 @@ func TestRestoreConformanceRejectsAnotherBackendConfiguration(t *testing.T) {
 	if err := active.RestoreConformance(testImageA, record); err == nil {
 		t.Fatal("proof from another exporter configuration was restored")
 	}
-	// A record of image A's configuration never restores as image B's.
 	if err := proved.RestoreConformance(testImageB, record); err == nil {
 		t.Fatal("image A's proof was restored for image B")
 	}
@@ -438,10 +414,6 @@ func TestConformanceProofRejectsStaleGeneration(t *testing.T) {
 	}
 }
 
-// TestConformanceForBindsEachImagesDigest pins that the image is part of the
-// identity an admission records: each image yields its own digest, exactly
-// the one ConfigurationDigestFor predicts, and the static digest is the
-// configured image's.
 func TestConformanceForBindsEachImagesDigest(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -460,10 +432,6 @@ func TestConformanceForBindsEachImagesDigest(t *testing.T) {
 	}
 }
 
-// TestProofsAreHeldPerImage is #3211's in-memory rule: a begin, a failed
-// conclude, or a stale pass for image A never touches image B's published
-// proof, and a pass for A that a newer begin for A superseded cannot
-// publish.
 func TestProofsAreHeldPerImage(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
@@ -488,7 +456,6 @@ func TestProofsAreHeldPerImage(t *testing.T) {
 	if published(testImageA) || !published(testImageB) {
 		t.Fatalf("after A failed: A published=%v, B published=%v; want only B", published(testImageA), published(testImageB))
 	}
-	// A pass for B can never conclude a generation stamped for A.
 	if b.finishConformanceProof(testImageB, current, false) || !published(testImageB) {
 		t.Fatal("image A's generation concluded image B's proof")
 	}
@@ -497,11 +464,6 @@ func TestProofsAreHeldPerImage(t *testing.T) {
 	}
 }
 
-// TestRetireConformanceWritesTheMarkerFirst: retiring appends the
-// superseding marker for the image's own configuration, then stops tracking
-// the image, so its proof is unpublished and a later pass proves it afresh;
-// another image's proof is untouched. A failed append still unpublishes the
-// image and keeps tracking it.
 func TestRetireConformanceWritesTheMarkerFirst(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
@@ -537,10 +499,6 @@ func TestRetireConformanceWritesTheMarkerFirst(t *testing.T) {
 	}
 }
 
-// TestConcludeHoldsTheGuardAcrossTheRecordStep pins the publish/record
-// atomicity: a new pass cannot begin (and so cannot append its own record)
-// while an earlier pass's conclude is still inside its record step, so the
-// durable append order can never invert the supersession order.
 func TestConcludeHoldsTheGuardAcrossTheRecordStep(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
@@ -570,15 +528,11 @@ func TestConcludeHoldsTheGuardAcrossTheRecordStep(t *testing.T) {
 	beginDone := make(chan struct{})
 	go func() {
 		defer close(beginDone)
-		// Another image's begin waits too: one guard covers every image.
 		_, _ = b.beginConformanceProof(testImageB, nil)
 		mu.Lock()
 		order = append(order, "begin")
 		mu.Unlock()
 	}()
-	// Give a broken (guard-released) implementation the chance to let begin
-	// overtake the in-flight record step; a correct one blocks begin until
-	// the record completes, whatever the scheduler does here.
 	time.Sleep(20 * time.Millisecond)
 	close(releaseRecord)
 	<-concludeDone
@@ -591,17 +545,12 @@ func TestConcludeHoldsTheGuardAcrossTheRecordStep(t *testing.T) {
 	}
 }
 
-// TestConcludePersistsBeforePublishing pins the persist-then-publish order:
-// the capabilities must stay unobservable while the durable append is in
-// flight, or a concurrent admission could be enabled by the fresh
-// declaration while gated against the previous pass's stale row.
 func TestConcludePersistsBeforePublishing(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
 	gen, _ := b.beginConformanceProof(testImageA, nil)
 	var observed []bool
 	published, recordErr := b.concludeConformanceProof(testImageA, gen, true, func() error {
-		// The record step runs under proofMu, so read the flag directly.
 		observed = append(observed, b.proofs[testImageA].published)
 		return nil
 	})
@@ -616,10 +565,6 @@ func TestConcludePersistsBeforePublishing(t *testing.T) {
 	}
 }
 
-// TestUnattendedFloorMatchesTheClassCeiling binds ward's hand-maintained
-// unattended floor to the domain's registered ceiling: for this backend
-// everything provable is required, so a capability added to either
-// registration point without the other is a drift this test catches.
 func TestUnattendedFloorMatchesTheClassCeiling(t *testing.T) {
 	t.Parallel()
 	ceiling, ok := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
@@ -632,9 +577,6 @@ func TestUnattendedFloorMatchesTheClassCeiling(t *testing.T) {
 	}
 }
 
-// TestProvenCapabilitiesMatchTheClassCeiling binds ward's explicit proven set
-// to the domain's registered ceiling for its class: a capability added on one
-// side without the other is a drift this test catches, in both directions.
 func TestProvenCapabilitiesMatchTheClassCeiling(t *testing.T) {
 	t.Parallel()
 	ceiling, ok := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
@@ -650,8 +592,6 @@ func TestProvenCapabilitiesMatchTheClassCeiling(t *testing.T) {
 	}
 }
 
-// TestRefusedCapabilitiesRefuse proves policy asking for a refuted
-// capability gets a typed refusal, never a silent downgrade.
 func TestRefusedCapabilitiesRefuse(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
@@ -663,8 +603,6 @@ func TestRefusedCapabilitiesRefuse(t *testing.T) {
 	}
 }
 
-// TestCapabilitiesImmutable proves mutating a returned set does not change
-// the backend's declaration (fixed at spawn, §5.3).
 func TestCapabilitiesImmutable(t *testing.T) {
 	t.Parallel()
 	b := newTestBackend(t)
@@ -681,8 +619,6 @@ func TestCapabilitiesImmutable(t *testing.T) {
 	}
 }
 
-// TestUninitializedBackendDeclaresNothing pins the zero-value contract: only
-// New can construct a backend that advertises the strong handoff class.
 func TestUninitializedBackendDeclaresNothing(t *testing.T) {
 	t.Parallel()
 	for name, b := range map[string]*Backend{

@@ -14,10 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// policyCommentFixture is one store holding an issue comment proposal on
-// issue 41 of repository 123, under a run whose resolved policy carries gate
-// as gates.issue_comment (absent when nil), and one admitted instance of it
-// with neither a card nor an approval.
 type policyCommentFixture struct {
 	ledgerFixture
 	proposal domain.EffectProposal
@@ -56,10 +52,6 @@ func approvedComment(ctx context.Context, st *store.Store, id domain.ProposalIns
 	})
 }
 
-// TestPolicyIssueCommentApprovalAuthorizesPosting: with the gate off, a
-// policy approval authorizes the comment as a human approve would, a repeat
-// writes nothing, and the posted comment stays readable after the Workflow
-// layers turn the gate on, because the reader uses the run's pinned policy.
 func TestPolicyIssueCommentApprovalAuthorizesPosting(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -105,9 +97,6 @@ func TestPolicyIssueCommentApprovalAuthorizesPosting(t *testing.T) {
 	}
 }
 
-// TestPolicyIssueCommentApprovalFollowsTheRunGate: an explicit false is off;
-// true and a value that does not parse keep a person on the path, and the
-// refusal writes nothing.
 func TestPolicyIssueCommentApprovalFollowsTheRunGate(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -139,10 +128,6 @@ func TestPolicyIssueCommentApprovalFollowsTheRunGate(t *testing.T) {
 	}
 }
 
-// TestPolicyIssueCommentApprovalSecondActor: a policy approval and a person
-// never both decide one comment. A card, decided or not, refuses the policy
-// approval; a policy approval refuses any decision on a card opened later;
-// and that card makes the approval unreadable.
 func TestPolicyIssueCommentApprovalSecondActor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -180,9 +165,6 @@ func TestPolicyIssueCommentApprovalSecondActor(t *testing.T) {
 	}
 }
 
-// TestPolicyIssueCommentApprovalFailsClosed: a stored policy approval
-// authorizes nothing once it disagrees with what it binds, beside a recorded
-// decision, or under a run policy that turns the gate on.
 func TestPolicyIssueCommentApprovalFailsClosed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -236,7 +218,6 @@ func TestPolicyIssueCommentApprovalFailsClosed(t *testing.T) {
 				t.Fatalf("tampered policy approval = %v, want ErrRowInconsistent", err)
 			}
 			if tc.name == "policy digest" {
-				// A repeat never accepts a row bound to something else.
 				if err := recordPolicyComment(ctx, f.st, f.instance.ID); !errors.Is(err, store.ErrRowInconsistent) {
 					t.Fatalf("repeat over a tampered binding = %v, want ErrRowInconsistent", err)
 				}

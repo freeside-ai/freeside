@@ -11,16 +11,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestTaskReconstructionRegatesLifecycleFacts pins the fact-loader trust
-// boundary (issue #1318 D1/G3): valid facts load, but a fact whose run is not
-// the task's, whose campaign does not match its run's, or whose completion
-// binding resolves to another run's unit, fails closed at reconstruction rather
-// than releasing a WIP slot on a corrupt log.
 func TestTaskReconstructionRegatesLifecycleFacts(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	// A head-schema copy, so task_lifecycle_facts exists and facts can be
-	// seeded directly.
 	db := openRawTemplate(t)
 	if err := seedEpoch(ctx, db); err != nil {
 		t.Fatal(err)
@@ -107,9 +100,6 @@ func TestTaskReconstructionRegatesLifecycleFacts(t *testing.T) {
 		t.Fatalf("completion with no recorded completion row must fail closed: got %v", err)
 	}
 
-	// A completion may name one of the task's own runs and a unit whose completion
-	// exists globally, yet borrow a unit that belongs to another run/task. The
-	// binding must resolve to a completion of the fact's own run (issue #1318 G3).
 	other := domain.TaskID("task-other")
 	seedTask(other)
 	addRun(other, "run-other")
@@ -123,11 +113,9 @@ func TestTaskReconstructionRegatesLifecycleFacts(t *testing.T) {
 		t.Fatalf("completion borrowing another run's unit must fail closed: got %v", err)
 	}
 
-	// A fact whose campaign does not match its run's persisted campaign is a
-	// fabricated currency claim and fails closed (issue #1318 G3).
 	fabricated := domain.TaskID("task-fabricated")
 	seedTask(fabricated)
-	addRun(fabricated, "run-fab") // run-fab's persisted campaign is c1.
+	addRun(fabricated, "run-fab")
 	if _, err := db.ExecContext(ctx, `INSERT INTO task_lifecycle_facts (task_id, ordinal, kind, run_id, campaign_id, source_id, recorded_at)
 		VALUES (?, 1, 'started', 'run-fab', 'c2', 'started', ?)`, fabricated, now); err != nil {
 		t.Fatal(err)
@@ -136,13 +124,9 @@ func TestTaskReconstructionRegatesLifecycleFacts(t *testing.T) {
 		t.Fatalf("fact with a fabricated campaign must fail closed: got %v", err)
 	}
 
-	// A started/completed fact whose campaign is cleared to NULL while its run has
-	// a persisted campaign is also fabricated currency: two cleared facts would
-	// compare equal as both-nil and release the slot. It fails closed (issue
-	// #1318 H3).
 	cleared := domain.TaskID("task-cleared")
 	seedTask(cleared)
-	addRun(cleared, "run-cleared") // run-cleared's persisted campaign is c1.
+	addRun(cleared, "run-cleared")
 	if _, err := db.ExecContext(ctx, `INSERT INTO task_lifecycle_facts (task_id, ordinal, kind, run_id, campaign_id, source_id, recorded_at)
 		VALUES (?, 1, 'started', 'run-cleared', NULL, 'started', ?)`, cleared, now); err != nil {
 		t.Fatal(err)
@@ -152,8 +136,6 @@ func TestTaskReconstructionRegatesLifecycleFacts(t *testing.T) {
 	}
 }
 
-// bindTestSubject supplies a run parent for item-focused tests. Tests of
-// production lineage construct the complete run before calling this helper.
 func bindTestSubject(ctx context.Context, tx *WriteTx, item *domain.AttentionItem) error {
 	var runID domain.RunID
 	if item.Subject.RunID != nil {
@@ -190,9 +172,6 @@ func putTestAttentionItem(ctx context.Context, tx *WriteTx, item *domain.Attenti
 	return tx.PutAttentionItem(ctx, *item)
 }
 
-// Raw attention fixtures bypass PutAttentionItem to target reconstruction.
-// Supply the task prerequisites only on schemas that already contain them;
-// historical migration fixtures retain their original row shape.
 func bindRawItemTask(t *testing.T, ctx context.Context, db execer, item *domain.AttentionItem) {
 	t.Helper()
 	var present int
@@ -240,8 +219,6 @@ func bindRawItemTask(t *testing.T, ctx context.Context, db execer, item *domain.
 	}
 }
 
-// insertRawRunFixture preserves independently supplied columns/body/metadata,
-// including deliberate corruption, while supplying the new task prerequisites.
 func insertRawRunFixture(ctx context.Context, db *sql.DB, id, projectID, policy string, version, revision int64, body string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -303,8 +280,6 @@ func TestTaskReconstructionRejectsCoherentRunRetarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Align all mutable task coordinates. The immutable campaign relationship
-	// still binds this implementation to the specification's original task.
 	if _, err := db.ExecContext(ctx, `UPDATE runs SET task_id = ?, body = ? WHERE id = ?`, task.ID, body, run.ID); err != nil {
 		t.Fatal(err)
 	}

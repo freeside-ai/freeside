@@ -37,10 +37,6 @@ type removalRecorder struct {
 	err         error
 }
 
-// captureMintRecorder is the test double for the janitor's installation-scope
-// mint audit port. A nil err records every mint; a non-nil err fails the mint
-// (the unauditable-token path), and the janitor still hands the token back for
-// revocation.
 type captureMintRecorder struct {
 	mu      sync.Mutex
 	records []publish.InstallationMintRecord
@@ -57,9 +53,6 @@ func (r *captureMintRecorder) RecordInstallationMint(rec publish.InstallationMin
 	return nil
 }
 
-// memoryMintHolds is an in-memory InstallationMintHoldStore. recordErr,
-// readErr, and releaseErr, when set, fail that operation, so a test can prove
-// each store failure fails closed.
 type memoryMintHolds struct {
 	mu                             sync.Mutex
 	holds                          map[int64]publish.InstallationMintHold
@@ -167,11 +160,6 @@ func (r *removalRecorder) quarantineSnapshot() []publish.InstallationRemovalReco
 	return append([]publish.InstallationRemovalRecord(nil), r.quarantines...)
 }
 
-// grantReadMintBody is the conformant janitor grant-read 201: a
-// metadata:read grant on a selected installation, carrying GitHub's
-// one-hour expiry measured from fixtureTime. Every janitor fixture
-// mints through it so a change to the accepted response shape has one
-// place to land.
 const grantReadMintBody = `{"token":"` + fixtureTokenValue +
 	`","expires_at":"2026-07-16T13:00:00Z",` +
 	`"permissions":{"metadata":"read"},"repository_selection":"selected"}`
@@ -241,10 +229,6 @@ func handleExactGrant(w http.ResponseWriter, r *http.Request, repositoryIDs ...i
 	return true
 }
 
-// TestInstallationJanitorRemovesUnknownOwner proves the public-default
-// safety path: the trusted owner is untouched, the unsolicited installation
-// is removed, and its safe numeric coordinates cross the audit barrier before
-// the destructive request.
 func TestInstallationJanitorRemovesUnknownOwner(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -305,8 +289,6 @@ func TestInstallationJanitorRemovesUnknownOwner(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorBoundsRemovalWork proves a cycle never exceeds its
-// destructive-work budget even when GitHub returns more unknown installations.
 func TestInstallationJanitorBoundsRemovalWork(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -335,10 +317,6 @@ func TestInstallationJanitorBoundsRemovalWork(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorAttemptsRemovalSiblings is the regression for #290:
-// one installation GitHub will not delete must not starve later removals in the
-// same registration, and every failed or successful attempt spends the same
-// pass-wide bound.
 func TestInstallationJanitorAttemptsRemovalSiblings(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -500,9 +478,6 @@ func TestInstallationJanitorKeepsEarlierFailureWhenAuditBarrierFails(t *testing.
 	}
 }
 
-// TestInstallationJanitorEnumeratesBeforePaginatedDeletes is the regression
-// for review finding P2: deleting from page one must not shift the first row
-// of page two into an already-observed page and allow false clean coverage.
 func TestInstallationJanitorEnumeratesBeforePaginatedDeletes(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -573,9 +548,6 @@ func TestInstallationJanitorEnumeratesBeforePaginatedDeletes(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorAuditFailurePreventsDelete is the refute-first
-// destructive-path check: an unavailable audit sink cannot produce an
-// unlogged uninstall.
 func TestInstallationJanitorAuditFailurePreventsDelete(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -601,9 +573,6 @@ func TestInstallationJanitorAuditFailurePreventsDelete(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorRequiresRegistrationOwner is the local-policy
-// refutation: an empty or misbound authority source cannot make the janitor
-// interpret every installation, including the operator's own, as removable.
 func TestInstallationJanitorRequiresRegistrationOwner(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -634,9 +603,6 @@ func TestInstallationJanitorRequiresRegistrationOwner(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorRejectsMalformedIdentityBeforeDelete is the returned-
-// object refutation: an App-ID mismatch cannot supply a deletion coordinate,
-// enter the audit log, or reflect attacker-controlled account text.
 func TestInstallationJanitorRejectsMalformedIdentityBeforeDelete(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -669,8 +635,6 @@ func TestInstallationJanitorRejectsMalformedIdentityBeforeDelete(t *testing.T) {
 	}
 }
 
-// TestResolutionRequiresActiveJanitor proves a registration is refused before
-// GitHub is contacted when no always-on janitor covers it.
 func TestResolutionRequiresActiveJanitor(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -688,9 +652,6 @@ func TestResolutionRequiresActiveJanitor(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorRunActivatesOnlyAfterCleanPass checks the runtime
-// status contract consumed by minting and, later, doctor: startup is closed,
-// the first complete pass activates the registration, and shutdown closes it.
 func TestInstallationJanitorRunActivatesOnlyAfterCleanPass(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -760,8 +721,6 @@ func TestInstallationJanitorRunActivatesOnlyAfterCleanPass(t *testing.T) {
 		})
 		t.Cleanup(stop)
 
-		// Wait for coverage publication and the timer wait, not just the
-		// HTTP response. Fake time stays put while this goroutine asserts.
 		synctest.Wait()
 		if !janitor.ActiveFor(501) {
 			t.Fatal("janitor did not activate after a clean pass")
@@ -772,8 +731,6 @@ func TestInstallationJanitorRunActivatesOnlyAfterCleanPass(t *testing.T) {
 		time.Sleep(interval)
 		<-secondStarted
 		synctest.Wait()
-		// The last complete pass's coverage is served while the next one runs
-		// (#3215); shutdown, like a failed pass, withdraws it.
 		if !janitor.ActiveFor(501) {
 			t.Fatal("janitor withdrew the last pass's coverage while the next pass was blocked")
 		}
@@ -790,10 +747,6 @@ func TestInstallationJanitorRunActivatesOnlyAfterCleanPass(t *testing.T) {
 	})
 }
 
-// TestUnknownInstallationCannotMintOrCreateAttention exercises the invariant
-// against an active public-registration gate. An unsolicited installation
-// cannot be selected for the trusted repository, reaches no token endpoint,
-// and the publish path has no AttentionItem side effect.
 func TestUnknownInstallationCannotMintOrCreateAttention(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -845,10 +798,6 @@ func TestUnknownInstallationCannotMintOrCreateAttention(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorPublishesListingAsDiagnosticOnly proves a pass keeps
-// what it listed per registration, including an installation it removed and
-// the grants it read, and that the listing grants nothing: the removal still
-// withholds coverage, and the removed installation never enters the allow-set.
 func TestInstallationJanitorPublishesListingAsDiagnosticOnly(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)

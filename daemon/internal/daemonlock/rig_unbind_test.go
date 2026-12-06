@@ -81,8 +81,6 @@ func TestRigUnbindRemovesNamesFromAuthorityAndEveryMirror(t *testing.T) {
 	if after := rigAuthorityRecordCount(t, cfg.StateRoot); after != records+1 {
 		t.Fatalf("authority records after unbind = %d, want %d", after, records+1)
 	}
-	// A released name can be bound again: the log then holds a shrink
-	// followed by a grow.
 	if _, err := BindRigRuntimeResources(
 		cfg.StateRoot, lease.Token(), []string{released + "-agent"}, nil, nil,
 	); err != nil {
@@ -183,9 +181,6 @@ func TestRigNoOpAmendmentWritesNothing(t *testing.T) {
 	}
 }
 
-// An unbind that published its shrunk mirrors but never appended the shrunk
-// authority leaves each mirror a subset of the authority. Both readers must
-// accept that and return the larger, authoritative set.
 func TestRigInterruptedUnbindKeepsLargerAuthority(t *testing.T) {
 	root := t.TempDir()
 	cfg := rigTestConfig(t, filepath.Join(root, "state"), filepath.Join(root, "seed"))
@@ -236,8 +231,6 @@ func TestRigInterruptedUnbindKeepsLargerAuthority(t *testing.T) {
 	}
 }
 
-// appendSignedRigRecord appends a correctly signed authority record, so the
-// test exercises the log's shape rule rather than its signature check.
 func appendSignedRigRecord(t *testing.T, stateRoot, token string, manifest RigManifest) {
 	t.Helper()
 	if err := appendRigLockMetadata(filepath.Join(stateRoot, rigLockName), manifest, token); err != nil {
@@ -301,8 +294,6 @@ func TestRigAuthorityLogRejectsSignedRecordThatAddsAndDrops(t *testing.T) {
 			}
 		})
 	}
-	// The same substitution split into a shrink and a grow is two legitimate
-	// records.
 	if _, err := UnbindRigRuntimeResources(
 		cfg.StateRoot, lease.Token(), []string{legitimate + "-agent"}, nil, nil,
 	); err != nil {
@@ -347,9 +338,6 @@ func TestRigAuthorityLogRejectsSignedIdentityChangeOnShrink(t *testing.T) {
 	}
 }
 
-// After an unbind, a mirror that still names a released resource claims
-// authority the log withdrew. Every reader must refuse it, exactly as it
-// refuses a name the log never granted.
 func TestRigMirrorRejectsNameAuthorityReleased(t *testing.T) {
 	prefix := "freeside-handoff-c" + strings.Repeat("a", 31)
 	released := "freeside-handoff-c" + strings.Repeat("b", 31) + "-agent"

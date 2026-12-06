@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// submitImageRepairForPublication records the refusal h.repairRefusal names
-// for image and submits its maintenance task as image upkeep does. It
-// returns the task's specification run.
 func submitImageRepairForPublication(
 	t *testing.T, h *publicationHarness, service *signet.Service, image domain.ProjectImage, project domain.ProjectID,
 ) domain.RunID {
@@ -24,8 +21,6 @@ func submitImageRepairForPublication(
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Upkeep measures only a project's served repository, so the project
-	// is bound before its maintenance task exists.
 	if err := h.store.Write(h.ctx, func(tx *store.WriteTx) error {
 		return tx.RegisterProject(h.ctx, domain.Project{
 			ID: project, Repo: h.profile.Repo, RepositoryID: h.profile.RepositoryID,
@@ -46,8 +41,6 @@ func submitImageRepairForPublication(
 	return submission.SpecificationRunID
 }
 
-// repairRefusalOf is the repair refusal image upkeep records for image at the
-// harness's base, the run's admitted base.
 func repairRefusalOf(h *publicationHarness, image domain.ProjectImage) domain.ImageUpkeepRefusalInput {
 	return domain.ImageUpkeepRefusalInput{
 		RepositoryID: h.profile.RepositoryID, Repository: h.profile.Repo, Harness: domain.HarnessClientClaudeCode,
@@ -59,20 +52,11 @@ func repairRefusalOf(h *publicationHarness, image domain.ProjectImage) domain.Im
 	}
 }
 
-// imageRepairCase shapes a maintenance-task harness: the refusal it is
-// submitted for, and the project image the run is admitted with.
 type imageRepairCase struct {
-	// refusal adjusts the refusal recorded for the admitted image.
-	refusal func(*domain.ImageUpkeepRefusalInput)
-	// unserved builds the admitted image one commit behind the base with
-	// another builder's preparation, so it cannot serve the base.
+	refusal  func(*domain.ImageUpkeepRefusalInput)
 	unserved bool
 }
 
-// newImageRepairPublicationHarness is a maintenance task's implementation run
-// whose candidate carries files over a base with real npm manifests. The
-// engine can rebuild unless the returned builder is detached with
-// p.rebuild = nil.
 func newImageRepairPublicationHarness(
 	t *testing.T, files map[string]string, c imageRepairCase,
 ) (*productionPublicationHarness, *recordingImageBuilder) {
@@ -82,8 +66,6 @@ func newImageRepairPublicationHarness(
 		map[string]string{"package.json": rebuildBasePackageJSON, "package-lock.json": rebuildBasePackageLock})
 	if c.unserved {
 		built := h.baseSHA
-		// The candidate replaces README.md, so its tree carries no trace of
-		// the advance.
 		writeFile(t, h.baseDir, "README.md", "advanced\n")
 		runGit(t, h.baseDir, "add", "-A")
 		runGit(t, h.baseDir, "commit", "-q", "-m", "advance past the image")
@@ -102,7 +84,6 @@ func newImageRepairPublicationHarness(
 		return input
 	}
 	p := newProductionPublicationHarnessWithMetadata(t, h, "", nil, nil, files, engine.ProductionPublication{}, nil, "")
-	// A submitted task publishes only the candidate's public account.
 	p.replay = withPublicAccount(t, p, p.replay, publicAccount)
 	builder := &recordingImageBuilder{p: p}
 	p.rebuiltImages = map[domain.Digest]bool{}
@@ -114,10 +95,6 @@ func newImageRepairPublicationHarness(
 	return p, builder
 }
 
-// A maintenance task at its refusal's tip, in the image the refusal was
-// measured from, is verified only in an image built at its head, whether or
-// not the admitted image serves the base. A head that keeps the manifests
-// the image baked is still rebuilt.
 func TestImageRepairTaskVerifiesInAnImageBuiltAtItsHead(t *testing.T) {
 	t.Parallel()
 	for name, unserved := range map[string]bool{"image serves the base": false, "image cannot serve the base": true} {
@@ -141,8 +118,6 @@ func TestImageRepairTaskVerifiesInAnImageBuiltAtItsHead(t *testing.T) {
 	}
 }
 
-// A maintenance task whose rebuild is refused or fails its proof is blocked
-// as a failed verification, and no command runs in the admitted image.
 func TestImageRepairTaskBlocksWhenItsRebuildIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -182,10 +157,6 @@ func TestImageRepairTaskBlocksWhenItsRebuildIsRefused(t *testing.T) {
 	}
 }
 
-// The exception needs the refusal's own image and tip. A maintenance task
-// admitted in another image, or verified at another base, takes the ordinary
-// checks: a head that keeps the image's manifests is verified in the
-// admitted image.
 func TestImageRepairExceptionNeedsTheRefusalsImageAndTip(t *testing.T) {
 	t.Parallel()
 	for name, adjust := range map[string]func(*domain.ImageUpkeepRefusalInput){
@@ -206,9 +177,6 @@ func TestImageRepairExceptionNeedsTheRefusalsImageAndTip(t *testing.T) {
 	}
 }
 
-// A re-entered cycle still at the refusal's tip takes the repair gate at the
-// commit it verifies, so a head that keeps the manifests is verified in the
-// image already rebuilt for them, never the admitted one.
 func TestImageRepairReentryTakesTheRepairGateOnlyAtTheTip(t *testing.T) {
 	t.Parallel()
 	p, builder := newImageRepairPublicationHarness(t, nil, imageRepairCase{})
@@ -231,9 +199,6 @@ func TestImageRepairReentryTakesTheRepairGateOnlyAtTheTip(t *testing.T) {
 	}
 }
 
-// A maintenance task's external review cycle at its refusal's tip verifies
-// its unchanged head again under the repair gate instead of reusing the
-// first cycle's verification: the repair path is outside reuse (issue #3445).
 func TestImageRepairExternalReviewVerifiesAgain(t *testing.T) {
 	t.Parallel()
 	p, _ := newImageRepairPublicationHarness(t, nil, imageRepairCase{})

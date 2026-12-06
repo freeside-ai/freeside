@@ -24,14 +24,10 @@ const (
 	adoptionUndeclaredAt = "registry.example.com"
 )
 
-// upkeepUndeclaredLock adds a pinned package from a host outside the
-// declared registry set.
 var upkeepUndeclaredLock = upkeepLockfile(upkeepHeadJSON, upkeepLeft,
 	`"node_modules/right":{"version":"2.0.0","resolved":"https://`+adoptionUndeclaredAt+
 		`/right/-/right-2.0.0.tgz","integrity":"`+upkeepIntegrity+`"}`)
 
-// adoptionHarness is an upkeep harness whose job raises adoption cards in a
-// registered project, and a signet service an operator decides them through.
 type adoptionHarness struct {
 	*upkeepHarness
 	service *signet.Service
@@ -70,14 +66,12 @@ func newAdoptionHarness(t *testing.T, registrySet string) (*adoptionHarness, str
 	h.service = signet.NewService(st,
 		signet.WithClock(func() time.Time { return time.Date(2026, 10, 27, 13, 0, 0, 0, time.UTC) }),
 		signet.WithImageUpkeepWake(func() { h.wakes++ }))
-	// The admitted image is current at its own build commit.
 	h.seed(upkeepImage(t, built, func(input *domain.ProjectImageInput) {
 		input.Environment.PreparationDigest = projectimage.PreparationDigest()
 	}))
 	return h, built
 }
 
-// advanceTip commits changes, observes the new tip, and runs the start pass.
 func (h *adoptionHarness) advanceTip(changes map[string]string) string {
 	h.t.Helper()
 	tip := h.repo.commit(changes)
@@ -88,7 +82,6 @@ func (h *adoptionHarness) advanceTip(changes map[string]string) string {
 	return tip
 }
 
-// cards returns every adoption card item, in item-ID order.
 func (h *adoptionHarness) cards() []domain.AttentionItem {
 	h.t.Helper()
 	ctx := context.Background()
@@ -113,7 +106,6 @@ func (h *adoptionHarness) cards() []domain.AttentionItem {
 	return items
 }
 
-// onlyCard returns the one adoption card and its parameters.
 func (h *adoptionHarness) onlyCard() (domain.AttentionItem, domain.ImagePolicyAdoptionParameters) {
 	h.t.Helper()
 	cards := h.cards()
@@ -153,12 +145,6 @@ func (h *adoptionHarness) pending() *domain.ImageUpkeepHold {
 	return hold
 }
 
-// A tip that changes only the recipe ends in one card naming the tip's
-// digest. While it is open, held work waits on it; approving it records the
-// adoption and wakes upkeep, whose next pass builds a new image at the tip
-// under the adopted recipe, advances the pointer, and releases the hold.
-// The publication lane's recipe set then holds the adopted digest for this
-// repository only.
 func TestImageUpkeepAdoptsAChangedRecipe(t *testing.T) {
 	t.Parallel()
 	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
@@ -222,10 +208,6 @@ func TestImageUpkeepAdoptsAChangedRecipe(t *testing.T) {
 	}
 }
 
-// A tip whose new dependency resolves from a host outside the declared set
-// ends in one card naming the host. Approving it widens the registry set,
-// so the next pass admits the delta and rebuilds the image as it would any
-// within-policy change.
 func TestImageUpkeepAdoptsARegistryHost(t *testing.T) {
 	t.Parallel()
 	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
@@ -254,8 +236,6 @@ func TestImageUpkeepAdoptsARegistryHost(t *testing.T) {
 	}
 }
 
-// A rerun at the same tip converges on the same refusal and finds its card,
-// so it raises no second one.
 func TestImageUpkeepRaisesOneCardPerRefusal(t *testing.T) {
 	t.Parallel()
 	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
@@ -270,8 +250,6 @@ func TestImageUpkeepRaisesOneCardPerRefusal(t *testing.T) {
 	}
 }
 
-// A recipe change beside an unpinned source is a repair: no adoption answers
-// it, so no card is raised and nothing is pending on one.
 func TestImageUpkeepRaisesNoCardForARepair(t *testing.T) {
 	t.Parallel()
 	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
@@ -290,8 +268,6 @@ func TestImageUpkeepRaisesNoCardForARepair(t *testing.T) {
 	}
 }
 
-// Declining ends the card's pending resolution, so held work takes the
-// blocked outcome, and the next pass builds nothing.
 func TestImageUpkeepDeclinedCardLeavesWorkBlocked(t *testing.T) {
 	t.Parallel()
 	h, built := newAdoptionHarness(t, upkeepRegistrySet)
@@ -315,8 +291,6 @@ func TestImageUpkeepDeclinedCardLeavesWorkBlocked(t *testing.T) {
 	}
 }
 
-// A newer refusal for the repository withdraws the older open card, so only
-// the card for the current tip can be approved.
 func TestImageUpkeepWithdrawsACardTheTipMovedPast(t *testing.T) {
 	t.Parallel()
 	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
@@ -354,10 +328,6 @@ func TestImageUpkeepWithdrawsACardTheTipMovedPast(t *testing.T) {
 	}
 }
 
-// An adopted build that fails does not leave the approved card standing in
-// for the verdict. A host fault leaves the tip unsettled, so the schedule's
-// backstop pass builds again instead of reusing the answered refusal; a
-// proof failure records a repair, which the schedule then reuses.
 func TestImageUpkeepRetriesAFailedAdoptedBuild(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -405,9 +375,6 @@ func TestImageUpkeepRetriesAFailedAdoptedBuild(t *testing.T) {
 	}
 }
 
-// A lockfile host the registry set can't name, such as one with a port, is
-// no card to raise: the pass records the policy refusal and raises nothing,
-// and it does not fail.
 func TestImageUpkeepRaisesNoCardForAnUnnamableHost(t *testing.T) {
 	t.Parallel()
 	h, _ := newAdoptionHarness(t, upkeepRegistrySet)

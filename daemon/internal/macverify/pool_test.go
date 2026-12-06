@@ -34,15 +34,12 @@ func TestSlotPool(t *testing.T) {
 	}
 	pool.release("slot2")
 	pool.quarantine("slot2")
-	pool.release("slot1") // releasing a quarantined slot does not return it
+	pool.release("slot1")
 	if _, err := pool.lease(); !errors.Is(err, ErrNoFreeSlot) {
 		t.Fatalf("lease with every slot quarantined: %v", err)
 	}
 }
 
-// TestSlotPoolRefusalTellsQuarantinedFromBusy pins the refusal the engine's
-// notice reads (#3004): only a pool whose every slot is quarantined reports
-// AllQuarantined, never one with a leased slot that will free.
 func TestSlotPoolRefusalTellsQuarantinedFromBusy(t *testing.T) {
 	t.Parallel()
 	refusal := func(t *testing.T, pool *slotPool) *NoFreeSlotError {

@@ -10,12 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// seedCauseRows writes rows for every source ReadCauseRows reads: run-1 in
-// proj-1 and run-2 in proj-2, with one unknown value and one undecodable row
-// per table, and holds' history start set to 2026-11-01. The concluded
-// attention item goes through the store's own writer,
-// so the read's body projection is checked against the shape the store
-// actually stores.
 func seedCauseRows(t *testing.T, ctx context.Context, st *Store, concludedAt time.Time) {
 	t.Helper()
 	concluded := attentionItemForRun(t, "item-concluded", "run-1")
@@ -69,8 +63,6 @@ func seedCauseRows(t *testing.T, ctx context.Context, st *Store, concludedAt tim
 		`INSERT INTO attention_items (id, project_id, conversation_id, entity_version, as_of_revision, body)
 		 VALUES ('item-bad', 'proj-1', NULL, 1, 1, '{'),
 		        ('item-no-time', 'proj-1', NULL, 1, 1, '{"conclusion":{"cause":"expired"}}')`,
-		// Span 3 ends before it starts and span 5's end doesn't parse; run-2's
-		// current hold has an unparseable start.
 		`INSERT INTO run_hold_spans
 		   (id, run_id, invocation_id, reason, first_observed_at, last_observed_at, cleared_at)
 		 VALUES (1, 'run-1', 'inv-1', 'machine_capacity', '2026-11-12T00:00:00Z', '2026-11-12T01:00:00Z', '2026-11-12T02:00:00Z'),
@@ -171,9 +163,6 @@ func TestReadCauseRows(t *testing.T) {
 		}
 	}
 
-	// The project filter keeps proj-1's rows: run-2's rows, the milestone
-	// whose run row is missing, and run-2's bad review failure and bad current
-	// hold drop out.
 	scoped, err := st.ReadCauseRows(ctx, "proj-1")
 	if err != nil {
 		t.Fatal(err)
@@ -217,9 +206,6 @@ func holdKeys(rows []HoldRow) []string {
 	return out
 }
 
-// TestReadCauseRowsFailsWithoutHoldHistoryStart pins that a missing or bad
-// migration 0145 row fails the read: guessing the history's start would
-// print a coverage the data doesn't support.
 func TestReadCauseRowsFailsWithoutHoldHistoryStart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -244,8 +230,6 @@ func TestReadCauseRowsFailsWithoutHoldHistoryStart(t *testing.T) {
 	}
 }
 
-// TestHoldsRecordedSinceReadsMigrationTime pins that a read transaction
-// serves the hold history's start ReadCauseRows reads (#3241).
 func TestHoldsRecordedSinceReadsMigrationTime(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

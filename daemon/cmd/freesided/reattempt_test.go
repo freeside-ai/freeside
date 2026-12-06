@@ -55,8 +55,6 @@ func TestReattemptArgumentsFailBeforeOpeningStore(t *testing.T) {
 
 func TestReattemptTaskMatchesCampaignAndUsesLatestAttempt(t *testing.T) {
 	t.Parallel()
-	// The subtests stay serial: the --task case compares its result with
-	// the one --campaign recorded.
 	var campaignResult submitResult
 	for _, selector := range []string{"--campaign", "--task"} {
 		t.Run(selector, func(t *testing.T) {
@@ -112,9 +110,6 @@ func TestReattemptTaskMatchesCampaignAndUsesLatestAttempt(t *testing.T) {
 			if latest.TaskID != parent.TaskID {
 				t.Fatalf("latest retry task id = %q, want the parent's %q", latest.TaskID, parent.TaskID)
 			}
-			// Each subtest builds its own store, which mints its own task id;
-			// the id is checked against this fixture's parent above, so the
-			// cross-selector comparison covers every other field.
 			latest.TaskID = ""
 			if selector == "--campaign" {
 				campaignResult = latest
@@ -154,11 +149,6 @@ func TestReattemptTaskSelectsNewestCampaign(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The new campaign has no implementation yet. Both selectors must refuse
-	// it, rather than falling back to the older campaign's live implementation:
-	// the campaign selector finds no implementation run, and the task selector
-	// tries the campaign's unapproved specification instead, which here has
-	// no failed invocation to retry.
 	cfg := reattemptCommandConfig{DBPath: dbPath, CampaignID: campaignID, Reason: "Repair the fixture"}
 	_, campaignErr := runReattemptCommand(t.Context(), cfg)
 	cfg.CampaignID, cfg.TaskID = "", parent.TaskID
@@ -253,9 +243,6 @@ func TestReattemptTaskWithoutCampaign(t *testing.T) {
 	}
 }
 
-// reattemptTaskFixture approves a submitted specification through the real
-// engine, so its campaign carries an authenticated specification root and
-// publication metadata, and reopens the database the way a command does.
 func reattemptTaskFixture(t *testing.T) (string, *store.Store, domain.Run) {
 	t.Helper()
 	approved := approveSubmittedSpecification(t, "# Task\n\nImplement the thing.")

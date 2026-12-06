@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// TestLaunchPathIsTheCLIThenTheManagersThenTheSystem pins the list and its
-// order, and shows a CLI directory that is also on the list appears once,
-// first.
 func TestLaunchPathIsTheCLIThenTheManagersThenTheSystem(t *testing.T) {
 	t.Parallel()
 	managers := []string{

@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindRoutingPolicyDrainFirst returns a store at head to the shape a daemon
-// at 0120 holds.
 func rewindRoutingPolicyDrainFirst(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindMemoryBudget(t, ctx, db)
@@ -24,9 +22,6 @@ func rewindRoutingPolicyDrainFirst(t *testing.T, ctx context.Context, db *sql.DB
 	}
 }
 
-// TestRoutingPolicyDrainFirstMigrationKeepsRecordedRevisions: a revision
-// recorded before 0121, whose body has no drain_first_account, reads back
-// after it as a revision that names no account.
 func TestRoutingPolicyDrainFirstMigrationKeepsRecordedRevisions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

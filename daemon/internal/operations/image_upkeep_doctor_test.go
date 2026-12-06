@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// An upkeep host fault files one advisory item, so unattended admission keeps
-// running work whose image still serves its base; a rerun with another detail
-// updates it, and the next pass that reaches a verdict clears it.
 func TestDoctorConvergesTheImageUpkeepHostFaultAsAdvisory(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})

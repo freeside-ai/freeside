@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reviewGuideContent points at the harness candidate: README.md is "base" at
-// the base and "production change" at the head. The second stop's pointers
-// are stale, so they resolve as unresolved instead of failing the item.
 const reviewGuideContent = `{
   "stops": [
     {"title": "The change", "summary": "Read the new line first.", "attention": "product",
@@ -35,15 +32,10 @@ const reviewGuideContent = `{
   "notes": null
 }`
 
-// remediationReviewGuideContent is the remediator's own guide. Its head
-// line 2 exists only at the remediated head.
 const remediationReviewGuideContent = `{"stops":[{"title":"The remediation","summary":"Read the fix.",` +
 	`"attention":"risk","excerpts":[{"path":"README.md","side":"head","start_line":2,"end_line":2,` +
 	`"caption":"The fix"}]}],"questions":[],"notes":"Second round."}`
 
-// withReviewGuide exports content as the review guide through the launcher's evidence
-// channel, declared exactly as the Claude launcher declares it, and stores the
-// blobs the import reads.
 func withReviewGuide(
 	t *testing.T, p *productionPublicationHarness, replay engine.ProductionReplay, content string,
 ) engine.ProductionReplay {
@@ -143,10 +135,6 @@ func TestProductionReadyItemCarriesTheResolvedReviewGuide(t *testing.T) {
 	}
 }
 
-// TestProductionCheckpointReviewGuideTamperFailsClosed rewrites the stored
-// guide between verification and the ready item. The checkpoint re-checks it
-// against the import it rides on, so a guide for another head, or one naming
-// a claim the import does not carry, never reaches an item.
 func TestProductionCheckpointReviewGuideTamperFailsClosed(t *testing.T) {
 	t.Parallel()
 	for name, tamper := range map[string]func(guide map[string]any){
@@ -203,10 +191,6 @@ func TestProductionCheckpointReviewGuideTamperFailsClosed(t *testing.T) {
 	}
 }
 
-// TestProductionRemediatedReadyItemCarriesTheRemediationGuide: the first
-// head's import carries a guide, but the ready item opens on the remediated
-// head, so its guide is the one the remediation import carries, read at that
-// head.
 func TestProductionRemediatedReadyItemCarriesTheRemediationGuide(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -237,9 +221,6 @@ func TestProductionRemediatedReadyItemCarriesTheRemediationGuide(t *testing.T) {
 	}
 }
 
-// trimmedReviewGuideContent is reviewGuideContent's first stop with its head
-// excerpt running 1-200, the over-long range the #2753 exit run's writer
-// wrote. The import trims it to its first 80 lines.
 const trimmedReviewGuideContent = `{
   "stops": [
     {"title": "The change", "summary": "Read the new line first.", "attention": "product",
@@ -251,9 +232,6 @@ const trimmedReviewGuideContent = `{
   "notes": null
 }`
 
-// TestProductionReadyItemCarriesTheTrimmedReviewGuide: a guide whose only
-// fault is a size cap no longer costs the run. The ready item carries the
-// guide cut to the cap and the notice that says what was cut.
 func TestProductionReadyItemCarriesTheTrimmedReviewGuide(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -280,9 +258,6 @@ func TestProductionReadyItemCarriesTheTrimmedReviewGuide(t *testing.T) {
 	}
 }
 
-// TestProductionReadyItemOmitsAnOversizeReviewGuide: a guide too large to
-// read is left out. The ready item says so, and no claim on it names the
-// dropped bytes, so they reach no card.
 func TestProductionReadyItemOmitsAnOversizeReviewGuide(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -309,10 +284,6 @@ func TestProductionReadyItemOmitsAnOversizeReviewGuide(t *testing.T) {
 	}
 }
 
-// TestProductionCheckpointReviewGuideNoticeTamperFailsClosed removes the
-// trimmed guide from a stored checkpoint whose import says it was trimmed.
-// The import result is unchanged, so its digest still matches; the notice
-// re-check is what refuses an item that would claim a trim of no guide.
 func TestProductionCheckpointReviewGuideNoticeTamperFailsClosed(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

@@ -25,11 +25,6 @@ func recordTipObservation(t *testing.T, st *store.Store, observation domain.Repo
 	}
 }
 
-// The derived base is the tip the tip watch stored for the task's project's
-// repository and branch, read on every attempt. An attempt with no such tip
-// holds as input_unavailable instead of starting anywhere, and one whose
-// stored tip names another branch (a project's base_ref edit the tip watch
-// hasn't followed) holds as a repository identity mismatch.
 func TestClaudeAdmissionDerivationReadsTheStoredTip(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
@@ -67,8 +62,6 @@ func TestClaudeAdmissionDerivationReadsTheStoredTip(t *testing.T) {
 	}
 }
 
-// Each task derives its base from its own project's repository: with two
-// projects' tips stored, a task of one is never based on the other's.
 func TestClaudeAdmissionDerivationReadsTheTasksProject(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
@@ -94,9 +87,6 @@ func TestClaudeAdmissionDerivationReadsTheTasksProject(t *testing.T) {
 	}
 }
 
-// Start reads the tip and stores it, replacing a stale stored tip and keeping
-// the tip upkeep last handled. A failed read falls back to a stored tip, and
-// fails the start only when none is stored.
 func TestStartupRepositoryTip(t *testing.T) {
 	t.Parallel()
 	cfg := ServedProject{Repo: "owner/repo", RepositoryID: 7, BaseRef: "main"}
@@ -131,8 +121,7 @@ func TestStartupRepositoryTip(t *testing.T) {
 
 	for name, branch := range map[string]string{
 		"a stale stored tip is replaced": "main",
-		// A row for another branch is not this start's tip.
-		"a missing tip is stored": "release",
+		"a missing tip is stored":        "release",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -146,7 +135,6 @@ func TestStartupRepositoryTip(t *testing.T) {
 			if err != nil || tip != want || len(*reads) != 1 || (*reads)[0] != (read{"owner/repo", "main"}) {
 				t.Fatalf("start = (%+v, %v) after reads %v, want %+v after one read of owner/repo@main", tip, err, *reads, want)
 			}
-			// Upkeep's mark stays, so upkeep still handles the new tip.
 			if got := stored(t, st); got.Branch != "main" || got.TipSHA != remote || got.UpkeepTipSHA != stale {
 				t.Fatalf("stored %+v, want main at %s with upkeep still at %s", got, remote, stale)
 			}
@@ -183,9 +171,6 @@ func TestStartupRepositoryTip(t *testing.T) {
 	})
 }
 
-// A start whose configuration names a project binds it to the configured
-// repository, so submission and triage find it before any admission; a
-// configuration composed from flags names no project and binds none.
 func TestBindStartupProject(t *testing.T) {
 	t.Parallel()
 	for name, project := range map[string]domain.ProjectID{"named project": "project-1", "no project": ""} {
@@ -216,11 +201,6 @@ func TestBindStartupProject(t *testing.T) {
 	}
 }
 
-// A proof pass seeds at the stored tip of its image's own repository, so
-// one repository's image is never proved on another's tree; an image with
-// no record seeds at the configured repository's tip. Another repository's
-// missing tip is input_unavailable and one stored under another name is an
-// identity mismatch, as for the configured repository.
 func TestConformanceBaseIsTheImagesRepositoryTip(t *testing.T) {
 	t.Parallel()
 	served := selectorImage(t, strings.Repeat("a", 40), "1", "d")

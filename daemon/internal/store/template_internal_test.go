@@ -10,14 +10,10 @@ import (
 	"testing"
 )
 
-// Internal tests cannot import storetest, which imports this package.
 var internalTemplate = sync.OnceValues(func() ([]byte, error) {
 	return TemplateDatabase(context.Background())
 })
 
-// openRawTemplate is openRaw on a copy of the migrated template: a raw handle
-// at head without running the migrations, for tests of store behaviour rather
-// than of migration.
 func openRawTemplate(t testing.TB) *sql.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "store.db")

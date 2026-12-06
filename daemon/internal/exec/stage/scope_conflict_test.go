@@ -134,12 +134,6 @@ func TestScopeConflictReleasedPipeline(t *testing.T) {
 	}
 }
 
-// TestScopeConflictBesideOmittedReviewGuide pins the scope-conflict rewrite
-// to the returned artifact list. The omitted review guide sorts just before
-// the scope conflict and returns no artifact, so a rewrite indexed by
-// manifest position would panic past the list's end (no summary) or
-// overwrite the summary's slot, and the recovered list would then refuse
-// the completed intent on restart.
 func TestScopeConflictBesideOmittedReviewGuide(t *testing.T) {
 	t.Parallel()
 	for _, withSummary := range []bool{false, true} {
@@ -225,8 +219,6 @@ func TestScopeConflictBesideOmittedReviewGuide(t *testing.T) {
 			spec.Base.BaseSHA = base
 			in := orphanWithSpec(t, d, phaseExported, &releasedExport{Dir: outDir, Manifest: manifest, Evidence: evidence, EvidencePresent: true, ObservedBaseSHA: base}, spec)
 			reconcileClean(t, ctx, d)
-			// A second pass re-checks the completed intent against the
-			// durable export, as a restart does.
 			reconcileClean(t, ctx, d)
 			result, err := d.Collect(ctx, in.InvocationID)
 			if err != nil || result.Status != exec.StatusCompleted {

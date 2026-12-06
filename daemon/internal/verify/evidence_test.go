@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runVerifyFixture runs the shared fixture to completion and returns
-// the result.
 func runVerifyFixture(t *testing.T, approved map[domain.Digest]bool) Result {
 	t.Helper()
 	checkout, opts, _ := verifyFixture(
@@ -30,10 +28,6 @@ func runVerifyFixture(t *testing.T, approved map[domain.Digest]bool) Result {
 	return res
 }
 
-// TestEvidenceProvenanceAndStoreGates is acceptance 3: the emitted
-// artifacts carry verifier provenance binding the exact head and recipe
-// digest, pass the evidence-snapshot gate, and round-trip through the
-// real store's §5.15 persistence and reconstruction gates.
 func TestEvidenceProvenanceAndStoreGates(t *testing.T) {
 	t.Parallel()
 	trusted := RecipeDigest([]byte(trustedRecipeBytes))
@@ -95,9 +89,6 @@ func TestEvidenceProvenanceAndStoreGates(t *testing.T) {
 	}
 }
 
-// TestEvidenceUnapprovedRecipeFailsClosed: under a policy that approves
-// nothing the artifacts are structurally valid but publish-ineligible,
-// and the evidence gate refuses them.
 func TestEvidenceUnapprovedRecipeFailsClosed(t *testing.T) {
 	t.Parallel()
 	res := runVerifyFixture(t, nil)
@@ -114,11 +105,6 @@ func TestEvidenceUnapprovedRecipeFailsClosed(t *testing.T) {
 	}
 }
 
-// TestAgentArtifactCannotEnterEvidence is acceptance 3's negative half
-// at the domain seams the verifier relies on: agent provenance with a
-// recipe digest is a machine-checkable falsehood, and a well-formed
-// agent artifact is refused by the evidence-snapshot gate that
-// NewAttentionItem and the store both run.
 func TestAgentArtifactCannotEnterEvidence(t *testing.T) {
 	t.Parallel()
 	trusted := RecipeDigest([]byte(trustedRecipeBytes))
@@ -158,9 +144,6 @@ func TestAgentArtifactCannotEnterEvidence(t *testing.T) {
 	}
 }
 
-// TestVerifyNeverEmitsWorkspaceFiles pins the capture-none evidence
-// channel: the verifier emits only its own authored account, so a
-// candidate-planted "evidence" file never reaches Result.Evidence.
 func TestVerifyNeverEmitsWorkspaceFiles(t *testing.T) {
 	t.Parallel()
 	planted := "PLANTED-EVIDENCE-BYTES"
@@ -186,12 +169,6 @@ func TestVerifyNeverEmitsWorkspaceFiles(t *testing.T) {
 	}
 }
 
-// TestEvidenceIDsDistinctAcrossInvocations is the Codex-review (P1)
-// regression: two runs can emit byte-identical evidence content while
-// their provenance differs, and the store persists immutably by
-// artifact ID, so the ID must carry the invocation. Both runs' evidence
-// must persist side by side, and a same-invocation replay must stay
-// idempotent.
 func TestEvidenceIDsDistinctAcrossInvocations(t *testing.T) {
 	t.Parallel()
 	trusted := RecipeDigest([]byte(trustedRecipeBytes))
@@ -208,8 +185,6 @@ func TestEvidenceIDsDistinctAcrossInvocations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify (inv-2): %v", err)
 	}
-	// The transcript bytes are identical across the two runs (same
-	// recipe, same canned room output); only the invocation differs.
 	if !bytes.Equal(first.Evidence[1].Content, second.Evidence[1].Content) {
 		t.Fatal("fixture drifted: transcripts differ, so the collision under test cannot occur")
 	}
@@ -235,8 +210,6 @@ func TestEvidenceIDsDistinctAcrossInvocations(t *testing.T) {
 				}
 			}
 		}
-		// Same-invocation replay: identical ID and body must stay
-		// storable (idempotent), never a conflict.
 		return tx.PutArtifact(ctx, first.Evidence[1].Artifact)
 	}); err != nil {
 		t.Fatalf("store refused evidence from distinct invocations: %v", err)

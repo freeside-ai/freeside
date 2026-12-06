@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestAuthCheckVolume runs check-volume over a stub reader. Every row that
-// reaches the reader hands back a token carrying a unique sentinel, even
-// beside an error, so a path that formatted the read would show it.
 func TestAuthCheckVolume(t *testing.T) {
 	t.Parallel()
 	const sentinel = "CHECKVOLUMESENTINEL7f3a9c"

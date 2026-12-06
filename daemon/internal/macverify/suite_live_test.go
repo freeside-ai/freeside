@@ -12,13 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// TestLiveSuiteProvesTheExecutor runs the conformance pass against the
-// installed executor, with the packet-filter rules the installer loads, and
-// checks it records a pass and declares. The pass's probe is this test
-// binary, which answers the probe verb (TestMain). Set
-// FREESIDE_MACVERIFY_OFF_HOST_UDP to an IP:port DNS server when the first
-// off-host nameserver in /etc/resolv.conf does not answer.
-//
 //nolint:paralleltest // Serial: each live test builds its own Backend, and Backends do not share leases, so parallel tests could lease one slot twice.
 func TestLiveSuiteProvesTheExecutor(t *testing.T) {
 	room, _ := liveRoom(t)
@@ -39,10 +32,6 @@ func TestLiveSuiteProvesTheExecutor(t *testing.T) {
 	}
 }
 
-// TestLivePreJobProbeRefusesAPermissiveProfile configures the executor with
-// a profile that confines nothing: the pre-job probe must refuse the command
-// before it runs, naming the sandbox network confinement.
-//
 //nolint:paralleltest // Serial: each live test builds its own Backend, and Backends do not share leases, so parallel tests could lease one slot twice.
 func TestLivePreJobProbeRefusesAPermissiveProfile(t *testing.T) {
 	_, cfg := liveRoom(t)

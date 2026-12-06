@@ -15,10 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// mergeFixture is a base-advance re-entry: a candidate head built on the
-// old base, a base that has since advanced, and the prospective merge of
-// the head into the advanced base. Options name the advanced base, the
-// unchanged head, and the merge as the evaluated commit.
 type mergeFixture struct {
 	checkout string
 	opts     Options
@@ -42,8 +38,6 @@ func newMergeFixture(t *testing.T) mergeFixture {
 	return mergeFixture{checkout: checkout, opts: opts, room: room, oldBase: oldBase}
 }
 
-// mergedTree returns the tree of merging head into base, leaving the
-// checkout's HEAD at base.
 func mergedTree(t *testing.T, dir, base, head string) string {
 	t.Helper()
 	runGit(t, dir, "reset", "-q", "--hard", base)
@@ -53,8 +47,6 @@ func mergedTree(t *testing.T, dir, base, head string) string {
 	return tree
 }
 
-// commitWithParents builds a commit of tree with exactly the given
-// parents, in order, and anchors it against gc.
 func commitWithParents(t *testing.T, dir, tree string, parents ...string) string {
 	t.Helper()
 	args := []string{"commit-tree", tree, "-m", "prospective merge"}
@@ -66,11 +58,6 @@ func commitWithParents(t *testing.T, dir, tree string, parents ...string) string
 	return sha
 }
 
-// TestVerifyEvaluatedMergeVerifiesMergedTree is the base-advance
-// re-entry's verification identity: the recipe runs against the merge's
-// tree (the head's change and the base's later commit together), the
-// account names the base, the head, and the merge, and the evidence
-// still binds the head the forge shows.
 func TestVerifyEvaluatedMergeVerifiesMergedTree(t *testing.T) {
 	t.Parallel()
 	f := newMergeFixture(t)
@@ -109,8 +96,6 @@ func TestVerifyEvaluatedMergeVerifiesMergedTree(t *testing.T) {
 	}
 	golden.Assert(t, "verify_report_prospective_merge", res.Evidence[0].Content)
 
-	// The head's own tree, verified without the merge, lacks the base's
-	// later commit: the two verifications are of different trees.
 	headOnly := f.opts
 	headOnly.EvaluatedSHA = ""
 	sawLanded := false
@@ -131,10 +116,6 @@ func TestVerifyEvaluatedMergeVerifiesMergedTree(t *testing.T) {
 	}
 }
 
-// TestVerifyEvaluatedMergeInspectsTheMergedTree covers the two checks
-// that read a tree before any command runs. Both must read the merge's:
-// the head predates the base's later commit, so its tree answers each
-// check differently from the tree the commands run in.
 func TestVerifyEvaluatedMergeInspectsTheMergedTree(t *testing.T) {
 	t.Parallel()
 	divergent := func(res Result) bool {
@@ -147,9 +128,6 @@ func TestVerifyEvaluatedMergeInspectsTheMergedTree(t *testing.T) {
 	}
 
 	t.Run("recipe divergence", func(t *testing.T) {
-		// The base advance rewrites the trusted recipe. The merge carries
-		// the rewrite, so it agrees with the base; the head still carries
-		// the recipe of the old base.
 		checkout, opts, _ := verifyFixture(
 			t,
 			map[string]string{"main.go": "package main\n"},
@@ -180,9 +158,6 @@ func TestVerifyEvaluatedMergeInspectsTheMergedTree(t *testing.T) {
 	})
 
 	t.Run("symlink entrypoint", func(t *testing.T) {
-		// The base advance turns the command entrypoint into a symlink.
-		// The commands would run in the merge's tree, so the merge's
-		// entrypoint is the one that must be a regular file.
 		dir, base := initRepo(t, map[string]string{
 			"scripts/verify.sh": "#!/bin/sh\ntrue\n",
 			"run-check":         "#!/bin/sh\ntrue\n",
@@ -218,10 +193,6 @@ func TestVerifyEvaluatedMergeInspectsTheMergedTree(t *testing.T) {
 	})
 }
 
-// TestVerifyEvaluatedMustBeTheMergeOfHeadIntoBase enumerates the commits
-// a caller could name in place of the prospective merge. Each fails
-// closed before any command runs: the report would otherwise claim the
-// named tree's result for this head on this base.
 func TestVerifyEvaluatedMustBeTheMergeOfHeadIntoBase(t *testing.T) {
 	t.Parallel()
 	f := newMergeFixture(t)
@@ -281,9 +252,6 @@ func TestVerifyEvaluatedMustBeTheMergeOfHeadIntoBase(t *testing.T) {
 	}
 }
 
-// TestParseReportEvaluatedCommit pins the merge report's round trip and
-// the decode-side refusal of an evaluated commit that repeats the head
-// or the base, or arrives without a base.
 func TestParseReportEvaluatedCommit(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/verify_report_prospective_merge.golden")

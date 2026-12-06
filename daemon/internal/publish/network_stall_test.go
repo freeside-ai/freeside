@@ -17,22 +17,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// stallTimeout bounds how long a test waits for a call that must not stall.
-// It is a failure bound, not a pacing sleep: a passing run returns at once.
 const stallTimeout = 10 * time.Second
 
-// stallingForge serves two App registrations, one repository each, and
-// stalls the first registration's GitHub calls while a gate is set. Every
-// resolution lists every registration's installations (the complete candidate
-// set the ambiguity rule needs), so the discovery gate stalls one listing
-// request, the one made for the first repository, and lets later listings
-// through: a hung request must not hold up another caller's own request.
 type stallingForge struct {
 	firstJWT, secondJWT string
 	stallDiscovery      atomic.Bool
 	stallMint           atomic.Bool
 	release             chan struct{}
-	mints               sync.Map // authorization header -> *atomic.Int64
+	mints               sync.Map
 	stalled             chan string
 }
 
@@ -63,9 +55,6 @@ const (
 	stallSecondRepo    = stallSecondOwner + "/evidence-repo"
 )
 
-// newTwoRegistrationSource stands up the forge and a CachedTokenSource over
-// both registrations, with testTrustRepo on the first and stallSecondRepo on
-// the second.
 func newTwoRegistrationSource(t *testing.T, recorder *captureRecorder) (*publish.CachedTokenSource, *stallingForge) {
 	t.Helper()
 	ks := newRegisteredKeystore(t)
@@ -163,10 +152,6 @@ func awaitToken(t *testing.T, name string, done <-chan tokenResult) publish.Inst
 	return publish.InstallationToken{}
 }
 
-// TestTokenSourceServesOtherRepositoryWhileOneStalls: while the first
-// repository's installation listing or mint hangs on GitHub, the second
-// repository still gets its token, and the stalled call finishes once GitHub
-// answers.
 func TestTokenSourceServesOtherRepositoryWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	for _, step := range []string{"discovery", "mint"} {
@@ -204,9 +189,6 @@ func TestTokenSourceServesOtherRepositoryWhileOneStalls(t *testing.T) {
 	}
 }
 
-// TestTokenSourceMintsOnceForConcurrentCallers: callers that ask for one key
-// while its mint runs wait on that mint, so GitHub sees one mint and the audit
-// one row.
 func TestTokenSourceMintsOnceForConcurrentCallers(t *testing.T) {
 	t.Parallel()
 	recorder := &captureRecorder{}
@@ -235,8 +217,6 @@ func TestTokenSourceMintsOnceForConcurrentCallers(t *testing.T) {
 	}
 }
 
-// TestTokenSourceWaiterStopsWhenItsContextEnds: a caller waiting on another
-// caller's mint returns its context error instead of waiting for GitHub.
 func TestTokenSourceWaiterStopsWhenItsContextEnds(t *testing.T) {
 	t.Parallel()
 	src, forge := newTwoRegistrationSource(t, &captureRecorder{})
@@ -262,8 +242,6 @@ func TestTokenSourceWaiterStopsWhenItsContextEnds(t *testing.T) {
 	awaitToken(t, "minting caller", minting)
 }
 
-// repoTokenSource hands each repository its own token, and stalls the first
-// repository's Token call while stall is set.
 type repoTokenSource struct {
 	stall   atomic.Bool
 	release chan struct{}
@@ -288,9 +266,6 @@ func (s *repoTokenSource) Token(ctx context.Context, repo string) (publish.Insta
 	return token, nil
 }
 
-// TestBotIdentityServesOtherRepositoryWhileOneStalls: while the first
-// repository's token or bot lookup hangs, the second repository's identity
-// still resolves.
 func TestBotIdentityServesOtherRepositoryWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	const secondRepo = "freeside-ai/second-repo"

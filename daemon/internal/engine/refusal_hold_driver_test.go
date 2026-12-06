@@ -22,12 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestRefusedStartedAttemptKeepsOneHold runs the acceptance pass over the real
-// stage driver, whose current-policy check runs off the pass (#3268). While
-// the check keeps refusing a started attempt with no live session, or while a
-// never-started cordoned run's relaunch does (#3855), the run keeps one hold
-// with one first instant, so its held-work notice appears; the hold goes once
-// the check passes (#3894).
 func TestRefusedStartedAttemptKeepsOneHold(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -71,8 +65,6 @@ func TestRefusedStartedAttemptKeepsOneHold(t *testing.T) {
 						got, found, hold.FirstObservedAt)
 				}
 			}
-			// Several refusals' worth of passes, each of which lands while a
-			// check or a recovery runs or reads what one left.
 			for asked := authority.refusals(); authority.refusals() < asked+3; {
 				held(engine)
 			}
@@ -81,8 +73,6 @@ func TestRefusedStartedAttemptKeepsOneHold(t *testing.T) {
 				t.Fatalf("notices = %+v before %s", notices, heldWorkNoticeAfter)
 			}
 			hold.FirstObservedAt = backdateRunHold(t, f.store, f.run.ID, heldWorkNoticeAfter+time.Minute)
-			// A fresh engine has no paced observation, so its first pass
-			// writes the hold, as a paced one does later.
 			engine = f.newEngine(t, driver)
 			for asked := authority.refusals(); authority.refusals() < asked+3; {
 				held(engine)
@@ -99,9 +89,6 @@ func TestRefusedStartedAttemptKeepsOneHold(t *testing.T) {
 	}
 }
 
-// startedWithoutSession returns a stage driver that holds id started with no
-// live session, as a restart leaves it: a first driver, parked in the handoff
-// until the test ends, made the durable intent the second one reads.
 func startedWithoutSession(
 	t *testing.T, id domain.InvocationID, cordoned bool,
 ) (exec.StageDriver, *refusalHoldAuthority) {
@@ -146,8 +133,6 @@ func startedWithoutSession(
 	case <-time.After(30 * time.Second):
 		t.Fatal("the first driver handed nothing over")
 	}
-	// A cordoned run's end is read under the collect check, which lets it be
-	// read here, so what refuses is the relaunch.
 	authority := &refusalHoldAuthority{collects: cordoned}
 	return open(newRefusalHoldGate(), authority), authority
 }
@@ -202,8 +187,6 @@ func (b refusalHoldBlobs) OpenContext(_ context.Context, digest domain.Digest) (
 	return io.NopCloser(bytes.NewReader(b[digest])), nil
 }
 
-// refusalHoldAuthority refuses every start check while refusal is set, and
-// the collect check with it unless collects is.
 type refusalHoldAuthority struct {
 	stage.AdmissionAuthority
 	collects bool
@@ -251,8 +234,6 @@ func (*refusalHoldAuthority) ProtectedPatterns(context.Context, domain.Invocatio
 	return nil, nil
 }
 
-// refusalHoldGate parks every handoff until the driver is stopped, and can't
-// tell a recovery what became of one.
 type refusalHoldGate struct {
 	stage.Gate
 	launched chan struct{}
@@ -280,7 +261,6 @@ func (*refusalHoldGate) Recover(context.Context, string, ward.HandoffSpec) (*war
 	return nil, errors.New("the gate can't see the run yet")
 }
 
-// RequestCancellation is what closing the driver asks of a parked handoff.
 func (*refusalHoldGate) RequestCancellation(context.Context, string) error { return nil }
 
 func (*refusalHoldGate) ReleaseFinishedHandoffs(context.Context, []string) {}
@@ -289,8 +269,6 @@ func (*refusalHoldGate) ReadLiveTranscript(context.Context, string, int64, int) 
 	return nil, ward.ErrNoLiveWriter
 }
 
-// refusalHoldCordon parks its launch as the gate does, and shows no run
-// started.
 type refusalHoldCordon struct {
 	stage.CordonGate
 	gate *refusalHoldGate
@@ -321,7 +299,6 @@ func (refusalHoldVolumes) AuthStoreVolume(context.Context, domain.AuthIdentityID
 	return "auth-volume", nil
 }
 
-// refusalHoldRecords holds no record of any run.
 type refusalHoldRecords struct {
 	stage.ExportRecorder
 	stage.ImportStartRecorder

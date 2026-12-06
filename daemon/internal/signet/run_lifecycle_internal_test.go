@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestRunSnapshotLifecycleAndSupersession pins the summary's derived split
-// (#1134): a superseded run is finished whatever its outcome and names its
-// successor; an unsuperseded run follows domain.LifecycleOf.
 func TestRunSnapshotLifecycleAndSupersession(t *testing.T) {
 	t.Parallel()
 	run := domain.Run{ID: "run-1", ProjectID: "proj-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy"}
@@ -30,9 +27,6 @@ func TestRunSnapshotLifecycleAndSupersession(t *testing.T) {
 	}
 }
 
-// TestBoundImplementationRun pins the specification hand-off rule (#1183): a
-// specification run whose production attempt is approved is superseded by that
-// attempt's implementation run, and nothing else is.
 func TestBoundImplementationRun(t *testing.T) {
 	t.Parallel()
 	const specRun, implRun = domain.RunID("run-spec"), domain.RunID("run-impl")

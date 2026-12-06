@@ -15,9 +15,6 @@ func healthPosturePtr(posture domain.HealthPosture) *domain.HealthPosture {
 	return &posture
 }
 
-// TestAttentionHealthPostureReconstructionFailsClosed proves a partially
-// migrated or corrupt health body cannot reach admission as an implicit
-// blocker or advisory item. The body bypasses PutAttentionItem intentionally.
 func TestAttentionHealthPostureReconstructionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -57,12 +54,6 @@ func TestAttentionHealthPostureReconstructionFailsClosed(t *testing.T) {
 	}
 }
 
-// TestTamperedTransitionFailsClosed pins the transition trust binding: the
-// stored state is a decoded trust bit ("resumed" lifts a safety gate), so
-// reconstruction re-derives it from the immutable accepted command the row
-// names. Flipping a stopped row to the still-valid enum value "resumed"
-// fails closed against the command that says stop_unattended, and a row
-// stripped of its command binding is refused outright.
 func TestTamperedTransitionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -133,8 +124,6 @@ func TestTamperedTransitionFailsClosed(t *testing.T) {
 		t.Fatalf("unbacked row = %v, want %v", err, domain.ErrTransitionUnbacked)
 	}
 
-	// The write boundary refuses the same mismatch: a transition claiming a
-	// state its command's action does not authorize is never persisted.
 	err = s.WriteInternal(ctx, func(tx *InternalTx) error {
 		return tx.RecordUnattendedOperationTransition(ctx, domain.UnattendedOperationTransition{
 			State: domain.UnattendedResumed, CommandID: &commandID,
@@ -146,10 +135,6 @@ func TestTamperedTransitionFailsClosed(t *testing.T) {
 	}
 }
 
-// TestForgedAdmissionColumnsOrBodyCannotLiftABlocker pins both halves of the
-// admission trust rule: lookup-column tampering cannot hide a blocker, and a
-// body-only posture rewrite cannot downgrade it to advisory. The whole-table
-// divergence count fails either manipulation closed before admission acts.
 func TestForgedAdmissionColumnsOrBodyCannotLiftABlocker(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -211,9 +196,6 @@ func TestForgedAdmissionColumnsOrBodyCannotLiftABlocker(t *testing.T) {
 		})
 	}
 
-	// Control: the same row with truthful columns blocks through the
-	// ordinary predicate, proving the forged variants above were hiding a
-	// row that would have refused admission anyway.
 	if _, err := db.ExecContext(ctx, `DELETE FROM attention_items`); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
@@ -228,11 +210,6 @@ func TestForgedAdmissionColumnsOrBodyCannotLiftABlocker(t *testing.T) {
 	}
 }
 
-// TestForgedItemTypeColumnFailsClosed pins the lookup-key trust rule: the
-// extracted columns select candidates, but a row whose columns diverge from
-// its canonical body is refused at reconstruction, so a tampered column
-// cannot hide an open blocking item from the admission query while the row
-// still reads as valid elsewhere.
 func TestForgedItemTypeColumnFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

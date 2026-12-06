@@ -37,13 +37,8 @@ func claudeCallAdapter(t *testing.T, mutate func(*domain.AdapterFragment)) domai
 	return f
 }
 
-// wardlessModel is the model validWardlessInput's selection names. Its
-// "claude-" prefix makes LineageGroupOf name the anthropic group.
 const wardlessModel = "claude-judge"
 
-// wardlessInput is a valid admission of the task namer under the audited
-// Claude call adapter, on a selection of model at effort. The enrollment
-// authenticates with a setup token, so its generation records no expiry.
 func wardlessInput(t *testing.T, adapter domain.AdapterFragment, model, effort string) domain.WardlessAdmissionInput {
 	t.Helper()
 	e := enrollment()
@@ -147,8 +142,6 @@ func TestAdmitWardlessRoleFailsClosed(t *testing.T) {
 			}
 			return in
 		}, domain.ErrCallLaunchUnproved},
-		// No second call driver joins on a hand audit, even one whose audit
-		// record names its own adapter and harness build.
 		{"another client kind", func(t *testing.T) domain.WardlessAdmissionInput {
 			codex := claudeCallAdapter(t, func(f *domain.AdapterFragment) {
 				f.ClientKind, f.Vendor = domain.HarnessClientCodexCLI, domain.AgentVendorCodex
@@ -261,10 +254,6 @@ func TestAdmitWardlessRoleFailsClosed(t *testing.T) {
 	}
 }
 
-// TestWardlessShadowAdmissionIsItsOwn proves a shadow line's failure is the
-// shadow's alone. Each line of a role is admitted in its own call: the shadow
-// line's refusal is that call's error, and the primary line still admits to
-// the same result, with its input untouched.
 func TestWardlessShadowAdmissionIsItsOwn(t *testing.T) {
 	primaryIn := validWardlessInput(t)
 	shadowPrompt := "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
@@ -290,7 +279,6 @@ func TestWardlessShadowAdmissionIsItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The shadow line names a prompt digest the revision does not resolve.
 	shadowIn := primaryIn
 	proof := *primaryIn.LaunchProof
 	shadowIn.LaunchProof = &proof
@@ -309,16 +297,12 @@ func TestWardlessShadowAdmissionIsItsOwn(t *testing.T) {
 		t.Fatalf("primary admission after the shadow refusal = %+v, %v, want %+v", again, err, primary)
 	}
 
-	// With its prompt resolved, the same shadow line admits on its own.
 	shadowIn.PromptDigest = domain.Digest(shadowPrompt)
 	if shadow, err = domain.AdmitWardlessRole(shadowIn); err != nil || shadow.PromptDigest != domain.Digest(shadowPrompt) {
 		t.Fatalf("resolved shadow admission = %+v, %v", shadow, err)
 	}
 }
 
-// TestWardlessAdmissionRecordsLineageWithoutGating proves review independence
-// is not an admission gate (plan revision 65): a judging role admits on a
-// model of a known lineage group and on one LineageGroupOf leaves unknown.
 func TestWardlessAdmissionRecordsLineageWithoutGating(t *testing.T) {
 	for _, model := range []string{wardlessModel, "judge"} {
 		in := wardlessInput(t, claudeCallAdapter(t, nil), model, "high")
@@ -328,8 +312,6 @@ func TestWardlessAdmissionRecordsLineageWithoutGating(t *testing.T) {
 				model, domain.LineageGroupOf(domain.HarnessClientClaudeCode, model), err)
 		}
 	}
-	// The lineup validator sees no lineage at all: one agent on a writing
-	// role and a judging role resolves.
 	if err := domain.ValidateLineupPolicyKeys([]domain.PolicyKey{
 		lineupKey("lineup.role.implementer"), lineupKey("lineup.role.reviewer"),
 		lineupKey("lineup.role.finding_adjudicator"),
@@ -369,7 +351,6 @@ func TestWardlessAdmissionValidate(t *testing.T) {
 	}
 }
 
-// TestWardlessAdmissionGolden pins the admission result's serialized shape.
 func TestWardlessAdmissionGolden(t *testing.T) {
 	admission, err := domain.AdmitWardlessRole(validWardlessInput(t))
 	if err != nil {

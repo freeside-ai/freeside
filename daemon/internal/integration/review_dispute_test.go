@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The external cycle's production ending stays in #1989. Seed its decision
-// surface after the review record and before that ending, proving #1016's
-// external admission, human artifact, continuation, and producer gates together.
 func TestExternalReviewDisputeHumanDecisionSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	for _, route := range []domain.AdjudicationRoute{domain.RouteDecline, domain.RouteRemediate} {

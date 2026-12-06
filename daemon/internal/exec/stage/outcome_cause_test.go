@@ -14,9 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestRecordOutcomeCarriesFailureCause pins how a failed result's cause
-// reaches the durable outcome: a driver-reported cause is recorded as is, and
-// a failed result without one records unknown.
 func TestRecordOutcomeCarriesFailureCause(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -55,10 +52,6 @@ func TestRecordOutcomeCarriesFailureCause(t *testing.T) {
 	}
 }
 
-// TestRecordOutcomeConvergesOnCauselessStoredOutcome covers the upgrade: a
-// failed outcome stored before causes existed has none, and a replay of the
-// same failed result must converge on it rather than refuse as a changed
-// write-once record.
 func TestRecordOutcomeConvergesOnCauselessStoredOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -77,17 +70,12 @@ func TestRecordOutcomeConvergesOnCauselessStoredOutcome(t *testing.T) {
 		t.Fatalf("authenticate against a causeless stored outcome: %v", err)
 	}
 
-	// A positive cause still disagrees with the unknown one on record.
 	result.Cause = domain.FailureCauseQuota
 	if err := d.recordOutcome(ctx, in, result); !errors.Is(err, domain.ErrImmutableTransition) {
 		t.Fatalf("replay with a different cause = %v, want ErrImmutableTransition", err)
 	}
 }
 
-// TestRecoverExportedKeepsRecordedFailureCause covers a crash after a failed
-// outcome with a positive cause was recorded but before its phase commit:
-// recovery rebuilds the result with that cause, so the result still
-// authenticates against the outcome on record.
 func TestRecoverExportedKeepsRecordedFailureCause(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -122,9 +110,6 @@ func TestRecoverExportedKeepsRecordedFailureCause(t *testing.T) {
 	}
 }
 
-// TestAdoptRecordedOutcomeKeepsFailureCause is the export-recovery twin of
-// the test above: adopting an already-written failed outcome commits a result
-// with the outcome's cause.
 func TestAdoptRecordedOutcomeKeepsFailureCause(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -168,17 +153,9 @@ func (s cancelThenFailSeeder) FetchBaseWorktree(_ context.Context, _, _, _, _ st
 	return s.err
 }
 
-// TestPipelineFailureCauseClassification pins the driver's pipeline
-// classifiers (#2210, #3515): a refused handoff spec records
-// invalid_configuration, a seed whose base left its branch records
-// base_left_branch (unless the seed's context was canceled, when the transport
-// conflates a canceled ancestry check with a missing base), and another seed
-// refusal (materialization, credentials, access, API refusal) or a writer
-// nonzero exit still records unknown.
 func TestPipelineFailureCauseClassification(t *testing.T) {
 	t.Parallel()
 	refused := func(d *Driver, _ context.CancelFunc) {
-		// The test provider refuses a start with no auth identity.
 		d.provider = testProvider{
 			volumes:            stubVolumes{volume: testAuthVol},
 			handoffInputMutate: func(in *ProviderHandoffInput) { in.Spec.AuthIdentityID = "" },
@@ -252,12 +229,6 @@ func TestPipelineFailureCauseClassification(t *testing.T) {
 	}
 }
 
-// TestStartRefusalCauseClassification pins StartWithInputs's two
-// ErrUnsupportedStart branches (#3515): a prompt refusal stays unknown because
-// RenderPrompt reads ProtectedPaths from the repository's latest trust profile
-// (which an operator can narrow before retrying), while a registry-policy
-// refusal reads only the run's immutable policy artifact and append-only
-// adoptions and records invalid_configuration.
 func TestStartRefusalCauseClassification(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

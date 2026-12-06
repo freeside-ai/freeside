@@ -23,11 +23,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// testEvidenceTime is the fixed UTC creation time for the package's
-// evidence-metadata fixtures.
 var testEvidenceTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// testRunEvidenceMetadata is valid run-sourced evidence metadata.
 func testRunEvidenceMetadata(sizeBytes int64) domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType:    domain.EvidenceMediaApplicationJSON,
@@ -38,8 +35,6 @@ func testRunEvidenceMetadata(sizeBytes int64) domain.EvidenceMetadata {
 	}
 }
 
-// testClaimEvidenceMetadata is valid claim-sourced evidence metadata for
-// the given media type.
 func testClaimEvidenceMetadata(mediaType domain.EvidenceMediaType) domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType:    mediaType,
@@ -50,9 +45,6 @@ func testClaimEvidenceMetadata(mediaType domain.EvidenceMediaType) domain.Eviden
 	}
 }
 
-// testClaimTextEvidenceMetadata derives the media type and size from an inline
-// text claim's content, so the fixture satisfies AgentClaim.Validate's
-// text/metadata bindings by construction.
 func testClaimTextEvidenceMetadata(text domain.ClaimText) domain.EvidenceMetadata {
 	m := testClaimEvidenceMetadata(domain.EvidenceMediaType(text.MediaType))
 	m.SizeBytes = int64(len(text.Content))
@@ -331,7 +323,6 @@ func TestJanitorSessionPrimesCoverageSynchronously(t *testing.T) {
 	if janitor.passes != 1 || !janitor.ActiveFor(4385298) {
 		t.Fatalf("startup pass = %d, active = %v", janitor.passes, janitor.active)
 	}
-	// The scheduler-fired pass reaches the same lifecycle.
 	if err := session.RunScheduledPass(t.Context()); err != nil {
 		t.Fatalf("RunScheduledPass: %v", err)
 	}
@@ -360,8 +351,6 @@ func TestJanitorSessionReportsMissingCoverageWithFaults(t *testing.T) {
 	janitor := &stubJanitorRunner{
 		faults: []publish.JanitorRegistrationFault{{RegistrationID: 4385298, Err: fault}},
 	}
-	// The pass succeeds but publishes no coverage for the registration: the
-	// startup gate fails with the pass's fault attached.
 	janitor.runErr = nil
 	_, err := startJanitorSession(t.Context(), &faultyCoverageRunner{janitor}, []int64{4385298})
 	if err == nil || !errors.Is(err, fault) {
@@ -403,8 +392,6 @@ func TestJanitorSessionReportsEveryMissingCoverageCause(t *testing.T) {
 	}
 }
 
-// faultyCoverageRunner completes its pass without activating coverage,
-// modeling a per-registration fault.
 type faultyCoverageRunner struct{ *stubJanitorRunner }
 
 func (j *faultyCoverageRunner) RunScheduledPass(context.Context) error { return nil }

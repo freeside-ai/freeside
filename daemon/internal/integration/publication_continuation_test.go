@@ -143,11 +143,6 @@ func assertContinuationRefused(t *testing.T, p *productionPublicationHarness, co
 	}
 }
 
-// assertUnfinishedPredecessorRefusesContinuation: a reevaluation whose own
-// predecessor is unfinished waits, but a continuation of that reevaluation
-// must not. No daemon write order reaches this state, because the
-// reevaluation only completes after its predecessor, so the row is reopened by
-// hand.
 func assertUnfinishedPredecessorRefusesContinuation(
 	t *testing.T, p *productionPublicationHarness, rerunID, approveID string,
 ) {
@@ -174,7 +169,6 @@ func assertUnfinishedPredecessorRefusesContinuation(
 	}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("continuation intent over an unfinished predecessor: %v, want none", err)
 	}
-	// The predecessor's row alone decided it.
 	setOutboxStatus(t, p, successorRow, "dispatched")
 	if _, err := p.workflow.Reconcile(p.ctx); err != nil {
 		t.Fatal(err)
@@ -440,8 +434,6 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Recording an already known profile does not reactivate it. Explicitly
-		// select the original profile, which this new head has not evaluated.
 		if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
 			return tx.ActivateTrustProfile(p.ctx, p.profile.Repo, p.profile.ProfileDigest, p.now.Add(2*time.Hour))
 		}); err != nil {
@@ -496,9 +488,6 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 		}
 		p.forge.Mu.Unlock()
 		if strings.HasSuffix(scenario, "-missing") {
-			// An empty listing may be GitHub lagging the branch (#1544), so
-			// the missing PR is tolerated for three paced attempts before the
-			// fourth raises the card.
 			for attempt := range 3 {
 				if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 0 {
 					t.Fatalf("missing target attempt %d: %#v, %v", attempt+1, result, err)
@@ -538,8 +527,6 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 			if err != nil || got != last {
 				t.Fatalf("repeated successor read: %#v, %v", got, err)
 			}
-			// Returned values must not give the caller a way to alter the
-			// retained authority used by the next read.
 			got.CommandID = "caller-mutation"
 			again, err := tx.GetPublicationSuccessor(p.ctx, last.RunID, last.PublicationID())
 			if err != nil || again != last || again == got {
@@ -593,9 +580,6 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 	assertFeedbackRunProjection(t, p, domain.RunOutcomePublished)
 }
 
-// Reproduce the parent release's durable card and matching decision surface.
-// Its recheck task is already dispatched, so only upgrade reconciliation can
-// add the missing binding and action after the store is reopened.
 func restoreLegacyContinuationDispute(t *testing.T, p *productionPublicationHarness, item domain.AttentionItem) {
 	t.Helper()
 	item.RequestedDecision = []domain.Action{domain.ActionDiscuss, domain.ActionStop}

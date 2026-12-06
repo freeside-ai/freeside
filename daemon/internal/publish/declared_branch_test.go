@@ -95,8 +95,6 @@ func TestDeclaredBranchRestartAndBinding(t *testing.T) {
 				t.Fatal(err)
 			}
 			p = newTestPublisherWithTrust(t, gh, ledger, conformantTrust(t))
-			// A new invocation cannot escape the old intent's branch binding,
-			// including before an outcome exists.
 			other := c
 			other.InvocationID = "other-invocation"
 			other.Branch = "fix/renamed-task"
@@ -148,9 +146,6 @@ func TestDeclaredBranchRestartAndBinding(t *testing.T) {
 
 func TestDeclaredBranchCollisionsLeaveFirstPublicationUntouched(t *testing.T) {
 	t.Parallel()
-	// prState is the first publication's pull request state, or "" for none.
-	// "closed" is a merged first publication: the branch can be deleted, but
-	// its pull request stays listed on it (#2339).
 	for name, prState := range map[string]string{
 		"foreign-commit":          "",
 		"foreign-identity":        "open",

@@ -20,10 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The issue comment dispatcher runs on the filing harness: one store, one
-// fake forge, and a clock the test moves. These are its own fixtures.
-
-// fakeIssueComment is one comment the fake holds on an issue.
 type fakeIssueComment struct {
 	ID        int64
 	Issue     int
@@ -32,26 +28,17 @@ type fakeIssueComment struct {
 	Body      string
 }
 
-// fakeIssueComments is the fake's issue comment state. The harness's tests
-// drive the dispatcher from one goroutine, so it needs no lock of its own.
 type fakeIssueComments struct {
-	comments []fakeIssueComment
-	nextID   int64
-	// posts counts create requests that reached the forge.
-	posts int
-	// responses are consumed one per create; none left answers a plain 201.
-	responses []fakeCreateResponse
-	// listFailures makes the next n listings answer 500.
+	comments     []fakeIssueComment
+	nextID       int64
+	posts        int
+	responses    []fakeCreateResponse
 	listFailures int
-	// onList runs once, at the start of the next listing, so a test can act
-	// while the dispatcher is between its cap read and its attempt.
-	onList func()
+	onList       func()
 }
 
 var issueCommentsPath = regexp.MustCompile(`^` + regexp.QuoteMeta(testRepoPath) + `/issues/(\d+)/comments$`)
 
-// serveIssueComments answers the issue comment endpoints and reports whether
-// the request was one.
 func (h *filingHarness) serveIssueComments(w http.ResponseWriter, req *http.Request) bool {
 	match := issueCommentsPath.FindStringSubmatch(req.URL.Path)
 	if match == nil {
@@ -131,7 +118,6 @@ func issueCommentJSON(c fakeIssueComment) map[string]any {
 	}
 }
 
-// plantComment adds a comment on issue as if something else posted it.
 func (h *filingHarness) plantComment(issue int, userID int64) {
 	h.issueComments.nextID++
 	h.issueComments.comments = append(h.issueComments.comments, fakeIssueComment{
@@ -140,7 +126,6 @@ func (h *filingHarness) plantComment(issue int, userID int64) {
 	})
 }
 
-// harnessAuditor answers the harness's audit and records each ref it read.
 type harnessAuditor struct{ h *filingHarness }
 
 func (a harnessAuditor) Audit(_ context.Context, repo, baseRef string) (domain.WorkflowAudit, error) {
@@ -156,15 +141,11 @@ func (a harnessAuditor) Audit(_ context.Context, repo, baseRef string) (domain.W
 
 const commentWorkflowPath = ".github/workflows/triage.yml"
 
-// trustComments records a trust profile that accepts one issue_comment
-// workflow, and points the auditor at a default branch that runs exactly that
-// workflow.
 func (h *filingHarness) trustComments() {
 	h.t.Helper()
 	h.trustCommentsFor(testRepoID)
 }
 
-// trustCommentsFor records the comment trust profile under repositoryID.
 func (h *filingHarness) trustCommentsFor(repositoryID int64) {
 	h.t.Helper()
 	accepted := []domain.IssueCommentWorkflow{{Path: commentWorkflowPath, Digest: filingDigest("c")}}
@@ -196,9 +177,6 @@ func (h *filingHarness) trustCommentsFor(repositoryID int64) {
 
 const commentBody = "A review finding matches this issue.\n\nFinding: the sync client retries without a budget."
 
-// proposeComment records that one of the run's findings duplicates issue,
-// admits the comment proposal on it, and opens its card. decision is as
-// propose's.
 func (h *filingHarness) proposeComment(run filingRun, finding, issue int, decision domain.Action) domain.ProposalInstance {
 	h.t.Helper()
 	return h.admitComment(run, finding, issue, func(ctx context.Context, tx *store.WriteTx, instance domain.ProposalInstance, created time.Time) error {
@@ -210,9 +188,6 @@ func (h *filingHarness) proposeComment(run filingRun, finding, issue int, decisi
 	})
 }
 
-// proposePolicyComment admits the comment as proposeComment does and records
-// its policy approval in place of a card, as the engine does when the run's
-// gates.issue_comment is off.
 func (h *filingHarness) proposePolicyComment(run filingRun, finding, issue int) domain.ProposalInstance {
 	h.t.Helper()
 	return h.admitComment(run, finding, issue, func(ctx context.Context, tx *store.WriteTx, instance domain.ProposalInstance, created time.Time) error {
@@ -220,8 +195,6 @@ func (h *filingHarness) proposePolicyComment(run filingRun, finding, issue int) 
 	})
 }
 
-// admitComment records the duplicate search and admits the comment proposal,
-// then runs decide on the new instance in the same write.
 func (h *filingHarness) admitComment(
 	run filingRun, finding, issue int,
 	decide func(context.Context, *store.WriteTx, domain.ProposalInstance, time.Time) error,
@@ -277,8 +250,6 @@ func (h *filingHarness) admitComment(
 	return instance
 }
 
-// commentPass runs one dispatcher pass. No pass error may carry the
-// installation token.
 func (h *filingHarness) commentPass() error {
 	h.t.Helper()
 	err := h.comments.Pass(context.Background())
@@ -341,7 +312,6 @@ func (h *filingHarness) commentNotice(id domain.ProposalInstanceID, code string)
 	return item
 }
 
-// assertPosted fails unless the comment ended ledgered as commentID on issue.
 func (h *filingHarness) assertPosted(id domain.ProposalInstanceID, issue int, commentID int64) {
 	h.t.Helper()
 	intent, posted := h.commentIntent(id), h.posted(id)
@@ -352,8 +322,6 @@ func (h *filingHarness) assertPosted(id domain.ProposalInstanceID, issue int, co
 	}
 }
 
-// assertCommentTerminal fails unless the comment ended with the outcome and
-// reason, no ledger row, and an open advisory notice under code.
 func (h *filingHarness) assertCommentTerminal(
 	id domain.ProposalInstanceID, outcome domain.FollowUpFilingOutcome,
 	reason domain.FollowUpFilingRefusalReason, code string,
@@ -388,9 +356,6 @@ func (h *filingHarness) issueCommentsOn(issue int) []fakeIssueComment {
 	return on
 }
 
-// TestIssueCommentDispatcherPostsOnceAfterApproval: only an approved comment
-// posts, it posts once across passes and a restart, and the workflow recheck
-// reads the default branch before the post.
 func TestIssueCommentDispatcherPostsOnceAfterApproval(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -414,7 +379,6 @@ func TestIssueCommentDispatcherPostsOnceAfterApproval(t *testing.T) {
 			t.Fatalf("comment %q without an approval opened an intent: %+v", id, intent)
 		}
 	}
-	// One audit, at the branch the repository reports as its default.
 	if h.audits != 1 || h.auditedRefs[0] != "main" {
 		t.Fatalf("audits = %d at %v, want one at main", h.audits, h.auditedRefs)
 	}
@@ -429,8 +393,6 @@ func TestIssueCommentDispatcherPostsOnceAfterApproval(t *testing.T) {
 	}
 }
 
-// TestIssueCommentDispatcherAdoptsACommittedPost: a post whose response was
-// lost is adopted from the settled listing, never sent twice.
 func TestIssueCommentDispatcherAdoptsACommittedPost(t *testing.T) {
 	t.Parallel()
 	cases := map[string]fakeCreateResponse{
@@ -451,7 +413,6 @@ func TestIssueCommentDispatcherAdoptsACommittedPost(t *testing.T) {
 			if intent == nil || len(intent.Attempts) != 1 || intent.Terminal != nil {
 				t.Fatalf("intent after the lost response = %+v, want one attempt and no terminal", intent)
 			}
-			// Inside the settle interval nothing is sent or decided.
 			h.mustCommentPass()
 			h.restart()
 			if h.posted(comment.ID) != nil || h.issueComments.posts != 1 {
@@ -468,18 +429,13 @@ func TestIssueCommentDispatcherAdoptsACommittedPost(t *testing.T) {
 	}
 }
 
-// TestIssueCommentDispatcherRecordsAmbiguity: an unproven post the listing
-// cannot settle to one comment of its own ends ambiguous, and a comment the
-// App posted before the attempt is never adopted.
 func TestIssueCommentDispatcherRecordsAmbiguity(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
 		response fakeCreateResponse
-		// after runs once the unproven attempt is recorded.
-		after func(h *filingHarness)
-		// before runs before the first pass.
-		before func(h *filingHarness)
-		want   string
+		after    func(h *filingHarness)
+		before   func(h *filingHarness)
+		want     string
 	}{
 		"two candidates": {
 			response: fakeCreateResponse{Status: http.StatusInternalServerError, Commit: true},
@@ -530,9 +486,6 @@ func TestIssueCommentDispatcherRecordsAmbiguity(t *testing.T) {
 	}
 }
 
-// TestIssueCommentDispatcherRefusesDrift: a default branch whose
-// issue_comment workflows are not the accepted set refuses the post, as does
-// a repository with no trust profile.
 func TestIssueCommentDispatcherRefusesDrift(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -585,8 +538,6 @@ func TestIssueCommentDispatcherRefusesDrift(t *testing.T) {
 	}
 }
 
-// TestIssueCommentPerRunCapCountsFilings: the per-run cap counts a run's
-// filings and comments together, whichever dispatcher posts first.
 func TestIssueCommentPerRunCapCountsFilings(t *testing.T) {
 	t.Parallel()
 	capped := map[string]string{"follow_up_filing.max_per_run": "2"}
@@ -610,9 +561,6 @@ func TestIssueCommentPerRunCapCountsFilings(t *testing.T) {
 	})
 	t.Run("filing started while the comment lists", func(t *testing.T) {
 		t.Parallel()
-		// The filer starts its attempt after the comment dispatcher read the
-		// count and before it starts its own, as their separate goroutines
-		// can; the count in the attempt's write refuses the comment.
 		h := newFilingHarness(t)
 		h.trustComments()
 		run := h.seedRun("run-a", map[string]string{"follow_up_filing.max_per_run": "1"}, nil)
@@ -648,8 +596,6 @@ func TestIssueCommentPerRunCapCountsFilings(t *testing.T) {
 	})
 }
 
-// assertPostedNotice fails unless the policy-approved comment's posted notice
-// is one open advisory item naming the issue and the posted comment's URL.
 func (h *filingHarness) assertPostedNotice(id domain.ProposalInstanceID, issue int, commentID int64) {
 	h.t.Helper()
 	item := h.commentNotice(id, issueCommentPostedNoticeCode)
@@ -665,10 +611,6 @@ func (h *filingHarness) assertPostedNotice(id domain.ProposalInstanceID, issue i
 
 const issueCommentPostedNoticeCode = "issue_comment_posted"
 
-// TestIssueCommentDispatcherPostsAPolicyApprovedCommentOnce: a comment the
-// policy approved, with no card, posts once across passes and a restart and
-// raises one notice naming the issue and the comment; a card-approved
-// comment raises none.
 func TestIssueCommentDispatcherPostsAPolicyApprovedCommentOnce(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -701,9 +643,6 @@ func TestIssueCommentDispatcherPostsAPolicyApprovedCommentOnce(t *testing.T) {
 	h.assertPostedNotice(byPolicy.ID, 41, on[0].ID)
 }
 
-// TestIssueCommentDispatcherAdoptsAPolicyApprovedPost: a policy-approved post
-// whose response was lost is adopted from the settled listing as a
-// card-approved one is, and the adoption raises the posted notice.
 func TestIssueCommentDispatcherAdoptsAPolicyApprovedPost(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -727,9 +666,6 @@ func TestIssueCommentDispatcherAdoptsAPolicyApprovedPost(t *testing.T) {
 	h.assertPostedNotice(comment.ID, 41, on[0].ID)
 }
 
-// TestIssueCommentDispatcherCapsAPolicyApprovedComment: the per-run cap
-// refuses a policy-approved comment with the capped notice, posts nothing,
-// and raises no posted notice.
 func TestIssueCommentDispatcherCapsAPolicyApprovedComment(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -750,10 +686,6 @@ func TestIssueCommentDispatcherCapsAPolicyApprovedComment(t *testing.T) {
 	}
 }
 
-// TestIssueCommentDispatcherNotesAPolicyApprovedPostAfterClosure: a
-// policy-approved post whose response was lost is adopted after its run's
-// workflow closed, and the adoption still raises the posted notice, because
-// the comment is public whatever the workflow's state.
 func TestIssueCommentDispatcherNotesAPolicyApprovedPostAfterClosure(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -775,10 +707,6 @@ func TestIssueCommentDispatcherNotesAPolicyApprovedPostAfterClosure(t *testing.T
 	h.assertPostedNotice(comment.ID, 41, on[0].ID)
 }
 
-// TestIssueCommentDispatcherPostsPastAnUnreadablePolicyApproval: a
-// policy-approved comment whose run no longer reads fails the pass with its
-// instance named and posts nothing, and a card-approved comment in the same
-// pass still posts.
 func TestIssueCommentDispatcherPostsPastAnUnreadablePolicyApproval(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)

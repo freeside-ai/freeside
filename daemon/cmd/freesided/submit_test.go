@@ -42,12 +42,8 @@ func writeSubmissionInputs(t *testing.T, root string) (taskPath, policyPath, pub
 	return taskPath, policyPath, publicationPath
 }
 
-// smallestWorkUnit is the smallest work-unit declaration: the task finishes
-// when its pull request merges.
 const smallestWorkUnit = `{"completion_criterion":"bound_pr_merged"}`
 
-// declaredWorkUnit writes smallestWorkUnit to a file. A test whose subject
-// is an ordinary new submission passes it, as an operator's submission does.
 func declaredWorkUnit(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "work-unit.json")
@@ -57,8 +53,6 @@ func declaredWorkUnit(t *testing.T) string {
 	return path
 }
 
-// declareApplyRequest gives a prepared request smallestWorkUnit and rebinds
-// the identities that derive from the declaration's digest.
 func declareApplyRequest(t *testing.T, req submitApplyRequest) submitApplyRequest {
 	t.Helper()
 	req.WorkUnit = &domain.WorkUnitDeclarationInput{
@@ -141,9 +135,7 @@ func TestSubmitResultGolden(t *testing.T) {
 		CampaignID:        "campaign-golden", AttemptNumber: 2,
 		AttemptReason: "Retry after repairing the acceptance rig", ParentRunID: "run-parent",
 		ApprovedSpecDigest: "sha256:" + domain.Digest(strings.Repeat("d", 64)),
-		// source_reference_omitted is the alternative to source_issue and never
-		// accompanies it; TestSubmitCommandSourceReference pins that field.
-		SourceIssue: "https://github.com/example/project/issues/82",
+		SourceIssue:        "https://github.com/example/project/issues/82",
 	}
 	body, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
@@ -213,10 +205,6 @@ func TestSubmitCommandBindsCompositionManifest(t *testing.T) {
 	}
 }
 
-// TestSubmitBindsLaunchCompositionManifest covers the manifest a deputy
-// writes once for its run: submit finds it beside the database and binds each
-// submission's project, commit author, and paths to it, through the running
-// daemon.
 func TestSubmitBindsLaunchCompositionManifest(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -266,9 +254,6 @@ func TestSubmitBindsLaunchCompositionManifest(t *testing.T) {
 	}
 }
 
-// TestDeputyAdmitsOnlyWorkBoundToItsLaunch checks the deputy's own side of
-// the control socket: a client that skips --require-composition, or one sent
-// to a deputy whose check failed, cannot add work the launch did not bind.
 func TestDeputyAdmitsOnlyWorkBoundToItsLaunch(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -322,8 +307,6 @@ func TestDeputyAdmitsOnlyWorkBoundToItsLaunch(t *testing.T) {
 	}
 }
 
-// TestDeputyLaunchAdmitRechecksTheLaunchBinding covers a handcrafted request
-// that names the launch manifest's digest with inputs it does not bind.
 func TestDeputyLaunchAdmitRechecksTheLaunchBinding(t *testing.T) {
 	t.Parallel()
 	author := engine.ProductionCommitAuthor{AppSlug: "freeside-test", BotUserID: 12345}
@@ -364,9 +347,6 @@ func TestDeputyLaunchAdmitRechecksTheLaunchBinding(t *testing.T) {
 	}
 }
 
-// TestDeputyLaunchGatesPairedClientSubmissions covers the paired client's
-// submit_task intake, which names no manifest: only a configured project
-// the launch admits resolves, and a failed launch resolves none.
 func TestDeputyLaunchGatesPairedClientSubmissions(t *testing.T) {
 	t.Parallel()
 	author := engine.ProductionCommitAuthor{AppSlug: "freeside-test", BotUserID: 12345}
@@ -412,9 +392,6 @@ func TestDeputyLaunchGatesPairedClientSubmissions(t *testing.T) {
 	}
 }
 
-// TestSubmitRefusesALaunchManifestWithoutItsDeputy writes straight to a
-// database no daemon holds: the deputy that composed the manifest is gone,
-// so the manifest binds nothing.
 func TestSubmitRefusesALaunchManifestWithoutItsDeputy(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -457,9 +434,6 @@ func launchSubmitConfig(t *testing.T, root, dbPath string) submitCommandConfig {
 	}
 }
 
-// TestSubmitRefusesAV1Manifest pins that a per-submission manifest from
-// before launch manifests no longer binds a submission: no current preflight
-// writes the v1 shape, so it is refused rather than read as v2.
 func TestSubmitRefusesAV1Manifest(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -532,7 +506,6 @@ func submissionCompositionManifest(
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The submission this manifest is for declares smallestWorkUnit.
 	workUnitDigest := submissionBytes([]byte(smallestWorkUnit)).digest
 	identity := compositionIdentity{
 		SubmissionID: "composition-test", SourceDigest: spec.digest, PolicyDigest: policyDigest, PublicationDigest: submissionBytes(publicationBody).digest,
@@ -622,8 +595,6 @@ func TestSubmitCommandRegistersAndConverges(t *testing.T) {
 		t.Fatalf("other-project result = %#v, want same spec under a distinct run", otherProjectResult)
 	}
 
-	// The same source in the same project is the unfinished task's, so new
-	// work on it is refused; the identity checks below use their own stores.
 	duplicate := cfg
 	duplicate.SubmissionID = "duplicate"
 	duplicate.PublicationPath = filepath.Join(root, "duplicate-publication.json")
@@ -678,9 +649,6 @@ func TestSubmitCommandRegistersAndConverges(t *testing.T) {
 		t.Fatalf("other-publication result = %#v, want distinct metadata and run", otherPublicationResult)
 	}
 
-	// The durable state a replayed submission converged on: the private
-	// specification run, artifacts, invocation, and pending dispatch intent. The
-	// implementation run remains only a reservation until approval.
 	st := storetest.Open(t, cfg.DBPath, store.Options{})
 	defer func() { _ = st.Close() }()
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
@@ -767,7 +735,6 @@ func TestSubmitRefusesAnExistingStoreWithoutItsTopicKey(t *testing.T) {
 	root := t.TempDir()
 	taskPath, policyPath, publicationPath := writeSubmissionInputs(t, root)
 	dbPath := filepath.Join(root, "freeside.db")
-	// The migrated template with no topic key beside it.
 	storetest.Copy(t, dbPath)
 
 	_, err := runSubmitCommand(ctx, submitCommandConfig{
@@ -826,8 +793,6 @@ func TestSubmitCommandRefusesBadInputs(t *testing.T) {
 		t.Fatal("a policy with duplicate JSON keys was accepted")
 	}
 
-	// The subtests stay serial: they share this test's store and root with
-	// the refusals that follow them.
 	for name, body := range map[string]string{
 		"invalid branch":     `{"branch":"bad branch","title":"Test work","body":"Reviewer context.","commit_author":{"app_slug":"freeside-test","bot_user_id":12345}}`,
 		"reserved branch":    `{"branch":"freeside/task","title":"Test work","body":"Reviewer context.","commit_author":{"app_slug":"freeside-test","bot_user_id":12345}}`,
@@ -858,8 +823,6 @@ func TestSubmitCommandRefusesBadInputs(t *testing.T) {
 		t.Fatal("missing project was accepted")
 	}
 
-	// Same run id, different content: the run's fixed bindings refuse the
-	// retarget instead of silently replacing the approved specification.
 	pinned := base
 	pinned.SubmissionID = "run-pinned"
 	if _, err := runSubmitCommand(ctx, pinned); err != nil {
@@ -916,11 +879,6 @@ func TestSubmissionArtifactIdentityRetainsFullDigest(t *testing.T) {
 	}
 }
 
-// TestSubmitCommandCapturesWorkUnitDeclaration (§5.18, issue #443): a
-// --work-unit submission reserves the declaration with its path scope
-// derived from the resolved policy's paths key, joins the declaration into
-// the default run-id derivation (a different declaration is a different
-// run), and refuses a declaration file with unknown fields.
 func TestSubmitCommandCapturesWorkUnitDeclaration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -975,12 +933,9 @@ func TestSubmitCommandCapturesWorkUnitDeclaration(t *testing.T) {
 	if stored.BoundIssue == nil || *stored.BoundIssue != 443 || !stored.ContractSerialized {
 		t.Fatalf("stored declaration = %+v", stored)
 	}
-	// The unsorted, duplicated dependency list canonicalized at intake.
 	if len(stored.DependsOnIssues) != 2 || stored.DependsOnIssues[0] != 440 || stored.DependsOnIssues[1] != 442 {
 		t.Fatalf("stored dependencies = %v, want canonical [440 442]", stored.DependsOnIssues)
 	}
-	// The declared path scope is the policy's paths key, never a second
-	// operator statement that could drift from what the runner enforces.
 	if len(stored.DeclaredPaths) != 1 || stored.DeclaredPaths[0] != "daemon/**" {
 		t.Fatalf("stored declared paths = %v, want the policy allowlist", stored.DeclaredPaths)
 	}
@@ -988,9 +943,6 @@ func TestSubmitCommandCapturesWorkUnitDeclaration(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 
-	// The declaration joins the run-id derivation by the digest of its
-	// canonical form and by nothing else; the run id stays derived from the
-	// submitted file's policy digest rather than the layer-overlaid stored one.
 	policyFile, err := readSubmissionFile(policyPath)
 	if err != nil {
 		t.Fatal(err)
@@ -1016,7 +968,6 @@ func TestSubmitCommandCapturesWorkUnitDeclaration(t *testing.T) {
 		t.Fatalf("declared run id = %q, want %q", declared.RunID, want)
 	}
 
-	// Unknown declaration fields are refused, not silently dropped.
 	badPath := filepath.Join(root, "bad-work-unit.json")
 	if err := os.WriteFile(badPath, []byte(`{"completion_criterion":"bound_pr_merged","declared_paths":["daemon/"]}`), 0o600); err != nil {
 		t.Fatalf("write bad declaration: %v", err)
@@ -1030,10 +981,6 @@ func TestSubmitCommandCapturesWorkUnitDeclaration(t *testing.T) {
 	}
 }
 
-// TestSubmitCommandEmptyDependencyDeclarationConverges: an explicit empty
-// depends_on_issues list survives the store's omitempty round-trip (empty
-// collections normalize to nil in the constructor), so an exact
-// re-submission converges instead of refusing its own stored declaration.
 func TestSubmitCommandEmptyDependencyDeclarationConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1067,12 +1014,6 @@ func TestSubmitCommandEmptyDependencyDeclarationConverges(t *testing.T) {
 
 func TestValidateWriterStopBudget(t *testing.T) {
 	t.Parallel()
-	// The guard is the run-creation gate for the writer budget: a value at or
-	// above the harness supervision deadline is stopped by supervision before it
-	// elapses, so the run this submission creates would be doomed. flag.Duration
-	// parses both values authoritatively before this runs, so malformed and
-	// out-of-range inputs never reach it; the cases below cover the meaning of
-	// the parsed values (negative, zero-as-ward-default, and the relationship).
 	cases := []struct {
 		name        string
 		writer      time.Duration

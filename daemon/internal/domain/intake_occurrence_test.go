@@ -11,9 +11,6 @@ import (
 
 var intakeTS = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// admittedOccurrence returns a valid, fully-bound occurrence the negative
-// tests mutate one field of. Its admission key is derived from its own
-// coordinates, as a real admission would set it.
 func admittedOccurrence(t *testing.T) domain.IntakeOccurrence {
 	t.Helper()
 	o := domain.IntakeOccurrence{
@@ -59,8 +56,6 @@ func TestIntakeOccurrenceValidateRejects(t *testing.T) {
 			o.RecordedAt = intakeTS.In(time.FixedZone("x", 3600))
 		}},
 		{"tampered admission key", domain.ErrIntakeOccurrenceInconsistent, func(o *domain.IntakeOccurrence) {
-			// A key derived from a different ordinal points at a foreign
-			// proposal; the occurrence must reject it.
 			foreign := *o
 			foreign.Ordinal = 99
 			o.Admission.AdmissionKey = foreign.ProposalAdmissionKey()
@@ -89,8 +84,6 @@ func TestIntakeOccurrenceValidateRejects(t *testing.T) {
 			o.Refusal = &domain.IntakeStartRefusal{Reason: "nope", RecordedAt: intakeTS}
 		}},
 		{"admission subject not issue_subject", domain.ErrIntakeOccurrenceInconsistent, func(o *domain.IntakeOccurrence) {
-			// A label occurrence's subject must be the issue_subject arm; a
-			// work_item_artifact source would name an arbitrary artifact as authority.
 			o.Admission.Subject.Source = domain.SpecificationSource{
 				Kind: domain.SpecificationSourceWorkItemArtifact, WorkItemArtifactID: "spec-art-1",
 			}
@@ -112,9 +105,6 @@ func TestIntakeOccurrenceValidateRejects(t *testing.T) {
 	}
 }
 
-// TestIntakeOccurrenceKeyDerivation is the admission-key replay contract: the
-// same occurrence always derives the same key, and a distinct ordinal derives
-// a distinct key, so a retry converges and a new occurrence does not collide.
 func TestIntakeOccurrenceKeyDerivation(t *testing.T) {
 	o := admittedOccurrence(t)
 	first, err := o.ProposalAdmissionKey().String()
@@ -142,9 +132,6 @@ func TestIntakeOccurrenceKeyDerivation(t *testing.T) {
 	}
 }
 
-// TestIntakeOccurrenceTransitions pins the per-occurrence state machine: absent
-// and closed never return to present, closed is terminal, and same-state
-// re-observation is idempotent.
 func TestIntakeOccurrenceTransitions(t *testing.T) {
 	allow := map[domain.IntakeOccurrenceState][]domain.IntakeOccurrenceState{
 		domain.IntakeOccurrencePresent: {domain.IntakeOccurrencePresent, domain.IntakeOccurrenceAbsent, domain.IntakeOccurrenceClosed},

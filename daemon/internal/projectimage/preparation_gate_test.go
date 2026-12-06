@@ -10,11 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 )
 
-// ResolvePreparation is the record-only half of the fail-fast gate that
-// binds the configured agent image to its immutable project-image
-// provenance. A mismatch here would otherwise surface only at publication
-// binding, after a run has already spent implementation; these arms move it
-// to daemon startup, before any network work.
 func TestResolvePreparation(t *testing.T) {
 	t.Parallel()
 	const (
@@ -39,10 +34,6 @@ func TestResolvePreparation(t *testing.T) {
 		return image
 	}
 
-	// Happy path: the record matches the configured repository, so the launch
-	// command receives the recorded preparation argv. The build commit is not
-	// this gate's question: whether an image built elsewhere may serve the
-	// base needs the base tree, and writer selection decides it.
 	for _, commit := range []string{baseSHA, strings.Repeat("e", 40)} {
 		image := newImage(t, repo, repoID, commit)
 		got, err := projectimage.ResolvePreparation(image, true, agentImage, repo, repoID)
@@ -52,18 +43,12 @@ func TestResolvePreparation(t *testing.T) {
 		if !slices.Equal(got, prepare) {
 			t.Fatalf("preparation = %v, want %v", got, prepare)
 		}
-		// The launch command gets a copy: changing it must not reach the
-		// record the gate just checked.
 		got[0] = "/bin/sh"
 		if !slices.Equal(image.PreparationCommand, prepare) {
 			t.Fatalf("record's preparation command aliased the returned argv: %v", image.PreparationCommand)
 		}
 	}
 
-	// A row whose identity fields are self-consistent but whose preparation
-	// command is not the fixed image-owned helper (a corrupted or tampered
-	// record: Validate admits any empty/NUL-free argv) must be refused before
-	// the argv reaches the root launch command.
 	tampered, err := domain.NewProjectImage(domain.ProjectImageInput{
 		Repository: repo, RepositoryID: repoID, CommitSHA: baseSHA,
 		RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("c", 64)),
@@ -75,7 +60,6 @@ func TestResolvePreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Each refusal arm fails closed and names the mismatch.
 	refusals := map[string]struct {
 		image domain.ProjectImage
 		found bool

@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// This exercises the pinned CLI's own sandbox, not an outer-container Git
-// check. The latter succeeds as privileged root even when sandbox root cannot
-// traverse the host-owned 0700 checkout copied onto the volume.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveCodexReviewSandboxWorkspaceAccess(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -117,8 +113,6 @@ func TestLiveCodexReviewSandboxWorkspaceAccess(t *testing.T) {
 	}
 }
 
-// The paid opt-in uses the ordinary source, authenticated collection, and
-// cleanup path. Auth is read only from an explicitly named private snapshot.
 func liveCodexReviewAccessCollection(t *testing.T, lc *CodexReviewLifecycle, image, exporter, checkout string, base, head domain.BaseRevision, missingBase bool) {
 	t.Helper()
 	authPath := os.Getenv("FREESIDE_WARD_CODEX_REVIEW_AUTH")

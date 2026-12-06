@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// Upkeep keeps one image per repository, so it needs one registry set: the
-// one the repository's projects declare, none when none declares one, and a
-// refusal to start when two disagree.
 func TestRepositoryUpkeepPolicyTakesTheProjectsOneRegistrySet(t *testing.T) {
 	t.Parallel()
 	registrySet := func(value string) domain.PolicyKey {

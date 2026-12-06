@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// stoppedSpecification is a specification task whose first invocation was
-// scripted to end with one outcome, plus the Stop requested on that task.
 type stoppedSpecification struct {
 	f          specificationFixture
 	e          *Engine
@@ -27,10 +25,6 @@ type stoppedSpecification struct {
 	stop       domain.TaskCancellation
 }
 
-// newStoppedSpecification submits a specification task and scripts its
-// first invocation with script. The engine clock, which stamps the
-// invocation's outcome and its card, reads outcomeAt. The caller collects
-// and stops in whichever order its case needs.
 func newStoppedSpecification(t *testing.T, script execfake.StageScript, outcomeAt time.Time) stoppedSpecification {
 	t.Helper()
 	f := newSpecificationFixture(t, true, 2)
@@ -61,7 +55,6 @@ func (s *stoppedSpecification) reconcile(t *testing.T, passes int) {
 	}
 }
 
-// requestStop commits a Stop on the specification task, requested at at.
 func (s *stoppedSpecification) requestStop(t *testing.T, at time.Time) {
 	t.Helper()
 	run, err := s.f.run("specification-run")
@@ -84,8 +77,6 @@ func (s *stoppedSpecification) requestStop(t *testing.T, at time.Time) {
 	}
 }
 
-// acknowledge records the runtime's answer to the Stop the way
-// ReconcileTaskCancellations does once its attempt returns.
 func (s *stoppedSpecification) acknowledge(t *testing.T, stopped bool) {
 	t.Helper()
 	if err := s.e.acknowledgeTaskStop(t.Context(), &taskStopRetry{}, s.stop, stopped); err != nil {
@@ -99,7 +90,6 @@ func (s *stoppedSpecification) item(t *testing.T) domain.AttentionItem {
 	return item
 }
 
-// lookup reads the card, reporting false while it has not been raised.
 func (s *stoppedSpecification) lookup(t *testing.T) (domain.AttentionItem, bool) {
 	t.Helper()
 	var item domain.AttentionItem
@@ -122,8 +112,6 @@ func (s *stoppedSpecification) task(t *testing.T) domain.Task {
 	return cancellationTask(t, s.f.store, s.stop.Target.TaskID)
 }
 
-// history is the record the expiry must leave untouched: the specification
-// terminal and the invocation's execution outcome.
 func (s *stoppedSpecification) history(t *testing.T) (store.QueueEntry, domain.ExecutionOutcome) {
 	t.Helper()
 	var terminal store.QueueEntry
@@ -141,8 +129,6 @@ func (s *stoppedSpecification) history(t *testing.T) (store.QueueEntry, domain.E
 	return terminal, outcome
 }
 
-// requireConverged runs further passes of both loops and fails if any of
-// them writes: the card keeps its version and the server its revision.
 func (s *stoppedSpecification) requireConverged(t *testing.T) {
 	t.Helper()
 	before := s.item(t)
@@ -180,9 +166,6 @@ func requireStopExpired(t *testing.T, item domain.AttentionItem) {
 	}
 }
 
-// TestStopConfirmationExpiresItsCanceledCard is the reproduction's
-// ordering: the canceled specification result is collected, raising the
-// card, before the Stop is confirmed.
 func TestStopConfirmationExpiresItsCanceledCard(t *testing.T) {
 	t.Parallel()
 	requestedAt := time.Now().UTC().Add(-time.Minute)
@@ -217,29 +200,20 @@ func TestStopConfirmationExpiresItsCanceledCard(t *testing.T) {
 	s.requireConverged(t)
 }
 
-// TestReconcileExpiresCanceledCardRaisedAfterConfirmation is the other
-// ordering: the Stop is confirmed while the invocation is live, and the
-// engine collects its canceled result afterwards.
 func TestReconcileExpiresCanceledCardRaisedAfterConfirmation(t *testing.T) {
 	t.Parallel()
 	requestedAt := time.Now().UTC().Add(-time.Minute)
-	// The card is stamped after the confirmation, so its expiry must take
-	// the card's own creation time.
 	s := newStoppedSpecification(t, canceledSpecificationScript(100), time.Now().UTC().Add(time.Hour))
 	s.reconcile(t, 1)
 	if live, err := s.driver.Inspect(t.Context(), s.invocation); err != nil || !live.Live {
 		t.Fatalf("specification invocation not live at Stop: %+v, %v", live, err)
 	}
 	s.requestStop(t, requestedAt)
-	// The runtime cancels the invocation and proves the Stop before the
-	// engine collects the canceled result.
 	if err := s.driver.Cancel(t.Context(), s.invocation); err != nil {
 		t.Fatal(err)
 	}
 	s.acknowledge(t, true)
 
-	// The sweep runs after the collectors, so no pass ends with the card
-	// open: the pass that raises it also expires it.
 	var expired domain.AttentionItem
 	for pass := range 3 {
 		s.reconcile(t, 1)
@@ -263,10 +237,6 @@ func TestReconcileExpiresCanceledCardRaisedAfterConfirmation(t *testing.T) {
 	s.requireConverged(t)
 }
 
-// TestStopConfirmationExpiresAnImplementationCard covers the production
-// stage. A daemon re-run never answers a stopped task's canceled root
-// implementation, so its terminal raises the card, and the confirmation
-// must expire it as it does a specification card.
 func TestStopConfirmationExpiresAnImplementationCard(t *testing.T) {
 	t.Parallel()
 	f := newRunningCampaignFixture(t)
@@ -299,10 +269,6 @@ func TestStopConfirmationExpiresAnImplementationCard(t *testing.T) {
 	}
 }
 
-// TestStopConfirmationSurvivesAnUnreadableCard keeps card cleanup from
-// holding back a proven Stop: the confirmation commits without retiring a
-// card that fails its reads, logs that, and leaves the row for the sweep,
-// which logs it again instead of failing the pass.
 func TestStopConfirmationSurvivesAnUnreadableCard(t *testing.T) {
 	t.Parallel()
 	requestedAt := time.Now().UTC().Add(-time.Minute)
@@ -347,8 +313,6 @@ func TestStopConfirmationSurvivesAnUnreadableCard(t *testing.T) {
 	if after := read(); after != before {
 		t.Fatalf("unreadable card row changed: %+v -> %+v", before, after)
 	}
-	// The sweep logs the task and continues. A full Reconcile would trip
-	// over the same row in unrelated store-wide reads.
 	if err := s.e.reconcileStoppedTaskItems(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +324,6 @@ func TestStopConfirmationSurvivesAnUnreadableCard(t *testing.T) {
 	}
 }
 
-// TestStopRetirementKeepsOtherCards covers the cards a Stop must not hide.
 func TestStopRetirementKeepsOtherCards(t *testing.T) {
 	t.Parallel()
 	failed := execfake.StageScript{
@@ -368,15 +331,11 @@ func TestStopRetirementKeepsOtherCards(t *testing.T) {
 		Result:  exec.StageResult{Artifacts: []domain.Digest{}, Summary: "Specifier exited with status 1."},
 	}
 	cases := []struct {
-		name   string
-		script execfake.StageScript
-		// outcomeBeforeStop stamps the outcome a second before the Stop
-		// was requested instead of a second after.
+		name              string
+		script            execfake.StageScript
 		outcomeBeforeStop bool
-		// ack is the runtime's answer; nil leaves the Stop requested.
-		ack *bool
-		// want is the Stop state the case leaves.
-		want domain.TaskCancellationState
+		ack               *bool
+		want              domain.TaskCancellationState
 	}{
 		{name: "stop requested", script: canceledSpecificationScript(0), want: domain.TaskCancellationRequested},
 		{name: "stop failed", script: canceledSpecificationScript(0), ack: new(false), want: domain.TaskCancellationFailed},
@@ -417,8 +376,6 @@ func TestStopRetirementKeepsOtherCards(t *testing.T) {
 	}
 }
 
-// TestStopCanceledCandidate covers the card-only half of the retirement
-// rule, including cards the task-scoped store read cannot hand it today.
 func TestStopCanceledCandidate(t *testing.T) {
 	t.Parallel()
 	run := domain.RunID("run-stopped")
@@ -459,9 +416,6 @@ func TestStopCanceledCandidate(t *testing.T) {
 	}
 }
 
-// TestCanceledByStop covers the store-backed half of the retirement rule,
-// including an owner or episode the fixtures cannot reach through a fenced
-// task.
 func TestCanceledByStop(t *testing.T) {
 	t.Parallel()
 	requestedAt := time.Date(2026, 9, 23, 19, 4, 0, 0, time.UTC)
@@ -497,10 +451,6 @@ func TestCanceledByStop(t *testing.T) {
 	}
 }
 
-// TestStoppedTaskSpecificationCardOmitsRetry: a canceled specification result
-// collected while its task has a Stop raises a card offering only Discuss and
-// Stop, with its failure facts unchanged; the same result with no Stop still
-// offers Retry first.
 func TestStoppedTaskSpecificationCardOmitsRetry(t *testing.T) {
 	t.Parallel()
 	requestedAt := time.Now().UTC().Add(-time.Minute)

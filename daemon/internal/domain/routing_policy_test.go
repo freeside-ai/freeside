@@ -15,7 +15,6 @@ var (
 	routingPolicyRevision = domain.Digest("sha256:" + strings.Repeat("a", 64))
 )
 
-// enrollments is an order over enrollment ids.
 func enrollments(ids ...string) []domain.ClientEnrollmentID {
 	order := make([]domain.ClientEnrollmentID, len(ids))
 	for i, id := range ids {
@@ -51,7 +50,6 @@ func TestNewRoutingPolicyCanonicalizes(t *testing.T) {
 	if policy.SetAt.Location() != time.UTC || !policy.SetAt.Equal(routingPolicyAt) {
 		t.Fatalf("set_at = %v", policy.SetAt)
 	}
-	// A revision is never edited, so it must not share the caller's slice.
 	order[0] = "edited"
 	if policy.Roles[0].Enrollments[0] != "claude-a/claude_code" {
 		t.Fatalf("roles alias the input: %+v", policy.Roles)
@@ -84,8 +82,6 @@ func TestRoutingPolicySources(t *testing.T) {
 	}
 }
 
-// TestRoutingPolicyRefusals pins each refusal. A refused role or enrollment
-// is request text, so the error must not repeat it.
 func TestRoutingPolicyRefusals(t *testing.T) {
 	t.Parallel()
 	const pasted = "SECRET-TOKEN"
@@ -107,9 +103,7 @@ func TestRoutingPolicyRefusals(t *testing.T) {
 		"empty enrollment":    {[]domain.RoutingPolicyRole{implementer("")}, domain.ErrInvalidRoutingPolicyEnrollment},
 		"refused enrollment":  {[]domain.RoutingPolicyRole{implementer("a", "-"+pasted)}, domain.ErrInvalidRoutingPolicyEnrollment},
 		"spaced enrollment":   {[]domain.RoutingPolicyRole{implementer("a", pasted+" x")}, domain.ErrInvalidRoutingPolicyEnrollment},
-		// A new revision orders enrollments; the agents form is one only a
-		// stored revision may hold.
-		"agents form": {[]domain.RoutingPolicyRole{{Role: domain.RoleImplementer, Agents: []string{"claude-a"}}}, domain.ErrRoutingPolicyAgentsForm},
+		"agents form":         {[]domain.RoutingPolicyRole{{Role: domain.RoleImplementer, Agents: []string{"claude-a"}}}, domain.ErrRoutingPolicyAgentsForm},
 		"mixed form": {[]domain.RoutingPolicyRole{{
 			Role: domain.RoleImplementer, Enrollments: enrollments("a"), Agents: []string{"claude-a"},
 		}}, domain.ErrRoutingPolicyFormMixed},
@@ -124,8 +118,6 @@ func TestRoutingPolicyRefusals(t *testing.T) {
 	}
 }
 
-// TestRoutingPolicyValidateRefusesDecodedShapes covers what no constructor
-// builds: a stored body reaches Validate directly.
 func TestRoutingPolicyValidateRefusesDecodedShapes(t *testing.T) {
 	t.Parallel()
 	valid := func() domain.RoutingPolicy {
@@ -142,8 +134,6 @@ func TestRoutingPolicyValidateRefusesDecodedShapes(t *testing.T) {
 	if err := valid().Validate(); err != nil {
 		t.Fatal(err)
 	}
-	// A revision stored before enrollments holds the agents form, and the
-	// store re-runs Validate on its decode.
 	legacy := valid()
 	legacy.Roles = []domain.RoutingPolicyRole{
 		{Role: domain.RoleSpecifier, Agents: []string{"claude-a"}},
@@ -206,8 +196,6 @@ func TestRoutingPolicySameRule(t *testing.T) {
 			{Role: domain.RoleImplementer, Enrollments: enrollments("claude-a/claude_code", "claude-b/claude_code")},
 			{Role: domain.RoleReviewer, Enrollments: enrollments("codex-a/codex")},
 		}, new(domain.UsagePoolID("pool-a")), false},
-		// The account is part of the rule: the same orders with another
-		// account, or with none, are a change.
 		"another account": {same, new(domain.UsagePoolID("pool-b")), false},
 		"account cleared": {same, nil, false},
 	} {

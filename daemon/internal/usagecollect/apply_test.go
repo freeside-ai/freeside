@@ -32,9 +32,6 @@ func heldRecord() domain.PoolUsageObservation {
 	}
 }
 
-// TestFreshnessShowsAStaleReadingAsObserved covers stale after reset and
-// after refresh age: the reading keeps its own times and is never shown as
-// replenished.
 func TestFreshnessShowsAStaleReadingAsObserved(t *testing.T) {
 	t.Parallel()
 	record := heldRecord()
@@ -66,8 +63,6 @@ func TestFreshnessShowsAStaleReadingAsObserved(t *testing.T) {
 	}
 }
 
-// TestApplyCollectionAnswers covers each answer's effect on what the record
-// holds.
 func TestApplyCollectionAnswers(t *testing.T) {
 	t.Parallel()
 	at := applyAt.Add(time.Hour)
@@ -111,9 +106,6 @@ func TestApplyCollectionAnswers(t *testing.T) {
 	}
 }
 
-// TestApplyCollectionBoundsDetail covers the stored detail's bound: a long
-// error or answer detail keeps its start and its end within
-// maxCollectionDetailBytes, and a short one is stored as it came.
 func TestApplyCollectionBoundsDetail(t *testing.T) {
 	t.Parallel()
 	at := applyAt.Add(time.Hour)
@@ -145,8 +137,6 @@ func TestApplyCollectionBoundsDetail(t *testing.T) {
 		})
 	}
 
-	// A multi-byte rune across either cut point is kept whole or dropped. The
-	// shift on both ends moves each cut through every offset of a 3-byte rune.
 	for shift := range 3 {
 		pad := strings.Repeat("a", shift)
 		detail := boundedDetail(pad + strings.Repeat("€", 1000) + pad)
@@ -164,7 +154,6 @@ func TestApplyCollectionBoundsDetail(t *testing.T) {
 	}
 }
 
-// TestReassignedKeepsPoolFacts covers what a reassignment keeps.
 func TestReassignedKeepsPoolFacts(t *testing.T) {
 	t.Parallel()
 	got := reassigned(heldRecord(), enrollSecond)
@@ -180,7 +169,6 @@ func TestReassignedKeepsPoolFacts(t *testing.T) {
 	}
 }
 
-// TestNextResetIsTheEarliestFutureReset covers the reset timer's target.
 func TestNextResetIsTheEarliestFutureReset(t *testing.T) {
 	t.Parallel()
 	record := heldRecord()
@@ -195,8 +183,6 @@ func TestNextResetIsTheEarliestFutureReset(t *testing.T) {
 	}
 }
 
-// TestEnumsRegisterEveryValue keeps each registration slice and validity
-// predicate in step.
 func TestEnumsRegisterEveryValue(t *testing.T) {
 	t.Parallel()
 	for _, freshness := range AllFreshness {

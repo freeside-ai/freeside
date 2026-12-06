@@ -25,18 +25,12 @@ import (
 )
 
 const (
-	// integritySentinel is a planted credential value. It sits in both Codex
-	// stores the pass reads, and nothing the pass produces may carry it.
-	integritySentinel = "INTEGRITY-SENTINEL-credential-0123456789abcdefghijklmnop"
-	// integrityAccountBinding ends every fixture identity's account binding,
-	// which a report, an item, or a log line must show only as its masked
-	// label.
+	integritySentinel       = "INTEGRITY-SENTINEL-credential-0123456789abcdefghijklmnop"
 	integrityAccountBinding = "operator@example.test"
 )
 
 var integrityEnrolledAt = time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 
-// enrollIntegrityFixture records one enrollment at generation one.
 func enrollIntegrityFixture(
 	t *testing.T, adapters *wardstore.Adapters,
 	id domain.AuthIdentityID, client domain.HarnessClientKind, locator string, recorded domain.Digest,
@@ -44,7 +38,6 @@ func enrollIntegrityFixture(
 	t.Helper()
 	ctx := t.Context()
 	enrollmentID := domain.ClientEnrollmentID(string(id) + "/" + string(client))
-	// Bindings are unique per identity.
 	binding := string(id) + "-" + integrityAccountBinding
 	identity := domain.AuthIdentity{
 		ID: id, Provider: "claude", AccountBinding: binding, AuthStoreMutationLease: true,
@@ -92,28 +85,16 @@ func enrollIntegrityFixture(
 	return enrollmentID
 }
 
-// absentVolumeRuntime is a runtime with no volumes. Any call past the volume
-// list panics on the nil embedded runtime, so the test also proves an absent
-// store starts no observer.
 type absentVolumeRuntime struct{ ward.Runtime }
 
 func (absentVolumeRuntime) ListVolumes(context.Context) ([]ward.VolumeSummary, error) {
 	return nil, nil
 }
 
-// TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem drives a pass
-// end to end: the doctor command, borrowing a running daemon's store and
-// probe, observes a damaged setup-token store, a cut-off Codex store, a
-// Codex store it must refuse to read, and an absent volume. The planted
-// credential value reaches none of the report a client receives, the
-// attention items, the logs, or the database. A later pass with no daemon
-// reports the recorded marks and observes nothing.
 func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	// The store opens the way the daemon opens it, over an initialized
-	// backup file set it can lend to a borrowing command.
 	seedTemplateStore(t, dbPath)
 	blobs, err := signet.NewBlobStore(dbPath + ".blobs")
 	if err != nil {
@@ -142,8 +123,6 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The Codex stores are real files under a private root, read by the
-	// production observation.
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -178,9 +157,6 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 		if volume != "claude-damaged-auth" {
 			return production(ctx, volume)
 		}
-		// The observation's own tests cover what crosses the container
-		// boundary. Here it reports a short token whose digests match
-		// neither convention.
 		return ward.SetupTokenIntegrity{
 			TokenDigest: domain.Digest(contentaddr.Sum([]byte("other bytes"))),
 			TreeDigest:  domain.Digest(contentaddr.Sum([]byte("other tree"))),
@@ -223,7 +199,6 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 		}
 	}
 
-	// The unobservable stores carry no mark; the damaged ones carry theirs.
 	wantMarks := map[domain.ClientEnrollmentID]int{damaged: 2, codexCutOff: 1, absent: 0, codexExposed: 0}
 	var markRows []domain.GenerationIntegrityMark
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
@@ -290,7 +265,6 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 		}
 	}
 
-	// The probe wrote nothing to a store it read.
 	if body, err := os.ReadFile(cutOff); err != nil || !strings.HasSuffix(string(body), integritySentinel) {
 		t.Errorf("the cut-off store changed: %v", err)
 	}
@@ -299,7 +273,6 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed = true
-	// Every row the pass wrote is in these files, whatever table holds it.
 	for _, name := range []string{dbPath, dbPath + "-wal"} {
 		content, err := os.ReadFile(name) //nolint:gosec // G304: test-owned database path
 		if errors.Is(err, os.ErrNotExist) {
@@ -313,7 +286,6 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 		}
 	}
 
-	// With no daemon the command opens the store itself and has no probe.
 	logs.Reset()
 	var offline bytes.Buffer
 	if err := runDoctorCommand(ctx, args, &offline, io.Discard); err == nil || !strings.Contains(err.Error(), "unhealthy") {

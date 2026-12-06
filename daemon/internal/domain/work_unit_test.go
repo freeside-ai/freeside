@@ -10,10 +10,6 @@ import (
 
 func intPtr(n int) *int { return &n }
 
-// validCaptureFixture builds one internally consistent set of capture
-// records: a declared unit bound to issue 443, published as PR 450 onto
-// main, with the merge and issue-closure observations that exactly satisfy
-// the issue-closure criterion. Each test mutates one coordinate.
 func validCaptureFixture() (domain.WorkUnitDeclaration, domain.WorkUnitPRBinding, domain.PullMergeFact, domain.IssueStateFact) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	decl := domain.WorkUnitDeclaration{
@@ -280,10 +276,6 @@ func TestWorkUnitCompletionValidate(t *testing.T) {
 	}
 }
 
-// TestEvaluateWorkUnitCompletion is the issue #443 acceptance enumeration:
-// the bound-issue-closed-by-merged-PR completion case completes, and every
-// partial, stacked, and related variation does not (§5.18: partial, stacked,
-// or related merges do not complete units).
 func TestEvaluateWorkUnitCompletion(t *testing.T) {
 	t.Run("bound issue closed by merged PR completes", func(t *testing.T) {
 		decl, binding, pull, issue := validCaptureFixture()

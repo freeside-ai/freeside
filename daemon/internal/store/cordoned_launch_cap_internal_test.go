@@ -15,10 +15,6 @@ import (
 
 var cordonedCapAt = time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 
-// cordonedCapStore records one task, run, attempt, identity, and pending
-// launch intent per name, in order, so each task is submitted before the
-// next one's. Each launch has its own identity, so its own pool slot, and
-// the pool gate never decides a case here.
 func cordonedCapStore(t *testing.T, names ...string) *Store {
 	t.Helper()
 	ctx := t.Context()
@@ -41,8 +37,6 @@ func cordonedCapStore(t *testing.T, names ...string) *Store {
 	return st
 }
 
-// addCordonedCapLaunch records name's run, attempt, identity, and pending
-// intent under the task for issue, creating the task when it is new.
 func addCordonedCapLaunch(t *testing.T, st *Store, issue int, name string) {
 	t.Helper()
 	ctx := t.Context()
@@ -83,8 +77,6 @@ func addCordonedCapLaunch(t *testing.T, st *Store, issue int, name string) {
 	}
 }
 
-// cordonedCapAdmission is name's attended admission on class, on the host
-// named, else on the daemon's.
 func cordonedCapAdmission(
 	t *testing.T, name string, class domain.RunnerBackendClass, host ...domain.ExecutionHostID,
 ) domain.ExecutionAdmission {
@@ -120,15 +112,12 @@ func cordonedCapAdmission(
 	return admission
 }
 
-// proofNotCurrent closes host as a cordon below the class's floor does.
 func proofNotCurrent(host domain.ExecutionHostID) map[domain.ExecutionHostID][]domain.ExecutionHostCondition {
 	return map[domain.ExecutionHostID][]domain.ExecutionHostCondition{
 		host: {domain.ExecutionHostProofNotCurrent},
 	}
 }
 
-// cordonedOffers is name's cordoned admission offered on each host, with
-// refused naming the hosts whose cordon fell below the floor.
 func cordonedOffers(
 	t *testing.T, name string, hosts []domain.ExecutionHostID, refused ...domain.ExecutionHostID,
 ) AdmissionOffers {
@@ -150,7 +139,6 @@ func admitCordonedCap(t *testing.T, st *Store, admission domain.ExecutionAdmissi
 	})
 }
 
-// placeCordoned records the offers and returns the host the write chose.
 func placeCordoned(t *testing.T, st *Store, offers AdmissionOffers) (domain.ExecutionHostID, error) {
 	t.Helper()
 	var chosen domain.ExecutionAdmission
@@ -162,7 +150,6 @@ func placeCordoned(t *testing.T, st *Store, offers AdmissionOffers) (domain.Exec
 	return chosen.Host(), err
 }
 
-// wantPlaced fails t unless the offers are recorded on want.
 func wantPlaced(t *testing.T, st *Store, offers AdmissionOffers, want domain.ExecutionHostID) {
 	t.Helper()
 	got, err := placeCordoned(t, st, offers)
@@ -174,7 +161,6 @@ func wantPlaced(t *testing.T, st *Store, offers AdmissionOffers, want domain.Exe
 	}
 }
 
-// addCapHost stores another execution host beside the daemon's.
 func addCapHost(t *testing.T, st *Store, id domain.ExecutionHostID) {
 	t.Helper()
 	account := "runner"
@@ -209,7 +195,6 @@ func setCapHostCondition(t *testing.T, st *Store, host domain.ExecutionHostID, c
 	}
 }
 
-// exportCordonedLaunch records the launch's export, which frees its place.
 func exportCordonedLaunch(t *testing.T, st *Store, name string) {
 	t.Helper()
 	var admission domain.ExecutionAdmission
@@ -245,8 +230,6 @@ func recordCordonedWait(t *testing.T, st *Store, name string) {
 	}
 }
 
-// wantCordonedCapRefusal fails t unless err is the cap's refusal carrying
-// want, the fact the run's hold records.
 func wantCordonedCapRefusal(t *testing.T, err error, when string, want domain.CordonedLaunchHold) {
 	t.Helper()
 	if !errors.Is(err, domain.ErrCordonedLaunchCap) {
@@ -264,8 +247,6 @@ func wantCordonedCapRefusal(t *testing.T, err error, when string, want domain.Co
 	}
 }
 
-// fullHost is the fact's entry for a host whose count is full, after any
-// other conditions it is in.
 func fullHost(
 	host domain.ExecutionHostID, running, limit int, conditions ...domain.ExecutionHostCondition,
 ) domain.CordonedLaunchHost {
@@ -276,22 +257,14 @@ func fullHost(
 	}
 }
 
-// closedHost is the fact's entry for a host the conditions close.
 func closedHost(host domain.ExecutionHostID, conditions ...domain.ExecutionHostCondition) domain.CordonedLaunchHost {
 	return domain.CordonedLaunchHost{HostID: host, Conditions: conditions}
 }
 
-// fullDaemonHost is the fact for the daemon's host alone, full.
 func fullDaemonHost(running, limit int) domain.CordonedLaunchHold {
 	return domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{fullHost(domain.DaemonHostID, running, limit)}}
 }
 
-// TestCordonedCountDefaultsToFour is acceptance 3's default and 9's
-// admission half: a fresh store admits cordoned launches with no setting, up
-// to the default four on the daemon's host, and a stored cordoned_launches
-// revision changes nothing. A fifth waits with the host's count in its fact,
-// an exact replay of a running launch still passes, and a recorded export
-// frees a place.
 func TestCordonedCountDefaultsToFour(t *testing.T) {
 	t.Parallel()
 	names := []string{"1-a", "2-b", "3-c", "4-d", "5-e"}
@@ -324,11 +297,6 @@ func TestCordonedCountDefaultsToFour(t *testing.T) {
 	}
 }
 
-// TestCordonedPlacementFillsTheLeastLoadedHost is acceptance 1's order with
-// no worktree to prefer: each launch goes to the eligible host running
-// fewest, ties to the lowest id, so the daemon's host, whose id sorts after
-// a-studio's, gets no preference. An exact replay keeps its recorded host
-// even when another host is now emptier.
 func TestCordonedPlacementFillsTheLeastLoadedHost(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b", "3-c")
@@ -342,9 +310,6 @@ func TestCordonedPlacementFillsTheLeastLoadedHost(t *testing.T) {
 	wantPlaced(t, st, cordonedOffers(t, "2-b", both), domain.DaemonHostID)
 }
 
-// TestCordonedCountOverrideChangesOneHost is acceptance 3's override and 4:
-// an override bounds its own host only, and with every eligible host full
-// the launch waits under a fact naming each host with its count.
 func TestCordonedCountOverrideChangesOneHost(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b", "3-c", "4-d")
@@ -363,10 +328,6 @@ func TestCordonedCountOverrideChangesOneHost(t *testing.T) {
 	wantPlaced(t, st, cordonedOffers(t, "4-d", both), "a-studio")
 }
 
-// TestCordonedPlacementPrefersTheWorktreeHost is acceptance 1's first
-// choice: a task's next launch goes to the host of its latest cordoned
-// launch, which holds its worktree, while that host is open with room, even
-// when another runs fewer; once that host is closed, it goes to another.
 func TestCordonedPlacementPrefersTheWorktreeHost(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-first", "2-other")
@@ -383,11 +344,6 @@ func TestCordonedPlacementPrefersTheWorktreeHost(t *testing.T) {
 	wantPlaced(t, st, cordonedOffers(t, "1-third", both), domain.DaemonHostID)
 }
 
-// TestCordonedPlacementSkipsIneligibleHosts is acceptance 2: a host in a
-// condition that closes every launch, a host with no cordon, and a host whose
-// cordon falls below the floor get no launch, and the fact names each with
-// what closes it. A condition that closes only some work, such as no_simulator,
-// closes nothing here.
 func TestCordonedPlacementSkipsIneligibleHosts(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b")
@@ -409,9 +365,6 @@ func TestCordonedPlacementSkipsIneligibleHosts(t *testing.T) {
 	}})
 }
 
-// TestCordonedPlaceHeldWhileItsHostIsUnreachable is acceptance 6: a launch
-// holds its host's place while the host is unreachable, until its export is
-// recorded, and the fact counts it.
 func TestCordonedPlaceHeldWhileItsHostIsUnreachable(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b")
@@ -437,10 +390,6 @@ func TestCordonedPlaceHeldWhileItsHostIsUnreachable(t *testing.T) {
 	wantPlaced(t, st, cordonedOffers(t, "2-b", onA), "a-studio")
 }
 
-// TestCordonedLaunchCapGrantsInTaskSubmissionOrder: a place that frees goes
-// to the older task's waiting launch, not a newer one that asks first, and
-// the older launch's admission ends its wait. A full host's refusal counts
-// the older launch ahead too.
 func TestCordonedLaunchCapGrantsInTaskSubmissionOrder(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "0-running", "1-older", "2-newer")
@@ -476,10 +425,6 @@ func TestCordonedLaunchCapGrantsInTaskSubmissionOrder(t *testing.T) {
 	}
 }
 
-// TestCordonedLaunchCapCountsOnlyItsOwnClassAndWaits: a warded admission
-// and a cordoned one that names no identity pass with the count full and an
-// older cordoned wait ahead, and neither a running warded launch nor an older
-// memory wait takes a cordoned place.
 func TestCordonedLaunchCapCountsOnlyItsOwnClassAndWaits(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "0-running", "1-memory", "2-cordoned", "3-warded", "4-cordoned")
@@ -516,11 +461,6 @@ func TestCordonedLaunchCapCountsOnlyItsOwnClassAndWaits(t *testing.T) {
 	}
 }
 
-// TestCordonedPlacementKeepsARunningLaunchsHost: a launch that already
-// holds a place, as a supersession of one whose dispatch stands does, keeps
-// its recorded host without a new choice, under a count lowered since, under
-// memory pressure, and with an emptier host offered. Once its host closes it is placed again,
-// with its own place left out of the counts, and moves.
 func TestCordonedPlacementKeepsARunningLaunchsHost(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-running", "2-other")
@@ -558,9 +498,6 @@ func TestCordonedPlacementKeepsARunningLaunchsHost(t *testing.T) {
 	}
 }
 
-// TestAdmissionOffersRefuseAmbiguousShapes: offers are refused when empty,
-// when a host is named twice, when an offer differs beyond its host, and when
-// a class other than the cordon is offered on more than one host.
 func TestAdmissionOffersRefuseAmbiguousShapes(t *testing.T) {
 	t.Parallel()
 	onDaemon := cordonedCapAdmission(t, "1-a", domain.BackendCordonedHostProcess, domain.DaemonHostID)
@@ -582,9 +519,6 @@ func TestAdmissionOffersRefuseAmbiguousShapes(t *testing.T) {
 	}
 }
 
-// TestRunHoldCordonedLaunchRoundTrip: a cordoned_launch_cap hold's fact
-// round-trips, and one recorded without a fact, as every hold before the
-// fact existed was, reads back without one.
 func TestRunHoldCordonedLaunchRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -616,9 +550,6 @@ func TestRunHoldCordonedLaunchRoundTrip(t *testing.T) {
 	}
 }
 
-// An uncordoned launch is placed like a cordoned one among the hosts open to
-// it: least loaded counting both classes, then refused with each host's own
-// reason, outside the cordoned launch order.
 func TestUncordonedLaunchIsPlacedAmongItsOpenHosts(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-cordoned", "2-sim", "3-sim", "4-sim")
@@ -647,7 +578,6 @@ func TestUncordonedLaunchIsPlacedAmongItsOpenHosts(t *testing.T) {
 		fullHost("a-studio", 1, 1), fullHost("b-attic", 1, 1),
 		closedHost(domain.DaemonHostID, domain.ExecutionHostNoSimulator),
 	}})
-	// A host with room again takes the next launch, whichever class left it.
 	exportCordonedLaunch(t, st, "1-cordoned")
 	wantPlaced(t, st, offers("4-sim"), "a-studio")
 }
@@ -662,11 +592,6 @@ func clearCapHostPressure(t *testing.T, st *Store, host domain.ExecutionHostID) 
 	}
 }
 
-// TestMemoryPressureWithholdsNewLaunches is #3423's placement: a pressured
-// host takes no new launch, so one goes to another host or waits under a fact
-// naming each host's pressure, beside its count when it is full too. Normal
-// pressure never places above the count, and clearing it is enough to place
-// the waiting launch.
 func TestMemoryPressureWithholdsNewLaunches(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b", "3-c")
@@ -675,7 +600,6 @@ func TestMemoryPressureWithholdsNewLaunches(t *testing.T) {
 	setCapHostCount(t, st, domain.DaemonHostID, 1)
 	both := []domain.ExecutionHostID{"a-studio", domain.DaemonHostID}
 
-	// With both hosts empty the lower id would win.
 	setCapHostCondition(t, st, "a-studio", domain.ExecutionHostMemoryPressure)
 	wantPlaced(t, st, cordonedOffers(t, "1-a", both), domain.DaemonHostID)
 
@@ -703,8 +627,6 @@ func TestMemoryPressureWithholdsNewLaunches(t *testing.T) {
 	})
 }
 
-// TestMemoryPressureWithholdsAnUncordonedLaunch holds an uncordoned launch on
-// a pressured host as it holds a cordoned one.
 func TestMemoryPressureWithholdsAnUncordonedLaunch(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-sim")
@@ -732,11 +654,6 @@ func TestMemoryPressureWithholdsAnUncordonedLaunch(t *testing.T) {
 	wantPlaced(t, st, offers, "a-studio")
 }
 
-// TestMemoryPressureWithholdsAReplayThatHoldsNoPlace: a recorded launch under
-// the cordon passes on a full and pressured host while it holds its place
-// there, as a restart's replay does. Once a refused start gave the place back,
-// it is held for the pressure, and for the count when another launch took the
-// place meanwhile. A warded launch takes no place, so it passes.
 func TestMemoryPressureWithholdsAReplayThatHoldsNoPlace(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{
@@ -788,7 +705,6 @@ func TestMemoryPressureWithholdsAReplayThatHoldsNoPlace(t *testing.T) {
 			wantCordonedCapRefusal(t, replay(admission), "its place taken on a pressured host", domain.CordonedLaunchHold{
 				Hosts: []domain.CordonedLaunchHost{both},
 			})
-			// Its driver ran it after all: an ended launch needs no place.
 			exportCordonedLaunch(t, st, "1-a")
 			if err := replay(admission); err != nil {
 				t.Fatalf("an ended launch: %v", err)

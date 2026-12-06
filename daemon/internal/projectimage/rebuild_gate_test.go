@@ -12,12 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// gateIntegrity is a well-formed sha512 SRI value. The gate checks the shape
-// of a pin, never a tarball.
 var gateIntegrity = "sha512-" + strings.Repeat("A", 86) + "=="
 
-// gatePinned is a lock entry pinned to resolved, with any further members
-// given as raw JSON.
 func gatePinned(version, resolved string, extra ...string) string {
 	entry := `{"version":"` + version + `","resolved":"` + resolved + `","integrity":"` + gateIntegrity + `"`
 	for _, member := range extra {
@@ -26,8 +22,6 @@ func gatePinned(version, resolved string, extra ...string) string {
 	return entry + "}"
 }
 
-// gateLock is a v3 lockfile with the given root entry and package members,
-// each written as raw `"key":{...}` JSON.
 func gateLock(root string, members ...string) string {
 	return `{"lockfileVersion":3,"packages":{"":` + root + "," + strings.Join(members, ",") + `}}`
 }
@@ -44,8 +38,6 @@ var (
 	gateDeclaredEntry   = gatePinned("2.0.0", "https://registry.npmjs.org/right/-/right-2.0.0.tgz")
 )
 
-// gateLeftWithPeer is the base's package with a peer dependency, and
-// gateNestedInner an entry for that peer nested under it.
 var (
 	gateLeftWithPeer = `"node_modules/left":` + gatePinned("1.0.0",
 		"https://registry.npmjs.org/left/-/left-1.0.0.tgz", `"peerDependencies":{"inner":"*"}`)
@@ -53,18 +45,14 @@ var (
 		gatePinned("1.0.0", "https://registry.npmjs.org/inner/-/inner-1.0.0.tgz")
 )
 
-// gateDeclaredWith is the passing added entry with further raw members.
 func gateDeclaredWith(extra ...string) string {
 	return gatePinned("2.0.0", "https://registry.npmjs.org/right/-/right-2.0.0.tgz", extra...)
 }
 
-// gateResolvedFrom is the passing added entry resolved from another URL.
 func gateResolvedFrom(resolved string) string {
 	return gatePinned("2.0.0", resolved)
 }
 
-// gateHeadLock is a head lockfile that keeps the base's package and adds one
-// entry, written as the raw JSON of that entry.
 func gateHeadLock(added string, members ...string) string {
 	return gateLock(gateHeadPackageJSON,
 		append([]string{gateLeftMember, `"node_modules/right":` + added}, members...)...)
@@ -79,8 +67,6 @@ func gateRegistrySet(t *testing.T, hosts ...string) *domain.RegistrySet {
 	return &set
 }
 
-// firstRefusal is the refusal the publication lane reports: the first clause
-// the gate reached, nil when the delta holds.
 func firstRefusal(findings gateFindings) *lockfileRefusal {
 	if len(findings) == 0 {
 		return nil
@@ -93,8 +79,7 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 	registries := gateRegistrySet(t, "registry.npmjs.org")
 	const overridden = `{"name":"app","overrides":{"left":"1.0.0"},"dependencies":{"left":"^1.0.0"`
 	for _, test := range []struct {
-		name string
-		// Each field defaults to the passing fixture.
+		name                                                               string
 		basePackageJSON, basePackageLock, headPackageJSON, headPackageLock string
 		want                                                               RebuildRefusal
 	}{
@@ -108,7 +93,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 				`"dev":true`, `"hasInstallScript":true`, `"license":"MIT"`, `"inBundle":false`)),
 		},
 		{
-			// npm does not accept it either, but the base's image was built so.
 			name:            "peer nested under its dependent in the base already",
 			basePackageLock: gateLock(gateBasePackageJSON, gateLeftWithPeer, gateNestedInner),
 			headPackageLock: gateLock(gateHeadPackageJSON, gateLeftWithPeer, gateNestedInner,
@@ -125,7 +109,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			headPackageJSON: `{"name":"app","overrides": { "left": "1.0.0" },"dependencies":{"left":"^1.0.0","right":"^2.0.0"}}`,
 		},
 		{
-			// A source a person approved with the base is not re-examined.
 			name:            "non-registry dependency the base already declares",
 			basePackageJSON: `{"name":"app","dependencies":{"left":"github:owner/left#v1"}}`,
 			headPackageJSON: `{"name":"app","dependencies":{"left":"github:owner/left#v1","right":"^2.0.0"}}`,
@@ -162,8 +145,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want: RebuildRefusalUndeclaredAuthority,
 		},
 		{
-			// A WHATWG parser reads the backslash as a slash and the host as
-			// the declared one; Go reads userinfo. Refused either way.
 			name:            "declared host before a backslash and an at sign",
 			headPackageLock: gateHeadLock(gateResolvedFrom(`https://registry.npmjs.org\\@registry.example.com/right.tgz`)),
 			want:            RebuildRefusalUnpinnedSource,
@@ -194,8 +175,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want:            RebuildRefusalUnpinnedSource,
 		},
 		{
-			// npm verifies against the strongest hash it recognizes, and
-			// against nothing when it recognizes none.
 			name:            "integrity npm does not recognize",
 			headPackageLock: gateHeadLock(`{"version":"2.0.0","resolved":"https://registry.npmjs.org/right.tgz","integrity":"x"}`),
 			want:            RebuildRefusalUnpinnedSource,
@@ -212,8 +191,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want: RebuildRefusalUnpinnedSource,
 		},
 		{
-			// Without a resolved URL npm fetches the entry by name and version
-			// from the default registry.
 			name:            "missing resolved",
 			headPackageLock: gateHeadLock(`{"version":"2.0.0","integrity":"` + gateIntegrity + `"}`),
 			want:            RebuildRefusalUnpinnedSource,
@@ -239,13 +216,11 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want:            RebuildRefusalUnpinnedSource,
 		},
 		{
-			// npm fetches a bundled entry no tarball ships by name and version.
 			name:            "added bundled package",
 			headPackageLock: gateHeadLock(`{"version":"2.0.0","inBundle":true}`),
 			want:            RebuildRefusalUnpinnedSource,
 		},
 		{
-			// With no resolved URL, npm fetches a version that is a URL.
 			name:            "added bundled package whose version is a URL",
 			headPackageLock: gateHeadLock(`{"version":"https://registry.example.com/right.tgz","inBundle":true}`),
 			want:            RebuildRefusalUnpinnedSource,
@@ -263,8 +238,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want: RebuildRefusalUnpinnedSource,
 		},
 		{
-			// The entry is byte for byte the base's, but the package that
-			// shipped it is replaced, so nothing ships it any more.
 			name:            "bundled package whose enclosing package changed",
 			basePackageLock: gateLock(gateBasePackageJSON, gateLeftMember, gateBundledInner),
 			headPackageLock: gateLock(gateHeadPackageJSON,
@@ -280,8 +253,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want:            RebuildRefusalUnpinnedSource,
 		},
 		{
-			// A shrinkwrapped package hands resolution beneath it to a file
-			// inside its own tarball.
 			name:            "added package with its own shrinkwrap",
 			headPackageLock: gateHeadLock(gateDeclaredWith(`"hasShrinkwrap":true`)),
 			want:            RebuildRefusalUnpinnedSource,
@@ -294,7 +265,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want: RebuildRefusalUnpinnedSource,
 		},
 		{
-			// The name an entry is fetched under when it differs from its key.
 			name:            "entry fetched under another name",
 			headPackageLock: gateHeadLock(gateDeclaredWith(`"name":"other"`)),
 			want:            RebuildRefusalUnpinnedSource,
@@ -310,16 +280,11 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want:            RebuildRefusalUnpinnedSource,
 		},
 		{
-			// encoding/json would match "Resolved" to a struct field named
-			// for "resolved"; npm reads only the exact key. The shared
-			// repeated-key check refuses the pair before any field is read.
 			name:            "field that differs from a known one only by case",
 			headPackageLock: gateHeadLock(gateDeclaredWith(`"Resolved":"https://registry.example.com/right.tgz"`)),
 			want:            RebuildRefusalLockfileInconsistent,
 		},
 		{
-			// npm satisfies a URL dependency only from that URL, whatever the
-			// entry it reaches is pinned to.
 			name:            "entry that depends on a URL",
 			headPackageLock: gateHeadLock(gateDeclaredWith(`"dependencies":{"inner":"https://registry.example.com/inner.tgz"}`)),
 			want:            RebuildRefusalUnpinnedSource,
@@ -345,8 +310,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want:            RebuildRefusalLockfileInconsistent,
 		},
 		{
-			// npm asks the default registry for a dependency the lockfile does
-			// not hold, and follows what that registry's metadata names.
 			name:            "dependency with no lock entry",
 			headPackageLock: gateHeadLock(gateDeclaredWith(`"dependencies":{"inner":"*"}`)),
 			want:            RebuildRefusalLockfileInconsistent,
@@ -369,9 +332,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want: RebuildRefusalLockfileInconsistent,
 		},
 		{
-			// npm rejects a peer that is a child of its dependent whatever its
-			// version, re-resolves it from the registry, and from there follows
-			// the registry's metadata and not the lockfile.
 			name: "peer dependency nested under its dependent",
 			headPackageLock: gateHeadLock(gateDeclaredWith(`"peerDependencies":{"inner":"*"}`),
 				`"node_modules/right/node_modules/inner":`+gatePinned("1.0.0", "https://registry.npmjs.org/inner/-/inner-1.0.0.tgz"),
@@ -388,7 +348,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want: RebuildRefusalLockfileInconsistent,
 		},
 		{
-			// The entry is the base's, but the candidate dropped what it needs.
 			name: "unchanged package whose dependency lost its entry",
 			basePackageLock: gateLock(gateBasePackageJSON, gateLeftWithPeer,
 				`"node_modules/inner":`+gatePinned("1.0.0", "https://registry.npmjs.org/inner/-/inner-1.0.0.tgz")),
@@ -396,7 +355,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want:            RebuildRefusalLockfileInconsistent,
 		},
 		{
-			// npm splices the key's tail into the spec it fetches.
 			name:            "key that is a URL",
 			headPackageLock: gateHeadLock(gateDeclaredEntry, `"node_modules/https:registry.example.com#":`+gateDeclaredEntry),
 			want:            RebuildRefusalUnpinnedSource,
@@ -422,15 +380,12 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 			want:            RebuildRefusalLockfileInconsistent,
 		},
 		{
-			// JavaScript keeps an unpaired surrogate and Go decodes it as
-			// U+FFFD, so npm sees two keys where Go would see one.
 			name: "package keys only one parser tells apart",
 			headPackageLock: gateHeadLock(gateDeclaredEntry,
 				`"node_modules/\ud800":`+gateDeclaredEntry, `"node_modules/\ufffd":`+gateDeclaredEntry),
 			want: RebuildRefusalLockfileInconsistent,
 		},
 		{
-			// A repeated key keeps its last value in JSON.parse.
 			name:            "repeated field",
 			headPackageLock: gateHeadLock(gateDeclaredWith(`"resolved":"https://registry.example.com/right.tgz"`)),
 			want:            RebuildRefusalLockfileInconsistent,
@@ -564,10 +519,6 @@ func TestLockfileDeltaAdmitsOnlyPinnedPackagesFromDeclaredHosts(t *testing.T) {
 	}
 }
 
-// npm trusts a lock entry only while the dependency that reaches it is
-// satisfied by it, and a dependency declared by URL, repository, or path is
-// satisfied only from that source. So a candidate that declares one makes npm
-// fetch from it whatever the entry is pinned to.
 func TestLockfileDeltaAdmitsOnlyRegistrySpecsInWhatTheCandidateDeclares(t *testing.T) {
 	t.Parallel()
 	registries := gateRegistrySet(t, "registry.npmjs.org")
@@ -582,8 +533,6 @@ func TestLockfileDeltaAdmitsOnlyRegistrySpecsInWhatTheCandidateDeclares(t *testi
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The lockfile root agrees with package.json and pins the package to a
-		// declared host, as a lockfile npm wrote for a registry spec would.
 		lock := gateLock(string(manifest), gateLeftMember, `"node_modules/right":`+gateDeclaredEntry)
 		_, findings := evaluateLockfileDelta(
 			[]byte(gateBasePackageJSON), []byte(gateBasePackageLock), manifest, []byte(lock), registries)
@@ -609,7 +558,6 @@ func TestLockfileDeltaAdmitsOnlyRegistrySpecsInWhatTheCandidateDeclares(t *testi
 			"~/right",
 			"right.tgz",
 			"right.tar.gz",
-			// npm's file test leaves its dot unescaped, so this is a file too.
 			"right.tar-gz",
 			"link:../right",
 			"workspace:*",
@@ -627,12 +575,10 @@ func TestLockfileDeltaAdmitsOnlyRegistrySpecsInWhatTheCandidateDeclares(t *testi
 
 func TestLockfileDeltaSummarizesTheChange(t *testing.T) {
 	t.Parallel()
-	// The head drops the base's package and adds two from two declared hosts.
 	head := `{"lockfileVersion":2,"packages":{` +
 		`"":{"dependencies":{"right":"^2.0.0"},"optionalDependencies":{"@scope/other":"1"}},` +
 		`"node_modules/right":` + gateDeclaredEntry + `,` +
 		`"node_modules/@scope/other":` + gatePinned("1.2.3", "https://npm.pkg.github.com/other.tgz") + `}}`
-	// npm may record an optional dependency under either name at the root.
 	manifest := `{"dependencies":{"right":"^2.0.0","@scope/other":"1"}}`
 	delta, findings := evaluateLockfileDelta(
 		[]byte(gateBasePackageJSON), []byte(gateBasePackageLock), []byte(manifest), []byte(head),
@@ -647,8 +593,6 @@ func TestLockfileDeltaSummarizesTheChange(t *testing.T) {
 	}
 }
 
-// npm reads a URL on a git forge it knows as a repository and clones it with
-// no integrity check, so declaring such a host does not make it a registry.
 func TestLockfileDeltaRefusesARegistryOnAGitForgeHost(t *testing.T) {
 	t.Parallel()
 	registries := gateRegistrySet(t, "gitlab.com", "www.github.com")
@@ -727,14 +671,11 @@ func TestEvaluateRebuildAppliesEachClauseAtTheExactCommits(t *testing.T) {
 		changes map[string]string
 		policy  string
 		legacy  bool
-		// needed is false for a head the gate does not apply to.
-		needed bool
-		want   RebuildRefusal
+		needed  bool
+		want    RebuildRefusal
 	}{
 		{name: "source-only head", changes: map[string]string{"src/index.js": "export default 1;\n"}, policy: declared},
 		{
-			// With no recorded environment there is nothing to compare the
-			// head with, so the image verifies it as it always did.
 			name: "image without environment evidence", changes: passing, policy: declared, legacy: true,
 		},
 		{name: "declared dependency change", changes: passing, policy: declared, needed: true},
@@ -844,7 +785,6 @@ func TestEvaluateRebuildRefusesAnUnreadableManifest(t *testing.T) {
 	if !decision.Needed || decision.Refusal != RebuildRefusalLockfileInconsistent {
 		t.Fatalf("decision = %+v, want a lockfile refusal", decision)
 	}
-	// An image with no recorded environment takes no gate, readable or not.
 	image.Environment = nil
 	decision, err = EvaluateRebuild(
 		t.Context(), "git", repo.dir, image, base, head, gatePolicy(t, `["registry.npmjs.org"]`), nil)
@@ -979,8 +919,6 @@ func TestRebuildRequestRefusesInputsTheImageDoesNotBind(t *testing.T) {
 	}
 }
 
-// newGateRepo commits the gate's base fixture and records an npm image built
-// there with this binary's preparation sources.
 func newGateRepo(t *testing.T) (baseInputsRepo, string, domain.ProjectImage) {
 	t.Helper()
 	repo := newBaseInputsRepo(t)
@@ -1017,8 +955,6 @@ func findingClauses(findings []domain.ImageUpkeepClauseFinding) []RebuildRefusal
 	return clauses
 }
 
-// The upkeep job classifies every clause that refused, so the gate reports
-// them all, the publication lane's one still first.
 func TestEvaluateRebuildReportsEveryRefusingClause(t *testing.T) {
 	t.Parallel()
 	const declared = `["registry.npmjs.org"]`
@@ -1051,8 +987,6 @@ func TestEvaluateRebuildReportsEveryRefusingClause(t *testing.T) {
 			class: domain.ImageUpkeepRefusalPolicy,
 		},
 		{
-			// With no set to check a host against, the authority clause is
-			// the registry set's own refusal.
 			name:    "no registry set with an undeclared host",
 			changes: map[string]string{"package.json": gateHeadPackageJSON, "package-lock.json": undeclared},
 			want:    []RebuildRefusal{RebuildRefusalNoRegistrySet},
@@ -1071,7 +1005,6 @@ func TestEvaluateRebuildReportsEveryRefusingClause(t *testing.T) {
 				"package-lock.json": gateHeadLock(gateResolvedFrom("https://registry.example.com/right.tgz"),
 					`"node_modules/other":`+gatePinned("1.0.0", "http://registry.npmjs.org/other.tgz")),
 			},
-			// Entries are read in key order, so "other" comes first.
 			want:  []RebuildRefusal{RebuildRefusalUnpinnedSource, RebuildRefusalUndeclaredAuthority},
 			class: domain.ImageUpkeepRefusalRepair,
 		},
@@ -1131,8 +1064,6 @@ func TestEvaluateUpkeepMeasuresTheTipFromTheBuildCommit(t *testing.T) {
 			changes: map[string]string{"src/index.js": "export default 1;\n"},
 		},
 		{
-			// The toolchain-only delta needs no registry set: the lockfile
-			// is the one the image baked.
 			name: "upgrade with no registry set", image: upgraded,
 			changes: map[string]string{"src/index.js": "export default 2;\n"},
 		},
@@ -1218,8 +1149,6 @@ func TestEvaluateUpkeepAdmitsAGoToolchainOnlyDelta(t *testing.T) {
 	if err != nil || !slices.Equal(findingClauses(decision.Findings), []RebuildRefusal{RebuildRefusalRecipeChanged}) {
 		t.Fatalf("decision = %+v, %v; want the recipe change refused", decision, err)
 	}
-	// A module change now takes the module clauses too; this go.sum pins the
-	// dependency's zip but not its go.mod.
 	module := repo.commit(map[string]string{
 		"go.mod": goMod + "\nrequire example.test/dep v1.0.0\n", "go.sum": strings.SplitAfter(testGoSum, "\n")[0],
 	})
@@ -1230,8 +1159,6 @@ func TestEvaluateUpkeepAdmitsAGoToolchainOnlyDelta(t *testing.T) {
 	}
 }
 
-// An adopted host joins the declared set at the gate, for the publication
-// lane and upkeep alike, and alone forms the set when none is declared.
 func TestRebuildGateAdmitsAnAdoptedHost(t *testing.T) {
 	t.Parallel()
 	repo, base, image := newGateRepo(t)

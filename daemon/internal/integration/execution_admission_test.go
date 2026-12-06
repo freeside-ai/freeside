@@ -20,11 +20,8 @@ import (
 )
 
 var (
-	admittedAt = time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
-	agentImage = domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))
-	// Shared workflow fixtures exercise multi-invocation behavior unrelated to
-	// capacity, so they record it on a pool of testPoolLimit slots; parallelism
-	// tests choose the exact limit.
+	admittedAt   = time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
+	agentImage   = domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))
 	testIdentity = domain.AuthIdentity{
 		ID: "auth-claude-owner", Provider: "claude", AuthStoreMutationLease: true,
 		Interim: domain.InterimClientFacts{AuthStoreVolume: "claude-owner-credentials", RefreshStrategy: domain.RefreshOnDemand},
@@ -56,9 +53,6 @@ func admissionEnvironment() engine.AdmissionEnvironment {
 	}
 }
 
-// wardedProject is a fixture's project authority: every task's project
-// names base's repository, and its writers run warded, on the fixture's fake
-// backend.
 func wardedProject(base domain.BaseRevision) engine.Option {
 	return engine.WithProjectAuthority(wardedProjectSource(base))
 }
@@ -70,9 +64,6 @@ func wardedProjectSource(base domain.BaseRevision) engine.ProjectAuthoritySource
 	})
 }
 
-// openAdmittingFixture is openWorkflowFixture with a runner backend to admit
-// against: the store carries the policy floor it re-gates recorded admissions
-// with, and the engine carries the backend and the floor it admits under.
 func openAdmittingFixture(
 	t *testing.T,
 	declared []exec.Capability,
@@ -87,9 +78,6 @@ func openAdmittingFixture(
 		})
 }
 
-// openAdmittingFixtureWith is openAdmittingFixture with the admission
-// environment and project authority built from the opened store, for a test
-// that composes them from stored state.
 func openAdmittingFixtureWith(
 	t *testing.T,
 	declared []exec.Capability,
@@ -132,8 +120,6 @@ func openAdmittingFixtureWith(
 	return &workflowFixture{root: root, store: st, signet: attention, driver: driver, engine: workflow}
 }
 
-// dispatchOneInvocation drives the fixture to the point where exactly one
-// agent invocation has been dispatched, and returns its id.
 func dispatchOneInvocation(t *testing.T, f *workflowFixture) (domain.InvocationID, engine.ReconcileResult, error) {
 	t.Helper()
 	f.seed(t)
@@ -148,9 +134,6 @@ func dispatchOneInvocation(t *testing.T, f *workflowFixture) (domain.InvocationI
 	return invocationID, result, err
 }
 
-// TestAdmissionSnapshotPersistsWithTheAttempt closes #39's deferred acceptance:
-// the snapshot exec.CheckCapabilities produced at spawn is durable, bound to
-// the attempt it admitted, and carries the environment the stage ran under.
 func TestAdmissionSnapshotPersistsWithTheAttempt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -177,8 +160,6 @@ func TestAdmissionSnapshotPersistsWithTheAttempt(t *testing.T) {
 		t.Fatalf("GetExecutionAdmission: %v", err)
 	}
 
-	// The recorded class is exactly what the gate returned, not the floor and
-	// not the backend's live map.
 	want := exec.NewCapabilitySet(declared...).Snapshot()
 	if !admission.Capabilities.Has(exec.CapReadOnlyRemount) || len(admission.Capabilities) != len(want) {
 		t.Errorf("recorded capabilities = %v, want %v", admission.Capabilities, want)
@@ -222,7 +203,6 @@ func TestAdmissionSnapshotPersistsWithTheAttempt(t *testing.T) {
 		t.Fatalf("close admitted conversation prefix: %v", err)
 	}
 
-	// The attempt the record claims is the attempt the run carries.
 	run, err := f.signet.GetRun(ctx, testRunID)
 	if err != nil {
 		t.Fatalf("get run: %v", err)
@@ -233,7 +213,6 @@ func TestAdmissionSnapshotPersistsWithTheAttempt(t *testing.T) {
 			attempt, admission.InvocationID, admission.AttemptID)
 	}
 
-	// The driver was started under the spec the record authorizes.
 	spec, ok := f.driver.StartSpec(invocationID)
 	if !ok {
 		t.Fatal("driver recorded no start spec")
@@ -243,10 +222,6 @@ func TestAdmissionSnapshotPersistsWithTheAttempt(t *testing.T) {
 	}
 }
 
-// TestAdmissionConfigurationIsDetached proves the configured environment and
-// floor cannot be edited out from under the engine after engine.New: a caller
-// reusing its slice or pointers must not be able to weaken the gate or
-// retarget the credential and waiver bindings a record attests to.
 func TestAdmissionConfigurationIsDetached(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -284,7 +259,6 @@ func TestAdmissionConfigurationIsDetached(t *testing.T) {
 		t.Fatalf("engine.New: %v", err)
 	}
 
-	// The caller reuses everything it passed in.
 	floor[0] = exec.CapNetworklessExport
 	identity = "auth-somebody-else"
 	env.Workspace = "elsewhere"
@@ -311,12 +285,6 @@ func TestAdmissionConfigurationIsDetached(t *testing.T) {
 	}
 }
 
-// TestDispatchReplayReusesThePersistedAdmission is the crash-between-commit-
-// and-start case: the attempt and its admission are durable, the outbox row is
-// still pending, and the next pass builds a fresh admission whose instant (and
-// therefore identity) has moved. Starting under that fresh id would hand the
-// driver an admission no reader can reconstruct, so the replay must start
-// under the record that is actually stored.
 func TestDispatchReplayReusesThePersistedAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -324,9 +292,6 @@ func TestDispatchReplayReusesThePersistedAdmission(t *testing.T) {
 	f := openAdmittingFixture(t,
 		[]exec.Capability{exec.CapPostExitExport}, floor, domain.NewCapabilitySnapshot(floor...))
 
-	// The first pass commits the attempt and its admission, then fails to
-	// start (the invocation is unscripted), leaving the outbox row pending:
-	// the same durable state a kill between the commit and Start leaves.
 	f.seed(t)
 	f.approve(t)
 	feedback := f.openFeedback(t)
@@ -347,8 +312,6 @@ func TestDispatchReplayReusesThePersistedAdmission(t *testing.T) {
 		t.Fatalf("the first pass must have committed an admission: %v", err)
 	}
 
-	// The daemon restarts later, so its clock has moved: a freshly built
-	// admission would carry a different instant and a different identity.
 	later := admittedAt.Add(3 * time.Hour)
 	replayed, err := engine.New(f.store, f.signet, f.driver,
 		engine.WithAdmission(
@@ -383,12 +346,6 @@ func TestDispatchReplayReusesThePersistedAdmission(t *testing.T) {
 	}
 }
 
-// TestReplayWithoutAdmissionConfigStillUsesTheRecord covers the restart that
-// has lost its admission configuration between the attempt/admission commit
-// and Start. The attempt was admitted, so it stays admitted: an engine with no
-// admitter must still start it under the stored record rather than downgrading
-// it to an unbound start that omits the image, base, credentials, and egress
-// profile it was admitted with.
 func TestReplayWithoutAdmissionConfigStillUsesTheRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -413,7 +370,6 @@ func TestReplayWithoutAdmissionConfigStillUsesTheRecord(t *testing.T) {
 		t.Fatalf("the first pass must have committed an admission: %v", err)
 	}
 
-	// The daemon comes back with no admitter configured at all.
 	unconfigured, err := engine.New(f.store, f.signet, f.driver)
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
@@ -433,12 +389,6 @@ func TestReplayWithoutAdmissionConfigStillUsesTheRecord(t *testing.T) {
 	}
 }
 
-// TestReplayUnderADegradedBackendUsesTheRecord is the third shape of the same
-// rule: a recorded attempt is governed by its record, not by what this process
-// could admit now. A restart whose backend has lost a capability the engine
-// floor demands must still replay an already-admitted attempt from its durable
-// bindings, rather than refusing it forever because a fresh admission of the
-// same work would fail.
 func TestReplayUnderADegradedBackendUsesTheRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -464,8 +414,6 @@ func TestReplayUnderADegradedBackendUsesTheRecord(t *testing.T) {
 		t.Fatalf("the first pass must have committed an admission: %v", err)
 	}
 
-	// The backend comes back declaring less than the engine floor requires, so
-	// a fresh admission would be refused outright.
 	degraded, err := engine.New(f.store, f.signet, f.driver,
 		engine.WithAdmission(
 			fake.RunnerBackend{BackendName: "fake_runner", Caps: exec.NewCapabilitySet(exec.CapPostExitExport)},
@@ -489,11 +437,6 @@ func TestReplayUnderADegradedBackendUsesTheRecord(t *testing.T) {
 	}
 }
 
-// TestAdmissionAcceptsAnEmptyFloor covers the policy state where a mode
-// requires no minimum capability: WithAdmission is what declares admission
-// configured, so an empty floor is expressible here exactly as it is at the
-// persistence boundary, which distinguishes a present-but-empty floor from a
-// missing one.
 func TestAdmissionAcceptsAnEmptyFloor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -515,10 +458,6 @@ func TestAdmissionAcceptsAnEmptyFloor(t *testing.T) {
 	}
 }
 
-// TestAcceptanceRegatesTheAdmission covers the other end of the record's life:
-// a floor raised while an attempt is in flight makes its class inadmissible,
-// and accepting that output anyway would advance the workflow on work produced
-// under an isolation class the operator now rejects.
 func TestAcceptanceRegatesTheAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -526,10 +465,6 @@ func TestAcceptanceRegatesTheAdmission(t *testing.T) {
 	f := openAdmittingFixture(t,
 		[]exec.Capability{exec.CapPostExitExport}, floor, domain.NewCapabilitySnapshot(floor...))
 
-	// Start the invocation but leave it unaccepted: the script spends an
-	// inspect step before it commits anything, so the first pass starts and
-	// the result lands on a later pass, which is where a policy change can
-	// overtake an in-flight attempt.
 	f.seed(t)
 	f.approve(t)
 	feedback := f.openFeedback(t)
@@ -546,8 +481,6 @@ func TestAcceptanceRegatesTheAdmission(t *testing.T) {
 		t.Fatalf("first pass = %#v, want one start and no acceptance", result)
 	}
 
-	// The operator raises the floor and the daemon restarts over the same
-	// durable state.
 	raised := reopenWithFloor(t, f, domain.NewCapabilitySnapshot(exec.CapNetworklessExport))
 	blobs, err := signet.NewBlobStore(filepath.Join(f.root, "blobs"))
 	if err != nil {
@@ -563,8 +496,6 @@ func TestAcceptanceRegatesTheAdmission(t *testing.T) {
 		t.Fatalf("acceptance under a raised floor = %v, want %v", err, domain.ErrCapabilityBelowFloor)
 	}
 
-	// The refusal is loud and durable, not a silent skip: the conversation
-	// still holds only the user turn, so nothing advanced on it.
 	item, err := attention.GetAttentionItem(ctx, domain.ItemID("feedback-"+string(testRunID)))
 	if err != nil {
 		t.Fatalf("get feedback: %v", err)
@@ -579,10 +510,6 @@ func TestAcceptanceRegatesTheAdmission(t *testing.T) {
 	}
 }
 
-// TestAcceptanceRejectsAProfileSupersededBeforeCommit closes the last
-// acceptance race: the profile changes after dispatch but before Signet's
-// accepting transaction, so the transaction must refuse without consuming
-// the completion or advancing its conversation and item.
 func TestAcceptanceRejectsAProfileSupersededBeforeCommit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -683,9 +610,6 @@ func TestAcceptanceRejectsAProfileSupersededBeforeCommit(t *testing.T) {
 	}
 }
 
-// TestEncryptedAdmissionDoesNotSurfaceRetiredWaiverPosture proves the
-// encrypted checkpoint gate replaces, rather than silently perpetuates, the
-// temporary plaintext-backup exception.
 func TestEncryptedAdmissionDoesNotSurfaceRetiredWaiverPosture(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -702,7 +626,6 @@ func TestEncryptedAdmissionDoesNotSurfaceRetiredWaiverPosture(t *testing.T) {
 		t.Fatalf("retired waiver notice = %v, want %v", err, store.ErrNotFound)
 	}
 
-	// A replay must not resurrect the retired posture.
 	if _, err := f.engine.Reconcile(ctx); err != nil {
 		t.Fatalf("replay Reconcile: %v", err)
 	}
@@ -832,8 +755,6 @@ func TestReviewConfigurationMismatchRefusesAdmissionBeforeStarting(t *testing.T)
 	}
 }
 
-// unattendedTrustProfile is the approved profile an unattended admission is
-// anchored to.
 func unattendedTrustProfile(t *testing.T) domain.AutomationTrustProfile {
 	t.Helper()
 	return unattendedTrustProfileFor(
@@ -863,10 +784,6 @@ func unattendedTrustProfileFor(
 	return profile
 }
 
-// TestAdmissionRefusalHoldsWithoutStarting is §5.7's no-silent-downgrade rule
-// at the dispatch boundary: a backend below the floor is an operating-state
-// hold, leaving no attempt, record, or started invocation and preserving the
-// intent for a pass under a backend that clears the floor.
 func TestAdmissionRefusalHoldsWithoutStarting(t *testing.T) {
 	t.Parallel()
 	floor := []exec.Capability{exec.CapNetworklessExport}
@@ -884,12 +801,6 @@ func TestAdmissionRefusalHoldsWithoutStarting(t *testing.T) {
 	}
 }
 
-// TestAdmissionAndAttemptShareOneTransaction is the atomicity claim: the store
-// re-gate rejecting the record must also roll back the attempt, or a crash-free
-// refusal would still leave an attempt with no audited class. The engine floor
-// is satisfied here and the store's is not, which is exactly the drift the two
-// independent authorities exist to catch. Mutable drift holds the intent, and
-// a later pass under matching policy records both authorities and starts it.
 func TestAdmissionAndAttemptShareOneTransaction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -937,8 +848,6 @@ func TestAdmissionAndAttemptShareOneTransaction(t *testing.T) {
 	}
 }
 
-// reopenWithFloor reopens the fixture'"'"'s database under a different admission
-// floor, as a restart after an operator policy change would.
 func reopenWithFloor(t *testing.T, f *workflowFixture, floor domain.CapabilitySnapshot) *store.Store {
 	t.Helper()
 	if err := f.store.Close(); err != nil {

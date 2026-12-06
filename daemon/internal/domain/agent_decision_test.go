@@ -189,7 +189,6 @@ func TestAttentionItemAgentQuestionFacts(t *testing.T) {
 		Kind: &kind, Decisions: validDecisions(),
 		PreviousAnswers: []domain.PreviousAnswer{{DecisionIndex: 0, OptionLabel: &label, ItemID: "earlier"}},
 	}
-	// The claim digests the decisions only, so the item's own claim fits.
 	for _, in := range []domain.AttentionItemInput{
 		withPrevious(domain.PreviousAnswer{DecisionIndex: 0, OptionLabel: &label, ItemID: "earlier"}),
 		withPrevious(domain.PreviousAnswer{DecisionIndex: 0, Note: &note, ItemID: "earlier"}),
@@ -240,7 +239,6 @@ func TestAttentionItemAgentQuestionFacts(t *testing.T) {
 		}
 	}
 
-	// The facts are immutable across versions and detached from caller input.
 	first := mustItem(t, validItemInput(domain.AttentionAgentQuestion))
 	changedInput := validItemInput(domain.AttentionAgentQuestion)
 	changedInput.ItemVersion = 2

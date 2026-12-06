@@ -139,9 +139,6 @@ func TestWithAdmissionRejectsUnconformedVendorInstructionBinding(t *testing.T) {
 	}
 }
 
-// TestWithAdmissionRefusesHostEgress: the ward enforces no host_ profile, so
-// WithAdmission refuses host_open whether it is listed as enforceable or is
-// the lone default the option copies into that list.
 func TestWithAdmissionRefusesHostEgress(t *testing.T) {
 	t.Parallel()
 	identity := domain.AuthIdentityID("auth-1")
@@ -242,10 +239,6 @@ func TestProductionReplayDeliveryDefersToKnownDriverInvocation(t *testing.T) {
 	}
 }
 
-// seedRunPolicy stores the run with a resolved policy and returns it bound to
-// that policy's digest. Writer-stage admission reads the run's policy, so a
-// fixture that admits one stores it first. values adds keys to the one every
-// seeded policy carries.
 func seedRunPolicy(t *testing.T, st *store.Store, run domain.Run, values map[string]string) domain.Run {
 	t.Helper()
 	provenance := domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: "sha256:test-policy"}
@@ -266,8 +259,6 @@ func seedRunPolicy(t *testing.T, st *store.Store, run domain.Run, values map[str
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Return the run as the store holds it, bound to its task, as admission
-	// reads it.
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
 		run, err = tx.GetRun(t.Context(), run.ID)
@@ -278,11 +269,6 @@ func seedRunPolicy(t *testing.T, st *store.Store, run domain.Run, values map[str
 	return run
 }
 
-// The writer's egress profile comes from the run's resolved policy, and a
-// profile the composition cannot enforce is refused rather than recorded.
-// The production composition declares only provider_only enforceable, so
-// until the proxy enforces the registry set (#1628) a policy that opts in to
-// provider_registry admits nothing.
 func TestWriterAdmissionTakesTheEgressProfileFromPolicy(t *testing.T) {
 	t.Parallel()
 	const registrySet = `["proxy.golang.org","sum.golang.org"]`
@@ -349,9 +335,6 @@ func TestWriterAdmissionTakesTheEgressProfileFromPolicy(t *testing.T) {
 				if !errors.Is(err, tc.wantErr) || admitted {
 					t.Fatalf("admitAttempt = admitted %t, err %v; want %v and no admission", admitted, err, tc.wantErr)
 				}
-				// The refusal is this run's own: the pass holds the one
-				// invocation under a typed reason and goes on to the next.
-				// Unclassified, it would end the reconcile loop.
 				if !invocationDispatchHold(err) || unattendedDispatchRefusal(err) {
 					t.Fatalf("refusal %v does not hold its own invocation only", err)
 				}
@@ -371,9 +354,6 @@ func TestWriterAdmissionTakesTheEgressProfileFromPolicy(t *testing.T) {
 	}
 }
 
-// A writer attempt whose run has no stored policy, or whose stored policy is
-// not the one the run names, has no request to read: admission refuses it
-// instead of assuming the default.
 func TestWriterAdmissionRefusesAnUnreadablePolicy(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -405,8 +385,6 @@ func TestWriterAdmissionRefusesAnUnreadablePolicy(t *testing.T) {
 	if !errors.Is(mismatch, domain.ErrPolicyDigestMismatch) {
 		t.Fatalf("mismatched policy digest: err = %v, want ErrPolicyDigestMismatch", mismatch)
 	}
-	// Neither is a policy verdict. A run that names a policy the store does
-	// not hold is a broken binding, and it keeps the loud failure path.
 	for name, err := range map[string]error{"missing": admit(missing), "mismatched": mismatch} {
 		if _, held := dispatchHoldReason(err); held || invocationDispatchHold(err) || unattendedDispatchRefusal(err) {
 			t.Fatalf("%s policy refusal %v is held quietly", name, err)
@@ -414,11 +392,6 @@ func TestWriterAdmissionRefusesAnUnreadablePolicy(t *testing.T) {
 	}
 }
 
-// Every writer stage reads the request: a remediation round and an
-// operator-feedback retry run the same writer as the first production
-// attempt, so an opt-in the composition cannot enforce is refused on each. A
-// stage that is not the writer's runs under the composition's profile and
-// never reads the key.
 func TestEgressPolicyGovernsEveryWriterStageAndNoOther(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -457,8 +430,6 @@ func TestEgressPolicyGovernsEveryWriterStageAndNoOther(t *testing.T) {
 			}
 		})
 	}
-	// The lineup admitter binds ward stages only, so the other stage is
-	// admitted under a composition that names its identity directly.
 	f.engine.admission.environment.Agents = nil
 	f.engine.admission.environment.AuthIdentityID = &f.identity.ID
 	admission, admitted, err := admit(domain.Stage{ID: "stage-review", RunID: run.ID, Name: "review"}, "inv-review")
@@ -470,10 +441,6 @@ func TestEgressPolicyGovernsEveryWriterStageAndNoOther(t *testing.T) {
 	}
 }
 
-// The gate applies to the selected profile, not to how it was selected. A
-// capability manifest names a profile and no set, so one that selects
-// provider_registry under a policy without a valid declared set is refused
-// like the policy opt-in.
 func TestWriterEgressRefusalRequiresADeclaredSetForTheRegistryProfile(t *testing.T) {
 	t.Parallel()
 	policy := func(values map[string]string) domain.ResolvedPolicy {
@@ -574,8 +541,6 @@ func TestWriterAdmissionRequiresDeclaredRegistriesEvenAfterAdoption(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This is the admission gate after resolving the retry's manifest. Even
-	// a genuine approved adoption cannot replace the required declaration.
 	if err := writerEgressRefusal(e.admission.environment.EnforceableEgressProfiles, policy, selected.EgressProfile); !errors.Is(err, ErrEgressPolicyRefused) || !errors.Is(err, domain.ErrRegistrySetInvalid) {
 		t.Fatalf("manifest-selected registry admission = %v, want missing declaration refusal", err)
 	}
@@ -676,8 +641,6 @@ func TestAdmitAttemptResolvesInvocationArtifactsIntoStageRoles(t *testing.T) {
 					BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
 				},
 				Workspace: "workspace-1", AuthIdentityID: &identity,
-				// WithAdmission defaults this set; a directly built admitter
-				// states it.
 				EnforceableEgressProfiles: []domain.EgressProfile{domain.EgressProviderOnly},
 			},
 			now: func() time.Time { return time.Date(2026, 7, 27, 1, 2, 3, 0, time.UTC) },
@@ -699,8 +662,6 @@ func TestAdmitAttemptResolvesInvocationArtifactsIntoStageRoles(t *testing.T) {
 	if !admitted || admission.StageInputs == nil {
 		t.Fatalf("admitted = %t, stage inputs = %v", admitted, admission.StageInputs)
 	}
-	// A message attachment is never an opaque prior artifact, and a stage
-	// that runs no Ward writer receives no operator input files.
 	if got := admission.StageInputs.PriorArtifactDigests; len(got) != 1 || got[0] != prior.Digest {
 		t.Fatalf("prior artifact digests = %v, want [%s]", got, prior.Digest)
 	}
@@ -892,8 +853,6 @@ func TestAdmitAttemptResolvesInvocationArtifactsIntoStageRoles(t *testing.T) {
 	}
 }
 
-// admitAttempt is admitAttemptOffers for a test that reads one offer: the
-// only one, or the first host's.
 func (e *Engine) admitAttempt(
 	ctx context.Context, binding invocationBinding, stage domain.Stage, invocationID domain.InvocationID,
 ) (domain.ExecutionAdmission, domain.BaseRevision, bool, error) {

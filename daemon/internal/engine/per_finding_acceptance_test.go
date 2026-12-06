@@ -12,13 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestFindingAdjudicationAcceptsEachAnswer holds an accepted answer beside
-// one that waits for a person. The card lists both, the accepted one with its
-// settled route, and nothing is recorded until the person answers; leaving
-// the settled row out then records it under the model's own entry. Each
-// finding's route takes its own branches, and none depends on the other
-// finding's route, so the rows use each accepted route and each waiting
-// route once rather than every pairing.
 func TestFindingAdjudicationAcceptsEachAnswer(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct{ acceptedRoute, waitingRoute domain.AdjudicationRoute }{
@@ -152,7 +145,6 @@ func TestFindingAdjudicationRebuildsUnacceptedRequiredAnswer(t *testing.T) {
 	if got.Route != domain.RouteParkUnknown || got.Producer != domain.AdjudicationProducerModel || got.Compatibility == nil || *got.Compatibility != domain.CompatibilityUnknown || *got.Confidence != *entry.Confidence || got.Rationale != entry.Rationale || !slices.Equal(got.Evidence, entry.Evidence) {
 		t.Fatalf("rebuilt answer = %#v", got)
 	}
-	// The lean survives demotion for the operator (#2059) but carries no authority.
 	if got.ProposedRoute == nil || *got.ProposedRoute != domain.RouteRemediate {
 		t.Fatalf("proposed_route = %v, want remediate", got.ProposedRoute)
 	}
@@ -197,10 +189,6 @@ func TestFindingAdjudicationMixedBatchPreservesSeverityCeiling(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationLeavesRecordedOutcomesOffTheCard: a round an
-// earlier build began recorded its settled outcomes before raising the card.
-// Such a finding is not offered as settled, since an override could no longer
-// change its recorded outcome or the reply already posted.
 func TestFindingAdjudicationLeavesRecordedOutcomesOffTheCard(t *testing.T) {
 	t.Parallel()
 	f := newFindingAdjudicationFixtureWithOptions(t, domain.FindingSeverityP1, nil, "low", "high",

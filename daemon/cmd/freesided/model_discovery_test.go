@@ -24,13 +24,10 @@ func discoveredReport(ids ...string) ward.ModelReport {
 	return report
 }
 
-// TestDiscoverAfterEnrollment: auth add records the new enrollment's catalog,
-// which auth list then prints; a failed discovery only warns.
 func TestDiscoverAfterEnrollment(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, dbPath)
-	// A failed add leaves the identity and enrollment recorded.
 	_ = runAuthAddCommand(context.Background(), claudeAuthAddArgs(dbPath),
 		strings.NewReader(authAddTestToken+"\n"), &bytes.Buffer{}, &bytes.Buffer{}, authAddTestDeps())
 	if listed := runAuthListForTest(t, dbPath); listed.Identities[0].Enrollments[0].ModelCatalog != nil {

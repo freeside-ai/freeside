@@ -83,8 +83,6 @@ func (s blockingSeeder) FetchBaseWorktree(
 	return errors.New("stop after observing recovered phase")
 }
 
-// orphan writes a durable intent in the given phase with no live pipeline:
-// exactly what a crashed daemon leaves behind.
 func orphan(t *testing.T, d *Driver, ph phase, released *releasedExport) intent {
 	t.Helper()
 	spec := testStartSpec()
@@ -98,8 +96,6 @@ func orphanWithSpec(
 	return orphanInvocation(t, d, testInvoke, ph, released, spec)
 }
 
-// orphanInvocation is orphanWithSpec for invocation id, so a test can leave
-// several orphans in one driver directory. spec must name id's workspace.
 func orphanInvocation(
 	t *testing.T, d *Driver, id domain.InvocationID, ph phase, released *releasedExport, spec exec.StartSpec,
 ) intent {
@@ -139,11 +135,6 @@ var stageDurableTransitionMatrix = []struct {
 	{"execution_export", "after", phaseExported},
 }
 
-// TestStageDurableTransitionMatrixRegistersCrashPhases keeps the stage-owned
-// boundaries enumerable beside the deeper recovery fixtures below. Each phase
-// is the exact durable state a killed process leaves on that side of the
-// boundary; the per-phase tests exercise convergence and duplicate handoff,
-// credential-mount, export, and outcome suppression.
 func TestStageDurableTransitionMatrixRegistersCrashPhases(t *testing.T) {
 	for _, transition := range stageDurableTransitionMatrix {
 		t.Run(transition.name+"/"+transition.side, func(t *testing.T) {
@@ -178,10 +169,6 @@ func TestStageDurableTransitionMatrixRegistersCrashPhases(t *testing.T) {
 	}
 }
 
-// TestRecoveryErrorPreservesTheRunningIntent is the regression for treating
-// an operational ward recovery error as a terminal stage failure. Until ward
-// returns an explicit exported or loss outcome, the credential-bearing writer
-// may still exist; committing a failure would skip every future teardown.
 func TestRecoveryErrorPreservesTheRunningIntent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -210,8 +197,6 @@ func TestRecoveryErrorPreservesTheRunningIntent(t *testing.T) {
 	}
 }
 
-// TestRecoveredLossLogsItsCause covers the one place a refused adoption's
-// cause can surface: a lost outcome carries no summary, so the driver logs it.
 func TestRecoveredLossLogsItsCause(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -271,9 +256,6 @@ func TestRecoveredWriterFailureCommitsCanonicalOutcome(t *testing.T) {
 	}
 }
 
-// The pre-agent preparation sentinel must recover as a named preparation
-// failure, not the bare status line, so the operator triages an environment
-// fault (the hydration helper exited nonzero) apart from an agent failure.
 func TestRecoveredPreparationFailureNamesTheEnvironmentFault(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -396,11 +378,6 @@ func TestDurableOutcomeRestoresBeforeMutablePolicy(t *testing.T) {
 	}
 }
 
-// TestLiveHandoffErrorRetriesRecoveryWithoutRestart closes the gap between
-// preserving phaseRunning and actually driving it again. The engine calls
-// Inspect on every pass; a transient ward error must hold the invocation
-// running, and a later explicit loss must converge without restarting the
-// daemon.
 func TestLiveHandoffErrorRetriesRecoveryWithoutRestart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -441,11 +418,6 @@ func TestLiveHandoffErrorRetriesRecoveryWithoutRestart(t *testing.T) {
 	}
 }
 
-// TestHandoffReturnPersistenceRetriesBeforeClosedJournalRecovery covers the
-// last closed-journal crash window: once Handoff returns, its full return must
-// survive before authentication or validation runs. A local state-write
-// failure retains that exact exported intent in process; the next Inspect
-// retries the write and never asks ward to recover its already-closed record.
 func TestHandoffReturnPersistenceRetriesBeforeClosedJournalRecovery(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -539,10 +511,6 @@ func TestHandoffReturnPersistenceRetriesBeforeClosedJournalRecovery(t *testing.T
 	}
 }
 
-// TestRecoveryReturnPersistenceRetriesBeforeClosedJournalRecovery covers the
-// sibling closed-journal window after ward recovery itself returns an export.
-// The exact return is retained when its first exported-phase write fails, so
-// the next inspection persists it without calling Recover a second time.
 func TestRecoveryReturnPersistenceRetriesBeforeClosedJournalRecovery(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -664,7 +632,7 @@ func TestLiveImportPhasePersistenceRetriesBeforeCurrentPolicy(t *testing.T) {
 			protected = true
 			d.authority = stubAuthority{startErr: drift, importErr: drift, recordImportCalls: &recordImportCalls}
 			var err error
-			release, err = holdIntentRecord(d, testRunIDFor(testInvoke)) // force the phase write to fail
+			release, err = holdIntentRecord(d, testRunIDFor(testInvoke))
 			return err
 		},
 	}
@@ -760,7 +728,7 @@ func TestRecoveredImportPhasePersistenceRetriesBeforeCurrentPolicy(t *testing.T)
 			protected = true
 			d.authority = stubAuthority{startErr: drift, importErr: drift, recordImportCalls: &recordImportCalls}
 			var err error
-			release, err = holdIntentRecord(d, testRunIDFor(testInvoke)) // force the phase write to fail
+			release, err = holdIntentRecord(d, testRunIDFor(testInvoke))
 			return err
 		},
 	}
@@ -778,8 +746,6 @@ func TestRecoveredImportPhasePersistenceRetriesBeforeCurrentPolicy(t *testing.T)
 	if err := release(); err != nil {
 		t.Fatalf("restore driver intent record: %v", err)
 	}
-	// Reconcile is retryable whether or not the write landed, so only the
-	// record proves the import phase is still owed to the retry.
 	body, err := os.ReadFile(d.intentPath(testRunIDFor(testInvoke)))
 	if err != nil {
 		t.Fatalf("read intent after failed phase write: %v", err)
@@ -802,9 +768,6 @@ func TestRecoveredImportPhasePersistenceRetriesBeforeCurrentPolicy(t *testing.T)
 	}
 }
 
-// TestPreHandoffCrashRerunsInsteadOfRecovering: with no gate call made, no
-// ward object and no journal record exist, so the work is rerun-safe and
-// must not be handed to a recovery that has nothing to find.
 func TestPreHandoffCrashRerunsInsteadOfRecovering(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -882,8 +845,6 @@ func TestCurrentPolicyRequiredForWorkAndImportRetries(t *testing.T) {
 				}
 			}
 			d.authority = stubAuthority{startErr: drift, importErr: drift}
-			// The listing checks admission only; Reconcile runs the
-			// current-policy check per intent off the driver's lock.
 			if failure := reconcileQuarantined(t, ctx, d); failure.Entry != testIntentEntry ||
 				failure.Cause != QuarantineUnauthenticated || !errors.Is(failure.Err, drift) {
 				t.Fatalf("reconcile %s intent = %+v, want current-policy refusal",
@@ -1131,8 +1092,6 @@ func TestLiveImportRefusalRemainsBoundToCurrentPolicy(t *testing.T) {
 	if persisted.Phase != phaseImportPending || persisted.Export == nil {
 		t.Fatalf("refused import intent = %#v, want current-policy import pending", persisted)
 	}
-	// The private phase is replay data. Rolling it back must not erase the
-	// independent store authority that current-policy import already began.
 	persisted.Phase = phaseExported
 	if err := d.saveIntent(persisted); err != nil {
 		t.Fatalf("tamper import phase: %v", err)
@@ -1180,11 +1139,6 @@ func TestReconcileCleansSeedAfterTerminalSaveCrashWindow(t *testing.T) {
 	}
 }
 
-// TestPostHandoffCrashFinishesFromTheRecordedExport: once Handoff returns,
-// ward closes its journal and refuses to recover the record, so the driver
-// carries the released facts and finishes the pipeline itself. With the
-// released directory gone, the durable export record still names the head,
-// which is enough to commit the same result rather than discard the work.
 func TestPostHandoffCrashFinishesFromTheRecordedExport(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1229,7 +1183,6 @@ func TestPostHandoffCrashFinishesFromTheRecordedExport(t *testing.T) {
 	if err := exports.RecordExecutionExport(ctx, record, ExecutionReplay{}); err != nil {
 		t.Fatalf("record export: %v", err)
 	}
-	// The released directory did not survive the crash.
 	orphan(t, d, phaseExported, &releasedExport{
 		Dir: filepath.Join(os.TempDir(),
 			"freeside-handoff-"+testRunIDFor(testInvoke)+"-out-gone"),
@@ -1457,10 +1410,6 @@ func TestExportRecoveryNoticeBoundAtTheGraceRaisesNoNotice(t *testing.T) {
 	}
 }
 
-// TestCommitResultPreservesTheDurableExportedIntent is the regression for a
-// successful fresh handoff whose pipeline caller still held its original
-// seeding-phase value. A terminal commit must advance the durable exported
-// intent, not overwrite it with an older caller copy that has no Export.
 func TestCommitResultPreservesTheDurableExportedIntent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1578,8 +1527,6 @@ func TestExportRecordedAtSurvivesRestartAndReplay(t *testing.T) {
 			clockCalls := 0
 			d.now = func() time.Time { clockCalls++; return now }
 			for attempt := range 2 {
-				// Re-run the import-and-record crash window against the same
-				// immutable row, keeping the released directory until both finish.
 				result, err := d.finish(ctx, in, in.Export.outcome(), d.authority.ImportOptionsRecord, nil, nil)
 				if err != nil || result.Status != exec.StatusCompleted {
 					t.Fatalf("finish attempt %d = %+v, %v; want completed", attempt, result, err)
@@ -1677,9 +1624,6 @@ func TestExportLookupErrorLeavesRecoveryRetryable(t *testing.T) {
 	}
 }
 
-// TestOperationalFinishFailurePreservesTheExport is the regression for
-// deleting phaseExported replay state when fetch, import, persistence, or
-// shutdown failed after the gate had already returned completed work.
 func TestOperationalFinishFailurePreservesTheExport(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1727,9 +1671,6 @@ func TestOperationalFinishFailurePreservesTheExport(t *testing.T) {
 	}
 }
 
-// TestManifestsArePersistedBeforeTheExportIsRemoved: the ExecutionExport
-// names both manifest digests, so both byte streams must outlive the export
-// directory or the audit record asserts objects nothing can fetch.
 func TestManifestsArePersistedBeforeTheExportIsRemoved(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1772,8 +1713,6 @@ func TestManifestsArePersistedBeforeTheExportIsRemoved(t *testing.T) {
 	}
 }
 
-// TestManifestDigestMismatchFailsTheStage: a released manifest that does not
-// hash to the digest the record names is never stored under it.
 func TestManifestDigestMismatchFailsTheStage(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -1790,9 +1729,6 @@ func TestManifestDigestMismatchFailsTheStage(t *testing.T) {
 	}
 }
 
-// survivingExportDir writes a valid empty-manifest export directory the driver
-// can authenticate, so recovery fails on the import rather than on the export
-// shape. The directory is cleaned up with the test.
 func survivingExportDir(t *testing.T) string {
 	t.Helper()
 	manifest := export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}}
@@ -1811,8 +1747,6 @@ func survivingExportDir(t *testing.T) string {
 	return dir
 }
 
-// recoveryStallRecorder records the driver's RecoveryStall calls and fails
-// each one while fail is set.
 type recoveryStallRecorder struct {
 	mu    sync.Mutex
 	calls []RecoveryStall
@@ -1838,18 +1772,6 @@ func (r *recoveryStallRecorder) setFail(err error) {
 	r.fail = err
 }
 
-// TestStrandedExportRecoveryAbandonsAfterGrace is the regression for the
-// wave-7 deadlock (issue #1181): a released export whose import keeps failing
-// retryably was retried forever, permanently holding the identity's only
-// execution slot with nothing logged. The driver now reports running while the
-// grace has not elapsed, then commits a failed outcome once it has, which frees
-// the slot and raises the operator's execution_failure card through the
-// ordinary collection path. The export directory is retained either way.
-//
-// The operator hears of the stall before the grace ends (#3428): once
-// recovery has failed for the notice bound the driver raises one notice,
-// later passes raise none even when the error changes, and abandonment
-// resolves it.
 func TestStrandedExportRecoveryAbandonsAfterGrace(t *testing.T) {
 	for _, ph := range []phase{phaseExported, phaseImportPending} {
 		t.Run(string(ph), func(t *testing.T) {
@@ -1871,9 +1793,6 @@ func TestStrandedExportRecoveryAbandonsAfterGrace(t *testing.T) {
 				ObservedBaseSHA: testBase.BaseSHA,
 			})
 
-			// Before the grace elapses the invocation is still running and no
-			// terminal outcome is recorded. Recovery passes before the notice
-			// bound, then at it, then with a changed error after it.
 			passes := []struct {
 				at  time.Duration
 				err error
@@ -1916,7 +1835,6 @@ func TestStrandedExportRecoveryAbandonsAfterGrace(t *testing.T) {
 				t.Fatalf("terminal outcome recorded before grace: %d", len(exports.outcomes))
 			}
 
-			// Past the grace the driver commits a failed outcome.
 			now = fixedNow.Add(defaultRecoveryGrace + time.Minute)
 			insp, err := inspectRecovered(t, ctx, d, in.InvocationID)
 			if err != nil {
@@ -1947,7 +1865,6 @@ func TestStrandedExportRecoveryAbandonsAfterGrace(t *testing.T) {
 					result.Summary, dir)
 			}
 
-			// The agent's work survives on disk.
 			if _, err := os.Stat(filepath.Join(dir, export.ManifestFilename)); err != nil {
 				t.Fatalf("export directory was not retained: %v", err)
 			}
@@ -1972,8 +1889,6 @@ func TestStrandedExportRecoveryAbandonsAfterGrace(t *testing.T) {
 			if !sawError {
 				t.Error("no abandonment error was logged")
 			}
-			// Abandonment resolves the notice; the execution-failure card
-			// takes over.
 			calls = notices.snapshot()
 			if len(calls) != 2 || calls[1] != (RecoveryStall{InvocationID: in.InvocationID}) {
 				t.Fatalf("notices after abandonment = %+v, want the raise then one resolve", calls)
@@ -1982,9 +1897,6 @@ func TestStrandedExportRecoveryAbandonsAfterGrace(t *testing.T) {
 	}
 }
 
-// evidenceExportDir writes a valid export directory whose evidence manifest is
-// present on disk, so the released export authenticates and validates and its
-// usage is extracted from authenticated evidence.
 func evidenceExportDir(t *testing.T, evidence export.EvidenceManifest) string {
 	t.Helper()
 	dir := survivingExportDir(t)
@@ -1998,11 +1910,6 @@ func evidenceExportDir(t *testing.T, evidence export.EvidenceManifest) string {
 	return dir
 }
 
-// TestStrandedExportRecoveryPreservesAuthenticatedUsage is the regression for
-// the abandoned-recovery telemetry gap (issue #1181), done safely: the usage is
-// extracted from the authenticated, validated export on the import-failure pass
-// and carried into the deferral, so the failed outcome the grace commits
-// reports the cost the invocation incurred. The whole path runs through Inspect.
 func TestStrandedExportRecoveryPreservesAuthenticatedUsage(t *testing.T) {
 	ctx := context.Background()
 	want := []exec.UsageMeasurement{{
@@ -2033,13 +1940,9 @@ func TestStrandedExportRecoveryPreservesAuthenticatedUsage(t *testing.T) {
 		ObservedBaseSHA: testBase.BaseSHA,
 	})
 
-	// Under the grace the import keeps failing and the invocation stays running,
-	// but the authenticated usage is recorded into the deferral.
 	if insp, err := inspectRecovered(t, ctx, d, in.InvocationID); err != nil || insp.Status != exec.StatusRunning {
 		t.Fatalf("Inspect before grace = %#v, %v; want running", insp, err)
 	}
-	// Past the grace the driver abandons the recovery as failed, carrying the
-	// authenticated usage onto the terminal.
 	now = now.Add(defaultRecoveryGrace + time.Minute)
 	if insp, err := inspectRecovered(t, ctx, d, in.InvocationID); err != nil || insp.Status != exec.StatusFailed {
 		t.Fatalf("Inspect after grace = %#v, %v; want failed", insp, err)
@@ -2057,19 +1960,9 @@ func TestStrandedExportRecoveryPreservesAuthenticatedUsage(t *testing.T) {
 	}
 }
 
-// TestStrandedExportRecoveryDoesNotExtractUnauthenticatedUsage is the trust-
-// boundary regression (issue #1181): the abandonment path must never extract
-// usage from the decoded export itself. When no recovery pass authenticated the
-// export (for example the retryable failure was the release authentication), no
-// usage was recorded into the deferral, so the abandoned outcome carries none,
-// even though the export advertises evidence and the provider would yield
-// measurements if the path ever read it. A corrupted intent could otherwise
-// point at an attacker-chosen transcript and inject measurements.
 func TestStrandedExportRecoveryDoesNotExtractUnauthenticatedUsage(t *testing.T) {
 	ctx := context.Background()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
-	// A provider that would yield usage if the abandonment path ever extracted
-	// from the decoded export.
 	d.provider = testProvider{usageExtractor: func(
 		string, export.EvidenceManifest, time.Time,
 	) ([]exec.UsageMeasurement, error) {
@@ -2090,9 +1983,6 @@ func TestStrandedExportRecoveryDoesNotExtractUnauthenticatedUsage(t *testing.T) 
 		ObservedBaseSHA: testBase.BaseSHA,
 	})
 
-	// No recordDeferredUsage call precedes this: it stands for a recovery whose
-	// passes never authenticated the export (the cause is a release-authentication
-	// failure), so no authenticated usage exists to carry forward.
 	cause := fmt.Errorf("%w: authenticate released export: journal read error", ErrRecoveryRetryable)
 	if err := d.deferExportRecovery(ctx, in, cause); !errors.Is(err, cause) {
 		t.Fatalf("deferExportRecovery before grace = %v, want the retryable cause", err)
@@ -2114,13 +2004,6 @@ func TestStrandedExportRecoveryDoesNotExtractUnauthenticatedUsage(t *testing.T) 
 	}
 }
 
-// TestStrandedExportRecoveryRetriesTerminalCommitWithoutResettingGrace is the
-// regression for a residual indefinite-slot-hold path (issue #1181): when the
-// post-grace terminal commit fails transiently (a held intent record stands
-// in for a brief intent-file write error), the deferral and
-// its original first-seen timestamp must survive so the next pass retries the
-// commit immediately. Resetting the grace on every such failure would keep the
-// slot held for another full recoveryGrace and, on recurring failures, forever.
 func TestStrandedExportRecoveryRetriesTerminalCommitWithoutResettingGrace(t *testing.T) {
 	ctx := context.Background()
 	records := newStubExports()
@@ -2147,13 +2030,10 @@ func TestStrandedExportRecoveryRetriesTerminalCommitWithoutResettingGrace(t *tes
 	})
 	cause := fmt.Errorf("%w: fetch import base: network down", ErrRecoveryRetryable)
 
-	// A first pass under the grace records the deferral at t0.
 	if err := d.deferExportRecovery(ctx, in, cause); !errors.Is(err, cause) {
 		t.Fatalf("deferExportRecovery before grace = %v, want the retryable cause", err)
 	}
 
-	// Past the grace, a transient terminal-commit failure must retain the
-	// deferral without moving its first-seen timestamp.
 	now = t0.Add(defaultRecoveryGrace + time.Minute)
 	release := holdIntentAfterOutcome(t, d, records, in.RunID)
 	commitErr := d.deferExportRecovery(ctx, in, cause)
@@ -2168,15 +2048,10 @@ func TestStrandedExportRecoveryRetriesTerminalCommitWithoutResettingGrace(t *tes
 		t.Fatalf("deferral after failed commit = (%+v, retained %t), want first %v retained",
 			entry, retained, t0)
 	}
-	// The invocation is not abandoned until the commit lands, so a failed retry
-	// must not emit the terminal-sounding abandonment error (which the ~10 Hz
-	// reconcile loop would otherwise spam during a persistence outage).
 	if n := abandonmentLogs(); n != 0 {
 		t.Fatalf("abandonment errors after failed commit = %d, want 0", n)
 	}
 
-	// The next pass, at the same instant, must commit immediately rather than
-	// deferring afresh: the grace was never reset.
 	if err := d.deferExportRecovery(ctx, in, cause); err != nil {
 		t.Fatalf("deferExportRecovery retry = %v, want nil (committed)", err)
 	}
@@ -2198,12 +2073,6 @@ func TestStrandedExportRecoveryRetriesTerminalCommitWithoutResettingGrace(t *tes
 	}
 }
 
-// TestInspectClearsLeakedDeferralOnReconstructedTerminal covers the partial-
-// failure window in the abandonment path (issue #1181): when the outcome write
-// lands but the intent-file write fails, the deferral is retained, and the next
-// Inspect reconstructs the terminal from the durable outcome without re-entering
-// reconcileIntent. That reconstruction must still drop the lingering deferral so
-// the map does not leak an entry for the daemon's lifetime.
 func TestInspectClearsLeakedDeferralOnReconstructedTerminal(t *testing.T) {
 	ctx := context.Background()
 	outcomes := newStubExports()
@@ -2214,8 +2083,6 @@ func TestInspectClearsLeakedDeferralOnReconstructedTerminal(t *testing.T) {
 		ObservedBaseSHA: testBase.BaseSHA,
 	})
 
-	// The abandonment's outcome write landed (the slot is freed) even though its
-	// intent-file write failed, so a deferral still lingers.
 	if err := outcomes.RecordExecutionOutcome(ctx, domain.ExecutionOutcome{
 		InvocationID: in.InvocationID,
 		AdmissionID:  testStartSpec().AdmissionID,
@@ -2245,9 +2112,6 @@ func TestInspectClearsLeakedDeferralOnReconstructedTerminal(t *testing.T) {
 	}
 }
 
-// TestTransientExportRecoveryClearsBeforeGrace proves the grace only abandons a
-// persistent fault: a retryable import failure that clears before the grace
-// elapses completes normally with no failed outcome.
 func TestTransientExportRecoveryClearsBeforeGrace(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2291,13 +2155,10 @@ func TestTransientExportRecoveryClearsBeforeGrace(t *testing.T) {
 	notices := &recoveryStallRecorder{}
 	d.recoveryStall = notices.hook
 
-	// A first pass under the grace records the deferral and keeps running.
 	if insp, err := inspectRecovered(t, ctx, d, in.InvocationID); err != nil || insp.Status != exec.StatusRunning {
 		t.Fatalf("Inspect during transient failure = %#v, %v; want running", insp, err)
 	}
 
-	// Past the notice bound the raise fails; it is advisory, so recovery
-	// still reports running, and the next pass raises again.
 	now = now.Add(defaultRecoveryNoticeAfter)
 	notices.setFail(errors.New("store busy"))
 	for range 2 {
@@ -2310,8 +2171,6 @@ func TestTransientExportRecoveryClearsBeforeGrace(t *testing.T) {
 		t.Fatalf("notices past the bound = %+v, want a failed raise and its retry", calls)
 	}
 
-	// The fault clears while still under the grace; recovery now completes
-	// and resolves the notice.
 	now = now.Add(defaultRecoveryGrace / 2)
 	d.seeder = recoveryGitSeeder{repo: repo}
 	if insp, err := inspectRecovered(t, ctx, d, in.InvocationID); err != nil {
@@ -2334,10 +2193,6 @@ func TestTransientExportRecoveryClearsBeforeGrace(t *testing.T) {
 	}
 }
 
-// TestRunningRecoveryIsNeverTerminalizedByGrace keeps the grace out of the
-// running window: ward owns teardown recovery there (#385), so a phaseRunning
-// intent whose ward recovery keeps failing retryably is never turned into a
-// failed outcome by the grace, no matter how much time passes.
 func TestRunningRecoveryIsNeverTerminalizedByGrace(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2369,12 +2224,6 @@ func TestRunningRecoveryIsNeverTerminalizedByGrace(t *testing.T) {
 	}
 }
 
-// TestMissingReleasedContentConcludesAtOnce: a released export that lacks a
-// blob its manifest stores, or its manifest file, can never import, so
-// recovery concludes the stage failed instead of retrying it for the whole
-// grace (#3428). The export directory is retained and no stall notice is
-// raised. While the export record can't be read, the record and not the
-// directory decides, so recovery stays retryable until it answers.
 func TestMissingReleasedContentConcludesAtOnce(t *testing.T) {
 	t.Parallel()
 	for name, remove := range map[string]string{
@@ -2457,9 +2306,6 @@ func TestMissingReleasedContentConcludesAtOnce(t *testing.T) {
 	}
 }
 
-// TestMissingReleasedContentClass keeps an operating-system failure to open
-// a blob retryable: the importer wraps it in ErrMissingBlob too, and only a
-// file that is not there proves the export lacks it.
 func TestMissingReleasedContentClass(t *testing.T) {
 	t.Parallel()
 	_, readErr := readDigestedFile(filepath.Join(t.TempDir(), "absent"), domain.Digest("sha256:"+strings.Repeat("ab", 32)))

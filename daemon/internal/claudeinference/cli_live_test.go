@@ -19,14 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// This opt-in protocol probe uses no real credential or provider. It executes
-// the configured native CLI against a localhost synthetic Messages endpoint,
-// using the production argument/environment builders without exposing an
-// endpoint override in production configuration.
-//
-// It runs the launch once for each effort the baseline call adapter declares
-// it can send, harness_default (no --effort) included, so a passing run on a
-// build is the evidence an audit record for that adapter and build rests on.
 func TestPinnedClaudeCLIProtocol(t *testing.T) {
 	bin := os.Getenv("FREESIDE_JUDGMENT_CLI")
 	if bin == "" {
@@ -51,15 +43,8 @@ func TestPinnedClaudeCLIProtocol(t *testing.T) {
 
 const probeModel = "claude-sonnet-4-6"
 
-// liveSyntheticToken is no credential: the probe's provider is a local fake.
 const liveSyntheticToken inference.Secret = "synthetic-test-only"
 
-// probePinnedCLI runs one launch with the given native effort, "" for none,
-// and holds it to the audited contract: one request, to the model passed,
-// with no tools, the site's compute bound, thinking disabled, the task data
-// as the only input, and the effort passed as the request's effort. What a
-// launch with no --effort sends is the harness's own default and is logged,
-// not asserted.
 func probePinnedCLI(t *testing.T, driver *Driver, effort string) {
 	const model = probeModel
 	req := classifierRequest()
@@ -80,8 +65,6 @@ func probePinnedCLI(t *testing.T, driver *Driver, effort string) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls++
-		// The token reaches the CLI only on its descriptor, so a request
-		// carrying it proves the CLI read that descriptor.
 		if !strings.Contains(r.Header.Get("Authorization"), string(liveSyntheticToken)) {
 			t.Error("CLI request did not carry the token handed on its descriptor")
 		}
@@ -162,7 +145,6 @@ func probePinnedCLI(t *testing.T, driver *Driver, effort string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The child inherits its own copy of the read end at start.
 	defer func() { _ = token.Close() }()
 	cmd.Env = append(commandEnv(root, req, site), "ANTHROPIC_BASE_URL="+server.URL)
 	cmd.ExtraFiles = []*os.File{token}

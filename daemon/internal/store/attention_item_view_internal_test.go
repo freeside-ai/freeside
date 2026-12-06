@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindAttentionItemViews returns a store at head to the shape a daemon at
-// 0131 holds: no attention item views.
 func rewindAttentionItemViews(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindLaunchWaitKeepalive(t, ctx, db)
@@ -23,9 +21,6 @@ func rewindAttentionItemViews(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestAttentionItemViewsMigration: a daemon at 0131 migrates to a store with
-// an empty view table, since 0132 backfills nothing from earlier card_opened
-// events (issue #2930), and the table refuses an empty digest or time.
 func TestAttentionItemViewsMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -49,8 +49,6 @@ func janitorSchedule(t *testing.T) domain.Schedule {
 	return s
 }
 
-// Every permanent trusted-config kind passes the schedules table's kind
-// CHECK and reads back unchanged, image_upkeep included (#2332).
 func TestTrustedConfigScheduleKindsRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -136,7 +134,6 @@ func TestPutScheduleEnforcesTransitions(t *testing.T) {
 	schedule := deadlineSchedule(t)
 	putSchedule(t, s, schedule)
 
-	// Same-generation drift (a rewritten deadline) is refused as stale.
 	drifted := schedule
 	drifted.FireAt = schedulePtr(schedule.FireAt.Add(time.Hour))
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
@@ -146,7 +143,6 @@ func TestPutScheduleEnforcesTransitions(t *testing.T) {
 		t.Fatalf("drift = %v", err)
 	}
 
-	// Concluding is legal; rewriting the terminal row is immutable-conflict.
 	fired, err := schedule.Concluded(
 		domain.ScheduleFired, domain.ResolutionDeadlineElapsed, schedule.FireAt.Add(time.Minute))
 	if err != nil {
@@ -164,7 +160,6 @@ func TestPutScheduleEnforcesTransitions(t *testing.T) {
 		t.Fatalf("terminal rewrite = %v", err)
 	}
 
-	// A re-arm advances the generation and bumps the entity version.
 	reArmed, err := fired.ReArmed(fired.Subject,
 		schedulePtr(fired.FireAt.Add(2*time.Hour)), fired.FireAt.Add(time.Hour))
 	if err != nil {
@@ -213,11 +208,9 @@ func TestListDueSchedules(t *testing.T) {
 		return due
 	}
 
-	// Before either nominal instant, nothing is due.
 	if due := read(deadline.CreatedAt); len(due) != 0 {
 		t.Fatalf("early due = %+v", due)
 	}
-	// The janitor timer comes due first; the one-shot deadline joins later.
 	due := read(deadline.CreatedAt.Add(time.Minute))
 	if len(due) != 1 || due[0].Schedule.ID != janitor.ID ||
 		!due[0].NominalFireAt.Equal(janitor.CreatedAt.Add(30*time.Second)) {
@@ -228,7 +221,6 @@ func TestListDueSchedules(t *testing.T) {
 		t.Fatalf("both due = %+v", due)
 	}
 
-	// A stale-generation timer is not a due fire.
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.SetScheduleTimer(ctx, janitor.ID, janitor.Generation+1, janitor.CreatedAt)
 	}); err != nil {
@@ -239,7 +231,6 @@ func TestListDueSchedules(t *testing.T) {
 		t.Fatalf("stale timer due = %+v", due)
 	}
 
-	// A deleted timer silences the recurring schedule.
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.DeleteScheduleTimer(ctx, janitor.ID)
 	}); err != nil {
@@ -250,10 +241,6 @@ func TestListDueSchedules(t *testing.T) {
 	}
 }
 
-// TestListDueSchedulesJoinedReadMatchesDirect proves the joined recurring read
-// reconstructs the same schedule aggregate as a direct GetScheduleSnapshot of
-// the same row. Both flow through scanScheduleSnapshot, so the forwarding
-// scanner that feeds the join cannot drift from the single-row read.
 func TestListDueSchedulesJoinedReadMatchesDirect(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -325,7 +312,6 @@ func TestScheduleOccurrenceLifecycle(t *testing.T) {
 		if !created {
 			t.Error("first create reported no insert")
 		}
-		// Identity convergence: a crash-retried fire inserts nothing.
 		created, err = tx.CreatePendingScheduleOccurrence(ctx, occ)
 		if err != nil {
 			return err
@@ -351,8 +337,6 @@ func TestScheduleOccurrenceLifecycle(t *testing.T) {
 		t.Fatalf("pending = %+v", pending)
 	}
 
-	// Consumption is guarded on pending status: the first consume wins, a
-	// replay reports false, and the row leaves the redelivery scan.
 	consumedAt := schedule.FireAt.Add(2 * time.Second)
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		consumed, err := tx.ConsumeScheduleOccurrence(ctx,
@@ -397,9 +381,6 @@ func TestScheduleOccurrenceLifecycle(t *testing.T) {
 	}
 }
 
-// TestScheduleConsumptionAtomicity is the §5.16 transactional bullet at the
-// store boundary: a rolled-back consuming transaction leaves the occurrence
-// pending and the schedule armed, so the fire is redelivered.
 func TestScheduleConsumptionAtomicity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

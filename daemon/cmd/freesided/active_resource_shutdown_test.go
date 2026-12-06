@@ -16,11 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// idleActiveResourceReconciler is configured enough to complete a pass and
-// has nothing to reconcile, so every pass is an idle one. The observers
-// fail loudly rather than returning empty results: an empty store must
-// reach no observer at all, and a silent stub would hide it if one day it
-// did.
 func idleActiveResourceReconciler(t *testing.T) daemoncompose.ActiveResourceReconciler {
 	t.Helper()
 	return daemoncompose.ActiveResourceReconciler{
@@ -32,9 +27,6 @@ func idleActiveResourceReconciler(t *testing.T) daemoncompose.ActiveResourceReco
 	}
 }
 
-// runIdlePasses drives the real loop for many ticks at level, then cancels
-// and returns what it logged. It fails if the loop reports an error: a
-// canceled daemon is stopping, not failing.
 func runIdlePasses(t *testing.T, level string) []map[string]string {
 	t.Helper()
 	var out bytes.Buffer
@@ -47,7 +39,6 @@ func runIdlePasses(t *testing.T, level string) []map[string]string {
 	done := make(chan error, 1)
 	reconciler := idleActiveResourceReconciler(t)
 	go func() { done <- reconciler.Run(ctx, time.Millisecond, time.Millisecond, logger) }()
-	// Long enough for many ticks at a one-millisecond interval.
 	time.Sleep(150 * time.Millisecond)
 	cancel()
 	select {
@@ -62,26 +53,14 @@ func runIdlePasses(t *testing.T, level string) []map[string]string {
 	return logRecords(t, out.String())
 }
 
-// TestCancellationStopsTheReconcilerCleanly pins the stop semantics the
-// engine and scheduler loops already had. A pass interrupted mid-flight
-// returns its store's "context canceled", and returning that made the
-// daemon race a spurious failure into the channel it treats as fatal, so a
-// plain SIGTERM could exit non-zero and read to a supervisor as a crash.
 func TestCancellationStopsTheReconcilerCleanly(t *testing.T) {
 	t.Parallel()
-	// runIdlePasses fails the test if Run reports an error; a store read
-	// interrupted mid-pass is exactly what it cancels into.
 	records := runIdlePasses(t, defaultLogLevel)
 	if len(recordsWhere(records, "level", "ERROR")) != 0 {
 		t.Fatalf("a clean stop logged at error severity: %v", records)
 	}
 }
 
-// TestDefaultLevelEmitsNoPerPassRecords guards the flood: these loops tick
-// forever, so a record per idle pass is a log an operator stops reading,
-// which costs them the records that matter. It runs the real loop at both
-// levels, so what it asserts is this loop's behaviour rather than slog's
-// filtering.
 func TestDefaultLevelEmitsNoPerPassRecords(t *testing.T) {
 	t.Parallel()
 	quiet := runIdlePasses(t, defaultLogLevel)
@@ -90,8 +69,6 @@ func TestDefaultLevelEmitsNoPerPassRecords(t *testing.T) {
 			t.Fatalf("the default level emitted a per-pass record: %v", record)
 		}
 	}
-	// Start and stop are per-lifetime, not per-pass, so a handful is the
-	// whole budget however long the loop ran.
 	if len(quiet) > 4 {
 		t.Fatalf("got %d records at the default level over many passes, want only lifetime records: %v",
 			len(quiet), quiet)
@@ -147,12 +124,8 @@ func TestActiveResourceRunUsesOperatorActiveCadence(t *testing.T) {
 			}
 			done = nil
 		}
-		// Join before store cleanup even when an assertion ends the test early.
 		defer stop()
 
-		// Settle startup and the fixture's queued ready-item wake before measuring
-		// timer-driven passes. Wait ensures each pass has committed before assertions;
-		// the locked buffer synchronizes reads with later ticks' log writes.
 		synctest.Wait()
 		passCount := func() int {
 			return len(recordsWhere(logRecords(t, out.String()), "msg", "active resource pass complete"))
@@ -190,7 +163,6 @@ func TestActiveResourceRunUsesOperatorActiveCadence(t *testing.T) {
 			t.Fatalf("passes after merge tick = %d, want %d", completedPasses, baseline+4)
 		}
 
-		// Count passes directly: an unwanted idle pass need not add a pull fact.
 		synctest.Sleep(3 * operatorInterval)
 		if got := passCount(); got != completedPasses {
 			t.Fatalf("passes after cadence release = %d, want %d", got, completedPasses)

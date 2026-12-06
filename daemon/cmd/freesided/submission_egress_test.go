@@ -207,11 +207,6 @@ func TestRetainedMalformedEgressSubmissionDoesNotCreateWork(t *testing.T) {
 	}
 }
 
-// submissionEgressCases is one refusal per error kind and the accept path that
-// needs both keys: each entry point only has to show it runs the egress gate
-// and reports its refusal. The full matrix of profiles and sets is
-// TestSubmittedEgressPolicy in internal/engine/submission_egress_test.go, over
-// the domain parsers tested in internal/domain/registry_set_test.go.
 func submissionEgressCases() []submissionEgressCase {
 	return []submissionEgressCase{
 		{"unknown profile", map[string]string{domain.EgressProfilePolicyKey: "provider_unknown"}, domain.ErrInvalidEgressProfile, domain.EgressProfilePolicyKey},
@@ -286,8 +281,6 @@ func TestSubmitCommandEgressPolicy(t *testing.T) {
 			task, policy, publication := writeSubmissionInputs(t, root)
 			writeSubmissionEgressPolicy(t, policy, tc.values)
 			cfg := submitCommandConfig{DBPath: filepath.Join(root, "state.db"), SubmissionID: "egress", ProjectID: "proj-egress", TaskPath: task, PolicyPath: policy, WorkUnitPath: declaredWorkUnit(t), PublicationPath: publication}
-			// A refusal must leave no store, so only an accepted case starts
-			// from the template.
 			if tc.wantErr == nil {
 				seedTemplateStore(t, cfg.DBPath)
 			}
@@ -304,8 +297,6 @@ func TestSubmitCommandEgressPolicy(t *testing.T) {
 	}
 }
 
-// The apply request binds canonical policy bytes, digests, and derived identities
-// so a refused request exercises egress validation rather than a binding error.
 func egressApplyRequest(t *testing.T, values map[string]string) submitApplyRequest {
 	t.Helper()
 	keys := withSubmissionEgress(manualConfigFixture(t).Projects[0].PolicyKeys, values)
@@ -527,8 +518,6 @@ func preflightResolvedPolicy(t *testing.T, cfg preflightConfig) domain.ResolvedP
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The callers declare smallestWorkUnit, whose bytes are already the
-	// canonical form the declaration's digest is taken over.
 	workUnit, err := readSubmissionFile(cfg.WorkUnitPath)
 	if err != nil {
 		t.Fatal(err)

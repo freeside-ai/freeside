@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// rewindRunHoldSpans returns a store at head to the shape a daemon at 0144
-// holds: no hold history.
 func rewindRunHoldSpans(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	for _, statement := range []string{
@@ -34,9 +32,6 @@ func countRunHoldSpans(t *testing.T, s *Store) int {
 	return n
 }
 
-// TestRunHoldSpanSkipsUnusableCurrentRow: the stored current hold is display
-// state, so a row that can't make a valid span ends as it would without the
-// history, with no span and no error, whichever way the hold ends.
 func TestRunHoldSpanSkipsUnusableCurrentRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -48,9 +43,6 @@ func TestRunHoldSpanSkipsUnusableCurrentRow(t *testing.T) {
 		"unparsable last instant":  {drain, at, "not-a-time"},
 		"retired reason":           {"retired_reason", at, at},
 	}
-	// Each end names the reason the current row holds afterwards; "" is no
-	// row. The two cause-scoped clears can't name a retired reason, so they
-	// leave that row as it stands.
 	leftUnlessDrain := func(row currentRow) string {
 		if row.reason == drain {
 			return ""
@@ -115,8 +107,6 @@ func TestRunHoldSpanSkipsUnusableCurrentRow(t *testing.T) {
 	}
 }
 
-// TestRunHoldSpanReadsFailOnInvalidRow: a stored span that doesn't validate
-// fails both list reads.
 func TestRunHoldSpanReadsFailOnInvalidRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -161,8 +151,6 @@ func TestRunHoldSpanReadsFailOnInvalidRow(t *testing.T) {
 	}
 }
 
-// TestRunHoldSpanRoundTripsEveryReason: the reason column has no CHECK list,
-// so every member of the vocabulary must round-trip through the table.
 func TestRunHoldSpanRoundTripsEveryReason(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

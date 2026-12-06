@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// codexProbeAuthStore writes a live Codex auth.json, whose access token
-// outlives the probe floor at the rig's clock, under a fresh private root.
 func codexProbeAuthStore(t *testing.T, r *credentialReadRig) (root, path string) {
 	t.Helper()
 	root = t.TempDir()
@@ -52,14 +50,11 @@ func TestCodexProbeCredentialReaderReadsTheCurrentStoreUnderAHold(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The credential carries this store's access token: output echoing it is
-	// refused. The ward's own tests pin the refresh-token strip.
 	if _, err := ward.DecodeCodexModelReport(ward.LineupProbeOutput{
 		Stdout: []byte(codexTestJWT(r.clock.Add(2 * time.Hour))),
 	}, credential); !errors.Is(err, ward.ErrModelReportCarriesCredential) {
 		t.Fatalf("output echoing the store's access token: err = %v", err)
 	}
-	// The hold was released: a mutation can start right after the read.
 	if _, err := r.adapters.Leaser.Acquire(ctx, "codex-main", "mutator", r.clock, r.clock.Add(time.Minute)); err != nil {
 		t.Fatalf("a mutation cannot start after the read, so the hold was not released: %v", err)
 	}
@@ -120,8 +115,6 @@ func TestCodexProbeCredentialReaderRefuses(t *testing.T) {
 		root, path := codexProbeAuthStore(t, r)
 		enrollment := r.enrollCodex("codex-main", path, probeDigest("store"))
 		reader := codexProbeReader(r, root)
-		// Each reading of the clock is 20 seconds after the last, so the
-		// check after the store read falls past the 30-second hold.
 		at := r.clock
 		reader.Now = func() time.Time {
 			at = at.Add(20 * time.Second)

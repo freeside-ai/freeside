@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// recordBudget records the instance's memory budget as
-// freesided set-memory-budget does.
 func recordBudget(t *testing.T, st *store.Store, budgetMiB int) {
 	t.Helper()
 	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
@@ -38,8 +36,6 @@ func launchWaiting(t *testing.T, st *store.Store, id domain.InvocationID) bool {
 	return waiting
 }
 
-// fillMemory reserves memoryMiB for another launch of runID, so the next
-// launch that needs more than what is left waits.
 func fillMemory(t *testing.T, st *store.Store, runID domain.RunID, budgetMiB, memoryMiB int, at time.Time) {
 	t.Helper()
 	holder := domain.LaunchReservation{
@@ -52,7 +48,6 @@ func fillMemory(t *testing.T, st *store.Store, runID domain.RunID, budgetMiB, me
 	}
 }
 
-// memoryNotice returns the run's first launch memory notice.
 func memoryNotice(t *testing.T, st *store.Store, runID domain.RunID) (domain.AttentionItem, bool) {
 	t.Helper()
 	item, found, err := readProductionQuarantineItem(t.Context(), st,
@@ -73,12 +68,6 @@ func scriptSpecification(t *testing.T, driver *fake.StageDriver, id domain.Invoc
 	}
 }
 
-// TestLoweredBudgetRefusesAWaitingDispatchForGood: a dispatch waiting for
-// memory whose reservation a recorded budget no longer covers gets its notice
-// at the next pass, with no restart, and leaves its hold and the memory
-// order, so it holds back no launch behind it. A budget raised to fit it
-// beside the memory held puts it back to waiting and retires the notice; one
-// raised further admits it.
 func TestLoweredBudgetRefusesAWaitingDispatchForGood(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -119,8 +108,6 @@ func TestLoweredBudgetRefusesAWaitingDispatchForGood(t *testing.T) {
 		t.Fatal("the refused dispatch started")
 	}
 
-	// The same wait as the first pass, inside the hold's refresh interval:
-	// the hold the notice cleared must not pace it away.
 	recordBudget(t, f.store, 3072)
 	if _, err := engine.Reconcile(ctx); err != nil {
 		t.Fatal(err)
@@ -142,9 +129,6 @@ func TestLoweredBudgetRefusesAWaitingDispatchForGood(t *testing.T) {
 	}
 }
 
-// TestRaisedBudgetAdmitsAWaitingDispatch: a dispatch waiting for memory starts
-// at the next pass once a recorded budget fits it beside the memory already
-// held, and leaves its hold and the order.
 func TestRaisedBudgetAdmitsAWaitingDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -179,10 +163,6 @@ func TestRaisedBudgetAdmitsAWaitingDispatch(t *testing.T) {
 	}
 }
 
-// TestLoweredBudgetKeepsARunningDispatch: a budget lowered below a running
-// execution's reservation revokes nothing. The running launch raises no
-// notice, its replayed admission still passes the gate, and its memory still
-// counts, so the next launch waits until it frees.
 func TestLoweredBudgetKeepsARunningDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -191,8 +171,6 @@ func TestLoweredBudgetKeepsARunningDispatch(t *testing.T) {
 	driver := f.newDriver(t)
 	runID := domain.RunID("specification-run")
 	id := specificationInvocationID(runID, 1)
-	// Pending inspects keep the invocation running, holding its slot and its
-	// reservation, across the passes below.
 	scriptSpecification(t, driver, id, 100)
 	f.submit(t)
 	engine := f.newEngine(t, driver)
@@ -210,7 +188,6 @@ func TestLoweredBudgetKeepsARunningDispatch(t *testing.T) {
 	if _, found := memoryNotice(t, f.store, runID); found {
 		t.Fatal("the lowered budget raised a notice on running work")
 	}
-	// The gate a dispatch replayed after a crash runs (dispatchAdmittedIntent).
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		stored, found, err := tx.LookupExecutionAdmission(ctx, id)
 		if err != nil || !found {
@@ -242,10 +219,6 @@ func TestLoweredBudgetKeepsARunningDispatch(t *testing.T) {
 	}
 }
 
-// TestRecordedBudgetBoundsAnUnbudgetedInstance: an instance started with no
-// budget, as a fake composition may, reserves under one recorded while it
-// runs, from the next pass, with no per-VM overhead: a budget of exactly the
-// launch's size admits it.
 func TestRecordedBudgetBoundsAnUnbudgetedInstance(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -275,11 +248,6 @@ func TestRecordedBudgetBoundsAnUnbudgetedInstance(t *testing.T) {
 	}
 }
 
-// TestLoweredBudgetRefusesAWaitingVerificationForGood: a verification job
-// waiting for memory that a lowered budget can no longer fit raises its
-// notice, leaving its hold and the order. A budget it fits beside the memory
-// held puts it back to waiting and retires the notice; one raised further
-// reserves it.
 func TestLoweredBudgetRefusesAWaitingVerificationForGood(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -344,11 +312,6 @@ func TestLoweredBudgetRefusesAWaitingVerificationForGood(t *testing.T) {
 	}
 }
 
-// TestLoweredBudgetRefusesAWaitingReviewForGood: a review waiting for memory
-// that a lowered budget can no longer fit is refused for good, and the
-// notice takes it out of its hold and the order. A budget it fits beside the
-// memory held puts it back to waiting and retires the notice; one raised
-// further admits it.
 func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -385,7 +348,6 @@ func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
 	if !launchMemoryRefusal(err) || reviewCapacityRefusal(err) {
 		t.Fatalf("admission under the lowered budget = %v, want a refusal for good", err)
 	}
-	// reconcileReviewGate's handling of a refusal for good.
 	if err := noticeLaunchMemoryRefusal(ctx, f.store, f.signet, &w.holdPace, runID, id, run.ProjectID, err); err != nil {
 		t.Fatal(err)
 	}
@@ -399,8 +361,6 @@ func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
 		t.Fatal("the lowered budget raised no notice")
 	}
 
-	// The same wait as before, inside the hold's refresh interval: the hold
-	// the notice cleared must not pace it away.
 	recordBudget(t, f.store, budget)
 	_, err = w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
 	if !errors.Is(err, domain.ErrMachineCapacity) {

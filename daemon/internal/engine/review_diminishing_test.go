@@ -65,8 +65,6 @@ func TestEvaluateReviewConvergencePolicy(t *testing.T) {
 		}
 	})
 
-	// The configuration digest does not cover the reviewer, so these hold it
-	// fixed and move only the admitted agent.
 	t.Run("reviewer switch resets streak", func(t *testing.T) {
 		state := convergenceFixture(t, []domain.Digest{firstConfig, firstConfig, firstConfig})
 		admitConvergenceRounds(&state, "a", "a", "b")
@@ -211,8 +209,6 @@ func convergenceFixture(t *testing.T, configurations []domain.Digest) store.Revi
 			Location: &domain.FindingLocation{Path: "daemon/a.go", StartLine: round, EndLine: round},
 			Message:  "recurring finding", RawText: "recurring finding", CreatedAt: at,
 		}
-		// Every round shares one reviewer agent until admitConvergenceRounds
-		// names another.
 		records[index] = domain.ReviewRecord{
 			RunID: "run-convergence", Round: round, ConfigurationDigest: configuration,
 			Admission: fake.RecordAdmission(domain.RoleReviewer, "run-convergence", ""),
@@ -243,10 +239,6 @@ func convergenceFixture(t *testing.T, configurations []domain.Digest) store.Revi
 	}
 }
 
-// admitConvergenceRounds names the reviewer agent of each fixture round in
-// order: a letter fills that round's admitted agent digest. A round whose
-// reviewer differs from the round before it opens a segment, so its finding is
-// new there, as convergenceFixture records for a configuration change.
 func admitConvergenceRounds(state *store.ReviewConvergenceState, agents ...string) {
 	var previous string
 	for index, agent := range agents {
@@ -261,9 +253,6 @@ func admitConvergenceRounds(state *store.ReviewConvergenceState, agents ...strin
 	}
 }
 
-// growthFixture is convergenceFixture with one reviewer configuration, medium
-// findings, and a cumulative net that grows by 100 lines each round. The
-// low-value streak is set out of reach so only the growth rule can stop.
 func growthFixture(t *testing.T, configurations []domain.Digest, growthStreak int) store.ReviewConvergenceState {
 	t.Helper()
 	state := convergenceFixture(t, configurations)
@@ -379,8 +368,6 @@ func TestEvaluateReviewConvergenceGrowthWithoutBlockers(t *testing.T) {
 			configurations: []domain.Digest{first, first, second}, growthStreak: 2,
 		},
 		{
-			// The round being counted must sit inside the window; the round
-			// it is compared with may sit before the segment start.
 			name:           "segment's first round compares with the round before it",
 			configurations: []domain.Digest{first, second, second}, growthStreak: 2,
 			want: domain.ReviewDiminishingGrowthWithoutBlockers,

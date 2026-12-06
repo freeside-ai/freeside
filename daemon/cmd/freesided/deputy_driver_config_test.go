@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 )
 
-// deputySettingsFixtureWithEveryOption is the fixture with every optional
-// key set, so the pinned configuration covers each mapping.
 func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
 	t.Helper()
 	settings := deputySettingsFixture(t)
@@ -36,13 +34,8 @@ func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
 	return settings
 }
 
-// deputyAgentBaseFixture is the every-option fixture's images.agent_base.
 const deputyAgentBaseFixture = "registry.local/agent-claude@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-// TestDeputyClaudeDriverConfigForTheFixture pins the configuration the
-// deputy composes from its settings file, so composing it through the
-// shared run settings (#2082) changes nothing the deputy runs with beyond
-// the project fields readiness reads (#3205).
 func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 	t.Parallel()
 	image := func(name string) string { return "registry.local/" + name + "@sha256:" + strings.Repeat("a", 64) }
@@ -59,9 +52,7 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 		VendorInstructions:             "/prompts/CLAUDE.md",
 		Repo:                           "acme/widgets", RepositoryID: 42, BaseRef: "main",
 		AgentTreeCheckout: "/src/freeside", AgentTreeCommit: strings.Repeat("d", 40),
-		AllowedPaths: []string{"src/**"},
-		// The project and approved recipe name what the readiness
-		// evaluator checks (#3205).
+		AllowedPaths:   []string{"src/**"},
 		ProjectID:      "project-widgets",
 		ApprovedRecipe: domain.Digest("sha256:" + strings.Repeat("b", 64)),
 		RunConformance: true,
@@ -70,9 +61,7 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 		ReviewImage:   image("review"), ReviewInputRoot: "/review", ReviewAuthMode: "subscription",
 		ReviewAuthSnapshot: "/review/auth.json", ReviewInstructions: "/review/AGENTS.md",
 		ReviewWorkspaceSizeMB: 8192,
-		// The deputy's settings file has no image_builds section, so it
-		// builds one project image at a time (#3210).
-		ImageBuildLimit: 1,
+		ImageBuildLimit:       1,
 	}
 	everyOption := base
 	everyOption.Judgments = daemoncompose.JudgmentConfig{
@@ -82,14 +71,11 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 	everyOption.Rebuild = projectimage.BuildInputs{BaseBuildRef: "base:local", DNS: []string{"1.1.1.1"}}
 	everyOption.AgentBaseImage = deputyAgentBaseFixture
 	everyOption.HandBackLabel = "needs-rework"
-	// The project's writer class reaches admission (#3472).
 	everyOption.WriterClass = new(domain.BackendFreshVMReadOnlyVolumeHandoff)
 	everyOption.HostVerification = daemoncompose.MacverifyExecutorConfig{
 		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
 		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2", PortBase: macverify.DefaultPortBase, ListenPort: 7340,
 	}
-	// The file's cordon composes one with the flags' default durations, and
-	// its launcher socket reaches named hosts on this build (#3850).
 	everyOption.Cordon = daemoncompose.CordonBackendConfig{
 		AgentCLI: "/opt/claude/bin/claude", AgentCLISHA256: strings.Repeat("c", 64),
 		Projects: "/Users/run/projects", ProtectedRoots: []string{"/prod"},

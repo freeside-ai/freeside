@@ -28,10 +28,6 @@ func storeRevision(t *testing.T, st *store.Store) int64 {
 	return revision
 }
 
-// TestReconcileWorkUnitCompletionMilestones (#1134): a completion recorded
-// without its milestone (a pre-0066 store) gains exactly one at the record's
-// instant on start-up; a store already carrying it is a no-op that bumps no
-// sync revision.
 func TestReconcileWorkUnitCompletionMilestones(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -92,10 +88,6 @@ func TestReconcileWorkUnitCompletionMilestones(t *testing.T) {
 	}
 }
 
-// TestReconcileWorkUnitCompletionMilestonesSkipsWithoutStandingReady: a
-// completion whose run recorded a definitive block after its ready is not
-// mirrored, because the sync boundary would refuse the milestone and an
-// append-only milestone it refuses would exclude the run for good.
 func TestReconcileWorkUnitCompletionMilestonesSkipsWithoutStandingReady(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -31,8 +31,6 @@ import (
 
 var deputyTestNow = func() time.Time { return time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC) }
 
-// deputyLeaseFixture is a canonical deputy root with its own lease root, so
-// a test never touches the host's production lease.
 func deputyLeaseFixture(t *testing.T) (deputyHost, deputyPaths, loadedDeputySettings) {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -75,9 +73,6 @@ func TestAcquireDeputyLeaseRefusesLiveHolder(t *testing.T) {
 	}
 }
 
-// TestAcquireDeputyLeaseLeavesProdFreeToStart pins #2080: the deputy holds
-// no lock of prod's, so prod can start, driverless, while the lease is held.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestAcquireDeputyLeaseLeavesProdFreeToStart(t *testing.T) {
 	host, paths, settings := deputyLeaseFixture(t)
@@ -114,7 +109,6 @@ func TestAcquireDeputyLeaseRecoversItsOwnStaleLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Abandon keeps the manifests and drops the locks: a dead deputy.
 	if err := prior.Abandon(); err != nil {
 		t.Fatal(err)
 	}
@@ -131,10 +125,6 @@ func TestAcquireDeputyLeaseRecoversItsOwnStaleLease(t *testing.T) {
 	}
 }
 
-// TestAcquireDeputyLeaseMigratesItsOwnRootsReviewJournal pins #2201: the
-// deputy recovers its own root's review journal through the migrated schema,
-// because its start migrates that database anyway.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestAcquireDeputyLeaseMigratesItsOwnRootsReviewJournal(t *testing.T) {
 	host, paths, settings := deputyLeaseFixture(t)
@@ -270,10 +260,6 @@ func TestDeputyPreflightCardNamesFailedChecksAndClearsOnPass(t *testing.T) {
 	}
 }
 
-// TestDeputyRunEndAbandonsOnlyAFailedDriverRun pins the decision the
-// deferred lease release reads: only a run that served with a driver can
-// have interrupted a task run, so only its failed end abandons the lease
-// and makes the next start file the interrupted card.
 func TestDeputyRunEndAbandonsOnlyAFailedDriverRun(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -333,9 +319,6 @@ func TestRecordDeputyIdentitiesRecordsOnceAndRefusesDrift(t *testing.T) {
 	}
 }
 
-// secondWriterDeputySettings is the daemon settings fixture with a second
-// writer subscription on its own volume and a Codex reviewer whose store is
-// a real file, so auth adopt can enroll every identity.
 func secondWriterDeputySettings(t *testing.T) loadedDeputySettings {
 	t.Helper()
 	settings := deputyDaemonSettingsFixture(t)
@@ -367,12 +350,6 @@ func secondWriterDeputySettings(t *testing.T) loadedDeputySettings {
 	return settings
 }
 
-// TestDeputyStartAdoptsASecondWriterOverItsExistingVolume pins #2653's
-// fresh-root start: both writer identities are recorded on their own
-// usage pools over volumes the start only observes, auth adopt enrolls
-// both, the committed patch matches, and auth list shows both enrollments
-// at generation 1.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyStartAdoptsASecondWriterOverItsExistingVolume(t *testing.T) {
 	ctx := t.Context()
@@ -401,7 +378,6 @@ func TestDeputyStartAdoptsASecondWriterOverItsExistingVolume(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The start before the tree is committed emits the patch and refuses.
 	if result, ok := adoptDeputyAgentTree(ctx, host, paths, settings); ok ||
 		!strings.Contains(result.Remediation, "is not the tree auth adopt emitted") {
 		log, _ := os.ReadFile(paths.AdoptLog)
@@ -442,13 +418,6 @@ func TestDeputyStartAdoptsASecondWriterOverItsExistingVolume(t *testing.T) {
 	}
 }
 
-// TestDeputyStartAdoptsAReviewerEnrolledBeforeTheFirstStart pins #3438's
-// fresh-root order. A start with no Codex store refuses and names
-// enroll-codex; enroll-codex then runs on the root's database with -project
-// set to repository.project and no -approved-recipe, and leaves no hold. The
-// start after it records the reviewer over the enrolled store, auth adopt
-// enrolls it, and the agent_selection resolution names it as the reviewer.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyStartAdoptsAReviewerEnrolledBeforeTheFirstStart(t *testing.T) {
 	ctx := t.Context()
@@ -551,13 +520,6 @@ func TestDeputyStartAdoptsAReviewerEnrolledBeforeTheFirstStart(t *testing.T) {
 	}
 }
 
-// TestDeputyStartRunsAClaudeReviewerOnTheWriterIdentity pins #3173: a
-// Claude reviewer on the writer's identity starts on a fresh root. The start
-// records the writer identity alone and refuses nothing as stray, auth adopt
-// writes the reviewer line on the writer's claude_code enrollment, and the
-// preflight resolves that line to the writer identity and passes
-// claude_review_credentials.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyStartRunsAClaudeReviewerOnTheWriterIdentity(t *testing.T) {
 	ctx := t.Context()
@@ -604,7 +566,6 @@ func TestDeputyStartRunsAClaudeReviewerOnTheWriterIdentity(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The start before the tree is committed emits the patch and refuses.
 	if result, ok := adoptDeputyAgentTree(ctx, host, paths, settings); ok ||
 		!strings.Contains(result.Remediation, "is not the tree auth adopt emitted") {
 		log, _ := os.ReadFile(paths.AdoptLog)
@@ -614,7 +575,6 @@ func TestDeputyStartRunsAClaudeReviewerOnTheWriterIdentity(t *testing.T) {
 	deputyTestGit(t, checkout, "add", ".")
 	deputyTestGit(t, checkout, "commit", "-q", "-m", "agent tree")
 	settings.AgentTree.Commit = deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	// The restart finds the enrolled writer and no stray Claude identity.
 	if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
 		return recordDeputyIdentities(ctx, st, settings, deputyTestNow)
 	}); err != nil {
@@ -659,8 +619,6 @@ func TestDeputyStartRunsAClaudeReviewerOnTheWriterIdentity(t *testing.T) {
 	}
 	defer func() { _ = lease.Close() }()
 	cfg := deputyPreflightConfig(settings, paths, lease, nil)
-	// composePreflight takes the database from the lease and the agents from
-	// the lineup it resolves.
 	cfg.DBPath, cfg.Agents = paths.DB, agents
 	inspection := (productionPreflightEnvironment{}).InspectDatabase(ctx, cfg, domain.Digest("sha256:"+strings.Repeat("8", 64)))
 	if inspection.OpenError != nil || inspection.ReviewCredentialError != nil {
@@ -674,10 +632,6 @@ func TestDeputyStartRunsAClaudeReviewerOnTheWriterIdentity(t *testing.T) {
 	}
 }
 
-// The deputy passes the second writer's identity and volume to preflight,
-// so a deputy start runs second_claude_credentials; without one it passes
-// neither.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyPreflightConfigCarriesTheSecondWriter(t *testing.T) {
 	host, paths, leaseSettings := deputyLeaseFixture(t)
@@ -698,9 +652,6 @@ func TestDeputyPreflightConfigCarriesTheSecondWriter(t *testing.T) {
 	}
 }
 
-// The deputy's preflight and daemon open the store with approved_recipe and
-// every retained recipe, as withDeputyStore does (#3556).
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyConfigsApproveTheRetainedRecipes(t *testing.T) {
 	host, paths, settings := deputyLeaseFixture(t)
@@ -722,8 +673,6 @@ func TestDeputyConfigsApproveTheRetainedRecipes(t *testing.T) {
 	}
 }
 
-// withDeputyTestStore runs fn on the store at dbPath and closes it, so a
-// later in-process command opens the database alone.
 func withDeputyTestStore(ctx context.Context, dbPath string, fn func(*store.Store) error) error {
 	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{})
 	if err != nil {
@@ -733,11 +682,6 @@ func withDeputyTestStore(ctx context.Context, dbPath string, fn func(*store.Stor
 	return fn(st)
 }
 
-// TestRecordDeputyIdentitiesRefusesAStrayClaudeIdentity pins #2653's
-// refusal: an enabled Claude identity on a volume that the settings name
-// as neither writer nor the reviewer refuses the start, by name, whether
-// the second writer changed or was dropped or the first writer changed. A
-// Claude reviewer the settings name is not stray.
 func TestRecordDeputyIdentitiesRefusesAStrayClaudeIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -883,14 +827,11 @@ func TestDeputyDaemonConfigRunsAgentsOnlyAfterAPassingCheck(t *testing.T) {
 		!reflect.DeepEqual(enabled.HostVerification, daemoncompose.MacverifyExecutorConfig{}) {
 		t.Fatalf("passing check: %+v", enabled)
 	}
-	// Exercise the configured judgment fields too: only the launch's digest
-	// differs between the prospective and enabled driver configurations.
 	settings.Judgment.ClaudeBin = "/bin/claude"
 	settings.Judgment.ClaudeSHA256 = strings.Repeat("e", 64)
 	settings.Judgment.Model = "claude-opus"
 	settings.Judgment.Effort = domain.EffortMedium
 	settings.Judgment.PublicationAuthorPrompt = "/prompts/author.md"
-	// And a configured executor, so the comparison covers HostVerification.
 	settings.MacosVerification = &deputyMacverify{
 		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot1", "fvslot2"},
 		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
@@ -918,8 +859,6 @@ func deputyDaemonSettingsFixture(t *testing.T) loadedDeputySettings {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The map fixture configures no cordon or launcher, so it names the
-	// warded class to pass checkDeputyWriterBackend.
 	settings.Repository.WriterClass = domain.BackendFreshVMReadOnlyVolumeHandoff
 	prompts, _ := promptPackagesFixture(t)
 	settings.Prompts.PromptPackage = prompts.PromptPackageFile
@@ -1168,10 +1107,6 @@ func TestRunDeputyRefusesBeforeTheLease(t *testing.T) {
 	}
 }
 
-// TestAdoptDeputyAgentTreeNamesAMissingExporter pins #2309: an exporter
-// image the local container store no longer holds fails exporter_image,
-// naming the reference and the reseed, before auth adopt runs against it.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestAdoptDeputyAgentTreeNamesAMissingExporter(t *testing.T) {
 	host, paths, _ := deputyLeaseFixture(t)
@@ -1183,7 +1118,6 @@ func TestAdoptDeputyAgentTreeNamesAMissingExporter(t *testing.T) {
 		}
 		return errors.New("inspect image " + ref + ": exit status 1\nError: image not found: " + ref)
 	}
-	// An earlier start's patch is cleared even though adopt does not run.
 	if err := os.WriteFile(paths.Patch, []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1232,10 +1166,6 @@ func TestPublishCompositionEvidenceIsNoClobber(t *testing.T) {
 	}
 }
 
-// TestReleaseDeputyLeaseProvesTheRigClear binds runtime
-// resources the way the in-process driver does, then ends the lease three
-// ways: clean with the resources gone, clean with one left, and unclean.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestReleaseDeputyLeaseProvesTheRigClear(t *testing.T) {
 	cases := map[string]struct {
@@ -1248,7 +1178,6 @@ func TestReleaseDeputyLeaseProvesTheRigClear(t *testing.T) {
 		"clean end, a volume remains": {clean: true, leftVolume: true, wantStale: true, wantErr: "left the rig lease"},
 		"unclean end":                 {clean: false, wantStale: true},
 	}
-	// Names in the owned namespace the lease manifest accepts.
 	writer := "freeside-handoff-c" + strings.Repeat("a", 31) + "-agent"
 	workspace := "freeside-handoff-c" + strings.Repeat("a", 31) + "-ws"
 	for name, tc := range cases {
@@ -1276,7 +1205,7 @@ func TestReleaseDeputyLeaseProvesTheRigClear(t *testing.T) {
 				}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
-			cancel() // the run's context is gone by the time the lease ends
+			cancel()
 			err = releaseDeputyLease(ctx, rig, paths, lease, tc.clean)
 			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Fatalf("release: %v, want error %q", err, tc.wantErr)
@@ -1308,9 +1237,6 @@ func TestReleaseDeputyLeaseProvesTheRigClear(t *testing.T) {
 	}
 }
 
-// TestWatchDeputyReadinessWaitsForTheGate pins #3969: the ready line waits
-// for the project readiness gate to admit new work. Until then the watch
-// logs each distinct refusal once, and it ends at the ready line.
 func TestWatchDeputyReadinessWaitsForTheGate(t *testing.T) {
 	t.Parallel()
 	const db = "/root/daemon/freeside.db"
@@ -1343,7 +1269,6 @@ func TestWatchDeputyReadinessWaitsForTheGate(t *testing.T) {
 			if calls != len(answers) {
 				t.Fatalf("gate read %d times, want %d", calls, len(answers))
 			}
-			// The first read is immediate and each later one waits a tick.
 			if elapsed := time.Since(start); elapsed != 4*time.Second {
 				t.Fatalf("watch took %s, want 4 polls of 1s", elapsed)
 			}
@@ -1379,9 +1304,6 @@ func TestWatchDeputyReadinessWaitsForTheGate(t *testing.T) {
 	})
 }
 
-// TestReportDeputyPairingNamesTheCommand: once the deputy serves, stderr
-// names the startup code's expiry and the exact pairing-code command for
-// its state directory.
 func TestReportDeputyPairingNamesTheCommand(t *testing.T) {
 	t.Parallel()
 	executable, err := os.Executable()

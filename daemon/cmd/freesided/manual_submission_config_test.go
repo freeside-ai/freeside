@@ -369,7 +369,6 @@ func TestManualSubmissionHTTPRestartAndReplay(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A separately configured label project cannot become a manual fallback.
 	start("", []daemoncompose.IntakeInitiator{{ProjectID: "label-only", PolicyKeys: cfg.Projects[0].PolicyKeys, CommitAuthor: cfg.Projects[0].CommitAuthor}})
 	reused(submit("first", "project-client", "# New client task", "First name", http.StatusOK))
 	submit("fourth", "project-client", "# New client task", "First name", http.StatusNotFound)
@@ -398,9 +397,6 @@ func TestManualSubmissionConfigRefusesAnUnresolvableLaunchSize(t *testing.T) {
 	}
 }
 
-// TestManualSubmissionConfigRefusesASizeThatCanNeverFitTheBudget: under a
-// budget, a project policy no launch could ever run under refuses the start,
-// naming the size, the overhead, and the budget.
 func TestManualSubmissionConfigRefusesASizeThatCanNeverFitTheBudget(t *testing.T) {
 	t.Parallel()
 	cfg := manualConfigFixture(t)
@@ -424,9 +420,6 @@ func TestManualSubmissionConfigRefusesASizeThatCanNeverFitTheBudget(t *testing.T
 	}
 }
 
-// TestManualSubmissionConfigDropsWorkflowPaneKeys: a key the Workflow settings
-// pane owns resolves from the store's layers, so a file that still sets one
-// loads without it and the start warns, naming the project, key, and value.
 func TestManualSubmissionConfigDropsWorkflowPaneKeys(t *testing.T) {
 	t.Parallel()
 	cfg := manualConfigFixture(t)

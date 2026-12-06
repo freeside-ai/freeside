@@ -30,9 +30,6 @@ func externalTestMaintainer() domain.ExternalReviewer {
 	}
 }
 
-// activateExternalTestProfile records and activates a trust profile for the
-// bound repository whose allowlist is reviewers. The digest differs by
-// allowlist, so a test can activate one profile after another.
 func activateExternalTestProfile(
 	t *testing.T, st *store.Store, at time.Time, reviewers ...domain.ExternalReviewer,
 ) domain.AutomationTrustProfile {
@@ -63,9 +60,6 @@ func activateExternalTestProfile(
 	return profile
 }
 
-// externalReentryActivity is two inline comments by the maintainer on the
-// published head, the second a minute after the first, and one by a bot no
-// test lists.
 func externalReentryActivity() publish.PullReviewObservation {
 	comment := func(id, author int64, login, body string, at time.Time) publish.PullReviewComment {
 		return publish.PullReviewComment{
@@ -83,8 +77,6 @@ func externalReentryActivity() publish.PullReviewObservation {
 	}}
 }
 
-// externalReentryReconciler reconciles the open pull request reentryReadyItem
-// binds, at its bound head, with review observing its activity.
 func externalReentryReconciler(st *store.Store, review NativeReviewObserver) ActiveResourceReconciler {
 	return ActiveResourceReconciler{
 		Store: st,
@@ -107,8 +99,6 @@ func reconcileClean(t *testing.T, reconciler *ActiveResourceReconciler, step str
 	}
 }
 
-// externalFindingByThread returns the finding the fixture's activity builds
-// for one thread under the binding of reentryReadyItem's run.
 func externalFindingByThread(t *testing.T, runID domain.RunID, thread string) domain.Finding {
 	t.Helper()
 	built, skipped := buildExternalFindings(externalReentryActivity(), domain.ReadyItemPRBinding{
@@ -174,8 +164,6 @@ func assertExternalReviewStarted(
 	}
 }
 
-// assertNoExternalReview proves a pass that starts nothing leaves the ready
-// item exactly as it was.
 func assertNoExternalReview(t *testing.T, st *store.Store, item domain.AttentionItem) {
 	t.Helper()
 	if got := readActiveItem(t, st, item.ID); got.Status != domain.StatusOpen || got.ItemVersion != item.ItemVersion {
@@ -189,12 +177,6 @@ func assertNoExternalReview(t *testing.T, st *store.Store, item domain.Attention
 	}
 }
 
-// TestActiveResourceStartsExternalReviewCycle proves an admitted reviewer's
-// finding on the published head supersedes the ready item with no
-// invalidation, seals an external review authority naming the earliest
-// admitted finding and the profile that admitted it, queues the cycle's task,
-// and concludes the item's watches. Two findings on one head start one cycle,
-// and a later pass starts no second one (issue #524, decision 5).
 func TestActiveResourceStartsExternalReviewCycle(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -215,10 +197,6 @@ func TestActiveResourceStartsExternalReviewCycle(t *testing.T) {
 	}
 }
 
-// TestActiveResourceExternalReviewStartsNothing proves each condition under
-// which no cycle may start leaves the ready item open at its version with its
-// watches armed, seals nothing, queues nothing, and costs no write: a second
-// pass over the same state leaves the client-visible revision alone.
 func TestActiveResourceExternalReviewStartsNothing(t *testing.T) {
 	t.Parallel()
 	before := activeResourceTestTime.Add(-time.Hour)
@@ -321,10 +299,6 @@ func TestActiveResourceExternalReviewStartsNothing(t *testing.T) {
 	}
 }
 
-// TestActiveResourceExternalReviewStartsAfterListing proves the trigger reads
-// stored findings, not the pass's fetch: activity stored while its reviewer
-// was unlisted starts a cycle on the first pass after the owner lists them,
-// though the forge then answers "not modified".
 func TestActiveResourceExternalReviewStartsAfterListing(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -349,11 +323,6 @@ func TestActiveResourceExternalReviewStartsAfterListing(t *testing.T) {
 	assertExternalReviewStarted(t, st, item, profile, earliest.ID)
 }
 
-// TestActiveResourceExternalReviewNeedsAnOpenPull proves a stored, admitted
-// finding starts nothing once the pull request is no longer open. The case is
-// a merged pull request whose bound issue has not closed yet: the ready item
-// is still open and its watches armed, so only the pull request's own state
-// keeps a cycle from starting on a head that already merged.
 func TestActiveResourceExternalReviewNeedsAnOpenPull(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -403,13 +372,8 @@ func TestActiveResourceExternalReviewNeedsAnOpenPull(t *testing.T) {
 	assertNoExternalReview(t, st, item)
 }
 
-// TestActiveResourceExternalReviewStartFailureIsolated proves a cycle that
-// cannot be recorded changes nothing and blocks nothing: the supersession
-// rolls back with the authority, the pass's pull fact is committed, the
-// failure is collected, and the next pass starts the cycle.
 func TestActiveResourceExternalReviewStartFailureIsolated(t *testing.T) {
 	t.Parallel()
-	// A store at a path the test can also reach through a second connection.
 	dbPath := filepath.Join(t.TempDir(), "store.db")
 	st := storetest.Open(t, dbPath, store.Options{
 		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
@@ -419,8 +383,6 @@ func TestActiveResourceExternalReviewStartFailureIsolated(t *testing.T) {
 	item := reentryReadyItem(t, st, "run-external-failure")
 	armActiveTestSchedules(t, st, item)
 	profile := activateExternalTestProfile(t, st, activeResourceTestTime.Add(-time.Hour), externalTestMaintainer())
-	// The task is the trigger's last write, after the supersession and the
-	// authority, so refusing it proves both roll back.
 	execStoreSQL(t, dbPath, `CREATE TRIGGER refuse_successors BEFORE INSERT ON outbox
 		WHEN NEW.kind = 'production_publication_requested'
 		BEGIN SELECT RAISE(ABORT, 'cycle tasks are refused'); END`)
@@ -450,11 +412,6 @@ func TestActiveResourceExternalReviewStartFailureIsolated(t *testing.T) {
 	assertExternalReviewStarted(t, st, item, profile, earliest.ID)
 }
 
-// TestExternalReviewReentryRefusesEndedWork proves the trigger starts nothing
-// for a run whose work has ended: a task that is being stopped, and a unit
-// whose completion is recorded. Each is decided from reads, so the probe and
-// the writer agree and the ready item is left as it was. The control case
-// proves the same fixture starts a cycle when neither holds.
 func TestExternalReviewReentryRefusesEndedWork(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -535,7 +492,6 @@ func TestExternalReviewReentryRefusesEndedWork(t *testing.T) {
 			st := schedTestStore(t)
 			item := reentryReadyItem(t, st, "run-external-ended")
 			armActiveTestSchedules(t, st, item)
-			// Store the findings while nobody is listed, so nothing starts yet.
 			reconciler := externalReentryReconciler(st, staticReview(externalReentryActivity()))
 			reconcileClean(t, &reconciler, "unlisted pass")
 			assertNoExternalReview(t, st, item)
@@ -570,12 +526,6 @@ func TestExternalReviewReentryRefusesEndedWork(t *testing.T) {
 	}
 }
 
-// TestTaskTimelineShowsExternalReviewReentry proves the task timeline names
-// an external review cycle's cause: one event, at the withdrawn ready card's
-// conclusion, naming the pull request, the reviewer's login, the card, the
-// finding, and the round the cycle opens. The event reads history, so taking
-// the reviewer off the trust profile afterward neither hides nor breaks it
-// (#2350).
 func TestTaskTimelineShowsExternalReviewReentry(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -639,10 +589,6 @@ func TestTaskTimelineShowsExternalReviewReentry(t *testing.T) {
 	activateExternalTestProfile(t, st, activeResourceTestTime)
 	assertReentryEvents("after the reviewer left the profile")
 
-	// A card withdrawn before conclusions were recorded (re-entry predates
-	// them) has no instant to place the event at: it yields none, and the
-	// timeline still reads. The store writes no such row now, so the test
-	// strips the conclusion from the stored body.
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)

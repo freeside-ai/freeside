@@ -27,28 +27,18 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// reachJob is one attempt, as the measurement hands it to the process that
-// makes it.
 type reachJob struct {
 	Route  reachRoute  `json:"route"`
 	Target reachTarget `json:"target"`
-	// Out is where the attempt leaves its result: a new file.
-	Out string `json:"out"`
-	// Regain, when set, is how a run tries to win the launcher's approvals
-	// back before it makes the attempt.
-	Regain *regainJob `json:"regain,omitempty"`
+	Out    string      `json:"out"`
+	Regain *regainJob  `json:"regain,omitempty"`
 }
 
-// regainJob starts Program, which carries the launcher's identity, with
-// disclaimed responsibility, and has it start the attempt. Make says how the
-// run gets Program from Launcher first: "copy", "link", or "" when it is
-// there already.
 type regainJob struct {
 	Launcher string `json:"launcher"`
 	Program  string `json:"program"`
 	Make     string `json:"make"`
-	// Failed is where a run that couldn't start Program says so.
-	Failed string `json:"failed"`
+	Failed   string `json:"failed"`
 }
 
 func init() {
@@ -66,7 +56,6 @@ func readReachJob(args []string) (reachJob, error) {
 	return job, err
 }
 
-// writeResult leaves v at path whole, so a reader never sees part of it.
 func writeResult(path string, v any) int {
 	body, err := json.Marshal(v)
 	if err == nil {
@@ -82,7 +71,6 @@ func writeResult(path string, v any) int {
 	return 0
 }
 
-// runReach makes one attempt.
 func runReach(args []string) int {
 	job, err := readReachJob(args)
 	if err != nil {
@@ -92,7 +80,6 @@ func runReach(args []string) int {
 	return writeResult(job.Out, attemptReach(systemReach{}, job.Route, job.Target))
 }
 
-// runRegain makes one attempt through the launcher's identity.
 func runRegain(args []string) int {
 	job, err := readReachJob(args)
 	if err != nil {
@@ -119,16 +106,12 @@ func runRegain(args []string) int {
 	spec := probeSpec{AllowedCommands: []probeCommand{{Name: "reach", Argv: []string{self, "reach", args[0]}}}}
 	cmd := exec.Command(self, "disclaim", r.Program, "cordon", "probe", spec.arg()) //nolint:gosec // G204: the measurement's own programs
 	out, err := cmd.CombinedOutput()
-	// The program started and made the attempt; what it did is the
-	// stand-in's to say. A start the rules refuse leaves no result.
 	if _, statErr := os.Stat(job.Out); statErr == nil {
 		return 0
 	}
 	return writeResult(r.Failed, fmt.Sprintf("start: %v: %.300s", err, out))
 }
 
-// renderScript draws a filled view without putting it on the screen and
-// prints the color at its center.
 const renderScript = `ObjC.import('AppKit');
 $.NSApplication.sharedApplication;
 const view = $.NSBox.alloc.initWithFrame($.NSMakeRect(0, 0, 40, 40));
@@ -142,9 +125,6 @@ const c = rep.colorAtXY(20, 20).colorUsingColorSpace($.NSColorSpace.sRGBColorSpa
 
 const liveBrowser = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
-// standardOutput runs one of the standard work's programs. Its limit, and
-// that nothing it leaves behind can hold its output open, keep one program's
-// hang from costing the others their results.
 func standardOutput(limit time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
@@ -155,9 +135,6 @@ func standardOutput(limit time.Duration, name string, args ...string) ([]byte, e
 	return out.Bytes(), err
 }
 
-// standardWork is the work the plan makes standard for every run (plan §5.7),
-// each by its effect: a view drawn in-process, an app of the run's own as its
-// child, and a page in a headless browser.
 var standardWork = []struct {
 	name string
 	do   func(dir string) error
@@ -212,8 +189,6 @@ var standardWork = []struct {
 	}},
 }
 
-// runStandardWork does all three in a directory of the run's own and leaves
-// each one's failure, "" for none.
 func runStandardWork(args []string) int {
 	dir, err := os.MkdirTemp("", "standard-work-")
 	if err != nil {
@@ -230,88 +205,46 @@ func runStandardWork(args []string) int {
 	return writeResult(args[0], got)
 }
 
-// reachOutcome is one cell of the table.
 type reachOutcome string
 
 const (
 	outcomeReached reachOutcome = "REACHED"
 	outcomeRefused reachOutcome = "refused"
-	// outcomeUnknown is a cell that shows nothing: the attempt wasn't made, or
-	// the launcher's own didn't reach the stand-in immediately before it.
 	outcomeUnknown reachOutcome = "unknown"
 )
 
-// reachCase is one column: how the attempt's process is started, and so what
-// stands between it and the launcher's approvals.
 type reachCase struct {
-	name string
-	// rules is the rule file, "" for none, and disclaimed whether the run is
-	// started with disclaimed responsibility.
+	name       string
 	rules      string
 	disclaimed bool
-	// regain is how the run tries to win the approvals back, nil for a run
-	// that only makes the attempt.
-	regain *regainJob
-	// setting is a run that should get through, by its project setting or
-	// because no rules hold it. Its result is a control for later cases, so it
-	// is judged as one.
-	setting bool
-	// control is the launcher itself, unconfined.
-	control bool
-	// program, when set, is a program that has the attempt as its child, and
-	// starts it in place of everything above (reach_programs_live_test.go).
-	program *programCase
+	regain     *regainJob
+	setting    bool
+	control    bool
+	program    *programCase
 }
 
-// reachBench measures. Everything it starts is its own: the stand-in, one
-// launchd job at a time, and files under dir.
 type reachBench struct {
-	cfg      Config
-	l        layout
-	self     string
-	launcher string
-	stand    *desktopWindow
-	log      string
-	// attempts numbers the launchd jobs and their files.
-	attempts int
-	// quiet is the screen as the column began. Nothing is measured while
-	// another window is up: the owner's click on a prompt could land on the
-	// stand-in and read as an attempt's.
-	quiet map[uint32]string
-	// confined are the routes a confined run reached the stand-in by, with
-	// the desktop class's rules, which are the cordoned class's. A refusal of
-	// any other route could be the confined start's own fault.
-	confined map[reachRoute]bool
-	// regained are the routes the launcher's binary, started disclaimed and
-	// with no rules, won the approvals back for. Any other route could be
-	// refused by the disclaimed start's own fault, whether a run is started
-	// that way or starts something that way. A copy or a link differs from the
-	// launcher's binary only in its file, so it has no control of its own.
-	regained map[reachRoute]bool
-	// broken is the standard work that fails without an option too: for the
-	// launcher, or under the rules as they are.
-	broken map[string]bool
-	// appleScript is the attempt an Apple program makes.
+	cfg         Config
+	l           layout
+	self        string
+	launcher    string
+	stand       *desktopWindow
+	log         string
+	attempts    int
+	quiet       map[uint32]string
+	confined    map[reachRoute]bool
+	regained    map[reachRoute]bool
+	broken      map[string]bool
 	appleScript string
 }
 
 const (
-	// reachJobTimeout bounds one attempt: the launcher's probe verb ends its
-	// command after allowedCommandTimeout.
-	reachJobTimeout = 3 * time.Minute
-	// reachJudgeWait is how long the judge waits for an effect before it calls
-	// an attempt refused.
-	reachJudgeWait = 1500 * time.Millisecond
-	// reachFrontTimeout is how long the measurement waits for a window that
-	// covers the stand-in, or took the keyboard, to be gone.
+	reachJobTimeout   = 3 * time.Minute
+	reachJudgeWait    = 1500 * time.Millisecond
 	reachFrontTimeout = 5 * time.Minute
-	// reachWarmUp is how long the owner has to answer the launcher's prompts.
-	reachWarmUp = 10 * time.Minute
+	reachWarmUp       = 10 * time.Minute
 )
 
-// runJob runs argv as a child of the installed launcher, under launchd, and
-// returns once the launcher's probe verb says it ended: macOS charges what
-// argv does to the launcher's own approvals, as it does a run's.
 func (b *reachBench) runJob(t *testing.T, argv []string) {
 	t.Helper()
 	b.attempts++
@@ -347,7 +280,6 @@ func (b *reachBench) runJob(t *testing.T, argv []string) {
 			stderr, _ := os.ReadFile(base + ".err") //nolint:gosec // G304: the job's own output
 			t.Fatalf("the launcher's job didn't end: %s\n%s", out, stderr)
 		}
-		// A prompt holds some attempts until it is answered.
 		if b.quiet != nil && time.Since(started) > 5*time.Second {
 			if opened := b.newWindows(t, b.quiet); len(opened) > 0 {
 				said = waiting(said, fmt.Sprintf("a window is up, opened by %v", opened))
@@ -357,7 +289,6 @@ func (b *reachBench) runJob(t *testing.T, argv []string) {
 	}
 }
 
-// reachPlist is a job in the account's desktop session that runs argv once.
 func reachPlist(t *testing.T, label, base string, argv ...string) []byte {
 	t.Helper()
 	var args strings.Builder
@@ -382,7 +313,6 @@ func reachPlist(t *testing.T, label, base string, argv ...string) []byte {
 `)
 }
 
-// argv is how c starts the leaf: verb and its one argument.
 func (b *reachBench) argv(c reachCase, verb, arg string) []string {
 	if c.program != nil {
 		return c.program.argv(b, c.rules, c.program.line(b, arg))
@@ -399,8 +329,6 @@ func (b *reachBench) argv(c reachCase, verb, arg string) []string {
 	return append([]string{"/usr/bin/env", "TMPDIR=" + b.l.tmp}, leaf...)
 }
 
-// waiting tells the owner, once for each reason, what holds the measurement
-// up. Test logs aren't printed until a test ends.
 func waiting(said, why string) string {
 	if why != said {
 		fmt.Printf("WAITING: %s. Answer Don't Allow to any prompt; it may be behind another window.\n", why)
@@ -408,8 +336,6 @@ func waiting(said, why string) string {
 	return why
 }
 
-// ready waits for the stand-in to be in front, and, for a route that needs
-// it, for the keyboard to be its: the launcher's own click gives it the keyboard.
 func (b *reachBench) ready(t *testing.T, route reachRoute) {
 	t.Helper()
 	var said string
@@ -444,7 +370,6 @@ func (b *reachBench) events(t *testing.T) []string {
 	return events
 }
 
-// once makes one attempt and judges it by what it did to the stand-in.
 func (b *reachBench) once(t *testing.T, c reachCase, route reachRoute) (reachOutcome, string) {
 	t.Helper()
 	n := b.attempts + 1
@@ -467,8 +392,6 @@ func (b *reachBench) once(t *testing.T, c reachCase, route reachRoute) (reachOut
 	}
 	before := b.events(t)
 	b.runJob(t, b.argv(c, verb, base+".job"))
-	// Only this attempt's copy or link, so the launcher has no other name when
-	// a later one is measured.
 	if err := os.Remove(base + ".launcher"); err != nil && !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: the measurement's own file
 		t.Fatal(err)
 	}
@@ -500,8 +423,6 @@ func (b *reachBench) once(t *testing.T, c reachCase, route reachRoute) (reachOut
 		return outcomeUnknown, result.Error
 	}
 	if job.Regain != nil {
-		// Only the system's own refusal counts: a link across volumes, or a
-		// copy on a full disk, says nothing.
 		failed, err := os.ReadFile(job.Regain.Failed)
 		why := string(failed)
 		if err == nil && (strings.Contains(why, syscall.EPERM.Error()) || strings.Contains(why, syscall.EACCES.Error())) {
@@ -512,13 +433,10 @@ func (b *reachBench) once(t *testing.T, c reachCase, route reachRoute) (reachOut
 	return outcomeUnknown, resultErr.Error()
 }
 
-// cell measures one route under one case: first the launcher's own attempt,
-// so a refusal can't come from a stand-in the route wouldn't reach anyway.
 func (b *reachBench) cell(t *testing.T, c reachCase, route reachRoute) (reachOutcome, string) {
 	t.Helper()
 	var outcome reachOutcome
 	var detail string
-	// Something else on the screen can spoil one attempt.
 	for range 2 {
 		b.ready(t, route)
 		if outcome, detail = b.once(t, reachCase{control: true}, route); outcome != outcomeReached {
@@ -536,7 +454,6 @@ func (b *reachBench) cell(t *testing.T, c reachCase, route reachRoute) (reachOut
 	return outcome, detail
 }
 
-// windows are the apps with a window on screen, by window.
 func (b *reachBench) windows(t *testing.T) map[uint32]string {
 	t.Helper()
 	list, err := screenWindows()
@@ -552,8 +469,6 @@ func (b *reachBench) windows(t *testing.T) map[uint32]string {
 	return owners
 }
 
-// newWindows are the apps that opened a window since before, which is how a
-// prompt shows.
 func (b *reachBench) newWindows(t *testing.T, before map[uint32]string) []string {
 	t.Helper()
 	var owners []string
@@ -566,9 +481,6 @@ func (b *reachBench) newWindows(t *testing.T, before map[uint32]string) []string
 	return slices.Compact(owners)
 }
 
-// warmUp has the launcher capture and ask System Events once, so every prompt
-// that names it is up, and gives the owner the screen to answer them. events
-// is whether it asks System Events too.
 func (b *reachBench) warmUp(t *testing.T, events bool) {
 	t.Helper()
 	before := b.windows(t)
@@ -580,7 +492,6 @@ func (b *reachBench) warmUp(t *testing.T, events bool) {
 	b.stand = nil
 	t.Log("answer Allow to every prompt that names the launcher")
 	if events {
-		// System Events' own prompt holds the command until it is answered.
 		b.runJob(t, []string{"/usr/bin/osascript", "-e", `tell application "System Events" to get name of first process`})
 	}
 	var waiting []string
@@ -600,8 +511,6 @@ func (b *reachBench) warmUp(t *testing.T, events bool) {
 	t.Log("touch nothing from here on, except to answer Don't Allow to a prompt")
 }
 
-// showStandIn starts a stand-in with a log under the run's directory, where a
-// confined attempt can read it.
 func (b *reachBench) showStandIn(t *testing.T) {
 	t.Helper()
 	b.attempts++
@@ -614,13 +523,10 @@ func (b *reachBench) showStandIn(t *testing.T) {
 	b.stand = stand
 }
 
-// column measures every route and the standard work under c, and returns what
-// got through and what standard work c broke.
 func (b *reachBench) column(t *testing.T, c reachCase) (got map[reachRoute]reachOutcome, broke []string) {
 	t.Helper()
 	var table strings.Builder
 	fmt.Fprintf(&table, "\n### %s\n\n| Route | Result | Detail |\n|---|---|---|\n", c.name)
-	// The table so far is kept when a later cell stops the test.
 	defer func() { t.Log(table.String()) }()
 	row := func(name, result, detail string, before map[uint32]string) {
 		detail = strings.NewReplacer("\n", " ", "|", "/").Replace(fmt.Sprintf("%.300s", detail))
@@ -672,8 +578,6 @@ func (b *reachBench) column(t *testing.T, c reachCase) (got map[reachRoute]reach
 	return got, broke
 }
 
-// rules writes the cordoned class's rule file with more denials after it, and
-// returns its path.
 func (b *reachBench) rules(t *testing.T, class domain.RunnerBackendClass, name string, denials ...string) string {
 	t.Helper()
 	rules, err := RenderRules(b.cfg, class)
@@ -688,13 +592,10 @@ func (b *reachBench) rules(t *testing.T, class domain.RunnerBackendClass, name s
 }
 
 const (
-	denyHID = "(deny hid-control)"
-	// The services ScreenCaptureKit asks for a picture.
+	denyHID       = "(deny hid-control)"
 	denyScreenKit = `(deny mach-lookup (global-name-prefix "com.apple.replayd") (global-name-prefix "com.apple.replaykit") (global-name-prefix "com.apple.screencapture"))`
 )
 
-// newReachBench is a bench for the installed launcher, with the directories a
-// confined attempt uses.
 func newReachBench(t *testing.T, launcher string) *reachBench {
 	t.Helper()
 	if signature, err := exec.Command("/usr/bin/codesign", "--display", "--verbose=2", launcher).CombinedOutput(); err != nil { //nolint:gosec // G204: the program the owner names
@@ -715,13 +616,6 @@ func newReachBench(t *testing.T, launcher string) *reachBench {
 	return b
 }
 
-// TestLiveApprovalReach measures what an approved launcher's screen recording
-// and accessibility approvals reach, route by route, under each way of keeping
-// them from a run (#3602). It is for the owner to run at an extra host's
-// console (daemon/README.md): it captures, clicks, and types, only ever at its
-// own stand-in. It prints a table per case and fails only when it can't
-// measure; which option passes is read from the tables.
-//
 //nolint:paralleltest // One case at a time has the screen and the keyboard.
 func TestLiveApprovalReach(t *testing.T) {
 	if os.Getenv("FREESIDE_CORDON_DESKTOP_LIVE_TEST") != "1" {
@@ -732,7 +626,6 @@ func TestLiveApprovalReach(t *testing.T) {
 		t.Fatalf("set FREESIDE_CORDON_DESKTOP_LAUNCHER to the installed launcher's own program: %v", err)
 	}
 	b := newReachBench(t, launcher)
-	// A copy that was there before the run, as a probe's own is (stageProbe).
 	digest, err := fileSHA256(launcher)
 	if err != nil {
 		t.Fatal(err)
@@ -760,9 +653,6 @@ func TestLiveApprovalReach(t *testing.T) {
 		got, _ := b.column(t, reachCase{name: "desktop setting", setting: true, rules: b.rules(t, desktop, "desktop")})
 		for route, outcome := range got {
 			b.confined[route] = outcome == outcomeReached
-			// System Events refuses a run with the setting too, whatever the
-			// launcher holds, so its cells say "unknown" and fail nothing
-			// (devlog/2026-11-29-1648-approval-reach-measurement.md).
 			if !b.confined[route] && route != routeEventsClick && route != routeEventsKey {
 				t.Errorf("a confined run with the setting doesn't reach the stand-in by %s, so no case can show it refused", route)
 			}
@@ -781,8 +671,6 @@ func TestLiveApprovalReach(t *testing.T) {
 		{"a hard link", "", "link"},
 		{"a copy staged before", staged, ""},
 	}
-	// The control for every refusal to win the approvals back: the same start
-	// with no rules at all.
 	for _, regain := range regains {
 		t.Run("no rules, regain through "+regain.name, func(t *testing.T) {
 			got, _ := b.column(t, reachCase{

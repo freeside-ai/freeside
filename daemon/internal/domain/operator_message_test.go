@@ -32,8 +32,6 @@ func recordedOperatorMessage(t *testing.T) domain.OperatorMessage {
 	return m
 }
 
-// TestOperatorMessageGoldens pins the record in each state; every fixture
-// is also a validation-positive case.
 func TestOperatorMessageGoldens(t *testing.T) {
 	t.Parallel()
 	recorded := recordedOperatorMessage(t)
@@ -147,7 +145,6 @@ func TestOperatorMessageSettlesOnce(t *testing.T) {
 	if _, err := delivered.Settle(&notTaken, operatorMessageSettledAt); !errors.Is(err, domain.ErrOperatorMessageSettled) {
 		t.Fatalf("a second settle = %v, want ErrOperatorMessageSettled", err)
 	}
-	// A clock stepped back while the offer ran still records the answer.
 	stepped, err := recordedOperatorMessage(t).Settle(&notTaken, operatorMessageRecordedAt.Add(-time.Minute))
 	if err != nil || !stepped.SettledAt.Equal(operatorMessageRecordedAt) {
 		t.Fatalf("settle before RecordedAt = %+v, %v; want settled at RecordedAt", stepped, err)

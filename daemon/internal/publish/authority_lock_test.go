@@ -13,12 +13,8 @@ import (
 	"time"
 )
 
-// authorityLockHolderEnv makes this test binary a lock holder: it acquires the
-// writer lock on the named directory, reports it held, and waits to be killed.
 const authorityLockHolderEnv = "FREESIDE_TEST_AUTHORITY_LOCK_HOLDER"
 
-// authorityLockHolderChildEnv makes the holder also start a long-lived child
-// after it takes the lock, as a publish starts git, and report its pid.
 const authorityLockHolderChildEnv = "FREESIDE_TEST_AUTHORITY_LOCK_HOLDER_CHILD"
 
 func TestAuthorityWriterLockHolderProcess(t *testing.T) {
@@ -32,7 +28,7 @@ func TestAuthorityWriterLockHolderProcess(t *testing.T) {
 		_, _ = os.Stdout.WriteString("error: " + err.Error() + "\n")
 		os.Exit(3)
 	}
-	heldLock = lock // keep the file reachable so no finalizer closes it
+	heldLock = lock
 	if os.Getenv(authorityLockHolderChildEnv) != "" {
 		child := osexec.Command("sleep", "3600")
 		if err := child.Start(); err != nil {
@@ -43,7 +39,7 @@ func TestAuthorityWriterLockHolderProcess(t *testing.T) {
 		time.Sleep(time.Hour)
 	}
 	_, _ = os.Stdout.WriteString("held\n")
-	time.Sleep(time.Hour) // hold until killed; the lock is never closed
+	time.Sleep(time.Hour)
 }
 
 var heldLock *AuthorityWriterLock
@@ -106,9 +102,6 @@ func TestAuthorityWriterLockRefusesUnusableDirectories(t *testing.T) {
 	}
 }
 
-// TestAuthorityWriterLockIsSharedAcrossProcessesAndDroppedOnKill proves the two
-// properties the start order rests on: a lock another process holds refuses
-// this one, and a holder killed without closing anything leaves no stale lock.
 func TestAuthorityWriterLockIsSharedAcrossProcessesAndDroppedOnKill(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -180,10 +173,6 @@ func TestAuthorityWriterLockCovers(t *testing.T) {
 	}
 }
 
-// TestAuthorityWriterLockCloseReleasesASharedDescription: a child forked but
-// not yet exec'd shares the lock's open file description. A dup shares it
-// the same way, so the lock must be free once Close returns even while the
-// dup stays open.
 func TestAuthorityWriterLockCloseReleasesASharedDescription(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -206,9 +195,6 @@ func TestAuthorityWriterLockCloseReleasesASharedDescription(t *testing.T) {
 	_ = again.Close()
 }
 
-// TestAuthorityWriterLockDropsWhileTheHoldersChildRuns: a holder killed
-// mid-publish leaves its git child running. The child never inherited the
-// lock, so the lock is free once the holder is dead, while the child lives.
 func TestAuthorityWriterLockDropsWhileTheHoldersChildRuns(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -38,11 +38,6 @@ func blockingFinding() domain.CandidateFinding {
 	}
 }
 
-// TestAuthorizationComputedTrust: ID and AuthorizesPublication are policy
-// computations over the bound facts, never caller labels (the #52 invariant
-// applied to the authorization). A forged identity, a flipped trust bit, or
-// content altered under a bound identity all fail closed on the literal and
-// decode paths that bypass the constructor.
 func TestAuthorizationComputedTrust(t *testing.T) {
 	base, err := domain.NewCandidateAuthorization(validAuthorizationInput())
 	if err != nil {
@@ -64,8 +59,6 @@ func TestAuthorizationComputedTrust(t *testing.T) {
 		t.Fatalf("forged id error = %v, want ErrAuthorizationInconsistent", err)
 	}
 
-	// The forged-bit direction the publication gate depends on: a failed
-	// verification whose record claims authorization.
 	in := validAuthorizationInput()
 	in.VerificationOutcome = domain.VerificationFailed
 	failed, err := domain.NewCandidateAuthorization(in)
@@ -81,8 +74,6 @@ func TestAuthorizationComputedTrust(t *testing.T) {
 		t.Fatalf("forged bit error = %v, want ErrAuthorizationInconsistent", err)
 	}
 
-	// Content altered under the bound identity: a swapped head cannot reuse
-	// the old authorization.
 	swappedHead := base
 	swappedHead.HeadSHA = "0ddba11"
 	if err := swappedHead.Validate(); !errors.Is(err, domain.ErrAuthorizationInconsistent) {
@@ -95,8 +86,6 @@ func TestAuthorizationComputedTrust(t *testing.T) {
 		t.Fatalf("swapped evidence error = %v, want ErrAuthorizationInconsistent", err)
 	}
 
-	// A blocking finding withdraws authorization; the same finding waived
-	// (waivable class, trusted waiver) restores it. Both bits are computed.
 	in = validAuthorizationInput()
 	in.Findings = []domain.CandidateFinding{blockingFinding()}
 	blocked, err := domain.NewCandidateAuthorization(in)
@@ -118,8 +107,6 @@ func TestAuthorizationComputedTrust(t *testing.T) {
 		t.Fatal("waived finding still withdraws authorization")
 	}
 
-	// Finding order does not change the identity: the constructor
-	// canonicalizes, so one finding set has one record.
 	second := blockingFinding()
 	second.Kind = "allowlist_violation"
 	second.Path = "vendor/dep.go"
@@ -137,9 +124,6 @@ func TestAuthorizationComputedTrust(t *testing.T) {
 		t.Fatalf("identity depends on finding order: %q vs %q", forward.ID, reversed.ID)
 	}
 
-	// A literal with out-of-order or duplicate findings is rejected:
-	// canonical order is what makes the stored body carry exactly the
-	// finding set the ID addresses.
 	outOfOrder := forward
 	outOfOrder.Findings = []domain.CandidateFinding{forward.Findings[1], forward.Findings[0]}
 	if err := outOfOrder.Validate(); !errors.Is(err, domain.ErrFindingsNotCanonical) {
@@ -149,10 +133,6 @@ func TestAuthorizationComputedTrust(t *testing.T) {
 	if _, err := domain.NewCandidateAuthorization(in); !errors.Is(err, domain.ErrDuplicate) {
 		t.Fatalf("duplicate findings error = %v, want ErrDuplicate", err)
 	}
-	// One representation per content on the literal path: a non-nil empty
-	// finding list ("[]") is the nil content ("null") in different bytes,
-	// and a non-UTC created_at is the same instant under a different
-	// encoding, so each would give one bound-fact set two identities.
 	emptyFindings := base
 	emptyFindings.Findings = []domain.CandidateFinding{}
 	if err := emptyFindings.Validate(); !errors.Is(err, domain.ErrFindingsNotCanonical) {
@@ -163,8 +143,6 @@ func TestAuthorizationComputedTrust(t *testing.T) {
 	if err := offset.Validate(); !errors.Is(err, domain.ErrTimestampNotUTC) {
 		t.Fatalf("non-UTC created_at error = %v, want ErrTimestampNotUTC", err)
 	}
-	// The constructor normalizes the same offset instant to UTC, so both
-	// spellings converge on one identity.
 	offsetIn := validAuthorizationInput()
 	offsetIn.CreatedAt = offsetIn.CreatedAt.In(time.FixedZone("CEST", 2*60*60))
 	normalized, err := domain.NewCandidateAuthorization(offsetIn)
@@ -176,8 +154,6 @@ func TestAuthorizationComputedTrust(t *testing.T) {
 	}
 }
 
-// TestAuthorizationValidation rejects each malformed bound fact with its
-// sentinel: every field the publication gate trusts must be present.
 func TestAuthorizationValidation(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -207,9 +183,6 @@ func TestAuthorizationValidation(t *testing.T) {
 	}
 }
 
-// TestCandidateFindingValidation: the finding shape's paired invariants —
-// category exactly for control-plane findings, waiver exactly for waived
-// findings, and waivability bounded by the §3.1 non-waivable classes.
 func TestCandidateFindingValidation(t *testing.T) {
 	category := domain.ControlPlaneWorkflowConfiguration
 	tests := []struct {
@@ -275,10 +248,6 @@ func TestCandidateFindingValidation(t *testing.T) {
 	}
 }
 
-// TestNonWaivableClasses pins each class's waivability to plan §3.1:
-// control-plane modifications and secret detection never offer a bypass, so
-// a waived finding of those classes is unrepresentable, whatever waiver
-// record it carries.
 func TestNonWaivableClasses(t *testing.T) {
 	waivable := map[domain.CandidateFindingClass]bool{
 		domain.FindingClassControlPlane:     false,
@@ -308,19 +277,12 @@ func TestNonWaivableClasses(t *testing.T) {
 			t.Errorf("waived %s finding error = %v, want ErrNonWaivableFinding", class, err)
 		}
 	}
-	// The invalid zero value fails closed on both dispatches.
 	if domain.CandidateFindingClass("").Waivable() {
 		t.Error("zero-value class is waivable")
 	}
 }
 
-// TestAdvisoryDisposition: advisory is a category-scoped policy stance
-// (plan §5.8, revision 42, and §5.5): AdvisoryUnder decides it per profile
-// stance, Validate admits an advisory disposition only on a category some
-// stance makes advisory, and it is never paired with a waiver and never
-// blocking. The table covers every category and stance so a new one must
-// take a stance here.
-func TestAdvisoryDisposition(t *testing.T) {
+func TestAdvisoryDispositionCoversEveryCategoryAndStance(t *testing.T) {
 	advisory := map[domain.AutomationChangePolicy]map[domain.ControlPlaneCategory]bool{
 		domain.AutomationChangesBlocked: {
 			domain.ControlPlaneWorkflowConfiguration: false,
@@ -342,7 +304,6 @@ func TestAdvisoryDisposition(t *testing.T) {
 	if len(advisory) != len(domain.AllAutomationChangePolicies) {
 		t.Fatalf("advisory table covers %d stances, vocabulary has %d", len(advisory), len(domain.AllAutomationChangePolicies))
 	}
-	// Validate's representability bar: advisory under some stance.
 	representable := map[domain.ControlPlaneCategory]bool{}
 	for _, policy := range domain.AllAutomationChangePolicies {
 		if len(advisory[policy]) != len(domain.AllControlPlaneCategories) {
@@ -369,13 +330,11 @@ func TestAdvisoryDisposition(t *testing.T) {
 		if !representable[category] && !errors.Is(err, domain.ErrNonAdvisoryFinding) {
 			t.Errorf("advisory %s finding error = %v, want ErrNonAdvisoryFinding", category, err)
 		}
-		// Blocking stays representable for every category, advisory or not.
 		f.Disposition = domain.DispositionBlocking
 		if err := f.Validate(); err != nil {
 			t.Errorf("blocking %s finding rejected: %v", category, err)
 		}
 	}
-	// The invalid zero category and zero stance fail closed.
 	for _, policy := range append([]domain.AutomationChangePolicy{""}, domain.AllAutomationChangePolicies...) {
 		if domain.ControlPlaneCategory("").AdvisoryUnder(policy) {
 			t.Errorf("zero-value category is advisory under %q", policy)
@@ -407,8 +366,6 @@ func TestAdvisoryDisposition(t *testing.T) {
 		t.Errorf("advisory finding with waiver error = %v, want ErrWaiverInconsistent", err)
 	}
 
-	// An advisory finding alone never withholds authorization; a blocking
-	// sibling still does.
 	input := validAuthorizationInput()
 	input.Findings = []domain.CandidateFinding{{
 		Class: domain.FindingClassControlPlane, Category: &category,
@@ -432,10 +389,6 @@ func TestAdvisoryDisposition(t *testing.T) {
 	}
 }
 
-// TestValidateAdvisoryStance: a stored authorization whose
-// workflow-configuration finding claims the advisory disposition passes
-// Validate (some stance grants it) but is refused against a bound block
-// profile's stance; reviewer-instruction advisories pass under every stance.
 func TestValidateAdvisoryStance(t *testing.T) {
 	workflow := domain.ControlPlaneWorkflowConfiguration
 	reviewer := domain.ControlPlaneReviewerInstructions
@@ -472,7 +425,6 @@ func TestValidateAdvisoryStance(t *testing.T) {
 			t.Errorf("reviewer-instruction advisory refused under %s: %v", policy, err)
 		}
 	}
-	// A blocking workflow finding needs no stance.
 	input.Findings[0] = blockingFinding()
 	authorization, err = domain.NewCandidateAuthorization(input)
 	if err != nil {
@@ -483,8 +435,6 @@ func TestValidateAdvisoryStance(t *testing.T) {
 	}
 }
 
-// TestWaiverValidation: a waiver is a trusted decision record — identified,
-// attributed to a non-agent author, timestamped, justified, and digest-bound.
 func TestWaiverValidation(t *testing.T) {
 	if err := validWaiver().Validate(); err != nil {
 		t.Fatalf("valid waiver rejected: %v", err)

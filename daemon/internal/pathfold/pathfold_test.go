@@ -19,9 +19,6 @@ const (
 	validSHA1Hex
 )
 
-// TestPrimitives pins every alias and validation axis shared by the importer
-// and verifier in one table so a new rule has one decision surface and one
-// regression corpus.
 func TestPrimitives(t *testing.T) {
 	sha := "0123456789abcdef0123456789abcdef01234567"
 	tests := []struct {
@@ -35,7 +32,6 @@ func TestPrimitives(t *testing.T) {
 		wantBool bool
 		wantErr  bool
 	}{
-		// Case and Unicode normalization.
 		{name: "simple case", op: foldComponent, input: "ReadMe", want: "readme"},
 		{name: "sharp s full fold", op: foldComponent, input: "Straße", want: "strasse"},
 		{name: "ligature full fold", op: foldComponent, input: "ﬁle", want: "file"},
@@ -43,7 +39,6 @@ func TestPrimitives(t *testing.T) {
 		{name: "composed and decomposed equal", op: foldEqual, input: "é", other: "e\u0301", wantBool: true},
 		{name: "multi segment fold", op: foldPath, input: "Dir/Straße/ﬁle", want: "dir/strasse/file"},
 
-		// HFS+ ignorables: every range boundary plus adjacent retained code points.
 		{name: "hfs first range lower", op: normalizeAliases, input: "a\u200cb", want: "ab"},
 		{name: "hfs first range upper", op: normalizeAliases, input: "a\u200fb", want: "ab"},
 		{name: "hfs second range lower", op: normalizeAliases, input: "a\u202ab", want: "ab"},
@@ -54,7 +49,6 @@ func TestPrimitives(t *testing.T) {
 		{name: "hfs adjacent before retained", op: normalizeAliases, input: "a\u200bb", want: "a\u200bb"},
 		{name: "hfs adjacent gap retained", op: normalizeAliases, input: "a\u2029b", want: "a\u2029b"},
 
-		// NTFS alternate streams and trailing aliases.
 		{name: "ads stream", op: normalizeAliases, input: "name:stream", want: "name"},
 		{name: "ads unnamed data", op: normalizeAliases, input: "name::$DATA", want: "name"},
 		{name: "ads bare colon", op: normalizeAliases, input: "name:", want: "name"},
@@ -64,7 +58,6 @@ func TestPrimitives(t *testing.T) {
 		{name: "trailing mixed dots spaces", op: normalizeAliases, input: "name. . ", want: "name"},
 		{name: "interior dots spaces survive", op: normalizeAliases, input: "na. me", want: "na. me"},
 
-		// Separators, segment matching, and exact-vs-folded policy.
 		{name: "empty slash component survives", op: foldPath, input: "Dir//File", want: "dir//file"},
 		{name: "backslash is not separator", op: matchAny, input: `Dir\File`, patterns: []string{"dir/file"}, fold: true, wantBool: false},
 		{name: "double star zero segments", op: matchAny, input: "a/b", patterns: []string{"a/**/b"}, wantBool: true},
@@ -74,7 +67,6 @@ func TestPrimitives(t *testing.T) {
 		{name: "folded match", op: matchAny, input: "Straße/FILE", patterns: []string{"strasse/file"}, fold: true, wantBool: true},
 		{name: "exact match rejects case alias", op: matchAny, input: "Straße/FILE", patterns: []string{"strasse/file"}, fold: false, wantBool: false},
 
-		// Fail-closed glob and SHA-1 validation.
 		{name: "double star glob valid", op: validGlob, input: "a/**/b"},
 		{name: "unclosed class invalid", op: validGlob, input: "a/[/b", wantErr: true},
 		{name: "sha 39 characters", op: validSHA1Hex, input: sha[:39], wantBool: false},

@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// TestSubmittedTaskSyncsFetchableSourceDigest drives the real submitter: the
-// synced task's source names the digest the submission stored, and the
-// attachments read serves the submitted text under it.
 func TestSubmittedTaskSyncsFetchableSourceDigest(t *testing.T) {
 	t.Parallel()
 	handler := newRealSubmitTaskHandler(t)

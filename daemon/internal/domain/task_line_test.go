@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestTaskLineRoles holds the eligibility predicate and the listed roles
-// together: the four ward roles a task line may choose, and never the shadow
-// reviewer or a wardless role.
 func TestTaskLineRoles(t *testing.T) {
 	t.Parallel()
 	want := []domain.RoleName{
@@ -107,7 +104,6 @@ func TestTaskLineValidate(t *testing.T) {
 	if second.PredecessorID == nil || *second.PredecessorID != first.ID || second.ID == first.ID {
 		t.Fatalf("version 2 = %+v, want a new id that names %s", second, first.ID)
 	}
-	// A non-UTC instant is normalized, so one instant has one identity.
 	zoned, err := domain.NewTaskLine(input, 1, nil, at.In(time.FixedZone("x", 3600)))
 	if err != nil || zoned.ID != first.ID {
 		t.Fatalf("zoned line id = %s (%v), want %s", zoned.ID, err, first.ID)
@@ -124,15 +120,13 @@ func TestTaskLineValidate(t *testing.T) {
 		"zero version":           {func(l *domain.TaskLine) { l.Version = 0 }, domain.ErrNonPositive},
 		"first with predecessor": {func(l *domain.TaskLine) { l.PredecessorID = &bogus }, domain.ErrTaskLineInconsistent},
 		"later without one":      {func(l *domain.TaskLine) { l.Version = 2 }, domain.ErrTaskLineInconsistent},
-		// Intake is not an operator path, so it is not a source at all.
-		"intake source":  {func(l *domain.TaskLine) { l.Source = "intake" }, domain.ErrInvalidTaskLineSource},
-		"empty source":   {func(l *domain.TaskLine) { l.Source = "" }, domain.ErrInvalidTaskLineSource},
-		"empty set_by":   {func(l *domain.TaskLine) { l.SetBy = "" }, domain.ErrEmptyField},
-		"zero set_at":    {func(l *domain.TaskLine) { l.SetAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"non-UTC set_at": {func(l *domain.TaskLine) { l.SetAt = l.SetAt.In(time.FixedZone("x", 3600)) }, domain.ErrTimestampNotUTC},
-		"empty id":       {func(l *domain.TaskLine) { l.ID = "" }, domain.ErrEmptyID},
-		// An edited row keeps its old id, which no longer addresses it.
-		"edited agent": {func(l *domain.TaskLine) { l.Agent = "claude-b" }, domain.ErrTaskLineInconsistent},
+		"intake source":          {func(l *domain.TaskLine) { l.Source = "intake" }, domain.ErrInvalidTaskLineSource},
+		"empty source":           {func(l *domain.TaskLine) { l.Source = "" }, domain.ErrInvalidTaskLineSource},
+		"empty set_by":           {func(l *domain.TaskLine) { l.SetBy = "" }, domain.ErrEmptyField},
+		"zero set_at":            {func(l *domain.TaskLine) { l.SetAt = time.Time{} }, domain.ErrMissingTimestamp},
+		"non-UTC set_at":         {func(l *domain.TaskLine) { l.SetAt = l.SetAt.In(time.FixedZone("x", 3600)) }, domain.ErrTimestampNotUTC},
+		"empty id":               {func(l *domain.TaskLine) { l.ID = "" }, domain.ErrEmptyID},
+		"edited agent":           {func(l *domain.TaskLine) { l.Agent = "claude-b" }, domain.ErrTaskLineInconsistent},
 	} {
 		line := first
 		tc.mutate(&line)
@@ -146,15 +140,10 @@ func TestTaskLineValidate(t *testing.T) {
 	}
 }
 
-// TestTaskLineProvenanceValidate pins that provenance rides exactly on a
-// router line and holds one consistent shape: the tier, the readings that
-// ranked the candidates, and the mark passed over (plan §5.4, revision 107).
 func TestTaskLineProvenanceValidate(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	elsewhere := time.FixedZone("x", 3600)
-	// pool-a resets first, but its five-hour window is marked, so the routing
-	// passes over claude-a and takes pool-b, the next soonest.
 	input := domain.TaskLineInput{
 		TaskID: "task-1", Role: domain.RoleImplementer, Agent: "claude-b",
 		Source: domain.TaskLineSourceRouter, SetBy: "router:task-1",
@@ -174,14 +163,12 @@ func TestTaskLineProvenanceValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("router line: %v", err)
 	}
-	// Every instant is normalized, and the input stays the caller's.
 	got := routed.Provenance
 	if got == input.Provenance || &got.RankedBy[0] == &input.Provenance.RankedBy[0] || got.PassedOver == input.Provenance.PassedOver ||
 		got.RankedBy[0].ResetsAt.Location() != time.UTC || got.PassedOver.MarkedAt.Location() != time.UTC ||
 		got.PassedOver.ResetsAt.Location() != time.UTC {
 		t.Fatalf("router line provenance = %+v, want a detached UTC copy", got)
 	}
-	// Provenance is bound into the id.
 	plain := input
 	plain.Provenance = &domain.TaskLineProvenance{PolicyRevision: 2, Tier: domain.TaskLineSelectionPolicyOrder, Pool: "pool-b"}
 	first, err := domain.NewTaskLine(plain, 1, nil, at)
@@ -191,7 +178,6 @@ func TestTaskLineProvenanceValidate(t *testing.T) {
 	if first.ID == routed.ID {
 		t.Fatalf("provenance does not change the id %s", first.ID)
 	}
-	// No ranking is [], one byte form for the id, however the caller said it.
 	if first.Provenance.RankedBy == nil {
 		t.Fatal("a nil ranking stays nil; want []")
 	}
@@ -200,10 +186,9 @@ func TestTaskLineProvenanceValidate(t *testing.T) {
 		mutate func(*domain.TaskLineProvenance)
 		want   error
 	}{
-		"zero revision": {func(p *domain.TaskLineProvenance) { p.PolicyRevision = 0 }, domain.ErrNonPositive},
-		"unknown tier":  {func(p *domain.TaskLineProvenance) { p.Tier = "exhausted_mark" }, domain.ErrInvalidTaskLineSelectionTier},
-		"empty pool":    {func(p *domain.TaskLineProvenance) { p.Pool = "" }, domain.ErrEmptyField},
-		// JSON would store a replacement rune the id was not computed over.
+		"zero revision":     {func(p *domain.TaskLineProvenance) { p.PolicyRevision = 0 }, domain.ErrNonPositive},
+		"unknown tier":      {func(p *domain.TaskLineProvenance) { p.Tier = "exhausted_mark" }, domain.ErrInvalidTaskLineSelectionTier},
+		"empty pool":        {func(p *domain.TaskLineProvenance) { p.Pool = "" }, domain.ErrEmptyField},
 		"non-UTF-8 pool":    {func(p *domain.TaskLineProvenance) { p.Pool = "pool\xff" }, domain.ErrTaskLineReadingNotUTF8},
 		"null ranking":      {func(p *domain.TaskLineProvenance) { p.RankedBy = nil }, domain.ErrTaskLineProvenanceInconsistent},
 		"empty ranked pool": {func(p *domain.TaskLineProvenance) { p.RankedBy[1].Pool = "" }, domain.ErrEmptyField},
@@ -230,9 +215,7 @@ func TestTaskLineProvenanceValidate(t *testing.T) {
 			p.Tier = domain.TaskLineSelectionDrainFirstAccount
 		}, domain.ErrTaskLineProvenanceInconsistent},
 		"bad passed-over agent": {func(p *domain.TaskLineProvenance) { p.PassedOver.Agent = "Bad Agent" }, domain.ErrInvalidAgentName},
-		// A mark names an agent (before #2736) or an enrollment, never both
-		// and never neither.
-		"passed over neither": {func(p *domain.TaskLineProvenance) { p.PassedOver.Agent = "" }, domain.ErrTaskLineProvenanceInconsistent},
+		"passed over neither":   {func(p *domain.TaskLineProvenance) { p.PassedOver.Agent = "" }, domain.ErrTaskLineProvenanceInconsistent},
 		"passed over both": {func(p *domain.TaskLineProvenance) {
 			p.PassedOver.Enrollment = "claude-a/claude_code"
 		}, domain.ErrTaskLineProvenanceInconsistent},
@@ -246,7 +229,6 @@ func TestTaskLineProvenanceValidate(t *testing.T) {
 		"non-UTC mark reset": {func(p *domain.TaskLineProvenance) {
 			p.PassedOver.ResetsAt = new(p.PassedOver.ResetsAt.In(elsewhere))
 		}, domain.ErrTimestampNotUTC},
-		// An edited provenance keeps the old id, which no longer addresses it.
 		"edited passed over": {func(p *domain.TaskLineProvenance) { p.PassedOver.Agent = "codex" }, domain.ErrTaskLineInconsistent},
 	} {
 		line := routed
@@ -267,9 +249,6 @@ func TestTaskLineProvenanceValidate(t *testing.T) {
 		t.Errorf("router without provenance: err = %v", err)
 	}
 
-	// Shapes each tier may take. The passed-over agent may be the line's own:
-	// one routing's provenance rides every role's line, and two agents on one
-	// pool may run different models.
 	for name, provenance := range map[string]domain.TaskLineProvenance{
 		"drain-first, nothing ranked": {PolicyRevision: 1, Tier: domain.TaskLineSelectionDrainFirstAccount, Pool: "pool-c"},
 		"drain-first ranked behind": {
@@ -311,9 +290,6 @@ func cloneProvenance(p *domain.TaskLineProvenance) *domain.TaskLineProvenance {
 	return &out
 }
 
-// TestValidateTaskLineChoicesErrorOmitsRefusedText pins that a refused role
-// or agent never appears in the error: both are request text that a response
-// or a log line would otherwise repeat.
 func TestValidateTaskLineChoicesErrorOmitsRefusedText(t *testing.T) {
 	t.Parallel()
 	const pasted = "sk-not-a-role-or-agent"
@@ -328,10 +304,6 @@ func TestValidateTaskLineChoicesErrorOmitsRefusedText(t *testing.T) {
 	}
 }
 
-// The wire renders exactly one of a passed-over mark's agent and
-// enrollment, whichever the stored mark records: a mark written before
-// #2736 named an agent, a later one an enrollment, and nothing translates
-// between them (#2807).
 func TestTaskLineProvenanceWireRendersTheStoredMarkForm(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 8, 12, 3, 0, 0, 0, time.UTC)

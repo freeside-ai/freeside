@@ -78,9 +78,6 @@ func TestNewReviewYieldHistoryDetachesRounds(t *testing.T) {
 	}
 }
 
-// validReviewYieldHistoryWithDiffMetrics records metrics for rounds 1 and 3
-// and leaves round 2 without them, the shape a gap takes. Round 1 also carries
-// a drift verdict.
 func validReviewYieldHistoryWithDiffMetrics() domain.ReviewYieldHistory {
 	history := validReviewYieldHistory()
 	first := domain.DiffStats{

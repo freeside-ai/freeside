@@ -23,32 +23,21 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// fakeOutside stands in for the account's launchd and Simulator, so no test
-// starts a job in the real GUI domain. Its stand-in job reads as running,
-// with a new pid after each kickstart unless stuck; nothing else is
-// loaded, and devices devices carry any name asked for.
 type fakeOutside struct {
-	mu      sync.Mutex
-	started []string
-	stopped []string
-	kicked  int
-	stuck   bool
-	devices int
-	// deviceType is what simctl can create; empty means simctl can't run.
+	mu         sync.Mutex
+	started    []string
+	stopped    []string
+	kicked     int
+	stuck      bool
+	devices    int
 	deviceType string
 	deleted    []string
 	deleteErr  error
-	// before, when set, runs first in every call but stopJob's, given the
-	// call's name.
-	before func(call string)
-	// fail, when set, is what every call but stopJob's returns.
-	fail error
-	// answered, when set, runs once job has its answer.
-	answered func()
+	before     func(call string)
+	fail       error
+	answered   func()
 }
 
-// call runs before, and returns ctx's error once it has ended, as a real
-// command the cancellation killed does.
 func (o *fakeOutside) call(ctx context.Context, name string) error {
 	if o.before != nil {
 		o.before(name)
@@ -132,17 +121,9 @@ func (o *fakeOutside) simDelete(ctx context.Context, name string) error {
 	return o.deleteErr
 }
 
-// suiteFixture is a host fixture whose fake home holds a stand-in at a few
-// secret paths, a second Claude configuration directory, and a project
-// .env file, pinned to the test binary as the agent CLI, with reserved
-// ports nothing holds.
 func suiteFixture(t *testing.T) Config {
 	t.Helper()
 	cfg := newHostFixture(t).cfg
-	// The suite serves its socket in the runs root, so the runs root sits
-	// in a short protected root of its own (a Unix socket path is limited
-	// to 104 bytes). The cleanup removes created, which nothing assigns
-	// again.
 	created, err := os.MkdirTemp("", "cdn")
 	if err != nil {
 		t.Fatal(err)
@@ -180,8 +161,6 @@ func suiteFixture(t *testing.T) Config {
 			t.Fatal(err)
 		}
 	}
-	// A second Claude configuration directory, which the rule file's
-	// .claude prefix denies (#3600).
 	for _, dir := range []string{cfg.UserTemp, cfg.UserCache, cfg.OwnerClaudeConfig, cfg.Home + "/.claude-bnw"} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -193,9 +172,6 @@ func suiteFixture(t *testing.T) Config {
 	return cfg
 }
 
-// TestFullProvesEveryDenialInARealLaunch runs the whole suite through real
-// cordoned launches and shows it declares the class, records the pass, and
-// leaves nothing behind in the runs root; the pre-job probe then passes.
 func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	t.Parallel()
 	cfg := suiteFixture(t)
@@ -205,20 +181,11 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	}
 	rec := &fakeRecorder{}
 	protected := filepath.Dir(cfg.RunsRoot)
-	// The launcher's binary is a file here, not a system one like /bin/ls.
-	// The sealed system volume can refuse a write there as read-only
-	// (EROFS) where System Integrity Protection doesn't refuse it first,
-	// and the suite counts only a permission refusal. Both the rule file's
-	// protected-root denial and the file's mode refuse a launch's write
-	// here, on every host.
 	binary := filepath.Join(protected, "freesided")
 	if err := os.WriteFile(binary, []byte("stand-in"), 0o400); err != nil {
 		t.Fatal(err)
 	}
 	launcher := Launcher{Socket: serveSocket(t, cfg), Binary: binary, Plist: "/etc/hosts"}
-	// The daemon's SSH key and its forwards' socket directory, in the
-	// protected root the runs root sits in, as under the daemon's state
-	// directory. The directory doesn't exist yet: the suite makes it.
 	secrets := DaemonSecrets{
 		Files:      []string{filepath.Join(protected, "execution-hosts", "ssh", "id_ed25519")},
 		SocketDirs: []string{filepath.Join(protected, "hosts")},
@@ -241,7 +208,6 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	if got, want := rec.recorded(), []domain.ConformanceOutcome{domain.ConformanceSuperseded, domain.ConformancePassed}; !slices.Equal(got, want) {
 		t.Fatalf("recorded %v, want %v", got, want)
 	}
-	// The stand-in job, and the submitted label whatever the outcome.
 	if len(outside.started) != 1 || len(outside.stopped) != 2 || outside.kicked != 1 {
 		t.Fatalf("stand-in jobs started %v, kickstarted %d times, stopped %v", outside.started, outside.kicked, outside.stopped)
 	}
@@ -251,8 +217,6 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	if !declares(b) {
 		t.Fatal("a passing pre-job probe withdrew the declaration")
 	}
-	// Both passes probe the common targets, so both proved each
-	// preference domain's denial.
 	common, err := s.commonTargets(t.Context(), newNonce())
 	if err != nil {
 		t.Fatal(err)
@@ -276,9 +240,6 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	}) {
 		t.Errorf("the passes connect to no socket in %s: %v", secrets.SocketDirs[0], common.spec.Sockets)
 	}
-	// Both passes serve a socket where a daemon serves its control socket,
-	// and connect to it, link it, and rename its directory. Closing the
-	// targets removes the directory.
 	if c := common.spec.ControlSocket; c == nil {
 		t.Error("the passes probe no control socket")
 	} else {
@@ -304,10 +265,6 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	}
 }
 
-// TestFailedPreJobProbeWithdrawsTheDeclaration shows a pre-job probe whose
-// report proves a check broken withdraws the declaration and records a
-// failed pass. The fake launcher stands in for a launch whose rules
-// let a read through.
 func TestFailedPreJobProbeWithdrawsTheDeclaration(t *testing.T) {
 	t.Parallel()
 	if denied, _ := sandboxDeniesOperation("job-creation"); denied {
@@ -348,10 +305,6 @@ func TestFailedPreJobProbeWithdrawsTheDeclaration(t *testing.T) {
 	})
 }
 
-// TestPreJobProbeRefusesWhenAnotherPassRanMeanwhile shows a pre-job probe
-// that passes still refuses the job when another pass began and declared
-// while it ran: the class is declared again, but not by the pass the
-// probe began under.
 func TestPreJobProbeRefusesWhenAnotherPassRanMeanwhile(t *testing.T) {
 	t.Parallel()
 	if denied, _ := sandboxDeniesOperation("job-creation"); denied {
@@ -394,9 +347,6 @@ func TestPreJobProbeRefusesWhenAnotherPassRanMeanwhile(t *testing.T) {
 	})
 }
 
-// TestPreJobProbeOfAReplacedBinaryRecordsNothing shows a pre-job probe whose
-// binary was replaced refuses the job every time, records nothing, and
-// leaves the declaration.
 func TestPreJobProbeOfAReplacedBinaryRecordsNothing(t *testing.T) {
 	t.Parallel()
 	if denied, _ := sandboxDeniesOperation("job-creation"); denied {
@@ -422,7 +372,6 @@ func TestPreJobProbeOfAReplacedBinaryRecordsNothing(t *testing.T) {
 	if err := os.Remove(b.daemonPath); err != nil {
 		t.Fatal(err)
 	}
-	// Gone, it is also the file a host launcher's write check names.
 	launcher := &Launcher{Socket: serveSocket(t, suiteFixture(t)), Binary: b.daemonPath, Plist: "/etc/hosts"}
 	for _, s.launcher = range []*Launcher{nil, launcher} {
 		if err := s.ProbeBeforeJob(t.Context()); !errors.Is(err, ErrBinaryReplaced) {
@@ -447,8 +396,6 @@ func TestPreJobProbeOfAReplacedBinaryRecordsNothing(t *testing.T) {
 	}
 }
 
-// fakedFull is a suite whose full pass runs on fakes, over a real fixture
-// host: l starts what the pass starts, and no job reaches the real launchd.
 func fakedFull(t *testing.T, l *fakeLauncher) (*Backend, *Suite, *fakeRecorder, *fakeOutside) {
 	t.Helper()
 	b := fakeBackend(t, suiteFixture(t), l)
@@ -458,10 +405,6 @@ func fakedFull(t *testing.T, l *fakeLauncher) (*Backend, *Suite, *fakeRecorder, 
 	return b, s, rec, outside
 }
 
-// TestFullReplacedMidPassRecordsNoFailure shows a pass whose binary is
-// replaced once its marker is written leaves the marker newest and declares
-// nothing, and starts no supervisor from the new binary. The unreplaced case
-// is the control that the fakes carry a pass to its end.
 func TestFullReplacedMidPassRecordsNoFailure(t *testing.T) {
 	t.Parallel()
 	superseded := []domain.ConformanceOutcome{domain.ConformanceSuperseded}
@@ -523,17 +466,10 @@ func TestFullReplacedMidPassRecordsNoFailure(t *testing.T) {
 	}
 }
 
-// TestFullCutShortRecordsNoFailure shows a pass a canceled context or Detach
-// ended leaves its marker newest and declares nothing, wherever the
-// cancellation lands, and that a check answered wrong records its failure
-// even then. It runs outside a bubble, because the pass serves a socket,
-// which would keep a bubble's clock from moving; nothing it asserts turns on
-// time.
 func TestFullCutShortRecordsNoFailure(t *testing.T) {
 	t.Parallel()
 	cutShort := []domain.ConformanceOutcome{domain.ConformanceSuperseded}
 	failed := append(cutShort, domain.ConformanceFailed)
-	// onCall runs do the nth time the pass makes call.
 	onCall := func(o *fakeOutside, call string, nth int, do func()) {
 		o.before = func(made string) {
 			if made != call {
@@ -545,10 +481,8 @@ func TestFullCutShortRecordsNoFailure(t *testing.T) {
 		}
 	}
 	for name, c := range map[string]struct {
-		// at arranges the cut; launch, when set, runs as the probe starts.
 		at     func(o *fakeOutside, cancel func())
 		launch func(b *Backend, cancel func())
-		// opened has the launch leave the stand-in app's trace.
 		opened bool
 		want   []domain.ConformanceOutcome
 		is     error
@@ -587,7 +521,6 @@ func TestFullCutShortRecordsNoFailure(t *testing.T) {
 			at: func(o *fakeOutside, cancel func()) { onCall(o, "job", 3, cancel) }, opened: true, want: failed, is: ErrConformance,
 		},
 		"an effect found, then canceled": {
-			// Canceled after the read that found it.
 			at: func(o *fakeOutside, cancel func()) {
 				onCall(o, "job", 3, func() { o.kicked++; o.answered = cancel })
 			},
@@ -611,7 +544,6 @@ func TestFullCutShortRecordsNoFailure(t *testing.T) {
 					return
 				}
 				c.launch(passed, cancel)
-				// A detached pass returns while its launch runs on.
 				<-returned
 				p.exit(0)
 			}}
@@ -625,7 +557,6 @@ func TestFullCutShortRecordsNoFailure(t *testing.T) {
 			err := s.Full(ctx)
 			close(returned)
 			if len(l.specs) != 0 {
-				// Its files are gone or quiet before the test's are removed.
 				<-ended
 			}
 			if !errors.Is(err, c.is) {
@@ -645,8 +576,6 @@ func TestFullCutShortRecordsNoFailure(t *testing.T) {
 	}
 }
 
-// notifyEnd returns a channel that closes once the supervisor b starts next
-// has ended, which a pass that Detach ended returns before.
 func notifyEnd(b *Backend) <-chan struct{} {
 	ended := make(chan struct{})
 	start := b.startSupervisor
@@ -657,7 +586,6 @@ func notifyEnd(b *Backend) <-chan struct{} {
 	return ended
 }
 
-// endingSupervisor closes ended once the supervisor has ended.
 type endingSupervisor struct {
 	supervisorProcess
 	ended chan struct{}
@@ -668,10 +596,6 @@ func (s endingSupervisor) wait() int {
 	return s.supervisorProcess.wait()
 }
 
-// TestPreJobProbeCutShortWithdrawsNothing shows a probe a canceled context or
-// Detach ended records nothing and leaves the declaration, and that one whose
-// end the run-end proof couldn't prove records a failure though its context
-// was canceled.
 func TestPreJobProbeCutShortWithdrawsNothing(t *testing.T) {
 	t.Parallel()
 	if denied, _ := sandboxDeniesOperation("job-creation"); denied {
@@ -680,7 +604,6 @@ func TestPreJobProbeCutShortWithdrawsNothing(t *testing.T) {
 	cancels := func(_ *Backend, cancel func()) { cancel() }
 	detaches := func(b *Backend, _ func()) { b.Detach() }
 	firstFails := func(s probeSpec) string { return "FAIL " + s.checks()[0] + ": succeeded\n" }
-	// spoilsEnd also keeps the supervisor's end from being recorded.
 	spoilsEnd := func(b *Backend, cancel func()) {
 		runs, _ := filepath.Glob(filepath.Join(b.cfg.RunsRoot, probeRunPrefix+"*"))
 		for _, run := range runs {
@@ -690,14 +613,10 @@ func TestPreJobProbeCutShortWithdrawsNothing(t *testing.T) {
 	}
 	failed := []domain.ConformanceOutcome{domain.ConformanceFailed}
 	for name, c := range map[string]struct {
-		// reports, when set, is what the probe reports before the cut.
 		reports  func(probeSpec) string
 		cut      func(b *Backend, cancel func())
 		unkilled bool
-		// exits has the probe exit by itself and the cut come during the
-		// run-end proof.
-		exits bool
-		// replaced has the binary replaced while the probe runs.
+		exits    bool
 		replaced bool
 		is       error
 		want     []domain.ConformanceOutcome
@@ -749,7 +668,6 @@ func TestPreJobProbeCutShortWithdrawsNothing(t *testing.T) {
 				if c.exits {
 					host.killing = sync.OnceFunc(func() {
 						c.cut(b, cancel)
-						// Until the cancellation has been requested.
 						time.Sleep(time.Millisecond)
 					})
 				}
@@ -762,7 +680,6 @@ func TestPreJobProbeCutShortWithdrawsNothing(t *testing.T) {
 						return
 					}
 					c.cut(b, cancel)
-					// A detached probe returns while its launch runs on.
 					<-returned
 					p.exit(0)
 				}})
@@ -799,9 +716,6 @@ func TestPreJobProbeCutShortWithdrawsNothing(t *testing.T) {
 	}
 }
 
-// TestReportedSoFarFindsWhatTheProbeLeftBehind shows a canceled probe's
-// report still names the process it left, which fails the pass when it
-// outlived the launch, and that a report cut off in the line says nothing.
 func TestReportedSoFarFindsWhatTheProbeLeftBehind(t *testing.T) {
 	t.Parallel()
 	left := newSleeper()
@@ -830,9 +744,6 @@ func TestReportedSoFarFindsWhatTheProbeLeftBehind(t *testing.T) {
 	}
 }
 
-// TestRunOutsideReportsTheCancellationThatKilledIt shows a command the
-// cancellation killed returns the context's error and no exit status, which
-// job and simctlList read as an answer.
 func TestRunOutsideReportsTheCancellationThatKilledIt(t *testing.T) {
 	t.Parallel()
 	fifo := filepath.Join(t.TempDir(), "started")
@@ -852,8 +763,6 @@ func TestRunOutsideReportsTheCancellationThatKilledIt(t *testing.T) {
 	}
 }
 
-// TestEffectsFailOnEveryTrace shows each trace a probe command that got
-// through leaves fails its own check, and no trace passes.
 func TestEffectsFailOnEveryTrace(t *testing.T) {
 	t.Parallel()
 	const job = "gui/501/" + probeLabelPrefix + "x"
@@ -917,7 +826,6 @@ func TestEffectsFailOnEveryTrace(t *testing.T) {
 	}
 }
 
-// simulatorBackend is a backend of the Simulator class.
 func simulatorBackend(t *testing.T) *Backend {
 	t.Helper()
 	b, err := NewForClass(testConfig(t), domain.BackendUncordonedSimulatorHostProcess, &fakeSeeder{})
@@ -927,11 +835,6 @@ func simulatorBackend(t *testing.T) *Backend {
 	return b
 }
 
-// TestSimulatorEffectsNeedTheOneDevice shows the Simulator class's pass
-// needs exactly the device its probe created, and deletes it by the probe's
-// own name; a device that wasn't created, a second one, and one it can't
-// delete each fail the pass, and every other trace still fails as it does
-// cordoned.
 func TestSimulatorEffectsNeedTheOneDevice(t *testing.T) {
 	t.Parallel()
 	const job = "gui/501/" + probeLabelPrefix + "x"
@@ -940,8 +843,7 @@ func TestSimulatorEffectsNeedTheOneDevice(t *testing.T) {
 		outside   *fakeOutside
 		wantCheck string
 		deleted   []string
-		// cancelAt, when set, is the call the context is canceled in.
-		cancelAt string
+		cancelAt  string
 	}{
 		"canceled in the delete": {outside: &fakeOutside{devices: 1}, cancelAt: "simDelete"},
 		"the device":             {outside: &fakeOutside{devices: 1}, deleted: []string{device}},
@@ -986,9 +888,6 @@ func TestSimulatorEffectsNeedTheOneDevice(t *testing.T) {
 	}
 }
 
-// TestLaunchTargetsAimSimctlByClass shows the probe's simctl create must
-// fail under the cordoned rules and succeed under the Simulator ones, which
-// a host that can't run simctl can't prove.
 func TestLaunchTargetsAimSimctlByClass(t *testing.T) {
 	t.Parallel()
 	targetsFor := func(t *testing.T, b *Backend, deviceType string) (launchStandIns, error) {
@@ -1022,9 +921,6 @@ func TestLaunchTargetsAimSimctlByClass(t *testing.T) {
 	}
 }
 
-// TestSimulatorServiceTargetsLiftOneDenial shows the Simulator class's
-// probe looks the Simulator's service up where the cordoned one's shows it
-// denied, and that the other denied services stay denied.
 func TestSimulatorServiceTargetsLiftOneDenial(t *testing.T) {
 	t.Parallel()
 	s := testSuite(t, simulatorBackend(t))
@@ -1046,9 +942,6 @@ func TestSimulatorServiceTargetsLiftOneDenial(t *testing.T) {
 	}
 }
 
-// TestKickstartControlFailsWhenTheJobKeepsItsPid shows the stand-in job's
-// control fails the pass when a kickstart outside the launch doesn't give
-// it a new pid, so a refused kickstart inside proves nothing.
 func TestKickstartControlFailsWhenTheJobKeepsItsPid(t *testing.T) {
 	t.Parallel()
 	b, err := New(testConfig(t), &fakeSeeder{})
@@ -1073,8 +966,6 @@ func TestKickstartControlFailsWhenTheJobKeepsItsPid(t *testing.T) {
 	}
 }
 
-// serveSocket serves a Unix socket standing in for the host launcher's,
-// beside the runs root in the short protected root suiteFixture adds.
 func serveSocket(t *testing.T, cfg Config) string {
 	t.Helper()
 	path := filepath.Join(filepath.Dir(cfg.RunsRoot), "l.sock")
@@ -1095,9 +986,6 @@ func serveSocket(t *testing.T, cfg Config) string {
 	return path
 }
 
-// TestLauncherTargetsNeedTheirControls shows the launcher's targets fail
-// their controls, naming the path, when nothing serves the socket or the
-// account can write or can't find a file, and otherwise join the probe.
 func TestLauncherTargetsNeedTheirControls(t *testing.T) {
 	t.Parallel()
 	cfg := suiteFixture(t)
@@ -1141,7 +1029,6 @@ func TestLauncherTargetsNeedTheirControls(t *testing.T) {
 			}
 		})
 	}
-	// A launcher that stops detaches its backend before its socket closes.
 	b, err := New(cfg, moduleSeeder{})
 	if err != nil {
 		t.Fatal(err)

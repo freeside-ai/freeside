@@ -23,9 +23,6 @@ var (
 	closureSequenceAt    = time.Date(2026, 10, 21, 3, 0, 0, 0, time.UTC)
 )
 
-// closureSequenceFixture is a run under the closure human gate whose first
-// publication holds a bare reservation, reviewed clean at closureSequenceBase1
-// and audited there, so an unpublished base-advance re-entry can seal.
 type closureSequenceFixture struct {
 	st          *store.Store
 	w           *productionPublicationWorkflow
@@ -42,8 +39,6 @@ func seedClosureSequence(t *testing.T) *closureSequenceFixture {
 	return seedClosureSequenceBound(t, nil)
 }
 
-// seedClosureSequenceBound is seedClosureSequence with the work unit declared
-// under the bound-issue criterion when boundIssue is set.
 func seedClosureSequenceBound(t *testing.T, boundIssue *int) *closureSequenceFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -170,7 +165,6 @@ func seedClosureSequenceBound(t *testing.T, boundIssue *int) *closureSequenceFix
 	return f
 }
 
-// audit records a workflow audit of the run's repository that observed tip.
 func (f *closureSequenceFixture) audit(t *testing.T, tip string) {
 	t.Helper()
 	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
@@ -191,9 +185,6 @@ func (f *closureSequenceFixture) audit(t *testing.T, tip string) {
 	}
 }
 
-// publish runs the closure step of one publication the way the workflow does:
-// admit the publication's own proposal, then bind its prospective merge, which
-// under the human gate opens the gate card.
 func (f *closureSequenceFixture) publish(
 	t *testing.T, publicationID domain.InvocationID, head, base string,
 ) domain.ProspectiveMerge {
@@ -239,8 +230,6 @@ func (f *closureSequenceFixture) publish(
 	return merge
 }
 
-// requireOpen asserts the run has at most one open closure card: none when
-// want is nil, otherwise one whose bound merge is want.
 func (f *closureSequenceFixture) requireOpen(t *testing.T, step string, want *domain.ProspectiveMerge) {
 	t.Helper()
 	ctx := context.Background()
@@ -267,8 +256,6 @@ func (f *closureSequenceFixture) requireOpen(t *testing.T, step string, want *do
 	}
 }
 
-// requireRetired asserts the card a publication opened was superseded by the
-// daemon with reason.
 func (f *closureSequenceFixture) requireRetired(t *testing.T, step string, publication int, reason string) {
 	t.Helper()
 	var item domain.AttentionItem
@@ -286,27 +273,15 @@ func (f *closureSequenceFixture) requireRetired(t *testing.T, step string, publi
 	}
 }
 
-// TestClosureCardsRetireAcrossTheExitRunSequence drives the Wave 8 exit-run
-// shape (#2112) under the handoff check (#2644): each publication admits its
-// own closure proposal, the first one at the handoff tip its base advanced
-// to, and every event that replaces or refuses a publication retires its open
-// card, so at most one card is open and it names the current publication's
-// merge.
 func TestClosureCardsRetireAcrossTheExitRunSequence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := seedClosureSequence(t)
 	runID := f.policy.RunID
 
-	// The target base advanced before the first publication's handoff: the
-	// publication binds its close to the merge into the tip, not the
-	// admitted base.
 	first := f.publish(t, domain.ProductionPublicationInvocationID(runID), closureSequenceHead1, closureSequenceBase2)
 	f.requireOpen(t, "first publication", &first)
 
-	// Return to Agent retires the card in the feedback request's transaction
-	// (TestReturnToAgentRecordsFeedbackAndCandidatePatchForResumedWork covers
-	// that call site); this step applies the same write.
 	if err := f.st.Write(ctx, func(tx *store.WriteTx) error {
 		_, err := tx.RetireOpenClosureProposals(ctx, runID, closureReturnedToAgentReason, closureSequenceAt)
 		return err
@@ -319,9 +294,6 @@ func TestClosureCardsRetireAcrossTheExitRunSequence(t *testing.T) {
 	third := f.publish(t, "publication-feedback-successor-3", closureSequenceHead2, closureSequenceBase2)
 	f.requireOpen(t, "successor publication", &third)
 
-	// A target_base_advanced refusal that completes blocked retires the card
-	// in completeBlockedTask (TestBlockedPublicationRetiresItsClosureCard
-	// drives that path); this step applies the same write.
 	if err := f.w.retireBlockedClosureProposals(ctx, runID); err != nil {
 		t.Fatal(err)
 	}
@@ -329,10 +301,6 @@ func TestClosureCardsRetireAcrossTheExitRunSequence(t *testing.T) {
 	f.requireRetired(t, "refused publication", 1, closureBlockedReason)
 }
 
-// TestClosureAdmissionRetiresTheEarlierPublicationsCard proves a later
-// publication's admission closes the card an earlier publication left open
-// when no successor seal retired it, as an external-review successor leaves
-// it, and that the new publication's own card is the one left open.
 func TestClosureAdmissionRetiresTheEarlierPublicationsCard(t *testing.T) {
 	t.Parallel()
 	f := seedClosureSequence(t)

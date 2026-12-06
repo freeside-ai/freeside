@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestDeviceNotificationPreferencesMigrationWritesNoRows proves migration
-// 0131 leaves every device paired before it off: the table starts empty, so
-// an existing device has no switch until an operator turns it on.
 func TestDeviceNotificationPreferencesMigrationWritesNoRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -39,7 +36,6 @@ func TestDeviceNotificationPreferencesMigrationWritesNoRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Opening the store runs 0131 and every migration after it.
 	s := openTemplateStoreAt(t, path, Options{})
 	if err := s.Read(ctx, func(tx *ReadTx) error {
 		prefs, err := tx.ListDeviceNotificationPreferences(ctx)
@@ -55,8 +51,6 @@ func TestDeviceNotificationPreferencesMigrationWritesNoRows(t *testing.T) {
 	}
 }
 
-// rewindDeviceNotificationPreferences returns a migrated store to the schema
-// 0130 leaves: no preference table.
 func rewindDeviceNotificationPreferences(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindAttentionItemViews(t, ctx, db)

@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// Seed several dispositions sharing one adjudication and review, the repeated
-// joins that a filer pass used to reconstruct for every filing.
 func seedReviewValidation(t *testing.T, count, stored int) (*Store, domain.FindingAdjudication, []domain.ReviewDispositionRecord) {
 	t.Helper()
 	ctx := t.Context()

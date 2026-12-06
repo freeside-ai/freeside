@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// A move keeps an escalated specifier on the escalated line the moved-to
-// enrollment has, and falls back to the specifier's standard lineup model and
-// effort on that enrollment where it has none (#2735).
 func TestMoveKeepsAnEscalatedSpecifierEscalated(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -49,11 +46,6 @@ func TestMoveKeepsAnEscalatedSpecifierEscalated(t *testing.T) {
 	}
 }
 
-// TestOnlyAV2MoveSkipsTheCounterpartCheck: a v2 record's escalated
-// specifier line on an enrollment the policy orders needs no counterpart
-// check, since its anchor holds it to that enrollment's lineup tuple. A v1
-// record's line, which names a tree agent the policy does not order, keeps
-// the check, as before #2735.
 func TestOnlyAV2MoveSkipsTheCounterpartCheck(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

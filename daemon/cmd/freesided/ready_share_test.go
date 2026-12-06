@@ -20,15 +20,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// readyShareEnd is the fixture's -end. With the default 168h period, the
-// period is [Nov 9, Nov 16).
 var readyShareEnd = time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 
-// readyShareFixture writes items through the store's item writer, so the read
-// sees the body and subject_task_id the store stores. Each run is its own
-// task: run-a, run-b, run-c, and run-d in proj-1 and run-e in proj-2. One
-// project-scoped item names no task, and one undecodable row is inserted
-// directly. It returns the database and each run's task.
 func readyShareFixture(t *testing.T) (string, map[domain.RunID]domain.TaskID) {
 	t.Helper()
 	ctx := context.Background()
@@ -49,24 +42,18 @@ func readyShareFixture(t *testing.T) (string, map[domain.RunID]domain.TaskID) {
 		class     domain.InterruptionClass
 		createdAt time.Time
 	}{
-		// run-a raised nothing before ready; its later failure doesn't count.
 		{"run-a", "proj-1", ready, planned, *day(12)},
 		{"run-a", "proj-1", failure, exceptional, *day(13)},
-		// run-b raised two items, one of each class, then reached ready twice.
 		{"run-b", "proj-1", failure, exceptional, *day(10)},
 		{"run-b", "proj-1", failure, planned, *day(11)},
 		{"run-b", "proj-1", ready, planned, *day(14)},
 		{"run-b", "proj-1", ready, planned, *day(15)},
-		// run-c raised one item.
 		{"run-c", "proj-1", failure, exceptional, *day(10)},
 		{"run-c", "proj-1", ready, planned, *day(11)},
-		// run-d first reached ready before the period.
 		{"run-d", "proj-1", ready, planned, *day(5)},
 		{"run-d", "proj-1", ready, planned, *day(12)},
-		// run-e is in another project.
 		{"run-e", "proj-2", failure, exceptional, *day(10)},
 		{"run-e", "proj-2", ready, planned, *day(12)},
-		// No task: the subject is the project.
 		{"", "proj-1", failure, exceptional, *day(12)},
 	} {
 		id := domain.ItemID(fmt.Sprintf("item-%02d", i))
@@ -92,8 +79,6 @@ VALUES ('item-bad', 'proj-1', NULL, 'execution_failure', 1, 1, '{')`); err != ni
 	return dbPath, tasks
 }
 
-// putReadyShareItem writes one open item and returns the task its run is
-// bound to. An empty runID makes a project-scoped item with no task.
 func putReadyShareItem(
 	t *testing.T, ctx context.Context, st *store.Store, id domain.ItemID, runID domain.RunID,
 	project domain.ProjectID, itemType domain.AttentionType, class domain.InterruptionClass, createdAt time.Time,
@@ -186,14 +171,11 @@ func TestReadyShareCommandCountsItemsBeforeReady(t *testing.T) {
 		TaskLess: []readyshare.TaskLessCount{{Type: failure, Class: exceptional, Known: true, Items: 1}},
 		Skipped:  skipped,
 	}
-	// run-a and run-e reach ready at the same instant; the task ID breaks
-	// the tie, and the IDs are generated.
 	if tasks["run-e"] < tasks["run-a"] {
 		want.Tasks[1], want.Tasks[2] = want.Tasks[2], want.Tasks[1]
 	}
 	assertReadyShare(t, "report", runReadyShare(t, "-db", dbPath, "-end", end), want)
 
-	// -project narrows every count: run-e's task and item drop out.
 	project := domain.ProjectID("proj-1")
 	scoped := want
 	scoped.ProjectID = &project
@@ -214,8 +196,6 @@ func TestReadyShareCommandCountsItemsBeforeReady(t *testing.T) {
 	}
 	assertReadyShare(t, "scoped report", runReadyShare(t, "-db", dbPath, "-end", end, "-project", "proj-1"), scoped)
 
-	// -period moves the window: the last 24h holds no first ready item and
-	// no task-less item, so the share is null.
 	assertReadyShare(t, "24h report", runReadyShare(t, "-db", dbPath, "-end", end, "-period", "24h"), readyshare.Report{
 		Period: causecount.Window{Start: *day(15), End: readyShareEnd},
 		ByClass: []readyshare.ClassCount{

@@ -21,14 +21,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// errAuthorityUnavailable stands in for the state-directory authority store's
-// refusal to serve a registration its operator-authored snapshot does not
-// name, which is what an onboarding sequence produces before the operator
-// writes the new entry.
 var errAuthorityUnavailable = errors.New("authority snapshot names no such registration")
 
-// faultyAuthoritySource denies the registrations in errs and serves the rest.
-// heal drops a denial the way authoring the missing entry would.
 type faultyAuthoritySource struct {
 	mu      sync.Mutex
 	entries installationAuthoritySource
@@ -53,8 +47,6 @@ func (s *faultyAuthoritySource) heal(registrationID int64) {
 	delete(s.errs, registrationID)
 }
 
-// twoRegistrationKeystore holds two independent registrations so a failure can
-// be attributed to one of them.
 func twoRegistrationKeystore(t *testing.T) *publish.Keystore {
 	t.Helper()
 	ks := newTestKeystore(t)
@@ -63,8 +55,6 @@ func twoRegistrationKeystore(t *testing.T) *publish.Keystore {
 	return ks
 }
 
-// twoRegistrationAuthority binds each registration to its own owner's single
-// installation, holding exactly the repository the fake forge grants.
 func twoRegistrationAuthority() installationAuthoritySource {
 	return installationAuthoritySource{
 		501: {
@@ -97,9 +87,6 @@ const (
 		`"repository_selection":"selected","account":{"login":"partner","id":202}}]`
 )
 
-// requestingRegistration reads the App ID out of the request's App JWT so one
-// fake forge can answer for more than one registration. It reports 0 rather
-// than failing the test, since it runs on the server's goroutine.
 func requestingRegistration(t *testing.T, r *http.Request) int64 {
 	t.Helper()
 	parts := strings.Split(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
@@ -127,12 +114,6 @@ func requestingRegistration(t *testing.T, r *http.Request) int64 {
 	return registrationID
 }
 
-// awaitActive polls the runtime gate, which the always-on loop publishes from
-// its own goroutine. The loop withdraws coverage at the start of every pass and
-// republishes it at the end, so a plain ActiveFor sample can land inside a pass
-// and a second read can disagree with the first. Each AwaitActiveFor call waits
-// out any pass in progress and reads that pass's result, and the first read
-// reporting coverage decides; only the deadline fails.
 func awaitActive(t *testing.T, janitor *publish.InstallationJanitor, registrationID int64) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -144,7 +125,6 @@ func awaitActive(t *testing.T, janitor *publish.InstallationJanitor, registratio
 	}
 }
 
-// awaitFault polls for a published fault naming registrationID and returns it.
 func awaitFault(
 	t *testing.T,
 	janitor *publish.InstallationJanitor,
@@ -199,9 +179,6 @@ func assertRunning(t *testing.T, done <-chan error) {
 	}
 }
 
-// awaitStop drives a pass that must stop the loop, and bounds the wait so a
-// regression fails here instead of hanging the package until the test binary's
-// own timeout.
 func awaitStop(t *testing.T, janitor *publish.InstallationJanitor) {
 	t.Helper()
 	done := make(chan error, 1)
@@ -224,9 +201,6 @@ func assertShutdown(t *testing.T, cancel context.CancelFunc, done <-chan error) 
 	}
 }
 
-// TestInstallationJanitorIsolatesAnAuthorityFailure is the defect in #281: a
-// registration its authority source cannot serve used to stop the loop, which
-// denied every other registration until a human restarted the daemon.
 func TestInstallationJanitorIsolatesAnAuthorityFailure(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -277,9 +251,6 @@ func TestInstallationJanitorIsolatesAnAuthorityFailure(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorIsolatesAReconcileFailure covers the other half of
-// #281: a forge failure scoped to one registration denies that registration
-// only.
 func TestInstallationJanitorIsolatesAReconcileFailure(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -317,9 +288,6 @@ func TestInstallationJanitorIsolatesAReconcileFailure(t *testing.T) {
 	assertShutdown(t, cancel, done)
 }
 
-// TestInstallationJanitorRecoversWhenAnAuthorityFaultClears proves the loop
-// heals on its own: authoring the missing snapshot entry restores coverage
-// without a daemon restart, which is the point of not stopping the loop.
 func TestInstallationJanitorRecoversWhenAnAuthorityFaultClears(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -358,14 +326,9 @@ func TestInstallationJanitorRecoversWhenAnAuthorityFaultClears(t *testing.T) {
 	assertShutdown(t, cancel, done)
 }
 
-// TestInstallationJanitorStopsOnAKeystoreFailure holds the other side of the
-// line: a failure that names no registration cannot be attributed to one, so
-// it still stops the pass with every gate shut.
 func TestInstallationJanitorStopsOnAKeystoreFailure(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
-	// A directory that could never be a registration fails enumeration closed
-	// for the whole keystore (#284).
 	if err := os.Mkdir(filepath.Join(ks.Dir(), "github-app", "not-an-owner"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -387,14 +350,6 @@ func TestInstallationJanitorStopsOnAKeystoreFailure(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorRemovalDoesNotDenyASibling covers the silent half of
-// #281: a registration that removed something withholds only its own coverage
-// until a later clean pass, and used to end the pass for everyone else too.
-//
-// The destructive registration is deliberately the one enumeration reaches
-// first (owner 101 sorts before owner 202). A sibling reached before it was
-// already covered under the old code, which appended coverage and only then
-// ended the pass, so only a sibling reached after it pins this change.
 func TestInstallationJanitorRemovalDoesNotDenyASibling(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -405,8 +360,6 @@ func TestInstallationJanitorRemovalDoesNotDenyASibling(t *testing.T) {
 				_, _ = io.WriteString(w, partnerInstallations)
 				return
 			}
-			// The unsolicited installation outlives every delete, so this
-			// registration is destructive on every pass.
 			_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":101,`+
 				`"repository_selection":"selected","account":{"login":"operator","id":101}},`+
 				`{"id":702,"app_id":501,"target_id":303,`+
@@ -426,9 +379,6 @@ func TestInstallationJanitorRemovalDoesNotDenyASibling(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	// Keep each published pass observable for substantially longer than the
-	// polling cadence below; equal 1 ms windows can be missed indefinitely by
-	// a fast janitor loop on a contended Linux runner.
 	go func() { done <- janitor.Run(ctx, 25*time.Millisecond) }()
 
 	awaitActive(t, janitor, 601)
@@ -452,10 +402,6 @@ func TestInstallationJanitorRemovalDoesNotDenyASibling(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorPreservesSkippedRemovalChurn pins the latest
-// per-registration state across a pass-wide bound. Registration 601 churns in
-// pass one, is skipped when 501 spends pass two's bound, then churns again in
-// pass three. The skipped pass neither clears nor increments its count.
 func TestInstallationJanitorPreservesSkippedRemovalChurn(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -552,11 +498,6 @@ func TestInstallationJanitorPreservesSkippedRemovalChurn(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorStopsOnAnAuditBarrierFailure holds the line the
-// refute pass found: the journal is one shared file, so its failure belongs to
-// the host, not to whichever registration's drift reached it first. Faulting
-// only that registration would let every other one keep minting on top of a
-// durable withdrawal barrier the daemon has just proven it cannot write.
 func TestInstallationJanitorStopsOnAnAuditBarrierFailure(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -586,10 +527,6 @@ func TestInstallationJanitorStopsOnAnAuditBarrierFailure(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorStopsOnAnUnrevokedToken is the credential-leak half of
-// the same rule. A grant-read token the janitor minted and could not revoke
-// stays live for an hour; faulting the registration would mint another every
-// pass, so the pass stops instead.
 func TestInstallationJanitorStopsOnAnUnrevokedToken(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -628,12 +565,6 @@ func TestInstallationJanitorStopsOnAnUnrevokedToken(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorStopsOnAnUnaccountableMint enumerates the outcomes of
-// the grant-read mint, which is not idempotent. A refusal proves GitHub created
-// nothing and is this registration's own state; every other outcome leaves a
-// token that may be live for an hour and whose value this daemon never
-// learned, so retrying it every pass would accumulate credentials nothing can
-// revoke.
 func TestInstallationJanitorStopsOnAnUnaccountableMint(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -688,8 +619,6 @@ func TestInstallationJanitorStopsOnAnUnaccountableMint(t *testing.T) {
 					mints++
 					mintsMu.Unlock()
 					if tc.hangUp {
-						// The request reached the forge; the response does not
-						// come back, so the outcome is unknown.
 						conn, _, err := http.NewResponseController(w).Hijack()
 						if err != nil {
 							t.Errorf("hijack: %v", err)
@@ -731,11 +660,6 @@ func TestInstallationJanitorStopsOnAnUnaccountableMint(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorBoundsDestructiveAttempts keeps the operator's removal
-// bound honest. It used to be spent on completed removals, which was safe only
-// because a failed one ended the pass; now that the pass continues, every
-// registration would otherwise get one destructive request beyond the bound.
-// A suspend is already a completed, account-visible effect.
 func TestInstallationJanitorBoundsDestructiveAttempts(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -744,8 +668,6 @@ func TestInstallationJanitorBoundsDestructiveAttempts(t *testing.T) {
 	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/app/installations":
-			// Each registration's own trusted installation drifts its
-			// repository selection, which quarantines: suspend, then delete.
 			if requestingRegistration(t, r) == 601 {
 				_, _ = io.WriteString(w, `[{"id":801,"app_id":601,"target_id":202,`+
 					`"repository_selection":"all","account":{"login":"partner","id":202}}]`)
@@ -781,11 +703,6 @@ func TestInstallationJanitorBoundsDestructiveAttempts(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorWithdrawsCoverageFromADuplicatedRegistration covers
-// the ambiguity the refute pass found: enumeration is keyed by owner, so two
-// keystore records can carry one registration ID. The record that reconciles
-// must not open the gate for an ID whose sibling record could not be
-// validated.
 func TestInstallationJanitorWithdrawsCoverageFromADuplicatedRegistration(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1006,12 +923,6 @@ func testInstallationJanitorWithdrawsIncompleteDuplicateCoverage(
 	assertShutdown(t, cancel, done)
 }
 
-// TestInstallationJanitorFaultsOutliveTheGateTheyExplain keeps the diagnosis
-// readable: clearing faults when a pass starts would report a registration
-// that has failed for hours as merely unvisited for as long as each pass
-// takes. While the pass runs, the covered registration keeps the last pass's
-// coverage and is answered at once; the faulted one waits for the pass and is
-// still denied (#3215).
 func TestInstallationJanitorFaultsOutliveTheGateTheyExplain(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -1087,11 +998,6 @@ func TestInstallationJanitorFaultsOutliveTheGateTheyExplain(t *testing.T) {
 	assertShutdown(t, cancel, done)
 }
 
-// TestResolverServesCoverageDuringScheduledPass covers run 482's outage
-// shape: the active-resource cadence enters resolution while a scheduled pass
-// is in progress. The resolver must neither misreport a durable inactive
-// janitor nor wait on the pass's GitHub calls: the last complete pass's
-// coverage is served until this pass publishes (#3215).
 func TestResolverServesCoverageDuringScheduledPass(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -1170,9 +1076,6 @@ func TestResolverServesCoverageDuringScheduledPass(t *testing.T) {
 	}
 }
 
-// TestScheduledPassFailureWithdrawsCoverage: coverage is served while a pass
-// runs only because a pass that fails withdraws it, so a pass-wide failure
-// leaves no registration covered (#3215).
 func TestScheduledPassFailureWithdrawsCoverage(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -1279,10 +1182,6 @@ func TestScheduledJanitorRecoversCoverageAfterDriftClears(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorOrdersFaultsAndReportsCancellation pins the two
-// contracts a single-fault test cannot reach: faults are ordered by
-// registration ID, and a canceled pass reports the cancellation rather than a
-// fault for every registration it did not reach.
 func TestInstallationJanitorOrdersFaultsAndReportsCancellation(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -1318,9 +1217,6 @@ func TestInstallationJanitorOrdersFaultsAndReportsCancellation(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorRemovalLimitStopsThePass keeps the cycle-wide removal
-// budget whole: it is spent by the pass, not by one registration, so a later
-// registration cannot be reconciled within it either.
 func TestInstallationJanitorRemovalLimitStopsThePass(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -1420,8 +1316,6 @@ func TestInstallationJanitorFailedAttemptLimitStopsThePass(t *testing.T) {
 	}
 }
 
-// janitorClock is a clock the test advances between passes. Only the test's
-// goroutine reads and writes it: every pass runs synchronously.
 type janitorClock struct{ now time.Time }
 
 func (c *janitorClock) read() time.Time { return c.now }
@@ -1451,9 +1345,6 @@ func newClockedJanitor(
 	return janitor
 }
 
-// TestInstallationJanitorBacksOffAFailingRemoval is the regression for #289:
-// a delete GitHub never accepts used to be retried, and audited, on every
-// pass, so one stuck installation grew the shared journal without bound.
 func TestInstallationJanitorBacksOffAFailingRemoval(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -1483,8 +1374,6 @@ func TestInstallationJanitorBacksOffAFailingRemoval(t *testing.T) {
 		clock.now = clock.now.Add(30 * time.Second)
 	}
 
-	// A 1-minute base that doubles up to a 1-hour cap attempts at 0, 1, 3,
-	// 7, 15, and 31 minutes inside the hour these passes span.
 	const wantAttempts = 6
 	mu.Lock()
 	gotDeletes := deletes
@@ -1495,8 +1384,6 @@ func TestInstallationJanitorBacksOffAFailingRemoval(t *testing.T) {
 	if got := len(recorder.snapshot()); got != wantAttempts {
 		t.Errorf("audit entries = %d, want %d", got, wantAttempts)
 	}
-	// The last pass deferred the removal; its fault still carries GitHub's
-	// refusal, not only the deferral.
 	faults := janitor.RegistrationFaults()
 	var apiErr *publish.APIError
 	if len(faults) != 1 || faults[0].RegistrationID != 501 ||
@@ -1509,9 +1396,6 @@ func TestInstallationJanitorBacksOffAFailingRemoval(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorDeferredRemovalSpendsNoBudget pins that a removal
-// waiting out its backoff sends nothing, records nothing, and leaves the
-// pass's removal budget to the installations that are due.
 func TestInstallationJanitorDeferredRemovalSpendsNoBudget(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -1563,9 +1447,6 @@ func TestInstallationJanitorDeferredRemovalSpendsNoBudget(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorClearsBackoffWhenTheRemovalResolves pins that an
-// installation the forge stops listing, or one whose removal succeeds, starts
-// again at the base delay when it next fails.
 func TestInstallationJanitorClearsBackoffWhenTheRemovalResolves(t *testing.T) {
 	t.Parallel()
 	for _, resolve := range []string{"unlisted", "deleted"} {
@@ -1616,7 +1497,6 @@ func TestInstallationJanitorClearsBackoffWhenTheRemovalResolves(t *testing.T) {
 				return deletes
 			}
 
-			// Three failures push the next attempt seven minutes out.
 			for _, at := range []time.Duration{0, time.Minute, 3 * time.Minute} {
 				clock.now = fixtureTime.Add(at)
 				pass()
@@ -1630,7 +1510,6 @@ func TestInstallationJanitorClearsBackoffWhenTheRemovalResolves(t *testing.T) {
 				set(false, true)
 				pass()
 			case "deleted":
-				// Not due yet; jump to when it is, and let it succeed.
 				clock.now = fixtureTime.Add(7 * time.Minute)
 				set(true, false)
 				pass()
@@ -1638,8 +1517,6 @@ func TestInstallationJanitorClearsBackoffWhenTheRemovalResolves(t *testing.T) {
 			resolvedAt := clock.now
 			before := count()
 
-			// It reappears and fails again: the first attempt is immediate,
-			// and the second waits only the base minute.
 			set(true, true)
 			clock.now = resolvedAt.Add(30 * time.Second)
 			pass()

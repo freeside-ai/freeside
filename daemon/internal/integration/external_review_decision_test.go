@@ -19,12 +19,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// externalReplyReason is the operator's reason an external decline or defer
-// carries, which the reply in the reviewer's thread posts.
 const externalReplyReason = "Out of scope for this change; tracked separately."
 
-// externalChoice routes one external finding, with the reason a decline or
-// defer needs.
 func externalChoice(id domain.FindingID, route domain.AdjudicationRoute) signet.FindingRouteChoice {
 	choice := signet.FindingRouteChoice{FindingID: id, Route: route}
 	if route == domain.RouteDecline || route == domain.RouteDefer {
@@ -53,9 +49,6 @@ func (p *productionPublicationHarness) externalDisputeCommand(t *testing.T, item
 	}
 }
 
-// The crash point does not depend on the route, and a second decision changes
-// only the artifact's revision, so every route runs once on a first decision
-// and decline alone covers the second.
 func TestExternalReviewDecisionSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -76,8 +69,6 @@ func TestExternalReviewDecisionSurvivesRestart(t *testing.T) {
 			finding := findings[0]
 			p.scriptCleanReview(2, p.baseSHA, p.replay.HeadSHA)
 			if secondDecision {
-				// An accepted disputed route needs the same second decision
-				// as an unrated decline, without changing the finding fixture.
 				scriptAdjudication(t, driver, disputeVerdict(finding.ID))
 			} else {
 				p.judgments = nil
@@ -94,7 +85,6 @@ func TestExternalReviewDecisionSurvivesRestart(t *testing.T) {
 			if !item.Offers(domain.ActionAdjudicateFindings) || item.ReviewDispute == nil || len(item.ReviewDispute.Findings) != 1 {
 				t.Fatalf("decision surface = %#v", item)
 			}
-			// An undecided card survives a restart without an adjudicator.
 			p.restartDurableState(t)
 			p.judgments = nil
 			p.workflow = p.newEngine(t, productionCrashSeams{}, true)

@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// A remediate route leaves no disposition behind, so the adjudication gate is
-// re-entered until the export arrives. The queued invocation is the durable
-// fact that the round's intent was committed; re-preparing it re-put the
-// input artifact and stopped the daemon on the first live remediation.
 func TestRemediationDispatchedReflectsQueuedInvocation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

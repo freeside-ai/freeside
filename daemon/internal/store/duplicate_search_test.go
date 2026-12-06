@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// duplicateRecord is a search of finding under fx's adjudication that names
-// its first candidate, open issue 41, as already tracking it.
 func duplicateRecord(
 	t *testing.T, fx filingFixture, finding domain.FindingID, kind domain.FollowUpSourceKind,
 ) domain.DuplicateSearch {
@@ -54,10 +52,6 @@ func getDuplicateSearch(
 	return search, err
 }
 
-// TestDuplicateSearchStoreRoundTripAndBinding: a record reads back as
-// written, a replay converges, a different record for the same entry
-// conflicts, and a record whose copied values the adjudication does not back
-// is refused.
 func TestDuplicateSearchStoreRoundTripAndBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -113,9 +107,6 @@ func TestDuplicateSearchStoreRoundTripAndBinding(t *testing.T) {
 	}
 }
 
-// TestDuplicateSearchReadRefusesTamperedTarget: a stored record whose
-// duplicate_of names a handle outside its own candidates is refused on read,
-// even with every digest recomputed to match.
 func TestDuplicateSearchReadRefusesTamperedTarget(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -129,10 +120,6 @@ func TestDuplicateSearchReadRefusesTamperedTarget(t *testing.T) {
 	}
 }
 
-// forgeDuplicateTarget rewrites the source's stored search so its
-// duplicate_of names a handle outside its candidates, with the content and
-// body digests recomputed, so only the handle rule can refuse it. It returns
-// the reopened store.
 func forgeDuplicateTarget(
 	t *testing.T, ctx context.Context, path string, st *store.Store, source domain.FollowUpFilingSource,
 ) *store.Store {

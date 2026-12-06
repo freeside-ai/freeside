@@ -30,8 +30,6 @@ func codexDiscoveredReport(ids ...string) ward.ModelReport {
 	return report
 }
 
-// codexAuthAddArgs writes an operator login under a private input root and
-// returns auth add's Codex arguments with the live store's root and path.
 func codexAuthAddArgs(t *testing.T, dbPath string) (args []string, storeRoot, storePath string) {
 	t.Helper()
 	root := t.TempDir()
@@ -66,9 +64,6 @@ func codexAuthAddArgs(t *testing.T, dbPath string) (args []string, storeRoot, st
 	}, storeRoot, storePath
 }
 
-// fakeCodexDiscovery counts discoveries and answers with report or err. The
-// credential it gets is ward.ReviewSnapshotProbeCredential's, whose
-// refresh-token strip the ward's tests pin.
 type fakeCodexDiscovery struct {
 	calls  int
 	report ward.ModelReport
@@ -85,10 +80,6 @@ func (f *fakeCodexDiscovery) discoverer(ward.Runtime) daemoncompose.CodexModelDi
 	}
 }
 
-// TestAuthAddCodexDiscoversWithAnAgentImage: given -agent-image, auth add
-// discovers the new Codex enrollment, and auth list prints its catalog; a
-// failed discovery only warns, and without the flag the command says when
-// discovery will run.
 func TestAuthAddCodexDiscoversWithAnAgentImage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -145,9 +136,6 @@ func TestAuthAddRefusesATagOnlyCodexAgentImage(t *testing.T) {
 	}
 }
 
-// TestRenewCodexDiscoversTheIdentitysEnrollment: given -agent-image,
-// renew-codex rediscovers the identity's Codex enrollment from the renewed
-// store; a failed discovery still exits 0 and keeps the last catalog.
 func TestRenewCodexDiscoversTheIdentitysEnrollment(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -156,8 +144,6 @@ func TestRenewCodexDiscoversTheIdentitysEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The legacy identity gains an account and one Codex enrollment, so
-	// renewal has an enrollment to rediscover and no re-enrollment hold.
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		identity, err := tx.GetAuthIdentity(t.Context(), "codex-primary")
 		if err != nil {

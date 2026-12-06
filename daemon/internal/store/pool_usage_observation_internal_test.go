@@ -14,8 +14,6 @@ var (
 	observedPool  = domain.UsagePoolID("pool-1")
 )
 
-// recordPoolEnrollment records an account-bound identity and one enrollment on
-// it, at instant at.
 func recordPoolEnrollment(
 	t *testing.T, st *Store, identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID,
 	pool string, at time.Time,
@@ -39,8 +37,6 @@ func recordPoolEnrollment(
 	}
 }
 
-// appendCollectorGeneration moves enroll-1 to its next generation under a lease
-// of its own.
 func appendCollectorGeneration(t *testing.T, st *Store, previous int, at time.Time) {
 	t.Helper()
 	ctx := t.Context()
@@ -124,8 +120,6 @@ func writeRefusalMark(
 	})
 }
 
-// TestPoolUsageObservationRoundTrip stores each shape the goldens pin and reads
-// it back whole, with exhausted state still derivable from what came back.
 func TestPoolUsageObservationRoundTrip(t *testing.T) {
 	t.Parallel()
 	exhausted := collectorReading("seven_day_opus", 1)
@@ -168,8 +162,6 @@ func TestPoolUsageObservationRoundTrip(t *testing.T) {
 	}
 }
 
-// A failed attempt keeps earlier readings. It cannot add one: that is a
-// synthetic window the domain cannot see, on a collector that never answered.
 func TestPoolUsageObservationFailedAttemptOnlyKeepsReadings(t *testing.T) {
 	t.Parallel()
 	st := openObservationStore(t)
@@ -299,9 +291,6 @@ func TestPoolUsageObservationEnrollmentMustBeOnPool(t *testing.T) {
 		}
 	})
 
-	// A body is never read back on its own authority: both rows take a tampered
-	// body, because characterization removes the only record that could go stale
-	// by itself (TestCharacterizationRetiresTheDerivedPoolRecord).
 	t.Run("refused on read", func(t *testing.T) {
 		t.Parallel()
 		for name, statement := range map[string]string{
@@ -334,9 +323,6 @@ func TestPoolUsageObservationEnrollmentMustBeOnPool(t *testing.T) {
 	})
 }
 
-// An identity with no pool yet meters its derived one. Characterizing it into a
-// shared pool leaves that pool with no enrollment, so its record goes with it
-// and the listing keeps working for every other pool.
 func TestCharacterizationRetiresTheDerivedPoolRecord(t *testing.T) {
 	t.Parallel()
 	st := openObservationStore(t)
@@ -373,8 +359,6 @@ func TestCharacterizationRetiresTheDerivedPoolRecord(t *testing.T) {
 	}
 }
 
-// A body naming a generation the collector never had fails closed, and reads
-// as an inconsistent row rather than as a pool with no record.
 func TestGetPoolUsageObservationRefusesAForgedGeneration(t *testing.T) {
 	t.Parallel()
 	st := openObservationStore(t)
@@ -391,8 +375,6 @@ func TestGetPoolUsageObservationRefusesAForgedGeneration(t *testing.T) {
 	}
 }
 
-// An allowed reading clears a mark for good: the reading that later replaces it
-// has no mark to revive, even once that reading's own reset has passed.
 func TestRecordPoolUsageObservationDropsClearedMarks(t *testing.T) {
 	t.Parallel()
 	st := openObservationStore(t)
@@ -422,8 +404,6 @@ func TestRecordPoolUsageObservationDropsClearedMarks(t *testing.T) {
 	}
 }
 
-// A reading observed earlier must not undo a later one, whatever instant the
-// late write is recorded at.
 func TestRecordPoolUsageObservationRefusesAnOlderReading(t *testing.T) {
 	t.Parallel()
 	st := openObservationStore(t)
@@ -456,9 +436,6 @@ func TestPoolUsageObservationGenerationGate(t *testing.T) {
 		t.Fatalf("new reading at generation 1 = %v, want %v", err, ErrReadingGenerationReplaced)
 	}
 
-	// A write that keeps the reading is not a new reading: a partial update, a
-	// failed refresh, or a refusal mark all rewrite the record under the later
-	// generation, and the kept reading goes on naming the one it was taken under.
 	if err := writeRefusalMark(st, t, observedPool, domain.RefusalMark{
 		Window: "five_hour", InvocationID: "inv-1", SetAt: observationAt.Add(time.Hour),
 	}, observationAt.Add(time.Hour)); err != nil {
@@ -518,7 +495,6 @@ func TestRecordWindowRefusalMark(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("read back %+v, want %+v", got, want)
 		}
-		// weekly's allowed reading is not after its mark, so it clears nothing.
 		if marks := got.ExhaustedMarks(observationAt); len(marks) != 2 {
 			t.Fatalf("marks = %+v, want five_hour and weekly", marks)
 		}
@@ -539,8 +515,6 @@ func TestRecordWindowRefusalMark(t *testing.T) {
 		}
 	})
 
-	// The read and the write share a transaction, so neither a shared instant
-	// nor a recordedAt behind the stored revision can lose a provider refusal.
 	t.Run("kept at any instant", func(t *testing.T) {
 		t.Parallel()
 		st := openObservationStore(t)
@@ -556,7 +530,6 @@ func TestRecordWindowRefusalMark(t *testing.T) {
 		if got := mustReadObservation(st, t, observedPool).RefusalMarks; len(got) != 3 {
 			t.Fatalf("marks = %+v, want three", got)
 		}
-		// The revision kept its instant, so an older whole record stays stale.
 		older := collectedObservation()
 		if err := writeObservation(st, t, older, observationAt.Add(-time.Second)); !errors.Is(err, ErrStaleWrite) {
 			t.Fatalf("older record = %v, want %v", err, ErrStaleWrite)
@@ -599,8 +572,6 @@ func TestRecordWindowRefusalMark(t *testing.T) {
 	})
 }
 
-// The first enrollment is the earliest recorded, across every identity on the
-// pool, whatever order the ids sort in.
 func TestDefaultPoolCollector(t *testing.T) {
 	t.Parallel()
 	st := openEnrollmentStore(t)
@@ -631,8 +602,6 @@ func TestDefaultPoolCollector(t *testing.T) {
 	}
 }
 
-// A row whose columns disagree with its body fails closed, as every extracted
-// record does.
 func TestGetPoolUsageObservationCrossChecksColumns(t *testing.T) {
 	t.Parallel()
 	for name, statement := range map[string]string{
@@ -659,9 +628,6 @@ func TestGetPoolUsageObservationCrossChecksColumns(t *testing.T) {
 	}
 }
 
-// Clients sync the record (#1719), so a record write and a refusal mark each
-// raise the revision on their own, stamp it into the row, and advance the
-// row's version.
 func TestPoolUsageObservationWritesRaiseRevision(t *testing.T) {
 	t.Parallel()
 	st := openObservationStore(t)
@@ -709,7 +675,6 @@ func TestPoolUsageObservationWritesRaiseRevision(t *testing.T) {
 	}
 }
 
-// A row with no sync metadata is one no writer produced, so it fails closed.
 func TestGetPoolUsageObservationRequiresSyncMetadata(t *testing.T) {
 	t.Parallel()
 	for name, statement := range map[string]string{
@@ -732,7 +697,6 @@ func TestGetPoolUsageObservationRequiresSyncMetadata(t *testing.T) {
 	}
 }
 
-// RequireEnrollmentOnPool names the two ways a reassignment target fails.
 func TestRequireEnrollmentOnPool(t *testing.T) {
 	t.Parallel()
 	st := openObservationStore(t)

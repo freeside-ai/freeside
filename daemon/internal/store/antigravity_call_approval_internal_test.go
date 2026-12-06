@@ -12,8 +12,6 @@ import (
 
 var approvalClock = time.Date(2026, 1, 2, 4, 0, 0, 0, time.UTC)
 
-// signInAntigravity appends the Antigravity fixture enrollment's next
-// generation under its own bound lease, as a sign-in does, and returns it.
 func signInAntigravity(t *testing.T, s *Store, ordinal int) {
 	t.Helper()
 	ctx := context.Background()
@@ -68,9 +66,6 @@ func approvedAntigravityStore(t *testing.T, kinds ...domain.AntigravityCallKind)
 	return s
 }
 
-// TestAntigravityCallApprovedRefusesEachUnnamedKind pins the per-kind rule:
-// for each kind, an approval naming every other kind refuses it and passes
-// the others, and no kind implies another.
 func TestAntigravityCallApprovedRefusesEachUnnamedKind(t *testing.T) {
 	t.Parallel()
 	for _, refused := range domain.AllAntigravityCallKinds {
@@ -92,7 +87,6 @@ func TestAntigravityCallApprovedRefusesEachUnnamedKind(t *testing.T) {
 	}
 }
 
-// TestAntigravityCallApprovalRoundTrip reads back every kind of the enum.
 func TestAntigravityCallApprovalRoundTrip(t *testing.T) {
 	t.Parallel()
 	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
@@ -111,8 +105,6 @@ func TestAntigravityCallApprovalRoundTrip(t *testing.T) {
 	}
 }
 
-// TestAntigravityCallApprovedStaleGeneration pins that a sign-in's approval
-// never carries to the next generation.
 func TestAntigravityCallApprovedStaleGeneration(t *testing.T) {
 	t.Parallel()
 	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
@@ -127,8 +119,6 @@ func TestAntigravityCallApprovedStaleGeneration(t *testing.T) {
 	}
 }
 
-// TestAntigravityCallApprovedWithdrawn pins that a withdrawn approval
-// refuses every kind it named.
 func TestAntigravityCallApprovedWithdrawn(t *testing.T) {
 	t.Parallel()
 	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
@@ -158,9 +148,6 @@ func TestAntigravityCallApprovedWithdrawn(t *testing.T) {
 	}
 }
 
-// TestAntigravityCallApprovedTamperedKind pins that a stored kind the
-// operator never gave, outside the enum, fails the whole read: no kind
-// passes, the validly stored ones included.
 func TestAntigravityCallApprovedTamperedKind(t *testing.T) {
 	t.Parallel()
 	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
@@ -176,7 +163,6 @@ func TestAntigravityCallApprovedTamperedKind(t *testing.T) {
 	}
 }
 
-// TestAntigravityCallApprovedRefusals covers the gate's other refusals.
 func TestAntigravityCallApprovedRefusals(t *testing.T) {
 	t.Parallel()
 
@@ -208,8 +194,6 @@ func TestAntigravityCallApprovedRefusals(t *testing.T) {
 	})
 }
 
-// TestRecordAntigravityCallApprovalRefusals covers the record's refusals
-// beyond the stale generation.
 func TestRecordAntigravityCallApprovalRefusals(t *testing.T) {
 	t.Parallel()
 

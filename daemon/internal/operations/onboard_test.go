@@ -23,17 +23,14 @@ import (
 )
 
 type imageBuilderStub struct {
-	calls int
-	// onBuild runs first in Build; an error from it fails the build.
+	calls              int
 	onBuild            func() error
 	image              domain.ProjectImage
 	store              *store.Store
 	preparationCommand []string
 	afterBuild         func()
 	mutateRequest      func(*projectimage.Request)
-	// environment overrides the recorded environment of a stub-built image;
-	// nil records this binary's, as the real builder does.
-	environment func() *domain.ProjectImageEnvironment
+	environment        func() *domain.ProjectImageEnvironment
 }
 
 func stubProjectImageEnvironment() *domain.ProjectImageEnvironment {
@@ -93,8 +90,6 @@ func (b *imageBuilderStub) Build(
 	return b.image, nil
 }
 
-// bakedBaseInputs observes, at any commit, exactly the manifests
-// stubProjectImageEnvironment bakes, as a source-only commit holds them.
 func bakedBaseInputs(
 	_ context.Context, commitSHA string, _ domain.ProjectImageInputLayout,
 ) (domain.ProjectImageBaseInputs, error) {
@@ -106,16 +101,12 @@ func bakedBaseInputs(
 	}, nil
 }
 
-// unreadableBaseInputs is a checkout that lacks the commit, so no admitted
-// image is reused and every approval builds.
 func unreadableBaseInputs(
 	context.Context, string, domain.ProjectImageInputLayout,
 ) (domain.ProjectImageBaseInputs, error) {
 	return domain.ProjectImageBaseInputs{}, errors.New("checkout lacks the commit")
 }
 
-// recipeAtAnyCommit reads, at any commit, the one recipe every request in
-// these tests carries, as a tip whose recipe the owner already reviewed.
 func recipeAtAnyCommit(context.Context, string) ([]byte, error) {
 	return []byte(`{"commands":[["npm","test"]],"capture":"none"}`), nil
 }
@@ -250,7 +241,6 @@ func TestOnboardRoundTripsPlanPreferredIntoActivatedProfile(t *testing.T) {
 	if preferredReview.ApprovalDigest == singleCommitReview.ApprovalDigest {
 		t.Fatal("plan-preferred review reused the single-commit approval digest")
 	}
-	// The automation-change stance is part of what the owner approves.
 	req.Policy.CandidateAutomationChanges = domain.AutomationChangesAdvisory
 	advisoryReview, err := onboard.Run(ctx, req)
 	if err != nil {
@@ -261,8 +251,6 @@ func TestOnboardRoundTripsPlanPreferredIntoActivatedProfile(t *testing.T) {
 		t.Fatalf("advisory review = %+v, want its own approval digest", advisoryReview)
 	}
 	req.Policy.CandidateAutomationChanges = domain.AutomationChangesBlocked
-	// The declared Go module and Swift package directories are part of what
-	// the owner approves.
 	req.Image.GoModuleDir = "daemon"
 	goReview, err := onboard.Run(ctx, req)
 	if err != nil {
@@ -282,8 +270,6 @@ func TestOnboardRoundTripsPlanPreferredIntoActivatedProfile(t *testing.T) {
 		swiftReview.ApprovalDigest == goReview.ApprovalDigest {
 		t.Fatalf("Swift package review = %+v, want the package shown and its own approval digest", swiftReview.ImageRequest)
 	}
-	// Declaring both asks for one image that bakes both toolchains, which
-	// the owner approves apart from either alone.
 	req.Image.GoModuleDir = "daemon"
 	goSwiftReview, err := onboard.Run(ctx, req)
 	if err != nil {
@@ -320,10 +306,6 @@ func TestOnboardRoundTripsPlanPreferredIntoActivatedProfile(t *testing.T) {
 	}
 }
 
-// TestOnboardProposesAuditedIssueCommentWorkflows: onboarding proposes the
-// comment operation over the issue_comment workflows the audit observed, none
-// included, so the one review shows them; approving that digest activates a
-// profile that accepts exactly that set.
 func TestOnboardProposesAuditedIssueCommentWorkflows(t *testing.T) {
 	for name, listed := range map[string][]domain.IssueCommentWorkflow{
 		"one workflow": {{Path: ".github/workflows/triage.yml", Digest: "sha256:triage-closure"}},
@@ -417,10 +399,6 @@ func onboardProposesIssueCommentWorkflows(t *testing.T, listed []domain.IssueCom
 	}
 }
 
-// TestOnboardProposesAuditedIssueWorkflows: onboarding proposes autonomous
-// follow-up filing over the issues workflows the audit observed, none
-// included, so the one review shows them; approving that digest activates a
-// profile that accepts exactly that set.
 func TestOnboardProposesAuditedIssueWorkflows(t *testing.T) {
 	for name, listed := range map[string][]domain.IssueCommentWorkflow{
 		"one workflow": {{Path: ".github/workflows/label.yml", Digest: "sha256:label-closure"}},
@@ -514,10 +492,6 @@ func onboardProposesIssueWorkflows(t *testing.T, listed []domain.IssueCommentWor
 	}
 }
 
-// TestOnboardReRunAdmitsExternalReviewers: the allowlist is an owner choice
-// carried by the reviewed profile, so adding a reviewer to an onboarded
-// repository is a second onboard pass with its own approval digest, and the
-// approved profile becomes the active one the admission check reads.
 func TestOnboardReRunAdmitsExternalReviewers(t *testing.T) {
 	ctx := t.Context()
 	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
@@ -589,7 +563,6 @@ func TestOnboardReRunAdmitsExternalReviewers(t *testing.T) {
 		Authority: domain.ExternalReviewDriveRound,
 	}
 	req.Policy.ExternalReviewers = []domain.ExternalReviewer{reviewer}
-	// The first pass's approval does not cover the new reviewer.
 	if _, err := onboard.Run(ctx, req); err == nil {
 		t.Fatal("the earlier approval digest admitted a new external reviewer")
 	}
@@ -600,8 +573,6 @@ func TestOnboardReRunAdmitsExternalReviewers(t *testing.T) {
 	if !slices.Equal(second.Profile.ExternalReviewers, []domain.ExternalReviewer{reviewer}) {
 		t.Fatalf("reviewed profile reviewers = %v, want %v", second.Profile.ExternalReviewers, reviewer)
 	}
-	// The one-time review output is the profile itself, so the owner sees
-	// the entry they approve.
 	body, err := json.Marshal(second)
 	if err != nil {
 		t.Fatal(err)
@@ -625,9 +596,6 @@ func TestOnboardReRunAdmitsExternalReviewers(t *testing.T) {
 	}
 }
 
-// TestOnboardReRunBindsProtectedPaths pins that a protected-path widening
-// is part of what the owner reviews and approves: the review output shows
-// it, and an approval digest issued without it does not admit it.
 func TestOnboardReRunBindsProtectedPaths(t *testing.T) {
 	ctx := t.Context()
 	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
@@ -703,7 +671,6 @@ func TestOnboardReRunBindsProtectedPaths(t *testing.T) {
 		ExtraMaterialityRulesPatterns:    []string{"docs/plan.md"},
 	}
 	req.Policy.ProtectedPaths = protected
-	// The first pass's approval does not cover the widening.
 	req.ApprovalDigest = first.ApprovalDigest
 	if _, err := onboard.Run(ctx, req); err == nil ||
 		!strings.Contains(err.Error(), "does not match proposed review") {
@@ -713,8 +680,6 @@ func TestOnboardReRunBindsProtectedPaths(t *testing.T) {
 	if reviewed.ApprovalDigest == first.ApprovalDigest {
 		t.Fatal("adding protected paths reused the earlier approval digest")
 	}
-	// The one-time review output is the profile itself, so the owner sees
-	// the patterns they approve.
 	body, err := json.Marshal(reviewed)
 	if err != nil {
 		t.Fatal(err)
@@ -894,9 +859,6 @@ func TestOnboardRequiresOneDigestBoundReviewBeforeBuildAndActivation(t *testing.
 		t.Fatal("onboard accepted a substituted project-image preparation command")
 	}
 	builder.preparationCommand = nil
-	// A result must record this binary's environment: one with none could
-	// never be reused, and one naming another builder's preparation sources
-	// would be reused on evidence this binary did not produce.
 	builder.image = domain.ProjectImage{}
 	builder.environment = func() *domain.ProjectImageEnvironment { return nil }
 	if _, err := onboard.Run(ctx, req); err == nil ||
@@ -975,7 +937,6 @@ func TestOnboardRequiresOneDigestBoundReviewBeforeBuildAndActivation(t *testing.
 	if active.ProfileDigest != review.Profile.ProfileDigest {
 		t.Fatalf("active profile = %s, want %s", active.ProfileDigest, review.Profile.ProfileDigest)
 	}
-	// The built image seeds the Claude agent base's admitted-image pointer.
 	var (
 		pointer domain.AdmittedImagePointer
 		found   bool
@@ -1091,8 +1052,6 @@ func TestOnboardPromotesPendingInstallationOnlyAfterApproval(t *testing.T) {
 		t.Fatal("onboard accepted approval for a replacement pending revision")
 	}
 	onboard.Gate = &pendingGateSequence{results: []bool{true, false}}
-	// The applying pass rechecks the promoted binding before activation, so
-	// from here the authority reads what promotion writes.
 	onboard.Authority = documents
 	if _, err := onboard.Run(ctx, req); err == nil {
 		t.Fatal("onboard accepted readiness that changed before promotion")
@@ -1114,8 +1073,6 @@ func TestOnboardPromotesPendingInstallationOnlyAfterApproval(t *testing.T) {
 	}
 }
 
-// carryFixture is a repository onboarded through one trusted installation,
-// built by newReviewFixture or newCarryFixture.
 type carryFixture struct {
 	st      *store.Store
 	dbPath  string
@@ -1133,8 +1090,6 @@ const (
 	carryCommitC = "3333456789012345678901234567890123456789"
 )
 
-// newReviewFixture is a repository with no active profile or admitted image,
-// whose base ref's tip is carryCommitA, before its first review.
 func newReviewFixture(t *testing.T) *carryFixture {
 	t.Helper()
 	dbPath := t.TempDir() + "/freeside.db"
@@ -1186,15 +1141,11 @@ func newReviewFixture(t *testing.T) *carryFixture {
 	return f
 }
 
-// moveTip moves the base ref's tip to commit with the workflows unchanged.
 func (f *carryFixture) moveTip(commit string) {
 	f.audit.AuditedCommitSHA = commit
 	f.onboard.Auditor = workflowAuditorStub{audit: f.audit}
 }
 
-// newCarryFixture is a repository onboarded and activated at carryCommitA,
-// whose base ref has since moved to carryCommitB with no change to its
-// workflows, before its review there.
 func newCarryFixture(t *testing.T) *carryFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -1211,11 +1162,9 @@ func newCarryFixture(t *testing.T) *carryFixture {
 	if err != nil || f.first.Status != "complete" || f.builder.calls != 1 {
 		t.Fatalf("first approval = %+v, %v; builder calls %d", f.first, err, f.builder.calls)
 	}
-	// The base moves to a source-only commit, and the operator reviews again.
 	f.req.ApprovalDigest = ""
 	f.req.Image.CommitSHA = carryCommitB
 	f.moveTip(carryCommitB)
-	// A new build is only ever of the new commit.
 	f.builder.image = domain.ProjectImage{}
 	return f
 }
@@ -1262,10 +1211,6 @@ func (f *carryFixture) activeDigest(t *testing.T) domain.Digest {
 	return active.ProfileDigest
 }
 
-// TestOnboardCarriesApprovalAcrossSourceOnlyCommit: a review after the base
-// moved, with the same workflows and policy and an admitted image that
-// serves the new commit, completes with no approval and no build, and
-// re-activates the approved profile.
 func TestOnboardCarriesApprovalAcrossSourceOnlyCommit(t *testing.T) {
 	f := newCarryFixture(t)
 	before := f.activations(t)
@@ -1292,9 +1237,6 @@ func TestOnboardCarriesApprovalAcrossSourceOnlyCommit(t *testing.T) {
 	}
 }
 
-// TestOnboardReviewNamesWhatTheApprovalDoesNotCover: each change the owner
-// has not approved keeps the review required, appends no activation, and
-// names the change.
 func TestOnboardReviewNamesWhatTheApprovalDoesNotCover(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -1362,9 +1304,6 @@ func TestOnboardReviewNamesWhatTheApprovalDoesNotCover(t *testing.T) {
 	}
 }
 
-// TestOnboardDoesNotCarryAnotherBinarysImage: an image at the review's own
-// commit passes AdmissibleAt whatever built it, so the carry checks the
-// preparation sources itself.
 func TestOnboardDoesNotCarryAnotherBinarysImage(t *testing.T) {
 	f := newCarryFixture(t)
 	ctx := t.Context()
@@ -1410,8 +1349,6 @@ func TestOnboardDoesNotCarryAnotherBinarysImage(t *testing.T) {
 	}
 }
 
-// TestOnboardCarryRechecksTheTrustedInstallation: a carried review activates
-// only after the same installation re-check an approval runs.
 func TestOnboardCarryRechecksTheTrustedInstallation(t *testing.T) {
 	f := newCarryFixture(t)
 	f.gate.allowed = false
@@ -1425,9 +1362,6 @@ func TestOnboardCarryRechecksTheTrustedInstallation(t *testing.T) {
 	}
 }
 
-// TestOnboardApprovalReusesAServingImage: an approval of a changed policy
-// whose admitted image still serves the commit activates without a build and
-// leaves the pointer alone; one whose image does not serve builds as before.
 func TestOnboardApprovalReusesAServingImage(t *testing.T) {
 	approve := func(t *testing.T, f *carryFixture) operations.OnboardResult {
 		t.Helper()
@@ -1467,8 +1401,6 @@ func TestOnboardApprovalReusesAServingImage(t *testing.T) {
 	})
 }
 
-// TestOnboardNamesTheMovedTip: a review pinned to a commit the live tip has
-// left reports the tip, so the caller can review it.
 func TestOnboardNamesTheMovedTip(t *testing.T) {
 	f := newCarryFixture(t)
 	f.req.Image.CommitSHA = carryCommitA
@@ -1479,11 +1411,6 @@ func TestOnboardNamesTheMovedTip(t *testing.T) {
 	}
 }
 
-// TestOnboardApprovalAppliesAtAMovedTip: an approval of a review whose
-// commit the base ref has since left applies at the live tip when the tip's
-// workflow audit and recipe are the reviewed ones. The image is built or
-// reused at the tip, and the result keeps the owner's digest and names the
-// reviewed commit.
 func TestOnboardApprovalAppliesAtAMovedTip(t *testing.T) {
 	t.Run("first onboarding builds at the tip", func(t *testing.T) {
 		f := newReviewFixture(t)
@@ -1518,7 +1445,6 @@ func TestOnboardApprovalAppliesAtAMovedTip(t *testing.T) {
 		if err != nil || complete.Status != "complete" || complete.Carried {
 			t.Fatalf("approval at a moved tip = %+v, %v", complete, err)
 		}
-		// The reused image keeps its own build commit; it serves the tip.
 		if f.builder.calls != 1 || complete.ProjectImage == nil ||
 			complete.ProjectImage.ID != f.first.ProjectImage.ID ||
 			f.pointerImage(t) != f.first.ProjectImage.ID {
@@ -1547,10 +1473,6 @@ func assertAppliedAtTip(
 	}
 }
 
-// TestOnboardApprovalRefusesAMovedTipThatChangedWhatItCovers: an approval
-// at a moved tip whose workflow audit, recipe, or onboarding flags differ
-// from the review refuses with the tip, names what differs, and builds,
-// promotes, and activates nothing.
 func TestOnboardApprovalRefusesAMovedTipThatChangedWhatItCovers(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -1609,9 +1531,6 @@ func TestOnboardApprovalRefusesAMovedTipThatChangedWhatItCovers(t *testing.T) {
 	}
 }
 
-// TestOnboardRefusedMovedTipApprovalLeavesTheIntentPending: a refused
-// approval at a moved tip decides before promotion, so a pending intent
-// stays pending and nothing is built or activated.
 func TestOnboardRefusedMovedTipApprovalLeavesTheIntentPending(t *testing.T) {
 	f := newPendingFixture(t)
 	audit := f.onboard.Auditor.(workflowAuditorStub).audit
@@ -1638,9 +1557,6 @@ func changesOf(moved *operations.MovedTipError) []operations.OnboardChange {
 	return moved.Changes
 }
 
-// InstallationAuthority serves the stub's document the way the authority
-// store does, so an onboarding run reads back the binding its own promotion
-// wrote.
 func (s *documentStoreStub) InstallationAuthority(
 	_ context.Context, registrationID int64,
 ) (publish.InstallationAuthority, error) {
@@ -1674,8 +1590,6 @@ func (s *documentStoreStub) InstallationAuthority(
 	return publish.InstallationAuthority{}, fmt.Errorf("registration %d is not in the document", registrationID)
 }
 
-// coverageGate reports a pending intent ready and covers the promoted binding
-// only once covered is set, counting each coverage read.
 type coverageGate struct {
 	covered func() bool
 	reads   int
@@ -1693,8 +1607,6 @@ func (*coverageGate) PendingReady(envelope publish.PendingInstallationEnvelope) 
 	return envelope.InstallationID, true
 }
 
-// hookedAuditor runs during the workflow audit, between onboarding's start
-// check and its promotion.
 type hookedAuditor struct {
 	audit  domain.WorkflowAudit
 	during func()
@@ -1707,9 +1619,6 @@ func (a hookedAuditor) Audit(context.Context, string, string) (domain.WorkflowAu
 	return a.audit, nil
 }
 
-// pendingFixture is a repository awaiting its first installation: a pending
-// intent that expires an hour after the audit, read and written through one
-// document, with a clock the test moves.
 type pendingFixture struct {
 	st        *store.Store
 	documents *documentStoreStub
@@ -1798,8 +1707,6 @@ func newPendingFixture(t *testing.T) *pendingFixture {
 	return f
 }
 
-// trusted reports whether the document holds the promoted binding and no
-// pending intent.
 func (f *pendingFixture) trusted() bool {
 	entry := f.documents.document.Registrations[0]
 	return entry.Pending == nil && len(entry.TrustedInstallations) == 1 &&
@@ -1819,9 +1726,6 @@ func (f *pendingFixture) activeProfile(t *testing.T) bool {
 	return err == nil
 }
 
-// TestOnboardPromotesBeforeBuildSoTheBuildCanOutlastTheIntent proves an
-// approval promotes the pending installation before the image build starts,
-// so a build that runs past the intent's expiry still completes (#3437 F19).
 func TestOnboardPromotesBeforeBuildSoTheBuildCanOutlastTheIntent(t *testing.T) {
 	f := newPendingFixture(t)
 	f.builder.onBuild = func() error {
@@ -1841,12 +1745,6 @@ func TestOnboardPromotesBeforeBuildSoTheBuildCanOutlastTheIntent(t *testing.T) {
 	}
 }
 
-// TestOnboardWithAProfilePromotesAfterTheImage proves a repository that
-// already has a trust profile keeps the old order: the binding stays pending
-// through the build, so the runtime minter can never pair the old profile with
-// the new binding, and a failed build leaves the intent pending and the old
-// profile in place. A profile recorded under another spelling of the name
-// still counts, because the minter checks coverage by repository ID.
 func TestOnboardWithAProfilePromotesAfterTheImage(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -1920,9 +1818,6 @@ func TestOnboardWithAProfilePromotesAfterTheImage(t *testing.T) {
 	}
 }
 
-// TestOnboardFailedBuildAfterPromotionLeavesNoActiveProfile proves a build
-// that fails after promotion leaves the installation trusted but no active
-// trust profile, which the runtime minter requires before it mints.
 func TestOnboardFailedBuildAfterPromotionLeavesNoActiveProfile(t *testing.T) {
 	f := newPendingFixture(t)
 	f.builder.onBuild = func() error { return errors.New("build failed") }
@@ -1937,9 +1832,6 @@ func TestOnboardFailedBuildAfterPromotionLeavesNoActiveProfile(t *testing.T) {
 	}
 }
 
-// TestOnboardWaitsBoundedForThePromotedBindingsCoverage proves the approval
-// waits for a janitor pass to cover the promoted binding before it builds,
-// and gives up after the bound without building.
 func TestOnboardWaitsBoundedForThePromotedBindingsCoverage(t *testing.T) {
 	t.Run("covered after a few passes", func(t *testing.T) {
 		f := newPendingFixture(t)
@@ -1981,9 +1873,6 @@ func TestOnboardWaitsBoundedForThePromotedBindingsCoverage(t *testing.T) {
 	})
 }
 
-// TestOnboardNamesTheExpiredIntent proves an intent that expired before
-// promotion fails with ExpiredIntentError, at the start check and at the
-// pre-promotion check, and is never promoted.
 func TestOnboardNamesTheExpiredIntent(t *testing.T) {
 	for _, test := range []struct {
 		name  string

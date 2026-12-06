@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// Each registry member needs a real supported producer shape. The review and
-// proposal readers below also reconstruct their private authority after expiry.
 func TestWorkflowClosureAttentionRegistry(t *testing.T) {
 	t.Parallel()
 	for _, kind := range domain.AllAttentionTypes {
@@ -56,7 +54,6 @@ func TestWorkflowClosureAttentionRegistry(t *testing.T) {
 					domain.AttentionReviewDispute, domain.AttentionReviewContradiction, domain.AttentionReviewConfiguration,
 					domain.AttentionReadyForFinalReview, domain.AttentionPublishBlocked, domain.AttentionSystemHealth,
 					domain.AttentionBlocked:
-					// These readers use the item and common workflow gate below.
 				}
 				if err := tx.RequireItemWorkflowOpen(t.Context(), current); !errors.Is(err, store.ErrTaskWorkflowClosed) {
 					t.Fatalf("closed decision gate = %v", err)
@@ -66,8 +63,6 @@ func TestWorkflowClosureAttentionRegistry(t *testing.T) {
 				t.Fatal(err)
 			}
 			if before.Status == domain.StatusOpen {
-				// No new decision or card is authorized while cleanup/replay
-				// sees this same episode, even if a caller carries old data.
 				if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 					if kind == domain.AttentionTaskProposal || kind == domain.AttentionEffectProposal {
 						instance, proposal, err := tx.ProposalForItem(t.Context(), before.ID)
@@ -111,8 +106,6 @@ func closureMatrixItem(t *testing.T, kind domain.AttentionType) (*store.Store, d
 		return f.store, run.ID, item
 	case domain.AttentionReviewDispute, domain.AttentionReviewConfiguration:
 		f := newAttentionDiscussionFixture(t, kind, nil)
-		// The shared fixture records execution outcome, claims and the
-		// recovery binding consumed by the real discussion reader.
 		f.submit(t)
 		item, err := f.signet.GetAttentionItem(ctx, f.item.ID)
 		if err != nil {
@@ -217,8 +210,6 @@ func closureMatrixItem(t *testing.T, kind domain.AttentionType) (*store.Store, d
 		}
 		return f.store, f.task.RunID, closureMatrixPut(t, f.store, item)
 	case domain.AttentionBlocked:
-		// Retired blocked has no supported open producer. Only closed
-		// history is legal, and closure must preserve it.
 		f := newFindingAdjudicationFixture(t, domain.FindingSeverityP2, nil, "low", "high")
 		runID := f.task.RunID
 		item, err := domain.NewAttentionItem(domain.AttentionItemInput{

@@ -17,8 +17,6 @@ func execStageDigest(fill string) domain.Digest {
 	return domain.Digest("sha256:" + strings.Repeat(fill, 64))
 }
 
-// agentBinding is a well-formed attended binding; the caller sets the model
-// and effort fields it exercises.
 func agentBinding() *domain.AdmissionAgentBinding {
 	return &domain.AdmissionAgentBinding{
 		AgentDigest: execStageDigest("a"), LaunchDigest: execStageDigest("b"),
@@ -83,8 +81,6 @@ func fullAdmission(
 	return a
 }
 
-// skippingHydration re-addresses an admission with the hydration skip set, the
-// one fact fullAdmission leaves unset.
 func skippingHydration(t *testing.T, a domain.ExecutionAdmission) domain.ExecutionAdmission {
 	t.Helper()
 	a.WorkspaceHydration = domain.WorkspaceHydrationNone
@@ -99,8 +95,6 @@ func skippingHydration(t *testing.T, a domain.ExecutionAdmission) domain.Executi
 	return a
 }
 
-// cordoning re-addresses an admission onto the cordoned class with its host
-// profile, the class fullAdmission leaves at the ward.
 func cordoning(t *testing.T, a domain.ExecutionAdmission) domain.ExecutionAdmission {
 	t.Helper()
 	a.Backend = string(domain.BackendCordonedHostProcess)
@@ -117,10 +111,6 @@ func cordoning(t *testing.T, a domain.ExecutionAdmission) domain.ExecutionAdmiss
 	return a
 }
 
-// TestStartSpecFromAdmissionCarriesEveryField is the drift guard between the
-// spec and the record it is rendered from: a field added to StartSpec and left
-// unmapped stays zero here and fails, rather than reaching a driver empty. It
-// runs on a cordoned admission, the one shape that sets every field.
 func TestStartSpecFromAdmissionCarriesEveryField(t *testing.T) {
 	identity := domain.AuthIdentityID("auth-1")
 	admission := cordoning(t,
@@ -152,9 +142,6 @@ func TestStartSpecFromAdmissionCarriesEveryField(t *testing.T) {
 	}
 }
 
-// The stage driver reads the hydration skip from the spec, so the conversion
-// must carry it when set and leave it unset otherwise: an unset value keeps
-// the composition's hydration and the journaled spec equal to today's.
 func TestStartSpecFromAdmissionCarriesWorkspaceHydration(t *testing.T) {
 	identity := domain.AuthIdentityID("auth-1")
 	unset := fullAdmission(t, &identity, domain.EgressProviderOnly, agentBinding())
@@ -173,9 +160,6 @@ func TestStartSpecFromAdmissionCarriesWorkspaceHydration(t *testing.T) {
 	}
 }
 
-// The stage driver picks the cordon over the ward from the spec, so the
-// conversion names the class for a cordoned admission and leaves it unset for
-// a warded one, whose journaled spec then stays equal to today's.
 func TestStartSpecFromAdmissionCarriesRunnerClass(t *testing.T) {
 	identity := domain.AuthIdentityID("auth-1")
 	warded := fullAdmission(t, &identity, domain.EgressProviderOnly, agentBinding())
@@ -194,10 +178,6 @@ func TestStartSpecFromAdmissionCarriesRunnerClass(t *testing.T) {
 	}
 }
 
-// The stage driver refuses a start by its host, so the conversion copies the
-// admission's own field rather than its Host() reading: an admission recorded
-// before hosts keeps an unset host, and its journaled spec stays equal to the
-// one its intent was saved with, which start authority compares exactly.
 func TestStartSpecFromAdmissionCarriesExecutionHost(t *testing.T) {
 	identity := domain.AuthIdentityID("auth-1")
 	legacy := fullAdmission(t, &identity, domain.EgressProviderOnly, agentBinding())
@@ -216,10 +196,6 @@ func TestStartSpecFromAdmissionCarriesExecutionHost(t *testing.T) {
 	}
 }
 
-// TestStartSpecFromAdmissionPassesNoModelOrEffort covers the two admissions
-// whose launch passes neither: a binding for the native-default offer at
-// harness_default records no model or effort, and a legacy admission has no
-// binding at all.
 func TestStartSpecFromAdmissionPassesNoModelOrEffort(t *testing.T) {
 	identity := domain.AuthIdentityID("auth-1")
 	for name, binding := range map[string]*domain.AdmissionAgentBinding{
@@ -235,8 +211,6 @@ func TestStartSpecFromAdmissionPassesNoModelOrEffort(t *testing.T) {
 	}
 }
 
-// TestStartSpecFromAdmissionWithoutIdentity covers the clean-verification
-// branch: no provider identity is recorded, so none is passed to the driver.
 func TestStartSpecFromAdmissionWithoutIdentity(t *testing.T) {
 	spec := exec.StartSpecFromAdmission(fullAdmission(t, nil, domain.EgressCleanVerification, nil))
 	if spec.AuthIdentityID != "" {
@@ -367,7 +341,6 @@ func TestStageResultClaudeUsage(t *testing.T) {
 			c.Events = []exec.ClaudeRateLimitEvent{{Window: "seven_day", Status: "allowed", ResetsAt: &local}}
 			return c
 		}, false},
-		// A reset JSON cannot encode would make the result unwritable.
 		{"last encodable reset", func(c exec.ClaudeUsageCapture) exec.ClaudeUsageCapture {
 			c.Windows = []exec.ClaudeUsageWindow{{Window: "seven_day", ResetsAt: new(time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC))}}
 			return c
@@ -404,8 +377,6 @@ func TestStageResultClaudeUsage(t *testing.T) {
 			}
 			return c
 		}, false},
-		// A token is at most 64 bytes, so an agent-written transcript can't
-		// grow the capture or the collection detail that names it.
 		{"64-byte window", func(c exec.ClaudeUsageCapture) exec.ClaudeUsageCapture {
 			c.Windows = []exec.ClaudeUsageWindow{{Window: strings.Repeat("w", 64)}}
 			return c
@@ -442,9 +413,6 @@ func TestStageResultClaudeUsage(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageLongTokenErrorOmitsToken pins that the refusal of an
-// over-long token reports its length, not its text, so an 8 MiB window name
-// yields a short error.
 func TestClaudeUsageLongTokenErrorOmitsToken(t *testing.T) {
 	t.Parallel()
 	name := strings.Repeat("w", 8<<20)
@@ -470,7 +438,6 @@ func TestStageResultCause(t *testing.T) {
 		want   error
 	}{
 		{"failed with a cause", exec.StatusFailed, domain.FailureCauseQuota, nil},
-		// Empty on a failed result means unknown; the stage driver records it.
 		{"failed without a cause", exec.StatusFailed, "", nil},
 		{"failed with an invalid cause", exec.StatusFailed, "transient", domain.ErrInvalidFailureCause},
 		{"completed with a cause", exec.StatusCompleted, domain.FailureCauseUnknown, exec.ErrCauseWithoutFailure},

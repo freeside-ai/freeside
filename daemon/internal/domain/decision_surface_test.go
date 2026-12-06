@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// surfaceItem is the base item the decision-surface tests mutate one field
-// of: a finding_adjudication item, because it fills every presentation slot
-// (evidence, a claim, and the adjudication binding) and offers several actions.
 func surfaceItem(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	in := validItemInput(domain.AttentionFindingAdjudication)
@@ -61,8 +58,6 @@ func mustSurface(t *testing.T, item domain.AttentionItem) domain.DecisionSurface
 	return surface
 }
 
-// unchanged asserts that item still carries current: the identity neither
-// advances nor changes.
 func unchanged(t *testing.T, current domain.DecisionSurface, item domain.AttentionItem, what string) {
 	t.Helper()
 	next, advanced, err := domain.NextDecisionSurface(current, item)
@@ -78,8 +73,6 @@ func unchanged(t *testing.T, current domain.DecisionSurface, item domain.Attenti
 	}
 }
 
-// advanced asserts that item opens the next epoch with a fresh digest and
-// returns the new record.
 func advanced(t *testing.T, current domain.DecisionSurface, item domain.AttentionItem, what string) domain.DecisionSurface {
 	t.Helper()
 	next, moved, err := domain.NextDecisionSurface(current, item)
@@ -101,10 +94,6 @@ func advanced(t *testing.T, current domain.DecisionSurface, item domain.Attentio
 	return next
 }
 
-// TestDecisionSurfaceTelemetryStable is the telemetry-stable invariant and the
-// rejected item_version coupling: delivery timing, a status transition, the
-// decision stamp, an expiry, and a bare item_version advance leave the epoch
-// and digest unchanged.
 func TestDecisionSurfaceTelemetryStable(t *testing.T) {
 	item := surfaceItem(t)
 	current := mustSurface(t, item)
@@ -137,10 +126,6 @@ func TestDecisionSurfaceTelemetryStable(t *testing.T) {
 	unchanged(t, current, versioned, "item_version and expiry")
 }
 
-// TestDecisionSurfaceEligibilityIndependent is the identity half of the
-// rejected own-artifact subtraction: a digest that reaches the item's binding
-// set without a presentation slot (the shape #917's recommendation provenance
-// takes) never enters the presented set and never advances the epoch.
 func TestDecisionSurfaceEligibilityIndependent(t *testing.T) {
 	item := surfaceItem(t)
 	current := mustSurface(t, item)
@@ -157,9 +142,6 @@ func TestDecisionSurfaceEligibilityIndependent(t *testing.T) {
 	}
 }
 
-// TestPresentedArtifactDigestsIsSlotUnion pins the structural presented-slot
-// predicate: exactly the sorted, deduplicated union of the evidence, claim, and
-// adjudication digests, independent of every other digest source on the item.
 func TestPresentedArtifactDigestsIsSlotUnion(t *testing.T) {
 	item := surfaceItem(t)
 	want := []domain.Digest{
@@ -177,11 +159,6 @@ func TestPresentedArtifactDigestsIsSlotUnion(t *testing.T) {
 	}
 }
 
-// TestDecisionSurfaceDistinguishing is the surface-distinguishing invariant
-// and the rejected surface collapse: every presentation slot, the head, and
-// the offered action set advance the epoch; two items never share a digest;
-// a reorder of requested_decision is not a change; and a field returning to a
-// prior value is a third epoch, never a reuse.
 func TestDecisionSurfaceDistinguishing(t *testing.T) {
 	item := surfaceItem(t)
 	current := mustSurface(t, item)
@@ -220,7 +197,6 @@ func TestDecisionSurfaceDistinguishing(t *testing.T) {
 		t.Fatalf("two items share decision surface digest %s", current.Digest)
 	}
 
-	// A→B→A on the head: three epochs and three distinct digests.
 	second := advanced(t, current, newHead, "A→B")
 	third := advanced(t, second, item, "B→A")
 	if third.Epoch != 3 {
@@ -233,10 +209,6 @@ func TestDecisionSurfaceDistinguishing(t *testing.T) {
 	}
 }
 
-// TestNextDecisionSurfaceIsDeterministic is the domain half of the non-cyclic
-// invariant: the identity of a prospective epoch depends on nothing produced
-// after it, so a producer computing it before finalizing its artifact and the
-// store deriving it at admission agree.
 func TestNextDecisionSurfaceIsDeterministic(t *testing.T) {
 	item := surfaceItem(t)
 	current := mustSurface(t, item)
@@ -261,9 +233,6 @@ func TestNextDecisionSurfaceIsDeterministic(t *testing.T) {
 	}
 }
 
-// TestVerifyDecisionSurfaceCommitment covers the per-record check #917
-// applies: the current digest verifies, a prior epoch's digest and an empty
-// commitment are refused.
 func TestVerifyDecisionSurfaceCommitment(t *testing.T) {
 	item := surfaceItem(t)
 	current := mustSurface(t, item)
@@ -281,9 +250,6 @@ func TestVerifyDecisionSurfaceCommitment(t *testing.T) {
 	}
 }
 
-// TestValidateDecisionSurfaceTransition covers the epoch rule at the writer
-// boundary: stay or advance by exactly one, matching whether the surface
-// changed, on a fixed item.
 func TestValidateDecisionSurfaceTransition(t *testing.T) {
 	item := surfaceItem(t)
 	current := mustSurface(t, item)
@@ -305,8 +271,6 @@ func TestValidateDecisionSurfaceTransition(t *testing.T) {
 		t.Fatalf("changed surface under the same epoch = %v, want ErrStaleTransition", err)
 	}
 
-	// The presented set is outside the preimage, so a record differing only
-	// there still validates; the transition must still see it as a change.
 	presentedChanged := current
 	presentedChanged.PresentedArtifactDigests = []domain.Digest{"sha256:other"}
 	if err := domain.ValidateDecisionSurfaceTransition(current, presentedChanged); !errors.Is(err, domain.ErrStaleTransition) {
@@ -341,8 +305,6 @@ func TestValidateDecisionSurfaceTransition(t *testing.T) {
 	}
 }
 
-// TestDecisionSurfaceValidate covers the shape refusals a decoded record
-// meets before any consumer compares against it.
 func TestDecisionSurfaceValidate(t *testing.T) {
 	item := surfaceItem(t)
 	valid := mustSurface(t, item)

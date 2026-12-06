@@ -27,9 +27,6 @@ var (
 	adoptedHosts  = []string{"proxy.golang.org", "registry.npmjs.org"}
 )
 
-// adoptionFixture is a store holding two projects in two repositories and a
-// policy-class refusal for the adopting one that backs both a recipe and
-// registry hosts.
 type adoptionFixture struct {
 	s       *Store
 	refusal domain.ImageUpkeepRefusal
@@ -132,15 +129,11 @@ func (fx adoptionFixture) admitUnder(
 	return instance, created, err
 }
 
-// decide opens the card's item, stores a command carrying action, and records
-// the decision.
 func (fx adoptionFixture) decide(t *testing.T, instance domain.ProposalInstance, action domain.Action) {
 	t.Helper()
 	fx.decideIn(t, instance, action, adoptingProjectID)
 }
 
-// decideIn is decide with the card's item opened in project, so a test can
-// bind the card to an item that is not its own.
 func (fx adoptionFixture) decideIn(
 	t *testing.T, instance domain.ProposalInstance, action domain.Action, project domain.ProjectID,
 ) {
@@ -207,7 +200,6 @@ func (fx adoptionFixture) record(
 	return adoption, err
 }
 
-// adopt admits, approves, and records the fixture's card.
 func (fx adoptionFixture) adopt(t *testing.T) domain.ImagePolicyAdoption {
 	t.Helper()
 	instance, _, err := fx.admit(t, fx.params())
@@ -261,7 +253,6 @@ func TestImagePolicyAdoptionCardRecordsAdoption(t *testing.T) {
 		*adoption.RecipeDigest != adoptedRecipe || !slices.Equal(adoption.RegistryAuthorities, adoptedHosts) {
 		t.Fatalf("adoption = %+v", adoption)
 	}
-	// A repeated write converges on the first record and its recording time.
 	again, err := fx.record(t, instance.ID, adoptionAt.Add(3*time.Hour))
 	if err != nil || again.ID != adoption.ID || !again.RecordedAt.Equal(adoption.RecordedAt) {
 		t.Fatalf("second record = %+v, %v; want the first", again, err)
@@ -371,9 +362,6 @@ func TestImagePolicyAdoptionAdmissionRefusesUnbackedCard(t *testing.T) {
 	}
 }
 
-// TestImagePolicyAdoptionAdmissionKeyNamesItsRefusal pins one card per
-// refusal: an adoption card is admitted only under the upkeep_refusal key of
-// the refusal it answers, and that source admits no other kind.
 func TestImagePolicyAdoptionAdmissionKeyNamesItsRefusal(t *testing.T) {
 	t.Parallel()
 	fx := newAdoptionFixture(t)
@@ -395,9 +383,6 @@ func TestImagePolicyAdoptionAdmissionKeyNamesItsRefusal(t *testing.T) {
 	}
 }
 
-// TestImagePolicyAdoptionNeedsItsOwnItem pins that an approve recorded on an
-// item outside the card's project adopts nothing, though the binding and the
-// decision were stored.
 func TestImagePolicyAdoptionNeedsItsOwnItem(t *testing.T) {
 	t.Parallel()
 	fx := newAdoptionFixture(t)
@@ -411,9 +396,6 @@ func TestImagePolicyAdoptionNeedsItsOwnItem(t *testing.T) {
 	}
 }
 
-// TestImagePolicyAdoptionReadFailsClosed pins the read boundary: a stored
-// adoption whose card was never approved, or whose columns disagree with its
-// body, refuses every read of the effective set instead of widening it.
 func TestImagePolicyAdoptionReadFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -507,8 +489,6 @@ func TestImagePolicyAdoptionReadFailsClosed(t *testing.T) {
 	})
 }
 
-// adoptedEvidence is a verifier artifact whose recipe only an adoption
-// approves.
 func adoptedEvidence(t *testing.T) domain.Artifact {
 	t.Helper()
 	recipe := adoptedRecipe
@@ -544,11 +524,6 @@ func evidenceItem(t *testing.T, project domain.ProjectID, artifact domain.Artifa
 	return item
 }
 
-// TestImagePolicyAdoptionWidensItsRepositoryEvidence pins where an adopted
-// recipe counts: a standalone artifact under it persists, reads, and joins the
-// backup closure; an item carrying it is approved in the adopting repository
-// and refused in another; and a recipe-scoped read admits it only when the
-// scope names it.
 func TestImagePolicyAdoptionWidensItsRepositoryEvidence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -654,8 +629,6 @@ func TestCheckProofUnderARecipeAdoptedInAnyRepositoryPersists(t *testing.T) {
 	}
 }
 
-// TestNoAdoptionLeavesRecipeSetUnchanged pins that a store with no adoption
-// gates evidence against the operator's set alone.
 func TestNoAdoptionLeavesRecipeSetUnchanged(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

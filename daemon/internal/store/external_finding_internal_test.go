@@ -15,8 +15,6 @@ const (
 	externalReviewerLogin = "codex[bot]"
 )
 
-// externalFindingOn builds an external finding left on a published head by
-// the fixture reviewer.
 func externalFindingOn(t *testing.T, runID domain.RunID, head string) domain.Finding {
 	t.Helper()
 	finding, err := domain.NewExternalFinding(domain.ExternalFindingInput{
@@ -49,9 +47,6 @@ func reviewerEntry(accountID int64, login string) domain.ExternalReviewer {
 	}
 }
 
-// activateProfile records a profile for a repository and makes it the active
-// one. The review config digest varies with the allowlist only through the
-// content address, so two calls with different reviewers are two revisions.
 func activateProfile(
 	t *testing.T, st *Store, repo string, repositoryID int64, at time.Time, reviewers ...domain.ExternalReviewer,
 ) domain.AutomationTrustProfile {
@@ -93,9 +88,6 @@ func admittedRead(st *Store, id domain.FindingID) (domain.Finding, error) {
 	return finding, err
 }
 
-// TestExternalFindingWriteDoor: an external finding has one write door, a
-// replay through it converges, and storing one needs no trust profile at all,
-// because storing grants nothing.
 func TestExternalFindingWriteDoor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -106,9 +98,8 @@ func TestExternalFindingWriteDoor(t *testing.T) {
 		t.Fatalf("PutFinding of an external finding: %v, want ErrExternalFindingQuarantined", err)
 	}
 	putExternalFinding(t, f.st, external)
-	putExternalFinding(t, f.st, external) // replayed ingest
+	putExternalFinding(t, f.st, external)
 
-	// An edited comment is a new finding, not a conflict with the stored one.
 	edited := externalFindingOn(t, f.run.ID, reentryHead1)
 	edited, err := domain.NewExternalFinding(domain.ExternalFindingInput{
 		RunID: f.run.ID, Forge: domain.ExternalReviewForgeGitHub,
@@ -121,7 +112,6 @@ func TestExternalFindingWriteDoor(t *testing.T) {
 	}
 	putExternalFinding(t, f.st, edited)
 
-	// History reads need no admission: the repository has no profile yet.
 	if err := f.st.Read(ctx, func(tx *ReadTx) error {
 		got, err := tx.GetFinding(ctx, external.ID)
 		if err != nil {
@@ -143,10 +133,6 @@ func TestExternalFindingWriteDoor(t *testing.T) {
 	}
 }
 
-// TestAdmittedExternalFindingRegatesActiveProfile: nothing stored says a
-// finding is admitted, so the one read that grants authority re-runs the
-// allowlist check against the repository's active profile every time and
-// fails closed on each way the identity can differ.
 func TestAdmittedExternalFindingRegatesActiveProfile(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -160,7 +146,6 @@ func TestAdmittedExternalFindingRegatesActiveProfile(t *testing.T) {
 		if _, err := admittedRead(f.st, external.ID); !errors.Is(err, domain.ErrExternalReviewNotAdmitted) {
 			t.Fatalf("admitted read %s: %v, want ErrExternalReviewNotAdmitted", when, err)
 		}
-		// The history read is unaffected by every allowlist state.
 		if err := f.st.Read(ctx, func(tx *ReadTx) error {
 			_, err := tx.GetFinding(ctx, external.ID)
 			return err
@@ -185,8 +170,6 @@ func TestAdmittedExternalFindingRegatesActiveProfile(t *testing.T) {
 	activateProfile(t, f.st, repo, repositoryID, next(), reviewerEntry(externalReviewerID+1, externalReviewerLogin))
 	requireRefused(t, "when another account holds the login")
 
-	// A profile for an earlier repository of the same name admits nobody
-	// here: the binding's immutable repository ID has to match.
 	activateProfile(t, f.st, repo, repositoryID+1, next(), reviewerEntry(externalReviewerID, externalReviewerLogin))
 	requireRefused(t, "under a profile for another repository ID")
 
@@ -199,12 +182,9 @@ func TestAdmittedExternalFindingRegatesActiveProfile(t *testing.T) {
 		t.Fatalf("admitted finding = %+v, want %+v", got, external)
 	}
 
-	// Removing the reviewer withdraws the authority for the same stored row.
 	activateProfile(t, f.st, repo, repositoryID, next())
 	requireRefused(t, "after the owner removed the reviewer")
 
-	// Re-activating the admitting revision restores it: the answer follows
-	// the active profile, not anything written at ingest.
 	if err := f.st.WriteInternal(ctx, func(tx *InternalTx) error {
 		return tx.ActivateTrustProfile(ctx, repo, admitting.ProfileDigest, next())
 	}); err != nil {
@@ -214,7 +194,6 @@ func TestAdmittedExternalFindingRegatesActiveProfile(t *testing.T) {
 		t.Fatalf("admitted read after re-activation: %v", err)
 	}
 
-	// A finding from a Freeside review is never an admitted external one.
 	native := domain.Finding{
 		ID: "find-native", RunID: f.run.ID, Source: "codex_github", Message: "m", RawText: "r", CreatedAt: reentryAt,
 	}
@@ -229,10 +208,6 @@ func TestAdmittedExternalFindingRegatesActiveProfile(t *testing.T) {
 	}
 }
 
-// TestAdmittedExternalFindingNeedsAPublishedBinding: the repository an
-// external finding is checked against comes from the run's authenticated
-// ready binding, so a finding on a run that published nothing is refused even
-// under a profile that lists its reviewer.
 func TestAdmittedExternalFindingNeedsAPublishedBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -250,28 +225,16 @@ func TestAdmittedExternalFindingNeedsAPublishedBinding(t *testing.T) {
 	}
 }
 
-// TestExternalFindingQuarantine pins plan §5.19's quarantine at the store. It
-// protects the §7 review requirement (engine assertReviewedCandidate) and
-// round completeness (engine reviewRoundDispositionComplete), which read only
-// review records and ReviewRecord.FindingIDs: as long as no external finding
-// can become part of a review record, a shadow review record, or a native
-// review observation, none can satisfy the review requirement or ReviewSource
-// freshness, independence, or review-completeness.
 func TestExternalFindingQuarantine(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := seedReadyItemBinding(t, "feat/meaningful-task", reentryBase1, reentryHead1)
-	// Admission changes nothing here: even an admitted reviewer's finding is
-	// quarantined.
 	activateProfile(t, f.st, f.binding.Repo, f.binding.RepositoryID, reentryAt,
 		reviewerEntry(externalReviewerID, externalReviewerLogin))
 	external := externalFindingOn(t, f.run.ID, reentryHead1)
-	// A copy relabelled as a Freeside review's finding, for the relink cases.
 	relabelled := external
 	relabelled.External, relabelled.Source = nil, "codex_github"
 
-	// The shadow pass needs the routed round it shadows, so round 1 is a
-	// clean routed review and the refused routed record is round 2.
 	clean := internalRoutedCandidate(t, f.run.ID, "review-quarantine-1", 1, nil, reentryAt)
 	if err := f.st.Write(ctx, func(tx *WriteTx) error { return tx.PutReviewRecord(ctx, clean, nil) }); err != nil {
 		t.Fatal(err)
@@ -303,8 +266,6 @@ func TestExternalFindingQuarantine(t *testing.T) {
 			if !stored {
 				return
 			}
-			// A second write cannot relink the stored ID under a Freeside
-			// label: the stored bytes are immutable.
 			if err := f.st.Write(ctx, func(tx *WriteTx) error {
 				return tx.PutReviewRecord(ctx, routed, []domain.Finding{relabelled})
 			}); !errors.Is(err, ErrImmutableConflict) {
@@ -343,14 +304,8 @@ func TestExternalFindingQuarantine(t *testing.T) {
 	}
 }
 
-// The domain finding golden as it stood before the external block existed,
-// compacted: the body a build without the field stored for that finding.
 const preExternalFindingBody = `{"id":"find-1","run_id":"run-1","source":"codex_github","severity":"P2","location":{"path":"daemon/main.go","start_line":42,"end_line":42},"message":"unchecked error","raw_text":"err not handled","created_at":"2026-01-02T03:04:05Z"}`
 
-// TestPreExternalFindingRowConverges: Finding gained an optional block, and
-// PutFinding converges a replay only on byte-identical bodies, so a finding
-// stored before the block existed must read back and re-encode to the same
-// bytes.
 func TestPreExternalFindingRowConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -380,8 +335,6 @@ func TestPreExternalFindingRowConverges(t *testing.T) {
 	}
 }
 
-// externalFindingBy builds an external finding one account left on one
-// thread of a published head.
 func externalFindingBy(
 	t *testing.T, runID domain.RunID, head string, accountID int64, login, thread string, at time.Time,
 ) domain.Finding {
@@ -406,9 +359,6 @@ func findingIDs(findings []domain.Finding) []domain.FindingID {
 	return ids
 }
 
-// TestListExternalFindings: the list is one run's external findings, earliest
-// first by the forge's time, whoever left them and on whatever head. It grants
-// nothing, and a damaged finding row of the run fails it.
 func TestListExternalFindings(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -464,9 +414,6 @@ func TestListExternalFindings(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleFindings: a cycle answers the external findings on
-// its head that the profile its authority names admits, and no others. The
-// set does not move when the owner edits the allowlist afterwards.
 func TestExternalReviewCycleFindings(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -475,8 +422,6 @@ func TestExternalReviewCycleFindings(t *testing.T) {
 		externalReviewerID, externalReviewerLogin, "review_comment/2", reentryAt.Add(time.Minute))
 	for _, finding := range []domain.Finding{
 		second,
-		// An unlisted account, a listed account under another login, and a
-		// listed reviewer on a head that was never published.
 		externalFindingBy(t, f.run.ID, reentryHead1, 900, "passer-by", "review_comment/3", reentryAt),
 		externalFindingBy(t, f.run.ID, reentryHead1, externalReviewerID, "codex-renamed[bot]", "review_comment/4", reentryAt),
 		externalFindingBy(t, f.run.ID, reentryHead2, externalReviewerID, externalReviewerLogin, "review_comment/5", reentryAt),
@@ -500,8 +445,6 @@ func TestExternalReviewCycleFindings(t *testing.T) {
 		t.Fatalf("cycle findings = %v, %v; want %v", findingIDs(got), err, want)
 	}
 
-	// The owner removes the reviewer and lists the passer-by. The sealed
-	// cycle still answers what its named profile admitted.
 	activateProfile(t, f.st, f.binding.Repo, f.binding.RepositoryID, reentryAt.Add(time.Hour),
 		reviewerEntry(900, "passer-by"))
 	got, err = cycle(f.authority.PublicationID())
@@ -514,8 +457,6 @@ func TestExternalReviewCycleFindings(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleFindingsRefusesOtherOrigins: only an external_review
-// authority names findings to answer.
 func TestExternalReviewCycleFindingsRefusesOtherOrigins(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

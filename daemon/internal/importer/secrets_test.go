@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// fakeSecrets are structurally valid but non-live tokens: the scanner
-// keys on structure, so these exercise every rule without being real
-// credentials.
 var fakeSecrets = []struct {
 	name  string
 	rule  string
@@ -68,10 +65,6 @@ func TestScanTextAnthropicTokenWithoutWordBoundaries(t *testing.T) {
 	}
 }
 
-// TestGitHubTokenWithoutWordBoundaries pins the shared GitHub token rule on
-// the importer's screens: the importer's own rule once required word
-// boundaries and 36 characters, so these three shapes passed
-// ContainsSecret while the export scan refused them.
 func TestGitHubTokenWithoutWordBoundaries(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -95,8 +88,6 @@ func TestGitHubTokenWithoutWordBoundaries(t *testing.T) {
 	}
 }
 
-// TestShortGitHubTokenPrefixPasses keeps the rule's floor: a bare prefix
-// or a run under 16 characters is a mention, not a token.
 func TestShortGitHubTokenPrefixPasses(t *testing.T) {
 	t.Parallel()
 	for _, content := range []string{"ghp_", "ghp_" + strings.Repeat("H", 15)} {
@@ -106,15 +97,9 @@ func TestShortGitHubTokenPrefixPasses(t *testing.T) {
 	}
 }
 
-// TestScanTextLongLine is the Codex P2 regression: a token on a line
-// far longer than any scanner buffer must still be found, not silently
-// dropped at ErrTooLong.
 func TestScanTextLongLine(t *testing.T) {
 	t.Parallel()
 	token := "ghp_" + strings.Repeat("A", 36)
-	// A single line well over a megabyte with the token at its end,
-	// separated by a non-word byte as it would be in a real env or
-	// minified line (var TOKEN="...").
 	line := strings.Repeat("x", 2<<20) + `TOKEN="` + token + `"`
 	findings := scanText("min.js", []byte(line+"\n"))
 	if len(findings) != 1 || findings[0].Rule != "github_token" || findings[0].Line != 1 {
@@ -122,8 +107,6 @@ func TestScanTextLongLine(t *testing.T) {
 	}
 }
 
-// TestSplitLinesNoLimit sanity-checks the newline splitter's line
-// numbering and CRLF handling with no length cap.
 func TestSplitLinesNoLimit(t *testing.T) {
 	t.Parallel()
 	var got []string
@@ -182,8 +165,6 @@ func TestImportSecretScan(t *testing.T) {
 		t.Fatalf("expected aws and github findings, got %+v", res.Findings)
 	}
 
-	// Leak-safety: neither the whole Result nor any finding field may
-	// carry the matched secret bytes.
 	blob, err := json.Marshal(res)
 	if err != nil {
 		t.Fatal(err)
@@ -198,9 +179,6 @@ func TestImportSecretScan(t *testing.T) {
 	}
 }
 
-// TestImportSecretScanInvalidUTF8 is the round-17 regression: one
-// invalid byte must not turn an otherwise textual credential file into
-// a silent scan skip.
 func TestImportSecretScanInvalidUTF8(t *testing.T) {
 	t.Parallel()
 	token := "ghp_" + strings.Repeat("V", 36)
@@ -236,15 +214,10 @@ func TestImportSecretScanReplaysDeduplicatedBlobFindings(t *testing.T) {
 	}
 }
 
-// TestImportSecretScanCoversLargeFiles: a changed file over the evidence
-// scan cap is scanned whole, not skipped (#3396). A clean one imports with
-// no finding, and a token past the first MiB is still found on its line.
-// It supersedes TestImportSecretScanOverCapSurfaced, which asserted the
-// skip finding the importer no longer emits.
 func TestImportSecretScanCoversLargeFiles(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
-	filler := strings.Repeat(strings.Repeat("x", 1023)+"\n", 1100) // 1100 KiB of lines
+	filler := strings.Repeat(strings.Repeat("x", 1023)+"\n", 1100)
 	token := "ghp_" + strings.Repeat("D", 36)
 	clean, leaked := filler, filler+"token = "+token+"\n"
 	handoff := handoffFromEntries(t, []export.Entry{
@@ -252,7 +225,7 @@ func TestImportSecretScanCoversLargeFiles(t *testing.T) {
 		regularEntryFor("leaked.swift", leaked, false),
 	}, clean, leaked)
 	opts := testImportOptions(base)
-	opts.Policy.SecretMaxScanBytes = 1024 // the evidence cap no longer bounds repository content
+	opts.Policy.SecretMaxScanBytes = 1024
 	res, err := Import(t.Context(), handoff, cloneAtBase(t, checkout), opts)
 	if err != nil {
 		t.Fatalf("Import: %v", err)
@@ -266,9 +239,6 @@ func TestImportSecretScanCoversLargeFiles(t *testing.T) {
 func TestImportSecretScanSkipsUnchanged(t *testing.T) {
 	t.Parallel()
 	token := "ghp_" + strings.Repeat("C", 36)
-	// The secret sits in an unchanged base file; the candidate leaves
-	// it byte-identical, so it is not the candidate's doing and is not
-	// re-flagged.
 	checkout, _ := initBaseRepo(t, map[string]string{
 		"existing.txt": "token = " + token + "\n",
 	})

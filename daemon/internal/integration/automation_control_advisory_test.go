@@ -15,10 +15,6 @@ import (
 
 const advisoryWorkflowPath = ".github/workflows/ci.yml"
 
-// newWorkflowEditHarness builds a production publication whose candidate
-// edits a workflow file, under a trust profile with the given
-// candidate_automation_changes stance. claim, when set, is the stance the
-// replay's import options claim instead of the profile's.
 func newWorkflowEditHarness(
 	t *testing.T, stance, claim domain.AutomationChangePolicy,
 ) *productionPublicationHarness {
@@ -31,11 +27,6 @@ func newWorkflowEditHarness(
 	})
 }
 
-// TestProductionWorkflowEditPublishesAsAdvisoryUnderAdvisoryProfile: under a
-// profile whose owner chose `advisory` (plan §5.5), a workflow edit imports
-// with an advisory automation_control_path finding, the authorization binds
-// it, and the pull request's advisories section names it and says the
-// workflow runs before review.
 func TestProductionWorkflowEditPublishesAsAdvisoryUnderAdvisoryProfile(t *testing.T) {
 	t.Parallel()
 	p := newWorkflowEditHarness(t, domain.AutomationChangesAdvisory, "")
@@ -81,10 +72,6 @@ func TestProductionWorkflowEditPublishesAsAdvisoryUnderAdvisoryProfile(t *testin
 	}
 }
 
-// TestProductionWorkflowEditRefusesAnAdvisoryClaimUnderBlockProfile: the
-// stance is read from the bound profile, never from the task payload. A
-// replay whose import options claim `advisory` under a `block` profile is
-// refused before any export record, task, or forge effect.
 func TestProductionWorkflowEditRefusesAnAdvisoryClaimUnderBlockProfile(t *testing.T) {
 	t.Parallel()
 	p := newWorkflowEditHarness(t, domain.AutomationChangesBlocked, domain.AutomationChangesAdvisory)
@@ -104,11 +91,6 @@ func TestProductionWorkflowEditRefusesAnAdvisoryClaimUnderBlockProfile(t *testin
 	}
 }
 
-// TestProductionCheckpointAdvisoryWorkflowFindingRefusedUnderBlock rewrites
-// the stored verification checkpoint so its authorization carries an
-// advisory workflow-configuration finding, with a matching content ID. The
-// finding is representable, so Validate accepts it, but the bound profile's
-// stance is `block`, so the checkpoint is refused and no ready item opens.
 func TestProductionCheckpointAdvisoryWorkflowFindingRefusedUnderBlock(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithFiles(t, "", nil, nil, map[string]string{

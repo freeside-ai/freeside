@@ -112,9 +112,6 @@ func TestAppendRoutingPolicyRefusesAnInvalidPolicy(t *testing.T) {
 	}
 }
 
-// TestRoutingPolicyReadsAPreEnrollmentRevision: a revision stored before
-// routing policy ordered enrollments (#2736) holds agent names. It is never
-// rewritten, so it still reads back, in its agents form.
 func TestRoutingPolicyReadsAPreEnrollmentRevision(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "routing.db")
@@ -141,7 +138,6 @@ VALUES (1, 'cli_routing_set', 'cli:operator', '2026-01-02T03:04:05Z', ?, NULL, ?
 	if !reflect.DeepEqual(current.Roles, want) || len(revisions) != 1 || !reflect.DeepEqual(revisions[0], current) {
 		t.Fatalf("current = %+v, revisions = %+v, want the agents form", current, revisions)
 	}
-	// A change after it is a new revision over enrollments.
 	next := appendRoutingPolicy(t, s, routingPolicyInput("claude-a/claude_code"), routingPolicySetAt.Add(time.Hour))
 	if next.Revision != 2 {
 		t.Fatalf("next revision = %d, want 2", next.Revision)

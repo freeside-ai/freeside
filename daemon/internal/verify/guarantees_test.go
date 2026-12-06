@@ -11,10 +11,6 @@ import (
 	"testing"
 )
 
-// TestOnlyProcRoomImportsExec statically pins the execution lens: git
-// plumbing goes through internal/gitrun, so only the process room shells out
-// directly. A new os/exec import anywhere else in the package is a structural
-// change to the trust story and must show up as a failing guarantee.
 func TestOnlyProcRoomImportsExec(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{"procroom.go": true}
@@ -25,7 +21,7 @@ func TestOnlyProcRoomImportsExec(t *testing.T) {
 	fset := token.NewFileSet()
 	for _, name := range sources {
 		if strings.HasSuffix(name, "_test.go") {
-			continue // test helpers legitimately run git to build fixtures
+			continue
 		}
 		file, err := parser.ParseFile(fset, name, nil, parser.ImportsOnly)
 		if err != nil {
@@ -39,11 +35,6 @@ func TestOnlyProcRoomImportsExec(t *testing.T) {
 	}
 }
 
-// TestVerifyFiresNoHooksAndLeavesCheckoutClean plants executable hooks
-// in the daemon-owned checkout and proves a full verification never
-// fires them and never disturbs the checkout: config identical, HEAD
-// still at base, worktree clean. The hardened runner pins
-// core.hooksPath and a scratch index, and this is the executable proof.
 func TestVerifyFiresNoHooksAndLeavesCheckoutClean(t *testing.T) {
 	t.Parallel()
 	checkout, opts, _ := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)

@@ -54,8 +54,6 @@ func TestRetireAbandonedTaskItemsLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if lifecycle == "finished" {
-				// Seed only the completion binding consulted by lifecycle reads;
-				// publication evidence is covered by the work-unit store tests.
 				db, err := sql.Open("sqlite", dbPath)
 				if err != nil {
 					t.Fatal(err)

@@ -13,9 +13,6 @@ import (
 	"testing"
 )
 
-// structuralTokenWalkers are the deliberately different JSON token walkers.
-// They inspect duplicate keys or prebound collection sizes rather than decode
-// one typed value, so routing them through strictjson would erase their gate.
 var structuralTokenWalkers = map[string]map[string]bool{
 	"internal/importer/commit_plan.go": {
 		"scanCommitPlanStrings":   true,
@@ -37,11 +34,9 @@ var structuralTokenWalkers = map[string]map[string]bool{
 	},
 }
 
-// nonJSONDecodeMethods names method calls spelled Decode in files that also
-// import encoding/json but whose receiver is a different, reviewed codec.
 var nonJSONDecodeMethods = map[string]map[string]bool{
 	"internal/ward/codex_review.go": {
-		"jwtExpiry": true, // base64.Encoding.Decode
+		"jwtExpiry": true,
 	},
 }
 
@@ -92,9 +87,6 @@ func inspectJSONFile(rel string, body []byte) ([]string, error) {
 				if !ok {
 					return true
 				}
-				// No typed encoding/json Decoder.Decode call belongs outside
-				// strictjson. This deliberately catches extracted EOF helpers and
-				// decoders returned or held through shapes local tracking cannot type.
 				if selector.Sel.Name == "Decode" &&
 					!isPackageSelector(selector.X, importedPackages) &&
 					!nonJSONDecodeMethods[rel][function.Name.Name] {
@@ -160,12 +152,6 @@ func encodingJSONPackages(file *ast.File) (map[string]bool, bool) {
 	return packages, dotImported
 }
 
-// jsonV2DecodeEntryPoints maps each encoding/json/v2-era package to the
-// names that start a decode. Any reference counts, not only a call, so a
-// function value cannot carry a decode past the scan. The jsontext.Decoder
-// type is listed because a zero Decoder and Reset build one without
-// NewDecoder. v1's json.Unmarshal stays allowed; it has no v2 options to
-// drift from strictjson's.
 var jsonV2DecodeEntryPoints = map[string]map[string]bool{
 	"encoding/json/v2": {
 		"Unmarshal":       true,
@@ -178,8 +164,6 @@ var jsonV2DecodeEntryPoints = map[string]map[string]bool{
 	},
 }
 
-// jsonV2DefaultNames are the package names the v2 import paths declare;
-// filepath.Base would name encoding/json/v2 "v2".
 var jsonV2DefaultNames = map[string]string{
 	"encoding/json/v2":       "json",
 	"encoding/json/jsontext": "jsontext",
@@ -272,8 +256,6 @@ func isJSONDecoderReceiver(
 }
 
 func TestStrictJSONDecodingIsCentralized(t *testing.T) {
-	// go test runs a package with its directory as the working directory;
-	// under -trimpath, runtime.Caller returns import paths, not file paths.
 	strictJSONDir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

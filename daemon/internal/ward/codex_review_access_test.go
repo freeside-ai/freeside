@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// The probe is a shell program, so its meaning is whatever Git and sh make of
-// it. This runs it against a real checkout outside the sandbox wrapper: a head
-// written on a base, and another commit on that base.
 func TestCodexReviewAccessProbeBindsTheWorkspaceCommit(t *testing.T) {
 	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())

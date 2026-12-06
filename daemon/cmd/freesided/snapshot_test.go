@@ -61,17 +61,11 @@ func TestSnapshotRejectsBadArguments(t *testing.T) {
 	}
 }
 
-// TestSnapshotThroughExclusiveDaemon: a daemon holding its live file
-// exclusively still serves control-socket commands, which shows it opens no
-// second handle on its own file, and the snapshot it writes opens while the
-// live file refuses every other handle.
 func TestSnapshotThroughExclusiveDaemon(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "live.db")
 	seedTemplateStore(t, dbPath)
-	// The dev tier selects exclusive locking. Its supervised-path guards
-	// run in main, not run, so a temporary database is safe here.
 	h, err := run(t.Context(), nil, config{Environment: environmentDev, DBPath: dbPath, ListenAddr: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
@@ -86,8 +80,6 @@ func TestSnapshotThroughExclusiveDaemon(t *testing.T) {
 	err = runDoctorCommand(t.Context(), []string{
 		"-db", dbPath, "-backend-configuration-digest", "sha256:" + strings.Repeat("a", 64),
 	}, &doctorOut, io.Discard)
-	// Doctor serves a report that is unhealthy on this bare daemon; a busy
-	// live file would fail before producing one.
 	if err == nil || !strings.Contains(err.Error(), "unhealthy") || !json.Valid(doctorOut.Bytes()) {
 		t.Fatalf("routed doctor = %s, %v", doctorOut.String(), err)
 	}
@@ -116,8 +108,6 @@ func TestSnapshotThroughExclusiveDaemon(t *testing.T) {
 	}
 }
 
-// requireSnapshotReadable opens the copy through a separate read-only handle
-// that requires the schema at head, and checks it is owner-only.
 func requireSnapshotReadable(t *testing.T, path string) {
 	t.Helper()
 	info, err := os.Stat(path)
@@ -136,8 +126,6 @@ func requireSnapshotReadable(t *testing.T, path string) {
 	}
 }
 
-// requireSnapshotRefusesExisting runs the command against an output that
-// already exists and checks the file is left byte-for-byte unchanged.
 func requireSnapshotRefusesExisting(t *testing.T, dbPath, output string) {
 	t.Helper()
 	before, err := os.ReadFile(output) //nolint:gosec // test path is under t.TempDir

@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 )
 
-// selectionImage is a project image built at commit that bakes the npm
-// manifests whose hashes repeat manifest, under image reference fill.
 func selectionImage(t *testing.T, commit, manifest, fill string, edit func(*domain.ProjectImageInput)) domain.ProjectImage {
 	t.Helper()
 	return rebuildTestImage(t, func(input *domain.ProjectImageInput) {
@@ -26,8 +24,6 @@ func selectionImage(t *testing.T, commit, manifest, fill string, edit func(*doma
 	})
 }
 
-// selectionBase is a base at commit holding the manifests selectionImage
-// bakes for manifest. reads counts how often selection read it.
 func selectionBase(commit, manifest string, reads *int) func(domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
 	return func(domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
 		*reads++
@@ -42,12 +38,8 @@ func TestSelectProjectImageOrder(t *testing.T) {
 	t.Parallel()
 	base := strings.Repeat("b", 40)
 	pointed := selectionImage(t, strings.Repeat("a", 40), "2", "d", nil)
-	// rebuilt keeps what the pointed-to image binds and bakes the base's
-	// manifests, so it serves the base.
 	rebuilt := selectionImage(t, base, "2", "e", nil)
-	// stale bakes manifests the base no longer holds.
 	stale := selectionImage(t, strings.Repeat("c", 40), "9", "f", nil)
-	// other keeps nothing the pointed-to image binds.
 	other := selectionImage(t, base, "2", "1", func(input *domain.ProjectImageInput) {
 		input.RecipeDigest = domain.Digest("sha256:" + strings.Repeat("7", 64))
 	})
@@ -82,9 +74,6 @@ func TestSelectProjectImageOrder(t *testing.T) {
 		"the pointed-to image when nothing is proved": {
 			manifest: "2", images: images, want: pointed.ImageRef,
 		},
-		// An older base is served by an earlier write-once record: the base
-		// holds the manifests stale baked, which the pointed-to image does
-		// not.
 		"the first recorded image that serves an older base": {
 			proved: []domain.ImageRef{pointed.ImageRef}, manifest: "9", images: images, want: stale.ImageRef,
 		},
@@ -120,9 +109,6 @@ func TestSelectProjectImageOrder(t *testing.T) {
 	})
 }
 
-// The pointed-to image and every record are decoded state, so each is
-// re-gated before it is chosen, even at its own build commit, where
-// AdmissibleAt alone would take it from the record.
 func TestSelectProjectImageRegatesDecodedRecords(t *testing.T) {
 	t.Parallel()
 	base := strings.Repeat("b", 40)

@@ -22,9 +22,6 @@ var (
 	loopbackClients = netip.MustParsePrefix("127.0.0.0/8")
 )
 
-// startLoopback serves test clients, which arrive from loopback, and lets the
-// proxy dial loopback test upstreams unless the test asks for the real
-// destination policy.
 func startLoopback(t *testing.T, control dialControl) *Proxy {
 	t.Helper()
 	proxy, err := serve(loopbackGateway, loopbackClients, control)
@@ -64,8 +61,6 @@ func get(t *testing.T, client *http.Client, target string) (int, string) {
 	return resp.StatusCode, string(body)
 }
 
-// connectStatus issues a raw CONNECT and returns the proxy's status line
-// response, keeping the connection open for the caller.
 func connectStatus(t *testing.T, proxy *Proxy, authority string) (net.Conn, *http.Response) {
 	t.Helper()
 	proxyURL, _ := url.Parse(proxy.URL())
@@ -163,7 +158,6 @@ func TestRefusesNonPublicDestinations(t *testing.T) {
 	if status, _ := get(t, proxiedClient(t, proxy, nil), upstream.URL+"/index"); status != http.StatusBadGateway {
 		t.Errorf("plain HTTP to loopback: status %d, want 502", status)
 	}
-	// "localhost" exercises the post-resolution check, not literal matching.
 	_, port, _ := net.SplitHostPort(upstream.Listener.Addr().String())
 	for _, authority := range []string{upstream.Listener.Addr().String(), "localhost:" + port} {
 		_, resp := connectStatus(t, proxy, authority)
@@ -187,7 +181,6 @@ func TestDialsIPv4Only(t *testing.T) {
 		}
 	}()
 
-	// No destination policy: only the address family keeps this one out.
 	_, resp := connectStatus(t, startLoopback(t, nil), listener.Addr().String())
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("CONNECT to an IPv6 literal: status %d, want 502", resp.StatusCode)
@@ -229,9 +222,6 @@ func TestDropsClientsOutsideTheBuildNetwork(t *testing.T) {
 
 func TestDropsClientsThatDidNotAddressTheGateway(t *testing.T) {
 	t.Parallel()
-	// The admitted gateway is a second loopback address, so a client from the
-	// admitted subnet that dials the proxy at 127.0.0.1 models a LAN peer
-	// reaching the host at an address other than the build gateway.
 	proxy, err := serve(netip.MustParseAddr("127.0.0.2"), loopbackClients, nil)
 	if err != nil {
 		t.Fatalf("serve: %v", err)
@@ -258,7 +248,6 @@ func TestCloseSeversOpenTunnels(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	go func() {
-		// Hold the upstream open so only Close can end the tunnel.
 		if conn, err := listener.Accept(); err == nil {
 			_, _ = io.Copy(io.Discard, conn)
 			_ = conn.Close()

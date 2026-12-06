@@ -49,12 +49,6 @@ func TestResolvedPathAllowlistBindsTheAdmittedPolicy(t *testing.T) {
 	missingPaths := newPolicy(t, "egress", "provider_only")
 	matchEverything := newPolicy(t, "paths", "**/*")
 
-	// A digest substitution is record corruption and must stay fatal. Every
-	// other refusal compares the durable policy against this daemon's own
-	// -allowed-paths, so it must be a mutable policy verdict the engine holds
-	// on: dispatch returns the error up to Engine.Run, and a fatal one there
-	// ends the reconcile loop, so a single mismatched task would exit
-	// the daemon on every restart with no way to reconfigure out of it.
 	tests := []struct {
 		name       string
 		policy     domain.ResolvedPolicy
@@ -83,9 +77,6 @@ func TestResolvedPathAllowlistBindsTheAdmittedPolicy(t *testing.T) {
 	}
 }
 
-// TestAdmittedPathAllowlistAcceptsAWiderConfiguration pins the start and
-// import rule: a run continues while every pattern it recorded is still
-// configured, by exact pattern, and keeps its recorded paths.
 func TestAdmittedPathAllowlistAcceptsAWiderConfiguration(t *testing.T) {
 	t.Parallel()
 	newPolicy := func(t *testing.T, key, value string) domain.ResolvedPolicy {
@@ -119,8 +110,6 @@ func TestAdmittedPathAllowlistAcceptsAWiderConfiguration(t *testing.T) {
 		{"reordered", recorded, recorded.Digest, []string{"docs/**", "daemon/**"}, nil, false},
 		{"wider", recorded, recorded.Digest, []string{"daemon/**", "scripts/**", "docs/**"}, nil, false},
 		{"narrower", recorded, recorded.Digest, []string{"daemon/**"}, domain.ErrPathBoundaryMismatch, true},
-		// No glob reasoning: a broader pattern doesn't stand in for a
-		// recorded narrower one.
 		{"covering glob", nested, nested.Digest, []string{"daemon/**"}, domain.ErrPathBoundaryMismatch, true},
 		{"digest substitution", recorded, domain.Digest("sha256:" + strings.Repeat("cd", 32)), []string{"daemon/**", "docs/**"}, domain.ErrParentKeyMismatch, false},
 		{"missing paths", missingPaths, missingPaths.Digest, []string{"daemon/**"}, domain.ErrPathBoundaryMismatch, true},
@@ -264,9 +253,6 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 	if err := authority.AuthenticateStart(ctx, production.InvocationID, spec); err != nil {
 		t.Fatalf("original start authority: %v", err)
 	}
-	// A wider allowlist edit lets the run start and import under its own
-	// recorded paths. A narrower edit that drops its pattern refuses both
-	// until the pattern is restored.
 	authority.Projects = projectPaths(admission.Base, "docs/**", "daemon/**")
 	if err := authority.AuthenticateStart(ctx, production.InvocationID, spec); err != nil {
 		t.Fatalf("start after a wider edit: %v", err)
@@ -286,9 +272,6 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 	if err := authority.AuthenticateStart(ctx, production.InvocationID, spec); err != nil {
 		t.Fatalf("start after the pattern is restored: %v", err)
 	}
-	// The run is checked against its own project's record, never another
-	// project's (#3209): a second project that allows the run's pattern
-	// doesn't admit it while its own project's record drops it.
 	own := engine.ProjectAuthority{
 		ProjectID: run.ProjectID, Repo: admission.Base.Repo, RepositoryID: admission.Base.RepositoryID,
 		BaseRef: admission.Base.BaseRef, AllowedPaths: []string{"docs/**"},
@@ -304,9 +287,6 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 	if err := authority.AuthenticateStart(ctx, production.InvocationID, spec); err != nil {
 		t.Fatalf("start under its own project's paths beside another's: %v", err)
 	}
-	// A repository edit to the run's project refuses its start and import
-	// with the existing mismatch, and a project whose settings grant
-	// nothing refuses both.
 	moved := own
 	moved.RepositoryID++
 	authority.Projects = projectsByID(moved, other)
@@ -326,8 +306,6 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 		t.Fatalf("import of a project with no settings = %v, want ErrProjectSettingsRefused", err)
 	}
 	authority.Projects = projectPaths(admission.Base, "daemon/**")
-	// The writer's list comes from the profile import applies: the widened
-	// recipe path is listed and no reviewer-instruction pattern is.
 	protected, err := authority.ProtectedPatterns(ctx, production.InvocationID, spec)
 	if err != nil {
 		t.Fatalf("protected patterns: %v", err)
@@ -335,17 +313,12 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 	if !slices.Contains(protected, ".freeside/recipe.yaml") || slices.Contains(protected, "**/AGENTS.md") {
 		t.Fatalf("protected patterns = %q", protected)
 	}
-	// A newer proof for another configuration, another writer image's, is
-	// not a change to this admission's: it still starts (#3211).
 	now = now.Add(time.Minute)
 	newDigest := domain.Digest("sha256:" + strings.Repeat("2", 64))
 	recordProof(newDigest)
 	if err := authority.AuthenticateStart(ctx, production.InvocationID, spec); err != nil {
 		t.Fatalf("start beside another configuration's newer proof: %v", err)
 	}
-	// A process that yields another digest for the admission's image, as one
-	// restarted with a changed runtime or binary does, refuses to start or
-	// recover it even though the admission's own proof still stands.
 	running = newDigest
 	if err := authority.AuthenticateStart(ctx, production.InvocationID, spec); !errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
 		t.Fatalf("changed backend allowed execution: %v", err)
@@ -380,9 +353,6 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 	if err := authority.AuthenticateImport(ctx, production.InvocationID, spec); !errors.Is(err, domain.ErrCheckpointNotEncrypted) {
 		t.Fatalf("unhealthy backup was not refused: %v", err)
 	}
-	// The engine re-admits a never-started attempt under the running
-	// configuration (#3433). The superseding admission, bound to the digest
-	// this process yields, starts; the gate itself is unchanged.
 	health.Encryption = domain.BackupHealthHealthy
 	readmittedInput := admissionInput
 	readmittedInput.BackendConfigurationDigest = newDigest
@@ -402,8 +372,6 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 	}
 }
 
-// projectsByID answers each project with its own authority, and refuses one
-// it doesn't name.
 func projectsByID(authorities ...engine.ProjectAuthority) engine.ProjectAuthoritySource {
 	return func(_ context.Context, _ *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
 		for _, authority := range authorities {
@@ -415,8 +383,6 @@ func projectsByID(authorities ...engine.ProjectAuthority) engine.ProjectAuthorit
 	}
 }
 
-// projectPaths stands in for the run's project settings: the admitted
-// base's repository with paths as its allowed paths.
 func projectPaths(base domain.BaseRevision, paths ...string) engine.ProjectAuthoritySource {
 	return engine.FixedProjectAuthority(engine.ProjectAuthority{
 		Repo: base.Repo, RepositoryID: base.RepositoryID, BaseRef: base.BaseRef, AllowedPaths: paths,

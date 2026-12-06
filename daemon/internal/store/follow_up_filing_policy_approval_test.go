@@ -51,11 +51,6 @@ func readApprovedFiling(ctx context.Context, st *store.Store, id domain.Proposal
 	})
 }
 
-// TestPolicyFollowUpFilingApprovalAuthorizesFiling: with the gate off, a
-// pending filing is listed, a policy approval authorizes it and moves it to
-// the policy-approved listing, a repeat writes nothing, and FiledFollowUpIssue
-// stays readable after Workflow layers turn the gate on because the reader
-// uses only write-once rows.
 func TestPolicyFollowUpFilingApprovalAuthorizesFiling(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -123,9 +118,6 @@ func TestPolicyFollowUpFilingApprovalAuthorizesFiling(t *testing.T) {
 	}
 }
 
-// TestPolicyFollowUpFilingApprovalFollowsTheRunGate: an explicit false is off;
-// true and an unparsed value keep a person on the path, exclude the instance
-// from ListPendingFollowUpFilings, and refuse RecordPolicyFollowUpFilingApproval.
 func TestPolicyFollowUpFilingApprovalFollowsTheRunGate(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -166,8 +158,6 @@ func TestPolicyFollowUpFilingApprovalFollowsTheRunGate(t *testing.T) {
 	}
 }
 
-// TestPolicyFollowUpFilingApprovalRefusesNonFiling: a comment proposal cannot
-// take a filing policy approval.
 func TestPolicyFollowUpFilingApprovalRefusesNonFiling(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -177,10 +167,6 @@ func TestPolicyFollowUpFilingApprovalRefusesNonFiling(t *testing.T) {
 	}
 }
 
-// TestPolicyFollowUpFilingApprovalSecondActor: a filing carries a human card
-// and decision or a policy approval, never both. A card (decided or open)
-// refuses the policy approval; a policy approval refuses binding a card and
-// refuses any human decision (approve or decline) even if a card row existed.
 func TestPolicyFollowUpFilingApprovalSecondActor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -200,7 +186,6 @@ func TestPolicyFollowUpFilingApprovalSecondActor(t *testing.T) {
 	if err := recordPolicyFiling(ctx, f.st, f.instance.ID); err != nil {
 		t.Fatal(err)
 	}
-	// Binding a card to a policy-approved filing is refused.
 	if err := f.st.Write(ctx, func(tx *store.WriteTx) error {
 		_, err := filingItem(ctx, tx, f.fx, f.instance, domain.ActionApprove, nil)
 		return err
@@ -208,8 +193,6 @@ func TestPolicyFollowUpFilingApprovalSecondActor(t *testing.T) {
 		t.Fatalf("binding a card to a policy-approved filing = %v, want ErrFollowUpFilingApprovalActorConflict", err)
 	}
 
-	// Even if a card binding row exists alongside a policy approval (forged
-	// state), RecordProposalDecision refuses both approve and decline.
 	for _, action := range []domain.Action{domain.ActionApprove, domain.ActionDecline} {
 		cardInstance, command := openFilingCard(t, ctx, f.st, f.fx, f.proposal, "event-forged-"+string(action), action)
 		f.raw(t, func(raw *sql.DB) {
@@ -228,9 +211,6 @@ func TestPolicyFollowUpFilingApprovalSecondActor(t *testing.T) {
 	}
 }
 
-// TestPolicyFollowUpFilingApprovalFailsClosed: a stored policy approval
-// authorizes nothing once it disagrees with what it binds, beside a recorded
-// decision, or under a run policy that turns the gate on.
 func TestPolicyFollowUpFilingApprovalFailsClosed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -295,12 +275,6 @@ func TestPolicyFollowUpFilingApprovalFailsClosed(t *testing.T) {
 	}
 }
 
-// TestListPendingFollowUpFilingsSkipsStaleSource: a pending filing whose
-// source went stale (its deferred finding was fixed in a later round) is
-// skipped by ListPendingFollowUpFilings and reports false from
-// FollowUpFilingWaitingForFiler. A current filing beside it stays listed, and
-// a non-stale source error (such as a missing duplicate search) is reported on
-// the entry's Err rather than skipped.
 func TestListPendingFollowUpFilingsSkipsStaleSource(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -310,8 +284,6 @@ func TestListPendingFollowUpFilingsSkipsStaleSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Fix the deferred finding in round 2 so f.instance's source goes stale,
-	// while parked's separate-work source remains current.
 	deferred := f.fx.findings[0]
 	secondReview := adjudicationReviewRecord(
 		t, f.fx.runID, 2, []domain.FindingID{deferred.ID}, filingAt.Add(3*time.Hour))
@@ -350,8 +322,6 @@ func TestListPendingFollowUpFilingsSkipsStaleSource(t *testing.T) {
 		}
 	}
 
-	// A non-stale source failure (duplicate search missing) is reported on Err,
-	// not silently skipped.
 	f.raw(t, func(raw *sql.DB) {
 		res, err := raw.Exec(`DELETE FROM duplicate_searches WHERE finding_id = ?`, string(f.fx.findings[1].ID))
 		if err != nil {

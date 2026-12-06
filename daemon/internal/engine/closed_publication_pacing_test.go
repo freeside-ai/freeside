@@ -19,10 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// closedPublicationSchedule is the attempt schedule at the default
-// holdRetryInterval over the 10 minutes each phase drives: an immediate
-// attempt, then 30 s doubling. Unpaced, the lane's 100 ms passes made about
-// 6,000 attempts (#2343); the test's 1 s passes would make 600.
 var closedPublicationSchedule = []time.Duration{
 	0, 30 * time.Second, 90 * time.Second, 210 * time.Second, 450 * time.Second,
 }
@@ -30,12 +26,11 @@ var closedPublicationSchedule = []time.Duration{
 const closedPublicationWarning = "closed workflow publication observation remains unresolved"
 
 type closedPublicationHarness struct {
-	t      *testing.T
-	store  *store.Store
-	runID  domain.RunID
-	logs   *bytes.Buffer
-	result error
-	// attemptAt records each reconcile attempt's offset from the phase start.
+	t         *testing.T
+	store     *store.Store
+	runID     domain.RunID
+	logs      *bytes.Buffer
+	result    error
 	attemptAt []time.Duration
 	start     time.Time
 }
@@ -60,8 +55,6 @@ func newClosedPublicationHarness(t *testing.T) *closedPublicationHarness {
 	return &closedPublicationHarness{t: t, store: st, runID: runID, logs: &bytes.Buffer{}}
 }
 
-// workflow builds a lane over the shared store with fresh process state, as
-// a new deputy start on the same root would have.
 func (h *closedPublicationHarness) workflow() *productionPublicationWorkflow {
 	return &productionPublicationWorkflow{
 		store: h.store, logger: slog.New(slog.NewTextHandler(h.logs, nil)),
@@ -78,19 +71,8 @@ func (h *closedPublicationHarness) workflow() *productionPublicationWorkflow {
 	}
 }
 
-// pacingStep is how far drive advances virtual time between sweeps. The
-// lane's real cadence is 100 ms, but every due time the pacing computes is a
-// multiple of holdRetryInterval (30 s), so any step that divides 30 s still
-// runs the sweep at each attempt's exact offset. Stepping 100 ms instead made
-// these tests spend ~25 s on 31,000 store reads.
 const pacingStep = time.Second
 
-// drive runs the sweep every pacingStep for d, after resetting the phase's
-// attempt record. onAttempt runs after each pass that made an attempt, with
-// the attempt's 1-based number. Each pass also requires every pending due
-// time to fall on a step: a due time between steps would be swept up to a
-// step late and recorded at the step's offset, so requireSchedule alone
-// could not tell an off-schedule due time from an exact one.
 func (h *closedPublicationHarness) drive(
 	w *productionPublicationWorkflow, d time.Duration, onAttempt func(attempt int),
 ) {
@@ -136,11 +118,6 @@ func (h *closedPublicationHarness) requireSchedule(phase string) {
 	}
 }
 
-// TestClosedPublicationObservationIsPacedAndHeld pins #2343's bound: a closed
-// run whose publication cannot settle is observed on the backoff schedule,
-// gains a durable external_conflict hold on its third unsettled attempt, keeps
-// that hold and the schedule across a restart, and loses the hold once the
-// intent settles.
 func TestClosedPublicationObservationIsPacedAndHeld(t *testing.T) {
 	t.Parallel()
 	if defaultProductionHoldRetryInterval != 30*time.Second {
@@ -180,8 +157,6 @@ func TestClosedPublicationObservationIsPacedAndHeld(t *testing.T) {
 			t.Fatalf("logged %d warnings, want one per attempt (%d)", got, len(closedPublicationSchedule))
 		}
 
-		// A new start keeps the durable hold and begins its own schedule
-		// with one immediate attempt.
 		restarted := h.workflow()
 		if hold, found := h.hold(); !found || !hold.FirstObservedAt.Equal(first) {
 			t.Fatalf("hold after restart = %+v, found %v", hold, found)
@@ -192,7 +167,6 @@ func TestClosedPublicationObservationIsPacedAndHeld(t *testing.T) {
 			t.Fatalf("hold after restarted attempts = %+v, found %v", hold, found)
 		}
 
-		// The next due attempt, 8 m after the last one, settles.
 		h.result = nil
 		h.drive(restarted, 10*time.Minute, nil)
 		if len(h.attemptAt) == 0 {
@@ -207,9 +181,6 @@ func TestClosedPublicationObservationIsPacedAndHeld(t *testing.T) {
 	})
 }
 
-// TestClosedPublicationObservationPacesOtherErrors pins that a failure other
-// than an unsettled outcome, such as GitHub being unreachable, backs off on
-// the same schedule and is logged per attempt but asks the operator nothing.
 func TestClosedPublicationObservationPacesOtherErrors(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -226,9 +197,6 @@ func TestClosedPublicationObservationPacesOtherErrors(t *testing.T) {
 	})
 }
 
-// TestClosedPublicationObservationDropsPacingOnSettle pins that a run whose
-// observation settles after only non-sentinel failures leaves no pacing
-// state behind, so a settled run is never skipped by a stale due time.
 func TestClosedPublicationObservationDropsPacingOnSettle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -250,10 +218,6 @@ func TestClosedPublicationObservationDropsPacingOnSettle(t *testing.T) {
 	})
 }
 
-// TestClosedPublicationObservationKeepsBlockedTaskHold pins the #2343
-// incident's shape: the task was held at publication with external_conflict
-// before it was abandoned. The sweep's hold keeps that row's invocation and
-// first instant, so the operator still sees when the conflict began.
 func TestClosedPublicationObservationKeepsBlockedTaskHold(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -280,10 +244,6 @@ func TestClosedPublicationObservationKeepsBlockedTaskHold(t *testing.T) {
 	})
 }
 
-// TestClosedPublicationObservationSkipsABusyRun: invariant 7 (#3214). While
-// a task goroutine of the closed run still runs, the sweep leaves that run
-// alone, so the observation never runs beside the run's own task; it
-// observes the run on the first sweep after the goroutine ends.
 func TestClosedPublicationObservationSkipsABusyRun(t *testing.T) {
 	t.Parallel()
 	h := newClosedPublicationHarness(t)

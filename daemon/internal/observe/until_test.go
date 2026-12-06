@@ -30,11 +30,6 @@ func mustParseUntil(t *testing.T, text string) Until {
 	return until
 }
 
-// TestUntilConditionsHoldOnlyOnTheirCheckpoint pins each condition against a
-// snapshot that holds it and the near misses that must not: the stage
-// conditions read the run's stored engine spelling ("implement") through the
-// canonical resolver, and a milestone on an invocation no admission names
-// belongs to no stage.
 func TestUntilConditionsHoldOnlyOnTheirCheckpoint(t *testing.T) {
 	t.Parallel()
 	const (
@@ -129,15 +124,11 @@ func TestParseUntilRefusesConditionsNoSnapshotCanAnswer(t *testing.T) {
 		"card",
 		"card=",
 		"card=not_a_type",
-		// The snapshot leaves ready items out, so this could only time out.
 		"card=ready_for_final_review",
 		"stage-started=",
 		"stage-started=implement",
-		// Neither records an execution admission or invocation milestone.
 		"stage-started=review",
 		"stage-finished=verification",
-		// A specification run's terminal records no terminal_recorded
-		// milestone; its spec_approval card is the checkpoint.
 		"stage-finished=specification",
 		"park-ended=now",
 		"outcome=published",
@@ -148,8 +139,6 @@ func TestParseUntilRefusesConditionsNoSnapshotCanAnswer(t *testing.T) {
 	}
 }
 
-// scriptedSnapshots returns its snapshots in order, repeating the last, and
-// counts reads.
 type scriptedSnapshots struct {
 	snapshots []observedb.Snapshot
 	err       error
@@ -200,7 +189,6 @@ func TestWaitEndsWhenTheConditionHolds(t *testing.T) {
 		if got := lastLine(output); got != "until  park-ended  met" {
 			t.Errorf("last line = %q", got)
 		}
-		// The timeline lines precede the until line, each milestone once.
 		assertFollowContains(t, output, "run "+string(followRun), "run_submitted", "invocation_admitted")
 		if strings.Count(output, "run_submitted") != 1 {
 			t.Errorf("milestone reprinted:\n%s", output)
@@ -224,8 +212,6 @@ func TestWaitTimesOut(t *testing.T) {
 		if elapsed := time.Since(started); elapsed != 10*time.Second {
 			t.Errorf("waited %s, want the 10s timeout", elapsed)
 		}
-		// Reads at 0, 3, 6, and 9 seconds; the deadline lands before the
-		// fifth.
 		if source.reads != 4 {
 			t.Errorf("reads = %d, want 4", source.reads)
 		}
@@ -235,8 +221,6 @@ func TestWaitTimesOut(t *testing.T) {
 	})
 }
 
-// hungSnapshots answers no read until its context ends, as a stuck control
-// socket would.
 type hungSnapshots struct{}
 
 func (hungSnapshots) ObserveSnapshot(ctx context.Context, _ domain.RunID) (observedb.Snapshot, error) {
@@ -244,8 +228,6 @@ func (hungSnapshots) ObserveSnapshot(ctx context.Context, _ domain.RunID) (obser
 	return observedb.Snapshot{}, ctx.Err()
 }
 
-// TestWaitTimesOutDuringAHungRead holds the timeout to its promise that a
-// wait always ends: a read in flight at the deadline ends with it.
 func TestWaitTimesOutDuringAHungRead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -302,9 +284,6 @@ func TestWaitFailsOnAReadFailure(t *testing.T) {
 	})
 }
 
-// TestFollowCommandWaitsOnTheStoredImplementationStage runs -until against a
-// real store, whose production run names its stage "implement": the wait
-// has to resolve that spelling to answer stage-started=implementation.
 func TestFollowCommandWaitsOnTheStoredImplementationStage(t *testing.T) {
 	t.Parallel()
 	st, path, admission, _ := openSeededFollowStore(t)
@@ -347,7 +326,6 @@ func TestFollowCommandWaitsOnTheStoredImplementationStage(t *testing.T) {
 	}
 	assertFollowContains(t, output, "invocation_started  invocation="+string(admission.InvocationID))
 
-	// -until takes -approved-recipe, as -snapshot does.
 	output, err = runFollowCLI(t, "-db", path, "-run", string(admission.RunID),
 		"-until", "stage-started=implementation", "-timeout", "1m",
 		"-approved-recipe", "sha256:"+strings.Repeat("0", 64))

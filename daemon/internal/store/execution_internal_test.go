@@ -119,13 +119,9 @@ func seedRawAdmission(
 	}
 }
 
-// seedAdmission opens a store with a floor, seeds a run and identity, records
-// one admission, and returns the store for row-level tampering.
 func seedAdmission(t *testing.T, waiver *domain.BackupEncryptionWaiver) (*Store, domain.ExecutionAdmission) {
 	t.Helper()
 	ctx := context.Background()
-	// The configured waiver matches the fixture's canonical repository id, so
-	// a waived fixture is admissible and a forged one is not.
 	waiverID := int64(424242)
 	s := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{
 		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
@@ -154,9 +150,6 @@ func seedAdmission(t *testing.T, waiver *domain.BackupEncryptionWaiver) (*Store,
 		}},
 	}
 	identityID := domain.AuthIdentityID("auth-1")
-	// A waived fixture is necessarily unattended, names the profile revision
-	// it is gated against, and clears the fuller capability class that mode
-	// requires.
 	mode, caps := domain.ModeAttendedDev, domain.NewCapabilitySnapshot(domain.CapPostExitExport)
 	var profileDigest *domain.Digest
 	if waiver != nil {
@@ -224,9 +217,6 @@ func seedAdmission(t *testing.T, waiver *domain.BackupEncryptionWaiver) (*Store,
 			}
 		}
 		if waiver != nil {
-			// Seed a pre-#305 durable record without exercising the current
-			// write boundary, which correctly rejects all new waiver-bearing
-			// admissions. Reconstruction is the behavior these fixtures test.
 			body, err := encode(admission)
 			if err != nil {
 				return err
@@ -251,10 +241,6 @@ func seedAdmission(t *testing.T, waiver *domain.BackupEncryptionWaiver) (*Store,
 	return s, admission
 }
 
-// TestWaivedAdmissionReadsWithoutAConfiguredWaiver: the encrypted build
-// cannot configure the retired backup-encryption waiver, so recovery must
-// still reconstruct an admission recorded under one once the four-part
-// backup gate passes.
 func TestWaivedAdmissionReadsWithoutAConfiguredWaiver(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -278,8 +264,6 @@ func TestWaivedAdmissionReadsWithoutAConfiguredWaiver(t *testing.T) {
 	}
 }
 
-// tamperTrustProfile is the approved profile a waived fixture is gated
-// against; the fixture names its digest so the record matches the activation.
 func tamperTrustProfile(t *testing.T, repo string, repositoryID int64) domain.AutomationTrustProfile {
 	t.Helper()
 	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
@@ -300,15 +284,10 @@ func tamperTrustProfile(t *testing.T, repo string, repositoryID int64) domain.Au
 	return profile
 }
 
-// tamperFloor is the floor the tampering tests admit under.
 func tamperFloor() domain.CapabilitySnapshot {
 	return domain.NewCapabilitySnapshot(domain.CapPostExitExport)
 }
 
-// TestExecutionAdmissionTamperedRowFailsClosed pins the self-certifying half:
-// a body edited in place no longer resolves to its content address, so the
-// row is refused rather than read as an admission nobody granted. It catches
-// partial corruption and any edit that did not recompute the digest.
 func TestExecutionAdmissionTamperedRowFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -327,8 +306,6 @@ func TestExecutionAdmissionTamperedRowFailsClosed(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := seedAdmission(t, nil)
-			// The tampering expressions are literals from this test's own
-			// table; there is no external input in the statement.
 			stmt := `UPDATE execution_admissions SET body = ` + tc.body + ` WHERE invocation_id = 'inv-1'` //nolint:gosec // G202: fixed test literals
 			if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 				t.Fatalf("tamper: %v", err)
@@ -344,8 +321,6 @@ func TestExecutionAdmissionTamperedRowFailsClosed(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionTamperedColumnFailsClosed covers the other half of the
-// cross-check: an edit to an extracted column that leaves the body alone.
 func TestExecutionAdmissionTamperedColumnFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -363,16 +338,9 @@ func TestExecutionAdmissionTamperedColumnFailsClosed(t *testing.T) {
 	}
 }
 
-// TestForgedWaiverRowFailsClosed is the re-gate against the operator's
-// configuration: a waiver written straight into the database, with its digest
-// recomputed so the record certifies itself, still buys nothing unless the
-// operator holds that exact waiver.
 func TestForgedWaiverRowFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	// The forged record is built the honest way and then written under a
-	// daemon whose operator configured a waiver for a different repository:
-	// this is the strongest form of the attack, since the digest matches.
 	forged := &domain.BackupEncryptionWaiver{RepositoryID: 7, Reason: "forged"}
 	s, admission := seedAdmission(t, &domain.BackupEncryptionWaiver{
 		RepositoryID: 424242, Reason: "phase 1a.2",
@@ -414,10 +382,6 @@ func TestForgedWaiverRowFailsClosed(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionAuthIdentityColumnCrossChecked pins the other half of
-// the foreign key: the column is what the FK constrains, so reconstruction has
-// to compare it with the body rather than taking the body's word for an
-// identity binding no trusted row backs.
 func TestExecutionAdmissionAuthIdentityColumnCrossChecked(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -451,18 +415,12 @@ func TestExecutionAdmissionAuthIdentityColumnCrossChecked(t *testing.T) {
 	}
 }
 
-// TestLookupSeparatesAbsenceFromRefusal is the distinction the engine's
-// acceptance path depends on. A waived admission whose trusted profile is gone
-// fails its gate with a not-found of the gate's own, and a caller asking "is
-// there a record?" must not read that as "there is none": doing so accepts
-// output whose reconstruction explicitly failed closed.
 func TestLookupSeparatesAbsenceFromRefusal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	waiver := &domain.BackupEncryptionWaiver{RepositoryID: 424242, Reason: "phase 1a.2"}
 	s, _ := seedAdmission(t, waiver)
 
-	// While the profile stands, the record reconstructs and is present.
 	if err := s.Read(ctx, func(tx *ReadTx) error {
 		_, found, err := tx.LookupExecutionAdmission(ctx, "inv-1")
 		if err != nil {
@@ -476,9 +434,6 @@ func TestLookupSeparatesAbsenceFromRefusal(t *testing.T) {
 		t.Fatalf("lookup with the profile in place: %v", err)
 	}
 
-	// The approved profile is what binds the repository's name to the waived
-	// numeric id. Without it the pair is self-asserted again, so the gate
-	// refuses.
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM trust_profile_activations`); err != nil {
 		t.Fatalf("drop activations: %v", err)
 	}
@@ -508,10 +463,6 @@ func TestLookupSeparatesAbsenceFromRefusal(t *testing.T) {
 	}
 }
 
-// TestExecutionExportAuditFieldsCrossChecked pins that every fact the export
-// asserts is extracted and compared, not carried by the body alone. The export
-// has no content address, so a column is what makes a partially edited row
-// fail closed instead of reading back as evidence about the handoff.
 func TestExecutionExportAuditFieldsCrossChecked(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -568,16 +519,11 @@ func TestExecutionExportAuditFieldsCrossChecked(t *testing.T) {
 	}
 }
 
-// TestAdmissionFailsClosedOnAnUnreadableIdentity covers what the foreign key
-// cannot: it proves a row exists, not that the declaration in it reconstructs.
-// An admission naming an identity whose body is malformed must fail closed
-// rather than let a replay dispatch under credential state nobody can read.
 func TestAdmissionFailsClosedOnAnUnreadableIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s, _ := seedAdmission(t, nil)
 
-	// The row keeps its key and its columns; only the declaration is ruined.
 	if _, err := s.db.ExecContext(ctx,
 		`UPDATE auth_identities SET body = '{"identity":{},"recorded_at":"2026-01-02T03:04:05Z"}'
 		 WHERE id = 'auth-1'`); err != nil {

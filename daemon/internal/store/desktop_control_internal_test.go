@@ -10,12 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestOneDesktopControlRunPerHost: while a desktop-control run holds a host,
-// each desktop-control class is refused there, and nothing else is: a
-// cordoned launch, a Simulator launch on the same host, a desktop-control
-// launch on another host, and the run's own admission again. A run of both
-// settings also holds its host's Simulator. The run holds its host until its
-// export is recorded.
 func TestOneDesktopControlRunPerHost(t *testing.T) {
 	t.Parallel()
 	for name, class := range map[string]domain.RunnerBackendClass{
@@ -52,8 +46,6 @@ func TestOneDesktopControlRunPerHost(t *testing.T) {
 				t.Fatalf("a Simulator launch beside the desktop-control run: %v", simulator)
 			}
 
-			// The write's own gate refuses a placement that let it through,
-			// and not the run that holds the host.
 			if err := st.Write(t.Context(), func(tx *WriteTx) error {
 				run, err := tx.GetRun(context.Background(), second.RunID)
 				if err != nil {
@@ -77,9 +69,6 @@ func TestOneDesktopControlRunPerHost(t *testing.T) {
 	}
 }
 
-// TestDesktopControlLaunchIsPlacedOffAHeldHost: placement passes over the
-// host whose desktop another run holds, and holds the launch once each is
-// held. A running launch placed again keeps its host.
 func TestDesktopControlLaunchIsPlacedOffAHeldHost(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-first", "2-cordoned", "3-second", "4-third")
@@ -97,7 +86,6 @@ func TestDesktopControlLaunchIsPlacedOffAHeldHost(t *testing.T) {
 		}
 	}
 	wantPlaced(t, st, offers("1-first"), "attic")
-	// studio then runs as many launches as attic, so only the hold decides.
 	wantPlaced(t, st, cordonedOffers(t, "2-cordoned", []domain.ExecutionHostID{"studio"}), "studio")
 	wantPlaced(t, st, offers("3-second"), "studio")
 
@@ -117,9 +105,6 @@ func TestDesktopControlLaunchIsPlacedOffAHeldHost(t *testing.T) {
 	}
 }
 
-// TestTwoDesktopControlAdmissionsHaveOneWinner: of a desktop-control launch
-// and one of both settings admitted on one host at once, the write admits
-// exactly one.
 func TestTwoDesktopControlAdmissionsHaveOneWinner(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b")
@@ -143,9 +128,6 @@ func TestTwoDesktopControlAdmissionsHaveOneWinner(t *testing.T) {
 	wantSimulatorInUse(t, st, loser, "the later of two at once", "studio")
 }
 
-// TestUncordonedPlacementReadsItsOwnProof: placement under unattended ignores
-// a host's recorded proof_not_current for an uncordoned launch, whose offer
-// its own class's proof decides, and keeps reading it for a cordoned one.
 func TestUncordonedPlacementReadsItsOwnProof(t *testing.T) {
 	t.Parallel()
 	const digest domain.Digest = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
@@ -186,15 +168,12 @@ func TestUncordonedPlacementReadsItsOwnProof(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// The cordoned proof is there, and the recorded condition still
-			// closes the host to a cordoned launch.
 			prove(domain.BackendCordonedHostProcess)
 			wantCordonedCapRefusal(t, place(domain.BackendCordonedHostProcess).refusal, "a cordoned launch",
 				domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{
 					closedHost(domain.DaemonHostID, domain.ExecutionHostUnreachable),
 					closedHost("studio", domain.ExecutionHostProofNotCurrent),
 				}})
-			// No offer is proven, so the conformance gate refuses the launch.
 			if got := place(class); got.capped {
 				t.Fatalf("an uncordoned launch with only a cordoned proof was placed: %+v", got)
 			}

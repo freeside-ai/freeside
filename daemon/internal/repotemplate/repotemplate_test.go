@@ -95,7 +95,6 @@ func TestCopyPreservesTreeAndIsolation(t *testing.T) {
 	}
 	cleanupCopy := func(dir string) {
 		t.Cleanup(func() {
-			// TempDir cleanup needs write access to the deliberately read-only parent.
 			if err := os.Chmod(filepath.Join(dir, "nested"), 0o700); err != nil { //nolint:gosec // G302: owner-only write access for test directory cleanup.
 				t.Error(err)
 			}
@@ -124,7 +123,6 @@ func TestCopyPreservesTreeAndIsolation(t *testing.T) {
 	})
 	cleanupCopy(second)
 	assertTree(t, source, second)
-	// The snapshot also survives removal of the builder's original directory.
 	if err := os.Chmod(filepath.Join(source, "nested"), 0o700); err != nil { //nolint:gosec // G302: owner-only write access to remove the test's source directory.
 		t.Fatal(err)
 	}
@@ -289,7 +287,6 @@ func write(t *testing.T, path, content string, mode os.FileMode) {
 	}
 }
 
-// Exercise the real Goexit behavior without marking the containing test failed.
 type fatalTB struct {
 	testing.TB
 	message chan<- string

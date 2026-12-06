@@ -20,8 +20,6 @@ func TestTaskLifecycleFactReplayAndAbandon(t *testing.T) {
 	s := openStore(t, store.Options{})
 	ts := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
 	var id domain.TaskID
-	// A campaign-less run: RecordTaskStart records a start with no campaign, which
-	// the re-gate accepts (a campaign is corroborated only when present).
 	started := domain.TaskLifecycleFact{Kind: domain.TaskLifecycleStarted, RunID: "run-1", SourceID: "start:run-1", RecordedAt: ts}
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		task, err := tx.GetOrCreateTask(ctx, "project", taskIssueSource())
@@ -29,9 +27,6 @@ func TestTaskLifecycleFactReplayAndAbandon(t *testing.T) {
 			return err
 		}
 		id = task.ID
-		// The fact's run must be one of the task's runs: RecordTaskStart records a
-		// fact only for a run it read from the store, and reconstruction re-gates
-		// each fact against task_runs (issue #1318 D1/G3).
 		if err := tx.PutRun(ctx, domain.Run{
 			ID: "run-1", ProjectID: "project", TaskID: id,
 			SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy", Stages: []domain.Stage{},
@@ -41,7 +36,7 @@ func TestTaskLifecycleFactReplayAndAbandon(t *testing.T) {
 		if err := tx.RecordTaskLifecycleFact(ctx, id, started); err != nil {
 			return err
 		}
-		return tx.RecordTaskLifecycleFact(ctx, id, started) // replay is idempotent
+		return tx.RecordTaskLifecycleFact(ctx, id, started)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +277,6 @@ func TestTaskNameAdvancesAttentionSnapshots(t *testing.T) {
 	if after.ItemVersion != before.ItemVersion || after.DecisionSurface != before.DecisionSurface {
 		t.Fatal("task naming changed the decision binding")
 	}
-	// A replay or later campaign title cannot create a new presentation version.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.SetTaskName(ctx, f.run.TaskID, domain.DisplayName{Text: "Later title", Source: domain.DisplayNameSourceSpecification})
 	}); err != nil {
@@ -354,9 +348,6 @@ func TestTaskNamePreservesOperatorChoice(t *testing.T) {
 	}
 }
 
-// An issue name outranks every name but an operator's: it replaces an
-// identifier, agent, or specification name whenever it lands, and no later
-// specification or agent name replaces it.
 func TestTaskNameIssuePrecedence(t *testing.T) {
 	t.Parallel()
 	issue := domain.DisplayName{Text: "Resolve the flaky sync", Source: domain.DisplayNameSourceIssue}
@@ -411,8 +402,6 @@ func TestTaskNameIssuePrecedence(t *testing.T) {
 	}
 }
 
-// A submitted issue is recorded once on a work-item task and survives a read;
-// a later record leaves the first, and an issue-subject task is refused.
 func TestTaskSubmittedIssue(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

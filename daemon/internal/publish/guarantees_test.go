@@ -18,11 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestOnlyGitNetImportsExec pins the process-boundary discipline the
-// importer established, for the publish lane: no publish package file
-// may execute a subprocess except the single hardened transport
-// runner. A new os/exec import anywhere else is the escape this test
-// exists to catch.
 func TestOnlyGitNetImportsExec(t *testing.T) {
 	t.Parallel()
 	sources, err := filepath.Glob("*.go")
@@ -32,7 +27,7 @@ func TestOnlyGitNetImportsExec(t *testing.T) {
 	fset := token.NewFileSet()
 	for _, name := range sources {
 		if strings.HasSuffix(name, "_test.go") {
-			continue // test helpers legitimately run git to build fixtures
+			continue
 		}
 		file, err := parser.ParseFile(fset, name, nil, parser.ImportsOnly)
 		if err != nil {
@@ -46,14 +41,9 @@ func TestOnlyGitNetImportsExec(t *testing.T) {
 	}
 }
 
-// TestOnlyApprovedStreamingReaders keeps publish's JSON token readers,
-// unmarshal seams, and whole-reader paths attributable. Typed single-value
-// decoders are centralized and ratcheted by internal/strictjson.
 func TestOnlyApprovedStreamingReaders(t *testing.T) {
 	t.Parallel()
 	approved := map[string]map[string]int{
-		// Empty, but kept: only call names listed here are policed, so the key
-		// makes any new json.NewDecoder call in publish fail this test.
 		"encoding/json.NewDecoder": {},
 		"encoding/json.Unmarshal": {
 			"janitor_snapshot.go.jsonArray":        1,

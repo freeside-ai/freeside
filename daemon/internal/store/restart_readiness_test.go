@@ -31,8 +31,6 @@ func drainNow(t *testing.T, s *store.Store) {
 	})
 }
 
-// TestRestartReadinessNeedsADrain: with nothing held, the read is ready only
-// while a drain is in force, and not once it is lifted.
 func TestRestartReadinessNeedsADrain(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t, nil)
@@ -56,9 +54,6 @@ func TestRestartReadinessNeedsADrain(t *testing.T) {
 	}
 }
 
-// TestRestartReadinessCountsHeldExecutionAndLeases: an execution admission
-// holding its slot blocks, its own mutation lease isn't counted again, and a
-// live lease no launch holds blocks as credential_lease until it expires.
 func TestRestartReadinessCountsHeldExecutionAndLeases(t *testing.T) {
 	t.Parallel()
 	now := admissionEpoch.Add(time.Minute)
@@ -72,7 +67,6 @@ func TestRestartReadinessCountsHeldExecutionAndLeases(t *testing.T) {
 		if err := recordAdmission(t, s, f.admission); err != nil {
 			t.Fatal(err)
 		}
-		// The dispatched outbox row is what makes the admission hold its slot.
 		if err := s.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
 			if _, _, err := tx.EnqueueOutbox(context.Background(), string(f.admission.InvocationID),
 				string(domain.AgentInvocationRequestedKind), []byte("{}")); err != nil {
@@ -111,8 +105,6 @@ func TestRestartReadinessCountsHeldExecutionAndLeases(t *testing.T) {
 	})
 }
 
-// TestRestartReadinessChangesNothing: the read leaves the operator-stop gate
-// and both transition logs as they were.
 func TestRestartReadinessChangesNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -155,9 +147,6 @@ func TestRestartReadinessChangesNothing(t *testing.T) {
 	}
 }
 
-// TestRestartReadinessAddsRunningWork: the in-process counts the caller
-// passes join the store's kinds, so work only the process holds keeps a
-// drained daemon from reading ready, and none running leaves it ready.
 func TestRestartReadinessAddsRunningWork(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

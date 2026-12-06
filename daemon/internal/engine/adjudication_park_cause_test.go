@@ -43,14 +43,10 @@ func TestAdjudicationParkCauses(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					// A valid low-confidence answer now survives in the batch.
-					// An invalid entry still refuses the whole answer set.
 					entry.Confidence = nil
 					adjudicator.entries = []domain.FindingAdjudicationEntry{entry}
 				}
 				if tc.cause == parkBatchOversized {
-					// An accepted entry whose artifact cannot fit the
-					// persisted bound.
 					rationale := marker + strings.Repeat("x", domain.MaxFindingAdjudicationBytes)
 					entry, err := domain.NewModelAdjudicationEntry(f.finding.ID, domain.GoalAdjacent, nil,
 						domain.RouteDefer, "high", rationale, nil, nil, nil, nil, nil)

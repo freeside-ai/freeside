@@ -43,8 +43,6 @@ func TestOperationalContractGoldens(t *testing.T) {
 		CommitPlan:                 domain.CommitPlanSingleCommit,
 		MessageRuleset:             domain.MessageRulesetGitHub1,
 		WorkflowAuditDigest:        audit.WorkflowAuditDigest,
-		// Onboarding proposes comments and autonomous follow-up filings over
-		// their audited sets.
 		AllowIssueCommentWorkflows: true,
 		IssueCommentWorkflows:      audit.IssueCommentWorkflows,
 		AllowIssueWorkflows:        true,

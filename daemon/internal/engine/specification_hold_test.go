@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// withRaisedFloor reopens the fixture's store under an attended floor the
-// recorded specification admission does not meet, so every admission
-// re-gate refuses with a mutable ErrCapabilityBelowFloor until reopen
-// restores the fixture's own floor.
 func (f specificationFixture) withRaisedFloor(t *testing.T) specificationFixture {
 	t.Helper()
 	if err := f.store.Close(); err != nil {
@@ -60,18 +56,9 @@ func (f specificationFixture) requireHold(t *testing.T, want domain.RunHoldReaso
 	}
 }
 
-// scriptedSpecificationRefusal dispatches a specification attempt that
-// reports running once and then completes, and holds its completion behind
-// a raised admission floor. It returns the fixture on the raised floor with
-// the refusal hold recorded, and the driver, which later passes must reuse:
-// a fresh driver restarts the scripted inspection count.
 func scriptedSpecificationRefusal(t *testing.T) (specificationFixture, *execfake.StageDriver) {
 	t.Helper()
 	f := newSpecificationFixture(t, true, 2)
-	// The floor rises before the attempt completes, so the store would refuse
-	// its export until recovery, and the export's milestone would then clear
-	// every hold. These tests pin the engine's refusal-scoped clear, so the
-	// attempt completes without an export.
 	f.withoutExports = true
 	driver := f.newDriver(t)
 	if err := specifyfake.Script(driver, specificationInvocationID("specification-run", 1), 0, 1, specify.Output{
@@ -98,11 +85,6 @@ func scriptedSpecificationRefusal(t *testing.T) (specificationFixture, *execfake
 	return f, driver
 }
 
-// TestSpecificationAdmissionRefusalRecordsAndRecoveryClearsHold is issue
-// #435's specification half: a completed attempt whose admission no longer
-// clears current policy records the classified hold instead of an
-// unexplained open run, and the pass that gets through after the policy
-// recovers clears it and accepts the specification.
 func TestSpecificationAdmissionRefusalRecordsAndRecoveryClearsHold(t *testing.T) {
 	t.Parallel()
 	f, driver := scriptedSpecificationRefusal(t)
@@ -119,9 +101,6 @@ func TestSpecificationAdmissionRefusalRecordsAndRecoveryClearsHold(t *testing.T)
 	}
 }
 
-// TestSpecificationRefusalRecoveryPreservesOtherHold: the recovery clear is
-// scoped to the refusal class, so a hold with another cause keeps its row
-// and its span.
 func TestSpecificationRefusalRecoveryPreservesOtherHold(t *testing.T) {
 	t.Parallel()
 	f, driver := scriptedSpecificationRefusal(t)
@@ -146,9 +125,6 @@ func TestSpecificationRefusalRecoveryPreservesOtherHold(t *testing.T) {
 	}
 }
 
-// TestSpecificationStillRunningRecoveryClearsHold: a pass that finds the
-// attempt still running, with the collect gate passing, clears a refusal
-// hold an earlier collect recorded.
 func TestSpecificationStillRunningRecoveryClearsHold(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)
@@ -174,11 +150,6 @@ func TestSpecificationStillRunningRecoveryClearsHold(t *testing.T) {
 	}
 }
 
-// TestSpecificationWriteRefusalRecordsHold covers the three acceptance
-// writes that re-read the admission inside their own transaction. In
-// production that refusal is a race with the admission re-check just before
-// it; calling each write directly on the raised floor drives the same exit
-// without the race.
 func TestSpecificationWriteRefusalRecordsHold(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -190,8 +161,6 @@ func TestSpecificationWriteRefusalRecordsHold(t *testing.T) {
 				return e.acceptResearchRequests(t.Context(), run, request,
 					[]specify.FetchRequest{{URL: "https://docs.example/guide", Purpose: "Read the guide."}}, settings)
 			}
-			// The first call starts the fetch off the pass; the second
-			// takes its result and makes the refused write (#3215).
 			if accepted, err := accept(); err != nil || accepted {
 				return accepted, err
 			}
@@ -255,10 +224,6 @@ func TestSpecificationWriteRefusalRecordsHold(t *testing.T) {
 	}
 }
 
-// discussionAwaitingReply opens a discussion on the prepared specification
-// and scripts its reply to report running the given number of times before
-// it completes. It returns the driver, which later passes must reuse, and
-// the discussion invocation, not yet dispatched.
 func discussionAwaitingReply(
 	t *testing.T, running int,
 ) (specificationFixture, *execfake.StageDriver, domain.InvocationID) {
@@ -305,8 +270,6 @@ func discussionAwaitingReply(
 	return f, driver, discussionID
 }
 
-// refuseCollect runs passes whose driver refuses every inspection as
-// non-conformant until one collect has run, and requires the hold it records.
 func refuseCollect(t *testing.T, f specificationFixture, driver exec.StageDriver, id domain.InvocationID) {
 	t.Helper()
 	var inspects atomic.Int64
@@ -325,9 +288,6 @@ func refuseCollect(t *testing.T, f specificationFixture, driver exec.StageDriver
 	f.requireHold(t, domain.HoldBackendNotConformant)
 }
 
-// TestSpecificationDiscussionRefusalRecordsAndRecoveryClearsHold: a refused
-// discussion collect records the hold, and a later pass that finds the reply
-// still running clears it.
 func TestSpecificationDiscussionRefusalRecordsAndRecoveryClearsHold(t *testing.T) {
 	t.Parallel()
 	f, driver, discussionID := discussionAwaitingReply(t, 1)
@@ -341,8 +301,6 @@ func TestSpecificationDiscussionRefusalRecordsAndRecoveryClearsHold(t *testing.T
 	}
 }
 
-// TestSpecificationDiscussionReplyClearsHold: when the first pass after a
-// refused collect finds the reply complete, accepting it clears the hold.
 func TestSpecificationDiscussionReplyClearsHold(t *testing.T) {
 	t.Parallel()
 	f, driver, discussionID := discussionAwaitingReply(t, 0)
@@ -356,10 +314,6 @@ func TestSpecificationDiscussionReplyClearsHold(t *testing.T) {
 	}
 }
 
-// TestSpecificationLostInvocationClearsHold: an attempt lost after a refused
-// collect ends in an execution failure, and the refusal hold it no longer
-// explains goes with it. The failure's terminal milestone clears it, as it
-// clears every hold, so the lost path needs no refusal clear of its own.
 func TestSpecificationLostInvocationClearsHold(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)

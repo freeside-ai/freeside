@@ -7,8 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 )
 
-// The defaults name the same host state the README's hand setup made, so an
-// install over it adopts rather than duplicates it.
 func TestParseMacverifySpecDefaults(t *testing.T) {
 	t.Parallel()
 	spec, err := parseMacverifySpec("install", nil, "benja")

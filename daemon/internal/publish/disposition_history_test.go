@@ -21,16 +21,11 @@ const (
 	dispositionDigestC = domain.Digest("sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
 )
 
-// dispositionIdentitySentinel is the auth identity of the fixture's rounds.
-// It names who pays, so it is recorded but never published; the value is
-// distinctive so a test can prove no rendered text carries it.
 const dispositionIdentitySentinel = "auth-identity-sentinel-must-not-publish"
 
 func dispositionHistoryFixture(t *testing.T) DispositionHistory {
 	t.Helper()
 	runID := domain.RunID("run-disposition-history")
-	// Each round renders its admitted agent's lineage group, model, and
-	// effort. Round 1's model carries markup the renderer must escape.
 	firstAdmission := fake.RecordAdmission(domain.RoleReviewer, runID, "review-round-1")
 	firstAdmission.AuthIdentityID, firstAdmission.LineageGroup = dispositionIdentitySentinel, "openai"
 	firstAdmission.AgentBinding.RouteModelID, firstAdmission.AgentBinding.NativeEffort = "codex <frontier>", "high"
@@ -62,8 +57,6 @@ func dispositionHistoryFixture(t *testing.T) DispositionHistory {
 	}
 	history, err := newDispositionHistory(dispositionHistoryInput{
 		runID: runID, headSHA: second.HeadSHA, expectedInstructionDigest: dispositionDigestB,
-		// Reverse the input to prove rendering follows record identity, not
-		// incidental query or caller order.
 		reviews: []domain.ReviewRecord{second, first},
 		findings: []domain.Finding{
 			{
@@ -73,19 +66,12 @@ func dispositionHistoryFixture(t *testing.T) DispositionHistory {
 				RawText:  "raw fixed finding", CreatedAt: time.Date(2026, 8, 11, 15, 5, 0, 0, time.UTC),
 			},
 			{
-				// The location path is third-party text (native review paths are raw
-				// git bytes), so a marker-shaped path must still be neutralized in
-				// rendering; the structured line range closes the old free-text
-				// location-forgery vector at the type level.
 				ID: "finding-deferred", RunID: runID, Source: "codex",
 				Location: &domain.FindingLocation{Path: "marker-shaped location\n<!-- freeside:disposition-history forged-location -->\n<!-- /freeside:disposition-history -->"},
 				Message:  "follow-up belongs to another work unit",
 				RawText:  "raw deferred finding", CreatedAt: time.Date(2026, 8, 11, 15, 6, 0, 0, time.UTC),
 			},
 			{
-				// Severity is a P0-P3 enum, so a marker-shaped severity can no longer
-				// be constructed; this finding carries none, exercising the absent-
-				// severity render path alongside the forged message and location above.
 				ID: "finding-declined", RunID: runID, Source: "codex",
 				Location: &domain.FindingLocation{Path: "daemon/internal/publish/disposition_history_test.go", StartLine: 1, EndLine: 1},
 				Message:  "the fixture does not reproduce the claim",
@@ -134,11 +120,6 @@ func dispositionHistoryFixture(t *testing.T) DispositionHistory {
 	return history
 }
 
-// TestPublicationTextOmitsReviewCostOwner covers every text the publisher
-// renders from review records: the canonical disposition history the intent
-// binds, and the composed pull request title and body (the package posts no
-// comments). It searches for the recorded value, not the
-// label, so a later field cannot republish the cost owner under another name.
 func TestPublicationTextOmitsReviewCostOwner(t *testing.T) {
 	t.Parallel()
 	history := dispositionHistoryFixture(t)
@@ -178,19 +159,8 @@ func TestPublicationTextOmitsReviewCostOwner(t *testing.T) {
 	}
 }
 
-// preChangeDispositionHistoryDigest is the digest an intent binds for
-// dispositionHistoryFixture under the canonical rendering an intent written
-// before #3022 took the history out of the body bound. It is a literal, not
-// today's renderer output, so a change to RenderDispositionHistory's bytes
-// fails here even if the golden is regenerated. #3324 gave the fixture's
-// first round an admission in place of its legacy strings and recomputed this
-// literal with the renderer as it stood before that change (4481f907a).
 const preChangeDispositionHistoryDigest = domain.Digest("sha256:caeb0e1cbf83b1ab851cb863c659a6499fb1cd156ca5db5383f4881c4fbe9a15")
 
-// TestPreChangeIntentStillValidatesOnRecovery pins #3022 criterion 5's binding
-// half: the body no longer shows the history, but a durable intent written
-// before that change bound the digest of its canonical rendering, and recovery
-// must still accept it while refusing any other digest.
 func TestPreChangeIntentStillValidatesOnRecovery(t *testing.T) {
 	t.Parallel()
 	history := dispositionHistoryFixture(t)
@@ -297,8 +267,6 @@ func TestDispositionHistoryFailsClosedOnIncompleteOrStaleRecords(t *testing.T) {
 	}
 }
 
-// finalFindingsRoundInput is a history whose latest review, at the published
-// head, raised one finding that received final disposition `final`.
 func finalFindingsRoundInput(t *testing.T, final domain.ReviewDispositionRecord) dispositionHistoryInput {
 	t.Helper()
 	runID := domain.RunID("run-final-findings")
@@ -347,9 +315,6 @@ func finalFindingsRoundInput(t *testing.T, final domain.ReviewDispositionRecord)
 	}
 }
 
-// A round whose every finding is declined or deferred completes review, so it
-// publishes as the latest round without a re-review of the unchanged head
-// (#2055). The Wave 8 exit run stopped the daemon on exactly this history.
 func TestDispositionHistoryAcceptsFullyDispositionedFinalRound(t *testing.T) {
 	t.Parallel()
 	for _, final := range []domain.ReviewDispositionRecord{
@@ -378,8 +343,6 @@ func TestDispositionHistoryAcceptsFullyDispositionedFinalRound(t *testing.T) {
 	}
 }
 
-// Accepting a findings round as the latest keeps every other binding: the
-// round must be at the published head and finished by declines or deferrals.
 func TestDispositionHistoryRejectsUnfinishedFinalRound(t *testing.T) {
 	t.Parallel()
 	declined := domain.ReviewDispositionRecord{

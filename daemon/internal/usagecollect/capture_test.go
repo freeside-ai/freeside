@@ -16,9 +16,6 @@ func failing(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
 	return ward.UsageCollection{}, errors.New("no writer turn has reported usage")
 }
 
-// laterReports answers like reports a minute later, so a collection that
-// follows a failed one back to back writes after it: the bubble's clock would
-// otherwise stamp both at one instant, and the store refuses the second.
 func laterReports(windows ...string) func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
 	return func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
 		time.Sleep(time.Minute)
@@ -34,9 +31,6 @@ func (f *fixture) captureArrived(pool domain.UsagePoolID, enrollment domain.Clie
 	synctest.Wait()
 }
 
-// TestCaptureArrivedCollectsDuringBackoff covers the capture trigger on a pool
-// whose empty-memory failures put it in backoff: it collects at once, and the
-// collected answer clears the backoff.
 func TestCaptureArrivedCollectsDuringBackoff(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -67,10 +61,6 @@ func TestCaptureArrivedCollectsDuringBackoff(t *testing.T) {
 	})
 }
 
-// TestCaptureArrivedFromAnotherEnrollmentStartsNothing covers a capture that
-// can't reach the record: from an enrollment that is not the pool's collector,
-// under a replaced generation, or for a pool with no enrollment. None starts a
-// collection or touches a backoff.
 func TestCaptureArrivedFromAnotherEnrollmentStartsNothing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -98,9 +88,6 @@ func TestCaptureArrivedFromAnotherEnrollmentStartsNothing(t *testing.T) {
 	})
 }
 
-// TestCaptureDuringAFailingCollectionCollectsAgain covers a capture that lands
-// while a collection that read the empty memory is in flight: that one fails
-// into backoff, and the collection after it still starts.
 func TestCaptureDuringAFailingCollectionCollectsAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

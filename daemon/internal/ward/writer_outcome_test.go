@@ -42,10 +42,6 @@ func TestVerifyWriterOutcomeProof(t *testing.T) {
 	}
 }
 
-// TestObserveWriterOutcomeWrapsCleanupFailures pins how the writer-outcome
-// observer reports a failure after its proof read: a failed delete or
-// absence proof carries ErrWriterFailed only when the status was nonzero,
-// and a failed journal write carries it once, never twice.
 func TestObserveWriterOutcomeWrapsCleanupFailures(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

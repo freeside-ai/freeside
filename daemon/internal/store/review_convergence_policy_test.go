@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// resolveReviewConvergencePolicy seeds one run whose resolved policy carries
-// the given review keys and returns what the convergence controller decodes.
 func resolveReviewConvergencePolicy(
 	t *testing.T, reviewKeys map[string]string,
 ) (store.ReviewConvergencePolicy, domain.Digest, error) {
@@ -53,10 +51,6 @@ func resolveReviewConvergencePolicy(
 	return policy, resolved.Digest, err
 }
 
-// TestReviewConvergencePolicyWithoutDriftKeysIsUnchanged pins the landed
-// defaults: a policy that predates the drift keys resolves to the same values
-// as before, with the growth rule and the audit off. The audit route resolves
-// to its recorded default, which nothing reads while the audit is off.
 func TestReviewConvergencePolicyWithoutDriftKeysIsUnchanged(t *testing.T) {
 	t.Parallel()
 	got, digest, err := resolveReviewConvergencePolicy(t, nil)
@@ -92,9 +86,6 @@ func TestReviewConvergencePolicyDecodesDriftGrowthStreak(t *testing.T) {
 	}
 }
 
-// TestReviewConvergencePolicyRejectsInvalidDriftGrowthStreak proves the key
-// fails closed like the landed streak and limit keys: a set key never
-// degrades to "off".
 func TestReviewConvergencePolicyRejectsInvalidDriftGrowthStreak(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"0", "-1", "two", "1.5", " 2"} {
@@ -166,9 +157,6 @@ func TestReviewConvergencePolicyDecodesDriftAuditKeys(t *testing.T) {
 	}
 }
 
-// TestReviewConvergencePolicyRejectsInvalidDriftAuditKeys proves both audit
-// keys fail closed like the landed keys: a set key never degrades to "off" or
-// to the default route.
 func TestReviewConvergencePolicyRejectsInvalidDriftAuditKeys(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"0", "-1", "six", "1.5", " 6", ""} {
@@ -195,10 +183,6 @@ func TestReviewConvergencePolicyRejectsInvalidDriftAuditKeys(t *testing.T) {
 	}
 }
 
-// TestReviewConvergencePolicyResolvesTheAdjudicationThreshold pins that the
-// drift route's confidence threshold resolves as the adjudication threshold
-// does: medium and high are honored, and anything else is the default, so the
-// threshold is never below medium.
 func TestReviewConvergencePolicyResolvesTheAdjudicationThreshold(t *testing.T) {
 	t.Parallel()
 	for value, want := range map[string]domain.DispatchThreshold{

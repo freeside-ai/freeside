@@ -47,8 +47,6 @@ func TestPublishVerificationPreservesProseAndIdentity(t *testing.T) {
 	if !strings.HasPrefix(body, c.Body+"\n\n<!-- freeside:verification -->") {
 		t.Fatal("operator prose was rewritten")
 	}
-	// Simulate a PR from the old renderer; the immutable publication identity
-	// stays the same while recovery installs the publisher-owned results.
 	gh.prs[0].Body = c.Body + "\n\n" + first.Identity.Marker()
 	second, err := p.Publish(t.Context(), c, testApprovedRecipes())
 	if err != nil {

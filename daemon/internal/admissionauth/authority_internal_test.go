@@ -28,8 +28,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// testRunEvidenceMetadata is valid run-sourced evidence metadata, a copy of
-// cmd/freesided's fixture helper.
 func testRunEvidenceMetadata(sizeBytes int64) domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType:    domain.EvidenceMediaApplicationJSON,
@@ -45,8 +43,6 @@ type fixedProductionCommitAuthorResolver struct {
 	err      error
 }
 
-// countingProductionCommitAuthorResolver's fields are exported so the
-// package's external tests can set and read them through an alias.
 type countingProductionCommitAuthorResolver struct {
 	Identity        publish.AppBotIdentity
 	ResolveCalls    int
@@ -83,16 +79,8 @@ func (r fixedProductionCommitAuthorResolver) Revalidate(
 	return r.identity, r.err
 }
 
-// submissionSpecification is the task `freesided submit` tests submit; the
-// fallback commit message derives its subject, "Task", from the heading.
 const submissionSpecification = "# Task\n\nImplement the thing.\n"
 
-// submissionFixture is the state a `freesided submit` left for the
-// admission authority's tests, seeded through the engine so the tests don't
-// depend on the submit command: the specification bytes and both artifacts,
-// the private specification run with its outbox marker, and the policy keys
-// production runs resolve from. Its fields are exported so the package's
-// external tests can read them through an alias.
 type submissionFixture struct {
 	Store         *store.Store
 	Blobs         *signet.BlobStore
@@ -103,10 +91,6 @@ type submissionFixture struct {
 	Specification engine.SpecificationRun
 }
 
-// newSubmissionFixture opens a store under opts and seeds one submission
-// the way `freesided submit` applies it: bytes land in the blob store, the
-// artifacts register write-once, and the specification run converges in
-// the same transaction.
 func newSubmissionFixture(t *testing.T, opts store.Options) submissionFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -129,8 +113,6 @@ func newSubmissionFixture(t *testing.T, opts store.Options) submissionFixture {
 		Source: domain.ProvenanceOverride,
 		Digest: domain.Digest("sha256:" + string(bytes.Repeat([]byte("ab"), 32))),
 	}
-	// The keys are in canonical order, so their JSON is the resolved policy's
-	// digest input and the policy artifact names the resolved policy.
 	keys := []domain.PolicyKey{
 		{Key: "budgets.stage_active_time", Value: "1h", Provenance: provenance},
 		{Key: "gates.spec_approval", Value: "true", Provenance: provenance},
@@ -217,8 +199,6 @@ func newSubmissionFixture(t *testing.T, opts store.Options) submissionFixture {
 	}
 }
 
-// SubmitProduction submits a production run of the fixture's specification
-// under the fixture's policy keys, as an approved specification would.
 func (f submissionFixture) SubmitProduction(
 	t *testing.T, runID domain.RunID, publication engine.ProductionPublication,
 ) engine.ProductionRun {
@@ -288,10 +268,6 @@ func TestAuthorityAuthenticatesInvocationAuthors(t *testing.T) {
 	); err != nil || production || author != (engine.ProductionCommitAuthor{}) {
 		t.Fatalf("authenticate specification replay author = %#v, production=%t, err=%v", author, production, err)
 	}
-	// A specification invocation imports under the specification finding profile,
-	// so investigation debris does not definitively fail it (#768). Both
-	// ImportOptions and ImportOptionsRecord set it through this one helper, so
-	// the live import and its terminal replay reconstruct the same profile.
 	var specificationOpts importer.Options
 	if err := authority.applySpecificationFindingProfile(
 		ctx, first.SpecificationInvocationID, specificationAdmission, &specificationOpts,
@@ -303,9 +279,6 @@ func TestAuthorityAuthenticatesInvocationAuthors(t *testing.T) {
 		t.Fatalf("specification finding profile = %v, want specification",
 			specificationOpts.Policy.FindingProfile)
 	}
-	// A production invocation is left with a nil profile (the default
-	// publish-strict, omitted on the wire), so its recorded ImportOptions and
-	// publication task payload are byte-identical.
 	var productionOpts importer.Options
 	if err := authority.applySpecificationFindingProfile(
 		ctx, authoritySubmission.InvocationID,
@@ -680,9 +653,6 @@ func TestAttendedImportUsesCurrentActiveTrustProfile(t *testing.T) {
 	}
 }
 
-// An attended admission in a repository with no approved profile starts with
-// the built-in patterns, since import, not start, waits for a profile; one
-// bound to a profile the store lacks still fails.
 func TestAttendedProtectedPatternsWithoutProfile(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -707,13 +677,6 @@ func TestAttendedProtectedPatternsWithoutProfile(t *testing.T) {
 	}
 }
 
-// The start authority checks an admission's bound configuration against the
-// running backend of the admission's own class on its recorded host, so an
-// unattended cordoned admission starts only while its host's cordon yields
-// its digest, a warded one only while the ward does (#3472, #2166), and an
-// uncordoned one only while its host yields its digest (#3629). An
-// admission on host B bound to the daemon host's cordon is refused, as is
-// one recording no host, which is the daemon's, bound to B's.
 func TestRunnableConfigurationReadsTheAdmissionsClassAndHost(t *testing.T) {
 	t.Parallel()
 	const hostB domain.ExecutionHostID = "host-b"
@@ -767,11 +730,6 @@ func TestRunnableConfigurationReadsTheAdmissionsClassAndHost(t *testing.T) {
 	}
 }
 
-// TestCommitAuthorFailureClassifiesUnreachableGitHub: a commit-author check
-// that couldn't reach GitHub wraps stage.ErrAuthorityUnavailable, so the
-// stage driver holds a restarted intent instead of quarantining it (#3381),
-// and every other failure stays a plain refusal. Resolve and Revalidate
-// classify alike.
 func TestCommitAuthorFailureClassifiesUnreachableGitHub(t *testing.T) {
 	t.Parallel()
 	transport := &url.Error{

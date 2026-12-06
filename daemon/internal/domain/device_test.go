@@ -9,10 +9,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestDeviceValidate checks the device's structural invariants, in particular
-// that revoked_at corresponds exactly to the revoked status in both
-// directions, so a device's access state is never ambiguous.
-func TestDeviceValidate(t *testing.T) {
+func TestDeviceValidateTiesRevokedAtToRevokedStatus(t *testing.T) {
 	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	valid := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone",
@@ -64,8 +61,6 @@ func TestDeviceValidate(t *testing.T) {
 	}
 }
 
-// TestDeviceCredentialValidate checks the credential record's structural
-// invariants.
 func TestDeviceCredentialValidate(t *testing.T) {
 	valid := domain.DeviceCredential{ //nolint:gosec // fixture digest of a fixture string, not a credential
 		DeviceID: "device-1", Kind: domain.CredentialHash, Credential: "sha256:4d1566a1d7df42a8517456d60ea06ed284e535cfe4c956aa6ee172dbcdf945f7",
@@ -99,9 +94,6 @@ func TestDeviceCredentialValidate(t *testing.T) {
 		})
 	}
 
-	// The digest shape is enforced per kind: a public key is not a digest, so
-	// the hash-format rule must not reject the other sanctioned kind (its
-	// format is pinned when its consumer lands).
 	pubkey := domain.DeviceCredential{ //nolint:gosec // fixture public key, not a secret
 		DeviceID: "device-1", Kind: domain.CredentialPublicKey,
 		Credential: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEx4mple",
@@ -111,10 +103,6 @@ func TestDeviceCredentialValidate(t *testing.T) {
 	}
 }
 
-// TestCredentialKindVocabulary is the issue's acceptance criterion 1: the
-// credential vocabulary is exactly the two plan-sanctioned non-reusable shapes
-// (§5.14: hash or public key), and no member is or names a plaintext secret,
-// so reusable plaintext is structurally unrepresentable in storage.
 func TestCredentialKindVocabulary(t *testing.T) {
 	want := map[domain.DeviceCredentialKind]bool{
 		domain.CredentialHash:      true,

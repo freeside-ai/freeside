@@ -19,10 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 )
 
-// TestSeedRootHoldsOneCheckoutPerRun: one instance-wide seed root serves
-// every project. Each run's base checkout is <seed-root>/<run id>, and the
-// path is keyed by nothing else, so two runs of two projects with one base
-// SHA never share a directory (#3213).
 func TestSeedRootHoldsOneCheckoutPerRun(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -83,7 +79,6 @@ func TestSeedRootHoldsOneCheckoutPerRun(t *testing.T) {
 
 var fixedSeedRootNow = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
-// seedRootStart is one run's start, both runs on the same base SHA.
 func seedRootStart(
 	t *testing.T, invocation domain.InvocationID, run domain.RunID, repo string, repositoryID int64,
 ) (exec.StartSpec, exec.StageInputs) {
@@ -140,8 +135,6 @@ func (b seedRootBlobs) OpenContext(_ context.Context, digest domain.Digest) (io.
 	return io.NopCloser(bytes.NewReader(b[digest])), nil
 }
 
-// seedRootSeeder writes each checkout where the driver asks for it, reports
-// the path, and keeps the run in its seeding phase until the driver stops.
 type seedRootSeeder struct {
 	stage.Seeder
 	seeded chan string
@@ -174,7 +167,6 @@ func (seedRootVolumes) AuthStoreVolume(context.Context, domain.AuthIdentityID, d
 	return "auth-volume", nil
 }
 
-// The driver ends both runs canceled when the test stops it.
 func (seedRootRecords) RecordExecutionOutcome(context.Context, domain.ExecutionOutcome) error {
 	return nil
 }

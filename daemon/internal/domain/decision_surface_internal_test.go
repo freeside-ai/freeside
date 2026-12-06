@@ -8,16 +8,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// decisionSurfacePreimageDigest is the fixed digest of the preimage golden. A
-// change here means the identity contract moved: every persisted
-// attention_decision_surfaces row and every committed source record would
-// disagree with a recomputation, so it needs its own contract unit.
 const decisionSurfacePreimageDigest = Digest("sha256:d25bea35a25697eb46c2f68a9d0c92e3eb4876d4d95aeaf32ef99a43da30466e")
 
-// TestDecisionSurfacePreimageGolden pins the digest preimage: its field order,
-// that requested_decision is the canonical set, and that no artifact digest
-// appears in it (the non-cyclic invariant, plan §4), for an item that presents
-// artifacts in every slot.
 func TestDecisionSurfacePreimageGolden(t *testing.T) {
 	runID := RunID("run-1")
 	item := AttentionItem{

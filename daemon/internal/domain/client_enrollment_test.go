@@ -104,9 +104,6 @@ func TestEnrollmentGenerationValidate(t *testing.T) {
 		{"malformed manifest digest", func(g *domain.EnrollmentGeneration) {
 			g.StoreManifestDigest = new(domain.Digest("manifest"))
 		}, domain.ErrInvalidDigest},
-		// Whether a generation may go without a digest depends on the
-		// enrollment's auth method, which ValidateEnrollmentGenerationBinding
-		// checks.
 		{"no manifest digest", func(g *domain.EnrollmentGeneration) { g.StoreManifestDigest = nil }, nil},
 		{"zero fence", func(g *domain.EnrollmentGeneration) { g.LeaseFence = 0 }, domain.ErrNonPositive},
 		{"no account binding", func(g *domain.EnrollmentGeneration) { g.AccountBinding = "" }, domain.ErrEmptyField},
@@ -133,9 +130,6 @@ func TestEnrollmentGenerationValidate(t *testing.T) {
 	}
 }
 
-// TestValidateEnrollmentIdentityBinding pins the §5.4 account rule at the
-// enrollment boundary: an unbound identity cannot hold enrollments, and a
-// credential can never re-home onto a different account.
 func TestValidateEnrollmentIdentityBinding(t *testing.T) {
 	identity := authIdentity()
 	identity.AccountBinding = "acct-1"
@@ -251,16 +245,12 @@ func TestValidateEnrollmentGenerationBinding(t *testing.T) {
 			domain.ErrAccountBindingMismatch,
 		},
 		{
-			// The OAuth method observes expiry; omitting it would defeat
-			// admission step 4's margin check.
 			"observable expiry omitted",
 			enrollment,
 			func(g *domain.EnrollmentGeneration) { g.TokenExpiry = nil },
 			domain.ErrGenerationExpiryInconsistent,
 		},
 		{
-			// The setup token observes no expiry; recording one would be an
-			// invented fact.
 			"unobservable expiry recorded",
 			func() domain.ClientEnrollment {
 				e := enrollment()
@@ -281,8 +271,6 @@ func TestValidateEnrollmentGenerationBinding(t *testing.T) {
 			nil,
 		},
 		{
-			// The daemon never reads a CLI-held store, so its generation
-			// records no digest and no expiry.
 			"cli held without digest",
 			cliHeldEnrollment,
 			func(g *domain.EnrollmentGeneration) { g.StoreManifestDigest, g.TokenExpiry = nil, nil },
@@ -322,9 +310,6 @@ func TestValidateEnrollmentGenerationBinding(t *testing.T) {
 	}
 }
 
-// TestValidateGenerationExpiryMargin is the §5.4 admission step 4 fixture:
-// where expiry is observable it must cover the attempt deadline plus margin,
-// and a shorter window is a typed refusal.
 func TestValidateGenerationExpiryMargin(t *testing.T) {
 	e := enrollment()
 	g := generation()

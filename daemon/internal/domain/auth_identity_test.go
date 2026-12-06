@@ -36,9 +36,6 @@ func TestAuthIdentityValidate(t *testing.T) {
 		}, domain.ErrInvalidRefreshStrategy},
 		{"negative budget", func(i *domain.AuthIdentity) { i.Budget = -1 }, domain.ErrNonPositive},
 		{
-			// A post-adoption identity carries no interim facts; the lease
-			// then binds stores through enrollments, so no volume is required
-			// here.
 			"leased without interim facts",
 			func(i *domain.AuthIdentity) { i.Interim = domain.InterimClientFacts{} },
 			nil,
@@ -71,8 +68,6 @@ func TestValidateAuthIdentityTransition(t *testing.T) {
 			i.Interim.AuthStoreVolume = "other-provider-cred"
 		}, domain.ErrImmutableTransition},
 		{
-			// Retiring the serialization point while a holder still believes
-			// it holds a lease is the failure this rule exists to refuse.
 			"lease requirement dropped",
 			func(i *domain.AuthIdentity) { i.AuthStoreMutationLease = false },
 			domain.ErrImmutableTransition,
@@ -127,10 +122,6 @@ func TestAuthStoreMutationLeaseValidate(t *testing.T) {
 			l.ReleasedAt = &earlier
 		}, domain.ErrTimestampOutOfOrder},
 		{
-			// A release outside the window it ends is incoherent, and a future
-			// one is harmful: acquisition refuses instants preceding the
-			// current generation's release, so an imported row carrying one
-			// would block takeovers until it passed.
 			"released after expiry", func(l *domain.AuthStoreMutationLease) {
 				after := l.ExpiresAt.Add(24 * time.Hour)
 				l.ReleasedAt = &after
@@ -148,9 +139,6 @@ func TestAuthStoreMutationLeaseValidate(t *testing.T) {
 	}
 }
 
-// TestAuthStoreMutationLeaseHeldAt pins that liveness comes from the caller's
-// clock, never from the row: a record claiming a window is not evidence the
-// window is open.
 func TestAuthStoreMutationLeaseHeldAt(t *testing.T) {
 	l := lease()
 	released := l.AcquiredAt.Add(time.Second)
@@ -163,9 +151,6 @@ func TestAuthStoreMutationLeaseHeldAt(t *testing.T) {
 		{"inside the window", l.AcquiredAt.Add(30 * time.Second), l, true},
 		{"at acquisition", l.AcquiredAt, l, true},
 		{
-			// A regressed or stale clock names an instant the generation did
-			// not exist at; holding there would let it be renewed without a
-			// takeover.
 			"before acquisition", l.AcquiredAt.Add(-time.Second), l, false,
 		},
 		{"at expiry", l.ExpiresAt, l, false},
@@ -273,8 +258,6 @@ func TestAuthIdentitySetOnceBindings(t *testing.T) {
 	}{
 		{"unchanged", func(*domain.AuthIdentity) {}, nil},
 		{
-			// Rebinding would re-home recorded usage onto a different
-			// account; the binding is set once, never moved.
 			"account rebound",
 			func(i *domain.AuthIdentity) { i.AccountBinding = "acct-2" },
 			domain.ErrImmutableTransition,
@@ -319,8 +302,6 @@ func TestLeaseGenerationBindingValidate(t *testing.T) {
 		{"malformed digest", func(b *domain.LeaseGenerationBinding) {
 			b.StoreManifestDigest = new(domain.Digest("manifest-1"))
 		}, domain.ErrInvalidDigest},
-		// A CLI-held store has no digest; whether the enrollment's method
-		// allows that is the generation append's check, not the binding's.
 		{"no digest", func(b *domain.LeaseGenerationBinding) { b.StoreManifestDigest = nil }, nil},
 	}
 	for _, tc := range cases {

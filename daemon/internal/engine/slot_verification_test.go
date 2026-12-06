@@ -12,11 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// TestSlotVerificationSetting: the operator's setting on the project or the
-// task sends the next verification of a cordoned candidate to the host
-// executor, once the checks an earlier pass started are proven ended, and
-// clearing it returns the candidate to its own checks. It moves no candidate
-// of a project that has no image, and refused settings admit nothing.
 func TestSlotVerificationSetting(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -108,7 +103,6 @@ func TestSlotVerificationSetting(t *testing.T) {
 	}
 	slots("task setting")
 
-	// The project lost its image after the task's setting was stored.
 	projects[f.run.ProjectID] = ProjectAuthority{
 		ProjectID: f.run.ProjectID, RecipeBinding: &domain.RecipeBinding{}, SlotVerification: true,
 	}
@@ -126,9 +120,6 @@ func TestSlotVerificationSetting(t *testing.T) {
 	}
 }
 
-// TestSlotVerificationMovesNoUncordonedCandidate: with both settings on, an
-// uncordoned candidate's commands still run only as its class, on the named
-// host.
 func TestSlotVerificationMovesNoUncordonedCandidate(t *testing.T) {
 	t.Parallel()
 	c := newUncordonedCandidate(t)

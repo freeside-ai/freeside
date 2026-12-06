@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// switchableGate is a readiness gate a test turns on and off. While on it
-// refuses every project with trust_profile failed.
 type switchableGate struct {
 	mu       sync.Mutex
 	notReady bool
@@ -35,10 +33,6 @@ func (g *switchableGate) gate(_ context.Context, _ *store.ReadTx, project domain
 	}}}
 }
 
-// TestSubmitTaskRefusedWhileProjectNotReady: a paired client's submission
-// for a project that is not ready is refused, names the failed check, and
-// writes no task or submission row; a replay of one the daemon already
-// recorded is not refused.
 func TestSubmitTaskRefusedWhileProjectNotReady(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

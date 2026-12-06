@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestRoleShapeAndPlace is the role map's fixture: the five execution roles
-// are ward roles in their stage, every other role is wardless with no stage,
-// and no site id is named by two roles.
 func TestRoleShapeAndPlace(t *testing.T) {
 	t.Parallel()
 	wardStages := map[domain.RoleName]domain.StageName{
@@ -52,9 +49,6 @@ func TestRoleShapeAndPlace(t *testing.T) {
 		[]string{"publication_author_explain", "publication_author_propose"}) {
 		t.Fatalf("publication author sites = %v", got)
 	}
-	// The duplicate search and the follow-up author are the adjudicator's
-	// second and third sites: plan §5.13 keeps the role list closed, so they
-	// join the role that already judges findings.
 	if got := domain.RoleFindingAdjudicator.Sites(); !slices.Equal(got,
 		[]string{"finding_adjudicator", "duplicate_search", "follow_up_filing_author"}) {
 		t.Fatalf("finding adjudicator sites = %v", got)

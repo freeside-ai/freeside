@@ -35,8 +35,6 @@ func projectImageEnvironmentFixture() *domain.ProjectImageEnvironment {
 	}
 }
 
-// projectImageWithEnvironment rebuilds the fixture as a record that carries
-// environment evidence, through the constructor so its ID is the v2 address.
 func projectImageWithEnvironment(t *testing.T) domain.ProjectImage {
 	t.Helper()
 	legacy := projectImageFixture(t)
@@ -112,9 +110,6 @@ func TestNewProjectImageDetachesPreparationCommand(t *testing.T) {
 	}
 }
 
-// The ID preimage is versioned by whether the record carries an environment:
-// a legacy record keeps the address it was stored under, and the environment
-// is part of the address whenever it exists.
 func TestProjectImageIDBindsTheEnvironment(t *testing.T) {
 	legacy := projectImageFixture(t)
 	const recordedLegacyID = "sha256:7e7a5c42548e88175b869c057c4ad4bb221dc0069e4caf6818dfe7c4af926349"
@@ -230,8 +225,6 @@ func TestProjectImageAdmissibleAt(t *testing.T) {
 	const otherBase = "0123456789abcdef0123456789abcdef01234567"
 	image := projectImageWithEnvironment(t)
 	current := image.Environment.PreparationDigest
-	// compatible is a base other than the build commit whose inputs all
-	// equal the record: a source-only advance.
 	compatible := func() domain.ProjectImageBaseInputs {
 		return domain.ProjectImageBaseInputs{
 			CommitSHA:         otherBase,
@@ -243,8 +236,6 @@ func TestProjectImageAdmissibleAt(t *testing.T) {
 	if err := image.AdmissibleAt(compatible(), current); err != nil {
 		t.Fatalf("source-only base refused: %v", err)
 	}
-	// A base that declares no recipe in its tree contradicts nothing: the
-	// image runs the recipe it baked, which approval still gates.
 	undeclared := compatible()
 	undeclared.RecipeDigest = ""
 	if err := image.AdmissibleAt(undeclared, current); err != nil {
@@ -299,8 +290,6 @@ func TestProjectImageAdmissibleAt(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.names) {
 				t.Fatalf("refusal %q does not name %q", err, tc.names)
 			}
-			// The build commit stays admissible whatever else is observed:
-			// that is the exact-commit rule, unchanged.
 			base.CommitSHA = image.CommitSHA
 			if err := image.AdmissibleAt(base, tc.preparation); err != nil {
 				t.Fatalf("build commit refused: %v", err)
@@ -309,8 +298,6 @@ func TestProjectImageAdmissibleAt(t *testing.T) {
 	}
 }
 
-// A record built before environment evidence existed proves nothing about
-// another commit, so it stays usable exactly where it always was.
 func TestLegacyProjectImageIsAdmissibleOnlyAtItsBuildCommit(t *testing.T) {
 	legacy := projectImageFixture(t)
 	withEnvironment := projectImageWithEnvironment(t)

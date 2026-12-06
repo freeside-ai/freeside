@@ -13,13 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The alternate-agent retry (issue #869) offers only an agent that escapes
-// what failed, and admission re-derives that rule for the agent a card or a
-// move chose before it runs.
-
-// failImplementer admits and records the fixture run's implementer under the
-// lineup agent on the main pool, records its failure with cause, and returns
-// the failure an offer answers.
 func (f *agentAdmissionFixture) failImplementer(t *testing.T, cause domain.FailureCause) alternateAgentFailure {
 	t.Helper()
 	ctx := context.Background()
@@ -57,13 +50,6 @@ func (f *agentAdmissionFixture) offers(t *testing.T, failure alternateAgentFailu
 	return offers
 }
 
-// TestAlternateAgentOffersEscapeTheCause: a card's offers draw on every
-// enrollment the store holds (#2735), so with no policy a quota failure
-// offers the second enrollment under different_pool and a credential failure
-// under valid_generation, at the role's lineup model. A capacity failure
-// offers nothing, since both enrollments share one route, and neither does a
-// cause no rule covers. A parked task's offers draw only on the enrollments
-// the policy in effect orders for the role. A held pool is not offered.
 func TestAlternateAgentOffersEscapeTheCause(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -87,7 +73,6 @@ func TestAlternateAgentOffersEscapeTheCause(t *testing.T) {
 		}
 	}
 
-	// A parked task offers only what the policy in effect orders.
 	parked := parkedTaskFailure(failure.taskID, failure.invocationID)
 	if got := f.offers(t, parked); got != nil {
 		t.Errorf("parked offers with no policy = %+v, want none", got)
@@ -110,10 +95,6 @@ func TestAlternateAgentOffersEscapeTheCause(t *testing.T) {
 	}
 }
 
-// TestAlternateOffersNeedTheLineupServed: an enrollment is offered only when
-// it serves the role's lineup model and effort. A recorded catalog decides
-// that; with none, the enrollment must bind the lineup enrollment's client,
-// since the bridge would take any model as named.
 func TestAlternateOffersNeedTheLineupServed(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -150,9 +131,6 @@ func TestAlternateOffersNeedTheLineupServed(t *testing.T) {
 	}
 }
 
-// TestParkedOffersReadAPreUnitPolicy: a revision stored before #2736 orders
-// agent names, which the tree no longer carries (#2599), so it orders no
-// enrollment and a parked task under it is offered none.
 func TestParkedOffersReadAPreUnitPolicy(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -164,12 +142,6 @@ func TestParkedOffersReadAPreUnitPolicy(t *testing.T) {
 	}
 }
 
-// TestCardAdmissionRegatesTheChosenAgent: admission holds a card's selection
-// to the record against the failed invocation's own admission and outcome.
-// The failed credential, another pool than the one chosen, and a rule the
-// cause does not name are each refused. A v1 record names a tree agent,
-// which the tree no longer carries (#2599), so admission refuses it by its id
-// before any re-gate, and never prints the name it holds.
 func TestCardAdmissionRegatesTheChosenAgent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -239,10 +211,6 @@ func TestCardAdmissionRegatesTheChosenAgent(t *testing.T) {
 	}
 }
 
-// moveTask records a parked move of the fixture run's task to the second
-// agent's selection on its pool under policy, naming passedOver as the agent
-// it left, with the lines moveLines sets plus extra, in one transaction, and
-// the command's receipt unless withoutReceipt. It returns the lines by role.
 func (f *agentAdmissionFixture) moveTask(
 	t *testing.T, policy domain.RoutingPolicy, passedOver *domain.TaskLinePassedOverMark, withoutReceipt bool,
 	extra ...domain.TaskLineInput,
@@ -309,11 +277,6 @@ func (f *agentAdmissionFixture) movedOffPool(t *testing.T, refused domain.UsageP
 	return moved
 }
 
-// TestMovedLineAnchorsToItsCommand: a move's implementer line, with the
-// command receipt that records the move, admits the chosen selection under
-// its own enrollment and releases the park on the refused pool; its provenance
-// names the enrollment it left. The same line with no receipt is one no operator
-// moved: admission refuses it, and the park holds.
 func TestMovedLineAnchorsToItsCommand(t *testing.T) {
 	t.Parallel()
 	resetsAt := agentTestAt.Add(time.Hour)
@@ -353,10 +316,6 @@ func TestMovedLineAnchorsToItsCommand(t *testing.T) {
 	}
 }
 
-// TestMovedLineRefusesAPreUnitRevision: a move made before #2736 cites a
-// revision in the agents form, and its passed-over mark names an agent. The
-// tree no longer carries agents (#2599), so the revision orders nothing and
-// the anchor refuses the moved line, whatever agent its mark names.
 func TestMovedLineRefusesAPreUnitRevision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -386,8 +345,6 @@ func TestMovedLineRefusesAPreUnitRevision(t *testing.T) {
 	}
 }
 
-// TestMoveRefusesATaskThatIsNotParked: a move names a parked task, and a task
-// with no parked attempt is refused before anything is written.
 func TestMoveRefusesATaskThatIsNotParked(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -410,10 +367,6 @@ func TestMoveRefusesATaskThatIsNotParked(t *testing.T) {
 	}
 }
 
-// TestMoveNamesTheEnrollmentItLeft: a move's provenance names the refused
-// invocation's enrollment with the parked run's quota-window mark, but only
-// while the run holds that window and the policy orders the enrollment, which
-// a line's anchor requires of what it passed over.
 func TestMoveNamesTheEnrollmentItLeft(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -465,9 +418,6 @@ func TestMoveNamesTheEnrollmentItLeft(t *testing.T) {
 
 const agentTestSiblingAgent = "claude-sibling"
 
-// addSiblingAgent names agentTestSiblingAgent the specifier's model at high
-// on the fixture's own enrollment, and so on the failed selection's
-// credential, so it is a different selection from the implementer's.
 func (f *agentAdmissionFixture) addSiblingAgent(t *testing.T) {
 	t.Helper()
 	sibling := *f.lineSelection(t, agentTestSpecifierAgent)
@@ -475,10 +425,6 @@ func (f *agentAdmissionFixture) addSiblingAgent(t *testing.T) {
 	f.nameSelection(agentTestSiblingAgent, sibling)
 }
 
-// TestCredentialAlternateNeedsAnotherCredential: a credential failure offers
-// only another credential. The failed enrollment at its failed generation
-// would run that credential again, so it is not offered, and a card whose
-// selection a sibling agent on it reduces to is not admitted.
 func TestCredentialAlternateNeedsAnotherCredential(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -510,8 +456,6 @@ func TestCredentialAlternateNeedsAnotherCredential(t *testing.T) {
 	}
 }
 
-// cardRoleAgent resolves the named selection, with its generation, as
-// resolveCardAgent does before it re-gates the record.
 func (f *agentAdmissionFixture) cardRoleAgent(t *testing.T, ctx context.Context, tx *store.ReadTx, name string) RoleAgent {
 	t.Helper()
 	agent, err := resolveNames(ctx, tx, f.selection.Tree, f.lineSelection(t, name).Names(), &name)
@@ -524,16 +468,10 @@ func (f *agentAdmissionFixture) cardRoleAgent(t *testing.T, ctx context.Context,
 	return agent
 }
 
-// TestMoveRepinsTheRolesThePolicyOrders: a move pins every other role the
-// policy orders the chosen enrollment for to that role's lineup model and
-// effort on it, skips a role the policy orders elsewhere, and skips a role
-// whose lineup tuple the enrollment's catalog does not serve.
 func TestMoveRepinsTheRolesThePolicyOrders(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
 	_, second := f.addSecondAgent(t)
-	// The catalog serves the implementer's and remediator's model, not the
-	// specifier's.
 	f.recordCatalog(t, second.ID, "claude-implementer-test", "high")
 	policy := f.setRoutingPolicy(t, agentTestAt.Add(-time.Minute),
 		order(domain.RoleSpecifier, agentTestEnrollment, agentTestSecondEnrollment),
@@ -555,9 +493,6 @@ func TestMoveRepinsTheRolesThePolicyOrders(t *testing.T) {
 	}
 }
 
-// TestMoveLineAnchorRefusesAnotherTuple: a moved line for another role than
-// the record's must hold that role's lineup model and effort on the record's
-// enrollment, so admission refuses one the store accepted with another model.
 func TestMoveLineAnchorRefusesAnotherTuple(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -578,10 +513,6 @@ func TestMoveLineAnchorRefusesAnotherTuple(t *testing.T) {
 	}
 }
 
-// TestChosenSelectionFillsAndChecksTheChoice: a choice that omits its model
-// or effort takes the lineup's. With no catalog only the lineup's tuple is
-// accepted; with one, the catalog decides. A refusal names the field, never
-// the operator's text.
 func TestChosenSelectionFillsAndChecksTheChoice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

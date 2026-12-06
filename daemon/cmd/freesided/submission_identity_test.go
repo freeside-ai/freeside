@@ -24,9 +24,6 @@ func TestSubmissionIdentityNewWorkAndSavedManualRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The same inputs into the same store are now refused as a duplicate of
-	// the unfinished first task (submit_test.go, "duplicate"), so the second
-	// new submission goes to its own store.
 	other := cfg
 	other.DBPath = filepath.Join(root, "other.db")
 	seedTemplateStore(t, other.DBPath)
@@ -38,8 +35,6 @@ func TestSubmissionIdentityNewWorkAndSavedManualRetry(t *testing.T) {
 		first.SpecificationRunID == second.SpecificationRunID || first.CampaignID == second.CampaignID {
 		t.Fatal("new work reused identity")
 	}
-	// The original files can disappear after a lost stdout response. Retry
-	// must use the retained inputs, including the original publication bytes.
 	if err := os.Remove(task); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +75,6 @@ func TestSubmissionIdentityRetainedBeforeFirstCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Equivalent JSON formatting is the same request and keeps original output.
 	body, err := os.ReadFile(publication) //nolint:gosec // fixture created under t.TempDir
 	if err != nil {
 		t.Fatal(err)

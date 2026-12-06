@@ -23,9 +23,6 @@ func recordDrain(t *testing.T, f fixture, at time.Time) {
 	}
 }
 
-// TestUnattendedOperationReportsAnUpdateDrain: a drain in force stops
-// unattended admission and projects as its own stop, after any other cause,
-// dated by the drain and naming no item or command.
 func TestUnattendedOperationReportsAnUpdateDrain(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -53,9 +50,6 @@ func TestUnattendedOperationReportsAnUpdateDrain(t *testing.T) {
 	requireDrainStop("drain last", both.Stops[1])
 }
 
-// TestRestartReadinessCountsRunningWork: in-process work the daemon reports
-// running is a blocker, so a drain with no stored work held is not ready
-// until that work ends.
 func TestRestartReadinessCountsRunningWork(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

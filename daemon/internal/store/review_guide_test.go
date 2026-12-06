@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// readyReviewGuideItem is a stored-shape ready item carrying a review guide
-// and the reserved claim it was parsed from. The item body is a JSON
-// document, so the guide needs no column and no migration.
 func readyReviewGuideItem(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	item := degradedReadyDetailItem(t)
@@ -69,10 +66,6 @@ func readyReviewGuideItem(t *testing.T) domain.AttentionItem {
 	return item
 }
 
-// TestReadyItemReviewGuideRoundTripsAndLegacyRowsDecode: a guide and its
-// notice survive put, get, and list unchanged, and a row stored before the
-// fields existed, with no review_guide or review_guide_notice key in its
-// body, decodes to a nil guide and notice.
 func TestReadyItemReviewGuideRoundTripsAndLegacyRowsDecode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

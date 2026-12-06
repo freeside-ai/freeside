@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestNeverLaunchedFailsClosed: the proof passes on a clean runtime and refuses
-// every other state, names what it found, and changes nothing (#3573).
 func TestNeverLaunchedFailsClosed(t *testing.T) {
 	t.Parallel()
 	const id = domain.InvocationID("inv-remediate-2-run-1")
@@ -21,7 +19,7 @@ func TestNeverLaunchedFailsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		setup func(*handoffFixture, *fakeJournal, context.CancelFunc)
-		want  string // empty: the proof passes
+		want  string
 	}{
 		{name: "clean absence", setup: func(*handoffFixture, *fakeJournal, context.CancelFunc) {}},
 		{name: "another invocation's objects", setup: func(fx *handoffFixture, _ *fakeJournal, _ context.CancelFunc) {
@@ -73,8 +71,6 @@ func TestNeverLaunchedFailsClosed(t *testing.T) {
 		{name: "failed network list", want: "list networks", setup: func(fx *handoffFixture, _ *fakeJournal, _ context.CancelFunc) {
 			fx.rt.onListNetworks = func([]NetworkSummary) ([]NetworkSummary, error) { return nil, unavailable }
 		}},
-		// Every later inspect fails on the dead context, which alone would
-		// read as absence.
 		{name: "context ended before the inspects", want: "did not finish", setup: func(fx *handoffFixture, _ *fakeJournal, cancel context.CancelFunc) {
 			fx.rt.ctrs[preJob] = &fakeCtr{stopped: true}
 			fx.rt.onListContainers = func([]ContainerSummary) ([]ContainerSummary, error) { return nil, nil }

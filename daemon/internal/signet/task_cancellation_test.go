@@ -46,9 +46,6 @@ func stopCommand(t *testing.T, s *store.Store, id domain.TaskID, commandID strin
 	return signet.ClientCommand{CommandID: commandID, DeviceID: "device-1", Kind: domain.CommandKindStopTask, ExpectedEntityVersion: state.Revision, StopTask: signet.StopTaskPayload{TaskID: id, ProjectID: "project-1", ExpectedSyncEpoch: state.SyncEpoch}}
 }
 
-// advanceRevision commits an unrelated write, raising the global revision the
-// way an engine observation refresh does while an agent runs. It leaves the
-// sync epoch untouched.
 func advanceRevision(t *testing.T, s *store.Store, marker string) {
 	t.Helper()
 	if err := s.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -62,9 +59,6 @@ func TestStopTaskAcceptsRevisionMovedByUnrelatedWrite(t *testing.T) {
 	t.Parallel()
 	svc, s := newSubmitTaskService(t, nil, domain.DeviceActive)
 	id := seedStopTask(t, s, "implementation")
-	// The client prepares against the current revision, then unrelated writes
-	// advance it before the Stop lands. This reproduces the run-70 live-task
-	// case; it fails with a StaleTaskError before the acceptance rule loosens.
 	command := stopCommand(t, s, id, "stop-after-writes")
 	advanceRevision(t, s, "a")
 	advanceRevision(t, s, "b")
@@ -82,7 +76,6 @@ func TestStopTaskAcceptsRevisionMovedByUnrelatedWrite(t *testing.T) {
 	if result.Stop.Cancellation.State != domain.TaskCancellationRequested {
 		t.Fatalf("cancellation: %+v", result.Stop.Cancellation)
 	}
-	// A task_stop_commands row exists and keeps the client's prepared version.
 	var row domain.StopTaskReceipt
 	if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
 		r, _, err := tx.GetStopTaskReceipt(t.Context(), command.CommandID)
@@ -195,9 +188,6 @@ func TestStopTaskRejectsChangedRequestsAndStaleBindings(t *testing.T) {
 			t.Fatalf("changed input: %v", err)
 		}
 	}
-	// A version above the current revision can't have been observed, so it is
-	// rejected with the replacement snapshot. An older or equal version is now
-	// accepted; see TestStopTaskAcceptsRevisionMovedByUnrelatedWrite.
 	state, err := s.ServerState(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -285,8 +275,6 @@ func TestStopTaskConcurrentDevicesAndLateAcknowledgement(t *testing.T) {
 	if _, err := svc.Submit(t.Context(), other); !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("foreign replay: %v", err)
 	}
-	// This unit supplies the fence; runtime enforcement is a downstream unit.
-	// Simulate a changed target and prove old runtime evidence cannot confirm it.
 	seedStopTask(t, s, "new-child")
 	c := first.Stop.Cancellation
 	ack := domain.TaskCancellationAcknowledgement{ID: "late", RequestID: c.RequestID, TargetDigest: c.TargetDigest, State: domain.TaskCancellationConfirmed, EvidenceDigest: c.TargetDigest, RecordedAt: c.RequestedAt.Add(time.Second)}
@@ -338,9 +326,6 @@ func TestStopTaskConcurrentDeviceRequestsConverge(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Both devices prepare against the same revision and stop at once. The first
-	// accepted write advances the revision, but the second's now-older version is
-	// no longer rejected: both are accepted and share one fence.
 	first := stopCommand(t, s, id, "device-one-stop")
 	second := first
 	second.CommandID, second.DeviceID = "device-two-stop", "device-2"
@@ -359,7 +344,6 @@ func TestStopTaskConcurrentDeviceRequestsConverge(t *testing.T) {
 	if a.err != nil || b.err != nil {
 		t.Fatalf("both devices should be accepted: %v, %v", a.err, b.err)
 	}
-	// Distinct commands, one shared cancellation, no duplicate work.
 	if a.result.Stop.Cancellation.RequestID != b.result.Stop.Cancellation.RequestID {
 		t.Fatalf("devices created duplicate cancellations: %s vs %s", a.result.Stop.Cancellation.RequestID, b.result.Stop.Cancellation.RequestID)
 	}
@@ -455,8 +439,6 @@ func TestStopTaskPreservesLifecycleAndRejectsPriorEpisodeAcknowledgement(t *test
 	}); !errors.Is(err, store.ErrTaskCancellationFenced) {
 		t.Fatalf("late start crossed cancellation fence: %v", err)
 	}
-	// Pre-upgrade data could contain an unrestricted post-abandon start.
-	// Seed that historical fact explicitly; the live admission door refuses it.
 	if err := s.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.RecordTaskLifecycleFact(t.Context(), id, domain.TaskLifecycleFact{
 			Kind: domain.TaskLifecycleStarted, RunID: "run-implementation",

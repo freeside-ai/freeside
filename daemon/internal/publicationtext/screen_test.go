@@ -36,9 +36,6 @@ func TestScreenCategories(t *testing.T) {
 	}
 }
 
-// This is the public template at freeasinbird/gh-imgup commit
-// 5ad83e9b8e7fe096af323128d7af6d1d4020cfcc, .github/pull_request_template.md.
-// It demonstrates conflicting requirements, not the discarded live response.
 func TestPinnedTemplateConflict(t *testing.T) {
 	template, err := os.ReadFile("testdata/gh-imgup-template.md")
 	if err != nil {

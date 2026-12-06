@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// workHoursClock builds the instants and records the work-hours tests share:
-// minutes from t0 and one run's milestones.
 type workHoursClock struct{ t0 time.Time }
 
 func (c workHoursClock) at(minutes int) time.Time {
@@ -22,8 +20,6 @@ func (c workHoursClock) milestone(kind domain.RunMilestoneKind, invocation domai
 	return domain.RunMilestone{RunID: "run-1", Kind: kind, InvocationID: &invocation, RecordedAt: c.at(minutes)}
 }
 
-// worked is a run submitted at submit whose one invocation worked from start
-// to end.
 func (c workHoursClock) worked(submit, start, end int) []domain.RunMilestone {
 	return []domain.RunMilestone{
 		c.milestone(domain.MilestoneRunSubmitted, "inv-submit", submit),
@@ -40,8 +36,6 @@ func (c workHoursClock) hold(reason domain.RunHoldReason, first int, cleared *in
 	return s
 }
 
-// card is an attention item about run (nil names no run), created at
-// created (nil for none), and open unless concluded.
 func (c workHoursClock) card(run *domain.RunID, created *int, concluded *int) domain.AttentionItem {
 	item := domain.AttentionItem{ID: "item-1", Subject: domain.Subject{RunID: run}, Status: domain.StatusOpen}
 	if created != nil {
@@ -58,8 +52,6 @@ func oneDay(t0 time.Time) domain.WorkHoursPeriod {
 	return domain.WorkHoursPeriod{From: t0, Days: 1, Location: time.UTC}
 }
 
-// TestWorkHoursDividesARunsTime covers the class order divideRunTime
-// defines, over one UTC day that holds the whole run.
 func TestWorkHoursDividesARunsTime(t *testing.T) {
 	t.Parallel()
 	c := workHoursClock{t0: time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)}
@@ -77,10 +69,8 @@ func TestWorkHoursDividesARunsTime(t *testing.T) {
 		wantNone bool
 	}{
 		{
-			name: "invocation overlapping an open card is agent working",
-			run:  domain.WorkHoursRun{Milestones: c.worked(0, 10, 40)},
-			// The card opens while the invocation works and stays open to
-			// as_of.
+			name:  "invocation overlapping an open card is agent working",
+			run:   domain.WorkHoursRun{Milestones: c.worked(0, 10, 40)},
 			items: []domain.AttentionItem{c.card(&run1, new(20), nil)},
 			asOf:  60,
 			want: domain.WorkHoursSeconds{
@@ -126,7 +116,6 @@ func TestWorkHoursDividesARunsTime(t *testing.T) {
 				Finished:   true,
 				Holds:      []domain.RunHoldSpan{c.hold(domain.HoldOperationStopped, 45, new(70))},
 			},
-			// An open card outlasts the run too; it ends with the run.
 			items: []domain.AttentionItem{c.card(&run1, new(48), nil)},
 			asOf:  90,
 			want: domain.WorkHoursSeconds{
@@ -140,13 +129,11 @@ func TestWorkHoursDividesARunsTime(t *testing.T) {
 			run:  domain.WorkHoursRun{Milestones: c.worked(0, 10, 40)},
 			items: []domain.AttentionItem{
 				c.card(&run1, new(45), new(50)),
-				// Closed before conclusions existed: decided_at ends it.
 				func() domain.AttentionItem {
 					item := c.card(&run1, new(52), nil)
 					item.Status, item.DecidedAt = domain.StatusResolved, new(c.at(54))
 					return item
 				}(),
-				// Closed with neither instant: nothing to measure.
 				func() domain.AttentionItem {
 					item := c.card(&run1, new(56), nil)
 					item.Status = domain.StatusResolved
@@ -171,8 +158,6 @@ func TestWorkHoursDividesARunsTime(t *testing.T) {
 		},
 		{
 			name: "time after as_of counts nowhere",
-			// The newest milestone is after as_of, so the run's end is too;
-			// only the part before as_of counts.
 			run:  domain.WorkHoursRun{Milestones: c.worked(0, 10, 40)},
 			asOf: 30,
 			want: domain.WorkHoursSeconds{ElapsedSeconds: 1800, AgentWorkingSeconds: 1200, OtherSeconds: 600},
@@ -216,8 +201,6 @@ func TestWorkHoursDividesARunsTime(t *testing.T) {
 	}
 }
 
-// TestWorkHoursBucketsByDay covers how a day is bounded: in the named zone,
-// across a clock change, and against as_of.
 func TestWorkHoursBucketsByDay(t *testing.T) {
 	t.Parallel()
 	load := func(name string) *time.Location {
@@ -264,10 +247,9 @@ func TestWorkHoursBucketsByDay(t *testing.T) {
 			name:   "the day a clock moves forward is 23 hours",
 			period: domain.WorkHoursPeriod{From: utc("2026-03-08T00:00:00Z"), Days: 1, Location: newYork},
 			t0:     utc("2026-03-07T12:00:00Z"),
-			// Submitted the day before, never started, read the day after.
-			run:  func(c workHoursClock) []domain.RunMilestone { return c.worked(0, 3000, 3000)[:1] },
-			asOf: 2 * 24 * 60,
-			want: []day{{"2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", 23 * 3600, 0}},
+			run:    func(c workHoursClock) []domain.RunMilestone { return c.worked(0, 3000, 3000)[:1] },
+			asOf:   2 * 24 * 60,
+			want:   []day{{"2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", 23 * 3600, 0}},
 		},
 		{
 			name:   "the day a clock moves back is 25 hours",
@@ -278,8 +260,7 @@ func TestWorkHoursBucketsByDay(t *testing.T) {
 			want:   []day{{"2026-11-01", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z", 25 * 3600, 0}},
 		},
 		{
-			name: "a skipped midnight starts the day at the change",
-			// Santiago moves from 00:00 -04 to 01:00 -03 on 6 September.
+			name:   "a skipped midnight starts the day at the change",
 			period: domain.WorkHoursPeriod{From: utc("2026-09-05T00:00:00Z"), Days: 2, Location: santiago},
 			t0:     utc("2026-09-05T00:00:00Z"),
 			run:    func(c workHoursClock) []domain.RunMilestone { return c.worked(0, 3000, 3000)[:1] },
@@ -290,8 +271,7 @@ func TestWorkHoursBucketsByDay(t *testing.T) {
 			},
 		},
 		{
-			name: "a repeated midnight starts the day at the first one",
-			// Amman moves from 01:00 +03 back to 00:00 +02 on 29 October 2021.
+			name:   "a repeated midnight starts the day at the first one",
 			period: domain.WorkHoursPeriod{From: utc("2021-10-28T00:00:00Z"), Days: 2, Location: amman},
 			t0:     utc("2021-10-27T00:00:00Z"),
 			run:    func(c workHoursClock) []domain.RunMilestone { return c.worked(0, 6000, 6000)[:1] },
@@ -346,9 +326,6 @@ func TestWorkHoursBucketsByDay(t *testing.T) {
 	}
 }
 
-// TestWorkHoursGroupsTasks covers the per-day task list and the period's
-// task count: largest first, a run with no task adding hours only, and two
-// runs of one task adding up.
 func TestWorkHoursGroupsTasks(t *testing.T) {
 	t.Parallel()
 	c := workHoursClock{t0: time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)}
@@ -376,8 +353,6 @@ func TestWorkHoursGroupsTasks(t *testing.T) {
 	}
 }
 
-// TestWorkHoursRoundsEachFigureDown pins that every figure rounds down on
-// its own, so classes can sum to less than the elapsed seconds.
 func TestWorkHoursRoundsEachFigureDown(t *testing.T) {
 	t.Parallel()
 	c := workHoursClock{t0: time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)}
@@ -410,8 +385,6 @@ func TestWorkHoursRefusesAnInvalidPeriod(t *testing.T) {
 			t.Errorf("period %+v: err = %v, want ErrInvalidWorkHoursPeriod", period, err)
 		}
 	}
-	// The outermost periods serve days whose instants every zone keeps
-	// inside the years a timestamp can carry.
 	for _, period := range []domain.WorkHoursPeriod{
 		{From: time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), Days: 1, Location: time.FixedZone("", 14*3600)},
 		{From: time.Date(9999, 12, 1, 0, 0, 0, 0, time.UTC), Days: 30, Location: time.FixedZone("", -12*3600)},

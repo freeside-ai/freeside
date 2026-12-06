@@ -10,12 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestRunTimelineVerifications pins the timeline's verifications (#3627):
-// one entry per verification in the order its commands were recorded, each
-// entry's commands in recipe order, and the verdict's class uncordoned when
-// any command ran as an uncordoned check, cordoned when any ran as a cordoned
-// one, the shared class when the placed
-// commands agree, and null when they differ or none recorded a placement.
 func TestRunTimelineVerifications(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

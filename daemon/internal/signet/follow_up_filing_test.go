@@ -16,11 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// filingFixture seeds one follow_up_filing proposal instance with the rows its
-// gate re-derives from (project, policy naming labels and a milestone, run,
-// declaration, and a review round whose adjudication defers the finding) and
-// opens its effect_proposal item in the same transaction, as its producer
-// does.
 type filingFixture struct {
 	fixture
 	service  *signet.Service
@@ -33,9 +28,6 @@ func newFilingFixture(t *testing.T) filingFixture {
 	return newFindingProposalFixture(t, domain.EffectFollowUpFiling)
 }
 
-// newCommentFixture is newFilingFixture with an issue_comment proposal in
-// place of the filing: the finding's duplicate search answers issue 41, and
-// the comment card is open.
 func newCommentFixture(t *testing.T) filingFixture {
 	t.Helper()
 	return newFindingProposalFixture(t, domain.EffectIssueComment)
@@ -205,10 +197,6 @@ func newFindingProposalFixture(t *testing.T, kind domain.EffectKind) filingFixtu
 	return filingFixture{fixture: base, service: service, instance: instance, item: item}
 }
 
-// TestEffectProposalFactsServeTheFilingArm proves the facts read branches on
-// the effect kind: a filing item returns its filing facts with the closure arm
-// and supersedes null, matched to the item's version tuple, and carries no
-// subject handle or policy identity on the wire.
 func TestEffectProposalFactsServeTheFilingArm(t *testing.T) {
 	t.Parallel()
 	f := newFilingFixture(t)
@@ -252,9 +240,6 @@ func TestEffectProposalFactsServeTheFilingArm(t *testing.T) {
 	}
 }
 
-// TestFilingInstanceOpensNoClosureCard pins that the closure card opener
-// refuses a filing instance: a filing binds no merge, so it must never take
-// the card whose approval binds one.
 func TestFilingInstanceOpensNoClosureCard(t *testing.T) {
 	t.Parallel()
 	f := newFilingFixture(t)
@@ -266,10 +251,6 @@ func TestFilingInstanceOpensNoClosureCard(t *testing.T) {
 	}
 }
 
-// TestOpenFollowUpFilingItemOpensTheFilingCard pins the item the filing opener
-// writes: a planned-gate effect_proposal on the proposal batch, with fixed
-// daemon text for its reason, the three decisions a filing takes, the
-// proposal's evidence carrier, and no head or prospective merge.
 func TestOpenFollowUpFilingItemOpensTheFilingCard(t *testing.T) {
 	t.Parallel()
 	f := newFilingFixture(t)
@@ -307,9 +288,6 @@ func TestOpenFollowUpFilingItemOpensTheFilingCard(t *testing.T) {
 	}
 }
 
-// TestOpenFollowUpFilingItemReturnsTheItemItFinds proves a repeat call opens
-// no second card: it returns the first item unchanged while that item is open,
-// and still returns it, decided, after the operator declines.
 func TestOpenFollowUpFilingItemReturnsTheItemItFinds(t *testing.T) {
 	t.Parallel()
 	f := newFilingFixture(t)
@@ -357,8 +335,6 @@ func TestOpenFollowUpFilingItemReturnsTheItemItFinds(t *testing.T) {
 	}
 }
 
-// TestOpenFollowUpFilingItemRefusesAClosureInstance pins the kind check: a
-// closure instance takes the card that binds a merge, never the filing card.
 func TestOpenFollowUpFilingItemRefusesAClosureInstance(t *testing.T) {
 	t.Parallel()
 	f := newClosureFixture(t, true, domain.ClosureFlagOriginProposeSite)

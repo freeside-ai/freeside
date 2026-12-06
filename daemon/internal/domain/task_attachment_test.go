@@ -23,13 +23,13 @@ func TestTaskAttachmentNameValidate(t *testing.T) {
 	valid := []string{
 		"screenshot.png",
 		"design_handoff/tokens/colors.json",
-		"a%2Fb",      // an encoded separator is ordinary text
-		`dir\file`,   // only "/" separates
-		"...",        // a dot run that is not "." or ".."
-		"..hidden/x", // a segment that only starts with ".."
-		"résumé.pdf", // non-ASCII UTF-8
+		"a%2Fb",
+		`dir\file`,
+		"...",
+		"..hidden/x",
+		"résumé.pdf",
 		strings.Repeat("a", 255) + "/" + strings.Repeat("b", 255),
-		strings.Repeat("a/", 511) + "aa", // 1,024 bytes
+		strings.Repeat("a/", 511) + "aa",
 	}
 	for _, name := range valid {
 		if err := domain.TaskAttachmentName(name).Validate(); err != nil {
@@ -47,11 +47,11 @@ func TestTaskAttachmentNameValidate(t *testing.T) {
 		"a\x00b":                        domain.ErrInvalidTaskAttachmentName,
 		"a\nb":                          domain.ErrInvalidTaskAttachmentName,
 		"a\x7fb":                        domain.ErrInvalidTaskAttachmentName,
-		"a\u0085b":                      domain.ErrInvalidTaskAttachmentName, // C1 control
+		"a\u0085b":                      domain.ErrInvalidTaskAttachmentName,
 		"bad\xffutf8":                   domain.ErrInvalidTaskAttachmentName,
 		strings.Repeat("a", 256):        domain.ErrInvalidTaskAttachmentName,
-		strings.Repeat("a/", 512) + "a": domain.ErrInvalidTaskAttachmentName, // 1,025 bytes
-		"x/" + strings.Repeat("é", 128): domain.ErrInvalidTaskAttachmentName, // 256 bytes
+		strings.Repeat("a/", 512) + "a": domain.ErrInvalidTaskAttachmentName,
+		"x/" + strings.Repeat("é", 128): domain.ErrInvalidTaskAttachmentName,
 	}
 	for name, want := range invalid {
 		if err := domain.TaskAttachmentName(name).Validate(); !errors.Is(err, want) {
@@ -77,7 +77,6 @@ func TestSniffTaskAttachmentMediaType(t *testing.T) {
 			t.Errorf("sniff(%q) = %q, want %q", head, got, want)
 		}
 	}
-	// Only the leading bytes count: a signature past them is not seen.
 	late := append(make([]byte, domain.SniffTaskAttachmentHeadBytes), "\x89PNG\r\n\x1a\n"...)
 	if got := domain.SniffTaskAttachmentMediaType(late); got != domain.TaskAttachmentMediaOctetStream {
 		t.Errorf("sniff of a late signature = %q", got)
@@ -183,7 +182,6 @@ func TestValidateTaskAttachments(t *testing.T) {
 	}
 	overCount := append(atCount, attachment("one-more", domain.TaskAttachmentMediaOctetStream, 0))
 
-	// Four 25 MiB files fill the budget exactly; one more byte breaches it.
 	quarter := domain.MaxTaskAttachmentsTotalBytes / 4
 	atBudget := []domain.TaskAttachment{
 		attachment("1", domain.TaskAttachmentMediaOctetStream, quarter),
@@ -204,8 +202,6 @@ func TestValidateTaskAttachments(t *testing.T) {
 		"count":     {overCount, domain.ErrTooManyTaskAttachments},
 		"budget":    {overBudget, domain.ErrTaskAttachmentsTooLarge},
 		"duplicate": {[]domain.TaskAttachment{ok[0], ok[0]}, domain.ErrTaskAttachmentNameConflict},
-		// A repeated name is reported at its position, ahead of a later
-		// entry's own fault.
 		"duplicate before a bad entry": {[]domain.TaskAttachment{
 			ok[0], ok[0],
 			attachment("big.bin", domain.TaskAttachmentMediaOctetStream, domain.MaxTaskAttachmentFileBytes+1),

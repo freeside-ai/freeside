@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/keyedrun"
 )
 
-// TestGroupRunsKeysApartAndSkipsABusyKey: a stalled key does not delay
-// another key, a second run for the stalled key is skipped, and Wait joins
-// the stalled run once it returns.
 func TestGroupRunsKeysApartAndSkipsABusyKey(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -40,8 +37,6 @@ func TestGroupRunsKeysApartAndSkipsABusyKey(t *testing.T) {
 	})
 }
 
-// TestPartitionKeepsFirstAppearanceOrder: parts come in the order each key
-// first appears, and each part keeps its items' order.
 func TestPartitionKeepsFirstAppearanceOrder(t *testing.T) {
 	t.Parallel()
 	parts := keyedrun.Partition([]string{"b1", "a1", "b2", "c1", "a2"}, func(s string) byte { return s[0] })
@@ -56,9 +51,6 @@ func TestPartitionKeepsFirstAppearanceOrder(t *testing.T) {
 	}
 }
 
-// TestRunWaitsForItsOwnRunsAndJoinsErrors: Run returns once the runs it
-// started return, joins their errors, and skips a key another run holds
-// without waiting for it.
 func TestRunWaitsForItsOwnRunsAndJoinsErrors(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

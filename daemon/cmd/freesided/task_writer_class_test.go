@@ -47,8 +47,6 @@ func taskRecordWriterClassAt(t *testing.T, dbPath string, task domain.TaskID) (*
 	return record.WriterClass, record.WriterClassError
 }
 
-// TestTaskWriterClassCommandSetsAndClears: the command sets the warded
-// requirement, the task's record shows it, and a clear removes it.
 func TestTaskWriterClassCommandSetsAndClears(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

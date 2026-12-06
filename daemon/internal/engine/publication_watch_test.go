@@ -70,11 +70,6 @@ func watchTestItem(t *testing.T, st *store.Store, status domain.ItemStatus) doma
 	return item
 }
 
-// TestArmPublicationWatches: a live ready item arms exactly the two
-// §5.16 deadline kinds bound to the item and its version (nothing watches
-// the target branch after handoff, plan revision 110), the ensure is
-// convergent across reconcile passes (a later pass with a fresh clock must
-// not re-derive an armed deadline), and a concluded item arms nothing.
 func TestArmPublicationWatches(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -116,8 +111,6 @@ func TestArmPublicationWatches(t *testing.T) {
 		t.Fatalf("review threshold = %s", review.FireAt)
 	}
 
-	// A later reconcile pass re-ensures with a fresh clock: the armed
-	// deadlines keep their original instants.
 	if err := armPublicationWatches(ctx, st, item, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -155,11 +148,6 @@ func TestArmPublicationWatchesSkipsConcludedItem(t *testing.T) {
 	}
 }
 
-// TestCompatibleTerminalItemIgnoresTiming: a delivery or an opened receipt
-// changes a stored item's timing and leaves its item_version alone (#1946),
-// so the stored item is neither a byte-for-byte replay of the rebuilt one nor
-// a later version of it. Recovery must still accept it, or a notification
-// sent for a ready item would strand that item's publication task.
 func TestCompatibleTerminalItemIgnoresTiming(t *testing.T) {
 	t.Parallel()
 	st := watchTestStore(t)
@@ -182,12 +170,6 @@ func TestCompatibleTerminalItemIgnoresTiming(t *testing.T) {
 	}
 }
 
-// TestCompatibleTerminalItemIgnoresReadinessInvalidation: the invalidation
-// fact is recorded in the same transition that supersedes the ready item
-// (§7, issue #496), so a crash seam can leave the persisted item superseded
-// with the fact set before finishTask runs. Terminal-item recovery must treat
-// that item as compatible with the freshly derived ready shape (it does not
-// carry the fact) instead of failing "disagrees" and stranding the task.
 func TestCompatibleTerminalItemIgnoresReadinessInvalidation(t *testing.T) {
 	t.Parallel()
 	st := watchTestStore(t)
@@ -213,11 +195,6 @@ func TestCompatibleTerminalItemIgnoresReadinessInvalidation(t *testing.T) {
 	}
 }
 
-// TestCompatibleTerminalItemIgnoresElapsedDeadlines: the deadline handler
-// appends an elapse to the open ready item after creation (#2752), which can
-// happen while a publication task sits in its terminal crash seam. Recovery
-// rebuilds the item without the list, so the stored item must still read as
-// compatible, while an item that differs elsewhere stays foreign.
 func TestCompatibleTerminalItemIgnoresElapsedDeadlines(t *testing.T) {
 	t.Parallel()
 	st := watchTestStore(t)
@@ -273,8 +250,6 @@ func TestCompatibleTerminalItemIgnoresSameVersionPersistenceProjections(t *testi
 	}
 }
 
-// A ready item has carried its readiness summary since the summary existed,
-// so a stored one without it no longer reads as the rebuilt item (#3323).
 func TestCompatibleTerminalItemRefusesReadyItemWithoutReadiness(t *testing.T) {
 	t.Parallel()
 	st := watchTestStore(t)
@@ -295,8 +270,6 @@ func TestCompatibleTerminalItemRefusesReadyItemWithoutReadiness(t *testing.T) {
 	}
 }
 
-// A shadow-review stop writes its block without facts, and recovery rebuilds
-// the definitive reason's facts, so the stored item still converges.
 func TestCompatibleTerminalItemAcceptsBlockWithoutFacts(t *testing.T) {
 	t.Parallel()
 	st := watchTestStore(t)

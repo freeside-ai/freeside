@@ -13,11 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// TestProdServesDriverlessBesideADeputy pins prod's side of the start order
-// through run: a Claude-mode prod that finds the App authority writer lock
-// held, or a rig lease present, starts anyway (no exit status 2), composes no
-// driver, files the card that names why, and reports execution disabled on
-// GET /execution, which is what a deputy reads before it opens the authority.
 func TestProdServesDriverlessBesideADeputy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -66,8 +61,6 @@ func TestProdServesDriverlessBesideADeputy(t *testing.T) {
 				t.Fatal("prod composed a driver beside a deputy")
 			}
 			if !tc.lockHeld {
-				// prod took the lock, found the lease, and released it
-				// before serving, so the deputy can take it.
 				lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 				if err != nil {
 					t.Fatalf("driverless prod still holds the lock: %v", err)
@@ -104,11 +97,6 @@ func TestProdServesDriverlessBesideADeputy(t *testing.T) {
 	}
 }
 
-// TestDeputyRefusesBesideAnExecutingProd pins the deputy's side of prod-first:
-// the deputy takes its lease, is refused the lock an executing prod holds,
-// with the refusal naming execution pause, and its clean release leaves no
-// manifest to keep a restarted prod driverless.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyRefusesBesideAnExecutingProd(t *testing.T) {
 	host, paths, settings := deputyLeaseFixture(t)

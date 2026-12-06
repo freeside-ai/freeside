@@ -21,8 +21,6 @@ func TestCallLaunchGolden(t *testing.T) {
 	golden.Assert(t, "call_launch", append(body, '\n'))
 }
 
-// A call launch has no knobs: each clause the plan fixes is refused when it
-// is stated any other way, even under a digest that matches the altered body.
 func TestCallLaunchRefusesEveryOtherLaunch(t *testing.T) {
 	for name, alter := range map[string]func(*domain.CallLaunch){
 		"tools":            func(l *domain.CallLaunch) { l.Tools = true },
@@ -60,9 +58,6 @@ func TestCallLaunchRefusesEveryOtherLaunch(t *testing.T) {
 	}
 }
 
-// A call's treatment digest is computed like a run's with the call launch in
-// the launch position (plan §5.4), so the same agent's ward and call
-// treatments differ by that position alone.
 func TestCallTreatmentDiffersFromWardTreatmentByLaunchOnly(t *testing.T) {
 	route, adapter := routeFragment(t), adapterFragment(t)
 	call, err := domain.NewCallLaunch()
@@ -104,9 +99,6 @@ func TestCompareLineage(t *testing.T) {
 	}
 }
 
-// The judging and writing roles are the plan's (§7): the reviewer, the
-// finding adjudicator, and the drift auditor judge the implementer's and the
-// remediator's work.
 func TestJudgingAndWritingRoles(t *testing.T) {
 	var judging []domain.RoleName
 	for _, role := range domain.AllRoleNames {

@@ -17,12 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// TestExternalReviewPerFindingAcceptance is #3436's case: a round with two
-// parked findings and one auto-declined external finding shows all three on
-// the card, records and replies nothing while the card is open, even across
-// a restart, and then records the settled finding with the route the person
-// left: the adjudicator's decline when the row is left out, or the person's
-// deferral when they override it.
 func TestExternalReviewPerFindingAcceptance(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -104,8 +98,6 @@ func TestExternalReviewPerFindingAcceptance(t *testing.T) {
 			if _, err := p.reconcileLanes(); err != nil {
 				t.Fatal(err)
 			}
-			// The answer records the settled finding's outcome: the next
-			// replier sweep queues its reply, and the one after posts it.
 			replies.pass(t, p)
 			replies.pass(t, p)
 			if len(replies.bodies) != 1 || !strings.Contains(replies.bodies[0], tc.reply) {
@@ -143,15 +135,10 @@ func TestExternalReviewPerFindingAcceptance(t *testing.T) {
 	}
 }
 
-// TestExternalReviewBlockingLabelWaitsForPerson: a rated external finding its
-// reviewer labeled blocking is declined at high confidence, yet it waits on
-// the card like a P0 or P1 instead of settling and replying.
 func TestExternalReviewBlockingLabelWaitsForPerson(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
 	driver := p.configureAdjudicator(t)
-	// The harness stores every external finding rated P2, as the badge here
-	// reads; the blocking label alone holds it.
 	_, findings := p.startAdjudicatedExternalReview(t, "[P2, blocking] Declare 401")
 	p.scriptCleanReview(2, p.baseSHA, p.replay.HeadSHA)
 	scriptAdjudication(t, driver, declineVerdict(findings[0].ID))
@@ -171,10 +158,6 @@ func TestExternalReviewBlockingLabelWaitsForPerson(t *testing.T) {
 	}
 }
 
-// recordedReplies runs the external replier against a local forge fixture
-// and keeps every reply body it posts to the pull request's review threads.
-// Each pass builds its replier on the harness's current store, which a
-// restart replaces.
 type recordedReplies struct {
 	server           *httptest.Server
 	bodies           []string

@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// cacheRoom is an envRoom that takes a build cache. For each command it
-// records the cache directory it got, "" for a cold run, and what that
-// directory held; then it writes into it, as candidate code can.
 type cacheRoom struct {
 	envRoom
 	caches   []string
@@ -75,8 +72,6 @@ func writeCacheEntry(t *testing.T, dir string) {
 	}
 }
 
-// Each command starts from its own copy, so nothing one writes reaches the
-// next, and no copy outlives its command.
 func TestVerifySeedsEachCommandItsOwnCache(t *testing.T) {
 	t.Parallel()
 	checkout, base := historyBase(t, nil)
@@ -107,7 +102,6 @@ func TestVerifySeedsEachCommandItsOwnCache(t *testing.T) {
 			t.Errorf("step %d names cache %+v, want %s", i, got, warmDigest)
 		}
 	}
-	// A seeded history command keeps the environment a cold one gets.
 	for i, history := range []bool{false, true, false} {
 		if got := len(room.calls[i].env) > 0 && room.calls[i].hasGit; got != history {
 			t.Errorf("command %d history environment = %t, want %t", i, got, history)
@@ -115,8 +109,6 @@ func TestVerifySeedsEachCommandItsOwnCache(t *testing.T) {
 	}
 }
 
-// Cache trouble never fails, skips, or passes a verification: every command
-// runs cold, as it would with no cache at all, and leaves nothing behind.
 func TestVerifyRunsColdOnCacheTrouble(t *testing.T) {
 	t.Parallel()
 	for name, source := range map[string]func(*testing.T) BuildCacheSource{
@@ -166,7 +158,6 @@ func TestVerifyRunsColdOnCacheTrouble(t *testing.T) {
 	}
 }
 
-// coldRoom takes a build cache but must never be given one.
 type coldRoom struct{ *recordingRoom }
 
 func (coldRoom) RunEnv(context.Context, string, []string, []string) (StepResult, error) {
@@ -177,7 +168,6 @@ func (coldRoom) RunWithBuildCache(context.Context, string, string, []string, []s
 	return StepResult{}, errors.New("a cold command got a cache")
 }
 
-// A room that takes no cache is given none, and its report keeps its bytes.
 func TestVerifySeedsOnlyARoomThatTakesACache(t *testing.T) {
 	t.Parallel()
 	checkout, opts, _ := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -198,7 +188,6 @@ func TestVerifySeedsOnlyARoomThatTakesACache(t *testing.T) {
 	}
 }
 
-// An ended verification starts nothing after the unpacking that outlived it.
 func TestVerifyStopsWhenCanceledWhileSeeding(t *testing.T) {
 	t.Parallel()
 	checkout, opts, _ := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -218,10 +207,6 @@ func TestVerifyStopsWhenCanceledWhileSeeding(t *testing.T) {
 	}
 }
 
-// TestVerifyStampsBuildCacheGolden pins a report with a seeded step, and
-// what ParseReport refuses of one.
-// An unpacking that never ends costs its bound, and then the command runs
-// cold.
 func TestSeedingIsBounded(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -246,7 +231,6 @@ func TestVerifyStampsBuildCacheGolden(t *testing.T) {
 	opts.Rooms = imageRooms(&cacheRoom{})
 	unpacked := 0
 	opts.BuildCache = cacheSource(func(ctx context.Context, dir string) (domain.Digest, error) {
-		// The second command's copy is refused, so the report shows both.
 		if unpacked++; unpacked == 2 {
 			return "", errors.New("content mismatch")
 		}
@@ -287,7 +271,6 @@ func TestVerifyStampsBuildCacheGolden(t *testing.T) {
 	}
 }
 
-// A failed command still names its cache and still loses its copy.
 func TestVerifyRecordsTheCacheOfAFailedCommand(t *testing.T) {
 	t.Parallel()
 	checkout, opts, _ := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)

@@ -28,8 +28,6 @@ func runTaskLine(t *testing.T, ctx context.Context, args ...string) (taskLineRes
 	return result, err
 }
 
-// TestTaskLineCommandChangesAndClears: the command reports what it wrote, a
-// repeat reports that it wrote nothing, and a clear ends the role's line.
 func TestTaskLineCommandChangesAndClears(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -66,7 +64,6 @@ func TestTaskLineCommandChangesAndClears(t *testing.T) {
 	if !cleared.Recorded || cleared.Line == nil || !cleared.Line.Cleared || cleared.Line.Selection != nil {
 		t.Fatalf("clear = %+v, line %+v", cleared, cleared.Line)
 	}
-	// A role with no line has none to report.
 	none, err := runTaskLine(t, t.Context(), "-db", dbPath, "-task", task, "-role", "specifier", "-clear")
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +81,6 @@ func TestTaskLineCommandRefusals(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// Fails the agent grammar and reads like a pasted credential.
 	const pasted = "sk-ant-oat01 fixture not a token"
 	for name, args := range map[string][]string{
 		"no db":               {"-task", task, "-role", "reviewer", "-clear"},
@@ -153,5 +149,4 @@ func TestTaskLineUsesRunningDaemonStore(t *testing.T) {
 	}
 }
 
-// codexSelection is the selection the task-line tests choose by flag.
 var codexSelection = domain.TaskLineSelection{EnrollmentID: "enroll-codex", ModelID: "gpt-5.1-codex", Effort: "high"}

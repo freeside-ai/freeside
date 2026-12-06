@@ -21,10 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// templateDBPath returns a fresh store path holding a copy of the migrated
-// template, so run opens an existing store and runs no migrations. A run with
-// NtfyURL set also needs templateTopicKey: run treats an existing store as one
-// that may hold paired devices and refuses to mint a key for it.
 func templateDBPath(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "signet.db")
@@ -32,8 +28,6 @@ func templateDBPath(t *testing.T) string {
 	return path
 }
 
-// templateTopicKey returns a topic-key file created before any store exists,
-// in its own directory so it stays disjoint from the store's backup surface.
 func templateTopicKey(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "topic.key")
@@ -83,9 +77,6 @@ func postJSON(t *testing.T, url, bearer string, body any) (*http.Response, []byt
 	return doRequest(t, req)
 }
 
-// postRaw POSTs an arbitrary byte body, so a test can express bodies postJSON
-// cannot: unknown fields, multiple JSON values, trailing junk, and over-cap
-// input that must be rejected at the control boundary.
 func postRaw(t *testing.T, url string, body []byte) (*http.Response, []byte) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, bytes.NewReader(body))
@@ -134,8 +125,6 @@ func decode[T any](t *testing.T, payload []byte) T {
 	return value
 }
 
-// pairNewDevice walks the real pairing exchange: control mint, then the
-// contract POST /pairing.
 func pairNewDevice(t *testing.T, r readiness, displayName string) string {
 	t.Helper()
 	response, payload := postJSON(t, r.ControlURL+"/control/pairing-codes", "", nil)
@@ -168,11 +157,6 @@ func revision(t *testing.T, r readiness, bearer string) (string, int64) {
 	return state.SyncEpoch, state.Revision
 }
 
-// TestControlSubmitDeliveryDrivesThePipeline: the control route runs the real
-// delivery pipeline against a scripted ntfy — the row comes back
-// channel_accepted, the notification's link opens the item in the app, and
-// without -ntfy-url the same route reports the pipeline's fail-closed
-// refusal.
 func TestControlSubmitDeliveryDrivesThePipeline(t *testing.T) {
 	t.Parallel()
 	var (
@@ -186,11 +170,8 @@ func TestControlSubmitDeliveryDrivesThePipeline(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})))
 	t.Cleanup(fake.Close)
-	// A local tool's probe must not count as a published notification (#2465).
 	strayrequest.Probe(t, fake.URL)
 
-	// From empty, not the template: this is the one end-to-end run of the
-	// default per-process topic key, which run refuses for an existing store.
 	h, err := run(context.Background(), config{
 		DBPath:      t.TempDir() + "/signet.db",
 		ListenAddr:  "127.0.0.1:0",
@@ -248,13 +229,8 @@ func TestControlSubmitDeliveryDrivesThePipeline(t *testing.T) {
 	}
 }
 
-// TestRestartWithoutTopicKeyFails covers issue #133 criterion 3: if the key
-// file is lost but the store persists, the harness refuses to start rather
-// than mint a fresh key that would silently rekey every paired device.
 func TestRestartWithoutTopicKeyFails(t *testing.T) {
 	t.Parallel()
-	// From empty, not the template: run 1 must create the key against a
-	// never-opened store.
 	dbPath := filepath.Join(t.TempDir(), "signet.db")
 	keyPath := filepath.Join(t.TempDir(), "topic.key")
 	cfg := config{
@@ -282,16 +258,10 @@ func TestRestartWithoutTopicKeyFails(t *testing.T) {
 	}
 }
 
-// TestRunWithBadTopicKeyLeavesNoStore covers Codex round-5: a bad
-// -topic-key-file on a fresh -db must fail before store.Open creates the
-// database, so the operator's corrected retry still sees a fresh store instead
-// of being refused as a possible rekey.
 func TestRunWithBadTopicKeyLeavesNoStore(t *testing.T) {
 	t.Parallel()
-	// From empty, not the template: the test asserts the refused run leaves
-	// no store.
 	dbPath := filepath.Join(t.TempDir(), "signet.db")
-	badKey := filepath.Join(dbPath+".blobs", "topic.key") // rejected: inside the blob tree
+	badKey := filepath.Join(dbPath+".blobs", "topic.key")
 	h, err := run(context.Background(), config{
 		DBPath: dbPath, ListenAddr: "127.0.0.1:0", ControlAddr: "127.0.0.1:0",
 		NtfyURL: "http://127.0.0.1:1", TopicKeyFile: badKey,
@@ -305,8 +275,6 @@ func TestRunWithBadTopicKeyLeavesNoStore(t *testing.T) {
 	}
 }
 
-// deviceIDFromToken recovers the device identity the pairing grant embeds in
-// its `fsd1.<device_id_b64>.<secret>` bearer token.
 func deviceIDFromToken(t *testing.T, token string) string {
 	t.Helper()
 	parts := strings.Split(token, ".")
@@ -320,9 +288,6 @@ func deviceIDFromToken(t *testing.T, token string) string {
 	return string(raw)
 }
 
-// TestRunRefusesNonLoopback: the harness fails closed on any non-loopback
-// bind, for either listener (plan §5.2; the control surface is
-// unauthenticated by design and must never be reachable off-host).
 func TestRunRefusesNonLoopback(t *testing.T) {
 	t.Parallel()
 	for name, cfg := range map[string]config{
@@ -338,8 +303,6 @@ func TestRunRefusesNonLoopback(t *testing.T) {
 	}
 }
 
-// TestHarnessPairingFlowOverTheWire: a control-minted code is redeemable on
-// the contract surface exactly once, and the granted token authorizes reads.
 func TestHarnessPairingFlowOverTheWire(t *testing.T) {
 	t.Parallel()
 	_, r := startHarness(t)
@@ -365,12 +328,6 @@ func TestHarnessPairingFlowOverTheWire(t *testing.T) {
 	}
 }
 
-// TestControlPutItemPolicyBoundary drives the per-type action policy through the
-// control seed route. The parameterized type/action fields let a caller assert
-// the daemon's accept/reject verdict for any (type, action) combination, and
-// every rejection is the client-visible 400 the Swift parity suite (#204)
-// asserts, never a harness 500. This is the Go-side counterpart to the Swift
-// cross-language enumeration; both mirror internal/signet's policy_test.go.
 func TestControlPutItemPolicyBoundary(t *testing.T) {
 	t.Parallel()
 	_, r := startHarness(t)
@@ -414,9 +371,6 @@ func TestControlPutItemPolicyBoundary(t *testing.T) {
 	}
 }
 
-// TestControlEpochRotation: POST /control/epoch rotates the epoch on its own
-// (the minimal §5.14 test-8 stimulus) without bumping the revision. The real
-// data restore is covered by TestControlCheckpointRestore.
 func TestControlEpochRotation(t *testing.T) {
 	t.Parallel()
 	_, r := startHarness(t)
@@ -436,11 +390,6 @@ func TestControlEpochRotation(t *testing.T) {
 	}
 }
 
-// TestControlCheckpointRestore drives the real §5.14 restore through the
-// control surface: checkpoint a state, advance past it, then restore. The
-// restore rolls the revision back below the advanced world and rotates the
-// epoch in one call, so the epoch a client cached from the advanced state is
-// now stale even though its cached revision is the higher one.
 func TestControlCheckpointRestore(t *testing.T) {
 	t.Parallel()
 	_, r := startHarness(t)
@@ -462,7 +411,6 @@ func TestControlCheckpointRestore(t *testing.T) {
 		t.Fatalf("checkpoint returned no path: %s", payload)
 	}
 
-	// Advance past the checkpoint: a client caches this higher-revision world.
 	response, payload = postJSON(t, r.ControlURL+"/control/items", "",
 		map[string]any{"id": "item-1", "item_version": 2})
 	if response.StatusCode != http.StatusOK {
@@ -492,17 +440,12 @@ func TestControlCheckpointRestore(t *testing.T) {
 	if restored.Revision >= advancedRevision {
 		t.Fatalf("restore revision %d did not regress below the advanced %d", restored.Revision, advancedRevision)
 	}
-	// The daemon now serves the restored state to clients.
 	served, servedRevision := revision(t, r, token)
 	if served != restored.SyncEpoch || servedRevision != restored.Revision {
 		t.Fatalf("served state = %q/%d, want restored %q/%d", served, servedRevision, restored.SyncEpoch, restored.Revision)
 	}
 }
 
-// TestControlRestoreRejectsNonIssuedCheckpoint: /control/restore accepts only a
-// checkpoint this harness issued (a 32-hex .db name resolved inside its own
-// checkpoint dir), so a loopback control caller cannot make the raw table copy
-// in Store.Restore replace the store from an arbitrary database.
 func TestControlRestoreRejectsNonIssuedCheckpoint(t *testing.T) {
 	t.Parallel()
 	_, r := startHarness(t)
@@ -519,16 +462,8 @@ func TestControlRestoreRejectsNonIssuedCheckpoint(t *testing.T) {
 	}
 }
 
-// TestRunRejectsLooseCheckpointDir: a pre-existing, group/world-readable
-// checkpoint directory must fail run() closed rather than receive full store
-// snapshots (device credentials, pairing rows) — the path is predictable and
-// persists across runs, so MkdirAll's silent accept of an existing loose dir
-// is a credential-leak surface.
 func TestRunRejectsLooseCheckpointDir(t *testing.T) {
 	t.Parallel()
-	// The gate requires exactly 0700: group/other bits are a credential leak,
-	// and a missing owner write/execute bit would only fail closed later, at
-	// the first checkpoint write, instead of here at startup.
 	for name, mode := range map[string]os.FileMode{
 		"group-readable (0750)": 0o750,
 		"non-writable (0500)":   0o500,
@@ -547,9 +482,6 @@ func TestRunRejectsLooseCheckpointDir(t *testing.T) {
 				_ = h.Close()
 				t.Fatalf("run accepted a mode-%04o checkpoint dir, want fail-closed", mode)
 			}
-			// The rejection must happen before store.Open, so no fresh,
-			// never-paired store is left behind to strand the operator's retry
-			// behind the issue #133 topic-key gate.
 			if _, statErr := os.Stat(dbPath); !os.IsNotExist(statErr) {
 				t.Fatalf("run created the store at %s before rejecting the checkpoint dir; stat err = %v", dbPath, statErr)
 			}
@@ -557,8 +489,6 @@ func TestRunRejectsLooseCheckpointDir(t *testing.T) {
 	}
 }
 
-// TestReadinessAddressesServe: the readiness line's URLs are the served
-// listeners, and Close stops both.
 func TestReadinessAddressesServe(t *testing.T) {
 	t.Parallel()
 	h, err := run(context.Background(), config{
@@ -590,20 +520,14 @@ func TestReadinessAddressesServe(t *testing.T) {
 	}
 }
 
-// TestDecodeControlRequest exercises the shared control-boundary helper
-// directly: it is the single decode path all three POST handlers use, so
-// proving its four boundary shapes here proves them for every handler. The
-// LimitReader it replaced silently truncated over-cap bodies and accepted
-// unknown fields and trailing junk; the helper must reject them, and must
-// keep 413 (over cap) distinct from 400 (malformed).
 func TestDecodeControlRequest(t *testing.T) {
 	t.Parallel()
-	const prefix = `{"checkpoint":"` // 15 bytes; suffix `"}` is 2
+	const prefix = `{"checkpoint":"`
 	atLimit := prefix + strings.Repeat("a", maxControlBodyBytes-len(prefix)-2) + `"}`
 	if len(atLimit) != maxControlBodyBytes {
 		t.Fatalf("at-limit body is %d bytes, want exactly %d", len(atLimit), maxControlBodyBytes)
 	}
-	overLimit := prefix + strings.Repeat("a", maxControlBodyBytes-len(prefix)-2+1) + `"}` // one over
+	overLimit := prefix + strings.Repeat("a", maxControlBodyBytes-len(prefix)-2+1) + `"}`
 
 	for name, tc := range map[string]struct {
 		body       []byte
@@ -633,11 +557,6 @@ func TestDecodeControlRequest(t *testing.T) {
 	}
 }
 
-// TestControlHandlersRejectMalformedBodies proves every control POST handler
-// wires the shared helper: each rejects an unknown field and two values with
-// 400 and over-cap input with 413. The at-limit case rides a real putItem to
-// prove a large but valid body still passes the boundary end to end (200), the
-// behavior the truncating LimitReader could not guarantee.
 func TestControlHandlersRejectMalformedBodies(t *testing.T) {
 	t.Parallel()
 	_, r := startHarness(t)
@@ -658,8 +577,6 @@ func TestControlHandlersRejectMalformedBodies(t *testing.T) {
 		}
 	}
 
-	// A valid body of exactly maxControlBodyBytes must pass the boundary; a real
-	// putItem then constructs and stores the item, so acceptance shows as 200.
 	itemPrefix := `{"id":"item-atlimit","item_version":1,"reason":"`
 	atLimit := itemPrefix + strings.Repeat("a", maxControlBodyBytes-len(itemPrefix)-2) + `"}`
 	if len(atLimit) != maxControlBodyBytes {
@@ -671,16 +588,8 @@ func TestControlHandlersRejectMalformedBodies(t *testing.T) {
 	}
 }
 
-// TestRunReleasesListenersAfterStartupFailure proves the deferred rollback
-// closes resources acquired before an injected startup failure: a loose
-// checkpoint dir fails run() after both listeners bind, so the bound api
-// address must be immediately re-bindable. (TestRunRejectsLooseCheckpointDir
-// proves the complementary property that no store is created.)
-//
 //nolint:paralleltest // Serial: hands a just-freed loopback port back to run(); a parallel test's bind could take it first.
 func TestRunReleasesListenersAfterStartupFailure(t *testing.T) {
-	// Learn a free loopback address, then hand it back to run() as a fixed
-	// bind so a successful re-bind after the failure proves the release.
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("probe listen: %v", err)
@@ -691,7 +600,7 @@ func TestRunReleasesListenersAfterStartupFailure(t *testing.T) {
 	}
 
 	dbPath := filepath.Join(t.TempDir(), "signet.db")
-	if err := os.MkdirAll(dbPath+".checkpoints", 0o750); err != nil { // loose: rejected after listeners bind
+	if err := os.MkdirAll(dbPath+".checkpoints", 0o750); err != nil {
 		t.Fatalf("pre-create loose checkpoint dir: %v", err)
 	}
 	h, err := run(context.Background(), config{DBPath: dbPath, ListenAddr: addr, ControlAddr: "127.0.0.1:0"})
@@ -700,7 +609,6 @@ func TestRunReleasesListenersAfterStartupFailure(t *testing.T) {
 		t.Fatal("run accepted a loose checkpoint dir, want fail-closed")
 	}
 
-	// If the rollback left the api listener open, this re-bind fails.
 	rebound, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatalf("api listener was not released after startup failure: %v", err)

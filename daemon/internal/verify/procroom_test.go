@@ -50,16 +50,11 @@ func TestProcRoomCapturesAndBoundsOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bounded echo: %v", err)
 	}
-	// The room keeps the end of the output, where a failing command
-	// prints its diagnosis.
 	if !bytes.Equal(res.Output, []byte("rld\n")) || !res.Truncated {
 		t.Fatalf("bounded result %+v, want the last 4 bytes and Truncated", res)
 	}
 }
 
-// TestProcRoomScrubsEnvironment is the credential-leak guarantee: a
-// secret planted in the daemon's environment is invisible to the child,
-// and the child's HOME is the scratch, never the real one.
 func TestProcRoomScrubsEnvironment(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "planted-credential")
 	t.Setenv("GITHUB_TOKEN", "planted-token")
@@ -140,10 +135,6 @@ func TestProcRoomRecordsInvocations(t *testing.T) {
 	}
 }
 
-// TestProcRoomWaitDelayUnblocksHeldPipe is the refute-pass regression:
-// a command that exits while a grandchild it spawned still holds the
-// output pipe must not block Run past the wait delay, and must read as
-// a failed step, never a passed one.
 func TestProcRoomWaitDelayUnblocksHeldPipe(t *testing.T) {
 	t.Parallel()
 	r := newProcRoom(t)
@@ -161,10 +152,6 @@ func TestProcRoomWaitDelayUnblocksHeldPipe(t *testing.T) {
 	}
 }
 
-// TestProcRoomReapsDescendants is the Codex-review regression: a
-// background process the command leaves behind must not outlive the
-// step on the host; the room kills the whole process group before
-// reporting the step complete.
 func TestProcRoomReapsDescendants(t *testing.T) {
 	t.Parallel()
 	r := newProcRoom(t)
@@ -179,7 +166,6 @@ func TestProcRoomReapsDescendants(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		// Signal 0 probes existence; ESRCH means the descendant is gone.
 		if killErr := syscall.Kill(pid, 0); errors.Is(killErr, syscall.ESRCH) {
 			return
 		}
@@ -191,16 +177,6 @@ func TestProcRoomReapsDescendants(t *testing.T) {
 	}
 }
 
-// TestProcRoomCancelReportsAVanishedGroupAsDone guards a verdict
-// misclassification: os/exec treats only os.ErrProcessDone as a benign
-// Cancel result and wraps anything else as "exec: canceling Cmd: ...",
-// which Wait returns when the process exited 0. So when the step's
-// context is canceled just after its process is reaped, a raw ESRCH
-// from the group kill turns a step that passed into a room error.
-//
-// Running the command to completion and killing its group first, as
-// Run does, puts the callback in exactly that state deterministically,
-// without having to win a race.
 func TestProcRoomCancelReportsAVanishedGroupAsDone(t *testing.T) {
 	t.Parallel()
 	cmd := exec.CommandContext(context.Background(), "true")

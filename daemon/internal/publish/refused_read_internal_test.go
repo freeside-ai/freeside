@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// TestRefusedReadOnlyForListReaderRefusals proves refusedRead matches only the
-// refusal the list reader marks, not any 403: a token mint that fails with
-// 403 before the reactions read is sent must still fail the observation
-// (#2717).
 func TestRefusedReadOnlyForListReaderRefusals(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

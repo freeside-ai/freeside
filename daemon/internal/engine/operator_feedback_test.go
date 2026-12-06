@@ -270,10 +270,6 @@ func TestAnswerAndRetryRecordsSpecificationInputAndEnqueuesNextIteration(t *test
 	if recorded.Answer != answer || !reflect.DeepEqual(recorded.Question, *item.AgentQuestion) {
 		t.Fatalf("recorded answer = %#v, want answer and authenticated question", recorded)
 	}
-	// Advance the clock so the replay stamps a different answer-artifact
-	// created_at: the transition must stay idempotent against the
-	// byte-different re-put of the content-addressed artifact (#922), not
-	// conflict on it and wedge the reconcile loop.
 	*f.now = f.now.Add(time.Hour)
 	if replay, err := engine.reconcileOperatorFeedback(t.Context()); err != nil || replay != 0 {
 		t.Fatalf("replayed feedback reconciliation = %d, %v", replay, err)
@@ -366,7 +362,6 @@ func TestOperatorFeedbackInputIDsPreserveAuthenticatedRetryChain(t *testing.T) {
 	}
 	var got []domain.ArtifactID
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
-		// Delivery reads the run as the store holds it, bound to its task.
 		var err error
 		if run, err = tx.GetRun(t.Context(), runID); err != nil {
 			return err
@@ -430,10 +425,6 @@ func TestOperatorFeedbackInputIDsPreserveAuthenticatedRetryChain(t *testing.T) {
 	}
 }
 
-// openRunClosureCard admits a recommended source-issue closure for run and
-// opens its gate card at head over base, seeding the project, resolved policy,
-// and work-unit declaration the closure gate re-derives from. It returns the
-// card's item id and the proposal instance it binds.
 func openRunClosureCard(
 	t *testing.T, st *store.Store, attention *signet.Service, run domain.Run, keys []domain.PolicyKey, head, base string,
 ) (domain.ItemID, domain.ProposalInstanceID) {
@@ -554,9 +545,6 @@ func TestReturnToAgentRecordsFeedbackAndCandidatePatchForResumedWork(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Rename the task between the answer and its first delivery (#1556), and
-	// load the item through the record tier as reconcileOperatorFeedbackActions
-	// does: the delivery must not mistake the projected rename for drift.
 	renameRunTask(t, f.store, runID)
 	var concluded domain.AttentionItem
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -618,16 +606,12 @@ func TestReturnToAgentRecordsFeedbackAndCandidatePatchForResumedWork(t *testing.
 		!bytes.Equal(input.CandidatePatchBase64, patch) {
 		t.Fatalf("operator feedback input = %#v", input)
 	}
-	// The returned publication's closure card is retired in the request's
-	// transaction, so no card for the abandoned merge stays decidable (#2112).
 	retired, err := f.signet.GetAttentionItem(t.Context(), closureCard)
 	if err != nil || retired.Item.Status != domain.StatusSuperseded || retired.Item.Conclusion == nil ||
 		retired.Item.Conclusion.Reason != closureReturnedToAgentReason {
 		t.Fatalf("closure card after Return to Agent = %+v, %v; want superseded with %q",
 			retired.Item, err, closureReturnedToAgentReason)
 	}
-	// A card a later publication opens survives a replayed request: only the
-	// first acceptance retires.
 	later, err := f.signet.OpenEffectProposalItem(t.Context(), closureInstance, domain.ProspectiveMerge{
 		PublicationIdentity: domain.Digest("sha256:" + strings.Repeat("9", 64)),
 		CandidateHeadSHA:    strings.Repeat("4", 40), BaseRef: "main", BaseSHA: base,
@@ -692,10 +676,6 @@ func TestReturnToAgentRecordsFeedbackAndCandidatePatchForResumedWork(t *testing.
 	}
 }
 
-// renameRunTask gives the run's task an agent-sourced name, the rename a
-// titled specification applies, and fails the test if the rename did not
-// take: SetTaskName keeps an operator or specification name silently, and a
-// test relying on the rename would then not exercise #1556.
 func renameRunTask(t *testing.T, st *store.Store, runID domain.RunID) {
 	t.Helper()
 	want := domain.DisplayName{Text: "Renamed after the answer", Source: domain.DisplayNameSourceAgent}
@@ -717,10 +697,6 @@ func renameRunTask(t *testing.T, st *store.Store, runID domain.RunID) {
 	}
 }
 
-// TestSpecificationAnswerAfterRenameFailsClosedOnDrift pins the other side of
-// #1556: comparing record to record tolerates a task rename, but a loaded item
-// or command that no longer matches its stored record is still refused with
-// ErrParentKeyMismatch and enqueues nothing.
 func TestSpecificationAnswerAfterRenameFailsClosedOnDrift(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 4)
@@ -815,11 +791,6 @@ func TestSpecificationAnswerAfterRenameFailsClosedOnDrift(t *testing.T) {
 	}
 }
 
-// TestSpecificationAnswerSurvivesLateDeliveryReceipt: the receipt has no
-// open-item gate, so the operator can open a notification for a question
-// they have already answered. That changes the superseded item's timing and
-// must not unbind the answer, whose command expects the item at exactly its
-// own version plus one (#1946).
 func TestSpecificationAnswerSurvivesLateDeliveryReceipt(t *testing.T) {
 	t.Parallel()
 	answer := func(t *testing.T) (
@@ -851,7 +822,6 @@ func TestSpecificationAnswerSurvivesLateDeliveryReceipt(t *testing.T) {
 		return f, engine, run, question, result.Record, notifier, delivery
 	}
 
-	// The receipt lands before the engine's pass.
 	t.Run("before the pass", func(t *testing.T) {
 		f, engine, run, question, command, notifier, delivery := answer(t)
 		notifier.open(t, delivery)
@@ -871,9 +841,6 @@ func TestSpecificationAnswerSurvivesLateDeliveryReceipt(t *testing.T) {
 		}
 	})
 
-	// The receipt lands between the pass's read of the item and the
-	// transaction that consumes the answer. A mismatch there is
-	// ErrParentKeyMismatch, which ends the engine loop.
 	t.Run("between the read and the write", func(t *testing.T) {
 		_, engine, run, question, command, notifier, delivery := answer(t)
 		loaded := notifier.item(t, question.ID)
@@ -886,9 +853,6 @@ func TestSpecificationAnswerSurvivesLateDeliveryReceipt(t *testing.T) {
 		}
 	})
 
-	// The same receipt after a rename. The stored item keeps the name it
-	// was written with, and the timing write must not refresh it: a derived
-	// field changing under the answered version reads as drift.
 	t.Run("between the read and the write after a rename", func(t *testing.T) {
 		f, engine, run, question, command, notifier, delivery := answer(t)
 		renameRunTask(t, f.store, run.ID)
@@ -988,9 +952,6 @@ func TestUndeliverableSpecificationAnswerRecordsFailure(t *testing.T) {
 	}
 }
 
-// oversizedFeedbackScenario is a run driven to a concluded return-to-agent
-// command whose feedback delivery will overflow. It is the shared setup behind
-// both the oversized-parking test and the acknowledge-recovery test.
 type oversizedFeedbackScenario struct {
 	f         specificationFixture
 	engine    *Engine
@@ -1086,12 +1047,6 @@ func newOversizedFeedbackScenario(t *testing.T) oversizedFeedbackScenario {
 	}
 }
 
-// TestUndeliverableOperatorFeedbackNoticeAcceptsAcknowledge covers #1342: the
-// shared undeliverable notice created by both the retry route
-// (recordOperatorFeedbackDeliveryFailure) and the revise route
-// (recordSpecificationRevisionUndeliverable) is a system_health advisory whose
-// offered acknowledge the signet policy accepts, and the notice parks the route
-// so a second reconcile creates nothing.
 func TestUndeliverableOperatorFeedbackNoticeAcceptsAcknowledge(t *testing.T) {
 	t.Parallel()
 	t.Run("delivery-failure", func(t *testing.T) {
@@ -1131,8 +1086,6 @@ func TestUndeliverableOperatorFeedbackNoticeAcceptsAcknowledge(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Pass the superseded question and its stored answer command, exactly as
-		// the revise route (enqueueSpecificationRevisionCampaign) does on overflow.
 		var (
 			question domain.AttentionItem
 			command  domain.Command
@@ -1155,8 +1108,6 @@ func TestUndeliverableOperatorFeedbackNoticeAcceptsAcknowledge(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// The blocked-campaign fixture leaves productionPublication unwired; the
-		// real daemon always has it, and the shared notice recorder needs it.
 		f.engine.productionPublication = &productionPublicationWorkflow{
 			store: f.store, attention: f.signet, artifacts: f.blobs,
 			now: func() time.Time { return *f.now },
@@ -1175,9 +1126,6 @@ func TestUndeliverableOperatorFeedbackNoticeAcceptsAcknowledge(t *testing.T) {
 	})
 }
 
-// TestUndeliverableNoticeRefusesPreAdvisoryRow: a notice persisted as
-// execution_failure before #1342, under the same deterministic ID, is refused
-// rather than read as the current system_health advisory (#3323).
 func TestUndeliverableNoticeRefusesPreAdvisoryRow(t *testing.T) {
 	t.Parallel()
 	s := newOversizedFeedbackScenario(t)
@@ -1189,9 +1137,6 @@ func TestUndeliverableNoticeRefusesPreAdvisoryRow(t *testing.T) {
 	}
 }
 
-// seedLegacyExecutionFailureNotice writes the scenario's undeliverable notice
-// in its pre-#1342 shape: type execution_failure, offering acknowledge, with no
-// advisory posture, under the same deterministic ID the current write path uses.
 func seedLegacyExecutionFailureNotice(t *testing.T, s oversizedFeedbackScenario) {
 	t.Helper()
 	itemID := operatorFeedbackUndeliverableItemID(s.command.CommandID)
@@ -1220,10 +1165,6 @@ func seedLegacyExecutionFailureNotice(t *testing.T, s oversizedFeedbackScenario)
 	}
 }
 
-// acknowledgeUndeliverableNotice submits acknowledge against the shared
-// undeliverable notice for a command and requires the policy to accept it. It
-// does not assert the item closes: acknowledge on a system_health item records
-// the decision without a status transition (signet actionOutcome outcomeRecords).
 func acknowledgeUndeliverableNotice(t *testing.T, attention *signet.Service, commandID string) {
 	t.Helper()
 	noticeID := operatorFeedbackUndeliverableItemID(commandID)
@@ -1517,8 +1458,6 @@ func seedSpecificationQuestion(
 	if err != nil || !admitted {
 		t.Fatalf("admit specification question producer = %t, %v", admitted, err)
 	}
-	// The question stands on a completed producer, which the stage pipeline
-	// exports before it reports completed.
 	export, err := domain.NewExecutionExport(domain.ExecutionExportInput{
 		InvocationID: invocationID, AdmissionID: admission.ID,
 		ObservedBaseSHA: admission.Base.BaseSHA, HeadSHA: "cafebabe",
@@ -1675,8 +1614,6 @@ func assertImplementationFeedbackRestart(
 	}
 }
 
-// decisionsFixture is one well-formed decision list shared by the
-// agent_question fixtures.
 func decisionsFixture() []domain.Decision {
 	return []domain.Decision{{
 		Question:    "Which compatibility target applies?",
@@ -1689,9 +1626,6 @@ func decisionsFixture() []domain.Decision {
 	}}
 }
 
-// questionClaimFixture is the Question claim an agent_question item carries;
-// its provenance names the asking invocation, which is how the answer path
-// finds the source stage.
 func questionClaimFixture(invocationID domain.InvocationID) domain.AgentClaim {
 	digest, err := specificationQuestionFacts(invocationID).ComputeDigest()
 	if err != nil {
@@ -1715,9 +1649,6 @@ func specificationQuestionFacts(invocationID domain.InvocationID) *domain.AgentQ
 	}
 }
 
-// TestOfferOperatorFeedbackRetrySkipsStoppedTask: a reconcile pass adds no
-// Retry to an open operator feedback failure card whose task has a Stop, while
-// an identical card with no Stop still receives Retry.
 func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 	t.Parallel()
 	for _, stopped := range []bool{true, false} {

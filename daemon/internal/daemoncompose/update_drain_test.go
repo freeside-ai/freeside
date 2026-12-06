@@ -27,10 +27,6 @@ func newDrainTestStore(t *testing.T) (*store.Store, engine.UpdateDrain) {
 	}
 }
 
-// TestProbeUnlessDrainingStartsNoProbeWhileDraining: with no drain the probe
-// runs and counts until it ends; while draining the pass gets a nil probe,
-// which reports earlier marks rather than an empty observation, and nothing
-// counts.
 func TestProbeUnlessDrainingStartsNoProbeWhileDraining(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -67,8 +63,6 @@ func TestProbeUnlessDrainingStartsNoProbeWhileDraining(t *testing.T) {
 	}
 }
 
-// TestProbeUnlessDrainingStartsNoProbeWhilePaused: an execution pause, like
-// a drain, gives the pass a nil probe and counts nothing.
 func TestProbeUnlessDrainingStartsNoProbeWhilePaused(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -96,7 +90,6 @@ func TestProbeUnlessDrainingStartsNoProbeWhilePaused(t *testing.T) {
 	}
 }
 
-// signalWriter closes seen when a log line contains want.
 type signalWriter struct {
 	want string
 	seen chan struct{}
@@ -110,10 +103,6 @@ func (w *signalWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// TestModelDiscoveryWaitsOutAnUpdateDrain: discovery runs once per start, so
-// under a drain it waits rather than skip, starts its probe once the drain
-// lifts, and gives up when its context ends. Its first wait settles the
-// dispatch hold, since the drain holds launches too (#3447).
 func TestModelDiscoveryWaitsOutAnUpdateDrain(t *testing.T) {
 	t.Parallel()
 	st, drain := newDrainTestStore(t)

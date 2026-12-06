@@ -12,10 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// storeConformanceRecorder adapts the store's internal write boundary to
-// ward.ConformanceRecorder: the wiring the #303/#237 suite runner will use.
-// Ward cannot import the store, so this adapter is the composition seam, and
-// this test proves the two halves fit.
 type storeConformanceRecorder struct{ st *store.Store }
 
 var _ ward.ConformanceRecorder = storeConformanceRecorder{}
@@ -29,9 +25,6 @@ func (r storeConformanceRecorder) RecordBackendConformance(
 	})
 }
 
-// TestStoreBackedConformanceRecorder round-trips a record through the
-// adapter: what ward's Full pass hands the recorder is what the store's
-// admission gate later reconstructs, generation stamped by the append.
 func TestStoreBackedConformanceRecorder(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

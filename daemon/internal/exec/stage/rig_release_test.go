@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// requireReleasedRuns fails unless the gate was asked to release exactly
-// want, in any order and across any number of calls.
 func requireReleasedRuns(t *testing.T, gate *stubGate, want ...string) {
 	t.Helper()
 	got := gate.released()
@@ -27,9 +25,6 @@ func requireReleasedRuns(t *testing.T, gate *stubGate, want ...string) {
 	}
 }
 
-// A start that returns after the pre-job hook bound the handoff namespace
-// releases it unless a seeding intent may exist, which recovery would resume
-// without running the hook again.
 func TestStartReleasesHandoffNamesUnlessASeedingIntentMayExist(t *testing.T) {
 	t.Parallel()
 	loadErr := errors.New("fixture: input load failed")
@@ -48,8 +43,6 @@ func TestStartReleasesHandoffNamesUnlessASeedingIntentMayExist(t *testing.T) {
 			release: true,
 		},
 		{
-			// An invalid adopted registry set is a refusal the start commits
-			// as a terminal intent, which recovery never resumes.
 			name: "terminal intent saved",
 			arrange: func(t *testing.T, d *Driver, spec *exec.StartSpec) exec.StageInputLoader {
 				d.adoptedHosts = func(context.Context, int64) ([]string, error) { return []string{"PyPI.org"}, nil }
@@ -61,10 +54,6 @@ func TestStartReleasesHandoffNamesUnlessASeedingIntentMayExist(t *testing.T) {
 		{
 			name: "seeding save fails",
 			arrange: func(t *testing.T, d *Driver, spec *exec.StartSpec) exec.StageInputLoader {
-				// A failed atomic write may still land the file, so a directory
-				// at the intent path stands in for any failed seeding save. The
-				// loader runs after the duplicate-start read, which the
-				// directory would otherwise fail.
 				inputs := stageInputs(t, spec)
 				return func(context.Context) (exec.StageInputs, error) {
 					return inputs, os.Mkdir(d.intentPath(testRunIDFor(testInvoke)), 0o700)
@@ -99,10 +88,6 @@ func TestStartReleasesHandoffNamesUnlessASeedingIntentMayExist(t *testing.T) {
 	}
 }
 
-// The pipeline releases its run's names once its intent is terminal and keeps
-// them while a failed terminal write is retained, until a retry commits it.
-// A refused seed is a pipeline failure that ends before ward ever opens a
-// journal record, so no close of ward's releases these names.
 func TestPipelineReleasesHandoffNamesOnceTerminal(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -142,7 +127,6 @@ func TestPipelineReleasesHandoffNamesOnceTerminal(t *testing.T) {
 			waitPipelineExited(t, d, testInvoke)
 			requireReleasedRuns(t, gate)
 			restore()
-			// Collect retries the retained write; its commit releases.
 			if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusFailed {
 				t.Fatalf("Collect = %+v, %v; want failed", result, err)
 			}
@@ -151,8 +135,6 @@ func TestPipelineReleasesHandoffNamesOnceTerminal(t *testing.T) {
 	}
 }
 
-// waitPipelineExited waits for a session whose terminal write is retained,
-// so it stays registered after its pipeline returns.
 func waitPipelineExited(t *testing.T, d *Driver, id domain.InvocationID) {
 	t.Helper()
 	d.mu.Lock()
@@ -164,9 +146,6 @@ func waitPipelineExited(t *testing.T, d *Driver, id domain.InvocationID) {
 	<-sess.done
 }
 
-// A Cancel that commits before ward opened a journal record releases the
-// run's names; one that finds the handoff started leaves its disposition, and
-// the names, to ward.
 func TestPreJournalCancellationReleasesHandoffNamesOnceCommitted(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -196,9 +175,6 @@ func TestPreJournalCancellationReleasesHandoffNamesOnceCommitted(t *testing.T) {
 	}
 }
 
-// Startup reconcile releases every terminal intent's names in one call, which
-// covers a crash between a close or terminal commit and its release, and
-// leaves a preterminal intent's names to its own recovery.
 func TestReconcileReleasesTerminalIntentsInOneCall(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -225,7 +201,6 @@ func TestReconcileReleasesTerminalIntentsInOneCall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A running handoff whose ward recovery fails stays held.
 	orphanInvocation(t, d, running, phaseRunning, nil, specFor(running))
 
 	report, err := d.Reconcile(ctx, nil)
@@ -238,9 +213,6 @@ func TestReconcileReleasesTerminalIntentsInOneCall(t *testing.T) {
 	requireReleasedRuns(t, gate, testRunIDFor(committed), testRunIDFor(lost))
 }
 
-// Recovery of an intent copy read before a Cancel made the intent terminal
-// leaves the terminal record alone and starts no handoff, so a terminal
-// release stays final.
 func TestReconcileIntentSkipsACopyThatBecameTerminal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

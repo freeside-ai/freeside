@@ -123,8 +123,6 @@ func TestParsePortsRefusesAnythingButFourCanonicalPorts(t *testing.T) {
 	}
 }
 
-// TestHostPortHoldersFindsWhatHoldsAPort holds a port over TCP, then UDP,
-// and checks the kernel-backed check names it.
 func TestHostPortHoldersFindsWhatHoldsAPort(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -164,8 +162,6 @@ func TestHostPortHoldersFindsAWildcardListenerThroughLoopback(t *testing.T) {
 	}
 }
 
-// TestHostPortHoldersFindsNoHolderOnAFreePort: a free port has no holder.
-//
 //nolint:paralleltest // Serial: freePorts closes its listener before the check, so a parallel test could bind the port in between and read as its holder (#3451).
 func TestHostPortHoldersFindsNoHolderOnAFreePort(t *testing.T) {
 	free := freePorts(t, 1)[0]
@@ -174,12 +170,6 @@ func TestHostPortHoldersFindsNoHolderOnAFreePort(t *testing.T) {
 	}
 }
 
-// TestHostPortHoldersIgnoresTimeWait: a connection whose reserved-port end
-// closed first sits in TIME_WAIT on that port after its listener is gone,
-// as a finished job's can, and does not hold the port for the next job.
-// Here the test owns the TIME_WAIT; the slot-owned case, where a bind probe
-// would be refused, is the room's live suite.
-//
 //nolint:paralleltest // Serial: once its listener closes, the port is free for a parallel test to listen on, which would read as a holder.
 func TestHostPortHoldersIgnoresTimeWait(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -196,7 +186,7 @@ func TestHostPortHoldersIgnoresTimeWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ln.Close()
-	_ = server.Close() // the listening end closes first and keeps TIME_WAIT
+	_ = server.Close()
 	_, _ = client.Read(make([]byte, 1))
 	_ = client.Close()
 	if holders, err := hostPortHolders(t.Context(), port); err != nil || len(holders) != 0 {
@@ -229,9 +219,6 @@ func TestCheckReservedPortsFree(t *testing.T) {
 	}
 }
 
-// TestRunRefusesABusyReservedPortAndReleasesTheSlot: a host listener on a
-// reserved port refuses the job before prepare, and the slot stays usable,
-// since a host listener is not a broken confinement.
 func TestRunRefusesABusyReservedPortAndReleasesTheSlot(t *testing.T) {
 	t.Parallel()
 	fake := newFakeLauncher()
@@ -278,8 +265,6 @@ func TestForeignPortIsAnotherSlotsOrBelowTheSet(t *testing.T) {
 	}
 }
 
-// TestFullRefusesABusyReservedPort: the pass does not run on a host where
-// something holds a slot's reserved port, and records no pass.
 func TestFullRefusesABusyReservedPort(t *testing.T) {
 	t.Parallel()
 	fake := newFakeLauncher()
@@ -301,9 +286,6 @@ func TestFullRefusesABusyReservedPort(t *testing.T) {
 	}
 }
 
-// TestFullFailsAReservedPortTheDaemonCannotUse: a reserved port the daemon
-// user cannot bind and reach fails the pass, as any positive control does,
-// since a slot's success there would then prove nothing.
 func TestFullFailsAReservedPortTheDaemonCannotUse(t *testing.T) {
 	t.Parallel()
 	fake := newFakeLauncher()
@@ -325,8 +307,6 @@ func TestFullFailsAReservedPortTheDaemonCannotUse(t *testing.T) {
 	}
 }
 
-// TestHelperSelectPorts runs slot-run's select_ports on ports.conf lines:
-// it takes exactly four ports from 1024 to 65535 and refuses anything else.
 func TestHelperSelectPorts(t *testing.T) {
 	t.Parallel()
 	script := string(helperScript)

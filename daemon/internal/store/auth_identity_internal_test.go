@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestLeaseRowRequiresItsIdentity pins the foreign key: a lease row for an
-// identity that does not exist is unrepresentable, so a forged row cannot
-// invent the identity it claims to guard.
 func TestLeaseRowRequiresItsIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -27,10 +24,6 @@ func TestLeaseRowRequiresItsIdentity(t *testing.T) {
 	}
 }
 
-// TestAuthIdentityFieldsCrossChecked pins that every declared field is
-// authenticated on reconstruction. The identity carries no content address, so
-// a column is what stops a partially edited row reading back as a larger
-// parallelism limit than anyone measured.
 func TestAuthIdentityFieldsCrossChecked(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -43,8 +36,6 @@ func TestAuthIdentityFieldsCrossChecked(t *testing.T) {
 			`UPDATE auth_identities SET body = json_set(body, '$.identity.interim.refresh_strategy', 'refresh_external') WHERE id = 'auth-1'`,
 		},
 		{
-			// recorded_at orders revisions, so moving it is how a superseded
-			// declaration would come back; it is authenticated like the rest.
 			"revision instant moved backward in the body alone",
 			`UPDATE auth_identities SET body = json_set(body, '$.recorded_at', '2020-01-01T00:00:00Z') WHERE id = 'auth-1'`,
 		},
@@ -83,11 +74,6 @@ func TestAuthIdentityFieldsCrossChecked(t *testing.T) {
 	}
 }
 
-// TestAuthIdentityProviderRowsDecode pins that AuthProvider's member values
-// are the strings rows already store: a row in the shape RecordAuthIdentity
-// writes, inserted by hand rather than through the typed encoder, reads back
-// for every member. A provider outside the enum fails as an invalid stored
-// row instead of reaching admission.
 func TestAuthIdentityProviderRowsDecode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

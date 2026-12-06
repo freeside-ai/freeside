@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// roundDiffMetrics builds the metrics adjudicationReviewRecord's commits call
-// for: every record is bound to "base" and round N's head is "head-N".
 func roundDiffMetrics(round int) domain.ReviewRoundDiffMetrics {
 	head := "head-" + strconv.Itoa(round)
 	cumulative := domain.DiffStats{
@@ -36,9 +34,6 @@ func roundDiffMetrics(round int) domain.ReviewRoundDiffMetrics {
 	}
 }
 
-// seedDiffMetricsRun opens a store with one run and the given clean review
-// rounds. withMetrics names the rounds whose metrics are written as the round
-// is recorded, the only order the accessor allows.
 func seedDiffMetricsRun(
 	t *testing.T, path string, runID domain.RunID, rounds int, withMetrics ...int,
 ) *store.Store {
@@ -84,8 +79,6 @@ func TestReviewRoundDiffMetricsRoundTripAndReplay(t *testing.T) {
 	st := seedDiffMetricsRun(t, filepath.Join(t.TempDir(), "store.db"), runID, 2, 1, 2)
 	defer func() { _ = st.Close() }()
 
-	// A byte-identical replay converges, even for a round that now has a
-	// successor.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutReviewRoundDiffMetrics(ctx, runID, 1, roundDiffMetrics(1))
 	}); err != nil {
@@ -122,8 +115,6 @@ func TestReviewRoundDiffMetricsRoundTripAndReplay(t *testing.T) {
 	}
 }
 
-// TestReviewRoundDiffMetricsBindingFailures proves a write is refused unless
-// the round exists and both pairs name the review records' own commits.
 func TestReviewRoundDiffMetricsBindingFailures(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -189,9 +180,6 @@ func TestReviewRoundDiffMetricsImmutableConflict(t *testing.T) {
 	}
 }
 
-// TestReviewRoundDiffMetricsRefusesBackfill proves the never-backfilled rule:
-// a round that already has a successor cannot gain metrics, because an item
-// may already carry that round's history without them.
 func TestReviewRoundDiffMetricsRefusesBackfill(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -205,7 +193,6 @@ func TestReviewRoundDiffMetricsRefusesBackfill(t *testing.T) {
 	if !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("backfill of a superseded round = %v, want ErrImmutableConflict", err)
 	}
-	// The latest round has no successor and is still writable.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutReviewRoundDiffMetrics(ctx, runID, 2, roundDiffMetrics(2))
 	}); err != nil {
@@ -213,9 +200,6 @@ func TestReviewRoundDiffMetricsRefusesBackfill(t *testing.T) {
 	}
 }
 
-// TestReviewRoundDiffMetricsRefusesBackfillPastAFailedRound proves a failed
-// round counts as a successor: failures take the run's round numbers, so the
-// run has moved past the round even though no later record exists.
 func TestReviewRoundDiffMetricsRefusesBackfillPastAFailedRound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -241,9 +225,6 @@ func TestReviewRoundDiffMetricsRefusesBackfillPastAFailedRound(t *testing.T) {
 	}
 }
 
-// TestDeriveReviewYieldHistoryRechecksDiffMetrics proves the derivation does
-// not trust its metrics argument: it runs the same record check as the
-// accessor, so a caller that skips the accessor gains nothing.
 func TestDeriveReviewYieldHistoryRechecksDiffMetrics(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -287,7 +268,6 @@ func TestDeriveReviewYieldHistoryRechecksDiffMetrics(t *testing.T) {
 	if !errors.Is(err, domain.ErrReviewYieldHistoryInconsistent) {
 		t.Fatalf("metrics for an absent round = %v, want ErrReviewYieldHistoryInconsistent", err)
 	}
-	// Round 1's metrics presented as round 2's name the wrong commits.
 	_, err = store.DeriveReviewYieldHistory(records, nil, findings,
 		map[int]domain.ReviewRoundDiffMetrics{2: roundDiffMetrics(1)}, nil)
 	if !errors.Is(err, domain.ErrParentKeyMismatch) {
@@ -295,8 +275,6 @@ func TestDeriveReviewYieldHistoryRechecksDiffMetrics(t *testing.T) {
 	}
 }
 
-// TestReviewRoundDiffMetricsReadsFailClosed proves every read re-runs the
-// write-time checks: no copied column and no stored commit name is trusted.
 func TestReviewRoundDiffMetricsReadsFailClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -338,8 +316,6 @@ SET round = 3 WHERE run_id = ? AND round = 2`, runID); err != nil {
 			t.Parallel()
 			path := filepath.Join(t.TempDir(), "store.db")
 			runID := domain.RunID("run-metrics-tamper")
-			// Round 3 exists without metrics so a moved round key still
-			// satisfies the foreign key and reaches reconstruction.
 			st := seedDiffMetricsRun(t, path, runID, 3, 1, 2)
 			if err := st.Close(); err != nil {
 				t.Fatal(err)
@@ -372,9 +348,6 @@ SET round = 3 WHERE run_id = ? AND round = 2`, runID); err != nil {
 	}
 }
 
-// TestReviewYieldHistoryCarriesRecordedDiffMetrics proves the derived history
-// carries each recorded round's metrics, shows an unrecorded round as a gap,
-// and at a decision excludes metrics from later rounds.
 func TestReviewYieldHistoryCarriesRecordedDiffMetrics(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

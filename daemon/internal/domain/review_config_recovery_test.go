@@ -171,16 +171,12 @@ func TestReviewConfigurationOnlySupersession(t *testing.T) {
 	if ok, err := domain.ReviewConfigurationOnlySupersession(superseded, reviewOnly); err != nil || !ok {
 		t.Fatalf("review-config-only supersession = %v, %v; want true", ok, err)
 	}
-	// A restored configuration re-adopts the pinned revision itself.
 	if ok, err := domain.ReviewConfigurationOnlySupersession(superseded, identical); err != nil || !ok {
 		t.Fatalf("identical-profile supersession = %v, %v; want true", ok, err)
 	}
 	if ok, err := domain.ReviewConfigurationOnlySupersession(superseded, widened); err != nil || ok {
 		t.Fatalf("trust-widening supersession = %v, %v; want false", ok, err)
 	}
-	// Admitting an external reviewer is a trust change, never a
-	// review-configuration-only one: the allowlist is in the digest the
-	// overlay recomputes.
 	admitting := testTrustProfileWithReviewConfig(t, "sha256:config-new",
 		func(in *domain.AutomationTrustProfileInput) {
 			in.ExternalReviewers = []domain.ExternalReviewer{{
@@ -192,8 +188,6 @@ func TestReviewConfigurationOnlySupersession(t *testing.T) {
 		t.Fatalf("reviewer-admitting supersession = %v, %v; want false", ok, err)
 	}
 
-	// A tampered body cannot pass under its stale digest: the comparison
-	// re-validates both content addresses before deciding by overlay.
 	tampered := reviewOnly
 	tampered.PRGitHubTokenPermissions = domain.TokenPermissionsReadWrite
 	if _, err := domain.ReviewConfigurationOnlySupersession(superseded, tampered); err == nil {

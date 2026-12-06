@@ -122,8 +122,6 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 			t.Fatalf("invalid persisted request %q = %v, want ErrCodexReviewRequestRejected", body, err)
 		}
 	}
-	// A request in a shape a daemon before the current authorities wrote is
-	// rejected like any damaged row.
 	requestBody, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
@@ -134,8 +132,6 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 		"an invalid admission": func(fields map[string]json.RawMessage) {
 			fields["admission"] = json.RawMessage(`{"invocation_id":"review-run-1"}`)
 		},
-		// A request stored before #2660 names the prospective merge it
-		// reviewed; it never reads as a request for the head alone.
 		"an evaluated commit": func(fields map[string]json.RawMessage) {
 			fields["evaluated_sha"] = json.RawMessage(`"` + strings.Repeat("e", 40) + `"`)
 		},
@@ -348,9 +344,6 @@ func TestCodexReviewJournalRejectsRewrittenOutcomeAuthority(t *testing.T) {
 		}
 		outcome := ward.CodexReviewSourceOutcome{
 			InvocationID: domain.InvocationID(id), Result: &result, CollectionEvidence: collectionEvidence,
-			// #1182: a result outcome retains the raw collection; wardstore's shape
-			// gate accepts any bounds-valid collection (the provider-aware evidence
-			// recompute lives in the ward domain layer).
 			Collection: &ward.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
 		}
 		if err := adapters.Journal.PutCodexReviewOutcome(ctx, id, outcome); err != nil {

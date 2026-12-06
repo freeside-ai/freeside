@@ -1,14 +1,5 @@
 package ward
 
-// Opt-in proof of the live transcript read's exec route against the
-// reference runtime (Apple container 1.1.0), following live_test.go:
-//
-//	FREESIDE_WARD_LIVE_TEST=1 go test ./internal/ward -run TestLiveTranscriptRead -v
-//
-// FREESIDE_WARD_LIVE_READ_IMAGE runs it against another image, such as the
-// Claude agent image, whose coreutils the read meets in production; the
-// default is the pinned alpine image (BusyBox). Not run in CI.
-
 import (
 	"bytes"
 	"context"
@@ -26,8 +17,6 @@ func liveReadImage() string {
 	return liveImage
 }
 
-// liveReadContainer creates and starts a networkless container running
-// command as root, and removes it at cleanup.
 func liveReadContainer(t *testing.T, rt *CLIRuntime, name, command string) {
 	t.Helper()
 	ctx := context.Background()
@@ -48,8 +37,6 @@ func liveReadContainer(t *testing.T, rt *CLIRuntime, name, command string) {
 	}
 }
 
-// liveTranscriptWriterCommand makes the launch directory as the launcher
-// does and appends one record every 200ms, exiting promptly on TERM.
 func liveTranscriptWriterCommand() string {
 	dir := "/var/lib/freeside-launch"
 	return "trap 'exit 0' TERM; mkdir -p " + dir + "; chown 0:0 " + dir + "; chmod 0700 " + dir +
@@ -66,11 +53,6 @@ func timeStop(t *testing.T, rt *CLIRuntime, name string) time.Duration {
 	return time.Since(started)
 }
 
-// TestLiveTranscriptReadExec proves, on real VMs, that the read returns
-// complete records from the daemon's offset and records appended after an
-// earlier read, refuses a symbolic link at the transcript path, and reads a
-// missing transcript as empty.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime
 func TestLiveTranscriptReadExec(t *testing.T) {
 	bin := requireLiveContainer(t)
@@ -117,11 +99,6 @@ func TestLiveTranscriptReadExec(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptReadDoesNotHoldStop proves an exec process in flight
-// when the container stops neither delays the stop beyond a baseline stop
-// of the same container nor outlives it: the exec call returns promptly
-// once the container stops, instead of running to its own end.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime
 func TestLiveTranscriptReadDoesNotHoldStop(t *testing.T) {
 	bin := requireLiveContainer(t)
@@ -136,8 +113,6 @@ func TestLiveTranscriptReadDoesNotHoldStop(t *testing.T) {
 	watched := fmt.Sprintf("%sliveread-%d-watched", conformanceObjectPrefix, stamp)
 	liveReadContainer(t, rt, watched, liveTranscriptWriterCommand())
 	time.Sleep(2 * time.Second)
-	// A read wedged inside the guest: the fixed read never runs this long,
-	// so this stands in for the worst case, a read still running at stop.
 	const wedge = 60 * time.Second
 	type result struct {
 		err      error

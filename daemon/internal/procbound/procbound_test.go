@@ -13,10 +13,6 @@ import (
 	"time"
 )
 
-// TestRunReturnsWhileDescendantHoldsPipe is the bug this package exists
-// for: the command exits, a background descendant it left behind still
-// holds the inherited stdout pipe, and os/exec's copier keeps Wait
-// blocked on the pipe rather than on the process.
 func TestRunReturnsWhileDescendantHoldsPipe(t *testing.T) {
 	var out strings.Builder
 	cmd := exec.CommandContext(context.Background(), "sh", "-c", "sleep 30 & echo done")
@@ -36,9 +32,6 @@ func TestRunReturnsWhileDescendantHoldsPipe(t *testing.T) {
 	}
 }
 
-// TestRunReapsDescendant pins the half WaitDelay does not do: unblocking
-// the parent leaves the descendant running on the host, so Run kills the
-// process group once the command is done.
 func TestRunReapsDescendant(t *testing.T) {
 	var out strings.Builder
 	cmd := exec.CommandContext(context.Background(), "sh", "-c", "sleep 30 & echo $!")
@@ -49,8 +42,6 @@ func TestRunReapsDescendant(t *testing.T) {
 	requireExited(t, parsePID(t, out.String()))
 }
 
-// TestRunLeavesACleanCommandAlone guards the other direction: binding a
-// command must not turn an ordinary successful invocation into a failure.
 func TestRunLeavesACleanCommandAlone(t *testing.T) {
 	var out strings.Builder
 	cmd := exec.CommandContext(context.Background(), "sh", "-c", "echo done")
@@ -63,15 +54,6 @@ func TestRunLeavesACleanCommandAlone(t *testing.T) {
 	}
 }
 
-// TestCancelReportsAVanishedGroupAsDone guards a misclassification, not a
-// hang: os/exec treats only os.ErrProcessDone as a benign Cancel result and
-// wraps anything else as "exec: canceling Cmd: ...", which Wait then
-// returns. So when cancellation races a command's own exit — a daemon
-// shutdown arriving just as a git call finishes — a raw ESRCH from the
-// group kill would report the successful call as failed.
-//
-// Reaping the command first puts Cancel in exactly that state
-// deterministically, without having to win a race.
 func TestCancelReportsAVanishedGroupAsDone(t *testing.T) {
 	cmd := exec.CommandContext(context.Background(), "sh", "-c", "exit 0")
 	var out strings.Builder
@@ -80,8 +62,6 @@ func TestCancelReportsAVanishedGroupAsDone(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// Run has reaped the process and Reap has killed the group, so the
-	// group the callback names no longer exists.
 	err := cmd.Cancel()
 	if errors.Is(err, syscall.ESRCH) {
 		t.Fatal("Cancel returned a raw ESRCH; os/exec turns that into " +
@@ -92,11 +72,6 @@ func TestCancelReportsAVanishedGroupAsDone(t *testing.T) {
 	}
 }
 
-// TestBindCancelKillsTheDescendantHoldingThePipe covers the callers that
-// drive the process themselves through StdoutPipe: their read blocks
-// before Wait is ever called, so WaitDelay's timer has not started and
-// only the process-group kill can unblock them. The delay here is long
-// enough that a pipe closed by WaitDelay expiry would fail the deadline.
 func TestBindCancelKillsTheDescendantHoldingThePipe(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -115,8 +90,6 @@ func TestBindCancelKillsTheDescendantHoldingThePipe(t *testing.T) {
 		b, _ := io.ReadAll(stdout)
 		read <- b
 	}()
-	// The descendant holds the write end, so the read cannot reach EOF
-	// until cancellation kills the whole group.
 	select {
 	case b := <-read:
 		t.Fatalf("read returned %q before cancellation; the descendant did not hold the pipe", b)
@@ -144,8 +117,6 @@ func parsePID(t *testing.T, out string) int {
 	return pid
 }
 
-// requireExited polls with signal 0, which probes existence without
-// delivering anything; ESRCH means the descendant is gone.
 func requireExited(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

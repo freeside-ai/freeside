@@ -10,13 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// The permanent fakes must re-deliver a committed result value-identically on
-// every Collect/Poll (§5.3, issue #35). A result's slice-backed fields would
-// alias the fake's committed snapshot without cloning, so a caller mutating a
-// delivered slice, or mutating the slice it scripted, would change what the
-// fake later hands back. These tests pin both mutation vectors for each
-// interface.
-
 func driveStageToResult(t *testing.T, d *fake.StageDriver, id domain.InvocationID) exec.StageResult {
 	t.Helper()
 	if err := d.Start(t.Context(), id, exec.StartSpec{RunID: "run-1", StageID: "stage-1"}); err != nil {
@@ -30,9 +23,6 @@ func driveStageToResult(t *testing.T, d *fake.StageDriver, id domain.InvocationI
 	return r
 }
 
-// TestStageDeliveredResultIsImmutable mutates the first delivered result and
-// proves the next delivery is unchanged: the committed snapshot does not alias
-// what Collect handed out.
 func TestStageDeliveredResultIsImmutable(t *testing.T) {
 	d := fake.NewStageDriver()
 	d.Script("inv-1", fake.StageScript{
@@ -58,9 +48,6 @@ func TestStageDeliveredResultIsImmutable(t *testing.T) {
 	}
 }
 
-// TestStageScriptInputIsImmutable mutates the caller's artifact slice after
-// scripting and proves the delivered result reflects the value scripted, not
-// the later mutation: the stored script does not alias the caller's slice.
 func TestStageScriptInputIsImmutable(t *testing.T) {
 	d := fake.NewStageDriver()
 	artifacts := []domain.Digest{"sha256:a", "sha256:b"}
@@ -103,8 +90,6 @@ func driveReviewToResult(t *testing.T, s *fake.ReviewSource, id domain.Invocatio
 	return result
 }
 
-// TestReviewDeliveredResultIsImmutable mutates the first polled result and
-// proves the next poll is unchanged.
 func TestReviewDeliveredResultIsImmutable(t *testing.T) {
 	s := fake.NewReviewSource()
 	s.Script("inv-1", fake.ReviewScript{
@@ -114,8 +99,6 @@ func TestReviewDeliveredResultIsImmutable(t *testing.T) {
 
 	first := driveReviewToResult(t, s, "inv-1")
 	first.Findings[0].Message = "TAMPERED"
-	// The location is a *FindingLocation, so a shallow redelivery would let this
-	// mutation reach the committed snapshot; cloneReviewResult deep-copies it.
 	first.Findings[0].Location.StartLine = 9999
 
 	second, err := s.Poll(t.Context(), "inv-1")
@@ -127,8 +110,6 @@ func TestReviewDeliveredResultIsImmutable(t *testing.T) {
 	}
 }
 
-// TestReviewScriptInputIsImmutable mutates the caller's findings slice after
-// scripting and proves the delivered result reflects the scripted findings.
 func TestReviewScriptInputIsImmutable(t *testing.T) {
 	s := fake.NewReviewSource()
 	findings := reviewFindings()

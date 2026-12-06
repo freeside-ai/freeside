@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The declaration gate's refusals. The suite's own tests (suite_test.go)
-// drive it end to end; these pin the generation guard itself.
-
 func declares(b *Backend) bool {
 	return slices.Equal(b.Capabilities().Snapshot(), domain.NewCapabilitySnapshot(domain.CordonedCapabilities()...))
 }

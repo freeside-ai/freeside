@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// wantSimulatorInUse fails t unless err is placement's refusal of a
-// Simulator launch while other runs hold busy, outside the cordoned launch
-// order. The launch was offered on no other host, so each one reads
-// unreachable.
 func wantSimulatorInUse(t *testing.T, st *Store, err error, when string, busy domain.ExecutionHostID) {
 	t.Helper()
 	if !errors.Is(err, ErrUncordonedUnplaced) {
@@ -37,11 +33,6 @@ func wantSimulatorInUse(t *testing.T, st *Store, err error, when string, busy do
 	wantCordonedCapRefusal(t, err, when, want)
 }
 
-// TestOneSimulatorRunPerHost: while a Simulator run holds a host, each
-// Simulator class is refused there, and nothing else is: a cordoned launch,
-// a desktop-control launch on the same host, a Simulator launch on another
-// host, and the run's own admission again. The run holds its host until its
-// outcome is recorded, whatever its process did.
 func TestOneSimulatorRunPerHost(t *testing.T) {
 	t.Parallel()
 	names := []string{"1-first", "2-second", "3-both", "4-cordoned", "5-desktop", "6-elsewhere"}
@@ -67,8 +58,6 @@ func TestOneSimulatorRunPerHost(t *testing.T) {
 			t.Fatalf("%s beside the Simulator run: %v", when, err)
 		}
 	}
-	// The write's own gate refuses a placement that let it through, and not
-	// the run that holds the host.
 	if err := st.Write(t.Context(), func(tx *WriteTx) error {
 		run, err := tx.GetRun(context.Background(), second.RunID)
 		if err != nil {
@@ -99,10 +88,6 @@ func TestOneSimulatorRunPerHost(t *testing.T) {
 	}
 }
 
-// TestSimulatorLaunchIsPlacedOffAHeldHost: placement passes over the host
-// whose Simulator another run holds, even while it runs fewer launches, and
-// holds the launch once each is held. A running launch placed again keeps
-// its host.
 func TestSimulatorLaunchIsPlacedOffAHeldHost(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-first", "2-cordoned", "3-cordoned", "4-second", "5-third")
@@ -146,8 +131,6 @@ func TestSimulatorLaunchIsPlacedOffAHeldHost(t *testing.T) {
 	}
 }
 
-// TestTwoSimulatorAdmissionsHaveOneWinner: of two Simulator launches
-// admitted on one host at once, the write admits exactly one.
 func TestTwoSimulatorAdmissionsHaveOneWinner(t *testing.T) {
 	t.Parallel()
 	names := []string{"1-a", "2-b"}
@@ -169,9 +152,6 @@ func TestTwoSimulatorAdmissionsHaveOneWinner(t *testing.T) {
 	wantSimulatorInUse(t, st, loser, "the later of two at once", "studio")
 }
 
-// TestUnstartedSimulatorLaunchKeepsItsHost: a launch whose refused start
-// released its dispatch reservation starts later under the admission it has,
-// with no second admitting write, so it holds its host until it ends.
 func TestUnstartedSimulatorLaunchKeepsItsHost(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-first", "2-second")

@@ -50,8 +50,6 @@ func recommendedCommand(t *testing.T, id string, itemID domain.ItemID, action, r
 	return stamped
 }
 
-// surface builds a valid DecisionActionSurface offering actions (which must be
-// sorted and deduplicated) for a device.
 func surface(t *testing.T, deviceID domain.DeviceID, itemID domain.ItemID, actions []domain.Action) domain.DecisionActionSurface {
 	t.Helper()
 	s := domain.DecisionActionSurface{
@@ -90,17 +88,13 @@ func TestOpenToDecisionMedian(t *testing.T) {
 
 func TestReversalRate(t *testing.T) {
 	t.Parallel()
-	// Both approved items are instrumented (card_opened), so they enter the
-	// denominator.
 	events := []domain.ComprehensionEvent{
 		event(t, "o1", "item-a", domain.ComprehensionCardOpened, base),
 		event(t, "o2", "item-b", domain.ComprehensionCardOpened, base),
 	}
 	decided := []comprehension.DecidedCommand{
-		// run-1: an approval reversed by a later stop.
 		{Command: command(t, "c1", "item-a", domain.ActionApprove), DecidedAt: base, SubjectRunID: "run-1"},
 		{Command: command(t, "c2", "item-a2", domain.ActionStop), DecidedAt: base.Add(time.Minute), SubjectRunID: "run-1"},
-		// run-2: an approval never returned.
 		{Command: command(t, "c3", "item-b", domain.ActionApprove), DecidedAt: base, SubjectRunID: "run-2"},
 	}
 	got := comprehension.Compute(events, nil, decided, nil).Reversal
@@ -109,19 +103,14 @@ func TestReversalRate(t *testing.T) {
 	}
 }
 
-// TestReversalExcludesUninstrumentedApprovals: an approval on an item with no
-// card_opened event is pre-instrumentation history and must not enter the
-// approval denominator.
 func TestReversalExcludesUninstrumentedApprovals(t *testing.T) {
 	t.Parallel()
 	events := []domain.ComprehensionEvent{
 		event(t, "o1", "item-a", domain.ComprehensionCardOpened, base),
 	}
 	decided := []comprehension.DecidedCommand{
-		// Instrumented approval, reversed by a later stop: counts.
 		{Command: command(t, "c1", "item-a", domain.ActionApprove), DecidedAt: base, SubjectRunID: "run-1"},
 		{Command: command(t, "c2", "item-a2", domain.ActionStop), DecidedAt: base.Add(time.Minute), SubjectRunID: "run-1"},
-		// Uninstrumented approval (no card_opened): excluded.
 		{Command: command(t, "c3", "item-b", domain.ActionApprove), DecidedAt: base, SubjectRunID: "run-2"},
 	}
 	got := comprehension.Compute(events, nil, decided, nil).Reversal
@@ -132,8 +121,6 @@ func TestReversalExcludesUninstrumentedApprovals(t *testing.T) {
 
 func TestDrillDownRate(t *testing.T) {
 	t.Parallel()
-	// Both decided items are instrumented (card_opened); item-a also drilled
-	// down before deciding.
 	events := []domain.ComprehensionEvent{
 		event(t, "o1", "item-a", domain.ComprehensionCardOpened, base),
 		event(t, "o2", "item-b", domain.ComprehensionCardOpened, base),
@@ -149,13 +136,9 @@ func TestDrillDownRate(t *testing.T) {
 	}
 }
 
-// TestDrillDownExcludesUninstrumentedItems: a decided item with no card_opened
-// event is pre-instrumentation history and must not enter the drill-down
-// denominator; an instrumented item counts exactly as before.
 func TestDrillDownExcludesUninstrumentedItems(t *testing.T) {
 	t.Parallel()
 	events := []domain.ComprehensionEvent{
-		// item-a is instrumented and drilled down; item-b has no card_opened.
 		event(t, "o1", "item-a", domain.ComprehensionCardOpened, base),
 		event(t, "e1", "item-a", domain.ComprehensionDrillDownOpened, base),
 	}
@@ -172,34 +155,26 @@ func TestDrillDownExcludesUninstrumentedItems(t *testing.T) {
 func TestOverrideClassification(t *testing.T) {
 	t.Parallel()
 	src := domain.RecommendationDaemonPolicy
-	// A surface offering approve and request_changes.
 	full := surface(t, "device-1", "item-a", []domain.Action{domain.ActionApprove, domain.ActionRequestChanges})
-	// A surface that omits the recommended approve (forced override).
 	noApprove := surface(t, "device-1", "item-d", []domain.Action{domain.ActionRequestChanges, domain.ActionStop})
-	// Every decided item is instrumented (card_opened), so all enter the
-	// denominator as before.
 	events := []domain.ComprehensionEvent{
 		event(t, "o-a", "item-a", domain.ComprehensionCardOpened, base),
 		event(t, "o-d", "item-d", domain.ComprehensionCardOpened, base),
 		event(t, "o-e", "item-e", domain.ComprehensionCardOpened, base),
 	}
 	decided := []comprehension.DecidedCommand{
-		// Followed: chose the recommended approve.
 		{
 			Command:  recommendedCommand(t, "c1", "item-a", domain.ActionApprove, domain.ActionApprove, src, full.Digest),
 			ItemType: domain.AttentionReadyForFinalReview,
 		},
-		// Voluntary: chose request_changes though approve was offered.
 		{
 			Command:  recommendedCommand(t, "c2", "item-a", domain.ActionRequestChanges, domain.ActionApprove, src, full.Digest),
 			ItemType: domain.AttentionReadyForFinalReview,
 		},
-		// Forced: approve was not on the surface.
 		{
 			Command:  recommendedCommand(t, "c3", "item-d", domain.ActionRequestChanges, domain.ActionApprove, src, noApprove.Digest),
 			ItemType: domain.AttentionReadyForFinalReview,
 		},
-		// Unclassified: no surface digest on the evidence.
 		{
 			Command:  recommendedCommand(t, "c4", "item-e", domain.ActionRequestChanges, domain.ActionApprove, src, ""),
 			ItemType: domain.AttentionReadyForFinalReview,
@@ -215,9 +190,6 @@ func TestOverrideClassification(t *testing.T) {
 	}
 }
 
-// TestOverrideExcludesUninstrumentedItems: a decided item with no card_opened
-// event is pre-instrumentation history and must not enter the override
-// denominator; an instrumented item classifies exactly as before.
 func TestOverrideExcludesUninstrumentedItems(t *testing.T) {
 	t.Parallel()
 	src := domain.RecommendationDaemonPolicy
@@ -227,12 +199,10 @@ func TestOverrideExcludesUninstrumentedItems(t *testing.T) {
 		event(t, "o-a", "item-a", domain.ComprehensionCardOpened, base),
 	}
 	decided := []comprehension.DecidedCommand{
-		// Instrumented voluntary override: counts.
 		{
 			Command:  recommendedCommand(t, "c1", "item-a", domain.ActionRequestChanges, domain.ActionApprove, src, full.Digest),
 			ItemType: domain.AttentionReadyForFinalReview,
 		},
-		// Uninstrumented item (no card_opened): excluded from the denominator.
 		{
 			Command:  recommendedCommand(t, "c2", "item-b", domain.ActionRequestChanges, domain.ActionApprove, src, other.Digest),
 			ItemType: domain.AttentionReadyForFinalReview,
@@ -256,15 +226,10 @@ func TestOverrideExcludesRecordOnlyActions(t *testing.T) {
 		event(t, "o-a", "item-a", domain.ComprehensionCardOpened, base),
 	}
 	decided := []comprehension.DecidedCommand{
-		// Record-only: viewing the PR on a recommendation-bearing item carries
-		// the recommendation's evidence but does not conclude the decision, so
-		// it must not enter the denominator (neither override nor unclassified).
 		{
 			Command:  recommendedCommand(t, "c1", "item-a", domain.ActionOpenPR, domain.ActionApprove, src, full.Digest),
 			ItemType: domain.AttentionReadyForFinalReview,
 		},
-		// A concluding action that differs from the recommendation still counts
-		// as a voluntary override, exactly as before.
 		{
 			Command:  recommendedCommand(t, "c2", "item-a", domain.ActionRequestChanges, domain.ActionApprove, src, full.Digest),
 			ItemType: domain.AttentionReadyForFinalReview,

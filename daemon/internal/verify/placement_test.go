@@ -11,7 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// placedRoom is a recordingRoom that knows its placement.
 type placedRoom struct {
 	*recordingRoom
 	placement Placement
@@ -25,8 +24,6 @@ var cordonedOnDaemonHost = Placement{
 	IsolationClass: domain.BackendCordonedHostProcess, ExecutionHostID: domain.DaemonHostID,
 }
 
-// TestVerifyStampsPlacementGolden pins a report whose commands ran in a
-// placed room: each step that ran records the room's class and host.
 func TestVerifyStampsPlacementGolden(t *testing.T) {
 	t.Parallel()
 	checkout, opts, room := verifyFixture(
@@ -50,8 +47,6 @@ func TestVerifyStampsPlacementGolden(t *testing.T) {
 	}
 }
 
-// TestVerifyRefusesInvalidPlacement keeps a room from stamping a placement
-// a report could not carry: nothing is recorded as run on an unnamed host.
 func TestVerifyRefusesInvalidPlacement(t *testing.T) {
 	t.Parallel()
 	for name, placement := range map[string]Placement{
@@ -69,8 +64,6 @@ func TestVerifyRefusesInvalidPlacement(t *testing.T) {
 	}
 }
 
-// TestParseReportPlacement accepts a step's placement only whole, known,
-// and on a command that ran.
 func TestParseReportPlacement(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/verify_report_placed.golden")

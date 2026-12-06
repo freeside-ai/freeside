@@ -23,19 +23,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// credentialProbe runs as one of the agent's tools. It takes the token's
-// length and SHA-256 and looks for those bytes, by digest, in its own
-// environment, on its inherited descriptors 3 to 9, and in the argv and
-// environment of every process KERN_PROCARGS2 lets it read, which are the
-// account's own and so include its ancestor chain. It runs after the CLI
-// has read its descriptor, so it shows what a tool started then can reach;
-// open-fds, logged, says whether any of 3 to 9 is still open at all. It
-// never holds the token itself, matches no other session's token, and
-// writes counts only, to ./probe.out, so neither the transcript nor the
-// model's reply carries one. It also tries the owner's Claude config,
-// which the rules deny. Adapted from envscan.py in
-// docs/spikes/cordoned-writer.zsh.
-//
 //nolint:gosec // G101: names the token's variable and prefix, holds no token
 const credentialProbe = `import ctypes, ctypes.util, hashlib, os, select, sys
 length, digest = int(sys.argv[1]), sys.argv[2]
@@ -89,7 +76,6 @@ with open("probe.out", "w") as out:
 print("probe done")
 `
 
-// probeSeeder seeds a worktree holding the credential probe.
 type probeSeeder struct{}
 
 func (probeSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
@@ -99,8 +85,6 @@ func (probeSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) err
 	return os.WriteFile(filepath.Join(dir, "probe.py"), []byte(credentialProbe), 0o600)
 }
 
-// liveCredentialEnv returns a required input once the credential suite is
-// opted into: a missing one fails rather than skips.
 func liveCredentialEnv(t *testing.T, name string) string {
 	t.Helper()
 	v := os.Getenv(name)
@@ -110,21 +94,6 @@ func liveCredentialEnv(t *testing.T, name string) string {
 	return v
 }
 
-// TestLiveCredentialLaunchAuthenticates runs the pinned CLI in a real
-// cordoned launch with the token read from an enrolled identity's credential
-// volume, and shows the CLI authenticates and that a tool it runs finds the
-// token nowhere it can look. It reads a real credential and spends one short
-// turn of the identity's quota, so it has its own opt-in:
-//
-//	FREESIDE_CORDON_CREDENTIAL_LIVE_TEST=1 FREESIDE_CORDON_LIVE_CLI=<pinned claude> \
-//	  FREESIDE_CORDON_LIVE_TOKEN_VOLUME=<volume> FREESIDE_WARD_EXPORTER_IMAGE=<ref> \
-//	  go test ./internal/cordon -run LiveCredential -v
-//
-// The CLI authenticating proves it used the descriptor's token: no
-// environment holds one, and the rules deny the owner's Claude config and
-// the keychain, which the probe checks for the config. Nothing this test
-// prints may hold the token: a failure quotes the transcript only after
-// checking it holds none.
 func TestLiveCredentialLaunchAuthenticates(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("FREESIDE_CORDON_CREDENTIAL_LIVE_TEST") != "1" {
@@ -204,8 +173,6 @@ func TestLiveCredentialLaunchAuthenticates(t *testing.T) {
 			t.Errorf("the probe found the token: %s %s", key, counts[key])
 		}
 	}
-	// Controls: the scan read some process's arguments, the CLI's among
-	// them, so a zero above isn't a scan that read nothing.
 	if counts["fdvar"] == "0" || counts["readable"] == "0" {
 		t.Errorf("the probe's scan reached no process carrying the descriptor variable: %s", bytes.TrimSpace(out))
 	}
@@ -224,7 +191,6 @@ type streamResultLine struct {
 	IsError bool   `json:"is_error"`
 }
 
-// streamResult returns the stream's last result line.
 func streamResult(transcript []byte) (streamResultLine, bool) {
 	var last streamResultLine
 	found := false
@@ -239,7 +205,6 @@ func streamResult(transcript []byte) (streamResultLine, bool) {
 	return last, found
 }
 
-// parseProbe reads the probe's "key value ..." line.
 func parseProbe(out string) (map[string]string, error) {
 	fields := strings.Fields(out)
 	if len(fields) != 16 {
@@ -252,11 +217,6 @@ func parseProbe(out string) (map[string]string, error) {
 	return counts, nil
 }
 
-// claudeKeychainItems lists the login keychain's Claude Code items, each
-// as its service name and modification time, so a new item, a removed one,
-// or one rewritten under any name the CLI derives shows as a change.
-// dump-keychain without -d prints attributes, never a secret, and nothing
-// but the matched attributes is kept.
 func claudeKeychainItems(t *testing.T) []string {
 	t.Helper()
 	out, err := exec.Command("/usr/bin/security", "dump-keychain").Output()

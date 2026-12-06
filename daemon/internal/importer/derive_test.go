@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// TestUnderAnyOpaque pins the round-9 P2 rewrite: suppression keys on a
-// base path's own ancestors (O(depth)), and a prefix collision (opaque
-// "a" vs base "ab/x") does not falsely suppress.
 func TestUnderAnyOpaque(t *testing.T) {
 	t.Parallel()
 	opaque := map[string]struct{}{"sub": {}, "a/b": {}}
@@ -17,14 +14,14 @@ func TestUnderAnyOpaque(t *testing.T) {
 		path string
 		want bool
 	}{
-		{"sub/inner.txt", true}, // directly under opaque "sub"
-		{"sub/deep/x", true},    // deeper under opaque "sub"
-		{"a/b/c", true},         // under opaque "a/b"
-		{"sub", false},          // the opaque path itself is not "under" it
-		{"submarine/x", false},  // prefix collision: not under "sub/"
-		{"a/bc/x", false},       // prefix collision: not under "a/b/"
-		{"other/x", false},      // unrelated
-		{"a/b", false},          // the opaque path itself
+		{"sub/inner.txt", true},
+		{"sub/deep/x", true},
+		{"a/b/c", true},
+		{"sub", false},
+		{"submarine/x", false},
+		{"a/bc/x", false},
+		{"other/x", false},
+		{"a/b", false},
 	}
 	for _, tc := range cases {
 		if got := underAnyOpaque(opaque, tc.path); got != tc.want {

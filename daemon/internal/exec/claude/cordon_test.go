@@ -73,10 +73,6 @@ func TestCordonLaunchArgs(t *testing.T) {
 	}
 }
 
-// TestCordonLaunchDeclaresTheWardedSources ties the cordoned export to the
-// warded launcher: every source a cordoned run declares is one the warded
-// command's descriptor carries, and the transcript sits where the cordon
-// copies it.
 func TestCordonLaunchDeclaresTheWardedSources(t *testing.T) {
 	t.Parallel()
 	in := testCordonInput()
@@ -97,7 +93,6 @@ func TestCordonLaunchDeclaresTheWardedSources(t *testing.T) {
 	command := strings.Join(hs.Agent.Command, " ")
 	labels := []string{req.Transcript.Label}
 	for _, s := range append([]export.EvidenceSource{req.Transcript}, req.Sources...) {
-		// Both inputs share an invocation, so the fragments match byte for byte.
 		if s.ProducerInvocationID != string(in.InvocationID) {
 			t.Errorf("source %s names producer %q", s.Label, s.ProducerInvocationID)
 		}

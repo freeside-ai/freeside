@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// fixedTime keeps finding fixtures deterministic; the fakes themselves never
-// touch a clock.
 var fixedTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 func reviewRequest(head string) exec.ReviewRequest {
@@ -29,8 +27,6 @@ func reviewRequest(head string) exec.ReviewRequest {
 	}
 }
 
-// pollUntilResult drives Poll through scripted delivery lag and returns the
-// result plus how many polls returned not-ready (bounded, a runaway guard).
 func pollUntilResult(t *testing.T, s *fake.ReviewSource, id domain.InvocationID) (exec.ReviewResult, int) {
 	t.Helper()
 	notReady := 0
@@ -49,8 +45,6 @@ func pollUntilResult(t *testing.T, s *fake.ReviewSource, id domain.InvocationID)
 	return exec.ReviewResult{}, 0
 }
 
-// TestReviewSourceFindingsPass is scenario 4a: a review that returns
-// findings, fresh against the expected head.
 func TestReviewSourceFindingsPass(t *testing.T) {
 	s := fake.NewReviewSource()
 	s.Script("inv-1", fake.ReviewScript{
@@ -93,8 +87,6 @@ func TestReviewSourceFindingsPass(t *testing.T) {
 	}
 }
 
-// TestReviewSourceCleanPass is scenario 4b: a clean pass is an empty
-// findings list on an otherwise ordinary result.
 func TestReviewSourceCleanPass(t *testing.T) {
 	s := fake.NewReviewSource()
 	s.Script("inv-1", fake.ReviewScript{
@@ -117,10 +109,6 @@ func TestReviewSourceCleanPass(t *testing.T) {
 	}
 }
 
-// TestReviewSourceStaleHeadFailsVerify is scenario 4d, and #36's freshness
-// half (request A / result A / current B): a review that ran against a
-// superseded head fails freshness verification against the current one while
-// still passing the request-binding gate (result head == requested head).
 func TestReviewSourceStaleHeadFailsVerify(t *testing.T) {
 	s := fake.NewReviewSource()
 	s.Script("inv-1", fake.ReviewScript{
@@ -131,7 +119,6 @@ func TestReviewSourceStaleHeadFailsVerify(t *testing.T) {
 	if err := s.RequestReview(t.Context(), "inv-1", reviewRequest("0ld0ld")); err != nil {
 		t.Fatal(err)
 	}
-	// Freshness of an undelivered review is unknowable, not assumed.
 	if err := s.Verify(t.Context(), "inv-1", "base-sha", "0ld0ld"); !errors.Is(err, exec.ErrResultNotReady) {
 		t.Errorf("verify before result = %v, want ErrResultNotReady", err)
 	}
@@ -145,16 +132,8 @@ func TestReviewSourceStaleHeadFailsVerify(t *testing.T) {
 	}
 }
 
-// TestReviewSourceResultHeadMismatchFailsVerify is #36's binding half (request
-// A / result B / verify B): a review invocation permanently binds the head it
-// requested, so a result that ran against a different head fails verification
-// as ErrResultHeadMismatch even when that head equals the caller's expected
-// head. The mis-headed result still commits and re-delivers (a real reviewer
-// that reviewed the wrong head returns something); the binding gate, not Poll,
-// is what refuses it.
 func TestReviewSourceResultHeadMismatchFailsVerify(t *testing.T) {
 	s := fake.NewReviewSource()
-	// Script a result whose head differs from the head the request commits.
 	s.Script("inv-1", fake.ReviewScript{
 		Outcome: fake.OutcomeComplete,
 		Result:  exec.ReviewResult{HeadSHA: "headB"},
@@ -163,28 +142,19 @@ func TestReviewSourceResultHeadMismatchFailsVerify(t *testing.T) {
 	if err := s.RequestReview(t.Context(), "inv-1", reviewRequest("headA")); err != nil {
 		t.Fatal(err)
 	}
-	// Poll delivers the committed (mis-headed) result unchanged: binding is
-	// Verify's job, not Poll's.
 	result, _ := pollUntilResult(t, s, "inv-1")
 	if result.HeadSHA != "headB" {
 		t.Errorf("polled result head = %q, want the committed %q", result.HeadSHA, "headB")
 	}
 
-	// Verify against the result's own head: the freshness comparison would
-	// pass (headB == headB), but binding fails first because the request
-	// committed headA.
 	if err := s.Verify(t.Context(), "inv-1", "base-sha", "headB"); !errors.Is(err, fake.ErrResultHeadMismatch) {
 		t.Errorf("verify against the result head = %v, want ErrResultHeadMismatch", err)
 	}
-	// Verify against the requested head fails too: the result never ran
-	// against headA, so no expected head can bind it.
 	if err := s.Verify(t.Context(), "inv-1", "base-sha", "headA"); !errors.Is(err, fake.ErrResultHeadMismatch) {
 		t.Errorf("verify against the requested head = %v, want ErrResultHeadMismatch", err)
 	}
 }
 
-// TestReviewSourceDelayedReview is scenario 4e: delivery lag is scripted
-// poll-steps, independent of the execution lag Inspect observes.
 func TestReviewSourceDelayedReview(t *testing.T) {
 	s := fake.NewReviewSource()
 	s.Script("inv-1", fake.ReviewScript{
@@ -212,10 +182,6 @@ func TestReviewSourceDelayedReview(t *testing.T) {
 	}
 }
 
-// TestReviewSourceFailedWaitsForExecution: while a failed review is still
-// running (inspect lag unspent), Poll and Verify report not-ready, never the
-// terminal no-result; only once Inspect drives it to the failure do they
-// answer ErrNoResult. Poll must not leak the eventual outcome ahead of Inspect.
 func TestReviewSourceFailedWaitsForExecution(t *testing.T) {
 	s := fake.NewReviewSource()
 	s.Script("inv-1", fake.ReviewScript{
@@ -250,8 +216,6 @@ func TestReviewSourceFailedWaitsForExecution(t *testing.T) {
 	}
 }
 
-// TestReviewSourceCrashBeforeResult: the session is lost before any result;
-// Inspect reports gone and there is nothing to poll.
 func TestReviewSourceCrashBeforeResult(t *testing.T) {
 	s := fake.NewReviewSource()
 	s.Script("inv-1", fake.ReviewScript{
@@ -270,9 +234,6 @@ func TestReviewSourceCrashBeforeResult(t *testing.T) {
 	}
 }
 
-// TestReviewSourceCrashAfterResultRecoverable: the result committed before the
-// session was lost, so Inspect reports gone but the result stays pollable by
-// id (§5.3 reconciliation), and redelivery is a stable replay.
 func TestReviewSourceCrashAfterResultRecoverable(t *testing.T) {
 	s := fake.NewReviewSource()
 	s.Script("inv-1", fake.ReviewScript{
@@ -307,8 +268,6 @@ func TestReviewSourceCrashAfterResultRecoverable(t *testing.T) {
 	}
 }
 
-// TestReviewSourceGuards covers the fake's own guard: an unscripted request
-// fails loudly. The contract suite covers the duplicate and unknown-id guards.
 func TestReviewSourceGuards(t *testing.T) {
 	s := fake.NewReviewSource()
 	if err := s.RequestReview(t.Context(), "inv-unscripted", reviewRequest("cafebabe")); !errors.Is(err, fake.ErrUnscripted) {

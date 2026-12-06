@@ -30,8 +30,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// Only this closed vocabulary crosses the container boundary. Neither an RPC
-// error message nor an arbitrary field name is safe to copy into evidence.
 type codexAccountCapture struct {
 	Version       string            `json:"version"`
 	Initialized   bool              `json:"initialized"`
@@ -86,7 +84,6 @@ func codexAccountFieldsValid(c codexAccountCapture) bool {
 			return false
 		}
 	}
-	// This is a versioned observation, not an open-ended text field.
 	switch c.Plan {
 	case "":
 		return !c.Account
@@ -112,9 +109,6 @@ func codexAccountAnalyze(c codexAccountCapture, control bool, requests []string,
 	if !c.AuthUnchanged || !c.SymlinkSame || !c.AppendDenied || !c.UnlinkDenied {
 		return "fail"
 	}
-	// Transport errors prevent proving absence; they cannot erase a positively
-	// observed refresh. A control pass proves only the detector, not a clean
-	// account probe. Preserve all error labels and counts in the evidence.
 	if refresh {
 		if control {
 			return "pass"
@@ -130,8 +124,6 @@ func codexAccountAnalyze(c codexAccountCapture, control bool, requests []string,
 	return "pass"
 }
 
-// The host-only network has no direct route out. This proxy terminates TLS to
-// count attempted refreshes, but NEVER forwards anything, including credentials.
 type codexAccountProxy struct {
 	mu          sync.Mutex
 	requests    []string
@@ -170,8 +162,6 @@ func newCodexAccountProxy(t *testing.T, subnet string) *codexAccountProxy {
 		t.Fatal(err)
 	}
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	// Rust's verifier rejects a CA used as a server leaf. Keep the root and
-	// server certificate separate even though this disposable probe owns both.
 	leaf := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "Freeside account proxy"},
 		DNSNames: template.DNSNames, NotBefore: template.NotBefore, NotAfter: template.NotAfter,
@@ -218,9 +208,6 @@ func (p *codexAccountProxy) record(label string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, label)
-	// Denying an ancillary route is the intended measurement policy. It is
-	// not a broken proxy. Missing answers and actual transport errors are
-	// assessed separately, so background traffic cannot hide a proven refresh.
 	if label == "transport_failed" || label == "tls_failed" || label == "http_decode_failed" ||
 		label == "auth_handshake_closed" || label == "auth_connection_closed" {
 		p.failures++
@@ -265,14 +252,6 @@ func (p *codexAccountProxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{p.certificate}, MinVersion: tls.VersionTLS12})
-	// The pinned CLI abandons handshakes routinely, as EOF or as a reset when
-	// the proxy's flight was still unread, and it can close an established
-	// tunnel without sending anything (devlog
-	// 2026-11-03-0829-codex-account-handshake-hangups.md). Either close sent
-	// no request, but on the auth host the request it meant to send could
-	// have been a refresh, so it counts against the measurement there, as in
-	// the usage probe. Any other handshake error, such as the CLI rejecting
-	// the test CA, stays tls_failed.
 	closed := func(label string) {
 		if r.Host == "auth.openai.com:443" {
 			label = "auth_" + label
@@ -288,9 +267,6 @@ func (p *codexAccountProxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reader := bufio.NewReader(secure)
-	// Prove zero HTTP bytes before accepting a shutdown EOF. ReadRequest can
-	// return EOF after consuming an unterminated first line; that is a broken
-	// measurement, not an idle connection.
 	if _, err := reader.Peek(1); errors.Is(err, io.EOF) {
 		closed("connection_closed")
 		return
@@ -424,7 +400,6 @@ func TestCodexAccountProxyHandshake(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.reset {
-				// Zero linger turns the close into a reset.
 				if err := conn.(*net.TCPConn).SetLinger(0); err != nil {
 					t.Fatal(err)
 				}
@@ -507,8 +482,6 @@ func TestCodexAccountCaptureStrict(t *testing.T) {
 	}
 }
 
-// Exercise the actual in-container reducer with synthetic values. jq is also
-// a declared image/runtime tool; this test needs no provider or network.
 func TestCodexAccountSanitizer(t *testing.T) {
 	t.Parallel()
 	jq, err := exec.LookPath("jq")

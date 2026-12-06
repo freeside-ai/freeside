@@ -14,11 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestAuthAdoptRetiresOnlyTheNamedUnadoptableIdentity covers the retirement
-// write. Without the flag an unadoptable identity is untouched (the adoption
-// tests assert that). Naming it disables it and changes nothing else about
-// it. Naming an identity this run adopts is refused and leaves it enabled,
-// so a forgotten argument cannot retire an adoptable identity.
 func TestAuthAdoptRetiresOnlyTheNamedUnadoptableIdentity(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -57,7 +52,6 @@ func TestAuthAdoptRetiresOnlyTheNamedUnadoptableIdentity(t *testing.T) {
 	if !after.identity(t, "claude-main").Enabled || len(after.Enrollments) != 1 {
 		t.Fatalf("adopted identity or enrollments changed: %+v", after)
 	}
-	// A rerun reports the identity unadoptable again and writes nothing.
 	report, _, err = f.run(t, f.args("-retire-unadoptable", "codex-review"))
 	if err != nil || !report.Identities[1].Retired {
 		t.Fatalf("second auth adopt = %+v, %v", report, err)
@@ -67,10 +61,6 @@ func TestAuthAdoptRetiresOnlyTheNamedUnadoptableIdentity(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptRetiresAnUnadoptableIdentityStoredDisabled names an
-// unadoptable identity that was disabled before the run. Its adoption is
-// refused inside the first-enrollment transaction, the one that enables an
-// adopted identity, so it stays disabled and is reported retired.
 func TestAuthAdoptRetiresAnUnadoptableIdentityStoredDisabled(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -94,8 +84,6 @@ func TestAuthAdoptRetiresAnUnadoptableIdentityStoredDisabled(t *testing.T) {
 	}
 }
 
-// TestRetiredOwnershipFollowsTheNewestAdmission: a task whose newest
-// admission names another identity is no longer the retired identity's.
 func TestRetiredOwnershipFollowsTheNewestAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -174,9 +162,6 @@ func TestRetiredOwnershipFollowsTheNewestAdmission(t *testing.T) {
 	}
 }
 
-// TestStopRetiredTasksRecordsOneStopPerTask: retirement stops the open task
-// the identity owns, a rerun records nothing more, and an identity that owns
-// nothing stops nothing.
 func TestStopRetiredTasksRecordsOneStopPerTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -230,9 +215,6 @@ func readTask(t *testing.T, st *store.Store, id domain.TaskID) domain.Task {
 	return task
 }
 
-// legacyAdmittedTask is a store holding one open task whose run was admitted
-// the flag-era way: under the named identity, with no agent binding. The
-// identity is enabled and holds no enrollment.
 func legacyAdmittedTask(t *testing.T, identityID domain.AuthIdentityID) (*store.Store, domain.TaskID) {
 	t.Helper()
 	ctx := context.Background()

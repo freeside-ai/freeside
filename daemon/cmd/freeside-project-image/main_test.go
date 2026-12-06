@@ -200,9 +200,6 @@ func reuseRequest() projectimage.Request {
 	}
 }
 
-// reuseFixture is an npm image built at another commit than the request's,
-// so AdmissibleAt compares its baked inputs rather than accepting it by
-// commit.
 func reuseFixture(digest string) domain.ProjectImage {
 	return domain.ProjectImage{
 		Repository: "freeasinbird/gh-imgup", RepositoryID: 1278475858,
@@ -223,8 +220,6 @@ func reuseInputs() domain.ProjectImageBaseInputs {
 	}
 }
 
-// refDigestProbe reads the commit's inputs as inputs and reports each
-// reference's own digest as the one the local store holds.
 func refDigestProbe(inputs domain.ProjectImageBaseInputs) reuseProbe {
 	return reuseProbe{
 		baseInputs: func(context.Context, domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
@@ -358,9 +353,6 @@ func TestAdmissibleImagePrefersNewest(t *testing.T) {
 	}
 }
 
-// TestRunReusesRecordedImage drives the binary's reuse path end to end over a
-// real checkout and database, with a fake container runtime that only answers
-// image inspection: any build attempt would fail.
 func TestRunReusesRecordedImage(t *testing.T) {
 	checkout := t.TempDir()
 	packageJSON := []byte(`{"name":"x"}` + "\n")

@@ -103,8 +103,6 @@ func snapshotTree(t *testing.T, root string) map[string]string {
 func TestValidateUsesImportBaseAfterWriterCommits(t *testing.T) {
 	t.Parallel()
 	repo, baseSHA := initTestRepo(t, map[string]string{"sub/a.txt": "old\n"}, true)
-	// Writer modifies a file, commits locally (moving HEAD past import-base),
-	// and writes a valid commit plan.
 	if err := os.WriteFile(filepath.Join(repo, "sub", "a.txt"), []byte("new\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +116,6 @@ func TestValidateUsesImportBaseAfterWriterCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Run from a subdirectory to prove toplevel discovery works.
 	var stdout, stderr bytes.Buffer
 	code := runInDir(t.Context(), filepath.Join(repo, "sub"), []string{"validate"}, &stdout, &stderr)
 	if code != 0 || stderr.Len() != 0 {
@@ -135,7 +132,6 @@ func TestValidateUsesImportBaseAfterWriterCommits(t *testing.T) {
 
 func TestValidateBaseFlagAndRejectedPlan(t *testing.T) {
 	t.Parallel()
-	// No refs/freeside/import-base set: default fails with exit 2, -base works.
 	repo, baseSHA := initTestRepo(t, map[string]string{"a.txt": "old\n"}, false)
 	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("new\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -197,12 +193,7 @@ func TestValidateUsageAndNonRepoExit2(t *testing.T) {
 	}
 }
 
-// TestValidateLeavesWorkspaceUntouchedAndRemovesTempDir verifies that validate
-// modifies nothing in the worktree or .git (no files, objects, or refs) and
-// deletes every temporary directory it created.
 func TestValidateLeavesWorkspaceUntouchedAndRemovesTempDir(t *testing.T) {
-	// Serial because t.Setenv pins TMPDIR so both commitplancheck and importer
-	// temp directories land under tempRoot where we assert complete removal.
 	tempRoot := t.TempDir()
 	t.Setenv("TMPDIR", tempRoot)
 
@@ -265,11 +256,7 @@ func (c cancelOnOpenFS) Open(name string) (fs.File, error) {
 	return c.ReadLinkFS.Open(name)
 }
 
-// TestValidateCanceledContextCleansUpTempDir verifies that context
-// cancellation mid-export aborts the check with exit 2, empty stdout, one
-// stderr line, and removes the temporary directory holding the partial export.
 func TestValidateCanceledContextCleansUpTempDir(t *testing.T) {
-	// Serial because t.Setenv pins TMPDIR so we can assert complete removal.
 	tempRoot := t.TempDir()
 	t.Setenv("TMPDIR", tempRoot)
 

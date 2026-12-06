@@ -56,9 +56,6 @@ func TestOutputGolden(t *testing.T) {
 	golden.Assert(t, "output", append(indented, '\n'))
 }
 
-// A specifier stuck on the output schema can send a body of headings alone,
-// which validates on shape but hands the implementer an empty contract
-// (#3017). One line of any content passes; this is not a quality check.
 func TestSpecificationBodyNeedsContentBelowHeadings(t *testing.T) {
 	refused := []string{
 		`{"specification":{"summary":"s","body":"# T","addressals":[]}}`,
@@ -97,9 +94,6 @@ func TestSpecificationBodyNeedsContentBelowHeadings(t *testing.T) {
 	}
 }
 
-// The launch inlines the schema as one shell argument, and the model fills
-// only the fields it names, so it must parse, stay on one line, and name
-// exactly the JSON fields DecodeOutput accepts at every level.
 func TestOutputJSONSchemaMirrorsOutput(t *testing.T) {
 	if strings.ContainsAny(specify.OutputJSONSchema, "\n\r") {
 		t.Fatal("schema carries a line break")
@@ -305,10 +299,6 @@ func TestBacktickEscapePreservesInputLimitAndValidIdentifiers(t *testing.T) {
 	}
 }
 
-// TestDecodeTranscriptRefusesCommentKeyedAddressals pins what a transcript
-// from the prompt before #920, whose addressals name the comment text
-// instead of its id, now meets: the strict decode refuses it, so the run
-// records an interpretation failure rather than reading it as current.
 func TestDecodeTranscriptRefusesCommentKeyedAddressals(t *testing.T) {
 	output := `{"fetch_requests":[],"specification":{"summary":"Revised.","body":"# Specification\n\nBound the request body.","addressals":[{"comment":"Bound the request.","response":"Added a 1 MiB limit."}]},"reply":null}`
 	transcript := `{"type":"result","subtype":"success","is_error":false,"result":` +
@@ -352,9 +342,6 @@ func TestOutputRejectsCardinalityAndPresentationOverflow(t *testing.T) {
 	}
 }
 
-// TestDecodeOutputTrimsProse pins the whitespace tolerance (issue #1123): the
-// prose fields decode trimmed, an all-whitespace field is still empty and
-// rejected, and the identifier fields stay strict.
 func TestDecodeOutputTrimsProse(t *testing.T) {
 	t.Run("specification prose", func(t *testing.T) {
 		out, err := specify.DecodeOutput([]byte(`{"fetch_requests":[],"specification":{"summary":"  Gate the lifecycle.  ","body":"# Objective\n\nRequire approval.\n","addressals":[{"comment_id":"c1","response":"Addressed.\n"}]}}`))
@@ -395,10 +382,6 @@ func TestDecodeOutputTrimsProse(t *testing.T) {
 	}
 }
 
-// TestDecodeOutputToleratesSingleFence enumerates the fence-tolerance input
-// space (issue #780): exactly one whole-payload Markdown fence pair decodes;
-// every other presentation defect still fails strict decode and carries a
-// bounded raw-output prefix for diagnosis.
 func TestDecodeOutputToleratesSingleFence(t *testing.T) {
 	const inner = `{"fetch_requests":[{"url":"https://example.com/a","purpose":"confirm behavior"}],"specification":null}`
 	accepted := []struct{ name, body string }{
@@ -483,8 +466,6 @@ func TestOutputNeedsDecisionGolden(t *testing.T) {
 	golden.Assert(t, "output_needs_decision", append(indented, '\n'))
 }
 
-// TestDecodeOutputNeedsDecisionLimits pins the decision limits at the
-// decoder: the counts and bounds the specifier prompt states.
 func TestDecodeOutputNeedsDecisionLimits(t *testing.T) {
 	withOptions := func(n int) domain.Decision {
 		d := decisionFixture()

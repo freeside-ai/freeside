@@ -11,21 +11,6 @@ import (
 	"testing"
 )
 
-// The Go live suite (#3155) populates the Go module cache, installing the
-// pinned toolchain if it is absent, for Freeside's tree at a commit, then
-// builds the daemon through the production room, offline, and shows the job
-// can write neither the cache nor the toolchain. It needs everything the
-// room's live suite needs, the executor's go-cache directory (daemon/README.md,
-// Set Up the macOS Verification Executor by Hand), and:
-//
-//	FREESIDE_MACVERIFY_GO_LIVE_TEST=1
-//	FREESIDE_MACVERIFY_GO_COMMIT=<commit>   optional; defaults to HEAD
-//
-// The first run downloads the toolchain and every module and builds the
-// daemon, so it takes minutes.
-
-// goLiveWorkspace extracts the tree at the commit into a fresh workspace
-// the daemon user owns, as the verifier's materialized one is.
 func goLiveWorkspace(t *testing.T) string {
 	t.Helper()
 	commit := os.Getenv("FREESIDE_MACVERIFY_GO_COMMIT")
@@ -76,7 +61,6 @@ func TestLiveRoomBuildsGoOffline(t *testing.T) {
 		t.Fatalf("go build from the cache = exit %d, %v\n%s", res.ExitCode, err, res.Output)
 	}
 
-	// The job reads the cache and the toolchain in place and writes neither.
 	for _, path := range []string{
 		filepath.Join(goCacheEntry(cfg.ExecutorRoot, first.Key), goCacheModcache, "freeside-job-write"),
 		filepath.Join(goToolchainRoot(cfg.ExecutorRoot), "freeside-job-write"),
@@ -92,11 +76,6 @@ func TestLiveRoomBuildsGoOffline(t *testing.T) {
 	}
 }
 
-// TestLiveHelperRefusesAnUnsafeGoCacheEntry has slot-run prepare refuse a Go
-// key whose entry has no record, or a module cache others could write,
-// before it touches the slot. It needs the room's live variables, the
-// executor's go-cache directory, and the pinned toolchain in it.
-//
 //nolint:paralleltest // Serial: each live test builds its own Backend, and Backends do not share leases, so parallel tests could lease one slot twice.
 func TestLiveHelperRefusesAnUnsafeGoCacheEntry(t *testing.T) {
 	_, cfg := liveRoom(t)

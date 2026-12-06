@@ -40,9 +40,6 @@ func taskLineChangeFixture(t *testing.T) (domain.TaskLine, domain.TaskLineChange
 	return first, change, line
 }
 
-// TestClearedTaskLineShape: a cleared version names no agent and selects
-// nothing, supersedes a line, and only a line change writes one. A version
-// that isn't cleared still names a valid agent or selects one.
 func TestClearedTaskLineShape(t *testing.T) {
 	t.Parallel()
 	first, _, _ := taskLineChangeFixture(t)
@@ -84,8 +81,6 @@ func TestClearedTaskLineShape(t *testing.T) {
 	}
 }
 
-// TestTaskLineChangeValidate: an edited record resolves to another address,
-// and no refusal repeats a refused role or agent.
 func TestTaskLineChangeValidate(t *testing.T) {
 	t.Parallel()
 	first, change, _ := taskLineChangeFixture(t)
@@ -193,7 +188,6 @@ func TestAClearKeepsItsOwnDefaultOutOfOtherLines(t *testing.T) {
 	if withoutClear != first.ID {
 		t.Fatalf("id = %s, want %s", withoutClear, first.ID)
 	}
-	// The golden fixtures pin the bytes; here, the bit moves the address.
 	cleared := first
 	cleared.Cleared = true
 	if moved, err := cleared.ComputeID(); err != nil || moved == first.ID {
@@ -204,8 +198,6 @@ func TestAClearKeepsItsOwnDefaultOutOfOtherLines(t *testing.T) {
 	}
 }
 
-// TestV1ChangeBacksOnlyAV1Line: a record stored before v2 still backs the v1
-// line it set, by name, and never a v2 line that selects instead.
 func TestV1ChangeBacksOnlyAV1Line(t *testing.T) {
 	t.Parallel()
 	first, _, v2Line := taskLineChangeFixture(t)
@@ -244,8 +236,6 @@ func TestV1ChangeBacksOnlyAV1Line(t *testing.T) {
 	}
 }
 
-// TestTaskLineRecordsRoundTripTheirJSON: each encoding reads back as the
-// record it was written from, and a v1 form carries no encoding.
 func TestTaskLineRecordsRoundTripTheirJSON(t *testing.T) {
 	t.Parallel()
 	first, change, line := taskLineChangeFixture(t)

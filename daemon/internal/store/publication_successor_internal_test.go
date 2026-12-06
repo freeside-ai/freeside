@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestLinkPublicationSuccessors: a run's sealed successors are its chain only
-// when they form one unbranched line from the root ready item. The order they
-// are listed in decides nothing.
 func TestLinkPublicationSuccessors(t *testing.T) {
 	t.Parallel()
 	const runID = domain.RunID("run-1")
@@ -40,8 +37,6 @@ func TestLinkPublicationSuccessors(t *testing.T) {
 			sealed: []domain.PublicationSuccessor{first, second, feedback(root, "return-3")},
 			err:    domain.ErrParentKeyMismatch,
 		},
-		// The off-chain authority: an external_review row beside the feedback
-		// return that already superseded its ready item.
 		"a second successor of a superseded item": {
 			sealed: []domain.PublicationSuccessor{first, second, {
 				Origin: domain.PublicationSuccessorExternalReview, RunID: runID, PredecessorItemID: first.ReadyItemID(),

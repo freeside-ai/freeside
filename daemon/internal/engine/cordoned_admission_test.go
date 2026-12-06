@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// composeCordon gives the fixture's admitter a cordon declaring caps on the
-// daemon's host, as WithCordonedWriters does.
 func (f inputFilesFixture) composeCordon(caps ...exec.Capability) {
 	cordon := execfake.RunnerBackend{
 		BackendName: string(domain.BackendCordonedHostProcess), Caps: exec.NewCapabilitySet(caps...),
@@ -22,15 +20,12 @@ func (f inputFilesFixture) composeCordon(caps ...exec.Capability) {
 	f.engine.admission.cordons = daemonCordon(cordon)
 }
 
-// daemonCordon is the admitter's cordons with cordon alone, on the daemon's
-// host.
 func daemonCordon(cordon exec.ConfigurationBoundBackend) map[domain.ExecutionHostID]hostCordon {
 	return map[domain.ExecutionHostID]hostCordon{
 		domain.DaemonHostID: {backend: cordon, configurationDigest: cordon.ConfigurationDigest()},
 	}
 }
 
-// setProjectWriterClass stands in for the project's writer_class setting.
 func (f inputFilesFixture) setProjectWriterClass(class *domain.RunnerBackendClass) {
 	setWriterClass(f.engine, class)
 }
@@ -47,9 +42,6 @@ func (f inputFilesFixture) requireTaskWarded(t *testing.T) {
 	}
 }
 
-// recordFirstWriter stores admission as the run's first writer admission
-// and binds the fixture's run to the stage the store now holds, as the
-// engine's next pass reads it.
 func (f inputFilesFixture) recordFirstWriter(t *testing.T, admission domain.ExecutionAdmission) inputFilesFixture {
 	t.Helper()
 	f.record(t, admission)
@@ -63,10 +55,6 @@ func (f inputFilesFixture) recordFirstWriter(t *testing.T, admission domain.Exec
 	return f
 }
 
-// An implementer resolves its class from the task's requirement, then the
-// project's setting, then the cordon. A cordoned admission records the
-// host's open network and the selected image, and the store accepts it; a
-// warded one is placed on the ward as before (#3472).
 func TestWriterAdmissionResolvesTheWriterClass(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -109,17 +97,12 @@ func TestWriterAdmissionResolvesTheWriterClass(t *testing.T) {
 	}
 }
 
-// A project with no project image pins its recipe binding on each
-// admission, by value, and its writer resolves to the cordon; a warded
-// project setting is refused at admission, naming the missing image (#3620).
 func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 	t.Parallel()
 	binding := domain.RecipeBinding{
 		Repository: "owner/repo", RepositoryID: 1, CommitSHA: strings.Repeat("c", 40),
 		RecipeDigest: domain.Digest("sha256:" + strings.Repeat("e", 64)),
 	}
-	// noImageProject stands in for the authority of a project that binds
-	// its recipe with binding and has no image.
 	noImageProject := func(e *Engine, class *domain.RunnerBackendClass) {
 		base := e.admission.environment.Base
 		e.projectAuthoritySource = FixedProjectAuthority(ProjectAuthority{
@@ -140,8 +123,6 @@ func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 	if admission.Backend != string(domain.BackendCordonedHostProcess) {
 		t.Fatalf("admission placed on %s, want the cordon", admission.Backend)
 	}
-	// The composition selects no image, so the admission names the static
-	// one, which for such a project is the agent base.
 	if agentBase := f.engine.admission.environment.ImageRef; admission.ImageRef != agentBase {
 		t.Fatalf("admission image = %s, want the agent base %s", admission.ImageRef, agentBase)
 	}
@@ -155,8 +136,6 @@ func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 	}
 }
 
-// The specifier has no writer class: it runs on the ward even where a
-// writer would resolve to a cordon this daemon lacks.
 func TestSpecifierAdmissionResolvesNoWriterClass(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -171,10 +150,6 @@ func TestSpecifierAdmissionResolvesNoWriterClass(t *testing.T) {
 	}
 }
 
-// With no image selection, as in the composition of a project with no
-// project image, an unattended specifier runs on the static agent base and
-// is bound to that image's proof: a ward that proves only a project image
-// holds it.
 func TestSpecifierAdmissionNeedsTheStaticImagesProof(t *testing.T) {
 	t.Parallel()
 	for _, proved := range []bool{true, false} {
@@ -208,9 +183,6 @@ func TestSpecifierAdmissionNeedsTheStaticImagesProof(t *testing.T) {
 	}
 }
 
-// A writer resolved to the cordon holds only its own invocation under
-// backend_not_conformant when the daemon composed no cordon, or one with no
-// current proof under unattended. It never falls back to the ward.
 func TestCordonedWriterHoldsWithoutAProvenCordon(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -236,8 +208,6 @@ func TestCordonedWriterHoldsWithoutAProvenCordon(t *testing.T) {
 			if reason, ok := dispatchHoldReason(err); !ok || reason != domain.HoldBackendNotConformant {
 				t.Fatalf("hold reason = %q, %t; want backend_not_conformant", reason, ok)
 			}
-			// Dispatch checks the invocation hold before the pass refusal
-			// store.ErrBackendNotConformant also matches.
 			if !invocationDispatchHold(err) {
 				t.Fatal("the refusal does not hold only its own invocation")
 			}
@@ -245,8 +215,6 @@ func TestCordonedWriterHoldsWithoutAProvenCordon(t *testing.T) {
 	}
 }
 
-// boundCordon is a cordon whose configuration digest is digest, so two
-// hosts' cordons declaring the same capabilities bind different proofs.
 type boundCordon struct {
 	execfake.RunnerBackend
 	digest domain.Digest
@@ -254,10 +222,6 @@ type boundCordon struct {
 
 func (c boundCordon) ConfigurationDigest() domain.Digest { return c.digest }
 
-// A cordoned writer is offered on every host whose cordon clears the class's
-// floor, in host id order, each offer binding its own host's configuration
-// digest and declared capabilities; a host whose cordon declares less is
-// named as refused, for placement to record as proof_not_current (#2166).
 func TestCordonedWriterIsOfferedOnEachHostItsCordonClears(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -300,7 +264,6 @@ func TestCordonedWriterIsOfferedOnEachHostItsCordonClears(t *testing.T) {
 		}
 	}
 
-	// With every host's cordon below the floor the writer holds as unproven.
 	for host := range f.engine.admission.cordons {
 		f.engine.admission.cordons[host] = hostCordon{backend: below, configurationDigest: below.ConfigurationDigest()}
 	}
@@ -311,11 +274,6 @@ func TestCordonedWriterIsOfferedOnEachHostItsCordonClears(t *testing.T) {
 	}
 }
 
-// The run's first writer admission fixes its class: a remediation round
-// and an operator-feedback turn follow it, and a later admission whose
-// settings now resolve another class is refused with one notice.
-// TestReadmissionKeepsACordonedAdmissionsClass drives the same refusal
-// through re-admission.
 func TestLaterWriterAdmissionsFollowTheRunsFirstWriterClass(t *testing.T) {
 	t.Parallel()
 	for _, first := range []domain.RunnerBackendClass{
@@ -378,9 +336,6 @@ func TestLaterWriterAdmissionsFollowTheRunsFirstWriterClass(t *testing.T) {
 	}
 }
 
-// A cordoned writer can't receive attached files, so its admission is
-// refused as undeliverable, naming the warded setting, before anything is
-// recorded; a warded writer receives them as before.
 func TestCordonedWriterRefusesAttachments(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -399,17 +354,12 @@ func TestCordonedWriterRefusesAttachments(t *testing.T) {
 	}
 }
 
-// unboundCordon is a cordon whose configuration names no topology.
 type unboundCordon struct{ execfake.RunnerBackend }
 
 func (unboundCordon) ConfigurationDigest() domain.Digest {
 	return domain.UnboundBackendConfigurationDigest
 }
 
-// WithCordonedWriters composes only cordons by their class name, each on a
-// named host, after WithAdmission, and under unattended only ones whose
-// configuration digest binds, since that digest is the proof admission
-// records. One unusable cordon refuses them all.
 func TestWithCordonedWritersRefusesAnUnusableCordon(t *testing.T) {
 	t.Parallel()
 	cordon := execfake.RunnerBackend{BackendName: string(domain.BackendCordonedHostProcess)}
@@ -466,11 +416,6 @@ func TestWithCordonedWritersRefusesAnUnusableCordon(t *testing.T) {
 	}
 }
 
-// A stale cordoned admission is checked against the cordon's running
-// digest, never the ward's, and re-admitted only through the run's pin:
-// when the cordon is reconfigured and the project now sets warded, the
-// re-admission is refused and nothing is superseded; once both are
-// restored, the attempt starts under its own admission (#3472).
 func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -546,11 +491,6 @@ func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
 	}
 }
 
-// A stale cordoned admission is checked against its own host's running
-// digest, and its re-admission is placed again: when the daemon host's
-// cordon is reconfigured and only a-studio proves its cordon, the attempt
-// is superseded onto a-studio and starts there, binding that host's digest
-// (#2166).
 func TestReadmissionPlacesACordonedAttemptAgain(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -620,9 +560,6 @@ func TestReadmissionPlacesACordonedAttemptAgain(t *testing.T) {
 	}
 }
 
-// Every class but the cordon makes one offer, on the daemon's host, even
-// when another host composes a cordon: a warded writer and a specifier
-// record the daemon's host (#2166).
 func TestNonCordonedAdmissionsAreOfferedOnTheDaemonsHostAlone(t *testing.T) {
 	t.Parallel()
 	for _, role := range []domain.RoleName{domain.RoleImplementer, domain.RoleSpecifier} {
@@ -666,9 +603,6 @@ func TestNonCordonedAdmissionsAreOfferedOnTheDaemonsHostAlone(t *testing.T) {
 	}
 }
 
-// A cordoned writer whose only host is under memory pressure waits under
-// cordoned_launch_cap with the pressure in the hold's fact, and the next pass
-// after the pressure clears admits it with no operator action (#3423).
 func TestCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -707,10 +641,6 @@ func TestCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
 	}
 }
 
-// A recorded cordoned writer whose start was refused gave its place back, so
-// starting it again takes a new one: while its host is under memory pressure
-// it waits under cordoned_launch_cap, outside the cordoned launch order, and
-// starts under its stored admission once the pressure clears (#3423).
 func TestReleasedCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -760,11 +690,6 @@ func TestReleasedCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
 	}
 }
 
-// A cordoned writer is offered on each named host whose gate is composed and
-// whose newest proof of the configuration it last named passed at the class's
-// floor, binding that digest and that proof, beside the daemon's own offer and
-// without it. Each other composed host is closed as proof_not_current, and a
-// host with no gate, or whose record is gone, is neither (#3784).
 func TestCordonedWriterIsOfferedOnEachProvenNamedHost(t *testing.T) {
 	t.Parallel()
 	const class = domain.BackendCordonedHostProcess
@@ -839,7 +764,6 @@ func TestCordonedWriterIsOfferedOnEachProvenNamedHost(t *testing.T) {
 				if !slices.Equal(offer.Capabilities, domain.NewCapabilitySnapshot(floor...)) {
 					t.Errorf("offer on %s declares %v, want the proof's %v", offer.Host(), offer.Capabilities, floor)
 				}
-				// The start authority reads what the offer binds.
 				if running := f.engine.admission.runningConfigurationDigest(
 					offer.Host(), offer.Backend, offer.ImageRef); running != offer.BackendConfigurationDigest {
 					t.Errorf("%s runs %s, the offer binds %s", offer.Host(), running, offer.BackendConfigurationDigest)
@@ -849,7 +773,6 @@ func TestCordonedWriterIsOfferedOnEachProvenNamedHost(t *testing.T) {
 				t.Errorf("offers = %v, want %v", got, want)
 			}
 
-			// With no host left to offer, the writer still holds as unproven.
 			if name != "daemon proven" {
 				delete(f.engine.admission.cordons, domain.DaemonHostID)
 				f.engine.admission.namedHosts = []domain.ExecutionHostID{"silent"}
@@ -864,8 +787,6 @@ func TestCordonedWriterIsOfferedOnEachProvenNamedHost(t *testing.T) {
 	}
 }
 
-// Under attended_dev a cordoned offer on a named host binds neither a digest
-// nor a proof, as one on the daemon's host needs none.
 func TestAttendedCordonedOfferOnANamedHostBindsNoProof(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -887,8 +808,6 @@ func TestAttendedCordonedOfferOnANamedHostBindsNoProof(t *testing.T) {
 	f.record(t, admission)
 }
 
-// A pass starts a cordoned writer on a proven named host while the daemon's
-// host is full, unproven, or composes no cordon (#3784).
 func TestCordonedWriterStartsOnANamedHostWhenTheDaemonsHostCant(t *testing.T) {
 	t.Parallel()
 	for _, daemon := range []string{"full", "unproven", "not composed"} {

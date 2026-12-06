@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// processCommandLine returns pid's arguments joined by spaces. It reads
-// /proc rather than running ps, which a minimal project image lacks. The
-// kernel releases a vforked parent before the child's new image records
-// its arguments, so a just-started child briefly reads as empty; the
-// helper rereads until they appear or a deadline passes.
 func processCommandLine(pid int) (string, error) {
 	path := fmt.Sprintf("/proc/%d/cmdline", pid)
 	deadline := time.Now().Add(5 * time.Second)

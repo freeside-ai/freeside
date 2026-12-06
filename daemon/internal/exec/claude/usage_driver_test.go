@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/nodetest"
 )
 
-// fakeCLIStdout is what testdata/usage_driver_fake_cli.cjs prints over a
-// whole turn, which the driver must pass through unchanged.
 const fakeCLIStdout = `{"type":"control_response","response":{"subtype":"success","request_id":"usage-init","response":{}}}
 {"type":"system","subtype":"init","note":"café ☕"}
 {"type":"assistant","message":{"content":[{"type":"text","text":"done"}]}}
@@ -26,17 +24,11 @@ const fakeCLIStdout = `{"type":"control_response","response":{"subtype":"success
 
 type usageDriverRun struct {
 	stdout   string
-	stdin    []map[string]any // what the fake CLI read, one decoded line each
+	stdin    []map[string]any
 	exitCode int
 	elapsed  time.Duration
 }
 
-// runUsageDriver runs the embedded driver under node with the fake CLI as
-// its child. Each driver timeout named in shorten drops to 300 ms, so a
-// test of that timeout is quick; the rest keep their production values,
-// and nothing else in the script changes. A test shortens only the
-// timeouts it exercises: a shortened one it doesn't exercise races the
-// fake CLI's node startup, which a loaded runner can stretch past 300 ms.
 func runUsageDriver(t *testing.T, mode, prompt string, shorten ...string) usageDriverRun {
 	t.Helper()
 	node := nodetest.Path(t)
@@ -102,8 +94,6 @@ func runUsageDriver(t *testing.T, mode, prompt string, shorten ...string) usageD
 	return run
 }
 
-// stdinKinds names each line the CLI read: a control request by its
-// subtype and request id, anything else by its type.
 func stdinKinds(stdin []map[string]any) []string {
 	kinds := make([]string, 0, len(stdin))
 	for _, message := range stdin {
@@ -118,10 +108,6 @@ func stdinKinds(stdin []map[string]any) []string {
 	return kinds
 }
 
-// TestUsageDriverRunsOneTurnAndOneUsageRead pins the driver's whole
-// protocol: initialize, the prompt exactly once as one user message, and
-// exactly one get_usage after the result, with the CLI's stdout passed
-// through byte for byte and its exit status kept.
 func TestUsageDriverRunsOneTurnAndOneUsageRead(t *testing.T) {
 	t.Parallel()
 	prompt := "Fix the bug.\n\nIt's in \"main.go\" — line 2.\n"
@@ -152,9 +138,6 @@ func TestUsageDriverRunsOneTurnAndOneUsageRead(t *testing.T) {
 	}
 }
 
-// TestUsageDriverClosesStdinWithoutAnAnswer proves usage is optional: a CLI
-// that never answers get_usage still gets EOF after the answer timeout and
-// exits with its own status.
 func TestUsageDriverClosesStdinWithoutAnAnswer(t *testing.T) {
 	t.Parallel()
 	run := runUsageDriver(t, "silent", "prompt", "ANSWER_TIMEOUT_MS")
@@ -169,9 +152,6 @@ func TestUsageDriverClosesStdinWithoutAnAnswer(t *testing.T) {
 	}
 }
 
-// TestUsageDriverKeepsAnEarlyExit proves a CLI that ends before any result
-// gets no usage request and its status is the driver's: a plain exit code
-// as is, a signal as the shell reports one, 128 plus its number.
 func TestUsageDriverKeepsAnEarlyExit(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -193,9 +173,6 @@ func TestUsageDriverKeepsAnEarlyExit(t *testing.T) {
 	}
 }
 
-// TestUsageDriverClosesStdinWithoutAnInitAnswer proves a CLI that never
-// answers initialize gets EOF and no prompt, as a CLI that read its stdin
-// directly would, instead of waiting for input until the stage deadline.
 func TestUsageDriverClosesStdinWithoutAnInitAnswer(t *testing.T) {
 	t.Parallel()
 	run := runUsageDriver(t, "mute", "prompt", "INIT_TIMEOUT_MS")
@@ -210,8 +187,6 @@ func TestUsageDriverClosesStdinWithoutAnInitAnswer(t *testing.T) {
 	}
 }
 
-// TestUsageDriverDoesNotWaitForAPipeHolder proves the CLI's exit ends the
-// driver even while a descendant still holds the CLI's stdout.
 func TestUsageDriverDoesNotWaitForAPipeHolder(t *testing.T) {
 	t.Parallel()
 	run := runUsageDriver(t, "linger", "prompt", "EXIT_GRACE_MS")

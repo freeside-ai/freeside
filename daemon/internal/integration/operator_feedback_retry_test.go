@@ -984,15 +984,8 @@ func assertSuccessorCannotOmitReviewHistory(t *testing.T, p *productionPublicati
 	}
 }
 
-// absorbLaggingSuccessorListings serves the successor's post-push PR listings
-// as GitHub lagging its branch (#1544). A lag that heals within the tolerance
-// never creates a publish_blocked item; one that persists raises the card on
-// the fourth paced attempt with what the daemon saw. Either way it leaves the
-// listing healed and the next attempt due.
 func absorbLaggingSuccessorListings(t *testing.T, p *productionPublicationHarness, oldHead, scenario string) {
 	t.Helper()
-	// The retry after the post-push interruption lists twice: before the
-	// idempotent re-push, and after it, where only the second can lag.
 	switch scenario {
 	case "lagging-empty-listing":
 		p.forge.LagPRListings(1, "")
@@ -1017,8 +1010,6 @@ func absorbLaggingSuccessorListings(t *testing.T, p *productionPublicationHarnes
 		assertRunHoldReason(t, p, domain.HoldPublicationEnvironment)
 		p.now = p.now.Add(time.Minute + time.Second)
 		if scenario == "lagging-persistent" && attempt == 1 {
-			// A transient failure between lagging reads must not restart
-			// the tolerance window, or a flaky GitHub postpones the card.
 			p.transport.SuccessorUpdateFailure = &net.OpError{Op: "write", Net: "tcp", Err: syscall.ECONNRESET}
 			if result, err := p.reconcileLanes(); (err != nil && !errors.Is(err, syscall.ECONNRESET)) || result.BlockedItemsCreated != 0 {
 				t.Fatalf("transient failure during lag: %#v, %v", result, err)

@@ -12,9 +12,6 @@ import (
 	"testing/fstest"
 )
 
-// TestBlobAllowedOverflow: a hostile size near MaxInt64 must not wrap the
-// aggregate-budget arithmetic negative and slip past the cap. The blob-count
-// rows check that budget refuses exactly once it is spent.
 func TestBlobAllowedOverflow(t *testing.T) {
 	cases := []struct {
 		name    string

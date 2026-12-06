@@ -17,11 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// executionHostTestKey is an ed25519 public key ssh-keygen made.
 const executionHostTestKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEEVEtRYIIStrP3D7aYA1z1p6xPGw+NBygKE7eBDO+Ow"
 
-// fakeExecutionHostKeyscan points add at a keyscan that answers with key.
-// It replaces a package variable, so a test that calls it isn't parallel.
 func fakeExecutionHostKeyscan(t *testing.T, key string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "ssh-keyscan")
@@ -64,12 +61,6 @@ func listExecutionHosts(t *testing.T, dbPath string) []domain.ExecutionHost {
 	return hosts
 }
 
-// TestExecutionHostAddPinsTheScannedKey: add records the scanned key under
-// a fresh id, starting unreachable, and refuses a duplicate name and a
-// fingerprint that isn't the scanned key's, recording nothing for either.
-// A host removed and named again gets another id, so it has none of the
-// old one's conformance records.
-//
 //nolint:paralleltest // Serial: replaces the package's executionHostKeyscan.
 func TestExecutionHostAddPinsTheScannedKey(t *testing.T) {
 	fakeExecutionHostKeyscan(t, executionHostTestKey)
@@ -135,9 +126,6 @@ func TestExecutionHostAddPinsTheScannedKey(t *testing.T) {
 	}
 }
 
-// TestExecutionHostPublicKeyPrintsTheDaemonKey: public-key makes the key
-// where the composition's forward reads it and prints the same public half
-// on every call.
 func TestExecutionHostPublicKeyPrintsTheDaemonKey(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat(cordonhost.SSHKeygen); err != nil {

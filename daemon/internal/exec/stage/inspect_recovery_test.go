@@ -10,15 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// inspectChecked is Inspect after the current-policy check that Inspect
-// starts, and only starts, for a preterminal invocation with no live session
-// and no passed check, as after a restart or a session's end (#3268): when
-// that Inspect answers running and not live, or a refusal it has kept
-// (#3894), it waits for the check and returns the next Inspect's answer when
-// the check left one, or the first Inspect's answer when a retryable or
-// context-ended check left none. A test
-// that reads what Inspect answered before that check moved off the driver's
-// lock uses it.
 func inspectChecked(t *testing.T, ctx context.Context, d *Driver, id domain.InvocationID) (exec.Inspection, error) {
 	t.Helper()
 	d.mu.Lock()
@@ -33,18 +24,11 @@ func inspectChecked(t *testing.T, ctx context.Context, d *Driver, id domain.Invo
 	_, hasAnswer := d.currentChecks[id]
 	d.mu.Unlock()
 	if !hasAnswer {
-		// Calling Inspect again with no stored answer would start another
-		// unawaited check in the background.
 		return got, err
 	}
 	return d.Inspect(ctx, id)
 }
 
-// inspectRecovered is inspectChecked followed by the recovery it started,
-// read the way Inspect answered when it recovered inline: it waits for the
-// recovery, then reports the phase recovery left without starting another.
-// A relaunch refusal the recovery left is reported as Inspect reports it.
-// A test that expects one Inspect to recover uses it (#3215).
 func inspectRecovered(t *testing.T, ctx context.Context, d *Driver, id domain.InvocationID) (exec.Inspection, error) {
 	t.Helper()
 	got, err := inspectChecked(t, ctx, d, id)
@@ -73,8 +57,6 @@ func inspectRecovered(t *testing.T, ctx context.Context, d *Driver, id domain.In
 		return exec.Inspection{}, err
 	}
 	if checking != nil {
-		// Launching recovery consumed the check's mark, so this read started
-		// the next check; wait for it so it outlives no test step.
 		d.recoveries.Wait()
 		return exec.Inspection{Status: exec.StatusRunning}, nil
 	}

@@ -21,15 +21,10 @@ const (
 	waitClassifierOutput = `{"materiality":"medium","confidence":"high","note":"answered"}`
 )
 
-// gateDriver answers each call when release closes, or after delay when it
-// is set, and counts the calls it runs at once per site.
 type gateDriver struct {
 	release chan struct{}
-	// delay, when set, answers after it instead of waiting for release, and
-	// honors the call's context.
-	delay time.Duration
-	// blocks names the sites that wait; a site not in it answers at once.
-	blocks map[string]bool
+	delay   time.Duration
+	blocks  map[string]bool
 
 	mu      sync.Mutex
 	running map[string]int
@@ -121,9 +116,6 @@ func answered(t *testing.T, name string, got waitResult) {
 	}
 }
 
-// TestBusySiteWaitsAtThePoolLimit: two tasks that call one site at once both
-// get an answer and neither falls back. At a limit of one the second runs
-// after the first; at two they run at once.
 func TestBusySiteWaitsAtThePoolLimit(t *testing.T) {
 	for _, limit := range []int{1, 2} {
 		t.Run(map[int]string{1: "limit one", 2: "limit two"}[limit], func(t *testing.T) {
@@ -153,8 +145,6 @@ func TestBusySiteWaitsAtThePoolLimit(t *testing.T) {
 	}
 }
 
-// TestWaitingCallHoldsNothingAnotherSiteNeeds: while one site is full and a
-// call waits behind it, a call to another site runs.
 func TestWaitingCallHoldsNothingAnotherSiteNeeds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		budget := testBudget(10)
@@ -176,9 +166,6 @@ func TestWaitingCallHoldsNothingAnotherSiteNeeds(t *testing.T) {
 	})
 }
 
-// TestWaitingCallStopsWhenItsContextEnds: a waiter whose context ends returns
-// what a canceled call returns, reserves no record, and leaves the running
-// call and the queue behind it as they were.
 func TestWaitingCallStopsWhenItsContextEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		site := inference.DiscussionSite(testBudget(10))
@@ -206,9 +193,6 @@ func TestWaitingCallStopsWhenItsContextEnds(t *testing.T) {
 	})
 }
 
-// TestCallDeadlineStartsAfterTheWait: the site's timeout counts the provider
-// call, not the wait, so a call that waited most of a timeout still gets all
-// of it.
 func TestCallDeadlineStartsAfterTheWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		site := inference.DiscussionSite(testBudget(10))
@@ -228,9 +212,6 @@ func TestCallDeadlineStartsAfterTheWait(t *testing.T) {
 	})
 }
 
-// TestWaitedCallIsAdmittedAgain: admission checks the credential against a
-// deadline computed from now, so a call that waited is admitted again when
-// its turn comes, and a role that stopped resolving meanwhile falls back.
 func TestWaitedCallIsAdmittedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		site := inference.DiscussionSite(testBudget(10))
@@ -258,9 +239,6 @@ func TestWaitedCallIsAdmittedAgain(t *testing.T) {
 	})
 }
 
-// TestAbandonedCallKeepsItsPlace: a call abandoned at its timeout holds its
-// place until the provider call ends, so a later call waits for the provider,
-// not just for the timeout.
 func TestAbandonedCallKeepsItsPlace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		site := inference.DiscussionSite(testBudget(10))
@@ -269,7 +247,7 @@ func TestAbandonedCallKeepsItsPlace(t *testing.T) {
 		var calls atomic.Int32
 		driver := fallbackDriver(func(context.Context) (inference.Response, error) {
 			if calls.Add(1) == 1 {
-				<-release // ignores its context
+				<-release
 			}
 			return inference.Response{Output: []byte(waitDiscussionOutput), ComputeUnits: 1}, nil
 		})

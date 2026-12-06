@@ -46,8 +46,6 @@ func runPolicyKey(t *testing.T, s *store.Store, run domain.RunID, key domain.Wor
 	return domain.PolicyKey{}, false
 }
 
-// TestSetWorkflowPolicyRecordsOnlyAChange: setting the value a layer already
-// holds, or clearing a layer that holds none, records nothing.
 func TestSetWorkflowPolicyRecordsOnlyAChange(t *testing.T) {
 	t.Parallel()
 	_, s, _ := newSubmitTaskHarness(t)
@@ -66,10 +64,6 @@ func TestSetWorkflowPolicyRecordsOnlyAChange(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskResolvesTheWorkflowPolicyLayers: a submitted task's policy
-// carries every exposed key from the layers, with the winning layer as its
-// provenance, and a submission after a settings change derives a new run
-// under the new value while the first run keeps the policy it began with.
 func TestSubmitTaskResolvesTheWorkflowPolicyLayers(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -113,11 +107,6 @@ func TestSubmitTaskResolvesTheWorkflowPolicyLayers(t *testing.T) {
 	}
 }
 
-// TestResolveRunWorkflowPolicyKeys covers both arms of
-// ResolveRunWorkflowPolicyKeys: an unstored run resolves from the store's
-// layers (project over general over default, never from base), while a run
-// with a stored policy keeps its stored workflow keys unchanged regardless of
-// current layers, including a pre-layer file key with override provenance.
 func TestResolveRunWorkflowPolicyKeys(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -135,7 +124,6 @@ func TestResolveRunWorkflowPolicyKeys(t *testing.T) {
 	setWorkflowPolicy(t, s, domain.WorkflowPolicyScopeGeneral, nil, domain.WorkflowGateIssueComment, new("true"))
 	setWorkflowPolicy(t, s, domain.WorkflowPolicyScopeProject, &project, domain.WorkflowGateSourceIssueClosure, new("true"))
 
-	// Unstored arm: overlays project > general > default and drops base's workflow key.
 	var unstored []domain.PolicyKey
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -161,8 +149,6 @@ func TestResolveRunWorkflowPolicyKeys(t *testing.T) {
 		t.Fatalf("unstored daily cap = %+v, want default 10 from preset", got)
 	}
 
-	// Stored arm: a historical run holding gates.source_issue_closure with
-	// override provenance keeps that exact key even after layers change.
 	storedClosure := domain.PolicyKey{
 		Key:        string(domain.WorkflowGateSourceIssueClosure),
 		Value:      "true",

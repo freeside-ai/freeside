@@ -30,35 +30,27 @@ const readinessProject = domain.ProjectID("project-widgets")
 
 var (
 	readinessReviewDigest = domain.Digest("sha256:" + strings.Repeat("d", 64))
-	// readinessRecipe is the recipe selectorImage builds from.
-	readinessRecipe = domain.Digest("sha256:" + strings.Repeat("1", 64))
+	readinessRecipe       = domain.Digest("sha256:" + strings.Repeat("1", 64))
 )
 
-// fakeBotIdentity resolves the App bot, or fails with err.
 type fakeBotIdentity struct{ err error }
 
 func (f *fakeBotIdentity) Resolve(context.Context, string) (publish.AppBotIdentity, error) {
 	return publish.AppBotIdentity{}, f.err
 }
 
-// readinessFixture is an evaluator over a store holding one image that
-// serves selectorBase, with a GitHub whose answers each test sets.
 type readinessFixture struct {
-	t         *testing.T
-	store     *store.Store
-	attention *signet.Service
-	now       time.Time
-	tipErr    error
-	// tipReads counts base tip reads, the first GitHub call of an
-	// observation; a read waits on tipHeld while it is set.
-	tipReads int
-	tipHeld  chan struct{}
-	fetchID  int64
-	fetches  int
-	bot      *fakeBotIdentity
-	base     *baseInputsMemo
-	// authority is what the project's settings grant, which the
-	// evaluator reads live; settingsErr refuses them instead.
+	t           *testing.T
+	store       *store.Store
+	attention   *signet.Service
+	now         time.Time
+	tipErr      error
+	tipReads    int
+	tipHeld     chan struct{}
+	fetchID     int64
+	fetches     int
+	bot         *fakeBotIdentity
+	base        *baseInputsMemo
 	authority   engine.ProjectAuthority
 	settingsErr error
 	agentImage  domain.ImageRef
@@ -69,7 +61,6 @@ func newReadinessFixture(t *testing.T) *readinessFixture {
 	return readinessFixtureOn(t, storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{}))
 }
 
-// readinessFixtureOn is newReadinessFixture over a store the test opened.
 func readinessFixtureOn(t *testing.T, st *store.Store) *readinessFixture {
 	t.Helper()
 	image := selectorImage(t, selectorBase, "a", "e")
@@ -90,8 +81,6 @@ func readinessFixtureOn(t *testing.T, st *store.Store) *readinessFixture {
 	return f
 }
 
-// trust activates a new trust profile revision; patterns only vary its
-// digest so each call records a new revision.
 func (f *readinessFixture) trust(review domain.Digest, repositoryID int64, patterns ...string) {
 	f.t.Helper()
 	f.trustRepo(f.authority.Repo, review, repositoryID, patterns...)
@@ -120,9 +109,6 @@ func (f *readinessFixture) trustRepo(repo string, review domain.Digest, reposito
 	}
 }
 
-// evaluator composes the project's evaluator. composed is the settings
-// revisions of the start, nil for a settings-file composition; a store
-// composition starts with its project at the composed project revision.
 func (f *readinessFixture) evaluator(composed *domain.SettingsRevisions) *projectReadinessEvaluator {
 	if composed != nil {
 		f.authority.SettingsRevision = composed.Project
@@ -165,7 +151,6 @@ func (f *readinessFixture) evaluator(composed *domain.SettingsRevisions) *projec
 	}
 }
 
-// readBase adapts a base memo to the evaluator's per-repository reader.
 func readBase(memo *baseInputsMemo) func(
 	context.Context, readinessRepository, string, domain.ProjectImageInputLayout,
 ) (domain.ProjectImageBaseInputs, error) {
@@ -183,8 +168,6 @@ func (f *readinessFixture) doctor() operations.Doctor {
 	}
 }
 
-// evaluate runs a full evaluation, as the project's loop does when one is
-// due, and returns the record under the project's current settings.
 func (f *readinessFixture) evaluate(e *projectReadinessEvaluator) domain.ProjectReadiness {
 	f.t.Helper()
 	if err := e.observeIfDue(f.t.Context(), 0, &sync.Mutex{}, f.doctor()); err != nil {
@@ -197,8 +180,6 @@ func (f *readinessFixture) evaluate(e *projectReadinessEvaluator) domain.Project
 	return readiness
 }
 
-// observeIfDue runs one tick of the project's loop under a daily full
-// interval and reports whether it observed.
 func (f *readinessFixture) observeIfDue(e *projectReadinessEvaluator) bool {
 	f.t.Helper()
 	reads := f.tipReads
@@ -228,7 +209,6 @@ func (f *readinessFixture) stored(settings *domain.SettingsRevisions) domain.Pro
 	return readiness
 }
 
-// openCards returns the open project_not_ready cards.
 func (f *readinessFixture) openCards() []domain.AttentionItem {
 	f.t.Helper()
 	snapshots, err := f.attention.ListAttentionItems(f.t.Context())
@@ -246,8 +226,6 @@ func (f *readinessFixture) openCards() []domain.AttentionItem {
 	return cards
 }
 
-// operatingGate is the store's operating-state predicate, which holds every
-// unattended admission under blocking_system_health while a card is open.
 func (f *readinessFixture) operatingGate() error {
 	f.t.Helper()
 	return f.store.Read(f.t.Context(), func(tx *store.ReadTx) error {
@@ -264,11 +242,6 @@ func status(t *testing.T, readiness domain.ProjectReadiness, check domain.Projec
 	return result
 }
 
-// TestProjectReadinessBreakAndRepair: a broken trust profile, seen by the
-// pre-dispatch refresh, opens one Advisory card naming the project and
-// trust_profile, and the readiness gate refuses the project while the
-// operating gate stays open (#3212); repairing it concludes the card and
-// the gate passes.
 func TestProjectReadinessBreakAndRepair(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -307,11 +280,6 @@ func TestProjectReadinessBreakAndRepair(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessRefilesABlockingCard: a readiness card filed Blocking
-// by a daemon from before the card turned advisory is concluded and filed
-// again Advisory on the first observation, since a card's posture is fixed
-// when it is filed; until then the open Blocking card would hold every
-// project's admissions.
 func TestProjectReadinessRefilesABlockingCard(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -351,8 +319,6 @@ func TestProjectReadinessRefilesABlockingCard(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessReviewConfigurationDrift: a profile approving another
-// review configuration fails review_configuration only.
 func TestProjectReadinessReviewConfigurationDrift(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -367,8 +333,6 @@ func TestProjectReadinessReviewConfigurationDrift(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessOpensOneCard: evaluating a project that stays not
-// ready opens no second card.
 func TestProjectReadinessOpensOneCard(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -384,10 +348,6 @@ func TestProjectReadinessOpensOneCard(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessCardConcludedByAnotherComposition: a readiness card
-// is kept by a daemon evaluating its project and concluded by one that
-// evaluates other projects or none, so a settings change cannot leave a
-// card reporting a project not ready with nothing left to converge it.
 func TestProjectReadinessCardConcludedByAnotherComposition(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -408,11 +368,6 @@ func TestProjectReadinessCardConcludedByAnotherComposition(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessNewRevisionsStartNotReady: revisions no evaluation has
-// recorded read as not ready, and a refresh under them writes no record and
-// files no card, since its GitHub-side results would all be guesses; the
-// first observation under them records them, and leaves the record of other
-// revisions alone.
 func TestProjectReadinessNewRevisionsStartNotReady(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -437,9 +392,6 @@ func TestProjectReadinessNewRevisionsStartNotReady(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessUnreachableGitHub: a GitHub that gives no answer keeps
-// an earlier pass with its time, and without one records unavailable, which
-// is not ready; a GitHub that answers no fails the check.
 func TestProjectReadinessUnreachableGitHub(t *testing.T) {
 	t.Parallel()
 	unreachable := &url.Error{Op: "Get", URL: "https://api.github.com/repos/owner/repo", Err: errors.New("connection refused")}
@@ -478,8 +430,6 @@ func TestProjectReadinessUnreachableGitHub(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessRepositoryIdentity: a base whose fetch carries another
-// repository id fails, and a verified tip is not fetched again.
 func TestProjectReadinessRepositoryIdentity(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -497,9 +447,6 @@ func TestProjectReadinessRepositoryIdentity(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessWriterImage: writer_image fails on a recipe other than
-// the approved one or a preparation that does not resolve, is unavailable on
-// a base it cannot read, and passes when no image serves the base.
 func TestProjectReadinessWriterImage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -518,14 +465,11 @@ func TestProjectReadinessWriterImage(t *testing.T) {
 			e.agentImage = selectorImage(t, selectorBase, "a", "f").ImageRef
 		}, domain.ProjectReadinessFailed},
 		{"unreadable base", func(f *readinessFixture, e *projectReadinessEvaluator) {
-			// The image was built at selectorBase, so only another tip makes
-			// selection read the base.
 			e.github.observeTip = func(context.Context, string, string) (string, error) {
 				return strings.Repeat("c", 40), nil
 			}
 			e.github.baseInputs = readBase(selectorBaseInputs("a", errors.New("fetch exact base: unreachable")))
 		}, domain.ProjectReadinessUnavailable},
-		// The recorded image would fail: its recipe is not the approved one.
 		{"no project image", func(f *readinessFixture, e *projectReadinessEvaluator) {
 			f.authority.ApprovedRecipe = domain.Digest("sha256:" + strings.Repeat("2", 64))
 			e.agentImage = ""
@@ -543,11 +487,6 @@ func TestProjectReadinessWriterImage(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessObservesWhenDue: a project's loop observes on its
-// first tick, re-observes a GitHub-side check that did not pass,
-// unavailable or failed, on every tick, so a repair concludes the card
-// within the retry interval, and re-observes a record that passed only once
-// the full interval has passed.
 func TestProjectReadinessObservesWhenDue(t *testing.T) {
 	t.Parallel()
 	for name, tipErr := range map[string]error{
@@ -585,10 +524,6 @@ func TestProjectReadinessObservesWhenDue(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessRetriesAFailedCommit: an observation whose commit
-// fails is tried again on the next tick, even when its record holds every
-// GitHub-side check passed, so a card the failed commit did not file is
-// filed within the retry interval and not after the full one.
 func TestProjectReadinessRetriesAFailedCommit(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -596,8 +531,6 @@ func TestProjectReadinessRetriesAFailedCommit(t *testing.T) {
 	f.evaluate(e)
 	f.trust(readinessReviewDigest, selectorRepositoryID+1, "broken/**")
 	f.now = f.now.Add(25 * time.Hour)
-	// The record is written before the card is converged, so a doctor with
-	// no attention service fails the commit after the record has changed.
 	broken := f.doctor()
 	broken.Attention = nil
 	if err := e.observeIfDue(t.Context(), 24*time.Hour, &sync.Mutex{}, broken); err == nil {
@@ -616,11 +549,6 @@ func TestProjectReadinessRetriesAFailedCommit(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessRefreshWaitsForAnObservation: the store-local refresh
-// a doctor pass or a dispatch runs writes nothing and reads no GitHub for a
-// project not yet observed, so a start files no card naming every
-// GitHub-side check unavailable; the gate refuses the project until the
-// first observation.
 func TestProjectReadinessRefreshWaitsForAnObservation(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -643,19 +571,12 @@ func TestProjectReadinessRefreshWaitsForAnObservation(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessLoopsRunApart: each project's loop observes on its
-// own, so while one project's tip read stalls, the other's loop commits
-// its record and its gate passes, and neither the doctor's convergence lock
-// nor a refresh waits on the stalled read (#3212). The stalled project's
-// loop commits once its read returns.
 func TestProjectReadinessLoopsRunApart(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newReadinessFixture(t)
 		g := f.secondProject()
 		g.tipHeld = make(chan struct{})
-		// The stalled project comes first, so a set that ran its projects in turn
-		// would never reach the ready one.
 		set := &projectReadinessSet{evaluators: []*projectReadinessEvaluator{g.evaluator(nil), f.evaluator(nil)}}
 		var lock sync.Mutex
 		ctx, cancel := context.WithCancel(t.Context())
@@ -690,8 +611,6 @@ func TestProjectReadinessLoopsRunApart(t *testing.T) {
 	})
 }
 
-// gateErr runs the readiness gate of a daemon evaluating e for project in a
-// read.
 func (f *readinessFixture) gateErr(e *projectReadinessEvaluator, project domain.ProjectID) error {
 	f.t.Helper()
 	return gateErrOf(f.t, f.store, &projectReadinessSet{evaluators: []*projectReadinessEvaluator{e}}, project)
@@ -709,10 +628,6 @@ func gateErrOf(t *testing.T, st *store.Store, set *projectReadinessSet, project 
 	return gateErr
 }
 
-// TestProjectReadinessGate: the gate fails closed on a missing record and
-// on another project's, refuses a record that is not ready by naming its
-// checks, re-runs the store-local checks against the current store even
-// when the record passed them, and passes a ready project.
 func TestProjectReadinessGate(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -741,7 +656,6 @@ func TestProjectReadinessGate(t *testing.T) {
 		t.Fatal("a record under other settings was read as this daemon's")
 	}
 
-	// The record still says trust_profile passed; the gate reads the store.
 	f.trust(readinessReviewDigest, selectorRepositoryID+1, "broken/**")
 	broken := refusal(f.gateErr(e, readinessProject))
 	if broken.Reason != "" || len(broken.NotPassed) == 0 ||
@@ -763,8 +677,6 @@ const (
 	otherReadinessRepositoryID = int64(43)
 )
 
-// secondProject is a fixture for another project on another repository in
-// f's store, with its own image, trust profile, and GitHub answers.
 func (f *readinessFixture) secondProject() *readinessFixture {
 	f.t.Helper()
 	image, err := domain.NewProjectImage(domain.ProjectImageInput{
@@ -802,7 +714,6 @@ func (f *readinessFixture) secondProject() *readinessFixture {
 	return g
 }
 
-// cardsOf is the open readiness cards filed under project.
 func (f *readinessFixture) cardsOf(project domain.ProjectID) []domain.AttentionItem {
 	f.t.Helper()
 	var cards []domain.AttentionItem
@@ -814,10 +725,6 @@ func (f *readinessFixture) cardsOf(project domain.ProjectID) []domain.AttentionI
 	return cards
 }
 
-// TestProjectReadinessPerProject: with two projects evaluated, breaking one
-// project's trust profile and then its base refuses only that project's
-// work, naming the check, and opens a card under that project alone; the
-// other project's gate passes throughout, and repair releases the first.
 func TestProjectReadinessPerProject(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -870,11 +777,6 @@ func TestProjectReadinessPerProject(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessFollowsSettings: a store composition keys the record
-// by the project's current settings revision, so a corrected base ref is
-// evaluated without a restart. A new revision refuses as not yet evaluated
-// until it is observed, then passes under the new key; a refused settings
-// record refuses and writes nothing.
 func TestProjectReadinessFollowsSettings(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -917,8 +819,6 @@ func TestProjectReadinessFollowsSettings(t *testing.T) {
 	f.refresh(e)
 }
 
-// TestProjectReadinessFetchesAMovedRepository: a verified tip is fetched
-// again once the settings name another repository.
 func TestProjectReadinessFetchesAMovedRepository(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)

@@ -180,15 +180,11 @@ func TestDeriveReviewYieldHistoryResetsRecurrenceForNewReviewerConfiguration(t *
 	}
 }
 
-// TestDeriveReviewYieldHistoryResetsRecurrenceForNewReviewer holds the review
-// configuration fixed and moves only who reviewed: a finding the prior reviewer
-// already raised is new on another reviewer's first pass.
 func TestDeriveReviewYieldHistoryResetsRecurrenceForNewReviewer(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
 	configuration := domain.Digest("sha256:" + strings.Repeat("a", 64))
 	findings := map[domain.FindingID]domain.Finding{}
-	// A letter is the round's admitted agent digest.
 	agents := []string{"c", "c", "a", "a", "b", "b"}
 	records := make([]domain.ReviewRecord, len(agents))
 	for index, agent := range agents {
@@ -320,8 +316,6 @@ func TestReviewYieldHistoryDerivesPersistedMultiRoundHistoryAfterRestart(t *test
 	}
 }
 
-// oneReviewer gives every record the same reviewer's admission, so the rounds
-// form one segment unless their configuration changes.
 func oneReviewer(records []domain.ReviewRecord) []domain.ReviewRecord {
 	admitted := slices.Clone(records)
 	for index := range admitted {

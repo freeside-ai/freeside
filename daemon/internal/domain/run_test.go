@@ -17,9 +17,6 @@ func validRun() domain.Run {
 	}
 }
 
-// TestRunValidate covers the run/stage/attempt required scope and join keys and
-// the parent-key cross-checks: a run names its project and policy, and a child
-// must both be well-formed and name its enclosing parent.
 func TestRunValidate(t *testing.T) {
 	if err := validRun().Validate(); err != nil {
 		t.Fatalf("valid run rejected: %v", err)

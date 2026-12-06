@@ -11,8 +11,6 @@ import (
 
 var provedAt = time.Date(2026, 7, 27, 12, 0, 0, 0, time.UTC)
 
-// validPassedConformance is the fixture the failure table mutates: a passed
-// record at the fresh-vm class's full ceiling.
 func validPassedConformance(t *testing.T) domain.BackendConformance {
 	t.Helper()
 	ceiling, _ := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
@@ -103,8 +101,6 @@ func TestBackendConformanceValidate(t *testing.T) {
 				c.Capabilities = domain.NewCapabilitySnapshot(
 					append(c.Capabilities.Clone(), "supports_time_travel")...)
 			},
-			// The snapshot's own membership check fires before the ceiling
-			// comparison; either way the claim fails closed.
 			wantErr: domain.ErrInvalidRunnerCapability,
 		},
 		{
@@ -134,10 +130,6 @@ func TestBackendConformanceValidate(t *testing.T) {
 	}
 }
 
-// TestHostVerificationConformanceCeiling proves the executor class earns
-// exactly its own declaration: a passed record carrying it validates, and a
-// record claiming any ward capability is refused as an over-claim, so a store
-// that accepts the record cannot be talked into a ward proof for a host room.
 func TestHostVerificationConformanceCeiling(t *testing.T) {
 	input := domain.BackendConformanceInput{
 		Backend:             domain.BackendCredentialFreeHostVerification,
@@ -159,7 +151,6 @@ func TestHostVerificationConformanceCeiling(t *testing.T) {
 			}
 		})
 	}
-	// The reverse holds too: the ward class cannot claim the executor's proof.
 	ward := validPassedConformance(t)
 	ward.Capabilities = domain.NewCapabilitySnapshot(append(ward.Capabilities.Clone(), domain.CapCredentialFreeHostVerification)...)
 	if err := ward.Validate(); !errors.Is(err, domain.ErrConformanceOverclaim) {
@@ -167,10 +158,6 @@ func TestHostVerificationConformanceCeiling(t *testing.T) {
 	}
 }
 
-// TestCordonedConformanceCeiling pins the cordoned class's ceiling in both
-// directions: a cordoned record claiming a ward capability over-claims, and so
-// does a ward record claiming a cordon capability. One capability stands for
-// each side, since ExcessCapabilities treats every capability alike.
 func TestCordonedConformanceCeiling(t *testing.T) {
 	cordon := domain.NewCapabilitySnapshot(
 		domain.CapCordonedSecretDenial,
@@ -202,10 +189,6 @@ func TestCordonedConformanceCeiling(t *testing.T) {
 	}
 }
 
-// TestUncordonedConformanceCeiling pins that an uncordoned proof is refused
-// when it claims a denial its settings lift: a Simulator class can't claim the
-// cordoned launch denial, which covers Simulator devices, and neither the
-// desktop class nor the cordoned class can claim the narrower one.
 func TestUncordonedConformanceCeiling(t *testing.T) {
 	cases := []struct {
 		class domain.RunnerBackendClass
@@ -236,9 +219,6 @@ func TestUncordonedConformanceCeiling(t *testing.T) {
 	}
 }
 
-// TestProvableCapabilities pins each registered class's ceiling: every member
-// is registered vocabulary, the refuted capabilities are excluded, and an
-// unregistered class has no ceiling at all.
 func TestProvableCapabilities(t *testing.T) {
 	for _, class := range domain.AllRunnerBackendClasses {
 		ceiling, ok := domain.ProvableCapabilities(class)
@@ -286,9 +266,6 @@ func TestProvableCapabilities(t *testing.T) {
 		t.Errorf("cordoned ceiling = %v, want %v", cordoned, wantCordoned)
 	}
 
-	// The two Simulator classes share a ceiling: the cordoned launch denial
-	// gives way to the one that says nothing about a Simulator device. The
-	// desktop class keeps the cordoned four (#3602).
 	wantSimulator := domain.NewCapabilitySnapshot(
 		domain.CapCordonedSecretDenial,
 		domain.CapCordonedLaunchDenialOutsideSimulator,

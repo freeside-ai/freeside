@@ -23,8 +23,6 @@ type hostLossFixture struct {
 	notice domain.AttentionItem
 }
 
-// newHostLossFixture is a host in the given conditions that holds inv-a and
-// inv-b, and its open notice that offers to declare it lost.
 func newHostLossFixture(t *testing.T, conditions ...domain.ExecutionHostCondition) hostLossFixture {
 	t.Helper()
 	f := hostLossFixture{fixture: newFixture(t)}
@@ -58,8 +56,6 @@ func (f hostLossFixture) write(t *testing.T, fn func(*store.WriteTx) error) {
 	}
 }
 
-// hold gives the host the launch inv-<name> under the enrollment
-// auth-<name>.
 func (f hostLossFixture) hold(t *testing.T, name string) {
 	t.Helper()
 	runID, invocation := domain.RunID("run-"+name), domain.InvocationID("inv-"+name)
@@ -93,7 +89,6 @@ func (f hostLossFixture) hold(t *testing.T, name string) {
 	})
 }
 
-// end gives a launch the host holds an outcome, so the host no longer does.
 func (f hostLossFixture) end(t *testing.T, invocation domain.InvocationID) {
 	t.Helper()
 	f.write(t, func(tx *store.WriteTx) error {
@@ -140,7 +135,6 @@ func (f hostLossFixture) putNotice(t *testing.T, binding *domain.HostLossBinding
 	return item
 }
 
-// state is the host's conditions and the stored notice.
 func (f hostLossFixture) state(t *testing.T) (conditions []domain.HostObservedCondition, notice domain.AttentionItem) {
 	t.Helper()
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -157,9 +151,6 @@ func (f hostLossFixture) state(t *testing.T) (conditions []domain.HostObservedCo
 	return conditions, notice
 }
 
-// One Write sets the host lost and concludes the notice, which keeps its
-// binding as the record of the enrollments the host had. Either state that
-// offers the declaration is enough.
 func TestDeclareHostLost(t *testing.T) {
 	t.Parallel()
 	for _, condition := range []domain.ExecutionHostCondition{
@@ -194,7 +185,6 @@ func declaresHostLost(t *testing.T, f hostLossFixture) {
 	}
 }
 
-// Each stale declaration is refused as a 400, and changes nothing.
 func TestDeclareHostLostRefusesAStaleOffer(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -210,7 +200,6 @@ func TestDeclareHostLostRefusesAStaleOffer(t *testing.T) {
 						return err
 					}
 				}
-				// Another state that closes the host offers nothing.
 				_, err := tx.SetExecutionHostCondition(
 					t.Context(), lossHost, domain.ExecutionHostProofNotCurrent, writerMessageAt)
 				return err
@@ -273,7 +262,6 @@ func TestDeclareHostLostRefusesAStaleOffer(t *testing.T) {
 	}
 }
 
-// rebind rewrites the open notice's binding.
 func (f *hostLossFixture) rebind(t *testing.T, binding *domain.HostLossBinding) {
 	t.Helper()
 	f.notice.ItemVersion++

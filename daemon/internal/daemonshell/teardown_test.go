@@ -20,10 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// slowCloser stands in for a credential-bearing session teardown that is
-// still working, and ignores the context it was given. A cooperative closer
-// would prove nothing here: only one that refuses to stop on its own shows
-// whether Close waits for the lease or for a clock.
 type slowCloser struct {
 	entered chan struct{}
 	release chan struct{}
@@ -51,15 +47,6 @@ func newTeardownDaemon(t *testing.T, closer SessionCloser) *Shell {
 	}
 }
 
-// TestCloseWaitsOutTheCredentialBearingTeardown pins plan §5.2 against the
-// obvious-looking fix. Bounding this phase is what the stop-wait fork
-// explicitly rejected: any finite grace recreates SIGKILL-mid-lease, and a
-// bounded credential-safe teardown is deferred hardening rather than a
-// tunable. So Close must gate on the teardown finishing, never on a clock.
-//
-// The two halves matter together. Blocking alone could just be a long
-// budget, and returning alone could be a timeout; gating completion on the
-// release proves the wait tracks the lease.
 func TestCloseWaitsOutTheCredentialBearingTeardown(t *testing.T) {
 	t.Parallel()
 	closer := newSlowCloser()
@@ -73,9 +60,6 @@ func TestCloseWaitsOutTheCredentialBearingTeardown(t *testing.T) {
 		t.Fatalf("Close returned (%v) while the session teardown was still running; "+
 			"plan §5.2 forbids a finite grace on a credential-bearing lease", err)
 	case <-time.After(2 * time.Second):
-		// Still waiting, as required. This cannot prove the wait is
-		// unbounded, only that no short grace abandons the lease, which is
-		// the shape a reintroduced budget would take.
 	}
 
 	close(closer.release)
@@ -89,9 +73,6 @@ func TestCloseWaitsOutTheCredentialBearingTeardown(t *testing.T) {
 	}
 }
 
-// TestClosePropagatesATeardownFailure keeps the wait from swallowing what
-// it exists to surface: a refused lease release is the daemon's problem to
-// report, not to absorb into a clean exit.
 func TestClosePropagatesATeardownFailure(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("lease release refused")
@@ -101,10 +82,6 @@ func TestClosePropagatesATeardownFailure(t *testing.T) {
 	}
 }
 
-// TestServeReturnsARequestedRestart: a requested restart tears the daemon
-// down and returns ErrRestartRequested, which main turns into a clean exit
-// for launchd to restart; a repeated request never blocks; and a teardown
-// failure is returned in its place, so a failed teardown never exits clean.
 func TestServeReturnsARequestedRestart(t *testing.T) {
 	t.Parallel()
 	d := newTeardownDaemon(t, nil)
@@ -135,13 +112,6 @@ const (
 	teardownDoneMarker   = "freeside-test: teardown returned"
 )
 
-// TestASecondSignalTerminatesAWedgedTeardown pins the sequencing that no
-// in-process test can reach: signal disposition itself. While
-// signal.NotifyContext is still installed it absorbs SIGTERM, so during a
-// slow teardown a supervisor's escalation does nothing and the only thing
-// left that stops the daemon is SIGKILL. The helper process runs the real
-// serve sequence against a teardown that never finishes; moving stop()
-// back after Close makes the second signal a no-op and hangs this test.
 func TestASecondSignalTerminatesAWedgedTeardown(t *testing.T) {
 	t.Parallel()
 	if os.Getenv(wedgedTeardownEnv) == "1" {
@@ -176,8 +146,6 @@ func TestASecondSignalTerminatesAWedgedTeardown(t *testing.T) {
 	awaitMarker(t, lines, teardownReadyMarker)
 	signalHelper(t, cmd, "first")
 	awaitMarker(t, lines, teardownWedgedMarker)
-	// Disposition is restored before the teardown the marker announces, so
-	// this signal reaches the default handler rather than the context.
 	signalHelper(t, cmd, "second")
 
 	waited := make(chan error, 1)
@@ -201,8 +169,6 @@ func runWedgedTeardownHelper(t *testing.T) {
 	}))
 	fmt.Println(teardownReadyMarker)
 	_ = Serve(ctx, stop, d)
-	// Only reachable if the wedged teardown somehow returned, which would
-	// mean the parent's second signal proved nothing.
 	fmt.Println(teardownDoneMarker)
 }
 

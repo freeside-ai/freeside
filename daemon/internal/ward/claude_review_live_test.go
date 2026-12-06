@@ -1,21 +1,5 @@
 package ward
 
-// Host-gated live regression for the Claude shadow review runtime (#865). It
-// proves on the reference runtime (Apple container 1.1.0) what the scripted fake
-// cannot: that the setup token and the review instruction are delivered on one
-// read-only named snapshot volume as exactly {CLAUDE.md, token}, that the
-// networkless observer proves those two files, that the review container is the
-// pinned agent-claude image with a read-only workspace, provider-only Anthropic
-// egress, and no publication credential, and that the durable binding carries
-// the Claude topology and the -claude container name across the reconstruction
-// start boundary. The setup token is exercised end-to-end through the credential
-// seeding and observation path.
-//
-// Opt-in and CI-blind, following live_test.go: it needs macOS, the `container`
-// CLI, `container system start`, the pinned exporter/observer image, the pinned
-// agent-claude image, and a real setup token. It is skipped by default like
-// every other FREESIDE_WARD_LIVE_TEST suite.
-
 import (
 	"bytes"
 	"context"
@@ -96,9 +80,6 @@ func TestLiveClaudeReviewLifecycleCrossesReconstructionStartBoundary(t *testing.
 		t.Fatalf("PrepareCodexReviewWorkspace: %v", err)
 	}
 
-	// The credential input root is a private directory holding the raw setup
-	// token and the review instruction; the runtime seeds them onto the read-only
-	// snapshot volume as {token, CLAUDE.md}.
 	inputRoot := t.TempDir()
 	if err := os.Chmod(inputRoot, 0o700); err != nil { //nolint:gosec // fixture is a private directory
 		t.Fatal(err)
@@ -107,8 +88,6 @@ func TestLiveClaudeReviewLifecycleCrossesReconstructionStartBoundary(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The token is written directly (not through the shared test helper) so the
-	// environment-sourced value never taints that helper's path sink.
 	tokenPath := filepath.Join(inputRoot, "token")
 	if err := os.WriteFile(tokenPath, []byte(setupToken), 0o400); err != nil { //nolint:gosec // fixed basename under a private t.TempDir() input root
 		t.Fatal(err)

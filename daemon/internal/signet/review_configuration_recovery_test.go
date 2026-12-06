@@ -139,8 +139,6 @@ func TestSubmitReviewConfigurationRecoveryIsAtomicAndIdempotent(t *testing.T) {
 		t.Fatalf("transition = %+v (found %v), want item binding %+v",
 			transition, found, *item.ReviewConfigurationRecovery)
 	}
-	// The adoption target is resolved at decision time as the repository's
-	// currently approved revision, not copied from the item.
 	if transition.SupersedingProfileDigest != configRecoveryTestProfile(t, "sha256:config-new").ProfileDigest {
 		t.Fatalf("superseding profile = %s, want the latest activated revision",
 			transition.SupersedingProfileDigest)
@@ -164,14 +162,6 @@ func TestSubmitReviewConfigurationRecoveryIsAtomicAndIdempotent(t *testing.T) {
 	}
 }
 
-// TestSubmitReviewConfigurationRecoveryRejectsIneffectiveTarget pins the
-// decision-time effectiveness gate (issue #611, Codex round 4): adopting
-// while the latest activated revision does not approve the daemon's
-// effective reviewer configuration rejects the command and rolls the whole
-// transaction back (no revision, item still open, no transition), because
-// accepting would conclude the item while the one-adoption-per-failure
-// binding blocks any corrected retry. Activating the matching revision and
-// resubmitting then succeeds.
 func TestSubmitReviewConfigurationRecoveryRejectsIneffectiveTarget(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -213,7 +203,6 @@ func TestSubmitReviewConfigurationRecoveryRejectsIneffectiveTarget(t *testing.T)
 		t.Fatal(err)
 	}
 
-	// The operator activates the matching revision; the retry is accepted.
 	matching := configRecoveryTestProfile(t, effective)
 	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.RecordTrustProfile(ctx, matching, f.now.Add(time.Minute))

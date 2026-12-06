@@ -45,9 +45,6 @@ func (inactiveIntegrationTokenSource) Token(
 	return publish.InstallationToken{}, publish.ErrJanitorInactive
 }
 
-// newIntegrationForge serves the forge double for fakePublicationRepo, whose
-// one work-unit issue is #82, and fails the test on any request it does not
-// expect.
 func newIntegrationForge(t *testing.T) (*fakeforge.Forge, *httptest.Server) {
 	t.Helper()
 	forge := fakeforge.New(fakeforge.Config{
@@ -62,9 +59,6 @@ func newIntegrationForge(t *testing.T) (*fakeforge.Forge, *httptest.Server) {
 	return forge, server
 }
 
-// TestIntegrationForgeIgnoresStrayRootProbe: a local tool's GET / to the
-// forge double is not an unexpected forge request, and the double still
-// answers the requests a publication sends (#2465).
 func TestIntegrationForgeIgnoresStrayRootProbe(t *testing.T) {
 	t.Parallel()
 	forge, server := newIntegrationForge(t)
@@ -88,7 +82,6 @@ func TestIntegrationForgeIgnoresStrayRootProbe(t *testing.T) {
 	}
 }
 
-// headRepo is the transport's remote side of the pull request branches.
 func headRepo(t *testing.T, transport *fakeforge.Transport) string {
 	t.Helper()
 	dir, err := transport.HeadRepo()
@@ -122,25 +115,13 @@ type publicationHarness struct {
 	tokens            publish.TokenSource
 	now               time.Time
 
-	// replayStanceClaim, when set, is the candidate_automation_changes
-	// stance the next built replay's import options claim in place of the
-	// profile's, as a forged task payload would.
 	replayStanceClaim domain.AutomationChangePolicy
 
-	// exportMaxBlobs, when set, caps the distinct blobs the next built
-	// replay's export stores, so a test can make export withhold one.
 	exportMaxBlobs int
 
-	// repairRefusal, when set, makes a client submission the maintenance
-	// task image upkeep submits for the refusal it returns, given the
-	// harness's project image, in place of a device's task.
 	repairRefusal func(domain.ProjectImage) domain.ImageUpkeepRefusalInput
 }
 
-// publicationBaseTemplates builds each distinct base file set once per test
-// binary; every harness gets its own copy, so a test that commits to its
-// baseDir changes only that copy. The fixed fixture identity and dates make
-// the copy the same commit a fresh build would make.
 var publicationBaseTemplates repotemplate.Cache[string]
 
 func newPublicationHarness(t *testing.T) *publicationHarness {
@@ -158,9 +139,6 @@ func newPublicationHarnessWithBaseFiles(t *testing.T, recipe []byte, files map[s
 	return newPublicationHarnessWithStance(t, recipe, files, domain.AutomationChangesBlocked)
 }
 
-// newPublicationHarnessWithStance records a trust profile whose
-// candidate_automation_changes stance is stance, so a test can opt the
-// repository into publishing automation-control edits as advisory.
 func newPublicationHarnessWithStance(
 	t *testing.T, recipe []byte, files map[string]string, stance domain.AutomationChangePolicy,
 ) *publicationHarness {

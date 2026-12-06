@@ -14,17 +14,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// gateHolderEnv makes this test binary a holder that dies without cleanup:
-// its value is "<step>:<state dir>:<lease root>", where step names how far
-// it got before it reports "held" and waits to be killed.
 const gateHolderEnv = "FREESIDE_TEST_GATE_HOLDER"
 
 const (
-	// holderLock: prod's first step, the lock.
-	holderLock = "lock"
-	// holderLease: a deputy's first step, the lease, before its lock.
-	holderLease = "lease"
-	// holderLeaseAndLock: a deputy holding both, as during its run.
+	holderLock         = "lock"
+	holderLease        = "lease"
 	holderLeaseAndLock = "lease+lock"
 )
 
@@ -57,7 +51,7 @@ func TestGateHolderProcess(t *testing.T) {
 		gateHolderKeep = append(gateHolderKeep, lock)
 	}
 	_, _ = os.Stdout.WriteString("held\n")
-	time.Sleep(time.Hour) // hold until killed; nothing is ever closed
+	time.Sleep(time.Hour)
 }
 
 func acquireGateTestRig(leaseRoot string, pid int) (*daemonlock.RigLease, error) {
@@ -70,8 +64,6 @@ func acquireGateTestRig(leaseRoot string, pid int) (*daemonlock.RigLease, error)
 	})
 }
 
-// startGateHolder runs a holder subprocess through step and returns a kill
-// that ends it the way a crash would.
 func startGateHolder(t *testing.T, step, stateDir, leaseRoot string) (kill func()) {
 	t.Helper()
 	cmd := osexec.Command(os.Args[0], "-test.run=^TestGateHolderProcess$") //nolint:gosec // G204: this test binary with a fixed argument
@@ -96,8 +88,6 @@ func startGateHolder(t *testing.T, step, stateDir, leaseRoot string) (kill func(
 	}
 }
 
-// gateDirs is one machine's App authority state directory and production
-// rig lease root.
 func gateDirs(t *testing.T) (stateDir, leaseRoot string) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -113,7 +103,6 @@ func gateDirs(t *testing.T) (stateDir, leaseRoot string) {
 	return stateDir, leaseRoot
 }
 
-// requireLockFree proves no holder is left: a fresh acquisition succeeds.
 func requireLockFree(t *testing.T, stateDir string) {
 	t.Helper()
 	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
@@ -148,8 +137,6 @@ func TestGateProdAppAuthorityTakesAFreeAuthority(t *testing.T) {
 	t.Parallel()
 	stateDir, leaseRoot := gateDirs(t)
 	requireGate(t, stateDir, leaseRoot, ExecutionConfigured)
-	// prod first, then a deputy: the deputy takes its lease, then is
-	// refused the lock, so it never opens the authority beside prod.
 	lease, err := acquireGateTestRig(leaseRoot, os.Getpid())
 	if err != nil {
 		t.Fatal(err)
@@ -163,8 +150,7 @@ func TestGateProdAppAuthorityTakesAFreeAuthority(t *testing.T) {
 func TestGateProdAppAuthorityDeclinesBesideADeputy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		// lease and lock are what the deputy holds when prod starts.
+		name        string
 		lease, lock bool
 		want        ExecutionState
 	}{
@@ -192,23 +178,15 @@ func TestGateProdAppAuthorityDeclinesBesideADeputy(t *testing.T) {
 			}
 			requireGate(t, stateDir, leaseRoot, tc.want)
 			if deputyLock == nil {
-				// prod released the lock it took, so the deputy's next
-				// step, the lock, succeeds.
 				requireLockFree(t, stateDir)
 			} else if _, err := publish.AcquireAuthorityWriterLock(stateDir); !errors.Is(err,
 				publish.ErrAuthorityWriterLockHeld) {
-				// The kernel still holds the deputy's lock: prod's
-				// attempt did not take it over or drop it.
 				t.Fatalf("prod disturbed the deputy's lock: %v, want ErrAuthorityWriterLockHeld", err)
 			}
 		})
 	}
 }
 
-// TestGateProdAppAuthorityAfterACrash kills a holder between each pair of
-// steps of each order. The kernel drops a dead holder's lock, so nothing it
-// took keeps prod from the authority except a lease manifest, which stays
-// until freesided rig recover, and keeps prod driverless meanwhile.
 func TestGateProdAppAuthorityAfterACrash(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -244,19 +222,12 @@ func TestGateProdAppAuthorityFailsOnAnUnusableDirectory(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A lease root that cannot be read leaves prod unable to tell whether a
-	// deputy runs, so the start fails and no lock stays held.
 	if _, _, err := gateProdAppAuthority(stateDir, filepath.Join(file, "below")); err == nil {
 		t.Fatal("unreadable lease root accepted")
 	}
 	requireLockFree(t, stateDir)
 }
 
-// TestProdAuthorityFreeChecksManifestBeforeLock verifies the retry check's
-// contract: a present rig lease manifest returns false without touching the
-// writer lock (proved with a missing state directory, which AcquireAuthorityWriterLock
-// rejects), a held lock returns false without disturbing it, and a free
-// authority returns true and releases the lock before returning.
 func TestProdAuthorityFreeChecksManifestBeforeLock(t *testing.T) {
 	t.Parallel()
 	stateDir, leaseRoot := gateDirs(t)

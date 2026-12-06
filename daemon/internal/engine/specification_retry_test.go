@@ -19,8 +19,6 @@ import (
 
 const retryReason = "The provider recovered from its outage."
 
-// failSpecificationIteration makes the driver fail the invocation, then
-// reconciles once so the engine records the failure and its card.
 func failSpecificationIteration(t *testing.T, f specificationFixture, driver *execfake.StageDriver, e *Engine, iteration int) {
 	t.Helper()
 	driver.Script(specificationInvocationID("specification-run", iteration), execfake.StageScript{
@@ -74,8 +72,6 @@ func (f specificationFixture) request(t *testing.T, iteration int) specification
 	return request
 }
 
-// requireRetryRefused checks that the retry fails with want and writes
-// nothing.
 func requireRetryRefused(t *testing.T, f specificationFixture, reason string, want error) {
 	t.Helper()
 	before := f.revision(t)
@@ -119,7 +115,6 @@ func TestSpecificationRetryDispatchesToApproval(t *testing.T) {
 		t.Fatalf("failure card = %+v", card)
 	}
 
-	// Repeating the command with the same reason finds the pending retry.
 	before := f.revision(t)
 	replayed, err := f.retry(t, retryReason)
 	if err != nil || replayed.Created || replayed.InvocationID != second || replayed.RetriedInvocationID != failed {
@@ -139,8 +134,6 @@ func TestSpecificationRetryDispatchesToApproval(t *testing.T) {
 		t.Fatalf("approval after retry = %+v", approval)
 	}
 	requireAttemptPurposes(t, f.store, "specification-run", domain.AttemptPurposeFirstDraft, domain.AttemptPurposeRetry)
-	// A replayed dispatch of a recorded invocation leaves its attempt, purpose
-	// included, as it was.
 	if _, _, _, err := e.recordAttempt(t.Context(), "specification-run", specificationStageID("specification-run"),
 		second, new(domain.AttemptPurposeDiscussionReply), "dispatched", nil, domain.BaseRevision{}); err != nil {
 		t.Fatalf("replayed recordAttempt: %v", err)
@@ -159,7 +152,6 @@ func TestSpecificationRetryDispatchesToApproval(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A completed invocation awaiting approval is not retried.
 	requireRetryRefused(t, f, retryReason, ErrSpecificationNotRetryable)
 }
 
@@ -319,9 +311,6 @@ func stopSpecificationTask(t *testing.T, f specificationFixture) {
 	}
 }
 
-// TestSpecificationRetryKeepsLaterTransitions checks that the reason stays on
-// its own iteration: request_changes after a retried specification builds an
-// iteration the chain check accepts.
 func TestSpecificationRetryKeepsLaterTransitions(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 3)
@@ -368,8 +357,6 @@ func TestSpecificationRetryKeepsLaterTransitions(t *testing.T) {
 	}
 }
 
-// TestLoadSpecificationBindingRejectsForgedRetry checks the chain refuses a
-// retry row the retry write could not have produced.
 func TestLoadSpecificationBindingRejectsForgedRetry(t *testing.T) {
 	t.Parallel()
 	failed := specificationInvocationID("specification-run", 1)
@@ -500,12 +487,6 @@ func TestSpecificationRequestRefusesRetryReasonOnFirstIteration(t *testing.T) {
 	}
 }
 
-// TestRetryCommandStartsOneSpecificationIteration is the specification half
-// of the F5/F30 proof (#3440): a failure card whose facts say a repeat may
-// succeed offers Retry, accepting it adds exactly one iteration bound to the
-// command, a replayed pass adds nothing, and the iteration dispatches
-// through the ordinary chain check. With the iteration budget spent, the
-// next failure card offers no Retry.
 func TestRetryCommandStartsOneSpecificationIteration(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)
@@ -547,19 +528,12 @@ func TestRetryCommandStartsOneSpecificationIteration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Two iterations spend the budget of two, so the second card offers no
-	// retry it could not honor.
 	exhausted, _ := f.item(t, specificationFailureItemID(second))
 	if exhausted.Offers(domain.ActionRetry) {
 		t.Fatalf("exhausted card offers %v", exhausted.RequestedDecision)
 	}
 }
 
-// TestRetryCommandResolvedRefusesOtherDecisions: the specification chain
-// check and the reconciler accept a retry only for the accepted Retry that
-// resolved a card whose facts still offer it (#3440). A command that
-// resolved the card with another action, another command, or a card whose
-// facts don't offer Retry starts nothing.
 func TestRetryCommandResolvedRefusesOtherDecisions(t *testing.T) {
 	t.Parallel()
 	decidedAt := time.Unix(100, 0).UTC()

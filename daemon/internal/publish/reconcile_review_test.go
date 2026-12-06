@@ -12,10 +12,6 @@ import (
 
 func intptr(n int) *int { return &n }
 
-// TestReconcilePullReviewActivityConditional proves the four review
-// sub-resources are read, then ride If-None-Match with no churn while
-// unchanged, and re-read a changed sub-resource while the unchanged siblings
-// stay on their 304.
 func TestReconcilePullReviewActivityConditional(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -80,7 +76,6 @@ func TestReconcilePullReviewActivityConditional(t *testing.T) {
 		t.Errorf("second poll did not ride If-None-Match on all four sub-resources: %v", gh.requestLog())
 	}
 
-	// A new reaction (the clean-pass signal) changes only that sub-resource.
 	gh.reactions[7] = append(gh.reactions[7], fakeReaction{
 		ID: 700400, Login: "chatgpt-codex-connector", Content: "+1", CreatedAt: "2026-01-02T06:00:00Z",
 	})
@@ -95,8 +90,6 @@ func TestReconcilePullReviewActivityConditional(t *testing.T) {
 	if len(third.Reactions) != 2 {
 		t.Errorf("reactions after append = %+v", third.Reactions)
 	}
-	// The unchanged reviews and comments stayed on their 304 and kept their
-	// cached values.
 	if len(third.Reviews) != 1 || third.Reviews[0] != first.Reviews[0] ||
 		len(third.Comments) != 1 || third.Comments[0] != first.Comments[0] ||
 		len(third.ConversationComments) != 1 || third.ConversationComments[0] != first.ConversationComments[0] {
@@ -104,8 +97,6 @@ func TestReconcilePullReviewActivityConditional(t *testing.T) {
 			third.Reviews, third.Comments, third.ConversationComments)
 	}
 
-	// A new conversation comment changes only that sub-resource, and alone
-	// makes the observation a change.
 	gh.mu.Lock()
 	gh.conversation[7] = append(gh.conversation[7], fakeConversationComment{
 		ID: 600101, AccountID: 4101, Login: "maintainer", Body: "and the README", CreatedAt: "2026-01-02T07:00:00Z",
@@ -121,11 +112,6 @@ func TestReconcilePullReviewActivityConditional(t *testing.T) {
 	}
 }
 
-// TestReconcilePullReviewActivityConversationFailsClosed proves a
-// conversation listing that names another resource, or that GitHub refuses,
-// fails the whole observation: a conversation comment can start a round
-// (#3127), so it is never read from a foreign list or treated as absent the
-// way a refused reactions read is.
 func TestReconcilePullReviewActivityConversationFailsClosed(t *testing.T) {
 	t.Parallel()
 	t.Run("foreign issue", func(t *testing.T) {
@@ -154,11 +140,6 @@ func TestReconcilePullReviewActivityConversationFailsClosed(t *testing.T) {
 	})
 }
 
-// TestReconcilePullReviewActivityReadsAuthorAndOrigin proves the fields
-// external review intake binds a finding with are read as the forge returned
-// them: the author's account ID, a reply's thread root, and the commit and
-// range a comment was left on, which stay fixed after the forge re-anchors
-// the comment to a newer head. A response without them decodes to zero values.
 func TestReconcilePullReviewActivityReadsAuthorAndOrigin(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -225,12 +206,6 @@ func TestReconcilePullReviewActivityReadsAuthorAndOrigin(t *testing.T) {
 	}
 }
 
-// TestEvictPullReviewActivityForcesUnconditionalRefetch proves eviction defeats
-// the 304 suppression that would otherwise strand un-persisted observations:
-// after the active-resource reconciler evicts a PR's review-activity cache
-// (its durable append failed), the next observation re-fetches every
-// sub-resource unconditionally and rebuilds the lists rather than riding a
-// NotModified (issue #497).
 func TestEvictPullReviewActivityForcesUnconditionalRefetch(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -248,7 +223,6 @@ func TestEvictPullReviewActivityForcesUnconditionalRefetch(t *testing.T) {
 	if _, err := r.ReconcilePullReviewActivity(context.Background(), testRepo, 7); err != nil {
 		t.Fatalf("first ReconcilePullReviewActivity: %v", err)
 	}
-	// A second poll without eviction rides If-None-Match and 304.
 	second, err := r.ReconcilePullReviewActivity(context.Background(), testRepo, 7)
 	if err != nil {
 		t.Fatalf("second ReconcilePullReviewActivity: %v", err)
@@ -258,8 +232,6 @@ func TestEvictPullReviewActivityForcesUnconditionalRefetch(t *testing.T) {
 	}
 	condAfterSecond := conditionalRequests(gh)
 
-	// Eviction drops the validators, so the next poll re-fetches unconditionally
-	// and rebuilds the full lists rather than reporting NotModified.
 	r.EvictPullReviewActivity(testRepo, 7)
 	third, err := r.ReconcilePullReviewActivity(context.Background(), testRepo, 7)
 	if err != nil {
@@ -278,8 +250,6 @@ func TestEvictPullReviewActivityForcesUnconditionalRefetch(t *testing.T) {
 	}
 }
 
-// TestReconcilePullReviewActivitySkipsPending proves a pending (never
-// submitted) review is not observed.
 func TestReconcilePullReviewActivitySkipsPending(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -297,7 +267,6 @@ func TestReconcilePullReviewActivitySkipsPending(t *testing.T) {
 	}
 }
 
-// TestReconcilePullReviewActivityValidation fails fast on a bad repo or number.
 func TestReconcilePullReviewActivityValidation(t *testing.T) {
 	t.Parallel()
 	r := newTestReconciler(t, newFakeGitHub(t))
@@ -309,11 +278,6 @@ func TestReconcilePullReviewActivityValidation(t *testing.T) {
 	}
 }
 
-// TestReconcilePullReviewActivityMultiPageDropsValidator proves reviews,
-// review comments, and conversation comments that span pages never ride a
-// first-page 304: each can start a review round (issues #524 and #3127), and
-// a first-page validator cannot see one appended to a later page. Reactions
-// keep theirs.
 func TestReconcilePullReviewActivityMultiPageDropsValidator(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -349,8 +313,6 @@ func TestReconcilePullReviewActivityMultiPageDropsValidator(t *testing.T) {
 		t.Fatalf("first multi-page observation = %+v", first)
 	}
 
-	// A review and a comment land on the later pages. Neither list's revision
-	// is bumped, so each first page would still answer its validator with 304.
 	gh.mu.Lock()
 	gh.reviews[7] = append(gh.reviews[7], review(900103))
 	gh.reviewComments[7] = append(gh.reviewComments[7], comment(800203))
@@ -379,8 +341,6 @@ func TestReconcilePullReviewActivityMultiPageDropsValidator(t *testing.T) {
 	}
 }
 
-// reactionsReadConditional reports whether any logged reactions read for the
-// fake's PR 7 rode If-None-Match, counting from the log entry at index from.
 func reactionsReadConditional(gh *fakeGitHub, from int) bool {
 	for _, request := range gh.requestLog()[from:] {
 		if strings.Contains(request, "/issues/7/reactions") && strings.HasSuffix(request, " if-none-match") {
@@ -390,7 +350,6 @@ func reactionsReadConditional(gh *fakeGitHub, from int) bool {
 	return false
 }
 
-// seedReviewActivity gives PR 7 one review and one inline comment.
 func seedReviewActivity(gh *fakeGitHub) {
 	gh.reviews[7] = []fakeReview{{
 		ID: 900100, Login: "chatgpt-codex-connector", State: "COMMENTED",
@@ -403,11 +362,6 @@ func seedReviewActivity(gh *fakeGitHub) {
 	}}
 }
 
-// TestReconcilePullReviewActivityReactionsRefused proves a reactions read
-// GitHub refuses with a plain 403 still returns the reviews and comments,
-// marks the reactions unavailable rather than empty, rides NotModified once
-// the refusal repeats over unchanged activity, and reads the reactions
-// unconditionally once the refusal lifts (#2717).
 func TestReconcilePullReviewActivityReactionsRefused(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -435,8 +389,6 @@ func TestReconcilePullReviewActivityReactionsRefused(t *testing.T) {
 		t.Fatal("first refused pass reported NotModified")
 	}
 
-	// Still refused, reviews and comments unchanged: the whole activity is
-	// unchanged, so the caller doesn't rebuild it every pass.
 	second, err := r.ReconcilePullReviewActivity(ctx, testRepo, 7)
 	if err != nil {
 		t.Fatalf("second refused pass: %v", err)
@@ -446,8 +398,6 @@ func TestReconcilePullReviewActivityReactionsRefused(t *testing.T) {
 			second.NotModified, second.ReactionsUnavailable, second.Reactions)
 	}
 
-	// The refusal lifts: the reactions are read without a validator and the
-	// observation is a change.
 	delete(gh.reactionsRefusal, 7)
 	logged := len(gh.requestLog())
 	third, err := r.ReconcilePullReviewActivity(ctx, testRepo, 7)
@@ -466,10 +416,6 @@ func TestReconcilePullReviewActivityReactionsRefused(t *testing.T) {
 	}
 }
 
-// TestReconcilePullReviewActivityRefusalAfterReactionsIsChange proves a
-// refusal that follows a successful reactions read drops the cached
-// reactions and reports a change, even with the reviews and comments on 304:
-// the reactions the caller last saw are no longer known.
 func TestReconcilePullReviewActivityRefusalAfterReactionsIsChange(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -497,10 +443,6 @@ func TestReconcilePullReviewActivityRefusalAfterReactionsIsChange(t *testing.T) 
 	}
 }
 
-// TestReconcilePullReviewActivityReactionsFailuresStillFatal proves only a
-// plain 403 counts as a refusal: a rate-limited 403 (either signal) and a
-// 5xx fail the whole observation as before, and leave the cache alone so the
-// next pass retries from the last good state.
 func TestReconcilePullReviewActivityReactionsFailuresStillFatal(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -527,8 +469,6 @@ func TestReconcilePullReviewActivityReactionsFailuresStillFatal(t *testing.T) {
 				t.Fatalf("%s returned %+v, want the whole observation to fail", tc.name, obs)
 			}
 
-			// The failed pass wrote no cache entry: once the error clears, the
-			// unchanged activity still rides its validators.
 			delete(gh.reactionsRefusal, 7)
 			obs, err := r.ReconcilePullReviewActivity(ctx, testRepo, 7)
 			if err != nil {

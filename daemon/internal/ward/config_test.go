@@ -25,11 +25,6 @@ func TestConfigDefaults(t *testing.T) {
 	}
 }
 
-// TestDefaultExportFitsEntryCap pins the exporter's blob-count budget under
-// the ward's handoff entry cap with room for the output's directories,
-// manifest, commit plan, and evidence channel. Without it, a workspace whose
-// build output holds more than the cap's worth of files fails the whole
-// handoff instead of omitting blobs the importer can judge (#3347).
 func TestDefaultExportFitsEntryCap(t *testing.T) {
 	t.Parallel()
 	const reserve = 1_000
@@ -42,18 +37,12 @@ func TestDefaultExportFitsEntryCap(t *testing.T) {
 
 func TestConfigWriterStopTimeoutOverridePreserved(t *testing.T) {
 	t.Parallel()
-	// A production implementation can legitimately run longer than the 10m
-	// default; the operator's override must survive withDefaults, or the run is
-	// aborted at the writer-termination handoff with a context deadline.
 	const custom = 45 * time.Minute
 	cfg := Config{WriterStopTimeout: custom}.withDefaults()
 	if cfg.WriterStopTimeout != custom {
 		t.Errorf("WriterStopTimeout = %v, want %v (operator override must survive withDefaults)",
 			cfg.WriterStopTimeout, custom)
 	}
-	// The overall handoff backstop derives from WriterStopTimeout, so a larger
-	// writer budget must widen it and stay larger than the inner wait, keeping
-	// WriterStopTimeout the deadline that fires first.
 	if cfg.HandoffTimeout <= cfg.WriterStopTimeout {
 		t.Errorf("HandoffTimeout = %v, want > WriterStopTimeout %v", cfg.HandoffTimeout, cfg.WriterStopTimeout)
 	}

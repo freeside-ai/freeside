@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindUsagePoolCallLimit returns a migrated store to the state 0142 leaves:
-// it takes the call limit back out of every pool body and forgets 0143.
 func rewindUsagePoolCallLimit(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindDaemonReservations(t, ctx, db)
@@ -26,10 +24,6 @@ func rewindUsagePoolCallLimit(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestUsagePoolCallLimitMigrationWritesOne proves migration 0143 gives every
-// stored pool a call limit of one and changes nothing else in its body or
-// columns: a pool written before the field fails validation on read, and one
-// read after the migration is the same declaration with the limit added.
 func TestUsagePoolCallLimitMigrationWritesOne(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

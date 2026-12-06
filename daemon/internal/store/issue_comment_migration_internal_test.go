@@ -12,10 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindIssueCommentLedger returns a migrated store to the schema 0138
-// leaves, apart from the effect_kind CHECK: it drops the three ledger tables
-// and forgets 0139, whose rerun rebuilds effect_proposal_instances again. The
-// wider CHECK it leaves admits every row 0138 could hold.
 func rewindIssueCommentLedger(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindHandBackExternalDispositions(t, ctx, db)
@@ -31,11 +27,6 @@ func rewindIssueCommentLedger(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestIssueCommentLedgerMigrationKeepsProposals: 0139 rebuilds
-// effect_proposal_instances, so every row it held must come through
-// unchanged, including a kind that binds no resolved policy (NULL policy
-// columns), and the rebuilt CHECK must admit issue_comment and still refuse
-// an unknown kind.
 func TestIssueCommentLedgerMigrationKeepsProposals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -85,8 +76,6 @@ func TestIssueCommentLedgerMigrationKeepsProposals(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The migration copies rows without decoding them, so a raw adoption-kind
-	// row is enough to prove the NULL policy columns survive the hold table.
 	if _, err := st.db.ExecContext(ctx, `INSERT INTO effect_proposal_instances
 		(instance_id, admission_key, proposal_batch_id, effect_kind, content_digest,
 		 subject_handle, created_at, body)

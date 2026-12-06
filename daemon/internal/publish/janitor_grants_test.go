@@ -29,10 +29,6 @@ func trustedPublicBinding(repositoryIDs ...int64) installationAuthoritySource {
 	})
 }
 
-// TestInstallationJanitorQuarantinesGrantDrift pins the credential and
-// destructive-effect sequence: the janitor mints a metadata-only unfiltered
-// token, completes enumeration, revokes it, commits local quarantine, suspends
-// the installation, and deletes it without ever calling an unsuspend endpoint.
 func TestInstallationJanitorQuarantinesGrantDrift(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -252,9 +248,6 @@ func TestInstallationJanitorTokenFailuresNeverPublishCoverage(t *testing.T) {
 		{
 			name:       "broader returned permissions",
 			mintStatus: http.StatusCreated,
-			// Conformant everywhere except the grant, so this case
-			// reaches the scope comparison rather than stopping at an
-			// earlier gate.
 			mintBody: `{"token":"` + fixtureTokenValue +
 				`","expires_at":"2026-07-16T13:00:00Z",` +
 				`"permissions":{"metadata":"read","contents":"read"},"repository_selection":"selected"}`,
@@ -302,13 +295,6 @@ func TestInstallationJanitorTokenFailuresNeverPublishCoverage(t *testing.T) {
 				recorder,
 				1,
 			)
-			// One bounded pass, so the counts below are exact. The always-on
-			// loop no longer stops on a token failure it can attribute to a
-			// registration (#281), so driving Run here would retry the
-			// registration every interval and make every count unbounded;
-			// the loop's own behaviour on these failures is pinned by
-			// TestInstallationJanitorIsolatesAReconcileFailure and
-			// TestInstallationJanitorStopsOnAnUnrevokedToken.
 			_, err := janitor.RunCycle(context.Background())
 			if err == nil {
 				t.Fatal("RunCycle accepted a token or revoke failure")
@@ -435,21 +421,15 @@ func TestStalePendingEnvelopeResumesOrdinaryCleanup(t *testing.T) {
 	}
 }
 
-// TestExpiredRecordedIntentKeepsItsInstallation pins the janitor's decision
-// for the current intent once it expires (#3434): the installation it names
-// stays, from metadata alone, with no token, coverage, or readiness, and every
-// installation it does not name is still removed.
 func TestExpiredRecordedIntentKeepsItsInstallation(t *testing.T) {
 	t.Parallel()
 	const operatorInstallation = `{"id":701,"app_id":501,"target_id":101,"repository_selection":"selected",` +
 		`"account":{"login":"operator","id":101}}`
 	for _, tc := range []struct {
-		name string
-		// envelopeID is the installation ID the expired intent names.
-		envelopeID   int64
-		quarantined  []int64
-		installation string
-		// wantReason is empty when the installation is kept.
+		name           string
+		envelopeID     int64
+		quarantined    []int64
+		installation   string
 		wantReason     publish.InstallationRemovalReason
 		wantQuarantine bool
 	}{
@@ -556,10 +536,6 @@ func TestExpiredRecordedIntentKeepsItsInstallation(t *testing.T) {
 	}
 }
 
-// TestExpiredExpansionKeepsTrustedCoverage pins the expansion half of #3434:
-// once an expansion intent expires, a trusted installation whose grant
-// already holds the expanded set is not quarantined, and it covers only the
-// trusted set.
 func TestExpiredExpansionKeepsTrustedCoverage(t *testing.T) {
 	t.Parallel()
 	const addedRepositoryID = int64(990012)

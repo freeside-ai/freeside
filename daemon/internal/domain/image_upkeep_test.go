@@ -23,10 +23,6 @@ func validUpkeepRefusalInput() domain.ImageUpkeepRefusalInput {
 	}
 }
 
-// The exported preimage is what #2336 stores as the maintenance task's source
-// artifact: the blob store accepts it only because it hashes to the refusal's
-// ID, and a nil and an empty Findings list must yield the same bytes because
-// both decode to the same ID.
 func TestImageUpkeepRefusalPreimageAddressesItsID(t *testing.T) {
 	t.Parallel()
 	refusal, err := domain.NewImageUpkeepRefusal(validUpkeepRefusalInput())
@@ -123,17 +119,12 @@ func TestImageUpkeepRefusalValidate(t *testing.T) {
 		t.Errorf("host fault with no clause: %v", err)
 	}
 
-	// The ID addresses every fact but RecordedAt: a later replay of the same
-	// refusal converges, and any altered fact no longer matches its ID.
 	later := validUpkeepRefusalInput()
 	later.RecordedAt = later.RecordedAt.Add(time.Hour)
 	replayed, err := domain.NewImageUpkeepRefusal(later)
 	if err != nil || replayed.ID != valid.ID {
 		t.Errorf("replay at a later time: id %s, err %v; want %s", replayed.ID, err, valid.ID)
 	}
-	// Findings take one canonical order, so a verdict reported in another
-	// order, or with a finding repeated, addresses the same record; a record
-	// that holds them out of that order is malformed.
 	two := validUpkeepRefusalInput()
 	second := domain.ImageUpkeepClauseFinding{Clause: domain.RebuildRefusalRecipeChanged, Detail: "recipe digest moved"}
 	two.Findings = append(two.Findings, second)

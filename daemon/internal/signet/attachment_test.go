@@ -46,11 +46,6 @@ func TestBlobStoreOpenContextRejectsCanceledLookup(t *testing.T) {
 	}
 }
 
-// TestGetAttachmentServesStoredBytes pins the digest-addressed read path
-// (api/openapi.yaml getAttachment; handler daemon/internal/signet/http.go). The
-// route landed with the conversation surface, but only the PUT half was under
-// test; these cases cover #128's acceptance 1 (verbatim octet-stream behind the
-// device gate) and 2 (the contract 404 for an unknown digest).
 func TestGetAttachmentServesStoredBytes(t *testing.T) {
 	t.Parallel()
 	f := newConversationFixture(t)
@@ -86,8 +81,6 @@ func TestGetAttachmentServesStoredBytes(t *testing.T) {
 	})
 
 	t.Run("unknown digest returns the contract 404", func(t *testing.T) {
-		// Well-formed but unstored: hits ErrBlobNotFound (404), not the
-		// ErrInvalidDigest (400) branch a malformed digest would take.
 		unknown := "sha256:" + strings.Repeat("11", 32)
 		rec := get("/attachments/"+unknown, "device-1")
 		if rec.Code != http.StatusNotFound {

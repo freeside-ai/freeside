@@ -14,17 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestLiveSetupTokenRead runs the token-read observer in the reference
-// runtime with the real exporter image, whose shell, head, and rootfs export
-// the host-shell unit tests cannot stand in for. It pins that the read hands
-// back the bytes a launch would load, under the digests the integrity
-// observation reports for the same volume; that a file the daemon would not
-// accept is refused with no token; and that the read leaves no observer
-// behind. The stored value is a made-up fixture, not a credential.
-//
-//	FREESIDE_WARD_LIVE_TEST=1 FREESIDE_WARD_EXPORTER_IMAGE=<digest-ref> \
-//	  go test ./internal/ward -run TestLiveSetupTokenRead -v
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveSetupTokenRead(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -48,7 +37,6 @@ func TestLiveSetupTokenRead(t *testing.T) {
 	if err := rt.CreateVolume(ctx, volume, 8, []Label{{Key: "freeside.ward-live", Value: volume}}); err != nil {
 		t.Fatalf("create credential volume: %v", err)
 	}
-	// seed rewrites the volume with one networkless container run.
 	seed := func(script string) {
 		t.Helper()
 		if err := rt.CreateContainer(ctx, ContainerSpec{
@@ -101,7 +89,6 @@ func TestLiveSetupTokenRead(t *testing.T) {
 		t.Errorf("read digests = %s, %s; the integrity observation saw %+v", read.TokenDigest, read.TreeDigest, seen)
 	}
 
-	// A hand-written file ends in a newline, which a launch drops.
 	seed("printf '%s\\n' " + integritySentinelToken + " > /cred/token")
 	read, err = ReadSetupToken(ctx, rt, exporter, volume, nil)
 	if err != nil || string(read.Token.Reveal()) != integritySentinelToken ||

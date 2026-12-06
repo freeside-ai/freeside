@@ -18,10 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestRevokeDeviceTerminalIdempotent: revocation flips the device to its
-// terminal state at the next entity_version; a re-revoke returns the same
-// recorded snapshot without bumping the server revision (the API's
-// "terminal and idempotent" contract).
 func TestRevokeDeviceTerminalIdempotent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -46,7 +42,7 @@ func TestRevokeDeviceTerminalIdempotent(t *testing.T) {
 			first.AsOfRevision, afterRevoke)
 	}
 
-	*f.now = f.now.Add(time.Hour) // a later replay must not move RevokedAt
+	*f.now = f.now.Add(time.Hour)
 	replay, err := f.service.Revoke(ctx, "device-admin", f.device.ID)
 	if err != nil {
 		t.Fatalf("re-Revoke: %v", err)
@@ -59,10 +55,6 @@ func TestRevokeDeviceTerminalIdempotent(t *testing.T) {
 	}
 }
 
-// TestRevokeClampsBackwardsClock: a clock behind PairedAt must neither block
-// revocation (it is a security action) nor persist a revoked_at that
-// violates the domain's revoked-after-paired ordering; it clamps to
-// PairedAt.
 func TestRevokeClampsBackwardsClock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -83,11 +75,6 @@ func TestRevokeClampsBackwardsClock(t *testing.T) {
 	}
 }
 
-// TestRevokeRejectsRevokedCaller closes the authorize-then-revoke race: a
-// device revoked after the HTTP middleware authorized its request must not
-// have that request commit a revocation of another device (a compromised
-// device retaliating against the owner's remaining one). The caller's gate
-// runs inside the revoking transaction, like Submit's.
 func TestRevokeRejectsRevokedCaller(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -121,9 +108,6 @@ func TestRevokeUnknownDevice(t *testing.T) {
 	}
 }
 
-// TestRevokedDeviceCannotSubmitPreparedCommand is §5.14 test 15: a command
-// prepared while the device was active, but not yet committed, is rejected
-// after revocation, leaving the item and the server revision untouched.
 func TestRevokedDeviceCannotSubmitPreparedCommand(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -146,9 +130,6 @@ func TestRevokedDeviceCannotSubmitPreparedCommand(t *testing.T) {
 	}
 }
 
-// TestSubmitRejectsUnknownDevice: the gate reads the durable device row, so
-// an identity that was never paired is rejected the same way (defense in
-// depth behind the HTTP authorizer).
 func TestSubmitRejectsUnknownDevice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -160,10 +141,6 @@ func TestSubmitRejectsUnknownDevice(t *testing.T) {
 	}
 }
 
-// TestCommandRetryAfterRevocationNoNewEffect is §5.14 test 16: a retry of a
-// command committed before revocation may return its recorded result, and
-// produces no new side effect — the replay branch never writes, so the item
-// and the server revision stay exactly where the original commit left them.
 func TestCommandRetryAfterRevocationNoNewEffect(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -196,8 +173,6 @@ func TestCommandRetryAfterRevocationNoNewEffect(t *testing.T) {
 	}
 }
 
-// pairedDevice runs the real pairing flow and returns the granted token and
-// device ID, for authorizer tests that need a verifiable credential.
 func pairedDevice(t *testing.T, f fixture, label string) (string, domain.DeviceID) {
 	t.Helper()
 	ctx := context.Background()
@@ -220,15 +195,11 @@ func authorize(f fixture, header string) (domain.DeviceID, bool) {
 	return signet.NewRequestAuthorizer(f.store)(request)
 }
 
-// TestRequestAuthorizerVerifiesCredential: the granted token authenticates
-// as exactly the device it embeds; revocation stops it.
 func TestRequestAuthorizerVerifiesCredential(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	token, deviceID := pairedDevice(t, f, "Authorized device")
 
-	// The auth-scheme is case-insensitive with one or more spaces
-	// (RFC 7235 §2.1); all three forms carry the same credential.
 	for _, header := range []string{"Bearer " + token, "bearer " + token, "Bearer  " + token} {
 		got, ok := authorize(f, header)
 		if !ok || got != deviceID {
@@ -243,9 +214,6 @@ func TestRequestAuthorizerVerifiesCredential(t *testing.T) {
 	}
 }
 
-// TestRequestAuthorizerRejectsForgedTokens enumerates the presented-token
-// input space: every malformed, mismatched, or unverifiable credential is
-// the same bare denial.
 func TestRequestAuthorizerRejectsForgedTokens(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -271,7 +239,7 @@ func TestRequestAuthorizerRejectsForgedTokens(t *testing.T) {
 		"empty secret":           "Bearer fsd1." + parts[1] + ".",
 		"wrong secret":           "Bearer fsd1." + parts[1] + "." + flip(parts[2]),
 		"unknown device":         "Bearer fsd1.ZGV2aWNlLWdob3N0." + parts[2],
-		"credential-less device": "Bearer fsd1.ZGV2aWNlLTE." + parts[2], // seeded device-1 has no credential row
+		"credential-less device": "Bearer fsd1.ZGV2aWNlLTE." + parts[2],
 		"case-shifted device id": "Bearer fsd1." + strings.ToUpper(parts[1]) + "." + parts[2],
 	}
 	for name, header := range cases {

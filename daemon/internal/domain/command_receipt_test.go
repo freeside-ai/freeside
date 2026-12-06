@@ -50,9 +50,6 @@ func receiptPolicy(t *testing.T, revision int) domain.RoutingPolicy {
 	return policy
 }
 
-// receiptParkedTaskMove is a move of task-1's implementer to claude-b's
-// enrollment on pool-b at the lineup's model and effort, with the record and
-// line it wrote.
 func receiptParkedTaskMove(t *testing.T) domain.CommandReceipt {
 	t.Helper()
 	selection := &domain.TaskLineSelection{EnrollmentID: "claude-b/claude_code", ModelID: "claude-opus-4-5", Effort: "high"}
@@ -84,8 +81,6 @@ func receiptParkedTaskMove(t *testing.T) domain.CommandReceipt {
 	}}
 }
 
-// receiptParkedTaskMoveAgent is the move as stored under #2735: its request
-// names the tree agent the wire sent and the selection it reduced to.
 func receiptParkedTaskMoveAgent(t *testing.T) domain.CommandReceipt {
 	t.Helper()
 	receipt := *receiptParkedTaskMove(t).ParkedTaskMove
@@ -93,9 +88,6 @@ func receiptParkedTaskMoveAgent(t *testing.T) domain.CommandReceipt {
 	return domain.CommandReceipt{ParkedTaskMove: &receipt}
 }
 
-// receiptParkedTaskMoveV1 is the move as stored before #2735: its record
-// names the tree agent, and its request carries no selection. No writer
-// builds one now, so the fixture computes the record's id itself.
 func receiptParkedTaskMoveV1(t *testing.T) domain.CommandReceipt {
 	t.Helper()
 	record := domain.AlternateAgentRetry{
@@ -126,8 +118,6 @@ func receiptParkedTaskMoveV1(t *testing.T) domain.CommandReceipt {
 	}}
 }
 
-// receiptSelection is the selection a change since #2598 sends and its v2
-// line records.
 var receiptSelection = domain.TaskLineSelection{
 	EnrollmentID: "openai-a/codex_cli", ModelID: "gpt-5.5-codex", Effort: "high",
 }
@@ -200,8 +190,6 @@ func validReceipts(t *testing.T) map[string]domain.CommandReceipt {
 	}
 }
 
-// TestCommandReceiptGoldens pins each receipt arm's stored body; every
-// fixture is also a validation-positive case.
 func TestCommandReceiptGoldens(t *testing.T) {
 	for name, receipt := range validReceipts(t) {
 		t.Run(name, func(t *testing.T) {

@@ -36,7 +36,6 @@ func TestDuplicateSearchSiteIsAChooseSiteWhoseFailSafeIsNoAnswer(t *testing.T) {
 		site.Adjudication != nil || site.DriftAudit != nil {
 		t.Fatalf("site authority = %#v", site)
 	}
-	// An unavailable site must never read as "new".
 	if err := site.ValidateOutput([]byte(site.FailSafe)); err == nil {
 		t.Fatal("the fail-safe passes the output schema")
 	}
@@ -46,7 +45,6 @@ func TestDuplicateSearchSiteIsAChooseSiteWhoseFailSafeIsNoAnswer(t *testing.T) {
 	}
 }
 
-// The site sees handles, titles, and excerpts, never issue numbers.
 func TestDuplicateSearchSendsExactlyTheDeclaredFields(t *testing.T) {
 	driver := fake.New()
 	scriptDuplicateSearch(driver, fake.DuplicateSearchNew)
@@ -101,8 +99,6 @@ func TestDuplicateSearchAnswers(t *testing.T) {
 	}
 }
 
-// Tamper: an answer naming a handle the input did not show is refused, as is
-// every malformed or unavailable answer, so nothing reads as "new".
 func TestDuplicateSearchRefusesUnshownHandleAndMalformedAnswers(t *testing.T) {
 	cases := map[string]struct {
 		driver inference.Driver

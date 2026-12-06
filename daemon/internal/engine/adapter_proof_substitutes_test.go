@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// addProofSubstitute seeds an adopted identity named name with one
-// enrollment and generation, copying the fixture's own, after edit adjusts
-// them. It returns the enrollment.
 func (f *agentAdmissionFixture) addProofSubstitute(
 	t *testing.T, name string, edit func(*domain.AuthIdentity, *domain.ClientEnrollment),
 ) domain.ClientEnrollment {
@@ -54,8 +51,6 @@ func (f *agentAdmissionFixture) addProofSubstitute(
 	return enrollment
 }
 
-// addUngeneratedEnrollment seeds an adopted identity named name with one
-// enrollment and no generation.
 func (f *agentAdmissionFixture) addUngeneratedEnrollment(t *testing.T, name string) {
 	t.Helper()
 	ctx := context.Background()
@@ -74,8 +69,6 @@ func (f *agentAdmissionFixture) addUngeneratedEnrollment(t *testing.T, name stri
 	}
 }
 
-// markCurrentGeneration records a credential-integrity mark on the
-// enrollment's current generation.
 func (f *agentAdmissionFixture) markCurrentGeneration(t *testing.T, id domain.ClientEnrollmentID) {
 	t.Helper()
 	ctx := context.Background()
@@ -94,14 +87,6 @@ func (f *agentAdmissionFixture) markCurrentGeneration(t *testing.T, id domain.Cl
 	}
 }
 
-// TestAdapterProofSubstitutes: the adapter proof's substitutes for the
-// implementer are every other enrollment that could run its lineup line,
-// sorted by enrollment ID. The line's own enrollment, a disabled identity, a
-// marked generation, no generation, a catalog that serves another model or
-// effort, an uncataloged enrollment on another harness client, a route the
-// tree lacks, and a route that does not admit the selection's egress are
-// left out. Each substitute runs the
-// implementer's line on its own enrollment and generation.
 func TestAdapterProofSubstitutes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

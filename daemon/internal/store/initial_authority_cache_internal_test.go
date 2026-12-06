@@ -120,9 +120,6 @@ func testInitialAuthorityReadCache(t *testing.T, approved bool) {
 		if len(tx.initialAttemptAuthorities) != 1 {
 			t.Fatal("successful repeated authority read was not retained for this snapshot")
 		}
-		// Compare the original predicate with the cached route for all
-		// combinations of changed authority coordinates. A cache key omission
-		// must not let another tuple inherit the successful source proof.
 		for mask := range 64 {
 			changed := attempt
 			if mask&1 != 0 {

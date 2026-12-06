@@ -139,7 +139,6 @@ func seedMigrationAdjudication(
 	}
 	if err := st.Write(ctx, func(tx *WriteTx) error {
 		if legacy {
-			// Migration fixtures must use the pre-0070 run columns.
 			body, err := encode(run)
 			if err != nil {
 				return err

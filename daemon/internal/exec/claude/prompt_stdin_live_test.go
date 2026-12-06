@@ -19,8 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// This probe uses only synthetic input and an in-container mock API. Register
-// its single container with the caller's held rig; never acquire a second rig.
 func TestPinnedClaudePromptStdinLive(t *testing.T) {
 	if os.Getenv("FREESIDE_PROMPT_STDIN_LIVE") != "1" {
 		t.Skip("set FREESIDE_PROMPT_STDIN_LIVE=1, FREESIDE_PROMPT_IMAGE, FREESIDE_RIG_ACQUISITION and FREESIDE_STATE_DIR; requires a held rig and a cached image at the pinned Claude version")
@@ -55,9 +53,6 @@ func TestPinnedClaudePromptStdinLive(t *testing.T) {
 	t.Log(strings.TrimSpace(string(output)))
 }
 
-// runNetworklessClaudeProbe runs node /probe/probe.cjs in one networkless
-// container of FREESIDE_PROMPT_IMAGE with input copied to /probe, registered
-// with the caller's held rig, and returns the container's log.
 func runNetworklessClaudeProbe(t *testing.T, input map[string][]byte) []byte {
 	t.Helper()
 	image := os.Getenv("FREESIDE_PROMPT_IMAGE")
@@ -78,7 +73,6 @@ func runNetworklessClaudeProbe(t *testing.T, input map[string][]byte) []byte {
 	if _, err := rand.Read(random[:]); err != nil {
 		t.Fatal(err)
 	}
-	// This existing role also works with an older daemon holding the rig.
 	name := "freeside-handoff-c" + hex.EncodeToString(random[:])[:31] + "-observer"
 	if _, err := daemonlock.BindRigRuntimeResources(os.Getenv("FREESIDE_STATE_DIR"), rig.Token, []string{name}, nil, nil); err != nil {
 		t.Fatal("register probe resource:", err)
@@ -87,8 +81,6 @@ func runNetworklessClaudeProbe(t *testing.T, input map[string][]byte) []byte {
 	if err != nil {
 		t.Fatal("hold probe authorization:", err)
 	}
-	// Registered before the resource cleanup so LIFO cleanup releases the rig
-	// gate only after the probe is gone, including failure/cancellation paths.
 	t.Cleanup(func() {
 		if err := authorization.Close(); err != nil {
 			t.Error(err)
@@ -167,9 +159,6 @@ func runNetworklessClaudeProbe(t *testing.T, input map[string][]byte) []byte {
 	if err := rt.CopyIntoContainer(ctx, name, ready, "/probe-ready"); err != nil {
 		t.Fatal(err)
 	}
-	// Apple container logs --follow can return before process completion.
-	// Observe the external VM instead; real time only bounds this opt-in I/O
-	// probe, rather than testing timer behavior in production code.
 	poll := time.NewTicker(250 * time.Millisecond)
 	defer poll.Stop()
 	for {

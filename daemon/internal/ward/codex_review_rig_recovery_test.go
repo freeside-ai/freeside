@@ -22,8 +22,6 @@ func TestRigReviewRecoveryPreservesInterruptedOutcomeWithoutLaunch(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = process.Close() })
-	// Match the live failure: the harness already removed the container,
-	// leaving its journal, three volumes and network for recovery.
 	if err := rt.StopContainer(t.Context(), journal.intent.ReviewContainer); err != nil {
 		t.Fatal(err)
 	}

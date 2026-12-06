@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// fixtureTrustProfile builds a valid, digest-authentic AutomationTrustProfile
-// whose ProtectedPaths widen all seven categories, for the import-stage
-// control-plane tests.
 func fixtureTrustProfile(t *testing.T) domain.AutomationTrustProfile {
 	t.Helper()
 	return fixtureTrustProfileProtecting(t, domain.ProtectedPathConfig{
@@ -27,8 +24,6 @@ func fixtureTrustProfile(t *testing.T) domain.AutomationTrustProfile {
 	})
 }
 
-// fixtureTrustProfileProtecting is the fixture profile with a caller-chosen
-// protected-path configuration.
 func fixtureTrustProfileProtecting(
 	t *testing.T, paths domain.ProtectedPathConfig,
 ) domain.AutomationTrustProfile {
@@ -36,8 +31,6 @@ func fixtureTrustProfileProtecting(
 	return fixtureTrustProfileWithStance(t, paths, domain.AutomationChangesBlocked)
 }
 
-// fixtureTrustProfileWithStance is fixtureTrustProfileProtecting under the
-// given candidate_automation_changes stance.
 func fixtureTrustProfileWithStance(
 	t *testing.T, paths domain.ProtectedPathConfig, stance domain.AutomationChangePolicy,
 ) domain.AutomationTrustProfile {
@@ -62,10 +55,6 @@ func fixtureTrustProfileWithStance(
 	return profile
 }
 
-// TestControlPlaneCategoryCoverage asserts the controlPlaneClasses table covers
-// every §5.8 category exactly once: the runtime completeness check the
-// exhaustive linter cannot give for a table literal. A new domain category with
-// no importer gate would fail here.
 func TestControlPlaneCategoryCoverage(t *testing.T) {
 	t.Parallel()
 	seen := map[domain.ControlPlaneCategory]int{}
@@ -83,10 +72,6 @@ func TestControlPlaneCategoryCoverage(t *testing.T) {
 	}
 }
 
-// TestFindingCandidateLift pins the FindingKind → CandidateFinding{Class,
-// Category} mapping: every import kind lifts to a valid, blocking,
-// import-origin CandidateFinding of the expected class, control-plane kinds
-// carry their §5.8 category and the rest carry none.
 func TestFindingCandidateLift(t *testing.T) {
 	t.Parallel()
 	wantClass := map[FindingKind]domain.CandidateFindingClass{
@@ -107,8 +92,6 @@ func TestFindingCandidateLift(t *testing.T) {
 		FindingEgressTrustPath:         domain.FindingClassControlPlane,
 		FindingMaterialityRulesPath:    domain.FindingClassControlPlane,
 	}
-	// The map must cover every kind: a new kind added without a lift class
-	// fails here before it can reach the gate unclassed.
 	if len(wantClass) != len(AllFindingKinds) {
 		t.Fatalf("wantClass covers %d kinds, AllFindingKinds has %d", len(wantClass), len(AllFindingKinds))
 	}
@@ -123,9 +106,6 @@ func TestFindingCandidateLift(t *testing.T) {
 		if cf.Origin != domain.FindingOriginImport {
 			t.Errorf("%s: origin = %q, want import", k, cf.Origin)
 		}
-		// Under block, reviewer instructions are the one advisory kind (plan
-		// §5.8, revision 42); every other kind lifts blocking. The advisory
-		// stance adds automation-control paths and nothing else.
 		wantDisposition := domain.DispositionBlocking
 		if k == FindingReviewerInstructionPath {
 			wantDisposition = domain.DispositionAdvisory
@@ -159,12 +139,6 @@ func TestFindingCandidateLift(t *testing.T) {
 	}
 }
 
-// TestFindingAdvisoryStance: under the block stance (and its zero value)
-// exactly the reviewer-instruction kind is advisory (plan §5.8, revision 42);
-// the advisory stance adds the automation-control kind (§5.5) and nothing
-// else. An advisory finding is non-fatal under the default and
-// publish-strict profiles and still fatal under the specification profile,
-// and AllAdvisory is the clean bar an import meets.
 func TestFindingAdvisoryStance(t *testing.T) {
 	t.Parallel()
 	strict := FindingProfilePublishStrict
@@ -202,9 +176,6 @@ func TestFindingAdvisoryStance(t *testing.T) {
 	}
 }
 
-// TestFindingCandidateLiftPathHex: a lifted finding on a non-representable path
-// carries PathHex losslessly and never a Path (mirrors the manifest's
-// mutual-exclusion, which CandidateFinding.Validate enforces).
 func TestFindingCandidateLiftPathHex(t *testing.T) {
 	t.Parallel()
 	cf := Finding{Kind: FindingReviewerInstructionPath, PathHex: "6261", Detail: "deleted"}.Candidate("")
@@ -216,11 +187,6 @@ func TestFindingCandidateLiftPathHex(t *testing.T) {
 	}
 }
 
-// TestFindingCandidateLiftSecretsDistinct is the Codex round-1 P1 regression:
-// two secret matches in one file differ only by rule/line — fields the domain
-// CandidateFinding lacks — so the lift must fold them into Detail or both lift
-// to identical findings that NewCandidateAuthorization rejects as duplicates,
-// sinking the authorization instead of recording the blocking secrets.
 func TestFindingCandidateLiftSecretsDistinct(t *testing.T) {
 	t.Parallel()
 	a := Finding{Kind: FindingSecret, Path: "conf.env", Rule: "aws_key", Line: 3}.Candidate("")
@@ -228,8 +194,6 @@ func TestFindingCandidateLiftSecretsDistinct(t *testing.T) {
 	if a.Detail == b.Detail {
 		t.Fatalf("two secret matches in one file lifted to the same detail %q", a.Detail)
 	}
-	// The two lifted findings must ride into one authorization without tripping
-	// the domain's exact-duplicate rejection.
 	if _, err := domain.NewCandidateAuthorization(domain.CandidateAuthorizationInput{
 		Repo:                     "freeside-ai/demo",
 		BaseSHA:                  "beefcafe",
@@ -247,23 +211,16 @@ func TestFindingCandidateLiftSecretsDistinct(t *testing.T) {
 	}
 }
 
-// TestProtectedPathPolicyFailClosed pins the trust boundary: WithProtectedPaths
-// refuses an absent or tampered profile (fail closed) and, for a valid one,
-// widens all seven Extra lists (including the verification_control →
-// verification_recipes crosswalk) without disturbing the mandatory defaults.
 func TestProtectedPathPolicyFailClosed(t *testing.T) {
 	t.Parallel()
-	// (a) An absent (zero-value) profile fails closed.
 	if _, err := (Policy{}).WithProtectedPaths(domain.AutomationTrustProfile{}); !errors.Is(err, ErrInvalidOptions) {
 		t.Fatalf("zero profile: err = %v, want ErrInvalidOptions", err)
 	}
-	// (b) A profile whose bound digest was forged fails closed.
 	tampered := fixtureTrustProfile(t)
 	tampered.ProfileDigest = "sha256:forged"
 	if _, err := (Policy{}).WithProtectedPaths(tampered); !errors.Is(err, ErrInvalidOptions) {
 		t.Fatalf("tampered digest: err = %v, want ErrInvalidOptions", err)
 	}
-	// (c) A valid profile widens every category from its config.
 	got, err := (Policy{}).WithProtectedPaths(fixtureTrustProfile(t))
 	if err != nil {
 		t.Fatalf("valid profile: %v", err)
@@ -288,23 +245,16 @@ func TestProtectedPathPolicyFailClosed(t *testing.T) {
 			t.Errorf("%s widening = %v, want %v", tc.name, tc.got, tc.want)
 		}
 	}
-	// The mandatory defaults survive the widening (config widens, never narrows).
 	auto := got.automationControl()
 	if len(auto) == 0 || !slices.Equal(auto[:len(DefaultAutomationControlPatterns)], DefaultAutomationControlPatterns) {
 		t.Errorf("mandatory automation defaults dropped: %v", auto)
 	}
-	// The crosswalk actually fires the verification_recipes gate at import.
 	f := applyPolicy([]plannedChange{{path: ".freeside/recipe.yaml", kind: ChangeModified, size: 1}}, got.withDefaults())
 	if len(f) != 1 || f[0].Kind != FindingVerificationRecipePath {
 		t.Fatalf("verification-recipe gate not wired from profile: %+v", f)
 	}
 }
 
-// TestWithProtectedPathsSnapshots is the Codex round-2 P2 regression: the
-// returned policy must hold a snapshot of the validated profile, not a live
-// alias of its backing arrays. A caller mutating the profile in place after the
-// boundary (a valid glob edit re-runs no digest check) must not narrow or
-// redirect control-plane coverage.
 func TestWithProtectedPathsSnapshots(t *testing.T) {
 	t.Parallel()
 	profile := fixtureTrustProfile(t)
@@ -318,11 +268,6 @@ func TestWithProtectedPathsSnapshots(t *testing.T) {
 	}
 }
 
-// TestWithProtectedPathsStance: the automation-change stance crosses the
-// boundary from the digest-verified profile. Advisory is recorded; block is
-// the policy's zero value, so a block profile's options keep the bytes they
-// had before the field existed, and a prior advisory value on the policy is
-// replaced rather than merged.
 func TestWithProtectedPathsStance(t *testing.T) {
 	t.Parallel()
 	advisory, err := (Policy{}).WithProtectedPaths(
@@ -347,8 +292,6 @@ func TestWithProtectedPathsStance(t *testing.T) {
 	if strings.Contains(string(encoded), "CandidateAutomationChanges") {
 		t.Fatalf("block policy encodes the stance key: %s", encoded)
 	}
-	// A profile whose stance was flipped after its digest was computed never
-	// reaches the policy.
 	tampered := fixtureTrustProfileProtecting(t, domain.ProtectedPathConfig{})
 	tampered.CandidateAutomationChanges = domain.AutomationChangesAdvisory
 	if _, err := (Policy{}).WithProtectedPaths(tampered); !errors.Is(err, domain.ErrProfileDigestMismatch) {
@@ -356,9 +299,6 @@ func TestWithProtectedPathsStance(t *testing.T) {
 	}
 }
 
-// TestControlPlaneConfigAliasNormalization: a config-only protected path added
-// under an NTFS/HFS alias still gets its finding, so config-driven patterns run
-// the same normalizeAliases path as the defaulted classes.
 func TestControlPlaneConfigAliasNormalization(t *testing.T) {
 	t.Parallel()
 	pol := Policy{
@@ -369,9 +309,9 @@ func TestControlPlaneConfigAliasNormalization(t *testing.T) {
 		path string
 		want FindingKind
 	}{
-		{"prompts/system.md ", FindingPromptsPolicyPath},          // NTFS trailing space
-		{"prompts/system.md::$DATA", FindingPromptsPolicyPath},    // NTFS unnamed data stream
-		{"policy/materiality.yaml.", FindingMaterialityRulesPath}, // NTFS trailing dot
+		{"prompts/system.md ", FindingPromptsPolicyPath},
+		{"prompts/system.md::$DATA", FindingPromptsPolicyPath},
+		{"policy/materiality.yaml.", FindingMaterialityRulesPath},
 	}
 	for _, tc := range cases {
 		f := applyPolicy([]plannedChange{{path: tc.path, kind: ChangeAdded, mode: "100644", size: 1}}, pol)

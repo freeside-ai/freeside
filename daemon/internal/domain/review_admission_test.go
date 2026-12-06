@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// reviewAdmissionClosure builds a coherent review snapshot over the shared
-// selection closure. The launch keeps the review launch's forbidden
-// auxiliary inference, which the adapter fixture does not declare: a review
-// snapshot is not held to launch coverage.
 func reviewAdmissionClosure(t *testing.T) (
 	domain.ReviewAdmission, domain.AgentSelection, domain.AdapterFragment,
 	domain.RouteFragment, domain.LaunchSpec,
@@ -50,13 +46,11 @@ func TestReviewAdmissionValidate(t *testing.T) {
 	if err := shadow.Validate(); err != nil {
 		t.Fatalf("shadow review admission = %v", err)
 	}
-	// Unknown lineage is recorded, not refused.
 	unknown := valid
 	unknown.LineageGroup = ""
 	if err := unknown.Validate(); err != nil {
 		t.Fatalf("review admission of unknown lineage = %v", err)
 	}
-	// A task line selects a review agent, citing the line by id.
 	taskLine := valid
 	taskLine.AgentBinding.SelectionSource = domain.AgentSelectionSourceTaskLine
 	taskLine.AgentBinding.SelectionRecordID = taskLine.AgentBinding.AgentDigest
@@ -159,9 +153,6 @@ func TestReviewAdmissionModelConfiguration(t *testing.T) {
 	}
 }
 
-// TestValidateReviewAdmissionDerivations pins the review snapshot's closure
-// recheck: the shared selection joins hold, the identity and lineage group
-// join the enrollment and LineageGroupOf, and launch coverage is not applied.
 func TestValidateReviewAdmissionDerivations(t *testing.T) {
 	t.Parallel()
 	check := func(
@@ -183,8 +174,6 @@ func TestValidateReviewAdmissionDerivations(t *testing.T) {
 	if missing := domain.MissingLaunchCapabilities(adapter.LaunchCapabilities, launch.RequiredCapabilities()); len(missing) == 0 {
 		t.Fatal("the fixture launch is covered, so this test does not show coverage is left out")
 	}
-	// The egress join is left out too: the snapshot records what the review
-	// proxy admits, which an API-key credential holds outside its route.
 	outside := admission
 	outside.AgentBinding.EffectiveEgress = []string{"outside.example:443"}
 	if err := check(outside, selection, adapter, route, launch, enrollment, generationEntry); err != nil {

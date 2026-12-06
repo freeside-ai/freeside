@@ -19,8 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 )
 
-// runGit runs the host's git for a fixture, never inheriting a GIT_DIR or
-// the developer's configuration.
 func runGit(t *testing.T, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...) //nolint:gosec // G204: git from PATH on test fixtures
@@ -34,9 +32,6 @@ func runGit(t *testing.T, args ...string) string {
 	return string(out)
 }
 
-// submoduleCheckout builds a checkout with a submodule that has its own
-// submodule, as GRDB's SQLiteLib nests, and points each submodule's origin
-// at an https URL, as a resolve's checkout would.
 func submoduleCheckout(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -60,23 +55,14 @@ func submoduleCheckout(t *testing.T) string {
 	return checkout
 }
 
-// fakePopulateTools plays xcrun's swift and xcodebuild: an online resolve
-// clones the configured repositories and checkouts; the offline proof checks
-// what it was given and may fail or rewrite a Package.resolved. git runs for
-// real, except that a mirror clone makes an empty bare repository.
 type fakePopulateTools struct {
-	t *testing.T
-	// swiftRepos and xcodeRepos are the origins the online resolve clones
-	// into repositories/; checkout is copied into checkouts/.
+	t                      *testing.T
 	swiftRepos, xcodeRepos []string
 	checkout               string
 	toolchainErr           error
-	// proofErr fails each offline resolve; rewriteResolved makes the offline
-	// SwiftPM resolve rewrite its Package.resolved.
-	proofErr        error
-	rewriteResolved bool
-	// artifact makes the online resolve download a binary artifact.
-	artifact bool
+	proofErr               error
+	rewriteResolved        bool
+	artifact               bool
 
 	mu    sync.Mutex
 	calls []toolCommand
@@ -145,7 +131,6 @@ func (f *fakePopulateTools) resolve(c toolCommand, store string, repos []string,
 	}
 	gitconfig := envValue(c.Env, "GIT_CONFIG_GLOBAL")
 	if gitconfig != os.DevNull {
-		// The offline proof.
 		if envValue(c.Env, "HTTPS_PROXY") != closedProxy || envValue(c.Env, "https_proxy") != closedProxy {
 			return errors.New("the offline proof left a proxy open")
 		}
@@ -189,8 +174,6 @@ func (f *fakePopulateTools) resolve(c toolCommand, store string, repos []string,
 	return nil
 }
 
-// cacheRoot makes an executor root with a swift-cache directory this user
-// owns at 0755.
 func cacheRoot(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -213,7 +196,6 @@ func mirrorPath(root, key, url string) string {
 func TestPopulateSwiftCacheFillsAndProvesAnEntry(t *testing.T) {
 	t.Parallel()
 	root, source := cacheRoot(t), swiftWorkspace(t)
-	// A developer checkout's own build output and git directory stay out.
 	writeWorkspaceFile(t, source, "app/.build/checkouts/dep/Package.resolved", "{}")
 	writeWorkspaceFile(t, source, ".git/Package.resolved", "{}")
 	fake := &fakePopulateTools{
@@ -273,7 +255,6 @@ func TestPopulateSwiftCacheFillsAndProvesAnEntry(t *testing.T) {
 	for _, m := range mirrorsJSON.Object {
 		originals[m.Original] = m.Mirror
 	}
-	// alpha and alpha.git share one mirror; four mirrors in all.
 	if len(mirrorsJSON.Object) != 8 || mirrorsJSON.Version != 1 {
 		t.Fatalf("mirrors.json = %+v, want both spellings of four mirrors", mirrorsJSON)
 	}
@@ -287,8 +268,6 @@ func TestPopulateSwiftCacheFillsAndProvesAnEntry(t *testing.T) {
 			if originals[spelling] != "file://"+mirror {
 				t.Errorf("mirrors.json maps %s to %q, want file://%s", spelling, originals[spelling], mirror)
 			}
-			// git config --get-urlmatch is not portable across git versions;
-			// read the rewrite back with the key git itself wrote.
 			got := runGit(t, "config", "--file", gitconfig, "--get-all", "url.file://"+mirror+".insteadOf")
 			if !slices.Contains(strings.Split(strings.TrimSpace(got), "\n"), spelling) {
 				t.Errorf("gitconfig does not rewrite %s to %s: %q", spelling, mirror, got)
@@ -327,7 +306,6 @@ func TestPopulateSwiftCacheFillsAndProvesAnEntry(t *testing.T) {
 		}
 	}
 
-	// A second run for the complete key changes nothing and runs nothing.
 	before := len(fake.commands())
 	again, err := populateSwiftCache(t.Context(), PopulateOptions{ExecutorRoot: root, Source: source}, fake.tools())
 	if err != nil || again.Populated || again.Key != key.Key {

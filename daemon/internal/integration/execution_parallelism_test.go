@@ -68,9 +68,6 @@ func lockFixtureEngine(t *testing.T, f *workflowFixture, identity domain.AuthIde
 	f.engine = workflow
 }
 
-// TestUsagePoolParallelismIgnoresUnstartedAdmissions keeps a transient input
-// materialization refusal from reserving a slot that no provider execution
-// ever received, so later healthy work can still start under a serial limit.
 func TestUsagePoolParallelismIgnoresUnstartedAdmissions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -111,9 +108,6 @@ func TestUsagePoolParallelismIgnoresUnstartedAdmissions(t *testing.T) {
 	}
 }
 
-// TestUsagePoolParallelismRecoversDispatchReservation proves a daemon restart
-// after recording the pre-start reservation can reclaim it and invoke the
-// durable driver rather than leaving the identity permanently occupied.
 func TestUsagePoolParallelismRecoversDispatchReservation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -149,11 +143,6 @@ func TestUsagePoolParallelismRecoversDispatchReservation(t *testing.T) {
 	}
 }
 
-// TestUsagePoolParallelismKeepsReservationDuringConcurrentInputRetry proves
-// that only the dispatcher that claimed an invocation's reservation enters
-// the driver. A concurrent reconcile therefore cannot release the first
-// caller's reservation while it is materializing inputs, and a later
-// same-identity invocation stays below the serial limit.
 func TestUsagePoolParallelismKeepsReservationDuringConcurrentInputRetry(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -248,9 +237,6 @@ func (d *blockingOnceRefusingDriver) Start(
 	return fmt.Errorf("materialize input: %w", exec.ErrInputUnavailable)
 }
 
-// TestUsagePoolParallelismRechecksReplayedAdmissionsAfterLimitReduction proves
-// that durable pre-start admissions do not let a restored lower limit launch
-// more than one replay in the same pass.
 func TestUsagePoolParallelismRechecksReplayedAdmissionsAfterLimitReduction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -301,10 +287,6 @@ func TestUsagePoolParallelismRechecksReplayedAdmissionsAfterLimitReduction(t *te
 	}
 }
 
-// TestUsagePoolParallelismEnforcesLimitsAndCompletionRelease exercises the
-// production dispatcher with the permanent fake at both a serial limit and a
-// wider experimentally established limit. The N+1th intent stays pending with
-// a typed scheduling hold until an export terminal releases one derived slot.
 func TestUsagePoolParallelismEnforcesLimitsAndCompletionRelease(t *testing.T) {
 	for _, limit := range []int{1, 2} {
 		t.Run(fmt.Sprintf("limit_%d", limit), func(t *testing.T) {
@@ -369,8 +351,6 @@ func TestUsagePoolParallelismEnforcesLimitsAndCompletionRelease(t *testing.T) {
 	}
 }
 
-// TestUsagePoolParallelismFailureRelease proves the driver's non-export
-// terminal authority also releases capacity without decrement bookkeeping.
 func TestUsagePoolParallelismFailureRelease(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -419,9 +399,6 @@ func TestUsagePoolParallelismFailureRelease(t *testing.T) {
 	}
 }
 
-// TestUsagePoolParallelismIsScopedPerIdentity proves an occupied identity does
-// not consume another identity's capacity. The second engine models a distinct
-// configured provider identity over the same durable scheduler state.
 func TestUsagePoolParallelismIsScopedPerIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -464,10 +441,6 @@ func TestUsagePoolParallelismIsScopedPerIdentity(t *testing.T) {
 	}
 }
 
-// TestUsagePoolSharedByTwoIdentities proves the limit is the pool's: with both
-// slots taken, a launch waits under the pool hold whichever identity it runs
-// on, while an identity on another pool is untouched. The first identity's
-// launch keeps its slot though the second engine admitted the others.
 func TestUsagePoolSharedByTwoIdentities(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

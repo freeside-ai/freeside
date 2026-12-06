@@ -47,8 +47,6 @@ func (s conformanceLiveScanner) Scan(ctx context.Context, dir string) error {
 	})
 }
 
-// This test makes one provider-backed conformance launch. Enrolling its
-// disposable credential volume first also makes the normal enrollment probe.
 func TestLiveClaudeAdapterConformance(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
 		t.Skip("set FREESIDE_WARD_LIVE_TEST=1, FREESIDE_WARD_CLAUDE_AGENT_IMAGE, FREESIDE_WARD_EXPORTER_IMAGE, and CLAUDE_CODE_OAUTH_TOKEN; see daemon/README.md")
@@ -68,7 +66,6 @@ func TestLiveClaudeAdapterConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(observed, adapter.LaunchCapabilities) {
-		// Report schema facts only, never transcript content or credentials.
 		for _, entry := range result.Evidence.Entries {
 			if entry.Label != "agent-transcript" {
 				continue
@@ -98,10 +95,6 @@ func TestLiveClaudeAdapterConformance(t *testing.T) {
 	}
 }
 
-// liveClaudeLaunch is one conformance launch, prepared but not yet run, on a
-// disposable setup-token volume enrolled from CLAUDE_CODE_OAUTH_TOKEN. The
-// launch is the production writer's: ConformanceHandoff selects
-// launchDelivery.
 type liveClaudeLaunch struct {
 	runtime  ward.Runtime
 	exporter string
@@ -201,7 +194,6 @@ func newLiveClaudeLaunch(ctx context.Context, t *testing.T) liveClaudeLaunch {
 	}
 }
 
-// run makes the launch's one provider-backed turn.
 func (l liveClaudeLaunch) run(ctx context.Context, t *testing.T) *ward.HandoffResult {
 	t.Helper()
 	result, err := l.backend.Handoff(ctx, l.spec)

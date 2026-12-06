@@ -19,8 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// cacheChoiceFixture is a verification of head on base, with a cache store.
-// The branch is first, second, base, later; side leaves it at first.
 type cacheChoiceFixture struct {
 	repo                             upkeepRepo
 	first, second, base, later, side string
@@ -53,8 +51,6 @@ func newCacheChoiceFixture(t *testing.T) *cacheChoiceFixture {
 	return f
 }
 
-// put stores a cache built at commit for the fixture's image, its binding
-// edited by edit.
 func (f *cacheChoiceFixture) put(t *testing.T, commit string, edit func(*buildcache.Binding)) buildcache.Record {
 	t.Helper()
 	binding, err := buildcache.BindingFor(f.image, commit)
@@ -84,8 +80,6 @@ func (f *cacheChoiceFixture) choose(t *testing.T) verify.BuildCacheSource {
 		context.Background(), productionBinding{image: f.image}, f.repo.dir, f.base)
 }
 
-// chosen unpacks source and returns the digest it names, "" when there is
-// no source.
 func chosen(t *testing.T, source verify.BuildCacheSource) domain.Digest {
 	t.Helper()
 	if source == nil {
@@ -101,7 +95,6 @@ func chosen(t *testing.T, source verify.BuildCacheSource) domain.Digest {
 func TestVerificationBuildCacheIsTheNearestAncestors(t *testing.T) {
 	t.Parallel()
 	f := newCacheChoiceFixture(t)
-	// The caches no verification of this base may use are there throughout.
 	f.put(t, f.later, nil)
 	f.put(t, f.side, nil)
 	if got := chosen(t, f.choose(t)); got != "" {
@@ -115,8 +108,6 @@ func TestVerificationBuildCacheIsTheNearestAncestors(t *testing.T) {
 	}
 }
 
-// Every difference between a stored cache and the room it would seed leaves
-// the room cold.
 func TestVerificationBuildCacheRefusesWhatDoesNotBind(t *testing.T) {
 	t.Parallel()
 	other := domain.Digest("sha256:" + strings.Repeat("9", 64))
@@ -135,7 +126,6 @@ func TestVerificationBuildCacheRefusesWhatDoesNotBind(t *testing.T) {
 		"another toolchain": func(t *testing.T, f *cacheChoiceFixture) {
 			f.put(t, f.base, func(b *buildcache.Binding) { b.ToolchainDigest = other })
 		},
-		// The edit makes a cache of a later commit claim the base.
 		"an edited record": func(t *testing.T, f *cacheChoiceFixture) {
 			record := f.put(t, f.later, nil)
 			path := filepath.Join(f.cacheDir, contentaddr.Hex(string(record.Digest)), "record.json")
@@ -176,7 +166,6 @@ func TestVerificationBuildCacheRefusesWhatDoesNotBind(t *testing.T) {
 	}
 }
 
-// A project with no image has no ward room, so nothing is chosen for it.
 func TestVerificationBuildCacheNeedsAWardRoom(t *testing.T) {
 	t.Parallel()
 	f := newCacheChoiceFixture(t)
@@ -191,8 +180,6 @@ func TestVerificationBuildCacheNeedsAWardRoom(t *testing.T) {
 	}
 }
 
-// scribblingRoom is a ward room whose commands overwrite and remove
-// everything in the cache they were given.
 type scribblingRoom struct {
 	upkeepRoom
 	seeded, cold int
@@ -224,10 +211,6 @@ func (r *scribblingRoom) RunWithBuildCache(
 
 var _ verify.BuildCacheRoom = (*scribblingRoom)(nil)
 
-// A verification seeded through the room the workflow places gives each
-// command its own copy and leaves the stored bytes as they were; once the
-// stored archive no longer matches, the same verification runs cold and
-// still passes.
 func TestSeededVerificationLeavesTheStoredCacheAlone(t *testing.T) {
 	t.Parallel()
 	f := newCacheChoiceFixture(t)

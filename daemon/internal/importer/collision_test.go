@@ -16,7 +16,7 @@ func TestDetectCollisions(t *testing.T) {
 	cases := []struct {
 		name    string
 		changes []plannedChange
-		want    []string // changed paths expected to be flagged
+		want    []string
 	}{
 		{
 			name: "case collision among adds",
@@ -36,8 +36,8 @@ func TestDetectCollisions(t *testing.T) {
 		{
 			name: "nfc/nfd collision",
 			changes: []plannedChange{
-				{path: "café.txt", kind: ChangeAdded, mode: "100644"}, // e + combining acute (NFD)
-				{path: "café.txt", kind: ChangeAdded, mode: "100644"},  // precomposed é (NFC)
+				{path: "café.txt", kind: ChangeAdded, mode: "100644"},
+				{path: "café.txt", kind: ChangeAdded, mode: "100644"},
 			},
 			want: []string{"café.txt", "café.txt"},
 		},
@@ -60,9 +60,6 @@ func TestDetectCollisions(t *testing.T) {
 		{
 			name: "directory-only case divergence is not a data-losing collision",
 			changes: []plannedChange{
-				// Keep/y.txt and base keep/x.txt merge into one directory
-				// on a case-insensitive FS and both files survive, so no
-				// finding: distinct leaf names do not fold together.
 				{path: "Keep/y.txt", kind: ChangeAdded, mode: "100644"},
 			},
 			want: nil,
@@ -70,8 +67,6 @@ func TestDetectCollisions(t *testing.T) {
 		{
 			name: "full-path fold through a directory component",
 			changes: []plannedChange{
-				// Keep/x.txt folds onto base keep/x.txt: same file, which
-				// content wins is filesystem-defined.
 				{path: "Keep/x.txt", kind: ChangeAdded, mode: "100644"},
 			},
 			want: []string{"Keep/x.txt"},
@@ -99,9 +94,6 @@ func TestDetectCollisions(t *testing.T) {
 	}
 }
 
-// TestDetectCollisionsFileDirectory is the Codex round-5 regression:
-// a file and a directory whose folded names coincide cannot coexist on
-// APFS even though their full folded paths differ.
 func TestDetectCollisionsFileDirectory(t *testing.T) {
 	t.Parallel()
 	t.Run("added dir collides with base file", func(t *testing.T) {
@@ -120,7 +112,6 @@ func TestDetectCollisionsFileDirectory(t *testing.T) {
 	})
 	t.Run("deep folded-ancestor file", func(t *testing.T) {
 		base := map[string]treeEntry{"a/B": {mode: "100644", oid: "x"}}
-		// candidate adds a/b/c: folded ancestor a/b matches base file a/B.
 		f := detectCollisions([]plannedChange{{path: "a/b/c", kind: ChangeAdded, mode: "100644"}}, base)
 		if len(f) != 1 {
 			t.Fatalf("nested file/dir collision not flagged: %+v", f)
@@ -135,11 +126,6 @@ func TestDetectCollisionsFileDirectory(t *testing.T) {
 	})
 }
 
-// TestFoldedComponentsFullCaseFold pins the APFS-matching fold: full
-// Unicode case folding, not simple lowercasing. ß folds to ss and the
-// ﬁ ligature to fi (both the same file on APFS, which simple ToLower
-// misses), while İ (U+0130) stays distinct from i (which ToLower wrongly
-// merges).
 func TestFoldedComponentsFullCaseFold(t *testing.T) {
 	t.Parallel()
 	same := func(a, b string) bool {
@@ -159,8 +145,6 @@ func TestFoldedComponentsFullCaseFold(t *testing.T) {
 	}
 }
 
-// TestDetectCollisionsFullFold exercises the fold through the collision
-// path: distinct-content adds that fold together on APFS are flagged.
 func TestDetectCollisionsFullFold(t *testing.T) {
 	t.Parallel()
 	f := detectCollisions([]plannedChange{
@@ -170,7 +154,6 @@ func TestDetectCollisionsFullFold(t *testing.T) {
 	if len(f) != 2 {
 		t.Fatalf("ß/ss fold collision not flagged on both members: %+v", f)
 	}
-	// İ vs i must NOT be flagged (they coexist on APFS).
 	f = detectCollisions([]plannedChange{
 		{path: "İ", kind: ChangeAdded, mode: "100644"},
 		{path: "i", kind: ChangeAdded, mode: "100644"},
@@ -180,15 +163,11 @@ func TestDetectCollisionsFullFold(t *testing.T) {
 	}
 }
 
-// TestDetectCollisionsIgnoresModifies confirms that modifying a path
-// which already fold-collides with a base sibling is not flagged: the
-// collision pre-existed in the (case-sensitive) base, so a content
-// modify or a fromBase chmod does not introduce it.
 func TestDetectCollisionsIgnoresModifies(t *testing.T) {
 	t.Parallel()
 	base := map[string]treeEntry{
 		"README.md": {mode: "100644", oid: "aaa"},
-		"readme.md": {mode: "100644", oid: "bbb"}, // pre-existing fold-collision
+		"readme.md": {mode: "100644", oid: "bbb"},
 	}
 	for _, c := range []plannedChange{
 		{path: "README.md", kind: ChangeModified},
@@ -198,16 +177,12 @@ func TestDetectCollisionsIgnoresModifies(t *testing.T) {
 			t.Errorf("modify %+v flagged a pre-existing base collision: %+v", c, f)
 		}
 	}
-	// But newly adding the colliding member is the candidate's doing.
 	base2 := map[string]treeEntry{"README.md": {mode: "100644", oid: "aaa"}}
 	if f := detectCollisions([]plannedChange{{path: "readme.md", kind: ChangeAdded, mode: "100644"}}, base2); len(f) != 1 {
 		t.Fatalf("adding a colliding path must flag: %+v", f)
 	}
 }
 
-// TestDetectCollisionsDeterministicPartner is the round-17 regression:
-// two base paths and one add can share a fold, but the evidence detail
-// must not depend on randomized map iteration.
 func TestDetectCollisionsDeterministicPartner(t *testing.T) {
 	t.Parallel()
 	base := map[string]treeEntry{
@@ -226,9 +201,6 @@ func TestDetectCollisionsDeterministicPartner(t *testing.T) {
 
 func TestImportCaseCollisionBlocksNothingButFlags(t *testing.T) {
 	t.Parallel()
-	// Two case-distinct paths a case-insensitive checkout cannot keep
-	// apart: the tree can hold both (git is case-sensitive), so the
-	// commit exists, but the ambiguity is flagged for the human gate.
 	checkout, base := initBaseRepo(t, map[string]string{"keep.txt": "k\n"})
 	handoff := handoffFromEntries(t, []export.Entry{
 		regularEntryFor("Data.txt", "one\n", false),

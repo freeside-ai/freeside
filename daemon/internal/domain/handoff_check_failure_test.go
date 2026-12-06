@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 )
 
-// testGitHubToken matches the github_token credential rule.
 var testGitHubToken = "ghp_" + strings.Repeat("A", 36)
 
 func TestScreenFailureEvidence(t *testing.T) {
@@ -109,9 +108,6 @@ func TestHandoffCheckFailureValidateRefusesUnscreenedEvidence(t *testing.T) {
 	}
 }
 
-// TestOutcomeHandoffCheckPlacement: a failed outcome with cause
-// handoff_check names its check, a lost outcome may, and no other outcome
-// carries one.
 func TestOutcomeHandoffCheckPlacement(t *testing.T) {
 	t.Parallel()
 	check := &HandoffCheckFailure{Check: WardCheckExportVerification, Evidence: "entry cap", ContentEvidence: true}
@@ -219,9 +215,6 @@ func TestOffersSameAgentRetry(t *testing.T) {
 	}
 }
 
-// TestExportRejectionFactsBoundAndScreen is F60's projection: at most five
-// findings plus the true total, and a credential-shaped path only as its
-// redaction token.
 func TestExportRejectionFactsBoundAndScreen(t *testing.T) {
 	t.Parallel()
 	secretPath := "notes/" + testGitHubToken + ".txt"
@@ -251,10 +244,6 @@ func TestExportRejectionFactsBoundAndScreen(t *testing.T) {
 	}
 }
 
-// TestFailureRecordsWithoutNewFieldsKeepTheirBytes: an outcome or card fact
-// written before #3440 re-encodes without any of the fields #3440 added, so
-// its stored body is unchanged and a replayed comparison against it still
-// converges.
 func TestFailureRecordsWithoutNewFieldsKeepTheirBytes(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

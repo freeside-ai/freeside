@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindAlternateAgentRetries returns a store at head to the shape a daemon
-// at 0124 holds: task_lines rebuilt with 0113's router-only provenance check.
 func rewindAlternateAgentRetries(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindHandoffChecks(t, ctx, db)
@@ -55,9 +53,6 @@ func routerProvenance(pool domain.UsagePoolID) *domain.TaskLineProvenance {
 	}
 }
 
-// TestAlternateAgentRetryMigrationKeepsTaskLines: 0125 rebuilds task_lines,
-// so every line recorded before it reads back unchanged, and a moved line
-// with its provenance is storable only after it.
 func TestAlternateAgentRetryMigrationKeepsTaskLines(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -116,7 +111,6 @@ func TestAlternateAgentRetryMigrationKeepsTaskLines(t *testing.T) {
 	}
 }
 
-// moveSelection stands in for a chosen enrollment and its served tuple.
 func moveSelection(agent string) *domain.TaskLineSelection {
 	return &domain.TaskLineSelection{
 		EnrollmentID: domain.ClientEnrollmentID("enrollment-" + agent), ModelID: "model-" + agent, Effort: "high",
@@ -136,9 +130,6 @@ func seedParkedMove(t *testing.T, taskID domain.TaskID, at time.Time) domain.Alt
 	return record
 }
 
-// TestAlternateAgentRetryRecord: a record round-trips by id and by command,
-// replays idempotently, refuses a second choice under one command, and fails
-// closed on a body edited in place.
 func TestAlternateAgentRetryRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -188,9 +179,6 @@ func TestAlternateAgentRetryRecord(t *testing.T) {
 	}
 }
 
-// TestAlternateAgentMoveLines: a move supersedes the role's router line with
-// a cited version, refuses lines that do not cite a stored parked move, and
-// requires the record's own role to move to its selection.
 func TestAlternateAgentMoveLines(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -251,8 +239,6 @@ func TestAlternateAgentMoveLines(t *testing.T) {
 	}
 }
 
-// TestRunHoldQuotaWindowOffersRoundTrip: a parked hold's offers round-trip,
-// and a stored list the contract cannot express fails the read.
 func TestRunHoldQuotaWindowOffersRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

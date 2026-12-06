@@ -25,9 +25,6 @@ func TestCheckProbeReportAcceptsAnExactPassingReport(t *testing.T) {
 	}
 }
 
-// TestCheckProbeReportFailsClosed is the tamper suite for the report parser:
-// every way a report can fall short of proving each check exactly once, with
-// exit 0, fails as a ConformanceFailure naming a confinement and the slot.
 func TestCheckProbeReportFailsClosed(t *testing.T) {
 	t.Parallel()
 	spec := reportSpec()

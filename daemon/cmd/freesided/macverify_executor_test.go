@@ -69,8 +69,6 @@ func declaresHostVerification(b *macverify.Backend) bool {
 	return b.Capabilities().Has(exec.CapCredentialFreeHostVerification)
 }
 
-// TestHostVerificationExecutorUnsetConfiguresNone: with no root the daemon
-// starts with no executor and never reads the store or runs a pass.
 func TestHostVerificationExecutorUnsetConfiguresNone(t *testing.T) {
 	t.Parallel()
 	cfg := parseHostVerificationFlags(t)
@@ -80,9 +78,6 @@ func TestHostVerificationExecutorUnsetConfiguresNone(t *testing.T) {
 	}
 }
 
-// TestHostVerificationExecutorBuildsFromFlags: the flags become the
-// backend's configuration, slots sorted, so its digest is the one the
-// install's configuration proves.
 func TestHostVerificationExecutorBuildsFromFlags(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "macverify")
@@ -115,9 +110,6 @@ func TestHostVerificationExecutorBuildsFromFlags(t *testing.T) {
 	}
 }
 
-// TestHostVerificationExecutorRefusesAReservedListenPort: the daemon may not
-// listen on a port a slot reserves, or a job could reach its API. Two slots
-// from base 47000 reserve 47000 to 47007; the port base is in the digest.
 func TestHostVerificationExecutorRefusesAReservedListenPort(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "macverify")
@@ -147,10 +139,6 @@ func TestHostVerificationExecutorRefusesAReservedListenPort(t *testing.T) {
 	}
 }
 
-// TestHostVerificationExecutorRestoresOnlyItsOwnPass: a passed record for
-// the current configuration restores the declaration (on macOS, the only
-// host it can vouch for); a record for another configuration or a failed
-// one leaves the backend undeclared without stopping startup.
 func TestHostVerificationExecutorRestoresOnlyItsOwnPass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -187,9 +175,6 @@ func TestHostVerificationExecutorRestoresOnlyItsOwnPass(t *testing.T) {
 	}
 }
 
-// TestHostVerificationExecutorRunsTheFullPass: -run-conformance hands the
-// backend and the store's recorder to the pass, and a failed pass fails
-// startup with the named check.
 func TestHostVerificationExecutorRunsTheFullPass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -223,8 +208,6 @@ func TestHostVerificationExecutorRunsTheFullPass(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A failed pass fails startup under the check's name, which the
-	// installed daemon's driverless card carries with the fix.
 	failed := errors.New("slot reached the network")
 	_, err = daemoncompose.ComposeHostVerificationExecutor(ctx, st, cfg, true, nil,
 		func(context.Context, *macverify.Backend, macverify.ConformanceRecorder) error { return failed },

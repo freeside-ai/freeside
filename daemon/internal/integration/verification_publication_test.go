@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestProductionVerificationLeavesAgentClaimsOut publishes a run whose agent
-// recorded a claim of a check Freeside never ran. Since #3022 the Verification
-// section lists only what Freeside ran; the claim is neither quoted nor listed,
-// and the closing line labels the rest of the body as its author's account.
 func TestProductionVerificationLeavesAgentClaimsOut(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

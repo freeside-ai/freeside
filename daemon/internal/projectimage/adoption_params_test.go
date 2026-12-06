@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// The card's facts are re-derived from the tree at the tip, measured from the
-// image's build commit: the tip's recipe digest when it changed, and only the
-// hosts outside the repository's effective registry set.
 func TestDeriveUpkeepAdoptionNamesTheExactDigestAndHosts(t *testing.T) {
 	t.Parallel()
 	const (
@@ -43,8 +40,6 @@ func TestDeriveUpkeepAdoptionNamesTheExactDigestAndHosts(t *testing.T) {
 			policy: declared, wantHosts: []string{"registry.example.com"}, adoptable: true,
 		},
 		{
-			// With no set declared, every host a changed entry resolves from
-			// is outside it.
 			name: "no registry set",
 			changes: map[string]string{
 				"package.json": gateHeadPackageJSON, "package-lock.json": gateHeadLock(gateDeclaredEntry),
@@ -61,7 +56,6 @@ func TestDeriveUpkeepAdoptionNamesTheExactDigestAndHosts(t *testing.T) {
 			wantRecipe: &otherDigest, wantHosts: []string{}, adoptable: true,
 		},
 		{
-			// An unpinned source is a repair: no adoption answers it.
 			name: "unpinned source beside a recipe change",
 			changes: map[string]string{
 				"package.json":           gateHeadPackageJSON,
@@ -103,9 +97,6 @@ func TestDeriveUpkeepAdoptionNamesTheExactDigestAndHosts(t *testing.T) {
 	}
 }
 
-// A Go module change whose registry set lacks the module proxy is a policy
-// refusal the proxy host answers: the derivation names it, and once it is
-// adopted the gate admits the change.
 func TestDeriveUpkeepAdoptionNamesTheGoModuleProxy(t *testing.T) {
 	t.Parallel()
 	const goMod = "module example.test/app\n\ngo 1.22\n"
@@ -141,8 +132,6 @@ func TestDeriveUpkeepAdoptionNamesTheGoModuleProxy(t *testing.T) {
 	}
 }
 
-// A Swift dependency change has no measured delta, so no adoption answers
-// it: the derivation reports it unadoptable instead of an error.
 func TestDeriveUpkeepAdoptionAnswersNoSwiftDependencyChange(t *testing.T) {
 	t.Parallel()
 	repo := newBaseInputsRepo(t)
@@ -163,9 +152,6 @@ func TestDeriveUpkeepAdoptionAnswersNoSwiftDependencyChange(t *testing.T) {
 	}
 }
 
-// A Go and Swift image's adoption answers its Go module's proxy refusal
-// only while the Swift package is unchanged: no adoption answers a Swift
-// change, even beside a Go change one would.
 func TestDeriveUpkeepAdoptionAnswersAGoSwiftImageOnlyForItsModule(t *testing.T) {
 	t.Parallel()
 	const uuid = "require github.com/google/uuid v1.6.0\n"

@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// undeclaredSubmission is a task and publication the source rule accepts, so
-// a refusal in these tests is the declaration rule's alone.
 var undeclaredSubmission = submissionSourceCase{
 	name: "undeclared", task: "# Task\n\nImplement the thing.\n", publication: literalSourcePublication,
 	wantOmitted: sourceOmittedNotAnIssue,
@@ -26,8 +24,6 @@ func checkWorkUnitRefusal(t *testing.T, err error) {
 	if !errors.Is(err, errWorkUnitRequired) {
 		t.Fatalf("error = %v, want the work-unit declaration refusal", err)
 	}
-	// The operator fixes the submission from this text alone, so it names
-	// the flag and the smallest file that satisfies it.
 	for _, want := range []string{"--work-unit", smallestWorkUnit} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal %q does not name %s", err, want)
@@ -48,8 +44,6 @@ func TestSubmitCommandRequiresWorkUnit(t *testing.T) {
 			}
 			_, err := runSubmitCommand(t.Context(), cfg)
 			checkWorkUnitRefusal(t, err)
-			// Refused before anything is saved: no database, no stored
-			// input, and no journal a retry could pick up.
 			for _, path := range []string{cfg.DBPath, cfg.DBPath + ".blobs", cfg.DBPath + ".submissions"} {
 				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("refused submission left %s: %v", path, err)
@@ -65,8 +59,6 @@ func TestSubmitCommandRequiresWorkUnit(t *testing.T) {
 	}
 }
 
-// A CLI that predates the rule prepares an undeclared request the daemon must
-// still refuse: the check runs on both sides of the control socket.
 func TestSubmitApplyRequiresWorkUnit(t *testing.T) {
 	t.Parallel()
 	req := sourceApplyRequest(t, undeclaredSubmission)
@@ -88,8 +80,6 @@ func TestSubmitApplyRequiresWorkUnit(t *testing.T) {
 	}
 }
 
-// A submission the database accepted before the rule is not new work: every
-// way of reaching it again returns the run it created, still undeclared.
 func TestHistoricalUndeclaredSubmissionStillReplays(t *testing.T) {
 	t.Parallel()
 	cfg, req := retainHistoricalSource(t, undeclaredSubmission)
@@ -117,8 +107,6 @@ func TestHistoricalUndeclaredSubmissionStillReplays(t *testing.T) {
 	replayed, err = runSubmitCommand(t.Context(), cfg)
 	check("repeated identity", replayed, err)
 
-	// The accepted identity names its undeclared inputs and nothing else, so
-	// a different task under it is still refused, as a conflict.
 	changed := sourceApplyRequest(t, submissionSourceCase{
 		task: "# Task\n\nImplement another thing.\n", publication: undeclaredSubmission.publication,
 	})
@@ -127,8 +115,6 @@ func TestHistoricalUndeclaredSubmissionStillReplays(t *testing.T) {
 	}
 }
 
-// A journal alone is not acceptance: one that never reached the database is
-// a new submission, and the rule refuses it without creating work.
 func TestRetainedUndeclaredSubmissionDoesNotCreateWork(t *testing.T) {
 	t.Parallel()
 	for name, retry := range map[string]func(submitCommandConfig) submitCommandConfig{
@@ -148,8 +134,6 @@ func TestRetainedUndeclaredSubmissionDoesNotCreateWork(t *testing.T) {
 	}
 }
 
-// undeclaredPreflight is the preflight invocation for undeclaredSubmission
-// under a submission identity, with the fixture's -work-unit cleared.
 func undeclaredPreflight(t *testing.T, submissionID string) ([]string, *fakePreflightEnvironment, preflightConfig) {
 	t.Helper()
 	args, env := preflightFixture(t)
@@ -174,8 +158,6 @@ func checkWorkUnitPreflightRefusal(t *testing.T, manifest compositionManifest, e
 	if !errors.Is(err, errCompositionPreflight) || manifest.Status != compositionFailed || check.Status != compositionFailed {
 		t.Fatalf("preflight = %v, status %s, identity check %s; want a failed manifest", err, manifest.Status, check.Status)
 	}
-	// The operator reads the manifest, so the check carries the same message
-	// submit prints.
 	if check.Evidence != errWorkUnitRequired.Error() || !strings.Contains(check.Remediation, "work-unit declaration") {
 		t.Fatalf("identity check = %+v, want submit's refusal and the declaration named", check)
 	}
@@ -195,23 +177,16 @@ func TestPreflightRequiresWorkUnit(t *testing.T) {
 	}
 }
 
-// `freesided preflight -submission-id` re-checks a finished session's
-// retained inputs. A session that submitted without a
-// declaration before the rule must still resume, and only with the inputs
-// its journal saved.
 func TestPreflightResumesRetainedUndeclaredSubmission(t *testing.T) {
 	t.Parallel()
 	saved, _ := retainHistoricalSource(t, undeclaredSubmission)
 	args, env, cfg := undeclaredPreflight(t, saved.SubmissionID)
-	// The authenticated rig names the database whose journal counts.
 	env.rig.Resources.DatabasePath = saved.DBPath
 	manifest, err := runSourcePreflight(t, args, env)
 	if check := sourceIdentityCheck(t, manifest); err != nil || check.Status != compositionPassed {
 		t.Fatalf("resumed preflight = %v, identity check %s (%s), want passed", err, check.Status, check.Evidence)
 	}
 
-	// The journal counts for the identity it was saved under and no other:
-	// a copy filed under another identity resumes nothing.
 	journal, err := os.ReadFile(submissionJournalPath(saved.DBPath, saved.SubmissionID))
 	if err != nil {
 		t.Fatal(err)
@@ -224,16 +199,12 @@ func TestPreflightResumesRetainedUndeclaredSubmission(t *testing.T) {
 	manifest, err = runSourcePreflight(t, copied, env)
 	checkWorkUnitPreflightRefusal(t, manifest, err)
 
-	// The same identity with a different task is not that submission.
 	if err := os.WriteFile(cfg.TaskPath, []byte("# Task\n\nImplement another thing.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	manifest, err = runSourcePreflight(t, args, env)
 	checkWorkUnitPreflightRefusal(t, manifest, err)
 
-	// Without the rig there is no database path to find the journal under,
-	// so the saved inputs fail too; the remediation says the refusal may be
-	// the missing rig's.
 	if err := os.WriteFile(cfg.TaskPath, []byte(undeclaredSubmission.task), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -246,8 +217,6 @@ func TestPreflightResumesRetainedUndeclaredSubmission(t *testing.T) {
 	}
 }
 
-// A journal that saved a declaration belongs to a declared submission, whose
-// run identity includes it: resuming without the file is not that submission.
 func TestPreflightRefusesDeclaredJournalWithoutWorkUnit(t *testing.T) {
 	t.Parallel()
 	args, env, cfg := undeclaredPreflight(t, "declared")

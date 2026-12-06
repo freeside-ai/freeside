@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestHostPressureWatcherFollowsTheLevel: the first reading is recorded
-// before the watcher starts, whatever an earlier daemon run left on the
-// record, and each later one replaces it. A read that fails closes the host,
-// and a reading that changes nothing opens no Write.
 func TestHostPressureWatcherFollowsTheLevel(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -51,7 +47,6 @@ func TestHostPressureWatcherFollowsTheLevel(t *testing.T) {
 		if !pressured() {
 			t.Fatal("the first reading, level 2, left the host open")
 		}
-		// Halfway between reads, so no step lands on one.
 		time.Sleep(hostPressureInterval / 2)
 		for _, step := range []struct {
 			name   string
@@ -84,7 +79,6 @@ func TestHostPressureWatcherFollowsTheLevel(t *testing.T) {
 			t.Fatal("a closed watcher still reads the level")
 		}
 
-		// The next daemon run's first reading decides, not what this one left.
 		report(1, errors.New("no such sysctl"))
 		w, err = startHostPressureWatcher(ctx, st, read, slog.New(slog.DiscardHandler))
 		if err != nil {
@@ -97,9 +91,6 @@ func TestHostPressureWatcherFollowsTheLevel(t *testing.T) {
 	})
 }
 
-// TestHostPressureWatcherNeedsItsFirstReadingRecorded: a watcher that can't
-// record its first reading fails, so the composition never runs on what an
-// earlier daemon run left. A nil watcher closes nothing.
 func TestHostPressureWatcherNeedsItsFirstReadingRecorded(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})

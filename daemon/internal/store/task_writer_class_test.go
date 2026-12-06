@@ -25,8 +25,6 @@ func readTaskWriterClass(t *testing.T, s *store.Store, task domain.TaskID) (*dom
 	return got, err
 }
 
-// TestTaskWriterClassSetsReadsAndClears sets a task's requirement, reads it
-// back, replaces it, and clears it; a task with none reads as nil.
 func TestTaskWriterClassSetsReadsAndClears(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -68,8 +66,6 @@ func TestTaskWriterClassSetsReadsAndClears(t *testing.T) {
 	}
 }
 
-// TestTaskWriterClassRefusesAMissingTaskAndAnotherClass refuses a set or
-// clear on a task that doesn't exist and a set naming the cordon.
 func TestTaskWriterClassRefusesAMissingTaskAndAnotherClass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -97,8 +93,6 @@ func TestTaskWriterClassRefusesAMissingTaskAndAnotherClass(t *testing.T) {
 	}
 }
 
-// TestTaskWriterClassRefusesATaskOfAProjectWithNoImage refuses the warded
-// requirement for a task whose project binds its recipe with no image.
 func TestTaskWriterClassRefusesATaskOfAProjectWithNoImage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -118,9 +112,6 @@ func TestTaskWriterClassRefusesATaskOfAProjectWithNoImage(t *testing.T) {
 	}
 }
 
-// TestTaskWriterClassReadFailsOnAStoredRowNamingAnotherClass rewrites a
-// stored requirement to the cordon: the read refuses it rather than hand
-// the resolver a class a task may not require.
 func TestTaskWriterClassReadFailsOnAStoredRowNamingAnotherClass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

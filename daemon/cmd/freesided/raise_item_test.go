@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The representative fixture's runs (daemon/internal/seedfixture/runs.go),
-// named by the outcome each stands for here.
 const (
 	fixtureCompletedRun domain.RunID = "run-freeside-640"
 	fixturePublishedRun domain.RunID = "run-freeside-654"
@@ -83,17 +81,11 @@ func TestRaiseItemCommandLine(t *testing.T) {
 	}
 }
 
-// The request goes through the control socket of a daemon running in each
-// tier, so the tier that decides is the one the daemon was started with.
-// Every tier is named here through AllEnvironments, so a new tier fails this
-// test until someone decides whether it may raise items.
 func TestRaiseItemRefusedOutsideEphemeral(t *testing.T) {
 	t.Parallel()
 	for _, env := range AllEnvironments {
 		t.Run(string(env), func(t *testing.T) {
 			t.Parallel()
-			// The supervised-path guards of dev and prod run in main, not
-			// run, so a temporary database is safe here.
 			dbPath := filepath.Join(t.TempDir(), "freeside.db")
 			h := startDaemon(t, config{Environment: env, DBPath: dbPath, ListenAddr: "127.0.0.1:0"})
 			defer func() { _ = h.Close() }()
@@ -141,8 +133,6 @@ func TestRaiseItemRefusedWithoutDaemon(t *testing.T) {
 	}
 }
 
-// Each alert's item is raised through the control socket of a running daemon
-// and read back from the list that daemon serves to clients.
 func TestRaiseItemReachesClients(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -172,8 +162,6 @@ func TestRaiseItemReachesClients(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The subtests stay serial: they share this daemon, and the checks after
-	// the loop read the state every raise left.
 	for _, alert := range AllRaiseAlerts {
 		t.Run(string(alert), func(t *testing.T) {
 			cfg := raiseItemCommandConfig{DBPath: dbPath, Alert: alert}
@@ -210,15 +198,9 @@ func TestRaiseItemReachesClients(t *testing.T) {
 				if item.Subject.Type != domain.SubjectRun || item.Subject.ID != domain.SubjectID(fixtureCompletedRun) {
 					t.Errorf("subject = %+v, want run %s", item.Subject, fixtureCompletedRun)
 				}
-				// One round past the last review stays free for a review
-				// pass that was already running when the unit completed.
 				if want := store.ReviewDiminishingItemID(fixtureCompletedRun, lastReviewRound+2); result.ItemID != want {
 					t.Errorf("review card is %s, want %s", result.ItemID, want)
 				}
-				// No review record stands behind the card, so the store never
-				// authenticates it as a decision record. The engine reads a
-				// decision only through that record, so one made on the card
-				// reaches nothing.
 				if err := h.Store.Read(ctx, func(tx *store.ReadTx) error {
 					_, err := tx.ReviewDiminishingDecision(ctx, result.ItemID)
 					return err
@@ -229,7 +211,6 @@ func TestRaiseItemReachesClients(t *testing.T) {
 				t.Fatalf("alert %q has no expectation here", alert)
 			}
 
-			// A second raise is a second item, not a rewrite of the first.
 			again, err := runRaiseItemCommand(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -241,10 +222,6 @@ func TestRaiseItemReachesClients(t *testing.T) {
 		})
 	}
 
-	// Raised items leave every run readable. None is excluded from the served
-	// list, the completed run is still served, and the store's review
-	// decisions for it, which authenticate the item at every reviewed round,
-	// read as they did: the raised card sits one round past the last review.
 	runsAfter, err := h.Attention.ListRuns(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -260,11 +237,6 @@ func TestRaiseItemReachesClients(t *testing.T) {
 	}
 }
 
-// The exit run raises its synthetic alerts after the completion fact, in the
-// order of the raise-item command block in daemon/README.md (Operational
-// Commands). Each raised item must survive the completion sweep on that task
-// and reach a paired device. The fixture daemon runs no engine, so the
-// sweep's per-task body runs here directly.
 func TestRaiseItemSequenceSurvivesCompletionSweep(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -279,16 +251,11 @@ func TestRaiseItemSequenceSurvivesCompletionSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The README block's order. A new alert in raise-item -list fails here
-	// until the README's sequence and this literal agree.
 	skillAlertOrder := []raiseAlert{raiseAlertStall, raiseAlertHeldWork, raiseAlertReviewGrowth}
 	if !slices.Equal(slices.Sorted(slices.Values(skillAlertOrder)), slices.Sorted(slices.Values(AllRaiseAlerts))) {
 		t.Fatalf("skill order %v does not name the alerts of raise-item -list %v", skillAlertOrder, AllRaiseAlerts)
 	}
 
-	// A device owes only items created at or after its pairing and its
-	// notifications switch going on, so pairing and turning it on now keeps
-	// the delivery pass to the raised items.
 	if err := h.Store.Write(ctx, func(tx *store.WriteTx) error {
 		paired := time.Now().UTC()
 		if err := tx.PutDevice(ctx, domain.Device{
@@ -315,8 +282,6 @@ func TestRaiseItemSequenceSurvivesCompletionSweep(t *testing.T) {
 		raised[result.ItemID] = servedItem(t, h, result.ItemID).ItemVersion
 	}
 
-	// The sweep reads only the task's items, so the daemon-subject stall
-	// notice is out of its reach; the run-bound alerts are what it could take.
 	var retired []domain.ItemID
 	if err := h.Store.Write(ctx, func(tx *store.WriteTx) error {
 		retired, err = engine.RetireCompletedTaskItems(ctx, tx, completed.Run.TaskID)
@@ -350,9 +315,6 @@ func TestRaiseItemSequenceSurvivesCompletionSweep(t *testing.T) {
 	}
 }
 
-// The engine's sweep resolves any open notice whose ID has the real held-work
-// form and whose run has no matching hold. A raised notice has no hold, so it
-// stays open only because its ID has another form.
 func TestRaisedHeldWorkItemSurvivesTheSweep(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -376,8 +338,6 @@ func TestRaisedHeldWorkItemSurvivesTheSweep(t *testing.T) {
 	}
 }
 
-// Nothing but a restart closes a raised held-work notice: it has no hold to
-// clear and offers no action that resolves it.
 func TestRaisedHeldWorkItemResolvesAtRestart(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -418,9 +378,6 @@ func TestRaisedHeldWorkItemResolvesAtRestart(t *testing.T) {
 	}
 }
 
-// Only a run whose work unit is complete never reviews again. A published run
-// has concluded too, and is still refused: an external review cycle can give
-// it another round.
 func TestRaiseItemReviewGrowthNeedsACompletedRun(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -455,8 +412,6 @@ func assertHealthNotice(t *testing.T, item domain.AttentionItem, code string) {
 	}
 }
 
-// reviewDecisions counts the review decisions the store authenticates for a
-// run, failing the test when that read is refused.
 func reviewDecisions(t *testing.T, st *store.Store, runID domain.RunID) int {
 	t.Helper()
 	var count int
@@ -470,7 +425,6 @@ func reviewDecisions(t *testing.T, st *store.Store, runID domain.RunID) int {
 	return count
 }
 
-// servedItem reads one item from the list the daemon serves to clients.
 func servedItem(t *testing.T, h *daemon, id domain.ItemID) domain.AttentionItem {
 	t.Helper()
 	var served []signet.AttentionItemSnapshot

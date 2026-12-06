@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// TestItemWithRetiredBaseFreshnessReads: a ready item the retired
-// base-advance watch (#2645) stamped keeps a base_freshness object in its
-// stored body. The row still reads, lists, and converges on an unchanged
-// replay without a version advance, so the retirement needs no rewrite of
-// item rows.
 func TestItemWithRetiredBaseFreshnessReads(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

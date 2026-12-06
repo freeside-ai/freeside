@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// TestProveNeverLaunched covers every answer the proof gives without a Start
-// in progress: it passes only for an invocation the driver holds nothing of
-// and the gate proves absent, and it asks the gate only about that one.
 func TestProveNeverLaunched(t *testing.T) {
 	t.Parallel()
 	runtimeHeld := errors.New("the ward holds a container of it")
@@ -20,7 +17,7 @@ func TestProveNeverLaunched(t *testing.T) {
 		arrange func(*testing.T, *Driver)
 		gateErr error
 		asked   bool
-		want    error // nil with refused set accepts any refusal
+		want    error
 		refused bool
 	}{
 		"nothing held": {asked: true},
@@ -75,9 +72,6 @@ func TestProveNeverLaunched(t *testing.T) {
 	}
 }
 
-// TestProveNeverLaunchedWaitsForAStartInItsProbe: a Start inside its pre-job
-// probe holds the driver's lock until its intent is saved, so a proof asked
-// for meanwhile answers after that save, and refuses.
 func TestProveNeverLaunchedWaitsForAStartInItsProbe(t *testing.T) {
 	t.Parallel()
 	gate := &stubGate{neverLaunched: func(string, domain.InvocationID) error {
@@ -111,10 +105,6 @@ func TestProveNeverLaunchedWaitsForAStartInItsProbe(t *testing.T) {
 	waitSessionDone(t, d, testInvoke)
 }
 
-// TestProveNeverLaunchedOutlivesAParkedStart: a Start parked in its authority
-// check when the task's context is canceled holds no lock, so the proof
-// passes; the Start then refuses before its probe, which is what keeps the
-// proof true.
 func TestProveNeverLaunchedOutlivesAParkedStart(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())

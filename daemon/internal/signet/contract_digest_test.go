@@ -17,11 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// TestContractDigestMatchesSpec is the daemon-side drift gate: the embedded
-// copy of api/openapi.yaml must equal the repo spec byte for byte, and
-// APIContractDigest must equal the SHA-256 of those exact bytes, so a spec
-// edit that forgets to refresh the copy (or a hand edit to the copy) fails
-// here (daemon-ci.yml runs on any daemon/** change).
 func TestContractDigestMatchesSpec(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile("../../../api/openapi.yaml")
@@ -39,10 +34,6 @@ func TestContractDigestMatchesSpec(t *testing.T) {
 	}
 }
 
-// TestContractCompatibilityMatchesSpec is the drift gate for the
-// compatibility constants /health reports: each must equal its line under
-// the spec's info, so a level or floor edit that forgets to regenerate
-// fails here as the digest does.
 func TestContractCompatibilityMatchesSpec(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile("../../../api/openapi.yaml")
@@ -69,10 +60,6 @@ func TestContractCompatibilityMatchesSpec(t *testing.T) {
 	}
 }
 
-// TestContractCompatibilityFloorWithinLevel fails a build whose floor
-// exceeds its level: such a daemon would refuse an app built from its own
-// spec. scripts/api-contract-digest.sh refuses to write one; this holds the
-// rule if the constants are edited by hand.
 func TestContractCompatibilityFloorWithinLevel(t *testing.T) {
 	t.Parallel()
 	if signet.APIContractCompatibilityFloor > signet.APIContractCompatibilityLevel {
@@ -81,11 +68,6 @@ func TestContractCompatibilityFloorWithinLevel(t *testing.T) {
 	}
 }
 
-// TestHealthResponseGolden pins the /health wire shape. The digest, level,
-// and floor are fixed placeholders so the golden does not churn on every
-// spec change; the real values are gated by TestContractDigestMatchesSpec
-// and TestContractCompatibilityMatchesSpec instead. The level and floor
-// differ so the golden shows which field carries which.
 func TestHealthResponseGolden(t *testing.T) {
 	t.Parallel()
 	fixture := signet.HealthResponse{

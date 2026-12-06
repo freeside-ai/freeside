@@ -69,7 +69,6 @@ func TestSeedRoundTripsACheckout(t *testing.T) {
 	}
 }
 
-// seedOf frames a hand-built tar as a seed stream.
 func seedOf(t *testing.T, build func(*tar.Writer)) *bytes.Buffer {
 	t.Helper()
 	var stream bytes.Buffer
@@ -85,9 +84,6 @@ func seedOf(t *testing.T, build func(*tar.Writer)) *bytes.Buffer {
 	return &stream
 }
 
-// TestReadSeedRefusesWhatWriteSeedNeverWrites shows a seed that names a
-// path outside its directory, writes through a link, or carries another
-// entry type or mode lands nothing outside the directory and is refused.
 func TestReadSeedRefusesWhatWriteSeedNeverWrites(t *testing.T) {
 	t.Parallel()
 	file := func(tw *tar.Writer, name string, mode int64) {

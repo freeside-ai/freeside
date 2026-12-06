@@ -18,13 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestDispatchHoldReasonCoversEveryHoldClass: every holdClasses row is
-// well formed, its sentinel classifies onto its own registered reason (an
-// earlier row never shadows it), and the dispatch predicates agree with its
-// action. A sentinel held quietly but mapped to no code would leave a run
-// held with nothing for an operator to see, so only the fenced no-more-work
-// rows may have no reason. An unclassified error maps to nothing, which is
-// the loud-failure path, not a hold.
 func TestDispatchHoldReasonCoversEveryHoldClass(t *testing.T) {
 	t.Parallel()
 	for _, action := range allHoldActions {
@@ -58,9 +51,6 @@ func TestDispatchHoldReasonCoversEveryHoldClass(t *testing.T) {
 		wrapped := fmt.Errorf("intent %q: dispatch: %w", "inv-1", sentinel)
 		reason, ok := dispatchHoldReason(wrapped)
 		if class.reason == "" {
-			// A triage call, a base fetch, or a start-authority check in
-			// progress are the reasonless rows that are not fenced: each holds
-			// until a later pass finds its result (#3215, #3229, #3224).
 			pending := errors.Is(wrapped, errSpecifierTriagePending) || errors.Is(wrapped, ErrBaseInputsPending) ||
 				errors.Is(wrapped, errStartAuthorityPending)
 			if !workflowAdvancementFenced(wrapped) && !pending {
@@ -98,18 +88,11 @@ func TestDispatchHoldReasonCoversEveryHoldClass(t *testing.T) {
 	}
 }
 
-// TestAdmissionRefusalDetailCoversEveryAdmissionClass: every row the hold
-// records as admission_policy_refused names its own check and no agent or
-// launch, the unserved base and a refused project's settings alone name
-// none, and an error of any other reason has no detail.
 func TestAdmissionRefusalDetailCoversEveryAdmissionClass(t *testing.T) {
 	t.Parallel()
 	for _, class := range holdClasses {
 		wrapped := fmt.Errorf("intent %q: dispatch: %w", "inv-1", class.sentinel)
 		detail := admissionRefusalDetail(wrapped)
-		// An unserved base and a refused project's settings have no check
-		// in the vocabulary, so their holds carry none rather than a check
-		// that would name another cause.
 		if class.reason != domain.HoldAdmissionPolicyRefused || errors.Is(class.sentinel, ErrProjectImageUnserved) ||
 			errors.Is(class.sentinel, ErrProjectSettingsRefused) {
 			if class.check != "" {
@@ -125,9 +108,6 @@ func TestAdmissionRefusalDetailCoversEveryAdmissionClass(t *testing.T) {
 			t.Errorf("%v: detail = %+v, want %+v", class.sentinel, detail, want)
 		}
 	}
-	// A typed agent refusal names its own check, agent, and launch through
-	// any wrapping; one joined with a cause of another reason has no detail,
-	// because the hold records that other reason.
 	agent, stage, launch := "implementer-agent", domain.StageNameSpecification, domain.Digest("sha256:launch")
 	typed := &AgentAdmissionRefusal{
 		Refusal: domain.AdmissionRefusal{
@@ -155,9 +135,6 @@ func TestAdmissionRefusalDetailCoversEveryAdmissionClass(t *testing.T) {
 	}
 }
 
-// An image-upkeep hold carries what it waits on and nothing else, through
-// any wrapping, and a changed kind or reference is a changed pace state, so
-// it is written at once.
 func TestImageUpkeepHoldDetail(t *testing.T) {
 	t.Parallel()
 	refusal := domain.Digest("sha256:" + strings.Repeat("1", 64))
@@ -194,9 +171,6 @@ func TestImageUpkeepHoldDetail(t *testing.T) {
 	}
 }
 
-// TestUsagePoolRefusalHoldsNamingItsPool: the store's refusal holds its own
-// invocation under the pool hold, and a different pool is a different hold, so
-// the pacer does not hold back the new name.
 func TestUsagePoolRefusalHoldsNamingItsPool(t *testing.T) {
 	t.Parallel()
 	refusal := func(pool domain.UsagePoolID) error {
@@ -220,9 +194,6 @@ func TestUsagePoolRefusalHoldsNamingItsPool(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityRefusalHoldsNamingItsMemory: the store's memory refusal
-// holds its own invocation under machine_capacity with the figures it waits
-// on, and changed figures are a changed hold the pacer records at once.
 func TestMachineCapacityRefusalHoldsNamingItsMemory(t *testing.T) {
 	t.Parallel()
 	refusal := func(ahead int) error {
@@ -251,10 +222,6 @@ func TestMachineCapacityRefusalHoldsNamingItsMemory(t *testing.T) {
 	}
 }
 
-// TestDispatchWaitsForMachineMemory: a dispatch that does not fit the budget
-// records no admission, holds under machine_capacity naming the figures, and
-// joins the memory order; once the memory ahead of it is released it is
-// admitted and leaves both.
 func TestDispatchWaitsForMachineMemory(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -320,9 +287,6 @@ func TestDispatchWaitsForMachineMemory(t *testing.T) {
 	}
 }
 
-// TestDispatchReportsALaunchThatCanNeverFit: a launch larger than the whole
-// budget is no wait. Its run gets the execution_failure notice naming the
-// three numbers, no hold and no place in the order, and the pass goes on.
 func TestDispatchReportsALaunchThatCanNeverFit(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -363,8 +327,6 @@ func TestDispatchReportsALaunchThatCanNeverFit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A later start whose budget fits the launch admits it and retires the
-	// notice.
 	f.launchBound = ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: ward.RuntimeNone}
 	if err := specifyfake.Script(driver, id, 0, 0, specify.Output{Specification: &specify.Specification{
 		Summary: "The implementation plan is ready.", Body: "# Specification\n\nImplement.",
@@ -382,10 +344,6 @@ func TestDispatchReportsALaunchThatCanNeverFit(t *testing.T) {
 	}
 }
 
-// TestDispatchResetsThePaceOfTheHoldItClears is the regression for #727. A
-// dispatch clears the run's pool hold; the same hold returning inside the
-// refresh interval is a new wait and must be recorded, or the run shows pending
-// work with no explanation.
 func TestDispatchResetsThePaceOfTheHoldItClears(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -439,9 +397,6 @@ func storedRunHold(t *testing.T, st *store.Store, runID domain.RunID) *domain.Ru
 	return hold
 }
 
-// TestProductionBlockReasonIsTotalOverDefinitiveReasons: the definitive
-// block strings are a closed set and each maps to its code; anything else
-// maps to nothing, matching recovery's fail-closed reason gate.
 func TestProductionBlockReasonIsTotalOverDefinitiveReasons(t *testing.T) {
 	t.Parallel()
 	want := map[string]domain.RunHoldReason{
@@ -462,8 +417,6 @@ func TestProductionBlockReasonIsTotalOverDefinitiveReasons(t *testing.T) {
 	}
 }
 
-// TestObservedStatusCoversDriverVocabulary: the observation mirror is total
-// over the driver status vocabulary and rejects the zero value.
 func TestObservedStatusCoversDriverVocabulary(t *testing.T) {
 	t.Parallel()
 	for _, status := range exec.AllStatuses {
@@ -481,10 +434,6 @@ func TestObservedStatusCoversDriverVocabulary(t *testing.T) {
 	}
 }
 
-// TestObservationPaceClockRollbackIsDue: a clock stepped back past the
-// stamp makes the next observation due immediately, so a future-dated
-// persisted observation (which readers derive as a gap) is replaced instead
-// of standing until wall time catches up.
 func TestObservationPaceClockRollbackIsDue(t *testing.T) {
 	t.Parallel()
 	var p observationPace
@@ -503,11 +452,6 @@ func TestObservationPaceClockRollbackIsDue(t *testing.T) {
 	}
 }
 
-// TestObservationPaceReportsChangeSeparatelyFromRefresh pins the change bit the
-// hold log keys off (issue #1181): a first observation and a real state change
-// report changed, but the periodic freshness refresh of an unchanged state does
-// not, so a long-lived hold logs once per reason change rather than once every
-// observationRefreshInterval.
 func TestObservationPaceReportsChangeSeparatelyFromRefresh(t *testing.T) {
 	t.Parallel()
 	var p observationPace
@@ -526,13 +470,6 @@ func TestObservationPaceReportsChangeSeparatelyFromRefresh(t *testing.T) {
 	}
 }
 
-// TestHoldObservationsPassTheLeakAxisEnumeration is the adversarial
-// enumeration the issue requires, run once as tests: for every leak axis
-// (credentials, provider output, specifications, policies, workspace paths,
-// environment values) seeded into every hold-classified error, nothing the
-// observation surface serializes contains the seeded payload. The reason
-// vocabulary is a closed enum with no free-text carrier, so the leak is
-// unrepresentable; this test pins that against a future detail field.
 func TestHoldObservationsPassTheLeakAxisEnumeration(t *testing.T) {
 	t.Parallel()
 	axes := map[string]string{
@@ -552,7 +489,7 @@ func TestHoldObservationsPassTheLeakAxisEnumeration(t *testing.T) {
 			seeded := fmt.Errorf("dispatch %s: %w", payload, sentinel)
 			reason, ok := dispatchHoldReason(seeded)
 			if !ok {
-				continue // covered by the coverage test above
+				continue
 			}
 			observed := []any{
 				domain.RunHoldObservation{

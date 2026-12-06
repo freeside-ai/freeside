@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestEveryCheckHasADomainCheck: the domain mirror of Check lists every
-// ward check, so no refusal records an outcome Validate refuses.
 func TestEveryCheckHasADomainCheck(t *testing.T) {
 	t.Parallel()
 	for _, check := range AllChecks {
@@ -24,8 +22,6 @@ func TestEveryCheckHasADomainCheck(t *testing.T) {
 	}
 }
 
-// TestHandoffCheckFailureOfWithholdsTheError: a failw caller formats Err
-// into Reason, and the record still never carries Err's text.
 func TestHandoffCheckFailureOfWithholdsTheError(t *testing.T) {
 	t.Parallel()
 	cause := errors.New("stat /var/folders/private/handoff: no such file")

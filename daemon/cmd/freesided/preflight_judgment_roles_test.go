@@ -21,9 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// Preflight reports every judgment role beside judgment_configuration and
-// fails naming the ones the lineup cannot fill; a role left off passes. The
-// check waits for the judgment configuration and for the lineup.
 func TestPreflightReportsJudgmentRoles(t *testing.T) {
 	t.Parallel()
 	args, environment := preflightFixture(t)
@@ -91,8 +88,6 @@ func TestPreflightReportsJudgmentRoles(t *testing.T) {
 		t.Fatalf("lineup unresolved: check = %+v", got)
 	}
 
-	// A CLI pin that does not match the binary fails the configuration, and
-	// the roles are not checked against a runtime that did not compose.
 	environment.agentsError = nil
 	args[slices.Index(args, "-judgment-claude-sha256")+1] = strings.Repeat("0", 64)
 	manifest, _ = run()
@@ -102,9 +97,6 @@ func TestPreflightReportsJudgmentRoles(t *testing.T) {
 	}
 }
 
-// The check preflight runs is the daemon's own lookup: over an adopted tree
-// and a real store it admits every role, names a role whose line is gone, and
-// reports the publication author off when no prompt file is configured.
 func TestPreflightJudgmentRoleCheckReadsTheAdoptedLineup(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -123,8 +115,6 @@ func TestPreflightJudgmentRoleCheckReadsTheAdoptedLineup(t *testing.T) {
 	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
 	f.withStore(t, func(st *store.Store) {
 		credentials := fixedJudgmentCredentials(t)
-		// Preflight composes the configured driver as the daemon does; a
-		// runtime with none is judgments off, and every role off with it.
 		driver := inferencefake.New()
 		evaluate := func(tree agenttree.Tree, runtime daemoncompose.JudgmentRuntime) compositionManifest {
 			t.Helper()
@@ -169,8 +159,6 @@ func TestPreflightJudgmentRoleCheckReadsTheAdoptedLineup(t *testing.T) {
 			t.Fatalf("unlined drift auditor: manifest = %+v", manifest)
 		}
 
-		// Every judgment line on the native-default model id: each such
-		// role is unbound, and the check fails naming it.
 		manifest = evaluate(callLinesNamingNoModel(t, adopted), daemoncompose.JudgmentRuntime{Driver: driver, AuthorPrompt: authorBody})
 		if manifest.Status != compositionFailed || manifest.Checks[0].Status != compositionFailed ||
 			len(manifest.JudgmentRoles) != 8 {
@@ -183,9 +171,6 @@ func TestPreflightJudgmentRoleCheckReadsTheAdoptedLineup(t *testing.T) {
 			}
 		}
 
-		// A role whose enrollment's stored credential cannot be read is
-		// unbound too, for the one fixed reason, and the remedy names the
-		// credential volume.
 		credentials = daemoncompose.NewJudgmentCredentials(
 			func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
 				return ward.SetupToken{}, errors.New("credential volume \"freeside-claude-main-auth\": absent")

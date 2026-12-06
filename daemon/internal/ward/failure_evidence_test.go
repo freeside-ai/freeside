@@ -109,8 +109,6 @@ func failedTranscriptFixture(t *testing.T) (*handoffFixture, *fakeJournal, Hando
 func TestFailedWriterRetainsTranscriptWithoutSourceExport(t *testing.T) {
 	t.Parallel()
 	fx, j, hs := failedTranscriptFixture(t)
-	// The ordinary source exporter is deliberately unusable. Diagnostics must
-	// not depend on whether partially written source forms a valid export.
 	fx.rt.exportTarPath = "/does-not-exist"
 	b := fx.backend(t)
 	if _, err := b.Handoff(context.Background(), hs); !errors.Is(err, ErrWriterFailed) {

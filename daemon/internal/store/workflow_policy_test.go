@@ -43,9 +43,6 @@ func appendWorkflowPolicy(t *testing.T, s *store.Store, in domain.WorkflowPolicy
 	return revision
 }
 
-// TestWorkflowPolicyLatestRevisionPerLayerWins checks that revisions number
-// across layers, the latest revision of a layer is its value, a null value
-// clears it, and each read decodes what was written.
 func TestWorkflowPolicyLatestRevisionPerLayerWins(t *testing.T) {
 	t.Parallel()
 	s := storetest.Open(t, filepath.Join(t.TempDir(), "workflow.db"), store.Options{})

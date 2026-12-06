@@ -51,8 +51,7 @@ type replyHarness struct {
 	beforeSend       func()
 	beforeGraphQL    func()
 	tokenErr         error
-	// tokenFor, when set, sees each token request's repository first.
-	tokenFor func(repo string)
+	tokenFor         func(repo string)
 }
 
 type replyTestBoundary struct{ h *replyHarness }
@@ -323,9 +322,6 @@ func newReplyHarnessForBinding(t *testing.T, f replyBindingFixture, thread, seco
 	return newReplyHarnessDecided(t, f, thread, secondThread, disposition, reason, false)
 }
 
-// newReplyHarnessDecided builds the harness with the first finding's decline
-// or defer decided by the model, or, when byPerson is set, by a person
-// answering the review dispute over the model's judgment.
 func newReplyHarnessDecided(t *testing.T, f replyBindingFixture, thread, secondThread string, disposition domain.ReviewDisposition, reason string, byPerson bool) *replyHarness {
 	t.Helper()
 	h := &replyHarness{t: t, f: f, now: time.Date(2026, 10, 6, 12, 0, 0, 0, time.UTC), comments: []replyCommentWire{}}
@@ -407,9 +403,6 @@ func newReplyHarnessDecided(t *testing.T, f replyBindingFixture, thread, secondT
 	return h
 }
 
-// personDecides records a person's adjudicate_findings answer to a review
-// dispute over finding and the human successor of prior it decides, as the
-// store accepts them, and returns that successor.
 func (h *replyHarness) personDecides(prior domain.FindingAdjudication, finding domain.Finding, route domain.AdjudicationRoute) domain.FindingAdjudication {
 	h.t.Helper()
 	ctx := context.Background()
@@ -505,8 +498,6 @@ func TestExternalReviewReplierPostsOnce(t *testing.T) {
 			if h.creates != 1 {
 				t.Fatalf("creates = %d", h.creates)
 			}
-			// A conversation comment's reply is a conversation comment that
-			// links it, as a review body's links its review (#3127).
 			if want := "In response to [comment 44](/owner/repo/pull/450#issuecomment-44):\n\n"; thread == "issue_comment/44" &&
 				(len(h.bodies) != 1 || !strings.HasPrefix(h.bodies[0], want)) {
 				t.Fatalf("conversation reply bodies = %q, want one starting %q", h.bodies, want)
@@ -515,9 +506,6 @@ func TestExternalReviewReplierPostsOnce(t *testing.T) {
 	}
 }
 
-// TestExternalReviewReplierNamesAPersonsDecision posts a person's decline
-// and defer in the target repository's terms: a maintainer decided, with no
-// placeholder reason and no adjudication digest (#2349).
 func TestExternalReviewReplierNamesAPersonsDecision(t *testing.T) {
 	t.Parallel()
 	for disposition, want := range map[domain.ReviewDisposition]string{
@@ -982,8 +970,6 @@ func TestExternalReviewReplierFixedWaitsForPublication(t *testing.T) {
 	if h.creates != 0 {
 		t.Fatal("fixed reply preceded publication")
 	}
-	// A later round can return to the already-published head. The reply must
-	// name that reviewed, published head, never the intervening fix's head.
 	h.review(4, h.f.binding.HeadSHA)
 	h.pass()
 	h.pass()
@@ -1242,12 +1228,12 @@ func TestExternalReviewReplierResolvesDeclinedAndDeferredOnce(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newReplyHarness(t, "review_comment/43", tc.disposition, "Already checked.")
 			h.threads[0].isResolved = tc.alreadyResolved
-			h.pass() // open reply intent
-			h.pass() // send reply and record outcome
+			h.pass()
+			h.pass()
 			if h.graphqlQueries != 0 || h.graphqlMutations != 0 {
 				t.Fatalf("unexpected GraphQL before resolution pass: queries=%d mutations=%d", h.graphqlQueries, h.graphqlMutations)
 			}
-			h.pass() // resolve thread
+			h.pass()
 			if h.graphqlQueries != 1 || h.graphqlMutations != tc.wantMutations || !h.threads[0].isResolved {
 				t.Fatalf("queries=%d mutations=%d resolved=%t", h.graphqlQueries, h.graphqlMutations, h.threads[0].isResolved)
 			}
@@ -1255,7 +1241,6 @@ func TestExternalReviewReplierResolvesDeclinedAndDeferredOnce(t *testing.T) {
 			if !found || res.Code != "" {
 				t.Fatalf("resolution = (%+v, %t), want empty code", res, found)
 			}
-			// Reopening on GitHub or restarting must not trigger another GraphQL call.
 			h.threads[0].isResolved = false
 			h.pass()
 			h.restart()
@@ -1390,7 +1375,6 @@ func TestExternalReviewReplierRetriesThreadResolutionWithinBound(t *testing.T) {
 			t.Fatal("recorded resolution after pre-send error")
 		}
 
-		// Later pass resolves normally without having spent any retry attempts.
 		h.pass()
 		if res, found := h.resolution(); !found || res.Code != "" || h.graphqlMutations != 1 {
 			t.Fatalf("later pass failed to resolve: res=(%+v, %t) mutations=%d", res, found, h.graphqlMutations)
@@ -1570,7 +1554,6 @@ func TestExternalReviewReplierThreadResolutionRespectsSiblingFindings(t *testing
 		h.write(func(tx *store.WriteTx) error {
 			return tx.PutExternalFindingDisposition(context.Background(), fixedSibling)
 		})
-		// Drive enough passes for both replies to post and for later resolution passes to run.
 		for range 5 {
 			h.pass()
 		}
@@ -1603,7 +1586,6 @@ func TestExternalReviewReplierThreadResolutionRespectsSiblingFindings(t *testing
 
 	t.Run("app reply sibling is ignored", func(t *testing.T) {
 		h := newReplyHarness(t, "review_comment/43", domain.ReviewDispositionDeclined, "Already checked.")
-		// 123 matches the BotUserID returned by replyTestBoundary.Resolve.
 		botReply, err := domain.NewExternalFinding(domain.ExternalFindingInput{
 			RunID: h.f.run.ID, Forge: domain.ExternalReviewForgeGitHub,
 			ReviewerAccountID: 123, ReviewerLogin: "test[bot]", ThreadID: "review_comment/43",
@@ -1628,14 +1610,12 @@ func TestExternalReviewReplierThreadResolutionRespectsSiblingFindings(t *testing
 	t.Run("two declined siblings resolve once", func(t *testing.T) {
 		h := newReplyHarnessThreads(t, "review_comment/43", "review_comment/43", domain.ReviewDispositionDeclined, "Already checked.")
 		h.write(func(tx *store.WriteTx) error { return tx.PutExternalFindingDisposition(context.Background(), h.second) })
-		// Passes 1-3 open and post both replies; neither resolves before both post.
 		h.pass()
 		h.pass()
 		h.pass()
 		if h.creates != 2 || h.graphqlQueries != 0 || h.graphqlMutations != 0 {
 			t.Fatalf("before both settled: creates=%d queries=%d mutations=%d", h.creates, h.graphqlQueries, h.graphqlMutations)
 		}
-		// Pass 4 resolves on the first sibling and observes already-resolved on the second.
 		h.pass()
 		h.pass()
 		if h.graphqlMutations != 1 || !h.threads[0].isResolved {

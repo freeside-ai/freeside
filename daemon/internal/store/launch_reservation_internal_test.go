@@ -13,9 +13,6 @@ import (
 
 const capacityBudgetMiB = 4096
 
-// seedCapacityRuns records one task and run per name, in order, so each run's
-// task is submitted before the next one's. Invocation ids sort the same way,
-// so a tie in task creation time orders them the same.
 func seedCapacityRuns(t *testing.T, st *Store, names ...string) {
 	t.Helper()
 	ctx := t.Context()
@@ -49,8 +46,6 @@ func seedCapacityRuns(t *testing.T, st *Store, names ...string) {
 
 func capacityRun(name string) domain.RunID { return domain.RunID("run-" + name) }
 
-// verificationLaunch is a verification job of run name declaring memoryMiB,
-// under Apple container 1.1.0's 256 MiB overhead.
 func verificationLaunch(name string, memoryMiB int) domain.LaunchReservation {
 	return domain.LaunchReservation{
 		InvocationID: domain.InvocationID("inv-" + name), RunID: capacityRun(name),
@@ -65,8 +60,6 @@ func reserve(t *testing.T, st *Store, r domain.LaunchReservation) error {
 	})
 }
 
-// refuseAndWait reserves r, wants a machine capacity refusal, and records the
-// wait as the engine does after one.
 func refuseAndWait(t *testing.T, st *Store, r domain.LaunchReservation) domain.MachineCapacityHold {
 	t.Helper()
 	var refusal *domain.MachineCapacityError
@@ -103,9 +96,6 @@ func releaseVerification(t *testing.T, st *Store, r domain.LaunchReservation) {
 	}
 }
 
-// TestMachineCapacityHoldsALaunchUntilMemoryIsReleased: a launch that does
-// not fit waits, its hold names the three numbers, and the release of the
-// memory ahead of it lets it start.
 func TestMachineCapacityHoldsALaunchUntilMemoryIsReleased(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -133,8 +123,6 @@ func TestMachineCapacityHoldsALaunchUntilMemoryIsReleased(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityGrantsInTaskSubmissionOrder: a later task's launch that
-// would fit does not pass an earlier task's launch that is waiting.
 func TestMachineCapacityGrantsInTaskSubmissionOrder(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -158,8 +146,6 @@ func TestMachineCapacityGrantsInTaskSubmissionOrder(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityRefusesALaunchThatCanNeverFit: a reservation over the
-// whole budget is refused naming all three numbers and never waits.
 func TestMachineCapacityRefusesALaunchThatCanNeverFit(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -174,9 +160,6 @@ func TestMachineCapacityRefusesALaunchThatCanNeverFit(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityReplaysAHeldReservation: a launch that already holds its
-// reservation passes again under a full budget, and a different size for the
-// same launch is a conflict, not a second reservation.
 func TestMachineCapacityReplaysAHeldReservation(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -198,10 +181,6 @@ func TestMachineCapacityReplaysAHeldReservation(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityLowerBudgetKeepsAHeldReservation: a budget lowered below
-// a reservation already held limits only new launches. The held one replays
-// without a refusal and still counts, and a new launch of the same size can
-// never fit.
 func TestMachineCapacityLowerBudgetKeepsAHeldReservation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -231,8 +210,6 @@ func TestMachineCapacityLowerBudgetKeepsAHeldReservation(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityDropsTheWaitOfARunThatCannotLaunch: a run whose task was
-// stopped while it waited leaves the order, so it blocks nobody behind it.
 func TestMachineCapacityDropsTheWaitOfARunThatCannotLaunch(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -287,10 +264,6 @@ func refreshWait(t *testing.T, st *Store, r domain.LaunchReservation, at time.Ti
 	}
 }
 
-// TestMachineCapacityDropsALapsedWait: a wait its launch keeps refusing holds
-// its place past the lease, and one nothing refuses any more, such as a
-// review whose source failed for good while its run stays open, stops
-// blocking the launches behind it once the lease lapses.
 func TestMachineCapacityDropsALapsedWait(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -331,10 +304,6 @@ func keepWaits(t *testing.T, st *Store, since, at time.Time) {
 	}
 }
 
-// TestMachineCapacityKeepsAKeptWait: a wait a publication pass keeps alive
-// holds its place past its refusal's lease and lapses one lease after the
-// keepalive, and the keepalive leaves the refusal the engine throttles by
-// unchanged (#2953).
 func TestMachineCapacityKeepsAKeptWait(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -376,9 +345,6 @@ func TestMachineCapacityKeepsAKeptWait(t *testing.T) {
 	}
 }
 
-// TestKeepLaunchWaitsSkipsAWaitNothingPursues: a wait last refused before the
-// previous pass's start minus the lease is one the lane stopped pursuing, so
-// a pass does not keep it and it lapses on its refusal's lease.
 func TestKeepLaunchWaitsSkipsAWaitNothingPursues(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -397,9 +363,6 @@ func TestKeepLaunchWaitsSkipsAWaitNothingPursues(t *testing.T) {
 	}
 }
 
-// TestKeepLaunchWaitsLeavesALapsedWaitLapsed: a keepalive extends a live wait
-// but never revives one whose lease already ran out, even when its refusal is
-// recent enough for the pass to keep.
 func TestKeepLaunchWaitsLeavesALapsedWaitLapsed(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -418,10 +381,6 @@ func TestKeepLaunchWaitsLeavesALapsedWaitLapsed(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityReplaysUnderTheOverheadItReserved: a held launch replayed
-// after the runtime's overhead changed keeps the reservation it holds rather
-// than conflicting, which would fail every dispatch pass, and a released one
-// reserved again takes the current overhead.
 func TestMachineCapacityReplaysUnderTheOverheadItReserved(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -455,9 +414,6 @@ func TestMachineCapacityReplaysUnderTheOverheadItReserved(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityReviewReservationFollowsItsSlot: a review's memory is
-// held exactly while its admission holds its usage-pool slot, so a launch the
-// ward has not proved absent keeps it.
 func TestMachineCapacityReviewReservationFollowsItsSlot(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -520,8 +476,6 @@ func TestMachineCapacityReviewReservationFollowsItsSlot(t *testing.T) {
 	}
 }
 
-// TestListOpenVerificationReservations: the list holds every verification
-// reservation not yet released, in invocation order, and no other kind.
 func TestListOpenVerificationReservations(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -557,8 +511,6 @@ func TestListOpenVerificationReservations(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityConfirmedStopReleasesVerification: a confirmed task stop
-// proves its verification rooms absent, so their memory frees with it.
 func TestMachineCapacityConfirmedStopReleasesVerification(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -603,10 +555,6 @@ func TestMachineCapacityConfirmedStopReleasesVerification(t *testing.T) {
 	}
 }
 
-// TestLaunchWaitsKeepTheirResource: a wait reads back with the resource it
-// was recorded on, for every resource, and the memory gate counts only
-// memory waits, so an older task waiting under the cordoned launch cap
-// puts no memory launch behind it (#3471).
 func TestLaunchWaitsKeepTheirResource(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)

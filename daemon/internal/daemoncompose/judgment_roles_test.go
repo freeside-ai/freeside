@@ -12,10 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// The audit records are written out, not derived, so this is what notices a
-// call adapter changing under its record: a changed adapter is a launch
-// nobody audited, and the record must be re-earned, not regenerated. Each
-// record is held to its own adapter, so the v2 audit never stands in for v1.
 func TestJudgmentCallAuditsNameTheCallAdapters(t *testing.T) {
 	t.Parallel()
 	v1, err := agentbaseline.ClaudeCallAdapterV1()
@@ -61,11 +57,6 @@ func judgmentTestSites() []inference.Site {
 	return JudgmentSites(budget)
 }
 
-// A judgment line's adapter is the tree's audited call adapter that sends
-// its effort. An adapter no audit names is no candidate, so a tree whose
-// only call adapter is unaudited admits nothing; the earlier adapter sends
-// only harness_default; and two audited adapters that both send the effort
-// refuse as ambiguous rather than leave the choice to tree order.
 func TestJudgmentCallAdapterIsTheAuditedOneThatSendsTheEffort(t *testing.T) {
 	t.Parallel()
 	v1, err := agentbaseline.ClaudeCallAdapterV1()
@@ -76,7 +67,6 @@ func TestJudgmentCallAdapterIsTheAuditedOneThatSendsTheEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The v2 launch under a build id no audit covers.
 	unaudited := v2
 	unaudited.AdapterBuild = "claude_code_call_v3"
 	if unaudited.Digest, err = unaudited.ComputeDigest(); err != nil {

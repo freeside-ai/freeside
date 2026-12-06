@@ -16,8 +16,6 @@ import (
 
 const otherSettingsProject domain.ProjectID = "project-gadgets"
 
-// appendProjectSections appends one revision per section given, in
-// registration order, to project's record.
 func appendProjectSections(t *testing.T, st *store.Store, project domain.ProjectID, sections map[domain.ProjectSettingsSection]string) {
 	t.Helper()
 	ctx := context.Background()
@@ -50,9 +48,6 @@ func storedAuthority(t *testing.T, st *store.Store, project domain.ProjectID) (e
 	return authority, err
 }
 
-// TestStoredProjectAuthorityReadsEachProjectsRecord: with two projects'
-// records stored, each project's authority is its own record's, with the
-// revision it came from, and an edit reaches the next read with no restart.
 func TestStoredProjectAuthorityReadsEachProjectsRecord(t *testing.T) {
 	t.Parallel()
 	st := seedRunSettings(t, storedInstanceSections(), storedProjectSections())
@@ -101,10 +96,6 @@ func TestStoredProjectAuthorityReadsEachProjectsRecord(t *testing.T) {
 	}
 }
 
-// TestStoredProjectAuthorityRefuses: a project the stored settings grant
-// nothing is refused as ErrProjectSettingsRefused, joined with why: it has
-// no record, its record fails the settings gate, it names a repository
-// other than the project's binding, or it has no project image.
 func TestStoredProjectAuthorityRefuses(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -142,10 +133,6 @@ func TestStoredProjectAuthorityRefuses(t *testing.T) {
 	})
 }
 
-// TestStoredProjectAuthorityCarriesTheRecipeBinding: a project with no
-// project image passes the read with its stored recipe binding, which
-// admission then pins. Whether a composition grants it anything is the
-// composition's rule (TestAStoreCompositionServesANoImageProjectOnlyAlone).
 func TestStoredProjectAuthorityCarriesTheRecipeBinding(t *testing.T) {
 	t.Parallel()
 	st := seedRunSettings(t, storedInstanceSections(), storedProjectSections())

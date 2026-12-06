@@ -61,9 +61,6 @@ func TestLoadTrustedRecipeFailsClosed(t *testing.T) {
 	})
 }
 
-// TestRecipeDivergence proves acceptance 1's detection half over real
-// candidate commits: a workspace-modified recipe copy is flagged, and
-// the trusted bytes are what the comparison holds against.
 func TestRecipeDivergence(t *testing.T) {
 	t.Parallel()
 	hostile := `{"commands": [["true"]], "capture": "none"}`
@@ -72,7 +69,7 @@ func TestRecipeDivergence(t *testing.T) {
 		baseFiles  map[string]string
 		changes    map[string]string
 		src        RecipeSource
-		wantDetail string // "" means no finding
+		wantDetail string
 	}{
 		{
 			name:       "modified at head",
@@ -143,9 +140,6 @@ func TestRecipeDivergence(t *testing.T) {
 	}
 }
 
-// TestRecipeDivergenceNonBlobHead covers the candidate turning the
-// recipe path into a directory: the trusted source still governs and
-// the swap is flagged.
 func TestRecipeDivergenceNonBlobHead(t *testing.T) {
 	t.Parallel()
 	dir, base := initRepo(t, map[string]string{"README.md": "keep"})

@@ -16,11 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// Each repository's host-fault card is filed under a project on it, so one
-// repository's healthy pass leaves another's fault open. The card a daemon
-// filed under the system project before cards were per repository, and one
-// filed under a project the daemon no longer serves, are concluded, since no
-// repository's pass would conclude them now.
 func TestImageUpkeepHostFaultCardsArePerRepository(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -68,10 +63,6 @@ func TestImageUpkeepHostFaultCardsArePerRepository(t *testing.T) {
 	}
 }
 
-// The scheduled pass runs each repository's upkeep at once, so a repository
-// whose pass is stuck never holds back another's. Run in turn, the first
-// repository's tip read would wait forever on the second's, and the bubble
-// would report the deadlock.
 func TestScheduledImageUpkeepRunsRepositoriesAtOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

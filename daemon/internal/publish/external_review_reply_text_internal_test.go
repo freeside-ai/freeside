@@ -8,14 +8,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// TestExternalReviewReplyTextGolden pins each reply form. A model's decline
-// or defer prints the entry's rationale without the disposition reason's
-// adjudication digest; a person's prints neither (#2349).
 func TestExternalReviewReplyTextGolden(t *testing.T) {
 	t.Parallel()
 	const rationale = "The <input> is already checked by `Validate`."
-	// "human-" is a decision made before reasons existed, whose rationale is
-	// the placeholder; "human-reason-" carries the person's own reason.
 	producers := map[string]domain.AdjudicationProducer{
 		"": domain.AdjudicationProducerModel, "human-": domain.AdjudicationProducerHuman,
 		"human-reason-": domain.AdjudicationProducerHuman,
@@ -84,9 +79,6 @@ func TestExternalReviewReplyTextRefusesUnsafeReasonsAndThreads(t *testing.T) {
 	}
 }
 
-// TestIsExternalReviewConversationThread proves only a well-formed
-// conversation thread is final at its first finding (#3127); a review body
-// and an inline thread keep the per-finding rule.
 func TestIsExternalReviewConversationThread(t *testing.T) {
 	t.Parallel()
 	for thread, want := range map[string]bool{

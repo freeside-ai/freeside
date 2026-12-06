@@ -100,9 +100,6 @@ func TestDecodeContract(t *testing.T) {
 	}
 }
 
-// v1 decoded an escaped lone surrogate to U+FFFD under either policy. v2
-// rejects it under RejectInvalidUTF8, which the raw-byte pre-check cannot
-// see, and still replaces it under TolerateInvalidUTF8.
 func TestDecodeEscapedLoneSurrogate(t *testing.T) {
 	input := []byte(`{"known":"\ud800"}`)
 	var rejected fixture
@@ -134,7 +131,6 @@ func TestDecodeRejectsDuplicateNames(t *testing.T) {
 	}{
 		{name: "exact duplicate", input: `{"known":"a","known":"b"}`},
 		{name: "case variant of one field", input: `{"known":"a","Known":"b"}`},
-		// U+212A KELVIN SIGN folds to "k" under v1's case-insensitive matching.
 		{name: "Kelvin-sign variant of one field", input: "{\"known\":\"a\",\"\u212Anown\":\"b\"}"},
 		{name: "duplicate inside a map", input: `{"map":{"a":"1","a":"2"}}`},
 		{name: "duplicate inside a raw message", input: `{"raw":{"a":1,"a":2}}`},

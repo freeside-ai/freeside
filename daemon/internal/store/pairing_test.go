@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// pairDevice commits the whole pairing flow the attention service will run:
-// one Write consuming the code, creating the device, and recording its
-// credential atomically (the device is synchronized, so the transaction bumps
-// the revision; the bookkeeping rides the same commit through embedding).
 func pairDevice(t *testing.T, s *store.Store, f fixtures, consumedAt time.Time) {
 	t.Helper()
 	ctx := context.Background()
@@ -35,9 +31,6 @@ func pairDevice(t *testing.T, s *store.Store, f fixtures, consumedAt time.Time) 
 	}
 }
 
-// TestPairingRoundTrip covers the internal bookkeeping round-trips: a minted
-// then consumed pairing code and a recorded credential read back equal, with
-// stable golden forms alongside the synchronized entities'.
 func TestPairingRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -84,10 +77,6 @@ func TestPairingRoundTrip(t *testing.T) {
 	}
 }
 
-// TestPairingBookkeepingBumpsNoRevision: minting a code and recording a
-// credential are daemon-internal bookkeeping, so a WriteInternal carrying
-// them must not advance the client-visible revision (§5.14: clients cache
-// nothing about pairing codes, so nothing invalidates).
 func TestPairingBookkeepingBumpsNoRevision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -113,10 +102,6 @@ func TestPairingBookkeepingBumpsNoRevision(t *testing.T) {
 	}
 }
 
-// TestConsumePairingCodeSingleWinner is the structural half of §5.14 test 14:
-// one consume wins, an identical replay converges, and any second consume
-// (another device, or the same device at another instant) is an immutable
-// conflict, so one code can never create two devices.
 func TestConsumePairingCodeSingleWinner(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -133,8 +118,6 @@ func TestConsumePairingCodeSingleWinner(t *testing.T) {
 		if err := tx.PutDevice(ctx, second); err != nil {
 			return err
 		}
-		// Identical replay converges: a retried pairing commit is not a second
-		// consumption.
 		if err := tx.ConsumePairingCode(ctx, f.pairingCode.CodeHash, f.device.ID, consumedAt); err != nil {
 			return err
 		}
@@ -164,8 +147,6 @@ func TestConsumePairingCodeSingleWinner(t *testing.T) {
 	}
 }
 
-// TestConsumeUnknownPairingCode: consuming a code that was never minted is
-// ErrNotFound, not a silent no-op.
 func TestConsumeUnknownPairingCode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -178,9 +159,6 @@ func TestConsumeUnknownPairingCode(t *testing.T) {
 	}
 }
 
-// TestMintPairingCodeImmutable: minting is write-once with putImmutable
-// convergence: an identical replay converges, a same-hash mint with a
-// different window conflicts.
 func TestMintPairingCodeImmutable(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -205,10 +183,6 @@ func TestMintPairingCodeImmutable(t *testing.T) {
 	}
 }
 
-// TestMintRejectsPreConsumedCode: consumption is recorded exclusively by
-// ConsumePairingCode, so a crafted mint carrying a consumption (which would
-// fabricate a redemption and burn the device's one-code slot without the
-// single-winner path) is rejected outright.
 func TestMintRejectsPreConsumedCode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -231,9 +205,6 @@ func TestMintRejectsPreConsumedCode(t *testing.T) {
 	}
 }
 
-// TestConsumeSecondCodeSameDevice: a device consumes at most one code ever
-// (the pairing_codes UNIQUE); the violation surfaces as the store's conflict
-// error, not a raw constraint failure.
 func TestConsumeSecondCodeSameDevice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -258,9 +229,6 @@ func TestConsumeSecondCodeSameDevice(t *testing.T) {
 
 func ptrTime(t time.Time) *time.Time { return &t }
 
-// TestDeviceCredentialWriteOnce: a device's credential is fixed at pairing.
-// An identical replay converges; different material (or a different kind)
-// under the same device conflicts, and no method can update it in place.
 func TestDeviceCredentialWriteOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -284,11 +252,6 @@ func TestDeviceCredentialWriteOnce(t *testing.T) {
 	}
 }
 
-// TestDeviceRevocationLifecycle covers the store mapping of the device
-// transition rules: revoking an active device advances entity_version and the
-// revision; reactivating a revoked device or moving its recorded revoked_at
-// maps to ErrImmutableConflict (§5.14 test 16's shape: revocation is a
-// recorded terminal outcome, never an erasure).
 func TestDeviceRevocationLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -311,7 +274,7 @@ func TestDeviceRevocationLifecycle(t *testing.T) {
 	}
 
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.PutDevice(ctx, f.device) // back to active
+		return tx.PutDevice(ctx, f.device)
 	})
 	if !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("reactivating a revoked device = %v, want ErrImmutableConflict", err)

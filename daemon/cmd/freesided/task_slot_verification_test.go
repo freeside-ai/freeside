@@ -14,9 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestTaskSlotVerificationCommand: the command sets and clears the task's
-// setting, the task's record shows it, and flags that don't form one request
-// change nothing.
 func TestTaskSlotVerificationCommand(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// hostileClaims holds one claim per inline construct GitHub still parses
-// inside a raw-HTML <code> element (#3054).
 var hostileClaims = []string{
 	"see [docs](https://evil.example) **now**",
 	"![pixel](https://evil.example/p.png)",
@@ -27,8 +25,6 @@ var hostileClaims = []string{
 	"invalid \xff utf-8 and 日本語",
 }
 
-// rawSyntax matches a character that must never reach the page raw inside
-// a claim, or a www. GitHub would autolink.
 var rawSyntax = regexp.MustCompile("[\\\\`*_~\\[\\]$:<>\"'\n\r]|(?i)www\\.")
 
 func TestInertClaimRendersMarkdownLiterally(t *testing.T) {
@@ -43,7 +39,6 @@ func TestInertClaimRendersMarkdownLiterally(t *testing.T) {
 		if strings.Contains(inner, "<code>") || strings.Contains(inner, "</code>") {
 			t.Fatalf("%q: claim opens or closes a span: %s", claim, rendered)
 		}
-		// Every @ follows the <wbr> that splits an email autolink.
 		bare := strings.ReplaceAll(inner, "<wbr>@", "")
 		if strings.Contains(bare, "@") {
 			t.Errorf("%q: @ without <wbr>: %s", claim, rendered)
@@ -53,17 +48,12 @@ func TestInertClaimRendersMarkdownLiterally(t *testing.T) {
 		}
 		shown := html.UnescapeString(strings.ReplaceAll(inner, "<wbr>", ""))
 		want := strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(claim)
-		// html.UnescapeString leaves an invalid byte as it is, so the
-		// comparison is exact for every claim.
 		if shown != want {
 			t.Errorf("%q: shows %q", claim, shown)
 		}
 	}
 }
 
-// TestInertClaimTruncatesOnWholeUnits checks every limit across a
-// punctuated claim: the output ends on one whole character's rendering,
-// then the close and note, and stays within the limit.
 func TestInertClaimTruncatesOnWholeUnits(t *testing.T) {
 	t.Parallel()
 	claim := "a_b\\c\n@d<e>&f www.g 日 [h](i)"
@@ -98,9 +88,6 @@ func TestInertClaimTruncatesOnWholeUnits(t *testing.T) {
 	}
 }
 
-// TestVerificationRendersFindingMarkdownInert shows a reviewer's Markdown
-// as text in the most prominent section: no link or emphasis syntax
-// survives in the declined finding's line.
 func TestVerificationRendersFindingMarkdownInert(t *testing.T) {
 	t.Parallel()
 	history := dispositionHistoryFixture(t)

@@ -18,11 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// buildWorkspace lays down the fixed fixture workspace the export goldens
-// pin: nested files, an executable, symlinks, the workspace .git, a
-// submodule marked by a .git file, and one file over the test blob cap.
-// Contents are constant so the golden bytes are identical on darwin and
-// linux.
 func buildWorkspace(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -39,14 +34,8 @@ func buildWorkspace(t *testing.T) string {
 	return dir
 }
 
-// testCap is between the small fixtures and media/big.bin's 32 bytes, so
-// the goldens pin the blob_omitted form for exactly that one file.
 const testCap = 20
 
-// TestExportGolden pins the complete wire artifact for the fixture
-// workspace: the manifest.json bytes on disk, which must equal the
-// returned manifest's canonical encoding. Regenerate with:
-// go test ./internal/export -run TestExportGolden -update.
 func TestExportGolden(t *testing.T) {
 	out := t.TempDir()
 	m, err := export.Export(os.DirFS(buildWorkspace(t)), out, export.Options{MaxBlobBytes: testCap})
@@ -67,9 +56,6 @@ func TestExportGolden(t *testing.T) {
 	golden.Assert(t, "export_workspace", onDisk)
 }
 
-// TestExportHostileGolden pins the wire form of the kinds a hostile
-// workspace produces, over fstest.MapFS fakes an unprivileged test cannot
-// create for real (device node, sticky bit, non-UTF-8 name).
 func TestExportHostileGolden(t *testing.T) {
 	fsys := fstest.MapFS{
 		"bad\xffname":       {Data: []byte("x")},
@@ -91,10 +77,6 @@ func TestExportHostileGolden(t *testing.T) {
 	golden.Assert(t, "export_hostile", encoded)
 }
 
-// TestExportBindsBlobs holds acceptance criterion 3 against the real
-// output tree: every within-cap regular entry has exactly the blob its
-// digest names, with matching bytes and size; omitted blobs are absent;
-// nothing else appears under the output directory.
 func TestExportBindsBlobs(t *testing.T) {
 	out := t.TempDir()
 	m, err := export.Export(os.DirFS(buildWorkspace(t)), out, export.Options{MaxBlobBytes: testCap})
@@ -153,8 +135,6 @@ func TestExportBindsBlobs(t *testing.T) {
 	}
 }
 
-// TestExportDeterministic holds acceptance criterion 2: two identically
-// built workspaces export to byte-identical manifests and blob trees.
 func TestExportDeterministic(t *testing.T) {
 	outA, outB := t.TempDir(), t.TempDir()
 	if _, err := export.Export(os.DirFS(buildWorkspace(t)), outA, export.Options{MaxBlobBytes: testCap}); err != nil {
@@ -213,10 +193,6 @@ func listFiles(t *testing.T, dir string) []string {
 	return files
 }
 
-// TestExportNeverExecutes holds acceptance criterion 5: a workspace whose
-// executables, hooks, and fake git binary would each leave a sentinel file
-// if anything ran them exports cleanly with no sentinel and with the
-// scripts' bytes preserved verbatim in blobs.
 func TestExportNeverExecutes(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "executed")
 	script := "#!/bin/sh\ntouch " + sentinel + "\n"
@@ -252,9 +228,6 @@ func TestExportNeverExecutes(t *testing.T) {
 	}
 }
 
-// TestExportPackageNeverImportsExec pins the structural form of the same
-// guarantee: the helper cannot execute workspace content it has no code
-// path to execute.
 func TestExportPackageNeverImportsExec(t *testing.T) {
 	pkg, err := build.ImportDir(".", 0)
 	if err != nil {
@@ -265,14 +238,11 @@ func TestExportPackageNeverImportsExec(t *testing.T) {
 	}
 }
 
-// TestExportAggregateBudget: many under-cap files cannot exhaust the
-// exporter rootfs either; once the aggregate budget is spent, later files
-// (in deterministic manifest order) are recorded blob_omitted.
 func TestExportAggregateBudget(t *testing.T) {
 	fsys := fstest.MapFS{
-		"a.txt": {Data: []byte("aaaaaaaaaa")}, // 10 bytes
-		"b.txt": {Data: []byte("bbbbbbbbbb")}, // 10 bytes
-		"c.txt": {Data: []byte("cccccccccc")}, // 10 bytes
+		"a.txt": {Data: []byte("aaaaaaaaaa")},
+		"b.txt": {Data: []byte("bbbbbbbbbb")},
+		"c.txt": {Data: []byte("cccccccccc")},
 	}
 	out := t.TempDir()
 	m, err := export.Export(fsys, out, export.Options{MaxTotalBlobBytes: 25})
@@ -291,14 +261,11 @@ func TestExportAggregateBudget(t *testing.T) {
 	}
 }
 
-// TestExportBudgetChargesWrittenBytes: a dedup hit writes nothing, so it
-// spends no budget and is never recorded blob_omitted, even once the
-// budget is exhausted.
 func TestExportBudgetChargesWrittenBytes(t *testing.T) {
 	fsys := fstest.MapFS{
-		"one.txt": {Data: []byte("same bytes")},          // 10 bytes, stored
-		"two.txt": {Data: []byte("same bytes")},          // dedup: free
-		"zzz.txt": {Data: []byte("different contents!")}, // 19 bytes: over budget
+		"one.txt": {Data: []byte("same bytes")},
+		"two.txt": {Data: []byte("same bytes")},
+		"zzz.txt": {Data: []byte("different contents!")},
 	}
 	out := t.TempDir()
 	m, err := export.Export(fsys, out, export.Options{MaxTotalBlobBytes: 15})
@@ -313,15 +280,12 @@ func TestExportBudgetChargesWrittenBytes(t *testing.T) {
 	}
 }
 
-// TestExportBlobCountBudget: the count budget charges distinct stored blobs,
-// so a dedup hit is free, and a file past it is recorded blob_omitted with
-// its digest, never dropped.
 func TestExportBlobCountBudget(t *testing.T) {
 	fsys := fstest.MapFS{
 		"a.txt": {Data: []byte("same")},
-		"b.txt": {Data: []byte("same")}, // dedup: free
+		"b.txt": {Data: []byte("same")},
 		"c.txt": {Data: []byte("other")},
-		"d.txt": {Data: []byte("third")}, // past the budget
+		"d.txt": {Data: []byte("third")},
 	}
 	out := t.TempDir()
 	m, err := export.Export(fsys, out, export.Options{MaxBlobs: 2})
@@ -338,11 +302,6 @@ func TestExportBlobCountBudget(t *testing.T) {
 	}
 }
 
-// TestExportSpendsBudgetOnIgnoredLast: build output under a directory the
-// workspace's .gitignore ignores sorts before the real change, yet both
-// budgets go to the .gitignore and the unignored files first (#3347). A
-// rules file inside the ignored directory is not read, as git would not
-// read it, and the manifest keeps its sorted order.
 func TestExportSpendsBudgetOnIgnoredLast(t *testing.T) {
 	fsys := fstest.MapFS{
 		"app/.gitignore":            {Data: []byte(".build/\n")},
@@ -380,12 +339,9 @@ func TestExportSpendsBudgetOnIgnoredLast(t *testing.T) {
 	}
 }
 
-// TestExportEntryCap: blobless entries evade the blob budgets, so the
-// entry cap fails the export closed instead of accumulating an unbounded
-// manifest.
 func TestExportEntryCap(t *testing.T) {
 	fsys := fstest.MapFS{
-		"a": {}, "b": {}, "c": {}, // empty files: no blob bytes at all
+		"a": {}, "b": {}, "c": {},
 	}
 	_, err := export.Export(fsys, t.TempDir(), export.Options{MaxEntries: 2})
 	if !errors.Is(err, export.ErrTooManyEntries) {
@@ -396,9 +352,6 @@ func TestExportEntryCap(t *testing.T) {
 	}
 }
 
-// TestExportEntryCapSingleDirectory: the cap fires on a flat directory of
-// many files too, not only on nested trees, so a single huge directory
-// cannot slip past the count guard.
 func TestExportEntryCapSingleDirectory(t *testing.T) {
 	fsys := fstest.MapFS{}
 	for i := range 2000 {
@@ -410,9 +363,6 @@ func TestExportEntryCapSingleDirectory(t *testing.T) {
 	}
 }
 
-// TestExportRejectsDirtyOutput: a pre-populated output directory (a
-// retried export's leftovers, a stale path baked into the exporter
-// rootfs) must fail closed, never masquerade as this export's output.
 func TestExportRejectsDirtyOutput(t *testing.T) {
 	fsys := fstest.MapFS{"a.txt": {Data: []byte("content")}}
 
@@ -423,15 +373,12 @@ func TestExportRejectsDirtyOutput(t *testing.T) {
 		t.Fatalf("Export = %v, want ErrOutputNotEmpty", err)
 	}
 
-	// Absent directories are created; empty existing ones are fine.
 	absent := filepath.Join(t.TempDir(), "handoff")
 	if _, err := export.Export(fsys, absent, export.Options{}); err != nil {
 		t.Fatalf("Export into absent dir: %v", err)
 	}
 }
 
-// TestExportEmptyWorkspace: an empty workspace is a valid export with an
-// explicit empty entry list.
 func TestExportEmptyWorkspace(t *testing.T) {
 	out := t.TempDir()
 	m, err := export.Export(os.DirFS(t.TempDir()), out, export.Options{})
@@ -446,9 +393,6 @@ func TestExportEmptyWorkspace(t *testing.T) {
 	}
 }
 
-// lyingFS serves one victim file shorter than its stat size, simulating a
-// workspace mutating mid-export (the read-only mount and stopped agent VM
-// make this unreachable in production; the helper still fails loud).
 type lyingFS struct {
 	inner  fstest.MapFS
 	victim string
@@ -469,7 +413,6 @@ func (l lyingFS) ReadDir(name string) ([]fs.DirEntry, error) { return l.inner.Re
 func (l lyingFS) ReadLink(name string) (string, error)       { return l.inner.ReadLink(name) }
 func (l lyingFS) Lstat(name string) (fs.FileInfo, error)     { return l.inner.Lstat(name) }
 
-// emptyFile stats normally but reads as instantly exhausted.
 type emptyFile struct{ fs.File }
 
 func (emptyFile) Read([]byte) (int, error) { return 0, io.EOF }
@@ -494,15 +437,11 @@ func writeFixture(t *testing.T, dir, rel, content string, mode fs.FileMode) {
 	if err := os.WriteFile(p, []byte(content), mode); err != nil {
 		t.Fatal(err)
 	}
-	// WriteFile's mode is masked by umask; pin it so fixtures are exact.
 	if err := os.Chmod(p, mode); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// TestDefaultOptionsKeepTheExporterImageCaps pins the caps the exporter
-// image ran with before they moved here from freeside-export's flags, so a
-// change to either exporter's bounds is a visible change to both.
 func TestDefaultOptionsKeepTheExporterImageCaps(t *testing.T) {
 	want := export.Options{
 		MaxBlobBytes:          100 << 20,

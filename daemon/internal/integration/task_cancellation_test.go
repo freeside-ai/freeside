@@ -85,8 +85,6 @@ func TestTaskCancellationStopsDurableFakeRuntimeAcrossRestart(t *testing.T) {
 								}
 							}
 						}
-						// This fake owns no external resources: its durable committed
-						// terminal is its complete execution state, unlike ward.
 						return nil, nil
 					},
 				}))
@@ -138,17 +136,10 @@ func TestTaskCancellationStopsDurableFakeRuntimeAcrossRestart(t *testing.T) {
 	}
 }
 
-// TestTaskStopRetiresItsSpecificationFailureCard is #1526: stopping a live
-// specification invocation must not leave an execution-failure card asking
-// the operator to recover the task they deliberately ended, whichever of the
-// engine's collection and the Stop's confirmation commits first.
 func TestTaskStopRetiresItsSpecificationFailureCard(t *testing.T) {
 	for _, collectFirst := range []bool{true, false} {
 		name := map[bool]string{true: "collected-before-confirmation", false: "confirmed-before-collection"}[collectFirst]
 		t.Run(name, func(t *testing.T) {
-			// The bubble's clock starts before the fixture's fixed
-			// specification clock, so the canceled outcome is stamped after
-			// the Stop is requested, as it is in production.
 			synctest.Test(t, func(t *testing.T) {
 				f := openWideCapabilityRetryFixture(t, t.TempDir(), true)
 				_, specificationRunID := submitCampaignSpecification(t, f)
@@ -185,8 +176,6 @@ func TestTaskStopRetiresItsSpecificationFailureCard(t *testing.T) {
 				coordinator, err := engine.New(f.store, f.signet, f.driver, engine.WithTaskCancellationRuntime(engine.TaskCancellationRuntime{
 					Timeout: time.Second,
 					StopRun: func(ctx context.Context, owned domain.Run, _ []domain.ReviewRequestRecord) ([]string, error) {
-						// The specification invocation is the task's only
-						// work, and the fake owns nothing beyond it.
 						if owned.ID != specificationRunID {
 							return nil, nil
 						}
@@ -207,8 +196,6 @@ func TestTaskStopRetiresItsSpecificationFailureCard(t *testing.T) {
 				}
 				cardID := domain.ItemID("execution-failure-" + string(invocation))
 				if collectFirst {
-					// The runtime's cancel lands, and the engine collects
-					// it, before the Stop's proof is acknowledged.
 					if err := f.driver.Cancel(t.Context(), invocation); err != nil {
 						t.Fatal(err)
 					}
@@ -218,7 +205,6 @@ func TestTaskStopRetiresItsSpecificationFailureCard(t *testing.T) {
 						t.Fatalf("canceled specification card before confirmation: %+v, %v", card.Item.Status, err)
 					}
 					confirm()
-					// The confirming write retires it, before any sweep.
 					if card, err := f.signet.GetAttentionItem(t.Context(), cardID); err != nil || card.Item.Status != domain.StatusExpired {
 						t.Fatalf("card after confirmation = %+v, %v; want expired", card.Item.Status, err)
 					}
@@ -227,8 +213,6 @@ func TestTaskStopRetiresItsSpecificationFailureCard(t *testing.T) {
 					if _, err := f.signet.GetAttentionItem(t.Context(), cardID); !errors.Is(err, store.ErrNotFound) {
 						t.Fatalf("card raised before collection: %v", err)
 					}
-					// The pass that collects the result raises the card and
-					// expires it, so no pass leaves it open for delivery.
 					reconcileCapabilityRetryPass(t, f, "collect after confirmation")
 					if card, err := f.signet.GetAttentionItem(t.Context(), cardID); err != nil || card.Item.Status != domain.StatusExpired {
 						t.Fatalf("card after the collecting pass = %+v, %v; want expired", card.Item.Status, err)
@@ -280,10 +264,6 @@ func TestTaskStopRetiresItsSpecificationFailureCard(t *testing.T) {
 	}
 }
 
-// TestConfirmedStopRetiresAHeldNeverLaunchedRemediation is #3573: a
-// remediation whose recorded attempt never started is held again on every
-// pass. Once a Stop that proved it never launched confirms, its intent is
-// retired and no later pass holds it.
 func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -298,8 +278,6 @@ func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 	remediationID := domain.InvocationID(fmt.Sprintf("inv-remediate-2-%s", p.runID))
 	var checks, proofs atomic.Int32
 	p.restartDurableState(t)
-	// Every pass after the first recovers the reservation the last one made,
-	// which needs the lock a daemon always holds.
 	lock, err := daemonlock.Acquire(p.dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -308,8 +286,6 @@ func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 	p.workflow = p.newEngineForMode(
 		t, productionCrashSeams{}, true, map[domain.Digest]bool{p.recipeD: true}, domain.ModeUnattended, false,
 		engine.WithDaemonLock(lock),
-		// The refusal a Start whose pre-job probe failed returns, which the
-		// engine answers the same way from its off-pass check.
 		engine.WithStartAuthorityCheck(func(_ context.Context, id domain.InvocationID, _ exec.StartSpec) error {
 			if id == remediationID {
 				checks.Add(1)
@@ -324,8 +300,6 @@ func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 					for _, attempt := range stage.Attempts {
 						err := p.driver.Cancel(ctx, attempt.InvocationID)
 						if attempt.InvocationID == remediationID {
-							// The fake driver never saw it; the ward's proof stands in
-							// for a terminal result.
 							if !errors.Is(err, exec.ErrUnknownInvocation) {
 								return nil, fmt.Errorf("the held remediation launched: %w", err)
 							}
@@ -355,8 +329,6 @@ func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 		holds []domain.RunHoldSpan
 		task  domain.Task
 	)
-	// until passes the engine until done holds; the start check and the Stop
-	// both finish off the pass.
 	until := func(what string, pass func(context.Context) error, done func() bool) {
 		t.Helper()
 		for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
@@ -374,8 +346,6 @@ func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 				if entry, err = tx.GetOutbox(p.ctx, string(remediationID)); err != nil {
 					return err
 				}
-				// The pass that records this hold also clears it, when it reads the
-				// attempt's result, so only the history shows it between passes.
 				holds, err = tx.ListRunHoldSpans(p.ctx, p.runID)
 				return err
 			}); err != nil {
@@ -423,7 +393,6 @@ func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A requested Stop has proven nothing yet, so a pass retires nothing.
 	requested := true
 	until("a pass under the requested Stop", reconcile, func() bool {
 		requested = task.Cancellation != nil && task.Cancellation.State == domain.TaskCancellationRequested
@@ -439,8 +408,6 @@ func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 		t.Fatalf("Stop ended %s after %d proofs, want it confirmed by one", task.Cancellation.State, proofs.Load())
 	}
 	until("the retired intent", reconcile, func() bool { return entry.Dispatched() })
-	// A retired intent counts as dispatched, so only the attempt's canceled
-	// outcome keeps it from holding its slot and memory for good.
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
 		outcome, err := tx.GetExecutionOutcomeRecord(p.ctx, remediationID)
 		if err != nil {

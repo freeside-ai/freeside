@@ -14,10 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// TestParseTime pins the store's one RFC3339Nano reader: it normalizes any
-// input offset to the same instant in UTC (so callers never re-normalize),
-// round-trips formatTime, and reports an unparsable column with a uniform,
-// value-free prefix over the standard library's error (issue #553).
 func TestParseTime(t *testing.T) {
 	t.Parallel()
 

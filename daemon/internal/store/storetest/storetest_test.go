@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestFollowUpFilingSeedsReachTheLedgerReads pins what the seeding helpers
-// promise their callers: a dispatched filing makes the repository one the
-// daemon may have created in while no issue is ledgered yet, a ledgered one
-// names its issue, and neither reaches another repository.
 func TestFollowUpFilingSeedsReachTheLedgerReads(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})

@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// TestClaudeStoreOptionsCarryTheSelectedModePolicy is the regression for a
-// daemon whose own admissions the store would refuse: the persistence gate
-// re-checks every recorded admission against the operator's policy, and an
-// unset floor means "no policy configured", which fails closed.
 func TestClaudeStoreOptionsCarryTheSelectedModePolicy(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -71,7 +67,6 @@ func TestClaudeStoreOptionsCarryTheSelectedModePolicy(t *testing.T) {
 		t.Fatal("attended_dev floor includes unattended-only conformance capabilities")
 	}
 
-	// Fake mode keeps the walking skeleton's exact store policy.
 	fakeOpts, err := (config{DBPath: "/var/freeside/freeside.db"}).storeOptions()
 	if err != nil {
 		t.Fatalf("fake storeOptions: %v", err)

@@ -32,8 +32,6 @@ func TestGenerationIntegrityMarkValidate(t *testing.T) {
 		wantErr error
 	}{
 		{"empty enrollment id", func(m *domain.GenerationIntegrityMark) { m.EnrollmentID = "" }, domain.ErrEmptyID},
-		// A mark names a persisted generation, so the unpersisted zero an
-		// EnrollmentGeneration admits is malformed here.
 		{"zero ordinal", func(m *domain.GenerationIntegrityMark) { m.Ordinal = 0 }, domain.ErrNonPositive},
 		{"negative ordinal", func(m *domain.GenerationIntegrityMark) { m.Ordinal = -1 }, domain.ErrNonPositive},
 		{"empty finding", func(m *domain.GenerationIntegrityMark) { m.Finding = "" }, domain.ErrInvalidCredentialIntegrityFinding},
@@ -54,9 +52,6 @@ func TestGenerationIntegrityMarkValidate(t *testing.T) {
 	}
 }
 
-// TestGenerationIntegrityMarkedError pins the refusal's two reads: the class
-// through the sentinel, and the exact generation and finding through the
-// concrete type, both surviving the wrapping an admission caller adds.
 func TestGenerationIntegrityMarkedError(t *testing.T) {
 	for _, finding := range domain.AllCredentialIntegrityFindings {
 		t.Run(string(finding), func(t *testing.T) {

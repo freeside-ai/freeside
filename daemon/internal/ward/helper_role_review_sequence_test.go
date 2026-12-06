@@ -13,18 +13,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// codexReviewHelperRoleSteps adds the journal step, the fingerprint mark
-// every Codex role writes before start, to the steps TestHelperRoleSequence
-// fails a role at.
 var codexReviewHelperRoleSteps = append(slices.Clone(helperRoleSteps), "journal")
 
-// TestCodexReviewHelperRoleSequence characterizes the Codex review's helper
-// roles from the outside, so moving them onto the ward runner shows every
-// behavior change as a golden diff. It pins the runtime calls and journal
-// marks of one successful review launch with inputs and, for each role and
-// step, the error class, check, whether the error is operational, the
-// content-evidence mark, the role's own journal state, and what the
-// runtime holds afterward.
 func TestCodexReviewHelperRoleSequence(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -60,8 +50,6 @@ func TestCodexReviewHelperRoleSequence(t *testing.T) {
 			rows = append(rows, role.label+" "+step)
 		}
 	}
-	// The group returns once every parallel row has run, so rows is complete
-	// before the golden comparison.
 	t.Run("failures", func(t *testing.T) {
 		for i, role := range roles {
 			for j, step := range codexReviewHelperRoleSteps {
@@ -80,17 +68,11 @@ func TestCodexReviewHelperRoleSequence(t *testing.T) {
 	golden.Assert(t, "codex-review-helper-role-sequence", out.Bytes())
 }
 
-// recordingCodexReviewJournal records each accepted resource mark into the
-// runtime's call list, so the golden pins marks against the role steps
-// around them, and can fail the fingerprinted mark of one resource.
 type recordingCodexReviewJournal struct {
 	*fakeCodexReviewJournal
-	rt *fakeRuntime
-	// failFingerprintMark names the resource whose fingerprinted mark fails.
+	rt                  *fakeRuntime
 	failFingerprintMark string
-	// marked is each resource's last accepted mark: "fingerprint" when it
-	// carried one, "token" otherwise.
-	marked map[string]string
+	marked              map[string]string
 }
 
 func (j *recordingCodexReviewJournal) MarkCodexReviewIntentResource(
@@ -113,7 +95,6 @@ func (j *recordingCodexReviewJournal) MarkCodexReviewIntentResource(
 	return nil
 }
 
-// journalState renders the named resource's last accepted mark.
 func (j *recordingCodexReviewJournal) journalState(name string) string {
 	j.rt.mu.Lock()
 	defer j.rt.mu.Unlock()
@@ -130,10 +111,6 @@ func setOrEmpty(value string) string {
 	return "set"
 }
 
-// newCodexReviewHelperRoleFixture configures a Codex review launch in which
-// every helper role runs: the workspace observer, the shadow and snapshot
-// seeders and observers, and, because the launch delivers inputs, the input
-// seeder and observer.
 func newCodexReviewHelperRoleFixture(t *testing.T) (
 	*CodexReviewLifecycle, *fakeRuntime, CodexReviewConfig, CodexReviewLaunchSpec, *recordingCodexReviewJournal,
 ) {
@@ -147,10 +124,6 @@ func newCodexReviewHelperRoleFixture(t *testing.T) (
 	return lifecycle, rt, cfg, launchSpec, journal
 }
 
-// codexReviewHelperRoleFailureRow runs one review launch that fails the
-// named role at step and renders the outcome. Each row is a fresh fixture.
-// The observers run again in the pre-start re-observation, so every
-// injection targets the role's first run.
 func codexReviewHelperRoleFailureRow(t *testing.T, name, step string) string {
 	t.Helper()
 	lifecycle, rt, cfg, launchSpec, journal := newCodexReviewHelperRoleFixture(t)
@@ -173,10 +146,6 @@ func codexReviewHelperRoleFailureRow(t *testing.T, name, step string) string {
 		journal.journalState(name) + " " + rt.leftovers()
 }
 
-// TestClaudeCredentialSeederSequence characterizes the Claude enrollment
-// credential seeder from the outside: the runtime calls of one successful
-// enrollment and, for each step, the error class, check, content-evidence
-// mark, and what the runtime holds afterward.
 func TestClaudeCredentialSeederSequence(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -205,17 +174,10 @@ func TestClaudeCredentialSeederSequence(t *testing.T) {
 	golden.Assert(t, "claude-credential-seeder-sequence", out.Bytes())
 }
 
-// claudeCredentialSeederPrefix is the seeder's name before the per-enrollment
-// ownership suffix.
 const claudeCredentialSeederPrefix = "freeside-enroll-credential-"
 
-// enrollmentNameSuffix matches the random 12-hex-digit suffix every
-// enrollment helper's name carries.
 var enrollmentNameSuffix = regexp.MustCompile(`-[0-9a-f]{12}\b`)
 
-// claudeEnrollmentCallNormalizer replaces each helper name's random suffix
-// with a placeholder numbered by first appearance, so the trace still shows
-// which calls share a container.
 func claudeEnrollmentCallNormalizer() func(string) string {
 	seen := map[string]string{}
 	return func(call string) string {
@@ -228,9 +190,6 @@ func claudeEnrollmentCallNormalizer() func(string) string {
 	}
 }
 
-// claudeCredentialSeederFailureRow runs one enrollment that fails the
-// credential seeder at step and renders the outcome. The fixture's hooks
-// stay in place: injectHelperRoleFailure chains to them.
 func claudeCredentialSeederFailureRow(t *testing.T, step string) string {
 	t.Helper()
 	fx := newClaudeEnrollmentFixture(t)
@@ -245,11 +204,6 @@ func claudeCredentialSeederFailureRow(t *testing.T, step string) string {
 	return helperRoleErrorClass(err) + " " + helperRoleEvidence(err) + " " + fx.rt.leftovers()
 }
 
-// injectHelperRoleFailure fails the role matched by isRole at step, the way
-// helperRoleFailureRow does. A create or start hook already set runs only
-// for calls the injection passes; an inspect hook already set runs first,
-// and the injection counts and edits its report. name labels the failure
-// only.
 func injectHelperRoleFailure(t *testing.T, rt *fakeRuntime, name, step string, isRole func(string) bool) {
 	t.Helper()
 	injected := errors.New("injected " + step + " failure " + name)
@@ -277,9 +231,6 @@ func injectHelperRoleFailure(t *testing.T, rt *fakeRuntime, name, step string, i
 			return nil
 		}
 	case "inspect", "allowlist", "stopped":
-		// The role's first inspect is its pre-start allowlist inspect; its
-		// second is the stopped wait's first poll. The hook runs under the
-		// fake's lock, so it only counts.
 		previous := rt.onInspect
 		inspects := 0
 		rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {

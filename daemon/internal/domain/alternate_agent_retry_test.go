@@ -56,7 +56,6 @@ func testOffer(enrollment domain.ClientEnrollmentID) domain.AlternateAgentOffer 
 	}
 }
 
-// testV1Offer is an offer as stored before #2735, naming a tree agent.
 func testV1Offer(agent string) domain.AlternateAgentOffer {
 	offer := testOffer("")
 	offer.Agent = agent
@@ -116,9 +115,6 @@ func TestValidateAlternateAgentOffers(t *testing.T) {
 	}
 }
 
-// TestAlternateAgentChoiceMessage: a choice's message is its canonical JSON,
-// which parses back; another form of the same choice, or a malformed one,
-// is refused, and a model or effort is optional.
 func TestAlternateAgentChoiceMessage(t *testing.T) {
 	choice := domain.AlternateAgentChoice{EnrollmentID: "claude-b/claude_code", ModelID: "claude-opus-4-5", Effort: "high"}
 	message := choice.Message()
@@ -195,7 +191,6 @@ func TestAlternateAgentRetryIdentity(t *testing.T) {
 	if _, err := domain.NewAlternateAgentRetry(both); err == nil {
 		t.Fatal("a record with an agent was built")
 	}
-	// A v1 record, naming its agent, keeps a different id and validates.
 	v1 := record
 	v1.Selection, v1.Agent = nil, "claude-b"
 	var err error
@@ -323,8 +318,6 @@ func TestParkedTaskMoveReceiptBindsItsRecord(t *testing.T) {
 		receipt.Same(foreign.ParkedTaskMoveRequest) {
 		t.Fatal("Same did not compare the selection")
 	}
-	// Since #2808 the request stores the choice the operator sent, which
-	// the record's selection must satisfy.
 	chosen := receipt
 	chosen.Agent, chosen.Selection = "", nil
 	chosen.Choice = &domain.AlternateAgentChoice{EnrollmentID: testRetrySelection.EnrollmentID, Effort: "high"}

@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// silentLauncher answers nothing: every wait on it lasts until its context
-// or the test ends.
 type silentLauncher struct {
 	*fakeCordonLauncher
 	released chan struct{}
@@ -69,7 +67,6 @@ func (s *silentLauncher) ReleaseFinished(context.Context, []string) error {
 	return nil
 }
 
-// gateCalls is every gate call a lost host must not hold open.
 var gateCalls = map[string]func(context.Context, *cordonGate) error{
 	"launch": func(ctx context.Context, g *cordonGate) error {
 		_, err := g.Launch(ctx, testGateLaunch())
@@ -100,7 +97,6 @@ var gateCalls = map[string]func(context.Context, *cordonGate) error{
 		return err
 	},
 	"cancel": func(ctx context.Context, g *cordonGate) error { return g.RequestCancellation(ctx, "run") },
-	// The driver holds its lock across this one.
 	"pre-job": func(ctx context.Context, g *cordonGate) error {
 		launcher := g.backend.(*silentLauncher)
 		g.admission = func(ctx context.Context, _ domain.InvocationID) (domain.ExecutionAdmission, error) {
@@ -110,14 +106,11 @@ var gateCalls = map[string]func(context.Context, *cordonGate) error{
 	},
 }
 
-// A wait that a declaration interrupts ends as detached, never as a launch
-// refused unsent: the host may have taken what was sent.
 func TestGateGivesUpWaitingOnALostHost(t *testing.T) {
 	t.Parallel()
 	for name, call := range gateCalls {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			// Outside the bubble, which creates no files.
 			launcher := newSilentLauncher()
 			gate, _ := newTestCordonGate(t, launcher.fakeCordonLauncher, false)
 			gate.host = "h0123456789abcdef"
@@ -126,7 +119,6 @@ func TestGateGivesUpWaitingOnALostHost(t *testing.T) {
 				gate.backend = launcher
 				declared := time.Now().Add(time.Hour)
 				gate.lost = func(context.Context) (bool, error) {
-					// A failed read leaves the wait as it was.
 					if time.Until(declared) < 10*time.Minute && time.Now().Before(declared) {
 						return false, errors.New("database is locked")
 					}
@@ -147,9 +139,6 @@ func TestGateGivesUpWaitingOnALostHost(t *testing.T) {
 	}
 }
 
-// A gate whose host is lost, or can't be read as not lost, sends the host
-// nothing and reads no token. What it sends on a cancellation is bounded by
-// the wait above.
 func TestGateRefusesALostHost(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -188,8 +177,6 @@ func TestGateRefusesALostHost(t *testing.T) {
 	}
 }
 
-// TestProbePastADeclarationStartsNoCheck: a probe that outlasts a declaration
-// the wait hasn't looked for yet is followed by no check.
 func TestProbePastADeclarationStartsNoCheck(t *testing.T) {
 	t.Parallel()
 	launcher := newSilentLauncher()
@@ -244,16 +231,13 @@ func TestHostLostReadsTheStore(t *testing.T) {
 	check(domain.DaemonHostID, false)
 }
 
-// fakeLeftovers answers what is left on a host and records what the daemon
-// asked it to cancel.
 type fakeLeftovers struct {
 	left     cordon.Leftovers
 	err      error
 	asked    int
 	canceled []string
 	starting bool
-	// during runs while the host makes its report.
-	during func()
+	during   func()
 }
 
 func (f *fakeLeftovers) Leftovers(context.Context) (cordon.Leftovers, error) {
@@ -271,9 +255,6 @@ func (f *fakeLeftovers) RequestCancellation(_ context.Context, runID string) err
 
 func (f *fakeLeftovers) Starting() bool { return f.starting }
 
-// A lost host stays lost on every report but a valid, empty one, and while
-// the daemon holds an attempt on it. Each report's live runs are canceled,
-// and an observation that changes nothing opens no Write.
 func TestLostClearsOnlyOnAnEmptyReport(t *testing.T) {
 	t.Parallel()
 	const device = "00000000-0000-0000-0000-00000000000A"
@@ -298,7 +279,6 @@ func TestLostClearsOnlyOnAnEmptyReport(t *testing.T) {
 	if left.asked != 0 {
 		t.Fatal("a host that isn't lost was asked what is left on it")
 	}
-	// Admission refuses a host in any condition, so the attempt comes first.
 	held := holdLaunch(t, st.Store, "held")
 	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostUnreachable, true)
 	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostLost, true)
@@ -385,7 +365,6 @@ func TestLostClearsOnlyOnAnEmptyReport(t *testing.T) {
 		left.starting = step.starting
 		left.asked, left.canceled = 0, nil
 		writes := st.writes.Load()
-		// The settle time passes before each report, unless the step says less.
 		after := hostSettleTime
 		if step.early {
 			after -= hostObserveInterval

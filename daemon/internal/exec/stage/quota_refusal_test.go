@@ -13,15 +13,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// quotaClassifyingProvider is testProvider with the Claude classifier's hook.
 type quotaClassifyingProvider struct{ testProvider }
 
 func (quotaClassifyingProvider) ClassifyQuotaRefusal(transcript []byte) *domain.QuotaRefusal {
 	return exec.ClassifyClaudeQuotaRefusal(transcript, ward.RejectDuplicateJSONKeys)
 }
 
-// refusedTranscript is a refused turn's transcript: one rejected window with
-// a reset, and the error result the CLI writes before it exits 1.
 const refusedTranscript = `{"type":"system","subtype":"init"}
 {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1794400000,"rateLimitType":"five_hour","isUsingOverage":false}}
 {"type":"result","subtype":"success","is_error":true}
@@ -38,8 +35,6 @@ func failedWithEvidence(status int, body []byte, kill bool) func(string, ward.Ha
 	}
 }
 
-// A refused writer turn fails with the quota cause and its window and reset,
-// alike on the live handoff and on restart recovery from the same evidence.
 func TestFailedWriterQuotaRefusalClassifies(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -84,8 +79,6 @@ func TestFailedWriterQuotaRefusalClassifies(t *testing.T) {
 	}
 }
 
-// Everything but a readable refusal on a provider with the hook commits
-// exactly the result a provider without it gives.
 func TestFailedWriterQuotaRefusalFallsBack(t *testing.T) {
 	size := ward.DefaultLaunchSize(ward.LaunchWriter)
 	unavailable := func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
@@ -97,8 +90,6 @@ func TestFailedWriterQuotaRefusalFallsBack(t *testing.T) {
 	noEvidence := func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
 		return &ward.RecoveryResult{Outcome: ward.RecoveryFailed, FailureStatus: 1}, nil
 	}
-	// A failed transcript carries the CLI's stderr after its JSONL; any
-	// non-JSON line there is doubt.
 	withStderr := refusedTranscript + "[claude-code:unrecognized_model] {\"model\":\"x\"}\n"
 	result := func(t *testing.T, classify bool, recoverFn func(string, ward.HandoffSpec) (*ward.RecoveryResult, error)) exec.StageResult {
 		t.Helper()
@@ -149,8 +140,6 @@ func TestFailedWriterQuotaRefusalFallsBack(t *testing.T) {
 	})
 }
 
-// A rejected event with no reset is still a refusal, with a nil reset the
-// park takes from a usage reading.
 func TestFailedWriterQuotaRefusalWithoutReset(t *testing.T) {
 	d := newTestDriver(t, &stubGate{}, newStubExports())
 	d.provider = quotaClassifyingProvider{d.provider.(testProvider)}
@@ -172,9 +161,6 @@ func TestFailedWriterQuotaRefusalWithoutReset(t *testing.T) {
 	}
 }
 
-// A restart between recording the outcome and committing the result rebuilds
-// it from the durable outcome, which keeps the quota cause but not the
-// window, so that run raises the ordinary card until #3089 keeps it.
 func TestFailedWriterQuotaRefusalOutcomeRestoreKeepsOnlyTheCause(t *testing.T) {
 	ctx := context.Background()
 	gate := &stubGate{

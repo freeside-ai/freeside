@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 )
 
-// A successor's reads of GitHub's PR view can lag the branch for a moment
-// after a push (#1544). The two lagging shapes are pending, not conflicts;
-// every other disagreement stays the immediate refusal it was.
 func TestSuccessorPRObservationPending(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -218,8 +218,6 @@ func TestCodexReviewReplayCannotTurnTerminalFailureIntoCleanResult(t *testing.T)
 	t.Parallel()
 	outcome := codexGoldenReviewOutcome(`{"type":"turn.completed"}`)
 	outcome.Collection.Events = []byte(`{"type":"turn.failed","error":{"message":""}}`)
-	// Even internally consistent content hashes cannot make a known failure
-	// into successful completion during reconstruction.
 	outcome.CollectionEvidence = collectionEvidence(codexReviewProvider{}, *outcome.Collection)
 	outcome.Result.CompletionEvidence, _ = reviewResultEvidence(codexReviewProvider{}, *outcome.Result, outcome.CollectionEvidence)
 	if err := outcome.verifyCompletionEvidence(codexReviewProvider{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {

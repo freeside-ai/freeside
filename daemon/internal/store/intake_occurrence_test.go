@@ -24,10 +24,6 @@ var intakeStoreTS = time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
 
 const intakePolicyArtifactID = domain.ArtifactID("policy-art-1")
 
-// putIntakePolicyArtifact seeds the policy artifact an intake subject binding
-// names. Its digest is the resolved-policy digest, since the policy artifact is
-// the resolved policy's content (the specification invariant the re-gate
-// enforces), so both must equal the run's resolved-policy digest.
 func putIntakePolicyArtifact(t *testing.T, ctx context.Context, tx *store.WriteTx, digest domain.Digest) {
 	t.Helper()
 	artifact, err := domain.NewArtifact(domain.ArtifactInput{
@@ -46,10 +42,6 @@ func putIntakePolicyArtifact(t *testing.T, ctx context.Context, tx *store.WriteT
 	}
 }
 
-// putIntakeProposalPolicy seeds the run, resolved policy, and policy artifact a
-// label admission mints against. It deliberately records no work-unit
-// declaration: BindIntakeAdmission mints the declaration for the occurrence's own
-// issue, so the fixture that pre-recorded one would race the mint.
 func putIntakeProposalPolicy(t *testing.T, ctx context.Context, tx *store.WriteTx, policy domain.ResolvedPolicy) {
 	t.Helper()
 	if err := tx.PutRun(ctx, domain.Run{
@@ -57,8 +49,6 @@ func putIntakeProposalPolicy(t *testing.T, ctx context.Context, tx *store.WriteT
 	}); err != nil {
 		t.Fatalf("put run: %v", err)
 	}
-	// The mint gate (#740) requires the run's project to be registered against
-	// the occurrence's repository before MintIntakeDeclaration will bind it.
 	project, err := domain.NewProject("project-1", intakeRepo, intakeRepoID)
 	if err != nil {
 		t.Fatalf("build project: %v", err)
@@ -72,11 +62,6 @@ func putIntakeProposalPolicy(t *testing.T, ctx context.Context, tx *store.WriteT
 	putIntakePolicyArtifact(t, ctx, tx, policy.Digest)
 }
 
-// TestIntakeOccurrenceLatchAndTransitions proves the allocation latch and the
-// per-occurrence state machine across the store boundary: a present label is
-// already active (no new ordinal), only an absence-then-presence allocates the
-// next ordinal, same-state observation is idempotent, and an illegal transition
-// is refused.
 func TestIntakeOccurrenceLatchAndTransitions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -87,25 +72,20 @@ func TestIntakeOccurrenceLatchAndTransitions(t *testing.T) {
 		if err != nil || !allocated || first.Ordinal != 1 || first.State != domain.IntakeOccurrencePresent {
 			return errors.New("first allocation is not a present ordinal 1")
 		}
-		// A still-present label re-allocates to the same active occurrence.
 		same, allocated, err := tx.AllocateNextIntakeOccurrence(ctx, intakeRepo, intakeRepoID, intakeIssue, intakeLabel, intakeStoreTS)
 		if err != nil || allocated || same.Ordinal != 1 {
 			return errors.New("present label allocated a new ordinal")
 		}
-		// Idempotent same-state observation.
 		if _, err := tx.RecordIntakeObservation(ctx, intakeRepoID, intakeIssue, intakeLabel, 1, domain.IntakeOccurrencePresent, intakeStoreTS); err != nil {
 			return err
 		}
-		// Observe the label gone.
 		absent, err := tx.RecordIntakeObservation(ctx, intakeRepoID, intakeIssue, intakeLabel, 1, domain.IntakeOccurrenceAbsent, intakeStoreTS)
 		if err != nil || absent.State != domain.IntakeOccurrenceAbsent {
 			return errors.New("observation to absent failed")
 		}
-		// An absent occurrence never returns to present in place.
 		if _, err := tx.RecordIntakeObservation(ctx, intakeRepoID, intakeIssue, intakeLabel, 1, domain.IntakeOccurrencePresent, intakeStoreTS); !errors.Is(err, store.ErrImmutableConflict) {
 			return errors.New("absent -> present was not refused")
 		}
-		// Label reappears: the next ordinal is allocated.
 		next, allocated, err := tx.AllocateNextIntakeOccurrence(ctx, intakeRepo, intakeRepoID, intakeIssue, intakeLabel, intakeStoreTS)
 		if err != nil || !allocated || next.Ordinal != 2 || next.State != domain.IntakeOccurrencePresent {
 			return errors.New("reappearing label did not allocate ordinal 2")
@@ -117,11 +97,6 @@ func TestIntakeOccurrenceLatchAndTransitions(t *testing.T) {
 	}
 }
 
-// mintAndAllocateIntakeProposal mints the occurrence's work-unit declaration
-// (the admission-transaction step that lets the proposal's subject handle
-// resolve) and allocates the proposal instance under the occurrence's derived
-// key, returning the instance id the label admission binds. policy/proposal must
-// already be seeded via putIntakeProposalPolicy.
 func mintAndAllocateIntakeProposal(
 	t *testing.T, ctx context.Context, tx *store.WriteTx,
 	occurrence domain.IntakeOccurrence, proposal domain.EffectProposal,
@@ -138,9 +113,6 @@ func mintAndAllocateIntakeProposal(
 	return instance.ID
 }
 
-// TestIntakeAdmissionBindingAndReGate proves the minted admission binding
-// round-trips through the returned-object re-gate, converges on replay, and
-// carries the issue_subject source minted from the occurrence.
 func TestIntakeAdmissionBindingAndReGate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -157,7 +129,6 @@ func TestIntakeAdmissionBindingAndReGate(t *testing.T) {
 		if _, err := tx.BindIntakeAdmission(ctx, intakeRepoID, intakeIssue, intakeLabel, 1, instanceID, intakePolicyArtifactID); err != nil {
 			return err
 		}
-		// Replay converges.
 		if _, err := tx.BindIntakeAdmission(ctx, intakeRepoID, intakeIssue, intakeLabel, 1, instanceID, intakePolicyArtifactID); err != nil {
 			return errors.New("admission replay did not converge")
 		}
@@ -167,8 +138,6 @@ func TestIntakeAdmissionBindingAndReGate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The bound occurrence reconstructs through the re-gate with the minted
-	// subject naming its own issue.
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		got, err := tx.GetIntakeOccurrence(ctx, intakeRepoID, intakeIssue, intakeLabel, 1)
 		if err != nil {
@@ -190,10 +159,6 @@ func TestIntakeAdmissionBindingAndReGate(t *testing.T) {
 	}
 }
 
-// TestIntakeAdmissionRejectsForeignProposal proves the write re-gate refuses a
-// binding whose proposal instance is real but was admitted under a different
-// occurrence's key, failing atomically at the write instead of committing a row
-// that every later read would reject as durably unreadable.
 func TestIntakeAdmissionRejectsForeignProposal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -208,9 +173,6 @@ func TestIntakeAdmissionRejectsForeignProposal(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// A real proposal exists under the occurrence's own key (so the
-		// admission_key FK passes), but the binding points its instance id at a
-		// foreign proposal admitted under a different occurrence's key.
 		if _, _, err := tx.AllocateProposalInstance(ctx, occurrence.ProposalAdmissionKey(), "batch-1", proposal, intakeStoreTS); err != nil {
 			return err
 		}
@@ -230,19 +192,12 @@ func TestIntakeAdmissionRejectsForeignProposal(t *testing.T) {
 	}
 }
 
-// TestIntakeAdmissionAuthenticatesPolicyArtifact proves BindIntakeAdmission
-// authenticates the one named specification input it cannot derive — the policy
-// artifact — rejecting a missing artifact and one whose digest is not the run's
-// resolved policy. The subject's identity fields are minted, not accepted, so
-// there is no forged work unit or digest for a caller to smuggle.
 func TestIntakeAdmissionAuthenticatesPolicyArtifact(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name             string
-		want             error
-		policyArtifactID domain.ArtifactID
-		// seedWrongArtifact records, under policyArtifactID, a policy artifact
-		// whose digest is not the run's, so the derivation rejects it.
+		name              string
+		want              error
+		policyArtifactID  domain.ArtifactID
 		seedWrongArtifact bool
 	}{
 		{"missing policy artifact", store.ErrNotFound, "art-missing", false},
@@ -289,10 +244,6 @@ func TestIntakeAdmissionAuthenticatesPolicyArtifact(t *testing.T) {
 	}
 }
 
-// TestIntakeRefusalRequiresAdmission proves a refusal cannot be stamped on an
-// occurrence that has admitted no proposal: the refusal semantics ("left as an
-// ordinary proposal") presuppose one, and reconciliation must not consume a
-// refusal for a nonexistent admission.
 func TestIntakeRefusalRequiresAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -313,10 +264,6 @@ func TestIntakeRefusalRequiresAdmission(t *testing.T) {
 	}
 }
 
-// bindAdmittedOccurrence seeds an ordinal-1 occurrence with a bound admission
-// and its proposal attention item, and returns the proposal instance id. When
-// decided, the item carries a first-decision stamp (still open, but no longer
-// withdrawable), modelling a started or declined card.
 func bindAdmittedOccurrence(
 	t *testing.T, ctx context.Context, tx *store.WriteTx,
 	policy domain.ResolvedPolicy, proposal domain.EffectProposal, decided bool,
@@ -368,10 +315,6 @@ func bindAdmittedOccurrence(
 	return instance.ID
 }
 
-// TestAuthenticateStartDecision proves the launch trigger's authority is the
-// decision ledger bound to the admitted digest, not a decoded item status: no
-// decision (or a foreign digest) does not authenticate, and only a genuine,
-// digest-bound start decision does.
 func TestAuthenticateStartDecision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -419,11 +362,6 @@ func TestAuthenticateStartDecision(t *testing.T) {
 	}
 }
 
-// TestIntakeSupersedeRecordsOnlyOpenProposal proves supersession records its
-// fact only when a genuinely open proposal is withdrawn. An open card is
-// superseded and recorded; an already-decided card (DecidedAt stamped) is left
-// untouched and no supersession is recorded, though the occurrence still leaves
-// present.
 func TestIntakeSupersedeRecordsOnlyOpenProposal(t *testing.T) {
 	t.Parallel()
 	run := func(t *testing.T, decided bool, wantRecorded bool) {
@@ -467,10 +405,6 @@ func TestIntakeSupersedeRecordsOnlyOpenProposal(t *testing.T) {
 	})
 }
 
-// TestIntakeSupersedeReasonMatchesState proves a supersession reason must name
-// the departure it produced: label removal leaves the occurrence absent, issue
-// closure leaves it closed. A mismatched pair is refused before the item is
-// touched, so audit and reconciliation always read a consistent reason/state.
 func TestIntakeSupersedeReasonMatchesState(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -502,11 +436,6 @@ func TestIntakeSupersedeReasonMatchesState(t *testing.T) {
 	}
 }
 
-// TestIntakeObservationOpenProposalMustSupersede proves a bare observation
-// cannot move an occurrence with an open admitted proposal off present: that
-// departure must route through SupersedeIntakeProposal so a later reappearance
-// cannot allocate a second live proposal. A decided proposal may be observed
-// away freely, since it is terminal.
 func TestIntakeObservationOpenProposalMustSupersede(t *testing.T) {
 	t.Parallel()
 	run := func(t *testing.T, decided bool, wantRefused bool) {
@@ -540,9 +469,6 @@ func TestIntakeObservationOpenProposalMustSupersede(t *testing.T) {
 	})
 }
 
-// TestIntakeRefusalRequiresOpenProposal proves a fresh refusal holds only while
-// the proposal item is still open and undecided: a delayed gate call after a
-// decision must not stamp a false "left as an ordinary proposal" record.
 func TestIntakeRefusalRequiresOpenProposal(t *testing.T) {
 	t.Parallel()
 	t.Run("open proposal accepts the refusal", func(t *testing.T) {
@@ -584,10 +510,6 @@ func TestIntakeRefusalRequiresOpenProposal(t *testing.T) {
 	})
 }
 
-// TestIntakeLatchAllowsReallocationAfterSupersession proves the latch releases
-// the next ordinal once an admitted occurrence has genuinely ended: after a
-// supersession withdraws the open card, a reappearing label allocates ordinal 2
-// (the item-consistency re-gate passes for a withdrawn card).
 func TestIntakeLatchAllowsReallocationAfterSupersession(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -614,10 +536,6 @@ func TestIntakeLatchAllowsReallocationAfterSupersession(t *testing.T) {
 	}
 }
 
-// TestIntakeTransitionRestampsRecordedAt proves a real state transition updates
-// RecordedAt to the transition instant, for both a bare observation and a
-// supersession, so the current-state record reports when it reached its state
-// rather than when it was allocated.
 func TestIntakeTransitionRestampsRecordedAt(t *testing.T) {
 	t.Parallel()
 	later := intakeStoreTS.Add(3 * time.Hour)
@@ -666,11 +584,6 @@ func TestIntakeTransitionRestampsRecordedAt(t *testing.T) {
 	})
 }
 
-// TestIntakeAdmissionRefusesForeignIssueDeclaration proves the mint cannot
-// rebind a run whose work-unit declaration already exists bound to a different
-// issue: MintIntakeDeclaration mints for the occurrence's own issue, and the
-// write-once declaration store refuses a conflicting one, so an occurrence can
-// never be admitted onto a work unit declared for another issue.
 func TestIntakeAdmissionRefusesForeignIssueDeclaration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -678,7 +591,6 @@ func TestIntakeAdmissionRefusesForeignIssueDeclaration(t *testing.T) {
 	policy, _, _ := proposalFixture(t)
 	err := st.Write(ctx, func(tx *store.WriteTx) error {
 		putIntakeProposalPolicy(t, ctx, tx, policy)
-		// A declaration for this run already exists, bound to a foreign issue.
 		foreignIssue := intakeIssue + 1
 		declaration, err := domain.NewWorkUnitDeclaration(domain.WorkUnitDeclarationInput{
 			CompletionCriterion: domain.CompletionBoundPRMerged,
@@ -705,12 +617,6 @@ func TestIntakeAdmissionRefusesForeignIssueDeclaration(t *testing.T) {
 	}
 }
 
-// TestIntakeDeclarationReplayConverges proves a crash-recovery replay of the
-// mint converges rather than conflicting on the declaration instant. The
-// declaration's DeclaredAt is the occurrence's own RecordedAt, not a caller
-// clock, so a replay (here a second mint) reconstructs the byte-identical
-// declaration and the write-once store accepts it instead of returning
-// ErrImmutableConflict on a drifted timestamp.
 func TestIntakeDeclarationReplayConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -725,8 +631,6 @@ func TestIntakeDeclarationReplayConverges(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// The replay arrives on a later wall-clock, modelling crash recovery. The
-		// mint takes no clock, so it must still converge.
 		second, err := tx.MintIntakeDeclaration(ctx, intakeRepoID, intakeIssue, intakeLabel, 1, policy.RunID)
 		if err != nil {
 			return fmt.Errorf("mint replay did not converge: %w", err)
@@ -741,10 +645,6 @@ func TestIntakeDeclarationReplayConverges(t *testing.T) {
 	}
 }
 
-// TestIntakeMintRefusesCrossRepositoryProject proves the mint gate (#740) refuses
-// a run whose project belongs to another repository, closing the tie #720 could
-// only document as a caller assumption: an occurrence can never be admitted onto
-// a run for a different repository's project.
 func TestIntakeMintRefusesCrossRepositoryProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -760,7 +660,6 @@ func TestIntakeMintRefusesCrossRepositoryProject(t *testing.T) {
 		if err := tx.PutResolvedPolicy(ctx, policy); err != nil {
 			return err
 		}
-		// The run's project is registered against a different repository.
 		if err := tx.RegisterProject(ctx, mustProject(t, "project-cross", "other/repo", intakeRepoID+1)); err != nil {
 			return err
 		}
@@ -777,9 +676,6 @@ func TestIntakeMintRefusesCrossRepositoryProject(t *testing.T) {
 	}
 }
 
-// TestIntakeMintRefusesUnregisteredProject proves the mint gate fails closed on
-// an unregistered project: the GetProject ErrNotFound propagates, nothing
-// defaults open.
 func TestIntakeMintRefusesUnregisteredProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

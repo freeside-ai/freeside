@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// testReviewInputsRequest adds two operator files and their observed volume
-// to a review request, as the lifecycle would after proving the volume.
 func testReviewInputsRequest(cfg CodexReviewConfig, req CodexReviewSpec) CodexReviewSpec {
 	files, _ := testInputs("task/shot.png", "pixels", "task/docs/notes.md", "notes")
 	req.Inputs = files
@@ -264,8 +262,6 @@ func TestReviewInputPreparationFailuresNeverCreateReviewer(t *testing.T) {
 			rt.onCreateContainer = func(spec ContainerSpec) error {
 				switch spec.Name {
 				case names.reviewContainer:
-					// The pre-start re-observation runs against the created,
-					// unstarted reviewer; every earlier failure stops first.
 					if !strings.HasSuffix(failure, "_before_start") {
 						t.Fatal("reviewer reached after failed input preparation")
 					}
@@ -317,8 +313,6 @@ func TestReviewInputPreparationFailuresNeverCreateReviewer(t *testing.T) {
 					t.Errorf("container %q survived the failed launch", name)
 				}
 			}
-			// A replaced volume is no longer provably ward-owned, so cleanup
-			// leaves it rather than delete what might be someone else's.
 			_, survived := rt.vols[names.inputsVolume]
 			if survived != (failure == "replaced_before_start") {
 				t.Errorf("input volume survived the failed launch = %v", survived)
@@ -338,8 +332,6 @@ func TestReviewRecoveryReapsInterruptedInputPreparation(t *testing.T) {
 	lifecycle.cfg.InputBlobs = blobs
 	launchSpec.Inputs = files
 	names := codexReviewNames(launchSpec.RunID)
-	// Fail at the network, after the input volume is proven, with cleanup
-	// blocked: the process "dies" holding the whole input topology.
 	blocked := errors.New("simulated process loss before cleanup")
 	lost := false
 	rt.onCreateNetwork = func(string) error { lost = true; return blocked }
@@ -379,9 +371,6 @@ func TestReviewRecoveryReapsInterruptedInputPreparation(t *testing.T) {
 	if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("input stage survived recovery: %v", err)
 	}
-	// The restarted invocation retries the same launch and delivers the same
-	// files again from the blob store. Recovery reaped the workspace, which
-	// the source prepares again before it relaunches.
 	journal.workspaceBinding = workspace
 	rt.vols[launchSpec.WorkspaceVolume] = &workspaceVolume
 	launch, err := lifecycle.CodexReview(context.Background(), cfg, launchSpec)
@@ -474,9 +463,6 @@ func TestReviewIntentInputResourcesMustMatchTheirNames(t *testing.T) {
 	}
 }
 
-// TestReviewTeardownReapsTheInputVolume: a review's teardown deletes the
-// input volume its intent journals, and refuses, leaving the volume, when the
-// durable binding no longer names that volume.
 func TestReviewTeardownReapsTheInputVolume(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

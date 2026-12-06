@@ -356,9 +356,6 @@ func TestPutAttentionItemRejectsChangedCardFact(t *testing.T) {
 	}
 }
 
-// TestPutAttentionItemAuthenticatesInterpretationFailure pins the export
-// half of the execution_failure gate: the fact needs the invocation's export
-// record, and the admitted stage must map to the fact's stage.
 func TestPutAttentionItemAuthenticatesInterpretationFailure(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1001,8 +998,7 @@ func storeCardFactItems(t *testing.T) map[string]domain.AttentionItem {
 			Reason: "waiting for specification approval", RequestedDecision: []domain.Action{},
 			BlockedOn:    &domain.BlockedWait{Kind: domain.BlockedWaitSpecApproval, Since: at, ItemID: &itemID},
 			DisplayNames: runNames,
-			// The type is retired, so the fixture is the closed item history keeps.
-			ItemVersion: 1, InterruptionClass: domain.InterruptionPlannedGate, CreatedAt: &at, Status: domain.StatusSuperseded,
+			ItemVersion:  1, InterruptionClass: domain.InterruptionPlannedGate, CreatedAt: &at, Status: domain.StatusSuperseded,
 		},
 		"health_diagnostic": {
 			ID: "item-card-health", ProjectID: "proj-1",

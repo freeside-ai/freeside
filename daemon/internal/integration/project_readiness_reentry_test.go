@@ -11,19 +11,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// refuseNotReady is a readiness gate that refuses every project with
-// trust_profile failed.
 func refuseNotReady(_ context.Context, _ *store.ReadTx, project domain.ProjectID) error {
 	return &domain.ProjectNotReadyError{ProjectID: project, NotPassed: []domain.ProjectReadinessResult{{
 		Check: domain.ProjectReadinessTrustProfile, Status: domain.ProjectReadinessFailed, Detail: "no approved trust profile",
 	}}}
 }
 
-// TestReentryWaitsWhileProjectNotReady: no re-entry cycle starts for a
-// project that is not ready, and the refusal writes nothing, so the trigger
-// that was due is still due and starts the cycle once the project is ready.
-// Each helper treats a readiness refusal as a cycle not started and fails
-// on any other error.
 func TestReentryWaitsWhileProjectNotReady(t *testing.T) {
 	t.Parallel()
 	t.Run("hand-back", func(t *testing.T) {
@@ -81,11 +74,6 @@ func TestReentryWaitsWhileProjectNotReady(t *testing.T) {
 	})
 }
 
-// TestMovedReentryWaitsWhileProjectNotReady: a cycle whose head moved while
-// it ran starts the next cycle as it ends. While the project is not ready
-// that start is refused: the pass does not fail, nothing is written, and the
-// run is held under blocking_system_health. The first pass after the
-// project is ready supersedes the cycle's item and starts the next cycle.
 func TestMovedReentryWaitsWhileProjectNotReady(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -109,8 +97,6 @@ func TestMovedReentryWaitsWhileProjectNotReady(t *testing.T) {
 	p.scriptCleanReview(2, p.baseSHA, second)
 	var third string
 	p.transport.OnHeadFetch(func(call int) {
-		// The second fetch of the cycle is its check of the live head just
-		// before readiness.
 		if call == 2 {
 			third = p.pushToPullRequest(t, "LATER.md", "pushed during the cycle\n")
 			p.scriptCleanReview(3, p.baseSHA, third)

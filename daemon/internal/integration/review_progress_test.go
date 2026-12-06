@@ -57,8 +57,6 @@ func TestProductionReviewProgressSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertState(domain.ReviewRunning)
-	// Restart the workflow while its provider session remains alive. The
-	// fake's full reconstruction deliberately loses live sessions.
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 	assertState(domain.ReviewRunning)
 	for range 4 {

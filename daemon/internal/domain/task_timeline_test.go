@@ -58,15 +58,11 @@ func TestTaskEventDetailContract(t *testing.T) {
 			if err := event.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			// Each field belongs to exactly its declared union arms. Removing a
-			// required field or adding a forbidden one must reject the event.
 			for _, change := range []func(*TaskEvent){
 				func(e *TaskEvent) { e.CampaignID = toggled(e.CampaignID, CampaignID("campaign-1")) },
 				func(e *TaskEvent) { e.RunID = toggled(e.RunID, RunID("impl-1")) },
 				func(e *TaskEvent) { e.ApprovedSpecDigest = toggled(e.ApprovedSpecDigest, Digest("sha256:spec")) },
 				func(e *TaskEvent) { e.SpecificationRunID = toggled(e.SpecificationRunID, RunID("spec-1")) },
-				// The pull request toggles as a pair so the kind rule, not the
-				// pairing rule, is what rejects it; the next two break the pair.
 				func(e *TaskEvent) { e.PRNumber, e.PRReference = toggled(e.PRNumber, 42), toggled(e.PRReference, pr) },
 				func(e *TaskEvent) { e.PRNumber = toggled(e.PRNumber, 42) },
 				func(e *TaskEvent) { e.PRReference = toggled(e.PRReference, pr) },
@@ -95,7 +91,6 @@ func TestTaskEventDetailContract(t *testing.T) {
 			t.Errorf("invalid event %+v accepted", invalid)
 		}
 	}
-	// The reference must be a valid coordinate naming the event's own number.
 	for name, ref := range map[string]PRReference{
 		"another number": {Repo: "owner/repo", Number: 43},
 		"bare repo":      {Repo: "repo", Number: 42},
@@ -106,8 +101,6 @@ func TestTaskEventDetailContract(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// Every external review detail is required, and the login is the
-	// forge's: one a trust profile could not list is not one.
 	for name, change := range map[string]func(*TaskEventExternalReview){
 		"no item":           func(x *TaskEventExternalReview) { x.ItemID = "" },
 		"no finding":        func(x *TaskEventExternalReview) { x.FindingID = "" },
@@ -123,15 +116,10 @@ func TestTaskEventDetailContract(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// A line detail is the line version's own shape: an operator line has no
-	// provenance, a router line has one that validates, and only a later
-	// version names the agent it superseded.
 	operator := TaskEventTaskLine{
 		LineID: line.LineID, Role: RoleReviewer, Agent: ptr("codex"), Version: 2,
 		Source: TaskLineSourceSubmitTask, SupersededAgent: ptr("claude-a"),
 	}
-	// A cleared version names no agent, and the version after it supersedes
-	// none.
 	cleared := TaskEventTaskLine{
 		LineID: line.LineID, Role: RoleReviewer, Version: 3,
 		Source: TaskLineSourceCLILineChange, SupersededAgent: ptr("codex"),
@@ -140,8 +128,6 @@ func TestTaskEventDetailContract(t *testing.T) {
 		LineID: line.LineID, Role: RoleReviewer, Agent: ptr("codex"), Version: 4,
 		Source: TaskLineSourceCLILineChange,
 	}
-	// A v2 version carries its selection and no name, and supersedes the
-	// previous version in that version's own encoding (#2598).
 	selection := TaskLineSelection{EnrollmentID: "claude-a/claude_code", ModelID: "claude-opus-4-5", Effort: "high"}
 	previous := TaskLineSelection{EnrollmentID: "enrollment-b/codex_cli", ModelID: "gpt-5.1-codex", Effort: "medium"}
 	overSelection := TaskEventTaskLine{
@@ -207,9 +193,6 @@ func TestTaskEventDetailContract(t *testing.T) {
 	}
 }
 
-// A triage detail holds to the record's own rules: a tier exactly when the
-// triager answered, an escalated bit that follows from the outcome and tier,
-// and a bounded, non-blank UTF-8 reason.
 func TestTaskEventTriageDetail(t *testing.T) {
 	at := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 	for name, detail := range map[string]TaskEventTriage{
@@ -242,7 +225,6 @@ func TestTaskEventTriageDetail(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// The event is task-scoped: it names no run.
 	detail := TaskEventTriage{Outcome: TriageOutcomeNoTriagerLine, Escalated: true}
 	run := RunID("spec-1")
 	if err := (TaskEvent{Kind: TaskEventSpecifierTriaged, RecordedAt: at, RunID: &run, Triage: &detail}).Validate(); !errors.Is(err, ErrTaskEventDetailMismatch) {

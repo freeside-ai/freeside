@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// seedHealthItem adds an open system_health item offering stop_unattended
-// (the waived-posture shape once #319 lets the engine offer it).
 func seedHealthItem(t *testing.T, f fixture, id domain.ItemID) domain.AttentionItem {
 	t.Helper()
 	posture := domain.HealthPostureBlocking
@@ -36,8 +34,6 @@ func seedHealthItem(t *testing.T, f fixture, id domain.ItemID) domain.AttentionI
 	return item
 }
 
-// commandOn builds a ClientCommand against an arbitrary seeded item (the
-// shared fixture helper binds the fixture's own item).
 func commandOn(item domain.AttentionItem, commandID string, action domain.Action) signet.ClientCommand {
 	return signet.ClientCommand{
 		CommandID: commandID, DeviceID: "device-1", ExpectedEntityVersion: 1,
@@ -79,10 +75,6 @@ func openHealthItems(t *testing.T, s *store.Store) []domain.AttentionItem {
 	return items
 }
 
-// TestSubmitStopUnattended is #319's accepting transaction: one Write
-// commits the command record, the resolved item, the durable stopped
-// transition bound to the command, and the resume-offering notice; an
-// idempotent replay converges with no second effect.
 func TestSubmitStopUnattended(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -140,8 +132,6 @@ func TestSubmitStopUnattended(t *testing.T) {
 		t.Errorf("stopped notice posture = %v, want blocking", notice.Posture)
 	}
 
-	// A retried command converges on the original result: no new revision,
-	// no second transition or notice.
 	replay, err := f.service.Submit(ctx, commandOn(health, "cmd-stop", domain.ActionStopUnattended))
 	if err != nil {
 		t.Fatalf("replay: %v", err)
@@ -154,10 +144,6 @@ func TestSubmitStopUnattended(t *testing.T) {
 	}
 }
 
-// TestSubmitSecondStopConverges: a second stop decided on another open health
-// item records its own transition (a real operator decision) but converges on
-// the existing resume-offering notice instead of accumulating a duplicate
-// that would still block after a resume.
 func TestSubmitSecondStopConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -181,9 +167,6 @@ func TestSubmitSecondStopConverges(t *testing.T) {
 	}
 }
 
-// TestSubmitResumeUnattended is the explicit operator resume: accepting
-// resume_unattended on the stopped notice appends the resumed transition and
-// resolves the notice atomically, leaving no open resume-offering item.
 func TestSubmitResumeUnattended(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -212,9 +195,6 @@ func TestSubmitResumeUnattended(t *testing.T) {
 		t.Errorf("open system_health items after resume = %+v, want none", got)
 	}
 
-	// The stop/resume cycle can repeat: a later stop raises a fresh notice
-	// under its own command-derived identity (statuses are terminal, so the
-	// resolved notice's id cannot be reused).
 	remaining := seedHealthItem(t, f, "health-2")
 	if _, err := f.service.Submit(ctx, commandOn(remaining, "cmd-stop-2", domain.ActionStopUnattended)); err != nil {
 		t.Fatalf("second cycle stop: %v", err)
@@ -228,9 +208,6 @@ func TestSubmitResumeUnattended(t *testing.T) {
 	}
 }
 
-// TestSubmitStopRejectsRevokedDevice: the operating-state transactions ride
-// the same accepting transaction as every command, so the active-device gate
-// (§5.14 test 15) covers them; this pins it for the new outcome kinds.
 func TestSubmitStopRejectsRevokedDevice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

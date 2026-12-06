@@ -16,9 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// The comment ledger reuses the filing ledger's test op shape; these ops
-// write the comment ledger.
-
 func commentOpen(ctx context.Context, tx *store.InternalTx, id domain.ProposalInstanceID) error {
 	_, err := tx.OpenIssueCommentIntent(ctx, id, ledgerAt)
 	return err
@@ -91,9 +88,6 @@ func postedComment(
 	})
 }
 
-// commentLedgerFixture is one store holding two approved comments on issue
-// 41 of repository 123, from two admissions of one proposal, neither with an
-// intent yet, and the comment proposal itself for further cards.
 type commentLedgerFixture struct {
 	ledgerFixture
 	proposal domain.EffectProposal
@@ -120,9 +114,6 @@ func seedCommentLedger(t *testing.T, ctx context.Context) commentLedgerFixture {
 	}
 }
 
-// tamperComment is ledgerFixture.tamper for the comment ledger's tables: it
-// drops their seven triggers, then requires each statement to change exactly
-// one row.
 func (l *commentLedgerFixture) tamperComment(t *testing.T, statements ...string) {
 	t.Helper()
 	l.raw(t, func(raw *sql.DB) {
@@ -163,9 +154,6 @@ func (l *commentLedgerFixture) tamperComment(t *testing.T, statements ...string)
 	})
 }
 
-// TestIssueCommentIntentOnePerIssue: an issue holds one outstanding intent,
-// the target comes from the proposal, and a terminal outcome frees the issue
-// for the next.
 func TestIssueCommentIntentOnePerIssue(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -178,7 +166,6 @@ func TestIssueCommentIntentOnePerIssue(t *testing.T) {
 	if intent.RepositoryID != 123 || intent.IssueNumber != 41 || intent.PreDispatch != nil || len(intent.Attempts) != 0 {
 		t.Fatalf("opened intent = %+v", intent)
 	}
-	// A repeat open returns the intent unchanged.
 	mustLedger(t, ctx, l.st, l.first.ID, commentOpen)
 	if err := tryLedger(ctx, l.st, l.second.ID, commentOpen); !errors.Is(err, domain.ErrIssueCommentIssueBusy) {
 		t.Fatalf("second outstanding intent on the issue = %v, want ErrIssueCommentIssueBusy", err)
@@ -188,8 +175,6 @@ func TestIssueCommentIntentOnePerIssue(t *testing.T) {
 	mustLedger(t, ctx, l.st, l.second.ID, commentOpen)
 }
 
-// TestIssueCommentIntentOpenRequiresApprovedComment: an undecided or
-// declined comment, and a filing, open no comment intent.
 func TestIssueCommentIntentOpenRequiresApprovedComment(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -209,10 +194,6 @@ func TestIssueCommentIntentOpenRequiresApprovedComment(t *testing.T) {
 	}
 }
 
-// TestIssueCommentLedgerSuccessAndAdoption walks the two ledgered outcomes:
-// a success names its comment; an adoption after an unproven attempt takes a
-// comment outside the pre-dispatch set, never one in it or one another
-// instance ledgered, and never on an issue that holds an ambiguous outcome.
 func TestIssueCommentLedgerSuccessAndAdoption(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -257,8 +238,6 @@ func TestIssueCommentLedgerSuccessAndAdoption(t *testing.T) {
 	}
 }
 
-// commentStartAgain starts another attempt, which the evidence rule refuses
-// after an unproven one.
 func commentStartAgain(ctx context.Context, tx *store.InternalTx, id domain.ProposalInstanceID) error {
 	_, err := tx.StartIssueCommentAttempt(ctx, id, ledgerAt.Add(5*time.Minute))
 	return err
@@ -273,8 +252,6 @@ func (l *commentLedgerFixture) approve(t *testing.T, ctx context.Context, event 
 	return instance
 }
 
-// TestIssueCommentLedgerIDIsLedgeredOnce: a comment ID another instance
-// already ledgered is refused, by success and by adoption.
 func TestIssueCommentLedgerIDIsLedgeredOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -290,9 +267,6 @@ func TestIssueCommentLedgerIDIsLedgeredOnce(t *testing.T) {
 	}
 }
 
-// TestIssueCommentLedgerRowsAreAppendOnly: the schema's triggers refuse a
-// posted row's update or delete and a recorded intent fact's change, whatever
-// writes them.
 func TestIssueCommentLedgerRowsAreAppendOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -316,8 +290,6 @@ func TestIssueCommentLedgerRowsAreAppendOnly(t *testing.T) {
 	})
 }
 
-// TestIssueCommentReconstructionFailsClosed: a row changed past the triggers
-// is an error on read, never an absent or different answer.
 func TestIssueCommentReconstructionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -378,9 +350,6 @@ func TestIssueCommentReconstructionFailsClosed(t *testing.T) {
 	}
 }
 
-// TestIssueCommentLedgerSurvivesPlaintextRestore pins that a restore
-// round-trips all three tables through their delete guards and reinstates
-// the guards before it commits.
 func TestIssueCommentLedgerSurvivesPlaintextRestore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -433,8 +402,6 @@ func TestIssueCommentLedgerSurvivesPlaintextRestore(t *testing.T) {
 	})
 }
 
-// TestPostedIssueCommentRowGolden pins the stored posted-comment body, the
-// one comment ledger representation that is canonical JSON.
 func TestPostedIssueCommentRowGolden(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -444,15 +411,11 @@ func TestPostedIssueCommentRowGolden(t *testing.T) {
 	if err != nil || posted == nil {
 		t.Fatalf("posted comment = %+v, %v", posted, err)
 	}
-	// The instance id is random per admission; the golden pins the shape.
 	fixed := *posted
 	fixed.InstanceID = "proposal-fixed"
 	golden.Assert(t, "posted_issue_comment", marshalIndent(t, fixed))
 }
 
-// TestRunPostsMayHaveCreatedCountsFilingsAndComments: the per-run cap reads
-// one count over the run's filings and comments, each counted once it may
-// have created something, and never the intent asking.
 func TestRunPostsMayHaveCreatedCountsFilingsAndComments(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -472,18 +435,15 @@ func TestRunPostsMayHaveCreatedCountsFilingsAndComments(t *testing.T) {
 	if got := count(nobody); got != 0 {
 		t.Fatalf("count with no intents = %d, want 0", got)
 	}
-	// A dispatched comment counts for every other intent, not for itself.
 	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt)
 	if got, self := count(nobody), count(l.first.ID); got != 1 || self != 0 {
 		t.Fatalf("after a dispatched comment: count = %d, own = %d, want 1 and 0", got, self)
 	}
-	// A filing GitHub definitely rejected created nothing.
 	mustLedger(t, ctx, l.st, filing.ID, ledgerOpen, ledgerSet(), ledgerAttempt, ledgerDefinite,
 		ledgerRefuse(domain.FollowUpFilingRefusalDefiniteRejection))
 	if got := count(nobody); got != 1 {
 		t.Fatalf("after a rejected filing: count = %d, want 1", got)
 	}
-	// A ledgered comment and an ambiguous one both count.
 	mustLedger(t, ctx, l.st, l.first.ID, commentSuccess(900))
 	mustLedger(t, ctx, l.st, l.second.ID, commentOpen, commentSet(), commentAttempt, commentUnproven, commentAmbiguous)
 	if got, self := count(nobody), count(l.second.ID); got != 2 || self != 1 {

@@ -11,7 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 )
 
-// alternateAgentItem is an implementation quota failure offering offers.
 func alternateAgentItem(t *testing.T, offers ...domain.AlternateAgentOffer) domain.AttentionItem {
 	t.Helper()
 	runID := domain.RunID("run-alternate-agent")
@@ -39,8 +38,6 @@ func alternateAgentItem(t *testing.T, offers ...domain.AlternateAgentOffer) doma
 	return item
 }
 
-// enrollmentOffer is an offer of enrollment under the catalog fixture
-// tree's implementer lineup model.
 func enrollmentOffer(enrollment domain.ClientEnrollmentID) domain.AlternateAgentOffer {
 	return domain.AlternateAgentOffer{
 		Enrollment: enrollment, Pool: domain.UsagePoolID("identity:" + strings.TrimSuffix(string(enrollment), "/claude_code")),
@@ -74,7 +71,6 @@ func TestAlternateAgentRetryAcceptsOnlyAnOfferedEnrollment(t *testing.T) {
 	if err := validateAlternateAgentRetryDecision(unoffered, item); !errors.Is(err, ErrAlternateAgentNotOffered) {
 		t.Fatalf("unoffered enrollment error = %v", err)
 	}
-	// A v1 card offers agents, which no choice of an enrollment names.
 	v1 := alternateAgentItem(t, domain.AlternateAgentOffer{
 		Agent: "claude-a", Pool: "identity:anthropic-a", Harness: domain.HarnessClientClaudeCode,
 		Model: "claude-opus-5-5", Qualification: domain.AlternateAgentDifferentPool,
@@ -92,10 +88,6 @@ func TestAlternateAgentRetryAcceptsOnlyAnOfferedEnrollment(t *testing.T) {
 	}
 }
 
-// TestAlternateAgentDecisionPayloadCarriesOnlyTheChoice: the decision's
-// durable message is its choice's canonical message, a null model or effort
-// left to the lineup, and every other content, a missing choice, or an
-// invalid value is refused naming the field and never the text.
 func TestAlternateAgentDecisionPayloadCarriesOnlyTheChoice(t *testing.T) {
 	t.Parallel()
 	model, effort := "claude-opus-5-5", "high"
@@ -149,9 +141,6 @@ func TestAlternateAgentDecisionPayloadCarriesOnlyTheChoice(t *testing.T) {
 	}
 }
 
-// TestAlternateAgentOffersRenderAsEnrollments: the wire carries every
-// enrollment offer and drops a set recorded before #2735, which names tree
-// agents, with the retry action.
 func TestAlternateAgentOffersRenderAsEnrollments(t *testing.T) {
 	t.Parallel()
 	a, b := enrollmentOffer("anthropic-a/claude_code"), enrollmentOffer("anthropic-b/claude_code")

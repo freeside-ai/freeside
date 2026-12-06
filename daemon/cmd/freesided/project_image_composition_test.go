@@ -28,8 +28,6 @@ func compositionManifestSHA256(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// compositionCommit applies changes to the fixture checkout (an empty value
-// removes the path) and returns the new commit.
 func compositionCommit(t *testing.T, root string, changes map[string]string) string {
 	t.Helper()
 	for path, content := range changes {
@@ -52,9 +50,6 @@ func compositionCommit(t *testing.T, root string, changes map[string]string) str
 	return authorPreflightGit(t, root, "rev-parse", "HEAD")
 }
 
-// compositionImageFixture is a managed checkout with one build commit, the
-// image a build there records, and the legacy record an earlier binary would
-// have written for the same commit.
 type compositionImageFixture struct {
 	root        string
 	buildCommit string
@@ -93,9 +88,6 @@ func newCompositionImageFixture(t *testing.T) compositionImageFixture {
 	}
 }
 
-// rebuild records another image of the fixture's repository built at commit,
-// whose environment holds lock as its package-lock.json: what image upkeep
-// records for a base the fixture image no longer serves.
 func (f compositionImageFixture) rebuild(t *testing.T, commit, lock string, digit string) domain.ProjectImage {
 	t.Helper()
 	image, err := domain.NewProjectImage(domain.ProjectImageInput{
@@ -115,8 +107,6 @@ func (f compositionImageFixture) rebuild(t *testing.T, commit, lock string, digi
 	return image
 }
 
-// config is preflight's configuration with seed as -agent-image at base,
-// reading the base from the fixture checkout.
 func (f compositionImageFixture) config(seed domain.ProjectImage, base string) preflightConfig {
 	return preflightConfig{
 		AgentImage: string(seed.ImageRef), Repo: f.image.Repository,
@@ -125,9 +115,6 @@ func (f compositionImageFixture) config(seed domain.ProjectImage, base string) p
 	}
 }
 
-// recorded is what preflight's database inspection reads: seed as the
-// -agent-image record, pointer as the admitted image when non-nil, and
-// images as the repository's records in record order.
 func recorded(seed domain.ProjectImage, pointer *domain.ProjectImage, images ...domain.ProjectImage) databaseInspection {
 	database := databaseInspection{ProjectImage: seed, ProjectImageFound: true, ProjectImages: images}
 	if pointer != nil {
@@ -136,10 +123,6 @@ func recorded(seed domain.ProjectImage, pointer *domain.ProjectImage, images ...
 	return database
 }
 
-// Preflight selects the writer image the daemon's start selects: an image
-// may serve a base other than its build commit only when every recorded
-// environment input is unchanged there, and a base no image serves reports
-// the pointed-to image and a hold rather than a refusal.
 func TestSelectPreflightWriterImage(t *testing.T) {
 	t.Parallel()
 	fixture := newCompositionImageFixture(t)
@@ -157,7 +140,6 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 			t.Fatalf("selected %s (serves %t), want %s serving", image.ImageRef, ok, want.ImageRef)
 		}
 	}
-	// A hold probes the pointed-to image, the one ward starts on.
 	holds := func(t *testing.T, database databaseInspection, cfg preflightConfig, pointed domain.ProjectImage) {
 		t.Helper()
 		if image, ok := selectAt(t, database, cfg); ok || image.ID != pointed.ID {
@@ -166,10 +148,6 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 	}
 	seedOnly := recorded(fixture.image, nil, fixture.image)
 
-	// The build commit needs no base tree: a checkout that cannot be read
-	// must not be read, so the common start stays free of a fetch. The
-	// legacy record and its environment-free seed hold even there, as
-	// selection refuses an image with no recorded environment.
 	t.Run("build commit", func(t *testing.T) {
 		t.Parallel()
 		cfg := fixture.config(fixture.image, fixture.buildCommit)
@@ -184,8 +162,6 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 		"src/index.js": "export const changed = true;\n", "README.md": "docs\n",
 	})
 	serves(t, seedOnly, fixture.config(fixture.image, sourceOnly), fixture.image)
-	// A repository onboarded with a recipe supplied outside its tree holds
-	// none at any commit; that contradicts nothing the image baked.
 	undeclared := compositionCommit(t, fixture.root, map[string]string{verify.DefaultRecipePath: ""})
 	serves(t, seedOnly, fixture.config(fixture.image, undeclared), fixture.image)
 	compositionCommit(t, fixture.root, map[string]string{verify.DefaultRecipePath: compositionRecipe})
@@ -205,8 +181,6 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 	}
 	holds(t, recorded(anotherBuilder, nil, anotherBuilder), fixture.config(anotherBuilder, sourceOnly), anotherBuilder)
 
-	// Each drift is one commit on top of the source-only base, reverted
-	// afterwards, so every hold is caused by exactly the named input.
 	for _, drift := range []struct {
 		name    string
 		changes map[string]string
@@ -244,10 +218,6 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 		serves(t, seedOnly, fixture.config(fixture.image, restored), fixture.image)
 	}
 
-	// A rebuilt image recorded for a drifted lockfile serves it, whether the
-	// pointer still names the seed or has moved to the rebuilt image; and a
-	// pointer that moved on still lets the seed serve the older base it
-	// matches, in record order.
 	const driftedLock = `{"lockfileVersion":2}`
 	drifted := compositionCommit(t, fixture.root, map[string]string{"package-lock.json": driftedLock})
 	rebuilt := fixture.rebuild(t, drifted, driftedLock, "e")
@@ -257,18 +227,13 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 		fixture.config(fixture.image, drifted), rebuilt)
 	serves(t, recorded(fixture.image, &rebuilt, fixture.image, rebuilt),
 		fixture.config(fixture.image, sourceOnly), fixture.image)
-	// With no pointer recorded, the seed stands in for it: the rebuilt image
-	// still serves the drifted base through record order.
 	serves(t, recorded(fixture.image, nil, fixture.image, rebuilt),
 		fixture.config(fixture.image, drifted), rebuilt)
-	// A pointer that names another image holds on that image, not the seed.
 	holds(t, recorded(fixture.image, &rebuilt, fixture.image, rebuilt),
 		fixture.config(fixture.image, compositionCommit(t, fixture.root, map[string]string{
 			"package.json": `{"scripts":{"build":"tsc"}}`,
 		})), rebuilt)
 
-	// A base the checkout cannot read fails, as it fails the daemon's start,
-	// and is not a verdict on any image.
 	_, _, err = selectPreflightWriterImage(t.Context(), seedOnly, fixture.config(fixture.image, strings.Repeat("f", 40)))
 	if !errors.Is(err, exec.ErrInputUnavailable) || errors.Is(err, projectimage.ErrComposition) {
 		t.Fatalf("unknown base = %v, want exec.ErrInputUnavailable and no composition refusal", err)
@@ -311,9 +276,6 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 			t.Fatalf("%s = %v, want %v", name, err, tc.want)
 		}
 	}
-	// The recipe check applies to the probed image, not the seed: a pointer
-	// recorded under another recipe fails although the seed's recipe is
-	// approved.
 	anotherRecipe, err := domain.NewProjectImage(domain.ProjectImageInput{
 		Repository: rebuilt.Repository, RepositoryID: rebuilt.RepositoryID, CommitSHA: rebuilt.CommitSHA,
 		RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("d", 64)),
@@ -330,8 +292,6 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 	}
 }
 
-// Startup has no checkout, so it observes the base from an exact-base fetch:
-// a repository with the commit's objects and an empty worktree.
 func TestObserveCompositionBaseInputs(t *testing.T) {
 	t.Parallel()
 	fixture := newCompositionImageFixture(t)

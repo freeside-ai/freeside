@@ -20,8 +20,6 @@ type reviewGuideRepo struct {
 	dir, baseSHA, headSHA string
 }
 
-// newReviewGuideRepo builds a base commit and a head commit whose files cover
-// each way an excerpt resolves.
 func newReviewGuideRepo(t *testing.T) reviewGuideRepo {
 	t.Helper()
 	repo := t.TempDir()
@@ -81,8 +79,6 @@ func reviewGuideBody(t *testing.T, stops ...map[string]any) []byte {
 	return body
 }
 
-// reviewGuideClaimFor stores body and returns the claim the importer leaves
-// for it: head-bound to headSHA from the producer.
 func reviewGuideClaimFor(
 	t *testing.T, artifacts *findingAdjudicationArtifactStore, body []byte, headSHA string,
 ) domain.AgentClaim {
@@ -293,9 +289,6 @@ func TestReviewGuideMatchesImportRechecksTheStoredGuide(t *testing.T) {
 	}
 }
 
-// TestReentryViewCarriesNoReviewGuide pins that an in-place re-entry, which
-// exports nothing, presents no guide: the guide belongs to the head its
-// producer imported.
 func TestReentryViewCarriesNoReviewGuide(t *testing.T) {
 	t.Parallel()
 	view := productionReentryCheckpoint{HeadSHA: strings.Repeat("a", 40)}.view("owner/repo")

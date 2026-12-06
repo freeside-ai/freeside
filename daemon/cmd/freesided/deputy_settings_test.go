@@ -22,8 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// deputySettingsFixture is a complete, valid settings object as generic JSON,
-// so a case can delete or replace any one key.
 func deputySettingsFixture(t *testing.T) map[string]any {
 	t.Helper()
 	image := func(name string) string { return "registry.local/" + name + "@sha256:" + strings.Repeat("a", 64) }
@@ -421,10 +419,6 @@ func TestLoadDeputySettingsRefusesWrongModeAndDuplicateKeys(t *testing.T) {
 	}
 }
 
-// agent_tree.review_harness may be absent, which reads as codex_cli, the
-// harness every settings file before #397 ran; each harness is accepted with
-// the one auth mode the deputy adopts for it, and adoption is asked for that
-// harness.
 func TestLoadDeputySettingsReviewHarness(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -436,7 +430,6 @@ func TestLoadDeputySettingsReviewHarness(t *testing.T) {
 		"absent":      {"", "subscription", domain.HarnessClientCodexCLI, true, false},
 		"codex_cli":   {"codex_cli", "subscription", domain.HarnessClientCodexCLI, true, false},
 		"claude_code": {"claude_code", "setup_token", domain.HarnessClientClaudeCode, false, false},
-		// The fixture's cost owners match, so the shared identity loads.
 		"claude_code on the writer's identity": {
 			"claude_code", "setup_token", domain.HarnessClientClaudeCode, false, true,
 		},
@@ -472,8 +465,6 @@ func TestLoadDeputySettingsReviewHarness(t *testing.T) {
 	}
 }
 
-// macosVerificationFixture is a valid macos_verification object. The slots
-// are out of order, as an operator may write them.
 func macosVerificationFixture() map[string]any {
 	return map[string]any{
 		"root": "/Library/Freeside/macverify", "slots": []string{"fvslot2", "fvslot1"},
@@ -481,17 +472,12 @@ func macosVerificationFixture() map[string]any {
 	}
 }
 
-// macosVerificationWith is the fixture with one key replaced.
 func macosVerificationWith(key string, value any) map[string]any {
 	section := macosVerificationFixture()
 	section[key] = value
 	return section
 }
 
-// macos_verification is optional under the same settings revision: a file
-// without it loads with none and maps to no executor, and a file with it
-// loads its values and maps them, with the listen port, to the executor
-// configuration. An omitted port_base maps to the default.
 func TestLoadDeputySettingsMapsTheMacOSVerificationExecutor(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -535,8 +521,6 @@ func TestLoadDeputySettingsMapsTheMacOSVerificationExecutor(t *testing.T) {
 	}
 }
 
-// The mapping copies the slots, so the driver configuration does not alias
-// the decoded settings.
 func TestDeputyMacverifyExecutorConfigCopiesTheSlots(t *testing.T) {
 	t.Parallel()
 	section := &deputyMacverify{Root: "/r", Slots: []string{"fvslot1"}, XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2"}
@@ -547,7 +531,6 @@ func TestDeputyMacverifyExecutorConfigCopiesTheSlots(t *testing.T) {
 	}
 }
 
-// secondWriterFixture is a valid agent_tree.second_writer object.
 func secondWriterFixture() map[string]any {
 	return map[string]any{
 		"auth_identity": "claude-2", "auth_volume": "claude-auth-second",
@@ -555,9 +538,6 @@ func secondWriterFixture() map[string]any {
 	}
 }
 
-// The second writer is optional under the same settings revision: a file
-// without it loads with none, and a file with it passes its three flags to
-// auth adopt, which accepts them.
 func TestLoadDeputySettingsPassesTheSecondWriterToAdoption(t *testing.T) {
 	t.Parallel()
 	for name, second := range map[string]map[string]any{"absent": nil, "present": secondWriterFixture()} {
@@ -592,10 +572,6 @@ func TestLoadDeputySettingsPassesTheSecondWriterToAdoption(t *testing.T) {
 	}
 }
 
-// A root re-pinned from recipe R1 to R2 still holds evidence stored under
-// R1 (#3556). Without R1 retained, the deputy's store refuses that evidence
-// and the deputy cannot start; with it retained, the store and auth adopt
-// both approve R1, and approved_recipe stays R2.
 func TestDeputyStoreReadsEvidenceUnderARetainedRecipe(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

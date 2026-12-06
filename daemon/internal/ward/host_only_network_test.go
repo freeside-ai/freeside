@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// TestAttestHostOnlyNetwork pins the one host-only network check the
-// provider egress, the lineup probe, and the Codex review observation
-// share: every refusal is a ConformanceFailure for CheckAgentEgress, and a
-// good report returns its creation date as the fingerprint.
 func TestAttestHostOnlyNetwork(t *testing.T) {
 	t.Parallel()
 	owner := testOwnershipLabel()
@@ -53,10 +49,6 @@ func TestAttestHostOnlyNetwork(t *testing.T) {
 	}
 }
 
-// TestObserveCodexReviewNetworkRefusesAnUnfingerprintedNetwork pins the one
-// network refusal ObserveCodexReviewNetwork adds after the shared check: a
-// runtime that reports no creation date passes attestHostOnlyNetwork with an
-// empty fingerprint, and the Codex observation still refuses it.
 func TestObserveCodexReviewNetworkRefusesAnUnfingerprintedNetwork(t *testing.T) {
 	t.Parallel()
 	cfg, req := testCodexReview(t)

@@ -13,10 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// fullEvidenceManifest is a fixed, valid evidence manifest covering both
-// head-binding modes, sorted bytewise by label; the golden doubles as a
-// validation-positive case and pins the v1 wire bytes the importer will
-// parse (including that head-independent provenance omits source_head_sha).
 func fullEvidenceManifest() export.EvidenceManifest {
 	return export.EvidenceManifest{
 		Version: export.EvidenceManifestVersion,
@@ -50,9 +46,6 @@ func fullEvidenceManifest() export.EvidenceManifest {
 	}
 }
 
-// TestEvidenceGolden pins the evidence-channel wire format (the second
-// workspace-exit channel, plan §5.6). Regenerate with:
-// go test ./internal/export -run TestEvidenceGolden -update.
 func TestEvidenceGolden(t *testing.T) {
 	m := fullEvidenceManifest()
 	got, err := m.Encode()
@@ -62,8 +55,6 @@ func TestEvidenceGolden(t *testing.T) {
 	golden.Assert(t, "evidence_manifest", got)
 }
 
-// TestEvidenceManifestValidate enumerates the invariants Validate guards,
-// one mutation of the valid fixture per case.
 func TestEvidenceManifestValidate(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -151,11 +142,6 @@ func TestEvidenceManifestValidate(t *testing.T) {
 	}
 }
 
-// TestEvidenceWireExcludesTrustFields proves the agent side has no
-// publish_eligible and no verification_recipe_digest by construction: the
-// wire structs carry no JSON field with either name at any level. Trusted
-// policy computes eligibility after import; the agent never supplies it
-// (plan §5.15 rule 2).
 func TestEvidenceWireExcludesTrustFields(t *testing.T) {
 	forbidden := map[string]bool{
 		"publish_eligible":           true,
@@ -176,9 +162,6 @@ func TestEvidenceWireExcludesTrustFields(t *testing.T) {
 	}
 }
 
-// TestEvidenceStrictDecodeRejectsTrustFields pins the importer's re-gate
-// behavior at this seam: a manifest smuggling a trust bit at any level is
-// malformed input to a strict decoder, not an ignored extra.
 func TestEvidenceStrictDecodeRejectsTrustFields(t *testing.T) {
 	wire, err := fullEvidenceManifest().Encode()
 	if err != nil {
@@ -225,8 +208,6 @@ func TestEvidenceStrictDecodeRejectsTrustFields(t *testing.T) {
 	}
 }
 
-// TestDecodeEvidenceManifest pins the decode boundary itself: the golden
-// bytes round-trip, and trailing content is malformed input.
 func TestDecodeEvidenceManifest(t *testing.T) {
 	want := fullEvidenceManifest()
 	wire, err := want.Encode()
@@ -240,26 +221,17 @@ func TestDecodeEvidenceManifest(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("round-trip mismatch:\n got %+v\nwant %+v", got, want)
 	}
-	// Trailing content of every shape is malformed: a second JSON value, a
-	// bare closing delimiter (invisible to dec.More), and stray bytes.
 	for _, trailer := range []string{"{}", "]", "}", "x"} {
 		if _, err := export.DecodeEvidenceManifest(append(wire, trailer...)); !errors.Is(err, export.ErrTrailingContent) {
 			t.Errorf("trailing %q error = %v, want ErrTrailingContent", trailer, err)
 		}
 	}
 
-	// encoding/json launders invalid UTF-8 to U+FFFD instead of failing, so
-	// raw hostile bytes inside a label would decode into a valid-looking
-	// manifest; the boundary rejects them before decode.
 	hostile := []byte(strings.Replace(string(wire), "after-screenshot", "after-\xffshot", 1))
 	if _, err := export.DecodeEvidenceManifest(hostile); !errors.Is(err, export.ErrInvalidUTF8) {
 		t.Errorf("invalid UTF-8 error = %v, want ErrInvalidUTF8", err)
 	}
 
-	// Only Encode's exact byte form is accepted: re-formatted whitespace
-	// decodes cleanly but is not the canonical bytes, so the re-encode gate
-	// refuses it. A duplicate key no longer reaches that gate: the strict
-	// decode refuses it first.
 	var reformatted bytes.Buffer
 	if err := json.Compact(&reformatted, wire); err != nil {
 		t.Fatal(err)
@@ -274,9 +246,6 @@ func TestDecodeEvidenceManifest(t *testing.T) {
 		t.Errorf("duplicate-key error = %v, want strictjson.ErrDuplicateName", err)
 	}
 
-	// Empty has exactly one wire form, "entries": []: the null encoding a
-	// nil slice would produce is invalid, so a hostile "entries": null
-	// manifest cannot pass as a degenerate empty one.
 	empty := export.EvidenceManifest{Version: export.EvidenceManifestVersion, Entries: []export.EvidenceEntry{}}
 	emptyWire, err := empty.Encode()
 	if err != nil {

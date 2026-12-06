@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// rewindUpdateDrain returns a migrated store to the schema 0134 leaves: no
-// update drain log.
 func rewindUpdateDrain(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindPublishAuditWorkflows(t, ctx, db)
@@ -22,9 +20,6 @@ func rewindUpdateDrain(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestUpdateDrainMigration: a store at 0134 migrates to an empty drain log,
-// which reads as no drain, and the table refuses an empty build and a forced
-// flag outside 0 and 1.
 func TestUpdateDrainMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

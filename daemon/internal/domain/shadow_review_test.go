@@ -59,9 +59,6 @@ func TestShadowReviewFindingRequiresRegisteredSourceSchema(t *testing.T) {
 	if err := domain.ValidateShadowReviewFinding(domain.ShadowReviewClaudeLocal, valid); err != nil {
 		t.Fatalf("valid shadow finding rejected: %v", err)
 	}
-	// The #855 whole-file location (0,0) is the shared normalization's
-	// candidate-deleted-file shape; the shadow persistence contract admits it in
-	// lockstep, so a whole-file shadow finding is recorded, not discarded.
 	wholeFile := valid
 	wholeFile.Location = &domain.FindingLocation{Path: "daemon/main.go"}
 	if err := domain.ValidateShadowReviewFinding(domain.ShadowReviewClaudeLocal, wholeFile); err != nil {

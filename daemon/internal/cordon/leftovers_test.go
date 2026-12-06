@@ -12,12 +12,8 @@ import (
 	"testing/synctest"
 )
 
-// TestLeftoversNamesEveryRunThatMayBeAlive has one row per state a run on a
-// returning host can be in. The report changes none of them: no row kills a
-// process or signals a supervisor.
 func TestLeftoversNamesEveryRunThatMayBeAlive(t *testing.T) {
 	t.Parallel()
-	// gone is a run whose supervisor ended before it recorded an end.
 	gone := func(t *testing.T, cfg Config, host *fakeHost, id string) {
 		finished(t, cfg, host, id, 0)
 		if err := os.Remove(layoutFor(cfg.RunsRoot, id).ended); err != nil {
@@ -44,7 +40,6 @@ func TestLeftoversNamesEveryRunThatMayBeAlive(t *testing.T) {
 			}
 		}, false},
 		{"claimed part way, with its cancellation recorded", "run-1", func(t *testing.T, cfg Config, host *fakeHost, id string) {
-			// A launcher that died while it claimed the directory made no ctl/.
 			if err := os.MkdirAll(layoutFor(cfg.RunsRoot, id).runRoot, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -99,16 +94,13 @@ func TestLeftoversNamesEveryRunThatMayBeAlive(t *testing.T) {
 	}
 }
 
-// TestLeftoversIsIncompleteBesideWhatItCantRead shows an unread run or device
-// is never taken for one that isn't there, nor hides a live run.
 func TestLeftoversIsIncompleteBesideWhatItCantRead(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"
 	for _, row := range []struct {
 		name  string
 		leave func(t *testing.T, cfg Config, l *fakeLauncher)
-		// run is whether what it can't read is the run itself.
-		run bool
+		run   bool
 	}{
 		{"a claim that isn't the run's", func(t *testing.T, cfg Config, l *fakeLauncher) {
 			unsupervised(t, cfg, l.host, id, closeSpec)
@@ -146,7 +138,6 @@ func TestLeftoversIsIncompleteBesideWhatItCantRead(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				l := &fakeLauncher{host: newFakeHost()}
 				row.leave(t, cfg, l)
-				// Beside it, a run that may yet start.
 				unsupervised(t, cfg, l.host, "run-9", closeSpec)
 				got, err := fakeBackend(t, cfg, l).Leftovers(t.Context())
 				if err == nil || got.Complete || got.Empty() || !slices.Contains(got.Runs, "run-9") {
@@ -163,8 +154,6 @@ func TestLeftoversIsIncompleteBesideWhatItCantRead(t *testing.T) {
 	}
 }
 
-// TestLeftoversNamesTheDevicesARunLeft reads the devices of a run whose
-// directory is already released, and of one whose device step is done.
 func TestLeftoversNamesTheDevicesARunLeft(t *testing.T) {
 	t.Parallel()
 	const run = "run-1"
@@ -232,12 +221,9 @@ func TestLeftoversNamesTheDevicesARunLeft(t *testing.T) {
 	}
 }
 
-// TestLeftoversAsksNoSimulatorWithoutARunThatUsedOne keeps the report of a
-// host with no Simulator readable.
 func TestLeftoversAsksNoSimulatorWithoutARunThatUsedOne(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
-	// A run whose baseline was never recorded started no program.
 	if err := os.MkdirAll(filepath.Join(cfg.RunsRoot, ".simulator-devices", "run-1"), 0o700); err != nil {
 		t.Fatal(err)
 	}

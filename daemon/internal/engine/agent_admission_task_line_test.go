@@ -16,23 +16,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// Task-line admission (plan §5.4, issue #1640): an attempt's role runs the
-// agent its task's line names, the admission cites that line, and a line that
-// cannot be honored refuses the attempt instead of running the lineup's
-// agent.
-
 const (
 	agentTestSecondAgent   = "claude-second"
 	agentTestSubmitCommand = "cmd-submit-lines"
-	// agentTestPastedName passes the agent grammar and reads like a pasted
-	// credential.
-	agentTestPastedName = "sk-ant-" + "oat01-fixture-not-a-token"
+	agentTestPastedName    = "sk-ant-" + "oat01-fixture-not-a-token"
 )
 
-// addSecondAgent seeds a second adopted Claude identity and names
-// agentTestSecondAgent the implementer's model and effort on its enrollment,
-// so a task line can select other than the lineup. It returns that identity
-// and its enrollment.
 func (f *agentAdmissionFixture) addSecondAgent(t *testing.T) (domain.AuthIdentity, domain.ClientEnrollment) {
 	t.Helper()
 	ctx := context.Background()
@@ -73,7 +62,6 @@ func (f *agentAdmissionFixture) addSecondAgent(t *testing.T) (domain.AuthIdentit
 	return identity, enrollment
 }
 
-// task returns the task the store bound the run to.
 func (f *agentAdmissionFixture) task(t *testing.T, runID domain.RunID) domain.Task {
 	t.Helper()
 	ctx := context.Background()
@@ -91,9 +79,6 @@ func (f *agentAdmissionFixture) task(t *testing.T, runID domain.RunID) domain.Ta
 	return task
 }
 
-// recordSubmitCommand records the submit_task command that created the run's
-// task, with the lines it carried: the record a submit_task line's set_by
-// names.
 func (f *agentAdmissionFixture) recordSubmitCommand(
 	t *testing.T, commandID string, runID domain.RunID, lines ...domain.TaskLineChoice,
 ) {
@@ -126,8 +111,6 @@ func (f *agentAdmissionFixture) appendLine(t *testing.T, in domain.TaskLineInput
 	return line
 }
 
-// submitLegacyLine records a v1 line naming a tree agent on the fixture
-// run's task, as submit_task did before task lines held selections (#2734).
 func (f *agentAdmissionFixture) submitLegacyLine(t *testing.T, role domain.RoleName, agent string) domain.TaskLine {
 	t.Helper()
 	commandID := agentTestSubmitCommand + "-" + string(role)
@@ -139,11 +122,6 @@ func (f *agentAdmissionFixture) submitLegacyLine(t *testing.T, role domain.RoleN
 	}, task.CreatedAt)
 }
 
-// submitLine records a line on the fixture run's task as submit_task does:
-// set by a recorded command that created the task and carried the line, at
-// the task's creation instant, holding the named selection
-// (nameSelection). Each role gets its own command so that a test can give
-// several roles a line.
 func (f *agentAdmissionFixture) submitLine(t *testing.T, role domain.RoleName, agent string) domain.TaskLine {
 	t.Helper()
 	commandID := agentTestSubmitCommand + "-" + string(role)
@@ -156,11 +134,6 @@ func (f *agentAdmissionFixture) submitLine(t *testing.T, role domain.RoleName, a
 	}, task.CreatedAt)
 }
 
-// recordCLISubmission records a `freesided submit` that created the task of
-// taskRun, with the lines it carried, and returns the identity a cli_submit
-// line's set_by names. As the command does, it stores the specification run
-// derived from the implementation run the submission names, and not that
-// implementation run.
 func (f *agentAdmissionFixture) recordCLISubmission(
 	t *testing.T, id string, taskRun domain.RunID, lines ...domain.TaskLineChoice,
 ) string {
@@ -200,10 +173,6 @@ func (f *agentAdmissionFixture) admit(t *testing.T) (domain.ExecutionAdmission, 
 	return admission, admitted, err
 }
 
-// TestTaskLineAdmissionBindsTheLinesAgent is the acceptance fixture: a task
-// submitted with an implementer line admits the agent the line names, under
-// that agent's identity and credential, and cites the line. The prompt stays
-// the lineup line's.
 func TestTaskLineAdmissionBindsTheLinesAgent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -233,13 +202,10 @@ func TestTaskLineAdmissionBindsTheLinesAgent(t *testing.T) {
 	if admission.AuthIdentityID == nil || *admission.AuthIdentityID != identity.ID {
 		t.Fatalf("admitted identity = %v, want %s", admission.AuthIdentityID, identity.ID)
 	}
-	// A task line picks the agent only.
 	if admission.StageInputs.PromptPackageDigest != lineupLine.PromptDigest {
 		t.Fatalf("admitted prompt = %s, want the lineup's %s",
 			admission.StageInputs.PromptPackageDigest, lineupLine.PromptDigest)
 	}
-	// The store's gates accept the record and resolve the line it cites, and
-	// the attempt mounts the second agent's store.
 	f.record(t, admission)
 	var stored domain.ExecutionAdmission
 	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -255,8 +221,6 @@ func TestTaskLineAdmissionBindsTheLinesAgent(t *testing.T) {
 	}
 }
 
-// TestTaskLineAdmissionReadsTheCurrentLineOfItsRole: the latest version of a
-// role's line decides, and a line for one role moves no other.
 func TestTaskLineAdmissionReadsTheCurrentLineOfItsRole(t *testing.T) {
 	t.Parallel()
 	t.Run("the latest version wins", func(t *testing.T) {
@@ -284,8 +248,6 @@ func TestTaskLineAdmissionReadsTheCurrentLineOfItsRole(t *testing.T) {
 		if err != nil || !admitted {
 			t.Fatalf("admitAttempt = %t, %v", admitted, err)
 		}
-		// The operator's choice is recorded as theirs even when it agrees
-		// with the lineup.
 		if admission.AgentBinding.SelectionSource != domain.AgentSelectionSourceTaskLine ||
 			admission.AgentBinding.SelectionRecordID != line.ID ||
 			admission.AgentBinding.EnrollmentID != f.enrollment.ID {
@@ -326,13 +288,9 @@ func TestTaskLineAdmissionReadsTheCurrentLineOfItsRole(t *testing.T) {
 	})
 }
 
-// TestTaskLineAdmissionRefusals: a line that cannot be honored refuses the
-// attempt through the ordinary hold. It never admits the lineup's agent,
-// which in every case here would pass.
 func TestTaskLineAdmissionRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	// otherTask seeds a second run, and so a second task, in the project.
 	otherTask := func(t *testing.T, f *agentAdmissionFixture) domain.RunID {
 		t.Helper()
 		seedRunPolicy(t, f.store, domain.Run{ID: "run-other", ProjectID: f.run.ProjectID, SpecDigest: agentTestDigest("9")}, nil)
@@ -341,12 +299,9 @@ func TestTaskLineAdmissionRefusals(t *testing.T) {
 		}
 		return "run-other"
 	}
-	// pasted is a selection on the second enrollment whose model is operator
-	// text a credential can be pasted into.
 	pasted := func(suffix string) *domain.TaskLineSelection {
 		return &domain.TaskLineSelection{EnrollmentID: agentTestSecondEnrollment, ModelID: agentTestPastedName + suffix, Effort: "high"}
 	}
-	// line appends an implementer line naming the second agent, which admits.
 	line := func(t *testing.T, f *agentAdmissionFixture, source domain.TaskLineSource, setBy string, setAt time.Time) {
 		t.Helper()
 		f.appendLine(t, domain.TaskLineInput{
@@ -430,9 +385,6 @@ func TestTaskLineAdmissionRefusals(t *testing.T) {
 			want: "that submission created task",
 		},
 		{
-			// The swapped-agent attack: a real command, the right instant,
-			// and another selection. Both models are pasted text, so the
-			// loop's check also proves the refusal repeats neither.
 			name: "the command recorded another agent for the role",
 			setup: func(t *testing.T, f *agentAdmissionFixture) {
 				f.addSecondAgent(t)
@@ -485,8 +437,6 @@ func TestTaskLineAdmissionRefusals(t *testing.T) {
 			want: "that command's record names no agent for this role",
 		},
 		{
-			// A forged later version naming the recorded agent would undo the
-			// operator's change to the role.
 			name: "a later version cites the submission",
 			setup: func(t *testing.T, f *agentAdmissionFixture) {
 				f.addSecondAgent(t)
@@ -501,8 +451,6 @@ func TestTaskLineAdmissionRefusals(t *testing.T) {
 			want: "a submission sets only a role's first version",
 		},
 		{
-			// A record from before the field decodes with no lines, so it
-			// backs no line (TestTaskLineChangeRecoversAPreFieldLine).
 			name: "the command predates recorded lines",
 			setup: func(t *testing.T, f *agentAdmissionFixture) {
 				f.addSecondAgent(t)
@@ -521,8 +469,6 @@ func TestTaskLineAdmissionRefusals(t *testing.T) {
 			want: "that command's record names no agent for this role",
 		},
 		{
-			// submit_task records a manual submission too, under client:. A
-			// line claiming the CLI must not anchor to it.
 			name: "a CLI line names a record of another kind",
 			setup: func(t *testing.T, f *agentAdmissionFixture) {
 				f.addSecondAgent(t)
@@ -634,7 +580,6 @@ func TestTaskLineAdmissionRefusals(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentAdmissionFixture(t)
-			// Without the line the attempt admits through the lineup.
 			if _, admitted, err := f.admit(t); err != nil || !admitted {
 				t.Fatalf("admitAttempt before the line = %t, %v", admitted, err)
 			}
@@ -647,7 +592,6 @@ func TestTaskLineAdmissionRefusals(t *testing.T) {
 			if strings.Contains(err.Error(), agentTestPastedName) {
 				t.Errorf("refusal %q repeats the line's agent text", err)
 			}
-			// The ordinary hold and card path, and nothing recorded.
 			if !invocationDispatchHold(err) {
 				t.Fatal("the refusal was not classified as an invocation hold")
 			}
@@ -862,10 +806,6 @@ func TestRepeatedProposalStartsKeepTaskLineHistory(t *testing.T) {
 	}
 }
 
-// TestTaskLinesLeaveLineupOnlyRolesAlone: with a line recorded for every
-// eligible role of the task, the shadow reviewer and a wardless role still
-// resolve from the lineup, and the startup check still proves the lineup's
-// agent. None of the three has a task in view.
 func TestTaskLinesLeaveLineupOnlyRolesAlone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -897,8 +837,6 @@ func TestTaskLinesLeaveLineupOnlyRolesAlone(t *testing.T) {
 		}
 	}
 
-	// The wardless admission takes its selection from the line it is
-	// handed, and the lineup's is the only one a caller can resolve for it.
 	namer, err := ResolveRole(ctx, f.store, tree, domain.RoleTaskNamer)
 	if err != nil {
 		t.Fatal(err)
@@ -932,9 +870,6 @@ func TestTaskLinesLeaveLineupOnlyRolesAlone(t *testing.T) {
 	}
 }
 
-// TestLinelessAdmissionSelectsFromTheLineup: a run whose task has no lines
-// admits the binding the lineup-only resolution yields, with the lineup as
-// its source and no record cited.
 func TestLinelessAdmissionSelectsFromTheLineup(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -955,24 +890,15 @@ func TestLinelessAdmissionSelectsFromTheLineup(t *testing.T) {
 	}
 }
 
-// agentTestEscalatedAgent is the specifier's escalated counterpart the
-// triage tests add to the tree.
 const agentTestEscalatedAgent = "claude-escalated"
 
-// agentTestEscalatedModel is the escalated counterpart's own model.
 const agentTestEscalatedModel = "claude-escalated-test"
 
-// addEscalatedSpecifier names agentTestEscalatedAgent an escalated
-// counterpart of the specifier's lineup selection, on the same enrollment and
-// effort with a model of its own, and, when withLine, adds the escalated line
-// naming it to the lineup.
 func (f *agentAdmissionFixture) addEscalatedSpecifier(t *testing.T, withLine bool) {
 	t.Helper()
 	f.addEscalatedSpecifierOn(t, withLine, agentTestEscalatedModel)
 }
 
-// addEscalatedSpecifierOn is addEscalatedSpecifier with the counterpart on
-// model.
 func (f *agentAdmissionFixture) addEscalatedSpecifierOn(t *testing.T, withLine bool, model string) {
 	t.Helper()
 	tree := f.selection.Tree
@@ -984,8 +910,6 @@ func (f *agentAdmissionFixture) addEscalatedSpecifierOn(t *testing.T, withLine b
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The counterpart runs the escalated model on the specifier's own
-		// enrollment and effort.
 		line.Names.Model = model
 		key, err := domain.LineupEscalatedKey(domain.RoleSpecifier, line.Names.Enrollment)
 		if err != nil {
@@ -998,12 +922,8 @@ func (f *agentAdmissionFixture) addEscalatedSpecifierOn(t *testing.T, withLine b
 	f.useTree(t, tree)
 }
 
-// agentTestOtherEscalatedModel is a model an edited escalated line moves to.
 const agentTestOtherEscalatedModel = "claude-escalated-other"
 
-// staleEscalatedModel moves the escalated line to another model, as if the
-// lineup changed after a line was written for the old counterpart. The tree
-// still parses: nothing but admission compares the two.
 func (f *agentAdmissionFixture) staleEscalatedModel(t *testing.T) {
 	t.Helper()
 	tree := f.selection.Tree
@@ -1026,7 +946,6 @@ func (f *agentAdmissionFixture) staleEscalatedModel(t *testing.T) {
 	f.useTree(t, tree)
 }
 
-// useTree renders and reparses tree and makes it the admission's agents.
 func (f *agentAdmissionFixture) useTree(t *testing.T, tree agenttree.Tree) {
 	t.Helper()
 	files, err := agenttree.Render(tree)
@@ -1043,7 +962,6 @@ func (f *agentAdmissionFixture) useTree(t *testing.T, tree agenttree.Tree) {
 	f.engine.admission.environment.Agents = &selection
 }
 
-// recordTriage stores the fixture task's triage record.
 func (f *agentAdmissionFixture) recordTriage(t *testing.T, record domain.TaskTriage) {
 	t.Helper()
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -1059,9 +977,6 @@ func (f *agentAdmissionFixture) admitRole(t *testing.T, role domain.RoleName) (a
 		agentTestPrompts[role].Digest, agentTestAt)
 }
 
-// A triage line admits the specifier on the escalated counterpart the
-// lineup names for its lineup agent, on that agent's enrollment, and the
-// admission cites the line.
 func TestTriageTaskLineAdmitsTheEscalatedSpecifier(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -1086,8 +1001,6 @@ func TestTriageTaskLineAdmitsTheEscalatedSpecifier(t *testing.T) {
 	}
 }
 
-// Each check of a triage line's anchor refuses on its own, and a refused
-// line never falls back to the lineup's agent.
 func TestTriageTaskLineAnchorRefusals(t *testing.T) {
 	t.Parallel()
 	escalated := domain.TaskTriage{Outcome: domain.TriageOutcomeBudgetSpent, Escalated: true, RecordedAt: agentTestAt}
@@ -1098,11 +1011,11 @@ func TestTriageTaskLineAnchorRefusals(t *testing.T) {
 		name   string
 		role   domain.RoleName
 		agent  string
-		setBy  string // empty: the line's own task
+		setBy  string
 		record *domain.TaskTriage
-		noLine bool // the lineup carries no escalated line
-		stale  bool // the escalated line pins a stale counterpart digest
-		prior  bool // a triage line already holds the specifier's first version
+		noLine bool
+		stale  bool
+		prior  bool
 		setAt  time.Time
 		want   string
 	}{
@@ -1180,9 +1093,6 @@ func TestTriageTaskLineAnchorRefusals(t *testing.T) {
 	}
 }
 
-// Until the triager exists, the operator escalates a task by hand: a
-// cli_line_change line naming the escalated agent admits the specifier on
-// it, with no triage record behind it.
 func TestOperatorLineEscalatesTheSpecifierByHand(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)

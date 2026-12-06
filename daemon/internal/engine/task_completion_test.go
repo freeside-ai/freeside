@@ -30,12 +30,6 @@ type completionFixture struct {
 	ready    domain.ItemID
 }
 
-// newCompletionFixture seeds one task episode in the given lifecycle with an
-// open review dispute, effect proposal, and ready item. "restarted" admits a
-// second episode after the first completed, and "recompleted" also completes
-// it, leaving the first episode's items open as an upgrade would. A completion is
-// seeded through real declaration, binding, and merge rows, because the sweep
-// reads it through the store's completion re-gate.
 func newCompletionFixture(t *testing.T, lifecycle string) completionFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -140,8 +134,6 @@ func completionPolicy(t *testing.T, runID domain.RunID) domain.ResolvedPolicy {
 	return policy
 }
 
-// seedRunCompletion records the run's work unit as completed by a merged
-// pull request, then the task completion fact at the given time.
 func seedRunCompletion(t *testing.T, st *store.Store, run domain.Run, policy domain.ResolvedPolicy, pr int, at time.Time) {
 	t.Helper()
 	ctx := t.Context()
@@ -253,8 +245,6 @@ func TestRetireCompletedTaskItemsSupersedesTheEpisodeDispute(t *testing.T) {
 	}
 }
 
-// seedRunDisputes adds an open review dispute on the fixture's run for each
-// creation time, keyed by that offset from the completion.
 func (f completionFixture) seedRunDisputes(t *testing.T, offsets ...time.Duration) map[time.Duration]domain.ItemID {
 	t.Helper()
 	ctx := t.Context()
@@ -507,8 +497,6 @@ func TestReconcileCompletedTaskItemsContinuesPastABadTask(t *testing.T) {
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, item) }); err != nil {
 		t.Fatal(err)
 	}
-	// The first task's dispute keeps its candidate columns but loses its
-	// body, so that task's item read fails.
 	db, err := sql.Open("sqlite", f.path)
 	if err != nil {
 		t.Fatal(err)

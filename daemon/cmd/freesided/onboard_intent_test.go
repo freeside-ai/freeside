@@ -21,21 +21,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestOnboardRefusesSilentIntentReplacement covers the gate between a
-// recorded installation intent and the next onboard call: only -resume
-// continues a live intent, and only -replace-intent moves its revision.
 func TestOnboardRefusesSilentIntentReplacement(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		// intent is the recorded intent's state: "", "live", or "expired".
-		intent string
-		extra  []string
-		// wantErr lists what a refusal names besides the intent's revision.
-		wantErr []string
-		// rejectErr lists what a refusal must not name. A flag carries its
-		// leading space: the recovery command quotes the call's arguments,
-		// whose temporary paths hold the test's name.
+		name      string
+		intent    string
+		extra     []string
+		wantErr   []string
 		rejectErr []string
 	}{
 		{
@@ -117,11 +109,6 @@ func TestOnboardRefusesSilentIntentReplacement(t *testing.T) {
 	}
 }
 
-// TestOnboardReportsStoredRepositoriesAfterGrant replays the exit run's order
-// (#1613): the operator grants repository 55 on GitHub after the first call,
-// but the intent path makes no GitHub call, so the replacement intent still
-// shows the stored binding's list. next must say so instead of leaving the
-// operator to read [44] as the grant not having landed.
 func TestOnboardReportsStoredRepositoriesAfterGrant(t *testing.T) {
 	t.Parallel()
 	fixture := newOnboardIntentFixture(t)
@@ -158,8 +145,6 @@ func TestOnboardReportsStoredRepositoriesAfterGrant(t *testing.T) {
 		}
 	}
 
-	// The grant lands on GitHub while the intent expires; nothing here can
-	// see it.
 	fixture.expireIntent(t)
 	second, secondNext := run("-replace-intent")
 	if second.DurableIntentRevision != first.DurableIntentRevision+1 || !slices.Equal(second.CurrentRepositoryIDs, []int64{44}) {
@@ -170,9 +155,6 @@ func TestOnboardReportsStoredRepositoriesAfterGrant(t *testing.T) {
 	}
 }
 
-// TestPendingIntentGateLetsResumeContinueALiveIntent pins the calls the gate
-// must keep passing, which the command test can't reach offline: -resume
-// against a live intent goes on to poll GitHub.
 func TestPendingIntentGateLetsResumeContinueALiveIntent(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
@@ -206,9 +188,6 @@ func TestPendingIntentGateLetsResumeContinueALiveIntent(t *testing.T) {
 	}
 }
 
-// TestRemovedInstallationErrorNamesTheRecovery pins what the operator reads
-// when the janitor removed the installation an intent waits for (#3434), and
-// which journal entries count as that installation.
 func TestRemovedInstallationErrorNamesTheRecovery(t *testing.T) {
 	t.Parallel()
 	since := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
@@ -282,15 +261,10 @@ func TestRemovedInstallationErrorNamesTheRecovery(t *testing.T) {
 	}
 }
 
-// TestOnboardRefusesAnIntentForARemovedInstallation covers the exit run's
-// hang (#3434): an intent that names an installation the janitor removed is
-// refused before it is recorded, and a -resume of one fails before it arms the
-// poll or starts the janitor, instead of waiting out the intent.
 func TestOnboardRefusesAnIntentForARemovedInstallation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		// intent is the recorded intent's state: "", "live", or "expired".
+		name   string
 		intent string
 		extra  []string
 	}{
@@ -342,9 +316,6 @@ func TestOnboardRefusesAnIntentForARemovedInstallation(t *testing.T) {
 	}
 }
 
-// TestInstallationPollEndsWhenTheJanitorRemovesTheInstallation covers the
-// other half of the hang: a removal the resume's own janitor makes while the
-// poll waits ends the wait with the removal, not the intent's expiry.
 func TestInstallationPollEndsWhenTheJanitorRemovesTheInstallation(t *testing.T) {
 	t.Parallel()
 	fixture := newOnboardIntentFixture(t)
@@ -388,8 +359,6 @@ type onboardIntentFixture struct {
 	args      []string
 }
 
-// newOnboardIntentFixture prepares an App registration with no trusted
-// installation, so every onboard call for repository 55 takes the intent path.
 func newOnboardIntentFixture(t *testing.T) onboardIntentFixture {
 	t.Helper()
 	root := t.TempDir()
@@ -433,8 +402,6 @@ func newOnboardIntentFixture(t *testing.T) onboardIntentFixture {
 	}}
 }
 
-// recordIntent records an intent the way a first onboard call does, backdates
-// it when the case needs an expired intent, and returns its revision.
 func (f onboardIntentFixture) recordIntent(t *testing.T, expired bool) int64 {
 	t.Helper()
 	pending, err := operations.BeginInstallation(t.Context(), f.authority, operations.InstallationIntentRequest{
@@ -450,7 +417,6 @@ func (f onboardIntentFixture) recordIntent(t *testing.T, expired bool) int64 {
 	return pending.DurableIntentRevision
 }
 
-// expireIntent backdates the recorded intent's expiry.
 func (f onboardIntentFixture) expireIntent(t *testing.T) {
 	t.Helper()
 	if err := f.authority.UpdateDocument(t.Context(), func(doc *publish.InstallationAuthorityDocument) error {
@@ -461,9 +427,6 @@ func (f onboardIntentFixture) expireIntent(t *testing.T) {
 	}
 }
 
-// trustInstallation records a trusted binding of the App owner's
-// installationID holding repositoryIDs, and points the fixture's onboard call
-// at that installation.
 func (f *onboardIntentFixture) trustInstallation(t *testing.T, installationID int64, repositoryIDs ...int64) {
 	t.Helper()
 	if err := f.authority.UpdateDocument(t.Context(), func(doc *publish.InstallationAuthorityDocument) error {
@@ -490,8 +453,6 @@ func (f onboardIntentFixture) dbPath(t *testing.T) string {
 	return f.args[flag+1]
 }
 
-// pollArmed reports whether any onboard call armed the registration's
-// installation poll.
 func (f onboardIntentFixture) pollArmed(t *testing.T) bool {
 	t.Helper()
 	st, _, err := openStoreWithTopicKey(t.Context(), f.dbPath(t), store.Options{})
@@ -524,9 +485,6 @@ func (f onboardIntentFixture) revision(t *testing.T) int64 {
 	return snapshot.Pending.DurableIntentRevision
 }
 
-// TestOnboardNoImageRefusesBeforeAnInstallationRequest: a project the binding
-// cannot join is refused before the command records an installation intent,
-// so no account is asked to grant the App anything for it.
 func TestOnboardNoImageRefusesBeforeAnInstallationRequest(t *testing.T) {
 	t.Parallel()
 	fixture := newOnboardIntentFixture(t)
@@ -576,10 +534,6 @@ func TestOnboardNoImageRefusesBeforeAnInstallationRequest(t *testing.T) {
 	}
 }
 
-// TestInstallationPollExpiryNamesTheIntentAndWhatTheJanitorListed covers
-// #3437 F13: a wait the intent's expiry ends names the intent, the
-// installations the janitor's last pass listed, and the command that opens a
-// new intent, instead of a bare deadline.
 func TestInstallationPollExpiryNamesTheIntentAndWhatTheJanitorListed(t *testing.T) {
 	t.Parallel()
 	fixture := newOnboardIntentFixture(t)
@@ -649,11 +603,6 @@ func TestInstallationPollExpiryNamesTheIntentAndWhatTheJanitorListed(t *testing.
 	}
 }
 
-// TestExpiredIntentErrorsNameTheRecoveryCommand covers every source of an
-// expired-intent error onboarding ends with: the -resume gate (through the
-// command), and the poll's and the operation's (through the wrapper). Each
-// prints the call's own arguments without -resume, -approve, or
-// -replace-intent, plus -replace-intent.
 func TestExpiredIntentErrorsNameTheRecoveryCommand(t *testing.T) {
 	t.Parallel()
 	fixture := newOnboardIntentFixture(t)
@@ -688,9 +637,6 @@ func TestExpiredIntentErrorsNameTheRecoveryCommand(t *testing.T) {
 			t.Fatalf("%s: recovery command = %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	// The printed command, in either argument order, must parse as a new
-	// intent. The fixture's temporary paths need no quoting, so splitting on
-	// spaces recovers the words.
 	flagsFirst := append(slices.Clone(fixture.args[1:]), "-resume", fixture.args[0])
 	for _, args := range [][]string{resume, flagsFirst} {
 		printed := replaceIntentCommand(args)
@@ -712,8 +658,6 @@ func TestExpiredIntentErrorsNameTheRecoveryCommand(t *testing.T) {
 	}
 }
 
-// TestIntentExpiryNotice covers the review's stderr line: the expiry always,
-// and a warning when less than 15 minutes remain.
 func TestIntentExpiryNotice(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)

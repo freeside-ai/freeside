@@ -32,7 +32,6 @@ import (
 
 type testAuthStoreVolumes struct {
 	volume string
-	// holder, when set, receives the invocation the lookup named.
 	holder *domain.InvocationID
 }
 
@@ -82,7 +81,6 @@ func TestHandoffSpecBindsContainmentAndInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandoffSpec: %v", err)
 	}
-	// The store resolves an agent-bound attempt's generation from this id.
 	if holder != in.InvocationID || hs.AuthStoreLease.Holder != in.InvocationID {
 		t.Errorf("volume looked up for %q, lease held by %q, want the invocation %q",
 			holder, hs.AuthStoreLease.Holder, in.InvocationID)
@@ -128,8 +126,6 @@ func TestHandoffSpecBindsContainmentAndInstructions(t *testing.T) {
 	}
 }
 
-// The adapter accepts provider_registry and carries only the profile: the
-// registry set comes from the run's policy, which the stage driver reads.
 func TestHandoffSpecAcceptsProviderRegistry(t *testing.T) {
 	t.Parallel()
 	in := testProviderHandoffInput()
@@ -157,8 +153,6 @@ func TestHandoffSpecRefusesUnsupportedContainment(t *testing.T) {
 		{"no auth identity", func(s *exec.StartSpec) { s.AuthIdentityID = "" }},
 		{"foreign workspace", func(s *exec.StartSpec) { s.Workspace = "foreign-workspace" }},
 	}
-	// The CLI-safety rule refuses a comma and every control character; the
-	// range ends are 0x00, 0x1f, and 0x7f.
 	for _, delimiter := range []string{",", "\x00", "\t", "\n", "\r", "\x1f", "\x7f"} {
 		tests = append(tests,
 			struct {
@@ -187,9 +181,6 @@ func TestHandoffSpecRefusesUnsupportedContainment(t *testing.T) {
 	}
 }
 
-// handoffCommandCase is one launch shape a HandoffSpec path produces.
-// redirect is that protocol's whole output redirection while the agent runs,
-// and specification starts the case on a specification run's stage.
 type handoffCommandCase struct {
 	name          string
 	delivery      stage.PromptDelivery
@@ -207,8 +198,6 @@ func (tc handoffCommandCase) input() stage.ProviderHandoffInput {
 	return in
 }
 
-// handoffCommandCases are the launch command with and without the
-// preparation command, on an ordinary and on a specification stage.
 var handoffCommandCases = []handoffCommandCase{
 	{"file-v8", stage.PromptFileV8, nil, false},
 	{"file-v8-prepare", stage.PromptFileV8, []string{"/usr/local/bin/freeside-project-prepare"}, false},
@@ -216,25 +205,15 @@ var handoffCommandCases = []handoffCommandCase{
 	{"file-v8-specification-prepare", stage.PromptFileV8, []string{"/usr/local/bin/freeside-project-prepare"}, true},
 }
 
-// transcriptRedirect sends the CLI's stdout to the in-flight transcript and
-// its stderr beside it.
 var transcriptRedirect = "> " + shellQuote(launchTranscriptPath) + " 2> " + shellQuote(launchStderrPath)
 
-// linuxMaxArgumentBytes is Linux's single-argument limit, which the whole sh
-// -c script must stay under.
 const linuxMaxArgumentBytes = 128 << 10
 
-// deferredCommand is the launch script new launches run: the prompt file on
-// stdin and the launcher's own files kept out of the workspace.
 func deferredCommand(prepare []string) string {
 	return agentCommandWithInput(
 		"< "+shellQuote(ward.PromptFilePath), "session-1", "inv-1", prepare, "", "", "")[2]
 }
 
-// TestHandoffSpecCommandGolden pins the whole launch command of a start that
-// carries neither a model nor an effort. Recovery rebuilds a running launch's
-// command from its stored intent, so that command must not drift by a byte
-// across a daemon upgrade.
 func TestHandoffSpecCommandGolden(t *testing.T) {
 	t.Parallel()
 	provider := claudeProvider{volumes: testAuthStoreVolumes{volume: "provider-volume"}}
@@ -254,10 +233,6 @@ func TestHandoffSpecCommandGolden(t *testing.T) {
 	}
 }
 
-// TestHandoffSpecSchemaOnlyOnSpecificationStage proves the stage, not the
-// run, selects the specification command: an implementation stage of a
-// specification run builds the ordinary stage's command, without the
-// specifier schema and with the usage driver.
 func TestHandoffSpecSchemaOnlyOnSpecificationStage(t *testing.T) {
 	t.Parallel()
 	provider := claudeProvider{volumes: testAuthStoreVolumes{volume: "provider-volume"}}
@@ -277,8 +252,6 @@ func TestHandoffSpecSchemaOnlyOnSpecificationStage(t *testing.T) {
 	}
 }
 
-// TestNewLaunchesSelectPromptFileV8 pins the delivery new launches use. The
-// handoff-command goldens pin its command.
 func TestNewLaunchesSelectPromptFileV8(t *testing.T) {
 	t.Parallel()
 	provider := claudeProvider{volumes: testAuthStoreVolumes{volume: "provider-volume"}}
@@ -287,10 +260,6 @@ func TestNewLaunchesSelectPromptFileV8(t *testing.T) {
 	}
 }
 
-// TestHandoffSpecPassesModelAndEffort covers the one launch path the
-// specifier, implementer, and remediator share: each flag appears exactly
-// when its StartSpec field is set, as an argument of the claude -p
-// invocation, and changes nothing else in the command.
 func TestHandoffSpecPassesModelAndEffort(t *testing.T) {
 	t.Parallel()
 	provider := claudeProvider{volumes: testAuthStoreVolumes{volume: "provider-volume"}}
@@ -320,9 +289,6 @@ func TestHandoffSpecPassesModelAndEffort(t *testing.T) {
 				if len(hs.Agent.Command) != 3 || !slices.Equal(hs.Agent.Command[:2], bare.Agent.Command[:2]) {
 					t.Fatalf("command = %q, want the sh -c shape", hs.Agent.Command)
 				}
-				// The flags are the only difference from the bare command, and
-				// they sit directly before the transcript redirect, so they are
-				// arguments of the same claude -p invocation.
 				script, bareScript := hs.Agent.Command[2], bare.Agent.Command[2]
 				if n := strings.Count(bareScript, redirect); n != 1 {
 					t.Fatalf("bare command has %d transcript redirects, want 1", n)
@@ -340,8 +306,6 @@ func TestHandoffSpecPassesModelAndEffort(t *testing.T) {
 	}
 }
 
-// TestHandoffSpecShellQuotesModelAndEffort proves neither value can end its
-// quoted word: an apostrophe is the only byte single quotes do not protect.
 func TestHandoffSpecShellQuotesModelAndEffort(t *testing.T) {
 	t.Parallel()
 	in := testProviderHandoffInput()
@@ -358,9 +322,6 @@ func TestHandoffSpecShellQuotesModelAndEffort(t *testing.T) {
 	}
 }
 
-// TestHandoffSpecFileV8TurnsOffAttribution proves file_v8 passes, on every
-// stage, one --settings value that keeps the agents-md plugin disabled and
-// empties the CLI's commit and PR attribution.
 func TestHandoffSpecFileV8TurnsOffAttribution(t *testing.T) {
 	t.Parallel()
 	provider := claudeProvider{volumes: testAuthStoreVolumes{volume: "provider-volume"}}
@@ -398,8 +359,6 @@ func TestHandoffSpecFileV8TurnsOffAttribution(t *testing.T) {
 	}
 }
 
-// The driver must ask under the request id the transcript reader matches, and
-// the driver path must stay out of the workspace and the root-only launchDir.
 func TestUsageDriverMatchesTheTranscriptReader(t *testing.T) {
 	t.Parallel()
 	if !strings.Contains(usageDriverScript, "const USAGE_ID = '"+exec.ClaudeUsageRequestID+"';") {
@@ -415,9 +374,6 @@ func TestUsageDriverMatchesTheTranscriptReader(t *testing.T) {
 
 func TestLaunchCommandLeavesLinuxArgumentHeadroom(t *testing.T) {
 	t.Parallel()
-	// The command inlines the usage driver; with every optional flag, and
-	// apostrophes, shellQuote's worst case, in the model and effort, it must
-	// stay well under the limit, at a quarter of it.
 	longest := agentCommandWithSettings(
 		"< "+shellQuote(ward.PromptFilePath), "00000000-0000-4000-8000-000000000000", "inv-headroom",
 		[]string{"/usr/local/bin/freeside-project-prepare"}, strings.Repeat("'", 256), strings.Repeat("'", 64),
@@ -427,9 +383,6 @@ func TestLaunchCommandLeavesLinuxArgumentHeadroom(t *testing.T) {
 	}
 }
 
-// phase1APromptDir resolves the repository's phase-1a prompt package from
-// the package directory, which go test uses as the working directory;
-// under -trimpath, runtime.Caller returns import paths, not file paths.
 func phase1APromptDir(t *testing.T) string {
 	t.Helper()
 	packageDir, err := os.Getwd()
@@ -446,8 +399,6 @@ func TestPhase1ASpecifierPromptLeavesEnvelopeHeadroom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 5 KiB since #3405, by owner decision: the planned-issue rule did not fit
-	// 4 KiB without dropping existing guidance.
 	const promptPackageBudget = 5 << 10
 	if len(prompt) > promptPackageBudget {
 		t.Fatalf("specifier prompt = %d bytes, want <= %d to preserve envelope headroom",
@@ -476,8 +427,6 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 		export.SummaryEvidencePath,
 		"State what changed and why, what you left undone or out of scope, and what remains uncertain.",
 		"Assert a verifiable outcome only by naming the command, check, diff, or artifact it comes from",
-		// The typed stop (#990): the blocked file, its version, every kind, and
-		// the no-changes rule the importer enforces.
 		export.BlockedEvidencePath,
 		domain.BlockedOutcomeEncodingVersion,
 		"leave no repository changes in the workspace, write no commit plan",
@@ -502,40 +451,22 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 		t.Error("implementer prompt still carries the interim untyped stop protocol")
 	}
 	for _, required := range []string{
-		// The summary's advisory shape (#1461, aligned with the plan-work-unit
-		// report in #2615): the writer's headings, the word target, and every
-		// concern listed whatever the length.
 		"Under `## Result`, what the change does once built", "80–120 words",
 		"under `## Your call`, each assumption or work-item disagreement, with its default",
 		"under `## Not verified`, claims read but not run, and other uncertainty",
 		"Omit an empty part",
 		"drop none for length",
 		"Never claim verification",
-		// The needs_decision form (#990) and the limits the decoder pins.
 		`{"decisions":[{"question"`,
 		"8 decisions, 2 to 6 options each, 4 KiB per text field",
 		"`recommendation` equals one option `label` exactly",
 		"return `decisions` instead of a specification",
-		// The sketch rule (#1329): a source that leaves outcome, scope, or
-		// non-goals unresolved gets a clarification round before any research
-		// or specification, so a later edit cannot drop it silently.
 		"gets `decisions` before requesting research or a specification",
-		// The first-turn/resume exit from the sketch round (#1329): the ask
-		// fires only with no answering human_feedback, so the answered retry
-		// proceeds to the specification instead of re-asking to the iteration
-		// limit. Pinned so a later edit cannot silently drop the exit.
 		"with no answering `human_feedback`",
-		// The planned-issue rule (#3405): the specifier asks for the bound
-		// issue's comments, and the daemon's plan_comment_id makes the issue a
-		// contract and plan rather than a sketch without ever suppressing a
-		// question the specifier finds.
 		"request the issue and its comments (`https://api.github.com/repos/<owner>/<name>/issues/<n>/comments?per_page=100`)",
 		"`plan_comment_id`, set only by the daemon, names the issue's one current implementation plan",
 		"so the source is no sketch",
 		"Return `decisions` only if contract and plan conflict with each other, the code, or policy, name a path or symbol missing at the base, or leave an owner choice open.",
-		// The shape guidance (#3017): a model the output tool refused sent
-		// `specification` as a string of JSON, then a placeholder that
-		// validated. Pinned so a later edit cannot drop how to recover.
 		"Send `specification` and every object as an object, not a string of JSON",
 		"If the output tool refuses, resend the same content in the shape it names; never shorten or replace it.",
 	} {
@@ -543,8 +474,6 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 			t.Errorf("specifier prompt omits %q", required)
 		}
 	}
-	// A form example a model can copy verbatim must not decode, or a model
-	// stuck on the schema can pass it off as an answer (#3017).
 	if bytes.Contains(specifier, []byte(`"summary":"S"`)) {
 		t.Error("specifier prompt still carries the copyable placeholder specification")
 	}
@@ -564,7 +493,6 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// These assertions pin writing guidance, not a guarantee of model behavior.
 	for name, prompt := range map[string][]byte{"implementer": implementer, "remediator": remediator} {
 		for _, required := range []string{
 			"`## Result`", "`## Your call`", "`## Left for you`", "`## Skipped`", "`## Details`",
@@ -580,8 +508,6 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 				t.Errorf("%s prompt omits summary guidance %q", name, required)
 			}
 		}
-		// A repository-required artifact is part of done (#1542), but the
-		// commit-plan hard limits still override project conventions.
 		for _, required := range []string{
 			"An artifact the target repository's own instructions require for this kind of change",
 			"is part of done, not scope widening.",
@@ -596,16 +522,9 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 	if want := "When a finding reports a missing repository-required artifact, add the artifact rather than arguing it out of scope"; !bytes.Contains(remediator, []byte(want)) {
 		t.Errorf("remediator prompt omits %q", want)
 	}
-	// The remediator plays the prior-artifact-rendering role opposite the
-	// implementer, so the composition the driver enforces at startup validates.
 	if err := ValidatePromptPackageRoles(implementer, remediator); err != nil {
 		t.Errorf("ValidatePromptPackageRoles(implementer, remediator): %v", err)
 	}
-	// It carries the implementer's summary, commit-plan, and blocked-outcome
-	// contract verbatim, so their shared required strings hold in the remediator
-	// too. The blocked outcome is the modeled owner-decision interrupt for both
-	// remediation and operator-feedback rounds (#1314); the pushback claim, not
-	// the blocked outcome, is the separate channel for declining a finding.
 	for _, required := range []string{
 		export.SummaryEvidencePath,
 		"State what changed and why, what you left undone or out of scope, and what remains uncertain.",
@@ -631,11 +550,6 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 			t.Errorf("remediator prompt omits blocked kind %q", kind)
 		}
 	}
-	// The summary parts mirror the development workflow's reports (#2615):
-	// the plan-work-unit report for the specifier and the handoff report for
-	// the implementer and remediator, each without Status. The prompts name
-	// the parts in the reports' order, and the retired #1461 headings are
-	// gone so a writer is never offered both shapes.
 	partOrder := map[string][]string{
 		"specifier":   {"`## Result`", "`## Your call`", "`## Not verified`", "`## Details`"},
 		"implementer": {"`## Result`", "`## Your call`", "`## Left for you`", "`## Skipped`", "`## Details`"},
@@ -808,21 +722,6 @@ func TestOversizedPromptIsRejected(t *testing.T) {
 	}
 }
 
-// The writer-outcome marker's integrity rests entirely on this command's
-// filesystem topology, not on the nonce. An adversarial probe against the
-// pinned image under Apple container confirmed both halves: pid 1's cmdline is
-// readable at UID 1001, so the writer can always learn the nonce, while the
-// forge itself fails at every step (writing into, removing, or renaming the
-// root-owned control directory inside the sticky evidence directory;
-// signalling pid 1; regaining privilege through a setuid copy). The nonce
-// proves the marker is this run's, never that the writer did not author it.
-//
-// So this command string is a security control: an edit that reorders the
-// chown sweep past the control directory's creation, lets others write to
-// that directory, or writes into it before closing it, silently hands the
-// writer the ability to report its own success. Ordering is asserted by
-// position rather than by matching the whole script, so ordinary edits stay
-// cheap. The golden files pin the whole command byte for byte.
 func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 	t.Parallel()
 	script := deferredCommand(nil)
@@ -836,9 +735,6 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 		t.Fatalf("control directory %q is not inside the exported evidence directory %q",
 			controlDir, evidenceDir)
 	}
-	// The in-flight transcript must sit on the container's own filesystem: a
-	// path under a mount would either show it to the agent's tools or keep it
-	// on a volume that outlives the launcher.
 	for _, mount := range []string{
 		workspaceDir, credentialMountTarget, ward.ClaudeConfigRootTarget,
 		ward.PromptFileTarget, path.Dir(instructionBundlePath),
@@ -857,10 +753,6 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 		return i
 	}
 
-	// Root owns both directories the writer must not control, and the sticky
-	// bit is what stops an unprivileged writer unlinking or renaming a
-	// root-owned entry out of a world-writable directory. While the writer
-	// runs the control directory is empty and readable, never writable.
 	stickyEvidence := at("mkdir -p '" + evidenceDir + "'; chown 0:0 '" + evidenceDir +
 		"'; chmod 1777 '" + evidenceDir + "'")
 	openControl := at("mkdir -p '" + controlDir + "'; chown 0:0 '" + controlDir +
@@ -869,7 +761,6 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 	privateLaunch := at("rm -rf '" + launchDir + "'; mkdir '" + launchDir + "'; chown 0:0 '" + launchDir +
 		"'; chmod 0700 '" + launchDir + "'")
 
-	// The writer owns the repository it edits and nothing else.
 	dropWorkspace := at("chown -hR " + agentUID + ":" + agentGID)
 	drop := at("setpriv --reuid=" + agentUID + " --regid=" + agentGID)
 	for _, flag := range []string{
@@ -887,9 +778,6 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 		t.Error("agent command carries no writer nonce placeholder for ward to substitute")
 	}
 
-	// Every mode must be in place before the writer exists, and the marker
-	// must be written after it: a control directory created after the drop, or
-	// a chown sweep that runs after it, would leave a window the writer owns.
 	if stickyWorkspace > drop || stickyEvidence > drop ||
 		openControl > drop || privateLaunch > drop || dropWorkspace > drop {
 		t.Error("the workspace, evidence, control, and launch boundaries are not all established before the privilege drop")
@@ -904,11 +792,6 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 		t.Error("the control directory is created before its sticky parent, so its mode is not the one that survives")
 	}
 
-	// Before the writer exits the launcher puts none of its own files in the
-	// workspace (#1929): the transcript streams to the launch directory and
-	// nothing names the descriptor, the final transcript, or a control file.
-	// The CLI's stderr goes to its own root-only file, so a warning line
-	// never enters the JSONL transcript (#2307).
 	redirect := at("> '" + launchTranscriptPath + "' 2> '" + launchStderrPath + "'")
 	if redirect < drop {
 		t.Error("the transcript redirect does not belong to the dropped invocation")
@@ -922,11 +805,6 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 		}
 	}
 
-	// Once the writer has exited, the launcher takes away its write access
-	// to the evidence directory and closes the control directory in one step,
-	// before anything is written into either. Both files are then renamed out
-	// of the control directory onto their final paths before the marker says
-	// the run is over.
 	closeControl := at("chmod 0755 '" + evidenceDir + "'; chmod 0700 '" + controlDir + "'")
 	if closeControl < redirect {
 		t.Error("the evidence and control directories are closed before the writer has exited")
@@ -934,8 +812,6 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 	if firstWrite := at(controlDir + "/"); firstWrite < closeControl {
 		t.Error("the launcher writes into the control directory before closing it")
 	}
-	// A failed CLI's stderr joins the transcript before the transcript is
-	// copied out of the launch directory, or the retained copy misses it.
 	appendStderr := at("cat '" + launchStderrPath + "' >> '" + launchTranscriptPath + "'")
 	if copyTranscript := at("cp '" + launchTranscriptPath + "'"); appendStderr < closeControl || appendStderr > copyTranscript {
 		t.Error("stderr is not appended after the writer exits and before the transcript is copied")
@@ -993,17 +869,11 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 		}
 	}
 
-	// The git exclude is written as root into a tree the writer will own, so
-	// it must run while that tree is still only the daemon's seed.
 	if exclude := at(">> '" + workspaceDir + "/.git/info/exclude'"); exclude > dropWorkspace {
 		t.Error("the git exclude is written after the workspace is handed to the writer")
 	}
 }
 
-// TestFixedSourceDescriptorComposes proves the shell-composed descriptor
-// (prefix, comma-joined fragments, closing brackets) is exactly the encoded
-// manifest for every present-source combination, so the post-writer shell
-// cannot declare a shape the export helper rejects.
 func TestFixedSourceDescriptorComposes(t *testing.T) {
 	t.Parallel()
 	transcript := export.EvidenceSource{
@@ -1083,17 +953,12 @@ func TestPublicMetadataLauncherAndPromptContract(t *testing.T) {
 				t.Errorf("%s omits %s", name, required)
 			}
 		}
-		// Agents copied this placeholder verbatim as the PR title (#1464).
 		if bytes.Contains(body, []byte("Outcome title")) {
 			t.Errorf("%s shows a copyable placeholder title", name)
 		}
 	}
 }
 
-// TestReviewGuidePromptContract pins what both prompts tell the agent about
-// the review guide the launcher declares: its reserved path, its caps,
-// and an example the importer accepts, so the prompt cannot teach a shape that
-// fails the stage.
 func TestReviewGuidePromptContract(t *testing.T) {
 	t.Parallel()
 	promptDir := phase1APromptDir(t)
@@ -1130,11 +995,6 @@ func TestReviewGuidePromptContract(t *testing.T) {
 	}
 }
 
-// The implementer hydration (#522) is a security-relevant ordering: it must
-// run as root before the ownership sweep so the hydrated tree is dropped to
-// the agent with everything else, a nonzero exit must skip the agent behind a
-// distinct pre-agent sentinel, and the tree must be removed before the outcome
-// marker so the git-blind export never sees it.
 func TestAgentCommandHydratesBeforeTheOwnershipDrop(t *testing.T) {
 	t.Parallel()
 	prepare := []string{"/usr/local/bin/freeside-project-prepare"}
@@ -1149,8 +1009,6 @@ func TestAgentCommandHydratesBeforeTheOwnershipDrop(t *testing.T) {
 		return i
 	}
 
-	// The preparation runs in the workspace with the verifier's HOME and
-	// LC_ALL, so the implementer resolves the same lockfile-pinned toolchain.
 	hydrate := at("( cd '" + workspaceDir + "' && HOME='" + prepareHome +
 		"' LC_ALL=C '/usr/local/bin/freeside-project-prepare' )")
 	prepareStatus := at("prepare_status=$?")
@@ -1162,8 +1020,6 @@ func TestAgentCommandHydratesBeforeTheOwnershipDrop(t *testing.T) {
 	if hydrate > sweep {
 		t.Error("hydration runs after the ownership sweep, so the hydrated tree is not dropped to the agent")
 	}
-	// Hydration runs project code as root. The git exclude must already be
-	// written, while the tree is still only the daemon's seed.
 	if exclude := at(">> '" + workspaceDir + "/.git/info/exclude'"); exclude > hydrate {
 		t.Error("the git exclude is written after project code has run in the workspace")
 	}
@@ -1171,8 +1027,6 @@ func TestAgentCommandHydratesBeforeTheOwnershipDrop(t *testing.T) {
 		t.Error("the preparation exit status is captured after the ownership sweep")
 	}
 
-	// A nonzero preparation exit writes the distinct sentinel and gates the
-	// agent behind the elif, so the agent never launches on a failed hydrate.
 	guard := at("if [ \"$prepare_status\" -ne 0 ]; then status=" +
 		strconv.Itoa(writerOutcomePrepareFailed) + "; elif [ -s '" + credentialTokenPath + "' ]")
 	if guard > drop {
@@ -1186,8 +1040,6 @@ func TestAgentCommandHydratesBeforeTheOwnershipDrop(t *testing.T) {
 	}
 }
 
-// The launch command carries no hydration when no preparation is
-// configured.
 func TestAgentCommandWithoutPreparationIsUnchanged(t *testing.T) {
 	t.Parallel()
 	base, empty := deferredCommand(nil), deferredCommand([]string{})
@@ -1238,19 +1090,12 @@ func TestRuntimeDependencyCleanupDoesNotFollowReplacementSymlink(t *testing.T) {
 	}
 }
 
-// launchRig is a relocated copy of the writer container's filesystem: the
-// generated launch script runs against it with every absolute path moved
-// under one temporary root, and stand-ins on PATH for the three commands an
-// unprivileged test cannot run.
 type launchRig struct {
 	root, workspace, bin, probe, sentinel string
 }
 
 const launchRigNonce = "nonce-1"
 
-// The stand-in agent records what a tool walking the repository root meets,
-// then leaves the entries a hostile writer would: a symlink where the
-// launcher's descriptor goes and a directory where its transcript goes.
 const launchRigAgent = `#!/bin/sh
 set -eu
 find . -mindepth 1 | LC_ALL=C sort > "$FREESIDE_RIG_PROBE/entries"
@@ -1273,8 +1118,6 @@ func newLaunchRig(t *testing.T) launchRig {
 		path, body string
 		mode       os.FileMode
 	}{
-		// The seed is world-readable, as a checkout is, so every unreadable
-		// entry the walk finds is one the launcher added.
 		{filepath.Join(rig.workspace, "README.md"), "seed\n", 0o644},
 		{filepath.Join(rig.workspace, "src", "main.js"), "seed\n", 0o644},
 		{filepath.Join(rig.workspace, ".git", "HEAD"), "ref: refs/heads/main\n", 0o644},
@@ -1305,14 +1148,11 @@ func newLaunchRig(t *testing.T) launchRig {
 		if err := os.MkdirAll(filepath.Dir(file.path), dirMode); err != nil {
 			t.Fatal(err)
 		}
-		// Only the binaries are executed; the seed and data files stay
-		// ordinary writes.
 		if file.mode&0o111 != 0 {
 			execfixture.Write(t, file.path, []byte(file.body), file.mode)
 		} else if err := os.WriteFile(file.path, []byte(file.body), file.mode); err != nil {
 			t.Fatal(err)
 		}
-		// WriteFile and MkdirAll apply the umask; the walk reads exact bits.
 		if err := os.Chmod(file.path, file.mode); err != nil {
 			t.Fatal(err)
 		}
@@ -1325,18 +1165,8 @@ func newLaunchRig(t *testing.T) launchRig {
 	return rig
 }
 
-// launchRigPrepare holds the prepare command's place while script relocates
-// the launch command. It starts with no relocated prefix.
 const launchRigPrepare = "/launch-rig/bin/prepare"
 
-// script is the real launch command, relocated under the rig's root. Every
-// absolute path the command names is single-quoted, so a path the relocation
-// missed is found here and not by a write outside the rig.
-//
-// The rig's own prepare path goes in through the relocating replacer, which
-// never rescans what it inserts. Built into the command first, it would be
-// relocated too wherever the rig sits under prepareHome, as it does when
-// check.sh roots TMPDIR under a HOME of /tmp/freeside-home (#3013).
 func (rig launchRig) script(t *testing.T) string {
 	t.Helper()
 	script := deferredCommand([]string{launchRigPrepare})
@@ -1365,9 +1195,6 @@ func (rig launchRig) script(t *testing.T) string {
 	return script
 }
 
-// TestLaunchRigScriptKeepsARigUnderPrepareHome builds the relocated command
-// for a rig under prepareHome, where the proof's container puts it (#3013).
-// The tests that run the command skip on macOS; this one needs no mv -T.
 func TestLaunchRigScriptKeepsARigUnderPrepareHome(t *testing.T) {
 	t.Parallel()
 	root := path.Join(prepareHome, ".cache/freeside/daemon-test/slots/1.tmp.noindex/rig")
@@ -1383,8 +1210,6 @@ func TestLaunchRigScriptKeepsARigUnderPrepareHome(t *testing.T) {
 
 func (rig launchRig) run(t *testing.T, pathPrefix ...string) ([]byte, error) {
 	t.Helper()
-	// The writer container runs the launcher under umask 022. The command's
-	// own files do not depend on it; the seed and hydration stand-ins do.
 	cmd := osexec.Command("sh", "-c", "umask 022; "+rig.script(t)) //nolint:gosec // G204: the generated launch command is the subject
 	cmd.Dir = rig.root
 	cmd.Env = append(os.Environ(),
@@ -1402,9 +1227,6 @@ func (rig launchRig) read(t *testing.T, elem ...string) string {
 	return string(body)
 }
 
-// requireRenameOnlyMove skips where mv cannot refuse a directory destination.
-// The launch command needs GNU mv -T, which the pinned agent image and every
-// Linux CI runner have, and macOS does not.
 func requireRenameOnlyMove(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
@@ -1420,16 +1242,6 @@ func requireRenameOnlyMove(t *testing.T) {
 	}
 }
 
-// TestLaunchCommandLeavesTheWorkspaceWalkable runs the generated launch
-// command, not a copy of it, and walks the workspace from the point where the
-// agent runs (#1929). A lint that walks the repository root failed there on an
-// unreadable control directory and on the launcher's one-line descriptor,
-// neither of which the verifier's workspace contains.
-//
-// The test user owns every file, so it reads mode bits where the real writer
-// would get an access error, and a stand-in chown means it cannot see
-// ownership. TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach holds the
-// ownership and ordering half of the control.
 func TestLaunchCommandLeavesTheWorkspaceWalkable(t *testing.T) {
 	t.Parallel()
 	requireRenameOnlyMove(t)
@@ -1438,9 +1250,6 @@ func TestLaunchCommandLeavesTheWorkspaceWalkable(t *testing.T) {
 		t.Fatalf("launch command: %v: %s", err, output)
 	}
 
-	// While the agent ran, the launcher had added two empty directories and
-	// the git exclude to the seed and its hydrated dependencies: no file of
-	// its own, and nothing the agent's user could not read or enter.
 	if unreadable := rig.read(t, rig.probe, "unreadable"); unreadable != "" {
 		t.Errorf("the agent's walk met entries its user cannot read or enter:\n%s", unreadable)
 	}
@@ -1459,8 +1268,6 @@ func TestLaunchCommandLeavesTheWorkspaceWalkable(t *testing.T) {
 		t.Errorf("git exclude = %q", exclude)
 	}
 
-	// Afterwards the launcher's two files hold its own content, whatever the
-	// agent left at their paths, and the symlink's target is untouched.
 	if sentinel := rig.read(t, rig.sentinel); sentinel != "keep\n" {
 		t.Errorf("the launcher wrote through the agent's symlink: sentinel = %q", sentinel)
 	}
@@ -1494,9 +1301,6 @@ func TestLaunchCommandLeavesTheWorkspaceWalkable(t *testing.T) {
 		t.Errorf("descriptor sources = %+v, want %+v", manifest.Sources, wantSources)
 	}
 
-	// Both directories are closed to the agent, the control directory holds
-	// only the marker, and the hydrated tree is gone before the export walk
-	// could see it.
 	if info, err := os.Stat(evidence); err != nil || info.Mode() != os.ModeDir|0o755 {
 		t.Errorf("evidence directory is not a plain 0755 directory after the launcher: %v, %v", info, err)
 	}
@@ -1515,14 +1319,6 @@ func TestLaunchCommandLeavesTheWorkspaceWalkable(t *testing.T) {
 	}
 }
 
-// The rename is what keeps the launcher's two files its own, whether or not
-// the removal before it worked. With that removal defeated, as if the entries
-// the agent left had reappeared, the symlink at the descriptor path is
-// replaced and never followed, and the directory at the transcript path fails
-// the move. A launcher that cannot move a file into place must not report an
-// outcome: ward reads a missing marker as a run that never finished, where a
-// marker beside the agent's own entry would hand the agent the evidence
-// channel's provenance.
 func TestLaunchCommandRenamesOverWhatTheAgentLeft(t *testing.T) {
 	t.Parallel()
 	requireRenameOnlyMove(t)
@@ -1559,9 +1355,6 @@ func TestLaunchCommandRenamesOverWhatTheAgentLeft(t *testing.T) {
 	}
 }
 
-// An agent that never launched still gets its outcome reported: the launcher
-// has no transcript to place, writes the descriptor, and records the status
-// that names the missing credential.
 func TestLaunchCommandReportsAnAgentThatNeverLaunched(t *testing.T) {
 	t.Parallel()
 	requireRenameOnlyMove(t)
@@ -1591,9 +1384,6 @@ func TestLaunchCommandReportsAnAgentThatNeverLaunched(t *testing.T) {
 	}
 }
 
-// launchRigStderrAgent is a stand-in CLI that writes one stream-json record
-// to stdout and a warning to stderr, as the pinned CLI does for a model it
-// does not recognize (#2307), then exits with the given status.
 func launchRigStderrAgent(t *testing.T, stdout, stderr string, status int) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -1609,11 +1399,6 @@ const (
 	launchRigWarning = `[claude-code:unrecognized_model] {"model":"x","query_source":"sdk"}`
 )
 
-// A successful run's transcript is the CLI's stdout alone. The importer
-// rejects an application/jsonl export unless every line is a non-empty,
-// valid UTF-8 JSON record and there is at least one (validateJSONLines, which
-// it does not export), so one stderr line in the transcript used to fail the
-// stage at import.
 func TestLaunchCommandKeepsStderrOutOfTheTranscript(t *testing.T) {
 	t.Parallel()
 	requireRenameOnlyMove(t)
@@ -1629,14 +1414,11 @@ func TestLaunchCommandKeepsStderrOutOfTheTranscript(t *testing.T) {
 	if transcript != launchRigStdout {
 		t.Fatalf("transcript = %q, want the CLI's stdout %q", transcript, launchRigStdout)
 	}
-	// An empty transcript splits to one empty line, so this also requires a
-	// record.
 	for i, line := range strings.Split(strings.TrimSuffix(transcript, "\n"), "\n") {
 		if strings.TrimSpace(line) == "" || !utf8.ValidString(line) || !json.Valid([]byte(line)) {
 			t.Errorf("transcript line %d is not a JSONL record: %q", i+1, line)
 		}
 	}
-	// Nothing the export can read carries the warning.
 	err = filepath.WalkDir(rig.workspace, func(name string, entry os.DirEntry, err error) error {
 		if err != nil || !entry.Type().IsRegular() {
 			return err
@@ -1651,9 +1433,6 @@ func TestLaunchCommandKeepsStderrOutOfTheTranscript(t *testing.T) {
 	}
 }
 
-// A failed run keeps the CLI's diagnostics: the launcher appends stderr to the
-// transcript before placing it, and a failed writer's transcript is retained
-// as plain text, never validated as JSONL.
 func TestLaunchCommandAppendsStderrWhenTheAgentFails(t *testing.T) {
 	t.Parallel()
 	requireRenameOnlyMove(t)

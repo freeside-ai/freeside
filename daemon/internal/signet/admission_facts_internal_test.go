@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestWriterLineageAt pins which writer a review's independence compares
-// with: the latest admission of each writing role no later than the review,
-// with an admission that recorded no lineage group comparing as unknown.
 func TestWriterLineageAt(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)

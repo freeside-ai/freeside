@@ -23,7 +23,6 @@ func TestTemplateDatabaseIsCompleteAndSeedsIndependentEpochs(t *testing.T) {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// Validate before Open can repair missing migrations or seed an epoch.
 		ro, err := store.OpenReadOnly(t.Context(), path, store.Options{})
 		if err != nil {
 			t.Fatal(err)

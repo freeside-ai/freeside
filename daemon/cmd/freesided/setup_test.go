@@ -28,9 +28,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// resolvedTempDir returns t.TempDir with its symlinks resolved. Setup refuses
-// a symlink in the caller-controlled part of a path, and held-lock errors name
-// the resolved database path, but TMPDIR may itself go through a symlink.
 func resolvedTempDir(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -501,17 +498,12 @@ func TestSetupCommandKeepsRegistrationCodeOutOfProcessArgumentsAndOutput(t *test
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	// Read the arguments while the child still blocks on stdin. Once it has
-	// the code it can finish and exit, and an unreaped process's arguments
-	// read as empty. The child never rewrites its arguments, so the early
-	// read misses nothing.
 	commandLine, inspectErr := processCommandLine(cmd.Process.Pid)
 	if inspectErr != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		t.Fatalf("inspect setup process arguments: %v", inspectErr)
 	}
-	// An empty or foreign reading would pass the absence check vacuously.
 	if !strings.Contains(commandLine, "-registration-code-stdin") {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
@@ -662,15 +654,10 @@ func assertSecretAbsentFromRegularFiles(t *testing.T, root, secret string) {
 	}
 }
 
-// sharedSetupTestKey generates one RSA key per test binary, on first use.
-// It is lazy, not a package variable, because TestDaemonRecoversAcrossSIGKILL
-// starts this binary as its daemon, and each start would pay for the key.
 var sharedSetupTestKey = sync.OnceValues(func() (*rsa.PrivateKey, error) {
 	return rsa.GenerateKey(rand.Reader, 2048)
 })
 
-// setupTestKey returns the shared test key. Callers that save several apps
-// get the same key for each; nothing under test requires distinct keys.
 func setupTestKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
 	key, err := sharedSetupTestKey()

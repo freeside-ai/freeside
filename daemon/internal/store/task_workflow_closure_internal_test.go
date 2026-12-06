@@ -77,7 +77,6 @@ func TestWorkflowClosureBindsEpisodeAndPreservesNewAdmission(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Shared abandonment callers still release only a slot.
 	if err := s.Read(ctx, func(tx *ReadTx) error { return tx.RequireRunWorkflowOpen(ctx, "first") }); err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +91,6 @@ func TestWorkflowClosureBindsEpisodeAndPreservesNewAdmission(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Intake can admit a run reserved before closure without calling PutRun
-	// again. Its new start must not remove that run from the captured episode.
 	if err := s.Write(ctx, func(tx *WriteTx) error {
 		return tx.AdmitTaskStart(ctx, "continuation", now.Add(time.Second), 1)
 	}); !errors.Is(err, ErrTaskWorkflowClosed) {
@@ -148,7 +145,6 @@ func TestWorkflowClosureBindsEpisodeAndPreservesNewAdmission(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Delayed repair uses the old ordinal, never the current episode.
 	if err := s.Write(ctx, func(tx *WriteTx) error {
 		closure, created, err := tx.CloseTaskWorkflow(ctx, taskID, 1, now.Add(time.Hour))
 		if created || closure.Revision != original.Revision || !closure.ClosedAt.Equal(original.ClosedAt) {
@@ -224,9 +220,6 @@ func TestWorkflowClosureRejectsCorruptAuthority(t *testing.T) {
 	}
 }
 
-// A task item from before workflow origins existed names no producing run.
-// Its owner is never guessed from the task's starts or the item's ID, which
-// once encoded the run (#3323).
 func TestTaskItemWithoutOriginIsRefused(t *testing.T) {
 	t.Parallel()
 	s := openTestStore(t)
@@ -259,7 +252,6 @@ func TestTaskItemWithoutOriginIsRefused(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// A plain put records no origin, as the producers did before origins.
 		if err := tx.PutAttentionItem(ctx, item); err != nil {
 			return err
 		}

@@ -7,9 +7,6 @@ import (
 	"testing/synctest"
 )
 
-// At a limit of one the gate hands itself over oldest waiter first, a
-// publication rebuild's try never queues, and a waiter whose pass ends
-// leaves the queue.
 func TestProjectImageBuildGateIsFIFO(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -60,8 +57,6 @@ func TestProjectImageBuildGateIsFIFO(t *testing.T) {
 	})
 }
 
-// At a limit of two, two builds hold slots at once, a third waits and a try
-// is refused while it does, and a release hands the waiter the freed slot.
 func TestProjectImageBuildGateHoldsUpToItsLimit(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -144,10 +139,6 @@ func TestProjectImageBuildGatePassesOnASlotHandedOverAsTheWaiterGivesUp(t *testi
 	})
 }
 
-// TestProjectImageBuildGateExclusiveHold: tryAcquireAll succeeds only when no
-// slot is held and nobody waits, excludes both tryAcquire and acquire while
-// held, releaseAll wakes waiting acquirers in FIFO order up to the limit, and
-// WithExclusiveBuildGate fails closed on a nil receiver without running fn.
 func TestProjectImageBuildGateExclusiveHold(t *testing.T) {
 	t.Parallel()
 	var nilRebuild *ProjectImageRebuild
@@ -162,7 +153,6 @@ func TestProjectImageBuildGateExclusiveHold(t *testing.T) {
 		if !gate.tryAcquire(2) {
 			t.Fatal("an open gate refused a single slot")
 		}
-		// One slot held at limit 2 still blocks an exclusive hold.
 		if gate.tryAcquireAll(2) {
 			t.Fatal("tryAcquireAll succeeded while one slot of two was held")
 		}
@@ -194,8 +184,6 @@ func TestProjectImageBuildGateExclusiveHold(t *testing.T) {
 			}
 		}
 
-		// Releasing the exclusive hold wakes the first two waiters; the third
-		// and fourth stay queued until slots free, in FIFO order.
 		gate.releaseAll(2)
 		if err := <-first; err != nil {
 			t.Fatal(err)

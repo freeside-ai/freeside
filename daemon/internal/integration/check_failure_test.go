@@ -14,13 +14,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// failedCheckJob is the one job the tests' required check fails on.
 const failedCheckJob = "daemon / linux (test)"
 
-// failRequiredCheck writes what the reconciler leaves when the published
-// head's required check fails in class: the reading on the open ready item,
-// and the pull request recorded open on that head. It stores log's screened
-// excerpt and returns the failure record the trigger builds from it.
 func (p *productionPublicationHarness) failRequiredCheck(
 	t *testing.T, published domain.AttentionItem, class domain.CheckFailureClass, log string,
 ) domain.RequiredCheckFailure {
@@ -68,8 +63,6 @@ func (p *productionPublicationHarness) failRequiredCheck(
 	return failure
 }
 
-// startCheckFailure runs the trigger as the reconciler does: the probe, then
-// the writer with failure. It reports whether a cycle started.
 func (p *productionPublicationHarness) startCheckFailure(
 	t *testing.T, itemID domain.ItemID, failure domain.RequiredCheckFailure,
 ) bool {
@@ -99,14 +92,6 @@ func (p *productionPublicationHarness) startCheckFailure(
 	return true
 }
 
-// TestCheckFailureCycleFixesTheHead drives issue #3598 end to end. The
-// published head's required check fails on a test. One failure starts one
-// cycle, which reviews the head again, hands it off in place, and starts a
-// remediation that carries the failed job and its log excerpt. The fix is
-// published under the cycle and the run is ready again on the new head, whose
-// check is read from nothing. The in-place handoff's merge into a moved tip
-// is the hand-back cycle's, which TestHandBackCycleHandsOffTheAdoptedHead
-// drives.
 func TestCheckFailureCycleFixesTheHead(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -169,8 +154,6 @@ func TestCheckFailureCycleFixesTheHead(t *testing.T) {
 		ready.PRHeadSHA != remediated.HeadSHA || ready.RequiredCheck != nil {
 		t.Fatalf("ready item = %#v, want the fix ready with no check reading", ready)
 	}
-	// The run's timeline shows the fix as the remediation of the clean
-	// round that answered the check, though no finding was routed to it.
 	timeline, err := p.attention.GetRunTimeline(p.ctx, p.runID)
 	if err != nil {
 		t.Fatalf("run timeline after the fix: %v", err)
@@ -184,17 +167,12 @@ func TestCheckFailureCycleFixesTheHead(t *testing.T) {
 	if subject := timeline.Review.Rounds[2].Subject; subject == nil || subject.Kind != domain.ReviewSubjectRemediation {
 		t.Errorf("round 3 subject = %#v, want the remediation", subject)
 	}
-	// The fix is Freeside's own head, so its own failed check starts the
-	// next cycle under a new record.
 	again := p.failRequiredCheck(t, ready, domain.CheckFailureCode, "--- FAIL: TestHandle again\n")
 	if !p.startCheckFailure(t, ready.ID, again) {
 		t.Fatal("the fix's failed check started no cycle")
 	}
 }
 
-// TestCheckFailureCycleSendsReviewFindingsToAPerson: when the cycle's review
-// of the head finds something, the findings go to a person, as on every
-// re-entered cycle, and no fix of the check starts.
 func TestCheckFailureCycleSendsReviewFindingsToAPerson(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -242,10 +220,6 @@ func TestCheckFailureCycleSendsReviewFindingsToAPerson(t *testing.T) {
 	}
 }
 
-// TestCheckFailureStartsNothingButACodeFailure: an infrastructure failure is
-// rerun and an unclassified one is a person's to read, so neither starts a
-// cycle; nor does a code failure while the run's latest review is of another
-// head.
 func TestCheckFailureStartsNothingButACodeFailure(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.CheckFailureClass{domain.CheckFailureInfrastructure, domain.CheckFailureOther} {
@@ -260,10 +234,6 @@ func TestCheckFailureStartsNothingButACodeFailure(t *testing.T) {
 	}
 }
 
-// TestCheckFailureRefusesAnotherHeadsRecord: the writer is handed a record
-// the trigger built, and refuses, writing nothing, one that names another
-// head or a job the card does not name. The item stays open, and the right
-// record still starts the cycle.
 func TestCheckFailureRefusesAnotherHeadsRecord(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

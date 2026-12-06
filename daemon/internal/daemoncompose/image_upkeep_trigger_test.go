@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// closedUpkeepStore is a store every read of fails at once, so a tip pass
-// fails before it fetches or builds anything.
 func closedUpkeepStore(t *testing.T) *store.Store {
 	t.Helper()
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
@@ -25,8 +23,6 @@ func closedUpkeepStore(t *testing.T) *store.Store {
 	return st
 }
 
-// failingUpkeep is an upkeep whose start pass fails reading the tip and
-// whose tip pass fails reading the store; starts counts its start passes.
 func failingUpkeep(st *store.Store, repositoryID int64, starts *int) *engine.ImageUpkeep {
 	return &engine.ImageUpkeep{
 		Store: st, RepositoryID: repositoryID,
@@ -37,8 +33,6 @@ func failingUpkeep(st *store.Store, repositoryID int64, starts *int) *engine.Ima
 	}
 }
 
-// runTrigger runs the trigger's workers until the bubble is idle, then
-// stops them and returns their logs.
 func runTrigger(t *testing.T, trigger *imageUpkeepTrigger) string {
 	t.Helper()
 	var logs lockedBuffer
@@ -54,10 +48,6 @@ func runTrigger(t *testing.T, trigger *imageUpkeepTrigger) string {
 	return logs.String()
 }
 
-// The reconciler's handoff never blocks and keeps only the newest tip of
-// each repository; a worker runs the start pass first, then the handed-off
-// tip, and the failure of either is logged rather than ending it. A tip of
-// a repository no upkeep serves is refused.
 func TestImageUpkeepTriggerRunsTheStartPassThenTheNewestTip(t *testing.T) {
 	t.Parallel()
 	st := closedUpkeepStore(t)
@@ -83,8 +73,6 @@ func TestImageUpkeepTriggerRunsTheStartPassThenTheNewestTip(t *testing.T) {
 	})
 }
 
-// A wake runs one more start pass for every repository, and wakes a worker
-// has not taken yet collapse into one.
 func TestImageUpkeepTriggerRunsAPassPerWake(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -100,8 +88,6 @@ func TestImageUpkeepTriggerRunsAPassPerWake(t *testing.T) {
 	})
 }
 
-// One repository's pass never delays another's: while the first
-// repository's start pass is stuck, the second's start and tip passes run.
 func TestImageUpkeepTriggerRunsEachRepositoryApart(t *testing.T) {
 	t.Parallel()
 	st := closedUpkeepStore(t)

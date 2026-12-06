@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// rewindDuplicateSearches returns a migrated store to the schema 0136
-// leaves: no duplicate_searches table.
 func rewindDuplicateSearches(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindWorkflowPolicyRevisions(t, ctx, db)

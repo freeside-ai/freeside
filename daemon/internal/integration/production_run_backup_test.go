@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// A valid encrypted checkpoint can still fail backup health if the daemon's
-// own extractor registry cannot reconstruct a workflow kind it already wrote.
 func TestCheckpointHealthReconstructsWorkflowKinds(t *testing.T) {
 	t.Parallel()
 	const input = "remediation input"
@@ -33,8 +31,6 @@ func TestCheckpointHealthReconstructsWorkflowKinds(t *testing.T) {
 		CommandID: feedback.CommandID, FeedbackInvocationID: feedback.InvocationID,
 		PredecessorItemID: feedback.ItemID, PriorReviewInvocationID: "review", ReviewRound: 2,
 	}
-	// A commandless authority keys on its predecessor item, not a command:
-	// a handoff conflict on the run's first publication.
 	commandless := domain.PublicationSuccessor{
 		Version: domain.PublicationHandoffConflictVersion, Origin: domain.PublicationSuccessorHandoffConflict,
 		RunID: "run", PredecessorItemID: domain.ProductionReadyItemID("run"), PriorReviewInvocationID: "review", ReviewRound: 2,
@@ -66,8 +62,6 @@ func TestCheckpointHealthReconstructsWorkflowKinds(t *testing.T) {
 		ItemID: "spec-approval", ItemVersion: 2, SpecArtifactID: "specification", PolicyArtifactID: "policy",
 		InputArtifactIDs: []domain.ArtifactID{"specification", "spec-discussion-command"},
 	}
-	// These rows' payload types are package-private, so their fixtures are the
-	// wire form the daemon writes. Run 117 stalled on them (#2053).
 	closureWait := json.RawMessage(`{"version":"freeside.production-closure-wait/v1",` +
 		`"task_key":"production-publication/run","ready_item_id":"ready","instance_id":"instance"}`)
 	replyIntent := json.RawMessage(`{"item_id":"ready","finding_id":"finding","run_id":"run","round":1,` +
@@ -99,8 +93,6 @@ func TestCheckpointHealthReconstructsWorkflowKinds(t *testing.T) {
 			}
 			scenarios := []string{"valid", "malformed payload", "wrong key"}
 			if i == 0 {
-				// The kind becomes one constant, so every fixture would take the
-				// same unknown-kind path; one run covers it.
 				scenarios = append(scenarios, "unknown kind")
 			}
 			for _, scenario := range scenarios {
@@ -129,8 +121,6 @@ func TestCheckpointHealthReconstructsWorkflowKinds(t *testing.T) {
 					}
 					producerReader := fixture.reader
 					if scenario != "valid" {
-						// Seal a test-owned adversarial checkpoint. Encryption alone
-						// must not make an unsupported or malformed row trustworthy.
 						producerReader = func(store.QueueEntry) ([]domain.Digest, error) { return nil, nil }
 					}
 					source, err := files.NewCheckpointHealthSource(blobs, nil,
@@ -156,8 +146,6 @@ func TestCheckpointHealthReconstructsWorkflowKinds(t *testing.T) {
 					if err != nil || producerHealth.RequireHealthy() != nil {
 						t.Fatalf("producer health = %+v, error = %v", producerHealth, err)
 					}
-					// Read the checkpoint back read-only, beside the active writer,
-					// through the registry the daemon validates with.
 					verifierFiles, err := store.NewDefaultLocalBackupFiles(path)
 					if err != nil {
 						t.Fatal(err)

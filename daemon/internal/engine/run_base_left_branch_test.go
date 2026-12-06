@@ -12,13 +12,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// errBaseLeftBranch is the refusal image selection returns for a base the
-// fetch found off its branch.
 var errBaseLeftBranch = fmt.Errorf("select project image: base 1111 is no longer on refs/heads/main: %w",
 	ErrRunBaseLeftBranch)
 
-// recordRunBase stores base as the run's recorded base, as its first
-// admission would have.
 func recordRunBase(t *testing.T, st *store.Store, id domain.RunID, base domain.BaseRevision) {
 	t.Helper()
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -62,12 +58,6 @@ func attentionItemExists(t *testing.T, st *store.Store, id domain.ItemID) bool {
 	return found
 }
 
-// A run with no recorded base selects at the stored tip, which the tip watch
-// may not have reread since a force-push. Its base off the branch holds the
-// attempt as input_unavailable and keeps the intent pending, so a later pass
-// admits it at the new tip. Once the run has recorded that base, the same
-// refusal stops the attempt with a failed specification and its card, and
-// ends the hold.
 func TestASpecificationStopsOnlyWhenItsRecordedBaseLeftTheBranch(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)
@@ -111,10 +101,6 @@ func TestASpecificationStopsOnlyWhenItsRecordedBaseLeftTheBranch(t *testing.T) {
 	}
 }
 
-// A production attempt whose run's recorded base could not be read holds as
-// input_unavailable and stays pending. Once the fetch finds the base off its
-// branch, the attempt stops with an execution-failure card, leaves the
-// pending outbox, ends the hold, and records no attempt.
 func TestAProductionAttemptStopsWhenItsRecordedBaseLeftTheBranch(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)
@@ -174,10 +160,6 @@ func TestAProductionAttemptStopsWhenItsRecordedBaseLeftTheBranch(t *testing.T) {
 	}
 }
 
-// An already-admitted specification attempt that is re-admitted after a daemon
-// or backend change (readmitStaleAdmission) and then stops because its base
-// left its branch records cause base_left_branch, outlook would_repeat, and
-// offers Discuss and Stop only (no Retry).
 func TestAnAdmittedSpecificationBaseLeftBranchRecordsTypedCauseAndWithholdsRetry(t *testing.T) {
 	t.Parallel()
 	h := newReadmissionFixture(t, func(driver exec.StageDriver) exec.StageDriver {
@@ -216,9 +198,6 @@ func TestAnAdmittedSpecificationBaseLeftBranchRecordsTypedCauseAndWithholdsRetry
 	}
 }
 
-// A production delivery refusal for a recorded base that left its branch
-// records cause base_left_branch on the outcome and card facts, while keeping
-// the delivery-refusal card's Acknowledge-only surface and no outlook.
 func TestAnAdmittedProductionDeliveryRefusalRecordsBaseLeftBranchCause(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")

@@ -307,8 +307,6 @@ func TestRunClocksOf(t *testing.T) {
 	}
 }
 
-// A finished run's clocks share no pointer between fields, so a caller that
-// edits one end can't move another.
 func TestRunClocksOfFinishedEndsAreDistinct(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)

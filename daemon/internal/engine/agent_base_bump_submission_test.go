@@ -13,9 +13,6 @@ import (
 
 const bumpTestSchedule domain.ScheduleID = "schedule-agent-base-bump"
 
-// recordBumpOccurrences arms the bump schedule and records one pending
-// occurrence per nominal fire time, as the scheduler does before it runs the
-// handler, and returns the events the handler would receive.
 func recordBumpOccurrences(t *testing.T, st *store.Store, nominals ...time.Time) []domain.ScheduleEvent {
 	t.Helper()
 	ctx := context.Background()
@@ -62,10 +59,6 @@ func requireNoBumpSubmission(t *testing.T, st *store.Store, event domain.Schedul
 	}
 }
 
-// A bump occurrence opens one daemon-origin task from the fixed text, and
-// submitting it again converges on it. While that task is open a later
-// occurrence opens nothing and returns it; once the task closes, the later
-// occurrence opens its own.
 func TestSubmitAgentBaseBumpTaskKeepsOneTaskOpen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -129,8 +122,6 @@ func TestSubmitAgentBaseBumpTaskKeepsOneTaskOpen(t *testing.T) {
 	}
 }
 
-// Only a recorded bump occurrence opens a task, and a project with no
-// submission policy opens nothing.
 func TestSubmitAgentBaseBumpTaskRefusesAnUnrecordedOccurrence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

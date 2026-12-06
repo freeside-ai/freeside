@@ -10,7 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// hostB is a second execution host beside the daemon's.
 const hostB domain.ExecutionHostID = "host-b"
 
 func addHostB(t *testing.T, s *store.Store) {
@@ -59,11 +58,6 @@ func latestConformanceOn(
 	return record
 }
 
-// TestConformanceAdmitsOnlyOnItsHost is #2165's acceptance 1 and the
-// admission half of 2: both hosts share one configuration digest, a pass on
-// host B admits nothing on the daemon's host, and once the daemon's host
-// holds its own pass, host B's later failure and recheck refuse nothing
-// there.
 func TestConformanceAdmitsOnlyOnItsHost(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -91,9 +85,6 @@ func TestConformanceAdmitsOnlyOnItsHost(t *testing.T) {
 	}
 }
 
-// TestConformanceGatesAnAdmissionOnItsRecordedHost is #2166's acceptance 8
-// gate half: an admission that records host B is gated against B's proof, so
-// the daemon's host's pass admits nothing there and B's own pass does.
 func TestConformanceGatesAnAdmissionOnItsRecordedHost(t *testing.T) {
 	t.Parallel()
 	s, _ := openUnattendedNoConformance(t)
@@ -118,9 +109,6 @@ func TestConformanceGatesAnAdmissionOnItsRecordedHost(t *testing.T) {
 	}
 }
 
-// TestRecheckSupersedesOnlyItsHost is acceptance 2's record half: a recheck
-// marker on host B becomes B's declaration and leaves the daemon's host's
-// declaration, and the host each read stamps, as they were.
 func TestRecheckSupersedesOnlyItsHost(t *testing.T) {
 	t.Parallel()
 	s, _ := openUnattendedNoConformance(t)
@@ -144,8 +132,6 @@ func TestRecheckSupersedesOnlyItsHost(t *testing.T) {
 	}
 }
 
-// TestRecordBackendConformanceHostRefusals is acceptance 7: the store takes
-// no record for a host it doesn't hold, and none that already names a host.
 func TestRecordBackendConformanceHostRefusals(t *testing.T) {
 	t.Parallel()
 	s, _ := openUnattendedNoConformance(t)
@@ -167,10 +153,6 @@ func TestRecordBackendConformanceHostRefusals(t *testing.T) {
 	}
 }
 
-// TestHostVerificationAdmitsOnlyOnItsHost is acceptance 1 for the host
-// verification gate, which reads the newest record rather than one
-// configuration's: host B's pass admits nothing on the daemon's host, and
-// host B's later failure refuses nothing there.
 func TestHostVerificationAdmitsOnlyOnItsHost(t *testing.T) {
 	t.Parallel()
 	const bound = domain.Digest("sha256:1111111111111111111111111111111111111111111111111111111111111111")

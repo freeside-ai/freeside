@@ -23,8 +23,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// advanceBase commits one file to the target base and returns the new tip,
-// the way a merge to the default branch moves it.
 func (p *productionPublicationHarness) advanceBase(t *testing.T, name, content string) string {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(p.baseDir, name), []byte(content), 0o600); err != nil {
@@ -35,9 +33,6 @@ func (p *productionPublicationHarness) advanceBase(t *testing.T, name, content s
 	return runGit(t, p.baseDir, "rev-parse", "HEAD")
 }
 
-// pushToPullRequest commits one file on top of the pull request's head and
-// pushes it to the branch, the way a person's push moves it. It returns the
-// new head.
 func (p *productionPublicationHarness) pushToPullRequest(t *testing.T, name, content string) string {
 	t.Helper()
 	return p.pushCommitToPullRequest(t, func(dir string) {
@@ -47,8 +42,6 @@ func (p *productionPublicationHarness) pushToPullRequest(t *testing.T, name, con
 	})
 }
 
-// pushCommitToPullRequest commits whatever change makes to a checkout of the
-// pull request's branch and pushes it, as anyone with push access can.
 func (p *productionPublicationHarness) pushCommitToPullRequest(t *testing.T, change func(dir string)) string {
 	t.Helper()
 	pull := p.forge.PullRequests()[0]
@@ -66,7 +59,6 @@ func (p *productionPublicationHarness) pushCommitToPullRequest(t *testing.T, cha
 	return head
 }
 
-// currentReadyItem returns the ready item of the run's newest cycle.
 func (p *productionPublicationHarness) currentReadyItem(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	var item domain.AttentionItem
@@ -83,9 +75,6 @@ func (p *productionPublicationHarness) currentReadyItem(t *testing.T) domain.Att
 	return item
 }
 
-// invalidateReady supersedes the run's current ready item with fact and
-// starts the re-entry in that transaction, as both daemon writers do. It
-// reports whether a cycle started.
 func (p *productionPublicationHarness) invalidateReady(
 	t *testing.T, fact domain.ReadinessInvalidation,
 ) (domain.AttentionItem, bool) {
@@ -115,7 +104,6 @@ func (p *productionPublicationHarness) invalidateReady(
 	return item, started
 }
 
-// scriptCleanReview scripts a clean pass for one review round.
 func (p *productionPublicationHarness) scriptCleanReview(round int, baseSHA, headSHA string) {
 	p.reviewer.Script(engine.ProductionReviewInvocationID(p.runID, round), fake.ReviewScript{
 		Outcome: fake.OutcomeComplete,
@@ -127,11 +115,7 @@ func (p *productionPublicationHarness) scriptCleanReview(round int, baseSHA, hea
 	})
 }
 
-// reviewedTree records, for each review request, the request and the files
-// the reviewer was handed, read at request time.
 type reviewedTree struct {
-	// The fault source forwards the optional interfaces the engine probes
-	// for, which a bare embedded exec.ReviewSource would hide.
 	*faultReviewSource
 	t        *testing.T
 	requests []exec.ReviewRequest
@@ -154,8 +138,6 @@ func (r *reviewedTree) RequestReview(
 	return r.faultReviewSource.RequestReview(ctx, id, req)
 }
 
-// recordReviews rebuilds the engine with a review source that records what
-// each later round is handed.
 func (p *productionPublicationHarness) recordReviews(t *testing.T) *reviewedTree {
 	t.Helper()
 	recorded := &reviewedTree{faultReviewSource: &faultReviewSource{ReviewSource: p.reviewer}, t: t}
@@ -164,7 +146,6 @@ func (p *productionPublicationHarness) recordReviews(t *testing.T) *reviewedTree
 	return recorded
 }
 
-// publishReady drives the first cycle to its open ready item.
 func (p *productionPublicationHarness) publishReady(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	p.startAndRecordExport(t)
@@ -174,9 +155,6 @@ func (p *productionPublicationHarness) publishReady(t *testing.T) domain.Attenti
 	return p.currentReadyItem(t)
 }
 
-// assertReentered checks the durable end state of one clean re-entry: a new
-// open ready item bound in place to the same pull request, a clean review of
-// exactly the cycle's coordinates, and nothing pushed.
 func (p *productionPublicationHarness) assertReentered(
 	t *testing.T, predecessor domain.AttentionItem, round int, baseSHA, headSHA string,
 ) domain.AttentionItem {
@@ -187,8 +165,6 @@ func (p *productionPublicationHarness) assertReentered(
 		ready.ReadinessInvalidation != nil {
 		t.Fatalf("re-entered ready item = %#v", ready)
 	}
-	// The cycle verified against baseSHA and ran no handoff of its own, so its
-	// detail names that base as the tip and no merge.
 	if detail := ready.ReadinessDetail; detail == nil || detail.HandoffTip != baseSHA ||
 		detail.HandoffMerge != nil {
 		t.Fatalf("re-entered ready detail = %#v, want tip %s and no merge", detail, baseSHA)
@@ -252,8 +228,6 @@ func TestReadinessReentryConclusionAuthenticatesTaskSuccessor(t *testing.T) {
 	if err := json.Unmarshal(readOutboxPayload(t, p, key), &payload); err != nil {
 		t.Fatal(err)
 	}
-	// The task keeps its IDs and head, but its claimed review authority must
-	// still match the separately sealed successor.
 	successor.ReviewRound++
 	if err := successor.Validate(); err != nil {
 		t.Fatal(err)
@@ -296,8 +270,6 @@ func TestReadinessReentryConclusionRequiresReadyProof(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	// Retained readiness must fail closed if its proof is lost, rather than
-	// being mistaken for a cycle that ended without re-earning readiness.
 	if _, err := raw.ExecContext(p.ctx, "DELETE FROM ready_item_pr_bindings WHERE item_id = ?", item.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +295,6 @@ func TestReadinessReentersAfterHeadChange(t *testing.T) {
 		t.Fatalf("re-entry result = %#v, %v", result, err)
 	}
 	p.assertReentered(t, superseded, 2, p.baseSHA, head)
-	// A head change reviews the pushed head itself against the prior base.
 	if len(reviews.requests) != 1 ||
 		reviews.requests[0].BaseSHA != p.baseSHA || reviews.requests[0].HeadSHA != head ||
 		reviews.files[0]["FOLLOWUP.md"] != "pushed after readiness\n" {
@@ -333,7 +304,6 @@ func TestReadinessReentersAfterHeadChange(t *testing.T) {
 		t.Fatalf("verification runs = %d, merges = %d, want 2 and 0",
 			p.room.runs, p.transport.MergeCount())
 	}
-	// The first cycle and the re-entry each record their own pair.
 	assertVerificationResults(t, p.store, p.runID,
 		domain.MilestoneVerificationPassed, domain.MilestoneVerificationPassed)
 	assertObservedReentryConclusion(t, p, domain.RunConclusion{Outcome: domain.RunOutcomePublished, Final: true})
@@ -344,10 +314,6 @@ func TestReadinessReentersAfterHeadChange(t *testing.T) {
 	if p.room.runs != 2 {
 		t.Fatalf("converged replay re-ran verification: %d runs", p.room.runs)
 	}
-	// Completion must authenticate the re-entered cycle even though it has
-	// no producing terminal of its own. The pull merges at the pushed head,
-	// which the effective binding carries; the first-publication record
-	// keeps the original one.
 	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
 		binding, err := tx.EffectiveWorkUnitPRBinding(p.ctx, p.declaration.ID)
 		if err != nil {
@@ -458,8 +424,6 @@ func TestReadinessReentryAtTheRoundLimitKeepsItsOwnItem(t *testing.T) {
 				t.Fatalf("re-entry result = %#v, %v", result, err)
 			}
 			end := p.externalReviewEnd(t)
-			// An open legacy exhaustion card is on the earlier head, so it
-			// stays open beside the cycle's own card for the pushed head.
 			wantItems := 1
 			if name == "open legacy exhaustion" {
 				wantItems = 2
@@ -510,9 +474,6 @@ func TestReadinessReentryAtTheRoundLimitKeepsItsOwnItem(t *testing.T) {
 	}
 }
 
-// Seed a later review and its resolved adjudication through the store's
-// validated writers. Re-entry starts after this latest round, so the old
-// exhaustion writer collides with the card at the hard limit of two.
 func (p *productionPublicationHarness) seedReadinessRoundLimitAdjudication(t *testing.T, ready domain.AttentionItem) {
 	t.Helper()
 	finding := domain.Finding{
@@ -586,8 +547,6 @@ func (p *productionPublicationHarness) seedReadinessRoundLimitAdjudication(t *te
 	}
 }
 
-// reconcileUntilReady runs lane passes until the run's current ready item is
-// open, and fails after maxPasses.
 func (p *productionPublicationHarness) reconcileUntilReady(t *testing.T, maxPasses int) {
 	t.Helper()
 	for pass := 1; pass <= maxPasses; pass++ {
@@ -617,9 +576,6 @@ func (p *productionPublicationHarness) reconcileUntilReady(t *testing.T, maxPass
 	t.Fatalf("no open ready item within %d passes", maxPasses)
 }
 
-// TestReadinessReentryConvergesAcrossRestarts interrupts a base-advance cycle
-// at each durable boundary it crosses, restarts, and requires the same end
-// state with one verification and one review request per boundary crossed.
 func TestReadinessReentryConvergesAcrossRestarts(t *testing.T) {
 	t.Parallel()
 	for _, transition := range []engine.DurableTransition{
@@ -640,8 +596,6 @@ func TestReadinessReentryConvergesAcrossRestarts(t *testing.T) {
 				if !started {
 					t.Fatal("a head change started no re-entry")
 				}
-				// A restart between the invalidation and the first pass of
-				// the cycle: the task row alone carries it.
 				p.restartDurableState(t)
 				reviewCalls := &faultReviewSource{ReviewSource: p.reviewer}
 				p.reviewSource = reviewCalls
@@ -665,8 +619,6 @@ func TestReadinessReentryConvergesAcrossRestarts(t *testing.T) {
 				round := 2
 				if transition == engine.DurableTransitionReviewRequest &&
 					side == engine.DurableTransitionAfter {
-					// The interrupted request is abandoned for the next round,
-					// as on the first cycle.
 					round = 3
 				}
 				p.scriptCleanReview(2, p.baseSHA, pushed)
@@ -702,10 +654,6 @@ func TestReadinessReentryConvergesAcrossRestarts(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryDiscardsCycleWhenHeadMoves: a head pushed while a cycle
-// runs is not an external conflict. The cycle finishes on its sealed head,
-// records its ready item already superseded, and the run re-enters for the
-// pushed head.
 func TestReadinessReentryDiscardsCycleWhenHeadMoves(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -720,8 +668,6 @@ func TestReadinessReentryDiscardsCycleWhenHeadMoves(t *testing.T) {
 	p.scriptCleanReview(2, p.baseSHA, second)
 	var third string
 	p.transport.OnHeadFetch(func(call int) {
-		// The second fetch of the cycle is its check of the live head just
-		// before readiness.
 		if call == 2 {
 			third = p.pushToPullRequest(t, "LATER.md", "pushed during the cycle\n")
 			p.scriptCleanReview(3, p.baseSHA, third)
@@ -757,7 +703,6 @@ func TestReadinessReentryDiscardsCycleWhenHeadMoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	fact := discarded.ReadinessInvalidation
-	// Version one is the superseded record: the item has no open version.
 	if discarded.Status != domain.StatusSuperseded || discarded.ItemVersion != 1 || fact == nil ||
 		fact.Reason != domain.ReadinessInvalidationHeadChanged ||
 		fact.Bound != second || fact.Observed != third {
@@ -773,9 +718,6 @@ func TestReadinessReentryDiscardsCycleWhenHeadMoves(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryStopsOnHeadTheBranchLacks: a head the pull request's
-// branch does not contain is refused before anything is verified, and the
-// stop names the commit.
 func TestReadinessReentryStopsOnHeadTheBranchLacks(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -800,8 +742,6 @@ func TestReadinessReentryStopsOnHeadTheBranchLacks(t *testing.T) {
 	}
 }
 
-// reentryStopItem returns the open stop item of the run's current cycle and
-// requires that it carries the pull request and left no hold to retry.
 func (p *productionPublicationHarness) reentryStopItem(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	var stop domain.AttentionItem
@@ -836,8 +776,6 @@ func (p *productionPublicationHarness) reentryStopItem(t *testing.T) domain.Atte
 	return stop
 }
 
-// TestReadinessReentryStopsOnFailedVerification: a cycle whose verification
-// does not pass asks for no review and stops with the evidence attached.
 func TestReadinessReentryStopsOnFailedVerification(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -872,10 +810,6 @@ func TestReadinessReentryStopsOnFailedVerification(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryStopsOnTreeVerificationRefuses: a pushed head whose tree
-// the verifier refuses (here a recipe entrypoint turned into a symlink) stops
-// its own cycle on an item a person can read. It must not surface as a lane
-// error, which would stop publication for every run on each pass.
 func TestReadinessReentryStopsOnTreeVerificationRefuses(t *testing.T) {
 	t.Parallel()
 	h := newPublicationHarnessWithRecipe(t,
@@ -908,11 +842,8 @@ func TestReadinessReentryStopsOnTreeVerificationRefuses(t *testing.T) {
 	if p.room.runs != runs {
 		t.Fatalf("a refused tree ran %d verification commands", p.room.runs-runs)
 	}
-	// The stopped re-entry records its failure, so the run doesn't read as
-	// verifying while the stop waits on a person.
 	assertVerificationResults(t, p.store, p.runID,
 		domain.MilestoneVerificationPassed, domain.MilestoneVerificationFailed)
-	// The task is retired: later passes neither fail nor repeat the stop.
 	if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 0 {
 		t.Fatalf("pass after the stop = %#v, %v", result, err)
 	}
@@ -927,10 +858,6 @@ func TestReadinessReentryStopsOnTreeVerificationRefuses(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryStopWithdrawsItsOwnReadyItem: a process lost right after
-// the cycle's ready item is written, then a force-push that drops the sealed
-// head before the next pass. The pass stops, and the item it finds open must
-// not go on claiming readiness beside the stop.
 func TestReadinessReentryStopWithdrawsItsOwnReadyItem(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -958,7 +885,6 @@ func TestReadinessReentryStopWithdrawsItsOwnReadyItem(t *testing.T) {
 	if ready := p.currentReadyItem(t); ready.Status != domain.StatusOpen {
 		t.Fatalf("interrupted cycle's ready item = %#v", ready)
 	}
-	// Someone replaces the branch with history that lacks the sealed head.
 	replacement := t.TempDir()
 	runGit(t, replacement, "init", "-q")
 	if err := os.WriteFile(filepath.Join(replacement, "REWRITTEN.md"), []byte("rewritten\n"), 0o600); err != nil {
@@ -1005,9 +931,6 @@ func TestReadinessReentryStopWithdrawsItsOwnReadyItem(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryFindingsRaiseReviewItem: findings on a re-entered cycle
-// go to a person. No adjudicator or remediation runs, since Freeside did not
-// produce the commits under review.
 func TestReadinessReentryFindingsRaiseReviewItem(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -1067,9 +990,6 @@ func TestReadinessReentryFindingsRaiseReviewItem(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryHoldCarriesThePullRequest: a repairable refusal holds
-// the cycle instead of stopping it, the hold item links the pull request, and
-// the cycle resumes once the cause is repaired.
 func TestReadinessReentryHoldCarriesThePullRequest(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -1133,10 +1053,6 @@ func TestReadinessReentryHoldCarriesThePullRequest(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryFindingsEndAnEarlierHold: a cycle that was held, then
-// repaired, and then ends on review findings retires its task, so no retry
-// remains for the hold to describe. The hold item and the run hold end with
-// it instead of staying open beside the review item.
 func TestReadinessReentryFindingsEndAnEarlierHold(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -1206,10 +1122,6 @@ func TestReadinessReentryFindingsEndAnEarlierHold(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryStartsOnlyFromTheCurrentInvalidation covers what starts
-// no cycle: an invalidation the cycle cannot answer, a base advance (retired
-// by plan revision 110), a head change that does not start from the bound
-// head, and the second of two writers that observed one invalidation.
 func TestReadinessReentryStartsOnlyFromTheCurrentInvalidation(t *testing.T) {
 	t.Parallel()
 	t.Run("base advanced", func(t *testing.T) {
@@ -1306,10 +1218,6 @@ func (p *productionPublicationHarness) assertNoPublicationTask(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryReadsItsVerdictFromTheVerificationReport: the cycle
-// stores no candidate authorization, so the checkpoint row is the only place
-// its outcome is written down. A row that claims a pass its own report does
-// not record is a contradiction, never a clean verification.
 func TestReadinessReentryReadsItsVerdictFromTheVerificationReport(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -1375,10 +1283,6 @@ func TestReadinessReentryReadsItsVerdictFromTheVerificationReport(t *testing.T) 
 	}
 }
 
-// TestUnreadableReentryTaskDoesNotEndTheEngineLoop: a re-entry row this
-// daemon cannot decode is attributed to its run by key and quarantined, like
-// any other publication task row (#424), so the lane keeps serving other
-// runs.
 func TestUnreadableReentryTaskDoesNotEndTheEngineLoop(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

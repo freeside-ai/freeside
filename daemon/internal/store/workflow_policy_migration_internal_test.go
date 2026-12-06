@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// rewindWorkflowPolicyRevisions returns a migrated store to the schema 0137
-// leaves: no workflow policy revisions.
 func rewindWorkflowPolicyRevisions(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindIssueCommentLedger(t, ctx, db)
@@ -22,8 +20,6 @@ func rewindWorkflowPolicyRevisions(t *testing.T, ctx context.Context, db *sql.DB
 	}
 }
 
-// TestWorkflowPolicyRevisionsMigration: a store at 0137 migrates to an empty
-// revision table, which reads as revision 0 with every key at its default.
 func TestWorkflowPolicyRevisionsMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

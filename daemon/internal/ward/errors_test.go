@@ -98,10 +98,6 @@ func TestFailwTextMatchesFailf(t *testing.T) {
 	}
 }
 
-// TestFailwCauseDoesNotReclassify pins the decision to keep Err off the
-// error chain (devlog/2026-11-04-0926-ward-conformance-cause.md): a cause
-// carrying a classifier's sentinel or *fs.PathError must leave every
-// chain-walking classifier's answer where a cause-free failure puts it.
 func TestFailwCauseDoesNotReclassify(t *testing.T) {
 	t.Parallel()
 	causes := map[string]error{

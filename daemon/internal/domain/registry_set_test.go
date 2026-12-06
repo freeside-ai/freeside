@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// initialRegistryHosts is the plan §5.4 initial registry set, in canonical
-// order.
 var initialRegistryHosts = []string{
 	"files.pythonhosted.org", "proxy.golang.org", "pypi.org",
 	"registry.npmjs.org", "sum.golang.org",
@@ -70,19 +68,17 @@ func TestRegistrySetFromPolicyReadsTheCanonicalDeclaration(t *testing.T) {
 
 func TestRegistrySetFromPolicyRejectsEverythingButTheCanonicalForm(t *testing.T) {
 	for name, value := range map[string]string{
-		"empty value":       ``,
-		"empty array":       `[]`,
-		"null":              `null`,
-		"object":            `{"hosts":["pypi.org"]}`,
-		"versioned object":  `{"encoding_version":1,"hosts":["pypi.org"]}`,
-		"string":            `"pypi.org"`,
-		"non-string member": `["pypi.org",1]`,
-		"null member":       `["pypi.org",null]`,
-		"whitespace":        `["pypi.org", "sum.golang.org"]`,
-		"trailing newline":  "[\"pypi.org\"]\n",
-		"trailing data":     `["pypi.org"]["sum.golang.org"]`,
-		// A JSON escape for "g": decodes to pypi.org, but is not its canonical
-		// spelling.
+		"empty value":           ``,
+		"empty array":           `[]`,
+		"null":                  `null`,
+		"object":                `{"hosts":["pypi.org"]}`,
+		"versioned object":      `{"encoding_version":1,"hosts":["pypi.org"]}`,
+		"string":                `"pypi.org"`,
+		"non-string member":     `["pypi.org",1]`,
+		"null member":           `["pypi.org",null]`,
+		"whitespace":            `["pypi.org", "sum.golang.org"]`,
+		"trailing newline":      "[\"pypi.org\"]\n",
+		"trailing data":         `["pypi.org"]["sum.golang.org"]`,
 		"escaped spelling":      `["pypi.or\` + `u0067"]`,
 		"unsorted":              `["sum.golang.org","pypi.org"]`,
 		"duplicate":             `["pypi.org","pypi.org"]`,
@@ -135,9 +131,6 @@ func TestRegistrySetFromPolicyRejectsEverythingButTheCanonicalForm(t *testing.T)
 	}
 }
 
-// The host rules refuse by class, so the names next to each boundary still
-// have to pass: the longest label and name DNS carries, digits and hyphens
-// inside a label, and a reserved word anywhere but the top label.
 func TestRegistrySetAcceptsPublicHostNames(t *testing.T) {
 	longestName := strings.Repeat("a.", 124) + "b.org"
 	if len(longestName) != 253 {
@@ -199,8 +192,6 @@ func TestEgressProfileFromPolicySelectsOnlyTheWriterProfiles(t *testing.T) {
 			map[string]string{domain.EgressProfilePolicyKey: "provider_only"},
 			domain.EgressProviderOnly,
 		},
-		// The rebuild gate reads the set whatever the writer's profile, so
-		// declaring it does not opt the writer in.
 		"a declared set alone does not opt in": {
 			map[string]string{domain.RegistrySetPolicyKey: initialRegistryPolicyValue},
 			domain.EgressProviderOnly,
@@ -259,11 +250,6 @@ func TestEgressProfileFromPolicySelectsOnlyTheWriterProfiles(t *testing.T) {
 	}
 }
 
-// A project that declares neither key keeps the policy digest it had before
-// the profile existed: the digest covers present keys only, so adding the
-// readers changed no existing run's policy identity. The literal is the digest
-// testdata/resolved_policy.golden has pinned for this key set since before the
-// profile.
 func TestPolicyWithoutEgressKeysKeepsItsDigest(t *testing.T) {
 	const digestBeforeProviderRegistry = "sha256:dc1af0d4d3c8cdc2f6b59b72234a6988199c4d9dd9c3f2e663452eb58cd97ca7"
 	policy := egressPolicy(t, nil)

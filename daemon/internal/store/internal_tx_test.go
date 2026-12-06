@@ -8,22 +8,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestInternalTxCannotWriteSynchronizedState proves issue #38's invariant
-// structurally: the client-visible WriteTx exposes every synchronized Put
-// method, and the non-bumping InternalTx exposes none of them, so a
-// WriteInternal callback cannot commit synchronized state without a revision
-// bump. A synchronized Put through the internal path does not even compile;
-// this test guards the type boundary that makes that true and fails loudly if
-// a future Put, or one of the named synchronized Record* writers, ever lands
-// on the internal surface.
 func TestInternalTxCannotWriteSynchronizedState(t *testing.T) {
 	t.Parallel()
 	writeTx := reflect.TypeOf(&store.WriteTx{})
 	internalTx := reflect.TypeOf(&store.InternalTx{})
 
-	// Discover the synchronized-write surface by convention (the Put* prefix)
-	// rather than a hardcoded list, so a newly added Put is guarded without a
-	// test edit.
 	var puts []string
 	for i := range writeTx.NumMethod() {
 		if name := writeTx.Method(i).Name; strings.HasPrefix(name, "Put") {
@@ -39,13 +28,6 @@ func TestInternalTxCannotWriteSynchronizedState(t *testing.T) {
 		}
 	}
 
-	// Record* methods sit on both handles by design (RecordInbox,
-	// RecordDeviceCredential, and many more are intentional internal
-	// writers), so no prefix rule can find the synchronized ones. These three
-	// wrote synchronized state through *InternalTx without a bump until #2487
-	// moved them to *WriteTx; they are named here instead. A new synchronized
-	// Record* writer is guarded only once it is added to this list. Requiring
-	// each name on *WriteTx keeps a rename from leaving the list stale.
 	for _, name := range []string{
 		"RecordUsagePool", "RecordAuthIdentity", "RecordClientEnrollment",
 	} {
@@ -57,9 +39,6 @@ func TestInternalTxCannotWriteSynchronizedState(t *testing.T) {
 		}
 	}
 
-	// The inbox/outbox queue and pairing-bookkeeping methods are the
-	// intentional internal-write use cases and must stay reachable from both
-	// handles (the pairing Write reaches them through WriteTx's embedding).
 	for _, name := range []string{
 		"EnqueueOutbox", "RecordInbox",
 		"MintPairingCode", "ConsumePairingCode", "RecordDeviceCredential",

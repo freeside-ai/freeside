@@ -14,11 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// fakeCodexAppServer answers the probe's requests as the app-server does:
-// a notification before the initialize answer, then a model/list page per
-// cursor, with a server-sent request reusing the second page's id ahead of
-// its answer. At end of input it exits 0; FAKE_CRASH makes it
-// exit before reading anything.
 const fakeCodexAppServer = `#!/bin/sh
 [ -z "$FAKE_CRASH" ] || exit "$FAKE_CRASH"
 while IFS= read -r line; do
@@ -42,9 +37,6 @@ done
 exit 0
 `
 
-// runCodexModelListSession runs the probe's session script against the fake
-// app-server, its container paths moved under a temporary root, and returns
-// the output the export would carry and how long the script ran.
 func runCodexModelListSession(t *testing.T, env ...string) (LineupProbeOutput, string, time.Duration) {
 	t.Helper()
 	for _, tool := range []string{"jq", "mkfifo"} {
@@ -83,11 +75,6 @@ func runCodexModelListSession(t *testing.T, env ...string) (LineupProbeOutput, s
 		filepath.Join(root, "input"), elapsed
 }
 
-// TestCodexModelListSessionPagesTheAppServer runs the generated script, not
-// only its golden: it waits for each answer past a notification and a
-// server-sent request carrying the next page's id, passes a cursor holding
-// shell syntax through as data, and removes its input pipe. The exit test
-// below covers recording the app-server's status.
 func TestCodexModelListSessionPagesTheAppServer(t *testing.T) {
 	t.Parallel()
 	out, input, _ := runCodexModelListSession(t)
@@ -107,9 +94,6 @@ func TestCodexModelListSessionPagesTheAppServer(t *testing.T) {
 	}
 }
 
-// TestCodexModelListSessionEndsWhenTheAppServerExits: an app-server that
-// exits before answering ends the wait at once, well inside the answer
-// budget, and its status is recorded.
 func TestCodexModelListSessionEndsWhenTheAppServerExits(t *testing.T) {
 	t.Parallel()
 	out, _, elapsed := runCodexModelListSession(t, "FAKE_CRASH=7")

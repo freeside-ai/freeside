@@ -19,11 +19,6 @@ type submissionEgressCase struct {
 	wantKey string
 }
 
-// submissionEgressCases is one refusal per error kind and the accept path that
-// needs both keys: each entry point only has to show it runs the egress gate
-// and reports its refusal. The full matrix of profiles and sets is
-// TestSubmittedEgressPolicy in internal/engine/submission_egress_test.go, over
-// the domain parsers tested in internal/domain/registry_set_test.go.
 func submissionEgressCases() []submissionEgressCase {
 	return []submissionEgressCase{
 		{"unknown profile", map[string]string{domain.EgressProfilePolicyKey: "provider_unknown"}, domain.ErrInvalidEgressProfile, domain.EgressProfilePolicyKey},

@@ -244,9 +244,6 @@ func fallbackCommitMessageGoldenInput() FallbackCommitMessageInput {
 	}
 }
 
-// TestFallbackCommitMessageGoldens pins both recipes for one specification
-// with a reason paragraph. The v1 golden was captured from the pre-v2 code
-// and must never change: publication replay accepts runs imported under it.
 func TestFallbackCommitMessageGoldens(t *testing.T) {
 	t.Parallel()
 	in := fallbackCommitMessageGoldenInput()
@@ -302,8 +299,6 @@ func TestFallbackSpecificationReason(t *testing.T) {
 		{"url", "See https://example.com for more.", ""},
 		{"www host", "See www.example.com for more.", ""},
 		{"www after underscore", "See _www.example.com for more.", ""},
-		// A word longer than a line would be hard-split by wrapping, and
-		// the split could start a link token the screen never saw.
 		{"split www", "Q" + strings.Repeat("q", 71) + "www.example.com now.", ""},
 		{"split gh reference", "Q" + strings.Repeat("q", 71) + "GH-12 now.", ""},
 		{"split hex token", "Q" + strings.Repeat("q", 71) + "deadbeef12 now.", ""},
@@ -325,13 +320,8 @@ func TestFallbackSpecificationReason(t *testing.T) {
 	}
 }
 
-// TestFallbackCommitMessageDropsReasonFailingWholeMessage covers a reason
-// that passes its own screen but fails in the assembled message: the
-// result is the v1 message, never the rewrite floor.
 func TestFallbackCommitMessageDropsReasonFailingWholeMessage(t *testing.T) {
 	t.Parallel()
-	// Wrapping puts the trailer word at a line start, where the github/1
-	// trailer rule matches; on the reason's single line it does not.
 	trailer := "Z" + strings.Repeat("z", 69) + " Signed-off-by: someone."
 	base := FallbackCommitMessageInput{
 		RunID: "run-9", SpecDigest: "sha256:spec",

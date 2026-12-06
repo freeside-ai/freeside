@@ -36,10 +36,6 @@ var prelaunchTestNow = time.Date(2026, 10, 24, 15, 0, 0, 0, time.UTC)
 
 const prelaunchTestIssue = "https://github.com/acme/widgets/issues/7"
 
-// prelaunchFixture is a deputy root with everything a launch needs: an
-// adopted and committed agent tree, a database holding the identities, the
-// repository's trust profile, and the agent image's provenance, and submit
-// inputs for an issue of the managed repository.
 type prelaunchFixture struct {
 	root                                string
 	paths                               deputyPaths
@@ -48,14 +44,10 @@ type prelaunchFixture struct {
 	preflight                           *fakePreflightEnvironment
 	prober                              *fakeLineupProber
 	task, policy, publication, workUnit string
-	// issue and issueErr are what the fake target-issue read answers;
-	// issueReads records each read's repository and number.
-	issue      prelaunchIssueObservation
-	issueErr   error
-	issueReads []string
-	// adopt is the adoption the tree came from, whose store holds the
-	// enrollments the lineup names.
-	adopt *authAdoptFixture
+	issue                               prelaunchIssueObservation
+	issueErr                            error
+	issueReads                          []string
+	adopt                               *authAdoptFixture
 }
 
 func newPrelaunchFixture(t *testing.T) *prelaunchFixture {
@@ -75,9 +67,6 @@ func newPrelaunchFixture(t *testing.T) *prelaunchFixture {
 
 	adopt := newAuthAdoptFixture(t)
 	f.adopt = adopt
-	// Adoption defaults its offer terms from the wall clock, and the tree's
-	// lineup revision is in the golden record, so the fixture pins them to
-	// what adoption derives at prelaunchTestNow.
 	_, patch, err := adopt.run(t, adopt.args("-terms-basis-date", "2026-10-24", "-pricing-revision", "2026-10",
 		"-offer-not-after", "2027-10-24T00:00:00Z"))
 	if err != nil {
@@ -125,8 +114,6 @@ func newPrelaunchFixture(t *testing.T) *prelaunchFixture {
 	f.preflight.database.ReviewAuthStoreVolume = adopt.storePath
 	f.prober = passingLineupProber()
 	f.host = prelaunchHost{
-		// The settings name a prod App state directory that does not exist
-		// here; the fake preflight environment never opens it.
 		authorityLock: func(string) (*publish.AuthorityWriterLock, error) {
 			return publish.AcquireAuthorityWriterLock(base)
 		},
@@ -150,8 +137,6 @@ func newPrelaunchFixture(t *testing.T) *prelaunchFixture {
 	return f
 }
 
-// writeIssueTask makes the task the issue at issueURL, with the publication
-// that answers it.
 func (f *prelaunchFixture) writeIssueTask(t *testing.T, issueURL string) {
 	t.Helper()
 	if err := os.WriteFile(f.task, []byte(issueURL+"\n"), 0o600); err != nil {
@@ -281,11 +266,6 @@ func TestPrelaunchPassesOnAReadyRoot(t *testing.T) {
 	}
 }
 
-// TestPrelaunchRecordGolden pins prelaunch.json. The root holds one open
-// deputy preflight card, so the record shows a health item and the
-// system_health fix a deputy start answers. The settings digest and the
-// agent-tree commit name temporary paths and a commit time, so they and the
-// manifest digest that covers them are normalized.
 func TestPrelaunchRecordGolden(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -310,9 +290,6 @@ func TestPrelaunchRecordGolden(t *testing.T) {
 	golden.Assert(t, "prelaunch_record", []byte(normalized))
 }
 
-// TestPrelaunchSaysWhichHealthItemsADeputyStartCloses files each
-// deputy-owned card through its producer, then a card a deputy start leaves
-// open, and checks the flag per item and the fix the check names.
 func TestPrelaunchSaysWhichHealthItemsADeputyStartCloses(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -355,7 +332,6 @@ func TestPrelaunchSaysWhichHealthItemsADeputyStartCloses(t *testing.T) {
 		daemoncompose.AgentSelectionItemPrefix + daemoncompose.RoleCausePrefix: true,
 	})
 
-	// The same id prefix carries cards a deputy start leaves open.
 	if err := daemoncompose.ConvergeStoredState(ctx, st, daemoncompose.ExecutionAuthorityInUse, "", nil, deputyTestNow, logger); err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +383,6 @@ func TestPrelaunchNamesTheFirstMissingPrerequisite(t *testing.T) {
 			if !strings.Contains(stderr, "first missing: "+string(tc.want)) {
 				t.Fatalf("stderr %q does not name the first missing prerequisite", stderr)
 			}
-			// The walk names one step; every other check still reports.
 			for _, check := range []struct {
 				group prelaunchGroup
 				name  string
@@ -428,9 +403,6 @@ func TestPrelaunchNamesTheFirstMissingPrerequisite(t *testing.T) {
 	}
 }
 
-// resetStore replaces the root's database with one holding the identities
-// and, when profile is set, the trust profile, and when recipe is set, the
-// agent image built for that recipe.
 func (f *prelaunchFixture) resetStore(t *testing.T, profile bool, recipe domain.Digest) {
 	t.Helper()
 	for _, path := range []string{f.paths.DB, f.paths.DB + "-wal", f.paths.DB + "-shm"} {
@@ -481,9 +453,6 @@ func TestPrelaunchFreshRootSkipsTheStateChecks(t *testing.T) {
 	}
 }
 
-// TestPrelaunchRecordsTheRoutingPolicy pins that the routing_policy check
-// reports the revision `routing set` recorded, or the lineup when none is
-// set, and passes either way.
 func TestPrelaunchRecordsTheRoutingPolicy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -532,9 +501,6 @@ func TestPrelaunchRecordsTheRoutingPolicy(t *testing.T) {
 	}
 }
 
-// TestRoutingPolicyEvidenceNamesALegacyRole pins that a revision in the
-// pre-enrollment agents form, which no command can write any more, reads as
-// unrouted rather than as an order.
 func TestRoutingPolicyEvidenceNamesALegacyRole(t *testing.T) {
 	t.Parallel()
 	pool := domain.UsagePoolID("identity:a")
@@ -553,9 +519,6 @@ func TestRoutingPolicyEvidenceNamesALegacyRole(t *testing.T) {
 	}
 }
 
-// TestPrelaunchLeavesTheRootAsItFound pins that prelaunch writes nothing a
-// deputy start reads: the manifest binding submissions, the deputy's lease
-// token, the state database's revision and identities, or the rig lease.
 func TestPrelaunchLeavesTheRootAsItFound(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -593,7 +556,6 @@ func TestPrelaunchLeavesTheRootAsItFound(t *testing.T) {
 	if after := prelaunchStoreSnapshot(t, f.paths.DB); !reflect.DeepEqual(before, after) {
 		t.Fatalf("store changed: before %+v, after %+v", before, after)
 	}
-	// The lease was released: the deputy can take it.
 	settings := f.load(t)
 	acquire, err := deputyRigAcquireConfig(f.paths, settings, f.host.leaseRoot, deputyOwnerNote)
 	if err != nil {
@@ -608,8 +570,6 @@ func TestPrelaunchLeavesTheRootAsItFound(t *testing.T) {
 	}
 }
 
-// prelaunchSnapshot is what a run must leave as it was: the revision the
-// system-health read reports and the identity and enrollment rows.
 type prelaunchSnapshot struct {
 	AsOfRevision int64
 	Identities   []domain.AuthIdentity
@@ -701,8 +661,6 @@ func TestPrelaunchReportsTheRigHolder(t *testing.T) {
 			if got := findPrelaunchCheck(record, prelaunchGroupSettings, "settings").Status; got != compositionPassed {
 				t.Fatalf("settings = %q, want passed", got)
 			}
-			// Prelaunch never recovers a lease: a stale one stays for its
-			// own root's deputy or rig recover.
 			if name == "this root's stale lease" {
 				f.requireStaleLease(t)
 			}
@@ -710,8 +668,6 @@ func TestPrelaunchReportsTheRigHolder(t *testing.T) {
 	}
 }
 
-// holdRig takes a lease on the fixture's listener and seed root for
-// stateRoot, as a deputy on that root would.
 func (f *prelaunchFixture) holdRig(t *testing.T, stateRoot, note string) *daemonlock.RigLease {
 	t.Helper()
 	settings := f.load(t)
@@ -743,8 +699,6 @@ func TestPrelaunchRefusesARootADaemonHolds(t *testing.T) {
 	}
 }
 
-// The deputy test owns the writer-backend refusal's cases; this checks that
-// prelaunch applies it through the real pre-lease checks.
 func TestPrelaunchRefusesAnUnbackedWriterClass(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -772,9 +726,6 @@ func TestPrelaunchChecksTaskLinesAgainstTheTree(t *testing.T) {
 		!strings.Contains(stderr, "implementer=nobody/none/high") {
 		t.Fatalf("task_lines = %q, stderr %q\n%s", got, stderr, body)
 	}
-	// Before the deputy's start adopts it, the store holds no enrollment: a
-	// line on one the lineup names passes, since admission resolves it once
-	// the start enrolls it.
 	tree := loadAgentTreeAt(t, f.load(t))
 	i := slices.IndexFunc(tree.Lineup, func(l agenttree.LineupLine) bool { return l.Key == string(domain.RoleImplementer) })
 	if i < 0 {
@@ -787,10 +738,6 @@ func TestPrelaunchChecksTaskLinesAgainstTheTree(t *testing.T) {
 	}
 }
 
-// Against a store that holds the line's enrollment, the check resolves the
-// line as admission resolves it: the lineup's selection passes, an effort
-// the enrollment's client has no value for fails, and a line on an
-// enrollment neither the store nor the lineup holds fails.
 func TestPrelaunchResolvesTaskLinesAgainstTheStore(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -865,9 +812,6 @@ func TestPrelaunchNoLiveSkipsTheLineupProbe(t *testing.T) {
 	}
 }
 
-// TestPrelaunchWritesTheLineupRecordAsProbeLineupDoes pins that the probe
-// under prelaunch leaves the bytes probe-lineup's golden pins, for the same
-// lineup, build, and time; only the settings digest differs.
 func TestPrelaunchWritesTheLineupRecordAsProbeLineupDoes(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -941,10 +885,6 @@ func TestPrelaunchUsage(t *testing.T) {
 	}
 }
 
-// TestPrelaunchNamesAnImageMissingFromTheStore pins #2309: a pinned image
-// the local container store no longer holds fails its images check, before
-// the lease and under -no-live, naming the settings key, the reference, and
-// the reseed.
 func TestPrelaunchNamesAnImageMissingFromTheStore(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -1029,8 +969,6 @@ func TestPrelaunchEnumRegistration(t *testing.T) {
 		prelaunchPrerequisite("").valid() || prelaunchPrerequisite("unknown").valid() {
 		t.Fatal("an unregistered value passed validation")
 	}
-	// Every check the command records, with the window and without,
-	// belongs to a registered group.
 	f := newPrelaunchFixture(t)
 	for _, args := range [][]string{f.args(), f.windowArgs()} {
 		record, _, _, _ := f.run(t, args)
@@ -1046,7 +984,6 @@ func TestPrelaunchRefusesASourceAnUnfinishedTaskHolds(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
 	settings := f.load(t)
-	// The fixture's store predates a topic key; a deputy start creates one.
 	if _, err := loadOrCreateTopicKey(f.paths.DB, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1068,8 +1005,6 @@ func TestPrelaunchRefusesASourceAnUnfinishedTaskHolds(t *testing.T) {
 		t.Fatalf("duplicate_source %+v, stderr %q; want a failure naming the unfinished task", check, stderr)
 	}
 
-	// Once only an execution failure is open on that task, the fix is to
-	// replace it.
 	runID := earlier.SpecificationRunID
 	item, err := domain.NewAttentionItem(domain.AttentionItemInput{
 		ID: "prelaunch-failure", ProjectID: settings.Repository.Project,
@@ -1121,16 +1056,13 @@ func TestPrelaunchBindsTheCommitAuthorToTheLaunch(t *testing.T) {
 	}
 }
 
-// TestPrelaunchAbandonsALeaseItCannotRelease pins that a rig prelaunch can't
-// prove clear is left stale for this root's deputy start to recover, and
-// that the failure says so.
 func TestPrelaunchAbandonsALeaseItCannotRelease(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
 	rig := &fakeRigHost{}
 	f.host.rig = rig
 	f.host.prodAuthority = func(context.Context, deputyHomes, loadedDeputySettings, string, string) error {
-		rig.runtimeCLI = true // a runtime CLI still running blocks the clear proof
+		rig.runtimeCLI = true
 		return nil
 	}
 	record, body, _, err := f.run(t, f.args("-no-live"))
@@ -1148,8 +1080,6 @@ func TestPrelaunchAbandonsALeaseItCannotRelease(t *testing.T) {
 	f.requireStaleLease(t)
 }
 
-// requireStaleLease fails unless the rig lease for this root is stale: held
-// by no process and left for recovery.
 func (f *prelaunchFixture) requireStaleLease(t *testing.T) {
 	t.Helper()
 	settings := f.load(t)
@@ -1166,9 +1096,6 @@ func (f *prelaunchFixture) requireStaleLease(t *testing.T) {
 	}
 }
 
-// TestPrelaunchNamesTheTreeMissingOnlyForAnUnresolvedLineup pins that the
-// walk reads a failed agent_selection as a missing tree only when a role has
-// no lineup line that resolves, not when the store read failed.
 func TestPrelaunchNamesTheTreeMissingOnlyForAnUnresolvedLineup(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -1291,7 +1218,6 @@ func TestPrelaunchSkipsATargetIssueTheAppDoesNotRead(t *testing.T) {
 		why  string
 	}{
 		"specification text": {func(t *testing.T, f *prelaunchFixture) {
-			// writeSubmissionInputs' literal task and publication.
 			f.task, f.policy, f.publication = writeSubmissionInputs(t, t.TempDir())
 		}, "the task is specification text, not an issue URL"},
 		"another repository": {func(t *testing.T, f *prelaunchFixture) {
@@ -1335,10 +1261,6 @@ func TestPrelaunchSkipsTheTargetIssueWithoutATrustProfile(t *testing.T) {
 	}
 }
 
-// TestPrelaunchIssueReaderMintsFromDurableAuthority builds the production
-// reader over a keystore, an installation-authority store, and a database on
-// disk, so a reader whose token source can't mint without a janitor fails
-// here rather than in a launch.
 func TestPrelaunchIssueReaderMintsFromDurableAuthority(t *testing.T) {
 	t.Parallel()
 	cfg, server, requests := newPrelaunchIssueReaderFixture(t, true, func(w http.ResponseWriter, r *http.Request) {
@@ -1378,10 +1300,6 @@ func TestPrelaunchIssueReaderFailsClosedWithoutATrustedInstallation(t *testing.T
 	}
 }
 
-// TestPrelaunchIssueReaderTrustsOnlyTheAnswerItAskedFor pins the reader's
-// returned-object boundary: an answer about another issue is an error, a
-// redirect is reported rather than followed with the bearer, and a pull
-// request is reported as one.
 func TestPrelaunchIssueReaderTrustsOnlyTheAnswerItAskedFor(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -1432,11 +1350,6 @@ func TestPrelaunchIssueReaderTrustsOnlyTheAnswerItAskedFor(t *testing.T) {
 
 const prelaunchIssueReadToken = "ghs_" + "PRELAUNCHISSUEREAD"
 
-// newPrelaunchIssueReaderFixture writes a private App registration for acme,
-// its durable authority (with installation 555 trusted on repository 42 when
-// trusted is set), and a store, and serves the mint endpoint and issue 7 of
-// repository 42 with answer. requests lists each request, with a mint's
-// requested permissions.
 func newPrelaunchIssueReaderFixture(
 	t *testing.T, trusted bool, answer func(http.ResponseWriter, *http.Request),
 ) (preflightConfig, *httptest.Server, *[]string) {

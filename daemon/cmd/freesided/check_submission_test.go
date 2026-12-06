@@ -12,8 +12,6 @@ import (
 	"testing"
 )
 
-// checkSubmissionRoot is a root holding valid settings and submit inputs
-// under <root>/inputs, as exit-root.sh renders a rehearsal's.
 type checkSubmissionRoot struct {
 	root, task, policy, publication, workUnit string
 }
@@ -82,9 +80,6 @@ func TestCheckSubmissionPassesValidInputs(t *testing.T) {
 	}
 }
 
-// TestCheckSubmissionRefusesThePolicyThatReachedTheCheckpoint pins #4004:
-// #3208's template left both keys out of its policy, and the rehearsal
-// accepted it until stock submit refused it after the operator's checkpoint.
 func TestCheckSubmissionRefusesThePolicyThatReachedTheCheckpoint(t *testing.T) {
 	t.Parallel()
 	r := newCheckSubmissionRoot(t)

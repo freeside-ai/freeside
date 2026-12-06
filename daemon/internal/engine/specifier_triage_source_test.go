@@ -15,13 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// triageSourceFixture is a submitted task whose work item holds a case's
-// text, on project freeasinbird/freeside (repository ID 42) unless the case
-// leaves it unregistered, with a research fetcher that answers every request
-// with issue 7 and records the URLs it was asked for. The task is submitted
-// as freesided submit's control route submits it: with its text and a
-// work-unit declaration, on a store with no admission and no label intake,
-// where only daemon start has bound the project (#3592).
 type triageSourceFixture struct {
 	spec    specificationFixture
 	run     domain.Run
@@ -43,7 +36,6 @@ func newTriageSourceFixture(t *testing.T, text string, registered bool, status i
 		t.Fatal(err)
 	}
 	if registered {
-		// The bind daemon start makes from its configuration.
 		if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
 			return tx.RegisterProject(t.Context(), domain.Project{ID: "project-1", Repo: "freeasinbird/freeside", RepositoryID: 42})
 		}); err != nil {
@@ -76,8 +68,6 @@ func newTriageSourceFixture(t *testing.T, text string, registered bool, status i
 	return triageSourceFixture{spec: f, run: submitted.Run, fetcher: fetcher, fetches: fetches}
 }
 
-// engine is an engine with the fixture's fetcher and the given inference
-// client, enough to call a judgment site directly.
 func (f triageSourceFixture) engine(client *inference.Client) *Engine {
 	return &Engine{
 		store: f.spec.store, inference: client, logger: slog.New(slog.DiscardHandler),
@@ -85,8 +75,6 @@ func (f triageSourceFixture) engine(client *inference.Client) *Engine {
 	}
 }
 
-// triagerLineup is a lineup with a triager line, as callTriager requires
-// before it reads the source.
 func triagerLineup(t *testing.T) domain.Lineup {
 	t.Helper()
 	admission := newAgentAdmissionFixture(t)
@@ -98,10 +86,6 @@ func triagerLineup(t *testing.T) domain.Lineup {
 	return lineup
 }
 
-// A submitted task that is exactly one canonical issue URL in the managed
-// repository records that issue and triages from it, fetched by repository
-// ID; any other submitted text records none, triages as written, and fetches
-// nothing. The bare URL with its trailing newline is #3592's submission.
 func TestTriageReadsBareIssueURLSubmission(t *testing.T) {
 	t.Parallel()
 	lineup := triagerLineup(t)
@@ -175,8 +159,6 @@ func TestTriageReadsBareIssueURLSubmission(t *testing.T) {
 	}
 }
 
-// An issue that cannot be fetched escalates as an unavailable source, with
-// no triager call, as for an issue-subject task.
 func TestTriageBareIssueURLFetchFailureEscalates(t *testing.T) {
 	t.Parallel()
 	f := newTriageSourceFixture(t, "https://github.com/freeasinbird/freeside/issues/7", true, http.StatusNotFound)

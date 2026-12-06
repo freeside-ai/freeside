@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// captureFixture builds the internally consistent capture set the domain
-// tests also use, bound to the admission fixture's run-1.
 func captureFixture(t *testing.T) (domain.WorkUnitDeclaration, domain.WorkUnitPRBinding, domain.PullMergeFact, domain.IssueStateFact) {
 	t.Helper()
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -50,11 +48,6 @@ func captureFixture(t *testing.T) (domain.WorkUnitDeclaration, domain.WorkUnitPR
 
 func openCaptureStore(t *testing.T) *store.Store {
 	t.Helper()
-	// The declaration read re-gate re-derives the declared scope from the
-	// run's resolved policy; the capture fixture declares daemon/ and
-	// devlog/, so the seeded policy must state exactly that boundary, and
-	// the fixture run must carry its digest (PutResolvedPolicy binds the
-	// pair).
 	policy, err := domain.NewResolvedPolicy("run-1", []domain.PolicyKey{{
 		Key: "paths", Value: "daemon/,devlog/",
 		Provenance: domain.KeyProvenance{
@@ -211,9 +204,6 @@ func writeInternal(t *testing.T, s *store.Store, fn func(tx *store.InternalTx) e
 	return s.WriteInternal(context.Background(), fn)
 }
 
-// TestWorkUnitDeclarationRoundTrip is the write-once contract: the record
-// comes back as it went in, an identical replay converges, and a divergent
-// re-declaration is an immutable conflict.
 func TestWorkUnitDeclarationRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -258,8 +248,6 @@ func TestWorkUnitDeclarationRoundTrip(t *testing.T) {
 	}
 }
 
-// TestWorkUnitDeclarationRequiresRun: the declaration binds a persisted run
-// (FK), so capture cannot invent a unit for a run that was never submitted.
 func TestWorkUnitDeclarationRequiresRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -277,8 +265,6 @@ func TestWorkUnitDeclarationRequiresRun(t *testing.T) {
 	}
 }
 
-// TestWorkUnitPRBindingRoundTrip: write-once, requires its declaration, and
-// reconstructs exactly.
 func TestWorkUnitPRBindingRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -325,9 +311,6 @@ func TestWorkUnitPRBindingRoundTrip(t *testing.T) {
 	}
 }
 
-// TestPullMergeFactAppendOnMaterialChange: the first observation appends, an
-// instant-only repeat does not, and a state change appends again, so the
-// stored history is the resource's state timeline.
 func TestPullMergeFactAppendOnMaterialChange(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -391,8 +374,6 @@ func TestPullMergeFactAppendOnMaterialChange(t *testing.T) {
 	}
 }
 
-// TestIssueStateFactAppendOnMaterialChange mirrors the pull-fact rule for
-// issues.
 func TestIssueStateFactAppendOnMaterialChange(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -448,10 +429,6 @@ func TestIssueStateFactAppendOnMaterialChange(t *testing.T) {
 	}
 }
 
-// TestWorkUnitCompletionRoundTrip: write-once via the domain evaluator's
-// output over the full recorded evidence chain; a replay of the same facts
-// converges, a disagreeing completion claim conflicts, and the read re-gate
-// refuses a done bit the store's own evidence does not derive.
 func TestWorkUnitCompletionRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -468,9 +445,6 @@ func TestWorkUnitCompletionRoundTrip(t *testing.T) {
 		t.Fatal("completion without a declaration succeeded, want FK failure")
 	}
 
-	// The evidence chain the read re-gate re-derives from: declaration,
-	// binding, and the satisfying observations, as the capture pass records
-	// them.
 	if err := writeInternal(t, s, func(tx *store.InternalTx) error {
 		if err := tx.RecordWorkUnitDeclaration(ctx, decl); err != nil {
 			return err
@@ -522,8 +496,6 @@ func TestWorkUnitCompletionRoundTrip(t *testing.T) {
 	}
 }
 
-// rebaseProofFixture is a proven rebase of captureFixture's bound head onto
-// the base putCleanReview records for it.
 func rebaseProofFixture(binding domain.WorkUnitPRBinding) domain.WorkUnitRebaseProof {
 	return domain.WorkUnitRebaseProof{
 		UnitID: binding.UnitID, RepositoryID: binding.RepositoryID, PRNumber: binding.PRNumber,
@@ -533,7 +505,6 @@ func rebaseProofFixture(binding domain.WorkUnitPRBinding) domain.WorkUnitRebaseP
 	}
 }
 
-// putCleanReview records a clean pass for run-1 over base and head.
 func putCleanReview(t *testing.T, s *store.Store, round int, base, head string) {
 	t.Helper()
 	invocation := domain.InvocationID("review-run-1-" + strings.Repeat("r", round))
@@ -557,9 +528,6 @@ func putCleanReview(t *testing.T, s *store.Store, round int, base, head string) 
 	}
 }
 
-// TestWorkUnitRebaseProofRoundTrip is the write-once contract: a proof needs
-// its unit's binding and pull request, an identical replay converges, and a
-// divergent verdict for the same head is an immutable conflict.
 func TestWorkUnitRebaseProofRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -630,10 +598,6 @@ func TestWorkUnitRebaseProofRoundTrip(t *testing.T) {
 	}
 }
 
-// TestEffectiveWorkUnitPRBindingRegatesRebaseProof pins the read re-gate: a
-// proof moves the head completion compares only while it proves the published
-// head against the latest review's pair, and a decoded proven bit alone moves
-// nothing.
 func TestEffectiveWorkUnitPRBindingRegatesRebaseProof(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -675,7 +639,6 @@ func TestEffectiveWorkUnitPRBindingRegatesRebaseProof(t *testing.T) {
 		return ok
 	}
 
-	// A refusal never moves the head.
 	refused := proof
 	refused.ProvenHeadSHA = "0badc0de"
 	refused.Proven, refused.ReviewedTreeSHA, refused.Detail = false, "", "tree differs"
@@ -687,7 +650,6 @@ func TestEffectiveWorkUnitPRBindingRegatesRebaseProof(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// With no review record the proof has no pair to agree with.
 	if got := effectiveHead(); got != binding.HeadSHA {
 		t.Fatalf("no review: head = %q, want the published %q", got, binding.HeadSHA)
 	}
@@ -709,7 +671,6 @@ func TestEffectiveWorkUnitPRBindingRegatesRebaseProof(t *testing.T) {
 		t.Fatal("a refused head covered the published head")
 	}
 
-	// A later review at another base stales the proof.
 	putCleanReview(t, s, 2, "beefcafe", binding.HeadSHA)
 	if got := effectiveHead(); got != binding.HeadSHA {
 		t.Fatalf("later review: head = %q, want the published %q", got, binding.HeadSHA)

@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// TestMergeBase proves the read asks the compare API for the target branch
-// against the exact head and returns the merge base it names, and refuses a
-// response that names no full commit or a status other than 200.
 func TestMergeBase(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("a", 40)

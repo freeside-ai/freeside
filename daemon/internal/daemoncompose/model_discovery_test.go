@@ -39,11 +39,6 @@ func readModelCatalog(t *testing.T, st *store.Store, id domain.ClientEnrollmentI
 	return catalog, err
 }
 
-// TestModelCatalogRefreshDiscoversEachEnabledClaudeEnrollment: the refresh
-// reads each enabled Claude setup-token enrollment's current generation,
-// discovers under that token in the agent image, and records the catalog;
-// a disabled identity and a Codex enrollment are skipped, and a failure
-// keeps the last catalog and logs.
 func TestModelCatalogRefreshDiscoversEachEnabledClaudeEnrollment(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -112,11 +107,6 @@ func TestModelCatalogRefreshDiscoversEachEnabledClaudeEnrollment(t *testing.T) {
 	}
 }
 
-// TestModelCatalogRefreshSettlesTheDispatchHold: the engine's dispatch waits
-// for the startup discovery (#3447), so the hold stays open while a probe
-// runs and closes on every way the pass ends: all targets done, targets
-// unreadable, or its context ended. The drain wait is
-// TestModelDiscoveryWaitsOutAnUpdateDrain's.
 func TestModelCatalogRefreshSettlesTheDispatchHold(t *testing.T) {
 	t.Parallel()
 	token, err := ward.NewSetupToken([]byte(authAddTestToken))

@@ -60,10 +60,6 @@ func TestTaskCancellationJudgmentQueuedBeforeProviderEntry(t *testing.T) {
 	}
 }
 
-// A journal with no driver is judgments off: it refuses every call and
-// journals nothing, and still confirms a run against the records an earlier
-// process with judgments on left under the same root, so a restart with the
-// flags absent cannot invent proof for a judgment that process left unproven.
 func TestTaskJudgmentsWithoutADriverRefuseCallsAndStillConfirm(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "judgments")

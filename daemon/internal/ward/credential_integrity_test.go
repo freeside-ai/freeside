@@ -20,9 +20,7 @@ import (
 const (
 	//nolint:gosec // G101 false positive: a fixture volume name, not a credential value.
 	integrityCredentialVolume = "freeside-integrity-credential-volume-fixture"
-	// integritySentinelToken is a planted credential value: no observation
-	// result, error, or container spec may ever carry it.
-	integritySentinelToken = "sk-ant-" + "oat-INTEGRITY-SENTINEL-0123456789abcdefghijklmnop"
+	integritySentinelToken    = "sk-ant-" + "oat-INTEGRITY-SENTINEL-0123456789abcdefghijklmnop"
 )
 
 var integrityExporterImage = "registry.test/exporter@sha256:" + strings.Repeat("0", 64)
@@ -32,15 +30,10 @@ func hexSHA256(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// runIntegrityScript runs the generated integrity observer script over a
-// host directory standing in for the mounted volume and returns the parsed
-// proof and its raw text.
 func runIntegrityScript(t *testing.T, store string) (credProof, string) {
 	t.Helper()
 	shell := "sh"
 	if dash, err := osexec.LookPath("dash"); err == nil {
-		// As TestCredObserverScriptAttestsSymlinks: prefer dash so the
-		// generated command stays portable to the image's shell.
 		shell = dash
 	}
 	cfg := testConfig()
@@ -62,10 +55,6 @@ func runIntegrityScript(t *testing.T, store string) (credProof, string) {
 	return proof, string(raw)
 }
 
-// TestCredIntegrityObserverScript runs the generated script for real: the
-// token digest is the hash of the file's bytes (the auth add convention),
-// the length verdict follows MinSetupTokenBytes, an absent or symlinked
-// token reports absent, and the proof never carries the token.
 func TestCredIntegrityObserverScript(t *testing.T) {
 	t.Parallel()
 	writeToken := func(t *testing.T, body []byte) string {
@@ -132,10 +121,6 @@ func TestCredIntegrityObserverScript(t *testing.T) {
 	})
 }
 
-// TestCredIntegrityObserverScriptKeepsTheGateScript pins the two properties
-// the handoff gate relies on: the integrity script starts with the gate's
-// opaque script byte for byte, so the gate's own command is unchanged, and
-// both report the same tree digest for the same store.
 func TestCredIntegrityObserverScriptKeepsTheGateScript(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -170,9 +155,6 @@ func TestCredIntegrityObserverScriptKeepsTheGateScript(t *testing.T) {
 	}
 }
 
-// TestParseCredProofIntegrity enumerates the integrity keys' input space.
-// The proof comes out of an unscanned archive, so a shape the script cannot
-// write is refused, and the handoff gate's mode keeps refusing both keys.
 func TestParseCredProofIntegrity(t *testing.T) {
 	t.Parallel()
 	const nonce = "00000000000000000000000000000000"
@@ -224,8 +206,6 @@ func TestParseCredProofIntegrity(t *testing.T) {
 	}
 }
 
-// integrityProofLines makes the fake runtime's synthesized credential proof
-// an integrity proof by appending the two token keys.
 func integrityProofLines(digest, length string) func(string, []byte) []byte {
 	return func(_ string, proof []byte) []byte {
 		return fmt.Appendf(proof, "%s=%s\n%s=%s\n",
@@ -233,10 +213,6 @@ func integrityProofLines(digest, length string) func(string, []byte) []byte {
 	}
 }
 
-// TestObserveSetupTokenIntegrity drives the observation through the fake
-// runtime: it reports both digest conventions and the length verdict, runs
-// one read-only networkless observer and reaps it, and neither its result
-// nor its container spec carries a credential value.
 func TestObserveSetupTokenIntegrity(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -299,9 +275,6 @@ func TestObserveSetupTokenIntegrity(t *testing.T) {
 	})
 }
 
-// TestObserveSetupTokenIntegrityNeverReportsAnUnobservedStore covers the
-// cases the probe must report as not checked: each is an error, never a
-// truncation verdict.
 func TestObserveSetupTokenIntegrityNeverReportsAnUnobservedStore(t *testing.T) {
 	t.Parallel()
 	t.Run("missing volume starts no observer", func(t *testing.T) {
@@ -343,7 +316,6 @@ func TestObserveSetupTokenIntegrityNeverReportsAnUnobservedStore(t *testing.T) {
 			if err := f.CreateVolume(context.Background(), integrityCredentialVolume, 1, nil); err != nil {
 				t.Fatal(err)
 			}
-			// The fake's unmodified proof is the handoff gate's: no token keys.
 			got, err := ObserveSetupTokenIntegrity(
 				context.Background(), f, integrityExporterImage, integrityCredentialVolume, nil)
 			if !errors.Is(err, ErrConformance) || got != (SetupTokenIntegrity{}) {
@@ -359,8 +331,6 @@ func TestObserveSetupTokenIntegrityNeverReportsAnUnobservedStore(t *testing.T) {
 	})
 }
 
-// codexIntegrityStore writes body as a private auth.json under a private
-// root and returns the resolved root and path.
 func codexIntegrityStore(t *testing.T, body []byte) (root, path string) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -379,9 +349,6 @@ func codexIntegrityStore(t *testing.T, body []byte) (root, path string) {
 	return root, path
 }
 
-// TestObserveCodexStoreIntegrity: truncation is an empty file or one that
-// ends before its JSON document closes. Bytes that are not JSON are not
-// truncation, and the digest is the hash of the file.
 func TestObserveCodexStoreIntegrity(t *testing.T) {
 	t.Parallel()
 	complete := `{"tokens":{"access_token":"` + integritySentinelToken + `"}}`
@@ -419,9 +386,6 @@ func TestObserveCodexStoreIntegrity(t *testing.T) {
 	}
 }
 
-// TestObserveCodexStoreIntegrityNeverReportsAnUnobservedStore: a store the
-// reader refuses is an error, never a truncation verdict, and no error
-// echoes file content.
 func TestObserveCodexStoreIntegrityNeverReportsAnUnobservedStore(t *testing.T) {
 	t.Parallel()
 	t.Run("missing file", func(t *testing.T) {

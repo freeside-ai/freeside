@@ -16,11 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestProductionReviewInvocationKeepsItsFirstAdmission: a review invocation
-// is admitted once, before its source is asked, and every later pass reuses
-// that snapshot. The admitter here answers differently on every call, as a
-// lineup that changed would, and the invocation crashes before its launch and
-// is picked up by a restarted daemon.
 func TestProductionReviewInvocationKeepsItsFirstAdmission(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -72,7 +67,6 @@ func TestProductionReviewInvocationKeepsItsFirstAdmission(t *testing.T) {
 		}
 		return admission
 	}
-	// The snapshot exists before the source has been asked anything.
 	first := stored()
 	if calls != 1 || faults.requestCalls != 0 || first.InvocationID != id || first.RunID != p.runID ||
 		first.Role != domain.RoleReviewer || first.AuthIdentityID != "review-identity-1" ||
@@ -114,9 +108,6 @@ func TestProductionReviewInvocationKeepsItsFirstAdmission(t *testing.T) {
 	}
 }
 
-// TestProductionReviewRefusedAdmissionAsksTheSourceNothing: an invocation the
-// lineup refuses fails as a configuration failure, stores no snapshot, and is
-// never requested.
 func TestProductionReviewRefusedAdmissionAsksTheSourceNothing(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -158,9 +149,6 @@ func TestProductionReviewRefusedAdmissionAsksTheSourceNothing(t *testing.T) {
 	}
 }
 
-// TestProductionReviewWaitsForItsUsagePool: a review past its pool's limit
-// waits under the pool hold with nothing admitted or requested and no retry
-// budget spent, and is requested once a slot frees.
 func TestProductionReviewWaitsForItsUsagePool(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -225,9 +213,6 @@ func TestProductionReviewWaitsForItsUsagePool(t *testing.T) {
 	}
 }
 
-// recoveredAbortSource writes the ward's proof when the fake reaps a recovered
-// review, as CodexReviewSource marks the outcome ready once its containers are
-// gone. fail, when set, is returned once before the abort reaches the fake.
 type recoveredAbortSource struct {
 	*fake.ReviewSource
 	store *store.Store
@@ -251,12 +236,6 @@ func (s *recoveredAbortSource) AbortRecoveredReview(ctx context.Context, id doma
 	})
 }
 
-// TestProductionRecoveredReviewContradictionFreesItsSlot: a started review
-// that hit a contradiction holds its limit-1 pool slot while it is parked,
-// because its containers may still run. Once the operator recovers it, the
-// next pass reaps it, which ends the slot, and requests the next round with no
-// restart. A failed reap keeps the slot: a transient one retries on a later
-// pass, and any other fails loud.
 func TestProductionRecoveredReviewContradictionFreesItsSlot(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -295,9 +274,6 @@ func TestProductionRecoveredReviewContradictionFreesItsSlot(t *testing.T) {
 			if _, err := p.reconcileLanes(); err != nil {
 				t.Fatalf("park contradiction: %v", err)
 			}
-			// The fake writes no ward journal. A real launch leaves its request
-			// and a started intent, and nothing marks its outcome ready while the
-			// contradiction is parked, so the slot stays held.
 			if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
 				intent := func(state string) []byte {
 					return []byte(fmt.Sprintf(`{"run_id":%q,"state":%q}`, firstID, state))

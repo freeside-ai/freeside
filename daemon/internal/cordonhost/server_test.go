@@ -27,9 +27,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// shortDir is a directory short enough to hold a Unix socket, which
-// t.TempDir's paths can outgrow. The cleanup removes only the directory
-// MkdirTemp created.
 func shortDir(t *testing.T) string {
 	t.Helper()
 	created, err := os.MkdirTemp("", "ch")
@@ -44,15 +41,11 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
-// cordonedConfiguration is the hello's list of a launcher that launches only
-// the cordoned class.
 func cordonedConfiguration() []configurationBody {
 	return []configurationBody{{RunnerClass: domain.BackendCordonedHostProcess, Digest: digestOf("config")}}
 }
 
-// fakeServed stands in for a backend and its suite.
 type fakeServed struct {
-	// class is the cordoned one when empty.
 	class        domain.RunnerBackendClass
 	digest       domain.Digest
 	launch       func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
@@ -65,8 +58,7 @@ type fakeServed struct {
 	leftovers    func(context.Context) (cordon.Leftovers, error)
 	message      func(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	read         func(context.Context, string, int64, int) ([]byte, error)
-	// facts, when set, replace a host's that holds no approval.
-	facts func() (cordon.HostFacts, error)
+	facts        func() (cordon.HostFacts, error)
 
 	mu       sync.Mutex
 	launches int
@@ -166,13 +158,12 @@ func (r *collectingRecorder) RecordBackendConformance(_ context.Context, record 
 }
 
 type testLauncher struct {
-	server *Server
-	socket string
-	seeds  string
-	log    *syncBuffer
-	mu     sync.Mutex
-	seen   []kind
-	// pressure is the level the launcher reads, or pressureErr its failure.
+	server      *Server
+	socket      string
+	seeds       string
+	log         *syncBuffer
+	mu          sync.Mutex
+	seen        []kind
 	pressure    cordon.MemoryPressure
 	pressureErr error
 }
@@ -254,8 +245,6 @@ func newTestClient(t *testing.T, socket, build string, seeder cordon.Seeder, rec
 	return c
 }
 
-// fixtureToken is a setup token's shape, split so no tracked line matches
-// the credential rules (scripts/check-credential-literals.sh).
 const fixtureToken = "sk-ant-" + "oat01-cordonhost-fixture-0123456789abcdefghijklmnopqrstuvwxyz"
 
 func launchRequest(t *testing.T, runID string) cordon.LaunchRequest {
@@ -279,8 +268,6 @@ func checkRequest(runID string) cordon.CheckRequest {
 
 func digestOf(s string) domain.Digest { return domain.Digest(contentaddr.Sum([]byte(s))) }
 
-// TestHelloEndsWithItsContext: a launcher that accepts and never answers
-// holds the hello only until the caller's context ends.
 func TestHelloEndsWithItsContext(t *testing.T) {
 	t.Parallel()
 	socket := filepath.Join(shortDir(t), "silent.sock")
@@ -299,7 +286,6 @@ func TestHelloEndsWithItsContext(t *testing.T) {
 		defer func() { _ = conn.Close() }()
 		_, err = readFrame(conn, true)
 		read <- err
-		// Silent: wait for the client to close its end.
 		_, _ = readFrame(conn, false)
 	}()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -319,9 +305,6 @@ func TestHelloEndsWithItsContext(t *testing.T) {
 	}
 }
 
-// TestHelloCarriesTheMemoryPressureLevel: each hello carries the level the
-// launcher reads then, whatever it is, and none when the read fails, which
-// leaves the host's facts as they are.
 func TestHelloCarriesTheMemoryPressureLevel(t *testing.T) {
 	t.Parallel()
 	s := serve(t, "build", &fakeServed{digest: digestOf("config")})
@@ -352,9 +335,6 @@ func TestHelloCarriesTheMemoryPressureLevel(t *testing.T) {
 	}
 }
 
-// TestBuildsRefuseEachOtherAtTheHello shows a client and a launcher of
-// different builds each refuse the other before a launch frame, and so the
-// token, crosses, and before the client seeds anything.
 func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 	t.Parallel()
 	backend := &fakeServed{digest: digestOf("config")}
@@ -370,7 +350,6 @@ func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 		t.Fatalf("launched %d and seeded %d times", backend.launches, seeder.calls)
 	}
 
-	// The launcher answers with its build and nothing else of its own.
 	conn, err := net.Dial("unix", s.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -387,7 +366,6 @@ func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 		t.Fatalf("after its hello the launcher sent %v, want the connection closed", err)
 	}
 
-	// Launchers the client refuses itself: it sends nothing after the hellos.
 	full := helloBody{Build: "build-b", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501}}
 	long := full
 	long.Build = strings.Repeat("b", maxText+1)
@@ -422,7 +400,6 @@ func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 	}
 }
 
-// wantMismatch fails unless err names launcher as the other build.
 func wantMismatch(t *testing.T, err error, launcher string) {
 	t.Helper()
 	var mismatch *BuildMismatchError
@@ -432,8 +409,6 @@ func wantMismatch(t *testing.T, err error, launcher string) {
 	}
 }
 
-// answeringLauncher answers one client's hello with answer and reports how its read
-// of a second frame ended.
 func answeringLauncher(t *testing.T, answer frame) (string, <-chan error) {
 	t.Helper()
 	socket := filepath.Join(shortDir(t), "raw.sock")
@@ -461,10 +436,6 @@ func answeringLauncher(t *testing.T, answer frame) (string, <-chan error) {
 	return socket, next
 }
 
-// TestServedLaunchSeedsFromTheConnection shows the launch the backend gets
-// seeds from what the client streamed, carries the token, and returns a
-// failed end's transcript to the client; the staged seed is gone after,
-// and the launcher's log holds no token.
 func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 	t.Parallel()
 	runs := t.TempDir()
@@ -510,7 +481,6 @@ func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 	if strings.Contains(s.log.String(), fixtureToken) {
 		t.Fatal("the launcher's log holds the token")
 	}
-	// Releasing the run removes the client's copy.
 	if err := c.ReleaseFinished(t.Context(), []string{"run-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -519,10 +489,6 @@ func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 	}
 }
 
-// TestServedLaunchCarriesItsClass shows the launcher hands a launch to the
-// backend of the class the client launched, the cordoned one for a frame
-// that omits it; that a class it serves no backend for is refused with
-// nothing launched; and that the client sends no launch without a class.
 func TestServedLaunchCarriesItsClass(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -567,9 +533,6 @@ func TestServedLaunchCarriesItsClass(t *testing.T) {
 	}
 }
 
-// TestServedCheckCarriesItsClass is TestServedLaunchCarriesItsClass for a
-// check: a class nothing serves is refused by the launcher, and a class that
-// doesn't run under the cordon before the client sends anything.
 func TestServedCheckCarriesItsClass(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -610,14 +573,12 @@ func TestServedCheckCarriesItsClass(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("the backends checked %v, want %v", got, want)
 	}
-	// A cordoned check's frame names no class.
 	body, err := json.Marshal(checkBody{RunnerClass: wireClass(domain.BackendCordonedHostProcess)})
 	if err != nil || strings.Contains(string(body), "runner_class") {
 		t.Fatalf("a cordoned check's frame = %s, %v", body, err)
 	}
 }
 
-// fifoSeeder seeds a tree holding a named pipe, which no seed carries.
 type fifoSeeder struct{}
 
 func (fifoSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
@@ -630,9 +591,6 @@ func (fifoSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) erro
 	return syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600)
 }
 
-// TestALaunchWhoseSeedFailsToSendEnds shows a seed the client can't finish
-// sending ends the launch at once, with no launch on the launcher and no
-// seed left staged, instead of each side waiting on the other.
 func TestALaunchWhoseSeedFailsToSendEnds(t *testing.T) {
 	t.Parallel()
 	backend := &fakeServed{digest: digestOf("config")}
@@ -659,9 +617,6 @@ func TestALaunchWhoseSeedFailsToSendEnds(t *testing.T) {
 	}
 }
 
-// TestALaunchEndsOnlyOnItsCancellation shows a client that detaches leaves
-// its launch running on the launcher, and one whose context ends cancels
-// it.
 func TestALaunchEndsOnlyOnItsCancellation(t *testing.T) {
 	t.Parallel()
 	started := make(chan *connection, 1)
@@ -718,10 +673,6 @@ func TestALaunchEndsOnlyOnItsCancellation(t *testing.T) {
 	}
 }
 
-// TestRecordsCrossToTheClientsRecorder shows each record the launcher's
-// suite writes reaches the client's recorder, and one the client refuses,
-// bound to another digest or failing in its recorder, fails the host's
-// record step.
 func TestRecordsCrossToTheClientsRecorder(t *testing.T) {
 	t.Parallel()
 	digest := digestOf("config")
@@ -773,9 +724,6 @@ func TestRecordsCrossToTheClientsRecorder(t *testing.T) {
 	}
 }
 
-// TestAPassNamesItsLauncherAndWhetherItEnded: every hello of one launcher
-// process carries one name and another process's carries another, and a pass
-// its launcher left unanswered is told from one it answered with a failure.
 func TestAPassNamesItsLauncherAndWhetherItEnded(t *testing.T) {
 	t.Parallel()
 	failed := &cordon.ConformanceFailure{Check: "read", Reason: "the probe read it"}
@@ -804,14 +752,9 @@ func TestAPassNamesItsLauncherAndWhetherItEnded(t *testing.T) {
 	}
 }
 
-// TestAPassProvesOnlyItsClass: a pass runs the suite of the class it names
-// and its record is kept for that class alone, so the launcher's cordoned
-// pass never proves the Simulator class nor the reverse, and a class the
-// launcher doesn't hold is refused.
 func TestAPassProvesOnlyItsClass(t *testing.T) {
 	t.Parallel()
 	simulator := domain.BackendUncordonedSimulatorHostProcess
-	// Each fake's suite records a pass of records, under its own digest.
 	fake := func(class, records domain.RunnerBackendClass, digest domain.Digest) *fakeServed {
 		f := &fakeServed{class: class, digest: digest}
 		f.full = func(ctx context.Context) error {
@@ -874,8 +817,6 @@ func TestAPassProvesOnlyItsClass(t *testing.T) {
 	}
 }
 
-// TestRecorderGivesUpOnASilentClient shows a record a client never
-// answers fails after recordTimeout, so it can't hold the suite's guard.
 func TestRecorderGivesUpOnASilentClient(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -904,10 +845,6 @@ func TestRecorderGivesUpOnASilentClient(t *testing.T) {
 	})
 }
 
-// TestRecoverCarriesAFailedEndOrAnExport shows a recovered failure returns
-// its transcript, a recovered clean exit returns its export as a receipt
-// the client authenticates on its own, and a refused export crosses as the
-// backend's error with no receipt left.
 func TestRecoverCarriesAFailedEndOrAnExport(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -963,8 +900,6 @@ func TestRecoverCarriesAFailedEndOrAnExport(t *testing.T) {
 	if _, err := recoverRun("run-scanned"); !errors.As(err, &scan) {
 		t.Fatalf("a recovery whose export the scan refused = %v, want a scan refusal", err)
 	}
-	// A run canceled between its end record's read and its export ended
-	// canceled; it is not an export the launcher refused.
 	if _, err := recoverRun("run-canceled"); !errors.Is(err, cordon.ErrCanceled) {
 		t.Fatalf("a recovery canceled before its export = %v, want ErrCanceled", err)
 	}
@@ -975,9 +910,6 @@ func TestRecoverCarriesAFailedEndOrAnExport(t *testing.T) {
 	}
 }
 
-// TestServedExportReturnsTheExportOrTheBackendsRefusal shows Export returns
-// a clean run's export, answers a run already exported through Recover, and
-// carries a run with no end record back as ErrNoEndRecord with nothing kept.
 func TestServedExportReturnsTheExportOrTheBackendsRefusal(t *testing.T) {
 	t.Parallel()
 	exp := exportFixture(t, map[string]string{"main.go": "package main\n"})
@@ -1017,8 +949,6 @@ func TestServedExportReturnsTheExportOrTheBackendsRefusal(t *testing.T) {
 	}
 }
 
-// TestNewServerRemovesOnlyStaleSeeds shows a restarted launcher removes the
-// seeds an earlier one staged, which only it names, and nothing else.
 func TestNewServerRemovesOnlyStaleSeeds(t *testing.T) {
 	t.Parallel()
 	seeds := t.TempDir()
@@ -1063,11 +993,6 @@ func TestAwakeHolderHoldsWhileAnyWorkRuns(t *testing.T) {
 	}
 }
 
-// TestServedMessageReachesTheBackend shows a client's message reaches the
-// launcher's backend unchanged and returns once it is taken, and a refusal
-// returns as the backend's sentinel (TestRefusalsCrossAsTheBackendsErrors
-// covers each one). The text stays out of the launcher's log and the
-// client's error.
 func TestServedMessageReachesTheBackend(t *testing.T) {
 	t.Parallel()
 	const text = "keep going, but leave the tests alone"
@@ -1115,10 +1040,6 @@ func TestServedMessageReachesTheBackend(t *testing.T) {
 	}
 }
 
-// TestALeftMessageEndsOnTheLauncher shows a client that leaves before the
-// reply returns an error that settles nothing, so the daemon keeps the
-// message to offer again, and the launcher's backend sees its context end,
-// which leaves a waiting message waiting.
 func TestALeftMessageEndsOnTheLauncher(t *testing.T) {
 	t.Parallel()
 	waiting, ended := make(chan struct{}), make(chan struct{})
@@ -1151,10 +1072,6 @@ func TestALeftMessageEndsOnTheLauncher(t *testing.T) {
 	}
 }
 
-// TestClientRefusesAMalformedMessageWithoutDialing shows the client refuses
-// what the backend would refuse for its shape before it connects, with an
-// error the daemon leaves recorded, and the launcher refuses a command ID
-// over the daemon's bound that a client let past.
 func TestClientRefusesAMalformedMessageWithoutDialing(t *testing.T) {
 	t.Parallel()
 	backend := &fakeServed{digest: digestOf("config"), message: func(context.Context, string, int64, string, string) error {
@@ -1216,10 +1133,6 @@ func TestClientRefusesAMalformedMessageWithoutDialing(t *testing.T) {
 	}
 }
 
-// TestServedCheckSeedsFromTheConnection shows the check the backend gets
-// carries the request's argv and bound and seeds from what the client
-// streamed, its end and output return to the client, and the staged seed
-// is gone after.
 func TestServedCheckSeedsFromTheConnection(t *testing.T) {
 	t.Parallel()
 	runs := t.TempDir()
@@ -1251,8 +1164,6 @@ func TestServedCheckSeedsFromTheConnection(t *testing.T) {
 	}
 }
 
-// treeSeeder seeds a tree holding one file, standing in for the daemon's
-// copy of a verification workspace.
 type treeSeeder struct{ body string }
 
 func (s treeSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
@@ -1262,9 +1173,6 @@ func (s treeSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) er
 	return os.WriteFile(filepath.Join(dir, "README"), []byte(s.body), 0o600)
 }
 
-// TestClientCheckSeedsFromTheRequestsSeeder shows a check that carries a
-// seeder streams that seeder's tree, not one the client's own seeder
-// fetched: a self-check's commit is not on the forge yet (#3627).
 func TestClientCheckSeedsFromTheRequestsSeeder(t *testing.T) {
 	t.Parallel()
 	runs := t.TempDir()
@@ -1294,9 +1202,6 @@ func TestClientCheckSeedsFromTheRequestsSeeder(t *testing.T) {
 	}
 }
 
-// TestACheckOutputBoundAReplyCantCarryIsRefused shows a check whose output
-// bound is past MaxCheckOutputBytes is refused by the client before it
-// connects, and by the launcher before it reads the seed or checks.
 func TestACheckOutputBoundAReplyCantCarryIsRefused(t *testing.T) {
 	t.Parallel()
 	backend := &fakeServed{digest: digestOf("config")}
@@ -1322,8 +1227,6 @@ func TestACheckOutputBoundAReplyCantCarryIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	// A launcher that reads the seed instead of refusing waits for bytes
-	// this client never sends; the deadline fails the test instead.
 	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -1347,9 +1250,6 @@ func TestACheckOutputBoundAReplyCantCarryIsRefused(t *testing.T) {
 	}
 }
 
-// TestACheckEndsOnlyOnItsCancellation shows a client that detaches leaves
-// its check running on the launcher, as a launch's does, and one whose
-// context ends cancels it.
 func TestACheckEndsOnlyOnItsCancellation(t *testing.T) {
 	t.Parallel()
 	started := make(chan *connection, 1)
@@ -1402,9 +1302,6 @@ func TestACheckEndsOnlyOnItsCancellation(t *testing.T) {
 	}
 }
 
-// TestRecoverCheckCarriesItsEndAndRefusals shows a recovered check's lost
-// end returns with its reason and output, and a run the launcher has no
-// directory for comes back as cordon.ErrNoRun.
 func TestRecoverCheckCarriesItsEndAndRefusals(t *testing.T) {
 	t.Parallel()
 	backend := &fakeServed{digest: digestOf("config")}
@@ -1429,9 +1326,6 @@ func TestRecoverCheckCarriesItsEndAndRefusals(t *testing.T) {
 	}
 }
 
-// TestAReceivedCheckIsNeverReadAsNoRun: a check whose client left before its
-// run directory existed may still start, so recovering it proves no end until
-// the launcher is done with it.
 func TestAReceivedCheckIsNeverReadAsNoRun(t *testing.T) {
 	t.Parallel()
 	began, release := make(chan struct{}), make(chan struct{})
@@ -1468,8 +1362,6 @@ func TestAReceivedCheckIsNeverReadAsNoRun(t *testing.T) {
 	})
 }
 
-// eventually polls cond until it holds or timeout passes. What it waits on
-// happens in another process or behind a socket, so it waits on real time.
 func eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -1481,9 +1373,6 @@ func eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 	}
 }
 
-// TestDeviceHoldCrossesOnlyWellFormed shows a hold returns as the launcher's
-// backend gave it, none as nil, and one that isn't a known reason and device
-// identifiers is refused rather than shown.
 func TestDeviceHoldCrossesOnlyWellFormed(t *testing.T) {
 	t.Parallel()
 	const device = "00000000-0000-0000-0000-00000000000A"
@@ -1523,9 +1412,6 @@ func TestDeviceHoldCrossesOnlyWellFormed(t *testing.T) {
 	}
 }
 
-// TestLeftoversCrossOnlyWellFormed shows what is left on a host returns as
-// the launcher's backend found it, with every staged seed's run added, and
-// that a malformed report is refused rather than read as nothing left.
 func TestLeftoversCrossOnlyWellFormed(t *testing.T) {
 	t.Parallel()
 	const device, other = "00000000-0000-0000-0000-00000000000A", "00000000-0000-0000-0000-00000000000B"
@@ -1581,9 +1467,6 @@ func TestLeftoversCrossOnlyWellFormed(t *testing.T) {
 	}
 }
 
-// TestLeftoversRefusedAreNeverNothingLeft shows a backend that can't read
-// everything gets an incomplete report of what it could, and a seed root that
-// can't be read refuses it.
 func TestLeftoversRefusedAreNeverNothingLeft(t *testing.T) {
 	t.Parallel()
 	backend := &fakeServed{digest: digestOf("config"), leftovers: func(context.Context) (cordon.Leftovers, error) {
@@ -1604,9 +1487,6 @@ func TestLeftoversRefusedAreNeverNothingLeft(t *testing.T) {
 	}
 }
 
-// TestLeftoversFromALauncherThatAnswersWrongly covers the replies no
-// launcher of this build sends: the client takes none of them as nothing
-// left.
 func TestLeftoversFromALauncherThatAnswersWrongly(t *testing.T) {
 	t.Parallel()
 	over := make([]string, 100)
@@ -1634,8 +1514,6 @@ func TestLeftoversFromALauncherThatAnswersWrongly(t *testing.T) {
 	}
 }
 
-// replyingLauncher is a launcher that answers one request with reply,
-// whatever it asked, and returns its socket.
 func replyingLauncher(t *testing.T, reply *replyBody) string {
 	t.Helper()
 	socket := filepath.Join(shortDir(t), "l.sock")
@@ -1664,10 +1542,6 @@ func replyingLauncher(t *testing.T, reply *replyBody) string {
 	return socket
 }
 
-// TestLiveTranscriptReadsCrossBounded shows a read of a running writer's
-// transcript crosses to the launcher's backend and back, and that a read
-// outside its bounds is refused on both sides: the client sends nothing
-// and the launcher reads nothing.
 func TestLiveTranscriptReadsCrossBounded(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -1738,9 +1612,6 @@ func TestLiveTranscriptReadsCrossBounded(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptFromALauncherThatAnswersWrongly shows the client
-// refuses a reply longer than it asked for, or one that carries another
-// answer.
 func TestLiveTranscriptFromALauncherThatAnswersWrongly(t *testing.T) {
 	t.Parallel()
 	for name, reply := range map[string]*replyBody{
@@ -1759,8 +1630,6 @@ func TestLiveTranscriptFromALauncherThatAnswersWrongly(t *testing.T) {
 	}
 }
 
-// TestStartingOutlastsTheWait shows a launch counts as on its way until the
-// client's operation returns, however long ago its caller gave up.
 func TestStartingOutlastsTheWait(t *testing.T) {
 	t.Parallel()
 	arrived, end := make(chan struct{}), make(chan struct{})

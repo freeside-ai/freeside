@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// causelessFailedBody is a failed outcome's body as it was stored before
-// causes existed: omitempty leaves the field out entirely.
 func causelessFailedBody(t *testing.T, admission domain.ExecutionAdmission) string {
 	t.Helper()
 	body, err := json.Marshal(domain.ExecutionOutcome{
@@ -39,9 +37,6 @@ func insertRawOutcome(
 	}
 }
 
-// TestExecutionOutcomeReadsCauselessFailedRow covers a failed row written
-// before causes existed, as migration 0104 leaves it: the body has no cause
-// and the column says unknown, and the row reads back with cause unknown.
 func TestExecutionOutcomeReadsCauselessFailedRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -66,8 +61,6 @@ func TestExecutionOutcomeReadsCauselessFailedRow(t *testing.T) {
 	}
 }
 
-// TestExecutionOutcomeCauseColumnIsCrossChecked refuses a row whose cause
-// column disagrees with its body, as status and summary already are.
 func TestExecutionOutcomeCauseColumnIsCrossChecked(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -83,8 +76,6 @@ func TestExecutionOutcomeCauseColumnIsCrossChecked(t *testing.T) {
 	}
 }
 
-// TestExecutionOutcomeCauseRoundTrip records a failed outcome with a positive
-// cause and reads it back unchanged.
 func TestExecutionOutcomeCauseRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -19,15 +19,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// causeCountsEnd is the fixture's -end. With the default 168h period, the
-// period is [Nov 9, Nov 16) and the previous period [Nov 2, Nov 9).
 var causeCountsEnd = time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 
-// causeCountsFixture writes rows from all five sources and hold rows: run-1
-// and run-2 in proj-1 and run-3 in proj-2. The hold history starts on Nov 5,
-// inside the previous period. Attention items go through the store's writer,
-// so the conclusion read sees the body shape the store stores; the other rows
-// are inserted directly, including one unknown value and one undecodable row.
 func causeCountsFixture(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
@@ -39,10 +32,9 @@ func causeCountsFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	for _, seed := range []struct {
-		item    domain.ItemID
-		run     domain.RunID
-		project domain.ProjectID
-		// concluded is when the item expired; zero leaves it open.
+		item      domain.ItemID
+		run       domain.RunID
+		project   domain.ProjectID
 		concluded time.Time
 	}{
 		{"item-1", "run-1", "proj-1", time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)},
@@ -87,8 +79,6 @@ func causeCountsFixture(t *testing.T) string {
 		   (invocation_id, run_id, round, failure_class, observed_at, body_digest, body)
 		 VALUES ('rev-1', 'run-1', 1, 'transient', '2026-11-10T00:00:00Z', 'sha256:x', '{}'),
 		        ('rev-2', 'run-2', 1, 'transient', '2026-11-08T00:00:00Z', 'sha256:x', '{}')`,
-		// run-2's quota hold spans the period boundary; run-1's solar_flare
-		// hold is a reason this build doesn't know; span 6's end doesn't parse.
 		`INSERT INTO run_hold_spans
 		   (id, run_id, invocation_id, reason, first_observed_at, last_observed_at, cleared_at)
 		 VALUES (1, 'run-1', NULL, 'machine_capacity', '2026-11-10T00:00:00Z', '2026-11-10T00:00:00Z', '2026-11-10T12:00:00Z'),
@@ -97,7 +87,6 @@ func causeCountsFixture(t *testing.T) string {
 		        (4, 'run-2', NULL, 'quota_window_exhausted', '2026-11-08T00:00:00Z', '2026-11-08T00:00:00Z', '2026-11-10T00:00:00Z'),
 		        (5, 'run-1', NULL, 'solar_flare', '2026-11-06T00:00:00Z', '2026-11-06T00:00:00Z', '2026-11-07T00:00:00Z'),
 		        (6, 'run-1', NULL, 'scope_conflict', '2026-11-13T00:00:00Z', '2026-11-13T00:00:00Z', 'yesterday')`,
-		// Still open: it runs to the real now, past -end, so it clips to -end.
 		`INSERT INTO run_hold_observations (run_id, invocation_id, reason, first_observed_at, last_observed_at)
 		 VALUES ('run-1', NULL, 'scope_conflict', '2026-11-15T12:00:00Z', '2026-11-15T12:00:00Z')`,
 		`UPDATE schema_migrations SET applied_at = '2026-11-05T00:00:00Z' WHERE version = 145`,
@@ -197,8 +186,6 @@ func TestCauseCountsCommandCountsEverySource(t *testing.T) {
 			Source: causecount.SourceFailureCause, Cause: "solar_flare", Known: false, Occurrences: 1, Runs: 1,
 			FirstSeen: dayAt(12, 1), LastSeen: dayAt(12, 1),
 		},
-		// run-1 recorded two terminals, so occurrences exceed runs. run-2's
-		// failed terminal falls on -end, which belongs to the next period.
 		{
 			Source: causecount.SourceTerminal, Cause: "completed", Known: true, Occurrences: 3, Runs: 2,
 			FirstSeen: day(9), LastSeen: day(15),
@@ -239,8 +226,6 @@ func TestCauseCountsCommandCountsEverySource(t *testing.T) {
 	}
 	assertHolds(t, "holds", report.Holds, wantHolds)
 
-	// -project keeps proj-1's rows: run-3's unknown failure cause and its
-	// completed terminal drop out.
 	scoped := runCauseCounts(t, "-db", dbPath, "-end", end, "-project", "proj-1")
 	if scoped.ProjectID == nil || *scoped.ProjectID != "proj-1" {
 		t.Fatalf("scoped project = %v", scoped.ProjectID)
@@ -259,14 +244,11 @@ func TestCauseCountsCommandCountsEverySource(t *testing.T) {
 		got, _ := json.MarshalIndent(scoped.Causes, "", "  ")
 		t.Fatalf("scoped causes =\n%s", got)
 	}
-	// run-3's machine capacity hold drops out too.
 	scopedHolds := wantHolds
 	scopedHolds.Reasons = slices.Clone(wantHolds.Reasons)
 	scopedHolds.Reasons[0] = holdCount("machine_capacity", true, 2, 2, 18*hour, 0, 0, 0)
 	assertHolds(t, "scoped holds", scoped.Holds, scopedHolds)
 
-	// -period moves both windows: the last 24h holds only run-1's second
-	// terminal, and the day before it its first and inv-2's quota failure.
 	lastDay := runCauseCounts(t, "-db", dbPath, "-end", end, "-period", "24h")
 	lastDayWant := []causecount.Count{
 		{Source: causecount.SourceFailureCause, Cause: "quota", Known: true, PreviousOccurrences: 1},
@@ -279,7 +261,6 @@ func TestCauseCountsCommandCountsEverySource(t *testing.T) {
 		got, _ := json.MarshalIndent(lastDay.Causes, "", "  ")
 		t.Fatalf("24h causes =\n%s", got)
 	}
-	// Both 24h windows are recorded, and only the open hold falls in them.
 	assertHolds(t, "24h holds", lastDay.Holds, causecount.Holds{
 		RecordedSince:  *day(5),
 		PeriodCoverage: causecount.CoverageFull, PreviousPeriodCoverage: causecount.CoverageFull,

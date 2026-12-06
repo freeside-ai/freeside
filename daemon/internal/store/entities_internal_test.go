@@ -11,12 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestGetRejectsInconsistentRow: a row whose JSON body disagrees with its
-// extracted key columns must fail the read, whether the mismatch is on the
-// queried key or on a join column the lookup did not filter by; the columns
-// are what foreign keys and lookups enforce, so a divergent body is corrupt,
-// not trusted data. Internal test: writing the corrupt row requires raw SQL
-// past the Put boundary.
 func TestGetRejectsInconsistentRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -36,9 +30,9 @@ func TestGetRejectsInconsistentRow(t *testing.T) {
 
 	cases := []struct {
 		name   string
-		id     string // the id column (and Get key); the body always says run-1
-		proj   string // the project_id column; the body always says proj-1
-		policy string // the policy_digest column; the body always says sha256:policy
+		id     string
+		proj   string
+		policy string
 		getID  domain.RunID
 	}{
 		{"queried key differs from body identity", "run-2", "proj-1", "sha256:policy", "run-2"},
@@ -76,12 +70,6 @@ func TestGetRejectsInconsistentRow(t *testing.T) {
 	}
 }
 
-// TestGetCommandRejectsInconsistentRow: a commands row whose JSON body disagrees
-// with an extracted binding column (the bound version, action, and the rest are
-// the authoritative decision record) must fail the read. The columns are what
-// the store and its foreign keys act on, so a divergent body is a forged
-// decision record, not trusted data (#32 acceptance 4). Internal test: the
-// corrupt row is written past the Put boundary as raw SQL.
 func TestGetCommandRejectsInconsistentRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -91,15 +79,11 @@ func TestGetCommandRejectsInconsistentRow(t *testing.T) {
 	}
 	s := &Store{db: db}
 
-	// A parent attention item to satisfy the commands foreign key; GetCommand
-	// never reads it, so a minimal raw row suffices.
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO attention_items (id, project_id, conversation_id, entity_version, as_of_revision, body) VALUES ('item-1', 'proj-1', NULL, 1, 1, '{}')`); err != nil {
 		t.Fatalf("insert parent item: %v", err)
 	}
 
-	// A well-formed command body (passes domain Validate): the columns below
-	// diverge from it one at a time.
 	const body = `{"command_id":"cmd-1","device_id":"device-1","item_id":"item-1","item_version":1,"pr_head_sha":"cafebabe","artifact_digests":["sha256:img","sha256:log"],"action":"open_pr"}`
 
 	if _, err := db.ExecContext(ctx,
@@ -142,13 +126,6 @@ func TestGetCommandRejectsInconsistentRow(t *testing.T) {
 	}
 }
 
-// TestGetResolvedPolicyRejectsForgedDigest: a stored resolved_policies body
-// whose digest is internally consistent with its digest column (so the
-// row-consistency check passes) but does not address the keys it carries must
-// fail the read. decode re-validates every body, and Validate recomputes the
-// content digest, so a forged digest is refused on read as well as on write
-// (#33 acceptance 2, the "stored digest" half). Internal test: encode would
-// reject the body, so it is written past the Put boundary as raw JSON.
 func TestGetResolvedPolicyRejectsForgedDigest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -158,7 +135,6 @@ func TestGetResolvedPolicyRejectsForgedDigest(t *testing.T) {
 	}
 	s := &Store{db: db}
 
-	// A run to satisfy the resolved_policies foreign key.
 	runBody, err := encode(domain.Run{
 		ID: "run-1", ProjectID: "proj-1",
 		SpecDigest: "sha256:spec", PolicyDigest: "sha256:forged",
@@ -170,8 +146,6 @@ func TestGetResolvedPolicyRejectsForgedDigest(t *testing.T) {
 		t.Fatalf("insert run: %v", err)
 	}
 
-	// digest column == body.digest (row-consistent) but neither addresses the
-	// keys: their authentic content digest is something else entirely.
 	const forgedBody = `{"run_id":"run-1","digest":"sha256:forged","keys":[{"key":"rein","value":"tight","provenance":{"source":"preset","digest":"sha256:preset"}}]}`
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO resolved_policies (run_id, digest, entity_version, as_of_revision, body) VALUES ('run-1', 'sha256:forged', 1, 1, ?)`,
@@ -188,11 +162,6 @@ func TestGetResolvedPolicyRejectsForgedDigest(t *testing.T) {
 	}
 }
 
-// TestGetRejectsForgedMetadata: runs, conversations, and deliveries share the
-// items' reconstruction convention (#91, extended by #98's shared scan
-// functions), so a store-impossible entity_version or as_of_revision fails
-// their Gets closed too. Internal test: the Put boundary always stamps valid
-// values, so the bad rows are written as raw SQL.
 func TestGetRejectsForgedMetadata(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -221,8 +190,6 @@ func TestGetRejectsForgedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode delivery: %v", err)
 	}
-	// A parent attention item to satisfy the deliveries foreign key; the
-	// delivery Get never reads it, so a minimal raw row suffices.
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO attention_items (id, project_id, conversation_id, entity_version, as_of_revision, body) VALUES ('item-1', 'proj-1', NULL, 1, 1, '{}')`); err != nil {
 		t.Fatalf("insert parent item: %v", err)
@@ -284,8 +251,6 @@ func TestGetRejectsForgedMetadata(t *testing.T) {
 
 	for entity, seed := range seeds {
 		read := reads[entity]
-		// Control rows prove the fixtures themselves reconstruct, so the forged
-		// cases below fail on the metadata alone.
 		seed(1, 1)
 		if err := read(); err != nil {
 			t.Fatalf("control %s read: %v", entity, err)
@@ -310,10 +275,6 @@ func TestGetRejectsForgedMetadata(t *testing.T) {
 	}
 }
 
-// TestListRejectsForgedMetadata: the collection reads reconstruct through
-// the same scan functions as the Gets (#98 acceptance 2), so one row with
-// store-impossible metadata fails the whole list closed, even beside a valid
-// sibling row. Internal test: the bad rows are written as raw SQL.
 func TestListRejectsForgedMetadata(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -323,8 +284,6 @@ func TestListRejectsForgedMetadata(t *testing.T) {
 	}
 	s := &Store{db: db}
 
-	// One valid sibling row per table proves the list fails because of the
-	// forged row, not the fixtures, and that a corrupt row is never skipped.
 	runID := domain.RunID("run-b")
 	item, err := domain.NewAttentionItem(domain.AttentionItemInput{
 		ID: "item-b", ProjectID: "proj-1",
@@ -367,7 +326,6 @@ func TestListRejectsForgedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode pr reference: %v", err)
 	}
-	// The forged item body reuses the sibling's shape under its own id.
 	forgedItem := item
 	forgedItem.ID = "item-a"
 	forgedItem.Subject.ID = "run-a"
@@ -379,8 +337,6 @@ func TestListRejectsForgedMetadata(t *testing.T) {
 	}
 	bodies["item-a"] = forgedItemBody
 
-	// Valid siblings ("-b") at metadata (1, 1); the "-a" row of each table
-	// carries the forged metadata per case.
 	seed := func(ev, rev int64) {
 		t.Helper()
 		for _, reset := range []string{
@@ -441,8 +397,6 @@ func TestListRejectsForgedMetadata(t *testing.T) {
 		},
 	}
 
-	// Control: with valid metadata everywhere, every list reconstructs both
-	// rows, so the forged cases below fail on the metadata alone.
 	seed(1, 1)
 	for name, list := range lists {
 		if err := s.Read(ctx, func(tx *ReadTx) error { return list(tx) }); err != nil {
@@ -472,11 +426,6 @@ func TestListRejectsForgedMetadata(t *testing.T) {
 	}
 }
 
-// TestListRejectsInconsistentRow: a listed row whose JSON body disagrees with
-// an extracted key column fails the whole list closed, exactly like the
-// single Get (#98 acceptance 2), including both directions of the item's
-// nullable conversation_id column. Internal test: the corrupt rows are
-// written as raw SQL.
 func TestListRejectsInconsistentRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -534,8 +483,6 @@ func TestListRejectsInconsistentRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode bound item: %v", err)
 	}
-	// The conversation row satisfies the items' conversation_id foreign key
-	// and stands as every list's valid sibling alongside the corrupt row.
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO conversations (id, entity_version, as_of_revision, body) VALUES ('conv-1', 1, 1, ?)`,
 		conversationBody); err != nil {
@@ -704,12 +651,6 @@ func TestAttentionItemReadRefusesAGateColumnThatDivergesFromItsBody(t *testing.T
 	}
 }
 
-// TestSnapshotRejectsForgedMetadata: the snapshot metadata is store-stamped,
-// so values the Puts cannot produce (a zero or negative version or revision,
-// or a command row past its write-once entity_version 1) mark a forged or
-// corrupt row and must fail the read like any diverging column (#91
-// acceptance 3). Internal test: the Put boundary always stamps valid values,
-// so the bad rows are written as raw SQL.
 func TestSnapshotRejectsForgedMetadata(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -719,8 +660,6 @@ func TestSnapshotRejectsForgedMetadata(t *testing.T) {
 	}
 	s := &Store{db: db}
 
-	// A minimal valid item with no evidence, so reconstruction succeeds with no
-	// approved-recipe set and only the metadata is at fault.
 	runID := domain.RunID("run-1")
 	item, err := domain.NewAttentionItem(domain.AttentionItemInput{
 		ID: "item-1", ProjectID: "proj-1",
@@ -831,8 +770,6 @@ func TestSnapshotRejectsForgedMetadata(t *testing.T) {
 		})
 	}
 
-	// Control rows prove the fixtures themselves reconstruct, so the forged
-	// cases below fail on the metadata alone.
 	seedItem(1, 1)
 	if err := readItem(); err != nil {
 		t.Fatalf("control item read: %v", err)
@@ -874,13 +811,6 @@ func TestSnapshotRejectsForgedMetadata(t *testing.T) {
 	}
 }
 
-// TestPutAttentionItemPreNoticeRowConverges is the #222 upgrade-boundary
-// guard for idempotent replay: a row persisted before commit_plan_notice
-// existed carries this item's exact content in different bytes (the stored
-// body has no such key, the fresh encoding renders an explicit null), so the
-// raw-byte fast path misses and the canonical compare must converge the
-// unchanged replay instead of rejecting it as a same-version rewrite.
-// Internal test: the legacy row is written as raw SQL past the Put boundary.
 func TestPutAttentionItemPreNoticeRowConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -932,8 +862,6 @@ func TestPutAttentionItemPreNoticeRowConverges(t *testing.T) {
 		t.Fatalf("idempotent replay against a pre-notice row: %v", err)
 	}
 
-	// Converged without churn: the version did not advance and the stored
-	// bytes were not rewritten (only a real transition rewrites the row).
 	var version int64
 	var stored string
 	if err := db.QueryRowContext(ctx,
@@ -949,16 +877,6 @@ func TestPutAttentionItemPreNoticeRowConverges(t *testing.T) {
 	}
 }
 
-// TestPutAttentionItemLegacyOffsetExpiresWhenConverges is the #553 read-path
-// tolerance: a row the dev CLI persisted before expires_when carried a UTC
-// check holds a valid instant in a host-local offset spelling. Read must
-// canonicalize it to UTC (so callers see one spelling), an idempotent replay
-// must still converge without entity_version churn (the offset and its UTC
-// re-encode are the same instant, exactly the commit_plan_notice precedent
-// above), and a real transition against the legacy row must validate through
-// the canonicalized decode rather than being refused by the write-boundary UTC
-// check. Internal test: the offset row is written as raw SQL past the Put
-// boundary.
 func TestPutAttentionItemLegacyOffsetExpiresWhenConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -996,8 +914,6 @@ func TestPutAttentionItemLegacyOffsetExpiresWhenConverges(t *testing.T) {
 		t.Fatalf("encode: %v", err)
 	}
 
-	// Forge the legacy spelling by rewriting only the expires_when value in the
-	// canonical body to the same instant carried in a +02:00 offset.
 	loc := time.FixedZone("+0200", 2*60*60)
 	utcSpelling := `"expires_when":"` + expiresUTC.Format(time.RFC3339Nano) + `"`
 	offsetSpelling := `"expires_when":"` + expiresUTC.In(loc).Format(time.RFC3339Nano) + `"`
@@ -1021,7 +937,6 @@ func TestPutAttentionItemLegacyOffsetExpiresWhenConverges(t *testing.T) {
 		t.Fatalf("insert pr reference: %v", err)
 	}
 
-	// Read canonicalizes to UTC on both the Get and List paths.
 	assertUTC := func(where string, got *time.Time) {
 		t.Helper()
 		if got == nil {
@@ -1057,9 +972,6 @@ func TestPutAttentionItemLegacyOffsetExpiresWhenConverges(t *testing.T) {
 	}
 	assertUTC("List", fromList[0].Value.ExpiresWhen)
 
-	// An idempotent replay converges against the offset row without churn: the
-	// canonical re-encode of the decoded row equals the fresh body, so no write
-	// and no entity_version advance.
 	if err := s.Write(ctx, func(tx *WriteTx) error {
 		return tx.PutAttentionItem(ctx, item)
 	}); err != nil {
@@ -1079,10 +991,6 @@ func TestPutAttentionItemLegacyOffsetExpiresWhenConverges(t *testing.T) {
 		t.Fatalf("an idempotent replay rewrote the stored body:\ngot  %s\nwant %s", stored, legacy)
 	}
 
-	// A real transition against the legacy row still validates: the decoded old
-	// row is canonicalized before ValidateAttentionItemTransition, so the UTC
-	// check the write boundary now enforces cannot refuse the read of a
-	// pre-existing offset row.
 	advanced := item
 	advanced.ItemVersion = 2
 	if err := s.Write(ctx, func(tx *WriteTx) error {

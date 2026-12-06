@@ -18,8 +18,6 @@ func TestDriverContract(t *testing.T) {
 				step = fake.Script{Err: errors.New("scripted failure")}
 			}
 			if script.Block {
-				// The fake's wait selects on the call's context, so the
-				// call counts as in flight from the start.
 				step = fake.Script{Wait: make(chan struct{})}
 			}
 			driver := fake.New()

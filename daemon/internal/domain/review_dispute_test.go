@@ -26,8 +26,6 @@ func TestReviewDisputeRoutesRespectCanonicalScope(t *testing.T) {
 	}
 }
 
-// TestHumanAdjudicationEntryCarriesTheReason pins a person's reason as the
-// entry's rationale, the golden of such an entry, and the refusals (#2352).
 func TestHumanAdjudicationEntryCarriesTheReason(t *testing.T) {
 	entry, err := domain.NewHumanAdjudicationEntry("finding-1", domain.RouteDecline, "The handle is closed by the caller.")
 	if err != nil {
@@ -168,9 +166,6 @@ func TestHumanFindingAdjudicationGoldenAndRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSettledDisputeRouteFollowsTheOneRule pins which findings a person must
-// answer and which keep their adjudicated route, one row per branch of
-// FindingNeedsPerson and SettledDisputeRouteIn.
 func TestSettledDisputeRouteFollowsTheOneRule(t *testing.T) {
 	t.Parallel()
 	external := &domain.ExternalFindingProvenance{ReviewerLogin: "reviewer", ThreadID: "thread-1"}

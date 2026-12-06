@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// restoreTargets names the stores a plaintext Restore of src's checkpoint
-// can land in: src itself, whose live rows match the checkpoint, and an
-// empty store, which holds none of the rows an insert trigger reads.
 var restoreTargets = map[string]func(t *testing.T, src *Store) *Store{
 	"over the live store": func(_ *testing.T, src *Store) *Store { return src },
 	"into an empty store": func(t *testing.T, _ *Store) *Store {
@@ -22,9 +19,6 @@ var restoreTargets = map[string]func(t *testing.T, src *Store) *Store{
 	},
 }
 
-// TestRestoreKeepsFindingDispositions: plaintext Restore copies a
-// disposition after the review round its insert trigger reads, so the row
-// survives, and the trigger still guards later inserts.
 func TestRestoreKeepsFindingDispositions(t *testing.T) {
 	t.Parallel()
 	for name, target := range restoreTargets {
@@ -70,9 +64,6 @@ func TestRestoreKeepsFindingDispositions(t *testing.T) {
 	}
 }
 
-// TestRestoreKeepsExternalFindingDispositions is the same check for an
-// external disposition, whose trigger reads the cycle's review record and
-// its outbox authority.
 func TestRestoreKeepsExternalFindingDispositions(t *testing.T) {
 	t.Parallel()
 	for name, target := range restoreTargets {
@@ -107,10 +98,6 @@ func TestRestoreKeepsExternalFindingDispositions(t *testing.T) {
 	}
 }
 
-// TestLocalBackupProducerRestoresFindingDispositions: the producer's restore
-// test, which copies an encrypted checkpoint into an empty store, accepts a
-// store holding either kind of disposition, so the checkpoint installs with
-// a recorded restore test.
 func TestLocalBackupProducerRestoresFindingDispositions(t *testing.T) {
 	t.Parallel()
 	for name, seed := range map[string]func(*testing.T) *Store{
@@ -134,9 +121,6 @@ func TestLocalBackupProducerRestoresFindingDispositions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewDefaultLocalBackupFiles: %v", err)
 			}
-			// The external fixture's outbox rows reference no blob this test
-			// needs; the extractors only let the producer compute a complete
-			// closure so it reaches its restore test.
 			noBlobs := func(QueueEntry) ([]domain.Digest, error) { return nil, nil }
 			if _, err := files.NewCheckpointHealthSource(schemaCheckpointArtifacts{}, nil,
 				map[string]BackupPayloadDigestExtractor{
@@ -165,37 +149,25 @@ func TestLocalBackupProducerRestoresFindingDispositions(t *testing.T) {
 	}
 }
 
-// insertTriggerRestoreHandling classifies every insert trigger in the
-// migrated schema by how restore copes with it.
 var insertTriggerRestoreHandling = map[string]string{
-	// The trigger reads rows in other tables, so restore copies its table
-	// after every other table (restoreLateCopyTables).
 	"runs_task_insert":                                     "late-copy",
 	"finding_disposition_requires_round_finding":           "late-copy",
 	"external_finding_disposition_requires_admitted_cycle": "late-copy",
-	// Restore drops the trigger and reinstates it before commit.
-	outboxPublicationInsertTrigger: "suspended",
-	// The trigger only rejects a row that conflicts with one already in
-	// another table; a consistent checkpoint holds no such pair, and the
-	// trigger needs nothing copied first.
-	"execution_exports_exclude_outcomes":       "exclusion",
-	"execution_outcomes_exclude_exports":       "exclusion",
-	"review_record_rejects_failure":            "exclusion",
-	"review_failure_rejects_record":            "exclusion",
-	"shadow_review_rejects_routed_invocation":  "exclusion",
-	"routed_review_rejects_shadow_invocation":  "exclusion",
-	"review_failure_rejects_shadow_invocation": "exclusion",
-	"review_retry_rejects_shadow_invocation":   "exclusion",
-	"routed_review_finding_rejects_shadow":     "exclusion",
-	"shadow_review_finding_rejects_routed":     "exclusion",
+	outboxPublicationInsertTrigger:                         "suspended",
+	"execution_exports_exclude_outcomes":                   "exclusion",
+	"execution_outcomes_exclude_exports":                   "exclusion",
+	"review_record_rejects_failure":                        "exclusion",
+	"review_failure_rejects_record":                        "exclusion",
+	"shadow_review_rejects_routed_invocation":              "exclusion",
+	"routed_review_rejects_shadow_invocation":              "exclusion",
+	"review_failure_rejects_shadow_invocation":             "exclusion",
+	"review_retry_rejects_shadow_invocation":               "exclusion",
+	"routed_review_finding_rejects_shadow":                 "exclusion",
+	"shadow_review_finding_rejects_routed":                 "exclusion",
 }
 
 var insertTriggerSQL = regexp.MustCompile(`(?is)^\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+\s+(?:BEFORE\s+|AFTER\s+|INSTEAD\s+OF\s+)?INSERT\s+ON\s`)
 
-// TestRestoreClassifiesEveryInsertTrigger keeps restore's copy order in step
-// with the schema: a new insert trigger fails here until it is classified,
-// and a trigger that reads other tables must have its table registered in
-// restoreLateCopyTables, or restore of a store holding its rows fails.
 func TestRestoreClassifiesEveryInsertTrigger(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -214,8 +186,6 @@ func TestRestoreClassifiesEveryInsertTrigger(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !insertTriggerSQL.MatchString(definition) {
-			// A header the pattern cannot read must not let an insert
-			// trigger skip classification.
 			header, _, _ := strings.Cut(strings.ToUpper(definition), "BEGIN")
 			if strings.Contains(header, "INSERT") {
 				t.Errorf("cannot read the event of trigger %s: %s", name, header)
@@ -251,24 +221,10 @@ func TestRestoreClassifiesEveryInsertTrigger(t *testing.T) {
 	}
 }
 
-// deleteTriggerRestoreExclusions maps each delete trigger restore may leave in
-// place to the reason it may. An entry belongs here only for a trigger that
-// never fires during restore: one on a table restore doesn't clear
-// (schema_migrations or an sqlite_ table), or an INSTEAD OF trigger on a view.
-// Every other delete trigger goes in appendOnlyDeleteGuards (restore.go),
-// including one that never raises, because its side effects would run on
-// every row restore deletes.
 var deleteTriggerRestoreExclusions = map[string]string{}
 
 var deleteTriggerSQL = regexp.MustCompile(`(?is)^\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+\s+(?:BEFORE\s+|AFTER\s+|INSTEAD\s+OF\s+)?DELETE\s+ON\s`)
 
-// TestRestoreSuspendsEveryDeleteGuard keeps appendOnlyDeleteGuards in step
-// with the schema. An unlisted trigger stays in place while restore deletes
-// every table's rows, so it fires only once its table holds a row, which a
-// test store rarely does: an unlisted append-only guard would first fail a
-// real restore, and a trigger that writes would change other tables' rows
-// during one. Listed guards need no check here, since every restore fails
-// when one is missing or not canonical.
 func TestRestoreSuspendsEveryDeleteGuard(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -286,8 +242,6 @@ func TestRestoreSuspendsEveryDeleteGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !deleteTriggerSQL.MatchString(definition) {
-			// A header the pattern cannot read must not let a delete
-			// trigger skip the check.
 			header, _, _ := strings.Cut(strings.ToUpper(definition), "BEGIN")
 			if strings.Contains(header, "DELETE") {
 				t.Errorf("cannot read the event of trigger %s: %s", name, header)
@@ -312,8 +266,6 @@ func TestRestoreSuspendsEveryDeleteGuard(t *testing.T) {
 	}
 }
 
-// restoreCheckpoint checkpoints src and restores that checkpoint into dst
-// with the plaintext Restore path.
 func restoreCheckpoint(t *testing.T, src, dst *Store) {
 	t.Helper()
 	ctx := context.Background()

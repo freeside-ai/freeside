@@ -67,8 +67,6 @@ func commentIntentAfter(t *testing.T, steps ...commentStep) domain.IssueCommentI
 	return intent
 }
 
-// TestIssueCommentAttemptRule pins the evidence rule the filing ledger uses:
-// a create needs evidence that no earlier create for the instance committed.
 func TestIssueCommentAttemptRule(t *testing.T) {
 	t.Parallel()
 	set := commentPreDispatch()
@@ -160,8 +158,6 @@ func TestIssueCommentLedgeringRule(t *testing.T) {
 	}
 }
 
-// TestIssueCommentMayHaveCreated pins which intents the per-run cap counts:
-// any whose create may have committed, never one recorded only as rejected.
 func TestIssueCommentMayHaveCreated(t *testing.T) {
 	set := commentPreDispatch()
 	transient := commentResponse(domain.FollowUpFilingResponseTransientRejection)

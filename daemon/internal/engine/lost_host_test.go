@@ -38,8 +38,6 @@ func heldLaunches(t *testing.T, st *store.Store, host domain.ExecutionHostID) in
 	return held
 }
 
-// newUnstartedOnStudio is an implementer whose attempt is recorded on the
-// named host a-studio and which the driver never started.
 func newUnstartedOnStudio(t *testing.T) cordonedImplementer {
 	t.Helper()
 	ctx := t.Context()
@@ -73,15 +71,8 @@ func newUnstartedOnStudio(t *testing.T) cordonedImplementer {
 	return c
 }
 
-// TestLostHostsUnstartedAttemptIsNeverMoved: an attempt recorded on a host
-// that was then declared lost, and which the driver never started, goes to
-// the driver under its own admission, which ends it. Neither the start
-// authority, which refuses that admission, nor re-admission, which another
-// open host would take, comes first.
 func TestLostHostsUnstartedAttemptIsNeverMoved(t *testing.T) {
 	t.Parallel()
-	// An operating-state hold or an attended restart keeps work from
-	// starting, not from ending.
 	for name, hold := range map[string]func(*testing.T, cordonedImplementer){
 		"blocked": blockUnattended,
 		"attended": func(_ *testing.T, c cordonedImplementer) {
@@ -97,7 +88,6 @@ func TestLostHostsUnstartedAttemptIsNeverMoved(t *testing.T) {
 	}
 }
 
-// blockUnattended raises a blocking health item.
 func blockUnattended(t *testing.T, c cordonedImplementer) {
 	t.Helper()
 	ctx := t.Context()
@@ -121,9 +111,6 @@ func blockUnattended(t *testing.T, c cordonedImplementer) {
 	}
 }
 
-// TestAbandonedUnstartedAttemptFreesItsHost: closing the workflow of an
-// attempt the driver never started ends it, so its host isn't held by an
-// attempt nothing else would ever end.
 func TestAbandonedUnstartedAttemptFreesItsHost(t *testing.T) {
 	t.Parallel()
 	c := newUnstartedOnStudio(t)
@@ -138,12 +125,9 @@ func TestAbandonedUnstartedAttemptFreesItsHost(t *testing.T) {
 	}
 }
 
-// wantEndedOnItsHost declares a-studio lost after a restart and requires that
-// a pass hands the attempt to the driver under its own admission.
 func wantEndedOnItsHost(t *testing.T, c cordonedImplementer) {
 	t.Helper()
 	ctx := t.Context()
-	// The daemon restarts, and a-studio, unreachable, names no configuration.
 	setHostCondition(t, c.store, studio, domain.ExecutionHostUnreachable)
 	setHostCondition(t, c.store, studio, domain.ExecutionHostLost)
 	c.engine.admission.cordons = daemonCordon(c.cordon)
@@ -172,11 +156,6 @@ func wantEndedOnItsHost(t *testing.T, c cordonedImplementer) {
 	}
 }
 
-// TestLossOnANamedHostRaisesItsCard: while the host holds the attempt it has
-// no card, can't be retried, and keeps its place. Once the attempt ends
-// lost, even unseen by the process that started it, the place is free and
-// the card offers the retry; nothing starts by itself, because the first
-// writer may still be running on the host.
 func TestLossOnANamedHostRaisesItsCard(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

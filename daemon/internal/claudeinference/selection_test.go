@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 )
 
-// recordingDriver is a driver over a stub CLI that writes its arguments to
-// the returned path and answers as the model `reported`.
 func recordingDriver(t *testing.T, reported string) (*Driver, string) {
 	t.Helper()
 	answer := completion()
@@ -33,9 +31,6 @@ printf '%s' '`+string(b)+`'
 `), argsPath
 }
 
-// A launch that sends no effort passes the argument list the 2026-09-09
-// audit covered, element for element. The list is written out here so a
-// change to it is a change to this test.
 func TestCommandArgsWithoutAnEffortAreTheAuditedList(t *testing.T) {
 	want := []string{
 		"-p", "--output-format", "json", "--model", "some-model", "--safe-mode", "--tools", "",
@@ -76,7 +71,6 @@ func TestCompletePassesTheRequestsModelAndEffort(t *testing.T) {
 			t.Fatalf("launch arguments = %q, %v", args, err)
 		}
 	})
-	// The exact-match check follows the model the launch passed.
 	t.Run("a completion from another model than the launch passed is refused", func(t *testing.T) {
 		d, _ := recordingDriver(t, "test-model")
 		r := classifierRequest()
@@ -87,10 +81,6 @@ func TestCompletePassesTheRequestsModelAndEffort(t *testing.T) {
 	})
 }
 
-// A stored offer only has to name a non-empty model, so the driver refuses a
-// value the CLI could read as anything but one option value, and it does so
-// before it starts a process. It refuses a request with no model the same
-// way: the driver has no model of its own to launch with.
 func TestCompleteStartsNoProcessForAnUnsafeSelection(t *testing.T) {
 	for _, tc := range []struct{ name, model, effort string }{
 		{"model with a space", "claude explicit", ""},
@@ -120,17 +110,12 @@ func TestCompleteStartsNoProcessForAnUnsafeSelection(t *testing.T) {
 	}
 }
 
-// rolesByName resolves each role through its own fake source, so two roles
-// can sit on different offers and efforts under one client.
 type rolesByName map[domain.RoleName]fake.Roles
 
 func (r rolesByName) ResolveRole(ctx context.Context, role domain.RoleName) (inference.RoleCall, error) {
 	return r[role].ResolveRole(ctx, role)
 }
 
-// Two sites on one client and one driver each launch with their own line's
-// model and effort, and each call's record carries what it asked for. The
-// driver's configured model is passed for neither.
 func TestTwoSitesOnOneDriverLaunchWithTheirOwnSelection(t *testing.T) {
 	answer := func(model, result string) string {
 		m := completion()

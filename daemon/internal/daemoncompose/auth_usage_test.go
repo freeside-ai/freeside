@@ -13,9 +13,6 @@ import (
 
 const usageManifest = domain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
-// seedUsageEnrollment records an identity on pool and one enrollment of
-// harness on it at generation one, under the harness's usual auth method:
-// setup token for Claude Code, OAuth otherwise.
 func seedUsageEnrollment(
 	t *testing.T, st *store.Store, identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID,
 	pool domain.UsagePoolID, harness domain.HarnessClientKind, at time.Time,
@@ -28,9 +25,6 @@ func seedUsageEnrollment(
 	seedUsageEnrollmentWithMethod(t, st, identity, enrollment, pool, harness, method, at)
 }
 
-// seedUsageEnrollmentWithMethod is seedUsageEnrollment under an explicit
-// auth method, for a test that needs a harness on a method it doesn't
-// usually use. Provider, route, and refresh strategy follow the harness.
 func seedUsageEnrollmentWithMethod(
 	t *testing.T, st *store.Store, identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID,
 	pool domain.UsagePoolID, harness domain.HarnessClientKind, method domain.AuthMethod, at time.Time,
@@ -82,8 +76,6 @@ func seedUsageEnrollmentWithMethod(
 	}
 }
 
-// blockingUsageCollector answers supported with one window once released,
-// signaling each call on called.
 type blockingUsageCollector struct {
 	mu       sync.Mutex
 	requests []ward.UsageCollectionRequest

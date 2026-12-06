@@ -45,8 +45,6 @@ func TestParseReportCanonicalRoundTrip(t *testing.T) {
 	}
 }
 
-// TestParseReportAcceptsEveryFindingKind keeps the finding-kind gate from
-// rejecting a report the verifier itself writes.
 func TestParseReportAcceptsEveryFindingKind(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/verify_report.golden")
@@ -70,10 +68,6 @@ func TestParseReportAcceptsEveryFindingKind(t *testing.T) {
 	}
 }
 
-// TestParseReportReadsRoomlessStepsAsProjectImage pins that a report
-// stored before steps carried a room still parses with its stored
-// bytes, so its artifact digest holds, and reads every step as the
-// project image, the only room there was.
 func TestParseReportReadsRoomlessStepsAsProjectImage(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/verify_report.golden")
@@ -98,8 +92,6 @@ func TestParseReportReadsRoomlessStepsAsProjectImage(t *testing.T) {
 	}
 }
 
-// TestParseReportAcceptsEveryExecutionClass keeps the room gate from
-// rejecting a report the verifier itself writes.
 func TestParseReportAcceptsEveryExecutionClass(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/verify_report.golden")
@@ -123,10 +115,6 @@ func TestParseReportAcceptsEveryExecutionClass(t *testing.T) {
 	}
 }
 
-// TestParseReportNotApplicableStep pins the skipped-step shape: a report
-// the verifier writes with a skipped step parses, and a skipped step that
-// claims a run (an exit, cut output, history) or carries a missing or
-// malformed digest is refused.
 func TestParseReportNotApplicableStep(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/verify_report_not_applicable.golden")
@@ -141,8 +129,6 @@ func TestParseReportNotApplicableStep(t *testing.T) {
 	if rep.Steps[skipped].NotApplicable == nil {
 		t.Fatal("fixture's last step is not skipped")
 	}
-	// The cases below set a history base so the history case reaches the
-	// skip check; the base alone must not be what refuses them.
 	control := rep
 	control.HistoryBaseSHA = control.BaseSHA
 	if encoded, err := json.MarshalIndent(control, "", "  "); err != nil {

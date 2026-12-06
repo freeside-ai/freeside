@@ -10,11 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestDesktopIsUsedOnceAtATime: the launcher itself keeps the host's desktop
-// to one pass or launch, whatever its clients know. A launch whose client has
-// left still refuses a pass of either desktop class, and a pass still under
-// way keeps a launch of either waiting. Classes that need no desktop are
-// never held.
 func TestDesktopIsUsedOnceAtATime(t *testing.T) {
 	t.Parallel()
 	desktop, combined := domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess
@@ -74,7 +69,6 @@ func TestDesktopIsUsedOnceAtATime(t *testing.T) {
 	}
 	close(launch.release)
 
-	// The launch gives the desktop back once its run has ended.
 	passed := make(chan error, 1)
 	go func() {
 		for {
@@ -87,7 +81,6 @@ func TestDesktopIsUsedOnceAtATime(t *testing.T) {
 		}
 	}()
 	<-pass.began
-	// A launch whose client leaves while it waits never starts.
 	abandoning := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
 	abandoned := start(abandoning, combined, "run-abandoned")
 	select {
@@ -115,8 +108,6 @@ func TestDesktopIsUsedOnceAtATime(t *testing.T) {
 	<-launch.began
 }
 
-// TestDesktopCheckHoldsTheDesktop: a check of a desktop class keeps a pass of
-// either desktop class off the host while it runs, as a launch does.
 func TestDesktopCheckHoldsTheDesktop(t *testing.T) {
 	t.Parallel()
 	class := domain.BackendUncordonedDesktopHostProcess
@@ -146,9 +137,6 @@ func TestDesktopCheckHoldsTheDesktop(t *testing.T) {
 	}
 }
 
-// TestAnApprovedLaunchersCordonedPassHoldsTheDesktop: where the launcher
-// holds an approval, or can't say whether it does, its cordoned pass waits for
-// the desktop as a desktop class's does. Its cordoned launches never do.
 func TestAnApprovedLaunchersCordonedPassHoldsTheDesktop(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -205,8 +193,6 @@ func TestAnApprovedLaunchersCordonedPassHoldsTheDesktop(t *testing.T) {
 	}
 }
 
-// TestHelloSaysWhetherAPassCoversTheApprovals: what the launcher's backend
-// reports reaches its client, whichever way it is.
 func TestHelloSaysWhetherAPassCoversTheApprovals(t *testing.T) {
 	t.Parallel()
 	for _, want := range []cordon.HostFacts{

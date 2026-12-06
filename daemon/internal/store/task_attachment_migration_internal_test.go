@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// rewindTaskAttachments returns a store at head to the shape a daemon at 0123
-// holds.
 func rewindTaskAttachments(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindAlternateAgentRetries(t, ctx, db)

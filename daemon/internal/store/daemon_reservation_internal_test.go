@@ -11,16 +11,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// daemonLaunch is a reservation for the daemon's own work declaring
-// memoryMiB under one 256 MiB overhead.
 func daemonLaunch(id string, kind domain.LaunchReservationKind, memoryMiB int) domain.LaunchReservation {
 	return domain.LaunchReservation{
 		InvocationID: domain.InvocationID(id), Kind: kind, MemoryMiB: memoryMiB, OverheadMiB: 256,
 	}
 }
 
-// refuseDaemonAt reserves r at at, wants a machine capacity refusal, and
-// records the daemon wait as the waiting helper does after one.
 func refuseDaemonAt(t *testing.T, st *Store, r domain.LaunchReservation, at time.Time) domain.MachineCapacityHold {
 	t.Helper()
 	var refusal *domain.MachineCapacityError
@@ -44,9 +40,6 @@ func releaseDaemon(t *testing.T, st *Store, r domain.LaunchReservation, at time.
 	}
 }
 
-// TestMachineCapacityGrantsADaemonWaitBeforeEarlierTasks: with the budget
-// full and a task launch waiting, a daemon reservation that asks later is
-// granted first when memory frees.
 func TestMachineCapacityGrantsADaemonWaitBeforeEarlierTasks(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -74,8 +67,6 @@ func TestMachineCapacityGrantsADaemonWaitBeforeEarlierTasks(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityTaskDoesNotPassADaemonWait: a task launch that would fit
-// stays behind a daemon reservation that is waiting.
 func TestMachineCapacityTaskDoesNotPassADaemonWait(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -92,16 +83,11 @@ func TestMachineCapacityTaskDoesNotPassADaemonWait(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityGrantsDaemonWaitsInTheOrderTheyAsked: two waiting daemon
-// reservations are granted in the order they first asked, and a refresh keeps
-// a wait's place.
 func TestMachineCapacityGrantsDaemonWaitsInTheOrderTheyAsked(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
 	seedCapacityRuns(t, st, "1-holder")
 	holder := verificationLaunch("1-holder", 3072)
-	// The later one sorts first by id, so only the recorded order can put the
-	// first one ahead.
 	first := daemonLaunch("z-probe", domain.ReservationProbe, 1024)
 	second := daemonLaunch("a-proof-pass", domain.ReservationProofPass, 1024)
 	if err := reserve(t, st, holder); err != nil {
@@ -111,7 +97,6 @@ func TestMachineCapacityGrantsDaemonWaitsInTheOrderTheyAsked(t *testing.T) {
 	if got := refuseDaemonAt(t, st, second, slotAt.Add(time.Second)); got.Ahead != 1 {
 		t.Fatalf("second daemon hold = %+v, want the first ahead", got)
 	}
-	// The first refreshes after the second asked and keeps its place.
 	if got := refuseDaemonAt(t, st, first, slotAt.Add(2*time.Second)); got.Ahead != 0 {
 		t.Fatalf("first daemon hold after a refresh = %+v, want none ahead", got)
 	}
@@ -129,9 +114,6 @@ func TestMachineCapacityGrantsDaemonWaitsInTheOrderTheyAsked(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityRefusesADaemonReservationThatCanNeverFit: a daemon
-// reservation over the whole budget is refused at once naming the size, the
-// overhead, and the budget, and never waits.
 func TestMachineCapacityRefusesADaemonReservationThatCanNeverFit(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -147,9 +129,6 @@ func TestMachineCapacityRefusesADaemonReservationThatCanNeverFit(t *testing.T) {
 	}
 }
 
-// TestDaemonReservationsRoundTripEveryKind: a reservation of every registered
-// kind is stored and read back, a daemon kind holds until its explicit
-// release, and only daemon kinds are listed as the daemon's.
 func TestDaemonReservationsRoundTripEveryKind(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -202,9 +181,6 @@ func TestDaemonReservationsRoundTripEveryKind(t *testing.T) {
 	}
 }
 
-// TestDaemonReservationHoldsUntilItsRelease: a daemon reservation counts
-// against the budget until its explicit release, and the daemon release
-// leaves a run's reservation alone.
 func TestDaemonReservationHoldsUntilItsRelease(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -239,10 +215,6 @@ func TestDaemonReservationHoldsUntilItsRelease(t *testing.T) {
 	}
 }
 
-// TestDaemonLaunchWaitsLapseAndClear: a daemon wait whose waiter stops
-// refreshing it lapses with the lease, a publication pass's keepalive never
-// extends one, and a start clears the daemon waits an earlier process left
-// and keeps every task launch's.
 func TestDaemonLaunchWaitsLapseAndClear(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -276,10 +248,6 @@ func TestDaemonLaunchWaitsLapseAndClear(t *testing.T) {
 	}
 }
 
-// TestMachineCapacityGrantsAnOpenDaemonReservationAgain: re-reserving a daemon
-// reservation that is still open, as a build that reuses a running registry
-// does, passes as already held even with another daemon wait ahead of it, and
-// counts its memory once.
 func TestMachineCapacityGrantsAnOpenDaemonReservationAgain(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -293,9 +261,6 @@ func TestMachineCapacityGrantsAnOpenDaemonReservationAgain(t *testing.T) {
 	}
 }
 
-// TestGetOpenDaemonReservationTracksReservedAt: reading an open daemon
-// reservation returns its row and reserved_at; releasing hides it, re-reserving
-// moves reserved_at forward, and a run's reservation is not returned.
 func TestGetOpenDaemonReservationTracksReservedAt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -331,14 +296,12 @@ func TestGetOpenDaemonReservationTracksReservedAt(t *testing.T) {
 	if _, _, found := readOpen(verification.InvocationID); found {
 		t.Fatal("GetOpenDaemonReservation returned a run's reservation")
 	}
-	// Re-reserving while open keeps the original reserved_at.
 	if err := reserveAt(t, st, registry, slotAt.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if _, at, found := readOpen(registry.InvocationID); !found || !at.Equal(slotAt) {
 		t.Fatalf("reserved_at after open re-reserve = %v, %t; want %v", at, found, slotAt)
 	}
-	// Releasing hides it; reserving again updates reserved_at.
 	releaseDaemon(t, st, registry, slotAt.Add(2*time.Minute))
 	if _, _, found := readOpen(registry.InvocationID); found {
 		t.Fatal("GetOpenDaemonReservation returned a released reservation")

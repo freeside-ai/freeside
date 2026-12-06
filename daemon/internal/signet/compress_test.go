@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// compressRequest sends one request with the given Authorization and
-// Accept-Encoding headers, each omitted when empty.
 func compressRequest(handler http.Handler, target, authorization, acceptEncoding string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodGet, target, nil)
 	if authorization != "" {
@@ -41,9 +39,6 @@ func gunzip(t *testing.T, body []byte) []byte {
 	return decoded
 }
 
-// TestHTTPGzipsJSONForAcceptingClients covers #2523: a JSON response is
-// gzipped when the client accepts it, decodes to exactly the plain body, and
-// varies on Accept-Encoding either way.
 func TestHTTPGzipsJSONForAcceptingClients(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -95,9 +90,6 @@ func TestHTTPGzipsJSONForAcceptingClients(t *testing.T) {
 	}
 }
 
-// TestHTTPGzipKeepsErrorStatusAndHeaders pins that a JSON error is
-// compressed like any other JSON response without losing its status or the
-// headers its handler set before writing.
 func TestHTTPGzipKeepsErrorStatusAndHeaders(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -117,9 +109,6 @@ func TestHTTPGzipKeepsErrorStatusAndHeaders(t *testing.T) {
 	}
 }
 
-// TestHTTPNeverGzipsAttachments pins the non-goal: attachment blobs are
-// already-compressed images, so they are served verbatim even to a client
-// that accepts gzip.
 func TestHTTPNeverGzipsAttachments(t *testing.T) {
 	t.Parallel()
 	f := newConversationFixture(t)

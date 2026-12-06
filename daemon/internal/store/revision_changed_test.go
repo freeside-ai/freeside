@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestRevisionChangedClosesOnEveryCursorMove pins which commits wake the
-// revision long-poll: each path that moves the sync revision or epoch closes
-// the channel a waiter took before it, and a non-bumping WriteInternal does
-// not, so a client's own bookkeeping cannot wake its wait.
 func TestRevisionChangedClosesOnEveryCursorMove(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

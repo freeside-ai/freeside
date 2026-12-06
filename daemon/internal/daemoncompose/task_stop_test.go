@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// stopDriver answers a Stop's cancellation and never-launched proof as
-// scripted, and counts the proofs asked for.
 type stopDriver struct {
 	cancelErr, proofErr error
 	proofs              int
@@ -31,8 +29,6 @@ func (d *stopDriver) ProveNeverLaunched(context.Context, domain.InvocationID) er
 
 const stopTestInvocation = domain.InvocationID("inv-implement-stop-run")
 
-// stopStore is a store holding stopTestInvocation's admission under the
-// warded class when admitted is set, and nothing of it otherwise.
 func stopStore(t *testing.T, admitted bool) *store.Store {
 	t.Helper()
 	return stopStoreAt(t, filepath.Join(t.TempDir(), "store.db"), domain.CapabilitySnapshot{}, admitted)
@@ -90,9 +86,6 @@ func stopStoreAt(t *testing.T, path string, floor domain.CapabilitySnapshot, adm
 	return st
 }
 
-// TestStopStageAttempt: only an invocation the driver doesn't know, admitted
-// under the warded class, is confirmed by the never-launched proof. The
-// driver's other answers stand, and what the store can't answer is an error.
 func TestStopStageAttempt(t *testing.T) {
 	t.Parallel()
 	unknown := errors.Join(errors.New("test driver"), exec.ErrUnknownInvocation)
@@ -149,8 +142,6 @@ func TestStopStageAttemptReadsTheRecordWithoutCurrentPolicy(t *testing.T) {
 	}
 }
 
-// TestOnlyTheWardedClassHasANeverLaunchedProof: every other class, known or
-// not, settles the Stop without asking the ward about it.
 func TestOnlyTheWardedClassHasANeverLaunchedProof(t *testing.T) {
 	t.Parallel()
 	for _, class := range append([]domain.RunnerBackendClass{"", "unregistered_class"}, domain.AllRunnerBackendClasses...) {

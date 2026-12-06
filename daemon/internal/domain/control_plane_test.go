@@ -8,7 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestControlPlaneValidate: one refusal per rule the record keeps.
 func TestControlPlaneValidate(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -34,7 +33,6 @@ func TestControlPlaneValidate(t *testing.T) {
 	}
 }
 
-// TestEnrolledHostValidate: one refusal per rule the record keeps.
 func TestEnrolledHostValidate(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)

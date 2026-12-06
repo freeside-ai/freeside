@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish/publishtest"
 )
 
-// newAuthorityStore prepares a state directory holding the payload and returns
-// the directory alongside a store over it.
 func newAuthorityStore(t *testing.T, payload string) (string, *publish.InstallationAuthorityStore) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "state")
@@ -57,8 +55,6 @@ func TestInstallationAuthorityStoreServesTheAuthoredEntry(t *testing.T) {
 		t.Fatalf("trusted installations are %+v", authority.TrustedInstallations)
 	}
 	binding := authority.TrustedInstallations[0]
-	// The entry's registration ID must reach the binding: the janitor rejects a
-	// binding that names a different registration than the App it reconciles.
 	if binding.RegistrationID != 91 || binding.InstallationID != 77 {
 		t.Fatalf("binding is %+v, want registration 91 installation 77", binding)
 	}
@@ -236,9 +232,6 @@ func TestInstallationAuthorityStoreSerializesSeparateWriters(t *testing.T) {
 
 func TestInstallationAuthorityStoreDeniesUnusableState(t *testing.T) {
 	t.Parallel()
-	// A denial is the only safe answer for every one of these: serving an empty
-	// authority instead would tell the janitor that no installation is trusted,
-	// which is an instruction to delete all of them.
 	cases := []struct {
 		name    string
 		absent  bool
@@ -387,7 +380,6 @@ func TestInstallationAuthorityStoreReadsEveryCall(t *testing.T) {
 		t.Fatalf("first read: %v", err)
 	}
 
-	// An operator correction must reach the next pass without a restart.
 	writeAuthorityFile(t, dir, strings.Replace(validAuthorityJSON, `"repository_ids": [10, 20]`, `"repository_ids": [10]`, 1))
 	authority, err := store.InstallationAuthority(t.Context(), 91)
 	if err != nil {

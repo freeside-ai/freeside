@@ -15,11 +15,6 @@ import (
 
 const failureRetryCommandID = "command-failure-retry"
 
-// TestRetryAfterLostImplementationStartsOneAttempt is the F5/F30 proof
-// (#3440): a lost implementation attempt with no content evidence offers
-// Retry, accepting it starts exactly one new attempt bound to the command,
-// and replayed passes, on the same engine and after a restart, start
-// nothing more.
 func TestRetryAfterLostImplementationStartsOneAttempt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -64,10 +59,6 @@ func TestRetryAfterLostImplementationStartsOneAttempt(t *testing.T) {
 	assertOnePlainRetryAttempt(t, restarted, failure)
 }
 
-// TestPlainRetryAttemptRefusesForgedBindings: the store binds a plain
-// retry attempt to an accepted Retry command on the failure card it
-// resolved. A command for another action, or another failed invocation,
-// allocates nothing.
 func TestPlainRetryAttemptRefusesForgedBindings(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -109,8 +100,6 @@ func TestPlainRetryAttemptRefusesForgedBindings(t *testing.T) {
 	}
 }
 
-// TestWouldRepeatFailureOffersNoRetry: a failure whose cause a repeat would
-// meet again says so on the card and offers no Retry.
 func TestWouldRepeatFailureOffersNoRetry(t *testing.T) {
 	t.Parallel()
 	f := openWideCapabilityRetryFixture(t, t.TempDir(), true)
@@ -128,9 +117,6 @@ func TestWouldRepeatFailureOffersNoRetry(t *testing.T) {
 	}
 }
 
-// assertOnePlainRetryAttempt: attempt 2 is the latest, binds the Retry
-// command and the failed invocation with no capability or agent choice,
-// and its run's implement stage holds one attempt.
 func assertOnePlainRetryAttempt(t *testing.T, f *workflowFixture, failure implementationFailure) {
 	t.Helper()
 	ctx := context.Background()

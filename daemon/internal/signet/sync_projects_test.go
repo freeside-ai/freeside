@@ -13,19 +13,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestSyncServesConfiguredProjects checks the configured-project list in both
-// bootstrap and heartbeat: project id order, bound repository display name vs
-// unbound identifier fallback, inclusion of a project with no entities,
-// parity with workflow_policy.projects, and exclusion of a formerly
-// configured project after restart even when its tasks and binding remain.
 func TestSyncServesConfiguredProjects(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t, t.TempDir()+"/signet.db", store.Options{})
 
-	// Seed a bound project that has no entities, a bound project with a task
-	// that a later start drops, and an onboarded project never configured for
-	// manual submission.
 	boundAlpha, err := domain.NewProject("alpha", "owner/alpha", 101)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +48,6 @@ func TestSyncServesConfiguredProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pass projects unsorted to confirm canonical project-id ordering.
 	first := signet.NewService(st, signet.WithServedProjects([]domain.ProjectID{"zeta", "retired", "alpha"}))
 	bootstrap, err := first.Bootstrap(ctx)
 	if err != nil {
@@ -91,9 +82,6 @@ func TestSyncServesConfiguredProjects(t *testing.T) {
 		t.Fatalf("workflow_policy.projects ids = %v, want configured project ids %v", got, configuredProjectIDs(bootstrap.Projects))
 	}
 
-	// A new service built over the same store without "retired" drops it from
-	// both bootstrap and heartbeat even though its task and binding remain,
-	// and without moving the sync revision.
 	restarted := signet.NewService(st, signet.WithServedProjects([]domain.ProjectID{"alpha", "zeta"}))
 	afterBootstrap, err := restarted.Bootstrap(ctx)
 	if err != nil {
@@ -119,8 +107,6 @@ func TestSyncServesConfiguredProjects(t *testing.T) {
 	}
 }
 
-// TestSyncEncodesEmptyConfiguredProjectsAsArray checks that a daemon with no
-// served projects emits `"projects":[]` rather than null or an absent field.
 func TestSyncEncodesEmptyConfiguredProjectsAsArray(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

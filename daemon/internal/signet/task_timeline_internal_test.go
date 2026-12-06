@@ -25,7 +25,6 @@ func taskTimelineFixture(t *testing.T) TaskTimeline {
 		}
 	}
 	lines := taskTimelineFixtureLines(t, task)
-	// The triager escalated the task before the router's first admission.
 	triage := &domain.TaskTriage{
 		TaskID: task.ID, Outcome: domain.TriageOutcomeAnswered, Tier: new(domain.TriageTierEscalated),
 		Reason: new("Changes the API schema and its generated clients."), Escalated: true,
@@ -41,9 +40,6 @@ func taskTimelineFixture(t *testing.T) TaskTimeline {
 	return timeline
 }
 
-// taskTimelineFixtureLines is an operator's reviewer line set at submission
-// and a router's implementer line, written at first admission, that passed
-// over a marked pool. They come ordered by role, as the store reads them.
 func taskTimelineFixtureLines(t *testing.T, task domain.Task) []domain.TaskLine {
 	t.Helper()
 	routed, err := domain.NewTaskLine(domain.TaskLineInput{
@@ -130,9 +126,6 @@ func taskTimelineFixtureInputs() (domain.Task, []taskTimelineInput) {
 				PRReference: domain.PRReference{Repo: "owner/repo", Number: 73},
 				PRNumber:    73, MergeCommitSHA: strings.Repeat("a", 40), RecordedAt: at.Add(4 * time.Hour),
 			}
-			// The writer finishes and its first verification passes before
-			// publication; the external round's verification fails. The
-			// admission and the outcome stay off the task timeline.
 			verify, reverify := domain.InvocationID("verify-"+seed.run), domain.InvocationID("verify-reentry-"+seed.run)
 			failed := domain.ExecutionOutcomeFailed
 			input.observation.Milestones = append(input.observation.Milestones,
@@ -145,8 +138,6 @@ func taskTimelineFixtureInputs() (domain.Task, []taskTimelineInput) {
 				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneExecutionOutcomeRecorded, InvocationID: &reverify, Outcome: &failed, RecordedAt: at.Add(228 * time.Minute)},
 				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneVerificationFailed, InvocationID: &reverify, RecordedAt: at.Add(230 * time.Minute)},
 				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneWorkUnitCompleted, InvocationID: &inv, RecordedAt: input.facts.completion.RecordedAt})
-			// An admitted external review withdrew the published card and
-			// opened round 2 before the PR merged.
 			input.externalReentries = []taskTimelineExternalReentry{{
 				successor: domain.PublicationSuccessor{RunID: seed.run, PredecessorItemID: "ready-run-retry-1", ReviewRound: 2},
 				predecessor: domain.AttentionItem{ID: "ready-run-retry-1", Conclusion: &domain.Conclusion{
@@ -232,10 +223,6 @@ func TestTaskTimelineLegacyAndEmptyHistory(t *testing.T) {
 	}
 }
 
-// TestTaskTimelineEmitsOneEventPerLineVersion: each line version is one
-// task_line_set event at its set_at, a later version names the agent it
-// superseded, and a router line carries its provenance. A switch is
-// readable from either: the agent superseded or the agent passed over.
 func TestTaskTimelineEmitsOneEventPerLineVersion(t *testing.T) {
 	t.Parallel()
 	task, _ := taskTimelineFixtureInputs()
@@ -259,7 +246,6 @@ func TestTaskTimelineEmitsOneEventPerLineVersion(t *testing.T) {
 			events = append(events, event)
 		}
 	}
-	// Newest first: the reviewer change, the router line, the submitted line.
 	want := []struct {
 		line       domain.TaskLine
 		superseded *string
@@ -279,9 +265,6 @@ func TestTaskTimelineEmitsOneEventPerLineVersion(t *testing.T) {
 	}
 }
 
-// TestTaskTimelineShowsAClearAndTheLineAfterIt: a cleared version is an event
-// that names no agent, and the version after it supersedes none, so a role
-// cleared and set again still reads.
 func TestTaskTimelineShowsAClearAndTheLineAfterIt(t *testing.T) {
 	t.Parallel()
 	task, _ := taskTimelineFixtureInputs()

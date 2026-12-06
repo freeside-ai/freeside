@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestRunPostCandidatesListsTheSubjectsFilingsAndComments shows the read
-// lists a subject's filing and comment instances, card or no card, in
-// instance order, and nothing from another subject.
 func TestRunPostCandidatesListsTheSubjectsFilingsAndComments(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -169,13 +169,6 @@ func TestTaskProposalStartAndDeclineConcludePerInstance(t *testing.T) {
 	}
 }
 
-// TestStartTaskProposalUnattendedReportsStart proves the daemon-attributed start
-// records a decision and reports started only when the card is open, so the
-// label-intake caller launches only a start it actually made. A card an operator
-// declined between the caller's gate and this call reports started=false and
-// keeps its decline: an explicit non-start decision can never become a run. An
-// already-started card likewise reports no second start (convergence-launch is
-// the reconciler's already-decided path, not a second decision here).
 func TestStartTaskProposalUnattendedReportsStart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -209,8 +202,6 @@ func TestStartTaskProposalUnattendedReportsStart(t *testing.T) {
 		if item.Status != domain.StatusResolved {
 			t.Fatalf("item status = %q, want resolved", item.Status)
 		}
-		// The reserved initiator has no device row; the conclusion still
-		// names who decided.
 		if c := item.Conclusion; c == nil || c.Decision == nil ||
 			c.Decision.DeviceID != signet.UnattendedInitiatorDeviceID || c.Decision.DeviceDisplayName != "Label intake" {
 			t.Fatalf("conclusion = %+v, want the label-intake initiator", item.Conclusion)
@@ -315,9 +306,6 @@ func TestTaskProposalSnoozeAdvancesVersionAndRetryConverges(t *testing.T) {
 	if _, err := deliveryService.SubmitDelivery(context.Background(), f.item.ID, f.device.ID); !errors.Is(err, signet.ErrProposalSnoozed) {
 		t.Fatalf("deliver snoozed proposal error = %v", err)
 	}
-	// An already in-flight delivery may still recompute timing while the item
-	// is hidden. Expiry must advance from that newer version, not require the
-	// snooze transition to remain the last item write.
 	if err := f.store.Write(context.Background(), func(tx *store.WriteTx) error {
 		item, err := tx.GetAttentionItem(context.Background(), f.item.ID)
 		if err != nil {

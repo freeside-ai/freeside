@@ -18,21 +18,15 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// desktopProofs is host B's two desktop classes, not yet proved, on a desktop
-// whose runs the test scripts.
 type desktopProofs struct {
 	*cordonProofs
-	desktop *hostDesktop
-	suites  map[domain.RunnerBackendClass]*scriptedSuite
-	// launches are the admitted runs, and started and err what the host says
-	// of each.
+	desktop  *hostDesktop
+	suites   map[domain.RunnerBackendClass]*scriptedSuite
 	launches []string
 	started  bool
 	err      error
-	// lost is whether the host was declared lost, and lostErr a failed read
-	// of that.
-	lost    bool
-	lostErr error
+	lost     bool
+	lostErr  error
 }
 
 var desktopClasses = []domain.RunnerBackendClass{
@@ -51,7 +45,6 @@ func newDesktopProofs() *desktopProofs {
 	return p
 }
 
-// join joins both classes as launcher answers.
 func (p *desktopProofs) join(t *testing.T, launcher string) {
 	t.Helper()
 	for _, class := range desktopClasses {
@@ -71,13 +64,6 @@ func (p *desktopProofs) wantFulls(t *testing.T, what string, want int) {
 	}
 }
 
-// TestDesktopPassesSkipWhileARunMayBeRunning: the joining and scheduled
-// passes of both desktop classes skip while a desktop-control run has started
-// on the host, or may have because the host doesn't say, a launch is in
-// flight, or the host was declared lost, which ended its runs' attempts
-// without asking it. A skip leaves what the classes were proved under as it was, so the
-// job of a class already proved is still probed. An admitted run that never
-// started skips nothing: after its launcher restarts it waits for a pass.
 func TestDesktopPassesSkipWhileARunMayBeRunning(t *testing.T) {
 	t.Parallel()
 	for name, use := range map[string]func(*desktopProofs) (ended func()){
@@ -158,8 +144,6 @@ func TestDesktopPassesSkipWhileARunMayBeRunning(t *testing.T) {
 	})
 }
 
-// TestDesktopRegainedProvesBothClassesOnce: a host that regains desktop
-// control has both desktop classes proved at the next joins, and only then.
 func TestDesktopRegainedProvesBothClassesOnce(t *testing.T) {
 	t.Parallel()
 	p := newDesktopProofs()
@@ -189,11 +173,6 @@ func TestDesktopRegainedProvesBothClassesOnce(t *testing.T) {
 	}
 }
 
-// TestDesktopWithheldForAMomentIsProvedAgain: a host that can't grant desktop
-// control for less than the time between two hellos never reports that it
-// regained it. Whatever check failed meanwhile, the next join proves the
-// class again, and a check that failed for another reason waits for the
-// doctor.
 func TestDesktopWithheldForAMomentIsProvedAgain(t *testing.T) {
 	t.Parallel()
 	class := domain.BackendUncordonedDesktopHostProcess
@@ -231,7 +210,6 @@ func TestDesktopWithheldForAMomentIsProvedAgain(t *testing.T) {
 	}
 }
 
-// heldSuite's full pass waits on release.
 type heldSuite struct {
 	began, release chan struct{}
 }
@@ -244,10 +222,6 @@ func (s heldSuite) Full(context.Context) error {
 
 func (heldSuite) ProbeBeforeJob(context.Context) error { return nil }
 
-// TestDesktopPassKeepsTheHostsDesktopToItself: while one desktop class's pass
-// runs, the other class's pass waits, a job of either class is refused
-// whether or not its launch requires proof, and a launch already past its
-// PreJob starts nothing until the pass ends.
 func TestDesktopPassKeepsTheHostsDesktopToItself(t *testing.T) {
 	t.Parallel()
 	for i, passing := range desktopClasses {
@@ -304,9 +278,6 @@ func TestDesktopPassKeepsTheHostsDesktopToItself(t *testing.T) {
 	}
 }
 
-// TestDesktopLaunchWaitingOnAPassEndsWithItsContext: shutdown leaves a launch
-// that still waits for recovery, and a cancellation ends it, with nothing
-// started either way.
 func TestDesktopLaunchWaitingOnAPassEndsWithItsContext(t *testing.T) {
 	t.Parallel()
 	for _, shutdown := range []bool{true, false} {
@@ -339,8 +310,6 @@ func TestDesktopLaunchWaitingOnAPassEndsWithItsContext(t *testing.T) {
 	}
 }
 
-// desktopStarts are the gate calls that start a desktop run, each on a gate
-// whose own probe passes.
 var desktopStarts = map[string]func(context.Context, *cordonGate) error{
 	"launch": func(ctx context.Context, g *cordonGate) error {
 		_, err := g.Launch(ctx, testGateLaunch())
@@ -355,15 +324,10 @@ var desktopStarts = map[string]func(context.Context, *cordonGate) error{
 	},
 }
 
-// startedRuns counts the launches and checks the backend was sent.
 func startedRuns(backend *fakeCordonLauncher) int {
 	return len(backend.launched()) + len(backend.checked())
 }
 
-// TestDeclarationEndsTheWaitForTheDesktop: a pass hung on a host that stopped
-// answering doesn't hold a launch past the host's declaration, and the launch
-// that gave up starts nothing once the pass ends, even when lost has cleared
-// by then.
 func TestDeclarationEndsTheWaitForTheDesktop(t *testing.T) {
 	t.Parallel()
 	for _, cleared := range []bool{false, true} {
@@ -403,8 +367,6 @@ func TestDeclarationEndsTheWaitForTheDesktop(t *testing.T) {
 	}
 }
 
-// TestEndedContextNeverGetsTheDesktop: a launch given up on doesn't begin
-// when the desktop frees at that same moment.
 func TestEndedContextNeverGetsTheDesktop(t *testing.T) {
 	t.Parallel()
 	p := newDesktopProofs()
@@ -417,8 +379,6 @@ func TestEndedContextNeverGetsTheDesktop(t *testing.T) {
 	}
 }
 
-// TestDesktopGainedOnALostHostStartsNothing: a launch that gets the desktop
-// before its next look at the host is refused unsent.
 func TestDesktopGainedOnALostHostStartsNothing(t *testing.T) {
 	t.Parallel()
 	for name, start := range desktopStarts {
@@ -453,9 +413,6 @@ func TestDesktopGainedOnALostHostStartsNothing(t *testing.T) {
 	}
 }
 
-// TestAbandonedLaunchKeepsTheDesktop: a launch given up on when its host is
-// declared lost, and settling its failure, keep passes off the desktop until
-// both have returned.
 func TestAbandonedLaunchKeepsTheDesktop(t *testing.T) {
 	t.Parallel()
 	for name, start := range desktopStarts {
@@ -495,8 +452,6 @@ func TestAbandonedLaunchKeepsTheDesktop(t *testing.T) {
 	}
 }
 
-// stubbornLauncher's launch or check returns only on release, as one does that
-// is stuck on a connection its context doesn't end.
 type stubbornLauncher struct {
 	*fakeCordonLauncher
 	release chan struct{}
@@ -512,10 +467,6 @@ func (s stubbornLauncher) Check(context.Context, cordon.CheckRequest) (cordon.Ch
 	return cordon.CheckResult{}, errors.New("connection reset")
 }
 
-// TestPreJobRefusesWhatTheLauncherWouldRefuse: without a proof to fail, an
-// attempt waits at PreJob on the approvals the host last reported, rather
-// than failing at its launch. A host that has reported none takes no job that
-// needs desktop control.
 func TestPreJobRefusesWhatTheLauncherWouldRefuse(t *testing.T) {
 	t.Parallel()
 	approved := &cordon.HostFacts{ScreenRecording: true, Accessibility: true, Console: true}
@@ -545,9 +496,6 @@ func TestPreJobRefusesWhatTheLauncherWouldRefuse(t *testing.T) {
 	}
 }
 
-// TestAnAttendedJobWaitsForAPassOfItsDesktop: while a pass uses the host's
-// desktop, a job whose class's own pass would use it is refused where it
-// waits, without proof as well. The cordoned class is one on an approved host.
 func TestAnAttendedJobWaitsForAPassOfItsDesktop(t *testing.T) {
 	t.Parallel()
 	covered := approvedFacts(true)()
@@ -579,7 +527,6 @@ func TestAnAttendedJobWaitsForAPassOfItsDesktop(t *testing.T) {
 	}
 }
 
-// desktopGate is host B's gate over p, whose admission names class.
 func desktopGate(t *testing.T, p *desktopProofs, class domain.RunnerBackendClass, unattended bool) *cordonGate {
 	t.Helper()
 	gate, _ := newTestCordonGate(t, newFakeCordonLauncher(), unattended)
@@ -595,9 +542,6 @@ func desktopGate(t *testing.T, p *desktopProofs, class domain.RunnerBackendClass
 	return gate
 }
 
-// TestDesktopChecksRunsAreTheHostsLaunches: a pass asks the host about every
-// run an open desktop check can have started there, and about none once the
-// check has ended. A check on another host isn't this one's.
 func TestDesktopChecksRunsAreTheHostsLaunches(t *testing.T) {
 	t.Parallel()
 	st := namedHostStore(t)
@@ -635,17 +579,12 @@ func TestDesktopChecksRunsAreTheHostsLaunches(t *testing.T) {
 	want(namedTestHost, nil)
 }
 
-// approvedFacts are a host's whose launcher holds both approvals.
 func approvedFacts(console bool) func() *cordon.HostFacts {
 	return func() *cordon.HostFacts {
 		return &cordon.HostFacts{ScreenRecording: true, Accessibility: true, Console: console}
 	}
 }
 
-// TestACordonedPassTakesItsHostsDesktop: the cordoned class's pass skips while
-// a desktop-control run may be running, and holds the desktop while it runs.
-// What the host last said it holds makes no difference, since it may hold more
-// by now.
 func TestACordonedPassTakesItsHostsDesktop(t *testing.T) {
 	t.Parallel()
 	for name, facts := range map[string]func() *cordon.HostFacts{
@@ -676,8 +615,6 @@ func TestACordonedPassTakesItsHostsDesktop(t *testing.T) {
 	}
 }
 
-// TestTheDaemonsHostHasNoDesktopPass: what its program holds changes nothing
-// about an attended job there, since no pass of its uses the desktop.
 func TestTheDaemonsHostHasNoDesktopPass(t *testing.T) {
 	t.Parallel()
 	if newHostDesktop(nil, domain.DaemonHostID).usedByPass(domain.BackendCordonedHostProcess) {
@@ -685,11 +622,6 @@ func TestTheDaemonsHostHasNoDesktopPass(t *testing.T) {
 	}
 }
 
-// TestACordonedProofTheConsoleWithheldIsMadeAgain: a pass that failed because
-// the host didn't hold the console leaves the host's proof not current. The
-// class is proved again at the next join while the host was last heard to
-// hold the console, and otherwise once it is heard to hold it again, not at
-// every hello. Another failure, and a pass that stands, are left alone.
 func TestACordonedProofTheConsoleWithheldIsMadeAgain(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -707,7 +639,6 @@ func TestACordonedProofTheConsoleWithheldIsMadeAgain(t *testing.T) {
 		st, p, suites := twoHostProofs(t)
 		suite := suites[proofsHostB]
 		p.Desktop(proofsHostB).facts = approvedFacts(tc.console)
-		// A pass that is to run again at the next join doesn't complete.
 		join := func(completes bool) {
 			t.Helper()
 			err := p.Join(t.Context(), proofsHostB, suite.class, suite, func() domain.Digest { return suite.digest }, "launcher")

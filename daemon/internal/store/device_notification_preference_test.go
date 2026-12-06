@@ -50,10 +50,6 @@ func serverRevision(t *testing.T, s *store.Store) int64 {
 	return revision
 }
 
-// TestDeviceNotificationPreferenceRoundTrip covers the switch's store
-// surface: a device with no row is absent from the list and not found by
-// Get, a set reads back exactly, a second set replaces the first, and each
-// set moves the server revision (the signal another client reloads on).
 func TestDeviceNotificationPreferenceRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -98,9 +94,6 @@ func TestDeviceNotificationPreferenceRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSetDeviceNotificationPreferenceRefuses covers the write's refusals: an
-// invalid preference never reaches the table, and the foreign key refuses a
-// device that was never paired.
 func TestSetDeviceNotificationPreferenceRefuses(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -121,9 +114,6 @@ func TestSetDeviceNotificationPreferenceRefuses(t *testing.T) {
 	}
 }
 
-// TestListDeviceNotificationPreferencesFailsOnBadRow pins the Tier B decode:
-// a row whose instant does not parse fails the whole read instead of being
-// skipped or read as off.
 func TestListDeviceNotificationPreferencesFailsOnBadRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

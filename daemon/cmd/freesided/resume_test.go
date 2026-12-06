@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// openSeededResumeStore opens a store at a topic-keyed path holding the
-// representative fixture, with the attended_dev floor its admissions were
-// recorded under. Its terminals are backed by admissions and outcomes, which
-// resume's read authenticates before it shows an invocation's status.
 func openSeededResumeStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "state.db")
@@ -58,8 +54,6 @@ func TestResumeTargetsExactLiveRunAndRefusesTerminal(t *testing.T) {
 	st, dbPath := openSeededResumeStore(t)
 	now := time.Now().UTC()
 	liveID := domain.RunID("run-live")
-	// The fixture's first retry-campaign attempt failed, with its outcome
-	// and terminal recorded.
 	terminalID := domain.RunID(fixtureActiveRunID)
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.PutRun(ctx, domain.Run{
@@ -116,10 +110,6 @@ func TestResumeReportsAuthenticatedPublishedOutcome(t *testing.T) {
 	}
 }
 
-// TestResumeRefusesSettledRuns pins the refusal for the settled outcomes
-// (#3043): only an abandoned run points to reattempt, since a stopped task's
-// cancellation fence refuses one and a handed-off run's work continues in its
-// implementation run.
 func TestResumeRefusesSettledRuns(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -140,9 +130,6 @@ func TestResumeRefusesSettledRuns(t *testing.T) {
 	}
 }
 
-// TestResumeTaskUsesNewestRun resumes the fixture's retry-campaign task,
-// whose failed first attempt (run-freeside-656) sorts after its running
-// retry by id, so only the ordinal picks the retry.
 func TestResumeTaskUsesNewestRun(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

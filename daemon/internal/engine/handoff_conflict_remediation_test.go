@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// An ordinary round's input keeps the bytes, and so the digest, it had before
-// the handoff conflict member existed and Adjudication became a pointer.
-// legacyRemediationInput is that earlier shape, member for member.
 func TestOrdinaryRemediationInputKeepsItsBytes(t *testing.T) {
 	t.Parallel()
 	type legacyRemediationInput struct {
@@ -67,8 +64,6 @@ func handoffConflictAuthority(cause domain.HandoffConflictCause) domain.Publicat
 	}
 }
 
-// The input's account is the sealed authority's: its tip and cause, and only
-// the members that cause carries, each within its bound.
 func TestHandoffConflictInputValidFor(t *testing.T) {
 	t.Parallel()
 	textual := handoffConflictAuthority(domain.HandoffConflictTextual)
@@ -133,10 +128,6 @@ func TestHandoffConflictInputValidFor(t *testing.T) {
 	}
 }
 
-// A handoff check sealed before migration 0129 names no workflow audit, so
-// the store gate refuses its tip as a remediation base; the conflict blocks
-// on today's item instead of failing the seal. The check runs before any
-// store read, so no store is needed.
 func TestHandoffConflictOnAnUnboundCheckBlocks(t *testing.T) {
 	t.Parallel()
 	w := &productionPublicationWorkflow{}

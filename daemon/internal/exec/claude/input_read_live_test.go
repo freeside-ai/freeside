@@ -18,13 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestPinnedClaudeInputReadLive runs the production agent line
-// against the pinned CLI with a synthetic image in Ward's read-only input
-// directory, outside the working directory, and an in-container mock API that
-// asks the CLI's Read tool for it. It shows the current launch command can
-// read an operator input file without a new flag, so attachment delivery
-// needs no new PromptDelivery member. Register its single container with the
-// caller's held rig; never acquire a second rig.
 func TestPinnedClaudeInputReadLive(t *testing.T) {
 	if os.Getenv("FREESIDE_INPUT_READ_LIVE") != "1" {
 		t.Skip("set FREESIDE_INPUT_READ_LIVE=1, FREESIDE_PROMPT_IMAGE, FREESIDE_RIG_ACQUISITION and FREESIDE_STATE_DIR; requires a held rig and a cached image at the pinned Claude version")
@@ -35,8 +28,6 @@ func TestPinnedClaudeInputReadLive(t *testing.T) {
 	}
 	prompt := []byte("Read the attached screenshot.")
 	sum := sha256.Sum256(prompt)
-	// The specifier's command runs no usage driver and the other stages' runs
-	// it; both must read the input.
 	for _, specification := range []bool{false, true} {
 		t.Run(map[bool]string{false: "implementation", true: "specification"}[specification], func(t *testing.T) {
 			hs, err := (claudeProvider{volumes: testAuthStoreVolumes{volume: "provider-volume"}}).HandoffSpec(
@@ -83,7 +74,6 @@ func TestPinnedClaudeInputReadLive(t *testing.T) {
 	}
 }
 
-// syntheticPNG is a small two-color image the CLI has no reason to resize.
 func syntheticPNG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 16, 16))

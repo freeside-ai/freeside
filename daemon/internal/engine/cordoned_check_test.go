@@ -20,23 +20,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// fakeCheckPort is a CordonedCheckPort that records what the engine asks of
-// it. RecoverCheck returns ends[runID], ErrCordonEndUnproven for a run named
-// in unproven, and ErrCordonNoRun otherwise.
 type fakeCheckPort struct {
-	mu       sync.Mutex
-	end      CordonedCheckEnd
-	ends     map[string]CordonedCheckEnd
-	unproven map[string]bool
-	// err is what RecoverCheck returns of every run, and checkErr what Check
-	// does, starting nothing.
+	mu            sync.Mutex
+	end           CordonedCheckEnd
+	ends          map[string]CordonedCheckEnd
+	unproven      map[string]bool
 	err, checkErr error
 	checks        []CordonedCheck
 	recovered     []string
 	released      []string
-	// events is every call in order, as "check", "recover", or "release"
-	// and the run's name.
-	events []string
+	events        []string
 }
 
 func (p *fakeCheckPort) Check(_ context.Context, check CordonedCheck) (CordonedCheckEnd, error) {
@@ -82,13 +75,6 @@ func (p *fakeCheckPort) snapshot() (checks []CordonedCheck, recovered, released 
 	return slices.Clone(p.checks), slices.Clone(p.recovered), slices.Clone(p.released)
 }
 
-// TestSelectVerificationRoute is the selection rule over a run's record:
-// cordoned writers alone self-check an image project's candidate, a warded
-// writer, a hand-back, or no writer keeps the slot executor, a project with
-// no image self-checks every candidate, any uncordoned writer sends the
-// candidate to uncordoned checks of the class that covers every one of them,
-// whoever else wrote it, and a writer of any other class holds. A specifier
-// or a reviewer is never a writer.
 func TestSelectVerificationRoute(t *testing.T) {
 	t.Parallel()
 	runID := domain.RunID("run-1")
@@ -114,9 +100,7 @@ func TestSelectVerificationRoute(t *testing.T) {
 		admissions []domain.ExecutionAdmission
 		chain      []domain.PublicationSuccessor
 		want       verificationRoute
-		// class is the uncordoned class the route names; cordoned for a
-		// self-check, and none for any other.
-		class domain.RunnerBackendClass
+		class      domain.RunnerBackendClass
 	}{
 		{name: "cordoned writer only", admissions: []domain.ExecutionAdmission{cordoned}, want: routeSelfCheck},
 		{
@@ -179,18 +163,9 @@ func TestSelectVerificationRoute(t *testing.T) {
 	}
 }
 
-// selfCheckRecipe has one project_image command and one macos_host command,
-// at ordinal 1.
 var selfCheckRecipe = []byte(`{"commands":[["/usr/bin/true"],` +
 	`{"argv":["/usr/bin/make","test"],"room":"macos_host"}],"capture":"none"}`)
 
-// TestCordonedSelfCheckAdmitsRunsAndReleases drives a cordoned writer's
-// candidate through the self-check: its macos_host command runs as a check
-// launch under one admission that holds a place in the daemon host's
-// cordoned count, the ward room keeps its placement, a full host holds the
-// verification under cordoned_launch_cap until a place frees, no check port
-// holds it under backend_not_conformant, and the place is given back only
-// once every check's end is proven, by the pass or the end-of-task release.
 func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -281,7 +256,6 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatalf("a second Run = %v, want the room's recipe bound", err)
 	}
 
-	// The check ran, and its end is not proven: the place stays held.
 	port.mu.Lock()
 	port.unproven = map[string]bool{runID: true}
 	port.mu.Unlock()
@@ -305,7 +279,6 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatalf("released %v, want the proven run released again", released)
 	}
 
-	// The writer holds the host's one place: the verification waits.
 	one := 1
 	setOverride := func(override *int) {
 		t.Helper()
@@ -336,7 +309,6 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatal("a refused admission reopened its place")
 	}
 
-	// A place frees: the grant clears the hold.
 	setOverride(nil)
 	if set, err = rooms(); err != nil {
 		t.Fatalf("verificationRooms with a place free = %v", err)
@@ -351,7 +323,6 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatal("the grant did not reopen the place")
 	}
 
-	// No check port: the verification holds, and never moves rooms.
 	engine.cordonedChecks = nil
 	_, err = rooms()
 	if !errors.Is(err, errCordonedCheckUnavailable) || !productionPublicationRetryableFailure(err) {
@@ -365,9 +336,6 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatalf("hold = %+v, want backend_not_conformant under %s", hold, invocation)
 	}
 
-	// The end-of-task release frees an open place only once its run has no
-	// pending task, and never while a pending task can't be read. The
-	// earlier check's directory is gone, as its release removed it.
 	port.mu.Lock()
 	port.ends = nil
 	port.mu.Unlock()
@@ -396,10 +364,6 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatalf("the release of checks that never ran released %v", now[len(released):])
 	}
 
-	// A verification that stored its report with a check's end unproven:
-	// its run's task is still pending, but no pass runs those checks
-	// again, so the next pass's release frees the place once the end is
-	// proven.
 	engine.cordonedChecks = ports
 	if _, err := rooms(); err != nil {
 		t.Fatalf("verificationRooms to reopen the place = %v", err)
@@ -414,8 +378,6 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Another verification of the same run storing its report leaves this
-	// one's place for its own next pass.
 	record(invocation + "/other")
 	pending := map[domain.RunID]bool{c.runID: true}
 	if started, err = w.releaseEndedCordonedChecks(ctx, pending, true); err != nil || len(started) != 0 {
@@ -456,10 +418,6 @@ func checksEqual(a, b CordonedCheck) bool {
 		a.OperatingMode == b.OperatingMode
 }
 
-// TestChecksAreReleasedByTheirOwnHost: a place is given back only on the word
-// of its admission's host. The daemon's host would say no such run ever
-// started, and is never asked; a host with no port, or one that doesn't
-// answer, keeps the place, and so does a room built on it.
 func TestChecksAreReleasedByTheirOwnHost(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -520,9 +478,6 @@ func TestChecksAreReleasedByTheirOwnHost(t *testing.T) {
 	}
 }
 
-// cordonedCandidate is a candidate a cordoned run wrote on a named host, the
-// first of hosts in id order, under attended_dev. The daemon has no cordon of
-// its own, and each named host has a check port.
 type cordonedCandidate struct {
 	checkCandidate
 	ports map[domain.ExecutionHostID]*fakeCheckPort
@@ -550,7 +505,6 @@ func newCordonedCandidate(t *testing.T, hosts ...domain.ExecutionHostID) cordone
 	return c
 }
 
-// setCondition records that condition holds on host.
 func (c cordonedCandidate) setCondition(
 	t *testing.T, host domain.ExecutionHostID, condition domain.ExecutionHostCondition,
 ) {
@@ -563,7 +517,6 @@ func (c cordonedCandidate) setCondition(
 	}
 }
 
-// otherTask is a second task's verification.
 func (c cordonedCandidate) otherTask(t *testing.T) productionPublicationTask {
 	t.Helper()
 	run := seedRunPolicy(t, c.store, domain.Run{
@@ -572,12 +525,6 @@ func (c cordonedCandidate) otherTask(t *testing.T) productionPublicationTask {
 	return verificationTask(run.ID, productionInvocationID(run.ID))
 }
 
-// TestCordonedCandidateIsCheckedOnANamedHost: a daemon with a named host and
-// no cordon of its own runs a cordoned candidate's macos_host command as a
-// cordoned check there, and the room's placement, which the verdict records,
-// names the class and that host. An attended offer binds no configuration. A
-// probe the host refuses before the check starts is retryable, and another
-// task's check on the host still runs.
 func TestCordonedCandidateIsCheckedOnANamedHost(t *testing.T) {
 	t.Parallel()
 	c := newCordonedCandidate(t, "studio")
@@ -615,8 +562,6 @@ func TestCordonedCandidateIsCheckedOnANamedHost(t *testing.T) {
 	}
 }
 
-// TestCordonedCheckTakesTheWorktreeHostThenTheLeastLoaded: the store's rule
-// places a check among the named hosts the gate offers.
 func TestCordonedCheckTakesTheWorktreeHostThenTheLeastLoaded(t *testing.T) {
 	t.Parallel()
 	c := newCordonedCandidate(t, "attic", "loft", "studio")
@@ -627,16 +572,10 @@ func TestCordonedCheckTakesTheWorktreeHostThenTheLeastLoaded(t *testing.T) {
 			t.Fatalf("admitted on %q, %v; want %s", admission.ExecutionHostID, err, want)
 		}
 	}
-	// attic holds the candidate's worktree and its writer's place. The other
-	// task has no worktree, and loft is the first host with no launch.
 	admit(c.task, "attic")
 	admit(c.otherTask(t), "loft")
 }
 
-// TestUnattendedCheckIsOfferedOnEachProvenNamedHost: under unattended
-// operation a named host is offered only on a current passed proof of the
-// configuration its launcher last named that declares the class's floor. A
-// host without one is closed alone, and one with one takes the check.
 func TestUnattendedCheckIsOfferedOnEachProvenNamedHost(t *testing.T) {
 	t.Parallel()
 	const class = domain.BackendCordonedHostProcess
@@ -656,8 +595,6 @@ func TestUnattendedCheckIsOfferedOnEachProvenNamedHost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			// The worktree's host is the one that isn't proven, so only its
-			// closing sends the check to studio.
 			c := newCordonedCandidate(t, "attic", "studio")
 			c.engine.admission.environment.OperatingMode = domain.ModeUnattended
 			c.engine.admission.hostConfiguration = func(
@@ -696,11 +633,6 @@ func TestUnattendedCheckIsOfferedOnEachProvenNamedHost(t *testing.T) {
 	}
 }
 
-// TestCordonedCheckWaitsForANamedHost: on a daemon that composes named hosts,
-// a verification no host can take holds under the cordoned launch cap's
-// reason, naming every recorded host and what closes it, joins no launch
-// order, and admits nothing, whatever closed each host. A host that is only
-// full, or under memory pressure, leaves it in the order as before.
 func TestCordonedCheckWaitsForANamedHost(t *testing.T) {
 	t.Parallel()
 	const class = domain.BackendCordonedHostProcess
@@ -709,12 +641,10 @@ func TestCordonedCheckWaitsForANamedHost(t *testing.T) {
 	unreachable := []domain.ExecutionHostCondition{domain.ExecutionHostUnreachable}
 	unproven := []domain.ExecutionHostCondition{domain.ExecutionHostProofNotCurrent}
 	for _, tc := range []struct {
-		name   string
-		mode   domain.OperatingMode
-		cordon exec.ConfigurationBoundBackend
-		// ported gives the daemon's host a check port.
-		ported bool
-		// daemonRecorded are conditions the daemon host's record carries.
+		name           string
+		mode           domain.OperatingMode
+		cordon         exec.ConfigurationBoundBackend
+		ported         bool
 		daemonRecorded []domain.ExecutionHostCondition
 		daemon, studio []domain.ExecutionHostCondition
 	}{
@@ -772,8 +702,6 @@ func TestCordonedCheckWaitsForANamedHost(t *testing.T) {
 		})
 	}
 
-	// Memory pressure closes no host for good: the store's refusal waits in
-	// the order.
 	c := newCordonedCandidate(t, "studio")
 	c.setCondition(t, "studio", domain.ExecutionHostMemoryPressure)
 	_, err := c.rooms(t)
@@ -783,8 +711,6 @@ func TestCordonedCheckWaitsForANamedHost(t *testing.T) {
 	}
 }
 
-// TestDaemonCordonBelowTheFloorLeavesNamedHostsOpen: the daemon host's own
-// cordon refuses nothing on a named host.
 func TestDaemonCordonBelowTheFloorLeavesNamedHostsOpen(t *testing.T) {
 	t.Parallel()
 	const class = domain.BackendCordonedHostProcess
@@ -796,8 +722,6 @@ func TestDaemonCordonBelowTheFloorLeavesNamedHostsOpen(t *testing.T) {
 		return agentTestDigest("5")
 	}
 	proveHost(t, c.store, "studio", class, agentTestDigest("5"), domain.CordonedCapabilities())
-	// While the named host waits for memory, the store's hold still says what
-	// closes the daemon's.
 	setPressure := func(on bool) {
 		t.Helper()
 		if err := c.store.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -833,9 +757,6 @@ func TestDaemonCordonBelowTheFloorLeavesNamedHostsOpen(t *testing.T) {
 	}
 }
 
-// TestAnUnprovenNamedHostLeavesTheDaemonsOpen: under unattended operation the
-// daemon's host takes the check on its own durable proof, with its cordon's
-// configuration bound, whatever closes the named hosts.
 func TestAnUnprovenNamedHostLeavesTheDaemonsOpen(t *testing.T) {
 	t.Parallel()
 	const class = domain.BackendCordonedHostProcess
@@ -856,10 +777,6 @@ func TestAnUnprovenNamedHostLeavesTheDaemonsOpen(t *testing.T) {
 	}
 }
 
-// TestAHeldCordonedPlaceWaitsForItsHost: once a verification holds a place on
-// a named host, it waits for that host while it is closed, unproven since the
-// daemon went unattended, or not composed here, and never moves to an open one. Its place stays
-// held, and the open host is never asked about its checks.
 func TestAHeldCordonedPlaceWaitsForItsHost(t *testing.T) {
 	t.Parallel()
 	for name, close := range map[string]func(*testing.T, cordonedCandidate) domain.ExecutionHostCondition{
@@ -914,8 +831,6 @@ func TestAHeldCordonedPlaceWaitsForItsHost(t *testing.T) {
 	}
 }
 
-// failHostProof records on host a failed conformance pass of class for
-// digest, newer than the ones recorded before it.
 func failHostProof(
 	t *testing.T, st *store.Store, host domain.ExecutionHostID, class domain.RunnerBackendClass, digest domain.Digest,
 ) {
@@ -934,11 +849,6 @@ func failHostProof(
 	}
 }
 
-// TestAPlaceWhoseProofIsLostIsReleasedOnAProvenEnd: an unattended place whose
-// admitted configuration failed its newest proof, on a host proven on another
-// configuration since, ends once its own host proves how every check ended,
-// and the pass after admits the verification afresh there. Until then it is
-// kept, and no check runs.
 func TestAPlaceWhoseProofIsLostIsReleasedOnAProvenEnd(t *testing.T) {
 	t.Parallel()
 	const class = domain.BackendCordonedHostProcess
@@ -1038,10 +948,6 @@ func TestAPlaceWhoseProofIsLostIsReleasedOnAProvenEnd(t *testing.T) {
 	}
 }
 
-// TestAPlaceHeldSinceAttendedIsNeverReleasedForItsProof: on a daemon that
-// composes no named host, a place admitted under attended_dev is refused
-// while the daemon runs unattended with no passed proof. The place never had
-// a proof to lose, so it is kept and its host isn't asked.
 func TestAPlaceHeldSinceAttendedIsNeverReleasedForItsProof(t *testing.T) {
 	t.Parallel()
 	c := newCordonedCandidate(t, "attic")
@@ -1066,9 +972,6 @@ func TestAPlaceHeldSinceAttendedIsNeverReleasedForItsProof(t *testing.T) {
 	}
 }
 
-// TestARemovedHostHoldsTheCheck: an offered host with no record by the write
-// that places the check is a retryable hold and admits nothing, where a run
-// with no record is still a contradiction.
 func TestARemovedHostHoldsTheCheck(t *testing.T) {
 	t.Parallel()
 	c := newCordonedCandidate(t, "studio")
@@ -1100,11 +1003,6 @@ func TestARemovedHostHoldsTheCheck(t *testing.T) {
 	}
 }
 
-// TestCordonedCheckRoomEnds: a check's exit is the step's result, a stall
-// or the step's own timeout fails the step with a line naming why, and a
-// lost run or a cancellation that isn't the timeout is the room's error.
-// Every run an earlier pass left, a later command's included, is settled
-// before the first new check, and its result is never the step's.
 func TestCordonedCheckRoomEnds(t *testing.T) {
 	t.Parallel()
 	expired, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
@@ -1182,9 +1080,6 @@ func TestCordonedCheckRoomEnds(t *testing.T) {
 	}
 }
 
-// TestVerificationCommandsFromReport: each step of the verifier's report
-// becomes one row, with its placement when the room recorded one and none
-// otherwise; a verification with no report records no rows.
 func TestVerificationCommandsFromReport(t *testing.T) {
 	t.Parallel()
 	report := verify.Report{

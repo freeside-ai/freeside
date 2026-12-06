@@ -8,12 +8,6 @@ import (
 	"testing/fstest"
 )
 
-// TestWalkWorkspaceClassification drives the walker over an in-memory
-// hostile workspace: fstest.MapFS can fake every mode class (devices,
-// sockets, setuid, non-UTF-8 names) without privileges or filesystem
-// support, so the exotic classifications stay covered identically on
-// darwin and linux. Regular entries carry no digest yet; the blob step
-// fills it.
 func TestWalkWorkspaceClassification(t *testing.T) {
 	fsys := fstest.MapFS{
 		".git/config":          {Data: []byte("[core]\n")},
@@ -40,13 +34,11 @@ func TestWalkWorkspaceClassification(t *testing.T) {
 
 	want := []Entry{
 		{Path: ".git", Kind: EntryGitDir},
-		{PathHex: "626164ff646972", Kind: EntryInvalidPath},   // "bad\xffdir"; child not listed
-		{PathHex: "626164ff6e616d65", Kind: EntryInvalidPath}, // "bad\xffname"
+		{PathHex: "626164ff646972", Kind: EntryInvalidPath},
+		{PathHex: "626164ff6e616d65", Kind: EntryInvalidPath},
 		{Path: "dev/fake-disk", Kind: EntrySpecial},
 		{Path: "fifo/queue", Kind: EntrySpecial},
 		{Path: "link/rel", Kind: EntrySymlink, Target: ptrTo("../target")},
-		// "nul\x00file": valid UTF-8, but NUL can appear on no real
-		// filesystem, so it takes the lossless invalid_path form.
 		{PathHex: "6e756c0066696c65", Kind: EntryInvalidPath},
 		{Path: "plain.txt", Kind: EntryRegular, Mode: ptrTo("0644"), Size: ptrTo(int64(6))},
 		{Path: "sock/api.sock", Kind: EntrySpecial},
@@ -58,8 +50,6 @@ func TestWalkWorkspaceClassification(t *testing.T) {
 	assertEntriesEqual(t, want, got)
 }
 
-// TestWalkWorkspaceRootGitFile covers the linked-worktree form: a
-// workspace whose top-level .git is a file, not a directory.
 func TestWalkWorkspaceRootGitFile(t *testing.T) {
 	fsys := fstest.MapFS{
 		".git":    {Data: []byte("gitdir: /elsewhere\n")},
@@ -77,10 +67,6 @@ func TestWalkWorkspaceRootGitFile(t *testing.T) {
 	assertEntriesEqual(t, want, got)
 }
 
-// unknownTypeFS wraps a MapFS but reports every directory entry's type as
-// unknown (zero), as FUSE/NFS-style backends can; classification must fall
-// back to the lstat mode, never assume regular. Open is the interception
-// point because the walker enumerates via ReadDirFile batches.
 type unknownTypeFS struct{ fstest.MapFS }
 
 func (u unknownTypeFS) Open(name string) (fs.File, error) {
@@ -112,9 +98,6 @@ type unknownTypeEntry struct{ fs.DirEntry }
 
 func (unknownTypeEntry) Type() fs.FileMode { return 0 }
 
-// TestWalkWorkspaceUnknownDirEntryType: with the backend claiming every
-// type unknown, only the lstat-proven regular file may classify as
-// regular; the FIFO and symlink must not be misread as openable content.
 func TestWalkWorkspaceUnknownDirEntryType(t *testing.T) {
 	fsys := unknownTypeFS{fstest.MapFS{
 		"fifo":      {Mode: fs.ModeNamedPipe},
@@ -134,12 +117,6 @@ func TestWalkWorkspaceUnknownDirEntryType(t *testing.T) {
 	assertEntriesEqual(t, want, got)
 }
 
-// TestWalkSymlinkTargetNonUTF8 pins the acknowledged best-effort handling
-// of a non-UTF-8 symlink target: the walker records the raw bytes
-// losslessly, but json encoding folds them to U+FFFD. Two distinct such
-// targets can therefore collide in the encoded manifest — accepted because
-// every symlink is publish-blocking downstream regardless of target, so
-// the target is informational, never an identity the importer binds to.
 func TestWalkSymlinkTargetNonUTF8(t *testing.T) {
 	fsys := fstest.MapFS{
 		"link": {Mode: fs.ModeSymlink, Data: []byte("bad\xfftarget")},
@@ -159,10 +136,6 @@ func TestWalkSymlinkTargetNonUTF8(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	// Since Go 1.27, encoding/json writes an invalid byte as the raw
-	// three-byte U+FFFD rune rather than a \u escape. Two distinct invalid
-	// targets still encode to the same bytes, so the manifest stays lossy
-	// for them.
 	if !bytes.Contains(body, []byte("bad\uFFFDtarget")) {
 		t.Errorf("encoded manifest = %q, want the non-UTF-8 target folded to raw U+FFFD", body)
 	}
@@ -191,8 +164,6 @@ func assertEntriesEqual(t *testing.T, want, got []Entry) {
 	}
 }
 
-// describe flattens an Entry's pointer fields so test failures print
-// values, not addresses.
 func describe(e Entry) map[string]any {
 	m := map[string]any{"path": e.Path, "path_hex": e.PathHex, "kind": e.Kind, "blob_omitted": e.BlobOmitted}
 	if e.Mode != nil {

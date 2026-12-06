@@ -12,10 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestClassificationHasNoFixedVerdict is acceptance criterion 7 (annotation
-// half): the classification carries a version and has no field by which a
-// classifier could declare a finding fixed. The classifier cannot mark a
-// finding fixed (plan §5.12), so no such field may exist.
 func TestClassificationHasNoFixedVerdict(t *testing.T) {
 	rt := reflect.TypeOf(domain.Classification{})
 	var hasVersion bool
@@ -33,8 +29,6 @@ func TestClassificationHasNoFixedVerdict(t *testing.T) {
 	}
 }
 
-// TestClassificationValidate checks the finding join key and the positive
-// version counter.
 func TestClassificationValidate(t *testing.T) {
 	if err := (domain.Classification{FindingID: "f1", Version: 1}).Validate(); err != nil {
 		t.Fatalf("valid classification rejected: %v", err)
@@ -47,9 +41,6 @@ func TestClassificationValidate(t *testing.T) {
 	}
 }
 
-// TestClassificationAnnotateIsNewVersion checks a correction is a new version,
-// not an in-place edit: Annotate increments the version and returns a new value,
-// leaving the receiver unchanged.
 func TestClassificationAnnotateIsNewVersion(t *testing.T) {
 	c := domain.Classification{FindingID: "f1", Version: 1, Materiality: "low", Note: "first pass"}
 	next := c.Annotate("high", "confident", "on reflection, material")
@@ -64,14 +55,9 @@ func TestClassificationAnnotateIsNewVersion(t *testing.T) {
 	}
 }
 
-// TestFindingHasNoMutators is acceptance criterion 7 (immutability half): a raw
-// Finding is immutable. It exposes no pointer-receiver methods (the only way a
-// method could mutate a struct value) and no verdict field of its own.
 func TestFindingHasNoMutators(t *testing.T) {
 	pt := reflect.TypeOf(&domain.Finding{})
 	for i := range pt.NumMethod() {
-		// Validate is a value-receiver method and appears on the value type
-		// too; a pointer-only method would be a mutator.
 		m := pt.Method(i)
 		if _, onValue := reflect.TypeOf(domain.Finding{}).MethodByName(m.Name); !onValue {
 			t.Errorf("Finding has pointer-only method %q; a raw finding must be immutable", m.Name)
@@ -96,7 +82,6 @@ func TestFindingValidate(t *testing.T) {
 	if err := (domain.Finding{ID: "f1", RunID: "run-1"}).Validate(); err == nil {
 		t.Error("finding without created_at accepted")
 	}
-	// Severity is optional but validated when present.
 	valid := domain.Finding{ID: "f1", RunID: "run-1", Severity: "P0", Message: "x", CreatedAt: time.Now()}
 	if err := valid.Validate(); err != nil {
 		t.Errorf("finding with valid severity rejected: %v", err)
@@ -105,7 +90,6 @@ func TestFindingValidate(t *testing.T) {
 	if err := bad.Validate(); !errors.Is(err, domain.ErrInvalidFindingSeverity) {
 		t.Errorf("finding with invalid severity accepted: %v", err)
 	}
-	// A present location is validated; a nil location stays representable.
 	located := domain.Finding{
 		ID: "f1", RunID: "run-1", Message: "x", CreatedAt: time.Now(),
 		Location: &domain.FindingLocation{Path: "a.go", StartLine: 3, EndLine: 5},
@@ -166,10 +150,6 @@ func TestFindingLocationString(t *testing.T) {
 	}
 }
 
-// codexFinding builds a codex_local-shaped raw finding for the fingerprint
-// fixtures: the fields the source populates, with the per-round-varying inputs
-// (id, run, severity, line range) as arguments so a "round 2" finding differs
-// exactly where a real remediation review differs.
 func codexFinding(id domain.FindingID, run domain.RunID, sev domain.FindingSeverity, path, msg string, start, end int) domain.Finding {
 	return domain.Finding{
 		ID: id, RunID: run, Source: "codex_local", Severity: sev,
@@ -180,11 +160,6 @@ func codexFinding(id domain.FindingID, run domain.RunID, sev domain.FindingSever
 	}
 }
 
-// TestFindingFingerprintStableAcrossRounds is the core acceptance case: the
-// same logical finding, observed in two remediation rounds that differ in
-// invocation-scoped ID, run, severity re-tag, and shifted line range, derives
-// one identity. The exact literal is pinned so any change to the derivation
-// (inputs, order, version, truncation) is visible in the diff.
 func TestFindingFingerprintStableAcrossRounds(t *testing.T) {
 	const path, msg = "daemon/main.go", "unchecked error from Close"
 	round1 := codexFinding("review-1111111111111111", "run-1", "P1", path, msg, 10, 12)
@@ -210,10 +185,6 @@ func TestFindingFingerprintStableAcrossRounds(t *testing.T) {
 	}
 }
 
-// TestFindingFingerprintNormalization pins the message normalization: internal
-// whitespace runs collapse and leading/trailing whitespace is trimmed (equal
-// identity), while case differences are deliberately preserved (distinct
-// identity), and the location line range never enters the identity.
 func TestFindingFingerprintNormalization(t *testing.T) {
 	base := codexFinding("f-a", "run-1", "P1", "a.go", "unchecked error", 3, 5)
 	baseFP, err := base.Fingerprint()
@@ -222,10 +193,10 @@ func TestFindingFingerprintNormalization(t *testing.T) {
 	}
 
 	for _, msg := range []string{
-		"  unchecked error  ",  // trimmed
-		"unchecked\terror",     // tab collapses
-		"unchecked   error",    // run collapses
-		"unchecked\n  error\n", // newline + run collapse and trim
+		"  unchecked error  ",
+		"unchecked\terror",
+		"unchecked   error",
+		"unchecked\n  error\n",
 	} {
 		f := codexFinding("f-b", "run-9", "P3", "a.go", msg, 40, 41)
 		got, err := f.Fingerprint()
@@ -247,9 +218,6 @@ func TestFindingFingerprintNormalization(t *testing.T) {
 	}
 }
 
-// TestFindingFingerprintFailsClosed covers the fail-closed set: a finding with
-// no computable identity yields ErrUnfingerprintableFinding rather than an
-// invented one, so it can never satisfy the §7 absence proof.
 func TestFindingFingerprintFailsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -268,17 +236,12 @@ func TestFindingFingerprintFailsClosed(t *testing.T) {
 	}
 }
 
-// TestFindingIdentityAbsent is the fixed-disposition primitive: a fixed finding
-// is absent from the remediation round; a re-emitted finding is present (its
-// route back into adjudication as a failed fix is the consumers' behavior);
-// and an unfingerprintable prior or current finding fails the comparison closed.
 func TestFindingIdentityAbsent(t *testing.T) {
 	const path, msg = "daemon/main.go", "unchecked error from Close"
 	prior := codexFinding("review-1111111111111111", "run-1", "P1", path, msg, 10, 12)
 	reemitted := codexFinding("review-2222222222222222", "run-2", "P2", path, msg, 14, 16)
 	other := codexFinding("review-3333333333333333", "run-2", "P1", "daemon/other.go", "nil deref", 1, 1)
 
-	// Fixed: the prior finding's identity is absent from the remediation round.
 	absent, err := domain.FindingIdentityAbsent(prior, []domain.Finding{other})
 	if err != nil {
 		t.Fatalf("absent (fixed) err: %v", err)
@@ -287,8 +250,6 @@ func TestFindingIdentityAbsent(t *testing.T) {
 		t.Error("a fixed finding must be absent from the remediation round")
 	}
 
-	// Re-emitted: identity present, so not absent — it re-enters adjudication as
-	// a failed fix rather than counting as fixed.
 	absent, err = domain.FindingIdentityAbsent(prior, []domain.Finding{other, reemitted})
 	if err != nil {
 		t.Fatalf("absent (re-emitted) err: %v", err)
@@ -297,18 +258,15 @@ func TestFindingIdentityAbsent(t *testing.T) {
 		t.Error("a re-emitted finding must not be reported absent")
 	}
 
-	// Empty remediation round: trivially absent.
 	absent, err = domain.FindingIdentityAbsent(prior, nil)
 	if err != nil || !absent {
 		t.Errorf("empty round: absent=%v err=%v, want true/nil", absent, err)
 	}
 
-	bad := domain.Finding{Source: "codex_local", Message: "x"} // nil location
+	bad := domain.Finding{Source: "codex_local", Message: "x"}
 	if _, err := domain.FindingIdentityAbsent(bad, []domain.Finding{other}); !errors.Is(err, domain.ErrUnfingerprintableFinding) {
 		t.Errorf("unfingerprintable prior err = %v, want ErrUnfingerprintableFinding", err)
 	}
-	// An unfingerprintable current fails closed even when a matching finding
-	// precedes it in the batch.
 	if _, err := domain.FindingIdentityAbsent(prior, []domain.Finding{reemitted, bad}); !errors.Is(err, domain.ErrUnfingerprintableFinding) {
 		t.Errorf("unfingerprintable current err = %v, want ErrUnfingerprintableFinding", err)
 	}
@@ -327,9 +285,6 @@ func externalFindingInput() domain.ExternalFindingInput {
 	}
 }
 
-// TestNewExternalFinding: the constructor derives every field a caller must
-// not choose (plan §5.19), and the ID keys on where the finding was left and
-// what it says, so a replayed ingest converges and an edit is a new finding.
 func TestNewExternalFinding(t *testing.T) {
 	in := externalFindingInput()
 	f, err := domain.NewExternalFinding(in)
@@ -346,7 +301,6 @@ func TestNewExternalFinding(t *testing.T) {
 	if want := domain.Digest("sha256:" + hex.EncodeToString(sum[:])); f.External.RawSourceDigest != want {
 		t.Fatalf("raw source digest = %q, want %q", f.External.RawSourceDigest, want)
 	}
-	// The constructor detaches the location from the caller's value.
 	in.Location.Path = "elsewhere.go"
 	if f.Location.Path != "daemon/main.go" {
 		t.Fatal("finding location aliases the caller's value")
@@ -383,10 +337,6 @@ func TestNewExternalFinding(t *testing.T) {
 	}
 }
 
-// TestExternalFindingCarriesNoAdmission pins the shape: nothing stored on a
-// finding can say its reviewer is admitted or what they may do. Admission is
-// the trust profile's answer at read time (plan §5.19), so a field here
-// would be a trust bit a decoded row could forge.
 func TestExternalFindingCarriesNoAdmission(t *testing.T) {
 	rt := reflect.TypeOf(domain.ExternalFindingProvenance{})
 	want := []string{"Class", "Forge", "ReviewerAccountID", "ReviewerLogin", "ThreadID", "RawSourceDigest", "HeadSHA"}
@@ -399,8 +349,6 @@ func TestExternalFindingCarriesNoAdmission(t *testing.T) {
 	}
 }
 
-// TestExternalFindingValidate is the literal path a decoded row takes: each
-// derived field is recomputed and each third-party string is bounded.
 func TestExternalFindingValidate(t *testing.T) {
 	tooLarge := strings.Repeat("x", domain.MaxNativeReviewTextBytes+1)
 	tests := []struct {
@@ -442,7 +390,6 @@ func TestExternalFindingValidate(t *testing.T) {
 		})
 	}
 
-	// Raw text is bounded before it is digested, through the constructor too.
 	for _, tt := range []struct {
 		name string
 		raw  string
@@ -461,9 +408,6 @@ func TestExternalFindingValidate(t *testing.T) {
 		})
 	}
 
-	// The label is reserved in the other direction too: a finding without
-	// external provenance cannot wear it, or its fingerprint would be an
-	// external finding's.
 	native := codexFinding("find-1", "run-1", domain.FindingSeverityP2, "daemon/main.go", "unchecked error", 42, 42)
 	if err := native.Validate(); err != nil {
 		t.Fatalf("native finding rejected: %v", err)
@@ -474,10 +418,6 @@ func TestExternalFindingValidate(t *testing.T) {
 	}
 }
 
-// TestNativeReviewObservationRefusesExternalFinding is one third of the
-// §5.19 quarantine (the store pins the review-record and shadow-record
-// thirds): an external finding never rides inside a native observation, and
-// re-deriving an identical external finding is not a material change.
 func TestNativeReviewObservationRefusesExternalFinding(t *testing.T) {
 	external, err := domain.NewExternalFinding(externalFindingInput())
 	if err != nil {
@@ -514,8 +454,6 @@ func TestNativeReviewObservationRefusesExternalFinding(t *testing.T) {
 	}
 }
 
-// A conversation comment's thread ID is the one shape a hand-back authority
-// names (issue #3160); the publish package writes it.
 func TestIsExternalConversationThread(t *testing.T) {
 	for thread, want := range map[string]bool{
 		"issue_comment/1":                   true,

@@ -11,16 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 )
 
-// The transition validators are the store guards lifted into the domain (issue
-// #21); these tests mirror the store's guard tests (TestRunFixedBindingsAndHistory,
-// TestConversationAppendOnly, TestAttentionItemFixedBindings,
-// TestAttentionItemStaleWriteRejected, TestDeliveryLifecycleForwardOnly),
-// asserting the domain error classes the store maps onto its own conflict/stale
-// errors.
-
-// TestValidateRunTransition covers the fixed run bindings (project, spec,
-// policy) and append-only stage/attempt history: an append succeeds, any change
-// to a fixed binding or recorded history is an immutable-transition conflict.
 func TestValidateRunTransition(t *testing.T) {
 	if err := domain.ValidateRunTransition(validRun(), appendedRun()); err != nil {
 		t.Fatalf("appending an attempt rejected: %v", err)
@@ -64,10 +54,6 @@ func TestValidateRunTransition(t *testing.T) {
 	})
 }
 
-// TestRunTransitionComparesAttemptPurposeByValue pins #3044: the purpose is a
-// pointer, so two decoded copies of one run must still compare equal, a body
-// stored before the field must accept an appended attempt, and a recorded
-// purpose may not change.
 func TestRunTransitionComparesAttemptPurposeByValue(t *testing.T) {
 	withPurpose := validRun()
 	withPurpose.Stages[0].Attempts[0].Purpose = new(domain.AttemptPurposeFirstDraft)
@@ -101,7 +87,6 @@ func TestRunTransitionComparesAttemptPurposeByValue(t *testing.T) {
 		t.Fatalf("cleared purpose = %v, want ErrImmutableTransition", err)
 	}
 
-	// A body written before #3044 has no purpose key on its attempts.
 	legacy := []byte(`{"task_id":"","id":"run-1","project_id":"proj-1","spec_digest":"sha256:spec",` +
 		`"policy_digest":"sha256:policy","stages":[{"id":"stage-1","run_id":"run-1","name":"implementation",` +
 		`"attempts":[{"id":"attempt-1","stage_id":"stage-1","number":1,"invocation_id":"inv-1"}]}]}`)
@@ -126,8 +111,6 @@ func TestRunTransitionComparesAttemptPurposeByValue(t *testing.T) {
 	}
 }
 
-// TestRunTransitionRecordsBaseOnce pins #3203: a run gains its base once,
-// with its first admission, and a later write may neither change nor clear it.
 func TestRunTransitionRecordsBaseOnce(t *testing.T) {
 	base := domain.BaseRevision{Repo: "o/r", RepositoryID: 1, BaseRef: "main", BaseSHA: "aaaa"}
 	unrecorded := validRun()
@@ -155,7 +138,6 @@ func TestRunTransitionRecordsBaseOnce(t *testing.T) {
 		})
 	}
 
-	// A body written before #3203 has no base key and decodes as unrecorded.
 	legacy := []byte(`{"id":"run-1","project_id":"proj-1","spec_digest":"sha256:spec",` +
 		`"policy_digest":"sha256:policy","stages":[]}`)
 	var old domain.Run
@@ -170,8 +152,6 @@ func TestRunTransitionRecordsBaseOnce(t *testing.T) {
 	}
 }
 
-// appendedRun is validRun with one appended attempt on its stage: a legal
-// forward step that preserves all recorded history.
 func appendedRun() domain.Run {
 	r := validRun()
 	r.Stages[0].Attempts = append(r.Stages[0].Attempts,
@@ -179,9 +159,6 @@ func appendedRun() domain.Run {
 	return r
 }
 
-// TestValidateConversationTransition covers append-only messages: appending is
-// legal, dropping or rewriting any stored message is an immutable-transition
-// conflict.
 func TestValidateConversationTransition(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	m1 := mustMessage(t, "m1", "conv-1", domain.AuthorUser, "first", at)
@@ -215,9 +192,6 @@ func TestValidateConversationTransition(t *testing.T) {
 		}
 	})
 	t.Run("status moves freely", func(t *testing.T) {
-		// Status is lifecycle, not recorded history: it may move between valid
-		// members in either direction, with or without an append (§5.14 test
-		// 12 needs a change a message cursor cannot carry).
 		waiting := old
 		waiting.Status = domain.ConversationAwaitingAgent
 		if err := domain.ValidateConversationTransition(old, waiting); err != nil {
@@ -238,9 +212,6 @@ func mustMessage(t *testing.T, id domain.MessageID, conv domain.ConversationID, 
 	return m
 }
 
-// TestValidateAttentionItemFixedBindings covers the fixed subject/project/type:
-// bumping the version to evolve status is legal, changing what the item is about
-// is an immutable-transition conflict.
 func TestValidateAttentionItemFixedBindings(t *testing.T) {
 	old := mustItem(t, validItemInput(domain.AttentionSpecApproval))
 
@@ -266,7 +237,7 @@ func TestValidateAttentionItemFixedBindings(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			in := validItemInput(domain.AttentionSpecApproval)
-			in.ItemVersion = 2 // advance the version so only the fixed binding is at fault
+			in.ItemVersion = 2
 			tt.mutate(&in)
 			if err := domain.ValidateAttentionItemTransition(old, mustItem(t, in)); !errors.Is(err, domain.ErrImmutableTransition) {
 				t.Fatalf("ValidateAttentionItemTransition() = %v, want ErrImmutableTransition", err)
@@ -285,10 +256,6 @@ func TestValidateAttentionItemFixedBindings(t *testing.T) {
 	})
 }
 
-// TestValidateAttentionItemPRReferenceAttachesOnce pins the one permitted
-// reference change: an open publish_blocked item gains its pull request once.
-// A set reference never changes or goes away, and no other type or status may
-// attach one.
 func TestValidateAttentionItemPRReferenceAttachesOnce(t *testing.T) {
 	reference := &domain.PRReference{Repo: "owner/repo", Number: 123}
 	hold := func(version int, status domain.ItemStatus, ref *domain.PRReference) domain.AttentionItem {
@@ -339,8 +306,6 @@ func TestValidateAttentionItemPRReferenceAttachesOnce(t *testing.T) {
 	}
 }
 
-// TestValidateAttentionItemStaleWrite covers item_version monotonicity: a changed
-// body that does not advance the version is a stale transition.
 func TestValidateAttentionItemStaleWrite(t *testing.T) {
 	v2in := validItemInput(domain.AttentionSpecApproval)
 	v2in.Status = domain.StatusResolved
@@ -348,7 +313,7 @@ func TestValidateAttentionItemStaleWrite(t *testing.T) {
 	old := mustItem(t, v2in)
 
 	t.Run("older version", func(t *testing.T) {
-		stale := mustItem(t, validItemInput(domain.AttentionSpecApproval)) // version 1
+		stale := mustItem(t, validItemInput(domain.AttentionSpecApproval))
 		if err := domain.ValidateAttentionItemTransition(old, stale); !errors.Is(err, domain.ErrStaleTransition) {
 			t.Fatalf("stale v1 over v2 = %v, want ErrStaleTransition", err)
 		}
@@ -363,9 +328,6 @@ func TestValidateAttentionItemStaleWrite(t *testing.T) {
 	})
 }
 
-// TestValidateAttentionItemTimingUpdate covers the one body change that keeps
-// its version (#1946): timing alone may change under an unchanged
-// item_version, and nothing else may ride along.
 func TestValidateAttentionItemTimingUpdate(t *testing.T) {
 	old := mustItem(t, validItemInput(domain.AttentionSpecApproval))
 	submitted := time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
@@ -377,8 +339,6 @@ func TestValidateAttentionItemTimingUpdate(t *testing.T) {
 		if err := domain.ValidateAttentionItemTimingUpdate(old, updated); err != nil {
 			t.Fatalf("timing-only update: %v", err)
 		}
-		// The transition rule still refuses the same pair: only the timing
-		// rule admits a changed body at an unchanged version.
 		if err := domain.ValidateAttentionItemTransition(old, updated); !errors.Is(err, domain.ErrStaleTransition) {
 			t.Fatalf("timing-only update as a transition = %v, want ErrStaleTransition", err)
 		}
@@ -406,10 +366,6 @@ func TestValidateAttentionItemTimingUpdate(t *testing.T) {
 	})
 }
 
-// TestValidateAttentionItemStatusTerminality covers the status lifecycle: open
-// may move to any terminal status, a same-status update may still advance the
-// version, and no terminal status admits a successor (issue #55: resolved→open
-// at an advanced version used to pass, reopening a decided item).
 func TestValidateAttentionItemStatusTerminality(t *testing.T) {
 	for _, from := range domain.AllItemStatuses {
 		for _, to := range domain.AllItemStatuses {
@@ -439,7 +395,7 @@ func TestValidateAttentionItemStatusTerminality(t *testing.T) {
 		resolvedIn.Status = domain.StatusResolved
 		resolvedIn.ItemVersion = 2
 		reopenedIn := validItemInput(domain.AttentionSpecApproval)
-		reopenedIn.ItemVersion = 3 // version advances, so only the status move is at fault
+		reopenedIn.ItemVersion = 3
 		err := domain.ValidateAttentionItemTransition(mustItem(t, resolvedIn), mustItem(t, reopenedIn))
 		if !errors.Is(err, domain.ErrImmutableTransition) {
 			t.Fatalf("reopening a resolved item = %v, want ErrImmutableTransition", err)
@@ -447,10 +403,6 @@ func TestValidateAttentionItemStatusTerminality(t *testing.T) {
 	})
 }
 
-// TestValidateAttentionItemDecidedAtImmutable covers the decision-instant
-// rule (issue #171): stamping an undecided item is legal, but once recorded
-// the instant can neither change nor be erased — in particular by a
-// constructor-built copy, which always carries nil DecidedAt.
 func TestValidateAttentionItemDecidedAtImmutable(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	dismissedIn := validItemInput(domain.AttentionSpecApproval)
@@ -495,9 +447,6 @@ func TestValidateAttentionItemDecidedAtImmutable(t *testing.T) {
 	})
 }
 
-// TestValidateAttentionItemCreatedAtImmutable pins both halves of the
-// compatibility rule: a live stamp cannot move or disappear, and a legacy
-// nil cannot be backfilled during a later lifecycle transition.
 func TestValidateAttentionItemCreatedAtImmutable(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	stampedIn := validItemInput(domain.AttentionSpecApproval)
@@ -606,9 +555,6 @@ func TestValidateAttentionItemReviewYieldHistoryImmutable(t *testing.T) {
 	}
 }
 
-// TestValidateAttentionItemSupersessionImmutable pins the condition as fixed
-// at creation (issue #321): a later write may neither add, remove, nor
-// retarget it, while an advance that carries it unchanged is legal.
 func TestValidateAttentionItemSupersessionImmutable(t *testing.T) {
 	condIn := validItemInput(domain.AttentionSystemHealth)
 	condIn.BlockingSupersession = &domain.BlockingSupersession{
@@ -664,15 +610,11 @@ func TestValidateAttentionItemHealthPostureImmutable(t *testing.T) {
 	}
 }
 
-// concluded attaches the conclusion a closed item's status calls for: a
-// decision when the item carries decided_at, else the daemon cause its status
-// names. An open item is returned unchanged.
 func concluded(t *testing.T, item domain.AttentionItem) domain.AttentionItem {
 	t.Helper()
 	if item.Status == domain.StatusOpen {
 		return item
 	}
-	// Only a decision dismisses, so a dismissed item is a decided one.
 	if item.Status == domain.StatusDismissed && item.DecidedAt == nil {
 		var err error
 		if item, err = item.WithDecidedAt(domaintest.ConcludedAt); err != nil {
@@ -691,10 +633,6 @@ func mustItem(t *testing.T, in domain.AttentionItemInput) domain.AttentionItem {
 	return item
 }
 
-// TestValidateAttentionDeliveryLifecycle covers the forward-only delivery
-// lifecycle: advancing the status while preserving receipts is legal, a status
-// regression is a stale transition, and rewriting a recorded receipt is an
-// immutable-transition conflict.
 func TestValidateAttentionDeliveryLifecycle(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	accepted := at.Add(time.Minute)
@@ -721,7 +659,7 @@ func TestValidateAttentionDeliveryLifecycle(t *testing.T) {
 
 	t.Run("identity changes", func(t *testing.T) {
 		other := openedDelivery
-		other.Attempt = 2 // a different delivery attempt, not a successor
+		other.Attempt = 2
 		if err := domain.ValidateAttentionDeliveryTransition(acceptedDelivery, other); !errors.Is(err, domain.ErrImmutableTransition) {
 			t.Fatalf("changing the delivery key = %v, want ErrImmutableTransition", err)
 		}
@@ -740,17 +678,12 @@ func TestValidateAttentionDeliveryLifecycle(t *testing.T) {
 		rewritten := openedDelivery
 		rewritten.Status = domain.DeliveryOpened
 		rewritten.ChannelAcceptedAt = ptr(accepted.Add(time.Hour))
-		// A same-rank rewrite would trip the stale guard first; advance from
-		// channel-accepted so only the receipt rewrite is at fault.
 		if err := domain.ValidateAttentionDeliveryTransition(acceptedDelivery, rewritten); !errors.Is(err, domain.ErrImmutableTransition) {
 			t.Fatalf("receipt rewrite = %v, want ErrImmutableTransition", err)
 		}
 	})
 }
 
-// TestValidateDeviceTransition covers the device lifecycle: renaming and
-// revoking an active device are legal successors; identity, paired_at, a
-// terminal revoked status, and a recorded revoked_at are fixed.
 func TestValidateDeviceTransition(t *testing.T) {
 	paired := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	active := domain.Device{
@@ -796,10 +729,6 @@ func TestValidateDeviceTransition(t *testing.T) {
 	}
 }
 
-// TestValidatePairingCodeTransition covers one-way consumption: recording a
-// consumption is a legal successor; the identity, validity window, and a
-// recorded consumption are fixed, so a consumed code can never be re-pointed
-// at a second device (§5.14 tests 13-14).
 func TestValidatePairingCodeTransition(t *testing.T) {
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	fresh := domain.PairingCode{

@@ -20,9 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// stallingStartAuthority holds the first AuthenticateStart of its invocation,
-// as a commit-author check that reaches a stalled GitHub would, until release
-// closes, and closes reached when it starts holding.
 type stallingStartAuthority struct {
 	stubAuthority
 	id               domain.InvocationID
@@ -44,8 +41,6 @@ func (a *stallingStartAuthority) AuthenticateStart(
 	return a.stubAuthority.AuthenticateStart(ctx, id, spec)
 }
 
-// stallingImportAuthority is stallingStartAuthority for AuthenticateImport,
-// the check a restarted exported intent with a current import start runs.
 type stallingImportAuthority struct {
 	stubAuthority
 	id               domain.InvocationID
@@ -67,7 +62,6 @@ func (a *stallingImportAuthority) AuthenticateImport(
 	return a.stubAuthority.AuthenticateImport(ctx, id, spec)
 }
 
-// returnsWithin fails t when call does not return within ten seconds.
 func returnsWithin(t *testing.T, what string, call func()) {
 	t.Helper()
 	returned := make(chan struct{})
@@ -82,9 +76,6 @@ func returnsWithin(t *testing.T, what string, call func()) {
 	}
 }
 
-// TestStartAuthenticationHoldsNoDriverLock: while one start's first
-// current-authority check hangs, another invocation's Inspect, which takes
-// the driver's lock as every session commit does, still answers (#3215).
 func TestStartAuthenticationHoldsNoDriverLock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -111,9 +102,6 @@ func TestStartAuthenticationHoldsNoDriverLock(t *testing.T) {
 	waitSessionDone(t, d, testInvoke)
 }
 
-// TestInspectRecoversOutsideTheCaller: while the recovery of an orphaned
-// handoff hangs on ward, Inspect reports the invocation running rather than
-// waiting, and a later Inspect reads the phase the recovery left (#3215).
 func TestInspectRecoversOutsideTheCaller(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -138,8 +126,6 @@ func TestInspectRecoversOutsideTheCaller(t *testing.T) {
 		t.Fatalf("StartWithInputs: %v", err)
 	}
 	waitSessionDone(t, d, testInvoke)
-	// With its session gone, the first Inspect runs the current-policy check
-	// off the lock (#3268); the one after it starts recovery.
 	if status, err := d.Inspect(ctx, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect starting the check = %+v, %v; want running", status, err)
 	}
@@ -156,10 +142,6 @@ func TestInspectRecoversOutsideTheCaller(t *testing.T) {
 	}
 }
 
-// TestAuthenticateStartRunsTheStartCheckAlone: the driver's exported start
-// check returns the authority's refusal wrapped as Start reports it, and a
-// check that hangs takes no driver lock, so another invocation's Inspect
-// still answers while it runs (#3224).
 func TestAuthenticateStartRunsTheStartCheckAlone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -190,9 +172,6 @@ func TestAuthenticateStartRunsTheStartCheckAlone(t *testing.T) {
 	}
 }
 
-// countRecoveryLaunches makes d's recovery launcher count each recovery it is
-// asked to run and suppress it as workflow closure would, so the durable
-// intent stays as it is and the count shows whether recovery started.
 func countRecoveryLaunches(d *Driver) *atomic.Int32 {
 	var launched atomic.Int32
 	d.SetRecoveryLauncher(func(context.Context, domain.RunID, func(context.Context) error) error {
@@ -202,10 +181,6 @@ func countRecoveryLaunches(d *Driver) *atomic.Int32 {
 	return &launched
 }
 
-// TestRestartCurrentCheckHoldsNoDriverLock: after a restart, while one
-// preterminal invocation's current-policy re-check hangs, its own Inspect
-// reports running, another invocation's Inspect still answers, and recovery
-// waits for the check; once released, a later Inspect recovers (#3268).
 func TestRestartCurrentCheckHoldsNoDriverLock(t *testing.T) {
 	t.Parallel()
 	for _, ph := range []phase{phaseSeeding, phaseRunning} {
@@ -250,10 +225,6 @@ func TestRestartCurrentCheckHoldsNoDriverLock(t *testing.T) {
 	}
 }
 
-// TestRestartCurrentCheckRefusalBlocksRecovery is a Tier A gate test: the
-// background re-check of a restarted invocation still refuses one whose
-// current authority the authority refuses. A later Inspect returns that
-// refusal as the locked re-check did, and recovery never starts (#3268).
 func TestRestartCurrentCheckRefusalBlocksRecovery(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -274,9 +245,6 @@ func TestRestartCurrentCheckRefusalBlocksRecovery(t *testing.T) {
 	}
 }
 
-// TestRestartImportCheckHoldsNoDriverLock: a restarted exported intent with
-// a current import start re-checks its import authority, and while that
-// check hangs another invocation's Inspect still answers (#3268).
 func TestRestartImportCheckHoldsNoDriverLock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -320,8 +288,6 @@ func TestRestartImportCheckHoldsNoDriverLock(t *testing.T) {
 	}
 }
 
-// TestCloseWaitsForRestartCurrentCheck: Close returns only after a held
-// current-policy check returns.
 func TestCloseWaitsForRestartCurrentCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -347,9 +313,6 @@ func TestCloseWaitsForRestartCurrentCheck(t *testing.T) {
 	})
 }
 
-// TestRestartCurrentCheckWithEndedContextRecordsNothing: a refusal from a
-// check whose context ended is not kept for the next Inspect, which starts a
-// new check instead of reporting it (#3268).
 func TestRestartCurrentCheckWithEndedContextRecordsNothing(t *testing.T) {
 	t.Parallel()
 	refusal := errors.New("commit author is not the App bot")
@@ -377,11 +340,6 @@ func TestRestartCurrentCheckWithEndedContextRecordsNothing(t *testing.T) {
 	}
 }
 
-// TestRecoveryAttemptRechecksOffTheLock: launching recovery consumes the
-// passed check, because recovery can drop the authority's cached answer
-// (import forgets it). The next Inspect re-checks off the lock, so a
-// re-check that then hangs holds neither that Inspect nor another
-// invocation's (#3268).
 func TestRecoveryAttemptRechecksOffTheLock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -415,11 +373,6 @@ func TestRecoveryAttemptRechecksOffTheLock(t *testing.T) {
 	d.recoveries.Wait()
 }
 
-// TestRestartCurrentCheckRefusalIsBoundToItsPhase: a refusal is reported
-// only while the intent stays in the phase its check examined. Once the
-// phase moves to one whose gate the refusal does not apply to, here a
-// released export with no current import start, the next Inspect checks
-// the intent as it is instead of reporting the stale refusal (#3268).
 func TestRestartCurrentCheckRefusalIsBoundToItsPhase(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -449,10 +402,6 @@ func TestRestartCurrentCheckRefusalIsBoundToItsPhase(t *testing.T) {
 	}
 }
 
-// TestRestartCurrentCheckRetriesAnUnreachableAuthority: while the authority
-// can't be reached, Inspect keeps a held restarted intent running and
-// launches no recovery; once the authority answers, a later Inspect
-// recovers it (#3381).
 func TestRestartCurrentCheckRetriesAnUnreachableAuthority(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -473,8 +422,6 @@ func TestRestartCurrentCheckRetriesAnUnreachableAuthority(t *testing.T) {
 		t.Fatalf("recoveries launched while the authority is unreachable = %d, want none", got)
 	}
 
-	// inspectChecked waited for the last check, so no check reads the
-	// authority while it is replaced.
 	d.authority = stubAuthority{}
 	if status, err := inspectRecovered(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect once the authority answers = %+v, %v; want running", status, err)
@@ -484,8 +431,6 @@ func TestRestartCurrentCheckRetriesAnUnreachableAuthority(t *testing.T) {
 	}
 }
 
-// countingSeeder counts FetchBase calls from export recovery and returns err,
-// letting a test prove whether recovery started for a phaseExported intent.
 type countingSeeder struct {
 	calls *atomic.Int32
 	err   error
@@ -500,12 +445,6 @@ func (s countingSeeder) FetchBaseWorktree(_ context.Context, _, _, _, _ string) 
 	return s.err
 }
 
-// TestRestartCurrentCheckHoldRaisesNoticeAndNeverAbandons covers the held
-// current-policy re-check lifecycle across both re-gate branches (running via
-// AuthenticateStart, exported via AuthenticateImport): warns on hold start and
-// error change, raises exactly one CurrentCheck notice after
-// RecoveryNoticeAfter, never abandons even past RecoveryGrace, and resolves
-// the notice and starts recovery once the authority answers (#3654).
 func TestRestartCurrentCheckHoldRaisesNoticeAndNeverAbandons(t *testing.T) {
 	t.Parallel()
 	for _, ph := range []phase{phaseRunning, phaseExported} {
@@ -625,8 +564,6 @@ func TestRestartCurrentCheckHoldRaisesNoticeAndNeverAbandons(t *testing.T) {
 				t.Fatalf("intent after hold past grace = %+v, %v; want phase %s with no result", stored, err, ph)
 			}
 
-			// Authority answers: the hold ends, the notice resolves, and
-			// recovery starts.
 			d.authority = stubAuthority{}
 			if status, err := inspectRecovered(t, ctx, d, in.InvocationID); err != nil || status.Status != exec.StatusRunning {
 				t.Fatalf("Inspect once authority answers = %+v, %v; want running", status, err)
@@ -642,9 +579,6 @@ func TestRestartCurrentCheckHoldRaisesNoticeAndNeverAbandons(t *testing.T) {
 	}
 }
 
-// TestRestartCurrentCheckHoldResolvesOnRefusalAndTerminal proves a held
-// re-check's notice also resolves when the re-check ends in a refusal or when
-// the invocation turns terminal (#3654).
 func TestRestartCurrentCheckHoldResolvesOnRefusalAndTerminal(t *testing.T) {
 	t.Parallel()
 	t.Run("refusal", func(t *testing.T) {
@@ -729,9 +663,6 @@ func TestRestartCurrentCheckHoldResolvesOnRefusalAndTerminal(t *testing.T) {
 	})
 }
 
-// TestRestartCurrentCheckHoldRetriesFailedNoticeRaise proves a failed raise
-// hook is retried on the next failed check, and that the hold's end still
-// resolves even if the raise failed (#3654).
 func TestRestartCurrentCheckHoldRetriesFailedNoticeRaise(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -763,7 +694,6 @@ func TestRestartCurrentCheckHoldRetriesFailedNoticeRaise(t *testing.T) {
 		t.Fatalf("notices after failed raise and retry = %+v, want two CurrentCheck raises", calls)
 	}
 
-	// Ending the hold resolves it.
 	d.authority = stubAuthority{}
 	if _, err := inspectRecovered(t, ctx, d, testInvoke); err != nil {
 		t.Fatalf("Inspect after hold ended: %v", err)
@@ -773,8 +703,6 @@ func TestRestartCurrentCheckHoldRetriesFailedNoticeRaise(t *testing.T) {
 		t.Fatalf("notices after hold ended = %+v, want two raises then one resolve", calls)
 	}
 
-	// Even when no retry succeeds before the hold ends, the hold's end still
-	// resolves whatever the failed raise may have filed.
 	d2 := newTestDriver(t, &stubGate{}, newStubExports())
 	countRecoveryLaunches(d2)
 	now2 := fixedNow
@@ -802,10 +730,6 @@ func TestRestartCurrentCheckHoldRetriesFailedNoticeRaise(t *testing.T) {
 	}
 }
 
-// TestRestartCurrentCheckHoldClockIsSeparateFromRecoveryGrace proves a hold
-// longer than RecoveryGrace never eats into export recovery's own grace clock:
-// once the authority answers, the first retryable recovery failure defers
-// rather than abandoning at once (#3654).
 func TestRestartCurrentCheckHoldClockIsSeparateFromRecoveryGrace(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -826,7 +750,6 @@ func TestRestartCurrentCheckHoldClockIsSeparateFromRecoveryGrace(t *testing.T) {
 	}
 	d.authority = stubAuthority{importErr: fmt.Errorf("api unreachable: %w", ErrAuthorityUnavailable)}
 
-	// Hold longer than RecoveryGrace.
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("first Inspect while held = %+v, %v; want running", status, err)
 	}
@@ -838,7 +761,6 @@ func TestRestartCurrentCheckHoldClockIsSeparateFromRecoveryGrace(t *testing.T) {
 		t.Fatalf("notices during long hold = %+v, want one CurrentCheck raise", calls)
 	}
 
-	// Authority answers; recovery fails retryably and must defer, not abandon.
 	d.authority = stubAuthority{}
 	recoveryStart := now
 	if status, err := inspectRecovered(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
@@ -851,8 +773,6 @@ func TestRestartCurrentCheckHoldClockIsSeparateFromRecoveryGrace(t *testing.T) {
 		t.Fatalf("notices after hold ended = %+v, want hold raise then resolve", calls)
 	}
 
-	// Still under recovery's own grace: defers and raises the export-recovery
-	// notice (CurrentCheck clear).
 	now = recoveryStart.Add(defaultRecoveryGrace - time.Minute)
 	if status, err := inspectRecovered(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("recovery failure before its own grace = %+v, %v; want running", status, err)
@@ -865,7 +785,6 @@ func TestRestartCurrentCheckHoldClockIsSeparateFromRecoveryGrace(t *testing.T) {
 		t.Fatalf("notices during export deferral = %+v, want export-recovery raise third", calls)
 	}
 
-	// Past recovery's own grace: abandons and resolves.
 	now = recoveryStart.Add(defaultRecoveryGrace + time.Minute)
 	if status, err := inspectRecovered(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusFailed {
 		t.Fatalf("recovery past its own grace = %+v, %v; want failed", status, err)
@@ -875,13 +794,6 @@ func TestRestartCurrentCheckHoldClockIsSeparateFromRecoveryGrace(t *testing.T) {
 	}
 }
 
-// TestRestartCurrentCheckHoldResolvesDespiteUnnoticedDeferral covers the
-// reachable sequence that requires per-source notice flags: an exported intent
-// fails recovery retryably once (creating an unnoticed deferral and consuming
-// the passed check), then its re-checks are held past RecoveryNoticeAfter.
-// When the authority answers while the clock is still inside RecoveryGrace
-// from the deferral's first failure, the hold's notice must resolve even
-// though the earlier deferral entry still exists (#3654).
 func TestRestartCurrentCheckHoldResolvesDespiteUnnoticedDeferral(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -901,8 +813,6 @@ func TestRestartCurrentCheckHoldResolvesDespiteUnnoticedDeferral(t *testing.T) {
 		InvocationID: testInvoke, AdmissionID: in.Spec.AdmissionID,
 	}
 
-	// First recovery fails retryably once: leaves an unnoticed deferral in
-	// deferred and consumes the passed current-policy check.
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect starting first recovery = %+v, %v; want running", status, err)
 	}
@@ -919,8 +829,6 @@ func TestRestartCurrentCheckHoldResolvesDespiteUnnoticedDeferral(t *testing.T) {
 		t.Fatalf("notices after unnoticed deferral = %+v, want none", calls)
 	}
 
-	// Re-checks are held past RecoveryNoticeAfter while staying well inside
-	// RecoveryGrace measured from the deferral's first failure.
 	d.authority = stubAuthority{importErr: fmt.Errorf("api unreachable: %w", ErrAuthorityUnavailable)}
 	now = fixedNow.Add(time.Minute)
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
@@ -934,9 +842,6 @@ func TestRestartCurrentCheckHoldResolvesDespiteUnnoticedDeferral(t *testing.T) {
 		t.Fatalf("notices after hold bound = %+v, want one CurrentCheck raise", calls)
 	}
 
-	// Authority answers while the deferral is still within RecoveryGrace: the
-	// hold's notice must resolve before recovery resumes, even though the
-	// earlier deferral entry remains in deferred.
 	d.authority = stubAuthority{}
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect after authority answers = %+v, %v; want running", status, err)
@@ -962,8 +867,6 @@ func TestRestartCurrentCheckHoldResolvesDespiteUnnoticedDeferral(t *testing.T) {
 	}
 }
 
-// gatingSeeder fails FetchBase with err, pausing one armed call until release
-// closes so a test can order work while export recovery is in flight.
 type gatingSeeder struct {
 	mu      sync.Mutex
 	err     error
@@ -995,8 +898,6 @@ func (s *gatingSeeder) FetchBaseWorktree(_ context.Context, _, _, _, _ string) e
 	return s.err
 }
 
-// switchableAuthority lets a test change AuthenticateImport's error while
-// another goroutine is running recovery, without racing on Driver.authority.
 type switchableAuthority struct {
 	stubAuthority
 	mu        sync.Mutex
@@ -1021,8 +922,6 @@ func (a *switchableAuthority) AuthenticateImport(
 	return a.stubAuthority.AuthenticateImport(ctx, id, spec)
 }
 
-// notifyOnMsgHandler invokes onMatch whenever a log record carries msg, so a
-// test can synchronize on a background check's post-unlock log without polling.
 type notifyOnMsgHandler struct {
 	msg     string
 	onMatch func()
@@ -1040,10 +939,6 @@ func (h *notifyOnMsgHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *notifyOnMsgHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *notifyOnMsgHandler) WithGroup(string) slog.Handler      { return h }
 
-// pauseStaleResolve starts a concurrent resolveRecoveryNotices call that pauses
-// in d.recoveryStall after snapshotting ended notices, while other calls pass
-// straight through to notices. It returns once the resolver is paused; calling
-// the returned function lets the stale resolve land and waits for it to return.
 func pauseStaleResolve(
 	t *testing.T, ctx context.Context, d *Driver, notices *recoveryStallRecorder,
 ) func() {
@@ -1076,12 +971,6 @@ func pauseStaleResolve(
 	}
 }
 
-// TestRestartCurrentCheckStaleResolveReopensNewExportNotice covers the window
-// where a concurrent resolveRecoveryNotices snapshots an ended hold under mu,
-// waits outside mu while recovery files a new export-recovery notice for the
-// same invocation, and then lands its stale resolve: the invocation keeps its
-// recoveryNotices entry and clears the deferral's noticed mark so the next
-// failing recovery pass inside the grace raises the export notice again (#3654).
 func TestRestartCurrentCheckStaleResolveReopensNewExportNotice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1101,13 +990,11 @@ func TestRestartCurrentCheckStaleResolveReopensNewExportNotice(t *testing.T) {
 		InvocationID: testInvoke, AdmissionID: in.Spec.AdmissionID,
 	}
 
-	// First recovery fails retryably once: leaves an unnoticed deferral at t=0.
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect starting first recovery = %+v, %v; want running", status, err)
 	}
 	d.recoveries.Wait()
 
-	// Hold the re-check past RecoveryNoticeAfter so the hold raises a notice.
 	d.authority = stubAuthority{importErr: fmt.Errorf("api unreachable: %w", ErrAuthorityUnavailable)}
 	now = fixedNow.Add(time.Minute)
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
@@ -1118,8 +1005,6 @@ func TestRestartCurrentCheckStaleResolveReopensNewExportNotice(t *testing.T) {
 		t.Fatalf("Inspect raising hold notice = %+v, %v; want running", status, err)
 	}
 
-	// Let the re-check pass after its starting Inspect has returned, so the
-	// hold ends while its notice is still unresolved in recoveryNotices.
 	passing := &stallingImportAuthority{
 		id: testInvoke, reached: make(chan struct{}), release: make(chan struct{}),
 	}
@@ -1131,19 +1016,13 @@ func TestRestartCurrentCheckStaleResolveReopensNewExportNotice(t *testing.T) {
 	close(passing.release)
 	d.recoveries.Wait()
 
-	// A concurrent resolver snapshots testInvoke as ended and pauses before its
-	// store write lands.
 	finishStale := pauseStaleResolve(t, ctx, d, notices)
 
-	// While the stale resolver waits, Inspect resolves the hold and starts
-	// recovery; the deferral is already past RecoveryNoticeAfter, so this pass
-	// files the export-recovery notice.
 	if status, err := d.Inspect(ctx, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect starting recovery during stale resolve = %+v, %v; want running", status, err)
 	}
 	d.recoveries.Wait()
 
-	// The stale resolve lands and closes the newly filed export notice.
 	finishStale()
 
 	d.mu.Lock()
@@ -1153,8 +1032,6 @@ func TestRestartCurrentCheckStaleResolveReopensNewExportNotice(t *testing.T) {
 		t.Fatalf("recoveryNotices after stale resolve = (%+v, %v), want active deferral entry kept", notice, tracked)
 	}
 
-	// The next failing recovery pass inside the grace must raise the export
-	// notice again rather than staying silent until abandonment.
 	now = fixedNow.Add(time.Minute + defaultRecoveryNoticeAfter + time.Minute)
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect on next failing recovery pass = %+v, %v; want running", status, err)
@@ -1172,12 +1049,6 @@ func TestRestartCurrentCheckStaleResolveReopensNewExportNotice(t *testing.T) {
 	}
 }
 
-// TestRestartCurrentCheckStaleResolveReopensNewHoldNotice covers the hold half
-// of the stale-resolve window: a concurrent resolveRecoveryNotices snapshots
-// ended hold A and pauses in the hook while a later Inspect resolves A and a
-// new hold B raises its notice; when the stale resolve lands, hold B keeps its
-// recoveryNotices entry and clears its noticed mark so the next failing check
-// raises again and hold B's end still resolves (#3654).
 func TestRestartCurrentCheckStaleResolveReopensNewHoldNotice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1190,7 +1061,6 @@ func TestRestartCurrentCheckStaleResolveReopensNewHoldNotice(t *testing.T) {
 	orphan(t, d, phaseRunning, nil)
 	unavailable := fmt.Errorf("api unreachable: %w", ErrAuthorityUnavailable)
 
-	// Hold A is noticed past RecoveryNoticeAfter.
 	d.authority = stubAuthority{startErr: unavailable}
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect starting hold A = %+v, %v; want running", status, err)
@@ -1200,8 +1070,6 @@ func TestRestartCurrentCheckStaleResolveReopensNewHoldNotice(t *testing.T) {
 		t.Fatalf("Inspect raising hold A notice = %+v, %v; want running", status, err)
 	}
 
-	// Pass the check after its starting Inspect returns so hold A ends while
-	// its notice is still unresolved in recoveryNotices.
 	passing := &stallingStartAuthority{
 		id: testInvoke, reached: make(chan struct{}), release: make(chan struct{}),
 	}
@@ -1213,16 +1081,13 @@ func TestRestartCurrentCheckStaleResolveReopensNewHoldNotice(t *testing.T) {
 	close(passing.release)
 	d.recoveries.Wait()
 
-	// A concurrent resolver snapshots ended hold A and pauses in the hook.
 	finishStale := pauseStaleResolve(t, ctx, d, notices)
 
-	// Inspect resolves hold A and launches inert recovery, consuming the passed check.
 	if status, err := d.Inspect(ctx, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect resolving hold A during stale resolve = %+v, %v; want running", status, err)
 	}
 	d.recoveries.Wait()
 
-	// A new hold B starts and raises its notice once past RecoveryNoticeAfter.
 	d.authority = stubAuthority{startErr: unavailable}
 	now = fixedNow.Add(defaultRecoveryNoticeAfter + time.Minute)
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
@@ -1233,7 +1098,6 @@ func TestRestartCurrentCheckStaleResolveReopensNewHoldNotice(t *testing.T) {
 		t.Fatalf("Inspect raising hold B notice = %+v, %v; want running", status, err)
 	}
 
-	// The stale resolve lands and closes hold B's notice.
 	finishStale()
 
 	d.mu.Lock()
@@ -1243,13 +1107,11 @@ func TestRestartCurrentCheckStaleResolveReopensNewHoldNotice(t *testing.T) {
 		t.Fatalf("recoveryNotices after stale resolve = (%+v, %v), want active current-check entry kept", notice, tracked)
 	}
 
-	// The next failing check must raise again.
 	now = fixedNow.Add(2*defaultRecoveryNoticeAfter + 2*time.Minute)
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect on next failing check = %+v, %v; want running", status, err)
 	}
 
-	// Ending hold B must still resolve its notice.
 	d.authority = stubAuthority{}
 	if status, err := inspectRecovered(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect after hold B ended = %+v, %v; want running", status, err)
@@ -1274,10 +1136,6 @@ func TestRestartCurrentCheckStaleResolveReopensNewHoldNotice(t *testing.T) {
 	}
 }
 
-// TestRestartCurrentCheckDeferredNoticeResolvesDespiteUnnoticedHold is the
-// mirror of TestRestartCurrentCheckHoldResolvesDespiteUnnoticedDeferral: a
-// noticed export deferral that ends while an unnoticed current-policy hold
-// exists must still resolve its notice (#3654).
 func TestRestartCurrentCheckDeferredNoticeResolvesDespiteUnnoticedHold(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1306,7 +1164,6 @@ func TestRestartCurrentCheckDeferredNoticeResolvesDespiteUnnoticedHold(t *testin
 		InvocationID: testInvoke, AdmissionID: in.Spec.AdmissionID,
 	}
 
-	// Deferral starts at t=0 and raises its notice at RecoveryNoticeAfter.
 	if status, err := inspectChecked(t, ctx, d, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect starting deferral = %+v, %v; want running", status, err)
 	}
@@ -1320,9 +1177,6 @@ func TestRestartCurrentCheckDeferredNoticeResolvesDespiteUnnoticedHold(t *testin
 		t.Fatalf("notices after deferral bound = %+v, want one export-recovery raise", calls)
 	}
 
-	// Past RecoveryGrace, pass the current-policy check and launch recovery,
-	// pausing it in FetchBase so a concurrent Inspect can record an unnoticed
-	// hold while recovery is still in flight.
 	now = fixedNow.Add(defaultRecoveryGrace + time.Minute)
 	if status, err := d.Inspect(ctx, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect running check past grace = %+v, %v; want running", status, err)
@@ -1336,8 +1190,6 @@ func TestRestartCurrentCheckDeferredNoticeResolvesDespiteUnnoticedHold(t *testin
 	}
 	<-entered
 
-	// Authority becomes unreachable while recovery is in flight: Inspect starts
-	// a fresh current-policy check that records an unnoticed hold.
 	auth.setImportErr(fmt.Errorf("api unreachable: %w", ErrAuthorityUnavailable))
 	if status, err := d.Inspect(ctx, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect starting unnoticed hold = %+v, %v; want running", status, err)
@@ -1354,8 +1206,6 @@ func TestRestartCurrentCheckDeferredNoticeResolvesDespiteUnnoticedHold(t *testin
 			held, hold.noticed, deferred, deferral.noticed, notice)
 	}
 
-	// Releasing recovery abandons the export and clears deferred while the
-	// unnoticed hold still exists; the deferral's notice must still resolve.
 	close(release)
 	d.recoveries.Wait()
 
@@ -1375,10 +1225,6 @@ func TestRestartCurrentCheckDeferredNoticeResolvesDespiteUnnoticedHold(t *testin
 	}
 }
 
-// TestRestartCurrentCheckHoldResolvesBeforeRecoveryLaunches proves Inspect
-// resolves an ended hold's notice before startRecovery launches recovery, so
-// recovery cannot open a new deferral notice while the hold's resolve is still
-// waiting to run (#3654).
 func TestRestartCurrentCheckHoldResolvesBeforeRecoveryLaunches(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
@@ -1413,7 +1259,6 @@ func TestRestartCurrentCheckHoldResolvesBeforeRecoveryLaunches(t *testing.T) {
 			return nil
 		}
 
-		// Hold past RecoveryNoticeAfter so the hold raises a notice.
 		if _, err := inspectChecked(t, ctx, d, testInvoke); err != nil {
 			t.Fatalf("first Inspect: %v", err)
 		}
@@ -1422,8 +1267,6 @@ func TestRestartCurrentCheckHoldResolvesBeforeRecoveryLaunches(t *testing.T) {
 			t.Fatalf("Inspect at notice bound: %v", err)
 		}
 
-		// Pass the check after its starting Inspect returns so the resolve is
-		// still pending when the recovery-launching Inspect runs.
 		passing := &stallingStartAuthority{
 			id: testInvoke, reached: make(chan struct{}), release: make(chan struct{}),
 		}
@@ -1435,9 +1278,6 @@ func TestRestartCurrentCheckHoldResolvesBeforeRecoveryLaunches(t *testing.T) {
 		close(passing.release)
 		d.recoveries.Wait()
 
-		// Hold the resolve hook open; synctest.Wait lets any already-launched
-		// recovery goroutine run to completion, proving none launched before
-		// the resolve was heard.
 		inspectDone := make(chan error, 1)
 		go func() {
 			_, err := d.Inspect(ctx, testInvoke)
@@ -1469,8 +1309,6 @@ func TestRestartCurrentCheckHoldResolvesBeforeRecoveryLaunches(t *testing.T) {
 	})
 }
 
-// TestRestartCurrentCheckEndedContextLeavesHoldUnchanged proves a check whose
-// context ended neither starts a hold nor ends an active one (#3654).
 func TestRestartCurrentCheckEndedContextLeavesHoldUnchanged(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -1481,7 +1319,6 @@ func TestRestartCurrentCheckEndedContextLeavesHoldUnchanged(t *testing.T) {
 	orphan(t, d, phaseRunning, nil)
 	unavailable := fmt.Errorf("api unreachable: %w", ErrAuthorityUnavailable)
 
-	// Ended context before any hold starts no hold.
 	stallingFail := &stallingStartAuthority{
 		stubAuthority: stubAuthority{startErr: unavailable},
 		id:            testInvoke, reached: make(chan struct{}), release: make(chan struct{}),
@@ -1502,8 +1339,6 @@ func TestRestartCurrentCheckEndedContextLeavesHoldUnchanged(t *testing.T) {
 		t.Fatal("ended-context check started a hold")
 	}
 
-	// Establish a noticed hold, then run a check whose context ends even when
-	// the authority returns nil: the hold must stay active and unresolved.
 	d.authority = stubAuthority{startErr: unavailable}
 	if _, err := inspectChecked(t, context.Background(), d, testInvoke); err != nil {
 		t.Fatalf("Inspect starting hold: %v", err)
@@ -1535,7 +1370,6 @@ func TestRestartCurrentCheckEndedContextLeavesHoldUnchanged(t *testing.T) {
 	if !held {
 		t.Fatal("ended-context check cleared an active hold")
 	}
-	// Another Inspect triggers resolveRecoveryNotices; nothing should resolve.
 	if _, err := d.Inspect(context.Background(), quarantineSecond); !errors.Is(err, exec.ErrUnknownInvocation) {
 		t.Fatalf("Inspect of unknown invocation = %v, want unknown", err)
 	}
@@ -1544,11 +1378,6 @@ func TestRestartCurrentCheckEndedContextLeavesHoldUnchanged(t *testing.T) {
 	}
 }
 
-// TestRestartCurrentCheckRaiseRacingTerminalResolvesAfterRaise covers the
-// window where a held re-check's notice raise is writing outside mu and the
-// invocation turns terminal and is inspected before the raise returns: no
-// resolve may run and forget the invocation while the raise is in flight, and
-// once the raise lands the resolve follows (#3654).
 func TestRestartCurrentCheckRaiseRacingTerminalResolvesAfterRaise(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1587,18 +1416,15 @@ func TestRestartCurrentCheckRaiseRacingTerminalResolvesAfterRaise(t *testing.T) 
 		return append([]RecoveryStall(nil), calls...)
 	}
 
-	// Start the hold at t=0.
 	if _, err := inspectChecked(t, ctx, d, testInvoke); err != nil {
 		t.Fatalf("first Inspect: %v", err)
 	}
-	// At the notice bound, start the check and pause inside the raise hook.
 	now = fixedNow.Add(defaultRecoveryNoticeAfter)
 	if status, err := d.Inspect(ctx, testInvoke); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("Inspect at notice bound = %+v, %v; want running", status, err)
 	}
 	<-raiseEntered
 
-	// While the raise is in flight, turn the intent terminal and inspect it.
 	if err := d.Cancel(ctx, testInvoke); err != nil {
 		t.Fatalf("Cancel during in-flight raise: %v", err)
 	}
@@ -1609,7 +1435,6 @@ func TestRestartCurrentCheckRaiseRacingTerminalResolvesAfterRaise(t *testing.T) 
 		t.Fatalf("notices while raise is still in flight = %+v, want only the in-flight raise", got)
 	}
 
-	// Releasing the raise lets it finish and immediately resolve the ended hold.
 	close(raiseRelease)
 	d.recoveries.Wait()
 
@@ -1627,9 +1452,6 @@ func TestRestartCurrentCheckRaiseRacingTerminalResolvesAfterRaise(t *testing.T) 
 	}
 }
 
-// TestRestartCurrentCheckRaiseCancelsWithLifetime proves a held re-check's
-// notice raise runs under checkCtx, so ending the driver's lifetime cancels an
-// in-flight raise hook and lets Close return (#3654).
 func TestRestartCurrentCheckRaiseCancelsWithLifetime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
@@ -1703,10 +1525,6 @@ func TestRestartCurrentCheckRaiseCancelsWithLifetime(t *testing.T) {
 	})
 }
 
-// TestReconcileCurrentCheckHoldsNoDriverLock: while startup Reconcile's
-// current-policy check of one intent hangs, an Inspect of another
-// invocation still answers, because the check runs off the driver's lock
-// (#3381).
 func TestReconcileCurrentCheckHoldsNoDriverLock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

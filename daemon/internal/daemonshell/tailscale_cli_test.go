@@ -11,11 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// A cordoned run on the daemon's host can write a directory on the
-// LaunchAgent's old PATH, so a tailscale it plants there must never run. The
-// CLI branch is called directly too, since on a host whose tailscaled socket
-// answers, ReadTailscaleIPs never reaches it. Not parallel: it sets PATH for
-// the whole process.
 func TestReadTailscaleIPsNeverRunsATailscaleOnPATH(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "decoy-ran")
@@ -31,8 +26,6 @@ func TestReadTailscaleIPsNeverRunsATailscaleOnPATH(t *testing.T) {
 	}
 }
 
-// rootOwnedExecutable is a root-owned, root-only-writable executable in a
-// root-owned, root-only-writable directory on both macOS and Linux.
 const rootOwnedExecutable = "/usr/bin/true"
 
 func TestChooseTailscaleCLI(t *testing.T) {
@@ -48,13 +41,10 @@ func TestChooseTailscaleCLI(t *testing.T) {
 	missing := filepath.Join(dir, "missing")
 	userOwned := filepath.Join(dir, "user-owned")
 	execfixture.Write(t, userOwned, []byte("#!/bin/sh\n"), 0o700)
-	// The refusal names the resolved file; macOS's temp directory is under
-	// /var, a link to /private/var.
 	resolvedUserOwned, err := filepath.EvalSymlinks(userOwned)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Homebrew's shape: a link the run account can replace, to a root file.
 	linkInUserDir := filepath.Join(dir, "tailscale")
 	if err := os.Symlink(rootOwnedExecutable, linkInUserDir); err != nil {
 		t.Fatal(err)

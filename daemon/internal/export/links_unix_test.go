@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// TestExportRefuseLinkedFiles shows the option refuses a hard-linked file
-// wherever the export would read it, before any of its bytes reach the
-// output, and that without the option the same workspaces export.
 func TestExportRefuseLinkedFiles(t *testing.T) {
 	const secret = "content only the link reaches\n"
 	descriptor := `{"version":"` + export.EvidenceSourceVersion + `","sources":[{"label":"log","media_type":"text/plain",` +
@@ -85,7 +82,6 @@ func link(t *testing.T, target, path string) {
 	}
 }
 
-// filesHolding lists the files under dir whose content is body.
 func filesHolding(t *testing.T, dir, body string) []string {
 	t.Helper()
 	var found []string

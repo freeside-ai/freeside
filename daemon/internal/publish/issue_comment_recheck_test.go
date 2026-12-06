@@ -11,15 +11,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// sourceIssueCommentAuditor is a WorkflowAuditor over in-memory files: it runs
-// the real issue_comment enumeration, so a fixture edit reaches the recheck
-// the way an edit on the default branch would.
 type sourceIssueCommentAuditor struct {
 	workflows map[string]string
 	actions   map[string]string
 	err       error
-	// mutate, when set, alters the audit after it is built.
-	mutate func(*domain.WorkflowAudit)
+	mutate    func(*domain.WorkflowAudit)
 }
 
 func (a sourceIssueCommentAuditor) Audit(_ context.Context, repo, baseRef string) (domain.WorkflowAudit, error) {
@@ -143,9 +139,6 @@ func TestRecheckIssueCommentWorkflows(t *testing.T) {
 	}
 }
 
-// TestRecheckIssueCommentWorkflowsFailsClosed: an audit failure or a profile
-// whose digest no longer matches its content is an error, never approval, and
-// neither is reported as a set the owner declined.
 func TestRecheckIssueCommentWorkflowsFailsClosed(t *testing.T) {
 	t.Parallel()
 	profile := approvedIssueCommentProfile(t)
@@ -163,8 +156,6 @@ func TestRecheckIssueCommentWorkflowsFailsClosed(t *testing.T) {
 		t.Fatalf("absent local action error = %v, want an audit error", err)
 	}
 
-	// An audit of another repository, or one that fails its own validation,
-	// never approves, even when its set matches.
 	workflows, actions = issueCommentClosureFixture()
 	otherRepo := sourceIssueCommentAuditor{
 		workflows: workflows, actions: actions,

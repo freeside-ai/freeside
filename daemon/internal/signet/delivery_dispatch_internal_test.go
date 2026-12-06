@@ -8,11 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestOwedDeliveries pins the rule that decides who is notified of what, and
-// when: each open item notifies each active device whose switch is on once,
-// an item older than a device's pairing or its switch never does, and a
-// failed attempt is retried on the 1, 2, 4, 8, 16 minute schedule until the
-// sixth attempt.
 func TestOwedDeliveries(t *testing.T) {
 	t.Parallel()
 	paired := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -31,7 +26,6 @@ func TestOwedDeliveries(t *testing.T) {
 			SubmittedAt: submittedAt, Status: status,
 		}
 	}
-	// failures is n failed attempts, the last submitted at lastAt.
 	failures := func(n int, lastAt time.Time) []domain.AttentionDelivery {
 		var rows []domain.AttentionDelivery
 		for i := 1; i <= n; i++ {
@@ -42,8 +36,6 @@ func TestOwedDeliveries(t *testing.T) {
 	open := []domain.AttentionItem{item("item", domain.StatusOpen, &after)}
 	phone := []domain.Device{device("phone", domain.DeviceActive)}
 	owedOnce := []owedDelivery{{itemID: "item", deviceID: "phone"}}
-	// switchedAt is a notifications switch set at the given instant; every
-	// case not about the switch has each device on since before it paired.
 	switchedAt := func(enabled bool, at time.Time, ids ...domain.DeviceID) map[domain.DeviceID]domain.DeviceNotificationPreference {
 		prefs := map[domain.DeviceID]domain.DeviceNotificationPreference{}
 		for _, id := range ids {

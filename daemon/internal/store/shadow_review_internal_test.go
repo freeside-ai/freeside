@@ -257,8 +257,6 @@ func TestShadowFindingCannotBindRoutedAdjudication(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = st.Read(ctx, func(tx *ReadTx) error {
-		// The routed record is the round authority and has no findings. The
-		// shadow finding cannot enter its exact-set adjudication binding.
 		return tx.validateFindingAdjudicationBinding(ctx, artifact)
 	})
 	if !errors.Is(err, domain.ErrParentKeyMismatch) {
@@ -790,8 +788,6 @@ func TestReviewReconstructionRejectsDualLinkedFinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Simulate a damaged store that lost the insert trigger, then write the
-	// forbidden second link. Both lane reconstructions must still fail closed.
 	if _, err := st.db.ExecContext(ctx, `DROP TRIGGER routed_review_finding_rejects_shadow`); err != nil {
 		t.Fatal(err)
 	}

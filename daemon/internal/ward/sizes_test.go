@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// testContainerSize sizes the containers tests create directly; the size
-// itself is incidental to those tests, but the runtime refuses none.
 var testContainerSize = DefaultLaunchSize(LaunchConformance)
 
 func TestLaunchClassesAreValidAndSized(t *testing.T) {
@@ -165,7 +163,6 @@ func TestDecodeInspectReportsRealizedResources(t *testing.T) {
 	}
 }
 
-// appleBound is a budget on the reference runtime, whose overhead is 256 MiB.
 func appleBound(budget int) LaunchBound {
 	return LaunchBound{BudgetMiB: budget, RuntimeVersion: "apple-container 1.1.0"}
 }

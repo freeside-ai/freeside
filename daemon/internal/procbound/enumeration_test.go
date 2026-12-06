@@ -14,14 +14,6 @@ import (
 
 const procboundPath = "github.com/freeside-ai/freeside/daemon/internal/procbound"
 
-// unboundSites names the functions that build an *exec.Cmd without this
-// package. The enumeration that motivated the helper was a one-time grep,
-// and a grep does not survive the session that ran it; this keeps it.
-//
-// Each entry is a deliberate exemption with the reason it is safe, so the
-// list stays short enough to check by eye. An entry that no longer builds
-// a command fails too: a stale exemption reads as coverage that is not
-// there.
 var unboundSites = map[string]string{
 	"internal/verify/procroom.go:RunEnv": "hand-rolled bounds predating this package; " +
 		"converging it is a follow-up, not this unit (#544)",
@@ -35,15 +27,6 @@ var unboundSites = map[string]string{
 		"(stdin and stdout on /dev/null, stderr an *os.File), so Wait waits on it alone (#3468)",
 }
 
-// TestEveryCommandSiteIsBound is the enumeration as a ratchet. The bug is
-// easy to reintroduce and invisible when it is: assigning a bytes.Buffer
-// to Stdout is the ordinary way to capture output, and nothing about it
-// signals that Wait now blocks on a pipe rather than on the process.
-//
-// What it proves is narrow and worth stating: that a function building a
-// command also names Bind or Run, not that it uses them on the command it
-// built or in the right order. It stops a forgotten site, not a misused
-// helper; the behavioural tests in this package cover the second.
 func TestEveryCommandSiteIsBound(t *testing.T) {
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()
@@ -55,8 +38,6 @@ func TestEveryCommandSiteIsBound(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			// The root arrives as "../..", whose base name would read as a
-			// dot directory and skip the whole tree.
 			if name := d.Name(); path != root && (name == "testdata" || strings.HasPrefix(name, ".")) {
 				return fs.SkipDir
 			}
@@ -113,8 +94,6 @@ func TestEveryCommandSiteIsBound(t *testing.T) {
 	}
 }
 
-// aliasesOf returns the names under which file refers to an import path,
-// covering a renamed import and the same path imported twice.
 func aliasesOf(file *ast.File, path string) map[string]bool {
 	names := map[string]bool{}
 	for _, imp := range file.Imports {

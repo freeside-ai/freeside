@@ -41,8 +41,6 @@ func readTaskAttachments(ctx context.Context, s *store.Store, taskID domain.Task
 	return list, err
 }
 
-// A task's attachments round-trip in submitted order, not sorted by name or
-// digest, and are written once: a second list is refused and the first stays.
 func TestTaskAttachmentsRoundTripInOrderAndWriteOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -69,7 +67,6 @@ func TestTaskAttachmentsRoundTripInOrderAndWriteOnce(t *testing.T) {
 	}
 }
 
-// A list that breaks a rule writes no row at all.
 func TestTaskAttachmentsRefuseAnInvalidListWhole(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -85,7 +82,6 @@ func TestTaskAttachmentsRefuseAnInvalidListWhole(t *testing.T) {
 	}
 }
 
-// A row edited or removed in place fails the read loudly (Tier B).
 func TestTaskAttachmentsFailLoudlyOnABadRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

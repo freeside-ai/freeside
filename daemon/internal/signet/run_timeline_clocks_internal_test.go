@@ -9,10 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// TestRunTimelineHoldAndClockGoldens pins the hold history and clocks the
-// run timeline serves (#3236) for a run never held, a run held twice, a run
-// held now, and a finished run. Every instant is fixed, and each closed hold
-// ends at a milestone or at the next cause, as the store ends them.
 func TestRunTimelineHoldAndClockGoldens(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
@@ -38,15 +34,10 @@ func TestRunTimelineHoldAndClockGoldens(t *testing.T) {
 	started := milestone(domain.MilestoneInvocationStarted, work, 10)
 	exported := milestone(domain.MilestoneExecutionExportRecorded, work, 40)
 
-	// Held for machine capacity before the invocation started, then stopped
-	// by the operator while the started invocation was still working; the
-	// export cleared the stop. The active time still counts the overlap.
 	heldTwice := []domain.RunHoldSpan{
 		span(domain.HoldMachineCapacity, nil, 2, 8, new(10)),
 		span(domain.HoldOperationStopped, &work, 20, 30, new(40)),
 	}
-	// A run held now: its history ends with the open span, which is the
-	// current hold's cause and instants.
 	currentHold := &domain.RunHoldObservation{
 		RunID: runID, InvocationID: &work, Reason: domain.HoldAttendedModeActive,
 		FirstObservedAt: at(45), LastObservedAt: at(50),
@@ -55,8 +46,6 @@ func TestRunTimelineHoldAndClockGoldens(t *testing.T) {
 		span(domain.HoldMachineCapacity, nil, 2, 8, new(10)),
 		span(currentHold.Reason, currentHold.InvocationID, 45, 50, nil),
 	}
-	// A run stopped while held: it finished at its newest milestone, and the
-	// hold that outlasted it extends past the clocks' end.
 	finishedMilestones := []domain.RunMilestone{
 		submitted, started, exported,
 		milestone(domain.MilestonePublicationReady, publish, 50),

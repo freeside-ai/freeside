@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestFailureRetryGate: Submit accepts a retry on a failure card only when
-// its reconciler can act on it (#3440). The command id must be trimmed for
-// every retry action, and a plain Retry needs facts that still offer it.
 func TestFailureRetryGate(t *testing.T) {
 	t.Parallel()
 	role := domain.RoleImplementer
@@ -28,7 +25,6 @@ func TestFailureRetryGate(t *testing.T) {
 			InvocationID: "inv-implement", Kind: domain.AdmissionKindExecution, Role: &role,
 		},
 	}
-	// A card written before #3440 lists Retry with no outlook.
 	old := offering
 	old.RetryOutlook = ""
 	repeats := offering
@@ -306,8 +302,6 @@ func (f *failureRetryFixture) assertRefusedUnchanged(t *testing.T, commandID str
 	}
 }
 
-// TestFailureRetryStoppedTaskRefusesPlainRetry checks the signet Stop gate for
-// plain Retry across all three Stop states, with no Stop, and with no task.
 func TestFailureRetryStoppedTaskRefusesPlainRetry(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -359,9 +353,6 @@ func TestFailureRetryStoppedTaskRefusesPlainRetry(t *testing.T) {
 	}
 }
 
-// TestFailureRetryStoppedTaskRefusesOtherRetries verifies the same Stop gate
-// refuses retry_with_capabilities, retry_with_alternate_agent, and operator
-// feedback Retry, while leaving closed/stale 409 precedence intact.
 func TestFailureRetryStoppedTaskRefusesOtherRetries(t *testing.T) {
 	t.Parallel()
 
@@ -718,8 +709,6 @@ func TestFailureRetryStoppedTaskRefusesOtherRetries(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Prove the feedback parent authenticates before the Stop, so the refusal
-		// below comes from the Stop gate rather than OperatorFeedbackRetryParent.
 		if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
 			_, err := tx.OperatorFeedbackRetryParent(ctx, failureCard)
 			return err
@@ -764,8 +753,6 @@ func TestFailureRetryStoppedTaskRefusesOtherRetries(t *testing.T) {
 	})
 }
 
-// TestFailureRetryReplayAfterStopReturnsRecordedResult verifies that a Retry
-// accepted before a Stop replays its recorded result after the Stop arrives.
 func TestFailureRetryReplayAfterStopReturnsRecordedResult(t *testing.T) {
 	t.Parallel()
 	f := newFailureRetryFixture(t, true)

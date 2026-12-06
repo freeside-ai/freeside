@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// openFixtureStore opens a store with the attended_dev floor the fixture's
-// admissions require (see the package comment).
 func openFixtureStore(t *testing.T) *store.Store {
 	t.Helper()
 	return storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{
@@ -95,8 +93,6 @@ func TestRepresentativeSeedsDeclaredInventory(t *testing.T) {
 		t.Errorf("open item types = %v, want exactly %v", openByType, seedfixture.OpenItemTypes)
 	}
 
-	// Every run and task reads back through the same authenticated
-	// projections the app's task list, task detail, and inbox use.
 	service := signet.NewService(st)
 	if _, err := service.ListRuns(ctx); err != nil {
 		t.Fatalf("ListRuns: %v", err)
@@ -122,9 +118,6 @@ func TestRepresentativeSeedsDeclaredInventory(t *testing.T) {
 	}
 }
 
-// TestRepresentativeProductionIntentsDecode pins that every production
-// dispatch intent the fixture writes is one the engine reads, so the seed
-// cannot drift from the engine's canonical request again.
 func TestRepresentativeProductionIntentsDecode(t *testing.T) {
 	ctx := t.Context()
 	st := openFixtureStore(t)
@@ -150,9 +143,6 @@ func TestRepresentativeProductionIntentsDecode(t *testing.T) {
 	}
 }
 
-// TestRepresentativeLeavesNoPendingIntent pins that every dispatch intent the
-// fixture records is already dispatched, so an engine a later driver start
-// opens on the seeded store has nothing to execute.
 func TestRepresentativeLeavesNoPendingIntent(t *testing.T) {
 	ctx := t.Context()
 	st := openFixtureStore(t)

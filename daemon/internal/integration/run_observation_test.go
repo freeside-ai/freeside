@@ -28,11 +28,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// The issue-#394 scenario fixtures: an operator client following an
-// unattended run through the ObserveRun read surface sees typed milestones,
-// typed holds, and derivable liveness, while the observation path never
-// reads live writer output and never becomes workflow authority.
-
 func observeProductionRun(t *testing.T, st *store.Store, runID domain.RunID) domain.RunObservation {
 	t.Helper()
 	var observation domain.RunObservation
@@ -67,17 +62,11 @@ func assertMilestoneKinds(t *testing.T, o domain.RunObservation, want ...domain.
 	}
 }
 
-// verificationStep is one verification the run recorded: the invocation its
-// verification_started names and the result its own invocation recorded
-// after that start ("" while none has).
 type verificationStep struct {
 	invocation domain.InvocationID
 	result     domain.RunMilestoneKind
 }
 
-// verificationSteps pairs each verification_started with its result, in
-// start order. A result with no start before it fails the test: every path
-// that runs the verifier records the start first.
 func verificationSteps(t *testing.T, o domain.RunObservation) []verificationStep {
 	t.Helper()
 	var steps []verificationStep
@@ -101,8 +90,6 @@ func verificationSteps(t *testing.T, o domain.RunObservation) []verificationStep
 	return steps
 }
 
-// assertVerificationResults checks the run verified once per wanted result,
-// in order, each on its own invocation, and returns the steps.
 func assertVerificationResults(
 	t *testing.T, st *store.Store, runID domain.RunID, want ...domain.RunMilestoneKind,
 ) []verificationStep {
@@ -123,9 +110,6 @@ func assertVerificationResults(
 	return steps
 }
 
-// streamRefusingDriver proves the containment boundary mechanically: the
-// engine's observation flow must never read the writer's transcript, so a
-// Stream call anywhere in the observed scenarios is a test failure.
 type streamRefusingDriver struct {
 	exec.StageDriver
 	t *testing.T
@@ -136,10 +120,6 @@ func (d streamRefusingDriver) Stream(context.Context, domain.InvocationID) (io.R
 	return nil, errors.New("unreachable")
 }
 
-// TestRunObservationTimelineForAPublishedRun is the normal-run scenario: the
-// timeline crosses submission, admission, start, export, publication, and
-// terminal recording in order, the final liveness is terminal, and elapsed
-// time and last observation derive from the model.
 func TestRunObservationTimelineForAPublishedRun(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -177,7 +157,6 @@ func TestRunObservationTimelineForAPublishedRun(t *testing.T) {
 		t.Error("last observation instant is not derivable")
 	}
 
-	// A converged replay adds nothing to the timeline.
 	if _, err := p.reconcileLanes(); err != nil {
 		t.Fatal(err)
 	}
@@ -187,12 +166,6 @@ func TestRunObservationTimelineForAPublishedRun(t *testing.T) {
 	}
 }
 
-// TestApprovedImplementationRemainsServedWhenObservationLagsExport is issue
-// #785's gated-approval regression. The real specification workflow creates the
-// digest-bound approval and implementation; the fixture records its ordinary
-// admission, start, and running observation before durable export advances
-// authority. Listing reads keep serving the run, the timeline derives
-// completed from the export, and no projection-health item is minted.
 func TestApprovedImplementationRemainsServedWhenObservationLagsExport(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -335,7 +308,7 @@ func TestApprovedImplementationRemainsServedWhenObservationLagsExport(t *testing
 	}
 
 	implementationInvocation := domain.InvocationID("inv-implement-" + string(implementationRunID))
-	if _, err := workflow.Reconcile(ctx); err != nil { // approval creates the implementation run
+	if _, err := workflow.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertImplementationServed := func(stage string) {
@@ -477,16 +450,10 @@ func TestApprovedImplementationRemainsServedWhenObservationLagsExport(t *testing
 	}
 }
 
-// TestRunObservationHeldRunShowsTypedReason is the held-run scenario: an
-// operator stop surfaces as the operation_stopped code with an observation
-// span, never free text, and the resume that dispatches the run clears the
-// hold through forward progress.
 func TestRunObservationHeldRunShowsTypedReason(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := openUnattendedFixture(t)
-	// The stop decision arrives through signet, which requires the deciding
-	// device to exist and be active.
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutDevice(ctx, domain.Device{
 			ID: deviceA, DisplayName: string(deviceA), Status: domain.DeviceActive,
@@ -506,9 +473,6 @@ func TestRunObservationHeldRunShowsTypedReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Keep the run executing after the resume: acceptance of a completed
-	// production result needs the publication workflow, which is out of this
-	// scenario's scope.
 	f.driver.Script(submitted.InvocationID, fake.StageScript{
 		RunningInspects: 8, Outcome: fake.OutcomeComplete,
 		Result: exec.StageResult{Summary: "still running when the scenario ends"},
@@ -545,15 +509,10 @@ func TestRunObservationHeldRunShowsTypedReason(t *testing.T) {
 	)
 }
 
-// TestRunObservationTerminalFailure is the terminal-failure scenario: a
-// failed stage projects the terminal milestone with its closed status class,
-// and the last observation derives as terminal liveness.
 func TestRunObservationTerminalFailure(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := openUnattendedFixture(t)
-	// The containment boundary rides the whole scenario: observation must
-	// never read the writer's stream.
 	guarded, err := engine.New(f.store, f.signet,
 		streamRefusingDriver{StageDriver: f.driver, t: t},
 		unattendedProductionOptions(t)...,
@@ -572,10 +531,8 @@ func TestRunObservationTerminalFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.driver.Script(submitted.InvocationID, fake.StageScript{
-		Outcome: fake.OutcomeFail,
-		Result:  exec.StageResult{Summary: "The stage went sideways."},
-		// A transcript is scripted so a Stream call would have bytes to leak;
-		// the guard driver proves none is made.
+		Outcome:    fake.OutcomeFail,
+		Result:     exec.StageResult{Summary: "The stage went sideways."},
 		Transcript: []byte("provider transcript that must never be observed"),
 	})
 	if _, err := guarded.Reconcile(ctx); err != nil {
@@ -609,10 +566,6 @@ func TestRunObservationTerminalFailure(t *testing.T) {
 	}
 }
 
-// TestRunObservationSurvivesRestartWithDerivableGap is the reconnect
-// scenario: a daemon restart preserves the already-observed timeline, the
-// stale pre-restart observation derives as an observation gap rather than a
-// stale live verdict, and the next pass re-observes.
 func TestRunObservationSurvivesRestartWithDerivableGap(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -650,9 +603,6 @@ func TestRunObservationSurvivesRestartWithDerivableGap(t *testing.T) {
 		t.Fatalf("pre-restart liveness = %s, want %s", liveness, domain.LivenessLive)
 	}
 
-	// Kill the daemon: reopen the store, driver, and engine over the same
-	// root. The fake driver's sessions are transient, so the invocation is a
-	// lost provider session, exactly like a crashed runtime.
 	f.close(t)
 	f = openUnattendedFixtureAt(t, root, false)
 
@@ -665,16 +615,12 @@ func TestRunObservationSurvivesRestartWithDerivableGap(t *testing.T) {
 		!after.Invocations[0].ObservedAt.Equal(preRestart.ObservedAt) {
 		t.Fatalf("restart lost the last observation: %+v", after.Invocations)
 	}
-	// The preserved observation is stale knowledge, not a live verdict: past
-	// the freshness window it derives as a gap.
 	gapAsOf := preRestart.ObservedAt.Add(domain.DefaultObservationFreshnessWindow + time.Second)
 	if got := domain.DeriveInvocationLiveness(&after.Invocations[0], gapAsOf,
 		domain.DefaultObservationFreshnessWindow); got != domain.LivenessGap {
 		t.Errorf("post-restart liveness = %s, want %s", got, domain.LivenessGap)
 	}
 
-	// The next pass re-observes: the restarted fake reports the session gone,
-	// and the fresh observation replaces the stale one.
 	if _, err := f.engine.Reconcile(ctx); err != nil {
 		t.Fatalf("post-restart reconcile: %v", err)
 	}
@@ -688,10 +634,6 @@ func TestRunObservationSurvivesRestartWithDerivableGap(t *testing.T) {
 	}
 }
 
-// TestAttendedHoldObservesEveryQueuedRun: with several production intents
-// pending under an attended composition, the pass that stops on the oldest
-// entry still records the typed hold for every queued run, not only the one
-// that surfaced the condition.
 func TestAttendedHoldObservesEveryQueuedRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -718,11 +660,6 @@ func TestAttendedHoldObservesEveryQueuedRun(t *testing.T) {
 	}
 }
 
-// TestPublicationEnvironmentHoldCoversLockSetup: every environmental pause of
-// a publication task states the same typed cause, not only the retryable
-// reconcile failure. A work directory the daemon cannot prepare pauses the
-// run exactly as a failed fetch does, so the read surface must name it
-// instead of showing a run paused for no observable reason.
 func TestPublicationEnvironmentHoldCoversLockSetup(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -731,7 +668,6 @@ func TestPublicationEnvironmentHoldCoversLockSetup(t *testing.T) {
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// A file where the lock directory belongs: MkdirAll cannot prepare it.
 	lockDir := filepath.Join(workDir, "task-locks")
 	if err := os.WriteFile(lockDir, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -758,12 +694,6 @@ func TestPublicationEnvironmentHoldCoversLockSetup(t *testing.T) {
 	}
 }
 
-// TestAcceptedPublicationClearsTheAttendedHold: the hold-only composition's
-// pause ends when an active composition accepts the queued task, so the read
-// surface must not keep reporting attended_mode_active through a whole fetch,
-// verification, and publication attempt. The attempt is stopped at
-// verification here, before any milestone exists, so acceptance is the only
-// thing that can have cleared the hold.
 func TestAcceptedPublicationClearsTheAttendedHold(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -796,11 +726,6 @@ func TestAcceptedPublicationClearsTheAttendedHold(t *testing.T) {
 	}
 }
 
-// TestAcceptedPublicationKeepsOtherHoldCauses: the clear at acceptance is
-// cause-scoped. A hold the attempt itself will decide (an environmental
-// back-off, a definitive block) keeps its row and its recorded span while the
-// attempt runs, so acceptance cannot blink a live cause out or restart its
-// "held since".
 func TestAcceptedPublicationKeepsOtherHoldCauses(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -830,12 +755,6 @@ func TestAcceptedPublicationKeepsOtherHoldCauses(t *testing.T) {
 	}
 }
 
-// TestSubmissionReplayDoesNotBackfillTheMilestone pins migration 0024's
-// no-backfill rule at the one write that could violate it: a replayed
-// idempotent submission against a run persisted before the migration (here
-// simulated by deleting the creation's milestone) must not mint a
-// run_submitted instant that was never observed — SubmittedAt and Elapsed
-// would silently describe the replay instead of the run.
 func TestSubmissionReplayDoesNotBackfillTheMilestone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -851,8 +770,6 @@ func TestSubmissionReplayDoesNotBackfillTheMilestone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate the pre-0024 shape: the run exists with no observed
-	// submission instant. The store package registers the driver.
 	db, err := sql.Open("sqlite", filepath.Join(f.root, "freeside.db"))
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
@@ -876,8 +793,6 @@ func TestSubmissionReplayDoesNotBackfillTheMilestone(t *testing.T) {
 	}
 }
 
-// malformedInspectionDriver claims a lost session is live: the impossible
-// pair a buggy or hostile driver could hand back.
 type malformedInspectionDriver struct {
 	exec.StageDriver
 }
@@ -886,9 +801,6 @@ func (d malformedInspectionDriver) Inspect(context.Context, domain.InvocationID)
 	return exec.Inspection{Status: exec.StatusGone, Live: true}, nil
 }
 
-// TestMalformedInspectionFailsClosed: the inspection is a returned object,
-// so a driver reporting a lost session as live fails the boundary loudly
-// instead of projecting observed_live for a session nothing observes.
 func TestMalformedInspectionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -920,9 +832,6 @@ func TestMalformedInspectionFailsClosed(t *testing.T) {
 	if _, err := lying.Reconcile(ctx); !errors.Is(err, exec.ErrInvalidStatus) {
 		t.Fatalf("malformed inspection reconcile = %v, want %v", err, exec.ErrInvalidStatus)
 	}
-	// The impossible pair was never projected: the honest pass's running
-	// observation stands, and nothing recorded the lying driver's
-	// gone-but-live answer.
 	observation := observeProductionRun(t, f.store, submitted.Run.ID)
 	for _, obs := range observation.Invocations {
 		if obs.Status == domain.ObservedStatusGone {
@@ -931,12 +840,6 @@ func TestMalformedInspectionFailsClosed(t *testing.T) {
 	}
 }
 
-// TestForgedMilestonesDriveNoWorkflowDecision is the trust boundary: the
-// observation projection is never workflow authority. Milestones claiming
-// the run exported, published, and concluded change nothing about what the
-// engine does next — recovery re-observes the driver and the durable
-// records, and the run still dispatches, executes, and records its real
-// terminal exactly as without the forgery.
 func TestForgedMilestonesDriveNoWorkflowDecision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -956,10 +859,6 @@ func TestForgedMilestonesDriveNoWorkflowDecision(t *testing.T) {
 		Result:  exec.StageResult{Summary: "the real outcome"},
 	})
 
-	// Forge a fully successful timeline before anything ran, plus an
-	// observation binding the invocation to a foreign run — the refute pass
-	// demonstrated that trusting the stored binding wedged the reconcile
-	// loop, so this row must be repaired, never believed.
 	invocation := submitted.InvocationID
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		for _, kind := range []domain.RunMilestoneKind{
@@ -985,8 +884,6 @@ func TestForgedMilestonesDriveNoWorkflowDecision(t *testing.T) {
 		t.Fatalf("forge observation rows: %v", err)
 	}
 
-	// The engine still dispatches and collects the real failed outcome; the
-	// forged "publication_ready" neither skips work nor publishes anything.
 	if _, err := f.engine.Reconcile(ctx); err != nil {
 		t.Fatalf("dispatch reconcile: %v", err)
 	}
@@ -1009,7 +906,6 @@ func TestForgedMilestonesDriveNoWorkflowDecision(t *testing.T) {
 		if item.Type != domain.AttentionExecutionFailure {
 			t.Errorf("real failure item = %q", item.Type)
 		}
-		// The engine's own observation repaired the forged foreign binding.
 		observation, err := tx.ObserveRun(ctx, submitted.Run.ID)
 		if err != nil {
 			return err
@@ -1024,11 +920,6 @@ func TestForgedMilestonesDriveNoWorkflowDecision(t *testing.T) {
 	}
 }
 
-// TestRunObservationShowsAdmissionPolicyRefusal is issue #435's scenario
-// regression: an invocation whose admission policy drifts while it runs
-// shows admission_policy_refused through ObserveRun, not an unexplained open
-// run. The drift is a trust-profile revision; the completed result then
-// fails the productionAdmission re-gate before any terminal write.
 func TestRunObservationShowsAdmissionPolicyRefusal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1069,11 +960,6 @@ func TestRunObservationShowsAdmissionPolicyRefusal(t *testing.T) {
 	}
 }
 
-// TestHeldWorkNoticeReachesTheOperatorThroughSignet is issue #766 end to end
-// under unattended operation: a refusal hold that outlasts the threshold
-// surfaces through signet as a work_held notice on the run's task, signet
-// accepts the operator's acknowledgement, and the one notice stands unchanged
-// while the same hold lasts.
 func TestHeldWorkNoticeReachesTheOperatorThroughSignet(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1124,8 +1010,6 @@ func TestHeldWorkNoticeReachesTheOperatorThroughSignet(t *testing.T) {
 		t.Fatalf("a fresh refusal hold raised %d notice(s)", len(notices))
 	}
 
-	// Age the hold well past the engine's 15-minute threshold without
-	// changing its cause, so the next refusing pass extends the same span.
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		hold, found, err := tx.GetRunHold(ctx, submitted.Run.ID)
 		if err != nil {
@@ -1143,7 +1027,6 @@ func TestHeldWorkNoticeReachesTheOperatorThroughSignet(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("age the hold: %v", err)
 	}
-	// A fresh engine, as after a daemon restart, has no hold-pacing state.
 	reconcileFresh := func() {
 		t.Helper()
 		restarted, err := engine.New(f.store, f.signet, f.driver, unattendedProductionOptions(t)...)
@@ -1189,11 +1072,6 @@ func TestHeldWorkNoticeReachesTheOperatorThroughSignet(t *testing.T) {
 	}
 }
 
-// stoppingBackend commits an operator-visible blocking system_health item the
-// first time the engine probes its capabilities after the test arms it. The
-// probe runs inside dispatch, after the pass's operating-state pre-check and
-// before the admitting transaction, so the block lands exactly in the window
-// the admitting transaction's own gate exists to close.
 type stoppingBackend struct {
 	fake.RunnerBackend
 	armed *atomic.Bool
@@ -1207,11 +1085,6 @@ func (b stoppingBackend) Capabilities() exec.CapabilitySet {
 	return b.RunnerBackend.Capabilities()
 }
 
-// TestRunObservationShowsInTransactionBlockOnEveryLane: when a blocking
-// system_health item commits between the dispatch pre-check and the admitting
-// transaction, the run records the blocking_system_health hold whatever its
-// lane. Only production intents recorded it before issue #435; this drives a
-// feedback discussion intent through the same window.
 func TestRunObservationShowsInTransactionBlockOnEveryLane(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1259,8 +1132,6 @@ func TestRunObservationShowsInTransactionBlockOnEveryLane(t *testing.T) {
 	}
 }
 
-// blockUnattendedOperation opens a blocking system_health item, the typed
-// operating-state rule that holds unattended dispatch.
 func blockUnattendedOperation(t *testing.T, f *workflowFixture, id string) {
 	t.Helper()
 	posture := domain.HealthPostureBlocking

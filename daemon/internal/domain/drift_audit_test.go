@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// TestDriftEnumRegistrationReferences pins both drift vocabularies'
-// registration slices so the enum-registration ratchet sees a test reference.
 func TestDriftEnumRegistrationReferences(t *testing.T) {
 	t.Parallel()
 	if !slices.Equal(domain.AllDriftVerdicts, []domain.DriftVerdict{"converged", "over_hardened", "stuck"}) {
@@ -37,9 +35,6 @@ func TestDriftEnumRegistrationReferences(t *testing.T) {
 	}
 }
 
-// TestReviewDiminishingCauseRegistration pins the stop-cause vocabulary: the
-// four deterministic causes and the audit's, in registration order. Their
-// values are stored in item reasons, so none may be renamed.
 func TestReviewDiminishingCauseRegistration(t *testing.T) {
 	t.Parallel()
 	want := []domain.ReviewDiminishingCause{
@@ -76,8 +71,6 @@ func driftReversals() []domain.DriftReversal {
 	}
 }
 
-// driftAuditInput is one valid input per verdict. The over_hardened reversals
-// are deliberately unsorted so the fixture shows the constructor's ordering.
 func driftAuditInput(verdict domain.DriftVerdict) domain.DriftAuditInput {
 	input := domain.DriftAuditInput{
 		RunID: "run-abc", Round: 6,
@@ -111,10 +104,6 @@ func driftAuditFixture(t *testing.T, verdict domain.DriftVerdict) domain.DriftAu
 	return audit
 }
 
-// TestDriftAuditGolden pins the canonical encoding, one fixture per verdict.
-// The converged and stuck goldens show the empty reversal list as [], never
-// null. Each fixture is built by the validating constructor, so it doubles as
-// a validation-positive case.
 func TestDriftAuditGolden(t *testing.T) {
 	t.Parallel()
 	for _, verdict := range domain.AllDriftVerdicts {
@@ -151,9 +140,6 @@ func TestDriftAuditRoundTripAndDigestStability(t *testing.T) {
 	}
 }
 
-// TestNewDriftAuditCanonicalizesReversals proves the reversal list has one
-// encoding: the constructor sorts by finding id, detaches the caller's slice,
-// and turns a nil list into the empty one.
 func TestNewDriftAuditCanonicalizesReversals(t *testing.T) {
 	t.Parallel()
 	input := driftAuditInput(domain.DriftVerdictOverHardened)
@@ -191,8 +177,6 @@ func TestNewDriftAuditCanonicalizesReversals(t *testing.T) {
 	}
 }
 
-// driftAuditRejections are the invalid shapes. Each mutates a valid input, so
-// the same table drives the constructor and, re-signed, the decoder.
 var driftAuditRejections = []struct {
 	name    string
 	verdict domain.DriftVerdict
@@ -298,10 +282,6 @@ func TestNewDriftAuditRejects(t *testing.T) {
 	}
 }
 
-// TestNewDriftAuditRejectsInvalidUTF8 covers every string the digest is taken
-// over. Marshaling rewrites an invalid byte to U+FFFD, so without the guard two
-// audits differing only in such bytes would share a digest and the constructor
-// would emit a body its own decoder reads back as different content.
 func TestNewDriftAuditRejectsInvalidUTF8(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(*domain.DriftAuditInput){
@@ -324,10 +304,6 @@ func TestNewDriftAuditRejectsInvalidUTF8(t *testing.T) {
 	}
 }
 
-// TestDecodeDriftAuditRejects re-signs each invalid shape, so the digest check
-// can't mask the rule under test: a body whose digest is right for its content
-// is still refused. The decoder sees what the constructor never emits, so it
-// also covers an unsorted list, a null list, and a tampered digest.
 func TestDecodeDriftAuditRejects(t *testing.T) {
 	t.Parallel()
 	resign := func(t *testing.T, audit domain.DriftAudit) []byte {
@@ -391,7 +367,6 @@ func TestDecodeDriftAuditRejects(t *testing.T) {
 	if _, err := domain.DecodeDriftAudit(tamperedBody); !errors.Is(err, domain.ErrDriftAuditDigestMismatch) {
 		t.Fatalf("tampered digest decode = %v, want ErrDriftAuditDigestMismatch", err)
 	}
-	// Content changed under an unchanged digest is the same failure.
 	edited := converged
 	edited.Explanation = "a different explanation"
 	editedBody, err := json.Marshal(edited)
@@ -426,8 +401,6 @@ func TestDecodeDriftAuditRejects(t *testing.T) {
 	}
 }
 
-// TestDriftAuditEncodeRefusesInvalid proves a hand-built value can't reach the
-// persisted form without passing the content-addressed contract.
 func TestDriftAuditEncodeRefusesInvalid(t *testing.T) {
 	t.Parallel()
 	audit := driftAuditFixture(t, domain.DriftVerdictStuck)

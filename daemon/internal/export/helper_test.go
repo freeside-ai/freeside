@@ -7,10 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// TestHelperInterfacePinned pins the fixed helper-in-image interface both
-// consuming lanes bind to (plan §5.6): the contracted binary path, the mount
-// points, and the daemon-owned fixed command. A change here is an interface
-// change for ward's exporter image and gauntlet's import, not a refactor.
 func TestHelperInterfacePinned(t *testing.T) {
 	if export.HelperPath != "/usr/local/bin/freeside-export" {
 		t.Errorf("HelperPath = %q", export.HelperPath)
@@ -31,8 +27,6 @@ func TestHelperInterfacePinned(t *testing.T) {
 	}
 }
 
-// TestHelperCommandFresh proves each call returns its own slice: a caller
-// mutating its copy of the fixed command cannot corrupt another's.
 func TestHelperCommandFresh(t *testing.T) {
 	a := export.HelperCommand()
 	b := export.HelperCommand()

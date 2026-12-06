@@ -14,10 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// artifactStoreHarness binds the production artifactStore adapter to the shared
-// Artifacts.RecordClaims contract, holding it to the same write-once semantics as
-// the in-memory fake. The store adapter foreign-keys the claim record to an
-// invocation row, so PrepareInvocation seeds one first.
 type artifactStoreHarness struct {
 	store   *store.Store
 	adapter artifactStore
@@ -84,9 +80,6 @@ func TestArtifactStoreRecordClaimsContract(t *testing.T) {
 	contract.RunArtifactsContract(t, contract.ArtifactsFactory{New: newArtifactStoreHarness})
 }
 
-// adapterClaimSet is the production-side fixture: an image claim and a text claim
-// whose digest binds its inline content, so a lossy record (dropping the label or
-// the text) fails the readback. Provenance names id as its producer.
 func adapterClaimSet(id domain.InvocationID) []domain.AgentClaim {
 	text := domain.ClaimText{
 		MediaType: domain.MediaTypeTextMarkdown,
@@ -127,10 +120,6 @@ func sameClaimBodies(t *testing.T, want, got []domain.AgentClaim) {
 	}
 }
 
-// TestRecordClaimsPersistsClaimRecordAndArtifactRows: a single RecordClaims lands
-// the complete labeled claim record (label, provenance, and inline text intact)
-// and every claim's artifact row in one transaction, so the record is the durable
-// review surface, not the artifact rows alone.
 func TestRecordClaimsPersistsClaimRecordAndArtifactRows(t *testing.T) {
 	t.Parallel()
 	h := newArtifactStoreFixture(t)
@@ -167,9 +156,6 @@ func TestRecordClaimsPersistsClaimRecordAndArtifactRows(t *testing.T) {
 	}
 }
 
-// TestRecordClaimsSurvivesStoreReopen: the claim record is durable, not
-// process-local. It reads back content-identical after the store is closed and
-// reopened at the same path.
 func TestRecordClaimsSurvivesStoreReopen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -205,11 +191,6 @@ func TestRecordClaimsSurvivesStoreReopen(t *testing.T) {
 	sameClaimBodies(t, claims, got)
 }
 
-// TestRecordClaimsIsAtomicAndConverges: the claim record and its artifact rows
-// share one transaction, so a failure leaves neither, and RecordClaims never
-// reports success for a partial record. The evidence blobs the pipeline persists
-// before the record transaction stay resolvable across that failure, so a re-run
-// converges on a complete record.
 func TestRecordClaimsIsAtomicAndConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -223,18 +204,12 @@ func TestRecordClaimsIsAtomicAndConverges(t *testing.T) {
 	id := domain.InvocationID("inv-adapter-atomic")
 	claims := adapterClaimSet(id)
 
-	// The evidence blob is content-addressed and persisted before the record
-	// transaction, exactly as persistEvidence does. Its survival across the failed
-	// record write below is what lets the re-run converge.
 	evidence := []byte("evidence bytes the claim would name")
 	evidenceDigest := domain.Digest(contentaddr.Sum(evidence))
 	if err := adapter.PutBlob(ctx, evidenceDigest, evidence); err != nil {
 		t.Fatalf("PutBlob: %v", err)
 	}
 
-	// Without the invocation row the claim-record write foreign-keys and rolls the
-	// whole transaction back, so no artifact row leaks and no partial record is
-	// reported successful.
 	if err := adapter.RecordClaims(ctx, id, claims); err == nil {
 		t.Fatal("RecordClaims without an invocation row succeeded, want a foreign-key failure")
 	}
@@ -256,8 +231,6 @@ func TestRecordClaimsIsAtomicAndConverges(t *testing.T) {
 	}
 	_ = blob.Close()
 
-	// The re-run, once the invocation row exists, completes the record and its
-	// artifact rows together.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutAgentInvocation(ctx,
 			domain.AgentInvocation{ID: id, InputIDs: []domain.ArtifactID{"art-input"}})

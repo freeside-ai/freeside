@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// conversationTestBotID is the App bot's account in these tests: its
-// conversation comments are its own disposition replies.
 const conversationTestBotID = 9900
 
 type fakeAppBotIdentity struct {
@@ -29,9 +27,6 @@ func conversationComment(id, author int64, login, body string, at time.Time) pub
 	return publish.PullConversationComment{ID: id, AuthorID: author, AuthorLogin: login, Body: body, CreatedAt: at}
 }
 
-// conversationActivity is a conversation on the bound pull request: the
-// maintainer's comment, the App bot's reply to an earlier finding, and a
-// blank comment.
 func conversationActivity(maintainerBody string) publish.PullReviewObservation {
 	return publish.PullReviewObservation{ConversationComments: []publish.PullConversationComment{
 		conversationComment(600100, externalTestMaintainerID, externalTestMaintainerLogin, maintainerBody, activeResourceTestTime),
@@ -59,10 +54,6 @@ func storedExternalFindings(t *testing.T, st *store.Store, runID domain.RunID) [
 	return findings
 }
 
-// TestBuildExternalFindingsConversation proves a conversation comment with a
-// body becomes one finding on the ready item's head with no location, and
-// that the App bot's own comments, blank comments, and every comment when the
-// bot is unknown become none (#3127).
 func TestBuildExternalFindingsConversation(t *testing.T) {
 	t.Parallel()
 	binding := externalTestBinding()
@@ -83,10 +74,6 @@ func TestBuildExternalFindingsConversation(t *testing.T) {
 	}
 }
 
-// TestActiveResourceConversationCommentStartsCycle proves an admitted
-// account's conversation comment on an open ready pull request is stored and
-// starts an external review cycle naming it, and that the App bot's own
-// comment is not stored at all (#3127).
 func TestActiveResourceConversationCommentStartsCycle(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -104,9 +91,6 @@ func TestActiveResourceConversationCommentStartsCycle(t *testing.T) {
 	assertExternalReviewStarted(t, st, item, profile, stored[0].ID)
 }
 
-// TestActiveResourceConversationCommentFromOthersDrivesNothing proves a
-// conversation comment from an account the profile doesn't admit is stored as
-// history and starts nothing.
 func TestActiveResourceConversationCommentFromOthersDrivesNothing(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -126,11 +110,6 @@ func TestActiveResourceConversationCommentFromOthersDrivesNothing(t *testing.T) 
 	assertNoExternalReview(t, st, item)
 }
 
-// TestActiveResourceConversationCommentIsFinal proves the first stored
-// finding for a conversation comment is final in its run (#3127): an edit
-// stores nothing and leaves the client-visible revision alone, the same
-// comment read under a later head stores nothing, and listing the author
-// afterwards starts a cycle from the first finding.
 func TestActiveResourceConversationCommentIsFinal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -159,8 +138,6 @@ func TestActiveResourceConversationCommentIsFinal(t *testing.T) {
 		t.Fatalf("an edit moved the revision %d to %d", revision, got)
 	}
 
-	// The same comment under a later head: the intake binds a conversation
-	// comment to the ready head it reads under.
 	var binding domain.ReadyItemPRBinding
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -189,10 +166,6 @@ func TestActiveResourceConversationCommentIsFinal(t *testing.T) {
 	assertExternalReviewStarted(t, st, item, profile, first[0].ID)
 }
 
-// TestActiveResourceConversationWaitsForBotIdentity proves conversation
-// intake fails closed without the App bot's identity: the failure is
-// reported, the review and inline findings are still stored, no conversation
-// comment is, and the evicted cache lets the next pass store it.
 func TestActiveResourceConversationWaitsForBotIdentity(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)

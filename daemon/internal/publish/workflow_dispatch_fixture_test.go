@@ -11,17 +11,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// RetireClosedForTest exposes the transactional retirement boundary so a
-// winning dispatch can challenge it before the provider returns.
 func (f *FollowUpFiler) RetireClosedForTest(ctx context.Context, id domain.ProposalInstanceID) (bool, error) {
 	return f.retireClosed(ctx, id)
 }
 
-// CloseWorkflowAtDispatchForTest makes the next dispatch marker win before
-// closure becomes visible. The closure is produced by the real API, then
-// temporarily held outside its table and restored by a trigger after the
-// marker write. This deterministically exercises the claim-to-send window
-// without adding a production hook. The caller must reopen its closed store.
 func CloseWorkflowAtDispatchForTest(
 	t *testing.T, st *store.Store, path string, runID domain.RunID, at time.Time, filing bool,
 ) {
@@ -62,8 +55,6 @@ func CloseWorkflowAtDispatchForTest(
 	}
 }
 
-// CloseWorkflowForTest abandons the run's task and closes its workflow
-// episode through the real API.
 func CloseWorkflowForTest(t *testing.T, st *store.Store, runID domain.RunID, at time.Time) {
 	t.Helper()
 	closeWorkflowForTest(t, st, runID, at)

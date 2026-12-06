@@ -13,16 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestLiveSetupTokenIntegrityObservation runs the integrity observer in the
-// reference runtime with the real exporter image, whose shell and coreutils
-// the host-shell unit tests cannot stand in for. It pins three things: the
-// tree digest equals the one auth adopt records for the same volume, the
-// token digest and length verdict follow the token's bytes, and a missing
-// volume or token is reported as absent without the runtime creating one.
-//
-//	FREESIDE_WARD_LIVE_TEST=1 FREESIDE_WARD_EXPORTER_IMAGE=<digest-ref> \
-//	  go test ./internal/ward -run TestLiveSetupTokenIntegrityObservation -v
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveSetupTokenIntegrityObservation(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -48,7 +38,6 @@ func TestLiveSetupTokenIntegrityObservation(t *testing.T) {
 	if err := rt.CreateVolume(ctx, volume, 8, []Label{{Key: "freeside.ward-live", Value: volume}}); err != nil {
 		t.Fatalf("create credential volume: %v", err)
 	}
-	// seed rewrites the volume with one networkless container run.
 	seed := func(script string) {
 		t.Helper()
 		if err := rt.CreateContainer(ctx, ContainerSpec{
@@ -77,8 +66,6 @@ func TestLiveSetupTokenIntegrityObservation(t *testing.T) {
 	}
 	sum := func(body string) domain.Digest { return domain.Digest(contentaddr.Sum([]byte(body))) }
 
-	// The setup-token manifest admits exactly one entry, so the
-	// filesystem's own lost+found goes first.
 	seed("rm -rf /cred/lost+found && printf " + liveMarker + " > /cred/token && chmod 0400 /cred/token")
 	adopted, err := ObserveSetupTokenVolume(rt, exporter, nil)(ctx, volume)
 	if err != nil {

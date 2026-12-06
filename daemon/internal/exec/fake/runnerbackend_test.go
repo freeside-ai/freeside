@@ -9,10 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// TestRunnerBackendCapabilityCheck exercises the §5.7 check through the
-// permanent declaring-side fake (the exhaustive per-capability table lives
-// with the exec package): a declared subset passes its own minimum and is
-// refused above it, with the refusal naming this backend.
 func TestRunnerBackendCapabilityCheck(t *testing.T) {
 	b := fake.RunnerBackend{
 		BackendName: "fake-runner",
@@ -52,9 +48,6 @@ func TestRunnerBackendCapabilityCheck(t *testing.T) {
 	}
 }
 
-// TestRunnerBackendCapabilitiesAreCopied proves Capabilities() hands back an
-// independent set (issue #39): mutating the returned map does not change the
-// fake's declaration, so a later read stays fixed at what the test declared.
 func TestRunnerBackendCapabilitiesAreCopied(t *testing.T) {
 	b := fake.RunnerBackend{
 		BackendName: "fake-runner",
@@ -62,8 +55,8 @@ func TestRunnerBackendCapabilitiesAreCopied(t *testing.T) {
 	}
 
 	got := b.Capabilities()
-	got[exec.CapDetachableWorkspace] = struct{}{} // widen the returned copy
-	delete(got, exec.CapPostExitExport)           // narrow the returned copy
+	got[exec.CapDetachableWorkspace] = struct{}{}
+	delete(got, exec.CapPostExitExport)
 
 	again := b.Capabilities()
 	if !again.Has(exec.CapPostExitExport) {

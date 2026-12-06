@@ -17,18 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// claude_review_test.go covers the Claude shadow review provider (#865): the
-// value seam pins, the launch-spec topology (read-only workspace, a snapshot
-// volume carrying exactly {token, CLAUDE.md}, provider-only Anthropic egress, no
-// publication credential, no token in the environment), the in-container command
-// shape, cross-provider auth-mode and lifecycle rejection, setup-token
-// inspection, strict findings collection over the Claude JSON envelope, and
-// provider-aware outcome validation.
-
 const testClaudeSetupToken = "sk-ant-oat01-" + "AZaz09-_." + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-// testClaudeReviewSnapshot mirrors testCodexReviewSnapshot but drives the Claude
-// provider's observer topology, so the seeded volume carries {CLAUDE.md, token}.
 func testClaudeReviewSnapshot(
 	t *testing.T,
 	cfg CodexReviewConfig,
@@ -55,9 +45,6 @@ func testClaudeReviewSnapshot(
 	}
 	tokenSum := sha256.Sum256(tokenBody)
 	instrSum := sha256.Sum256(instructionBody)
-	// The proof is nonce-bound and reports the two content digests; the observer
-	// script (Claude basenames) proved exactly {CLAUDE.md, token}. The proof keys
-	// stay auth=/instr= regardless of the provider's basenames.
 	proof := []byte(fmt.Sprintf(
 		"nonce=%s\nvalid=valid\nauth=sha256:%x\ninstr=sha256:%x\n", owner.Value, tokenSum, instrSum,
 	))
@@ -70,8 +57,6 @@ func testClaudeReviewSnapshot(
 	return observation
 }
 
-// testClaudeReview builds a valid Claude review config and spec fixture, mirroring
-// testCodexReview but for the setup-token strategy and the Anthropic profile.
 func testClaudeReview(t *testing.T) (CodexReviewConfig, CodexReviewSpec) {
 	t.Helper()
 	root := t.TempDir()
@@ -94,9 +79,7 @@ func testClaudeReview(t *testing.T) (CodexReviewConfig, CodexReviewSpec) {
 		ProxyURL:          "http://127.0.0.1:43123",
 		ApprovedImage:     "example.test/claude@sha256:" + strings.Repeat("a", 64),
 		ObserverImage:     "example.test/exporter@sha256:" + strings.Repeat("c", 64),
-		// A setup token has no lifetime floor; the Claude provider does not require
-		// one, so leaving it zero exercises the no-expiry configuration path.
-		Now: func() time.Time { return codexReviewEpoch },
+		Now:               func() time.Time { return codexReviewEpoch },
 	}
 	shadow := testCodexReviewShadow(
 		t, cfg, "review-1", "freeside-review-review-1-agents", "2026-08-03T12:00:01Z",
@@ -202,8 +185,6 @@ func TestClaudeReviewProviderConstants(t *testing.T) {
 	if p.acceptsAuthMode(CodexAuthSubscription) || p.acceptsAuthMode(CodexAuthAPIKey) {
 		t.Error("Claude provider accepted a Codex auth mode")
 	}
-	// The Claude topology and evidence namespaces must be disjoint from Codex so a
-	// binding or result can never be validated against the wrong provider.
 	c := codexReviewProvider{}
 	if p.topologyVersion() == c.topologyVersion() || p.resultEvidenceVersion() == c.resultEvidenceVersion() ||
 		p.reviewContainerSuffix() == c.reviewContainerSuffix() || p.sourceLabel() == c.sourceLabel() {
@@ -248,14 +229,11 @@ func TestClaudeReviewBuildAgentSpecTopology(t *testing.T) {
 	if binding.AccessTokenExpiresAt != nil {
 		t.Errorf("binding carries an access-token expiry %v, want nil for setup-token", binding.AccessTokenExpiresAt)
 	}
-	// The setup token must never appear in the persisted, digested launcher
-	// environment: it reaches the CLI only from the read-only snapshot file.
 	for _, e := range spec.Env {
 		if strings.Contains(e, testClaudeSetupToken) || strings.HasPrefix(e, "CLAUDE_CODE_OAUTH_TOKEN=") {
 			t.Errorf("launcher environment leaks the token: %q", e)
 		}
 	}
-	// The final reconstruction accepts the exact spec it built.
 	if err := validateReviewAgentSpec(claudeReviewProvider{}, cfg, req, spec, binding); err != nil {
 		t.Fatalf("validateReviewAgentSpec rejected a self-built Claude spec: %v", err)
 	}
@@ -269,12 +247,6 @@ func TestClaudeReviewContainerNameIsSingleSourced(t *testing.T) {
 		t.Fatalf("buildReviewAgentSpec: %v", err)
 	}
 	want := "freeside-review-review-1-claude"
-	// The spec name (which the launch copies into binding.ReviewContainer), the
-	// naming helper, and the runtime resource enumeration must all agree on the
-	// provider-specific container name. The lifecycle builds its intent and
-	// cleanup targets from reviewContainerName; if any diverged, a Claude launch
-	// would journal a -codex intent against a -claude container
-	// (ErrParentKeyMismatch) and leak the credential container on cleanup.
 	for name, got := range map[string]string{
 		"spec.Name":                     spec.Name,
 		"reviewContainerName":           reviewContainerName(claudeReviewProvider{}, "review-1"),
@@ -298,7 +270,6 @@ func TestClaudeReviewCommandShape(t *testing.T) {
 	if len(cmd) != 5 || cmd[0] != "sh" || cmd[1] != "-c" {
 		t.Fatalf("command shell wrapper = %v", cmd[:min(len(cmd), 2)])
 	}
-	// The prompt is a positional argument, never interpolated into the program.
 	if cmd[4] != "the prompt" {
 		t.Errorf("prompt positional = %q, want the raw prompt", cmd[4])
 	}
@@ -328,8 +299,6 @@ func TestClaudeReviewCommandShape(t *testing.T) {
 			t.Errorf("command missing %q", want)
 		}
 	}
-	// The findings schema is the shared provider-neutral literal, identical to the
-	// Codex command's.
 	if !strings.Contains(codexReviewCommand("/w", "m", "e", "p", "base", "head")[2], reviewFindingsJSONSchema) {
 		t.Error("Codex and Claude do not share the findings schema literal")
 	}
@@ -337,12 +306,10 @@ func TestClaudeReviewCommandShape(t *testing.T) {
 
 func TestClaudeReviewRejectsCrossProviderAuthMode(t *testing.T) {
 	t.Parallel()
-	// A Codex subscription request against the Claude provider is refused.
 	codexCfg, codexReq := testCodexReview(t)
 	if _, _, err := buildReviewAgentSpec(claudeReviewProvider{}, codexCfg, codexReq); !errors.Is(err, ErrInvalidCodexReviewSpec) {
 		t.Errorf("Claude provider accepted a Codex subscription request: %v", err)
 	}
-	// A Claude setup-token request against the Codex provider is refused.
 	claudeCfg, claudeReq := testClaudeReview(t)
 	if _, _, err := buildReviewAgentSpec(codexReviewProvider{}, claudeCfg, claudeReq); !errors.Is(err, ErrInvalidCodexReviewSpec) {
 		t.Errorf("Codex provider accepted a Claude setup-token request: %v", err)
@@ -411,8 +378,6 @@ func TestCodexReviewRecoveryDispatchesStartedClaudeIntent(t *testing.T) {
 	if err := source.RequestReview(ctx, id, request); err != nil {
 		t.Fatal(err)
 	}
-	// Claude does not use Codex's access protocol. Its existing preparing
-	// intent must retain the pre-upgrade digest, with no ExpectedBase field.
 	legacyLaunch := CodexReviewLaunchSpec{
 		RunID: string(id), Image: sourceConfig.Review.ApprovedImage,
 		WorkspaceSourceRunID: string(id), WorkspaceVolume: namesFor(string(id)).Workspace,
@@ -468,7 +433,6 @@ func TestCodexReviewRecoveryDispatchesStartedClaudeIntent(t *testing.T) {
 func TestClaudeReviewInspectSetupToken(t *testing.T) {
 	t.Parallel()
 	p := claudeReviewProvider{}
-	// A trailing newline is trimmed; the container body is the bare token.
 	body, expires, err := p.inspectAgentAuthSnapshot(CodexAuthSetupToken, []byte(testClaudeSetupToken+"\n"))
 	if err != nil {
 		t.Fatalf("inspectAgentAuthSnapshot: %v", err)
@@ -493,16 +457,11 @@ func TestClaudeReviewInspectSetupToken(t *testing.T) {
 			t.Errorf("%s: inspectAgentAuthSnapshot accepted an invalid token", tc.name)
 		}
 	}
-	// The wrong auth mode is refused.
 	if _, _, err := p.inspectAgentAuthSnapshot(CodexAuthSubscription, []byte(testClaudeSetupToken)); err == nil {
 		t.Error("Claude provider inspected a subscription auth mode")
 	}
 }
 
-// TestClaudeReviewSourceMaterializesClaudeVendor covers the source's
-// RequestReview materialization path, which the topology tests bypass: the
-// reconstructed instructions must carry the source's own vendor, or a Claude
-// source's every request is rejected at the launch-shape vendor gate.
 func TestClaudeReviewSourceMaterializesClaudeVendor(t *testing.T) {
 	t.Parallel()
 	host := []byte("operator review rules\n")
@@ -564,9 +523,6 @@ func TestClaudeReviewCollectionEnvelope(t *testing.T) {
 		t.Errorf("finding = %+v, want one claude_local P1", valid.Result.Findings)
 	}
 
-	// The whole-file variant (a candidate-deleted-file finding, #855) routes
-	// through the same shared normalization, so the Claude provider admits the
-	// domain whole-file (0,0) location under the explicit marker too.
 	wholeFile := source.normalizeCollection(id, req, CodexReviewCollection{
 		Result:              []byte(`{"findings":[{"severity":"P2","location":{"path":"old.go","whole_file":true},"explanation":"file removed"}]}`),
 		ConfigurationDigest: source.cfg.ConfigurationDigest,
@@ -703,23 +659,15 @@ func TestClaudeReviewOutcomeValidationProviderAware(t *testing.T) {
 	if outcome.Result == nil {
 		t.Fatalf("expected a Claude result: %+v", outcome)
 	}
-	// Shape validation is provider-agnostic and passes.
 	if err := outcome.Validate(); err != nil {
 		t.Fatalf("Claude outcome failed shape validation: %v", err)
 	}
-	// The provider-aware gate accepts the Claude result under the trusted Claude
-	// provider (Claude-version evidence).
 	if err := outcome.verifyCompletionEvidence(claudeReviewProvider{}); err != nil {
 		t.Fatalf("Claude outcome failed provider-aware validation: %v", err)
 	}
-	// The trusted provider, not the decoded row, selects the validator: the same
-	// Claude row re-gated under the Codex provider does not recompute.
 	if err := outcome.verifyCompletionEvidence(codexReviewProvider{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
 		t.Errorf("Claude result accepted under the Codex trusted provider: %v", err)
 	}
-	// A row rewritten to name another agent no longer recomputes, and one
-	// that recomputes its unkeyed evidence too is still held against the
-	// request it answers.
 	renamed := outcome
 	other := *outcome.Result
 	other.Admission.LineageGroup = "openai"
@@ -739,10 +687,6 @@ func TestClaudeReviewOutcomeValidationProviderAware(t *testing.T) {
 	}
 }
 
-// TestClaudeReviewBuildsFromAnInMemoryCredential: a credential read for the
-// launch from an enrollment generation (#1981) builds the same spec a host
-// snapshot of the same bytes does, and the snapshot volume is held to that
-// body: a credential whose bytes the seeded volume does not hold is refused.
 func TestClaudeReviewBuildsFromAnInMemoryCredential(t *testing.T) {
 	t.Parallel()
 	cfg, req := testClaudeReview(t)

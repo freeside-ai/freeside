@@ -222,9 +222,6 @@ func TestProposalBuiltInRecipeBindsAttentionItem(t *testing.T) {
 	}
 }
 
-// TestProposalTaskNamesTheSubjectRunsTask: a task_proposal card resolves to
-// the task of the run its work-unit subject declares, the task a start adds
-// its lines to.
 func TestProposalTaskNamesTheSubjectRunsTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

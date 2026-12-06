@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// failingAppendStore fails the generation append once, as a crash between
-// the enrollment write and the append would leave things.
 type failingAppendStore struct {
 	ward.AuthAdoptionStore
 	failures int
@@ -31,12 +29,6 @@ func (s *failingAppendStore) AppendGeneration(
 	return s.AuthAdoptionStore.AppendGeneration(ctx, generation, now)
 }
 
-// TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease covers the
-// adoption's own lease handling against the real store: a failed append
-// leaves the enrollment recorded with no generation and no live lease, the
-// rerun adopts over it, and a third run reuses the enrollment. The identity
-// starts disabled, as the old harness seed step left it: adoption's
-// first-enrollment write enables it.
 func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T) {
 	ctx := context.Background()
 	st, adapters := openEnrollmentStore(t)
@@ -51,7 +43,6 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 	}
 	digest := domain.Digest(contentaddr.Sum([]byte("volume tree")))
 	observed := 0
-	// The identity's revisions are ordered by instant, so the clock advances.
 	clock := enrollmentTestAt
 	now := func() time.Time {
 		clock = clock.Add(time.Second)
@@ -83,7 +74,7 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 	leaseHeld := func() bool {
 		lease, err := adapters.Leaser.Get(ctx, identity.ID)
 		if errors.Is(err, store.ErrNotFound) {
-			return false // release removes the row
+			return false
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -100,8 +91,6 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 	if _, _, found, err := adapters.Adoption.Enrolled(ctx, identity.ID, domain.HarnessClientClaudeCode); err != nil || found {
 		t.Fatalf("enrolled after a failed append = %v, %v", found, err)
 	}
-	// The enable committed with the enrollment, so the rerun completes an
-	// identity that is already enabled.
 	if stored, err := adapters.Leaser.GetIdentity(ctx, identity.ID); err != nil || !stored.Enabled {
 		t.Fatalf("identity after a failed append = %+v, %v", stored, err)
 	}

@@ -27,7 +27,7 @@ func TestGatePathsInjection(t *testing.T) {
 	cases := []struct {
 		name string
 		path string
-		want error // nil means the gate must pass
+		want error
 	}{
 		{"plain dotgit dir", ".git/config", ErrGitPathInjection},
 		{"case variant", ".GIT/config", ErrGitPathInjection},

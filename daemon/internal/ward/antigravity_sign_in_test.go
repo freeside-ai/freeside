@@ -26,28 +26,20 @@ import (
 const (
 	agyTestImage  = "registry.example/agent-agy@sha256:" + "3333333333333333333333333333333333333333333333333333333333333333"
 	agyTestVolume = "agy-home-main"
-	// agyTestMarker stands for the CLI's token: the stand-in plants it in
-	// every home, and its guests echo every home file into their output.
 	agyTestMarker = "agy-home-marker-7f3c9e0b5d2a4c61"
 	agySignInFile = ".gemini/antigravity-cli/token"
 	agySettings   = ".gemini/antigravity-cli/settings.json"
 )
 
-// agyGuestPlay plays one guest's command against a view of its home. A
-// read-only mount's view is a copy whose writes are discarded.
 type agyGuestPlay func(ctx context.Context, home map[string][]byte, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 
-// agyStandIn is an AttachedRuntime whose guests are scripted by role. It
-// reports the terminal setting inspect carries, and refuses every call that
-// would read a container's files.
 type agyStandIn struct {
 	*fakeRuntime
 	homeMu sync.Mutex
 	homes  map[string]map[string][]byte
 	guests map[string]agyGuestPlay
-	// specs is every container created; roles every guest started, in order.
-	specs []ContainerSpec
-	roles []string
+	specs  []ContainerSpec
+	roles  []string
 }
 
 func newAgyStandIn(t *testing.T) *agyStandIn {
@@ -69,7 +61,6 @@ func newAgyStandIn(t *testing.T) *agyStandIn {
 	return s
 }
 
-// seedHome plants the marker, and any other files, in the volume's home.
 func (s *agyStandIn) seedHome(volume string, files map[string][]byte) {
 	s.homeMu.Lock()
 	defer s.homeMu.Unlock()
@@ -145,16 +136,12 @@ func (s *agyStandIn) StartAttached(
 	return status, err
 }
 
-// echoHome writes every file of the home, as a CLI that prints what it holds
-// would; nothing a guest prints may reach Freeside's output.
 func echoHome(home map[string][]byte, w io.Writer) {
 	for _, name := range slices.Sorted(maps.Keys(home)) {
 		_, _ = fmt.Fprintf(w, "%s=%s\n", name, home[name])
 	}
 }
 
-// agySignIn reads the pasted code and writes a token; with no code it
-// signs nothing in.
 func agySignIn(_ context.Context, home map[string][]byte, stdin io.Reader, stdout, _ io.Writer) (int, error) {
 	_, _ = fmt.Fprintln(stdout, "Open https://accounts.example/o/oauth2 and paste the authorization code:")
 	code, _ := io.ReadAll(stdin)
@@ -182,9 +169,6 @@ func agyCheck(_ context.Context, home map[string][]byte, _ io.Reader, stdout, _ 
 	return 1, nil
 }
 
-// agyTier answers the ACP conversation: initialize, then session/new with
-// the tier, or -32000 when the home holds no token. Every answer and a
-// notification between them carry the home's bytes.
 func agyTier(tier string) agyGuestPlay {
 	return func(_ context.Context, home map[string][]byte, stdin io.Reader, stdout, _ io.Writer) (int, error) {
 		var echoed bytes.Buffer
@@ -214,7 +198,6 @@ func agyTier(tier string) agyGuestPlay {
 	}
 }
 
-// agyHang never exits on its own, as a guest the CLI wedged would not.
 func agyHang(ctx context.Context, _ map[string][]byte, _ io.Reader, _, _ io.Writer) (int, error) {
 	<-ctx.Done()
 	return 0, ctx.Err()
@@ -232,8 +215,6 @@ func agyTestHome(rt *agyStandIn) AntigravityHome {
 	return AntigravityHome{Runtime: rt, Image: agyTestImage, Volume: agyTestVolume, config: agyTestConfig()}
 }
 
-// agyEnrollFixture wires EnrollAntigravity to the stand-in and the fake
-// store and leaser the Claude enrollment tests use.
 type agyEnrollFixture struct {
 	rt             *agyStandIn
 	store          *fakeAgyEnrollmentStore
@@ -265,8 +246,6 @@ func (fx *agyEnrollFixture) enroll(t *testing.T) (AntigravityEnrollmentResult, e
 	return EnrollAntigravity(t.Context(), fx.cfg)
 }
 
-// fakeAgyEnrollmentStore is the Claude enrollment fake with the
-// Antigravity append, which keeps the approval each generation was given.
 type fakeAgyEnrollmentStore struct {
 	*fakeClaudeEnrollmentStore
 	approvals [][]domain.AntigravityCallKind
@@ -282,8 +261,6 @@ func (s *fakeAgyEnrollmentStore) AppendSignedInGeneration(
 	return stamped, err
 }
 
-// fakeAgyReSignInStore holds one enrollment with its current generation and
-// the approval each generation was given; BeginReSignIn ends the live one.
 type fakeAgyReSignInStore struct {
 	leaser      *fakeLeaser
 	enrollment  domain.ClientEnrollment
@@ -358,10 +335,6 @@ func assertNoAgyMarker(t *testing.T, where string, value any) {
 	}
 }
 
-// TestAntigravityHomeBytesReachNoFreesideSurface runs every path that touches
-// a home over one whose files carry the marker and whose guests print them,
-// and asserts the marker reaches no result, error, store record, or the
-// operator's streams apart from what the sign-in CLI itself prints there.
 func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 	t.Parallel()
 	fx := newAgyEnrollFixture(t)
@@ -390,7 +363,6 @@ func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 	assertNoAgyMarker(t, "the re-sign-in result", again)
 	assertNoAgyMarker(t, "the re-sign-in generations", store.generations)
 
-	// A signed-out home: every answer the guests give carries the marker.
 	signedOut := newAgyStandIn(t)
 	signedOut.seedHome(agyTestVolume, nil)
 	answer, err := CheckAntigravitySignIn(t.Context(), agyTestHome(signedOut))
@@ -433,7 +405,6 @@ func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 		assertNoAgyMarker(t, "the model list's error", err)
 	}
 
-	// Adoption runs no guest at all.
 	adoptRT := newAgyStandIn(t)
 	if err := adoptRT.CreateVolume(t.Context(), agyTestVolume, antigravityHomeVolumeSizeMB, nil); err != nil {
 		t.Fatal(err)
@@ -463,8 +434,6 @@ func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 	assertNoAgyMarker(t, "the adoption result", adopted)
 }
 
-// TestAntigravityGuestsMountTheHomeWritableOnlyToSignIn pins each guest's
-// shape from what an enrollment created.
 func TestAntigravityGuestsMountTheHomeWritableOnlyToSignIn(t *testing.T) {
 	t.Parallel()
 	fx := newAgyEnrollFixture(t)
@@ -497,9 +466,6 @@ func TestAntigravityGuestsMountTheHomeWritableOnlyToSignIn(t *testing.T) {
 	}
 }
 
-// TestEnrollAntigravityDeletesTheHomeOnFailure: whichever step fails after
-// the volume exists, the volume goes, no generation is appended, and the
-// lease is released.
 func TestEnrollAntigravityDeletesTheHomeOnFailure(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -563,8 +529,6 @@ func TestEnrollAntigravityDeletesTheHomeOnFailure(t *testing.T) {
 	}
 }
 
-// TestEnrollAntigravityRecordsATierItCannotRead: the tier is display text,
-// so an unreadable one leaves the tier empty and the enrollment stands.
 func TestEnrollAntigravityRecordsATierItCannotRead(t *testing.T) {
 	t.Parallel()
 	for name, tier := range map[string]string{
@@ -584,9 +548,6 @@ func TestEnrollAntigravityRecordsATierItCannotRead(t *testing.T) {
 	}
 }
 
-// TestEnrollAntigravityFailsOnALeftBehindTierGuest: a tier guest teardown
-// can't prove gone may still mount the home, so the tier read's tolerance
-// stops there and enrollment fails with the removal instructions.
 func TestEnrollAntigravityFailsOnALeftBehindTierGuest(t *testing.T) {
 	t.Parallel()
 	fx := newAgyEnrollFixture(t)
@@ -603,9 +564,6 @@ func TestEnrollAntigravityFailsOnALeftBehindTierGuest(t *testing.T) {
 	}
 }
 
-// TestEnrollAntigravityCallApproval: enrollment records the approval the
-// owner gave with generation one, and a malformed one refuses before
-// anything is recorded or any guest starts.
 func TestEnrollAntigravityCallApproval(t *testing.T) {
 	t.Parallel()
 	t.Run("records the approval with the generation", func(t *testing.T) {
@@ -619,8 +577,6 @@ func TestEnrollAntigravityCallApproval(t *testing.T) {
 			t.Fatalf("recorded approvals %v, want [%v]", fx.store.approvals, fx.cfg.CallApproval)
 		}
 	})
-	// The domain owns the approval's refusals; one case shows the flow
-	// applies them before it begins or starts any guest.
 	t.Run("refuses a malformed approval first", func(t *testing.T) {
 		t.Parallel()
 		fx := newAgyEnrollFixture(t)
@@ -717,8 +673,6 @@ func TestReSignInAntigravity(t *testing.T) {
 	})
 }
 
-// TestAntigravityGuestTimesOut: a guest that never exits is ended by its own
-// deadline and torn down. The deadline is real time, so it runs in a bubble.
 func TestAntigravityGuestTimesOut(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -771,7 +725,6 @@ func TestValidateHomeVolumeNameRefusesRigNamespaces(t *testing.T) {
 	}
 }
 
-// fakeAdoptionStore is an AuthAdoptionStore with no prior enrollment.
 type fakeAdoptionStore struct {
 	fakeClaudeEnrollmentStore
 }

@@ -28,8 +28,6 @@ func scriptedAuthor(body string) *fake.Driver {
 	return driver
 }
 
-// authorAnswer is a full, valid answer with one field replaced by value, or
-// removed when value is nil, or added when the key is not one of the seven.
 func authorAnswer(t *testing.T, key string, value any) string {
 	t.Helper()
 	answer := map[string]any{}
@@ -54,7 +52,6 @@ func TestFollowUpFilingAuthorSiteIsAProposeSiteWhoseFailSafeIsNoDraft(t *testing
 		site.Adjudication != nil || site.DriftAudit != nil {
 		t.Fatalf("site authority = %#v", site)
 	}
-	// An unavailable site must never read as a draft.
 	if err := site.ValidateOutput([]byte(site.FailSafe)); err == nil {
 		t.Fatal("the fail-safe passes the output schema")
 	}
@@ -102,9 +99,6 @@ func TestFollowUpFilingAuthorReturnsTheDraft(t *testing.T) {
 	}
 }
 
-// Tamper: a kind outside the enum, a missing or extra key, a field over its
-// cap, and every malformed or unavailable answer yields no draft, so the
-// caller composes the filing as before and no label comes from the answer.
 func TestFollowUpFilingAuthorRefusesMalformedAnswers(t *testing.T) {
 	cases := map[string]struct {
 		driver inference.Driver
@@ -151,7 +145,6 @@ func TestFollowUpFilingAuthorRefusesMalformedAnswers(t *testing.T) {
 	}
 }
 
-// Each field at exactly its cap is accepted.
 func TestFollowUpFilingAuthorAcceptsFieldsAtTheirCaps(t *testing.T) {
 	for key, limit := range map[string]int{
 		"title":              domain.MaxFollowUpFilingTitleBytes,

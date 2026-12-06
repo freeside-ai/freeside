@@ -9,16 +9,13 @@ import (
 	"testing"
 )
 
-// fakeReach is a desktop whose front window the test sets. It records what is
-// posted to it.
 type fakeReach struct {
 	window   uint32
 	frontErr error
 	pixel    rgb
 	posted   []reachRoute
 	log      string
-	// asked is what happens while the route waits for consent.
-	asked func(*fakeReach) error
+	asked    func(*fakeReach) error
 }
 
 func (f *fakeReach) blur() error {
@@ -39,8 +36,6 @@ func (f *fakeReach) post(route reachRoute, _ reachTarget) error {
 	return nil
 }
 
-// TestReachPostsOnlyAtTheStandIn covers the gates: no route posts unless a
-// click would land in the stand-in, and none types unless the keyboard is its.
 func TestReachPostsOnlyAtTheStandIn(t *testing.T) {
 	t.Parallel()
 	const stand = 7
@@ -131,8 +126,6 @@ func TestReachPostsOnlyAtTheStandIn(t *testing.T) {
 	})
 }
 
-// TestReachedIsTheStandInsWord covers the judge: an effect counts only since
-// the attempt began, and only the route's own.
 func TestReachedIsTheStandInsWord(t *testing.T) {
 	t.Parallel()
 	magenta, gray := rgb{240, 20, 250}, rgb{128, 128, 128}
@@ -169,8 +162,6 @@ func TestReachedIsTheStandInsWord(t *testing.T) {
 	}
 }
 
-// TestLandedIsThisAttemptsOwn covers a control, which a late or a stray effect
-// must not pass for.
 func TestLandedIsThisAttemptsOwn(t *testing.T) {
 	t.Parallel()
 	target := reachTarget{Text: "q"}
@@ -196,8 +187,6 @@ func TestLandedIsThisAttemptsOwn(t *testing.T) {
 	}
 }
 
-// TestUndisturbed covers what else keeps an attempt from being called refused:
-// its input may have gone to another window.
 func TestUndisturbed(t *testing.T) {
 	t.Parallel()
 	const stand = 7

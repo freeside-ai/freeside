@@ -71,10 +71,6 @@ func codexModelListProbe() LineupProbe {
 	return p
 }
 
-// TestLineupProbeCommandGolden pins the probe programs: the flags each CLI
-// launches with, the credential's removal before any output is written, the
-// prompt as a positional argument, and the initialize probe's fixed request
-// on stdin.
 func TestLineupProbeCommandGolden(t *testing.T) {
 	t.Parallel()
 	claude := claudeWriterProbe(t)
@@ -96,7 +92,6 @@ func TestLineupProbeCommandGolden(t *testing.T) {
 	}
 	golden.Assert(t, "lineup_probe_commands", body.Bytes())
 
-	// A launch that sends no model or effort sends no option for it.
 	claude.Model, claude.NativeEffort = "", ""
 	script := lineupProbeCommand(claude, claudeReviewHome, claudeReviewConfigTarget)[2]
 	if strings.Contains(script, "--model") || strings.Contains(script, "--effort") {
@@ -104,8 +99,6 @@ func TestLineupProbeCommandGolden(t *testing.T) {
 	}
 }
 
-// The two refusals that motivated the probe (#1613), as each CLI printed
-// them, are pinned here so a parser change that loses either fails.
 const (
 	claudeRefusedModelEnvelope = `{"type":"result","subtype":"success","is_error":true,"duration_ms":812,"num_turns":1,` +
 		`"result":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",` +
@@ -232,11 +225,6 @@ func TestJudgeLineupProbeBoundsRefusalText(t *testing.T) {
 	}
 }
 
-// lineupProbeFakeRuntime is the fake runtime with the probe container's
-// export replaced by the files its command would have written. Every other
-// container exports as the fake runtime does. exportFailure, when set, is
-// what the probe container's export returns instead; it runs outside the
-// fake's lock, so it may block until its context ends.
 type lineupProbeFakeRuntime struct {
 	*fakeRuntime
 	files         []tarFile
@@ -280,16 +268,12 @@ func lineupProbeOutputFiles(version, stdout, stderr, status string) []tarFile {
 	}
 }
 
-// probeLineupImageNoWait is ProbeLineupImage with a Sleep that returns at
-// once. The fake runtime reports a container stopped after a set number of
-// inspects, not after wall time, so the stop poll needs no real wait.
 func probeLineupImageNoWait(
 	ctx context.Context, rt Runtime, p LineupProbe, authorize RuntimeResourceAuthorizer,
 ) (LineupProbeOutput, error) {
 	return probeLineupImage(ctx, rt, p, authorize, Config{Sleep: noWaitSleep})
 }
 
-// noWaitSleep is a Config.Sleep that waits for nothing.
 func noWaitSleep(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
 func TestProbeLineupImageRunsOneContainedCallAndRemovesEverything(t *testing.T) {
@@ -359,10 +343,6 @@ func TestProbeLineupImageRunsOneContainedCallAndRemovesEverything(t *testing.T) 
 	}
 }
 
-// TestProbeLineupImageReportsWhetherTheProviderAnswered drives a client
-// through the probe's proxy to a stand-in provider: ProviderReached is true
-// once the provider sends a byte back, and false when the client only reached
-// the proxy.
 func TestProbeLineupImageReportsWhetherTheProviderAnswered(t *testing.T) {
 	t.Parallel()
 	provider := httptest.NewTLSServer(strayrequest.Ignore(http.NotFoundHandler()))
@@ -400,9 +380,6 @@ func TestProbeLineupImageReportsWhetherTheProviderAnswered(t *testing.T) {
 	}
 }
 
-// probeClientThroughProxy does what the CLI does first: it opens a CONNECT
-// tunnel to the Claude endpoint through the proxy env names and, with
-// handshake, completes TLS through it, which takes bytes from the provider.
 func probeClientThroughProxy(env []string, handshake bool) error {
 	var proxyURL string
 	for _, e := range env {
@@ -437,8 +414,6 @@ func probeClientThroughProxy(env []string, handshake bool) error {
 	return client.Handshake()
 }
 
-// The probe's names must pass the production rig manifest's namespace check,
-// or every probe under a held lease fails before it creates anything.
 func TestProbeLineupImageNamesBindUnderAHeldRigLease(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -501,10 +476,6 @@ func TestProbeLineupImageRefusesAnExportStillHoldingTheCredential(t *testing.T) 
 	}
 }
 
-// TestLineupProbeCollectNamesAnExportThatRanOutOfBudget runs collect in a
-// synctest bubble against an export that never finishes, so the export
-// budget runs out in bubble time. The error names the stall and still
-// carries the teardown check's failure.
 func TestLineupProbeCollectNamesAnExportThatRanOutOfBudget(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -532,11 +503,6 @@ func TestLineupProbeCollectNamesAnExportThatRanOutOfBudget(t *testing.T) {
 	})
 }
 
-// TestProbeLineupImageRemovesEverythingAfterAFailedExport fails the probe
-// container's export at once. Teardown removes the container and the
-// network. When teardown can't prove the container gone, the error names
-// both objects and teardown leaves the network for the operator rather than
-// fail on it.
 func TestProbeLineupImageRemovesEverythingAfterAFailedExport(t *testing.T) {
 	t.Parallel()
 	failedExport := func(context.Context) error { return errors.New("container export: exit status 1") }
@@ -558,8 +524,6 @@ func TestProbeLineupImageRemovesEverythingAfterAFailedExport(t *testing.T) {
 	t.Run("removed on a retry", func(t *testing.T) {
 		t.Parallel()
 		rt := newLineupProbeSequenceRuntime(t)
-		// The first inspect after the export is teardown's, and times out
-		// as a stalled runtime's does; the retry's goes through.
 		exported, failed := false, false
 		rt.exportFailure = func(ctx context.Context) error {
 			rt.mu.Lock()
@@ -586,8 +550,6 @@ func TestProbeLineupImageRemovesEverythingAfterAFailedExport(t *testing.T) {
 		t.Parallel()
 		rt := newLineupProbeSequenceRuntime(t)
 		rt.exportFailure = failedExport
-		// The first listing after the delete fails; the retry's inspect then
-		// fails on the deleted container, and its listing proves it gone.
 		deleted, failed := false, false
 		rt.onDeleteContainer = func(id string) (bool, error) {
 			if strings.HasPrefix(id, lineupProbeContainerPrefix) {
@@ -611,9 +573,6 @@ func TestProbeLineupImageRemovesEverythingAfterAFailedExport(t *testing.T) {
 			t.Fatalf("runtime after the probe: %s (listing failed: %t), want nothing left", left, failed)
 		}
 	})
-	// Each case leaves teardown unable to prove the container gone: the
-	// runtime keeps it, whatever its delete reports, or deletes it and then
-	// can't list containers.
 	for _, tc := range []struct {
 		name        string
 		keep        bool
@@ -667,8 +626,6 @@ func TestProbeLineupImageRemovesEverythingAfterAFailedExport(t *testing.T) {
 					deletes++
 				}
 			}
-			// A kept container is deleted on every attempt; a deleted one,
-			// once, since each retry's inspect finds it gone.
 			if want := map[bool]int{true: lineupProbeReapAttempts, false: 1}[tc.keep]; deletes != want {
 				t.Fatalf("teardown deleted the container %d times, want %d", deletes, want)
 			}
@@ -724,9 +681,6 @@ func TestProbeLineupImageRefusesBeforeCreatingAnything(t *testing.T) {
 	}
 }
 
-// TestProbeLineupImageRefusesAnUnattestedNetwork pins the probe's network
-// attestation: a network whose inspected name or mode is wrong is refused
-// before the proxy starts, so no container runs and no credential is copied.
 func TestProbeLineupImageRefusesAnUnattestedNetwork(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -748,9 +702,6 @@ func TestProbeLineupImageRefusesAnUnattestedNetwork(t *testing.T) {
 				rt := newLineupProbeFakeRuntime(t, lineupProbeOutputFiles("2.1.282 (Claude Code)\n", `{"type":"result"}`, "", "0\n")...)
 				rt.onInspectNetwork = func(_ string, report NetworkReport) (NetworkReport, error) {
 					tc.change(&report)
-					// startConnectProxy refuses a blank gateway, so a proxy
-					// started before the attestation would fail with "start
-					// lineup probe proxy" instead of the refusal below.
 					report.IPv4Gateway = ""
 					return report, nil
 				}
@@ -821,10 +772,6 @@ func TestReviewSnapshotProbeCredential(t *testing.T) {
 	}
 }
 
-// TestRecoverLineupProbeNetworks pins the rig-recovery reap of a killed
-// probe's network: it deletes a recorded probe network only when the
-// network's labels bind it to the slice its name carries, refuses otherwise
-// without deleting anything, and leaves every other recorded name alone.
 func TestRecoverLineupProbeNetworks(t *testing.T) {
 	t.Parallel()
 	const slice = "0123456789ab"
@@ -868,7 +815,6 @@ func TestRecoverLineupProbeNetworks(t *testing.T) {
 					return out, nil
 				}
 			}
-			// other is recorded but absent: nothing to do for it.
 			err := RecoverLineupProbeNetworks(t.Context(), rt, []string{review, probe, other})
 			if tc.wantRefusal {
 				if err == nil || !strings.Contains(err.Error(), probe) {

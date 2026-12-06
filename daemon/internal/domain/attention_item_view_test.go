@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestAttentionItemViewValidate covers the view record's shape: an item id, a
-// content-address digest, and a real UTC instant (issue #2930).
 func TestAttentionItemViewValidate(t *testing.T) {
 	valid := domain.AttentionItemView{
 		ItemID:                "item-1",

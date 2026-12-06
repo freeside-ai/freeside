@@ -2,8 +2,6 @@ package domain
 
 import "testing"
 
-// The expected IDs are literals, not built from the prefix constants, so a
-// changed prefix fails here instead of silently re-minting stored IDs.
 func TestOperatorFeedbackIdentityMints(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -36,8 +34,6 @@ func TestOperatorFeedbackIdentityMatches(t *testing.T) {
 		isOK bool
 	}{
 		{"inv-operator-feedback-c", true, "c", true},
-		// The bare prefix still matches the prefix check, as the literal
-		// HasPrefix sites did, but names no command.
 		{"inv-operator-feedback-", true, "", false},
 		{"inv-operator-feedback", false, "", false},
 		{"inv-implement-run-1", false, "", false},

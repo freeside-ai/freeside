@@ -111,10 +111,6 @@ func newFindingAdjudicationFixtureWithNote(
 		t, severity, location, materiality, confidence, findingAdjudicationFixtureOptions{note: note})
 }
 
-// findingAdjudicationFixtureOptions varies the fixture for tests that need
-// more than the default round: extra resolved-policy keys, real commit
-// identities for a git-backed candidate, another finding identity, declared
-// paths, or finding message. The zero value of each field keeps the default.
 type findingAdjudicationFixtureOptions struct {
 	note                 string
 	policy               map[string]string
@@ -446,9 +442,6 @@ func TestProductionFindingAdjudicatorUsesBoundBodiesAndEngineFacts(t *testing.T)
 	}
 }
 
-// TestProductionFindingAdjudicatorSendsStoredDiffMetrics pins that the
-// adjudicator input carries the round's stored metrics row, read from the
-// store and not from the request; the test above covers the gap.
 func TestProductionFindingAdjudicatorSendsStoredDiffMetrics(t *testing.T) {
 	t.Parallel()
 	location := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 1, EndLine: 1}
@@ -520,11 +513,6 @@ func TestProductionFindingAdjudicatorRetainsEngineAllowedRemediation(t *testing.
 	}
 }
 
-// newMissingArtifactFixture builds the round the #1445 exit run hit (#1550): a P3
-// "Repository-required artifact missing" finding anchored whole-file on a
-// changed source file, classified medium/high so the default high
-// materiality threshold keeps it off the fast path and sends it to the
-// model. The adjudicator answers from script with the given entry.
 func newMissingArtifactFixture(
 	t *testing.T, declaredPaths, entry string,
 ) *findingAdjudicationFixture {
@@ -547,11 +535,6 @@ func newMissingArtifactFixture(
 	return f
 }
 
-// TestProductionFindingAdjudicatorRemediatesInScopeMissingArtifact pins the
-// in-scope route for a missing repository-required file (#1550): the engine
-// sends allowed for the anchor and the full declared paths, and the model's
-// required/null/null answer becomes an engine remediation with no operator
-// card.
 func TestProductionFindingAdjudicatorRemediatesInScopeMissingArtifact(t *testing.T) {
 	t.Parallel()
 	f := newMissingArtifactFixture(t, "src/*.ts,devlog/*.md,README.md",
@@ -595,10 +578,6 @@ func TestProductionFindingAdjudicatorRemediatesInScopeMissingArtifact(t *testing
 	}
 }
 
-// TestProductionFindingAdjudicatorParksOutOfScopeMissingArtifact pins the
-// other side of #1550: when the required file falls outside the declared
-// paths, the model's park answer still parks the run, and the operator's card
-// carries the rationale that names the outside path.
 func TestProductionFindingAdjudicatorParksOutOfScopeMissingArtifact(t *testing.T) {
 	t.Parallel()
 	const rationale = "the repository requires a decision note at devlog/2026-11-11-cleanup.md, " +
@@ -1116,11 +1095,6 @@ func TestFindingAdjudicationDiscussRecoversAcceptedCompletion(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationDiscussOversizedSuccessorEndsUnavailable pins the
-// Discuss size guard (#961): a revised batch whose successor cannot fit the
-// persisted bound ends the discussion without a lane error, keeps the prior
-// revision as the round head, and persists no successor, whether the batch is
-// fresh or comes from a completion accepted before a restart.
 func TestFindingAdjudicationDiscussOversizedSuccessorEndsUnavailable(t *testing.T) {
 	t.Parallel()
 	const commandID = "oversized-adjudication"
@@ -1130,7 +1104,6 @@ func TestFindingAdjudicationDiscussOversizedSuccessorEndsUnavailable(t *testing.
 		entry.Rationale = strings.Repeat("x", rationale)
 		return entry
 	}
-	// discuss adjudicates the round once, then submits Discuss on its item.
 	discuss := func(t *testing.T) (*findingAdjudicationFixture, *scriptedFindingAdjudicator, *bytes.Buffer) {
 		t.Helper()
 		location := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 1, EndLine: 1}
@@ -1209,9 +1182,6 @@ func TestFindingAdjudicationDiscussOversizedSuccessorEndsUnavailable(t *testing.
 		}
 	}
 
-	// underBoundResult pads one entry so its result attachment lands 100 bytes
-	// under the bound: the successor envelope outgrows the result envelope, so
-	// the result fits while its successor cannot.
 	underBoundResult := func(
 		t *testing.T, f *findingAdjudicationFixture, prior domain.FindingAdjudication,
 	) ([]domain.FindingAdjudicationEntry, []byte, domain.Digest) {
@@ -1233,8 +1203,6 @@ func TestFindingAdjudicationDiscussOversizedSuccessorEndsUnavailable(t *testing.
 
 	t.Run("fresh batch", func(t *testing.T) {
 		f, adjudicator, logs := discuss(t)
-		// The result attachment fits, so only the successor check, which must
-		// precede acceptance, keeps the reply from claiming a revision.
 		adjudicator.entries, _, _ = underBoundResult(t, f, roundHead(t, f))
 		reviseAndCheck(t, f, logs)
 		var reply domain.Message
@@ -1275,8 +1243,6 @@ func TestFindingAdjudicationDiscussOversizedSuccessorEndsUnavailable(t *testing.
 		if err != nil || discussion == nil || discussion.reply != nil {
 			t.Fatalf("pending discussion = %#v, %v", discussion, err)
 		}
-		// Only an earlier daemon, which accepted before the size check, could
-		// have accepted this completion.
 		_, body, digest := underBoundResult(t, f, prior)
 		if _, err := f.blobs.Put(digest, bytes.NewReader(body)); err != nil {
 			t.Fatal(err)
@@ -1995,11 +1961,6 @@ func TestDispositionAwareReviewSatisfiesReadinessWithoutRereview(t *testing.T) {
 	if readiness.verdict.Class == domain.ReadinessBlocked {
 		t.Fatalf("disposition-complete verdict = %#v", readiness.verdict)
 	}
-	// The card-facing detail (issue #982) comes from this same evaluation:
-	// bound to the task head and admitted base, listing the production set's
-	// two required checks as passed under their proof recipes, in key order.
-	// Publication projects it once the handoff names its tip (#1735); an
-	// unchanged tip is the admitted base, with no merge.
 	readiness, err = readiness.withHandoff(f.binding.admission.Base.BaseSHA, "")
 	if err != nil {
 		t.Fatal(err)
@@ -2026,10 +1987,6 @@ func TestDispositionAwareReviewSatisfiesReadinessWithoutRereview(t *testing.T) {
 	}
 }
 
-// A round whose only finding is declined completes review, so the forward
-// publication path loads its disposition history without a re-review of the
-// unchanged head (#2055). Before the fix the Wave 8 exit run durably stopped
-// at this load, after authoring the pull request body.
 func TestDeclineOnlyFinalRoundLoadsPublicationDispositionHistory(t *testing.T) {
 	t.Parallel()
 	location := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 1, EndLine: 1}
@@ -2178,9 +2135,6 @@ func TestFindingAdjudicationProjectsAuthenticatedFindingContext(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The producer projects the daemon-authenticated coordinates from the stored
-	// Finding (message normalized, location as-is) and the evidence from the
-	// artifact entry, so the operator sees the finding before the durable route.
 	proposal := item.FindingAdjudication.Proposals[0]
 	if proposal.FindingMessage != domain.NormalizeFindingMessage(f.finding.Message) {
 		t.Fatalf("finding_message = %q, want %q", proposal.FindingMessage, f.finding.Message)
@@ -2193,8 +2147,6 @@ func TestFindingAdjudicationProjectsAuthenticatedFindingContext(t *testing.T) {
 	}
 }
 
-// acceptFindingAdjudicationItem records the operator accepting itemID's
-// recommended routes, as the command path does.
 func acceptFindingAdjudicationItem(t *testing.T, f *findingAdjudicationFixture, itemID domain.ItemID) {
 	t.Helper()
 	decideFindingAdjudicationItem(t, f, itemID, domain.ActionAcceptRecommendedRoute)
@@ -2546,18 +2498,6 @@ func TestFindingAdjudicationDecisionRejectsPayloadOnlyRouteAuthority(t *testing.
 	}
 }
 
-// TestRemediationOversizedInputParksRunWithoutStoppingLane proves the #911
-// regression: a remediation candidate whose marshalled remediationInput exceeds
-// exec.ProductionMaxInputBytes must not fail the production publication lane. It
-// drives the finding-adjudication fast path to RouteRemediate over a git-backed
-// candidate checkout whose head commit adds a ~4.5 MiB incompressible blob, so
-// the git binary patch (and therefore the JSON input) overflows the 4 MiB
-// deliverable limit. prepareRemediationIntent then returns
-// ErrRemediationInputUndeliverable, executeFindingAdjudication terminalizes it as
-// a durable system_health advisory notice offering acknowledge (#1354) and
-// returns productionReviewPending (never a lane-fatal error). A second reconcile
-// replays through the recorded escalation without re-diffing, dispatching a
-// marker, or duplicating the item.
 func TestRemediationOversizedInputParksRunWithoutStoppingLane(t *testing.T) {
 	t.Parallel()
 	f, candidateRoot := newOversizedRemediationFixture(t)
@@ -2602,8 +2542,6 @@ func TestRemediationOversizedInputParksRunWithoutStoppingLane(t *testing.T) {
 	}
 	assertNoRemediationMarker(t, f)
 
-	// Replay must short-circuit through the recorded escalation: still pending,
-	// still no error, no duplicate item, no dispatched marker.
 	replayState, err := f.workflow.reconcileFindingAdjudication(
 		f.ctx, f.task, f.binding, f.record, f.baseRoot, candidateRoot)
 	if err != nil {
@@ -2618,11 +2556,6 @@ func TestRemediationOversizedInputParksRunWithoutStoppingLane(t *testing.T) {
 	assertNoRemediationMarker(t, f)
 }
 
-// TestRemediationUndeliverableNoticeAcceptsAcknowledge proves #1354: the
-// notice recordRemediationUndeliverable creates is one the operator can
-// answer. Signet accepts acknowledge against it, the item stays open (acknowledge
-// on system_health records the decision without a status transition), and the
-// run stays parked on the next reconcile.
 func TestRemediationUndeliverableNoticeAcceptsAcknowledge(t *testing.T) {
 	t.Parallel()
 	f, candidateRoot := newOversizedRemediationFixture(t)
@@ -2669,10 +2602,6 @@ func TestRemediationUndeliverableNoticeAcceptsAcknowledge(t *testing.T) {
 	assertNoRemediationMarker(t, f)
 }
 
-// TestVerifyRemediationUndeliverableItemFailsClosed pins which rows the
-// verifier accepts at the notice's deterministic ID: the current
-// system_health advisory, and nothing that disagrees with the run's project,
-// subject, type, or advisory posture.
 func TestVerifyRemediationUndeliverableItemFailsClosed(t *testing.T) {
 	t.Parallel()
 	task := productionPublicationTask{RunID: "run-1", ProjectID: "project-1"}
@@ -2722,28 +2651,18 @@ func TestVerifyRemediationUndeliverableItemFailsClosed(t *testing.T) {
 	}
 }
 
-// newOversizedRemediationFixture arms a finding-adjudication fixture whose
-// remediation input overflows the deliverable limit, and returns it with the
-// candidate checkout to reconcile against.
 func newOversizedRemediationFixture(t *testing.T) (*findingAdjudicationFixture, string) {
 	t.Helper()
 	location := &domain.FindingLocation{Path: "daemon/a.go"}
 	f := newFindingAdjudicationFixture(t, domain.FindingSeverityP2, location, "high", "high")
 
-	// The marshalled input overflows only because the candidate patch carries
-	// incompressible bytes; a fixed PRNG seed keeps the fixture deterministic and
-	// avoids crypto/rand or wall-clock entropy.
-	const oversizedBlobBytes = 4608 << 10 // 4.5 MiB > exec.ProductionMaxInputBytes.
+	const oversizedBlobBytes = 4608 << 10
 	blob := make([]byte, oversizedBlobBytes)
 	rng := mrand.New(mrand.NewSource(1)) //nolint:gosec // G404: deterministic incompressible test fixture, not security-sensitive
 	if _, err := rng.Read(blob); err != nil {
 		t.Fatal(err)
 	}
 
-	// A real git checkout is required: remediationCandidatePatch renders
-	// git diff --binary base..head against it. daemon/a.go lands in the head tree
-	// so the finding's location resolves as candidate-added within daemon/**, and
-	// the oversized blob is the diff that overflows the limit.
 	candidateRoot := t.TempDir()
 	runRemediationGit(t, candidateRoot, nil, "init", "-q", "-b", "main", "--object-format=sha1")
 	if err := os.MkdirAll(filepath.Join(candidateRoot, "daemon"), 0o750); err != nil {
@@ -2763,9 +2682,6 @@ func newOversizedRemediationFixture(t *testing.T) (*findingAdjudicationFixture, 
 	runRemediationGit(t, candidateRoot, nil, "commit", "-q", "-m", "candidate")
 	headSHA := strings.TrimSpace(string(runRemediationGit(t, candidateRoot, nil, "rev-parse", "HEAD")))
 
-	// A non-nil artifact store plus a workDir arms the remediation-preparation
-	// branch; the production invocation supplies the single input id
-	// prepareRemediationIntent chains onto the remediation invocation.
 	f.workflow.artifacts = remediationArtifactStore{}
 	f.workflow.workDir = t.TempDir()
 	productionInvocation, err := domain.NewAgentInvocation(
@@ -2797,8 +2713,6 @@ func countFixtureAttentionItems(t *testing.T, f *findingAdjudicationFixture) int
 	return len(items)
 }
 
-// assertNoRemediationMarker requires that the fixture round's remediation
-// invocation was never queued.
 func assertNoRemediationMarker(t *testing.T, f *findingAdjudicationFixture) {
 	t.Helper()
 	markerKey := string(remediationInvocationID(f.task.RunID, f.record.Round))
@@ -2814,9 +2728,6 @@ func assertNoRemediationMarker(t *testing.T, f *findingAdjudicationFixture) {
 	}
 }
 
-// A real candidate and durable publication task make the unfixed engine queue
-// remediation. Parking must suppress that queue on every reconciliation while
-// still recording a deferred finding on the same card.
 func TestAcceptingMixedParkingRoutesNeverDispatchesRemediation(t *testing.T) {
 	t.Parallel()
 	for _, route := range []domain.AdjudicationRoute{
@@ -2923,9 +2834,6 @@ func TestAcceptingMixedParkingRoutesNeverDispatchesRemediation(t *testing.T) {
 					}
 				}
 
-				// A continuation accepted before this mixed card began holding the
-				// run must retire with operator feedback. It must not stay pending
-				// and repeat ErrParentKeyMismatch on every reconciliation.
 				var adjudication domain.FindingAdjudication
 				if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
 					var err error
@@ -2981,11 +2889,6 @@ func TestAcceptingMixedParkingRoutesNeverDispatchesRemediation(t *testing.T) {
 	}
 }
 
-// TestAcceptingParkingRouteRecordsNoDisposition pins the behavior the parking
-// card text claims (#1551): accepting a single parking finding records no
-// disposition and dispatches no remediation, so the round stays incomplete and
-// the run can't publish. An accepted separate-work route also proposes a
-// follow-up filing, which follow_up_filing_test.go covers.
 func TestAcceptingParkingRouteRecordsNoDisposition(t *testing.T) {
 	t.Parallel()
 	for _, route := range []domain.AdjudicationRoute{
@@ -3032,8 +2935,6 @@ func TestAcceptingParkingRouteRecordsNoDisposition(t *testing.T) {
 	}
 }
 
-// adjudicationRouteEntry builds a valid entry for any route: remediate is an
-// engine fact, every other route a model proposal.
 func adjudicationRouteEntry(
 	t *testing.T, findingID domain.FindingID, route domain.AdjudicationRoute,
 ) domain.FindingAdjudicationEntry {
@@ -3189,9 +3090,6 @@ func TestFindingAdjudicationRevisionSaysWhichRoutesChanged(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationTextCarriesNoEnumValues keeps internal vocabulary off
-// the card (#1551). It checks the identifier-shaped values; single-word values
-// such as "defer" or "allowed" are ordinary English the text may use.
 func TestFindingAdjudicationTextCarriesNoEnumValues(t *testing.T) {
 	t.Parallel()
 	var raw []string

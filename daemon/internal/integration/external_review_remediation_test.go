@@ -19,7 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// remediationInputForTest is the part of a remediation input these tests read.
 type remediationInputForTest struct {
 	Instruction          string            `json:"instruction"`
 	CandidatePatchBase64 []byte            `json:"candidate_patch_base64"`
@@ -35,12 +34,6 @@ type remediationInputForTest struct {
 	} `json:"check_failure"`
 }
 
-// remediateExternalCycle drives the remediation an external review cycle's
-// first round (round) started to its re-review: it authenticates the dispatch
-// intent across a restart, dispatches the remediator, records its export as a
-// new head, and reconciles until the remediated task completes with a clean
-// review of round+1. It returns the remediated replay and what the remediator
-// was handed.
 func (p *productionPublicationHarness) remediateExternalCycle(
 	t *testing.T, round int, content string,
 ) (engine.ProductionReplay, remediationInputForTest) {
@@ -48,9 +41,6 @@ func (p *productionPublicationHarness) remediateExternalCycle(
 	return p.remediateExternalCycleWith(t, round, content, externalRemediationOptions{})
 }
 
-// externalRemediationOptions vary remediateExternalCycle: pushback names the
-// findings the remediator declines in its export, and blocked expects the
-// remediated task to end on a blocked item instead of a ready one.
 type externalRemediationOptions struct {
 	pushback []domain.FindingID
 	blocked  bool
@@ -65,8 +55,6 @@ func (p *productionPublicationHarness) remediateExternalCycleWith(
 		delivered = append(delivered, spec)
 		return nil
 	}
-	// The adjudication and the dispatch intent are durable; a new process
-	// resumes them without the route in memory.
 	p.restartDurableState(t)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 
@@ -187,12 +175,6 @@ func (p *productionPublicationHarness) remediateExternalCycleWith(
 	return remediated, input
 }
 
-// TestExternalReviewCycleRecordsNoFixForAPushedBackFinding: the cycle's first
-// round routes the reviewer's finding to a fix, and the remediator pushes
-// back on it while changing the head. The pushback escalates the run on a
-// dispute item, as it does for a finding of Freeside's own, and the round
-// records no outcome for the reviewer's finding: a `fixed` with no fix would
-// close it for good, since a fixed finding starts no second cycle.
 func TestExternalReviewCycleRecordsNoFixForAPushedBackFinding(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -229,9 +211,6 @@ func TestExternalReviewCycleRecordsNoFixForAPushedBackFinding(t *testing.T) {
 	}
 }
 
-// assertExternalFindingsRemediated checks a remediation input against issue
-// #1767 decision 3: every external finding is in external_findings, quoted and
-// labelled, and none is in findings.
 func assertExternalFindingsRemediated(
 	t *testing.T, input remediationInputForTest, findings []domain.Finding,
 ) {
@@ -265,18 +244,6 @@ func assertExternalFindingsRemediated(
 	}
 }
 
-// TestExternalReviewCycleRemediatesAnAcceptedFinding: Freeside's own review
-// of the head is clean and adjudication accepts the reviewer's finding, so
-// the cycle's first round starts a remediation, as an ordinary round with a
-// finding does. The remediated head is verified, reviewed, and pushed to the
-// pull request; the finding is recorded fixed by round 3's record; the run
-// is ready again on the new head; the remediation round's diff metrics
-// compare the cycle's head with the remediated one, which proves the
-// remediator's source tree came from the re-entry checkpoint; and the
-// timeline's gate (signet's remediation lineage) admits the remediation.
-// The cycle's authority stays the current successor: the in-flight
-// remediation re-records it, and only an operator's accepted continuation
-// seals a remediation successor.
 func TestExternalReviewCycleRemediatesAnAcceptedFinding(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -306,7 +273,6 @@ func TestExternalReviewCycleRemediatesAnAcceptedFinding(t *testing.T) {
 	if pushed != remediated.HeadSHA {
 		t.Fatalf("pull request head = %s, want the remediated head %s", pushed, remediated.HeadSHA)
 	}
-	// The cycle reuses the first head's verification (issue #3445).
 	if p.room.runs != 2 {
 		t.Fatalf("verification runs = %d, want the first head and the remediation", p.room.runs)
 	}
@@ -364,10 +330,6 @@ func TestExternalReviewCycleRemediatesAnAcceptedFinding(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleRemediatesAMixedRound: the cycle's review finds
-// something of its own beside the reviewer's finding, and both are routed to
-// a fix. One remediation fixes both: the record's finding by the ordinary
-// fingerprint proof, the external one by the round that reviewed the fix.
 func TestExternalReviewCycleRemediatesAMixedRound(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -426,11 +388,6 @@ func TestExternalReviewCycleRemediatesAMixedRound(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleRemediationCountsTowardTheRoundLimit: an external
-// cycle that fixes a finding spends two review rounds, the cycle's own and
-// the fix's. A second cycle after it starts past the hard round limit and
-// ends on a person before requesting a review, as a first cycle at the limit
-// does.
 func TestExternalReviewCycleRemediationCountsTowardTheRoundLimit(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{

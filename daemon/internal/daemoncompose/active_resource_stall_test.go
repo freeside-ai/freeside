@@ -11,11 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// TestActiveResourceServesOtherProjectWhileOneStalls: while one project's
-// pull request read and its repository's tip read hang on GitHub, the
-// reconciler still observes another project's ready item and records its
-// repository's tip, on the startup pass and again one interval later, and
-// never reads the stalled project or repository a second time (#3210).
 func TestActiveResourceServesOtherProjectWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -50,8 +45,6 @@ func TestActiveResourceServesOtherProjectWhileOneStalls(t *testing.T) {
 			upkeepTipAdvance: func(context.Context, domain.RepositoryTipObservation) error { return nil },
 			Now:              func() time.Time { return activeResourceTestTime },
 		}
-		// Seeding the items woke the store's ready-item signal; drain it so
-		// the startup pass is the only pass before the first interval.
 		select {
 		case <-st.ReadyItemCreated():
 		default:
@@ -87,11 +80,6 @@ func TestActiveResourceServesOtherProjectWhileOneStalls(t *testing.T) {
 	})
 }
 
-// TestActiveResourceWakeReachesAProjectBusyAtTheWake: a ready item created
-// while a pass is still observing another of the project's items wakes a
-// pass that skips the busy project, so the pass that was busy starts one
-// more as it returns, and the project is observed again without waiting out
-// an interval (#3210).
 func TestActiveResourceWakeReachesAProjectBusyAtTheWake(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

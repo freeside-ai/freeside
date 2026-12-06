@@ -24,8 +24,6 @@ import (
 
 var fixtureBaseSHA = strings.Repeat("ab", 20)
 
-// exportFixture is a real export of a worktree holding files, as the
-// trusted exporter writes it on the launcher's side.
 func exportFixture(t *testing.T, files map[string]string) cordon.ExportResult {
 	t.Helper()
 	worktree := t.TempDir()
@@ -45,8 +43,6 @@ func exportFixture(t *testing.T, files map[string]string) cordon.ExportResult {
 	return cordon.ExportResult{Dir: out, Manifest: manifest, BaseSHA: fixtureBaseSHA}
 }
 
-// assertSameTree fails unless got holds exactly want's names, kinds, and
-// file bytes.
 func assertSameTree(t *testing.T, want, got string) {
 	t.Helper()
 	read := func(root string) map[string]string {
@@ -80,15 +76,11 @@ func assertSameTree(t *testing.T, want, got string) {
 	}
 }
 
-// rawResponse is one connection's answer from a rawLauncher: a reply frame,
-// then whatever stream writes.
 type rawResponse struct {
 	reply  *replyBody
 	stream func(io.Writer)
 }
 
-// rawLauncher answers each connection with the next response, writing
-// bytes no real launcher would, so the receipt's refusals can be shown.
 type rawLauncher struct {
 	socket string
 	mu     sync.Mutex
@@ -153,13 +145,10 @@ func (l *rawLauncher) dialed() int {
 
 func exportReply() *replyBody { return &replyBody{Export: &exportReplyBody{BaseSHA: fixtureBaseSHA}} }
 
-// sends answers with the export reply and streams dir as a launcher does.
 func sends(dir string) rawResponse {
 	return rawResponse{reply: exportReply(), stream: func(w io.Writer) { _ = writeTree(w, dir) }}
 }
 
-// sendsTar answers with the export reply and streams the tar build writes.
-// Close errors are ignored, so a header may promise bytes never sent.
 func sendsTar(build func(*tar.Writer)) rawResponse {
 	return rawResponse{reply: exportReply(), stream: func(w io.Writer) {
 		cw := chunkWriter{w: w}
@@ -170,8 +159,6 @@ func sendsTar(build func(*tar.Writer)) rawResponse {
 	}}
 }
 
-// sendsChunked answers with the export reply and streams raw tar bytes in
-// chunks, ended.
 func sendsChunked(raw []byte) rawResponse {
 	return rawResponse{reply: exportReply(), stream: func(w io.Writer) {
 		cw := chunkWriter{w: w}
@@ -180,8 +167,6 @@ func sendsChunked(raw []byte) rawResponse {
 	}}
 }
 
-// receiptPlaces is an export root inside a parent directory the test
-// watches, so an entry that escaped the root is seen.
 type receiptPlaces struct{ parent, root string }
 
 func newReceiptPlaces(t *testing.T) receiptPlaces {
@@ -207,8 +192,6 @@ func newReceiptClient(t *testing.T, socket, exportRoot string) *Client {
 	return c
 }
 
-// assertNothingKept fails unless the refused receipt left no export, no
-// record, no partial tree, and nothing beside the export root.
 func (p receiptPlaces) assertNothingKept(t *testing.T, runID string) {
 	t.Helper()
 	beside, err := os.ReadDir(p.parent)
@@ -234,13 +217,8 @@ func (p receiptPlaces) assertNothingKept(t *testing.T, runID string) {
 	}
 }
 
-// pemFixture is a private key's armor, split so no tracked line matches
-// the credential rules (scripts/check-credential-literals.sh).
 const pemFixture = "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n"
 
-// TestAReceiptRefusesWhatNoExportHolds shows a stream a launcher could send
-// that no clean export is, and a reply that names no base commit, each
-// refuse the export and leave nothing at or beside the export root.
 func TestAReceiptRefusesWhatNoExportHolds(t *testing.T) {
 	t.Parallel()
 	file := func(tw *tar.Writer, name string) {
@@ -282,7 +260,6 @@ func TestAReceiptRefusesWhatNoExportHolds(t *testing.T) {
 				file(tw, "a")
 			})
 		},
-		// The stream ends cleanly, so this is the tar's content, not a cut.
 		"a file the tar ends inside": func(receiptPlaces) rawResponse {
 			return sendsTar(func(tw *tar.Writer) {
 				_ = tw.WriteHeader(&tar.Header{Name: "short", Typeflag: tar.TypeReg, Mode: 0o600, Size: 10})
@@ -311,8 +288,6 @@ func TestAReceiptRefusesWhatNoExportHolds(t *testing.T) {
 				_ = tw.WriteHeader(&tar.Header{Name: "big", Typeflag: tar.TypeReg, Mode: 0o600, Size: maxExportBytes + 1})
 			})
 		},
-		// A sparse file extracts bytes the stream never carried, past any
-		// bound on the stream's own bytes.
 		"sparse file": func(receiptPlaces) rawResponse { return sendsChunked(sparseTar()) },
 		"cut mid-chunk": func(receiptPlaces) rawResponse {
 			return rawResponse{reply: exportReply(), stream: func(w io.Writer) {
@@ -349,8 +324,6 @@ func TestAReceiptRefusesWhatNoExportHolds(t *testing.T) {
 			if err == nil {
 				t.Fatalf("the receipt was accepted: %+v", res)
 			}
-			// A cut stream is asked for again; any other refusal repeats on
-			// every ask, so the gate ends the run refused.
 			var scan *cordon.ScanRefusalError
 			switch name {
 			case "a credential":
@@ -371,11 +344,6 @@ func TestAReceiptRefusesWhatNoExportHolds(t *testing.T) {
 	}
 }
 
-// TestAReceiptIsKeptAndAuthenticatedOnTheClient shows a receipt cut short
-// is received whole on the next request, a fresh client over the same
-// export root returns it without asking the launcher, its authentication
-// needs no launcher, an edited member or a lost record refuses it, and
-// a released run leaves nothing.
 func TestAReceiptIsKeptAndAuthenticatedOnTheClient(t *testing.T) {
 	t.Parallel()
 	exp := exportFixture(t, map[string]string{"README": "the change\n", "cmd/main.go": "package main\n"})
@@ -399,8 +367,6 @@ func TestAReceiptIsKeptAndAuthenticatedOnTheClient(t *testing.T) {
 		t.Fatalf("received %+v", res)
 	}
 
-	// A restarted daemon's client holds the receipt; with the launcher
-	// gone it still returns and authenticates it.
 	fresh := newReceiptClient(t, filepath.Join(p.parent, "absent.sock"), p.root)
 	again, err := fresh.Export(t.Context(), cordon.ExportRequest{RunID: "run-1"})
 	if err != nil || again.Dir != res.Dir || again.BaseSHA != fixtureBaseSHA {
@@ -438,8 +404,6 @@ func TestAReceiptIsKeptAndAuthenticatedOnTheClient(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// With its record gone the receipt is no export: authentication
-	// refuses, and the next request clears it and receives it again.
 	if err := os.Remove(filepath.Join(p.root, "run-1", recordName)); err != nil {
 		t.Fatal(err)
 	}
@@ -459,9 +423,6 @@ func TestAReceiptIsKeptAndAuthenticatedOnTheClient(t *testing.T) {
 	}
 }
 
-// TestACrashedRecordWriteIsCleared shows the temporary file a crash
-// leaves while the receipt record is written, with the export it was
-// recording, is cleared and the export received again.
 func TestACrashedRecordWriteIsCleared(t *testing.T) {
 	t.Parallel()
 	exp := exportFixture(t, map[string]string{"README": "the change\n"})
@@ -493,9 +454,6 @@ func TestACrashedRecordWriteIsCleared(t *testing.T) {
 	}
 }
 
-// TestAReceiptDirectoryHoldingAnythingElseIsNotCleared shows the client
-// removes only the names a receipt puts in a run's directory: a directory
-// holding another name is refused, not cleared.
 func TestAReceiptDirectoryHoldingAnythingElseIsNotCleared(t *testing.T) {
 	t.Parallel()
 	p := newReceiptPlaces(t)
@@ -516,9 +474,6 @@ func TestAReceiptDirectoryHoldingAnythingElseIsNotCleared(t *testing.T) {
 	}
 }
 
-// sparseTar is a PAX GNU sparse 1.0 file: Go's tar writer refuses to write
-// one, so the bytes are laid out by hand. Its header keeps TypeReg, and its
-// map claims a logical size far past the five bytes it carries.
 func sparseTar() []byte {
 	var out bytes.Buffer
 	records := paxRecord("GNU.sparse.major", "1") + paxRecord("GNU.sparse.minor", "0") +

@@ -109,9 +109,6 @@ func (f *workflowFixture) seed(t *testing.T) {
 	f.seedDevices(t)
 }
 
-// seedDevices pairs the two operator devices every submitted command is
-// authenticated against. It is separate from seed because a fixture may need
-// the devices without the fake run seed builds around them.
 func (f *workflowFixture) seedDevices(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
@@ -364,9 +361,6 @@ func assertCompletedOnce(t *testing.T, f *workflowFixture, invocationID domain.I
 	}
 }
 
-// TestWorkflowEngineFakeFlow is the 1A.0 walking skeleton: one device accepts
-// the run, a second device refetches the same resolution, conversation feedback
-// commits an invocation, and the fake result advances the durable run once.
 func TestWorkflowEngineFakeFlow(t *testing.T) {
 	t.Parallel()
 	f := openWorkflowFixture(t, t.TempDir())
@@ -435,9 +429,6 @@ func TestLegacyInvocationRefusalHoldsAndResumes(t *testing.T) {
 	}
 }
 
-// TestWorkflowEngineIgnoresUnmarkedRun prevents the concrete 1A.0 state
-// machine from claiming every Run in a shared store. Only StartFakeRun's
-// deterministic approval item marks a run as belonging to this workflow.
 func TestWorkflowEngineIgnoresUnmarkedRun(t *testing.T) {
 	t.Parallel()
 	f := openWorkflowFixture(t, t.TempDir())
@@ -466,9 +457,6 @@ func TestWorkflowEngineIgnoresUnmarkedRun(t *testing.T) {
 	}
 }
 
-// TestWorkflowEngineRejectsUnmarkedInvocation prevents a different workflow
-// from gaining authority by reproducing only this engine's feedback item and
-// stage shape. Dispatch requires StartFakeRun's initial approval marker too.
 func TestWorkflowEngineRejectsUnmarkedInvocation(t *testing.T) {
 	t.Parallel()
 	f := openWorkflowFixture(t, t.TempDir())
@@ -553,9 +541,6 @@ func TestWorkflowEngineRejectsUnmarkedInvocation(t *testing.T) {
 	}
 }
 
-// TestWorkflowEngineRejectsMalformedAttemptIdentity proves reconstructed Run
-// history cannot retarget a legitimate invocation by changing only the
-// attempt's supposedly deterministic identity.
 func TestWorkflowEngineRejectsMalformedAttemptIdentity(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -583,9 +568,6 @@ func TestWorkflowEngineRejectsMalformedAttemptIdentity(t *testing.T) {
 	}
 }
 
-// TestWorkflowEngineRecoversBeforeDispatch closes the durable store after the
-// discuss transaction but before the engine starts the fake. Restart scans the
-// pending outbox intent and completes the workflow once.
 func TestWorkflowEngineRecoversBeforeDispatch(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -609,9 +591,6 @@ func TestWorkflowEngineRecoversBeforeDispatch(t *testing.T) {
 	assertCompletedOnce(t, restarted, invocationID)
 }
 
-// TestWorkflowEngineRecoversCommittedResult closes the store after the fake
-// commits a result but before local acceptance. Reconstructed fake state serves
-// the result by invocation id; inbox acceptance and run advancement occur once.
 func TestWorkflowEngineRecoversCommittedResult(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -648,10 +627,6 @@ func TestWorkflowEngineRecoversCommittedResult(t *testing.T) {
 	assertCompletedOnce(t, restarted, invocationID)
 }
 
-// TestWorkflowEngineRecoversDispatchedResult reconstructs the exact durable
-// state after Start and the dispatch marker commit but before local acceptance.
-// The pending outbox is empty, so recovery must discover the committed fake
-// result through the Run attempt index.
 func TestWorkflowEngineRecoversDispatchedResult(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -709,10 +684,6 @@ func (foreignResultDriver) Collect(context.Context, domain.InvocationID) (exec.S
 	}, nil
 }
 
-// TestWorkflowEngineRejectsForeignDriverResult is the returned-object trust
-// boundary: a driver cannot advance this run by returning another invocation's
-// otherwise-valid result. The legitimate invocation intent stays recorded,
-// but no agent message or completion transition is accepted.
 func TestWorkflowEngineRejectsForeignDriverResult(t *testing.T) {
 	t.Parallel()
 	f := openWorkflowFixture(t, t.TempDir())
@@ -753,9 +724,6 @@ func TestWorkflowEngineRejectsForeignDriverResult(t *testing.T) {
 	}
 }
 
-// TestWorkflowEngineDoesNotAcceptFailedResult proves a terminal driver failure
-// cannot be rendered as an agent answer. The attempt stays durable for later
-// failure policy, while the conversation and item remain unadvanced.
 func TestWorkflowEngineDoesNotAcceptFailedResult(t *testing.T) {
 	t.Parallel()
 	f := openWorkflowFixture(t, t.TempDir())
@@ -792,10 +760,6 @@ func TestWorkflowEngineDoesNotAcceptFailedResult(t *testing.T) {
 	}
 }
 
-// TestWorkflowEngineKeepsPriorAttemptsAccepted exercises a second discuss
-// round. The append-only Run history must not let the older accepted attempt
-// block reconciliation merely because the conversation is awaiting a newer
-// invocation.
 func TestWorkflowEngineKeepsPriorAttemptsAccepted(t *testing.T) {
 	t.Parallel()
 	f := openWorkflowFixture(t, t.TempDir())

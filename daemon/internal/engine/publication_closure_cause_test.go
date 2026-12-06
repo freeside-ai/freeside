@@ -22,8 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// closureCauseForge is the fake forge's answers: whether the repository
-// visibility and the source issue read succeed.
 type closureCauseForge struct {
 	visibility, issue bool
 }
@@ -44,8 +42,6 @@ func (f closureCauseForge) serve(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusServiceUnavailable)
 }
 
-// closureCauseRepo returns a checkout with a base commit and one head. A
-// non-empty template is committed on the base as its pull request template.
 func closureCauseRepo(t *testing.T, template string) (repo, baseSHA, headSHA string) {
 	t.Helper()
 	repo = t.TempDir()
@@ -65,7 +61,6 @@ func closureCauseRepo(t *testing.T, template string) (repo, baseSHA, headSHA str
 	return repo, commit("file.txt", "one\n", "base"), commit("file.txt", "one\ntwo\n", "head")
 }
 
-// closureCauseArtifacts is an artifact store whose every blob is unreadable.
 type closureCauseArtifacts struct{ ArtifactStore }
 
 func (closureCauseArtifacts) Open(domain.Digest) (io.ReadCloser, error) {
@@ -97,34 +92,20 @@ func closureCauseBudget() inference.Budget {
 	}
 }
 
-// TestProposeClosureRecordsFallbackCause proves every closure fallback under
-// the human gate records its fixed cause in the checkpoint, end to end through
-// the real author-input builder, inference client, and admission: the cause
-// names the failed step or fallback code and never copies the underlying
-// error. Under the default policy the same failures cannot arise, because the
-// site is never asked: the proposal is a resolving policy_default with no
-// cause, no request reaches the driver, and no provider dispatch is claimed,
-// even with no inference client (#3023).
 func TestProposeClosureRecordsFallbackCause(t *testing.T) {
 	t.Parallel()
 	oversized := strings.Repeat("x", 64<<10+1)
 	for _, tc := range []struct {
-		label    string
-		forge    closureCauseForge
-		template string
-		// noSite composes the client without the propose site; noClient
-		// leaves the workflow with no inference client at all.
-		noSite, noClient bool
-		script           *inferencefake.Script
-		noProject        bool
-		// unknownHead publishes a head the checkout lacks; instructions
-		// names an instruction snapshot the artifact store can't open.
+		label                     string
+		forge                     closureCauseForge
+		template                  string
+		noSite, noClient          bool
+		script                    *inferencefake.Script
+		noProject                 bool
 		unknownHead, instructions bool
-		// defaultPolicy leaves gates.source_issue_closure unset; every other
-		// row turns the human gate on so the site is asked.
-		defaultPolicy bool
-		origin        domain.ClosureFlagOrigin
-		reason        string
+		defaultPolicy             bool
+		origin                    domain.ClosureFlagOrigin
+		reason                    string
 	}{
 		{
 			label: "no inference client", noClient: true,
@@ -147,7 +128,6 @@ func TestProposeClosureRecordsFallbackCause(t *testing.T) {
 			origin: domain.ClosureFlagOriginDaemonFallback, reason: "resolve author input failed: render candidate diff",
 		},
 		{
-			// The Wave 8 fixture pass: a source issue the publisher cannot read.
 			label: "source issue text read fails", forge: closureCauseForge{visibility: true},
 			origin: domain.ClosureFlagOriginDaemonFallback, reason: "resolve author input failed: read source issue text",
 		},
@@ -159,7 +139,6 @@ func TestProposeClosureRecordsFallbackCause(t *testing.T) {
 			}).Error(),
 		},
 		{
-			// An unscoped call is the client's error with no fallback result.
 			label: "call fails", forge: closureCauseForge{visibility: true, issue: true}, noProject: true,
 			origin: domain.ClosureFlagOriginDaemonFallback, reason: "propose call failed",
 		},
@@ -190,12 +169,10 @@ func TestProposeClosureRecordsFallbackCause(t *testing.T) {
 			origin: domain.ClosureFlagOriginPolicyDefault,
 		},
 		{
-			// The forge refuses every read, so an asked site would fall back.
 			label: "default policy builds no author input", defaultPolicy: true,
 			origin: domain.ClosureFlagOriginPolicyDefault,
 		},
 		{
-			// A site that would say no is never asked.
 			label: "default policy ignores the site", defaultPolicy: true,
 			forge:  closureCauseForge{visibility: true, issue: true},
 			script: &inferencefake.Script{Response: inference.Response{Output: []byte(`{"resolves":false}`), ComputeUnits: 1}},
@@ -278,8 +255,6 @@ func TestProposeClosureRecordsFallbackCause(t *testing.T) {
 	}
 }
 
-// assertClosureProposalResolves fails unless the stored proposal instance
-// resolves, so the publisher would write Closes once a policy approval binds.
 func assertClosureProposalResolves(t *testing.T, s *store.Store, instanceID domain.ProposalInstanceID) {
 	t.Helper()
 	if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -296,10 +271,6 @@ func assertClosureProposalResolves(t *testing.T, s *store.Store, instanceID doma
 	}
 }
 
-// TestProposeClosureRetriesSourceIssueCheckpointFault proves a store fault on
-// the shared source-issue checkpoint propagates for retry, as it does in
-// authoring, instead of fixing a permanent daemon_fallback. Only the human gate
-// builds the author input, so only it can meet the fault.
 func TestProposeClosureRetriesSourceIssueCheckpointFault(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -319,7 +290,6 @@ func TestProposeClosureRetriesSourceIssueCheckpointFault(t *testing.T) {
 		RunID: policy.RunID, ProjectID: closureStoreProject, PublicationID: "pub-1", HeadSHA: headSHA,
 		Publication: ProductionPublication{Recipe: clientPublicationRecipeV2},
 	}
-	// A row of the wrong kind under the source-issue checkpoint's key.
 	sourceKey := "production-source-issue/" + string(task.RunID) + "/" + headSHA + "/" + baseSHA
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		_, _, err := tx.RecordInbox(ctx, sourceKey, "not_a_source_issue_checkpoint", []byte(`{}`))
@@ -340,9 +310,6 @@ func TestProposeClosureRetriesSourceIssueCheckpointFault(t *testing.T) {
 	}
 }
 
-// TestClosureCauseBackstops pins the two causes the builder and the inference
-// client never produce today: an untagged input failure and a fallback that
-// names neither a refusal nor a code.
 func TestClosureCauseBackstops(t *testing.T) {
 	t.Parallel()
 	if got := closureInputFailureCause(errors.New("untagged")); got != "resolve author input failed" {

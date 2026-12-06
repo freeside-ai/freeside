@@ -10,12 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// TestTransportCarriesHostileHandoffCleanly is acceptance 5 end to
-// end: a workspace with a hostile .git travels export → hostile
-// importer → transport push, and nothing of the workspace's git state
-// reaches the pushed history. The fetched checkout is also the proof
-// that FetchBase's no-worktree shape satisfies the importer's
-// local-checkout contract unchanged.
 func TestTransportCarriesHostileHandoffCleanly(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -24,8 +18,6 @@ func TestTransportCarriesHostileHandoffCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The agent workspace: one real change plus a poisoned .git the
-	// exporter records as inert entries.
 	ws := t.TempDir()
 	for path, content := range map[string]string{
 		"a.txt":                 "two\n",
@@ -70,12 +62,10 @@ func TestTransportCarriesHostileHandoffCleanly(t *testing.T) {
 		t.Error("push reported Created=false")
 	}
 
-	// The remote history is exactly base + the daemon-authored commit.
 	wantHistory := res.CommitSHA + "\n" + remote.baseSHA
 	if got := gitOut(t, remote.bare, "rev-list", "refs/heads/"+branch); got != wantHistory {
 		t.Errorf("remote history:\n%s\nwant exactly:\n%s", got, wantHistory)
 	}
-	// The change arrived as content; the hostile git state did not.
 	if got := gitOut(t, remote.bare, "show", res.CommitSHA+":a.txt"); got != "two" {
 		t.Errorf("pushed a.txt = %q", got)
 	}
@@ -91,13 +81,6 @@ func TestTransportCarriesHostileHandoffCleanly(t *testing.T) {
 	}
 }
 
-// The workspace-seed shape, and the reason it is a separate method. Ward
-// seeds a writer's workspace from this directory and its in-VM observer
-// compares the raw worktree with HEAD, so the repository-only shape above is
-// dirty (every tracked path missing) and the run is refused before any writer
-// starts. This pins the three properties that observer checks: the tracked
-// files exist with their committed bytes, nothing differs from HEAD, and HEAD
-// is still detached at the exact base.
 func TestFetchBaseWorktreeMaterializesTheCommittedTree(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -126,10 +109,6 @@ func TestFetchBaseWorktreeMaterializesTheCommittedTree(t *testing.T) {
 	}
 }
 
-// The import lane keeps the repository-only shape: it applies an export over
-// the checkout, so files nobody put there would be inherited into the
-// candidate commit. Pinning both shapes is what keeps the two lanes from
-// silently collapsing into one.
 func TestFetchBaseLeavesTheWorktreeUnmaterialized(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)

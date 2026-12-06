@@ -17,8 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// questionItemsForRun counts the agent_question items bound to a run, so a
-// replayed pass is proven to converge on one item rather than create more.
 func (f specificationFixture) questionItemsForRun(t *testing.T, runID domain.RunID) []domain.AttentionItem {
 	t.Helper()
 	var items []domain.AttentionItem
@@ -53,8 +51,6 @@ func (f specificationFixture) pendingSpecificationIntents(t *testing.T) []store.
 	return pending
 }
 
-// answerQuestion submits answer_and_retry on the open question item with the
-// given message and returns the command id.
 func (f specificationFixture) answerQuestion(t *testing.T, itemID domain.ItemID, commandID, answer string) {
 	t.Helper()
 	snapshot, err := f.signet.GetAttentionItem(t.Context(), itemID)
@@ -122,9 +118,6 @@ func TestSpecificationNeedsDecisionCreatesOneQuestionUnderEitherGate(t *testing.
 				t.Fatalf("pending specification intents = %d, want none", len(pending))
 			}
 
-			// A replayed pass, including one after a restart, converges on the
-			// same item and terminal without a second item or an implementation
-			// start.
 			_, before := f.item(t, item.ID)
 			replay := func(reopened specificationFixture) {
 				t.Helper()
@@ -252,11 +245,6 @@ func TestSpecificationNeedsDecisionAnswerReinvokesSpecifierWithHumanFeedback(t *
 	}
 }
 
-// TestSpecificationAcceptsAnAddressalOfTheAnswer pins #3021: the prompt shows
-// an operator's answer as a human_feedback block carrying the Answer and Retry
-// command id and tells the specifier to name that id in its addressals, so a
-// specification that does so is accepted rather than refused as
-// invalid_output.
 func TestSpecificationAcceptsAnAddressalOfTheAnswer(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 4)
@@ -372,10 +360,6 @@ func TestSpecificationNeedsDecisionStopResolvesWithoutEnqueueing(t *testing.T) {
 	}
 }
 
-// TestSpecifierFixtureDistinguishesAssumptionFromOwnerDecision is the
-// prompt-contract fixture: a repository-practice detail is a bounded
-// assumption inside a returned specification, while a product question
-// comes back as needs_decision and stops the run on a question item.
 func TestSpecifierFixtureDistinguishesAssumptionFromOwnerDecision(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -440,11 +424,6 @@ func (f specificationFixture) assertArtifactAbsent(t *testing.T, id domain.Artif
 	}
 }
 
-// sketchDecisionsFixture is the first-turn clarification a sketch produces: one
-// question each for the task's outcome, scope, and non-goals, every one with a
-// recommendation. It stands in for a source that leaves those three unresolved,
-// which is what makes the round a sketch round; the scripted fake never reads
-// the source body.
 func sketchDecisionsFixture() []domain.Decision {
 	return []domain.Decision{
 		{
@@ -477,23 +456,6 @@ func sketchDecisionsFixture() []domain.Decision {
 	}
 }
 
-// TestSpecificationSketchRoundAsksThenSpecifiesUnderBudgetOfTwo pins the sketch
-// clarification round (#1329): a first-turn decisions result asks about the
-// task's outcome, scope, and non-goals before any specification, the operator's
-// answer returns as human_feedback, and the answered retry produces the
-// specification and its approval item under a budget that allows no research.
-//
-// Iteration budget: the first-turn question is iteration 1 and the answered
-// retry is iteration 2, so a budget of 2 covers the whole round without an
-// iterations-exhausted failure. TestSpecificationNeedsDecisionAtIterationLimitRecordsFailure
-// pins the opposite end, where a budget of 1 records that failure instead of
-// asking; neither the engine's iteration counting nor specification.go changes.
-//
-// This test scripts the fake's second output directly, so it cannot observe
-// what makes the retry proceed rather than re-ask: that the specifier's
-// first-turn/resume rule fires only with no answering human_feedback. That
-// prompt-driven exit is pinned by the "with no answering `human_feedback`"
-// required phrase in exec/claude's TestPhase1ASummaryPromptContracts.
 func TestSpecificationSketchRoundAsksThenSpecifiesUnderBudgetOfTwo(t *testing.T) {
 	t.Parallel()
 	t.Run("answer_and_retry", func(t *testing.T) {
@@ -525,8 +487,6 @@ func TestSpecificationSketchRoundAsksThenSpecifiesUnderBudgetOfTwo(t *testing.T)
 		f.submit(t)
 		engine := f.newEngine(t, capturing)
 
-		// First turn: the sketch produces exactly one clarification item, and no
-		// specification artifact or approval item exists before the answer.
 		if result, err := engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 1 {
 			t.Fatalf("first reconcile = %+v, %v", result, err)
 		}
@@ -537,7 +497,6 @@ func TestSpecificationSketchRoundAsksThenSpecifiesUnderBudgetOfTwo(t *testing.T)
 		f.assertItemAbsent(t, approvalID)
 		f.assertArtifactAbsent(t, "spec-implementation-run-2")
 
-		// The operator's answer returns as human_feedback on the second turn.
 		questionID := domain.ItemID("question-" + string(firstID))
 		questionItem, _ := f.item(t, questionID)
 		const answer = "Ship the importer, daemon only, no new API field."
@@ -568,9 +527,6 @@ func TestSpecificationSketchRoundAsksThenSpecifiesUnderBudgetOfTwo(t *testing.T)
 			role: "human_feedback", digest: answerArtifact.Digest, body: string(answerBody),
 		}})
 
-		// The answered retry yields the specification and opens its approval
-		// item; the spec-approval gate holds implementation, and no
-		// iterations-exhausted failure is recorded for either invocation.
 		item, _ := f.item(t, approvalID)
 		if item.Type != domain.AttentionSpecApproval || item.Status != domain.StatusOpen {
 			t.Fatalf("approval item = %#v, want an open spec_approval", item)
@@ -630,8 +586,6 @@ func TestSpecificationSketchRoundAsksThenSpecifiesUnderBudgetOfTwo(t *testing.T)
 	})
 }
 
-// taskName reads the specification run's task name, so a test can prove the
-// rename that used to trip answer replay (#1556) really happened.
 func (f specificationFixture) taskName(t *testing.T) domain.DisplayName {
 	t.Helper()
 	var name domain.DisplayName
@@ -649,9 +603,6 @@ func (f specificationFixture) taskName(t *testing.T) domain.DisplayName {
 	return name
 }
 
-// assertAnswerReplayConverges runs the passes a daemon repeats after a
-// consumed answer: none may fail, since a reconcile error is a durable stop,
-// and none may create anything.
 func assertAnswerReplayConverges(t *testing.T, engine *Engine, step string) {
 	t.Helper()
 	for pass := 1; pass <= 2; pass++ {
@@ -664,8 +615,6 @@ func assertAnswerReplayConverges(t *testing.T, engine *Engine, step string) {
 	}
 }
 
-// answerRounds scripts one decisions turn per answer, answers each, and ends
-// on the scripted specification, running the field sequence of #1556.
 func answerRounds(t *testing.T, f specificationFixture, engine *Engine, answers int) {
 	t.Helper()
 	if result, err := engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 1 {
@@ -683,10 +632,6 @@ func answerRounds(t *testing.T, f specificationFixture, engine *Engine, answers 
 	}
 }
 
-// TestSpecificationAnswerReplaySurvivesTaskRename pins #1556: once a
-// specification renames the task, every later pass still recognizes the
-// consumed answers instead of rejecting them with ErrParentKeyMismatch,
-// which escaped Reconcile as a durable stop.
 func TestSpecificationAnswerReplaySurvivesTaskRename(t *testing.T) {
 	t.Parallel()
 	const title = "Import the sketch"
@@ -749,10 +694,6 @@ func TestSpecificationAnswerReplaySurvivesTaskRename(t *testing.T) {
 	}
 }
 
-// TestSpecificationAnswerReplaySurvivesApprovalRevision carries a consumed
-// answer through request_changes, a revised specification, and approval
-// (#1556), replaying reconcile after each step; the approval renames the task
-// again from the approved heading.
 func TestSpecificationAnswerReplaySurvivesApprovalRevision(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 4)
@@ -817,11 +758,6 @@ func TestSpecificationAnswerReplaySurvivesApprovalRevision(t *testing.T) {
 	}
 }
 
-// TestSpecificationRevisionCardOmitsAnAddressalOfAnEarlierAnswer pins #3021's
-// revision case: a revision run keeps the earlier answer as human_feedback, so
-// the specifier may address it beside the Request Changes comment. The
-// specification is accepted, and the revision card claims only the Request
-// Changes response, since the card pairs each claim with a comment it shows.
 func TestSpecificationRevisionCardOmitsAnAddressalOfAnEarlierAnswer(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 4)

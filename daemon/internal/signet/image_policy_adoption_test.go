@@ -23,10 +23,6 @@ var (
 	adoptionRecipe = domain.Digest("sha256:" + strings.Repeat("d", 64))
 )
 
-// adoptionFixture seeds one image_policy_adoption card the way the upkeep
-// job raises it: a project, an admitted image, a policy-class refusal
-// measured from that image at the observed tip, and the card admitted under
-// the refusal's key with its item opened in the same transaction.
 type adoptionFixture struct {
 	fixture
 	service  *signet.Service
@@ -134,8 +130,6 @@ func (f adoptionFixture) submit(action domain.Action) error {
 	return err
 }
 
-// adoptions reads the card's recorded adoption and the repository's
-// effective recipe set.
 func (f adoptionFixture) adoptions(t *testing.T) (bool, map[domain.Digest]bool) {
 	t.Helper()
 	ctx := context.Background()
@@ -156,10 +150,6 @@ func (f adoptionFixture) adoptions(t *testing.T) (bool, map[domain.Digest]bool) 
 	return found, recipes
 }
 
-// TestOpenImagePolicyAdoptionItemOpensTheCard pins the item the opener
-// writes: a planned-gate effect_proposal on the card's batch with fixed
-// daemon text and the three decisions a card takes, and a repeat call
-// returns it rather than opening a second.
 func TestOpenImagePolicyAdoptionItemOpensTheCard(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
@@ -189,9 +179,6 @@ func TestOpenImagePolicyAdoptionItemOpensTheCard(t *testing.T) {
 	}
 }
 
-// TestEffectProposalFactsServeTheAdoptionArm proves the facts read serves
-// the card's project repository, exact digest, and hosts on the adoption arm,
-// with every other arm null.
 func TestEffectProposalFactsServeTheAdoptionArm(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
@@ -232,9 +219,6 @@ func TestEffectProposalFactsServeTheAdoptionArm(t *testing.T) {
 	}
 }
 
-// TestApprovingAnAdoptionCardRecordsTheAdoption proves approve records the
-// adoption in the accepting transaction, widens the repository's effective
-// recipe set to the card's digest, and wakes upkeep once after commit.
 func TestApprovingAnAdoptionCardRecordsTheAdoption(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
@@ -253,8 +237,6 @@ func TestApprovingAnAdoptionCardRecordsTheAdoption(t *testing.T) {
 	}
 }
 
-// TestDecliningAnAdoptionCardRecordsNothing proves decline ends the card
-// with no adoption and no upkeep wake.
 func TestDecliningAnAdoptionCardRecordsNothing(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
@@ -269,10 +251,6 @@ func TestDecliningAnAdoptionCardRecordsNothing(t *testing.T) {
 	}
 }
 
-// TestApprovingAStaleAdoptionCardRecordsNothing proves approve refuses a
-// card whose refusal no longer describes the repository, because the tip
-// moved or the admitted image changed: the whole decision rolls back, so the
-// card stays open, nothing is adopted, and upkeep is not woken.
 func TestApprovingAStaleAdoptionCardRecordsNothing(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

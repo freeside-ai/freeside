@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// fixtureGit runs git the way a fixture helper should: from Scrubbed, with
-// its own pins appended.
 func fixtureGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: test fixture running git over test-owned repos with test-chosen arguments
@@ -40,9 +38,6 @@ func TestScrubbedDropsOnlyGitEntries(t *testing.T) {
 }
 
 func TestScrubbedIgnoresAmbientGitState(t *testing.T) {
-	// The hostile state names the decoy before the first command runs, so a
-	// helper that loses its scrub writes there and never to a repository the
-	// caller's own environment names.
 	decoy := t.TempDir()
 	decoyGit := filepath.Join(decoy, ".git")
 	t.Setenv("GIT_DIR", decoyGit)

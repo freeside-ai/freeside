@@ -16,11 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestPinnedClaudeUsageDriverLive runs the production agent line,
-// driver and all, against the pinned CLI with only synthetic input and an
-// in-container mock API. It is the fixture run that shows the usage read
-// adds no request beyond the turn. Register its single container with the
-// caller's held rig; never acquire a second rig.
 func TestPinnedClaudeUsageDriverLive(t *testing.T) {
 	if os.Getenv("FREESIDE_USAGE_DRIVER_LIVE") != "1" {
 		t.Skip("set FREESIDE_USAGE_DRIVER_LIVE=1, FREESIDE_PROMPT_IMAGE, FREESIDE_RIG_ACQUISITION and FREESIDE_STATE_DIR; requires a held rig and a cached image at the pinned Claude version")
@@ -36,9 +31,6 @@ func TestPinnedClaudeUsageDriverLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// From the privilege drop to the transcript redirect: the driver, the
-	// CLI, and every flag production passes it. The probe supplies the
-	// environment the root shell would, with an API key in place of the token.
 	_, command, ok := strings.Cut(hs.Agent.Command[2], "setpriv --reuid=")
 	if !ok {
 		t.Fatal("production privilege drop missing")
@@ -69,13 +61,6 @@ func TestPinnedClaudeUsageDriverLive(t *testing.T) {
 	t.Log(strings.TrimSpace(string(output)))
 }
 
-// TestLiveClaudeWriterUsage makes one provider-backed writer turn, the
-// conformance launch, under an enrolled setup token against the
-// pinned agent image, and reads the usage capture from its exported
-// transcript as the stage pipeline does. A refresh or any other auth-store
-// write would change the credential volume's tree, so the tree digest is
-// compared across the turn. Run only with the owner's consent: the turn
-// spends real subscription usage.
 func TestLiveClaudeWriterUsage(t *testing.T) {
 	if os.Getenv("FREESIDE_CLAUDE_USAGE_LIVE") != "1" {
 		t.Skip("set FREESIDE_CLAUDE_USAGE_LIVE=1, FREESIDE_WARD_CLAUDE_AGENT_IMAGE, FREESIDE_WARD_EXPORTER_IMAGE, and CLAUDE_CODE_OAUTH_TOKEN; spends one real writer turn; see daemon/README.md")
@@ -112,7 +97,6 @@ func TestLiveClaudeWriterUsage(t *testing.T) {
 	if transcript == nil {
 		t.Fatal("no exported agent transcript")
 	}
-	// Report shapes and numbers only, never transcript content.
 	capture := ExtractUsageCapture(transcript, observedAt)
 	if capture == nil {
 		t.Fatalf("no usage capture; %d usage measurements", len(ExtractUsage(transcript, observedAt)))

@@ -18,14 +18,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// runTokenReadScript runs the generated token-read observer script over a
-// host directory standing in for the mounted volume. It returns the parsed
-// proof, its raw text, and the path the script copies the token to.
 func runTokenReadScript(t *testing.T, store string) (credProof, string, string) {
 	t.Helper()
 	shell := "sh"
 	if dash, err := osexec.LookPath("dash"); err == nil {
-		shell = dash // as runIntegrityScript: the image's shell is not bash
+		shell = dash
 	}
 	cfg := testConfig()
 	cfg.CredProofPath = filepath.Join(t.TempDir(), "proof.txt")
@@ -49,11 +46,6 @@ func runTokenReadScript(t *testing.T, store string) (credProof, string, string) 
 	return proof, string(raw), credTokenCopyPath(cfg)
 }
 
-// TestCredTokenReadObserverScript runs the generated script for real: the
-// copy is the token file's bytes under a private mode, the proof is the
-// integrity proof and never carries the token, an oversized file is copied
-// only far enough to be refused, and a store with no regular token file
-// leaves no copy.
 func TestCredTokenReadObserverScript(t *testing.T) {
 	t.Parallel()
 	store := func(t *testing.T, body []byte) string {
@@ -134,10 +126,6 @@ func tarOf(t *testing.T, path string, body []byte) []byte {
 	return archive.Bytes()
 }
 
-// tokenReadFixture is a fake runtime holding one credential volume whose
-// token-read observer exports the given copy under a proof attesting
-// proofDigest, with the host temporary directory pointed somewhere the test
-// can inspect.
 type tokenReadFixture struct {
 	rt    *fakeRuntime
 	tmp   string
@@ -154,7 +142,7 @@ func newTokenReadFixture(t *testing.T, copied []byte, proofDigest string) *token
 	fx.rt.credState[integrityCredentialVolume] = "store-state"
 	length := credProofTokenLengthOK
 	if proofDigest == credProofTokenAbsent {
-		length = credProofTokenAbsent // the script reports both keys absent together
+		length = credProofTokenAbsent
 	}
 	fx.rt.observerProof = integrityProofLines(proofDigest, length)
 	if copied != nil {
@@ -167,8 +155,6 @@ func newTokenReadFixture(t *testing.T, copied []byte, proofDigest string) *token
 	return fx
 }
 
-// assertNothingLeft fails when the read left a container in the runtime or
-// anything in the host temporary directory.
 func (fx *tokenReadFixture) assertNothingLeft(t *testing.T) {
 	t.Helper()
 	fx.rt.mu.Lock()
@@ -183,13 +169,10 @@ func (fx *tokenReadFixture) assertNothingLeft(t *testing.T) {
 	}
 }
 
-// assertNoToken fails when any rendering of a value carries the sentinel.
 func assertNoToken(t *testing.T, what string, value any) {
 	t.Helper()
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
 		rendered := fmt.Sprintf(verb, value)
-		// The decimal form is what a byte slice prints as where fmt cannot
-		// call the type's own formatter.
 		if strings.Contains(rendered, integritySentinelToken) ||
 			strings.Contains(rendered, fmt.Sprintf("%x", integritySentinelToken)) ||
 			strings.Contains(rendered, strings.Trim(fmt.Sprintf("%d", []byte(integritySentinelToken)), "[]")) {
@@ -198,11 +181,6 @@ func assertNoToken(t *testing.T, what string, value any) {
 	}
 }
 
-// TestReadSetupToken drives the read through the fake runtime: it returns
-// the stored token with both digests, through one networkless read-only
-// observer whose name was authorized first, and leaves no container, no
-// file, and no token in anything it hands back but the token itself.
-//
 //nolint:paralleltest // Serial: newTokenReadFixture redirects the host temp dir with t.Setenv("TMPDIR")
 func TestReadSetupToken(t *testing.T) {
 	longest := integritySentinelToken + strings.Repeat("a", MaxSetupTokenBytes-len(integritySentinelToken))
@@ -255,8 +233,6 @@ func TestReadSetupToken(t *testing.T) {
 	}
 }
 
-// TestObserveSetupTokenIntegrityExportsNoToken pins that only the token-read
-// observer brings a token out: the integrity probe's command names no copy.
 func TestObserveSetupTokenIntegrityExportsNoToken(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -270,10 +246,6 @@ func TestObserveSetupTokenIntegrityExportsNoToken(t *testing.T) {
 	}
 }
 
-// TestReadSetupTokenFailsClosed covers every read that must return no token.
-// Each also leaves no container and no file behind, and its error carries no
-// byte of the store.
-//
 //nolint:paralleltest // Serial: newTokenReadFixture redirects the host temp dir with t.Setenv("TMPDIR")
 func TestReadSetupTokenFailsClosed(t *testing.T) {
 	token := []byte(integritySentinelToken)
@@ -285,9 +257,9 @@ func TestReadSetupTokenFailsClosed(t *testing.T) {
 	tooLong := []byte(integritySentinelToken + strings.Repeat("a", MaxSetupTokenBytes+1-len(integritySentinelToken)))
 	tooLongLine := append(bytes.Clone(tooLong), '\n')
 	cases := map[string]struct {
-		copied      []byte // nil: the observer leaves no copy
+		copied      []byte
 		proofDigest string
-		absent      bool // want ErrCredentialStoreAbsent
+		absent      bool
 	}{
 		"no token file in the volume":   {nil, credProofTokenAbsent, true},
 		"a copy the proof never names":  {nil, hexSHA256(token), false},
@@ -330,8 +302,6 @@ func TestReadSetupTokenFailsClosed(t *testing.T) {
 			t.Fatalf("missing volume = %v after %d runtime calls, want absent after the volume list", err, f.callCount())
 		}
 	})
-	// #2309: auth adopt's log is where a dropped exporter digest shows, so
-	// the create failure names the image the observer was created from.
 	t.Run("a failed observer create names the image", func(t *testing.T) {
 		fx := newTokenReadFixture(t, []byte(integritySentinelToken), hexSHA256([]byte(integritySentinelToken)))
 		fx.rt.onCreateContainer = func(ContainerSpec) error { return errors.New("container create: exit status 1") }
@@ -353,7 +323,6 @@ func TestReadSetupTokenFailsClosed(t *testing.T) {
 	})
 }
 
-// exportSeam wraps the fake so a test sees the context an export runs under.
 type exportSeam struct {
 	*fakeRuntime
 	export func(ctx context.Context, id string, dest io.Writer, limit int64) error
@@ -363,8 +332,6 @@ func (s exportSeam) ExportRootFS(ctx context.Context, id string, dest io.Writer,
 	return s.export(ctx, id, dest, limit)
 }
 
-// archiveDir returns the one directory the read made under the host
-// temporary directory, after checking it and the archive in it are private.
 func (fx *tokenReadFixture) archiveDir(t *testing.T) string {
 	t.Helper()
 	entries, err := os.ReadDir(fx.tmp)
@@ -381,11 +348,6 @@ func (fx *tokenReadFixture) archiveDir(t *testing.T) string {
 	return dir
 }
 
-// TestReadSetupTokenFinishesItsExportWhenCancelled cancels the read while
-// the runtime is exporting. A killed export leaves the runtime's own archive
-// of the token behind, so the export runs on under its own bound; the read
-// then fails, and the daemon's archive and the observer are both gone.
-//
 //nolint:paralleltest // Serial: newTokenReadFixture redirects the host temp dir with t.Setenv("TMPDIR")
 func TestReadSetupTokenFinishesItsExportWhenCancelled(t *testing.T) {
 	token := []byte(integritySentinelToken)
@@ -405,7 +367,6 @@ func TestReadSetupTokenFinishesItsExportWhenCancelled(t *testing.T) {
 			if err := fx.rt.ExportRootFS(exportCtx, id, dest, limit); err != nil {
 				return err
 			}
-			// The token is on the host disk when the export returns.
 			archive, err := os.ReadFile(filepath.Join(fx.archiveDir(t), "observer.tar"))
 			exported = err == nil && bytes.Contains(archive, token)
 			return nil
@@ -422,9 +383,6 @@ func TestReadSetupTokenFinishesItsExportWhenCancelled(t *testing.T) {
 	fx.assertNothingLeft(t)
 }
 
-// A wedged export is cut off at its own bound, not held open by a caller
-// that never cancels.
-//
 //nolint:paralleltest // Serial: newTokenReadFixture redirects the host temp dir with t.Setenv("TMPDIR")
 func TestReadSetupTokenBoundsAWedgedExport(t *testing.T) {
 	token := []byte(integritySentinelToken)
@@ -445,10 +403,6 @@ func TestReadSetupTokenBoundsAWedgedExport(t *testing.T) {
 	fx.assertNothingLeft(t)
 }
 
-// A token that was read is still not returned when the read cannot finish
-// cleanly: the archive that held it could not be removed, the observer could
-// not be deleted, or its absence could not be shown.
-//
 //nolint:paralleltest // Serial: newTokenReadFixture redirects the host temp dir with t.Setenv("TMPDIR")
 func TestReadSetupTokenDropsTheTokenWhenItCannotCleanUp(t *testing.T) {
 	token := []byte(integritySentinelToken)
@@ -515,8 +469,6 @@ func TestReadSetupTokenDropsTheTokenWhenItCannotCleanUp(t *testing.T) {
 	})
 }
 
-// Every registered observer is valid, and the zero value starts nothing.
-//
 //nolint:paralleltest // Serial: newTokenReadFixture redirects the host temp dir with t.Setenv("TMPDIR")
 func TestCredObserversAreRegistered(t *testing.T) {
 	for _, observer := range allCredObservers {
@@ -536,8 +488,6 @@ func TestCredObserversAreRegistered(t *testing.T) {
 	fx.assertNothingLeft(t)
 }
 
-// A setup token renders as its placeholder under every verb; Reveal is the
-// one way to its bytes, and it hands out a copy.
 func TestSetupTokenRevealIsTheOnlyWayOut(t *testing.T) {
 	t.Parallel()
 	token, err := NewSetupToken([]byte(integritySentinelToken))

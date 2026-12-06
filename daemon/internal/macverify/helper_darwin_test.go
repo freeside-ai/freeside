@@ -15,9 +15,6 @@ import (
 	"testing"
 )
 
-// TestHelperRefusesDirectoryRootDoesNotOwn runs the real helper from a
-// directory the test user owns, as a hard link outside the executor root
-// would be, and checks it refuses before reading any slot list.
 func TestHelperRefusesDirectoryRootDoesNotOwn(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -43,17 +40,11 @@ func TestUIDOwnsProcess(t *testing.T) {
 	if live, err := uidOwnsProcess(os.Getuid()); err != nil || !live {
 		t.Fatalf("uidOwnsProcess(own uid) = %v, %v; want true", live, err)
 	}
-	// No account on a test host has this uid.
 	if live, err := uidOwnsProcess(424242); err != nil || live {
 		t.Fatalf("uidOwnsProcess(unused uid) = %v, %v; want false", live, err)
 	}
 }
 
-// TestHelperEmptiesUserDirKeepingOnlyAllowedProtectedEntries runs slot-run's
-// empty_user_dir on a directory built to look like a slot's temporary
-// directory after a job (#3009). Read-only parents stand in for the
-// protection that keeps root from removing an entry, so each case controls
-// what survives the rm; the gate is what the function then accepts.
 func TestHelperEmptiesUserDirKeepingOnlyAllowedProtectedEntries(t *testing.T) {
 	t.Parallel()
 	script := string(helperScript)
@@ -62,10 +53,6 @@ func TestHelperEmptiesUserDirKeepingOnlyAllowedProtectedEntries(t *testing.T) {
 		t.Fatal("slot-run.sh has no listing through empty_user_dir block")
 	}
 	functions := script[start:end]
-	// The functions run inside prepare and cleanup, and sh has no local
-	// variables, so every variable the rest of the script assigns gets a
-	// sentinel the call must leave alone. prepare once read its Swift cache
-	// entry from a slot's directory after a collision on entry.
 	assigned := regexp.MustCompile(`(?m)^\s*(?:for\s+)?([a-z_][a-z0-9_]*)(?:=|\s+in\s)`)
 	var globals []string
 	for _, m := range assigned.FindAllStringSubmatch(script[:start]+script[end:], -1) {
@@ -84,12 +71,8 @@ func TestHelperEmptiesUserDirKeepingOnlyAllowedProtectedEntries(t *testing.T) {
 
 	type layout struct {
 		dirs, files, symlinks []string
-		// readOnly are made 0500 after the layout is built, so rm cannot
-		// remove what they hold.
-		readOnly []string
-		// sealed are made 0000, so, like the host's TemporaryItems, they can
-		// be neither listed nor emptied.
-		sealed []string
+		readOnly              []string
+		sealed                []string
 	}
 	protected := layout{
 		dirs:     []string{"com.apple.trustd", "com.apple.trustd/TemporaryItems", "com.apple.MTLCompilerService", "TemporaryItems"},
@@ -106,11 +89,8 @@ func TestHelperEmptiesUserDirKeepingOnlyAllowedProtectedEntries(t *testing.T) {
 		return l
 	}
 	for name, tc := range map[string]struct {
-		layout layout
-		// cache runs the reset as for the slot's cache directory, not its
-		// temporary one.
-		cache bool
-		// left is what a passing case leaves, sorted.
+		layout  layout
+		cache   bool
 		left    []string
 		refusal string
 	}{
@@ -122,8 +102,6 @@ func TestHelperEmptiesUserDirKeepingOnlyAllowedProtectedEntries(t *testing.T) {
 			layout: protected, left: []string{"TemporaryItems", "com.apple.MTLCompilerService", "com.apple.trustd"},
 		},
 		"no protected entries": {layout: layout{}},
-		// A SwiftPM atomic write can leave an entry here that no one can
-		// remove; the owner accepted it (#3009), so the slot stays usable.
 		"an entry left in the top-level TemporaryItems": {
 			layout: with(protected, func(l *layout) {
 				l.dirs = append(l.dirs, "TemporaryItems/NSIRD_swift-build_left")
@@ -203,7 +181,6 @@ func TestHelperEmptiesUserDirKeepingOnlyAllowedProtectedEntries(t *testing.T) {
 				})
 			})
 
-			// sudo is stubbed: the slot's chflags has nothing to clear here.
 			body := "set -eu\nIFS='\n'\nslot=fvslot1\nsudo() { :; }\n" +
 				"refuse() { printf 'slot-run: %s\\n' \"$*\" >&2; exit 120; }\n" + functions + keep.String() +
 				"\nempty_user_dir \"$1\" \"$2\"\n" + check.String()

@@ -15,10 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestBootstrapProjectsUsagePoolsFromTheStore drives the usage projection
-// through a real store: a pool before its first record carries version 0 and
-// its default collector, the record's write raises the revision the heartbeat
-// reads and stamps the record with it, and the routing policy rides beside it.
 func TestBootstrapProjectsUsagePoolsFromTheStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -118,11 +114,6 @@ func TestBootstrapProjectsUsagePoolsFromTheStore(t *testing.T) {
 	}
 }
 
-// TestBootstrapExhaustedMarksHoldBetweenRevisions reads one revision on both
-// sides of a reset. A window holds an older refusal resetting at T2 and a newer
-// exhausted reading resetting at T1 < T2. Passing T1 writes nothing, so the
-// projected marks must not change: both stay, and the client lapses each by
-// its own resets_at.
 func TestBootstrapExhaustedMarksHoldBetweenRevisions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -194,10 +185,6 @@ func TestBootstrapExhaustedMarksHoldBetweenRevisions(t *testing.T) {
 	}
 }
 
-// TestHeartbeatRevisionCoversPoolAndEnrollmentWrites: a pool limit change and
-// a new enrollment each change what usage_pools carries, so each raises the
-// heartbeat revision, and the bootstrap at that revision shows the change. A
-// client holding the earlier revision therefore refreshes (plan §5.14).
 func TestHeartbeatRevisionCoversPoolAndEnrollmentWrites(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -220,7 +207,6 @@ func TestHeartbeatRevisionCoversPoolAndEnrollmentWrites(t *testing.T) {
 		}
 		return state.Revision
 	}
-	// poolA reads pool-a from a bootstrap taken at the heartbeat's revision.
 	poolA := func(want int64) signet.UsagePoolUsage {
 		t.Helper()
 		bootstrap, err := service.Bootstrap(ctx)
@@ -284,9 +270,6 @@ func TestHeartbeatRevisionCoversPoolAndEnrollmentWrites(t *testing.T) {
 	}
 }
 
-// seedUsageEnrollment records an identity on pool-a with one enrollment at its
-// first generation, and a declared pool-idle no identity meters; it returns
-// the generation a reading must name.
 func seedUsageEnrollment(t *testing.T, st *store.Store, at time.Time) int {
 	t.Helper()
 	ctx := context.Background()

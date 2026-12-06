@@ -29,16 +29,12 @@ const (
 	verificationBlocked    = "Verification or current policy findings blocked production publication."
 )
 
-// rebuildLeftPackage is the base's one locked package. Its integrity value has
-// the shape of a sha512 pin; the gate reads the shape and fetches nothing.
 var rebuildLeftPackage = `"node_modules/left":{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz","integrity":"sha512-` +
 	strings.Repeat("A", 86) + `=="}`
 
 var rebuildBasePackageLock = `{"name":"fixture","lockfileVersion":3,"packages":{` +
 	`"":{"name":"fixture","dependencies":{"left":"^1.0.0"}},` + rebuildLeftPackage + `}}` + "\n"
 
-// rebuildHeadPackageLock is the candidate's lockfile: the base's, plus one
-// package resolved from host.
 func rebuildHeadPackageLock(host string) string {
 	return `{"name":"fixture","lockfileVersion":3,"packages":{` +
 		`"":{"name":"fixture","dependencies":{"left":"^1.0.0","right":"^2.0.0"}},` +
@@ -47,27 +43,17 @@ func rebuildHeadPackageLock(host string) string {
 		strings.Repeat("B", 86) + `=="}}}` + "\n"
 }
 
-// rebuildCandidate is a candidate that adds one dependency from host.
 func rebuildCandidate(host string) map[string]string {
 	return map[string]string{
 		"package.json": rebuildHeadPackageJSON, "package-lock.json": rebuildHeadPackageLock(host),
 	}
 }
 
-// recordingImageBuilder stands in for the project-image builder: it records
-// an image for the requested commit as the real one does, from the manifests
-// that commit holds in the checkout it was handed. A source that does not
-// hold the commit fails the build.
 type recordingImageBuilder struct {
-	p        *productionPublicationHarness
-	requests []projectimage.Request
-	// fail, while set, is returned in place of a build.
-	fail error
-	// stall makes a build last until its context ends, as a proof running a
-	// candidate's hanging test would.
-	stall bool
-	// afterRecord, when set, replaces a successful build's return: the image
-	// is recorded and the process is lost before the engine hears of it.
+	p           *productionPublicationHarness
+	requests    []projectimage.Request
+	fail        error
+	stall       bool
 	afterRecord error
 }
 
@@ -115,10 +101,6 @@ func (b *recordingImageBuilder) Build(
 	return image, nil
 }
 
-// newProjectImageRebuildHarness is a run whose candidate carries files over a
-// base with real npm manifests, under a policy that declares registrySet
-// (none when empty). The engine can rebuild unless the returned builder is
-// detached with p.rebuild = nil.
 func newProjectImageRebuildHarness(
 	t *testing.T, files map[string]string, registrySet string,
 ) (*productionPublicationHarness, *recordingImageBuilder) {
@@ -147,7 +129,6 @@ func newProjectImageRebuildHarness(
 	return p, builder
 }
 
-// recordedImages lists the repository's project-image records.
 func (p *productionPublicationHarness) recordedImages(t *testing.T) []domain.ProjectImage {
 	t.Helper()
 	var images []domain.ProjectImage
@@ -161,8 +142,6 @@ func (p *productionPublicationHarness) recordedImages(t *testing.T) []domain.Pro
 	return images
 }
 
-// verificationCheckpointImage is the image the first cycle's verification
-// checkpoint names.
 func (p *productionPublicationHarness) verificationCheckpointImage(t *testing.T) domain.Digest {
 	t.Helper()
 	var payload []byte
@@ -182,8 +161,6 @@ func (p *productionPublicationHarness) verificationCheckpointImage(t *testing.T)
 	return checkpoint.ProjectImage
 }
 
-// blockedEvidenceText returns the blocked item and the text of its one
-// evidence artifact.
 func (p *productionPublicationHarness) blockedEvidenceText(
 	t *testing.T, itemID domain.ItemID,
 ) (domain.AttentionItem, string) {
@@ -207,9 +184,6 @@ func (p *productionPublicationHarness) blockedEvidenceText(
 	return blocked.Item, string(text)
 }
 
-// A dependency change inside the declared registry set is rebuilt from the
-// daemon's own checkout at the verified commit, verified in the rebuilt image,
-// and published with no item for a person.
 func TestProductionPublicationRebuildsProjectImageForDeclaredDependencyChange(t *testing.T) {
 	t.Parallel()
 	p, builder := newProjectImageRebuildHarness(t, rebuildCandidate("registry.npmjs.org"), rebuildDeclaredSet)
@@ -234,8 +208,6 @@ func TestProductionPublicationRebuildsProjectImageForDeclaredDependencyChange(t 
 		t.Fatalf("recorded images = %#v, want the admitted one and one built at the head", images)
 	}
 	rebuilt := images[1]
-	// The admitted image served only to read the recipe a rebuild keeps; the
-	// one room that ran commands was the rebuilt image's.
 	if p.room.runs != 1 || !slices.Equal(p.room.images, []domain.Digest{p.image.ID, rebuilt.ID}) {
 		t.Fatalf("room runs = %d over images %v, want one run in %s", p.room.runs, p.room.images, rebuilt.ID)
 	}
@@ -245,7 +217,6 @@ func TestProductionPublicationRebuildsProjectImageForDeclaredDependencyChange(t 
 	if refs, prs := p.forge.Counts(); refs != 1 || prs != 1 {
 		t.Fatalf("publication effects = %d refs, %d PRs, want 1 and 1", refs, prs)
 	}
-	// A later pass holds its evidence: it neither builds nor verifies again.
 	if result, err := p.reconcileLanes(); err != nil || result != (engine.ReconcileResult{}) {
 		t.Fatalf("pass after publication = %#v, %v", result, err)
 	}
@@ -254,8 +225,6 @@ func TestProductionPublicationRebuildsProjectImageForDeclaredDependencyChange(t 
 	}
 }
 
-// A head that keeps the manifests the image baked takes no gate: nothing is
-// built, no rebuild row is written, and the run needs no registry set.
 func TestProductionPublicationTakesNoRebuildGateForUnchangedManifests(t *testing.T) {
 	t.Parallel()
 	p, builder := newProjectImageRebuildHarness(t, nil, "")
@@ -278,8 +247,6 @@ func TestProductionPublicationTakesNoRebuildGateForUnchangedManifests(t *testing
 	}
 }
 
-// Every clause of the gate blocks publication on the existing fail-loud item,
-// names itself in the item's evidence, and builds no room.
 func TestProductionPublicationBlocksDependencyChangeOutsidePolicy(t *testing.T) {
 	t.Parallel()
 	declared := rebuildCandidate("registry.npmjs.org")
@@ -295,11 +262,9 @@ func TestProductionPublicationBlocksDependencyChangeOutsidePolicy(t *testing.T) 
 		registrySet string
 		configure   func(*productionPublicationHarness, *recordingImageBuilder)
 		clause      projectimage.RebuildRefusal
-		// evidence, when set, is text the item's evidence must carry.
-		evidence string
-		builds   int
-		// reads counts recipe reads: a build needs the admitted image's recipe.
-		reads int
+		evidence    string
+		builds      int
+		reads       int
 	}{
 		"undeclared registry host": {
 			files: rebuildCandidate("registry.example.com"), registrySet: rebuildDeclaredSet,
@@ -314,8 +279,6 @@ func TestProductionPublicationBlocksDependencyChangeOutsidePolicy(t *testing.T) 
 			},
 			registrySet: rebuildDeclaredSet, clause: projectimage.RebuildRefusalUnpinnedSource,
 		},
-		// npm satisfies a dependency declared by URL only from that URL, so it
-		// would ignore the declared host this lockfile pins the package to.
 		"dependency declared by URL": {
 			files: map[string]string{
 				"package.json": strings.Replace(rebuildHeadPackageJSON,
@@ -352,8 +315,6 @@ func TestProductionPublicationBlocksDependencyChangeOutsidePolicy(t *testing.T) 
 			},
 			clause: projectimage.RebuildRefusalProofFailed, builds: 1, reads: 1,
 		},
-		// The candidate's own lockfile fails the install, so no later pass can
-		// succeed where this one failed.
 		"dependency install failed": {
 			files: declared, registrySet: rebuildDeclaredSet,
 			configure: func(_ *productionPublicationHarness, builder *recordingImageBuilder) {
@@ -363,8 +324,6 @@ func TestProductionPublicationBlocksDependencyChangeOutsidePolicy(t *testing.T) 
 			},
 			clause: projectimage.RebuildRefusalProofFailed, evidence: "npm error code EINTEGRITY", builds: 1, reads: 1,
 		},
-		// The stalled build returns only when the bound ends it, so the short
-		// bound sets how long the case takes and never which way it goes.
 		"build did not finish": {
 			files: declared, registrySet: rebuildDeclaredSet,
 			configure: func(p *productionPublicationHarness, builder *recordingImageBuilder) {
@@ -409,7 +368,6 @@ func TestProductionPublicationBlocksDependencyChangeOutsidePolicy(t *testing.T) 
 			if images := p.recordedImages(t); len(images) != 1 {
 				t.Fatalf("refused gate recorded images: %#v", images)
 			}
-			// The block is terminal for the task, and it survives a restart.
 			p.restartDurableState(t)
 			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 			if result, err := p.reconcileLanes(); err != nil || result != (engine.ReconcileResult{}) {
@@ -422,10 +380,6 @@ func TestProductionPublicationBlocksDependencyChangeOutsidePolicy(t *testing.T) 
 	}
 }
 
-// A builder failure that carries no verdict is the build's environment: the
-// task stays queued and the next pass builds again. That covers a registry
-// fault during the install, a container runtime that couldn't run a proof's
-// command, and a base tag that drifted from the approved digest.
 func TestProductionPublicationRetriesRebuildAfterBuilderFault(t *testing.T) {
 	t.Parallel()
 	for name, fault := range map[string]error{
@@ -463,8 +417,6 @@ func TestProductionPublicationRetriesRebuildAfterBuilderFault(t *testing.T) {
 	}
 }
 
-// A process lost after the build recorded its image and before the run was
-// bound to it finds that image on restart. It is not built a second time.
 func TestProductionPublicationRebuildConvergesAfterRestart(t *testing.T) {
 	t.Parallel()
 	p, builder := newProjectImageRebuildHarness(t, rebuildCandidate("registry.npmjs.org"), rebuildDeclaredSet)
@@ -499,10 +451,6 @@ func TestProductionPublicationRebuildConvergesAfterRestart(t *testing.T) {
 	}
 }
 
-// A candidate blocked only because the daemon could not rebuild is rerun once
-// it can. The block is an ordinary failed verification, so it reruns as one
-// does, after a revised trust profile; the rerun of the same run and head then
-// rebuilds, verifies, and publishes.
 func TestProductionPublicationRerunRebuildsOnceConfigured(t *testing.T) {
 	t.Parallel()
 	p, builder := newProjectImageRebuildHarness(t, rebuildCandidate("registry.npmjs.org"), rebuildDeclaredSet)
@@ -533,8 +481,6 @@ func TestProductionPublicationRerunRebuildsOnceConfigured(t *testing.T) {
 	}
 }
 
-// pushDependencyChange pushes a commit to the pull request that adds one
-// dependency resolved from host.
 func (p *productionPublicationHarness) pushDependencyChange(t *testing.T, host string) string {
 	t.Helper()
 	return p.pushCommitToPullRequest(t, func(dir string) {
@@ -546,7 +492,6 @@ func (p *productionPublicationHarness) pushDependencyChange(t *testing.T, host s
 	})
 }
 
-// A re-entered cycle takes the same gate at the commit it verifies.
 func TestReadinessReentryAppliesRebuildGate(t *testing.T) {
 	t.Parallel()
 

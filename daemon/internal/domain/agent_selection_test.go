@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// selectionCatalog is a catalog for the shared enrollment that lists the
-// shared offer's model with the Codex efforts.
 func selectionCatalog(enrollmentID domain.ClientEnrollmentID) *domain.DiscoveredModelCatalog {
 	return &domain.DiscoveredModelCatalog{
 		EnrollmentID: enrollmentID, HarnessBuild: "codex-cli 0.29.0",
@@ -46,7 +44,6 @@ func TestAgentSelectionDigest(t *testing.T) {
 	if err := selection.Validate(); err != nil {
 		t.Fatalf("resolved selection = %v", err)
 	}
-	// Two selections that differ only in effort are two selections.
 	in := selectionInput(t)
 	in.Names.Effort = "high"
 	high, err := domain.ResolveAgentSelection(in)
@@ -97,8 +94,6 @@ func TestResolveAgentSelectionRefusals(t *testing.T) {
 		{"another enrollment", func(in *domain.AgentSelectionInput) {
 			in.Names.Enrollment = "enroll-2"
 		}, domain.ErrAgentJoinInvalid},
-		// An enrollment bound to another account would carry this identity's
-		// credential onto it.
 		{"a credential for another account", func(in *domain.AgentSelectionInput) {
 			in.Enrollment.AccountBinding = "acct-2"
 		}, domain.ErrAccountBindingMismatch},
@@ -142,16 +137,12 @@ func TestResolveAgentSelectionRefusals(t *testing.T) {
 	}
 }
 
-// TestResolveAgentSelectionNamesTheUnservedPart: a refusal under the
-// served-tuple rule matches its served sentinel beside ErrAgentJoinInvalid,
-// keeping the text it always printed, and no other refusal matches either
-// sentinel, so admission names a part only for these legs.
 func TestResolveAgentSelectionNamesTheUnservedPart(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name   string
 		mutate func(*domain.AgentSelectionInput)
-		part   error // nil: the refusal names no part
+		part   error
 	}{
 		{"a model the catalog lacks", func(in *domain.AgentSelectionInput) {
 			in.Names.Model = "gpt-5.6-luna"
@@ -221,8 +212,6 @@ func TestResolveAgentSelectionAdmits(t *testing.T) {
 		{"harness_default on a model with no efforts", func(in *domain.AgentSelectionInput) {
 			in.Names.Model, in.Names.Effort = "gpt-5.6-mini", "harness_default"
 		}, true},
-		// The bridge: no catalog takes the model as named and an effort the
-		// client's table produces.
 		{"bridge: an unlisted model", func(in *domain.AgentSelectionInput) {
 			in.Catalog, in.Names.Model = nil, "gpt-5.6-luna"
 		}, true},
@@ -232,8 +221,6 @@ func TestResolveAgentSelectionAdmits(t *testing.T) {
 		{"bridge: an effort Codex has no native value for", func(in *domain.AgentSelectionInput) {
 			in.Catalog, in.Names.Effort = nil, "max"
 		}, false},
-		// A full model id finds the alias entry that resolves to it, as the
-		// Claude CLI lists its current models.
 		{"a full id an alias resolves to", func(in *domain.AgentSelectionInput) {
 			in.Catalog.Models[0].ID, in.Catalog.Models[0].ResolvedModel = "sol", new("gpt-5.6-sol")
 		}, true},
@@ -241,16 +228,12 @@ func TestResolveAgentSelectionAdmits(t *testing.T) {
 			in.Catalog.Models[0].ID, in.Catalog.Models[0].ResolvedModel = "sol", new("gpt-5.6-sol")
 			in.Catalog.Models[0].EffortLevels = []string{"low"}
 		}, false},
-		// An entry with the exact id wins over an alias resolving to it, so
-		// the alias's efforts don't widen the exact entry's.
 		{"an allow list that names the model", func(in *domain.AgentSelectionInput) {
 			in.Models = &domain.RouteModelList{Mode: domain.ModelListAllow, Models: []string{"gpt-5.6-mini", "gpt-5.6-sol"}}
 		}, true},
 		{"a deny list that omits the model", func(in *domain.AgentSelectionInput) {
 			in.Models = &domain.RouteModelList{Mode: domain.ModelListDeny, Models: []string{"gpt-5.6-mini"}}
 		}, true},
-		// The list matches the id as the selection names it: denying the
-		// alias does not deny the model it resolves to.
 		{"a deny list naming an alias of the model", func(in *domain.AgentSelectionInput) {
 			in.Catalog.Models[0].ID, in.Catalog.Models[0].ResolvedModel = "sol", new("gpt-5.6-sol")
 			in.Models = &domain.RouteModelList{Mode: domain.ModelListDeny, Models: []string{"sol"}}
@@ -284,7 +267,6 @@ func TestResolveAgentSelectionAdmits(t *testing.T) {
 		if model, effort := selection.LaunchValues(domain.HarnessClientClaudeCode); model != "" || effort != "" {
 			t.Fatalf("native default passes model %q effort %q, want neither", model, effort)
 		}
-		// A recorded catalog does not list the reserved id; it still admits.
 		in.Catalog = selectionCatalog(in.Enrollment.ID)
 		if _, err := domain.ResolveAgentSelection(in); err != nil {
 			t.Fatalf("native default under a catalog = %v", err)
@@ -351,7 +333,7 @@ func TestSelectAdapterForLaunch(t *testing.T) {
 	claude.ClientKind, claude.Vendor = domain.HarnessClientClaudeCode, domain.AgentVendorClaude
 	claude = seal(t, claude)
 
-	review := launchSpec(t) // read-only, forbids auxiliary inference
+	review := launchSpec(t)
 	writer := launchSpec(t)
 	writer.Stage, writer.Writer, writer.AuxiliaryInference = domain.StageNameImplementation, true, domain.AuxiliaryObserved
 	writer = sealedLaunch(t, writer)
@@ -377,8 +359,6 @@ func TestSelectAdapterForLaunch(t *testing.T) {
 	); !errors.Is(err, domain.ErrAmbiguousAdapterForLaunch) {
 		t.Fatalf("two codex adapters covering the review launch = %v, want ErrAmbiguousAdapterForLaunch", err)
 	}
-	// A retired adapter that sends only harness_default beside its successor
-	// does not make the choice ambiguous for an effort only one sends.
 	retired := codexReader
 	retired.AdapterBuild, retired.SendableEfforts = "codex_review_v0@build-1", []domain.EffortLevel{domain.EffortHarnessDefault}
 	retired = seal(t, retired)
@@ -402,8 +382,6 @@ func TestSelectAdapterForLaunch(t *testing.T) {
 	}
 }
 
-// A call adapter gives the harness no tools; SelectAdapterForCall takes
-// the one for the client that sends the effort, and never a stage adapter.
 func TestSelectAdapterForCall(t *testing.T) {
 	t.Parallel()
 	seal := func(t *testing.T, f domain.AdapterFragment) domain.AdapterFragment {
@@ -472,12 +450,9 @@ func TestLineageGroupOf(t *testing.T) {
 		{domain.HarnessClientCodexCLI, "gpt-5.6-sol", domain.LineageGroupOpenAI},
 		{domain.HarnessClientCodexCLI, "codex-mini-latest", domain.LineageGroupOpenAI},
 		{domain.HarnessClientAntigravityCLI, "gemini-4-pro-high", domain.LineageGroupGoogle},
-		// An alias or another vendor's id stays unknown, never a guess.
 		{domain.HarnessClientClaudeCode, "opus", ""},
 		{domain.HarnessClientClaudeCode, "gpt-5.6-sol", ""},
 		{domain.HarnessClientCodexCLI, "claude-opus-4-5", ""},
-		// Antigravity serves other vendors' models; only a Gemini id is
-		// Google's.
 		{domain.HarnessClientAntigravityCLI, "claude-opus-5-5-high", ""},
 		{domain.HarnessClientAntigravityCLI, "gpt-5.6-sol", ""},
 		{domain.HarnessClientClaudeCode, "gemini-4-pro-high", ""},
@@ -492,10 +467,6 @@ func TestLineageGroupOf(t *testing.T) {
 	}
 }
 
-// TestSelectionServed: the router and the routing policy's setter keep the
-// enrollments admission resolves. The native-default model passes a
-// claude_code enrollment whatever its catalog lists, an enrollment with no
-// catalog passes on a native effort, and otherwise the catalog decides.
 func TestSelectionServed(t *testing.T) {
 	t.Parallel()
 	catalog := selectionCatalog("codex-a/codex_cli")

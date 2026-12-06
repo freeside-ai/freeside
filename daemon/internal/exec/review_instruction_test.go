@@ -163,15 +163,7 @@ func TestReviewRequestAuthorityBindsRepositoryAndInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := func(fill string) domain.Digest { return domain.Digest("sha256:" + strings.Repeat(fill, 64)) }
-	// Every ReviewRequest field is either authority, with at least one valid
-	// mutation that must change the digest, or exempt, with its reason. The
-	// coverage check below fails on a field in neither map, so a new request
-	// field can't pass unexamined.
 	mutations := map[string][]func(*ReviewRequest){
-		// Validate requires the admission to name the request's run, so this
-		// mutation changes Admission too. It would still pass with top-level
-		// RunID dropped from the digest; RunID stays bound through
-		// Admission.RunID, which Validate keeps equal to it.
 		"RunID": {func(r *ReviewRequest) {
 			r.RunID = "run-2"
 			r.Admission = testReviewAdmission("run-2")
@@ -192,16 +184,12 @@ func TestReviewRequestAuthorityBindsRepositoryAndInstructions(t *testing.T) {
 			func(r *ReviewRequest) { r.Instructions.RepositorySources[0].Digest = digest("f") },
 			func(r *ReviewRequest) { r.Instructions.ResultDigest = digest("1") },
 		},
-		// The admitted agent is authority too: a request rewritten to name
-		// another agent, identity, or launch value is another request.
 		"Admission": {
 			func(r *ReviewRequest) { r.Admission.AuthIdentityID = "auth-other" },
 			func(r *ReviewRequest) { r.Admission.AgentBinding.AgentDigest = digest("2") },
 			func(r *ReviewRequest) { r.Admission.AgentBinding.RouteModelID = "other-model" },
 			func(r *ReviewRequest) { r.Admission.LineageGroup = "other" },
 		},
-		// The files the reviewer reads are authority: adding, renaming,
-		// retyping, or reordering one changes what it judges against.
 		"Inputs": {
 			func(r *ReviewRequest) { r.Inputs = reviewInputs("one.png", "two.md") },
 			func(r *ReviewRequest) { r.Inputs = reviewInputs("two.md", "one.png") },
@@ -212,7 +200,6 @@ func TestReviewRequestAuthorityBindsRepositoryAndInstructions(t *testing.T) {
 		},
 	}
 	exempt := map[string]func(*ReviewRequest){
-		// Request time is an operational observation, not delegated authority.
 		"RequestedAt": func(r *ReviewRequest) { r.RequestedAt = r.RequestedAt.Add(time.Hour) },
 	}
 
@@ -265,9 +252,6 @@ func TestReviewRequestAuthorityBindsRepositoryAndInstructions(t *testing.T) {
 	}
 }
 
-// TestReviewRequestRequiresItsAdmission: a request with no admission
-// snapshot, such as one a daemon before review admission stored, or one
-// admitted for another run, does not validate and has no authority digest.
 func TestReviewRequestRequiresItsAdmission(t *testing.T) {
 	_, instructions, err := ComposeCodexReviewInstructions(ReviewHostInstructionInput{}, nil)
 	if err != nil {
@@ -306,10 +290,6 @@ func TestReviewRequestRequiresItsAdmission(t *testing.T) {
 	}
 }
 
-// TestReviewResultRequiresAWellFormedAdmission: a result returns the
-// admission snapshot it reviewed under, so one with no snapshot, such as a
-// retained result from before review admission, or with a snapshot no review
-// launch could have run, does not validate.
 func TestReviewResultRequiresAWellFormedAdmission(t *testing.T) {
 	admission := testReviewAdmission("run-1")
 	result := ReviewResult{
@@ -422,10 +402,6 @@ func testBacktickFenceRun(line string) int {
 	return len(line)
 }
 
-// TestCurrentReviewRequestAuthorityDigestIsPinned pins the authority digest
-// of each current request shape the goldens store, so a change to the digest's
-// members or encoding cannot pass unnoticed: a persisted request's digest
-// must keep matching the one the engine recomputes for it.
 func TestCurrentReviewRequestAuthorityDigestIsPinned(t *testing.T) {
 	t.Parallel()
 	for name, recorded := range map[string]domain.Digest{
@@ -450,11 +426,6 @@ func TestCurrentReviewRequestAuthorityDigestIsPinned(t *testing.T) {
 	}
 }
 
-// TestStoredReviewRequestNamingAnEvaluatedCommitIsRefused: a request a
-// daemon stored before #2660 names the prospective merge it reviewed under
-// evaluated_sha. The request no longer declares that field, so the strict
-// decode every stored-request reader uses refuses the body instead of
-// reading it as a request for the head alone.
 func TestStoredReviewRequestNamingAnEvaluatedCommitIsRefused(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile("testdata/review_request.golden")
@@ -476,8 +447,6 @@ func TestStoredReviewRequestNamingAnEvaluatedCommitIsRefused(t *testing.T) {
 	}
 }
 
-// reviewInputs returns one valid task input per name, each a PNG of a
-// distinct digest, in the given order.
 func reviewInputs(names ...string) []domain.StageInputAttachment {
 	inputs := make([]domain.StageInputAttachment, len(names))
 	for i, name := range names {
@@ -490,8 +459,6 @@ func reviewInputs(names ...string) []domain.StageInputAttachment {
 	return inputs
 }
 
-// TestReviewRequestValidateHoldsInputs checks a request's inputs against the
-// stage-input list rules, and that a request without inputs keeps its digest.
 func TestReviewRequestValidateHoldsInputs(t *testing.T) {
 	_, instructions, err := ComposeCodexReviewInstructions(
 		ReviewHostInstructionInput{},

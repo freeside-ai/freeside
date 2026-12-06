@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// TestBuildersAreValid checks each builder's default, and its output under
-// options for the fields tests vary, against its type's validation. The
-// builders already panic on an invalid result; validating again here keeps
-// the check visible if that panic is ever dropped.
 func TestBuildersAreValid(t *testing.T) {
 	t.Parallel()
 	type validator interface{ Validate() error }
@@ -65,9 +61,6 @@ func TestBuildersAreValid(t *testing.T) {
 	}
 }
 
-// TestConstructorBuildersRunTheirConstructor shows options on the constructed
-// types land before the constructor runs: finding IDs come back canonical,
-// and the admission's content-addressed ID covers the edited field.
 func TestConstructorBuildersRunTheirConstructor(t *testing.T) {
 	t.Parallel()
 	record := domaintest.ReviewRecord(func(r *domain.ReviewRecord) {
@@ -89,9 +82,6 @@ func TestConstructorBuildersRunTheirConstructor(t *testing.T) {
 	}
 }
 
-// TestBuildersPanicOnInvalidResult pins the MustConclude convention: an
-// option that breaks the value is a broken fixture, so the builder panics
-// and names the builder.
 func TestBuildersPanicOnInvalidResult(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

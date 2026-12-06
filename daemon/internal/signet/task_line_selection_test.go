@@ -12,23 +12,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// testLineNames names every line the signet tests choose, each run by its
-// own enrollment (seedLineEnrollments).
 var testLineNames = []string{
 	"codex-primary", "claude-primary", "claude-implementer", "claude-reviewer", "claude-specifier",
 	"codex-implementer", "codex-reviewer", "claude-max-b", "codex-pro", "claude", "claude-b", "codex", "other",
 }
 
-// lineSelectionOf is the selection the tests send for name: its own seeded
-// enrollment, which has no discovery record, so any model and effort pass.
 func lineSelectionOf(name string) domain.TaskLineSelection {
 	return domain.TaskLineSelection{
 		EnrollmentID: domain.ClientEnrollmentID("line-" + name + "/codex_cli"), ModelID: "model-" + name, Effort: "high",
 	}
 }
 
-// seedLineEnrollments records the enrollment of every testLineNames
-// selection, as signet refuses a selection whose enrollment the store lacks.
 func seedLineEnrollments(t *testing.T, st *store.Store) {
 	t.Helper()
 	ctx := t.Context()
@@ -57,15 +51,11 @@ func seedLineEnrollments(t *testing.T, st *store.Store) {
 	}
 }
 
-// selectionChoice is the choice a command sends, and signet records, for
-// role run by name.
 func selectionChoice(role domain.RoleName, name string) domain.TaskLineChoice {
 	selection := lineSelectionOf(name)
 	return domain.TaskLineChoice{Role: role, Selection: &selection}
 }
 
-// wireLine is a line as the wire carries it: a v2 line its selection with a
-// null agent, a v1 line its agent name with a null selection.
 func wireLine(line domain.TaskLine) signet.TaskLine {
 	wire := signet.TaskLine{
 		ID: line.ID, TaskID: line.TaskID, Role: line.Role, Version: line.Version,
@@ -80,12 +70,6 @@ func wireLine(line domain.TaskLine) signet.TaskLine {
 	return wire
 }
 
-// TestChangeTaskLineValidatesTheSelection: a line change records the
-// selection it sends and answers with it, the line carrying no agent name.
-// An enrollment the store lacks, or a model or effort the enrollment's
-// discovered catalog doesn't list, is refused naming the field without
-// repeating the operator's text, and commits nothing. An enrollment with no
-// discovery record takes any well-formed model and effort.
 func TestChangeTaskLineValidatesTheSelection(t *testing.T) {
 	t.Parallel()
 	svc, st, id := newOperatorService(t, signet.WithTaskLineChanger(engineTaskLineChanger))

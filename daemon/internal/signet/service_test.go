@@ -20,14 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// fixture is the §5.14 test bed: a service over a fresh store seeded with one
-// open attention item and one active device ("device-1", the identity every
-// command fixture submits as; Submit's active-device gate reads its row). The
-// item carries no evidence artifacts, so no approved-recipe set is needed and
-// the acceptance checks are the only policy in play; its offered actions
-// cover the three outcome classes (stop resolves, dismiss dismisses, open_pr
-// records without concluding). The service clock reads *now, so pairing
-// tests advance time by assigning through it.
 type fixture struct {
 	service *signet.Service
 	store   *store.Store
@@ -38,30 +30,22 @@ type fixture struct {
 	now     *time.Time
 }
 
-// testHostFacts is the fixture's process-fixed half of PairingFacts.
 var testHostFacts = signet.HostFacts{
 	DisplayName: "fixture-host.local", ConnectionMode: domain.ConnectionLoopback,
 }
 
-// testPairingKey is fixture key material, not a credential.
 var testPairingKey = []byte("signet-test-pairing-key")
 
-// testTopicKey has production-minimum entropy width; it is fixture material,
-// not a credential.
 var testTopicKey = []byte("0123456789abcdef0123456789abcdef")
 
 func newFixture(t *testing.T) fixture {
 	return newServiceFixture(t, true, false)
 }
 
-// Run projection tests supply their own run graph and attention items.
 func newRunFixture(t *testing.T) fixture {
 	return newServiceFixture(t, false, false)
 }
 
-// newServiceFixture seeds the item, when seedItem, with no creation time
-// unless datedItem, which dates it at the fixture's start: the delivery
-// sender owes nothing for an undated item.
 func newServiceFixture(t *testing.T, seedItem, datedItem bool) fixture {
 	t.Helper()
 	ctx := context.Background()
@@ -129,10 +113,6 @@ func newServiceFixture(t *testing.T, seedItem, datedItem bool) fixture {
 	return fixture{service: service, store: s, blobs: blobs, dbPath: dbPath, item: item, device: device, now: &now}
 }
 
-// TestPutItemRejectsDisallowedAction exercises the signet item boundary: an
-// item can be structurally valid and still be illegitimate because its type
-// must not offer that action. Rejection happens before the store Write, so it
-// neither persists the item nor consumes a server revision.
 func TestPutItemRejectsDisallowedAction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -161,10 +141,6 @@ func TestPutItemRejectsDisallowedAction(t *testing.T) {
 	}
 }
 
-// TestPutItemRejectsCallerSetDecidedAt: the decision instant is stamped only
-// by Submit's concluding transaction (#171), so intake refuses an item that
-// already carries one — a trusted copy would forge the metric endpoint and
-// wedge an open item against ever concluding (refute-first finding).
 func TestPutItemRejectsCallerSetDecidedAt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -243,11 +219,6 @@ func TestSubmitContinueUnderPolicyConcludesReviewDiminishingItem(t *testing.T) {
 	}
 }
 
-// TestPutItemActionlessBlocked is #96's acceptance: an actionless blocked
-// item crosses the storage boundary (the retired type offered no action, and
-// is valid only closed), while an empty set on any other type is still
-// rejected by signet policy before a Write begins — the cardinality rule
-// lives here, not in domain.
 func TestPutItemActionlessBlocked(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -291,10 +262,6 @@ func TestPutItemActionlessBlocked(t *testing.T) {
 	}
 }
 
-// TestSubmitRegatesDurableItemPolicy covers rows that predate the policy or
-// bypassed PutItem through an internal store path. New commands fail closed
-// against the current per-type table before either a record-only or pending
-// action can be accepted/judged, and consume no revision.
 func TestSubmitRegatesDurableItemPolicy(t *testing.T) {
 	t.Parallel()
 	for _, action := range []domain.Action{domain.ActionOpenPR, domain.ActionSnooze} {
@@ -334,7 +301,6 @@ func TestSubmitRegatesDurableItemPolicy(t *testing.T) {
 	}
 }
 
-// command prepares a ClientCommand bound to the fixture item's live state.
 func (f fixture) command(commandID string, action domain.Action) signet.ClientCommand {
 	return signet.ClientCommand{
 		CommandID: commandID, DeviceID: "device-1", ExpectedEntityVersion: 1,
@@ -345,8 +311,6 @@ func (f fixture) command(commandID string, action domain.Action) signet.ClientCo
 	}
 }
 
-// seedDevice registers another active device directly through the store, for
-// tests that need a second paired identity without running the pairing flow.
 func (f fixture) seedDevice(t *testing.T, id domain.DeviceID) {
 	t.Helper()
 	device := domain.Device{
@@ -394,9 +358,6 @@ func marshal(t *testing.T, v any) string {
 	return string(b)
 }
 
-// TestSubmitAcceptsAndResolves: an accepted resolving decision commits the
-// command and the item transition atomically at one revision (§4:
-// "resolutions are transactional and version-checked").
 func TestSubmitAcceptsAndResolves(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -426,8 +387,6 @@ func TestSubmitAcceptsAndResolves(t *testing.T) {
 		t.Errorf("item as_of_revision = %d, command revision = %d; want the same transaction",
 			snap.AsOfRevision, result.Revision)
 	}
-	// The accepting transaction stamps the decision instant from the service
-	// clock (#171): the durable endpoint of the open-to-decision metric.
 	if item.DecidedAt == nil || !item.DecidedAt.Equal(*f.now) {
 		t.Errorf("item decided_at = %v, want the accepting instant %v", item.DecidedAt, *f.now)
 	}
@@ -436,9 +395,6 @@ func TestSubmitAcceptsAndResolves(t *testing.T) {
 	}
 }
 
-// TestSubmitCrossDeviceConflict is §5.14 test 1: two devices hold the same
-// item; the first resolves it; the second device's conflicting submission is
-// rejected with the canonical outcome, not accepted and not judged stale.
 func TestSubmitCrossDeviceConflict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -467,11 +423,6 @@ func TestSubmitCrossDeviceConflict(t *testing.T) {
 	}
 }
 
-// TestSubmitSupersededVersion is §5.14 test 2: an offline device's submission
-// against a superseded version is rejected with the replacement item. Both
-// halves of the version check are exercised: the store entity_version
-// mismatch that binding equality cannot see, and the payload-binding
-// staleness the store detects (translated to the same service error).
 func TestSubmitSupersededVersion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -500,8 +451,6 @@ func TestSubmitSupersededVersion(t *testing.T) {
 		if stale.Replacement.ItemVersion != 2 {
 			t.Errorf("replacement version = %d, want the advanced 2", stale.Replacement.ItemVersion)
 		}
-		// The 409 renders an AttentionItemSnapshot, so the metadata the client
-		// resubmits against travels with the rejection (no refetch).
 		if stale.Snapshot.EntityVersion != 2 || stale.Snapshot.AsOfRevision < 1 {
 			t.Errorf("rejection snapshot = %+v, want entity_version 2 with a positive revision", stale.Snapshot)
 		}
@@ -510,9 +459,6 @@ func TestSubmitSupersededVersion(t *testing.T) {
 	t.Run("entity_version mismatch with matching bindings", func(t *testing.T) {
 		f := newFixture(t)
 		live := advance(t, f)
-		// The command binds the live item exactly; only the prepared-against
-		// entity_version (1, now 2) is stale. Without the snapshot check this
-		// submission would be accepted.
 		cmd := f.command("cmd-stale-ev", domain.ActionStop)
 		cmd.Payload.ItemVersion = live.ItemVersion
 		_, err := f.service.Submit(ctx, cmd)
@@ -522,9 +468,6 @@ func TestSubmitSupersededVersion(t *testing.T) {
 	t.Run("binding staleness with matching entity_version", func(t *testing.T) {
 		f := newFixture(t)
 		advance(t, f)
-		// The device refreshed its entity_version (2) but rendered its decision
-		// against the old payload bindings (item_version 1): the store's
-		// binding check fires and is translated to the service error.
 		cmd := f.command("cmd-stale-bind", domain.ActionStop)
 		cmd.ExpectedEntityVersion = 2
 		_, err := f.service.Submit(ctx, cmd)
@@ -547,10 +490,6 @@ func TestSubmitSupersededVersion(t *testing.T) {
 	})
 }
 
-// TestSubmitRetryIdempotent is §5.14 test 4: a lost-response retry by
-// command_id returns the original committed result with no second effect,
-// even after the item's lifecycle has concluded; a changed body under the
-// same command_id is a conflict, never a silent overwrite.
 func TestSubmitRetryIdempotent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -563,8 +502,6 @@ func TestSubmitRetryIdempotent(t *testing.T) {
 	before := f.revision(t)
 	decidedAt := *f.now
 
-	// The retry arrives later on the wall clock; a replay that re-stamped the
-	// decision instant would surface here as a moved decided_at (#171).
 	*f.now = f.now.Add(45 * time.Minute)
 
 	retried, err := f.service.Submit(ctx, f.command("cmd-1", domain.ActionStop))
@@ -593,18 +530,11 @@ func TestSubmitRetryIdempotent(t *testing.T) {
 	}
 }
 
-// TestSubmitClosedItemCurrentVersion exercises issue #55's regression class
-// at the service boundary: a command carrying the item's current
-// entity_version and bindings is still rejected once the lifecycle has
-// concluded, with the canonical item, and closure outranks staleness for a
-// stale-bound command too.
 func TestSubmitClosedItemCurrentVersion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
 
-	// Conclude the lifecycle out-of-band (the direct store path a workflow
-	// reaction would take), then submit against the now-current state.
 	closed := f.item
 	closed.ItemVersion = 2
 	closed.Status = domain.StatusResolved
@@ -616,7 +546,7 @@ func TestSubmitClosedItemCurrentVersion(t *testing.T) {
 	}
 
 	current := f.command("cmd-current", domain.ActionStop)
-	current.ExpectedEntityVersion = 2 // matches the live row exactly
+	current.ExpectedEntityVersion = 2
 	current.Payload.ItemVersion = 2
 	_, err := f.service.Submit(ctx, current)
 	if !errors.Is(err, signet.ErrClosedItem) {
@@ -636,9 +566,6 @@ func TestSubmitClosedItemCurrentVersion(t *testing.T) {
 	}
 }
 
-// TestSubmitNonConcludingAction: an action plan §4 marks as non-resolving
-// (open_pr is navigation) records the command without touching the item, so
-// the item stays open at its version and entity_version.
 func TestSubmitNonConcludingAction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -664,10 +591,6 @@ func TestSubmitNonConcludingAction(t *testing.T) {
 	}
 }
 
-// TestHeldItemOffersOpenPROnlyWithItsPullRequest: a publish_blocked item may
-// offer open_pr once it carries the pull request the action opens, and the
-// action stays navigation there as on a ready item. Without the reference the
-// item boundary refuses the offer before anything is written.
 func TestHeldItemOffersOpenPROnlyWithItsPullRequest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -701,9 +624,6 @@ func TestHeldItemOffersOpenPROnlyWithItsPullRequest(t *testing.T) {
 	}
 }
 
-// TestSubmitRejectsInvalidAndUnknown: malformed input fails before any
-// transaction, an unknown item wraps the store's not-found, and an action the
-// item never offered passes the store's gate error through.
 func TestSubmitRejectsInvalidAndUnknown(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -744,11 +664,6 @@ func TestSubmitRejectsInvalidAndUnknown(t *testing.T) {
 	})
 
 	t.Run("pending-unit actions rejected without side effects", func(t *testing.T) {
-		// The remaining pending class: actions whose transaction a later unit
-		// owns or whose decision carries parameters DecisionPayload cannot
-		// represent yet. Each must fail loudly instead of
-		// recording a command whose data is silently dropped. Discuss left
-		// this class with #68's conversation transaction (conversation_test.go).
 		before := f.revision(t)
 		pending := []domain.Action{
 			domain.ActionConvertToPolicy,
@@ -765,10 +680,6 @@ func TestSubmitRejectsInvalidAndUnknown(t *testing.T) {
 	})
 
 	t.Run("retired choose_alternate_profile rejected as invalid action", func(t *testing.T) {
-		// The action left the vocabulary with #936 (plan revision 44). A command
-		// still carrying the string fails at command decode as an invalid action,
-		// not as a pending action: the enum no longer knows it, so it never
-		// reaches the pending gate. No revision is consumed.
 		before := f.revision(t)
 		cmd := f.command("cmd-retired-profile", domain.Action("choose_alternate_profile"))
 		if _, err := f.service.Submit(ctx, cmd); !errors.Is(err, domain.ErrInvalidAction) {
@@ -912,10 +823,6 @@ func TestSubmitRejectsInvalidAndUnknown(t *testing.T) {
 	})
 
 	t.Run("committed command_id resubmitted as a pending action conflicts", func(t *testing.T) {
-		// Idempotency by command_id is judged before the pending-action gate:
-		// an id already on record with a supported action, reused with a
-		// pending one, is a changed body under an immutable id, never an
-		// ErrUnsupportedAction that would hide the collision.
 		if _, err := f.service.Submit(ctx, f.command("cmd-reused", domain.ActionOpenPR)); err != nil {
 			t.Fatalf("Submit: %v", err)
 		}
@@ -926,12 +833,6 @@ func TestSubmitRejectsInvalidAndUnknown(t *testing.T) {
 	})
 
 	t.Run("content policy is judged inside the new-command branch", func(t *testing.T) {
-		// Discuss without a message is malformed content, not an unsupported
-		// action; a decision action carrying content is rejected rather than
-		// silently stripped; and neither rejection consumes a revision. A
-		// committed command_id replayed with different content still gets
-		// command-id-first judgment (the #65 ordering): the changed body is
-		// the conflict, never a content-policy error that would hide it.
 		before := f.revision(t)
 		if _, err := f.service.Submit(ctx, f.command("cmd-discuss-empty", domain.ActionDiscuss)); !errors.Is(err, signet.ErrMessageRequired) {
 			t.Errorf("empty discuss error = %v, want ErrMessageRequired", err)
@@ -955,8 +856,6 @@ func TestSubmitRejectsInvalidAndUnknown(t *testing.T) {
 	})
 }
 
-// TestSubmitDismissingAction: dismiss concludes the item as dismissed, the
-// third outcome class next to resolve and leave-untouched.
 func TestSubmitDismissingAction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -969,15 +868,11 @@ func TestSubmitDismissingAction(t *testing.T) {
 	if item.Status != domain.StatusDismissed || item.ItemVersion != 2 {
 		t.Errorf("item after dismiss: status %q v%d, want dismissed v2", item.Status, item.ItemVersion)
 	}
-	// Dismiss is a concluding decision like resolve: it stamps the decision
-	// instant (#171).
 	if item.DecidedAt == nil || !item.DecidedAt.Equal(*f.now) {
 		t.Errorf("item decided_at = %v, want the accepting instant %v", item.DecidedAt, *f.now)
 	}
 }
 
-// decisionsFixture is one well-formed decision list shared by the
-// agent_question fixtures.
 func decisionsFixture() []domain.Decision {
 	return []domain.Decision{{
 		Question:    "Which compatibility target applies?",
@@ -990,8 +885,6 @@ func decisionsFixture() []domain.Decision {
 	}}
 }
 
-// questionClaimFixture is the Question claim an agent_question item carries;
-// its provenance names the asking invocation.
 func questionClaimFixture(facts *domain.AgentQuestionFacts) domain.AgentClaim {
 	digest, err := facts.ComputeDigest()
 	if err != nil {
@@ -1019,7 +912,6 @@ func specificationQuestionFacts(invocationID domain.InvocationID) *domain.AgentQ
 	}
 }
 
-// mustAgentQuestionItem builds a valid open agent_question item on run-1.
 func mustAgentQuestionItem(t *testing.T, id domain.ItemID) domain.AttentionItem {
 	t.Helper()
 	runID := domain.RunID("run-1")
@@ -1186,17 +1078,11 @@ func putTestItem(t *testing.T, f fixture, item domain.AttentionItem) error {
 	return f.service.PutItem(t.Context(), item)
 }
 
-// TestSubmitAnswerRoutePolicy: answer_and_retry on an implementation-stage
-// question must name where the answer goes; retry_implementation is accepted,
-// revise_specification is route-valid but additionally requires a
-// campaign-backed run (#1083), and no other command may carry a route.
 func TestSubmitAnswerRoutePolicy(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
 	kind := domain.BlockedKindOwnerDecision
-	// Each accepted answer_and_retry supersedes its question, so the two accepted
-	// routes (retry and revise) need distinct implementation-stage items.
 	base := mustAgentQuestionItem(t, "question-implementation")
 	buildImpl := func(itemID domain.ItemID, invocationID domain.InvocationID) domain.AttentionItem {
 		question := &domain.AgentQuestionFacts{
@@ -1234,10 +1120,6 @@ func TestSubmitAnswerRoutePolicy(t *testing.T) {
 		want   error
 	}{
 		{"implementation without route", rebuilt, domain.ActionAnswerAndRetry, nil, signet.ErrAnswerRouteRequired},
-		// revise_specification is route-valid but requires a campaign-backed run
-		// (#1083); this fixture's run has no production attempt, so the accept
-		// boundary refuses it. The accepted case is covered by the engine's
-		// campaign-backed TestBlockedImplementationAnswerRevisesSpecification.
 		{"implementation revise needs a campaign", reviseTarget, domain.ActionAnswerAndRetry, &revise, store.ErrNotFound},
 		{"specification with route", specification, domain.ActionAnswerAndRetry, &retry, signet.ErrContentNotAllowed},
 		{"stop with route", specification, domain.ActionStop, &retry, signet.ErrContentNotAllowed},

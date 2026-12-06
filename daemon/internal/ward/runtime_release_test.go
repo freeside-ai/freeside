@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// releaseRecorder is a RuntimeResourceReleaser that records every name set it
-// is asked to release.
 type releaseRecorder struct {
 	mu    sync.Mutex
 	calls []RuntimeResourceNames
@@ -40,7 +38,6 @@ func (r *releaseRecorder) callCount() int {
 	return len(r.calls)
 }
 
-// requireReleased fails unless every name in want was released.
 func requireReleased(t *testing.T, got, want RuntimeResourceNames) {
 	t.Helper()
 	for kind, pair := range map[string][2][]string{
@@ -308,7 +305,6 @@ func TestReviewCleanupCloseReleasesItsNamespace(t *testing.T) {
 		reviewRuntimeResourceNamesFor(lifecycle.reviewProvider(), launchSpec.RunID))
 }
 
-// getFailJournal fails the journal read of one run.
 type getFailJournal struct {
 	*fakeJournal
 	failRun string
@@ -321,7 +317,6 @@ func (j getFailJournal) Get(ctx context.Context, runID string) (HandoffJournalRe
 	return j.fakeJournal.Get(ctx, runID)
 }
 
-// requireNotReleased fails if any name in names was released.
 func requireNotReleased(t *testing.T, got, names RuntimeResourceNames) {
 	t.Helper()
 	for _, pair := range [][2][]string{
@@ -375,8 +370,6 @@ func TestReleaseFinishedHandoffsWithoutRigReadsNothing(t *testing.T) {
 	}
 }
 
-// Review recovery releases a closed intent's names once a stored outcome
-// fences any relaunch of its run, and keeps them while none is stored.
 func TestReviewRecoveryReleasesClosedIntentOnlyBehindAnOutcome(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -407,7 +400,6 @@ func TestReviewRecoveryReleasesClosedIntentOnlyBehindAnOutcome(t *testing.T) {
 					FailureClass: domain.ReviewFailureTransient, Failure: "fixture: review aborted",
 				}}
 			}
-			// A crash before cleanup's own release left these names bound.
 			var recorder releaseRecorder
 			lifecycle.cfg.ReleaseRuntime = recorder.release
 			leaser, err := NewRuntimeCodexReviewVolumeLeaser(rt)
@@ -436,9 +428,6 @@ func TestReviewRecoveryReleasesClosedIntentOnlyBehindAnOutcome(t *testing.T) {
 	}
 }
 
-// A review launch that fails with no open intent releases the names it bound,
-// because the next launch binds the same set again before it creates
-// anything. An open or unreadable intent keeps them for recovery.
 func TestReviewLaunchFailureReleasesNamesWithoutAnOpenIntent(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -503,8 +492,6 @@ func TestReviewLaunchFailureReleasesNamesWithoutAnOpenIntent(t *testing.T) {
 				Instructions: testReviewInstructionBinding(),
 				RequestedAt:  codexReviewEpoch.Add(-time.Minute),
 			}
-			// A transient workspace failure stores no outcome and leaves no
-			// workspace object behind.
 			fx.rt.onCreateVolume = func(name string) error {
 				if name == namesFor(string(id)).Workspace {
 					return errors.New("fixture: runtime temporarily unavailable")
@@ -529,8 +516,6 @@ func TestReviewLaunchFailureReleasesNamesWithoutAnOpenIntent(t *testing.T) {
 			if test.intent != nil {
 				return
 			}
-			// The retry binds the names again before it acts, and its success
-			// releases nothing.
 			bindMu.Lock()
 			before := binds
 			bindMu.Unlock()

@@ -13,28 +13,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// fakeJournal is an in-memory HandoffJournal holding the interface's own
-// contract: one record per run ever, durable-before-return is trivially true
-// in memory, amendments require an open record, and Close is terminal.
-// Per-method error injection scripts journal failures; the call log records
-// write ordering for intent-before-create assertions.
 type fakeJournal struct {
 	mu      sync.Mutex
 	records map[string]*HandoffJournalRecord
 	calls   []string
-	// rt, when set, mirrors journal calls into the fake runtime's shared
-	// call log so tests can assert write ordering against runtime
-	// operations (intent-before-create).
-	rt *fakeRuntime
-	// onCall, when set, observes each journal call before the method
-	// mutates state; the kill-boundary harness snapshots there, modeling a
-	// daemon that died with the write not yet durable. It runs on the
-	// handoff goroutine, so unlocked reads of test state are safe.
-	onCall func(call string)
-	// leaser is set by the leased fixture so BeginLeased can model the
-	// production transaction: the journal row and lease become visible
-	// together after the pre-commit hook.
-	leaser *fakeLeaser
+	rt      *fakeRuntime
+	onCall  func(call string)
+	leaser  *fakeLeaser
 
 	failBegin, failMark, failCancellation, failClose error
 	failFailureEvidence                              error
@@ -57,7 +42,6 @@ func (j *fakeJournal) recordCall(s string) {
 	}
 }
 
-// snapshot returns a deep copy of the run's record, or nil.
 func (j *fakeJournal) snapshot(runID string) *HandoffJournalRecord {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -108,8 +92,6 @@ func (j *fakeJournal) Get(_ context.Context, runID string) (HandoffJournalRecord
 	return *rec, nil
 }
 
-// put overwrites the run's stored record directly; tests use it to model a
-// tampered or diverged durable row.
 func (j *fakeJournal) put(rec HandoffJournalRecord) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -184,8 +166,6 @@ func (j *fakeJournal) BeginLeased(
 	return lease, nil
 }
 
-// BeginReadHeld models the production read-held open: the read hold and the
-// journal row become visible together.
 func (j *fakeJournal) BeginReadHeld(
 	_ context.Context,
 	rec HandoffJournalRecord,
@@ -426,11 +406,6 @@ func (j *fakeJournal) Close(_ context.Context, runID string, outcome HandoffJour
 	return nil
 }
 
-// TestFakeJournalContract pins the fake to the HandoffJournal interface's
-// own rules, so the handoff and recovery tests that run over it exercise the
-// contract a real store adapter must hold: one record per run ever,
-// amendments only on an open record, Close terminal, and injected failures
-// surfaced verbatim.
 func TestFakeJournalContract(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -491,7 +466,6 @@ func TestFakeJournalContract(t *testing.T) {
 	}
 }
 
-// testJournalRecord is the fixed valid record fixture; tests copy and mutate.
 func testJournalRecord() HandoffJournalRecord {
 	completed := HandoffCompleted
 	return HandoffJournalRecord{
@@ -571,9 +545,6 @@ func TestHandoffStartedDistinguishesAbsenceFromAuthority(t *testing.T) {
 	}
 }
 
-// TestHandoffJournalRecordGolden pins the record's contract shape: it is the
-// vocabulary the #237 store adapter persists, so a drift must be a reviewed
-// diff.
 func TestHandoffJournalRecordGolden(t *testing.T) {
 	t.Parallel()
 	got, err := json.MarshalIndent(testJournalRecord(), "", "  ")
@@ -583,9 +554,6 @@ func TestHandoffJournalRecordGolden(t *testing.T) {
 	golden.Assert(t, "journal-record", append(got, '\n'))
 }
 
-// TestHandoffJournalRecordValidate enumerates the reconstruction re-gate: a
-// record read back after a restart is untrusted input, and every malformed
-// shape is refused before it can steer recovery.
 func TestHandoffJournalRecordValidate(t *testing.T) {
 	t.Parallel()
 	if err := testJournalRecord().Validate(); err != nil {
@@ -639,7 +607,6 @@ func TestHandoffJournalRecordValidate(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := testJournalRecord()
-			// The fixture shares pointers; re-point them before mutation.
 			lease := *r.Lease
 			r.Lease = &lease
 			tc.mutate(&r)
@@ -649,9 +616,6 @@ func TestHandoffJournalRecordValidate(t *testing.T) {
 		})
 	}
 
-	// An open record (no outcome, no amendments yet) is also valid: empty
-	// observed base, pre-digest, and lease are legitimate pre-amendment
-	// states, not violations.
 	open := testJournalRecord()
 	open.ObservedBaseSHA = ""
 	open.CredentialPreDigest = ""
@@ -673,9 +637,6 @@ func testJournalInstructions() *HandoffJournalInstructions {
 	}
 }
 
-// TestHandoffJournalInstructionsAcceptOnlyTheCurrentCompositionVersion proves
-// a record validates with the current v3 composition and no other: the
-// pre-fencing v2, read until #3326, is refused like an unknown version.
 func TestHandoffJournalInstructionsAcceptOnlyTheCurrentCompositionVersion(t *testing.T) {
 	t.Parallel()
 	instructions := testJournalInstructions()
@@ -698,8 +659,6 @@ func TestHandoffJournalInstructionsAcceptOnlyTheCurrentCompositionVersion(t *tes
 	}
 }
 
-// TestSpecDigest pins the digest's two properties: deterministic for equal
-// specs, distinct for any spec difference recovery must not conflate.
 func TestSpecDigest(t *testing.T) {
 	t.Parallel()
 	a, err := specDigest(testHandoffSpec())
@@ -716,9 +675,6 @@ func TestSpecDigest(t *testing.T) {
 	if !sha256HexPattern.MatchString(a) {
 		t.Errorf("digest %q is not sha256 hex", a)
 	}
-	// A provider_only spec must keep the digest it had before RegistryHosts
-	// joined HandoffSpec: an open journal record from a run started by an
-	// earlier daemon recovers only while its spec still digests the same.
 	const providerOnlyFixtureDigest = "54fd54d9446397037569dbf8cc9a050e1399b574c66ae5b2450393a78d8f1ebc"
 	if a != providerOnlyFixtureDigest {
 		t.Errorf("provider_only digest = %q, want the pre-registry fixture %q", a, providerOnlyFixtureDigest)

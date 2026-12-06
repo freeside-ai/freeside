@@ -22,17 +22,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// fakeTaskSubmitter stands in for the engine-backed submitter. It creates a
-// task and specification run inside the accepting transaction so
-// PutTaskSubmission's foreign keys are satisfied, records how often it ran, and
-// returns a configurable error. It keys the task by a fixed issue source, which
-// is enough to exercise the signet handler; the real intake-key convergence is
-// covered by the engine's end-to-end tests.
 type fakeTaskSubmitter struct {
 	calls int
 	err   error
-	// last is the input of the most recent call.
-	last signet.TaskSubmissionInput
+	last  signet.TaskSubmissionInput
 }
 
 func (f *fakeTaskSubmitter) SubmitTask(ctx context.Context, tx *store.WriteTx, in signet.TaskSubmissionInput) (signet.TaskSubmissionResult, error) {
@@ -129,7 +122,6 @@ func TestSubmitTaskCommandCreatesAndReplays(t *testing.T) {
 		t.Fatalf("submitter calls = %d, want 1", submitter.calls)
 	}
 
-	// A retried command_id returns the recorded result and starts no second run.
 	replay, err := service.Submit(ctx, submitTaskCommand("cmd-1", "Add a health endpoint.", "Health endpoint"))
 	if err != nil {
 		t.Fatalf("replay: %v", err)
@@ -178,8 +170,6 @@ func TestLegacyTaskSubmissionReplayPreservesMissingNameFingerprint(t *testing.T)
 			t.Fatal("legacy result or revision changed")
 		}
 	}
-	// A historical row predates task lines, so a retry that adds one differs
-	// from what was recorded even though the row holds no digest to compare.
 	withLine := submitTaskCommand(original.CommandID, source, "")
 	withLine.SubmitTask.TaskLines = []domain.TaskLineChoice{selectionChoice(domain.RoleReviewer, "codex")}
 	if _, err := service.Submit(ctx, withLine); !errors.Is(err, store.ErrImmutableConflict) {
@@ -212,9 +202,6 @@ func TestSubmitTaskCommandRejectsReusedCommandID(t *testing.T) {
 		t.Fatalf("submitter calls = %d, want 1", submitter.calls)
 	}
 
-	// A command_id reused for a different submission is an immutable conflict,
-	// never a silent replay of the first task. Only the optional name may
-	// differ (that convergence is covered by CreatesAndReplays).
 	for _, tc := range []struct {
 		name string
 		cmd  signet.ClientCommand
@@ -246,9 +233,6 @@ func TestSubmitRejectsUnknownCommandKind(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	service, _ := newSubmitTaskService(t, &fakeTaskSubmitter{}, domain.DeviceActive)
-	// The dispatch handles decision, the legacy zero value, and submit_task; a
-	// nonempty unknown kind (which the HTTP boundary already rejects) fails
-	// closed at the exhaustive-switch fallback rather than routing to decision.
 	_, err := service.Submit(ctx, signet.ClientCommand{
 		CommandID: "cmd-x", DeviceID: "device-1", Kind: domain.CommandKind("bogus"),
 	})
@@ -344,25 +328,18 @@ func TestSubmitTaskCommandHTTPRoundTripAndEnvelopeRejection(t *testing.T) {
 		t.Fatalf("record = %+v", kinded)
 	}
 
-	// A submit_task command carrying the decision envelope is malformed.
 	bad := post(`{"command_id":"cmd-2","device_id":"device-1","expected_entity_version":1,"payload":{"kind":"submit_task","project_id":"project-1","source":"work"}}`)
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("envelope-carrying submit_task status = %d, want 400", bad.Code)
 	}
 }
 
-// newRealSubmitTaskHandler wires the engine-backed submitter behind the HTTP
-// handler so the operator-name validation runs end to end (the fake submitter
-// stores names verbatim). It shares one blob store between the service and the
-// submitter, as the daemon composition does.
 func newRealSubmitTaskHandler(t *testing.T) http.Handler {
 	t.Helper()
 	handler, _ := newRealSubmitTaskHandlerAndStore(t)
 	return handler
 }
 
-// newRealSubmitTaskHandlerAndStore also returns the store, for a test that
-// reads back what an accepted command wrote.
 func newRealSubmitTaskHandlerAndStore(t *testing.T) (http.Handler, *store.Store) {
 	t.Helper()
 	ctx := context.Background()
@@ -407,7 +384,6 @@ func TestSubmitTaskCommandHTTPValidatesOperatorName(t *testing.T) {
 		return authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader([]byte(body)))
 	}
 
-	// A padded name answers 200 and records the trimmed operator name.
 	ok := post(`{"command_id":"cmd-ok","device_id":"device-1","payload":{"kind":"submit_task","project_id":"project-1","source":"Add a health endpoint.","name":"  Health endpoint  "}}`)
 	if ok.Code != http.StatusOK {
 		t.Fatalf("padded name status = %d body=%s, want 200", ok.Code, ok.Body.String())
@@ -428,9 +404,6 @@ func TestSubmitTaskCommandHTTPValidatesOperatorName(t *testing.T) {
 		t.Fatalf("recorded name = %+v, want the trimmed operator name", record.Name)
 	}
 
-	// Each invalid name answers 400 with a message that never contains the name
-	// (the name may be the refused secret). The exactly-empty case is covered by
-	// the HTTP boundary check; these non-empty names reach the submitter.
 	for _, bad := range []struct{ label, name string }{
 		{"whitespace only", "   "},
 		{"multiline", "line one\nline two"},
@@ -458,34 +431,23 @@ func TestSubmitTaskCommandHTTPValidatesOperatorName(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskCommandHTTPRejectsInvalidUTF8Name covers the raw wire path a Go
-// string literal cannot: an invalid UTF-8 byte in payload.name must be rejected
-// with 400, not silently substituted with U+FFFD and stored. The submit_task
-// arm decodes with RejectInvalidUTF8, so the whole body is refused before the
-// name reaches operatorTaskName. A "\xff" Go literal would already be a valid
-// Go string by the time the namer ran, so the byte has to ride in the raw body.
 func TestSubmitTaskCommandHTTPRejectsInvalidUTF8Name(t *testing.T) {
 	t.Parallel()
 	handler := newRealSubmitTaskHandler(t)
 
 	body := []byte(`{"command_id":"cmd-badutf8","device_id":"device-1","payload":{"kind":"submit_task","project_id":"project-1","source":"Body.","name":"`)
-	body = append(body, 0xff) // a lone continuation byte: never valid UTF-8
+	body = append(body, 0xff)
 	body = append(body, []byte(`"}}`)...)
 
 	resp := authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader(body))
 	if resp.Code != http.StatusBadRequest {
 		t.Fatalf("invalid-UTF-8 name status = %d body=%s, want 400", resp.Code, resp.Body.String())
 	}
-	// The name must not leak, neither the raw byte nor the U+FFFD it would have
-	// become under tolerant decoding.
 	if bytes.Contains(resp.Body.Bytes(), []byte{0xff}) || strings.ContainsRune(resp.Body.String(), '�') {
 		t.Fatalf("400 body leaks the submitted name bytes: %s", resp.Body.String())
 	}
 }
 
-// TestSubmitTaskCommandHTTPReportsProjectNotReady: a readiness refusal
-// reaches the paired client as a 400 whose message names the check that
-// did not pass, so the client can show why the project takes no work.
 func TestSubmitTaskCommandHTTPReportsProjectNotReady(t *testing.T) {
 	t.Parallel()
 	submitter := &fakeTaskSubmitter{err: fmt.Errorf("submit specification run: %w", &domain.ProjectNotReadyError{

@@ -25,9 +25,6 @@ var (
 	heldByFailure = &cordon.DeviceHold{Reason: cordon.HoldUnreadable}
 )
 
-// A hold has one notice however often it is shown: a change rewrites it and
-// the hold's end resolves it. Another run's notice is left alone, and the
-// startup sweep resolves whatever a restart left open.
 func TestSimulatorHoldNoticeLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -102,8 +99,6 @@ func TestSimulatorHoldNoticeLifecycle(t *testing.T) {
 	}
 }
 
-// TestEveryHoldReasonSaysWhatToDo keeps a reason added later from opening a
-// notice that says nothing.
 func TestEveryHoldReasonSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	said := map[string]bool{}
@@ -116,8 +111,6 @@ func TestEveryHoldReasonSaysWhatToDo(t *testing.T) {
 	}
 }
 
-// holdGate is a gate over a launcher whose Launch and Recover wait for
-// release, and the holds it was shown.
 func holdGate(t *testing.T, host domain.ExecutionHostID, class domain.RunnerBackendClass, waitErr error) (
 	gate *cordonGate, backend *fakeCordonLauncher, release func(), shown func() []*cordon.DeviceHold,
 ) {
@@ -153,9 +146,6 @@ func holdGate(t *testing.T, host domain.ExecutionHostID, class domain.RunnerBack
 	}
 }
 
-// TestCordonGateShowsAHoldWhileItWaits: a hold is shown once while the
-// launch waits, a change is shown, an answer the launcher can't give changes
-// nothing, and the end of the wait shows that nothing holds the run.
 func TestCordonGateShowsAHoldWhileItWaits(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{
@@ -186,7 +176,6 @@ func showsAHoldWhileItWaits(t *testing.T, class domain.RunnerBackendClass) {
 		}()
 		synctest.Wait()
 		set(heldByDevice, nil)
-		// A canceled launch still waits for its devices.
 		cancel()
 		set(heldByFailure, nil)
 		set(nil, errors.New("the forward is down"))
@@ -200,9 +189,6 @@ func showsAHoldWhileItWaits(t *testing.T, class domain.RunnerBackendClass) {
 	})
 }
 
-// TestAWaitThatFailedLeavesTheNoticeToTheHold: a connection that drops
-// leaves the run held, so its notice stays; a wait that failed after the
-// hold ended shows that it did.
 func TestAWaitThatFailedLeavesTheNoticeToTheHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -239,9 +225,6 @@ func TestAWaitThatFailedLeavesTheNoticeToTheHold(t *testing.T) {
 	}
 }
 
-// TestCordonGateWatchesOnlyRunsThatMayBeHeld: a cordoned launch is never
-// held, and recovery, which doesn't know the class, watches every run on a
-// named host and none on the daemon's.
 func TestCordonGateWatchesOnlyRunsThatMayBeHeld(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -272,8 +255,6 @@ func TestCordonGateWatchesOnlyRunsThatMayBeHeld(t *testing.T) {
 	}
 }
 
-// TestCordonGateShowsACheckHeldByItsDevices: a Simulator check's hold is
-// shown while the check waits, and no other check is watched.
 func TestCordonGateShowsACheckHeldByItsDevices(t *testing.T) {
 	t.Parallel()
 	for class, want := range map[domain.RunnerBackendClass][]*cordon.DeviceHold{

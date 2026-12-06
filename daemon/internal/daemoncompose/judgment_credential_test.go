@@ -30,8 +30,6 @@ func judgmentTestToken(t *testing.T, value string) ward.SetupToken {
 	return token
 }
 
-// The credential source remembers only a token: a nil source and a read that
-// hands back nothing are both the fixed refusal.
 func TestJudgmentCredentialsFailClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -47,10 +45,6 @@ func TestJudgmentCredentialsFailClosed(t *testing.T) {
 		t.Fatalf("a read with no token = %v", err)
 	}
 
-	// A held token answers for its own generation only: when the read of a
-	// newer one fails, the older token is not the fallback and is no longer
-	// held. A stale request for an older generation leaves the current token
-	// held.
 	failing := false
 	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
 		if failing {
@@ -81,8 +75,6 @@ func TestJudgmentCredentialsFailClosed(t *testing.T) {
 	}
 }
 
-// Callers that miss at once share one read, and a caller waiting behind a
-// read that does not end leaves at its own deadline with no token.
 func TestJudgmentCredentialsShareOneReadAndWaitNoLongerThanTheirDeadline(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

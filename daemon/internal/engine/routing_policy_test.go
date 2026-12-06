@@ -25,8 +25,6 @@ func routingPolicyRequest(enrollments ...domain.ClientEnrollmentID) SetRoutingPo
 	}
 }
 
-// newRoutingPolicyFixture is the admission fixture with a second enrollment,
-// on its own identity and pool, beside the main one.
 func newRoutingPolicyFixture(t *testing.T) *agentAdmissionFixture {
 	t.Helper()
 	f := newAgentAdmissionFixture(t)
@@ -68,8 +66,6 @@ func routingPolicyState(t *testing.T, st *store.Store) ([]domain.RoutingPolicy, 
 	return revisions, server
 }
 
-// Each refusal writes nothing and names the role and the entry's position,
-// never the enrollment, which is request text.
 func TestSetRoutingPolicyRefusesAnEnrollmentThatCannotRoute(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -132,8 +128,6 @@ func TestSetRoutingPolicyRefusesAnEnrollmentThatCannotRoute(t *testing.T) {
 	}
 }
 
-// An enrollment whose catalog serves the lineup's model and effort is
-// accepted, as is one with no catalog recorded.
 func TestSetRoutingPolicyAcceptsAServedOrUncataloguedEnrollment(t *testing.T) {
 	t.Parallel()
 	f := newRoutingPolicyFixture(t)
@@ -145,8 +139,6 @@ func TestSetRoutingPolicyAcceptsAServedOrUncataloguedEnrollment(t *testing.T) {
 	}
 }
 
-// A role the lineup leaves unbound has no model and effort to route on, and
-// a new revision is never written in the pre-unit agents form.
 func TestSetRoutingPolicyRefusesARoleItCannotRoute(t *testing.T) {
 	t.Parallel()
 	f := newRoutingPolicyFixture(t)
@@ -194,8 +186,6 @@ func TestSetRoutingPolicyRecordsAChangedOrderOnly(t *testing.T) {
 	}
 	_, server := routingPolicyState(t, f.store)
 
-	// The same orders against a newer tree record nothing and move no
-	// revision, and the result is still the current one.
 	newer := domain.Digest("sha256:" + strings.Repeat("b", 64))
 	repeat, err := SetRoutingPolicy(ctx, f.store, f.selection.Tree, newer,
 		routingPolicyRequest(agentTestEnrollment, agentTestSecondEnrollment), routingPolicyAt)
@@ -222,8 +212,6 @@ func TestSetRoutingPolicyRecordsAChangedOrderOnly(t *testing.T) {
 	}
 }
 
-// TestSetRoutingPolicyChecksARepeat: a repeat is still checked, so it cannot
-// report as current a policy whose enrollment no longer qualifies.
 func TestSetRoutingPolicyChecksARepeat(t *testing.T) {
 	t.Parallel()
 	f := newRoutingPolicyFixture(t)
@@ -234,8 +222,6 @@ func TestSetRoutingPolicyChecksARepeat(t *testing.T) {
 	}
 }
 
-// TestSetRoutingPolicyRecordsADrainFirstAccount: the account is part of the
-// rule, so naming, repeating, and clearing it behave like a change of order.
 func TestSetRoutingPolicyRecordsADrainFirstAccount(t *testing.T) {
 	t.Parallel()
 	f := newRoutingPolicyFixture(t)
@@ -247,8 +233,6 @@ func TestSetRoutingPolicyRecordsADrainFirstAccount(t *testing.T) {
 	}
 
 	set(nil)
-	// The account is the second enrollment's pool, though it is second in
-	// the order.
 	named := set(new(routerSecondPool))
 	if !named.Recorded || named.Policy.Revision != 2 || named.Policy.DrainFirstAccount == nil ||
 		*named.Policy.DrainFirstAccount != routerSecondPool {
@@ -267,9 +251,6 @@ func TestSetRoutingPolicyRecordsADrainFirstAccount(t *testing.T) {
 	}
 }
 
-// TestSetRoutingPolicyRefusesAnUnknownDrainFirstAccount: an account no
-// ordered enrollment's identity meters is refused and writes nothing,
-// whether it names no pool or a pool only an unordered enrollment is on.
 func TestSetRoutingPolicyRefusesAnUnknownDrainFirstAccount(t *testing.T) {
 	t.Parallel()
 	f := newRoutingPolicyFixture(t)

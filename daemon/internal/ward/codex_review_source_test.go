@@ -106,9 +106,6 @@ func TestCodexProductionReviewPromptAppliesPrecisionFirstAdmissionBar(t *testing
 	}
 }
 
-// The missing-artifact class is admitted apart from the defect test, which
-// TestCodexProductionReviewPromptAppliesPrecisionFirstAdmissionBar pins
-// unchanged, so the defect bar does not move to make room for it.
 func TestCodexProductionReviewPromptAdmitsMissingRepositoryRequiredArtifact(t *testing.T) {
 	t.Parallel()
 	prompt := codexProductionReviewPrompt(exec.ReviewRequest{
@@ -193,8 +190,6 @@ func TestCodexProductionReviewPromptPreservesPriorEvidenceCapacity(t *testing.T)
 	}
 }
 
-// The task's attachments are request data: they extend the prompt only when
-// present, so a request without them renders the text it did before.
 func TestCodexProductionReviewPromptListsOperatorInputFiles(t *testing.T) {
 	t.Parallel()
 	request := exec.ReviewRequest{
@@ -234,8 +229,6 @@ func TestCodexProductionReviewPromptListsOperatorInputFiles(t *testing.T) {
 	}
 }
 
-// A full manifest's names exceed the prompt cap, so the listing falls back to
-// naming the directory, and the prompt stays launchable.
 func TestCodexProductionReviewPromptSummarizesAnOversizedInputListing(t *testing.T) {
 	t.Parallel()
 	request := exec.ReviewRequest{
@@ -1028,8 +1021,6 @@ func TestCodexReviewSourceAuthorizesCompleteNamespaceBeforeRuntime(t *testing.T)
 	ctx := t.Context()
 	fx := newHandoffFixture(t)
 	seedSpec := fx.seed(t)
-	// One attachment makes the launch create every resource the namespace
-	// authorizes, so created and authorized must match exactly.
 	files, blobs := testInputs("task/shot.png", "pixels")
 	fx.cfg.InputBlobs = blobs
 	var authorized RuntimeResourceNames
@@ -1196,15 +1187,10 @@ func TestCodexReviewSourceRunsWardLifecycleAndCleansBeforePoll(t *testing.T) {
 	if err := journal.PutCodexReviewOutcome(ctx, string(id), outcome); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate a crash after durable collection but before cleanup. The new
-	// source has no live launch handle and must finish teardown from journals.
 	source.mu.Lock()
 	_ = source.launches[id].Close()
 	delete(source.launches, id)
 	source.mu.Unlock()
-	// Refute the destructive cleanup boundary too: model a first cleanup that
-	// deleted the container and shadow volume, then crashed before the
-	// workspace, network, journal transition, or lease release.
 	binding, err := journal.GetCodexReviewBinding(ctx, string(id))
 	if err != nil {
 		t.Fatal(err)
@@ -1306,10 +1292,6 @@ func TestCodexReviewSourcePersistsInvalidCollectedResultAndCleans(t *testing.T) 
 	if err := source.RequestReview(ctx, id, request); err != nil {
 		t.Fatal(err)
 	}
-	// Schema-valid but semantically invalid: two identical findings normalize
-	// to a duplicated finding identity, which the result contract rejects. The
-	// contradiction must still persist durably and finish authenticated
-	// cleanup instead of terminalizing around a leaked topology.
 	duplicated := `{"findings":[` +
 		`{"severity":"P1","location":{"path":"daemon/main.go","start_line":12,"end_line":12},"explanation":"unsafe transition"},` +
 		`{"severity":"P1","location":{"path":"daemon/main.go","start_line":12,"end_line":12},"explanation":"unsafe transition"}]}`
@@ -1409,8 +1391,6 @@ func TestCodexReviewSourcePersistsMalformedRawOutputAndCleans(t *testing.T) {
 			}
 			fx.rt.exportTarPath = buildTar(t, tc.entries)
 			if tc.wantUsage {
-				// The shared lifecycle has already launched and authenticated the
-				// fixture. Select the Claude parser only for terminal observation.
 				source.cfg.provider = claudeReviewProvider{}
 			}
 			binding, err := journal.GetCodexReviewBinding(ctx, string(id))
@@ -1614,11 +1594,6 @@ func TestCodexReviewSourceAbortsStartedInvocationForRejectedRequest(t *testing.T
 	if err := source.VerifyRequestAuthority(ctx, id, authority); err != nil {
 		t.Fatalf("authentic request authority = %v", err)
 	}
-	// Rewrite the persisted request to a still-valid body for another head:
-	// exactly the tamper the engine's pre-Inspect gate rejects. The rejection
-	// must abort the review the original request already started instead of
-	// stranding the credential-bearing topology behind the terminal
-	// contradiction.
 	rewritten := request
 	rewritten.HeadSHA = strings.Repeat("b", 40)
 	if err := journal.PutCodexReviewRequest(ctx, string(id), rewritten); err != nil {
@@ -1628,8 +1603,6 @@ func TestCodexReviewSourceAbortsStartedInvocationForRejectedRequest(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The first rejection meets a failing runtime: the abort stays durable and
-	// transient, then converges on the retry instead of leaking.
 	failedCleanup := false
 	fx.rt.onDeleteContainer = func(container string) (bool, error) {
 		if container == intent.ReviewContainer && !failedCleanup {
@@ -1701,10 +1674,6 @@ func TestCodexReviewSourceAbortsPreHandoffLaunchForRejectedRequest(t *testing.T)
 	if err := journal.PutCodexReviewRequest(ctx, string(id), rewritten); err != nil {
 		t.Fatal(err)
 	}
-	// A crash between container start and the started handoff record leaves
-	// the intent in `starting` with the durable binding already persisted.
-	// The rejection must still abort through that binding rather than
-	// stranding the running review.
 	journal.intent.State = CodexReviewIntentStarting
 	var failure *exec.ReviewSourceFailure
 	if err := source.VerifyRequestAuthority(ctx, id, authority); !errors.As(err, &failure) ||
@@ -1760,9 +1729,6 @@ func TestCodexReviewSourceRejectedRequestFencesAndRecoversBeforeBinding(t *testi
 	if err := journal.PutCodexReviewRequest(ctx, string(id), rewritten); err != nil {
 		t.Fatal(err)
 	}
-	// A rejection before the binding is durable fences the prepared transition
-	// through the outcome row, then cleans the pre-start topology from the
-	// independently authenticated intent.
 	journal.intent.State = CodexReviewIntentPreparing
 	journal.binding = CodexReviewJournalBinding{}
 	var failure *exec.ReviewSourceFailure
@@ -1818,9 +1784,6 @@ func TestCodexReviewSourceRejectedPreparingRequestAbortsWhenBindingExists(t *tes
 	if err := journal.PutCodexReviewRequest(ctx, string(id), rewritten); err != nil {
 		t.Fatal(err)
 	}
-	// #605 keeps the intent preparing through final reconstruction, after the
-	// binding is durable. The rejection outcome fences preparation while the
-	// intent and binding authenticate abort cleanup.
 	journal.intent.State = CodexReviewIntentPreparing
 	releaseRun, err := backend.acquireCodexReviewRun(ctx, string(id))
 	if err != nil {
@@ -1959,9 +1922,6 @@ func TestCodexReviewSourceInspectAbortsInvocationForInvalidPersistedRequest(t *t
 	}
 }
 
-// TestCodexReviewSourceSupersedesAnUpdatedInstructionBinding: a persisted
-// request whose only authority change is the trusted instruction binding is
-// torn down and superseded, so the engine reruns it under the current one.
 func TestCodexReviewSourceSupersedesAnUpdatedInstructionBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2001,10 +1961,6 @@ func TestCodexReviewSourceSupersedesAnUpdatedInstructionBinding(t *testing.T) {
 	}
 }
 
-// TestCodexReviewSourceNeverSupersedesAnInputsChange: a request's inputs are
-// authority, so a persisted request whose list differs from the task's,
-// including one persisted before reviewers received attachments, is never
-// superseded; the authority re-gate refuses it as a contradiction.
 func TestCodexReviewSourceNeverSupersedesAnInputsChange(t *testing.T) {
 	t.Parallel()
 	shot := domain.StageInputAttachment{
@@ -2077,9 +2033,6 @@ func TestCodexReviewSourceReapsPreparedWorkspaceForRejectedUnstartedRequest(t *t
 		Workspace: seedSpec.Seed.SourceDir, Verification: testReviewVerificationEvidence(), Instructions: testReviewInstructionBinding(),
 		RequestedAt: codexReviewEpoch.Add(-time.Minute),
 	}
-	// Persist and prepare without ever launching: the window between workspace
-	// preparation and container start. A rejection here durably fences any
-	// concurrent launch before reaping the prepared volume.
 	if err := journal.PutCodexReviewRequest(ctx, string(id), request); err != nil {
 		t.Fatal(err)
 	}
@@ -2106,8 +2059,6 @@ func TestCodexReviewSourceReapsPreparedWorkspaceForRejectedUnstartedRequest(t *t
 	if len(volumes) != 0 {
 		t.Fatalf("prepared workspace leaked: %v", volumes)
 	}
-	// A rejected request with no workspace at all tolerates the absence and
-	// still reports the rejection.
 	bare := domain.InvocationID("review-run-rejected-bare")
 	if err := journal.PutCodexReviewRequest(ctx, string(bare), request); err != nil {
 		t.Fatal(err)
@@ -2153,10 +2104,6 @@ func TestCodexReviewCleanupRefusesRedirectedWorkspaceBinding(t *testing.T) {
 	if err := source.RequestReview(ctx, id, request); err != nil {
 		t.Fatal(err)
 	}
-	// Rewrite the durable binding so its workspace fields identify a sibling
-	// invocation's prepared volume, complete with the sibling's own valid
-	// ownership evidence. Cleanup must refuse the redirection instead of
-	// deleting the sibling's volume.
 	siblingVolume := namesFor("review-run-sibling").Workspace
 	siblingOwner := testOwnershipLabel()
 	fx.rt.vols[siblingVolume] = &fakeVol{
@@ -2206,10 +2153,6 @@ func TestCodexReviewCleanupRefusesSubstitutedIntentResources(t *testing.T) {
 	if err := source.RequestReview(ctx, id, request); err != nil {
 		t.Fatal(err)
 	}
-	// Rewrite the intent so its shadow volume and network carry unused
-	// CLI-safe substitute names. Cleanup must refuse rather than treat the
-	// substitutes as already absent and close the intent while the real
-	// resources stay live.
 	realShadow := journal.intent.ShadowVolume
 	realNetwork := journal.intent.Network
 	journal.intent.ShadowVolume = "freeside-review-substitute-agents"
@@ -2288,8 +2231,6 @@ func TestCodexReviewCleanupSurfacesForeignLeaseAsContradiction(t *testing.T) {
 	if err := source.RequestReview(ctx, id, request); err != nil {
 		t.Fatal(err)
 	}
-	// An authenticated lease refusal at terminal cleanup is a contradiction,
-	// not operational I/O: wrapping it transient would retry silently forever.
 	tampered := sourceConfig.Review
 	tampered.VolumeLifecycleLeaser = &fakeCodexReviewVolumeLeaser{
 		rt: fx.rt, recoverErr: ErrCodexReviewVolumeLeaseForeignOwner,
@@ -2303,7 +2244,6 @@ func TestCodexReviewCleanupSurfacesForeignLeaseAsContradiction(t *testing.T) {
 	if err := backend.AbortCodexReview(ctx, tampered, string(id)); !errors.Is(err, ErrConformance) {
 		t.Fatalf("abort with still-transferred terminal lease = %v", err)
 	}
-	// A genuine operational refusal still stays retryable.
 	tampered.VolumeLifecycleLeaser = &fakeCodexReviewVolumeLeaser{
 		rt: fx.rt, recoverErr: errors.New("runtime lease bookkeeping unavailable"),
 	}
@@ -2384,20 +2324,11 @@ func TestCodexReviewRecoveryAbortsRunningInvocationWithLostProxy(t *testing.T) {
 	}
 }
 
-// A review whose container exits while the daemon is down is collected by a
-// daemon that may run another configuration. Collection must stamp the
-// digest the launch journaled, and refuse as transient (rerun, never
-// relabel) a review launched under any other digest or under a binding that
-// predates the record.
 func TestCodexReviewSourceRefusesCollectionLaunchedUnderAnotherDigest(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		// restart changes the restarted daemon's configuration or the
-		// journaled binding before the stopped review is collected.
-		restart func(*testing.T, *CodexReviewSourceConfig, *fakeCodexReviewJournal)
-		// omitResult makes the raw output invalid, which under the launch
-		// configuration would be a contradiction rather than a rerun.
+		name        string
+		restart     func(*testing.T, *CodexReviewSourceConfig, *fakeCodexReviewJournal)
 		omitResult  bool
 		wantRefusal string
 	}{
@@ -2477,8 +2408,6 @@ func TestCodexReviewSourceRefusesCollectionLaunchedUnderAnotherDigest(t *testing
 				})
 			}
 			fx.rt.exportTarPath = buildTar(t, entries)
-			// The container exits while the daemon is down: the restarted
-			// source has no live launch and finds the review stopped.
 			state, err := backend.InspectCodexReview(ctx, sourceConfig.Review, string(id))
 			if err == nil && state == StateRunning {
 				state, err = backend.InspectCodexReview(ctx, sourceConfig.Review, string(id))
@@ -2717,9 +2646,8 @@ func TestCodexReviewSourceNormalizesStructuredFindings(t *testing.T) {
 		RequestedAt: now.Add(-time.Minute),
 	}
 	collection := CodexReviewCollection{
-		Result: []byte(`{"findings":[{"severity":"P2","location":{"path":"daemon/main.go","start_line":12,"end_line":12},"explanation":"unchecked error"}]}`),
-		Events: []byte("terminal event\n"),
-		// Collection journals the launch digest, which matches the daemon's.
+		Result:              []byte(`{"findings":[{"severity":"P2","location":{"path":"daemon/main.go","start_line":12,"end_line":12},"explanation":"unchecked error"}]}`),
+		Events:              []byte("terminal event\n"),
 		ConfigurationDigest: source.cfg.ConfigurationDigest,
 	}
 	first := source.normalizeCollection("review-run-1-1", request, collection)
@@ -2744,12 +2672,6 @@ func TestCodexReviewSourceNormalizesStructuredFindings(t *testing.T) {
 	}
 }
 
-// TestCodexReviewSourceAcceptsWholeFileLocation covers the #855 representation:
-// a finding on a candidate-deleted file emits the schema's whole-file variant
-// ({path, whole_file:true}), normalization admits it as the domain whole-file
-// (0,0) location, and it routes deterministically through diffscope.Overlaps
-// against the candidate-deletion diff (§7). The reject side (unmarked (0,0),
-// marker-with-range) lives in TestCodexReviewSourceRejectsInvalidFindingsEnvelope.
 func TestCodexReviewSourceAcceptsWholeFileLocation(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC)
@@ -2782,10 +2704,6 @@ func TestCodexReviewSourceAcceptsWholeFileLocation(t *testing.T) {
 		t.Fatalf("whole-file location = %#v, want {daemon/old.go 0 0}", loc)
 	}
 
-	// §7 round-trip: the normalized whole-file location routes deterministically
-	// against the candidate-deletion diff. Overlaps accepts it because the path is
-	// touched; a concrete new-side range on the same deleted path has no line to
-	// overlap and is rejected.
 	diff, err := diffscope.Parse(
 		"diff --git a/daemon/old.go b/daemon/old.go\n" +
 			"deleted file mode 100644\n" +
@@ -2864,9 +2782,6 @@ func TestCodexReviewSourceRejectsInvalidFindingsEnvelope(t *testing.T) {
 			"invalid finding location",
 		},
 		{
-			// A bare (0,0) with no whole_file marker stays a schema-escaping
-			// contradiction: the domain whole-file location is admitted only under
-			// the explicit marker (see TestCodexReviewSourceAcceptsWholeFileLocation).
 			"unmarked whole-file (0,0) rejected",
 			`{"findings":[{"severity":"P1","location":{"path":"main.go","start_line":0,"end_line":0},"explanation":"x"}]}`,
 			"invalid finding location",
@@ -2877,12 +2792,6 @@ func TestCodexReviewSourceRejectsInvalidFindingsEnvelope(t *testing.T) {
 			"whole-file finding location with a line range",
 		},
 		{
-			// The whole_file marker is matched by key presence: whole_file is
-			// enum:[true], so any present-but-non-true token is schema-escaping and
-			// the gate fails closed rather than admitting the range beside it. The
-			// three tokens below (false, explicit null, non-boolean) all reach the
-			// same rejection; null in particular is distinct from an absent marker
-			// only because whole_file decodes as a json.RawMessage, not a *bool.
 			"false whole-file marker rejected",
 			`{"findings":[{"severity":"P1","location":{"path":"main.go","whole_file":false,"start_line":1,"end_line":1},"explanation":"x"}]}`,
 			"non-true whole-file marker",
@@ -2903,9 +2812,6 @@ func TestCodexReviewSourceRejectsInvalidFindingsEnvelope(t *testing.T) {
 			"invalid finding location",
 		},
 		{
-			// RejectDuplicateJSONKeys refuses anything after the top-level value
-			// before the strict decode runs, so trailing bytes never reach the
-			// decode's "trailing structured output" branch.
 			"trailing bytes",
 			`{"findings":[]}extra`,
 			"malformed structured output",
@@ -2960,14 +2866,6 @@ func TestCodexReviewSourceFindingIdentityIsInvocationScoped(t *testing.T) {
 	}
 }
 
-// TestCodexReviewSourceFindingsAreCrossRoundFingerprintable is the §7
-// decidability guarantee (#702): every codex_local finding that survives
-// normalization with a real (non-empty) explanation yields a computable
-// cross-round fingerprint, and two remediation rounds differing only in
-// invocation, candidate head, severity re-tag, and shifted line ranges yield
-// pairwise-equal fingerprints while their per-invocation FindingIDs differ. So
-// the fixed-disposition absence proof is decidable against real reviewer
-// output.
 func TestCodexReviewSourceFindingsAreCrossRoundFingerprintable(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC)
@@ -2987,8 +2885,6 @@ func TestCodexReviewSourceFindingsAreCrossRoundFingerprintable(t *testing.T) {
 			`{"severity":"P1","location":{"path":"daemon/main.go","start_line":10,"end_line":12},"explanation":"unchecked error from Close"},` +
 			`{"severity":"P2","location":{"path":"daemon/store.go","start_line":5,"end_line":5},"explanation":"nil map write"}` +
 			`]}`), ConfigurationDigest: source.cfg.ConfigurationDigest}
-	// A later remediation round: different invocation and head, severity re-tagged,
-	// line ranges shifted by the intervening edits — the same two logical findings.
 	round2Req := round1Req
 	round2Req.RunID = "run-2"
 	round2Req.HeadSHA = strings.Repeat("d", 40)
@@ -3029,17 +2925,6 @@ func TestCodexReviewSourceFindingsAreCrossRoundFingerprintable(t *testing.T) {
 	}
 }
 
-// TestCodexReviewSourceEmptyExplanationRejectedBySource shows why codex_local
-// never emits an unfingerprintable finding through its full path. The ward
-// schema requires `explanation` present but sets no minLength, and
-// normalizeCollection applies no non-empty check, so an empty explanation
-// survives normalization with an empty Message. The production path rejects it
-// one step later: it calls outcome.Validate() right after normalization
-// (codex_review_source.go), and exec.ReviewResult.Validate rejects an
-// empty-Message finding, converting the payload into a contradiction — so it
-// never reaches fingerprinting. (The fingerprint's own empty-message
-// fail-closed branch remains a domain-level safety net for sources with weaker
-// Message guarantees; see the domain fail-closed tests.)
 func TestCodexReviewSourceEmptyExplanationRejectedBySource(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC)
@@ -3058,18 +2943,12 @@ func TestCodexReviewSourceEmptyExplanationRejectedBySource(t *testing.T) {
 		Result:              []byte(`{"findings":[{"severity":"P1","location":{"path":"a.go","start_line":1,"end_line":1},"explanation":""}]}`),
 		ConfigurationDigest: source.cfg.ConfigurationDigest,
 	})
-	// The production source runs this Validate immediately after normalization
-	// and converts a failure into a ReviewFailureContradiction.
 	err := outcome.Validate()
 	if !errors.Is(err, domain.ErrEmptyField) {
 		t.Fatalf("empty-explanation outcome.Validate() = %v, want ErrEmptyField (empty-message rejection)", err)
 	}
 }
 
-// codexRejectedCredentialFixture is the provider output of round 6 of the
-// Wave 8 exit run (#2110), verbatim: the provider rejected the reviewer's
-// access token, Codex's blocked refresh attempt ended the turn, and stderr
-// carried the 401s.
 func codexRejectedCredentialFixture(t *testing.T) string {
 	t.Helper()
 	body, err := os.ReadFile("testdata/codex_review_rejected_credential.jsonl")
@@ -3079,9 +2958,6 @@ func codexRejectedCredentialFixture(t *testing.T) string {
 	return string(body)
 }
 
-// codexRejectedCredentialStderrOnly is the fixture with its turn.failed line
-// removed: the shape Codex leaves when it exits on the rejected token without
-// a terminal event.
 func codexRejectedCredentialStderrOnly(t *testing.T) string {
 	t.Helper()
 	fixture := codexRejectedCredentialFixture(t)
@@ -3267,7 +3143,6 @@ func TestCodexReviewSourceClassifiesTerminalFailures(t *testing.T) {
 			}
 		})
 	}
-	// Stderr decides only a nonzero exit.
 	if got, _ := classifyCodexTerminalFailure([]byte(stderrOnly), 0); got != domain.ReviewFailureTransient {
 		t.Fatalf("stderr-only shape at exit 0 = %q, want transient", got)
 	}
@@ -3880,14 +3755,10 @@ func TestCodexReviewSourceOutcomeRejectsFindingCorruption(t *testing.T) {
 	if err := outcome.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	// The provider-aware completion-evidence gate accepts the intact outcome.
 	if err := outcome.verifyCompletionEvidence(codexReviewProvider{}); err != nil {
 		t.Fatal(err)
 	}
 	outcome.Result.Findings = nil
-	// Finding corruption is caught by the completion-evidence recomputation, which
-	// now lives in the provider-aware gate (Validate is the provider-agnostic shape
-	// gate and no longer recomputes the namespaced evidence).
 	if err := outcome.verifyCompletionEvidence(codexReviewProvider{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
 		t.Fatalf("corrupted outcome validation = %v", err)
 	}
@@ -4066,12 +3937,6 @@ func TestRuntimeCodexReviewVolumeLeaseTransfersAtomically(t *testing.T) {
 	}
 }
 
-// TestRuntimeCodexReviewVolumeLeaseRecoversMultiTargetShadowContainer exercises
-// the exact realized #591 review-container mount shape through recovery: the
-// workspace mounted once, the snapshot once, and the .agents shadow at every
-// in-container ancestor target. A leased volume attached many times and a total
-// volume-mount count far above the leased-set size must still authenticate as
-// the atomic transfer; the pre-#591 reconstruct rejected this shape outright.
 func TestRuntimeCodexReviewVolumeLeaseRecoversMultiTargetShadowContainer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -4108,9 +3973,6 @@ func TestRuntimeCodexReviewVolumeLeaseRecoversMultiTargetShadowContainer(t *test
 	if transfer.Container != "review" || !slices.Equal(transfer.Volumes, volumes) {
 		t.Fatalf("transfer = %#v, want container review over %v", transfer, volumes)
 	}
-	// A container attaching a proper subset of the leased volumes is not the
-	// atomic transfer and must fail closed, even alongside the multi-mount
-	// shadow container that does attach the full set.
 	if err := runtime.CreateContainer(ctx, ContainerSpec{
 		Size: testContainerSize,
 		Name: "partial", Image: "image", Command: []string{"true"},
@@ -4130,12 +3992,6 @@ func TestRuntimeCodexReviewVolumeLeaseRecoversMultiTargetShadowContainer(t *test
 	}
 }
 
-// TestClassifyCodexLaunchFailure pins the launch-path failure classification
-// and its precedence (operational > contradiction > configuration). The
-// classifier keys only off error-class sentinels and never inspects
-// ConformanceFailure.Check, so each audit-named contradiction family below is
-// an equivalence-class representative: every ErrConformance failure reachable
-// before start classifies identically as a contradiction (#499).
 func TestClassifyCodexLaunchFailure(t *testing.T) {
 	t.Parallel()
 	conformance := func(c Check) error {
@@ -4182,11 +4038,6 @@ func TestClassifyCodexLaunchFailure(t *testing.T) {
 	}
 }
 
-// TestCodexReviewSourceLaunchConformanceIsContradiction proves the wiring:
-// a conformance failure produced during workspace preparation (a divergent
-// persisted workspace binding) surfaces to the engine as a
-// ReviewFailureContradiction, not the repairable ReviewFailureConfiguration
-// the launch classifier previously emitted for every conformance failure.
 func TestCodexReviewSourceLaunchConformanceIsContradiction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -4201,10 +4052,6 @@ func TestCodexReviewSourceLaunchConformanceIsContradiction(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := domain.InvocationID("review-divergent-binding-1")
-	// A persisted workspace binding whose stored Volume disagrees with the
-	// deterministic name for this invocation. Its empty CreationFingerprint
-	// routes startRequestedReview into PrepareCodexReviewWorkspace, which fails
-	// the CheckWorkspaceSeeding conformance gate on the divergence.
 	journal.workspaceBinding = CodexReviewWorkspaceBinding{
 		SourceRunID: string(id), Volume: "codex-review-foreign-volume",
 		OwnershipToken: "stored-token",
@@ -4236,9 +4083,6 @@ func reviewSourceFailureClass(err error) domain.ReviewFailureClass {
 	return ""
 }
 
-// newFixedReviewSource builds a Codex source shell sufficient to drive
-// normalizeCollection deterministically. It goes through the accessor default,
-// so cfg.provider is the Codex provider.
 func newFixedReviewSource() *CodexReviewSource {
 	now := time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC)
 	return &CodexReviewSource{cfg: CodexReviewSourceConfig{
@@ -4248,11 +4092,6 @@ func newFixedReviewSource() *CodexReviewSource {
 	}}
 }
 
-// codexGoldenReviewCollection is the fixed, valid raw collection the outcome
-// goldens and the evidence tests share. The events line carries the
-// caller-chosen usage shape; every other input is stable so the digests pin.
-// It journals the golden source's own launch digest, the only digest a
-// normalized collection carries.
 func codexGoldenReviewCollection(events string) CodexReviewCollection {
 	return CodexReviewCollection{
 		ExitStatus: 0,
@@ -4264,9 +4103,6 @@ func codexGoldenReviewCollection(events string) CodexReviewCollection {
 	}
 }
 
-// codexGoldenReviewOutcome normalizes the fixed collection into a result outcome
-// through the real write path, so its retained collection and both evidence
-// digests are self-consistent.
 func codexGoldenReviewOutcome(events string) CodexReviewSourceOutcome {
 	source := newFixedReviewSource()
 	req := exec.ReviewRequest{
@@ -4281,9 +4117,6 @@ func codexGoldenReviewOutcome(events string) CodexReviewSourceOutcome {
 	)
 }
 
-// TestCodexReviewOutcomeEvidenceGate covers Acceptance 1: a digest with no
-// retained collection is refused, a tampered transcript no longer resolves, and
-// a well-formed outcome survives the persistence codec and still resolves.
 func TestCodexReviewOutcomeEvidenceGate(t *testing.T) {
 	t.Parallel()
 	t.Run("missing retained collection is refused", func(t *testing.T) {
@@ -4301,17 +4134,13 @@ func TestCodexReviewOutcomeEvidenceGate(t *testing.T) {
 		}
 		tampered := *outcome.Collection
 		tampered.Events = bytes.Clone(tampered.Events)
-		tampered.Events[0]++ // one-byte edit; the retained bytes no longer hash to the stored digest
+		tampered.Events[0]++
 		outcome.Collection = &tampered
 		if err := outcome.verifyCompletionEvidence(codexReviewProvider{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
 			t.Fatalf("verify after one-byte edit = %v, want ErrInvalidReviewCompletionEvidence", err)
 		}
 	})
 
-	// wardstore persists the outcome with json.Marshal and reads it back with
-	// strictjson.Decode (adapters.go marshalCodexReview / decodeCodexReview). ward
-	// cannot import wardstore, so this exercises that exact codec directly; the
-	// journal Put/Get path itself is covered in the wardstore package.
 	t.Run("round-trips through the persistence codec", func(t *testing.T) {
 		outcome := codexGoldenReviewOutcome(`{"type":"turn.completed","usage":{"input_tokens":7}}`)
 		body, err := json.Marshal(outcome)
@@ -4332,9 +4161,6 @@ func TestCodexReviewOutcomeEvidenceGate(t *testing.T) {
 	})
 }
 
-// TestCodexReviewProviderUsageMeasurements covers Acceptance 2: the Codex
-// provider parses turn.completed usage, and its absence (no event, or malformed
-// counts) reads as nil, matching exec.ExtractClaudeUsage.
 func TestCodexReviewProviderUsageMeasurements(t *testing.T) {
 	t.Parallel()
 	observedAt := codexReviewEpoch
@@ -4388,10 +4214,6 @@ func TestCodexReviewProviderUsageMeasurements(t *testing.T) {
 	})
 }
 
-// TestCodexReviewOutcomeGolden pins the persisted result-outcome shape, including
-// the retained collection and both completion-evidence digests, in the
-// usage-present and usage-absent states so the two are visibly distinguishable
-// (Acceptance 4). Both fixtures are self-consistent under the read gates.
 func TestCodexReviewOutcomeGolden(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -4421,10 +4243,6 @@ func TestCodexReviewOutcomeGolden(t *testing.T) {
 	}
 }
 
-// TestCodexReviewWorkspaceBindingSurvivesCleanupThenReconcileRemovesIt covers
-// Acceptance 3: normal cleanup after a completed review leaves the
-// workspace-ownership row, and the next reconcile's orphan sweep removes it once
-// the launch intent is closed.
 func TestCodexReviewWorkspaceBindingSurvivesCleanupThenReconcileRemovesIt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -4484,9 +4302,6 @@ func TestCodexReviewWorkspaceBindingSurvivesCleanupThenReconcileRemovesIt(t *tes
 	}
 }
 
-// TestCodexReviewSourceAdmitRefusalRecordsNothing: the admission recheck runs
-// before the request is recorded, so a refused review leaves no request, no
-// workspace, and no credential-bearing launch behind.
 func TestCodexReviewSourceAdmitRefusalRecordsNothing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -4528,8 +4343,6 @@ func TestCodexReviewSourceAdmitRefusalRecordsNothing(t *testing.T) {
 		t.Fatal("a refused review began a credential-bearing launch")
 	}
 
-	// A request recorded before the line stopped resolving relaunches from
-	// Inspect, which must refuse the same way.
 	if err := journal.PutCodexReviewRequest(ctx, string(id), request); err != nil {
 		t.Fatal(err)
 	}
@@ -4542,18 +4355,11 @@ func TestCodexReviewSourceAdmitRefusalRecordsNothing(t *testing.T) {
 	if journal.intent != nil {
 		t.Fatal("a refused relaunch began a credential-bearing launch")
 	}
-	// The hook decides per request (a task line can refuse one task's review),
-	// so both launch paths hand it the request they are about to launch.
 	if len(admitted) != 2 || admitted[0].RunID != request.RunID || admitted[1].RunID != request.RunID {
 		t.Fatalf("the admit hook saw %+v, want the request from RequestReview and from Inspect", admitted)
 	}
 }
 
-// TestCodexReviewSourceLaunchFollowsTheAdmission: a request launches the
-// model, effort, and identity its admission snapshot names (#1981). The
-// composed identity keeps its host snapshot; another identity's credential is
-// read for the launch, and a source that cannot read one refuses the request
-// before anything is recorded.
 func TestCodexReviewSourceLaunchFollowsTheAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -4609,8 +4415,6 @@ func TestCodexReviewSourceLaunchFollowsTheAdmission(t *testing.T) {
 		t.Fatalf("a failed credential read = %v, want it wrapped as an invalid spec", err)
 	}
 
-	// Through RequestReview, a request the source cannot launch records
-	// nothing and fails as configuration.
 	fx := newHandoffFixture(t)
 	seedSpec := fx.seed(t)
 	backend := fx.codexReviewLifecycle(t)
@@ -4641,8 +4445,6 @@ func TestCodexReviewSourceLaunchFollowsTheAdmission(t *testing.T) {
 	if journal.intent != nil {
 		t.Fatal("a refused review began a credential-bearing launch")
 	}
-	// A recorded request relaunched from Inspect derives its launch the same
-	// way, so it is refused the same way and starts nothing.
 	if err := journal.PutCodexReviewRequest(ctx, string(id), request); err != nil {
 		t.Fatal(err)
 	}
@@ -4655,8 +4457,6 @@ func TestCodexReviewSourceLaunchFollowsTheAdmission(t *testing.T) {
 		t.Fatal("a refused relaunch began a credential-bearing launch")
 	}
 
-	// A read the reader classifies keeps its class, so a read that can
-	// succeed later is retried instead of parking the run.
 	transient := &exec.ReviewSourceFailure{Class: domain.ReviewFailureTransient, Err: errors.New("the store is changing")}
 	if _, err := (&CodexReviewSource{cfg: CodexReviewSourceConfig{
 		AuthIdentityID: "codex-reviewer",
@@ -4673,8 +4473,6 @@ func TestCodexReviewSourceLaunchFollowsTheAdmission(t *testing.T) {
 	}
 }
 
-// testRequestLaunch derives the launch a direct startRequestedReview call
-// runs, as RequestReview does before it records the request.
 func testRequestLaunch(t *testing.T, source *CodexReviewSource, request exec.ReviewRequest) reviewLaunch {
 	t.Helper()
 	launch, err := source.requestLaunch(context.Background(), request)
@@ -4684,8 +4482,6 @@ func testRequestLaunch(t *testing.T, source *CodexReviewSource, request exec.Rev
 	return launch
 }
 
-// startRecoveredReview starts a live review whose contradiction the tests
-// treat as recovered: its intent is started and its containers run.
 func startRecoveredReview(t *testing.T) (
 	*handoffFixture, *CodexReviewSource, *fakeCodexReviewJournal, domain.InvocationID,
 ) {
@@ -4724,8 +4520,6 @@ func startRecoveredReview(t *testing.T) (
 	return fx, source, journal, id
 }
 
-// requireRecoveredReviewReaped checks the ward's proof: the launch is closed,
-// no owned resource remains, and the outcome is ready.
 func requireRecoveredReviewReaped(
 	t *testing.T, fx *handoffFixture, source *CodexReviewSource,
 	journal *fakeCodexReviewJournal, id domain.InvocationID,
@@ -4793,17 +4587,12 @@ func TestAbortRecoveredReviewReapsStartedReview(t *testing.T) {
 	}
 }
 
-// TestAbortRecoveredReviewDoesNotReraiseItsContradiction: a rejected request
-// or outcome row may be the contradiction the operator recovered. Raising it
-// again would fail every pass, so the abort reaps the review instead.
 func TestAbortRecoveredReviewDoesNotReraiseItsContradiction(t *testing.T) {
 	t.Parallel()
 	rejectedRequest := errors.Join(ErrCodexReviewRequestRejected, domain.ErrEmptyField)
 	t.Run("rejected request, already reaped", func(t *testing.T) {
 		ctx := t.Context()
 		fx, source, journal, id := startRecoveredReview(t)
-		// rejectPersistedRequest reaps and marks the outcome ready before it
-		// records the contradiction.
 		if err := source.reconcileRejectedRequest(ctx, id); err != nil {
 			t.Fatal(err)
 		}

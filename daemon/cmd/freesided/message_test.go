@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestMessageUsesRunningDaemon sends a message through the control socket
-// to a daemon with no Claude driver: the daemon answers that writer messages
-// aren't available, records nothing, and nothing opens the store directly.
 func TestMessageUsesRunningDaemon(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

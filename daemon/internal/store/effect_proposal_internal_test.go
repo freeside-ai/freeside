@@ -105,7 +105,6 @@ func TestProposalInstanceReconstructionRejectsTampering(t *testing.T) {
 			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
 				t.Fatalf("evidence list error = %v, want %v", err, tc.want)
 			}
-			// Restore the canonical row before the next independent mutation.
 			key, _ := instance.Admission.String()
 			body, _ := marshalProposalInstance(instance)
 			if _, restoreErr := st.db.ExecContext(ctx, `UPDATE effect_proposal_instances SET
@@ -659,12 +658,6 @@ func TestProposalLedgerRejectsMismatchedCommandAuthority(t *testing.T) {
 	}
 }
 
-// TestClosureApprovalRejectsCorruptedDeclineRow proves ClosureApprovalForInstance
-// re-gates the authoring command's action against the ledger row. A durable
-// decision row corrupted from decline to approve (with the item's bound digest)
-// still names the original decline command; the read must refuse to mint an
-// approval from it rather than trust the tampered action, matching the write
-// path's command-authority check.
 func TestClosureApprovalRejectsCorruptedDeclineRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -785,13 +778,10 @@ func TestClosureApprovalRejectsCorruptedDeclineRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A genuine decline yields no approval.
 	if approval := closureApproval(t, ctx, st, instance.ID); approval != nil {
 		t.Fatalf("declined instance yielded an approval: %+v", approval)
 	}
 
-	// Corrupt the durable row to approve with the item's bound digest, leaving
-	// the decline command in place. The action re-gate must reject it.
 	if _, err := st.db.ExecContext(ctx,
 		`UPDATE effect_proposal_decisions SET action = 'approve', selected_digest = ? WHERE instance_id = ?`,
 		proposal.Digest, instance.ID); err != nil {
@@ -819,10 +809,6 @@ func closureApproval(t *testing.T, ctx context.Context, st *Store, instanceID do
 	return approval
 }
 
-// TestDecidedEffectItemForInstance proves the read reports no item before a
-// decision and the decided item after one, keyed on the ledger row rather than
-// the item's status, and fails closed when the deciding command names an item
-// bound to another instance.
 func TestDecidedEffectItemForInstance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -877,8 +863,6 @@ func TestDecidedEffectItemForInstance(t *testing.T) {
 		}
 		return tx.PutCommand(ctx, command)
 	}
-	// Record the ledger row alone, leaving the card open: the read keys on the
-	// decision, never on the item's status.
 	if err := st.Write(ctx, func(tx *WriteTx) error {
 		if err := putCommand(tx, "command-decline", decidedCard); err != nil {
 			return err
@@ -905,9 +889,6 @@ func TestDecidedEffectItemForInstance(t *testing.T) {
 	}
 }
 
-// TestProposalCardReads covers the two reads an operator's card listing
-// uses: the subject's cards of one kind, open or closed, and an instance's
-// ledger decision, which fails closed when its command no longer backs it.
 func TestProposalCardReads(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1039,8 +1020,6 @@ func TestProposalCardReads(t *testing.T) {
 	}
 }
 
-// TestProposalTaskRefusesAnEffectCard: only a task_proposal starts a task, so
-// a card of another kind resolves to none.
 func TestProposalTaskRefusesAnEffectCard(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

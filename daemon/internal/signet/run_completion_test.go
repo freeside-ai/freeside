@@ -15,15 +15,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// corpusCompletionBoundIssue is the issue the completed-run fixture binds,
-// so the bound-issue criterion (and the bound_issue wire fact) is exercised.
 const corpusCompletionBoundIssue = 443
 
-// seedPublishedRun seeds a run through publication: the attempt and its
-// admission and export, the ready item with its binding, and the resolved
-// policy the work-unit declaration re-gate re-derives the declared scope
-// from. The run's policy digest is the policy's content digest, so the
-// admission must carry it too. No milestone is appended.
 func (f corpusFixture) seedPublishedRun(
 	t *testing.T, runID domain.RunID, attemptInvocation domain.InvocationID, readiness ...domain.ReadinessDetail,
 ) domain.ResolvedPolicy {
@@ -65,11 +58,6 @@ func (f corpusFixture) seedPublishedRun(
 	return policy
 }
 
-// seedCompletionRecords records the work unit behind a published run and its
-// completion evidence exactly as the capture pass does: the declaration, the
-// PR binding matching the ready binding, the merged pull fact, the closed
-// issue fact, and the evaluated completion row. It returns the recorded
-// completion; no milestone is appended.
 func (f corpusFixture) seedCompletionRecords(
 	t *testing.T, runID domain.RunID, policy domain.ResolvedPolicy,
 ) domain.WorkUnitCompletion {
@@ -77,15 +65,8 @@ func (f corpusFixture) seedCompletionRecords(
 	return f.seedCompletionRecordsForPR(t, runID, policy, corpusReadyPRNumber)
 }
 
-// corpusReadyPRNumber is the pull request the corpus run publishes, so the
-// seeded ready resource binding names it. A completion seeded for any other
-// number is the internally consistent forgery the read-side binding check
-// exists to refuse.
 const corpusReadyPRNumber = 123
 
-// seedCompletionRecordsForPR is seedCompletionRecords over a chosen pull
-// request, so a forge can build a completion set that agrees with itself and
-// disagrees with the run's published resource.
 func (f corpusFixture) seedCompletionRecordsForPR(
 	t *testing.T, runID domain.RunID, policy domain.ResolvedPolicy, prNumber int,
 ) domain.WorkUnitCompletion {
@@ -154,10 +135,6 @@ func (f corpusFixture) appendWorkUnitCompleted(t *testing.T, runID domain.RunID,
 	})
 }
 
-// TestRunObservationCompletedBaseline is the valid work_unit_completed
-// baseline (#1134): the timeline ends with the completion, the run reads as
-// completed and finished, and the summary and timeline carry the completion
-// facts read from the re-gated record, not from the milestone.
 func TestRunObservationCompletedBaseline(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -222,12 +199,6 @@ func TestRunObservationCompletedBaseline(t *testing.T) {
 	}
 }
 
-// TestRunObservationCompletionForges is the adversarial half for the
-// completion milestone: a milestone with no supported completion record
-// behind it, one without ready authority after the last block, one whose
-// instant disagrees with the record, and one whose internally consistent
-// binding names a different pull request than the run published all fail the
-// read closed.
 func TestRunObservationCompletionForges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -274,9 +245,6 @@ func TestRunObservationCompletionForges(t *testing.T) {
 			return runID
 		}},
 		{"work_unit_completed/binding_disagrees_with_ready", func(t *testing.T, f corpusFixture) domain.RunID {
-			// Declaration, binding, merge fact, and completion all agree
-			// with each other on PR 456, so the store's own re-derivation
-			// supports the row; only the run's ready resource disagrees.
 			runID := domain.RunID("run-1")
 			policy := f.seedPublishedRun(t, runID, "inv-1")
 			completion := f.seedCompletionRecordsForPR(t, runID, policy, corpusReadyPRNumber+333)
@@ -310,9 +278,6 @@ func TestRunObservationCompletionForges(t *testing.T) {
 	}
 }
 
-// TestListingReadsExcludeForgedCompletion pins the listing contract for a
-// forged completion: the run is excluded from Bootstrap and ListRuns, never
-// shown as completed, while the healthy sibling is still served.
 func TestListingReadsExcludeForgedCompletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -364,15 +329,6 @@ func TestListingReadsExcludeForgedCompletion(t *testing.T) {
 	}
 }
 
-// TestAuthenticatedRunConclusionRejectsUnsupportedCompletion pins the
-// direct-store conclusion surface. freesided follow and follow -snapshot
-// reach AuthenticatedRunConclusion through observedb without the sync
-// boundary's observation pass, so the completion binding has to live in the
-// conclusion itself: a milestone whose re-gated completion record no longer
-// stands fails the conclusion closed instead of reporting a final completed
-// outcome the sync reads refuse over the same rows. Both of the milestone's
-// authorities are checked there: the completion record and the run's own
-// publication invocation.
 func TestAuthenticatedRunConclusionRejectsUnsupportedCompletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -421,13 +377,6 @@ func TestAuthenticatedRunConclusionRejectsUnsupportedCompletion(t *testing.T) {
 	}
 }
 
-// TestListingReadsExcludeUnreconstructableCompletion pins the same listing
-// contract for the other half of the completion re-gate's verdicts. A row the
-// store refuses because its evidence does not derive it and a row it cannot
-// reconstruct at all are both contradictions about one run, so both exclude
-// that run and serve the rest; neither fails the whole request. The row is
-// damaged through a raw connection because the write boundary refuses to
-// produce it.
 func TestListingReadsExcludeUnreconstructableCompletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

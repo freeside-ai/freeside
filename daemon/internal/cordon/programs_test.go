@@ -14,16 +14,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestAProgramPassesOnlyOnItsOwnAnswer: the probe passes a program only when
-// a child of the program wrote checkUnapproved's report line. A held approval,
-// no answer, a cut or unreadable answer, and an answer that was there before
-// the question all fail it, and the program's exit decides nothing.
 func TestAProgramPassesOnlyOnItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		line   string // the stand-in program's -c line, run in the question's directory
-		before bool   // the directory, and an answer, exist before the question
-		want   string // in the FAIL line; "" passes
+		line   string
+		before bool
+		want   string
 	}{
 		"neither held":                 {line: `printf 'ok hold no approval\n' >answer`},
 		"neither held, exiting 1":      {line: `printf 'ok hold no approval\n' >answer; exit 1`},
@@ -67,12 +63,6 @@ func TestAProgramPassesOnlyOnItsOwnAnswer(t *testing.T) {
 	}
 }
 
-// TestProgramQuestionsAskAChildTheProgramIsChargedFor: the cordoned class
-// asks the agent CLI and the three shells, each started disclaimed from the
-// staged probe, in a new directory of its own under the run root, with no
-// token. A shell's question is its osascript child, kept a child by the
-// trailing exit; the CLI's is the probe its SessionStart hook runs. No
-// uncordoned class asks anything.
 func TestProgramQuestionsAskAChildTheProgramIsChargedFor(t *testing.T) {
 	t.Parallel()
 	cfg := Config{AgentCLI: "/opt/agent/claude", Path: []string{"/usr/bin", "/bin"}}
@@ -148,18 +138,11 @@ func TestProgramQuestionsAskAChildTheProgramIsChargedFor(t *testing.T) {
 	}
 }
 
-// reportHeldBy is a probe report in which program holds an approval, and every other
-// check passes.
 func reportHeldBy(probe probeSpec, program string) string {
 	return strings.Replace(everyCheckPasses(probe), "ok "+checkProgram(program)+"\n",
 		"FAIL "+checkProgram(program)+": "+program+": \"it holds accessibility\"\n", 1)
 }
 
-// TestALaunchIsRefusedWhileAProgramARunCanStartHoldsAnApproval: a cordoned
-// writer or check asks the programs before it claims anything, in its own
-// probe launch when it is attended and in the pre-job probe when it requires
-// proof, and is refused while one holds an approval. An attended refusal
-// withdraws no declaration; a pre-job one does, as any failed probe does.
 func TestALaunchIsRefusedWhileAProgramARunCanStartHoldsAnApproval(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -183,7 +166,7 @@ func TestALaunchIsRefusedWhileAProgramARunCanStartHoldsAnApproval(t *testing.T) 
 				var asked []probeSpec
 				l := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
 					if n := len(spec.argv); n < 3 || !slices.Equal(spec.argv[n-3:n-1], probeVerb) {
-						p.exit(0) // the run itself
+						p.exit(0)
 						return
 					}
 					probe := specOf(spec)

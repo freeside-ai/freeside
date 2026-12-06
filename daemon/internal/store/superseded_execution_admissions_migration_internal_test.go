@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// rewindSupersededExecutionAdmissions returns a migrated store to the
-// schema 0146 leaves: it drops the table 0147 creates and forgets 0147.
 func rewindSupersededExecutionAdmissions(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindRunMilestoneKinds(t, ctx, db)

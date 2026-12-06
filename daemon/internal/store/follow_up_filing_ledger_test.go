@@ -17,11 +17,8 @@ import (
 
 var ledgerAt = filingAt.Add(24 * time.Hour)
 
-// ledgerBotUserID is the App bot account every test history lists under.
 const ledgerBotUserID int64 = 4100
 
-// ledgerOp is one ledger write against an instance's intent, so a test names
-// the history it needs.
 type ledgerOp func(ctx context.Context, tx *store.InternalTx, id domain.ProposalInstanceID) error
 
 func ledgerOpen(ctx context.Context, tx *store.InternalTx, id domain.ProposalInstanceID) error {
@@ -80,8 +77,6 @@ var (
 	ledgerUnproven  = ledgerResponse(domain.FollowUpFilingResponseUnproven)
 )
 
-// tryLedger applies ops in order, each in its own transaction, and returns
-// the first error.
 func tryLedger(ctx context.Context, st *store.Store, id domain.ProposalInstanceID, ops ...ledgerOp) error {
 	for _, op := range ops {
 		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error { return op(ctx, tx, id) }); err != nil {
@@ -140,8 +135,6 @@ func ledgerFiledIssueFor(
 	})
 }
 
-// approvedFiling admits a filing from source and records its approve
-// decision, the state an intent may be opened from.
 func approvedFiling(
 	t *testing.T, ctx context.Context, st *store.Store, fx filingFixture,
 	source domain.FollowUpFilingSource, event string,
@@ -154,8 +147,6 @@ func approvedFiling(
 	return instance
 }
 
-// ledgerFixture is one store holding two approved filings in repository 123,
-// neither with an intent yet.
 type ledgerFixture struct {
 	path          string
 	st            *store.Store
@@ -175,9 +166,6 @@ func seedLedger(t *testing.T, ctx context.Context) ledgerFixture {
 	}
 }
 
-// raw closes the store, runs fn on a direct connection to its file, and
-// reopens it. A direct connection is how a test reaches the schema without
-// the store's own checks in the way.
 func (l *ledgerFixture) raw(t *testing.T, fn func(raw *sql.DB)) {
 	t.Helper()
 	if err := l.st.Close(); err != nil {
@@ -187,7 +175,6 @@ func (l *ledgerFixture) raw(t *testing.T, fn func(raw *sql.DB)) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One connection, so a PRAGMA a test sets holds for its statements.
 	raw.SetMaxOpenConns(1)
 	fn(raw)
 	if err := raw.Close(); err != nil {
@@ -196,10 +183,6 @@ func (l *ledgerFixture) raw(t *testing.T, fn func(raw *sql.DB)) {
 	l.st = storetest.Open(t, l.path, store.Options{})
 }
 
-// tamper applies statements the append-only triggers would refuse, as an
-// editor of the database file could: it drops the triggers first. Each
-// statement must change exactly one row, so a tamper that silently missed
-// cannot pass for a refused read.
 func (l *ledgerFixture) tamper(t *testing.T, statements ...string) {
 	t.Helper()
 	l.raw(t, func(raw *sql.DB) {
@@ -239,10 +222,6 @@ func (l *ledgerFixture) tamper(t *testing.T, statements ...string) {
 	})
 }
 
-// TestFollowUpFilingIntentOneOutstandingPerRepository pins §5.17's
-// serialization: a repository holds one outstanding intent, the schema
-// refuses a second whatever writes it, and each terminal outcome frees the
-// repository for the next.
 func TestFollowUpFilingIntentOneOutstandingPerRepository(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -337,8 +316,6 @@ func TestFollowUpFilingIntentOpenRequiresApprovedFiling(t *testing.T) {
 	if opened.RepositoryID != fx.target.RepositoryID || !opened.OpenedAt.Equal(ledgerAt) {
 		t.Fatalf("intent = %+v, want repository %d opened at %s", opened, fx.target.RepositoryID, ledgerAt)
 	}
-	// A repeat is a read: it returns the stored intent, at the state it has
-	// reached, and records nothing from the later call.
 	var reopened domain.FollowUpFilingIntent
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		var err error
@@ -381,13 +358,10 @@ func TestFollowUpFilingPreDispatchIsWrittenOnceInStore(t *testing.T) {
 		t.Fatalf("pre-dispatch identity = %v, want bot user %d", got, ledgerBotUserID)
 	}
 
-	// An empty set is a recorded fact, distinct from no set: it reads back
-	// as recorded after a reopen and still fixes the set.
 	mustLedger(t, ctx, l.st, l.first.ID, ledgerAmbiguous)
 	if err := tryLedger(ctx, l.st, l.second.ID, ledgerOpen, ledgerAttempt); !errors.Is(err, domain.ErrFollowUpFilingPreDispatchMissing) {
 		t.Fatalf("attempt before any set: error = %v, want %v", err, domain.ErrFollowUpFilingPreDispatchMissing)
 	}
-	// A set names the account it was listed under, or it is not recorded.
 	for _, botUserID := range []int64{0, -1} {
 		err := l.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			_, err := tx.RecordFollowUpFilingPreDispatch(ctx, l.second.ID, nil, botUserID, ledgerAt.Add(time.Minute))
@@ -411,9 +385,6 @@ func TestFollowUpFilingPreDispatchIsWrittenOnceInStore(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingAttemptRuleInStore pins that the store, not its caller,
-// enforces the §5.17 evidence rule: a dispatch marker is written only when
-// no earlier create for the instance can have committed.
 func TestFollowUpFilingAttemptRuleInStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -471,9 +442,7 @@ func TestFollowUpFilingAdoption(t *testing.T) {
 	ctx := context.Background()
 	dispatched := []ledgerOp{ledgerOpen, ledgerSet(7), ledgerAttempt, ledgerUnproven}
 	cases := []struct {
-		name string
-		// earlier resolves the repository's first intent before the adopting
-		// instance opens its own.
+		name    string
 		earlier []ledgerOp
 		history []ledgerOp
 		issue   int
@@ -607,8 +576,6 @@ func TestFollowUpFilingTerminalOutcomeRulesInStore(t *testing.T) {
 				}
 				return
 			}
-			// A terminal outcome is permanent: a second, different one and
-			// every other write are refused and leave it as recorded.
 			for name, later := range map[string]ledgerOp{
 				"ambiguous": ledgerAmbiguous, "attempt": ledgerAttempt, "adopt": ledgerAdopt(41),
 				"refuse": refuse(domain.FollowUpFilingRefusalPreconditionFailed), "success": ledgerSuccess(41),
@@ -626,9 +593,6 @@ func TestFollowUpFilingTerminalOutcomeRulesInStore(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingLedgerRowsAreAppendOnly pins the schema's half of the
-// ledger's immutability, on a direct connection the store's checks do not
-// guard: recorded history cannot be rewritten or removed.
 func TestFollowUpFilingLedgerRowsAreAppendOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -669,7 +633,6 @@ func TestFollowUpFilingLedgerRowsAreAppendOnly(t *testing.T) {
 			}
 		}
 	})
-	// Nothing above changed a row: both intents read back as they were.
 	for id, wantAttempts := range map[domain.ProposalInstanceID]int{l.first.ID: 1, l.second.ID: 2} {
 		intent, err := ledgerIntent(ctx, l.st, id)
 		if err != nil || len(intent.Attempts) != wantAttempts {
@@ -681,24 +644,15 @@ func TestFollowUpFilingLedgerRowsAreAppendOnly(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingReconstructionFailsClosed pins the read boundary: a
-// ledger fact whose rows no longer support it is an error from every read
-// that reaches it, and never reads as "nothing recorded". Reads select by key
-// column, so each case names the reads its tamper is visible to.
 func TestFollowUpFilingReconstructionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	const filed = ` WHERE repository_id = 123 AND issue_number = 40`
 	cases := []struct {
-		name string
-		// statements build the tamper from the two instance ids.
+		name       string
 		statements func(first, second string) []string
-		// issue is the ledger key whose read must fail; 0 when the tamper
-		// leaves no ledger row to read.
-		issue int
-		// intent picks the instance whose intent read must fail, if any.
-		intent func(ledgerFixture) domain.ProposalInstanceID
-		// repository says the repository-wide intent reads must fail too.
+		issue      int
+		intent     func(ledgerFixture) domain.ProposalInstanceID
 		repository bool
 	}{
 		{
@@ -749,9 +703,6 @@ func TestFollowUpFilingReconstructionFailsClosed(t *testing.T) {
 			}, 40, func(l ledgerFixture) domain.ProposalInstanceID { return l.first.ID }, true,
 		},
 		{
-			// Without its attempt and set the row would otherwise read as an
-			// intent that has listed nothing yet, and take a new set under
-			// whatever identity came next.
 			"the dispatching identity is recorded without its set", func(_, second string) []string {
 				return []string{
 					`DELETE FROM follow_up_filing_attempts WHERE instance_id = '` + second + `'`,
@@ -773,7 +724,6 @@ func TestFollowUpFilingReconstructionFailsClosed(t *testing.T) {
 				if !errors.Is(err, store.ErrRowInconsistent) {
 					t.Errorf("%s: error = %v, want %v", what, err, store.ErrRowInconsistent)
 				}
-				// The refusal must not be mistakable for an absent fact.
 				if errors.Is(err, store.ErrNotFound) || errors.Is(err, domain.ErrFollowUpFilingNotApproved) {
 					t.Errorf("%s: error %v reads as nothing recorded", what, err)
 				}
@@ -798,7 +748,6 @@ func TestFollowUpFilingReconstructionFailsClosed(t *testing.T) {
 				if row != nil {
 					t.Error("filed issue for instance returned a row alongside its error")
 				}
-				// No write proceeds from an intent the store cannot read.
 				assertUnreadable("ambiguous outcome", tryLedger(ctx, l.st, tc.intent(l), ledgerAmbiguous))
 			}
 			if tc.repository {
@@ -815,9 +764,6 @@ func TestFollowUpFilingReconstructionFailsClosed(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingIntentOpenReGatesApproval pins that opening an intent
-// re-derives the approval instead of trusting the decision row's action: a
-// decline row rewritten to approve still names its decline command.
 func TestFollowUpFilingIntentOpenReGatesApproval(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -845,9 +791,6 @@ func TestFollowUpFilingIntentOpenReGatesApproval(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingLedgerNormalizesCallerTimes pins that every write takes a
-// time in any zone. Ledgering is the write that follows a create that cannot
-// be undone, so it must not be the one that refuses a local-zone time.
 func TestFollowUpFilingLedgerNormalizesCallerTimes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -898,10 +841,6 @@ func TestFollowUpFilingLedgerNormalizesCallerTimes(t *testing.T) {
 	}
 }
 
-// TestFiledFollowUpIssueForInstanceReadsNoneThroughTheIntent pins the two
-// states the instance read answers with no row: no intent, and an intent
-// that has not ledgered. The ledgered intent whose row is gone is a tamper
-// case in TestFollowUpFilingReconstructionFailsClosed.
 func TestFiledFollowUpIssueForInstanceReadsNoneThroughTheIntent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -948,7 +887,6 @@ func TestFollowUpFilingMayHaveCreatedInStore(t *testing.T) {
 			if err != nil || got != tc.want {
 				t.Fatalf("may have created = %v, %v; want %v", got, err, tc.want)
 			}
-			// The answer is per repository: another one is untouched.
 			if elsewhere, err := ledgerMayHaveCreated(ctx, l.st, 456); err != nil || elsewhere {
 				t.Fatalf("may have created in another repository = %v, %v; want false", elsewhere, err)
 			}
@@ -956,9 +894,6 @@ func TestFollowUpFilingMayHaveCreatedInStore(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingLedgerSurvivesPlaintextRestore pins that a restore
-// round-trips all three ledger tables through their append-only delete
-// guards and reinstates the guards before it commits.
 func TestFollowUpFilingLedgerSurvivesPlaintextRestore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1010,8 +945,6 @@ func TestFollowUpFilingLedgerSurvivesPlaintextRestore(t *testing.T) {
 	})
 }
 
-// TestFollowUpFilingLedgerRowGolden pins the stored ledger body, the one
-// ledger representation that is canonical JSON.
 func TestFollowUpFilingLedgerRowGolden(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1023,7 +956,6 @@ func TestFollowUpFilingLedgerRowGolden(t *testing.T) {
 	if err != nil || filed == nil {
 		t.Fatalf("filed issue = %+v, %v", filed, err)
 	}
-	// The instance id is random per admission; the golden pins the shape.
 	fixed := *filed
 	fixed.InstanceID = "proposal-fixed"
 	golden.Assert(t, "filed_follow_up_issue", marshalIndent(t, fixed))

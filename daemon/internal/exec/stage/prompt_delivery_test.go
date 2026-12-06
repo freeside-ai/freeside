@@ -39,7 +39,6 @@ func TestPromptDeliveryModes(t *testing.T) {
 	}
 }
 
-// Every protocol binds the provider's prompt file to the durable prompt.
 func TestProviderCannotSubstitutePromptFile(t *testing.T) {
 	for _, mode := range AllPromptDeliveries {
 		for _, change := range []string{"none", "missing", "wrong_bytes", "wrong_digest"} {

@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestReviewYieldHistoryShowsAVerdictOnceALaterRoundIsRecorded proves the
-// yield-history rule: an audited round shows its verdict only in a history
-// that also holds a later round, so recording the audit never changes a
-// history that ended at the audited round.
 func TestReviewYieldHistoryShowsAVerdictOnceALaterRoundIsRecorded(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -51,13 +47,9 @@ func TestReviewYieldHistoryShowsAVerdictOnceALaterRoundIsRecorded(t *testing.T) 
 		return verdicts(history)
 	}
 
-	// Round 2 was never audited; round 3 is the last round, so its audit does
-	// not show yet.
 	if got, want := read(0), []string{"over_hardened", "", ""}; !slices.Equal(got, want) {
 		t.Fatalf("verdicts = %q, want %q", got, want)
 	}
-	// A history cut at the audited round is the history an item snapshotted
-	// before the audit existed.
 	if got, want := read(1), []string{""}; !slices.Equal(got, want) {
 		t.Fatalf("verdicts through round 1 = %q, want %q", got, want)
 	}
@@ -78,9 +70,6 @@ func TestReviewYieldHistoryShowsAVerdictOnceALaterRoundIsRecorded(t *testing.T) 
 	}
 }
 
-// TestDeriveReviewYieldHistoryPlacesDriftVerdicts proves the derivation
-// applies the rule itself: it refuses a verdict for a round it was not given
-// and drops the last round's verdict whatever the caller passes.
 func TestDeriveReviewYieldHistoryPlacesDriftVerdicts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

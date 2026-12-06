@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// forgedEligibleArtifact is a verifier artifact carrying publish_eligible=true
-// under a recipe the store's policy does not approve, built as an exported
-// struct literal so it never passed NewArtifact. It is the value #31's attacker
-// persists to smuggle unapproved evidence past the boundary.
 func forgedEligibleArtifact() domain.Artifact {
 	return domain.Artifact{
 		ID: "art-forged", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:forged",
@@ -32,14 +28,9 @@ func forgedEligibleArtifact() domain.Artifact {
 
 func ptrDigest(d domain.Digest) *domain.Digest { return &d }
 
-// TestPutArtifactRejectsForgedPublishEligible is issue #31 acceptance 1/3 for a
-// standalone artifact row: a caller bypassing NewArtifact cannot persist a
-// publish_eligible artifact under an unapproved recipe. The gate is the store's,
-// so it fires even under a store that approves other recipes.
 func TestPutArtifactRejectsForgedPublishEligible(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	// A store that approves the fixture recipe but NOT the forged one.
 	s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutArtifact(ctx, forgedEligibleArtifact())
@@ -48,8 +39,6 @@ func TestPutArtifactRejectsForgedPublishEligible(t *testing.T) {
 		t.Fatalf("PutArtifact error = %v, want ErrPublishEligibleInconsistent", err)
 	}
 
-	// Even the fixture's own eligible artifact fails closed against a store that
-	// approves nothing: the store, not the caller, owns the approval decision.
 	f := newFixtures(t)
 	closed := openStore(t, store.Options{})
 	err = closed.Write(ctx, func(tx *store.WriteTx) error { return tx.PutArtifact(ctx, f.artifact) })
@@ -58,9 +47,6 @@ func TestPutArtifactRejectsForgedPublishEligible(t *testing.T) {
 	}
 }
 
-// TestPutArtifactAllowsLegalNonEvidence checks the gate does not over-block: a
-// legal non-evidence artifact (agent output, publish_eligible=false) persists
-// even under a store that approves nothing.
 func TestPutArtifactAllowsLegalNonEvidence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -84,11 +70,6 @@ func TestPutArtifactAllowsLegalNonEvidence(t *testing.T) {
 	}
 }
 
-// TestHeadIndependentEvidenceRoundTrips is issue #37 for the persistence
-// boundary: head-independent evidence (no source head) rides the opaque item
-// body, and a store-reconstructed item re-runs Validate, so the new binding
-// mode survives a write/read cycle and is admitted even though the item names a
-// pr_head_sha the evidence was not produced against.
 func TestHeadIndependentEvidenceRoundTrips(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -110,9 +91,6 @@ func TestHeadIndependentEvidenceRoundTrips(t *testing.T) {
 		t.Fatalf("NewArtifact: %v", err)
 	}
 
-	// An item carrying only head-independent evidence, with a pr_head_sha the
-	// evidence was not produced against, proves the evidence is preserved across
-	// that (remediation) head. Reuses the fixture conversation for the FK.
 	runID := domain.RunID("run-1")
 	convID := domain.ConversationID("conv-1")
 	item, err := domain.NewAttentionItem(domain.AttentionItemInput{
@@ -161,10 +139,6 @@ func TestHeadIndependentEvidenceRoundTrips(t *testing.T) {
 	}
 }
 
-// TestGetArtifactRejectsUnapprovedRecipe is issue #31 acceptance 1 for
-// reconstruction: an eligible artifact persisted under one policy fails closed
-// when read back under a policy that no longer approves its recipe (a forged
-// row, or one written by an older binary, cannot leak as valid evidence).
 func TestGetArtifactRejectsUnapprovedRecipe(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -179,7 +153,6 @@ func TestGetArtifactRejectsUnapprovedRecipe(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// Reopen the same database with a policy that approves nothing.
 	closed := openStoreAt(t, path, store.Options{})
 	err := closed.Read(ctx, func(tx *store.ReadTx) error {
 		_, err := tx.GetArtifact(ctx, f.artifact.ID)
@@ -211,14 +184,10 @@ func TestPutArtifactIdenticalReplayIsGatedUnderCurrentPolicy(t *testing.T) {
 	}
 }
 
-// TestPutAttentionItemRejectsUnapprovedEvidence is issue #31 acceptance 1/3/4
-// for embedded evidence: an item whose evidence snapshot rides an artifact under
-// an unapproved recipe fails closed at the persistence boundary. The gate runs
-// before the insert, so it fires without the item's foreign keys being seeded.
 func TestPutAttentionItemRejectsUnapprovedEvidence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	f := newFixtures(t) // f.item carries evidence under fixtureRecipe
+	f := newFixtures(t)
 	s := openStore(t, store.Options{})
 	err := s.Write(ctx, func(tx *store.WriteTx) error { return f.putItem(ctx, tx) })
 	if !errors.Is(err, domain.ErrUnapprovedRecipe) {
@@ -226,10 +195,6 @@ func TestPutAttentionItemRejectsUnapprovedEvidence(t *testing.T) {
 	}
 }
 
-// TestGetAttentionItemRejectsUnapprovedEvidence is issue #31 acceptance 1/4 for
-// reconstruction of embedded evidence: an item persisted under an approving
-// policy fails closed when read back under one that no longer approves its
-// evidence recipe.
 func TestGetAttentionItemRejectsUnapprovedEvidence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

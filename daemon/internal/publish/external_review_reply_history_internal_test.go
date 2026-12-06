@@ -137,7 +137,6 @@ func TestExternalReviewReplierHistoryCollectionBoundaries(t *testing.T) {
 			h := newReplyHarness(t, tc.current, domain.ReviewDispositionDeclined, "Already checked.")
 			prior := seedReplyBindingIn(t, h.f.st, replyBindingSeed{"earlier-run", tc.repo, tc.repositoryID, tc.prNumber}, "feat/earlier-reply", h.f.binding.HeadSHA, h.f.binding.HeadSHA)
 			i := historyReplyIntent(prior.binding, tc.prior, h.now.Add(-time.Hour))
-			// The restriction persists even if the App account has changed.
 			i.BotID = 321
 			h.recordReplyHistory(i, tc.code)
 			h.restart()
@@ -347,7 +346,6 @@ func TestExternalReviewReplierDoesNotAdoptPriorAmbiguousReply(t *testing.T) {
 				h.activateSecond()
 				h.pass()
 				h.pass()
-				// Only A posts, after B's unknown send, inside B's window.
 				h.comments = append(h.comments, h.comment(777, 123))
 				if restart {
 					h.restart()

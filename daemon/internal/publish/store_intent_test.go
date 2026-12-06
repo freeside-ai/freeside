@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reserveFor commits the reservation a run holds on the fixture invocation and
-// returns the key it occupies.
 func reserveFor(t *testing.T, s *store.Store, claim publish.Reservation) string {
 	t.Helper()
 	ctx := context.Background()
@@ -40,10 +38,6 @@ func outboxRow(t *testing.T, s *store.Store, key string) store.QueueEntry {
 	return entry
 }
 
-// TestStoreLedgerRefusesReservedInvocationWithoutClaim is the enforcement the
-// reservation exists for: a writer that does not hold the reservation cannot
-// commit an intent under the invocation, and it does not have to know
-// reservations exist to fail — it collides with the key it tried to take.
 func TestStoreLedgerRefusesReservedInvocationWithoutClaim(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -218,9 +212,6 @@ func TestStoreLedgerExecutionRetryRequiresPersistedOwner(t *testing.T) {
 	}
 }
 
-// TestStoreLedgerSettlesItsOwnReservation: the owner's intent replaces the
-// reservation on the same row, so nothing ever released the key, and the
-// settled intent is pending — the recovery scan must still find it.
 func TestStoreLedgerSettlesItsOwnReservation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -273,9 +264,6 @@ func TestStoreLedgerSettlesItsOwnReservation(t *testing.T) {
 	}
 }
 
-// TestStoreLedgerConvergesAfterSettling: a retry of the same invocation, and a
-// restart that re-runs it, must converge on the one committed intent rather
-// than reading its own settled row as somebody else's.
 func TestStoreLedgerConvergesAfterSettling(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -305,8 +293,6 @@ func TestStoreLedgerConvergesAfterSettling(t *testing.T) {
 		t.Errorf("retry prior = %q, want the committed intent", prior)
 	}
 
-	// A settled invocation is no longer reserved, so a foreign writer meets the
-	// ordinary intent-convergence refusal rather than the reservation one.
 	foreign := fixtureIntent()
 	foreign.SourceHeadSHA = "0f4a19e0d1c2b3a4958677889900aabbccddeeff"
 	foreignPayload, err := foreign.Encode()
@@ -322,9 +308,6 @@ func TestStoreLedgerConvergesAfterSettling(t *testing.T) {
 	}
 }
 
-// TestStoreLedgerRefusesClaimForAnotherKey: a claim that matches the row it is
-// presented against but names a different invocation would settle a
-// reservation the caller never made.
 func TestStoreLedgerRefusesClaimForAnotherKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -357,11 +340,6 @@ func TestStoreLedgerRefusesClaimForAnotherKey(t *testing.T) {
 	}
 }
 
-// TestConcurrentWritersConvergeOnTheReservingRun runs the race the sequential
-// tests only simulate: many writers reaching the same reserved invocation at
-// once, one of them holding the reservation. The store serializes writers on a
-// single connection, so what this proves is that serialization plus the
-// reservation leaves exactly one committed intent, and that it is the owner's.
 func TestConcurrentWritersConvergeOnTheReservingRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -428,10 +406,6 @@ func TestConcurrentWritersConvergeOnTheReservingRun(t *testing.T) {
 	if ownerErr != nil {
 		t.Fatalf("owner Record: %v", ownerErr)
 	}
-	// A foreigner meets one of two outcomes depending on where it lands
-	// relative to the owner: refused while the reservation still holds the key,
-	// or converged on the owner's committed intent once it does not. What it
-	// must never do is commit its own payload.
 	for _, got := range foreign {
 		switch {
 		case got.err == nil:
@@ -461,11 +435,6 @@ func TestConcurrentWritersConvergeOnTheReservingRun(t *testing.T) {
 	}
 }
 
-// TestStoreLedgerRefusesSettlingAnIntentForAnotherInvocation: the payload that
-// replaces the reservation must name the invocation whose key it takes. An
-// intent settled under another invocation's key would fail the drain's own
-// key-versus-payload check on every pass and could never drain, so the write
-// side refuses it rather than committing a row nothing can ever finish.
 func TestStoreLedgerRefusesSettlingAnIntentForAnotherInvocation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

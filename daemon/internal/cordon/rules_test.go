@@ -15,7 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// testConfig is a valid configuration under a fresh, resolved directory.
 func testConfig(t *testing.T) Config {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -47,7 +46,6 @@ func testConfig(t *testing.T) Config {
 	}
 }
 
-// cordonedRules is the cordoned class's rule file.
 func cordonedRules(t *testing.T, cfg Config) []byte {
 	t.Helper()
 	rules, err := RenderRules(cfg, domain.BackendCordonedHostProcess)
@@ -57,10 +55,6 @@ func cordonedRules(t *testing.T, cfg Config) []byte {
 	return rules
 }
 
-// TestSimulatorRulesLiftOneDenial: the Simulator class's rule file is the
-// cordoned one less the Simulator's service denial and nothing else, and the
-// container runtime's, which shares the rule, stays. A class with no rule
-// file renders none.
 func TestSimulatorRulesLiftOneDenial(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -79,8 +73,6 @@ func TestSimulatorRulesLiftOneDenial(t *testing.T) {
 	if !strings.Contains(string(simulator), "(deny mach-lookup\n  (global-name-prefix \"com.apple.container.\"))") {
 		t.Fatal("the Simulator rules lost the container runtime's denial")
 	}
-	// Desktop control has no rule of its own, so each desktop class runs
-	// the rules of the class it would otherwise be.
 	for class, want := range map[domain.RunnerBackendClass][]byte{
 		domain.BackendUncordonedDesktopHostProcess:          cordonedRules(t, cfg),
 		domain.BackendUncordonedSimulatorDesktopHostProcess: simulator,
@@ -101,11 +93,6 @@ func (noSeeder) FetchBaseWorktree(context.Context, string, string, string, strin
 	return errors.New("not seeded")
 }
 
-// TestCordonedConfigurationIsUnchanged pins the cordoned rule file's and
-// configuration's digests for a fixed configuration, taken before any other
-// class had a rule file (#3630): a cordoned proof still stands, and adding a
-// class changes nothing about a cordoned launch. A change meant to alter
-// the cordoned rules or configuration updates these values.
 func TestCordonedConfigurationIsUnchanged(t *testing.T) {
 	t.Parallel()
 	cfg := Config{
@@ -169,10 +156,6 @@ func TestRenderRulesIsFixedPerConfiguration(t *testing.T) {
 	}
 }
 
-// TestRenderRulesOrdersTheReopeningRules pins the two ordering rules
-// Seatbelt's last-match semantics need: the run root's allow follows every
-// protected-root and control-socket denial, and the tag rule is the last
-// rule of all.
 func TestRenderRulesOrdersTheReopeningRules(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)

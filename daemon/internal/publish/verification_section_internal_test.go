@@ -66,10 +66,6 @@ func verificationFixture(t *testing.T) (Candidate, domain.CandidateAuthorization
 	}, domain.CandidateAuthorization{BaseSHA: rep.BaseSHA, VerificationOutcome: domain.VerificationPassed, ImportResultDigest: domain.Digest(contentaddr.Sum(encoded))}
 }
 
-// TestVerificationSectionGoldenAndDeterminism pins the section a reviewer
-// reads (#3022): a command line per step Freeside ran, the review outcome with
-// each declined and deferred finding as a labeled, inert claim, and the
-// closing line. Agent claims, digests, and invocation ids stay out.
 func TestVerificationSectionGoldenAndDeterminism(t *testing.T) {
 	t.Parallel()
 	c, auth := verificationFixture(t)
@@ -90,7 +86,7 @@ func TestVerificationSectionGoldenAndDeterminism(t *testing.T) {
 	for _, absent := range []string{
 		"imaginary", "agent-summary", "<script>", "sha256:", "verify-1", "review-round-",
 		strings.Repeat("c", 40), "\n<!-- freeside:disposition-history", "networkless",
-		"patched after review", // a fixed finding gets no line
+		"patched after review",
 	} {
 		if strings.Contains(first, absent) {
 			t.Errorf("section contains %q:\n%s", absent, first)
@@ -115,9 +111,6 @@ func TestVerificationSectionGoldenAndDeterminism(t *testing.T) {
 	golden.Assert(t, "verification-section", []byte(first+"\n"))
 }
 
-// TestVerificationSectionShowsASkippedStepAsNotRun: a step the recipe's
-// rules skipped exited zero only because nothing ran, so the section says it
-// didn't run and never shows it as a pass.
 func TestVerificationSectionShowsASkippedStepAsNotRun(t *testing.T) {
 	t.Parallel()
 	c, auth := verificationFixture(t)
@@ -144,8 +137,6 @@ func TestVerificationSectionShowsASkippedStepAsNotRun(t *testing.T) {
 	}
 }
 
-// cleanDispositionHistory is one clean review round at head, the shape of a
-// run whose review raised nothing.
 func cleanDispositionHistory(t *testing.T, head string) DispositionHistory {
 	t.Helper()
 	digest := domain.Digest("sha256:" + strings.Repeat("a", 64))
@@ -170,9 +161,6 @@ func cleanDispositionHistory(t *testing.T, head string) DispositionHistory {
 	return history
 }
 
-// TestVerificationSectionStaysShortForACleanRun is gh-imgup#147's shape: three
-// passing commands and one clean review round fit in at most eight visible
-// lines, the bound #3022 sets, with no digest or invocation id.
 func TestVerificationSectionStaysShortForACleanRun(t *testing.T) {
 	t.Parallel()
 	c, auth := verificationFixture(t)
@@ -196,7 +184,6 @@ func TestVerificationSectionStaysShortForACleanRun(t *testing.T) {
 	if visible > 8 {
 		t.Fatalf("visible lines = %d, want at most 8:\n%s", visible, section)
 	}
-	// Look in the shown text too: an inert claim encodes ":" and "_".
 	shown := html.UnescapeString(section)
 	for _, absent := range []string{"sha256:", "review-clean-1", "verify-1", "publication_author_explain"} {
 		if strings.Contains(shown, absent) {
@@ -245,11 +232,6 @@ func TestVerificationCandidateRefusesUnboundEvidence(t *testing.T) {
 	}
 }
 
-// TestVerificationCandidateRefusesMergeEvidence pins that a report whose
-// recipe ran against a prospective merge never reaches the section that
-// words its commands as run at the head. The report is otherwise fully
-// bound (bytes, artifact digest, head, base, recipe, outcome), so the
-// evaluated commit is the only reason left to refuse it.
 func TestVerificationCandidateRefusesMergeEvidence(t *testing.T) {
 	t.Parallel()
 	rebind := func(evaluated string) (Candidate, domain.CandidateAuthorization) {
@@ -302,8 +284,6 @@ func TestVerificationSectionBounds(t *testing.T) {
 		strings.Contains(section, "content digest") {
 		t.Fatalf("unbounded argv: %s, %v", section, err)
 	}
-	// The worst case the caps allow still fits: every command at its argv
-	// bound and failing, beside a review whose findings are all at theirs.
 	rep.Steps = nil
 	for range maxRenderedVerificationSteps + 1 {
 		rep.Steps = append(rep.Steps, verify.Step{Argv: []string{strings.Repeat("&", 4096)}, ExitCode: -2147483648})

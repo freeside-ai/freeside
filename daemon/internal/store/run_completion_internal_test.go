@@ -11,18 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestRunSuccessor pins the supersession lookup (#1134): the run that retried
-// a parent is its successor, a run nobody retried has none, when more than
-// one attempt names the same parent the earliest attempt wins, a child with
-// no attempt number never outranks a numbered one, and a candidate whose
-// canonical body or production lineage does not stand fails the read closed.
-//
-// The retry attempts are written through the real allocation path, so the
-// candidates the lookup reconstructs carry a lineage the run trust gate
-// authenticates. The campaign's initial implementation run has no row, which
-// is the admission-reserved shape the store authenticates without a
-// specification marker; the forged rows are seeded raw because the gates that
-// would refuse to write them are pinned by their own tests.
 func TestRunSuccessor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -153,7 +141,6 @@ func TestRunSuccessor(t *testing.T) {
 		if err := st.Write(ctx, func(tx *WriteTx) error { return tx.PutRun(ctx, run) }); err != nil {
 			t.Fatal(err)
 		}
-		// Forge only the selected lineage columns after seeding a valid parent.
 		if _, err := st.db.ExecContext(ctx, `UPDATE runs SET attempt_number = ?, parent_run_id = ? WHERE id = ?`, attempt, parent, run.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -187,11 +174,6 @@ func TestRunSuccessor(t *testing.T) {
 	if id, ok, err := successor(parentRunID); err != nil || ok || id != "" {
 		t.Fatalf("RunSuccessor(unretried) = %q, %v, %v, want none", id, ok, err)
 	}
-	// The later attempt's row lands first so the answer comes from attempt
-	// order, not insertion order. The fourth child's attempt column is null:
-	// a child with no attempt number cannot carry a parent, so it must sort
-	// after every numbered one, and selecting it would fail the read closed
-	// instead of returning the real successor.
 	seed(retryRun(3), 3, parentRunID)
 	seed(retryRun(4), nil, parentRunID)
 	seed(retryRun(2), 2, parentRunID)
@@ -202,16 +184,11 @@ func TestRunSuccessor(t *testing.T) {
 	if id, ok, err := successor(wantSuccessor); err != nil || ok || id != "" {
 		t.Fatalf("RunSuccessor(leaf attempt) = %q, %v, %v, want none", id, ok, err)
 	}
-	// A candidate whose lineage column names the parent but whose canonical
-	// body does not is the row inconsistency the cross-check refuses.
 	seed(legacyRun("run-other"), nil, nil)
 	seed(legacyRun("run-forged"), nil, "run-other")
 	if _, _, err := successor("run-other"); !errors.Is(err, errRowInconsistent) {
 		t.Fatalf("RunSuccessor(forged column) = %v, want errRowInconsistent", err)
 	}
-	// A candidate whose row agrees with itself but whose production attempt
-	// names another parent has no retry authority over this run: the run
-	// reconstruction gate refuses it rather than minting a successor.
 	misbound := retryRun(3)
 	misbound.ID = derivedRetryImplementationRunID(campaignID, 3)
 	misbound.ParentRunID = "run-victim"

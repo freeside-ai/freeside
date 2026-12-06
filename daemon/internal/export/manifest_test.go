@@ -11,22 +11,16 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
-// digestOf builds a syntactically valid sha256 content address from a
-// two-hex-character seed, so fixtures stay readable without real hashing.
 func digestOf(seed string) *export.Digest {
 	d := export.Digest("sha256:" + strings.Repeat(seed, 32))
 	return &d
 }
 
-// fullManifest is a fixed, valid manifest carrying one entry of every kind,
-// sorted bytewise by raw name; the golden doubles as a validation-positive
-// case and pins the v1 wire bytes the importer will parse.
 func fullManifest() export.Manifest {
 	return export.Manifest{
 		Version: export.ManifestVersion,
 		Entries: []export.Entry{
 			{Path: ".git", Kind: export.EntryGitDir},
-			// Raw bytes "bad\xffname": not valid UTF-8.
 			{PathHex: "626164ff6e616d65", Kind: export.EntryInvalidPath},
 			{Path: "bin/tool", Kind: export.EntryRegular, Mode: ptr("0755"), Size: ptr(int64(64)), Digest: digestOf("1a")},
 			{Path: "docs/readme.md", Kind: export.EntryRegular, Mode: ptr("0644"), Size: ptr(int64(0)), Digest: digestOf("2b")},
@@ -39,9 +33,6 @@ func fullManifest() export.Manifest {
 	}
 }
 
-// TestGolden pins the manifest wire format (the gauntlet-internal contract
-// the importer consumes). Regenerate with:
-// go test ./internal/export -run TestGolden -update.
 func TestGolden(t *testing.T) {
 	m := fullManifest()
 	got, err := m.Encode()
@@ -51,8 +42,6 @@ func TestGolden(t *testing.T) {
 	golden.Assert(t, "manifest", got)
 }
 
-// TestManifestValidate enumerates the invariants Validate guards, one
-// mutation of the valid fixture per case.
 func TestManifestValidate(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -90,8 +79,6 @@ func TestManifestValidate(t *testing.T) {
 			m.Entries[2].Path = "."
 		}, export.ErrInvalidPath},
 		{"path with NUL byte", func(m *export.Manifest) {
-			// Valid UTF-8 and fs.ValidPath-clean, but no real filesystem
-			// path can carry it; the canonical-path gate must reject it.
 			m.Entries[2].Path = "bin/to\x00ol"
 		}, export.ErrInvalidPath},
 		{"regular without mode", func(m *export.Manifest) {
@@ -158,7 +145,7 @@ func TestManifestValidate(t *testing.T) {
 			m.Entries[1].PathHex = "zz6164ff6e616d65"
 		}, export.ErrInvalidPathHex},
 		{"invalid_path decoding to a representable path", func(m *export.Manifest) {
-			m.Entries[1].PathHex = "616263" // "abc"
+			m.Entries[1].PathHex = "616263"
 		}, export.ErrInvalidPathHex},
 		{"blob_omitted on git_dir", func(m *export.Manifest) {
 			m.Entries[0].BlobOmitted = true
@@ -176,8 +163,6 @@ func TestManifestValidate(t *testing.T) {
 	}
 }
 
-// TestManifestValidatePositive keeps the golden fixture honest: the exact
-// value the golden pins must pass Validate on its own.
 func TestManifestValidatePositive(t *testing.T) {
 	if err := fullManifest().Validate(); err != nil {
 		t.Fatalf("fixture must be valid: %v", err)

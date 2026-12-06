@@ -22,10 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// The lineup admitter (plan §5.4, issue #867): a ward stage is admitted
-// through its role's lineup line, the admission records the agent binding,
-// and an identity the flags still select keeps admitting as it did.
-
 const (
 	agentTestInterimVolume    = "claude-interim-auth"
 	agentTestGenerationVolume = "claude-generation-auth"
@@ -53,9 +49,7 @@ type agentAdmissionFixture struct {
 	run        domain.Run
 	binding    invocationBinding
 	stage      domain.Stage
-	// names maps the names the tests route and pin by to the selection each
-	// stands for (nameSelection).
-	names map[string]domain.TaskLineSelection
+	names      map[string]domain.TaskLineSelection
 }
 
 var agentTestPrompts = map[domain.RoleName]agentbaseline.Prompt{
@@ -64,9 +58,6 @@ var agentTestPrompts = map[domain.RoleName]agentbaseline.Prompt{
 	domain.RoleRemediator:  {Name: "remediator", Digest: agentTestDigest("8")},
 }
 
-// agentTestWriters puts the specifier on its own model and the implementer
-// and remediator on one, so the lineup names two writer selections; the
-// implementer's, agentTestWriterAgent, is the one the tests resolve.
 func agentTestWriters() map[domain.RoleName]agentbaseline.Selection {
 	return map[domain.RoleName]agentbaseline.Selection{
 		domain.RoleSpecifier:   {Model: "claude-specifier-test", Effort: domain.EffortHigh},
@@ -75,27 +66,15 @@ func agentTestWriters() map[domain.RoleName]agentbaseline.Selection {
 	}
 }
 
-// The tests name the selections they route and pin. The names were tree
-// agents until #2599 removed agent documents; a fixture now records the
-// selection each name stands for (nameSelection). agentTestWriterAgent is the
-// implementer lineup line's selection and agentTestSpecifierAgent the
-// specifier's.
 const (
 	agentTestWriterAgent    = "claude-code-implementer"
 	agentTestSpecifierAgent = "claude-code-specifier"
 )
 
-// agentTestWriterLine is the implementer lineup line's selection as a stored
-// refusal records it: the lineup's own text, which is printable.
 const agentTestWriterLine = agentTestEnrollment + "/claude-implementer-test/high"
 
-// agentTestEnrollment is the fixture's writer enrollment.
 const agentTestEnrollment = "claude-main/claude_code"
 
-// newAgentAdmissionFixture seeds an adopted Claude identity whose generation
-// mounts a volume other than the identity's interim one, the baseline tree
-// over it, and the baseline conformance records, and returns an engine that
-// admits through that tree.
 func newAgentAdmissionFixture(t *testing.T) *agentAdmissionFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -185,7 +164,6 @@ func newAgentAdmissionFixture(t *testing.T) *agentAdmissionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Admission reads the tree as the daemon loads it: parsed from its files.
 	if tree, err = agenttree.Parse(files); err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +226,6 @@ func newAgentAdmissionFixture(t *testing.T) *agentAdmissionFixture {
 					Repo: "owner/repo", RepositoryID: 1, BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
 				},
 				Workspace: "workspace-1", Agents: &selection,
-				// WithAdmission defaults this set; a directly built admitter
-				// states it.
 				EnforceableEgressProfiles: []domain.EgressProfile{domain.EgressProviderOnly},
 			},
 			now: func() time.Time { return agentTestAt },
@@ -268,7 +244,6 @@ func newAgentAdmissionFixture(t *testing.T) *agentAdmissionFixture {
 	return f
 }
 
-// nameSelection records the selection a test name stands for.
 func (f *agentAdmissionFixture) nameSelection(name string, selection domain.TaskLineSelection) {
 	if f.names == nil {
 		f.names = map[string]domain.TaskLineSelection{}
@@ -276,8 +251,6 @@ func (f *agentAdmissionFixture) nameSelection(name string, selection domain.Task
 	f.names[name] = selection
 }
 
-// record stores the admission as the engine does, with its attempt, so the
-// store's own gates run over it.
 func (f *agentAdmissionFixture) record(t *testing.T, admission domain.ExecutionAdmission) {
 	t.Helper()
 	ctx := context.Background()
@@ -318,8 +291,6 @@ func TestLineupAdmissionBindsTheRolesAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A selection admission records the selection as its agent digest and
-	// no pricing revision: the selection names no offer to price it.
 	if !binding.SelectionAdmitted() || binding.SelectionModelID != line.Names.Model ||
 		binding.LaunchDigest != launch.Digest ||
 		binding.LineupRevision != f.selection.LineupRevision ||
@@ -339,9 +310,6 @@ func TestLineupAdmissionBindsTheRolesAgent(t *testing.T) {
 		t.Fatalf("start spec = identity %q model %q effort %q", spec.AuthIdentityID, spec.RouteModelID, spec.NativeEffort)
 	}
 
-	// The store's write gate accepts the binding, and the attempt then mounts
-	// the generation it was admitted against, not the identity's interim
-	// volume.
 	f.record(t, admission)
 	volume, err := f.adapters.Leaser.AuthStoreVolume(ctx, f.identity.ID, admission.InvocationID)
 	if err != nil || volume != agentTestGenerationVolume {
@@ -351,18 +319,12 @@ func TestLineupAdmissionBindsTheRolesAgent(t *testing.T) {
 		err, domain.ErrAdmissionDerivationMismatch) {
 		t.Fatalf("volume under another identity = %v, want a derivation mismatch", err)
 	}
-	// A holder with no admission (an enrollment or refresh mutation) reads
-	// the interim binding.
 	volume, err = f.adapters.Leaser.AuthStoreVolume(ctx, f.identity.ID, "inv-refresh")
 	if err != nil || volume != agentTestInterimVolume {
 		t.Fatalf("unadmitted holder volume = %q, %v; want %q", volume, err, agentTestInterimVolume)
 	}
 }
 
-// TestFlagSelectedAdmissionStillAdmitsAnAdoptedIdentity is the dual-read
-// guarantee: adoption changes nothing a flag-selected admission reads, so a
-// daemon started without the tree admits the adopted identity as before and
-// its attempt mounts the interim volume.
 func TestFlagSelectedAdmissionStillAdmitsAnAdoptedIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -426,8 +388,6 @@ func TestLineupAdmissionPicksTheRoleFromTheAttempt(t *testing.T) {
 			var conversationID *domain.ConversationID
 			prefix := 0
 			if tc.role == domain.RoleSpecifier {
-				// A specification attempt reads the task conversation, not
-				// prior artifacts.
 				message, err := domain.NewMessage(
 					"message-1", "conversation-1", domain.AuthorUser, "please specify", nil, agentTestAt)
 				if err != nil {
@@ -451,8 +411,6 @@ func TestLineupAdmissionPicksTheRoleFromTheAttempt(t *testing.T) {
 				t.Fatalf("admission launch %s prompt %s, want role %s",
 					admission.AgentBinding.LaunchDigest, admission.StageInputs.PromptPackageDigest, tc.role)
 			}
-			// The task has no lines, so the lineup chooses every role and no
-			// admission names a selection record.
 			if admission.AgentBinding.SelectionSource != domain.AgentSelectionSourceLineup ||
 				admission.AgentBinding.SelectionRecordID != "" {
 				t.Fatalf("admission selection = %q %q, want the lineup and no record",
@@ -461,7 +419,6 @@ func TestLineupAdmissionPicksTheRoleFromTheAttempt(t *testing.T) {
 		})
 	}
 
-	// A stage no ward role runs has no agent to bind.
 	other, err := domain.NewAgentInvocation("inv-other", []domain.ArtifactID{agentTestInputArtifact}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -482,16 +439,14 @@ func TestLineupAdmissionRefusals(t *testing.T) {
 	ctx := context.Background()
 	implementerPrompt := agentTestPrompts[domain.RoleImplementer].Digest
 	cases := []struct {
-		name   string
-		prompt domain.Digest
-		at     time.Time
-		mutate func(t *testing.T, f *agentAdmissionFixture, selection *AgentSelection)
-		want   string
-		// check is the refusal's hold detail; named says whether it names the
-		// agent and the launch, which it does once both resolved.
+		name     string
+		prompt   domain.Digest
+		at       time.Time
+		mutate   func(t *testing.T, f *agentAdmissionFixture, selection *AgentSelection)
+		want     string
 		check    domain.AdmissionCheck
 		named    bool
-		unserved *domain.AdmissionUnserved // nil: the refusal names no part
+		unserved *domain.AdmissionUnserved
 	}{
 		{
 			name:   "the attempt runs a prompt the line does not select",
@@ -573,7 +528,6 @@ func TestLineupAdmissionRefusals(t *testing.T) {
 	}
 }
 
-// agentTestLaunch is the fixture's launch for the role.
 func agentTestLaunch(t *testing.T, f *agentAdmissionFixture, role domain.RoleName) *domain.LaunchSpec {
 	t.Helper()
 	launch, err := f.selection.Launch(role)
@@ -583,9 +537,6 @@ func agentTestLaunch(t *testing.T, f *agentAdmissionFixture, role domain.RoleNam
 	return &launch
 }
 
-// assertAdmissionDetail checks the hold detail a refusal records: its check,
-// the agent's name (empty for none), the launch (nil for none), and no
-// unserved part.
 func assertAdmissionDetail(
 	t *testing.T, err error, check domain.AdmissionCheck, agent string, launch *domain.LaunchSpec,
 ) {
@@ -593,8 +544,6 @@ func assertAdmissionDetail(
 	assertUnservedDetail(t, err, check, agent, launch, nil)
 }
 
-// assertUnservedDetail is assertAdmissionDetail with the unserved part the
-// detail names (nil for none).
 func assertUnservedDetail(
 	t *testing.T, err error, check domain.AdmissionCheck, agent string, launch *domain.LaunchSpec,
 	unserved *domain.AdmissionUnserved,
@@ -624,9 +573,6 @@ func renderDetail(detail *domain.AdmissionRefusal) string {
 	return string(encoded)
 }
 
-// TestLineupAdmissionRequiresAdapterConformance records a later failed pass:
-// the latest record decides, so the earlier passed one no longer proves the
-// launch.
 func TestLineupAdmissionRequiresAdapterConformance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -652,8 +598,6 @@ func TestLineupAdmissionRequiresAdapterConformance(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A catalog lacking the agent's model fails the selection check too;
-	// coverage runs first, so the refusal keeps its own check.
 	f.recordCatalog(t, f.enrollment.ID, "claude-other-test", "high")
 	_, err = resolveAgentAdmission(
 		ctx, f.store, f.selection, f.run.ID, domain.RoleImplementer, agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt,
@@ -677,8 +621,6 @@ func TestWithAdmissionRefusesAgentSelectionBesideAnIdentity(t *testing.T) {
 	}
 }
 
-// TestLineupAdmissionGateHoldsEveryAttempt closes the gate: no attempt is
-// admitted, and the refusal carries the gate's reason.
 func TestLineupAdmissionGateHoldsEveryAttempt(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -688,17 +630,13 @@ func TestLineupAdmissionGateHoldsEveryAttempt(t *testing.T) {
 	if admitted || !errors.Is(err, ErrAgentNotAdmissible) || !errors.Is(err, held) {
 		t.Fatalf("admitAttempt behind a closed gate = %t, %v", admitted, err)
 	}
-	// The refusal holds the invocation in either mode. Left unclassified it
-	// would return from dispatch as an error and stop the workflow loop.
 	if !invocationDispatchHold(err) {
 		t.Fatal("a closed gate was not classified as an invocation hold")
 	}
 	if reason, ok := dispatchHoldReason(err); !ok || reason != domain.HoldAdmissionPolicyRefused {
 		t.Fatalf("closed gate hold reason = %q, %t", reason, ok)
 	}
-	// The gate refuses before any role's agent or launch resolves.
 	assertAdmissionDetail(t, err, domain.AdmissionCheckAgentGate, "", nil)
-	// The startup check decides whether to open the gate, so it ignores it.
 	if _, err := f.engine.admission.environment.Agents.CheckRole(
 		context.Background(), f.store, domain.RoleImplementer,
 		agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt,
@@ -707,11 +645,6 @@ func TestLineupAdmissionGateHoldsEveryAttempt(t *testing.T) {
 	}
 }
 
-// TestCutoverLeavesLegacyAdmissionsAndBindsQueuedRuns is the cutover seen
-// from two runs. The first was admitted by the flag-selected daemon: after the
-// cutover its admission still names only its identity, and its attempt keeps
-// mounting the interim volume. The second was queued before the cutover with
-// no admission: the lineup daemon admits it with an agent binding.
 func TestCutoverLeavesLegacyAdmissionsAndBindsQueuedRuns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -727,7 +660,6 @@ func TestCutoverLeavesLegacyAdmissionsAndBindsQueuedRuns(t *testing.T) {
 	queued.Stages = []domain.Stage{queuedStage}
 	queued = seedRunPolicy(t, f.store, queued, nil)
 
-	// Before the cutover: the daemon runs on -auth-identity.
 	f.engine.admission.environment.Agents = nil
 	f.engine.admission.environment.AuthIdentityID = &identity
 	legacy, _, admitted, err := f.engine.admitAttempt(ctx, f.binding, f.stage, f.binding.invocation.ID)
@@ -736,7 +668,6 @@ func TestCutoverLeavesLegacyAdmissionsAndBindsQueuedRuns(t *testing.T) {
 	}
 	f.record(t, legacy)
 
-	// The cutover: the same store, a daemon that selects through the lineup.
 	f.engine.admission.environment.AuthIdentityID = nil
 	f.engine.admission.environment.Agents = agents
 
@@ -792,10 +723,6 @@ func TestCutoverLeavesLegacyAdmissionsAndBindsQueuedRuns(t *testing.T) {
 	}
 }
 
-// TestLineupAdmissionRefusesAMarkedGeneration is §5.4 admission rule 4's
-// integrity half (issue #1624): a current generation the credential-integrity
-// probe marked is not credentialed, the refusal is typed through every
-// resolution path, and re-enrollment's new generation clears it.
 func TestLineupAdmissionRefusesAMarkedGeneration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -822,7 +749,6 @@ func TestLineupAdmissionRefusesAMarkedGeneration(t *testing.T) {
 				if !errors.As(err, &marked) || marked.Mark != mark {
 					t.Fatalf("%s refusal mark = %+v, want %+v", path, marked, mark)
 				}
-				// The startup role check prints this error as its hold reason.
 				for _, want := range []string{string(f.enrollment.ID), "generation 1", string(finding)} {
 					if !strings.Contains(err.Error(), want) {
 						t.Fatalf("%s refusal %q does not name %q", path, err, want)
@@ -839,12 +765,9 @@ func TestLineupAdmissionRefusesAMarkedGeneration(t *testing.T) {
 				t.Fatal("an attempt was admitted on a marked generation")
 			}
 			assertRefusal("admitAttempt", err)
-			// The mark refuses during resolution, after the launch and before
-			// the agent resolved.
 			assertAdmissionDetail(t, err, domain.AdmissionCheckGenerationIntegrityMarked,
 				"", agentTestLaunch(t, f, domain.RoleImplementer))
 
-			// Re-enrollment appends generation 2, which carries no mark.
 			var next domain.EnrollmentGeneration
 			if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 				if err := tx.ReleaseAuthStoreMutationLease(
@@ -881,7 +804,6 @@ func TestLineupAdmissionRefusesAMarkedGeneration(t *testing.T) {
 				t.Fatalf("admitted binding = %+v, want generation %d", admission.AgentBinding, f.generation.Ordinal+1)
 			}
 			f.record(t, admission)
-			// Generation 1's mark is history: still there, still refusing.
 			err = f.store.Read(ctx, func(tx *store.ReadTx) error {
 				return tx.RequireGenerationUnmarked(ctx, f.enrollment.ID, f.generation.Ordinal)
 			})
@@ -963,11 +885,6 @@ func TestReviewCheckRefusesAMarkedGenerationAfterOtherChecks(t *testing.T) {
 	}
 }
 
-// TestMarkAfterResolutionHoldsTheInvocation covers the race the admitting
-// transaction's check exists for: role resolution read an unmarked
-// generation, and the mark landed before the admission was recorded. The
-// store's refusal arrives without ErrAgentNotAdmissible, and it must hold
-// the invocation as the read-side refusal does, not fail the reconcile pass.
 func TestMarkAfterResolutionHoldsTheInvocation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1007,8 +924,6 @@ func TestMarkAfterResolutionHoldsTheInvocation(t *testing.T) {
 	}
 }
 
-// lineSelection is the selection a line holds to run the named selection
-// (nameSelection).
 func (f *agentAdmissionFixture) lineSelection(t *testing.T, name string) *domain.TaskLineSelection {
 	t.Helper()
 	selection, ok := f.names[name]
@@ -1018,8 +933,6 @@ func (f *agentAdmissionFixture) lineSelection(t *testing.T, name string) *domain
 	return &selection
 }
 
-// lineAgent is the name of the selection a line holds, "" when the line
-// holds none or no one name stands for its selection.
 func (f *agentAdmissionFixture) lineAgent(line domain.TaskLine) string {
 	if line.Selection == nil {
 		return ""

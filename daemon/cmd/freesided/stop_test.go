@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestStopUsesRunningDaemon stops a submitted task through the control
-// socket: the receipt names the operator's account, the task's record shows
-// the Stop as a client's Stop would, and nothing opens the store directly.
 func TestStopUsesRunningDaemon(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -53,7 +50,6 @@ func TestStopUsesRunningDaemon(t *testing.T) {
 		return submitted.TaskID
 	}
 
-	// Abandoning first frees the shared source for the next submission.
 	abandoned := submit("stop-abandoned")
 	if _, err := runAbandonCommand(ctx, abandonCommandConfig{DBPath: dbPath, TaskID: abandoned}); err != nil {
 		t.Fatal(err)
@@ -99,8 +95,6 @@ func TestStopUsesRunningDaemon(t *testing.T) {
 	}
 }
 
-// TestStopAgainConvergesOnPendingStop runs the daemon side with no engine,
-// so no cancellation loop can conclude the first Stop before the second.
 func TestStopAgainConvergesOnPendingStop(t *testing.T) {
 	t.Parallel()
 	dbPath, st, parent := reattemptTaskFixture(t)
@@ -128,8 +122,6 @@ func TestStopAgainConvergesOnPendingStop(t *testing.T) {
 	}
 }
 
-// TestStopRefusesWithoutDaemon checks a Stop on a database no daemon holds
-// points at the daemon or abandon, and leaves the database untouched.
 func TestStopRefusesWithoutDaemon(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

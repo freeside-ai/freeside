@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// rewindExecutionHosts returns a migrated store to the schema 0149 leaves:
-// it drops the two tables 0150 adds, with the daemon's host's row, and
-// forgets 0150. The migration is add-only, so it has no test of its own
-// (daemon/README.md, Testing conventions); the rewind keeps the earlier
-// migrations' tests at head.
 func rewindExecutionHosts(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindOperatorMessages(t, ctx, db)

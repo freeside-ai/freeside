@@ -13,12 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestSyncProjectsEvidenceAvailability is #922 acceptance for the read-time
-// availability recompute (plan §5.15): the sync projection derives each
-// evidence and claim reference's EvidenceMetadata.Availability from the blob
-// store immediately before serialization, never trusting the persisted value.
-// An item whose digests have no stored bytes syncs as bytes_absent and flips to
-// available once the bytes land, with no re-put of the item.
 func TestSyncProjectsEvidenceAvailability(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -41,9 +35,6 @@ func TestSyncProjectsEvidenceAvailability(t *testing.T) {
 		}),
 	)
 
-	// A run-channel evidence artifact and a claim-channel image reference; the
-	// persisted Availability is deliberately the opposite of the truth so the
-	// test proves the projection overwrites it rather than echoing it.
 	evidenceBytes := []byte(`{"outcome":"passed"}`)
 	evidenceDigest := domain.Digest(contentaddr.Sum(evidenceBytes))
 	artifact, err := domain.NewArtifact(domain.ArtifactInput{
@@ -112,14 +103,10 @@ func TestSyncProjectsEvidenceAvailability(t *testing.T) {
 		return got.Item.EvidenceSnapshot[0].Metadata.Availability, got.Item.AgentClaims[0].Metadata.Availability
 	}
 
-	// No bytes stored yet: both references project bytes_absent, overriding the
-	// persisted "available" value.
 	if ev, cl := read(); ev != domain.EvidenceBytesAbsent || cl != domain.EvidenceBytesAbsent {
 		t.Fatalf("before store: evidence=%q claim=%q, want both bytes_absent", ev, cl)
 	}
 
-	// Store the evidence bytes only: it flips to available while the claim,
-	// still unstored, stays bytes_absent, proving the projection is per-digest.
 	if _, err := blobs.Put(evidenceDigest, bytes.NewReader(evidenceBytes)); err != nil {
 		t.Fatalf("put evidence bytes: %v", err)
 	}
@@ -127,7 +114,6 @@ func TestSyncProjectsEvidenceAvailability(t *testing.T) {
 		t.Fatalf("after evidence store: evidence=%q claim=%q, want available/bytes_absent", ev, cl)
 	}
 
-	// Store the claim bytes: both are now available, with no item re-put.
 	if _, err := blobs.Put(claimDigest, bytes.NewReader(claimBytes)); err != nil {
 		t.Fatalf("put claim bytes: %v", err)
 	}

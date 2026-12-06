@@ -140,9 +140,6 @@ func TestDegradedReadyItemReadinessDetailSurvivesRestart(t *testing.T) {
 	}
 }
 
-// TestLegacyReadyItemWithoutReadinessDetailDecodes: a ready row persisted
-// before the detail existed has a null column and no body field. It decodes
-// with a nil detail rather than failing the trust-boundary comparison.
 func TestLegacyReadyItemWithoutReadinessDetailDecodes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -172,10 +169,6 @@ func TestLegacyReadyItemWithoutReadinessDetailDecodes(t *testing.T) {
 	}
 }
 
-// TestReadyItemHandoffTipRoundTripsAndLegacyRowsDecode: a detail naming the
-// handoff tip and merge (#1735) survives the store, and a row stored before
-// those fields existed, with neither key in the body or the column, still
-// decodes and lists with no tip.
 func TestReadyItemHandoffTipRoundTripsAndLegacyRowsDecode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

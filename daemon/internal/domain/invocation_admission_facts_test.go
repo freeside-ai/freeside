@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestAdmittedFactsOfReviewIndependence pins the review facts' independence:
-// one entry per writing role in domain.WritingRoles order, compared against
-// the lineage each writer's admission recorded, and unknown when either side
-// recorded none.
 func TestAdmittedFactsOfReviewIndependence(t *testing.T) {
 	t.Parallel()
 	review, _, _, _, _, _, _ := reviewAdmissionClosure(t)
@@ -66,8 +62,6 @@ func TestAdmittedFactsOfReviewIndependence(t *testing.T) {
 	}
 }
 
-// TestInvocationAdmissionFactsValidate pins the shapes no admission record
-// could have produced, each refused.
 func TestInvocationAdmissionFactsValidate(t *testing.T) {
 	t.Parallel()
 	execution, _, _, _, _, _, _, _ := selectionClosure(t)
@@ -127,10 +121,6 @@ func TestInvocationAdmissionFactsValidate(t *testing.T) {
 	})
 }
 
-// TestAdmittedFactsHost pins where facts read a host from: an execution
-// admission's recorded host, the daemon's host for one recorded before
-// hosts existed, and null for a review and for an execution snapshot stored
-// before facts carried a host.
 func TestAdmittedFactsHost(t *testing.T) {
 	t.Parallel()
 	execution, _, _, _, _, _, _, _ := selectionClosure(t)
@@ -158,9 +148,6 @@ func TestAdmittedFactsHost(t *testing.T) {
 	}
 }
 
-// TestExecutionFailureAdmittedFacts pins that a failure card's admitted facts
-// are the failed invocation's execution admission, never another invocation's
-// or a review's.
 func TestExecutionFailureAdmittedFacts(t *testing.T) {
 	t.Parallel()
 	execution, _, _, _, _, _, _, _ := selectionClosure(t)

@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// loggedGit returns a git wrapper that logs each invocation's arguments, and
-// a function returning one line per invocation so far.
 func loggedGit(t *testing.T) (string, func() []string) {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
@@ -105,31 +103,21 @@ func TestCommitReaderPinsOnceAndKeepsReadChecks(t *testing.T) {
 			t.Fatalf("read %s at %s = %q, %t, %v; want %q, %t, %v", tc.path, tc.commit, content, present, err, tc.want, tc.present, tc.err)
 		}
 	}
-	// One batch process serves every blob read.
 	check(7, 1)
 }
 
-// tagOver writes an annotated tag over target, of targetType, into dir's
-// object store and returns the tag's object name. A tree entry may name
-// it under any mode, which git's own tree builder never does.
 func tagOver(t *testing.T, dir, target, targetType string) string {
 	t.Helper()
 	raw := fmt.Sprintf("object %s\ntype %s\ntag over\ntagger test <test@example.invalid> 1752600000 +0000\n\ntag\n", target, targetType)
 	return runGitStdin(t, dir, []byte(raw), "mktag")
 }
 
-// TestCommitReaderRefusesNonBlobEntries pins the size-cap bypass the batch
-// read closes. ls-tree -l lists a blob-mode entry naming a tag at the tag's
-// own size, so the cap passes; `cat-file blob` then followed the tag and
-// returned the whole tagged blob as present content. A blob-mode entry
-// naming a tree is refused the same way.
 func TestCommitReaderRefusesNonBlobEntries(t *testing.T) {
 	t.Parallel()
 	dir, base := initRepo(t, map[string]string{"seed": "x\n"})
 	const max = 1024
 	big := runGitStdin(t, dir, []byte(strings.Repeat("b", 4*max)), "hash-object", "-w", "--stdin")
 	tag := tagOver(t, dir, big, "blob")
-	// The fixture only proves the bypass if the tag itself fits the cap.
 	if size, err := strconv.Atoi(runGit(t, dir, "cat-file", "-s", tag)); err != nil || size >= max {
 		t.Fatalf("tag size = %d, %v; want under the %d-byte cap", size, err, max)
 	}

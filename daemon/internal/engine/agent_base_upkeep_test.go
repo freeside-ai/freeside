@@ -26,8 +26,6 @@ func upkeepContainerfile(version, comment string) string {
 		"\nFROM ${BASE_IMAGE}\n"
 }
 
-// agentBaseBuilder builds a base by tagging it in tags, as the real builder
-// leaves AgentBaseLocalTag on the host.
 type agentBaseBuilder struct {
 	requests []projectimage.AgentBaseRequest
 	tags     map[string]string
@@ -52,9 +50,6 @@ func (b *agentBaseBuilder) BuildAgentBase(
 	return projectimage.AgentBase{ImageRef: upkeepBaseRef, ClaudeVersion: request.ClaudeVersion, LocalTag: tag}, nil
 }
 
-// agentBaseHarness is an upkeep harness whose repository carries the agent
-// base source at the tip and whose pointed-to image is current but for its
-// base, and an agent_base setting naming that repository.
 func agentBaseHarness(t *testing.T) (*upkeepHarness, *agentBaseBuilder, string) {
 	t.Helper()
 	repo := newUpkeepRepo(t)
@@ -101,10 +96,6 @@ func (h *upkeepHarness) agentBase() (domain.AdmittedAgentBase, bool) {
 	return base, found
 }
 
-// A source the daemon pins builds a base beside the project image, which
-// the pass admits and then rebuilds the project image FROM through the
-// base's local tag. A later pass builds neither again; a pass that finds
-// the local tag gone builds the base again and leaves the image alone.
 func TestAgentBaseUpkeepRebuildsTheImageOntoANewBase(t *testing.T) {
 	t.Parallel()
 	h, bases, tip := agentBaseHarness(t)
@@ -159,9 +150,6 @@ func TestAgentBaseUpkeepRebuildsTheImageOntoANewBase(t *testing.T) {
 			len(bases.requests), len(h.builder.requests))
 	}
 
-	// A change the build does not read moves the tree but rebuilds the same
-	// image: it is admitted again from the new tree, and the next pass
-	// settles on it.
 	readme := h.repo.commit(map[string]string{domain.AgentBaseSourceDir + "/README.md": "notes\n"})
 	h.observeTip(readme)
 	for range 2 {
@@ -178,8 +166,6 @@ func TestAgentBaseUpkeepRebuildsTheImageOntoANewBase(t *testing.T) {
 	}
 }
 
-// agentBaseBarrier holds each base build until release closes, after
-// telling arrived it started.
 type agentBaseBarrier struct {
 	inner   *agentBaseBuilder
 	arrived chan struct{}
@@ -194,9 +180,6 @@ func (b *agentBaseBarrier) BuildAgentBase(
 	return b.inner.BuildAgentBase(ctx, request)
 }
 
-// At a build limit of two, a second pass for the same repository waits for
-// the first's base build, then finds the base the first admitted and builds
-// neither the base nor the image again.
 func TestAgentBaseUpkeepPassesTakeTurnsAtAnyLimit(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -230,9 +213,6 @@ func TestAgentBaseUpkeepPassesTakeTurnsAtAnyLimit(t *testing.T) {
 	})
 }
 
-// Upkeep builds a base only when the setting names the repository it serves
-// and the tip pins the CLI the daemon pins. Otherwise it builds nothing,
-// keeps the image, and says why.
 func TestAgentBaseUpkeepBuildsNothingItMayNotBuild(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -296,9 +276,6 @@ func TestAgentBaseUpkeepBuildsNothingItMayNotBuild(t *testing.T) {
 	}
 }
 
-// The admitted pointer applies only while the setting names the repository
-// the base was built from: once the operator clears or retargets it, an
-// image stays on the base it has rather than moving onto the stored base.
 func TestAgentBaseUpkeepAppliesABaseOnlyWhileTheSettingNamesIt(t *testing.T) {
 	t.Parallel()
 	for name, source := range map[string]func(context.Context) (*domain.AgentBaseSettings, error){
@@ -347,8 +324,6 @@ func TestAgentBaseUpkeepAppliesABaseOnlyWhileTheSettingNamesIt(t *testing.T) {
 	}
 }
 
-// A host fault, unlike a source the build refuses, is not remembered: the
-// next pass builds the same tree and pin again.
 func TestAgentBaseUpkeepRetriesAHostFault(t *testing.T) {
 	t.Parallel()
 	h, bases, _ := agentBaseHarness(t)
@@ -366,9 +341,6 @@ func TestAgentBaseUpkeepRetriesAHostFault(t *testing.T) {
 	}
 }
 
-// A stored base this daemon's pin doesn't carry, as after the operator
-// installs an older daemon, does not apply: the image stays on the base it
-// has while the tip's pin waits for a matching daemon.
 func TestAgentBaseUpkeepAppliesABaseOnlyAtTheDaemonsPin(t *testing.T) {
 	t.Parallel()
 	h, bases, _ := agentBaseHarness(t)
@@ -410,9 +382,6 @@ func TestAgentBaseUpkeepAppliesABaseOnlyAtTheDaemonsPin(t *testing.T) {
 	}
 }
 
-// A base that failed to build is not built again for the same source and
-// pin; the image stays on its base and the fault stays raised. A change to
-// the source builds again.
 func TestAgentBaseUpkeepRemembersAFailedBuild(t *testing.T) {
 	t.Parallel()
 	h, bases, _ := agentBaseHarness(t)

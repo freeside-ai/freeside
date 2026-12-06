@@ -11,7 +11,6 @@ import (
 )
 
 func TestTranscriptToleratesBacktickEscape(t *testing.T) {
-	// The transcript is valid JSON; only the model's nested payload is malformed.
 	payload := "{\"specification\":{\"summary\":\"Validate header names.\",\"body\":\"RFC 7230 token characters include \\`.\",\"addressals\":[]}}"
 	record, err := json.Marshal(map[string]any{
 		"type": "result", "subtype": "success", "is_error": false, "result": payload,
@@ -67,8 +66,6 @@ func TestTranscriptRejectsMissingDuplicateAndUnsuccessfulResults(t *testing.T) {
 	}
 }
 
-// A schema-constrained launch carries the decision in structured_output, so a
-// prose preamble in result is not the payload (#2314).
 func TestTranscriptDecodesStructuredOutput(t *testing.T) {
 	cases := []struct {
 		name, record string
@@ -94,8 +91,6 @@ func TestTranscriptDecodesStructuredOutput(t *testing.T) {
 	}
 }
 
-// structured_output passes the same gate as result text, and a record that
-// carries no usable payload fails closed.
 func TestTranscriptRejectsInvalidStructuredOutput(t *testing.T) {
 	const prose = "The work item is only a URL. Requesting it."
 	success := func(fields string) string {
@@ -103,8 +98,8 @@ func TestTranscriptRejectsInvalidStructuredOutput(t *testing.T) {
 	}
 	cases := []struct {
 		name, body string
-		want       error  // nil when only the bounded prefix is checked
-		prefix     string // text the error must preserve
+		want       error
+		prefix     string
 	}{
 		{"null falls back to prose result", success(`,"result":"` + prose + `","structured_output":null`), nil, prose},
 		{"string", success(`,"result":"{}","structured_output":"` + prose + `"`), nil, prose},
@@ -127,7 +122,6 @@ func TestTranscriptRejectsInvalidStructuredOutput(t *testing.T) {
 			if tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("error = %v, want %v", err, tc.want)
 			}
-			// The error quotes the prefix with %q.
 			if quoted := strconv.Quote(tc.prefix); !strings.Contains(err.Error(), quoted[1:len(quoted)-1]) {
 				t.Fatalf("error = %v, want prefix %q", err, tc.prefix)
 			}
@@ -135,8 +129,6 @@ func TestTranscriptRejectsInvalidStructuredOutput(t *testing.T) {
 	}
 }
 
-// The placeholder the Wave 9 exit run recorded (#3017) is refused whether
-// the transcript carries it as structured_output or as result text.
 func TestTranscriptRefusesHeadingOnlySpecification(t *testing.T) {
 	const placeholder = `{"specification":{"summary":"s","body":"# T","addressals":[]}}`
 	quoted, err := json.Marshal(placeholder)
@@ -157,8 +149,6 @@ func TestTranscriptRefusesHeadingOnlySpecification(t *testing.T) {
 	}
 }
 
-// A backslash-backtick is not valid JSON, so it cannot reach DecodeOutput's
-// repair through structured_output: the record itself fails to decode.
 func TestTranscriptStructuredOutputGetsNoBacktickRepair(t *testing.T) {
 	body := `{"type":"result","subtype":"success","is_error":false,"structured_output":{"reply":"a \` + "`" + `b"}}` + "\n"
 	if _, err := specify.DecodeTranscript(strings.NewReader(body)); err == nil {

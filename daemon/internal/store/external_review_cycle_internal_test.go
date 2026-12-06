@@ -16,19 +16,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// externalCycleFixture is a sealed external_review cycle with the
-// review rounds a disposition can name. Round 2 is the cycle's first round,
-// on the authority's base and head; its review record raised one finding of
-// its own. Round 3 is a remediation round: the same base, another head.
-// Rounds 4 and 5 are what a remediation may not be: another base, and the
-// cycle's own head.
 type externalCycleFixture struct {
 	externalReviewFixture
-	// internal is the finding the cycle's first-round review record lists.
-	internal domain.Finding
-	// second is another admitted external finding on the cycle's head.
-	second domain.Finding
-	// laterInternal is the finding round 3's review record lists.
+	internal      domain.Finding
+	second        domain.Finding
 	laterInternal domain.Finding
 	fixedBy       domain.ReviewRecord
 	otherBase     domain.ReviewRecord
@@ -81,10 +72,6 @@ func seedExternalCycle(t *testing.T) externalCycleFixture {
 	return seedExternalCycleReviewedOn(t, reentryBase1, reentryHead1)
 }
 
-// seedExternalCycleReviewedOn puts the cycle's first-round review
-// record on the given base and head. Nothing in the store ties that record
-// to the authority's coordinates when it is written, so a fixture can place
-// it elsewhere.
 func seedExternalCycleReviewedOn(t *testing.T, base, head string) externalCycleFixture {
 	t.Helper()
 	f := externalCycleFixture{externalReviewFixture: seedExternalReview(t, externalReviewOptions{})}
@@ -104,9 +91,6 @@ func seedExternalCycleReviewedOn(t *testing.T, base, head string) externalCycleF
 	return f
 }
 
-// adjudication builds a round's artifact from the route each finding takes:
-// the engine's remediation row, or a model row that authorizes the final
-// declined or deferred disposition.
 func (f externalCycleFixture) adjudication(
 	t *testing.T, round int, routes map[domain.FindingID]domain.AdjudicationRoute,
 ) domain.FindingAdjudication {
@@ -149,9 +133,6 @@ func (f externalCycleFixture) putAdjudication(t *testing.T, artifact domain.Find
 	return f.st.Write(ctx, func(tx *WriteTx) error { return tx.PutFindingAdjudication(ctx, artifact) })
 }
 
-// rewriteAuthority edits the sealed authority's payload in place and restamps
-// the outbox row's payload digest, so the row still authenticates as stored
-// and only a gate can refuse what it now says.
 func (f externalCycleFixture) rewriteAuthority(t *testing.T, from, to string) {
 	t.Helper()
 	ctx := context.Background()
@@ -170,9 +151,6 @@ func (f externalCycleFixture) rewriteAuthority(t *testing.T, from, to string) {
 	}
 }
 
-// forgeSuccessor stores a dispatched successor of the given ready item as a
-// row written past the seal door would be. The row is well formed, but no
-// feedback return stands behind it, so its own gate refuses it.
 func (f externalCycleFixture) forgeSuccessor(t *testing.T, predecessor domain.ItemID) {
 	t.Helper()
 	forged := domain.PublicationSuccessor{
@@ -196,10 +174,6 @@ func (f externalCycleFixture) forgeSuccessor(t *testing.T, predecessor domain.It
 	}
 }
 
-// offChainAuthorities are the two ways a forged row takes the authority off
-// the run's authenticated chain: beside it, as a second successor of the
-// ready item it supersedes, and after it, where the row links cleanly and
-// only its own gate gives it away.
 var offChainAuthorities = map[string]func(*testing.T, externalCycleFixture){
 	"a forged successor beside the authority": func(t *testing.T, f externalCycleFixture) {
 		f.forgeSuccessor(t, f.authority.PredecessorItemID)
@@ -209,11 +183,6 @@ var offChainAuthorities = map[string]func(*testing.T, externalCycleFixture){
 	},
 }
 
-// TestExternalReviewCycleForRoundUnderReconstruction: a read that is already
-// reconstructing a successor cannot gate the chain again, so there the lookup
-// links the sealed rows and gates the authority alone. A branch is still
-// refused. A row after the authority is left to the read that started the
-// reconstruction; a lookup that starts one itself refuses it.
 func TestExternalReviewCycleForRoundUnderReconstruction(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -265,10 +234,6 @@ func TestExternalReviewCycleForRoundUnderReconstruction(t *testing.T) {
 	}
 }
 
-// TestExternalReviewAuthorityForRound: only an external_review authority
-// starting at the round is the round's cycle, and two of them are refused
-// instead of one being preferred. The stored cases above cannot hold two:
-// each would need its own superseded ready item.
 func TestExternalReviewAuthorityForRound(t *testing.T) {
 	t.Parallel()
 	external := func(predecessor domain.ItemID, round int) domain.PublicationSuccessor {
@@ -306,11 +271,6 @@ func (f externalCycleFixture) getAdjudication(digest domain.Digest) (domain.Find
 	return got, err
 }
 
-// TestFindingAdjudicationAdmitsExternalCycleEntries: the artifact for an
-// external cycle's first round may carry an entry per admitted external
-// finding of that cycle beside every finding of the round's review record,
-// and it reads back the same after the owner edits the allowlist. It need
-// not carry every admitted finding: the store rule is one-way.
 func TestFindingAdjudicationAdmitsExternalCycleEntries(t *testing.T) {
 	t.Parallel()
 	for name, routes := range map[string]func(externalCycleFixture) map[domain.FindingID]domain.AdjudicationRoute{
@@ -360,11 +320,6 @@ func TestFindingAdjudicationAdmitsExternalCycleEntries(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationRefusesForeignEntries: an entry outside the round's
-// review record is admitted nowhere but an external cycle's first round and
-// for nothing but a finding that cycle admits, and the artifact still has to
-// cover the review record. Each refusal holds at the write door and, for a
-// row placed with direct SQL, on the read.
 func TestFindingAdjudicationRefusesForeignEntries(t *testing.T) {
 	t.Parallel()
 	type build func(*testing.T, externalCycleFixture) domain.FindingAdjudication
@@ -429,9 +384,6 @@ func TestFindingAdjudicationRefusesForeignEntries(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationRefusesExternalEntriesForRoundReviewedElsewhere: a
-// cycle's first round must have reviewed the base and head its authority
-// names, or nothing the authority admits was in front of that review.
 func TestFindingAdjudicationRefusesExternalEntriesForRoundReviewedElsewhere(t *testing.T) {
 	t.Parallel()
 	for name, on := range map[string]struct{ base, head string }{
@@ -447,8 +399,6 @@ func TestFindingAdjudicationRefusesExternalEntriesForRoundReviewedElsewhere(t *t
 			if err := f.putAdjudication(t, artifact); !errors.Is(err, domain.ErrParentKeyMismatch) {
 				t.Fatalf("put adjudication = %v, want ErrParentKeyMismatch", err)
 			}
-			// The record's own finding alone needs no cycle, wherever the
-			// round was reviewed.
 			ordinary := f.adjudication(t, externalCycleRound, map[domain.FindingID]domain.AdjudicationRoute{
 				f.internal.ID: domain.RouteRemediate,
 			})
@@ -459,11 +409,6 @@ func TestFindingAdjudicationRefusesExternalEntriesForRoundReviewedElsewhere(t *t
 	}
 }
 
-// TestFindingAdjudicationExternalEntriesRegateAuthority: an accepted
-// artifact with an external entry stops reading once the authority that
-// admitted the entry no longer starts its cycle at the artifact's round, or
-// is no longer on the run's authenticated chain. An artifact over the review
-// record alone never depended on it.
 func TestFindingAdjudicationExternalEntriesRegateAuthority(t *testing.T) {
 	t.Parallel()
 	alterations := map[string]func(*testing.T, externalCycleFixture){

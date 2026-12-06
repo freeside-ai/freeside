@@ -11,11 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// inspectUntilTerminalOrGone drives Inspect and returns the observed status
-// sequence, stopping after a terminal or gone status (or limit calls, a
-// runaway guard for broken scripts). Along the way it holds the driver to
-// the liveness contract (#394): every inspection validates, and liveness is
-// reported exactly while the scripted execution runs.
 func inspectUntilTerminalOrGone(t *testing.T, d *fake.StageDriver, id domain.InvocationID) []exec.Status {
 	t.Helper()
 	var seen []exec.Status
@@ -39,8 +34,6 @@ func inspectUntilTerminalOrGone(t *testing.T, d *fake.StageDriver, id domain.Inv
 	return nil
 }
 
-// TestStageDriverNormalCompletion is scenario 3a: start, observe progress,
-// collect the committed result, replay the transcript.
 func TestStageDriverNormalCompletion(t *testing.T) {
 	d := fake.NewStageDriver()
 	d.Script("inv-1", fake.StageScript{
@@ -77,7 +70,6 @@ func TestStageDriverNormalCompletion(t *testing.T) {
 		t.Errorf("committed result must validate: %v", err)
 	}
 
-	// The transcript stream is replayable: two reads, same bytes.
 	for range 2 {
 		r, err := d.Stream(t.Context(), "inv-1")
 		if err != nil {
@@ -96,8 +88,6 @@ func TestStageDriverNormalCompletion(t *testing.T) {
 	}
 }
 
-// TestStageDriverCrashBeforeResult is scenario 3b: the session is lost
-// before any result is committed; there is nothing to recover.
 func TestStageDriverCrashBeforeResult(t *testing.T) {
 	d := fake.NewStageDriver()
 	d.Script("inv-1", fake.StageScript{
@@ -114,7 +104,6 @@ func TestStageDriverCrashBeforeResult(t *testing.T) {
 		t.Errorf("status sequence = %v, want %v", seen, want)
 	}
 
-	// Gone stays gone, and there is no result to collect, now or later.
 	for range 2 {
 		status, err := d.Inspect(t.Context(), "inv-1")
 		if err != nil || status.Status != exec.StatusGone {
@@ -126,9 +115,6 @@ func TestStageDriverCrashBeforeResult(t *testing.T) {
 	}
 }
 
-// TestStageDriverCrashAfterResultRecoverable is scenario 3c: the session is
-// lost after the result committed; the result stays recoverable by
-// invocation id (§5.3 reconciliation).
 func TestStageDriverCrashAfterResultRecoverable(t *testing.T) {
 	d := fake.NewStageDriver()
 	d.Script("inv-1", fake.StageScript{
@@ -153,8 +139,6 @@ func TestStageDriverCrashAfterResultRecoverable(t *testing.T) {
 	if first.InvocationID != "inv-1" || first.Status != exec.StatusCompleted {
 		t.Errorf("recovered result = %+v; want inv-1, completed", first)
 	}
-	// Recovery is stable: the acceptor sees the second delivery as an
-	// identical replay, not a new result.
 	acc := newAcceptor()
 	acc.accept(t, "inv-1", first)
 	second, err := d.Collect(t.Context(), "inv-1")
@@ -166,8 +150,6 @@ func TestStageDriverCrashAfterResultRecoverable(t *testing.T) {
 	}
 }
 
-// TestStageDriverDelayedCompletion is scenario 3d: delay is scripted
-// call-steps, and collecting before the result commits says not-ready.
 func TestStageDriverDelayedCompletion(t *testing.T) {
 	d := fake.NewStageDriver()
 	d.Script("inv-1", fake.StageScript{
@@ -197,8 +179,6 @@ func TestStageDriverDelayedCompletion(t *testing.T) {
 	}
 }
 
-// TestStageDriverCancel is scenario 3f: cancel commits a canceled result, so
-// cancellation reconciles like any other outcome; a later cancel is a no-op.
 func TestStageDriverCancel(t *testing.T) {
 	d := fake.NewStageDriver()
 	d.Script("inv-1", fake.StageScript{
@@ -230,7 +210,6 @@ func TestStageDriverCancel(t *testing.T) {
 	if err := result.Validate(); err != nil {
 		t.Errorf("canceled result must validate: %v", err)
 	}
-	// Cancel after the committed result is a no-op; the result stands.
 	if err := d.Cancel(t.Context(), "inv-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -243,9 +222,6 @@ func TestStageDriverCancel(t *testing.T) {
 	}
 }
 
-// TestStageDriverScriptedCancellation drives OutcomeCancel: a stage the
-// daemon's own shutdown cancels ends with a committed canceled result once its
-// inspect steps are spent, distinct from the caller-invoked Cancel above.
 func TestStageDriverScriptedCancellation(t *testing.T) {
 	d := fake.NewStageDriver()
 	d.Script("inv-1", fake.StageScript{
@@ -275,8 +251,6 @@ func TestStageDriverScriptedCancellation(t *testing.T) {
 	}
 }
 
-// TestStageDriverGuards covers the fake's own guard: an unscripted start
-// fails loudly. The contract suite covers the duplicate and unknown-id guards.
 func TestStageDriverGuards(t *testing.T) {
 	d := fake.NewStageDriver()
 	if err := d.Start(t.Context(), "inv-unscripted", exec.StartSpec{}); !errors.Is(err, fake.ErrUnscripted) {

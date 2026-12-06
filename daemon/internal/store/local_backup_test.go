@@ -188,9 +188,6 @@ func TestLocalCheckpointHealthEvaluatesEveryDimension(t *testing.T) {
 	}
 }
 
-// stageInputAdmissionFixture builds an admission whose stage-input snapshot
-// names a distinct digest in every role the backup closure collects, and
-// returns the digests that closure must contain for it.
 func stageInputAdmissionFixture(t *testing.T) (admissionFixture, []domain.Digest) {
 	t.Helper()
 	digest := func(char string) domain.Digest {
@@ -240,8 +237,6 @@ func stageInputAdmissionFixture(t *testing.T) (admissionFixture, []domain.Digest
 	}
 }
 
-// recordStageInputAdmission seeds the admission's run and identity, then
-// records the admission itself.
 func recordStageInputAdmission(t *testing.T, s *store.Store, f admissionFixture) {
 	t.Helper()
 	ctx := context.Background()
@@ -292,9 +287,6 @@ func TestLocalCheckpointHealthIncludesEveryStageInputRole(t *testing.T) {
 	assertClosureNamesEachDigest(t, s, artifacts, stageInputDigests)
 }
 
-// assertClosureNamesEachDigest proves the closure is healthy with every digest
-// present and unhealthy with each one missing in turn, so each digest is
-// shown to be in the closure rather than merely tolerated.
 func assertClosureNamesEachDigest(
 	t *testing.T, s *store.Store, artifacts backupArtifactSet, digests []domain.Digest,
 ) {
@@ -321,10 +313,6 @@ func assertClosureNamesEachDigest(
 	}
 }
 
-// A task's attachments are operator input stored beside the task, not
-// artifacts, so the closure has to name them itself; and because the rows
-// are state this store owns, a row that fails validation fails the scan
-// rather than dropping out of it.
 func TestLocalCheckpointHealthIncludesTaskAttachments(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -371,8 +359,6 @@ func TestLocalCheckpointHealthIncludesTaskAttachments(t *testing.T) {
 		assertClosureNamesEachDigest(t, s, artifacts, digests)
 	})
 
-	// The tamper leaves every digest valid and present: a scan that read the
-	// digest column alone would report this closure healthy.
 	t.Run("invalid row", func(t *testing.T) {
 		s, dbPath, checkpointPath := open(t)
 		db, err := sql.Open("sqlite", dbPath)
@@ -523,11 +509,6 @@ func TestLocalCheckpointHealthIncludesDurablePayloadBlobs(t *testing.T) {
 		t.Fatalf("missing durable payload closure = %q, want unhealthy", health.ArtifactClosure)
 	}
 
-	// A durable row this binary cannot reconstruct refuses the checkpoint
-	// without failing the evaluation: a substituted key, a substituted kind
-	// whose extractor rejects the payload, and an unregistered kind are the
-	// same unverifiable manifest, and each must report unhealthy rather than
-	// wedge the caller (#430).
 	artifacts[recipeDigest] = true
 	for _, tamper := range []struct {
 		name     string
@@ -597,8 +578,6 @@ func TestLocalCheckpointHealthRetainsExternalCommandBindings(t *testing.T) {
 	artifacts := backupArtifactSet{
 		f.artifact.Digest: true,
 		externalClaim:     true,
-		// The fixture's inline ClaimText digest is deliberately absent: its
-		// bytes live in the command's accepted item, not the artifact store.
 	}
 	files, err := store.NewDefaultLocalBackupFiles(dbPath)
 	if err != nil {

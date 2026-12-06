@@ -48,8 +48,6 @@ func TestReadFileAtCommitSeparatesAbsentFromUnreadable(t *testing.T) {
 	if err != nil || !present || string(content) != `{"name":"fixture"}` {
 		t.Fatalf("regular blob = %q, %v, %v", content, present, err)
 	}
-	// Absence is a result, and it is read at the named commit: the symlink
-	// exists at head but not at base.
 	for _, tc := range []struct{ commit, path string }{
 		{head, ".npmrc"},
 		{base, "link.json"},
@@ -59,7 +57,6 @@ func TestReadFileAtCommitSeparatesAbsentFromUnreadable(t *testing.T) {
 			t.Fatalf("%s at %s = %q, %v, %v; want absent", tc.path, tc.commit, content, present, err)
 		}
 	}
-	// An entry that exists in a refused shape is never reported as absent.
 	for name, tc := range map[string]struct {
 		path string
 		max  int64
@@ -78,8 +75,6 @@ func TestReadFileAtCommitSeparatesAbsentFromUnreadable(t *testing.T) {
 	}
 }
 
-// An exact-base fetch leaves the worktree empty on purpose; the reader works
-// from the object store alone.
 func TestReadFileAtCommitReadsWithoutAWorktree(t *testing.T) {
 	t.Parallel()
 	dir, base := initRepo(t, map[string]string{"package.json": `{"name":"fixture"}`})

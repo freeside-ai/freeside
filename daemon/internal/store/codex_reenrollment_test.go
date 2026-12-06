@@ -137,9 +137,6 @@ func TestBeginCodexReenrollmentAuthenticatesCurrentMarkerBeforeLease(t *testing.
 	}
 }
 
-// An initial journal lets projection resolve its marker without a paired
-// client, so the store refuses one on any marker but the identity's first,
-// which a revocation never opens once an enrollment has resolved it.
 func TestBeginInitialCodexEnrollmentRequiresTheFirstMarker(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -273,7 +270,6 @@ func TestCodexReenrollmentJournalRecoversAndLatestFenceWins(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	// An exact terminal retry converges; a divergent terminal outcome refuses.
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.VerifyCodexReenrollment(
 			ctx, identity.ID, first.Holder, first.LeaseFence,
@@ -463,8 +459,6 @@ func TestLeaseLostCodexReenrollmentRequiresProvenLoss(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("lease_lost after takeover: %v", err)
 		}
-		// Exact terminal replay converges even though a newer holder owns the
-		// current lease; replay grants no authority and cannot change the row.
 		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			return tx.FailCodexReenrollment(
 				ctx, identity.ID, first.Holder, first.LeaseFence,
@@ -501,8 +495,6 @@ func TestLeaseLostCodexReenrollmentRequiresProvenLoss(t *testing.T) {
 func TestPendingCodexReenrollmentSurvivesProcessKill(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "freeside.db")
-	// A reexecuted helper cannot share the parent's cached template. Prepare
-	// its file here so its readiness budget covers the write being tested.
 	prepared := storetest.Open(t, path, store.Options{})
 	if err := prepared.Close(); err != nil {
 		t.Fatal(err)

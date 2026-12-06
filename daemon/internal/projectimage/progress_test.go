@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// buildLogs lists the step log files and timing records under a log
-// directory, keyed by path relative to it.
 func buildLogs(t *testing.T, logDir string) map[string]os.FileInfo {
 	t.Helper()
 	found := map[string]os.FileInfo{}
@@ -112,9 +110,6 @@ func TestBuildKeepsEachCommandsWholeOutputInPrivateFiles(t *testing.T) {
 
 func TestBuildFailsBeforeAnyStepWhenItCannotCreateItsLogDirectory(t *testing.T) {
 	t.Parallel()
-	// A regular file where the log directory's parent belongs fails the
-	// mkdir for every user; a read-only directory would not stop root, and
-	// the project-image proof runs this package's tests as root (#3543).
 	notADirectory := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(notADirectory, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -132,8 +127,6 @@ func TestBuildFailsBeforeAnyStepWhenItCannotCreateItsLogDirectory(t *testing.T) 
 	}
 }
 
-// A log that can't be written must never fail the command writing to it,
-// which would turn a proof verdict into a runtime fault.
 func TestStepWriterSwallowsALogWriteFailure(t *testing.T) {
 	t.Parallel()
 	log := openStepLog(t.TempDir(), 1, "positive recipe command 0")
@@ -175,8 +168,6 @@ func TestStepLogStopsAtItsLimitWithAClosingLine(t *testing.T) {
 	}
 }
 
-// The heartbeat runs on a real time.Ticker, so it is tested in a synctest
-// bubble: the fake build sleeps two and a half intervals of fake time.
 func TestBuildHeartbeatNamesTheStepAndTheLastBuildsTime(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -204,9 +195,6 @@ func TestBuildHeartbeatNamesTheStepAndTheLastBuildsTime(t *testing.T) {
 		if got := build(); got != first {
 			t.Fatalf("first build heartbeats =\n%s\nwant\n%s", got, first)
 		}
-		// The bubble's clock moves only when every goroutine is blocked, so a
-		// ticker left running would leave Build's caller waiting here forever
-		// and fail the test as a deadlock.
 		synctest.Wait()
 		time.Sleep(time.Second)
 		second := "project-image: still container build: 1m0s elapsed; it took 2m30s in the last recorded build\n" +

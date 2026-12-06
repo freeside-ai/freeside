@@ -83,8 +83,6 @@ func TestWorkflowClosureDuringAdjudicationPreparationPreventsProviderDispatch(t 
 	case err := <-done:
 		t.Fatalf("adjudication did not reach preparation read: %v", err)
 	}
-	// BeginRunWork has succeeded, but the provider has not been entered.
-	// Closure must return promptly without canceling existing work contexts.
 	closeWorkflowThroughEngineForTest(t, e, f.task.RunID)
 	close(preparation.release)
 	if err := <-done; !errors.Is(err, store.ErrTaskWorkflowClosed) {
@@ -113,14 +111,10 @@ func TestWorkflowClosureDuringDiscussionPreparationDoesNotInventFallbackReply(t 
 	if err != nil || discussion == nil {
 		t.Fatalf("prepare discussion: %+v, %v", discussion, err)
 	}
-	// Engine preparation may finish before closure. The provider's private
-	// role preparation is after a winning claim and is not a refusal boundary.
 	closeWorkflowForTest(t, f.store, "run-discussion", false)
 	if _, err := e.produceAttentionDiscussionReply(t.Context(), *discussion); !errors.Is(err, store.ErrTaskWorkflowClosed) {
 		t.Fatalf("discussion dispatch refusal = %v", err)
 	}
-	// The first pass starts the call off the pass; the second takes its
-	// refusal (#3215).
 	for range 2 {
 		if _, err := e.reconcileAttentionDiscussions(t.Context()); err != nil {
 			t.Fatal(err)
@@ -186,8 +180,6 @@ func TestWorkflowClosureAfterDiscussionClaimAllowsPrivatePreparation(t *testing.
 	}
 	e := f.engine(t, true)
 	armed = true
-	// The pass starts the reply off the pass and returns; the next pass
-	// takes it (#3215).
 	if _, err := e.reconcileAttentionDiscussions(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -256,8 +248,6 @@ func TestWorkflowClosureAfterStageClaimDoesNotRevokeLaunch(t *testing.T) {
 	e := f.engine(t, true)
 	launched := false
 	if err := e.ResumeTaskInvocation(t.Context(), "run-discussion", func(ctx context.Context) error {
-		// The claim has won. Stage-owned asynchronous preparation may still be
-		// pending when closure commits, without holding the engine mutex.
 		closeWorkflowThroughEngineForTest(t, e, "run-discussion")
 		if err := ctx.Err(); err != nil {
 			t.Fatalf("closure cancelled claimed launch: %v", err)
@@ -325,7 +315,6 @@ func TestWorkflowClosureRetiresBothSpecificationDiscussionIntents(t *testing.T) 
 	t.Parallel()
 	f, driver, id := discussionAwaitingReply(t, 0)
 	e := f.newEngine(t, driver)
-	// Materialize the specification-specific marker without dispatching it.
 	if _, err := e.reconcileSpecificationGates(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +405,7 @@ func TestWorkflowClosureRetiresUnstartedDiscussionAcrossRestart(t *testing.T) {
 	f := newAttentionDiscussionFixture(t, domain.AttentionExecutionFailure, driver)
 	f.submit(t)
 	closeWorkflowForTest(t, f.store, "run-discussion", false)
-	f.blockUnattended(t) // Cleanup does not wait for a launch gate to reopen.
+	f.blockUnattended(t)
 	for range 2 {
 		if result, err := f.engine(t, true).Reconcile(t.Context()); err != nil || result.ResultsAccepted != 0 {
 			t.Fatalf("closed reconcile = %+v, %v", result, err)
@@ -465,9 +454,6 @@ func TestWorkflowClosureRetainsInflightDiscussionWithoutDecisionAdvance(t *testi
 			f = newAttentionDiscussionFixture(t, domain.AttentionExecutionFailure, driver)
 			f.submit(t)
 			e := f.engine(t, true)
-			// The reply is answered and accepted off the pass (#3215). Its
-			// outcome is read here, not through another pass, which would
-			// also commit the pending cleanup this case checks is absent.
 			if _, err := e.Reconcile(t.Context()); err != nil {
 				t.Fatal(err)
 			}

@@ -36,8 +36,6 @@ func TestResolveWriterClass(t *testing.T) {
 	}
 }
 
-// A project with no image resolves to the cordon by default, and a warded
-// project setting or task requirement is refused, naming the missing image.
 func TestResolveWriterClassRefusesWardedWithoutProjectImage(t *testing.T) {
 	cordoned, warded := domain.BackendCordonedHostProcess, domain.BackendFreshVMReadOnlyVolumeHandoff
 	if got, err := domain.ResolveWriterClass(&cordoned, nil, false); err != nil || got != cordoned {

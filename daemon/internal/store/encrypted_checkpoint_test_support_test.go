@@ -147,10 +147,6 @@ func TestBackupEncryptionKeyPublicationDoesNotReplaceWinner(t *testing.T) {
 	}
 }
 
-// MutateEncryptedCheckpointForTest simulates a key-holding adversary: it
-// changes the decrypted SQLite body and rebinds only the snapshot digest. The
-// production reader must still reject any semantic or artifact-manifest
-// inconsistency exposed by the mutation.
 func MutateEncryptedCheckpointForTest(
 	ctx context.Context, files *LocalBackupFiles, statement string, args ...any,
 ) error {
@@ -182,8 +178,6 @@ func MutateEncryptedCheckpointForTest(
 	return installEncryptedCheckpoint(files.dir, files.checkpointPath, body)
 }
 
-// SetEncryptedCheckpointTimesForTest changes authenticated lifecycle times
-// without trusting filesystem mtimes.
 func SetEncryptedCheckpointTimesForTest(
 	files *LocalBackupFiles, completedAt time.Time, restoreTestedAt *time.Time,
 ) error {
@@ -210,8 +204,6 @@ func SetEncryptedCheckpointTimesForTest(
 	return installEncryptedCheckpoint(files.dir, files.checkpointPath, body)
 }
 
-// CorruptEncryptedCheckpointDigestForTest produces a correctly authenticated
-// envelope whose advertised plaintext digest is false.
 func CorruptEncryptedCheckpointDigestForTest(files *LocalBackupFiles) error {
 	files.mu.Lock()
 	defer files.mu.Unlock()

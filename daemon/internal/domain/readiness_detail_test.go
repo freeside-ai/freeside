@@ -40,8 +40,6 @@ func cleanDetail(digest domain.Digest, head string) domain.ReadinessDetail {
 	}
 }
 
-// readyDetailInput is a valid ready item whose summary and detail agree on
-// the clean evaluation set and the published head.
 func readyDetailInput() domain.AttentionItemInput {
 	in := validItemInput(domain.AttentionReadyForFinalReview)
 	in.PRHeadSHA = "head"
@@ -53,8 +51,6 @@ func readyDetailInput() domain.AttentionItemInput {
 	return in
 }
 
-// movedTipDetail is a clean detail whose handoff found the target tip moved
-// past the evidence base and verified the head's merge into it.
 func movedTipDetail(head string) domain.ReadinessDetail {
 	detail := cleanDetail("sha256:evaluation", head)
 	detail.HandoffTip = "tip"
@@ -244,12 +240,10 @@ func TestReadyItemBindsReadinessDetailToItsSummary(t *testing.T) {
 	if item.ReadinessDetail == nil || item.ReadinessDetail.Class() != domain.ReadinessReadyClean {
 		t.Fatalf("ready item detail = %+v", item.ReadinessDetail)
 	}
-	// The constructor clones the detail so the caller's slice cannot reach it.
 	detail.Requirements[0].State = domain.ReadinessRequirementFailed
 	if err := item.Validate(); err != nil {
 		t.Fatalf("item shares its caller's detail: %v", err)
 	}
-	// Nor can the caller's handoff merge pointer.
 	movedInput := readyDetailInput()
 	moved := movedTipDetail(movedInput.PRHeadSHA)
 	movedInput.ReadinessDetail = &moved

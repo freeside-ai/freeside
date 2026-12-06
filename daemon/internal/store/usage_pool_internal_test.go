@@ -60,10 +60,6 @@ func setPoolLimit(t *testing.T, st *Store, id domain.UsagePoolID, limit int, at 
 	}
 }
 
-// TestIdentityCharacterizationTakesTheLowerLimit walks the steps that decide an
-// identity's pool. None of them raises anyone's effective concurrency, in either
-// direction: a pool keeps a lower limit, and takes a lower one an identity
-// brings.
 func TestIdentityCharacterizationTakesTheLowerLimit(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -94,9 +90,6 @@ func TestIdentityCharacterizationTakesTheLowerLimit(t *testing.T) {
 	}
 }
 
-// TestIdentityCharacterizationTakesTheLowerCallLimit: the call limit per site
-// settles as the launch limit does, so joining a pool never raises how many
-// judgment calls a site runs on it.
 func TestIdentityCharacterizationTakesTheLowerCallLimit(t *testing.T) {
 	t.Parallel()
 	setCalls := func(t *testing.T, st *Store, id domain.UsagePoolID, calls int, at time.Time) {
@@ -138,8 +131,6 @@ func TestIdentityCharacterizationTakesTheLowerCallLimit(t *testing.T) {
 	}
 }
 
-// TestNewIdentityJoinsAPoolWithoutChangingIt: a new identity has no limit to
-// bring, so a recorded pool keeps its own.
 func TestNewIdentityJoinsAPoolWithoutChangingIt(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -171,9 +162,6 @@ func TestIdentityCannotJoinAnotherProvidersPool(t *testing.T) {
 	}
 }
 
-// TestUsagePoolRevisionsOnlyMoveForward keeps a delayed older limit from
-// reinstating a superseded one, the direction that raises concurrency past the
-// latest safe result.
 func TestUsagePoolRevisionsOnlyMoveForward(t *testing.T) {
 	t.Parallel()
 	st := openSlotStore(t)
@@ -207,11 +195,6 @@ func TestUsagePoolRevisionsOnlyMoveForward(t *testing.T) {
 	}
 }
 
-// TestUsagePoolCountRefusesDivergentIndexedIdentity is the #731 regression. The
-// count once selected admissions by the indexed identity, so a row whose column
-// disagrees with its authenticated body dropped out of the count silently and
-// freed a slot nothing had released. The count now attributes by the body and
-// fails the gate on the disagreement.
 func TestUsagePoolCountRefusesDivergentIndexedIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -260,8 +243,6 @@ func TestUsagePoolCountRefusesDivergentIndexedIdentity(t *testing.T) {
 	}
 }
 
-// reviewSlotFixture admits one review on auth-1's pool, whose run belongs to a
-// task, and leaves its launch to each case.
 func reviewSlotFixture(t *testing.T) (*Store, domain.ReviewAdmission) {
 	t.Helper()
 	ctx := t.Context()
@@ -326,9 +307,6 @@ func stopReviewSlotTask(ctx context.Context, tx *WriteTx) error {
 	return err
 }
 
-// TestReviewSlotRelease pins the release rule. For a launch the ward journalled,
-// only the ward's proof ends the slot: above all, a cancelled review whose
-// outcome is written while its containers still run keeps it.
 func TestReviewSlotRelease(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -371,8 +349,6 @@ func TestReviewSlotRelease(t *testing.T) {
 				return tx.MarkCodexReviewOutcomeReady(ctx, string(id))
 			}, 0,
 		},
-		// A launch that fails before it starts closes its intent with no
-		// outcome, and Inspect relaunches the recorded request past the gate.
 		"closed intent, no outcome, retry pending": {openAndCloseReviewIntent, 1},
 		"closed intent, no outcome, review failed": {
 			func(ctx context.Context, tx *WriteTx, id domain.InvocationID) error {
@@ -435,9 +411,6 @@ func TestReviewSlotRelease(t *testing.T) {
 	}
 }
 
-// TestReviewSlotProofIsAuthenticated: a rewritten journal row reads as an error,
-// never as a released slot, including a finished review's row whose digest
-// matches because it was copied whole onto a live one.
 func TestReviewSlotProofIsAuthenticated(t *testing.T) {
 	t.Parallel()
 	const finished = domain.InvocationID("finished-review")
@@ -526,9 +499,6 @@ func TestReviewGateExcludesItsOwnAdmission(t *testing.T) {
 	}
 }
 
-// TestRunHoldRoundTripsItsUsagePool reads a pool hold back with its pool, and a
-// stored identity_parallelism hold with none. A pool without its reason has no
-// reading the contract can express, so it fails rather than decoding.
 func TestRunHoldRoundTripsItsUsagePool(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

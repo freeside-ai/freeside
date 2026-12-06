@@ -36,65 +36,45 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// These are measurement helpers, not a production collector. Unknown fields
-// fail the capture instead of silently dropping an unreviewed provider field.
 type claudeUsageCapture struct {
-	Mode          string            `json:"mode"`
-	Version       string            `json:"version"`
-	Args          []string          `json:"args"`
-	Requests      []json.RawMessage `json:"requests"`
-	Initialized   bool              `json:"initialized"`
-	Answered      bool              `json:"answered"`
-	TimedOut      bool              `json:"timedOut"`
-	Overflow      bool              `json:"overflow"`
-	Malformed     bool              `json:"malformed"`
-	Code          *int              `json:"code"`
-	Signal        *string           `json:"signal"`
-	SpawnFailed   bool              `json:"spawnFailed"`
-	Output        string            `json:"output"`
-	AuthUnchanged bool              `json:"authUnchanged"`
-	Failure       string            `json:"failure"`
-	// Path 2 only: the read's status, bounded body and failure flags.
-	ReadStatus      *int   `json:"readStatus"`
-	ReadBody        string `json:"readBody"`
-	TransportFailed bool   `json:"transportFailed"`
+	Mode            string            `json:"mode"`
+	Version         string            `json:"version"`
+	Args            []string          `json:"args"`
+	Requests        []json.RawMessage `json:"requests"`
+	Initialized     bool              `json:"initialized"`
+	Answered        bool              `json:"answered"`
+	TimedOut        bool              `json:"timedOut"`
+	Overflow        bool              `json:"overflow"`
+	Malformed       bool              `json:"malformed"`
+	Code            *int              `json:"code"`
+	Signal          *string           `json:"signal"`
+	SpawnFailed     bool              `json:"spawnFailed"`
+	Output          string            `json:"output"`
+	AuthUnchanged   bool              `json:"authUnchanged"`
+	Failure         string            `json:"failure"`
+	ReadStatus      *int              `json:"readStatus"`
+	ReadBody        string            `json:"readBody"`
+	TransportFailed bool              `json:"transportFailed"`
 }
 
-// claudeUsageVariants are the live launches in run order. Every variant but
-// read drives the pinned CLI (path 1); read is the direct usage read (path
-// 2). Only turn and turn_seeded run inference.
 var claudeUsageVariants = []string{"idle", "idle_profile_scope", "turn", "turn_seeded", "read"}
 
 func claudeUsageInfers(mode string) bool { return mode == "turn" || mode == "turn_seeded" }
 
-// The usage read is the measured answer in these modes, so its refusal is a
-// provider answer for the analyzer, not a transport failure.
 func claudeUsageReadsUsage(mode string) bool { return mode == "idle_profile_scope" || mode == "read" }
 
-// Variants that make the CLI assume user:profile also send GET
-// /api/oauth/profile. Neither the usage read nor the header seed reads its
-// answer, so its refusal is recorded as a status, not a failed measurement.
 func claudeUsageAssumesProfile(mode string) bool {
 	return mode == "idle_profile_scope" || mode == "turn_seeded"
 }
 
-// Reviewed inference response headers the pinned CLI stores as its usage
-// seed. Only their presence enters evidence, never their values.
-// Fixed-path GETs the pinned CLI sends at startup once nonessential traffic is
-// allowed, observed with a synthetic token. Their paths carry no IDs.
 var claudeUsageNonessentialRoutes = map[string]bool{
 	"/api/claude_cli/bootstrap": true, "/api/claude_code_penguin_mode": true, "/mcp-registry/v0/servers": true,
 }
 
 var claudeUsageSeedHeaders = []string{"5h-utilization", "5h-reset", "7d-utilization", "7d-reset", "7d_oi-utilization", "7d_oi-reset", "overage-utilization", "overage-reset"}
 
-// Bound on a usage answer the proxy classifies; path 2's driver uses the same.
 const claudeUsageReadBodyLimit = 64 << 10
 
-// The probe terminates TLS only inside this disposable test boundary. The CLI
-// has a host-only network and trusts this ephemeral CA. Provider TLS is still
-// verified normally. Only reviewed routes leave the host; refresh is blocked
-// before forwarding. No headers, bodies, query values or raw errors are logged.
 type claudeUsageProxy struct {
 	mu                           sync.Mutex
 	inference, refresh, failures int
@@ -118,7 +98,6 @@ func newClaudeUsageProxy(t *testing.T, mode, subnet string, transport http.Round
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The pinned native CLI does not offer Ed25519 TLS signature algorithms.
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -153,8 +132,6 @@ func newClaudeUsageProxy(t *testing.T, mode, subnet string, transport http.Round
 	if err := p.server.Listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// The guest gateway is not assigned to a host interface. Admit only the
-	// realized private subnet below, as the production CONNECT proxy does.
 	p.server.Listener, err = net.Listen("tcp4", "0.0.0.0:0") //nolint:gosec // test-only private subnet admission
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +158,6 @@ func (p *claudeUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "denied", http.StatusForbidden)
 		return
 	}
-	// The direct read admits only the production Claude route's authority.
 	authorityAllowed := r.Host == "api.anthropic.com:443" ||
 		(p.mode != "read" && (r.Host == "claude.ai:443" || r.Host == "console.anthropic.com:443"))
 	if r.Method != http.MethodConnect || !authorityAllowed {
@@ -197,7 +173,6 @@ func (p *claudeUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", http.StatusInternalServerError)
 		return
 	}
-	// Register before hijacking removes this handler from Server.Close's wait.
 	p.wg.Add(1)
 	defer p.wg.Done()
 	conn, _, err := hijacker.Hijack()
@@ -251,13 +226,9 @@ func (p *claudeUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 	if refresh {
 		p.refresh++
 	}
-	// The profile-scope variant re-enables nonessential traffic only so the
-	// CLI sends its usage read; the startup routes that also come back are
-	// refused unforwarded and do not feed that read.
 	if !allowed && !refresh && !inference && (!nonessential || p.mode != "idle_profile_scope") {
 		p.failures++
 	}
-	// Only known paths can appear in evidence; arbitrary paths may carry IDs.
 	label := "blocked_other"
 	if nonessential {
 		label = "blocked GET " + path
@@ -280,9 +251,6 @@ func (p *claudeUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 		request.Header.Del("Proxy-Authorization")
 		request.Header.Del("Connection")
 		if usage && claudeUsageReadsUsage(p.mode) {
-			// The CLI asks for encodings this test cannot decode (brotli). Without
-			// the header, Go's transport negotiates gzip and decodes it, so the
-			// answer can be classified; a measurement deviation on this route only.
 			request.Header.Del("Accept-Encoding")
 		}
 		request.Body = http.MaxBytesReader(nil, request.Body, 1<<20)
@@ -302,8 +270,6 @@ func (p *claudeUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 		} else {
 			response = upstream
 			response.Close = true
-			// The pinned CLI explicitly accepts 404 as empty settings/policy,
-			// unlike an auth error or a failed usage/inference request.
 			emptyStartup := request.Method == http.MethodGet && response.StatusCode == http.StatusNotFound &&
 				(path == "/api/claude_code/settings" || path == "/api/claude_code/policy_limits")
 			if inference {
@@ -316,9 +282,6 @@ func (p *claudeUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 				p.mu.Unlock()
 			}
 			if usage && claudeUsageReadsUsage(p.mode) {
-				// Classify the answer here, by the same rule as path 2, because the
-				// CLI folds any refusal into a null rate_limits. Only the verdict and
-				// a reviewed error type are kept; the bytes are relayed unchanged.
 				body, err := io.ReadAll(io.LimitReader(response.Body, claudeUsageReadBodyLimit+1))
 				_ = response.Body.Close()
 				verdict, errorType := "failed:body", ""
@@ -352,7 +315,6 @@ func (p *claudeUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	defer func() { _ = response.Body.Close() }()
-	// The CLI-facing connection speaks HTTP/1.1 even when upstream uses HTTP/2.
 	response.Proto, response.ProtoMajor, response.ProtoMinor = "HTTP/1.1", 1, 1
 	if err := response.Write(secure); err != nil {
 		p.mu.Lock()
@@ -500,16 +462,12 @@ type claudeUsageEvidence struct {
 	Response    json.RawMessage   `json:"response,omitempty"`
 	Events      []json.RawMessage `json:"events"`
 	Result      bool              `json:"successful_result"`
-	// Path 2 only. ErrorType is a reviewed provider error type, never a message.
-	Status    *int   `json:"status,omitempty"`
-	ErrorType string `json:"error_type,omitempty"`
+	Status      *int              `json:"status,omitempty"`
+	ErrorType   string            `json:"error_type,omitempty"`
 }
 
 var claudeUsageDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`)
 
-// claudeUsageAuthUnchanged reports whether snapshotToken, the token bytes
-// read back from the probe's snapshot volume, still equal token and the
-// isolated auth store in config still holds the empty sentinel.
 func claudeUsageAuthUnchanged(snapshotToken []byte, config, token string) bool {
 	if string(snapshotToken) != token {
 		return false
@@ -582,7 +540,7 @@ func claudeUsageSafeValue(key string, value any) bool {
 	case "overageDisabledReason":
 		return value == nil || value == "org_level_disabled"
 	case "subscription_type":
-		return value == nil // No plan string was returned under this credential.
+		return value == nil
 	default:
 		return false
 	}
@@ -611,8 +569,6 @@ func claudeUsageControl(raw json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return nil, errors.New("usage response is not an object")
 	}
-	// The observed envelope includes run consumption and local activity. Neither
-	// is subscription allowance; their arbitrary details never enter evidence.
 	delete(fields, "session")
 	delete(fields, "behaviors")
 	body, err := json.Marshal(fields)
@@ -622,10 +578,6 @@ func claudeUsageControl(raw json.RawMessage) (json.RawMessage, error) {
 	return claudeUsageSanitize(body)
 }
 
-// claudeUsageAnalyze classifies one path 1 variant. usageVerdicts holds the
-// proxy's classification of each usage-route answer it relayed; only
-// idle_profile_scope makes that read, and its answer decides what a null
-// rate_limits means.
 func claudeUsageAnalyze(c claudeUsageCapture, inference, refresh, transportFailures int, usageVerdicts []string) claudeUsageEvidence {
 	e := claudeUsageEvidence{Verdict: "probe_failed", Events: []json.RawMessage{}}
 	failed := c.Failure != "" || c.Version != "2.1.220" || c.TimedOut || c.Overflow || c.Malformed || c.SpawnFailed ||
@@ -707,7 +659,6 @@ func claudeUsageAnalyze(c claudeUsageCapture, inference, refresh, transportFailu
 			e.Verdict = "unsupported_request"
 		case availability.Available != nil && !*availability.Available:
 			e.Verdict = "usage_unavailable"
-		// Available but null: the CLI tried its read or seed and got nothing.
 		case availability.Available != nil && (availability.Limits == nil || string(availability.Limits) == "null"):
 			e.Verdict = "usage_withheld"
 		case len(e.Response) > 2:
@@ -716,10 +667,6 @@ func claudeUsageAnalyze(c claudeUsageCapture, inference, refresh, transportFailu
 			e.Verdict = "empty_response"
 		}
 	}
-	// The CLI turns any refusal of its own read into a null rate_limits, so the
-	// relayed answer decides: a supported read keeps the CLI's verdict unless
-	// the CLI dropped it, a scope refusal is usage_refused, and anything else,
-	// or no read, proves nothing.
 	if c.Mode == "idle_profile_scope" && e.Verdict != "probe_failed" {
 		switch {
 		case len(usageVerdicts) != 1:
@@ -740,11 +687,6 @@ func claudeUsageAnalyze(c claudeUsageCapture, inference, refresh, transportFailu
 	return e
 }
 
-// claudeUsageReadAnalyze classifies path 2's one direct read. A harness
-// failure is probe_failed; a read that reached no reviewed answer is
-// failed:<cause>. Only a 403 permission_error that names a scope is
-// unsupported: an expired or revoked token, a throttle, a missing route or an
-// unreviewed refusal never proves the credential cannot read usage.
 func claudeUsageReadAnalyze(c claudeUsageCapture, refresh, transportFailures int, usageStatuses []int) claudeUsageEvidence {
 	e := claudeUsageEvidence{Verdict: "probe_failed", Events: []json.RawMessage{}, Status: c.ReadStatus}
 	if c.Mode != "read" || c.Failure != "" || c.Version != "2.1.220" || c.Overflow || c.Malformed || c.SpawnFailed ||
@@ -759,8 +701,6 @@ func claudeUsageReadAnalyze(c claudeUsageCapture, refresh, transportFailures int
 		e.Verdict = "failed:transport"
 		return e
 	}
-	// The proxy saw exactly the one read the driver reports, or the evidence
-	// disagrees about what the provider answered.
 	if len(usageStatuses) != 1 || usageStatuses[0] != *c.ReadStatus {
 		return e
 	}
@@ -768,13 +708,6 @@ func claudeUsageReadAnalyze(c claudeUsageCapture, refresh, transportFailures int
 	return e
 }
 
-// claudeUsageReadClass classifies one provider answer on the usage route, for
-// path 2's direct read and for the CLI's own read alike. A 200 is supported
-// only when every field is reviewed. A refusal that names an expired, revoked
-// or invalid token is failed:auth even when it also names a scope; only a
-// remaining 403 permission_error that names a scope is unsupported. A
-// throttle, a missing route or an unreviewed refusal never proves the
-// credential cannot read usage.
 func claudeUsageReadClass(status int, body string) (verdict, errorType string, response json.RawMessage) {
 	if status == http.StatusOK {
 		sanitized, err := claudeUsageSanitize(json.RawMessage(body))
@@ -789,8 +722,6 @@ func claudeUsageReadClass(status int, body string) (verdict, errorType string, r
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	// The usage route's refusals omit the top-level "type":"error" that
-	// inference errors carry, so only the error object is read.
 	if json.Unmarshal([]byte(body), &refusal) == nil {
 		switch refusal.Error.Type {
 		case "permission_error", "authentication_error", "rate_limit_error", "not_found_error", "invalid_request_error", "api_error", "overloaded_error":
@@ -809,18 +740,10 @@ func claudeUsageReadClass(status int, body string) (verdict, errorType string, r
 	}
 }
 
-// Provider window keys mapped to the verdict's window kinds. Other windows
-// (oauth apps, overage) are recorded in evidence but are not a kind #1721
-// shows.
 var claudeUsageWindowKinds = map[string]string{
 	"five_hour": "five_hour", "seven_day": "weekly", "seven_day_opus": "model_scoped", "seven_day_sonnet": "model_scoped",
 }
 
-// claudeUsageWindows computes one path's verdict per window kind from its
-// probes' sanitized answers: share only for a numeric, non-null utilization;
-// status_and_reset for a status or reset without one; unsupported otherwise.
-// It returns nil when the path has no probe or any probe failed, because a
-// failed or unrun probe is evidence of nothing.
 func claudeUsageWindows(probes []claudeUsageEvidence) map[string]string {
 	if len(probes) == 0 {
 		return nil
@@ -877,9 +800,6 @@ func claudeUsageWindows(probes []claudeUsageEvidence) map[string]string {
 func TestClaudeUsageObservedFixtures(t *testing.T) {
 	t.Parallel()
 	zero := 0
-	// idle and turn are the #1713 observations (2026-10-03); idle_profile_scope
-	// and turn_seeded are #2389's (2026-11-03). The event names whichever window
-	// binds at run time, so the two turns name different windows.
 	unsupported := "unsupported"
 	path1 := map[string]claudeUsageEvidence{}
 	for _, tc := range []struct {
@@ -918,9 +838,6 @@ func TestClaudeUsageObservedFixtures(t *testing.T) {
 			path1[tc.mode] = e
 		})
 	}
-	// The note's path 1 row on 2026-11-03. That day's idle answer matched
-	// #1713's fixture, and its turn event matched the one in turn_seeded, so
-	// the October turn is left out.
 	got := claudeUsageWindows([]claudeUsageEvidence{path1["idle"], path1["idle_profile_scope"], path1["turn_seeded"]})
 	if want := map[string]string{"five_hour": unsupported, "weekly": "share", "model_scoped": unsupported}; !maps.Equal(got, want) {
 		t.Fatalf("path 1 windows = %v, want %v", got, want)
@@ -1041,9 +958,6 @@ func TestClaudeUsageProtocol(t *testing.T) {
 	}
 }
 
-// The synthetic answers are evidence checks for the path 2 classifier and
-// the window verdicts, never positive provider fixtures; the observed file
-// holds the sanitized answers #2389's live run received.
 func TestClaudeUsageReadClassification(t *testing.T) {
 	t.Parallel()
 	type readCase struct {
@@ -1201,8 +1115,6 @@ func TestClaudeUsageWindows(t *testing.T) {
 	}
 }
 
-// claudeUsageProxyClient returns a client that reaches p's TLS observer as
-// the probe container would.
 func claudeUsageProxyClient(t *testing.T, p *claudeUsageProxy) *http.Client {
 	t.Helper()
 	roots := x509.NewCertPool()
@@ -1242,7 +1154,6 @@ func TestClaudeUsageReadProxy(t *testing.T) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		_ = r.Body.Close()
 	}
-	// A second authority is refused at CONNECT, before any TLS.
 	if r, err := client.Get("https://claude.ai/api/oauth/usage"); err == nil {
 		_ = r.Body.Close()
 		t.Fatal("read mode admitted a second authority")
@@ -1254,14 +1165,11 @@ func TestClaudeUsageReadProxy(t *testing.T) {
 	if len(forwarded) != 1 || forwarded[0] != "GET api.anthropic.com/api/oauth/usage" {
 		t.Fatalf("forwarded = %v", forwarded)
 	}
-	// The refused read is a provider answer; the other attempts are failures.
 	if p.inference != 1 || p.refresh != 1 || p.failures != 3 || len(p.usageStatuses) != 1 || p.usageStatuses[0] != 403 {
 		t.Fatalf("inference=%d refresh=%d failures=%d statuses=%v", p.inference, p.refresh, p.failures, p.usageStatuses)
 	}
 }
 
-// TestClaudeUsageProxyClassifiesUsage pins that the CLI's own usage read in
-// idle_profile_scope is classified by path 2's rule and relayed unchanged.
 func TestClaudeUsageProxyClassifiesUsage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1314,8 +1222,6 @@ func TestClaudeUsageProxyClassifiesUsage(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageAcceptEncodingScope pins that the proxy drops the client's
-// Accept-Encoding only on the usage route in the modes that classify it.
 func TestClaudeUsageAcceptEncodingScope(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1377,8 +1283,6 @@ func TestClaudeUsageSeedHeaders(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageReadDriver runs path 2's read child against the TLS
-// observer, so the request shape the live run sends is pinned offline.
 func TestClaudeUsageReadDriver(t *testing.T) {
 	t.Parallel()
 	node := nodetest.Path(t)
@@ -1426,9 +1330,6 @@ func TestClaudeUsageReadDriver(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageReadDriverVerifiesProxy pins that the read child sends the
-// bearer only to a certificate the given CA signed: an interceptor on the
-// host-only network gets a failed handshake, never a request.
 func TestClaudeUsageReadDriverVerifiesProxy(t *testing.T) {
 	t.Parallel()
 	node := nodetest.Path(t)

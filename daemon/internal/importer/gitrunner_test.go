@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
 )
 
-// rungit runs git in a fixture repo with a pinned identity and isolated
-// environment; fixture repos are test-owned, so failures are fatal.
 func rungit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: test fixture running git over test-owned repos with test-chosen arguments
@@ -63,16 +61,11 @@ func TestRungitIgnoresAmbientGitDir(t *testing.T) {
 
 var baseRepoTemplates repotemplate.Cache[string]
 
-// initBaseRepo creates a daemon-owned fixture checkout whose HEAD holds
-// the given files.
 func initBaseRepo(t *testing.T, files map[string]string) (dir, baseSHA string) {
 	t.Helper()
 	return baseRepoTemplates.Copy(t, repotemplate.FilesKey(files), func() (string, string) {
 		dir := t.TempDir()
 		rungit(t, dir, "init", "-q")
-		// The cache snapshots the completed repository. Prevent Git from
-		// starting background maintenance that can add and remove lock files
-		// while that snapshot walks .git.
 		rungit(t, dir, "config", "maintenance.auto", "false")
 		for path, content := range files {
 			full := filepath.Join(dir, filepath.FromSlash(path))
@@ -89,7 +82,6 @@ func initBaseRepo(t *testing.T, files map[string]string) (dir, baseSHA string) {
 	})
 }
 
-// newTestRunner builds a hardened runner against a fixture checkout.
 func newTestRunner(t *testing.T, checkout string, opts Options) *gitRunner {
 	t.Helper()
 	g, err := newGitRunner(t.Context(), opts, checkout, t.TempDir())
@@ -123,13 +115,6 @@ func TestVerifyBase(t *testing.T) {
 	}
 }
 
-// TestCommitTreeStdinMatchesPriorMessageSemantics is the refute-first
-// equivalence harness for moving commit messages off argv. It reconstructs the
-// previous `commit-tree -m` invocation and compares object identities over
-// pinned messages, one per whitespace or encoding edge, so the trust-boundary
-// hardening cannot silently change existing single-commit hashes or message
-// cleanup behavior. commit-tree does no comment cleanup, so a `#` line must
-// survive into the commit object.
 func TestCommitTreeStdinMatchesPriorMessageSemantics(t *testing.T) {
 	t.Parallel()
 	dir, base := initBaseRepo(t, map[string]string{"a.txt": "base\n"})
@@ -172,13 +157,6 @@ func TestNewGitRunnerRejectsSHA256Repos(t *testing.T) {
 	}
 }
 
-// TestCommitIgnoresLocalConfig is the Codex round-7 regression: a
-// commit-affecting value in the checkout's local .git/config
-// (i18n.commitEncoding, commit.gpgsign) must not leak into the produced
-// commit object, so the daemon-authored commit stays a pure function of
-// its inputs. A leaked commit.gpgsign=true would also fail commit-tree
-// outright (no signing key), so a clean commit here proves it is pinned
-// off too.
 func TestCommitIgnoresLocalConfig(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "x\n"})
@@ -195,15 +173,9 @@ func TestCommitIgnoresLocalConfig(t *testing.T) {
 	}
 }
 
-// TestIgnoresReplaceObjects is the round-9 P2 regression: a
-// refs/replace/* substitution must not influence the import. Without
-// GIT_NO_REPLACE_OBJECTS the runner would read the replacement tree
-// while verifyBase (rev-parse) still saw the real base SHA.
 func TestIgnoresReplaceObjects(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "real\n"})
-	// A second commit with different content, then replace the base
-	// commit's object with it.
 	if err := os.WriteFile(filepath.Join(checkout, "a.txt"), []byte("fake\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +189,6 @@ func TestIgnoresReplaceObjects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("baseTree: %v", err)
 	}
-	// The real base blob must be read, not the replacement.
 	digest, _, err := g.blobDigest(t.Context(), tree["a.txt"].oid)
 	if err != nil {
 		t.Fatal(err)
@@ -227,11 +198,6 @@ func TestIgnoresReplaceObjects(t *testing.T) {
 	}
 }
 
-// TestBaseMatchesDigest covers the round-13 SHA-256 verification helper:
-// the elide/fromBase shortcut trusts it instead of git's SHA-1 identity.
-// (The collision path — git SHA-1 equal but sha256 differing — cannot be
-// unit-tested without a real SHA-1 collision; the helper's correctness is
-// what the derivation relies on.)
 func TestBlobMatchesDigest(t *testing.T) {
 	t.Parallel()
 	checkout, _ := initBaseRepo(t, map[string]string{"a.txt": "hello\n"})
@@ -247,8 +213,6 @@ func TestBlobMatchesDigest(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("matching digest+size = %v, %v; want true", ok, err)
 	}
-	// Wrong size fails cheaply (no stream) and wrong digest fails on the
-	// streamed hash; both must report no match.
 	if ok, _ := g.blobMatchesDigest(t.Context(), oid, sha256Digest("hello\n"), 7); ok {
 		t.Error("size mismatch reported a match")
 	}
@@ -267,9 +231,6 @@ func TestVerifyIngestedBlobsRejectsSHA1Collision(t *testing.T) {
 	}
 	oid := tree["a.txt"].oid
 	digest := sha256Digest("hello\n")
-	// Model a SHA-1 collision without requiring collision fixture bytes:
-	// verification derived oid for hello, but the object database holds
-	// different same-sized bytes at that oid.
 	expected := map[export.Digest]blobInfo{digest: {size: 6, gitOID: oid}}
 	ingested := map[export.Digest]string{digest: oid}
 	if err := g.verifyIngestedBlobs(t.Context(), []export.Digest{digest}, expected, ingested); !errors.Is(err, ErrDigestMismatch) {

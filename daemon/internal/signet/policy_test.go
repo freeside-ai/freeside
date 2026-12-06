@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestAllowedActionsByType is the independent fixture for all Phase 1
-// attention types. It pins both halves of each allowed set: the listed
-// actions pass together, and every other member of the domain union fails.
 func TestAllowedActionsByType(t *testing.T) {
 	t.Parallel()
 	fixtures := map[domain.AttentionType][]domain.Action{
@@ -66,9 +63,6 @@ func TestAllowedActionsByType(t *testing.T) {
 		t.Fatalf("attention-type fixture/table sizes = %d/%d, want %d registered types",
 			len(fixtures), len(allowedActionsByType), len(domain.AllAttentionTypes))
 	}
-	// The table is checked on an item that carries a reference wherever the
-	// type permits one, so open_pr's reference condition does not hide a cell;
-	// TestOpenPRNeedsAPRReference pins that condition by itself.
 	offering := func(itemType domain.AttentionType, actions []domain.Action) domain.AttentionItem {
 		item := domain.AttentionItem{Type: itemType, RequestedDecision: actions}
 		if itemType == domain.AttentionReadyForFinalReview || itemType == domain.AttentionPublishBlocked {
@@ -102,10 +96,6 @@ func TestAllowedActionsByType(t *testing.T) {
 	}
 }
 
-// TestOpenPRNeedsAPRReference pins the conditional cell of the action table:
-// a publish_blocked item offers open_pr only when it carries the pull request
-// the action opens. The app's cross-language policy matrix leaves this cell to
-// this test, because its seeded holds carry no reference.
 func TestOpenPRNeedsAPRReference(t *testing.T) {
 	t.Parallel()
 	hold := domain.AttentionItem{
@@ -119,7 +109,6 @@ func TestOpenPRNeedsAPRReference(t *testing.T) {
 	if err := validateRequestedActions(hold); err != nil {
 		t.Fatalf("open_pr with a reference = %v, want accepted", err)
 	}
-	// A hold with a reference need not offer the action.
 	hold.RequestedDecision = []domain.Action{domain.ActionInspectTrustFailure}
 	if err := validateRequestedActions(hold); err != nil {
 		t.Fatalf("reference without open_pr = %v, want accepted", err)

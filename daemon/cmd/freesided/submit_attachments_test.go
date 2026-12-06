@@ -19,8 +19,6 @@ import (
 
 const pngSignature = "\x89PNG\r\n\x1a\n"
 
-// submittedTaskAttachments reads the attachments of the task a CLI
-// submission created, opening and closing the store per read.
 func submittedTaskAttachments(t *testing.T, dbPath string, result submitResult) []domain.TaskAttachment {
 	t.Helper()
 	ctx := t.Context()
@@ -62,10 +60,6 @@ func attachmentSubmitConfig(t *testing.T, root, id string) submitCommandConfig {
 	}
 }
 
-// TestSubmitCommandRecordsAttachments covers --attach: the files are recorded
-// in the given order with the daemon's sniffed type, the journal keeps only
-// references, and a replay or a manual retry from the journal resubmits the
-// same list without recording a second one.
 func TestSubmitCommandRecordsAttachments(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -96,7 +90,6 @@ func TestSubmitCommandRecordsAttachments(t *testing.T) {
 	if got := submittedTaskAttachments(t, cfg.DBPath, first); !reflect.DeepEqual(got, want) {
 		t.Fatalf("attachments = %+v, want %+v", got, want)
 	}
-	// The bytes are in the daemon's blob store under their digests.
 	blobs, err := signet.NewBlobStore(cfg.DBPath + ".blobs")
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +99,6 @@ func TestSubmitCommandRecordsAttachments(t *testing.T) {
 			t.Fatalf("blob %s: verified %t, %v", a.Name, ok, err)
 		}
 	}
-	// The journal names the references, never the bytes.
 	journal, err := os.ReadFile(submissionJournalPath(cfg.DBPath, cfg.SubmissionID))
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +107,6 @@ func TestSubmitCommandRecordsAttachments(t *testing.T) {
 		bytes.Contains(journal, []byte("read me first")) {
 		t.Fatalf("journal = %s, want attachment references only", journal)
 	}
-	// The fingerprint covers the references in order under their wire names.
 	lineLess := lineLessFingerprint(t, cfg.ProjectID, cfg.PolicyPath, first)
 	pinned := string(lineLess[:len(lineLess)-1]) + `,"Attachments":[` +
 		`{"digest":"` + string(want[0].Digest) + `","name":"screenshot.png","media_type":"image/png"},` +
@@ -140,8 +131,6 @@ func TestSubmitCommandRecordsAttachments(t *testing.T) {
 		}
 	}
 
-	// The same identity with another list is refused, by the saved journal
-	// and, once that is gone, by the recorded submission's fingerprint.
 	reordered := cfg
 	reordered.AttachPaths = []string{cfg.AttachPaths[1], cfg.AttachPaths[0]}
 	none := cfg
@@ -167,8 +156,6 @@ func TestSubmitCommandRecordsAttachments(t *testing.T) {
 	}
 }
 
-// TestSubmitCommandRefusesBadAttachments covers the refusals --attach makes
-// before anything is saved: no journal, no database, and no blob store.
 func TestSubmitCommandRefusesBadAttachments(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -222,9 +209,6 @@ func TestSubmitCommandRefusesBadAttachments(t *testing.T) {
 	}
 }
 
-// TestSubmitCommandRefusesAnUnstoredAttachment covers the daemon-side
-// resolution: a journal that names a blob the store does not hold is refused
-// before the task is created, and writes nothing.
 func TestSubmitCommandRefusesAnUnstoredAttachment(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -235,8 +219,6 @@ func TestSubmitCommandRefusesAnUnstoredAttachment(t *testing.T) {
 	if _, err := runSubmitCommand(ctx, cfg); err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	// Keep the journal; lose the database and the blobs it named. The retry
-	// then opens from empty on purpose: a lost database is the case.
 	for _, path := range []string{cfg.DBPath, cfg.DBPath + "-wal", cfg.DBPath + "-shm", cfg.DBPath + ".blobs"} {
 		if err := os.RemoveAll(path); err != nil {
 			t.Fatal(err)
@@ -284,15 +266,11 @@ func TestClaimedAttachmentType(t *testing.T) {
 			t.Errorf("claimedAttachmentType(%q) = %q, want %q", path, got, want)
 		}
 	}
-	// A claim never carries parameters, whatever the extension table says.
 	if got := claimedAttachmentType("a.html"); strings.Contains(got, ";") || domain.ValidateTaskAttachmentClaim(got) != nil {
 		t.Errorf("claimedAttachmentType(a.html) = %q", got)
 	}
 }
 
-// TestValidateSubmitApplyChecksAttachments covers the daemon side of the
-// control socket: the references' shape is checked again, and a legacy
-// lookup carries none.
 func TestValidateSubmitApplyChecksAttachments(t *testing.T) {
 	t.Parallel()
 	good := signet.TaskAttachmentInput{

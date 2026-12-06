@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// backend is a minimal declaring backend for capability tests; the permanent
-// fake lives in exec/fake and is exercised in its own package's tests.
 type backend struct {
 	name string
 	caps exec.CapabilitySet
@@ -20,21 +18,16 @@ type backend struct {
 func (b backend) Name() string                     { return b.name }
 func (b backend) Capabilities() exec.CapabilitySet { return b.caps }
 
-// allExcept is every registered capability but absent, so a "missing one"
-// case stays exact as the vocabulary grows.
 func allExcept(absent exec.Capability) []exec.Capability {
 	return slices.DeleteFunc(slices.Clone(exec.AllCapabilities), func(c exec.Capability) bool { return c == absent })
 }
 
-// TestCheckCapabilities is acceptance fixture 2: table-driven over the named
-// §5.7 capabilities, an unmet policy minimum yields a typed refusal naming
-// every missing capability, never a silent downgrade or partial pass.
 func TestCheckCapabilities(t *testing.T) {
 	cases := []struct {
 		name        string
 		declared    []exec.Capability
 		minimum     []exec.Capability
-		wantMissing []exec.Capability // nil means the check must pass
+		wantMissing []exec.Capability
 	}{
 		{
 			name:     "full set meets full minimum",
@@ -91,7 +84,6 @@ func TestCheckCapabilities(t *testing.T) {
 			name:     "empty declaration misses everything, sorted",
 			declared: nil,
 			minimum:  exec.AllCapabilities,
-			// Sorted lexically, not in AllCapabilities order.
 			wantMissing: []exec.Capability{
 				exec.CapCordonedDaemonProtection,
 				exec.CapCordonedLaunchDenial,
@@ -131,8 +123,6 @@ func TestCheckCapabilities(t *testing.T) {
 				if err != nil {
 					t.Fatalf("want pass, got %v", err)
 				}
-				// On admission the snapshot names the backend and carries the
-				// declared set (acceptance 2).
 				if adm.Backend != "test-backend" {
 					t.Errorf("admission backend = %q, want %q", adm.Backend, "test-backend")
 				}
@@ -141,7 +131,6 @@ func TestCheckCapabilities(t *testing.T) {
 				}
 				return
 			}
-			// A refusal returns the zero Admission, never a partial snapshot.
 			if adm.Backend != "" || adm.Declared != nil {
 				t.Errorf("refusal admission = %+v, want zero", adm)
 			}
@@ -162,11 +151,6 @@ func TestCheckCapabilities(t *testing.T) {
 	}
 }
 
-// TestCheckCapabilitiesAdmissionFrozen is acceptance fixture 3: the admitted
-// snapshot is a spawn-time value. Mutating the backend's declaration after
-// admission, or mutating the returned snapshot, changes neither the snapshot
-// nor a later admission decision. It fails if CheckCapabilities returns the
-// backend's live set by reference instead of a frozen clone.
 func TestCheckCapabilitiesAdmissionFrozen(t *testing.T) {
 	minimum := []exec.Capability{exec.CapDetachableWorkspace, exec.CapPostExitExport}
 	b := backend{name: "test-backend", caps: exec.NewCapabilitySet(exec.AllCapabilities...)}
@@ -179,15 +163,11 @@ func TestCheckCapabilitiesAdmissionFrozen(t *testing.T) {
 		t.Fatal("snapshot should declare detachable workspace")
 	}
 
-	// Narrow the backend's live declaration after admission; the admitted
-	// snapshot must not follow.
 	delete(b.caps, exec.CapDetachableWorkspace)
 	if !adm.Declared.Has(exec.CapDetachableWorkspace) {
 		t.Error("backend mutation after admission must not narrow the snapshot")
 	}
 
-	// Mutating the returned snapshot must not touch the backend: a later
-	// admission reads the live backend, not a held (and now mutated) snapshot.
 	adm.Declared[exec.Capability("supports_time_travel")] = struct{}{}
 	delete(adm.Declared, exec.CapPostExitExport)
 	adm2, err := exec.CheckCapabilities(b, []exec.Capability{exec.CapPostExitExport})
@@ -199,14 +179,10 @@ func TestCheckCapabilitiesAdmissionFrozen(t *testing.T) {
 	}
 }
 
-// TestCapabilitySetSnapshotIsCanonical pins the persisted rendering of a live
-// declaration: sorted, deduplicated, and detached from the map, so one
-// declaration cannot serialize two ways depending on iteration order. An
-// empty declaration renders as nil, the one representation for "nothing".
 func TestCapabilitySetSnapshotIsCanonical(t *testing.T) {
 	set := exec.NewCapabilitySet(exec.CapReadOnlyRemount, exec.CapDetachableWorkspace)
 	want := domain.CapabilitySnapshot{exec.CapDetachableWorkspace, exec.CapReadOnlyRemount}
-	for range 8 { // map iteration order varies per range; the snapshot must not.
+	for range 8 {
 		if got := set.Snapshot(); !slices.Equal(got, want) {
 			t.Fatalf("Snapshot() = %v, want %v", got, want)
 		}
@@ -217,8 +193,6 @@ func TestCapabilitySetSnapshotIsCanonical(t *testing.T) {
 	if got := exec.NewCapabilitySet().Snapshot(); got != nil {
 		t.Errorf("empty set Snapshot() = %v, want nil", got)
 	}
-	// The snapshot is the admitted record's field, so it must not alias the
-	// backend's live map: emptying the set afterwards leaves it unchanged.
 	snapshot := set.Snapshot()
 	delete(set, exec.CapDetachableWorkspace)
 	if !slices.Equal(snapshot, want) {

@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindProjectReadiness returns a migrated store to the schema 0145
-// leaves: it drops the table 0146 creates and forgets 0146.
 func rewindProjectReadiness(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindSupersededExecutionAdmissions(t, ctx, db)
@@ -23,9 +21,6 @@ func rewindProjectReadiness(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestProjectReadinessMigrationCreatesTable proves migration 0146 creates the
-// readiness table keyed by project and both revisions, refusing an empty
-// project, a negative revision, and an empty body.
 func TestProjectReadinessMigrationCreatesTable(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -45,8 +45,6 @@ func readTaskLines(t *testing.T, s *store.Store, taskID domain.TaskID) ([]domain
 	return all, current, err
 }
 
-// taskLineRow is one row exactly as stored, for comparing a version's bytes
-// before and after a later append.
 type taskLineRow struct {
 	id, agent, source, setBy, setAt string
 	predecessor                     sql.NullString
@@ -68,9 +66,6 @@ func rawTaskLineRow(t *testing.T, path string, taskID domain.TaskID, role domain
 	return row
 }
 
-// TestAppendTaskLineSupersedesWithoutEditing is the acceptance fixture for a
-// later change: the store appends version 2 naming version 1, version 1's
-// row is byte-identical afterwards, and the current read returns version 2.
 func TestAppendTaskLineSupersedesWithoutEditing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -120,7 +115,6 @@ func TestAppendTaskLineSupersedesWithoutEditing(t *testing.T) {
 		current[domain.RoleReviewer].Agent != "claude-b" {
 		t.Fatalf("current lines = %+v, want implementer v2 and the reviewer line", current)
 	}
-	// The stored instant round-trips to the identity it was appended under.
 	if !all[0].SetAt.Equal(taskLineSetAt) || all[0].SetAt.Location() != time.UTC {
 		t.Fatalf("set_at = %v, want %v in UTC", all[0].SetAt, taskLineSetAt)
 	}
@@ -137,9 +131,6 @@ func TestTaskLinesEmptyForTaskWithoutLines(t *testing.T) {
 	}
 }
 
-// TestAppendTaskLineRefusals pins the write gate: only an eligible role, a
-// well-formed agent name, an operator source, and an existing task reach the
-// table, and a refusal writes nothing.
 func TestAppendTaskLineRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -156,10 +147,9 @@ func TestAppendTaskLineRefusals(t *testing.T) {
 		"shadow reviewer": {func(in *domain.TaskLineInput) { in.Role = domain.RoleShadowReviewer }, domain.ErrTaskLineRoleIneligible},
 		"wardless role":   {func(in *domain.TaskLineInput) { in.Role = domain.RoleDiagnostic }, domain.ErrTaskLineRoleIneligible},
 		"bad agent name":  {func(in *domain.TaskLineInput) { in.Agent = "Not An Agent" }, domain.ErrInvalidAgentName},
-		// Intake is not an operator path, so no source names it.
-		"intake source": {func(in *domain.TaskLineInput) { in.Source = "intake" }, domain.ErrInvalidTaskLineSource},
-		"empty source":  {func(in *domain.TaskLineInput) { in.Source = "" }, domain.ErrInvalidTaskLineSource},
-		"empty set_by":  {func(in *domain.TaskLineInput) { in.SetBy = "" }, domain.ErrEmptyField},
+		"intake source":   {func(in *domain.TaskLineInput) { in.Source = "intake" }, domain.ErrInvalidTaskLineSource},
+		"empty source":    {func(in *domain.TaskLineInput) { in.Source = "" }, domain.ErrInvalidTaskLineSource},
+		"empty set_by":    {func(in *domain.TaskLineInput) { in.SetBy = "" }, domain.ErrEmptyField},
 	} {
 		in := valid
 		tc.mutate(&in)
@@ -180,10 +170,6 @@ func TestAppendTaskLineRefusals(t *testing.T) {
 	}
 }
 
-// TestTaskLinesFailClosedOnEditedRow pins the decode boundary: a row edited
-// in place no longer resolves to its id, and a version removed from the
-// start or the middle of a chain breaks it, so both reads refuse instead of
-// serving the altered choice and an append refuses to extend it.
 func TestTaskLinesFailClosedOnEditedRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -220,7 +206,6 @@ func TestTaskLinesFailClosedOnEditedRow(t *testing.T) {
 			if _, _, err := readTaskLines(t, s, taskID); !errors.Is(err, store.ErrRowInconsistent) {
 				t.Fatalf("read after tampering: err = %v, want %v", err, store.ErrRowInconsistent)
 			}
-			// An append refuses the same chain instead of extending it.
 			if _, err := appendTaskLine(t, s, input, taskLineSetAt); !errors.Is(err, store.ErrRowInconsistent) {
 				t.Fatalf("append after tampering: err = %v, want %v", err, store.ErrRowInconsistent)
 			}
@@ -228,9 +213,6 @@ func TestTaskLinesFailClosedOnEditedRow(t *testing.T) {
 	}
 }
 
-// routerTaskLineInput is a router line that took the second-soonest reset
-// after passing over a marked pool: the provenance shape that carries every
-// citation.
 func routerTaskLineInput(taskID domain.TaskID) domain.TaskLineInput {
 	return domain.TaskLineInput{
 		TaskID: taskID, Role: domain.RoleImplementer, Agent: "claude-b",
@@ -249,10 +231,6 @@ func routerTaskLineInput(taskID domain.TaskID) domain.TaskLineInput {
 	}
 }
 
-// TestTaskLineProvenanceRoundTrip: a router line's provenance is stored as
-// JSON and decodes to the line it was written as, an operator line stores
-// NULL, and the table's CHECK holds the column to the source for a writer
-// that bypasses the store.
 func TestTaskLineProvenanceRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -303,9 +281,6 @@ func TestTaskLineProvenanceRoundTrip(t *testing.T) {
 	}
 }
 
-// TestTaskLinesFailClosedOnEditedProvenance: provenance is bound into the
-// line's id, so an edited or unparsable column fails the read like any other
-// edited column.
 func TestTaskLinesFailClosedOnEditedProvenance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -337,10 +312,6 @@ func TestTaskLinesFailClosedOnEditedProvenance(t *testing.T) {
 	}
 }
 
-// TestGetTaskLineResolvesAVersionByID covers the read that resolves the line
-// an admission cites: any recorded version resolves by its id, a superseded
-// one included, because the line an attempt was admitted under stays the
-// choice that authorized it. An id nobody recorded is not found.
 func TestGetTaskLineResolvesAVersionByID(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -382,9 +353,6 @@ func TestGetTaskLineResolvesAVersionByID(t *testing.T) {
 	}
 }
 
-// TestGetTaskLineFailsClosedOnABrokenChain: the cited version is served only
-// out of a chain that reads whole, so an intact row behind a removed or
-// edited one fails the way a current read does.
 func TestGetTaskLineFailsClosedOnABrokenChain(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -428,15 +396,12 @@ func TestGetTaskLineFailsClosedOnABrokenChain(t *testing.T) {
 	}
 }
 
-// testSelection is a well-formed selection named after an enrollment.
 func testSelection(enrollment string) *domain.TaskLineSelection {
 	return &domain.TaskLineSelection{
 		EnrollmentID: domain.ClientEnrollmentID(enrollment), ModelID: "model-" + enrollment, Effort: "high",
 	}
 }
 
-// recordTaskLineChange records a change and its line, as the engine does: a
-// nil selection clears the role.
 func recordTaskLineChange(
 	t *testing.T, s *store.Store, taskID domain.TaskID, role domain.RoleName, selection *domain.TaskLineSelection,
 	replaces *domain.Digest, at time.Time,
@@ -456,9 +421,6 @@ func recordTaskLineChange(
 	return line, err
 }
 
-// TestClearedHeadReadsAsNoLine: a role whose newest version is cleared has no
-// current line, a later change gives it one again, and the whole chain stays
-// readable.
 func TestClearedHeadReadsAsNoLine(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -528,8 +490,6 @@ func TestClearedHeadReadsAsNoLine(t *testing.T) {
 	}
 }
 
-// TestRecordTaskLineChangeRefusesAVersionItDidNotSee: a change whose replaced
-// version isn't the role's newest writes neither its record nor its line.
 func TestRecordTaskLineChangeRefusesAVersionItDidNotSee(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -571,8 +531,6 @@ func TestRecordTaskLineChangeRefusesAVersionItDidNotSee(t *testing.T) {
 	}
 }
 
-// TestRecordTaskLineChangeAdvancesTheTask: sync reads a task by its version,
-// so a change that moved none would leave clients on the old task_lines.
 func TestRecordTaskLineChangeAdvancesTheTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -649,10 +607,6 @@ func TestGetTaskLineChangeFailsClosedOnAnEditedRow(t *testing.T) {
 	}
 }
 
-// TestRecordRouterTaskLinesAdvancesTheTask: one routing's lines land as each
-// role's first version and advance the task, so sync serves them. A role that
-// already has a line, or an input that is not a router line of the task,
-// fails the routing and writes nothing.
 func TestRecordRouterTaskLinesAdvancesTheTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

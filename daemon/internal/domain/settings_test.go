@@ -17,8 +17,6 @@ func settingsImage(name string) domain.ImageRef {
 	return domain.ImageRef("registry.local/" + name + "@sha256:" + strings.Repeat("a", 64))
 }
 
-// instanceSettingsFixture sets every instance section, the optional ones
-// included, so it is the golden and a validation-positive case at once.
 func instanceSettingsFixture() domain.InstanceSettings {
 	return domain.InstanceSettings{
 		HostTools: domain.HostToolsSettings{Container: "/usr/local/bin/container"},
@@ -70,8 +68,6 @@ func projectSettingsFixture() domain.ProjectSettings {
 	}
 }
 
-// recipeBindingFixture is a valid binding for projectSettingsFixture's
-// repository and approved recipe.
 func recipeBindingFixture() domain.RecipeBinding {
 	return domain.RecipeBinding{
 		Repository: "acme/widgets", RepositoryID: 42, CommitSHA: strings.Repeat("c", 40),
@@ -79,8 +75,6 @@ func recipeBindingFixture() domain.RecipeBinding {
 	}
 }
 
-// noImageProjectSettingsFixture is a project with no project image: its
-// recipe is bound by recipe_binding and its writers run cordoned.
 func noImageProjectSettingsFixture() domain.ProjectSettings {
 	project := projectSettingsFixture()
 	project.AgentImage = nil
@@ -120,8 +114,6 @@ func assertSettingsGolden(t *testing.T, name string, value any) {
 	golden.Assert(t, name, append(body, '\n'))
 }
 
-// TestSettingsGolden pins each settings shape; each fixture is also a
-// validation-positive case.
 func TestSettingsGolden(t *testing.T) {
 	instance := instanceSettingsFixture()
 	if err := instance.Validate(); err != nil {
@@ -138,8 +130,6 @@ func TestSettingsGolden(t *testing.T) {
 		t.Fatalf("no-image project Validate: %v", err)
 	}
 	assertSettingsGolden(t, "project_settings_recipe_binding", noImage)
-	// The uncordoned settings (#3629): each alone, the other unset or off,
-	// and both. The project_settings fixture above holds neither.
 	on, off := &domain.EnabledSettings{Enabled: true}, &domain.EnabledSettings{Enabled: false}
 	for name, uncordoned := range map[string][2]*domain.EnabledSettings{
 		"project_settings_simulator":                 {on, nil},
@@ -187,8 +177,6 @@ func TestSettingsGolden(t *testing.T) {
 	}
 }
 
-// TestSettingsRevisionRoundTrip decodes each stored body back to an equal
-// revision, so the canonical value a revision stores survives the store.
 func TestSettingsRevisionRoundTrip(t *testing.T) {
 	set := instanceRevision(t, 1, domain.InstanceSectionHostTools, json.RawMessage(`{ "container": "/usr/local/bin/container" }`))
 	if string(set.Value) != `{"container":"/usr/local/bin/container"}` {
@@ -212,8 +200,6 @@ func TestSettingsRevisionRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSettingsSectionValuesRoundTrip encodes every section of the fixtures
-// and folds them back to equal settings.
 func TestSettingsSectionValuesRoundTrip(t *testing.T) {
 	instance := instanceSettingsFixture()
 	var instanceRevisions []domain.InstanceSettingsRevision
@@ -277,9 +263,6 @@ func TestSettingsSectionValuesRoundTrip(t *testing.T) {
 	}
 }
 
-// TestProjectSettingsNeedExactlyOneRecipeSource refuses settings with
-// neither an image nor a recipe binding, naming both sections, and settings
-// with both, and refuses the warded class for a project with no image.
 func TestProjectSettingsNeedExactlyOneRecipeSource(t *testing.T) {
 	neither := projectSettingsFixture()
 	neither.AgentImage = nil
@@ -316,8 +299,6 @@ func TestProjectSettingsNeedExactlyOneRecipeSource(t *testing.T) {
 		t.Errorf("slots off with no image: Validate = %v, on %t; want accepted and off", err, slots.VerifiesInSlots())
 	}
 
-	// The record check reads only the four sections, so it refuses each
-	// pair before the record is complete, in either order of writing.
 	image, err := json.Marshal(settingsImage("agent"))
 	if err != nil {
 		t.Fatal(err)
@@ -400,13 +381,8 @@ func assertSameJSON(t *testing.T, got, want any) {
 	}
 }
 
-// TestSettingsSectionRefusalsNameTheField sets a section to a value that
-// breaks one of its rules; the refusal names the field.
-// settingsHex is a valid agent_cli_sha256 value, quoted.
 var settingsHex = `"` + strings.Repeat("f", 64) + `"`
 
-// settingsCordonValue is a cordon value with its three required keys given
-// and extra appended inside the object.
 func settingsCordonValue(agentCLI, sha256, projects, extra string) string {
 	return `{"agent_cli":` + agentCLI + `,"agent_cli_sha256":` + sha256 + `,"projects":` + projects + extra + `}`
 }
@@ -526,16 +502,11 @@ func TestSettingsSectionRefusalsNameTheField(t *testing.T) {
 	}
 }
 
-// settingsImagesValue is an images value with valid exporter and review
-// images and the JSON agentBase as its agent_base.
 func settingsImagesValue(agentBase string) string {
 	return `{"exporter":"` + string(settingsImage("exporter")) + `","review":"` + string(settingsImage("review")) +
 		`","agent_base":` + agentBase + `}`
 }
 
-// TestSettingsImagesAgentBaseIsOptional reads an images value with no
-// agent_base, as one stored before the key existed: it decodes as unset and
-// encodes to its own bytes. An explicit null reads the same way.
 func TestSettingsImagesAgentBaseIsOptional(t *testing.T) {
 	stored := `{"exporter":"` + string(settingsImage("exporter")) + `","review":"` + string(settingsImage("review")) + `"}`
 	for _, value := range []string{stored, settingsImagesValue("null")} {
@@ -552,8 +523,6 @@ func TestSettingsImagesAgentBaseIsOptional(t *testing.T) {
 	}
 }
 
-// TestSettingsClearOnlyOptionalSections clears each section: an optional
-// one clears, a required one is refused.
 func TestSettingsClearOnlyOptionalSections(t *testing.T) {
 	for _, section := range domain.AllInstanceSettingsSections {
 		_, err := domain.NewInstanceSettingsRevision(domain.InstanceSettingsInput{Section: section, SetBy: "cli:operator"}, 1, settingsSetAt)
@@ -574,9 +543,6 @@ func TestSettingsClearOnlyOptionalSections(t *testing.T) {
 	}
 }
 
-// TestSettingsRecordFoldsAndNamesAMissingSection folds a later value over an
-// earlier one and a clear over a value, and refuses settings that lack a
-// required section, naming it.
 func TestSettingsRecordFoldsAndNamesAMissingSection(t *testing.T) {
 	revisions := []domain.InstanceSettingsRevision{
 		instanceRevision(t, 1, domain.InstanceSectionSeedRoot, json.RawMessage(`"/rig/seed"`)),
@@ -637,9 +603,6 @@ func TestSettingsRevisionRefusesAMalformedSetter(t *testing.T) {
 	}
 }
 
-// TestExecutionPauseReadsAloneAndFollowsTheFold pins the pause read prod's
-// start makes: it answers from a record that holds no run section, follows a
-// later state, and reads none after a clear.
 func TestExecutionPauseReadsAloneAndFollowsTheFold(t *testing.T) {
 	var revisions []domain.InstanceSettingsRevision
 	for i, value := range []string{`{"state":"requested"}`, `{"state":"released"}`, ``} {
@@ -665,10 +628,6 @@ func TestExecutionPauseReadsAloneAndFollowsTheFold(t *testing.T) {
 	}
 }
 
-// TestExecutionSwitchesReadAloneAndDefaultOff pins the start's reads of the
-// two switches: each answers from a record that holds no run section, an
-// unset section and an explicit false read as off, and a clear turns a set
-// switch back off.
 func TestExecutionSwitchesReadAloneAndDefaultOff(t *testing.T) {
 	values := []string{`{"enabled":true}`, `{"enabled":false}`, `{"enabled":true}`, ``}
 	want := []bool{true, false, true, false}
@@ -716,9 +675,6 @@ func TestExecutionSwitchesReadAloneAndDefaultOff(t *testing.T) {
 	}
 }
 
-// TestApprovedRecipeReadsAlone pins the read the store's open-time policy
-// takes: the recipe answers from a record that holds no other section, and
-// an unset section answers not set rather than an error.
 func TestApprovedRecipeReadsAlone(t *testing.T) {
 	record, err := domain.NewProjectSettingsRecord("project-widgets", nil)
 	if err != nil {
@@ -739,9 +695,6 @@ func TestApprovedRecipeReadsAlone(t *testing.T) {
 	}
 }
 
-// TestImagesAndAgentImageReadAlone pins the single-section reads registry
-// retirement uses: each answers on a record lacking the other required
-// sections and reports ok=false when unset.
 func TestImagesAndAgentImageReadAlone(t *testing.T) {
 	emptyInstance, err := domain.NewInstanceSettingsRecord(nil)
 	if err != nil {
@@ -795,8 +748,6 @@ func TestImagesAndAgentImageReadAlone(t *testing.T) {
 	}
 }
 
-// TestImageBuildLimitReadsOneWhenUnset pins the limit the daemon reads at
-// start: one when the section is unset, the section's value when set.
 func TestImageBuildLimitReadsOneWhenUnset(t *testing.T) {
 	if limit := (domain.InstanceSettings{}).ImageBuildLimit(); limit != 1 {
 		t.Fatalf("unset limit = %d, want 1", limit)
@@ -806,10 +757,6 @@ func TestImageBuildLimitReadsOneWhenUnset(t *testing.T) {
 	}
 }
 
-// TestUncordonedSettingsReadOffUnlessSetOn pins the fold of the Simulator
-// and desktop-control sections: each reads off when unset and when set to
-// {"enabled": false}, reads on only when set on, and follows a later
-// revision, including a clear.
 func TestUncordonedSettingsReadOffUnlessSetOn(t *testing.T) {
 	steps := []struct {
 		section            domain.ProjectSettingsSection

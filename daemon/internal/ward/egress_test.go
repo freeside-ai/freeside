@@ -305,9 +305,6 @@ func TestSameEnvironmentExactByKey(t *testing.T) {
 	}
 }
 
-// The stall heartbeat is the provider's response bytes, observed in the
-// daemon: a writer that uploads while the provider stays silent never
-// refreshes it, and one provider byte does.
 func TestConnectProxyHeartbeatCountsOnlyProviderBytes(t *testing.T) {
 	t.Parallel()
 	proxySide, upstreamSide := net.Pipe()
@@ -345,8 +342,6 @@ func TestConnectProxyHeartbeatCountsOnlyProviderBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The writer's ClientHello is an upload: the provider receives it and
-	// the heartbeat does not move.
 	handshake := make(chan error, 1)
 	go func() {
 		handshake <- tls.Client(conn, &tls.Config{
@@ -362,8 +357,6 @@ func TestConnectProxyHeartbeatCountsOnlyProviderBytes(t *testing.T) {
 		t.Fatalf("heartbeat after writer upload = %v, want zero", got)
 	}
 
-	// One provider byte, then the provider hangs up, which ends the writer's
-	// handshake; the heartbeat was stamped before the byte was forwarded.
 	if _, err := upstreamSide.Write([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
@@ -376,9 +369,6 @@ func TestConnectProxyHeartbeatCountsOnlyProviderBytes(t *testing.T) {
 	}
 }
 
-// registryProxy is a provider_registry proxy over one provider endpoint and
-// one declared registry, with a scripted resolver and a recording dialer that
-// reaches a local TLS server in place of every upstream.
 type registryProxy struct {
 	t        *testing.T
 	proxy    *connectProxy
@@ -462,8 +452,6 @@ func (rp *registryProxy) calls() (looked, dialed []string) {
 	return slices.Clone(rp.looked), slices.Clone(rp.dialed)
 }
 
-// connect sends one CONNECT and returns the status line with the connection
-// positioned at the tunnel.
 func (rp *registryProxy) connect(authority string) (net.Conn, string) {
 	rp.t.Helper()
 	address, err := proxyAddress(rp.proxy.URL())
@@ -478,8 +466,6 @@ func (rp *registryProxy) connect(authority string) (net.Conn, string) {
 	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", authority, authority); err != nil {
 		rp.t.Fatal(err)
 	}
-	// One byte at a time, so nothing of the tunnel is buffered away from the
-	// TLS client that takes the connection over.
 	var head []byte
 	for !strings.HasSuffix(string(head), "\r\n\r\n") {
 		var b [1]byte
@@ -492,7 +478,6 @@ func (rp *registryProxy) connect(authority string) (net.Conn, string) {
 	return conn, status
 }
 
-// get runs one HTTPS request through an established tunnel under serverName.
 func (rp *registryProxy) get(conn net.Conn, serverName string) (string, error) {
 	rp.t.Helper()
 	tlsConn := tls.Client(conn, &tls.Config{
@@ -526,8 +511,6 @@ func TestConnectProxyRegistryAllowlist(t *testing.T) {
 		t.Fatalf("Allowlist = %v, %v; want the provider endpoint and the registry authority", providers, registries)
 	}
 
-	// The registry is resolved by the proxy and dialed at the address it
-	// checked, never by name.
 	conn, status := rp.connect(testRegistryAuthority)
 	if status != "HTTP/1.1 200 OK" {
 		t.Fatalf("declared registry status = %q", status)
@@ -544,8 +527,6 @@ func TestConnectProxyRegistryAllowlist(t *testing.T) {
 		t.Fatalf("heartbeat after registry bytes = %v, want zero: a registry is not the provider", got)
 	}
 
-	// A provider endpoint keeps the dial-by-name path and is never resolved
-	// by the proxy.
 	rp.resolveTo(nil, testRegistryAddr)
 	conn, status = rp.connect(testProviderAuthority)
 	if status != "HTTP/1.1 200 OK" {
@@ -562,8 +543,6 @@ func TestConnectProxyRegistryAllowlist(t *testing.T) {
 		t.Fatal("heartbeat still zero after provider bytes")
 	}
 
-	// A shared-CDN neighbor: the CONNECT names the declared registry and the
-	// ClientHello names another tenant at the same address.
 	conn, status = rp.connect(testRegistryAuthority)
 	if status != "HTTP/1.1 200 OK" {
 		t.Fatalf("neighbor CONNECT status = %q", status)
@@ -655,9 +634,6 @@ func TestConnectProxyRegistryRequiresPublicAddresses(t *testing.T) {
 	})
 }
 
-// An authority declared as a registry that is also a provider endpoint stays
-// on the provider path: it was already admitted, so the declaration adds
-// nothing and must not be read back as a registry.
 func TestConnectProxyProviderOutranksRegistryDeclaration(t *testing.T) {
 	t.Parallel()
 	proxy, err := startRegistryConnectProxy(
@@ -706,9 +682,6 @@ func TestPublicUnicast(t *testing.T) {
 	}
 }
 
-// A registry address that never answers must not spend the dial budget: the
-// proxy also tries the next one after the stagger, so a working address
-// behind several silent ones is reached.
 func TestDialRegistryReachesAnAddressBehindSilentOnes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -745,8 +718,6 @@ func TestDialRegistryReachesAnAddressBehindSilentOnes(t *testing.T) {
 	})
 }
 
-// When no address answers, the dial ends with the CONNECT's own budget and
-// reports a gateway failure.
 func TestDialRegistryEndsWithTheBudgetWhenNoAddressAnswers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -776,7 +747,6 @@ func TestDialRegistryEndsWithTheBudgetWhenNoAddressAnswers(t *testing.T) {
 	})
 }
 
-// closeRecorder reports whether its connection was closed.
 type closeRecorder struct {
 	net.Conn
 	closed atomic.Bool
@@ -787,8 +757,6 @@ func (c *closeRecorder) Close() error {
 	return c.Conn.Close()
 }
 
-// Two attempts can both connect when the earlier one is slow. The tunnel
-// takes the first to finish and closes the other.
 func TestDialRegistryClosesAConnectionThatLosesTheRace(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -806,8 +774,6 @@ func TestDialRegistryClosesAConnectionThatLosesTheRace(t *testing.T) {
 					netip.MustParseAddr(testRegistryAddr),
 				}, nil
 			},
-			// The first address connects only after the second attempt has
-			// started and won, and ignores the cancellation that follows.
 			dial: func(_ context.Context, _, address string) (net.Conn, error) {
 				if address == testRegistryAddr+":443" {
 					return fast, nil
@@ -829,7 +795,6 @@ func TestDialRegistryClosesAConnectionThatLosesTheRace(t *testing.T) {
 	})
 }
 
-// recordingResolver records the one lookup it is asked for.
 type recordingResolver struct {
 	network, host string
 }
@@ -839,8 +804,6 @@ func (r *recordingResolver) LookupNetIP(_ context.Context, network, host string)
 	return []netip.Addr{netip.MustParseAddr(testRegistryAddr)}, nil
 }
 
-// A declared registry host is asked of the resolver as a rooted name, so the
-// resolver's search list cannot answer for another name.
 func TestRootedLookupAsksForTheRootedName(t *testing.T) {
 	t.Parallel()
 	resolver := &recordingResolver{}

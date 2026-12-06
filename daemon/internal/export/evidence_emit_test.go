@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// evidenceDescriptor is a fixed, valid descriptor referencing two staged
-// sources (one nested), in non-label order to exercise the emitter's sort.
 const evidenceDescriptor = `{
   "version": "freeside.export.evidence-source/v1",
   "sources": [
@@ -27,8 +25,6 @@ const evidenceDescriptor = `{
   ]
 }`
 
-// buildEvidenceWorkspace writes a workspace with a repo file plus a reserved
-// .freeside-evidence/ subtree holding the descriptor and its two source artifacts.
 func buildEvidenceWorkspace(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -50,9 +46,6 @@ func mustWrite(t *testing.T, dir, rel, content string) {
 	}
 }
 
-// TestEmitEvidenceGolden pins the evidence.json the helper emits from the
-// descriptor. Regenerate with:
-// go test ./internal/export -run TestEmitEvidenceGolden -update.
 func TestEmitEvidenceGolden(t *testing.T) {
 	out := t.TempDir()
 	if _, err := export.Export(os.DirFS(buildEvidenceWorkspace(t)), out, export.Options{}); err != nil {
@@ -64,15 +57,11 @@ func TestEmitEvidenceGolden(t *testing.T) {
 	}
 	golden.Assert(t, "evidence_emitted", body)
 
-	// The emitted evidence.json must round-trip the importer's strict decoder.
 	if _, err := export.DecodeEvidenceManifest(body); err != nil {
 		t.Fatalf("emitted evidence.json is not canonical wire form: %v", err)
 	}
 }
 
-// TestEmitEvidenceExcludedFromRepo proves the reserved subtree never enters the
-// repo channel: neither the descriptor, the source files, nor the .freeside-evidence
-// directory appears in the repo manifest.
 func TestEmitEvidenceExcludedFromRepo(t *testing.T) {
 	out := t.TempDir()
 	m, err := export.Export(os.DirFS(buildEvidenceWorkspace(t)), out, export.Options{})
@@ -84,7 +73,6 @@ func TestEmitEvidenceExcludedFromRepo(t *testing.T) {
 			t.Errorf("repo manifest carries reserved-subtree entry %q", e.Path)
 		}
 	}
-	// The repo file is still present, so the skip is scoped, not global.
 	var sawRepo bool
 	for _, e := range m.Entries {
 		if e.Path == "README.md" {
@@ -96,8 +84,6 @@ func TestEmitEvidenceExcludedFromRepo(t *testing.T) {
 	}
 }
 
-// TestEmitEvidenceAbsentDescriptor confirms a workspace with no descriptor
-// emits no evidence channel (the importer's pre-evidence shape).
 func TestEmitEvidenceAbsentDescriptor(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, dir, "README.md", "repo content\n")
@@ -141,8 +127,6 @@ func TestEmitTextMarkdownEvidence(t *testing.T) {
 	}
 }
 
-// TestEmitEvidenceHostile enumerates malformed or adversarial declarations that
-// must fail the whole export closed rather than emit a partial or lying channel.
 func TestEmitEvidenceHostile(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -194,11 +178,6 @@ func TestEmitEvidenceHostile(t *testing.T) {
 			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
 				t.Fatalf("export err = %v, want %v", err, tc.wantErr)
 			}
-			// A malformed evidence declaration fails the whole export atomically
-			// BEFORE any output is written: neither evidence.json nor the repo
-			// manifest.json exists. This is what makes the ward handoff fail
-			// closed (it verifies output, not the helper's exit status) rather
-			// than shipping a repo-only handoff that silently dropped evidence.
 			if _, statErr := os.Stat(filepath.Join(out, export.EvidenceFilename)); statErr == nil {
 				t.Errorf("evidence.json written despite emission failure")
 			}

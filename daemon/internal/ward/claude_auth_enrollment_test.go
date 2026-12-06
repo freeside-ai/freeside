@@ -21,8 +21,6 @@ import (
 
 const claudeEnrollmentTestToken = "sk-ant-" + "oat01-fixture-token-value-0123456789abcdef"
 
-// fakeClaudeEnrollmentStore records what the enrollment persisted and hands
-// the leaser the lease Begin grants, so the deferred release matches it.
 type fakeClaudeEnrollmentStore struct {
 	leaser      *fakeLeaser
 	identity    domain.AuthIdentity
@@ -60,40 +58,25 @@ func (s *fakeClaudeEnrollmentStore) AppendGeneration(
 }
 
 type claudeEnrollmentFixture struct {
-	rt     *lineupProbeFakeRuntime
-	store  *fakeClaudeEnrollmentStore
-	leaser *fakeLeaser
-	cfg    ClaudeAuthEnrollmentConfig
-	// seeded is the token file the simulated seeder copied onto the volume.
-	seeded map[string][]byte
-	// readBack, when set, is the token file the token-read observer finds in
-	// place of the seeded one.
-	readBack []byte
-	// specs is every container the enrollment created, in order.
-	specs []ContainerSpec
-	// probeCredential is the credential the real probe copied into its
-	// container.
+	rt              *lineupProbeFakeRuntime
+	store           *fakeClaudeEnrollmentStore
+	leaser          *fakeLeaser
+	cfg             ClaudeAuthEnrollmentConfig
+	seeded          map[string][]byte
+	readBack        []byte
+	specs           []ContainerSpec
 	probeCredential []byte
-	// probes records each probe the scripted cfg.probe ran; probeOut and
-	// probeErr are what it returns.
-	probes   []LineupProbe
-	probeOut LineupProbeOutput
-	probeErr error
+	probes          []LineupProbe
+	probeOut        LineupProbeOutput
+	probeErr        error
 }
 
-// claudeProbePass is a passing probe call's output.
 var claudeProbePass = LineupProbeOutput{
 	Version:         []byte("2.1.282 (Claude Code)\n"),
 	Stdout:          []byte(`{"type":"result","is_error":false,"result":"OK","modelUsage":{"claude-opus-5-5":{}}}`),
 	ProviderReached: true,
 }
 
-// newClaudeEnrollmentFixture wires a fake runtime whose seeder places the
-// staged token on the volume, whose observer reports the setup-token
-// manifest only once a nonempty token is there, as the real observer would,
-// and whose token-read observer copies the volume's token back out. The
-// provider probe is scripted to pass; a test replaces cfg.probe to run the
-// real one, whose container exports the fake runtime's probe files.
 func newClaudeEnrollmentFixture(t *testing.T) *claudeEnrollmentFixture {
 	t.Helper()
 	token, err := NewSetupToken([]byte(claudeEnrollmentTestToken))
@@ -160,8 +143,6 @@ func newClaudeEnrollmentFixture(t *testing.T) *claudeEnrollmentFixture {
 	return fx
 }
 
-// isTokenRead reports whether the named container is a token-read observer:
-// only its command names the token copy path.
 func (fx *claudeEnrollmentFixture) isTokenRead(name string) bool {
 	for _, spec := range fx.specs {
 		if spec.Name == name {
@@ -236,11 +217,6 @@ func TestEnrollClaudeSetupTokenAuthorsTheVolumeAndRecordsGenerationOne(t *testin
 	}
 }
 
-// TestEnrollClaudeSetupTokenKeepsTheTokenOutOfEveryRuntimeSurface proves the
-// token leaves the process only through the staged files the seeder and the
-// real provider probe copy: no container name, command, environment, label,
-// or mount, no runtime call, result, recorded identity, or probe output
-// carries it.
 func TestEnrollClaudeSetupTokenKeepsTheTokenOutOfEveryRuntimeSurface(t *testing.T) {
 	t.Parallel()
 	for _, refused := range []bool{false, true} {
@@ -257,8 +233,6 @@ func TestEnrollClaudeSetupTokenKeepsTheTokenOutOfEveryRuntimeSurface(t *testing.
 				captured = out
 				return out, err
 			}
-			// A real proxy listener cannot become durably blocked in a synctest
-			// bubble, so this integration of the helpers runs on the real clock.
 			result, err := EnrollClaudeSetupToken(t.Context(), fx.cfg)
 			if refused {
 				if !errors.Is(err, ErrClaudeProviderUnavailable) {
@@ -331,9 +305,6 @@ func TestEnrollClaudeSetupTokenDeletesTheVolumeWhenTheGenerationAppendFails(t *t
 	assertClaudeEnrollmentLeftNothing(t, fx)
 }
 
-// TestEnrollClaudeSetupTokenRefusesATokenTheProbeDoesNotPass proves every
-// probe failure refuses the enrollment the same way, deleting the volume and
-// recording no generation, and that errors.Is tells the classes apart.
 func TestEnrollClaudeSetupTokenRefusesATokenTheProbeDoesNotPass(t *testing.T) {
 	t.Parallel()
 	refused := func(result string, reached bool) LineupProbeOutput {
@@ -346,7 +317,6 @@ func TestEnrollClaudeSetupTokenRefusesATokenTheProbeDoesNotPass(t *testing.T) {
 		name string
 		out  LineupProbeOutput
 		err  error
-		// want is the sentinel the error wraps; nil wants neither.
 		want error
 		says string
 	}{
@@ -388,8 +358,6 @@ func TestEnrollClaudeSetupTokenRefusesATokenTheProbeDoesNotPass(t *testing.T) {
 	}
 }
 
-// TestEnrollClaudeSetupTokenRefusesAVolumeHoldingAnotherToken proves the
-// token read back must be the one entered before anything is probed.
 func TestEnrollClaudeSetupTokenRefusesAVolumeHoldingAnotherToken(t *testing.T) {
 	t.Parallel()
 	fx := newClaudeEnrollmentFixture(t)
@@ -419,9 +387,6 @@ func TestEnrollClaudeSetupTokenDeletesTheVolumeWhenTokenReadFails(t *testing.T) 
 	assertClaudeEnrollmentLeftNothing(t, fx)
 }
 
-// TestEnrollClaudeSetupTokenRefusesAnExistingVolume proves enrollment never
-// authors over, or deletes, a volume it did not create: it may hold another
-// identity's live credential.
 func TestEnrollClaudeSetupTokenRefusesAnExistingVolume(t *testing.T) {
 	t.Parallel()
 	fx := newClaudeEnrollmentFixture(t)
@@ -439,10 +404,6 @@ func TestEnrollClaudeSetupTokenRefusesAnExistingVolume(t *testing.T) {
 	}
 }
 
-// TestEnrollClaudeSetupTokenRefusesInvalidRuntimeInputsBeforeRecording
-// proves a volume name the runtime would refuse, or an exporter or agent
-// image without a digest pin, is rejected before Begin records the volume as the
-// identity's fixed binding, so a rerun with valid input stays possible.
 func TestEnrollClaudeSetupTokenRefusesInvalidRuntimeInputsBeforeRecording(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(*ClaudeAuthEnrollmentConfig){
@@ -472,9 +433,6 @@ func TestEnrollClaudeSetupTokenRefusesInvalidRuntimeInputsBeforeRecording(t *tes
 	}
 }
 
-// TestEnrollClaudeSetupTokenDeletesAVolumeThatFailsInspection proves a
-// volume this run created is removed even when its first inspection fails,
-// so a retry with the same name is not refused as an existing volume.
 func TestEnrollClaudeSetupTokenDeletesAVolumeThatFailsInspection(t *testing.T) {
 	t.Parallel()
 	fx := newClaudeEnrollmentFixture(t)
@@ -495,7 +453,6 @@ func TestEnrollClaudeSetupTokenStopsBeforeTheRuntimeWhenBeginFails(t *testing.T)
 	if !errors.Is(err, domain.ErrAccountBindingTaken) {
 		t.Fatalf("err = %v, want the store refusal", err)
 	}
-	// Only the read-only existence check precedes Begin.
 	if fx.rt.callCount() != 1 || fx.rt.callIndex("list-volumes") != 0 {
 		t.Fatalf("refused enrollment drove runtime calls %v", fx.rt.calls)
 	}
@@ -549,9 +506,6 @@ func TestNewSetupTokenRefusesMalformedInputWithoutEchoingIt(t *testing.T) {
 	}
 }
 
-// enrollClaudeInBubble runs the enrollment inside a synctest bubble: the
-// seeder and observer waits poll on real timers, which the bubble advances
-// without sleeping.
 func enrollClaudeInBubble(t *testing.T, cfg ClaudeAuthEnrollmentConfig) (ClaudeAuthEnrollmentResult, error) {
 	t.Helper()
 	var (
@@ -569,7 +523,6 @@ func assertNoSetupToken(t *testing.T, text string) {
 	for _, needle := range []string{
 		claudeEnrollmentTestToken,
 		fmt.Sprintf("%x", claudeEnrollmentTestToken),
-		// The token's distinctive tail, so a truncated render is still caught.
 		claudeEnrollmentTestToken[len(claudeEnrollmentTestToken)-16:],
 	} {
 		if strings.Contains(text, needle) {

@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// putItem supplies the run and task parents required by the task contract.
-// It updates only the fixture's new derived fields before testing persistence.
 func (f *fixtures) putItem(ctx context.Context, tx *store.WriteTx) error {
 	run, err := tx.GetRun(ctx, f.run.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -42,8 +40,6 @@ func (f *fixtures) putItem(ctx context.Context, tx *store.WriteTx) error {
 	return tx.PutAttentionItem(ctx, f.item)
 }
 
-// Round-trip comparisons use the actual random identity. Only the subsequent
-// wire golden normalizes it to a fixed fixture value.
 func fixedTaskGolden(value any) any {
 	switch value := value.(type) {
 	case domain.Run:
@@ -65,11 +61,8 @@ func fixedTaskGolden(value any) any {
 	return value
 }
 
-// evidenceMetaTime is the fixed timestamp every test's evidence metadata is
-// stamped with, matching the fixtures' other UTC-fixed times.
 var evidenceMetaTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// runMeta is valid run-source evidence metadata for an Artifact fixture.
 func runMeta() domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: 1, CreatedAt: evidenceMetaTime,
@@ -77,8 +70,6 @@ func runMeta() domain.EvidenceMetadata {
 	}
 }
 
-// claimMeta is valid claim-source evidence metadata for an AgentClaim fixture;
-// mt matches the claim's Text media type when it carries text.
 func claimMeta(mt domain.EvidenceMediaType) domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType: mt, SizeBytes: 1, CreatedAt: evidenceMetaTime,
@@ -86,19 +77,12 @@ func claimMeta(mt domain.EvidenceMediaType) domain.EvidenceMetadata {
 	}
 }
 
-// claimTextMeta is valid claim-source metadata for an inline text claim: it
-// derives both the media type and size_bytes from the content, so the fixture
-// satisfies AgentClaim.Validate's text/metadata bindings by construction.
 func claimTextMeta(text domain.ClaimText) domain.EvidenceMetadata {
 	m := claimMeta(domain.EvidenceMediaType(text.MediaType))
 	m.SizeBytes = int64(len(text.Content))
 	return m
 }
 
-// fixtures is one valid instance of every persisted aggregate root, built the
-// same way as the domain package's golden fixtures so the two stay
-// recognizably the same shapes. Referential order matters for the foreign
-// keys: run and conversation before their dependents.
 type fixtures struct {
 	run          domain.Run
 	conversation domain.Conversation
@@ -115,11 +99,6 @@ type fixtures struct {
 	pairingCode  domain.PairingCode
 }
 
-// fixtureRecipe is the verification-recipe digest the evidence-bearing fixtures
-// (the artifact and the item's snapshot) are built under; approvedFixtureRecipes
-// is the approved set a store must carry to persist and reconstruct them. The
-// fail-closed regression tests deliberately open with a bare store.Options{}
-// (nothing approved) instead.
 const fixtureRecipe = domain.Digest("sha256:recipe-approved")
 
 func approvedFixtureRecipes() map[domain.Digest]bool {
@@ -159,8 +138,6 @@ func newFixtures(t *testing.T) fixtures {
 	runID := domain.RunID("run-1")
 	convID := domain.ConversationID("conv-1")
 	expires := ts.Add(24 * time.Hour)
-	// A present commit-plan notice, so the persisted item round-trips the
-	// optional daemon-derived field, not only its null render.
 	noticeReason := domain.CommitPlanNoticePresentButNotHonored
 	claimText := domain.ClaimText{
 		MediaType: domain.MediaTypeTextMarkdown,
@@ -192,9 +169,6 @@ func newFixtures(t *testing.T) fixtures {
 			},
 			Metadata: claimMeta(domain.EvidenceMediaImagePNG),
 		}, {
-			// A text claim (#217): the digest is computed over the content, so
-			// the persisted item exercises the decode-side re-validation of
-			// the binding rule, not just the marshalled shape.
 			Label: "change summary", Artifact: "art-3", Digest: claimText.ComputeDigest(),
 			Text: &claimText,
 			Provenance: domain.Provenance{
@@ -220,8 +194,6 @@ func newFixtures(t *testing.T) fixtures {
 		t.Fatalf("WithTiming: %v", err)
 	}
 
-	// The command records an accepted decision on the item, binding its version,
-	// head, and derived digest set (the union of the evidence and claim digests).
 	command, err := domain.NewCommand(domain.CommandInput{
 		CommandID: "cmd-1", DeviceID: "device-1", ItemID: item.ID,
 		ItemVersion: item.ItemVersion, PRHeadSHA: item.PRHeadSHA,
@@ -231,8 +203,6 @@ func newFixtures(t *testing.T) fixtures {
 		t.Fatalf("NewCommand: %v", err)
 	}
 
-	// The digest is computed from the keys, and the run binds its policy by that
-	// digest, so both must reference the same computed value (not a label).
 	policy, err := domain.NewResolvedPolicy("run-1", []domain.PolicyKey{{
 		Key: "rein", Value: "tight",
 		Provenance: domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: "sha256:preset"},
@@ -269,10 +239,6 @@ func newFixtures(t *testing.T) fixtures {
 		},
 		policy:  policy,
 		command: command,
-		// The device matches the device_id the delivery and command fixtures
-		// already carry; its credential holds only verifier material (§5.14
-		// no-reusable-plaintext). The pairing code is minted unconsumed;
-		// consumption is exercised through ConsumePairingCode.
 		device: domain.Device{
 			ID: "device-1", DisplayName: "Ben's iPhone",
 			Status: domain.DeviceActive, PairedAt: ts,
@@ -286,8 +252,6 @@ func newFixtures(t *testing.T) fixtures {
 	}
 }
 
-// projectedAttentionItem returns the daemon-owned fields PutAttentionItem
-// projects onto a source fixture when no recommendation source is eligible.
 func projectedAttentionItem(t *testing.T, item domain.AttentionItem) domain.AttentionItem {
 	t.Helper()
 	surface, err := domain.NewDecisionSurface(item)

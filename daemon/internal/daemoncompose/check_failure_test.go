@@ -17,8 +17,6 @@ import (
 
 var checkFailureTestToken = "ghp_" + strings.Repeat("A", 36)
 
-// codeFailure is a code failure of the required check with jobs failed jobs,
-// job i having ID 100+i in workflow run 7, attempt 1.
 func codeFailure(jobs int) publish.RequiredCheckObservation {
 	code := domain.CheckFailureCode
 	observation := publish.RequiredCheckObservation{State: domain.RequiredCheckFailed, FailureClass: &code}
@@ -30,10 +28,6 @@ func codeFailure(jobs int) publish.RequiredCheckObservation {
 	return observation
 }
 
-// checkFailureReconciler reconciles the open pull request reentryReadyItem
-// binds, reading check as its required check and logs[job ID] (or
-// logErrs[job ID]) as each job's log. It returns the job IDs each read asked
-// for, in order.
 func checkFailureReconciler(
 	t *testing.T, st *store.Store, check *publish.RequiredCheckObservation,
 	logs map[int64]string, logErrs map[int64]error,
@@ -75,12 +69,6 @@ func readExcerpt(t *testing.T, blobs *signet.BlobStore, digest domain.Digest) st
 	return string(excerpt)
 }
 
-// TestActiveResourceStartsCheckFailureCycle proves a code failure of the
-// published head's required check supersedes the ready item, records the
-// first MaxCheckFailureJobs failed jobs with screened log excerpts, seals a
-// check_failure authority over that record, and concludes the item's
-// watches. A log GitHub no longer keeps, or one too long to read, is named
-// as such, and a later pass reads no log and writes nothing (issue #3598).
 func TestActiveResourceStartsCheckFailureCycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -145,10 +133,6 @@ func TestActiveResourceStartsCheckFailureCycle(t *testing.T) {
 	}
 }
 
-// TestActiveResourceCheckFailureStartsNothing proves a failure that is not on
-// code, a code failure on a handed-back pull request, and one in a project
-// that is not ready read no log and start no cycle, and that a failed log
-// read starts none and is retried on the next pass.
 func TestActiveResourceCheckFailureStartsNothing(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

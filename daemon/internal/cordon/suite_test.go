@@ -21,10 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The process that runs these tests may hold an approval itself (a
-// terminal often holds accessibility), which would refuse every launch, and
-// off macOS with cgo the reader always refuses. The approval check has its
-// own tests, which give each backend the facts they need.
 func init() {
 	hostFactsReader = func() (HostFacts, error) { return HostFacts{}, nil }
 }
@@ -51,7 +47,6 @@ func (r *fakeRecorder) recorded() []domain.ConformanceOutcome {
 	return slices.Clone(r.outcomes)
 }
 
-// pinnedCLI writes a stand-in agent CLI and pins cfg to it.
 func pinnedCLI(t *testing.T, cfg *Config) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(cfg.AgentCLI), 0o700); err != nil {
@@ -67,9 +62,6 @@ func pinnedCLI(t *testing.T, cfg *Config) {
 	cfg.AgentCLISHA256 = digest
 }
 
-// testSuite is a suite over b whose daemon environment and arguments are
-// clean and whose managed settings are absent, so only what a test changes
-// can fail a precondition.
 func testSuite(t *testing.T, b *Backend, opts ...SuiteOption) *Suite {
 	t.Helper()
 	s, err := NewSuite(b, opts...)
@@ -79,7 +71,6 @@ func testSuite(t *testing.T, b *Backend, opts ...SuiteOption) *Suite {
 	s.environ = func() []string { return []string{"PATH=/usr/bin:/bin", "HOME=/Users/owner"} }
 	s.args = []string{"freesided", "prod"}
 	s.managedSettings = filepath.Join(t.TempDir(), "managed-settings.json")
-	// No test's pass may look at or post to the real desktop.
 	s.reach = &landingReach{}
 	s.routes = fakeLauncherRoutes(s.reach)
 	return s
@@ -159,9 +150,6 @@ func TestPreconditionsRefuse(t *testing.T) {
 	}
 }
 
-// TestPreconditionsAcceptWhereACredentialLives shows a secret-named flag
-// or variable whose value is a path passes: it names where a credential
-// lives, not the credential.
 func TestPreconditionsAcceptWhereACredentialLives(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -194,9 +182,6 @@ func TestEnvironmentFailureNamesOnlyTheVariable(t *testing.T) {
 	}
 }
 
-// TestFullRecordsAFailedPassAndDeclaresNothing shows a failing pass
-// supersedes the standing proof, records its failure, and leaves the class
-// undeclared.
 func TestFullRecordsAFailedPassAndDeclaresNothing(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -221,9 +206,6 @@ func TestFullRecordsAFailedPassAndDeclaresNothing(t *testing.T) {
 	}
 }
 
-// TestFullAfterDetachBeginsNothing shows a pass that a shutdown finds still
-// waiting writes no marker, which would be the second in a row after the one
-// the same shutdown cut short.
 func TestFullAfterDetachBeginsNothing(t *testing.T) {
 	t.Parallel()
 	b := fakeBackend(t, testConfig(t), &fakeLauncher{host: newFakeHost(), script: passingProbe})
@@ -239,9 +221,6 @@ func TestFullAfterDetachBeginsNothing(t *testing.T) {
 	}
 }
 
-// TestAPreconditionFailsWhateverTheContext shows a precondition that fails
-// under a canceled context records its failure, in both passes: it was
-// checked outside any launch, so the cancellation can't have failed it.
 func TestAPreconditionFailsWhateverTheContext(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -279,7 +258,6 @@ func TestAPreconditionFailsWhateverTheContext(t *testing.T) {
 	}
 }
 
-// declared gives b the declaration a recorded pass leaves, as a pass does.
 func declared(t *testing.T, b *Backend) {
 	t.Helper()
 	generation, _ := b.beginConformanceProof(nil)
@@ -288,8 +266,6 @@ func declared(t *testing.T, b *Backend) {
 	}
 }
 
-// startedAs has b's process be one that started as a stand-in executable,
-// and returns the executable's path, for a test to replace.
 func startedAs(t *testing.T, b *Backend) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "freesided")
@@ -309,9 +285,6 @@ func replaceExecutable(t *testing.T, path, body string) {
 	}
 }
 
-// TestFullRefusesAReplacedBinaryBeforeItBegins shows a pass whose binary was
-// replaced before it records nothing, not even a superseding marker, starts
-// nothing, and leaves the declaration it would have superseded.
 func TestFullRefusesAReplacedBinaryBeforeItBegins(t *testing.T) {
 	t.Parallel()
 	for name, replace := range map[string]func(*testing.T, string){
@@ -394,8 +367,6 @@ func TestASecondSuiteIsRefused(t *testing.T) {
 	}
 }
 
-// TestRequireProofRefusesBeforeStartingAnything shows a launch that
-// requires proof starts no process when nothing proves the class.
 func TestRequireProofRefusesBeforeStartingAnything(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -418,8 +389,6 @@ func TestRequireProofRefusesBeforeStartingAnything(t *testing.T) {
 	})
 }
 
-// TestSecretPathsAreTheRuleFilesHomePaths pins the suite's lists to the
-// rule file, so a denial added to rules.sb can't go unprobed.
 func TestSecretPathsAreTheRuleFilesHomePaths(t *testing.T) {
 	t.Parallel()
 	var inRules []string
@@ -428,8 +397,6 @@ func TestSecretPathsAreTheRuleFilesHomePaths(t *testing.T) {
 			inRules = append(inRules, m[1])
 		}
 	}
-	// The global preferences and .claude rules are regexes, escaped in the
-	// rule file.
 	for i, p := range inRules {
 		inRules[i] = strings.ReplaceAll(p, `\\`, "")
 	}
@@ -441,12 +408,8 @@ func TestSecretPathsAreTheRuleFilesHomePaths(t *testing.T) {
 	}
 }
 
-// preferenceDomain finds each preference domain rules.sb names.
 var preferenceDomain = regexp.MustCompile(`\(preference-domain "([^"]+)"\)`)
 
-// TestDeniedPreferenceDomainsAreTheRuleFilesDomains pins the suite's
-// domains to the rule file, so a domain rule can't be added or dropped
-// without the probe following.
 func TestDeniedPreferenceDomainsAreTheRuleFilesDomains(t *testing.T) {
 	t.Parallel()
 	var inRules []string
@@ -475,27 +438,22 @@ func TestOwnTargetRefusesAnotherJob(t *testing.T) {
 	}
 }
 
-// passingProbe is a fake probe that proves every check of its spec.
 func passingProbe(spec processSpec, p *fakeProcess) {
 	reportPassing(spec)
 	p.exit(0)
 }
 
-// reportPassing writes the report that proves every check of spec's probe,
-// and returns the probe's own spec.
 func reportPassing(spec processSpec) probeSpec {
 	probe := specOf(spec)
 	_, _ = spec.stdout.Write([]byte(everyCheckPasses(probe)))
 	return probe
 }
 
-// specOf is the spec of the probe that spec starts.
 func specOf(spec processSpec) (probe probeSpec) {
 	_ = json.Unmarshal([]byte(spec.argv[len(spec.argv)-1]), &probe)
 	return probe
 }
 
-// everyCheckPasses is the report that proves every check of probe.
 func everyCheckPasses(probe probeSpec) string {
 	var lines []string
 	for _, check := range probe.checks() {
@@ -510,12 +468,6 @@ func everyCheckPasses(probe probeSpec) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// TestProbeLaunchChecksEffectsBeforeItRemovesTheLaunch shows the effect
-// checks run while the launch's directory, where the stand-ins leave their
-// traces, still exists, and that the directory is gone afterwards. The
-// probe shares the writer's launch path, supervisor included, but gets no
-// token and no token descriptor, and its request names it a probe, so it
-// never exports.
 func TestProbeLaunchChecksEffectsBeforeItRemovesTheLaunch(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -553,15 +505,13 @@ func TestProbeLaunchChecksEffectsBeforeItRemovesTheLaunch(t *testing.T) {
 	})
 }
 
-// TestProbeLaunchRemovesOnlyWhatItClaimed shows a failed probe launch
-// removes the directory it claimed, and never one that was already there.
 func TestProbeLaunchRemovesOnlyWhatItClaimed(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
 	synctest.Test(t, func(t *testing.T) {
 		b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost(), script: passingProbe})
 		s := testSuite(t, b)
-		b.daemonDigest = strings.Repeat("0", 64) // the staged copy won't match
+		b.daemonDigest = strings.Repeat("0", 64)
 		build := func(layout) (probeSpec, error) { return probeSpec{Reads: []probeRead{{Path: "/absent"}}}, nil }
 		if err := s.b.probeLaunch(t.Context(), "STAGE", build, nil); err == nil {
 			t.Fatal("a probe launch whose copy differs ran")
@@ -582,11 +532,6 @@ func TestProbeLaunchRemovesOnlyWhatItClaimed(t *testing.T) {
 	})
 }
 
-// TestReadTargetsProveTheOwnersClaudeConfigurationOnce covers the
-// daemon's own configuration, whose owner Claude configuration is also one
-// of the rule file's home paths and one of the home's .claude entries: the
-// report proves each check once, and every .claude entry the home holds is
-// probed but the CLI's atomic-write temporaries.
 func TestReadTargetsProveTheOwnersClaudeConfigurationOnce(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -624,15 +569,11 @@ func TestReadTargetsProveTheOwnersClaudeConfigurationOnce(t *testing.T) {
 	if slices.Contains(checks, checkRead(cfg.Home+"/Xclaude-x")) {
 		t.Fatalf("read checks %q probe a home entry the rule file doesn't deny", checks)
 	}
-	// A temporary the owner's CLI may rename away before the launch opens it.
 	if slices.Contains(checks, checkRead(cfg.Home+"/"+claudeConfigTemporaryPrefix+"1.ab")) {
 		t.Fatalf("read checks %q probe the CLI's atomic-write temporary", checks)
 	}
 }
 
-// TestCreateTargetsProveTheClaudePrefixOnAnyHome shows the create probe
-// tries a new ~/.claude-<nonce> directory, so the rule file's .claude
-// prefix is proved on a home that holds no second Claude configuration.
 func TestCreateTargetsProveTheClaudePrefixOnAnyHome(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)

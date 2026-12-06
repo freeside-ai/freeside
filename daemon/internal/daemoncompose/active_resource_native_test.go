@@ -42,9 +42,6 @@ func readNativeObservations(t *testing.T, st *store.Store) []domain.NativeReview
 	return got
 }
 
-// findingsReviewActivity is a native findings review (one badge comment) plus a
-// clean-pass reaction, both by the configured reviewer and bound to the ready
-// item's head "cafed00d".
 func findingsReviewActivity() publish.PullReviewObservation {
 	return publish.PullReviewObservation{
 		Reviews: []publish.PullReview{{
@@ -104,16 +101,11 @@ func TestActiveResourceRecordsNativeFindingsAndCleanPass(t *testing.T) {
 		t.Fatalf("clean pass = %+v", clean)
 	}
 
-	// The item stays open and gains no readiness from native activity: readiness
-	// remains gated on the Freeside-invoked pass.
 	if got := readActiveItem(t, st, item.ID); got.Status != domain.StatusOpen {
 		t.Fatalf("native activity changed item status to %s", got.Status)
 	}
 }
 
-// TestActiveResourceRecordsLateAndForeignFiltered proves a late review (arriving
-// on an already-ready item) is recorded while activity from a non-reviewer
-// login is filtered out.
 func TestActiveResourceRecordsLateAndForeignFiltered(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -147,11 +139,6 @@ func TestActiveResourceRecordsLateAndForeignFiltered(t *testing.T) {
 	}
 }
 
-// TestActiveResourceNormalizesBotLogin proves the reviewer filter matches the
-// GitHub App "[bot]" login form the REST endpoints actually return, so a
-// reviewer configured by its canonical login still has its review, inline
-// comment, and clean-pass reaction observed and recorded under the canonical
-// login. Without normalization the exact-login filter drops everything.
 func TestActiveResourceNormalizesBotLogin(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -182,10 +169,6 @@ func TestActiveResourceNormalizesBotLogin(t *testing.T) {
 	}
 }
 
-// TestActiveResourceRejectsStaleCleanPassReaction proves a clean-pass reaction
-// created before the current head's binding (a leftover +1 from an earlier
-// head) is not re-recorded as a clean pass for the current head; only the
-// findings review, which binds by commit_id, is recorded.
 func TestActiveResourceRejectsStaleCleanPassReaction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -193,8 +176,6 @@ func TestActiveResourceRejectsStaleCleanPassReaction(t *testing.T) {
 	item := activeReadyItem(t, st)
 	armActiveTestSchedules(t, st, item)
 	activity := findingsReviewActivity()
-	// The binding's RecordedAt is activeResourceTestTime.Add(-time.Minute); this
-	// reaction predates it, so it belongs to an earlier head.
 	activity.Reactions[0].CreatedAt = activeResourceTestTime.Add(-2 * time.Minute)
 	reconciler := ActiveResourceReconciler{
 		Store: st, Pull: openExactPull, Review: staticReview(activity),
@@ -213,9 +194,6 @@ func TestActiveResourceRejectsStaleCleanPassReaction(t *testing.T) {
 	}
 }
 
-// TestActiveResourceRecordsStaleHeadReview proves a review that bound to a head
-// other than the item's live binding head is recorded with the divergence
-// visible rather than dropped.
 func TestActiveResourceRecordsStaleHeadReview(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -223,7 +201,7 @@ func TestActiveResourceRecordsStaleHeadReview(t *testing.T) {
 	item := activeReadyItem(t, st)
 	armActiveTestSchedules(t, st, item)
 	activity := findingsReviewActivity()
-	activity.Reviews[0].CommitID = "0ldc0de" // review bound to an earlier head
+	activity.Reviews[0].CommitID = "0ldc0de"
 	activity.Comments[0].CommitID = "0ldc0de"
 	reconciler := ActiveResourceReconciler{
 		Store: st, Pull: openExactPull, Review: staticReview(activity),
@@ -244,9 +222,6 @@ func TestActiveResourceRecordsStaleHeadReview(t *testing.T) {
 	t.Fatal("stale-head findings review was not recorded")
 }
 
-// TestActiveResourceNativeObserveFailureIsolated proves a native-observe failure
-// is reported but never blocks the pull fact, and the next tick retries and
-// records without churning the pull timeline.
 func TestActiveResourceNativeObserveFailureIsolated(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -269,7 +244,6 @@ func TestActiveResourceNativeObserveFailureIsolated(t *testing.T) {
 	if len(failures) != 1 {
 		t.Fatalf("failures = %v, want one isolated native failure", failures)
 	}
-	// The pull fact still committed despite the native failure.
 	if pulls := readPullTimeline(t, st); len(pulls) != 1 {
 		t.Fatalf("pull timeline = %d, want the pull fact committed despite native failure", len(pulls))
 	}
@@ -277,8 +251,6 @@ func TestActiveResourceNativeObserveFailureIsolated(t *testing.T) {
 		t.Fatalf("recorded native observations on a failed observe: %+v", got)
 	}
 
-	// The next tick retries with a working observer and records, without
-	// re-appending the unchanged pull fact.
 	reconciler.Review = staticReview(findingsReviewActivity())
 	if failures, err := reconcileActiveResource(&reconciler, ctx); err != nil || len(failures) != 0 {
 		t.Fatalf("retry Reconcile = %v, %v", failures, err)
@@ -291,10 +263,6 @@ func TestActiveResourceNativeObserveFailureIsolated(t *testing.T) {
 	}
 }
 
-// TestActiveResourceNativeConvergesWithInvalidUTF8 proves a comment path or
-// review commit_id carrying invalid UTF-8 (git stores paths as raw bytes) is
-// sanitized to a byte-stable form, so repeated observation coalesces instead of
-// churning the append timeline forever (the issue #180 round-trip trap).
 func TestActiveResourceNativeConvergesWithInvalidUTF8(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -328,8 +296,6 @@ func TestActiveResourceNativeConvergesWithInvalidUTF8(t *testing.T) {
 	}
 }
 
-// TestActiveResourceNativeNotModifiedRecordsNothing proves a fully-unchanged
-// (304) native observation yields no store write.
 func TestActiveResourceNativeNotModifiedRecordsNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -351,10 +317,6 @@ func TestActiveResourceNativeNotModifiedRecordsNothing(t *testing.T) {
 	_ = item
 }
 
-// TestActiveResourceNativeCommitFailureEvictsCache proves a failed durable
-// append does not permanently drop native evidence: the reconciler evicts the
-// observer cache (so the next tick re-fetches unconditionally instead of riding
-// a 304) and the failure stays isolated from the pull fact (issue #497).
 func TestActiveResourceNativeCommitFailureEvictsCache(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -368,9 +330,6 @@ func TestActiveResourceNativeCommitFailureEvictsCache(t *testing.T) {
 	item := activeReadyItem(t, st)
 	armActiveTestSchedules(t, st, item)
 
-	// Drop the native table so the pull commit still succeeds but the native
-	// append fails deterministically ("no such table"), isolating the failure to
-	// commitNativeReview without disturbing observe or the pull commit.
 	dropNativeReviewObservations(t, dbPath)
 
 	var evicted [][2]any
@@ -389,34 +348,24 @@ func TestActiveResourceNativeCommitFailureEvictsCache(t *testing.T) {
 	if len(failures) != 1 {
 		t.Fatalf("failures = %v, want one isolated native-commit failure", failures)
 	}
-	// The failed native commit evicts the observer cache for this exact PR so
-	// the next tick re-fetches and retries rather than stranding the rows.
 	if len(evicted) != 1 || evicted[0][0] != "owner/repo" || evicted[0][1] != 450 {
 		t.Fatalf("reviewInvalidate calls = %v, want one for owner/repo#450", evicted)
 	}
-	// The pull fact still committed despite the native failure (isolation).
 	if pulls := readPullTimeline(t, st); len(pulls) != 1 {
 		t.Fatalf("pull timeline = %d, want the pull fact committed despite the native failure", len(pulls))
 	}
 }
 
-// dropNativeReviewObservations deletes the native-review table, so a
-// subsequent native append fails while the other tables stay intact.
 func dropNativeReviewObservations(t *testing.T, dbPath string) {
 	t.Helper()
 	dropStoreTable(t, dbPath, "native_review_observations")
 }
 
-// dropStoreTable deletes one table, so a later statement against it fails
-// while the others stay intact.
 func dropStoreTable(t *testing.T, dbPath, table string) {
 	t.Helper()
 	execStoreSQL(t, dbPath, "DROP TABLE "+table)
 }
 
-// execStoreSQL runs one statement through a second connection to the store's
-// file. Tests use it to damage the store, and to repair it, behind the
-// reconciler's back.
 func execStoreSQL(t *testing.T, dbPath, statement string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
@@ -442,10 +391,6 @@ func readPullTimeline(t *testing.T, st *store.Store) []domain.PullMergeFact {
 	return pulls
 }
 
-// TestActiveResourceReactionsRefusalReportedOncePerItem proves a refused
-// reactions read keeps the reviews' native evidence, is reported once per
-// ready item rather than every pass, and is reported again after a pass reads
-// the reactions and a later one is refused (#2717).
 func TestActiveResourceReactionsRefusalReportedOncePerItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -473,13 +418,10 @@ func TestActiveResourceReactionsRefusalReportedOncePerItem(t *testing.T) {
 	if got := pass("first refused").reactionsRefused; len(got) != 1 {
 		t.Fatalf("first refused pass reported %v, want one refusal", got)
 	}
-	// The review and its inline comment are still recorded; only the
-	// clean-pass reaction is missing.
 	if got := readNativeObservations(t, st); len(got) != 1 {
 		t.Fatalf("refused pass recorded %d native observations, want the findings review only", len(got))
 	}
 
-	// A repeated refusal, changed or not, stays quiet.
 	if got := pass("second refused").reactionsRefused; len(got) != 0 {
 		t.Fatalf("second refused pass reported %v, want none", got)
 	}
@@ -490,7 +432,6 @@ func TestActiveResourceReactionsRefusalReportedOncePerItem(t *testing.T) {
 		t.Fatalf("unchanged refused pass reported %v, want none", got)
 	}
 
-	// A failed review read neither reports nor re-arms.
 	reconciler.Review = func(context.Context, string, int) (publish.PullReviewObservation, error) {
 		return publish.PullReviewObservation{}, errors.New("boom")
 	}
@@ -502,7 +443,6 @@ func TestActiveResourceReactionsRefusalReportedOncePerItem(t *testing.T) {
 		t.Fatalf("refusal after a failed read reported %v, want none", got)
 	}
 
-	// The reactions read again, then are refused again: reported once more.
 	reconciler.Review = staticReview(findingsReviewActivity())
 	if got := pass("recovered").reactionsRefused; len(got) != 0 {
 		t.Fatalf("recovered pass reported %v, want none", got)
@@ -513,9 +453,6 @@ func TestActiveResourceReactionsRefusalReportedOncePerItem(t *testing.T) {
 	}
 }
 
-// TestActiveResourceReactionsRefusalForgottenWhenItemConcludes proves the
-// once-per-item record doesn't outlive the open item: open statuses never
-// return, so an entry left behind would only leak (#2717).
 func TestActiveResourceReactionsRefusalForgottenWhenItemConcludes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -34,21 +34,15 @@ func TestPreviousWindowIsAdjacentAndSameLength(t *testing.T) {
 func TestComputeCountsPeriodAndPreviousPeriod(t *testing.T) {
 	t.Parallel()
 	occurrences := []Occurrence{
-		// Two quota failures in one run and one in another: 3 occurrences, 2 runs.
 		{Source: SourceFailureCause, Value: "quota", RunID: "run-1", At: at(6)},
 		{Source: SourceFailureCause, Value: "quota", RunID: "run-1", At: at(2)},
 		{Source: SourceFailureCause, Value: "quota", RunID: "run-2", At: at(4)},
-		// One in the previous period.
 		{Source: SourceFailureCause, Value: "quota", RunID: "run-0", At: at(10)},
-		// The period's start is inside it; its end belongs to the next period.
 		{Source: SourceTerminal, Value: "completed", RunID: "run-1", At: period.Start},
 		{Source: SourceTerminal, Value: "completed", RunID: "run-3", At: periodEnd},
-		// The previous period's start is inside it; anything older is ignored.
 		{Source: SourceTerminal, Value: "failed", RunID: "run-0", At: period.Previous().Start},
 		{Source: SourceTerminal, Value: "failed", RunID: "run-0", At: at(15)},
-		// A value this build doesn't know is counted, not dropped.
 		{Source: SourceReviewFailure, Value: "solar_flare", RunID: "run-2", At: at(1)},
-		// An item with no subject run counts an occurrence and no run.
 		{Source: SourceAttentionConclusion, Value: "expired", At: at(3)},
 	}
 	got := Compute(occurrences, period)
@@ -93,8 +87,6 @@ func TestComputeWithNoOccurrencesIsAnEmptyList(t *testing.T) {
 	}
 }
 
-// TestKnownCoversEveryDomainValue pins each source to its domain type: every
-// value the type lists is known under its own source.
 func TestKnownCoversEveryDomainValue(t *testing.T) {
 	t.Parallel()
 	values := map[Source][]string{}
@@ -149,8 +141,6 @@ func goldenReport() Report {
 				FirstSeen: timePtr(at(1)), LastSeen: timePtr(at(1)),
 			},
 		},
-		// Recorded from the period's start, so the golden pins both filled
-		// figures and the previous period's nulls.
 		Holds: Holds{
 			RecordedSince: period.Start, PeriodCoverage: CoverageFull, PreviousPeriodCoverage: CoverageNone,
 			Reasons: []HoldCount{
@@ -200,9 +190,6 @@ func TestReportValidateRefusesBrokenInvariants(t *testing.T) {
 	}
 }
 
-// TestReportValidateRefusesBrokenHolds checks each hold invariant against
-// the golden's hold section (period full, previous period none), naming the
-// check that must refuse, since a broken count often breaks several.
 func TestReportValidateRefusesBrokenHolds(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

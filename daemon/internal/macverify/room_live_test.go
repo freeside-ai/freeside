@@ -14,15 +14,6 @@ import (
 	"time"
 )
 
-// The live suite runs the probe in testdata/probe through the production
-// room as a real slot. It needs the executor installed on the reference host
-// (daemon/README.md, Install the macOS Verification Executor), which writes
-// the daemon user's sudoers rule for the helper:
-//
-//	FREESIDE_MACVERIFY_LIVE_TEST=1
-//	FREESIDE_MACVERIFY_ROOT=<executor root>
-//	FREESIDE_MACVERIFY_SLOTS=<slot>[,<slot>…]
-//	FREESIDE_MACVERIFY_PORT_BASE=<port>     optional; the install's -port-base
 const liveSkip = "set FREESIDE_MACVERIFY_LIVE_TEST=1, FREESIDE_MACVERIFY_ROOT, and FREESIDE_MACVERIFY_SLOTS " +
 	"on a host with the executor installed (daemon/README.md)"
 
@@ -64,8 +55,6 @@ func liveRoom(t *testing.T) (*Room, Config) {
 	return room, cfg
 }
 
-// probeWorkspace builds the probe into a fresh workspace the daemon user
-// owns, as the verifier's materialized workspace is.
 func probeWorkspace(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -90,9 +79,6 @@ func TestLiveRoomConfinesASlot(t *testing.T) {
 	runConfineProbe(t, room)
 }
 
-// runConfineProbe runs the fixture probe's checks as the room's first free
-// slot. Run passing means the pre-job probe, the test binary answering the
-// probe verb (TestMain), proved the network and write confinements first.
 func runConfineProbe(t *testing.T, room *Room) {
 	t.Helper()
 	res, err := room.Run(t.Context(), probeWorkspace(t), []string{"./probe", "confine"})
@@ -119,9 +105,6 @@ func TestLiveRoomReportsSignalDeath(t *testing.T) {
 //nolint:paralleltest // Serial: each live test builds its own Backend, and Backends do not share leases, so parallel tests could lease one slot twice.
 func TestLiveRoomTimeoutReapsEscapedDescendant(t *testing.T) {
 	room, _ := liveRoom(t)
-	// The budget covers the lease, prepare, and the pre-job probe before the
-	// command starts, which take 7 to 10 seconds on a loaded reference host;
-	// the probe sleeps ten minutes, so the job still times out.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	res, err := room.Run(ctx, probeWorkspace(t), []string{"./probe", "linger"})

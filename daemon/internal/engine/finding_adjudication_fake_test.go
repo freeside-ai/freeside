@@ -6,10 +6,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// deterministicFindingAdjudicator is the stage's contract fake. It scripts
-// one immutable model entry per finding ID and returns entries in request
-// order, so route fixtures are deterministic and a missing script exercises
-// the production not-accepted park.
 type deterministicFindingAdjudicator struct {
 	scripts map[domain.FindingID]domain.FindingAdjudicationEntry
 }

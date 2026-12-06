@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// TestRetireBaseAdvanceWatchMigrationDeletesOnlyTheKind proves migration 0128
-// deletes every base_advance_watch schedule, armed or resolved, with its
-// timer and occurrences, leaves another kind's rows byte-identical, and
-// advances the sync cursor once only when it deleted something.
 func TestRetireBaseAdvanceWatchMigrationDeletesOnlyTheKind(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -103,10 +99,6 @@ func TestRetireBaseAdvanceWatchMigrationDeletesOnlyTheKind(t *testing.T) {
 	}
 }
 
-// rewindRetireBaseAdvanceWatch returns a store at head to the shape a daemon
-// at 0127 holds. 0128 changes no schema, so forgetting it is the whole
-// rewind; the rows it deleted are not restored, and no rewound fixture needs
-// them.
 func rewindRetireBaseAdvanceWatch(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindHandoffAuditBinding(t, ctx, db)
@@ -116,7 +108,6 @@ func rewindRetireBaseAdvanceWatch(t *testing.T, ctx context.Context, db *sql.DB)
 	}
 }
 
-// scheduleRowText renders one schedules row's columns for byte comparison.
 func scheduleRowText(t *testing.T, ctx context.Context, db *sql.DB, id string) string {
 	t.Helper()
 	var row string

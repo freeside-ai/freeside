@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// declareProven publishes the backend's declaration as a passing pass would.
 func declareProven(t *testing.T, b *Backend) {
 	t.Helper()
 	generation, err := b.beginConformanceProof(nil)
@@ -44,7 +43,6 @@ func TestRunPreJobProbeRunsTheSandboxModeFirst(t *testing.T) {
 	if !isProbeArgv(argv) || argv[3] != probeModeSandbox {
 		t.Fatalf("probe argv = %q, want the sandbox mode", argv)
 	}
-	// A lone slot's foreign port is the one below its set.
 	wantTail := append([]string{
 		preJobResolverHost, preJobTCP, preJobUDP, "47000,47001,47002,47003", "46999",
 	}, room.outsideDirs...)
@@ -56,9 +54,6 @@ func TestRunPreJobProbeRunsTheSandboxModeFirst(t *testing.T) {
 	}
 }
 
-// TestRunPreJobProbeFailsClosed fails each pre-job confinement and checks the
-// command is never launched, the slot is quarantined, the declaration is
-// withdrawn, and the error names the confinement and slot.
 func TestRunPreJobProbeFailsClosed(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -148,9 +143,6 @@ func TestRunRefusingABusyReservedPortKeepsTheDeclaration(t *testing.T) {
 	}
 }
 
-// TestRunPreJobProbeOperationalErrorKeepsDeclaration fails the probe for a
-// reason that says nothing about confinement: the command fails, the slot is
-// released, and the declaration stands.
 func TestRunPreJobProbeOperationalErrorKeepsDeclaration(t *testing.T) {
 	t.Parallel()
 	for name, setup := range map[string]func(*fakeLauncher, *Room) context.Context{
@@ -195,9 +187,6 @@ func TestRunPreJobProbeOperationalErrorKeepsDeclaration(t *testing.T) {
 	}
 }
 
-// TestRunPreJobProbeTimeoutIsOperational lets the probe outlive
-// probeTimeout, which also covers prepare: a slow host is not a broken
-// confinement, so the declaration stands.
 func TestRunPreJobProbeTimeoutIsOperational(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -218,10 +207,6 @@ func TestRunPreJobProbeTimeoutIsOperational(t *testing.T) {
 	})
 }
 
-// TestRunPreJobProbeAbsenceUnprovenKeepsTheSlotQuarantined: a probe job whose
-// slot cannot be proved empty leaves the slot quarantined, runs no recipe,
-// and keeps the declaration, since a lingering process says nothing about
-// confinement.
 func TestRunPreJobProbeAbsenceUnprovenKeepsTheSlotQuarantined(t *testing.T) {
 	t.Parallel()
 	fake := newFakeLauncher()
@@ -274,8 +259,6 @@ func TestStageProbeCopiesTheDaemonBinaryAndRestagesAMissingCopy(t *testing.T) {
 		t.Fatalf("second stageProbe = %s, %v; want the same workspace", again, err)
 	}
 
-	// A copy that differs is replaced, as is one the temporary-file sweep
-	// removed.
 	if err := os.WriteFile(probe, []byte("tampered"), 0o755); err != nil { //nolint:gosec // G306: the probe is executable
 		t.Fatal(err)
 	}
@@ -322,9 +305,6 @@ func TestStageProbeRefusesADaemonBinaryChangedOnDisk(t *testing.T) {
 	}
 }
 
-// TestNewRoomStagesTheRunningBinary checks the production staging path end
-// to end: the running test binary, which answers the probe verb (TestMain),
-// is what lands in the workspace.
 func TestNewRoomStagesTheRunningBinary(t *testing.T) {
 	t.Parallel()
 	b, err := New(Config{

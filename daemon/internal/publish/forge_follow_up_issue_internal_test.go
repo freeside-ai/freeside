@@ -16,15 +16,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// filingForgeFake serves the three follow-up filing endpoints from canned
-// values and records what it was asked.
 type filingForgeFake struct {
-	t *testing.T
-	// createStatus and createBody answer the create request.
-	createStatus int
-	createBody   string
-	created      map[string]any
-	// pages are the issue listing's pages, in order.
+	t                  *testing.T
+	createStatus       int
+	createBody         string
+	created            map[string]any
 	pages              []string
 	listQuery          map[string]string
 	malformedNextQuery string
@@ -176,8 +172,6 @@ func TestForgeCreateIssue(t *testing.T) {
 			t.Fatalf("create request body = %+v, want only title and body", fake.created)
 		}
 	})
-	// A response the create may have committed behind is never an error and
-	// never an issue: the caller classifies it.
 	for name, body := range map[string]string{
 		"not JSON":               `<html>`,
 		"no number":              strings.Replace(filingIssueJSON, `"number":12,`, "", 1),

@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestControlPlaneSeat is the seat gate's table: one row per refusal, each
-// returning the zero Seat, and the standalone and portable grants. A
-// portable record alone, with no observed head, grants nothing.
 func TestControlPlaneSeat(t *testing.T) {
 	t.Parallel()
 	standalone := domain.ControlPlane{ID: "cp-1", Mode: domain.ControlPlaneStandalone}
@@ -80,9 +77,6 @@ func TestControlPlaneSeat(t *testing.T) {
 	}
 }
 
-// TestSeatReadsTheSameInEitherMode: a standalone seat has epoch 1, no host,
-// and every position durable; a portable seat carries the observed head's
-// epoch and host, and positions up to its frontier are durable.
 func TestSeatReadsTheSameInEitherMode(t *testing.T) {
 	t.Parallel()
 	local := domain.EnrolledHostID("studio")
@@ -135,8 +129,6 @@ func TestSeatReadsTheSameInEitherMode(t *testing.T) {
 	}
 }
 
-// TestRemoteHeadValidate: one refusal per rule the head keeps. Validate
-// accepts every mode; only the seat gate refuses a head that isn't portable.
 func TestRemoteHeadValidate(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

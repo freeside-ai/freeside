@@ -159,14 +159,6 @@ func testTaskPublicationBoundaryOrder(t *testing.T, workflowClosure bool) {
 	}
 }
 
-// TestTaskCancellationFencesDraftMutationAfterContentPatch pins the per-write
-// cancellation fence for the draft repair under a MANAGED draft intent (the
-// Part D case; Part C production keeps draft unmanaged, so this drives
-// convergePR directly through the test seam). When content and draft state both
-// drift, convergePR patches the body and then toggles draft; the content PATCH
-// is a forge round-trip during which the task can be stopped. The draft
-// mutation must re-check the durable fence and fail closed, never releasing the
-// hold on a cancelled task's PR after the batch's first fence check.
 func TestTaskCancellationFencesDraftMutationAfterContentPatch(t *testing.T) {
 	t.Parallel()
 	testTaskFenceDraftMutationAfterContentPatch(t, false)
@@ -191,9 +183,6 @@ func testTaskFenceDraftMutationAfterContentPatch(t *testing.T, workflowClosure b
 	withTestHandoff(t, st, &candidate)
 	identity := testCandidateIdentity(t)
 
-	// A stale, still-draft owned PR: convergePR patches content, then a managed
-	// not-draft intent would mark it ready. The marker keeps it recognized as
-	// ours before and after the patch.
 	gh.prs = append(gh.prs, fakePR{
 		Number:  4242,
 		State:   "open",
@@ -253,11 +242,6 @@ func TestTaskWorkflowClosureObservesUnrecordedPublishedPR(t *testing.T) {
 	testTaskFenceObservesUnrecordedPublishedPR(t, true)
 }
 
-// TestTaskWorkflowClosureUnsettledByForeignPR pins what one closed-workflow
-// observation costs and how it reports an intent nothing can settle: the
-// branch's only pull request is another run's merged one, as in #2343. The
-// engine paces attempts, so one GitHub request per attempt is what bounds the
-// calls, and the sentinel is what the engine counts toward a durable hold.
 func TestTaskWorkflowClosureUnsettledByForeignPR(t *testing.T) {
 	t.Parallel()
 	head := testHeadSHA
@@ -269,8 +253,6 @@ func TestTaskWorkflowClosureUnsettledByForeignPR(t *testing.T) {
 	candidate := testCandidate(t)
 	candidate.RunID = reservation.RunID
 	withTestHandoff(t, st, &candidate)
-	// Close the workflow after the intent commits and before any forge write,
-	// leaving the intent pending with nothing of its own on the branch.
 	if _, err := p.PublishExecutionAfterGateAndFinalize(t.Context(), publish.ExecutionCandidate{Candidate: candidate, ProducingInvocationID: testProducingInvocationID}, testApprovedRecipes(), func(context.Context, publish.GatedHead) error {
 		closePublicationWorkflow(t, st, candidate.RunID)
 		return nil
@@ -317,8 +299,6 @@ func testTaskFenceObservesUnrecordedPublishedPR(t *testing.T, workflowClosure bo
 	candidate := testCandidate(t)
 	candidate.RunID = reservation.RunID
 	withTestHandoff(t, st, &candidate)
-	// Leave the successful external effect's local outbox entry pending, as
-	// when the daemon exits before recording the returned PR identity.
 	result, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{Candidate: candidate, ProducingInvocationID: testProducingInvocationID}, testApprovedRecipes())
 	if err != nil {
 		t.Fatal(err)

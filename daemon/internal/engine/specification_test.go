@@ -193,11 +193,6 @@ func (d *countingSpecificationDriver) Stream(
 	return d.StageDriver.Stream(ctx, id)
 }
 
-// inspectRefusingDriver forces every Inspect to return a fixed error while
-// delegating Start and the rest to the embedded fake, so a scripted invocation
-// dispatches normally and only the collect re-gate refuses. It stands in for
-// the real stage driver's AuthenticateStart refusing an admission whose backend
-// conformance moved under it (issue #761).
 type inspectRefusingDriver struct {
 	exec.StageDriver
 	err     error
@@ -212,8 +207,7 @@ func (d inspectRefusingDriver) Inspect(
 }
 
 type specificationFixture struct {
-	store *store.Store
-	// launchBound is the engine's memory budget; zero reserves nothing.
+	store                *store.Store
 	launchBound          ward.LaunchBound
 	dbPath               string
 	blobs                *signet.BlobStore
@@ -229,19 +223,11 @@ type specificationFixture struct {
 	fetchCalls           *atomic.Int64
 	validationCalls      *atomic.Int64
 	validationPrompts    *deliveryValidationCapture
-	// researchTransport and issueTokens replace the default research
-	// transport and the fetcher's absent token source when set.
-	researchTransport http.RoundTripper
-	issueTokens       publish.TokenSource
-	// withoutExports leaves the fake driver's completions unexported; see
-	// exportingSpecificationDriver.
-	withoutExports bool
-	// admissionFloor adds capabilities the engine's admission requires
-	// beyond post-exit export. The test backend has none of them, so any
-	// entry makes admission refuse.
-	admissionFloor []exec.Capability
-	// backend is the backend the engine admits on; nil is stageInputBackend.
-	backend exec.RunnerBackend
+	researchTransport    http.RoundTripper
+	issueTokens          publish.TokenSource
+	withoutExports       bool
+	admissionFloor       []exec.Capability
+	backend              exec.RunnerBackend
 }
 
 func newSpecificationFixture(t *testing.T, specApproval bool, maxIterations int) specificationFixture {
@@ -266,8 +252,6 @@ func newSpecificationFixtureAllowing(t *testing.T, specApproval bool, maxIterati
 		}); err != nil {
 			return err
 		}
-		// Revision and restart cases intentionally retain several fake
-		// admissions; capacity itself is covered by integration tests.
 		return storetest.RecordIdentityOnPool(t.Context(), tx, domain.AuthIdentity{
 			ID: "auth-1", Provider: domain.AuthProviderOpenAI, AuthStoreMutationLease: true,
 			Interim: domain.InterimClientFacts{
@@ -380,14 +364,6 @@ func (f specificationFixture) newDriver(t *testing.T) *execfake.StageDriver {
 	return driver
 }
 
-// exportingSpecificationDriver records the export the production stage
-// pipeline records before a specification invocation reports completed, which
-// the fake driver alone never does. Without it the engine would see a
-// completed invocation with no terminal authority, a state production cannot
-// reach, and would type a post-export interpretation failure as an execution
-// outcome instead. It exports at the first observation of completion, Inspect
-// or Collect, because the export's milestone clears a run hold, and a later
-// export would clear a hold production would have kept.
 type exportingSpecificationDriver struct {
 	exec.StageDriver
 	store *store.Store
@@ -527,10 +503,6 @@ func (f specificationFixture) reopen(t *testing.T) specificationFixture {
 	return f
 }
 
-// TestCLISubmissionBindsProjectAtSpecificationAdmission pins #1535 for the
-// transaction `freesided submit` runs: submission writes no projects row, and
-// the specification stage's recorded admission binds the project to the
-// admission base before the specification can be approved.
 func TestCLISubmissionBindsProjectAtSpecificationAdmission(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)
@@ -849,8 +821,6 @@ func TestSpecificationPriorEnvelopeEscapesRendererDelimiters(t *testing.T) {
 	}
 }
 
-// attemptPurposes lists the purpose recorded on each of run's attempts, in
-// stage and attempt order, with "" for an attempt that carries none.
 func attemptPurposes(run domain.Run) []domain.AttemptPurpose {
 	purposes := []domain.AttemptPurpose{}
 	for _, stage := range run.Stages {
@@ -865,7 +835,6 @@ func attemptPurposes(run domain.Run) []domain.AttemptPurpose {
 	return purposes
 }
 
-// requireAttemptPurposes fails unless runID's attempts carry want, in order.
 func requireAttemptPurposes(t *testing.T, s *store.Store, runID domain.RunID, want ...domain.AttemptPurpose) {
 	t.Helper()
 	var run domain.Run
@@ -939,9 +908,6 @@ func TestSpecificationResearchApprovalStartsDigestBoundImplementation(t *testing
 		t.Fatalf("first reconcile prompt validations = %v, want initial and prospective specifier", got)
 	}
 
-	// Reconstruct both the driver and engine after research has committed but
-	// before the next invocation starts. The prior URL must not be fetched
-	// again, and the durable next intent must carry the research artifact.
 	driver = f.newDriver(t)
 	capturingDriver.StageDriver = driver
 	engine = f.newEngine(t, capturingDriver)
@@ -1344,8 +1310,6 @@ func TestSpecificationDiscussionRepliesAndPreservesApproval(t *testing.T) {
 			break
 		}
 	}
-	// The Discuss reply records on the specification stage between the two
-	// iterations it sits between.
 	requireAttemptPurposes(t, f.store, "specification-run", domain.AttemptPurposeFirstDraft,
 		domain.AttemptPurposeDiscussionReply, domain.AttemptPurposeRevision)
 	revised, revisedSnapshot := f.item(t, "spec-approval-implementation-run-2")
@@ -1529,8 +1493,6 @@ func TestSpecificationDiscussionDeliveryFailureRepliesFailSafe(t *testing.T) {
 		len(conversation.Conversation.Messages) != 5 {
 		t.Fatalf("in-flight late discussion = %+v, error = %v", conversation, err)
 	}
-	// Stop fences new launches; evidence from this already-started call is
-	// still accepted.
 	item, snapshot = f.item(t, itemID)
 	if _, err := f.signet.Submit(t.Context(), signet.ClientCommand{
 		CommandID: "stop-before-spec-reply", DeviceID: "device-1",
@@ -1803,9 +1765,6 @@ func TestSpecificationRefusesUndeliverableInitialInputDurably(t *testing.T) {
 	}
 }
 
-// requireInterpretationFailure asserts that a failure found after the
-// invocation exported carries the typed interpretation fact naming that
-// invocation, and no outcome-backed facts.
 func requireInterpretationFailure(
 	t *testing.T, item domain.AttentionItem, cause domain.InterpretationFailureCause, id domain.InvocationID,
 ) {
@@ -1817,9 +1776,6 @@ func requireInterpretationFailure(
 	}
 }
 
-// TestSpecificationRevisionBudgetRecordsInterpretationFailure covers the
-// request_changes path once the iteration budget is spent: the refusal names
-// the accepted invocation whose specification the human asked to revise.
 func TestSpecificationRevisionBudgetRecordsInterpretationFailure(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 1)
@@ -2545,12 +2501,6 @@ func TestSpecificationEnvelopesKeepRolesAfterRevisionResearch(t *testing.T) {
 	}
 }
 
-// TestSpecificationSecondRequestChangesDispatches guards #685: a second
-// request_changes round must retire the superseded prior specification from
-// the next invocation's inputs. Retaining it left a stale Specification-typed
-// input that loadSpecificationBinding rejects with ErrParentKeyMismatch, so the
-// enqueued iteration-3 revision could never dispatch and the reconcile pass
-// halted for every run.
 func TestSpecificationSecondRequestChangesDispatches(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 4)
@@ -2604,9 +2554,6 @@ func TestSpecificationSecondRequestChangesDispatches(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Enqueues iteration 3. Before the fix its inputs still carried the
-	// iteration-1 specification, so the dispatch below returned
-	// ErrParentKeyMismatch and stalled the whole reconcile.
 	if _, err := engine.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -2797,8 +2744,6 @@ func assertSpecificationFailedWithoutImplementation(
 	}
 }
 
-// preJobRefusingDriver refuses every Start at the pre-job probe, so an
-// attempt is recorded and admitted but never launches.
 type preJobRefusingDriver struct{ exec.StageDriver }
 
 func (preJobRefusingDriver) Start(context.Context, domain.InvocationID, exec.StartSpec) error {
@@ -2872,8 +2817,6 @@ func TestSpecificationClocksCancelActiveWorkAndConsolidateWaiting(t *testing.T) 
 		if _, err := engine.Reconcile(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		// The retired blocked item appeared one minute into the wait; a day
-		// later the approval is still the only item the wait has raised.
 		*f.now = f.now.Add(24 * time.Hour)
 		result, err := engine.Reconcile(t.Context())
 		if err != nil || result.BlockedItemsCreated != 0 {
@@ -3061,14 +3004,10 @@ func TestSpecificationFailureAndGatePolicies(t *testing.T) {
 		requireInterpretationFailure(t, item, domain.InterpretationFailureInvalidOutput, id)
 	})
 
-	// The Wave 9 exit run's placeholder (#3017): the policy gate would approve
-	// it without a person, so the decode must refuse it and raise the card.
 	t.Run("placeholder specification", func(t *testing.T) {
 		f := newSpecificationFixture(t, false, 2)
 		driver := f.newDriver(t)
 		id := specificationInvocationID("specification-run", 1)
-		// specifyfake.Script encodes through EncodeOutput, which now refuses
-		// the placeholder, so the transcript is scripted raw.
 		driver.Script(id, execfake.StageScript{
 			Outcome: execfake.OutcomeComplete,
 			Result:  exec.StageResult{Artifacts: []domain.Digest{}, Summary: "Specifier returned structured output."},
@@ -3105,7 +3044,6 @@ func TestSpecificationFailureAndGatePolicies(t *testing.T) {
 		if !strings.Contains(item.Reason, ErrInvocationLost.Error()) {
 			t.Fatalf("lost-invocation failure = %+v", item)
 		}
-		// A lost invocation never exported, so it keeps outcome-backed facts.
 		if item.InterpretationFailure != nil || item.ExecutionFailure == nil ||
 			item.ExecutionFailure.Outcome != domain.ExecutionOutcomeLost {
 			t.Fatalf("lost-invocation facts = %#v / %#v", item.ExecutionFailure, item.InterpretationFailure)
@@ -3113,12 +3051,6 @@ func TestSpecificationFailureAndGatePolicies(t *testing.T) {
 	})
 }
 
-// TestSpecificationCollectHoldsOnConformanceRefusal is issue #761's engine half:
-// a conformance (mutable-policy) refusal surfacing from the collect re-gate
-// holds the invocation for a later pass instead of exiting the engine loop into
-// a durable stop. No terminal failure is recorded, so the run stays collectable
-// once the backend re-proves. Mirrors the "lost invocation" collector case,
-// which records a failure; a mutable-policy refusal instead holds.
 func TestSpecificationCollectHoldsOnConformanceRefusal(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)
@@ -3147,11 +3079,6 @@ func TestSpecificationCollectHoldsOnConformanceRefusal(t *testing.T) {
 	f.requireHold(t, domain.HoldBackendNotConformant)
 }
 
-// TestSpecificationExpiryHoldsOnConformanceRefusal covers the expiry path, which
-// runs before the collect hold and inspects through the same policy-gated
-// driver: an attempt past its stage-active-time whose re-gate refuses must hold
-// too, not durable-stop. Without this the exact restart-stacked supersession
-// state the store tests refuse would still brick an expired specification.
 func TestSpecificationExpiryHoldsOnConformanceRefusal(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)
@@ -3164,12 +3091,9 @@ func TestSpecificationExpiryHoldsOnConformanceRefusal(t *testing.T) {
 	var inspects atomic.Int64
 	engine := f.newEngine(t, inspectRefusingDriver{StageDriver: base, err: refusal, inspect: &inspects})
 
-	// Dispatch the attempt; the collect re-gate holds on the refusal.
 	if _, err := engine.Reconcile(t.Context()); err != nil {
 		t.Fatalf("first reconcile durable-stopped: %v", err)
 	}
-	// Drive it past its stage-active-time so the expiry cancellation runs and
-	// inspects before the collect hold is reached.
 	*f.now = f.now.Add(2 * time.Minute)
 	before := inspects.Load()
 	if _, err := engine.Reconcile(t.Context()); err != nil {
@@ -3482,10 +3406,6 @@ func TestSpecificationRequestCampaignIdentityIsDerived(t *testing.T) {
 	}
 }
 
-// TestSpecificationRequestFirstIterationDomain pins the revision-root first
-// iteration to exactly {absent, 2} (#1083). A revision campaign always roots at
-// iteration 2, so a decoded FirstIteration of 1 or 3 is a forged marker and must
-// fail closed at this reconstruction boundary.
 func TestSpecificationRequestFirstIterationDomain(t *testing.T) {
 	t.Parallel()
 	implementationRunID := domain.RunID("implementation-first-iteration")
@@ -3606,9 +3526,6 @@ func TestProductionAttemptReconstructionReauthenticatesApprovedDigest(t *testing
 		t.Fatal(err)
 	}
 
-	// The run and attempt agree after this tamper. Only the independently
-	// persisted terminal approval still identifies the digest the operator
-	// actually accepted.
 	forgedDigest := domain.Digest(contentaddr.Sum([]byte("mutually forged approved specification")))
 	implementation.SpecDigest = forgedDigest
 	productionAttempt.ApprovedSpecDigest = forgedDigest
@@ -3640,10 +3557,6 @@ WHERE campaign_id = ? AND attempt_number = ?`, forgedDigest, string(attemptBody)
 	}
 }
 
-// TestSubmitSpecificationRunRefusesCampaignOverCampaignlessRun pins that a
-// campaign submission no longer replays over a stored run that has no
-// campaign, the shape submissions wrote before campaigns: the stored lineage
-// disagrees, so the submission is refused instead of adopted.
 func TestSubmitSpecificationRunRefusesCampaignOverCampaignlessRun(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)
@@ -3971,9 +3884,6 @@ func TestSpecificationReconstructionRejectsChangedRootAndTerminal(t *testing.T) 
 	}
 }
 
-// TestLoadSpecificationBindingRejectsOrphanedSameRunResearch guards #698: a
-// same-run producer is not sufficient authority. Only the exact ordered
-// research IDs named by the preceding terminal may enter the next request.
 func TestLoadSpecificationBindingRejectsOrphanedSameRunResearch(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 4)
@@ -4114,10 +4024,6 @@ func TestLoadSpecificationBindingRejectsOrphanedSameRunResearch(t *testing.T) {
 	}
 }
 
-// FuzzSpecificationTransitionChain seeds paired request/invocation/terminal
-// triples. Ordinary go test executes every seed deterministically; fuzzing
-// varies the mutation selector while the verifier's policy bound keeps each
-// reconstruction finite.
 func FuzzSpecificationTransitionChain(fuzz *testing.F) {
 	for mutation := range uint8(5) {
 		fuzz.Add(mutation)
@@ -4152,14 +4058,14 @@ func FuzzSpecificationTransitionChain(fuzz *testing.F) {
 		terminalIDs := []domain.ArtifactID{a.ID, b.ID}
 		requestIDs := []domain.ArtifactID{root.InputArtifactIDs[0], a.ID, b.ID}
 		switch mutation {
-		case 0: // valid control
-		case 1: // orphaned same-run artifact
+		case 0:
+		case 1:
 			requestIDs = append(requestIDs, orphan.ID)
-		case 2: // terminal output omitted
+		case 2:
 			requestIDs = requestIDs[:2]
-		case 3: // terminal outputs reordered
+		case 3:
 			requestIDs[1], requestIDs[2] = requestIDs[2], requestIDs[1]
-		case 4: // terminal-named artifact has a foreign producer
+		case 4:
 		}
 		terminalBody, err := encodeSpecificationTerminal(specificationTerminal{
 			InvocationID: producer, Iteration: 1, Status: exec.StatusCompleted,
@@ -4216,11 +4122,6 @@ func FuzzSpecificationTransitionChain(fuzz *testing.F) {
 	})
 }
 
-// TestEncodeSpecificationRequestRejectsOversizedPayload guards #685 (Codex
-// round 7): the encoder enforces the decoder's aggregate byte limit, so an
-// oversized but otherwise-valid request fails fast at submission instead of
-// persisting a durable row that dispatch can never decode and that halts
-// reconciliation for every run.
 func TestEncodeSpecificationRequestRejectsOversizedPayload(t *testing.T) {
 	t.Parallel()
 	inputs := make([]domain.ArtifactID, 30000)
@@ -4249,11 +4150,6 @@ func TestEncodeSpecificationRequestRejectsOversizedPayload(t *testing.T) {
 	}
 }
 
-// TestLoadSpecificationBindingRejectsOversizedIteration guards #685 (Codex
-// round 8): the dispatch reconstruction bounds the decoded iteration by the
-// resolved policy maximum before using it as an allocation capacity and loop
-// count, so a canonical but retargeted request with a huge iteration fails
-// closed instead of forcing an unbounded allocation.
 func TestLoadSpecificationBindingRejectsOversizedIteration(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 4)
@@ -4344,8 +4240,6 @@ func (f specificationFixture) run(id domain.RunID) (domain.Run, error) {
 	return run, err
 }
 
-// specWithSource builds an otherwise-valid specification spec carrying the given
-// typed source, so a test isolates the SubmitSpecificationRun source guard.
 func (f specificationFixture) specWithSource(source domain.SpecificationSource) SpecificationRunSpec {
 	return SpecificationRunSpec{
 		SpecificationRunID: "specification-run", ImplementationRunID: "implementation-run",
@@ -4391,10 +4285,6 @@ func TestSubmitSpecificationRunSourceGuard(t *testing.T) {
 	})
 
 	t.Run("issue_subject adopts a reserved run, failing closed without one", func(t *testing.T) {
-		// The issue-subject arm (#659) adopts the reserved specification run the
-		// label-intake admission persists; the fixture never reserves one, so the
-		// arm fails closed rather than fabricating a run. The full happy path is
-		// covered in specification_issue_subject_test.go.
 		f := newSpecificationFixture(t, true, 4)
 		spec := f.specWithSource(domain.SpecificationSource{
 			Kind: domain.SpecificationSourceIssueSubject,
@@ -4409,9 +4299,6 @@ func TestSubmitSpecificationRunSourceGuard(t *testing.T) {
 	})
 }
 
-// TestSpecificationFailureRecordsDriverCause covers the specification lane's
-// half of issue #899: a failed specifier result's cause reaches the recorded
-// execution outcome.
 func TestSpecificationFailureRecordsDriverCause(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)
@@ -4449,9 +4336,6 @@ func TestSpecificationFailureRecordsDriverCause(t *testing.T) {
 	}
 }
 
-// submitClientTasks submits each text as its own client task on one store,
-// with project-1 registered as freeasinbird/freeside (repository 42), and
-// returns each submission's specification run.
 func submitClientTasks(t *testing.T, texts ...string) (*store.Store, *signet.BlobStore, []domain.Run) {
 	t.Helper()
 	root := t.TempDir()
@@ -4479,7 +4363,6 @@ func submitClientTasks(t *testing.T, texts ...string) (*store.Store, *signet.Blo
 			return err
 		}
 		for i, text := range texts {
-			// The submission door stores the source before submitting it.
 			digest := domain.Digest(contentaddr.Sum([]byte(text)))
 			if _, err := blobs.Put(digest, strings.NewReader(text)); err != nil {
 				return err
@@ -4518,9 +4401,6 @@ func taskForRun(t *testing.T, st *store.Store, run domain.Run) domain.Task {
 	return task
 }
 
-// Submission records the issue only for a text that is exactly one canonical
-// issue URL in the project's managed repository, under the project's own
-// repository name and ID.
 func TestSubmissionRecordsSubmittedIssue(t *testing.T) {
 	t.Parallel()
 	want := &domain.IssueSubjectRef{Repo: "freeasinbird/freeside", RepositoryID: 42, IssueNumber: 7}

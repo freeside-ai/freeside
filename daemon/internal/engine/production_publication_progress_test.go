@@ -22,10 +22,6 @@ func TestProductionPublicationProgressEnum(t *testing.T) {
 	}
 }
 
-// TestProductionPublicationProgressOf pins all eight fact combinations. The
-// overlapping rows pin the first-match order: a ready item without a
-// checkpoint is refused before anything else, no checkpoint ignores the
-// intent (it isn't read then), and a ready item wins over a finalized intent.
 func TestProductionPublicationProgressOf(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

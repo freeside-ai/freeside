@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// TestPlanProblemCodeTokens pins the complete PlanProblemCode list, its
-// validity predicate, and that every registered code has a non-empty fixed
-// description. A new code must be registered and pinned here deliberately.
 func TestPlanProblemCodeTokens(t *testing.T) {
 	t.Parallel()
 	wantCodes := map[PlanProblemCode]string{ //nolint:gosec // G101: pinned PlanProblemCode names, not credentials
@@ -96,7 +93,6 @@ func TestPlanProblemCodeTokens(t *testing.T) {
 	if PlanProblemCode("").valid() || PlanProblemCode("bogus").valid() {
 		t.Error("zero or bogus PlanProblemCode reported valid")
 	}
-	// Pin 1:1 coverage with commitMessageFindingKind and FindingKind.
 	for _, mk := range allCommitMessageFindingKinds {
 		if got := planProblemCodeForMessage(mk); !got.valid() || string(got) != string(mk) {
 			t.Errorf("planProblemCodeForMessage(%q) = %q, want valid matching token", mk, got)
@@ -112,10 +108,6 @@ func TestPlanProblemCodeTokens(t *testing.T) {
 	}
 }
 
-// TestCheckCommitPlanParityWithImport runs each fixture through both Import
-// (under plan_preferred) and CheckCommitPlan and asserts the same accept/reject
-// decision plus the expected problem code, group number, path, and absence of
-// secret/file content in the check output.
 func TestCheckCommitPlanParityWithImport(t *testing.T) {
 	t.Parallel()
 	secretToken := "ghp_" + strings.Repeat("A", 36)
@@ -317,9 +309,6 @@ func TestCheckCommitPlanParityWithImport(t *testing.T) {
 			importOpts.Policy.CommitPlan = domain.CommitPlanPlanPreferred
 			importOpts.ImportRef = "refs/freeside/imports/parity-test"
 			importRes, importErr := Import(t.Context(), handoff, importClone, importOpts)
-			// Under publish-strict defaults, Import accepts a plan cleanly only
-			// when it built a commit with no commit-plan fallback notice and no
-			// publish-blocking (non-advisory) findings.
 			importAccepted := importErr == nil &&
 				importRes.CommitSHA != "" &&
 				importRes.CommitPlanNotice == nil &&
@@ -369,9 +358,6 @@ func TestCheckCommitPlanParityWithImport(t *testing.T) {
 	}
 }
 
-// TestCheckCommitPlanUncoveredPathCap verifies that an exact-cover failure
-// reports every uncovered path up to MaxReportedUncoveredPaths plus one
-// omission note when more paths remain uncovered.
 func TestCheckCommitPlanUncoveredPathCap(t *testing.T) {
 	t.Parallel()
 	total := MaxReportedUncoveredPaths + 5
@@ -414,14 +400,10 @@ func TestCheckCommitPlanUncoveredPathCap(t *testing.T) {
 	}
 }
 
-// TestCheckCommitPlanAllowsHeadPastBaseAndRefusesIntakeErrors verifies that
-// CheckCommitPlan works after the writer commits past BaseSHA and maps
-// non-plan intake errors to PlanProblemHandoffRefused.
 func TestCheckCommitPlanAllowsHeadPastBaseAndRefusesIntakeErrors(t *testing.T) {
 	t.Parallel()
 	repo, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
 	clone := cloneAtBase(t, repo)
-	// Writer commits a change locally so HEAD != base.
 	if err := os.WriteFile(filepath.Join(clone, "a.txt"), []byte("new\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +422,6 @@ func TestCheckCommitPlanAllowsHeadPastBaseAndRefusesIntakeErrors(t *testing.T) {
 		t.Fatalf("CheckCommitPlan after local commit = %+v, %v; want honored", res, err)
 	}
 
-	// Non-plan intake refusal (orphan entry in handoff) becomes handoff_refused.
 	if err := os.WriteFile(filepath.Join(handoff, "stray.txt"), []byte("orphan"), 0o600); err != nil {
 		t.Fatal(err)
 	}

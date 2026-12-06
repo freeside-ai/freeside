@@ -23,8 +23,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// writeEvidenceBlob stages one released evidence blob the way the exporter
-// lays them out under the handoff directory.
 func writeEvidenceBlob(t *testing.T, dir string, body []byte) domain.Digest {
 	t.Helper()
 	sum := sha256.Sum256(body)
@@ -62,12 +60,6 @@ func TestTruncateFailureSummaryPreservesUTF8WithinTheByteCap(t *testing.T) {
 	}
 }
 
-// TestEvidenceIsPersistedBeforeTheExportIsRemoved is the regression for a
-// result that named artifacts nothing could resolve: released evidence lives
-// only under the gate's export directory, which the driver deletes, so the
-// bytes must reach durable storage before the result names them. The agent
-// transcript rides this same channel, so losing it loses the run's audit
-// trail.
 func TestEvidenceIsPersistedBeforeTheExportIsRemoved(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -105,7 +97,6 @@ func TestEvidenceIsPersistedBeforeTheExportIsRemoved(t *testing.T) {
 		t.Fatalf("stored bytes = %q, want the released transcript", stored)
 	}
 
-	// Every digest the result names must now survive the export directory.
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatalf("remove export dir: %v", err)
 	}
@@ -144,7 +135,6 @@ func TestUsageExtractorReceivesAuthenticatedEvidence(t *testing.T) {
 	}
 }
 
-// testClaudeUsage is a valid writer capture a test provider hands back.
 func testClaudeUsage() *exec.ClaudeUsageCapture {
 	resets := time.Date(2026, 11, 6, 3, 0, 0, 0, time.UTC)
 	return &exec.ClaudeUsageCapture{
@@ -154,9 +144,6 @@ func testClaudeUsage() *exec.ClaudeUsageCapture {
 	}
 }
 
-// TestStoredIntentKeepsTheClaudeUsage pins that a committed result survives
-// the driver's private intent file with and without a capture, and that a
-// stored capture is still validated when the record is decoded.
 func TestStoredIntentKeepsTheClaudeUsage(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -221,13 +208,6 @@ func TestUsageExtractorFailureDoesNotFailTheStage(t *testing.T) {
 	}
 }
 
-// TestCompletedExportHandsItsUsageToTheRecorder is the #2212 and #2716
-// regression: an unattended export is never collected, so the recorder must
-// receive the extracted usage and the Claude usage capture with the export.
-// The usage is observed at the pinned export stamp, so replaying the
-// import-and-record crash window with a later clock hands over the identical
-// replay and converges on the stored record. The durable replay carries
-// neither: both are recording-path data.
 func TestCompletedExportHandsItsUsageToTheRecorder(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -275,8 +255,6 @@ func TestCompletedExportHandsItsUsageToTheRecorder(t *testing.T) {
 	var result exec.StageResult
 	for attempt := range 2 {
 		if attempt > 0 {
-			// The first attempt consumed the released directory; restore it
-			// as a crash before the result commit would have left it.
 			if err := os.CopyFS(released.Dir, os.DirFS(backup)); err != nil {
 				t.Fatal(err)
 			}
@@ -312,9 +290,6 @@ func TestCompletedExportHandsItsUsageToTheRecorder(t *testing.T) {
 	}
 }
 
-// TestExportWithoutUsageIsLogged pins that every way an export yields no
-// usage leaves a warning naming the invocation, since the run's billable cost
-// is then incomplete.
 func TestExportWithoutUsageIsLogged(t *testing.T) {
 	t.Parallel()
 	in := intent{InvocationID: testInvoke, RunID: testRunIDFor(testInvoke)}
@@ -340,9 +315,6 @@ func TestExportWithoutUsageIsLogged(t *testing.T) {
 	}
 }
 
-// TestEvidenceBlobMissingFromTheExportFailsTheStage: a named entry whose
-// blob is absent must fail rather than yield a result naming content nothing
-// can resolve.
 func TestEvidenceBlobMissingFromTheExportFailsTheStage(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -415,9 +387,6 @@ func TestProductionReplayBytesOutliveTheReleasedDirectory(t *testing.T) {
 	}
 }
 
-// TestPersistRepositoryBlobsSkipsWithheldBlobs: a blob the export withheld
-// (an ignored build artifact past the caps, #3427) has no file in the
-// released directory, so persistence skips it instead of wedging the import.
 func TestPersistRepositoryBlobsSkipsWithheldBlobs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -571,10 +540,6 @@ func TestRecoveryRefusesSamePrefixExportNotIssuedByTheWard(t *testing.T) {
 	}
 }
 
-// TestPartitionFindingsByProfile pins the dispatch: under the default
-// publish-strict profile every finding is fatal, so a completed candidate can
-// carry none; under the specification profile the workspace-debris classes are
-// tolerated while a secret stays fatal.
 func TestPartitionFindingsByProfile(t *testing.T) {
 	t.Parallel()
 	findings := []importer.Finding{
@@ -582,8 +547,6 @@ func TestPartitionFindingsByProfile(t *testing.T) {
 		{Kind: importer.FindingSizeViolation, Path: "dist/big.bin"},
 		{Kind: importer.FindingSecret, Path: "config.yaml"},
 	}
-	// A nil profile is the default publish-strict behavior: every finding
-	// fatal except an advisory one (plan §5.8, revision 42).
 	fatalStrict, tolStrict := partitionFindings(findings, nil, "")
 	if len(fatalStrict) != 3 || len(tolStrict) != 0 {
 		t.Fatalf("publish-strict partition = %d fatal, %d tolerated; want 3, 0",
@@ -783,9 +746,6 @@ func TestReleasedExportBoundaryRejectsTamperedFields(t *testing.T) {
 	}
 }
 
-// rejectionIntent is the minimal intent validateImportFindings needs: the
-// invocation, the admission id it records the rejection under, and the pinned
-// instant that makes a replay converge.
 func rejectionIntent() intent {
 	return intent{InvocationID: testInvoke, Spec: testStartSpec(), RecordedAt: fixedNow}
 }
@@ -795,9 +755,6 @@ func specProfile() *importer.FindingProfile {
 	return &p
 }
 
-// TestSpecificationProfileToleratesWorkspaceDebris is the acceptance case: an
-// specification import whose only findings are ignored-file debris, with a valid
-// candidate commit, concludes successfully and records no rejection.
 func TestSpecificationProfileToleratesWorkspaceDebris(t *testing.T) {
 	t.Parallel()
 	exports := newStubExports()
@@ -818,10 +775,6 @@ func TestSpecificationProfileToleratesWorkspaceDebris(t *testing.T) {
 	}
 }
 
-// TestValidateImportFindingsRejectsWithoutWriting proves the reframe: a fatal
-// finding returns a definitive rejection carrying the diagnostic sample and a
-// count-only summary, and persists nothing — the ExportRejection lands later,
-// beside the committed outcome, so this boundary cannot fail on a store write.
 func TestValidateImportFindingsRejectsWithoutWriting(t *testing.T) {
 	t.Parallel()
 	exports := newStubExports()
@@ -837,35 +790,25 @@ func TestValidateImportFindingsRejectsWithoutWriting(t *testing.T) {
 	if !errors.Is(err, errDefinitiveExportRejection) {
 		t.Fatalf("secret under specification = %v, want definitive rejection", err)
 	}
-	// The summary flows to the client-visible AttentionItem.Reason, so it is
-	// count-only: per-finding paths never reach the synced surface.
 	if strings.Contains(err.Error(), "config.yaml") {
 		t.Fatalf("rejection summary %q leaked a finding path onto the synced surface", err.Error())
 	}
-	// One fatal secret and one tolerated debris finding: the summary must name
-	// the fatal count, not label the debris publish-blocking.
 	if !strings.Contains(err.Error(), "1 publish-blocking of 2 findings") {
 		t.Fatalf("rejection summary %q must report 1 blocking of 2 reported", err.Error())
 	}
-	// Nothing is persisted here — the write is deferred to the commit path.
 	if _, found, _ := exports.LookupExportRejection(context.Background(), testInvoke); found {
 		t.Fatal("validateImportFindings wrote the rejection before the outcome committed")
 	}
-	// The typed error carries the sample for that later write.
 	var rej *definitiveRejection
 	if !errors.As(err, &rej) {
 		t.Fatal("rejection does not carry the diagnostic sample")
 	}
-	// Fatal-first ordering (C2): the secret leads the carried sample.
 	if rej.total != 2 || len(rej.findings) != 2 || rej.findings[0].Path != "config.yaml" {
 		t.Fatalf("carried rejection total=%d findings=%+v, want total 2 with the secret first",
 			rej.total, rej.findings)
 	}
 }
 
-// TestRecordRejectionDetailPersistsSample proves the deferred, best-effort
-// write records the sample and true total, retrievable after the released
-// directory is cleaned.
 func TestRecordRejectionDetailPersistsSample(t *testing.T) {
 	t.Parallel()
 	exports := newStubExports()
@@ -888,24 +831,18 @@ func TestRecordRejectionDetailPersistsSample(t *testing.T) {
 	}
 }
 
-// TestRecordRejectionDetailIsBestEffort proves a store failure on the
-// diagnostic write is swallowed, never propagated: it cannot fail the terminal
-// the outcome already recorded.
 func TestRecordRejectionDetailIsBestEffort(t *testing.T) {
 	t.Parallel()
 	exports := newStubExports()
 	exports.rejectErr = errors.New("rejection store unavailable")
 	d := newTestDriver(t, &stubGate{}, exports)
 	rej := newDefinitiveRejection([]importer.Finding{{Kind: importer.FindingSecret, Path: "config.yaml"}}, nil)
-	d.recordRejectionDetail(context.Background(), rejectionIntent(), rej) // must not panic or block
+	d.recordRejectionDetail(context.Background(), rejectionIntent(), rej)
 	if _, found, _ := exports.LookupExportRejection(context.Background(), testInvoke); found {
 		t.Fatal("a failed best-effort write must persist nothing")
 	}
 }
 
-// TestPublishStrictRejectsAnyFinding pins the default profile: every finding is
-// fatal, so a candidate carrying even ignored-file debris is definitively
-// rejected, exactly as before the profile existed.
 func TestPublishStrictRejectsAnyFinding(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -918,10 +855,6 @@ func TestPublishStrictRejectsAnyFinding(t *testing.T) {
 	}
 }
 
-// TestPublishStrictToleratesAdvisoryFinding: a reviewer-instruction edit is
-// the one finding the default profile carries into publication instead of
-// rejecting the export (plan §5.8, revision 42); a fatal sibling still
-// rejects.
 func TestPublishStrictToleratesAdvisoryFinding(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -937,11 +870,6 @@ func TestPublishStrictToleratesAdvisoryFinding(t *testing.T) {
 	}
 }
 
-// TestAdvisoryStanceToleratesAutomationControlFinding: under the advisory
-// automation-change stance (plan §5.5) the export stage tolerates a workflow
-// edit as it does a reviewer-instruction edit; under block, and the zero
-// stance, it rejects it; the specification profile keeps it fatal under
-// every stance.
 func TestAdvisoryStanceToleratesAutomationControlFinding(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -968,10 +896,6 @@ func TestAdvisoryStanceToleratesAutomationControlFinding(t *testing.T) {
 	}
 }
 
-// TestCommitRejectionWritesDetailThenOutcome proves the terminal-commit path
-// records the diagnostic rejection and then the authoritative failed outcome
-// (count-only summary), so a card raised as soon as the outcome lands
-// already finds the findings (#3440).
 func TestCommitRejectionWritesDetailThenOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1020,9 +944,6 @@ func TestCommitRejectionWritesDetailThenOutcome(t *testing.T) {
 	}
 }
 
-// TestCommitRejectionOutcomeSurvivesDetailFailure proves the terminal is
-// committed even when the best-effort diagnostic write fails: the outcome is
-// the authority, the detail is expendable.
 func TestCommitRejectionOutcomeSurvivesDetailFailure(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1048,12 +969,6 @@ func TestCommitRejectionOutcomeSurvivesDetailFailure(t *testing.T) {
 	}
 }
 
-// TestCommitRejectionDetailSurvivesCanceledRunContext covers the shutdown race:
-// Close/Cancel cancels the run context, runPipeline still commits a canceled
-// outcome, and the diagnostic detail must still be recorded. A real store
-// begins its write under the caller's context, so passing the canceled run
-// context would drop the record on every shutdown; commitRejection writes it on
-// a context detached from that cancellation.
 func TestCommitRejectionDetailSurvivesCanceledRunContext(t *testing.T) {
 	t.Parallel()
 	exports := newStubExports()
@@ -1065,7 +980,7 @@ func TestCommitRejectionDetailSurvivesCanceledRunContext(t *testing.T) {
 		ObservedBaseSHA: testBase.BaseSHA,
 	})
 	runCtx, cancel := context.WithCancel(context.Background())
-	cancel() // the run context is already canceled (daemon shutdown)
+	cancel()
 	rej := newDefinitiveRejection([]importer.Finding{{Kind: importer.FindingSecret, Path: "config.yaml"}}, nil)
 
 	if err := d.commitRejection(runCtx, d.logger, in, exec.StatusCanceled, rej, nil, nil); err != nil {
@@ -1080,11 +995,6 @@ func TestCommitRejectionDetailSurvivesCanceledRunContext(t *testing.T) {
 	}
 }
 
-// TestRecoverExportedAdoptsWrittenFailedOutcome is the reframe's recovery
-// contract: a failed outcome written before its phase commit (a definitive
-// rejection commits one) is adopted on recovery, not resynthesized, so a second
-// Reconcile converges instead of conflicting. Under the reframe a rejection
-// never exists without its outcome, so recovery consults only the outcome.
 func TestRecoverExportedAdoptsWrittenFailedOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1111,14 +1021,9 @@ func TestRecoverExportedAdoptsWrittenFailedOutcome(t *testing.T) {
 	if got := exports.outcomes[testInvoke].Status; got != domain.ExecutionOutcomeFailed {
 		t.Fatalf("recovered outcome = %q, want failed (adopted)", got)
 	}
-	// Idempotent: a second pass converges on the same write-once outcome.
 	reconcileClean(t, ctx, d)
 }
 
-// TestRecoverExportedHonorsCanceledOutcome covers the shutdown race: a canceled
-// outcome written before its phase commit is adopted as canceled, not
-// resynthesized as failed, or recordOrConvergeOutcome conflicts and the intent
-// retries forever.
 func TestRecoverExportedHonorsCanceledOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1146,11 +1051,6 @@ func TestRecoverExportedHonorsCanceledOutcome(t *testing.T) {
 	}
 }
 
-// TestNewDefinitiveRejectionPrioritizesFatalAndBounds proves two things: an
-// adversarial flood of tolerated debris cannot bloat the permanent row (the
-// sample is capped at maxPersistedRejectionFindings, with the true total kept
-// separately), and the one fatal cause is never crowded out of that capped
-// sample by the debris — it leads (C2).
 func TestNewDefinitiveRejectionPrioritizesFatalAndBounds(t *testing.T) {
 	t.Parallel()
 	tolerated := make([]importer.Finding, maxPersistedRejectionFindings+50)
@@ -1186,10 +1086,6 @@ func TestPersistsRepositoryChannel(t *testing.T) {
 	}
 }
 
-// TestSpecificationSkipsRepositoryBlobPersistence proves the security fix: under
-// the specification profile the repo-channel blobs (which may hold unscanned
-// tolerated content) never enter the durable CAS, while the manifest bytes
-// still do. Under a publishing profile the same blobs are persisted for replay.
 func TestSpecificationSkipsRepositoryBlobPersistence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1236,7 +1132,6 @@ func TestSpecificationSkipsRepositoryBlobPersistence(t *testing.T) {
 		return d, artifacts, exportOutcome{dir: dir, manifest: manifest}
 	}
 
-	// Specification: repo blob skipped, manifest still stored.
 	d, artifacts, out := setup()
 	if _, _, err := d.persistReleasedMaterial(ctx, intent{InvocationID: testInvoke}, out, record, nil, false); err != nil {
 		t.Fatalf("persistReleasedMaterial(skip): %v", err)
@@ -1248,7 +1143,6 @@ func TestSpecificationSkipsRepositoryBlobPersistence(t *testing.T) {
 		t.Fatal("manifest bytes were not persisted")
 	}
 
-	// Publishing profile: repo blob persisted for replay.
 	d, artifacts, out = setup()
 	if _, _, err := d.persistReleasedMaterial(ctx, intent{InvocationID: testInvoke}, out, record, nil, true); err != nil {
 		t.Fatalf("persistReleasedMaterial(persist): %v", err)

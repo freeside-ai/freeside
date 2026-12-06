@@ -33,10 +33,6 @@ func commentProposal(t *testing.T, input domain.IssueCommentInput) domain.Effect
 	return p
 }
 
-// TestIssueCommentGoldenAndRoundTrip pins the comment proposal's encoding. The
-// fixture is built by the validating constructor, so it doubles as a
-// validation-positive case; the issue number and source come from the search
-// record, never from the caller.
 func TestIssueCommentGoldenAndRoundTrip(t *testing.T) {
 	input := commentInput(t)
 	proposal := commentProposal(t, input)
@@ -110,9 +106,6 @@ func TestIssueCommentConstructorRejects(t *testing.T) {
 	}
 }
 
-// TestGateIssueCommentRejectsTamper is the target gate's tamper case: a
-// proposal whose issue number is not the record's duplicate, a record that is
-// not the one the source names, and a record that answered "new" are refused.
 func TestGateIssueCommentRejectsTamper(t *testing.T) {
 	search := duplicateSearchFixture(t, "candidate-1")
 	proposal := commentProposal(t, commentInput(t))
@@ -130,8 +123,6 @@ func TestGateIssueCommentRejectsTamper(t *testing.T) {
 	if err := domain.GateIssueComment(proposal, commentRepository(), duplicateSearchFixture(t, "")); !errors.Is(err, domain.ErrIssueCommentSourceMismatch) {
 		t.Fatalf("new record with another digest = %v", err)
 	}
-	// A "new" record the source does name: the source digest is rewritten to
-	// match, so only the answer refuses it.
 	fresh := duplicateSearchFixture(t, "")
 	newSource := proposal
 	newComment := *proposal.CommentProposal
@@ -145,7 +136,6 @@ func TestGateIssueCommentRejectsTamper(t *testing.T) {
 	if err := domain.GateIssueComment(proposal, other, search); !errors.Is(err, domain.ErrIssueCommentTargetMismatch) {
 		t.Fatalf("another repository = %v", err)
 	}
-	// The repository id decides (#1537): a rename keeps the comment's target.
 	renamed := commentRepository()
 	renamed.Repo = "acme/renamed"
 	if err := domain.GateIssueComment(proposal, renamed, search); err != nil {
@@ -176,8 +166,6 @@ func TestIssueCommentRejectsMixedKindArms(t *testing.T) {
 	}
 }
 
-// TestEffectGateOn: an absent gate is off, a bool reads as itself, and a
-// value that does not parse turns the gate on.
 func TestEffectGateOn(t *testing.T) {
 	t.Parallel()
 	provenance := domain.KeyProvenance{
@@ -211,7 +199,6 @@ func TestEffectGateOn(t *testing.T) {
 			if got := domain.EffectGateOn(policy, domain.WorkflowGateIssueComment); got != tc.want {
 				t.Fatalf("EffectGateOn(%s) = %v, want %v", tc.name, got, tc.want)
 			}
-			// Another gate's key never answers for this one.
 			if domain.EffectGateOn(policy, domain.WorkflowGateFollowUpFiling) {
 				t.Fatal("the follow-up filing gate read the issue comment gate's key")
 			}

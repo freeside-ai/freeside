@@ -10,11 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestReadRunObservationTagsAMissingStatusRecord pins that a status milestone
-// whose export or outcome row is missing fails ReadRunObservation as an
-// integrity fault, the same as one its record contradicts. The store reports
-// the missing row as ErrNotFound, not a parent-key mismatch, so the read has
-// to tag it itself for readers outside signet to classify it.
 func TestReadRunObservationTagsAMissingStatusRecord(t *testing.T) {
 	t.Parallel()
 	for name, milestone := range map[string]domain.RunMilestone{

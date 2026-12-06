@@ -17,9 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// rerunBoundary stands in for the token source and GitHub: it answers the
-// run read with run and the rerun with postStatus and postBody, and records
-// each request.
 type rerunBoundary struct {
 	tokenErr   error
 	run        string
@@ -53,8 +50,6 @@ func runJSON(head string, attempt int, status string) string {
 	return fmt.Sprintf(`{"id":7,"head_sha":%q,"run_attempt":%d,"status":%q}`, head, attempt, status)
 }
 
-// newRerunHarness seeds a ready item, enqueues the intent to rerun attempt 1
-// of run 7 on head, and wires a rerunner to b.
 func newRerunHarness(t *testing.T, b *rerunBoundary, head string) (replyBindingFixture, *CheckRerunner, string) {
 	t.Helper()
 	f := seedReplyBinding(t, "feat/test-reruns", strings.Repeat("1", 40), strings.Repeat("a", 40))
@@ -90,8 +85,6 @@ func rerunDispatched(t *testing.T, f replyBindingFixture, key string) bool {
 	return entry.Dispatched()
 }
 
-// TestCheckRerunSendsOnce: a completed failed attempt is rerun with one POST
-// to its run's rerun-failed-jobs, and the intent completes.
 func TestCheckRerunSendsOnce(t *testing.T) {
 	t.Parallel()
 	b := &rerunBoundary{postStatus: http.StatusCreated}
@@ -115,9 +108,6 @@ func TestCheckRerunSendsOnce(t *testing.T) {
 	}
 }
 
-// TestCheckRerunCompletesWithoutSending: an intent whose rerun already
-// happened (a crash after the POST), whose run is already running again, or
-// whose item left the head completes without a POST.
 func TestCheckRerunCompletesWithoutSending(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("a", 40)
@@ -148,8 +138,6 @@ func TestCheckRerunCompletesWithoutSending(t *testing.T) {
 	}
 }
 
-// TestCheckRerunTreatsAlreadyRunningAsDone: GitHub's refusal to rerun a run
-// that is already running is the state the call asks for.
 func TestCheckRerunTreatsAlreadyRunningAsDone(t *testing.T) {
 	t.Parallel()
 	b := &rerunBoundary{postStatus: http.StatusForbidden, postBody: `{"message":"This workflow is already running"}`}
@@ -163,10 +151,6 @@ func TestCheckRerunTreatsAlreadyRunningAsDone(t *testing.T) {
 	}
 }
 
-// TestCheckRerunRefusalLeavesIntentPending: a refused mint (an installation
-// that has not accepted actions: write) or a refused rerun sends nothing it
-// can count and keeps the intent for the next pass, and the error that
-// crosses the boundary is fixed text.
 func TestCheckRerunRefusalLeavesIntentPending(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -191,8 +175,6 @@ func TestCheckRerunRefusalLeavesIntentPending(t *testing.T) {
 	}
 }
 
-// TestCheckRerunRefusesForeignRun: a run read that names another run or head
-// is an error, never a reason to send or to complete.
 func TestCheckRerunRefusesForeignRun(t *testing.T) {
 	t.Parallel()
 	b := &rerunBoundary{run: runJSON(strings.Repeat("c", 40), 1, "completed"), postStatus: http.StatusCreated}

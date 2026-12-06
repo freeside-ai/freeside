@@ -33,8 +33,6 @@ func TestParsePolicy(t *testing.T) {
 		t.Fatalf("policy = %+v", got)
 	}
 
-	// Policies resolved before the blocked attention type was retired still
-	// carry its waiting threshold, and a stored one must keep parsing.
 	withRetired, err := domain.NewResolvedPolicy("run-spec", append(keys,
 		policyKey("waiting.spec_approval_attention_after", "4h")))
 	if err != nil {
@@ -83,9 +81,6 @@ func TestParsePolicyRejectsResearchResourceOverflow(t *testing.T) {
 	}
 }
 
-// TestParsePolicyNamesAMissingRequiredKey pins #4004: a real template whose
-// policy left out these two keys reached the submit parser only after the
-// operator's checkpoint, so the refusal must name the key it lacks.
 func TestParsePolicyNamesAMissingRequiredKey(t *testing.T) {
 	base := []domain.PolicyKey{
 		policyKey(specify.PolicySpecApproval, "true"),

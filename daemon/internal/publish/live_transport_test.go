@@ -19,9 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// liveGit runs plain git for live-test fixture work (resolving the
-// public base tip, authoring the throwaway candidate commit); the
-// hardened transport under test never builds fixtures for itself.
 func liveGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	base := []string{
@@ -41,13 +38,6 @@ func liveGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// TestLiveTransportFetchPush is issue #277 acceptance 8 against the
-// real GitHub: materialize a checkout of the live repo at its current
-// base tip, author an empty daemon commit on it, push it to a per-run
-// nonce branch, prove the re-push converges with no new remote
-// effect, and clean the ref up. The base tip is resolved with an
-// unauthenticated ls-remote, so the live repo must be public (the
-// designated live fixture, freeasinbird/gh-imgup, is).
 func TestLiveTransportFetchPush(t *testing.T) {
 	t.Parallel()
 	m, repo, _ := newLiveMinter(t)
@@ -72,9 +62,6 @@ func TestLiveTransportFetchPush(t *testing.T) {
 	if err != nil {
 		t.Fatalf("live FetchBase: %v", err)
 	}
-	// The canonical-identity stamp against the real trusted binding: the
-	// checkout carries the live repository's numeric ID in the exact
-	// canonical form the re-gates (and ward's seeding gate) parse back.
 	if co.RepositoryID() <= 0 {
 		t.Fatalf("live checkout repository id = %d", co.RepositoryID())
 	}
@@ -86,10 +73,6 @@ func TestLiveTransportFetchPush(t *testing.T) {
 		t.Errorf("live repository id stamp = %q, want %q", stamp, want)
 	}
 
-	// An explicit per-run nonce in the commit message makes the head
-	// SHA (and therefore the derived branch) unique even when two runs
-	// author from the same base within one second, so concurrent runs'
-	// deferred cleanups can never race on a shared branch.
 	nonce := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 	tree := liveGit(t, co.Dir(), "rev-parse", co.BaseSHA()+"^{tree}")
 	head := liveGit(t, co.Dir(), "commit-tree", tree, "-p", co.BaseSHA(), "-m", "freeside live transport check "+nonce+" (no content change)")
@@ -104,8 +87,6 @@ func TestLiveTransportFetchPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	branch := id.BranchName()
-	// This test drives the transport directly rather than through a
-	// Publisher, so it stands in for the one production mint site.
 	gated := publish.GateHeadForTest(t, tr, in)
 
 	client := &http.Client{Timeout: 30 * time.Second}
@@ -115,14 +96,8 @@ func TestLiveTransportFetchPush(t *testing.T) {
 		t.Fatalf("live PushHead: %v", err)
 	}
 	if !res.Created {
-		// Terminating, not t.Error: Created=false means the branch was
-		// already there, so this run does not own it and must not fall
-		// through to arm the deletion below.
 		t.Fatal("first live push reported Created=false; this run did not create the branch")
 	}
-	// Cleanup is armed only once this run has actually created the
-	// branch, and deletes only a ref still at the head this run
-	// pushed: a live test must never remove a ref it did not create.
 	defer cleanupLiveBranch(t, client, "https://api.github.com", ts, repo, branch, head)
 	again, err := tr.PushHead(ctx, co, gated)
 	if err != nil {
@@ -137,12 +112,6 @@ func TestLiveTransportFetchPush(t *testing.T) {
 	}
 }
 
-// cleanupLiveBranch deletes the nonce branch the live transport test
-// created, and only while it still points at wantHead. Deleting by
-// name alone would remove a foreign branch that happened to occupy
-// the derived name; the read-then-delete narrows that to the window
-// between the two calls, which no other actor has reason to enter for
-// a per-run nonce ref.
 func cleanupLiveBranch(t *testing.T, client *http.Client, baseURL string, ts publish.TokenSource, repo, branch, wantHead string) {
 	t.Helper()
 	tok, err := ts.Token(context.Background(), repo)

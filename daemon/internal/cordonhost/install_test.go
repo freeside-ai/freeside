@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// fakeInstall says what the check would find: every path root-owned and
-// unwritable unless named otherwise, links resolved by resolved.
 type fakeInstall struct {
 	euid     int
 	owners   map[string]int
@@ -37,8 +35,6 @@ var goodInstall = Install{
 	ProtectedRoots: []string{"/Users/run/Library/Application Support/Freeside"},
 }
 
-// TestCheckInstallRefusesAnInstallTheAccountCouldChange shows each refusal
-// names the path that caused it.
 func TestCheckInstallRefusesAnInstallTheAccountCouldChange(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -83,8 +79,6 @@ func TestCheckInstallRefusesAnInstallTheAccountCouldChange(t *testing.T) {
 	}
 }
 
-// TestCheckInstallReadsTheRealHost runs the real check: system files pass,
-// and a file the account wrote is refused by its path.
 func TestCheckInstallReadsTheRealHost(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {

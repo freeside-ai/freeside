@@ -52,9 +52,6 @@ func TestAdjudicateFindingsCommandIDStaysWithinArtifactBudget(t *testing.T) {
 	}
 }
 
-// TestReviewDisputeDecisionCountsOnlyListedFindings pins the omission rule:
-// every listed row without a settled route is answered, a settled row may be
-// left out or overridden, and only listed rows with offered routes count.
 func TestReviewDisputeDecisionCountsOnlyListedFindings(t *testing.T) {
 	t.Parallel()
 	settledRemediate := domain.RouteRemediate
@@ -79,8 +76,6 @@ func TestReviewDisputeDecisionCountsOnlyListedFindings(t *testing.T) {
 		{`[{"finding_id":"first","route":"decline"},{"finding_id":"settled","route":"defer"}]`, ErrFindingRoutesIncomplete},
 		{`[{"finding_id":"first","route":"decline"}]`, ErrFindingRoutesIncomplete},
 		{`[{"finding_id":"first","route":"decline"},{"finding_id":"omitted","route":"decline"}]`, ErrFindingRouteNotOffered},
-		// A settled route is kept by leaving the row out, not by naming a
-		// route the row does not offer.
 		{`[{"finding_id":"first","route":"decline"},{"finding_id":"second","route":"decline"},{"finding_id":"settled","route":"remediate"}]`, ErrFindingRouteNotOffered},
 	} {
 		command, err := domain.NewCommand(domain.CommandInput{
@@ -96,9 +91,6 @@ func TestReviewDisputeDecisionCountsOnlyListedFindings(t *testing.T) {
 	}
 }
 
-// TestReviewDisputeDecisionRequiresReasonOnExternalReplies pins the reason
-// rule: a decline or defer of an external finding posts a reply, so it needs
-// the person's reason, and every other choice refuses one (#2352).
 func TestReviewDisputeDecisionRequiresReasonOnExternalReplies(t *testing.T) {
 	t.Parallel()
 	item := domain.AttentionItem{
@@ -133,12 +125,10 @@ func TestReviewDisputeDecisionRequiresReasonOnExternalReplies(t *testing.T) {
 		"invalid UTF-8":         {FindingRouteChoice{"external", domain.RouteDecline, "why \xff"}, internal, ErrFindingRouteReasonInvalid, ""},
 		"reason on remediate":   {FindingRouteChoice{"external", domain.RouteRemediate, "Fix it."}, internal, ErrFindingRouteReasonInvalid, ""},
 		"reason on an internal": {FindingRouteChoice{"external", domain.RouteDecline, "Out of scope."}, FindingRouteChoice{"internal", domain.RouteDecline, "Also out."}, ErrFindingRouteReasonInvalid, ""},
-		// The reply would refuse these for good after the decision, so the
-		// decision refuses them while the person can rewrite the reason.
-		"a mention":            {FindingRouteChoice{"external", domain.RouteDecline, "Agreed with @alice."}, internal, ErrFindingRouteReasonUnpublishable, ""},
-		"a slash command line": {FindingRouteChoice{"external", domain.RouteDefer, "Later.\n/close"}, internal, ErrFindingRouteReasonUnpublishable, ""},
-		"a line separator":     {FindingRouteChoice{"external", domain.RouteDecline, "One\u2028two"}, internal, ErrFindingRouteReasonUnpublishable, ""},
-		"a publisher marker":   {FindingRouteChoice{"external", domain.RouteDecline, "freeside: skip"}, internal, ErrFindingRouteReasonUnpublishable, ""},
+		"a mention":             {FindingRouteChoice{"external", domain.RouteDecline, "Agreed with @alice."}, internal, ErrFindingRouteReasonUnpublishable, ""},
+		"a slash command line":  {FindingRouteChoice{"external", domain.RouteDefer, "Later.\n/close"}, internal, ErrFindingRouteReasonUnpublishable, ""},
+		"a line separator":      {FindingRouteChoice{"external", domain.RouteDecline, "One\u2028two"}, internal, ErrFindingRouteReasonUnpublishable, ""},
+		"a publisher marker":    {FindingRouteChoice{"external", domain.RouteDecline, "freeside: skip"}, internal, ErrFindingRouteReasonUnpublishable, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			message, err := decisionMessage(DecisionPayload{
@@ -172,9 +162,6 @@ func TestReviewDisputeDecisionRequiresReasonOnExternalReplies(t *testing.T) {
 	}
 }
 
-// TestFindingRoutesKeepTheReasonlessMessage pins the stored form a command
-// had before reasons existed, which the store gate re-marshals byte for byte,
-// and that a closed card's routes drop the reason.
 func TestFindingRoutesKeepTheReasonlessMessage(t *testing.T) {
 	t.Parallel()
 	const reasonless = `[{"finding_id":"a","route":"remediate"},{"finding_id":"b","route":"decline"}]`

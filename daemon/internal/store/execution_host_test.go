@@ -41,9 +41,6 @@ func writeExecutionHosts(t *testing.T, s *store.Store, fn func(context.Context, 
 	return s.Write(ctx, func(tx *store.WriteTx) error { return fn(ctx, tx) })
 }
 
-// TestExecutionHostDaemonHostSeeded: the migration leaves the daemon's host
-// as a record with no reach, the owner's account, no override, and no
-// conditions.
 func TestExecutionHostDaemonHostSeeded(t *testing.T) {
 	t.Parallel()
 	s := openStoreAt(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -61,8 +58,6 @@ func TestExecutionHostDaemonHostSeeded(t *testing.T) {
 	}
 }
 
-// TestExecutionHostAddListRemove adds a host with an override and a
-// condition, lists it after the daemon's host, and removes it.
 func TestExecutionHostAddListRemove(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -97,7 +92,6 @@ func TestExecutionHostAddListRemove(t *testing.T) {
 	}
 }
 
-// TestExecutionHostRefusals: one case per write the store refuses.
 func TestExecutionHostRefusals(t *testing.T) {
 	t.Parallel()
 	s := openStoreAt(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -160,16 +154,11 @@ func TestExecutionHostRefusals(t *testing.T) {
 	}
 }
 
-// TestExecutionHostConditions sets every condition on a host, twice, and
-// clears each: a second set keeps the first since, and each set or clear
-// reports whether it changed anything.
 func TestExecutionHostConditions(t *testing.T) {
 	t.Parallel()
 	s := openStoreAt(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	setAll := func(since time.Time, wantChanged bool) {
 		t.Helper()
-		// Set in reverse so the read's order comes from the enum, not the
-		// order of the writes.
 		for i := len(domain.AllExecutionHostConditions) - 1; i >= 0; i-- {
 			condition := domain.AllExecutionHostConditions[i]
 			var changed bool
@@ -218,8 +207,6 @@ func TestExecutionHostConditions(t *testing.T) {
 	}
 }
 
-// TestExecutionHostCordonedCountOverride sets the override, changes it,
-// and clears it, each twice: only the first of each pair reports a change.
 func TestExecutionHostCordonedCountOverride(t *testing.T) {
 	t.Parallel()
 	s := openStoreAt(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})

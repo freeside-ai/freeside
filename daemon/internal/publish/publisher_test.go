@@ -28,8 +28,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// fixedTokenSource hands out one static token; publisher tests do not
-// exercise minting.
 type fixedTokenSource struct{ token publish.InstallationToken }
 
 func (s fixedTokenSource) Token(context.Context, string) (publish.InstallationToken, error) {
@@ -44,38 +42,23 @@ func testTokenSource() publish.TokenSource {
 	}}
 }
 
-// fakePR is one pull request held by the fake forge. HeadRepo empty
-// means the PR's head lives in the repository itself; a fork PR sets
-// it to the fork's full name.
 type fakePR struct {
-	Number   int
-	State    string
-	Title    string
-	Body     string
-	HeadRef  string
-	HeadSHA  string
-	HeadRepo string
-	BaseRef  string // empty means "main"
-	// BaseRepoID is the base repository's numeric identity; zero emits a
-	// response whose base repo carries id 0.
-	BaseRepoID int64
-	MergedAt   string // empty means unmerged
-	// MergeCommitSHA is emitted whenever set, merged or not: GitHub
-	// populates it with a test-merge commit on unmerged PRs, which is
-	// exactly what the reconciler must suppress.
+	Number         int
+	State          string
+	Title          string
+	Body           string
+	HeadRef        string
+	HeadSHA        string
+	HeadRepo       string
+	BaseRef        string
+	BaseRepoID     int64
+	MergedAt       string
 	MergeCommitSHA string
-	// Draft is emitted as the response's draft bit; the zero value false is
-	// the Part C wanted state, so most fixtures leave it unset.
-	Draft bool
-	// NodeID is emitted as the PR's GraphQL global id; setPRDraft binds it, so
-	// a fixture that drives the draft mutation must set it.
-	NodeID string
-	// Labels are emitted as the response's label objects, by name.
-	Labels []string
+	Draft          bool
+	NodeID         string
+	Labels         []string
 }
 
-// fakeIssueEvent is one row of an issue's REST event list; CommitID nil is a
-// closure with no direct commit attribution.
 type fakeIssueEvent struct {
 	Event    string
 	CommitID *string
@@ -83,18 +66,14 @@ type fakeIssueEvent struct {
 }
 
 type fakeIssue struct {
-	State  string
-	Title  string
-	Body   *string
-	Events []fakeIssueEvent
-	Labels []string
-	// ResponseStatus and ResponseBody let returned-object tests serve a
-	// malformed response without changing the other fake issue fields.
+	State          string
+	Title          string
+	Body           *string
+	Events         []fakeIssueEvent
+	Labels         []string
 	ResponseStatus int
 	ResponseBody   string
-	// IsPR marks the number as secretly a pull request: the issues API
-	// serves both, flagged by a pull_request object.
-	IsPR bool
+	IsPR           bool
 }
 
 type fakeGraphQLResponse struct {
@@ -102,83 +81,45 @@ type fakeGraphQLResponse struct {
 	Body   string
 }
 
-// fakeGitHub is a stateful in-memory GitHub for the endpoints the
-// publisher and reconciler drive: branch refs and pull requests, with
-// a request log for no-write and ordering assertions.
 type fakeGitHub struct {
 	t *testing.T
 
 	mu       sync.Mutex
-	refs     map[string]string // branch -> sha
+	refs     map[string]string
 	prs      []fakePR
-	prRevs   map[int]int // PR number -> revision, drives PR ETags
+	prRevs   map[int]int
 	nextPR   int
-	requests []string // "METHOD path" plus " if-none-match" when conditional
+	requests []string
 
-	issues    map[int]fakeIssue
-	issueRevs map[int]int // issue number -> revision, drives issue ETags
-	// graphqlIssueResponses overrides the default null-closer response by
-	// issue number. Raw bodies let returned-object tests exercise malformed
-	// and adversarial GraphQL shapes.
-	graphqlIssueResponses map[int]fakeGraphQLResponse
-	// labelIssueRevs drives the labeled open-issue list ETag per label; bump
-	// to invalidate one label's cached list.
-	labelIssueRevs map[string]int
-	// issueEventsPageSize, when non-zero, paginates the issue event list
-	// with rel="next" Link headers (default: one page).
-	issueEventsPageSize int
-	// labelIssuesPageSize, when non-zero, paginates the labeled open-issue list
-	// with rel="next" Link headers (default: one page).
-	labelIssuesPageSize int
-	// reviewActivityPageSize, when non-zero, paginates a pull request's
-	// reviews, inline review comments, and conversation comments with
-	// rel="next" Link headers (default: one page).
+	issues                 map[int]fakeIssue
+	issueRevs              map[int]int
+	graphqlIssueResponses  map[int]fakeGraphQLResponse
+	labelIssueRevs         map[string]int
+	issueEventsPageSize    int
+	labelIssuesPageSize    int
 	reviewActivityPageSize int
 
-	// Native review activity per PR number, each list ETag'd by its revision
-	// counter (bump to invalidate). reviews are submitted reviews, comments
-	// the inline review comments, reactions the PR-description reactions.
-	reviews           map[int][]fakeReview
-	reviewRevs        map[int]int
-	reviewComments    map[int][]fakeReviewComment
-	reviewCommentRevs map[int]int
-	reactions         map[int][]fakeReaction
-	reactionRevs      map[int]int
-	// conversation is the pull request's main-conversation comments (the
-	// issues comments surface), ETag'd by conversationRevs.
-	conversation     map[int][]fakeConversationComment
-	conversationRevs map[int]int
-	// conversationRefusal, when set for a PR number, answers its
-	// conversation read with that status before any ETag check.
+	reviews             map[int][]fakeReview
+	reviewRevs          map[int]int
+	reviewComments      map[int][]fakeReviewComment
+	reviewCommentRevs   map[int]int
+	reactions           map[int][]fakeReaction
+	reactionRevs        map[int]int
+	conversation        map[int][]fakeConversationComment
+	conversationRevs    map[int]int
 	conversationRefusal map[int]fakeRefusal
-	// reactionsRefusal, when set for a PR number, answers its reactions read
-	// with that status and headers before any ETag check (#2717).
-	reactionsRefusal map[int]fakeRefusal
+	reactionsRefusal    map[int]fakeRefusal
 
-	// createHeadRepo, when set, is the head repository the fake reports
-	// for PRs created through it (simulating a head resolved to a fork).
-	createHeadRepo string
-	// Server-misbehavior overrides for returned-object tests:
-	// mangleRefName makes ref reads name a different ref;
-	// mangleRefCreate makes the ref-create response echo a wrong SHA;
-	// mangleStoredTitle stores created/patched titles altered;
-	// pullListBody, when non-empty, is written raw as the list response.
+	createHeadRepo    string
 	mangleRefName     bool
 	mangleRefCreate   bool
 	mangleStoredTitle bool
 	pullListBody      string
 
-	// onRequest, when set, runs under the lock before each request is
-	// handled (for ordering assertions and mid-flow interleavings).
 	onRequest func(method, path string)
 
-	// filing is the follow-up filing state: issue create, the creator
-	// listing, and milestones (follow_up_filer_test.go).
 	filing fakeFiling
 
-	// repositoryID is the canonical numeric identity served for GET /repos/{repo}
-	// (label intake's §5.18 rebinding check). Defaults to testRepoID; a test sets
-	// it to a different value to simulate a rebound name.
 	repositoryID int64
 }
 
@@ -197,27 +138,21 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	}
 }
 
-// fakeRefusal is a non-success response the fake serves in place of a list.
 type fakeRefusal struct {
 	Status int
 	Header map[string]string
 }
 
 type fakeReview struct {
-	ID int64
-	// AccountID is the author's account ID; 0 serves a user with no id, the
-	// shape every fixture had before the field was read.
+	ID          int64
 	AccountID   int64
 	Login       string
 	State       string
 	Body        string
 	CommitID    string
-	SubmittedAt string // RFC3339; "" is a pending review
+	SubmittedAt string
 }
 
-// fakeReviewPage returns the requested page of one review activity list and
-// sets the rel="next" Link header when another page follows. A zero pageSize
-// serves the whole list as one page.
 func fakeReviewPage(
 	w http.ResponseWriter, r *http.Request, rows []map[string]any, pageSize int,
 ) []map[string]any {
@@ -238,24 +173,21 @@ func fakeReviewPage(
 }
 
 type fakeReviewComment struct {
-	ID        int64
-	ReviewID  int64
-	AccountID int64 // see fakeReview
-	Login     string
-	Path      string
-	Line      *int
-	Body      string
-	CommitID  string
-	CreatedAt string
-	// The fields below are served only when set, so a fixture without them
-	// is the response shape from before they were read.
+	ID                int64
+	ReviewID          int64
+	AccountID         int64
+	Login             string
+	Path              string
+	Line              *int
+	Body              string
+	CommitID          string
+	CreatedAt         string
 	InReplyToID       int64
 	OriginalCommitID  string
 	OriginalStartLine *int
 	OriginalLine      *int
 }
 
-// fakeUserJSON renders a review author, omitting an unset account ID.
 func fakeUserJSON(accountID int64, login string) map[string]any {
 	user := map[string]any{"login": login}
 	if accountID != 0 {
@@ -264,9 +196,6 @@ func fakeUserJSON(accountID int64, login string) map[string]any {
 	return user
 }
 
-// fakeConversationComment is one main-conversation comment. IssueURL, when
-// set, overrides the issue the comment names, to serve one that belongs to
-// another resource.
 type fakeConversationComment struct {
 	ID        int64
 	AccountID int64
@@ -307,7 +236,6 @@ func (g *fakeGitHub) writeRequests() []string {
 
 const testRepoPath = "/repos/freeside-ai/evidence-repo"
 
-// testRepoID is the canonical numeric identity the fake reports for testRepo.
 const testRepoID int64 = 84958515
 
 func (g *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
@@ -421,7 +349,7 @@ func (g *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		head := r.URL.Query().Get("head")
-		out := []map[string]any{} // GitHub returns [], never null, for an empty page
+		out := []map[string]any{}
 		for _, pr := range g.prs {
 			if head != "" && head != "freeside-ai:"+pr.HeadRef {
 				continue
@@ -596,9 +524,6 @@ func (g *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 
 	case r.Method == http.MethodGet && path == testRepoPath:
-		// GET /repos/{owner}/{repo}: label intake's §5.18 rebinding check reads
-		// only the canonical numeric id; the issue comment dispatcher also
-		// reads the default branch.
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"id":%d,"default_branch":"main"}`, g.repositoryID)
 
@@ -622,8 +547,6 @@ func (g *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		// Only the first page carries the conditional validator: fetchConditionalList
-		// sends If-None-Match on page 1 alone and stores that page's ETag.
 		if page == 1 && r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
@@ -633,11 +556,9 @@ func (g *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 			numbers = append(numbers, n)
 		}
 		sort.Ints(numbers)
-		rows := []map[string]any{} // GitHub returns [], never null, for an empty page
+		rows := []map[string]any{}
 		for _, n := range numbers {
 			issue := g.issues[n]
-			// The forge's ?labels=&state=open filter: only open issues carrying
-			// the requested label appear in the list.
 			if issue.State != "open" || !slices.Contains(issue.Labels, label) {
 				continue
 			}
@@ -698,7 +619,7 @@ func (g *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s/issues/%d/events?per_page=100&page=%d>; rel="next"`,
 				r.Host, testRepoPath, number, page+1))
 		}
-		out := []map[string]any{} // GitHub returns [], never null, for an empty page
+		out := []map[string]any{}
 		if start < len(events) {
 			for i, ev := range events[start:end] {
 				row := map[string]any{
@@ -854,11 +775,8 @@ func testImportDigest(t *testing.T, head string) domain.Digest {
 	return domain.Digest(contentaddr.Sum(raw))
 }
 
-// testEvidenceTime is the fixed UTC creation time used by the package's
-// evidence-metadata fixtures.
 var testEvidenceTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// testRunMetadata is valid evidence metadata for a run-sourced artifact.
 func testRunMetadata() domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType:    domain.EvidenceMediaApplicationJSON,
@@ -873,8 +791,6 @@ func testApprovedRecipes() map[domain.Digest]bool {
 	return map[domain.Digest]bool{testRecipe: true}
 }
 
-// testArtifact builds a valid publish-eligible evidence artifact via
-// the trusted constructor.
 func testArtifact(t *testing.T, headSHA string) domain.Artifact {
 	t.Helper()
 	recipe := testRecipe
@@ -903,9 +819,6 @@ func testCandidate(t *testing.T) publish.Candidate {
 	return testCandidateAtHead(t, testHeadSHA)
 }
 
-// testCandidateAtHead is testCandidate published at a caller-chosen
-// head, for tests whose head must be a commit that really exists in a
-// git fixture.
 func testCandidateAtHead(t *testing.T, headSHA string) publish.Candidate {
 	t.Helper()
 	recipe := testRecipe
@@ -1021,9 +934,6 @@ func testDispositionHistory(
 	return &history
 }
 
-// admitBareTestRun records a run with one attended-dev admission on the
-// candidate's repository and base ref. A handoff tip seals only from an audit
-// of the repository the run's admissions name.
 func admitBareTestRun(t *testing.T, st *store.Store, candidate publish.Candidate) {
 	t.Helper()
 	runID := candidate.RunID
@@ -1073,8 +983,6 @@ func admitBareTestRun(t *testing.T, st *store.Store, candidate publish.Candidate
 	}
 }
 
-// testProductionResolutions are the run's production readiness
-// requirements, resolved as the engine resolves them.
 func testProductionResolutions(t *testing.T, st *store.Store, runID domain.RunID) []domain.RequirementResolution {
 	t.Helper()
 	var run domain.Run
@@ -1107,8 +1015,6 @@ func testProductionResolutions(t *testing.T, st *store.Store, runID domain.RunID
 	return resolutions
 }
 
-// withTestHandoff gives an execution candidate its disposition history and
-// seals its handoff at an unchanged tip: the base its authorization binds.
 func withTestHandoff(t *testing.T, st *store.Store, candidate *publish.Candidate) {
 	t.Helper()
 	candidate.DispositionHistory = testDispositionHistory(t, st, *candidate)
@@ -1135,8 +1041,6 @@ func withTestHandoff(t *testing.T, st *store.Store, candidate *publish.Candidate
 	candidate.HandoffCheck = &check
 }
 
-// recordTestHandoffAudit records the audit a sealed handoff check names: a
-// conformant audit of repo that resolved ref to tip. It returns the row id.
 func recordTestHandoffAudit(t *testing.T, tx *store.InternalTx, repo, ref, tip string) (int64, error) {
 	t.Helper()
 	audit := workflowAuditForRepo(t, repo)
@@ -1145,12 +1049,6 @@ func recordTestHandoffAudit(t *testing.T, tx *store.InternalTx, repo, ref, tip s
 	return rec.ID, err
 }
 
-// recordRunHandoffAudit records the handoff audit of the repository and ref
-// the run's admission names, as the engine audits the admission's target,
-// so a candidate that names another repository still seals and is refused
-// by the decision it is testing. It reads the admission records without the
-// current-policy gate, as the seal does, so a test of an admission the
-// decision refuses still seals.
 func recordRunHandoffAudit(t *testing.T, tx *store.InternalTx, runID domain.RunID, tip string) (int64, error) {
 	t.Helper()
 	admissions, err := tx.ListRunExecutionAdmissionRecords(t.Context(), runID)
@@ -1164,9 +1062,6 @@ func recordRunHandoffAudit(t *testing.T, tx *store.InternalTx, runID domain.RunI
 	return recordTestHandoffAudit(t, tx, base.Repo, base.BaseRef, tip)
 }
 
-// newTestPublisher wires a publisher whose drift gate passes for
-// testCandidate: a conformant in-memory trust source. Tests exercising the
-// drift gate itself use newTestPublisherWithTrust.
 func newTestPublisher(t *testing.T, gh *fakeGitHub, ledger publish.IntentLedger) *publish.Publisher {
 	t.Helper()
 	return newTestPublisherWithTrust(t, gh, ledger, conformantTrust(t))
@@ -1177,8 +1072,6 @@ func newTestPublisherWithTrust(t *testing.T, gh *fakeGitHub, ledger publish.Inte
 	return newTestPublisherFull(t, gh, ledger, trust, conformantAuthz(t))
 }
 
-// newTestPublisherFull wires a publisher over explicit trust and
-// authorization sources, for tests that drive either gate directly.
 func newTestPublisherFull(t *testing.T, gh *fakeGitHub, ledger publish.IntentLedger, trust publish.TrustSource, authz publish.AuthorizationSource) *publish.Publisher {
 	t.Helper()
 	srv := gh.server()
@@ -1280,15 +1173,10 @@ func TestSourceIssueText(t *testing.T) {
 	}
 }
 
-// TestPublishCreatesBranchAndPR is the clean-path publication (issue
-// #81 acceptance 2 and 4): intent recorded before any dispatch, branch
-// created at the candidate head, PR created with the identity marker.
 func TestPublishCreatesBranchAndPR(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
 	ledger := newMemoryLedger()
-	// Every GitHub request must observe the already-recorded intent:
-	// the outbox write precedes dispatch.
 	gh.onRequest = func(string, string) {
 		if len(ledger.keys) == 0 {
 			t.Error("GitHub request arrived before the intent was recorded")
@@ -1324,9 +1212,6 @@ func TestPublishCreatesBranchAndPR(t *testing.T) {
 	}
 }
 
-// TestPublishIgnoresStrayRootProbe: a local tool's GET / to the fake forge
-// before a publish reaches neither the fake's checks nor its request log
-// (#2465).
 func TestPublishIgnoresStrayRootProbe(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -1367,8 +1252,6 @@ func TestPublishAfterGateOrdersTransportBetweenIntentAndForge(t *testing.T) {
 			if requests := gh.requestLog(); len(requests) != 0 {
 				t.Fatalf("forge contacted before transport callback: %v", requests)
 			}
-			// The capability arrives already bound to the gated candidate:
-			// the callback derives nothing and can target nothing else.
 			if gated.SourceHeadSHA() != candidate.HeadSHA || gated.Repo() != candidate.Repo {
 				t.Fatalf("gated head = %s on %s, want %s on %s",
 					gated.SourceHeadSHA(), gated.Repo(), candidate.HeadSHA, candidate.Repo)
@@ -1392,9 +1275,6 @@ func TestPublishAfterGateOrdersTransportBetweenIntentAndForge(t *testing.T) {
 	}
 }
 
-// TestPublishRetryConverges: a full re-run of the same candidate finds
-// the branch and PR and issues no writes at all (issue #81 acceptance
-// 2: converge, not duplicate).
 func TestPublishRetryConverges(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -1425,9 +1305,6 @@ func TestPublishRetryConverges(t *testing.T) {
 	}
 }
 
-// TestPublishRetryAfterPartialCrash: the branch exists (a prior
-// attempt died between ref create and PR create); the retry finds it,
-// creates only the PR, and never re-creates the ref.
 func TestPublishRetryAfterPartialCrash(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -1435,7 +1312,6 @@ func TestPublishRetryAfterPartialCrash(t *testing.T) {
 	p := newTestPublisher(t, gh, ledger)
 
 	c := testCandidate(t)
-	// Derive the branch the same way the publisher will.
 	id, err := publish.DeriveIdentity(publish.IdentityInput{
 		Repo:            c.Repo,
 		BaseRef:         c.BaseRef,
@@ -1465,9 +1341,6 @@ func TestPublishRetryAfterPartialCrash(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesMovedBranch: the deterministic branch exists at a
-// different commit — unknown external state the publisher never
-// overwrites (never force-pushes).
 func TestPublishRefusesMovedBranch(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -1494,8 +1367,6 @@ func TestPublishRefusesMovedBranch(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesForeignPR: a PR occupies the publication branch
-// without the identity marker; it is not ours to converge.
 func TestPublishRefusesForeignPR(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
@@ -1536,8 +1407,6 @@ func TestPublishRefusesForeignPR(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesClosedMarkedPR: a closed publication PR is a human
-// decision; recreating or reopening it would override that decision.
 func TestPublishRefusesClosedMarkedPR(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -1559,9 +1428,6 @@ func TestPublishRefusesClosedMarkedPR(t *testing.T) {
 	}
 }
 
-// TestPublishConvergesDriftedPR: an open marked PR whose title or body
-// drifted is patched back to the deterministic content; an undrifted
-// one is left untouched.
 func TestPublishConvergesDriftedPR(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -1574,7 +1440,6 @@ func TestPublishConvergesDriftedPR(t *testing.T) {
 	}
 	wantBody := gh.prs[0].Body
 
-	// Drift the title; the marker stays.
 	gh.prs[0].Title = "edited by hand"
 	res, err := p.Publish(context.Background(), c, testApprovedRecipes())
 	if err != nil {
@@ -1596,11 +1461,6 @@ func TestPublishConvergesDriftedPR(t *testing.T) {
 	}
 }
 
-// TestPublishConvergesOldLayoutSourceReference: an open PR published with an
-// earlier source-reference layout is rewritten to the unheaded head-first
-// section by one PR update and carries the section once. Two old layouts
-// exist: before #1540 a "## Source issue" section followed the prose, and
-// under #1540 a "## Source Issue" section headed the body (#1553).
 func TestPublishConvergesOldLayoutSourceReference(t *testing.T) {
 	t.Parallel()
 	const openMarker = "<!-- freeside:source-reference -->"
@@ -1663,9 +1523,6 @@ func TestPublishConvergesOldLayoutSourceReference(t *testing.T) {
 	}
 }
 
-// TestPublishRecordsIntentBeforeAnyDispatch: a failing ledger stops
-// the publication before a single external request (issue #81
-// acceptance 4).
 func TestPublishRecordsIntentBeforeAnyDispatch(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -1681,18 +1538,11 @@ func TestPublishRecordsIntentBeforeAnyDispatch(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesReusedInvocation: an invocation ID whose recorded
-// intent names a different identity fails closed — the retry must
-// converge on the original intent, never publish new content under an
-// old key.
 func TestPublishRefusesReusedInvocation(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
 	ledger := newMemoryLedger()
 
-	// The reused-invocation candidate publishes different content, so it
-	// carries its own authorizing record; both must be resolvable, or the
-	// authorization gate would intercept before the intent-conflict check.
 	otherIn := authorizingInputAtHead(t, testOtherSHA)
 	otherArtifacts := []domain.Artifact{testArtifact(t, testOtherSHA)}
 	otherEvidenceDigest, err := domain.ComputeEvidenceSnapshotDigest(otherArtifacts)
@@ -1724,16 +1574,12 @@ func TestPublishRefusesReusedInvocation(t *testing.T) {
 	}
 }
 
-// TestPublishGatesArtifacts: the trust gate re-runs the policy
-// computation before any effect — a head-bound artifact for another
-// head, an unapproved recipe, and a forged eligibility bit all fail
-// closed with nothing recorded and nothing dispatched.
 func TestPublishGatesArtifacts(t *testing.T) {
 	t.Parallel()
 	otherHead := testArtifact(t, testOtherSHA)
 
 	forgedBit := testArtifact(t, testHeadSHA)
-	forgedBit.PublishEligible = false // stale/forged bit; policy computes true
+	forgedBit.PublishEligible = false
 
 	cases := map[string]struct {
 		mutate  func(*publish.Candidate)
@@ -1748,7 +1594,7 @@ func TestPublishGatesArtifacts(t *testing.T) {
 		"unapproved recipe": {
 			mutate:  func(*publish.Candidate) {},
 			recipes: map[domain.Digest]bool{},
-			wantErr: nil, // domain error; any refusal with no effects passes
+			wantErr: nil,
 		},
 		"forged eligibility bit": {
 			mutate:  func(c *publish.Candidate) { c.Artifacts = []domain.Artifact{forgedBit} },
@@ -1781,15 +1627,8 @@ func TestPublishGatesArtifacts(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesTrustProfileDrift (#169, plan §5.5): the drift gate
-// fails closed before any external effect when the candidate carries no
-// trust binding, its bound profile is no longer current, there is no current
-// profile or fresh audit to compare against, or the fresh audit exceeds the
-// approved profile. The bound digest is a lookup key, never a verdict.
 func TestPublishRefusesTrustProfileDrift(t *testing.T) {
 	t.Parallel()
-	// A profile whose content (and so digest) differs from the one
-	// testCandidate binds to: a superseded revision (§5.5 drift recovery).
 	superseded, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
 		Repo:                       testTrustRepo,
 		RepositoryID:               123456789,
@@ -1855,8 +1694,6 @@ func TestPublishRefusesTrustProfileDrift(t *testing.T) {
 		})
 	}
 
-	// The audit-drift case reports the specific axis, so a human decision
-	// record can act on what changed.
 	t.Run("drift names the axis", func(t *testing.T) {
 		gh := newFakeGitHub(t)
 		p := newTestPublisherWithTrust(t, gh, newMemoryLedger(), memoryTrustSource{profile: &profile, audit: &driftAudit})
@@ -1867,7 +1704,6 @@ func TestPublishRefusesTrustProfileDrift(t *testing.T) {
 		}
 	})
 
-	// A trust-source read failure fails closed too, with no effect.
 	t.Run("trust source error", func(t *testing.T) {
 		gh := newFakeGitHub(t)
 		ledger := newMemoryLedger()
@@ -1881,23 +1717,10 @@ func TestPublishRefusesTrustProfileDrift(t *testing.T) {
 	})
 }
 
-// catPtr returns a pointer to a control-plane category, for the
-// control-plane finding fixtures below.
 func catPtr(c domain.ControlPlaneCategory) *domain.ControlPlaneCategory { return &c }
 
-// TestPublishRefusesUnauthorizedCandidate (#168, plan §5.6): the
-// authorization gate fails closed before any external effect when the
-// candidate carries no authorization binding, names no recorded record, or
-// the recorded record does not authorize this candidate — a failed
-// verification, any class of publish-blocking importer/verifier finding, or a
-// record whose bound facts describe a different candidate. Nothing is recorded
-// and nothing is dispatched.
 func TestPublishRefusesUnauthorizedCandidate(t *testing.T) {
 	t.Parallel()
-	// mkCase builds a non-authorizing (or mis-binding) authorization from the
-	// conformant input, points the candidate at it, and returns the source
-	// holding it. authorizingInput matches the candidate's coordinates, so
-	// only the mutated fact drives the refusal.
 	mkCase := func(mutate func(*domain.CandidateAuthorizationInput)) func(*testing.T, *publish.Candidate) publish.AuthorizationSource {
 		return func(t *testing.T, c *publish.Candidate) publish.AuthorizationSource {
 			in := authorizingInput(t)
@@ -1920,7 +1743,7 @@ func TestPublishRefusesUnauthorizedCandidate(t *testing.T) {
 			return conformantAuthz(t)
 		}},
 		"authorization not recorded": {build: func(t *testing.T, _ *publish.Candidate) publish.AuthorizationSource {
-			return authzWith() // candidate keeps its conformant id; the source is empty
+			return authzWith()
 		}},
 		"failed verification": {build: mkCase(func(in *domain.CandidateAuthorizationInput) {
 			in.VerificationOutcome = domain.VerificationFailed
@@ -1949,7 +1772,7 @@ func TestPublishRefusesUnauthorizedCandidate(t *testing.T) {
 			Path: ".freeside/recipe.yml", Disposition: domain.DispositionBlocking,
 		}))},
 		"authorization for a different head": {build: mkCase(func(in *domain.CandidateAuthorizationInput) {
-			in.HeadSHA = testOtherSHA // authorizes, but not this candidate's head
+			in.HeadSHA = testOtherSHA
 		})},
 		"authorization for a different recipe": {build: mkCase(func(in *domain.CandidateAuthorizationInput) {
 			in.VerificationRecipeDigest = domain.Digest("sha256:" + strings.Repeat("c", 64))
@@ -1981,16 +1804,13 @@ func TestPublishRefusesUnauthorizedCandidate(t *testing.T) {
 		})
 	}
 
-	// A record whose derived trust bit was forged fails closed at the #52
-	// re-gate (Validate recomputes it), surfacing the domain inconsistency
-	// rather than silently trusting the forged value.
 	t.Run("forged authorizes bit fails closed", func(t *testing.T) {
 		gh := newFakeGitHub(t)
 		ledger := newMemoryLedger()
 		in := authorizingInput(t)
-		in.VerificationOutcome = domain.VerificationFailed // truthfully non-authorizing
+		in.VerificationOutcome = domain.VerificationFailed
 		auth := newAuthorization(t, in)
-		auth.AuthorizesPublication = true // forge the trust bit post-construction
+		auth.AuthorizesPublication = true
 		c := testCandidate(t)
 		id := auth.ID
 		c.AuthorizationID = &id
@@ -2005,7 +1825,6 @@ func TestPublishRefusesUnauthorizedCandidate(t *testing.T) {
 		}
 	})
 
-	// An authorization-source read failure fails closed too, with no effect.
 	t.Run("authorization source error", func(t *testing.T) {
 		gh := newFakeGitHub(t)
 		ledger := newMemoryLedger()
@@ -2019,9 +1838,6 @@ func TestPublishRefusesUnauthorizedCandidate(t *testing.T) {
 		}
 	})
 
-	// A waivable finding carrying a valid non-agent waiver authorizes: the
-	// human decision record makes an otherwise-blocking repo-change-policy
-	// finding publishable (§5.12), and the candidate converges normally.
 	t.Run("waived finding authorizes publication", func(t *testing.T) {
 		gh := newFakeGitHub(t)
 		ledger := newMemoryLedger()
@@ -2055,10 +1871,6 @@ func TestPublishRefusesUnauthorizedCandidate(t *testing.T) {
 	})
 }
 
-// TestPublishRejectsMarkerShapedBody: prose that would parse as (or
-// conflict with) an identity marker is refused before any effect —
-// otherwise the publisher's own PR would later fail marker parsing
-// and convergence would deadlock as ErrForeignResource.
 func TestPublishRejectsMarkerShapedBody(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
@@ -2138,8 +1950,6 @@ func TestVerifyOutcomeBindsUniqueLivePullRequestNumber(t *testing.T) {
 		t.Fatalf("duplicate identity PR error = %v", err)
 	}
 
-	// A merged pull request from another publication on the branch is
-	// named, so the card can say which one pins it (#2339).
 	gh.prs = []fakePR{{
 		Number: 103, State: "closed", Title: "earlier pass",
 		Body:    "<!-- freeside:publication-identity=sha256:" + strings.Repeat("d", 64) + " -->",
@@ -2155,9 +1965,6 @@ func TestVerifyOutcomeBindsUniqueLivePullRequestNumber(t *testing.T) {
 	}
 }
 
-// oneReviewedVerification reports whether body carries exactly one
-// Verification section, the review's outcome inside it, and no disposition
-// history: since #3022 the review reaches the body only through Verification.
 func oneReviewedVerification(body string) bool {
 	open := strings.Index(body, "<!-- freeside:verification -->")
 	end := strings.Index(body, "<!-- /freeside:verification -->")
@@ -2414,10 +2221,6 @@ func TestConvergeOutcomeRevalidatesPersistedReadinessProofsBeforeRepair(t *testi
 	}
 }
 
-// TestPublishIgnoresForkPRWithCopiedMarker: markers are public, so a
-// fork PR whose fork branch copies our branch name and marker can
-// appear in a broader-than-asked list response; it does not occupy
-// this repository's head ref and must be skipped, not adopted.
 func TestPublishIgnoresForkPRWithCopiedMarker(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -2456,9 +2259,6 @@ func TestPublishIgnoresForkPRWithCopiedMarker(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesMarkedPRAtWrongHead: a marked PR whose head SHA is
-// not the candidate head means the branch moved between checks;
-// converging would publish under the wrong commit.
 func TestPublishRefusesMarkedPRAtWrongHead(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -2483,11 +2283,6 @@ func TestPublishRefusesMarkedPRAtWrongHead(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesCreatedPRAtWrongHead: the branch moves between the
-// ref check and PR creation, so GitHub opens the PR from the moved
-// tip; the returned head must be verified before reporting success, or
-// the publication would claim a commit its evidence was not produced
-// for.
 func TestPublishRefusesCreatedPRAtWrongHead(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -2495,8 +2290,6 @@ func TestPublishRefusesCreatedPRAtWrongHead(t *testing.T) {
 
 	c := testCandidate(t)
 	gh.onRequest = func(method, path string) {
-		// Simulate a concurrent writer moving every branch right before
-		// the PR is opened.
 		if method == http.MethodPost && strings.HasSuffix(path, "/pulls") {
 			for branch := range gh.refs {
 				gh.refs[branch] = testOtherSHA
@@ -2509,10 +2302,6 @@ func TestPublishRefusesCreatedPRAtWrongHead(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesCreatedPRFromForkHead: a created PR whose returned
-// head resolves to a fork repository (same branch name, even the same
-// SHA) is not a publication of this repository's branch and must fail
-// closed rather than report success.
 func TestPublishRefusesCreatedPRFromForkHead(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -2524,10 +2313,6 @@ func TestPublishRefusesCreatedPRFromForkHead(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesRetargetedPR: a human retargeting the publication
-// PR to another base changes coordinates the identity binds; the
-// publisher must refuse rather than report success or patch a PR that
-// now merges the candidate into the wrong branch.
 func TestPublishRefusesRetargetedPR(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -2553,10 +2338,6 @@ func TestPublishRefusesRetargetedPR(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesPRMovedDuringPatch: the PR is retargeted between
-// the list read and the drift PATCH; the patched response reveals the
-// move, and the publisher must refuse rather than return success for
-// coordinates the identity does not name.
 func TestPublishRefusesPRMovedDuringPatch(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -2583,10 +2364,6 @@ func TestPublishRefusesPRMovedDuringPatch(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesPRClosedDuringPatch: the PR is closed between the
-// list read and the drift PATCH; GitHub still accepts the edit and
-// returns the closed PR, but a closed publication PR is a human
-// decision, so the patched response's state must refuse success.
 func TestPublishRefusesPRClosedDuringPatch(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -2613,10 +2390,6 @@ func TestPublishRefusesPRClosedDuringPatch(t *testing.T) {
 	}
 }
 
-// TestPublishRejectsRecipeMismatch: the identity records the recipe
-// the candidate was verified under, so an artifact gated under a
-// different (even approved) recipe, or a candidate without a recipe,
-// is refused before any effect.
 func TestPublishRejectsRecipeMismatch(t *testing.T) {
 	t.Parallel()
 	otherRecipe := domain.Digest("sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
@@ -2663,10 +2436,6 @@ func TestPublishRejectsRecipeMismatch(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesMangledStoredContent: the store must hold exactly
-// the content that was sent, on both write paths — otherwise the
-// publisher reports converged while the PR stays drifted and every
-// later publication silently re-patches.
 func TestPublishRefusesMangledStoredContent(t *testing.T) {
 	t.Parallel()
 	t.Run("create path", func(t *testing.T) {
@@ -2692,9 +2461,6 @@ func TestPublishRefusesMangledStoredContent(t *testing.T) {
 	})
 }
 
-// TestPublishRefusesWrongRefCreateEcho: a ref-create response that does
-// not echo the requested ref and commit is not proof the branch exists
-// where the candidate needs it.
 func TestPublishRefusesWrongRefCreateEcho(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -2705,11 +2471,6 @@ func TestPublishRefusesWrongRefCreateEcho(t *testing.T) {
 	}
 }
 
-// TestPublishRejectsMalformedPullList: a list response the package
-// cannot fully interpret must not drive publication — JSON null is not
-// an authoritative empty list, trailing data is rejected, and a
-// decision-driving row without a positive number fails the read
-// instead of becoming a "successful" PR #0.
 func TestPublishRejectsMalformedPullList(t *testing.T) {
 	t.Parallel()
 	c := func(t *testing.T) publish.Candidate { t.Helper(); return testCandidate(t) }
@@ -2758,7 +2519,6 @@ func TestPublishRejectsMalformedPullList(t *testing.T) {
 	}
 }
 
-// TestPublishValidation covers fail-fast candidate checks.
 func TestPublishValidation(t *testing.T) {
 	t.Parallel()
 	p := newTestPublisher(t, newFakeGitHub(t), newMemoryLedger())
@@ -2779,11 +2539,6 @@ func TestPublishValidation(t *testing.T) {
 	}
 }
 
-// newReservingPublisher wires a publisher over the store-backed ledger, the
-// only ledger that can see the reservation namespace. Trust and authorization
-// stay in memory: a single store adapter does not compose the decision
-// transaction, which keeps these tests on the ledger path the reservation
-// gates.
 func newReservingPublisher(t *testing.T, gh *fakeGitHub, s *store.Store) *publish.Publisher {
 	t.Helper()
 	ledger, err := publish.NewStoreLedger(s)
@@ -2793,9 +2548,6 @@ func newReservingPublisher(t *testing.T, gh *fakeGitHub, s *store.Store) *publis
 	return newTestPublisher(t, gh, ledger)
 }
 
-// TestPublishSettlesReservedInvocation: the run that reserved the invocation
-// publishes normally. Its intent replaces the reservation on the same row, so
-// the key it committed to was never free for anybody else to take.
 func TestPublishSettlesReservedInvocation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2845,9 +2597,6 @@ func TestPublishSettlesReservedInvocation(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesReservedInvocationBeforeAnyForgeEffect: a publisher that
-// does not hold the reservation is refused before it touches GitHub, so the
-// reserving task still finds the world exactly as it left it.
 func TestPublishRefusesReservedInvocationBeforeAnyForgeEffect(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2900,10 +2649,6 @@ func TestPublishRefusesReservedInvocationBeforeAnyForgeEffect(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesReservationClaimWithoutAStoreLedger: only a store-backed
-// ledger can see the reservation namespace, so a candidate presenting a claim
-// through any other ledger fails closed rather than publishing past a
-// reservation nothing checked.
 func TestPublishRefusesReservationClaimWithoutAStoreLedger(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)

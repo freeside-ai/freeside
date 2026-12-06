@@ -21,24 +21,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// Contract #1127: admitting a later attempt of a campaign supersedes every
-// open execution-failure recovery card an earlier attempt left behind, and
-// each retired card records the superseding attempt and its reason. The
-// campaign here is driven the real way — a specification run is approved and
-// its implementation attempt fails, so the failure card under test is the one
-// production code raises, not a hand-seeded shape.
-
 const (
 	attemptSweepProject domain.ProjectID = "project-attempt-sweep"
 	attemptSweepRunID   domain.RunID     = "run-implementation-attempt-sweep"
 )
 
-// reattemptReason is the operator's stated reason; the appended supersession
-// sentence must quote it verbatim.
 const reattemptReason = "operator reattempt after a transient failure"
 
-// expectedSupersessionSuffix is the sentence the daemon appends to a retired
-// card's reason. It names the superseding attempt and the reattempt reason.
 func expectedSupersessionSuffix(attemptNumber int, reason string) string {
 	return fmt.Sprintf(
 		" Superseded by attempt %d of this campaign (reattempt reason: %s); no recovery choice is needed.",
@@ -46,15 +35,10 @@ func expectedSupersessionSuffix(attemptNumber int, reason string) string {
 	)
 }
 
-// productionFailureCardID mirrors the engine's failure-card identity for a run
-// whose implementation attempt ended without an accepted result.
 func productionFailureCardID(runID domain.RunID) domain.ItemID {
 	return domain.ItemID("execution-failure-" + string(productionInvocationForRun(runID)))
 }
 
-// driveApprovedCampaign submits and approves a specification run, so the
-// campaign's attempt 1 implementation run exists and is ready to dispatch. It
-// returns the campaign and the derived specification run id.
 func driveApprovedCampaign(t *testing.T, f *workflowFixture, additionalKeys ...domain.PolicyKey) (domain.CampaignID, domain.RunID) {
 	t.Helper()
 	campaignID, specificationRunID, approval := driveCampaignToApproval(t, f, additionalKeys...)
@@ -83,10 +67,6 @@ func driveCampaignToApproval(t *testing.T, f *workflowFixture, additionalKeys ..
 	return campaignID, specificationRunID, approval
 }
 
-// submitCampaignSpecification seeds the devices and inputs, scripts the
-// specification invocation to return an approvable specification, and
-// submits the specification run without reconciling it. A caller may
-// re-script that invocation before the first pass.
 func submitCampaignSpecification(t *testing.T, f *workflowFixture, additionalKeys ...domain.PolicyKey) (domain.CampaignID, domain.RunID) {
 	t.Helper()
 	ctx := context.Background()
@@ -147,9 +127,6 @@ func submitCampaignSpecification(t *testing.T, f *workflowFixture, additionalKey
 	return campaignID, specificationRunID
 }
 
-// driveRunToFailureCard scripts the run's implementation invocation to fail
-// and reconciles until the engine's own failure producer raises the open
-// recovery card, returning its id.
 func driveRunToFailureCard(t *testing.T, f *workflowFixture, runID domain.RunID) domain.ItemID {
 	t.Helper()
 	ctx := context.Background()
@@ -169,11 +146,6 @@ func driveRunToFailureCard(t *testing.T, f *workflowFixture, runID domain.RunID)
 	return ""
 }
 
-// seedNilFactsFailureCard writes an open execution-failure card without
-// ExecutionFailure facts, bound to runID. It stands in for a
-// specification-run recovery card (acceptance case 2) and, under a
-// quarantine-style id, for a synthetic notice the sweep must leave alone
-// (case 5).
 func seedNilFactsFailureCard(t *testing.T, f *workflowFixture, id domain.ItemID, runID domain.RunID, reason string) {
 	t.Helper()
 	ctx := context.Background()
@@ -226,25 +198,16 @@ func reattempt(t *testing.T, f *workflowFixture, parentRunID domain.RunID) engin
 	return retry
 }
 
-// TestReattemptSupersedesEarlierAttemptFailureCards is the core proof:
-// admitting attempt 2 retires attempt 1's open failure cards on both its
-// implementation and specification runs, names the superseding attempt and
-// reason, and leaves quarantine-style notices and cards on other runs alone.
-// A replayed admission writes nothing further.
 func TestReattemptSupersedesEarlierAttemptFailureCards(t *testing.T) {
 	t.Parallel()
 	f := openWideCapabilityRetryFixture(t, t.TempDir(), true)
 	_, specificationRunID := driveApprovedCampaign(t, f)
 
-	// Attempt 1's implementation run raises a real failure card (facts and
-	// all), and its shared specification run carries a seeded recovery card.
 	implCardID := driveRunToFailureCard(t, f, attemptSweepRunID)
 	specCardID := domain.ItemID("execution-failure-inv-specify-" + string(specificationRunID))
 	seedNilFactsFailureCard(t, f, specCardID, specificationRunID,
 		"The specification stage ended without an accepted result.")
 
-	// A quarantine-style notice on attempt 1's run and a recovery card on an
-	// unrelated run must both stay open (acceptance case 5).
 	quarantineID := domain.ItemID("production-marker-quarantined-1-" + string(attemptSweepRunID))
 	seedNilFactsFailureCard(t, f, quarantineID, attemptSweepRunID,
 		"A stored production marker could not be authenticated.")
@@ -294,8 +257,6 @@ func TestReattemptSupersedesEarlierAttemptFailureCards(t *testing.T) {
 		if !strings.HasPrefix(got.Reason, tc.before.Reason) {
 			t.Errorf("%s reason %q dropped the original text %q", tc.name, got.Reason, tc.before.Reason)
 		}
-		// The conclusion's reason is daemon-owned prose, so the operator's
-		// reattempt reason stays in the item's reason only.
 		const wantConclusion = "Superseded by attempt 2 of this campaign; no recovery choice is needed."
 		if c := got.Conclusion; c == nil || c.Cause != domain.ConcludedBySupersession || c.Reason != wantConclusion {
 			t.Errorf("%s conclusion = %+v, want supersession with reason %q", tc.name, c, wantConclusion)
@@ -312,8 +273,6 @@ func TestReattemptSupersedesEarlierAttemptFailureCards(t *testing.T) {
 		}
 	}
 
-	// Acceptance case 4: replaying attempt 2's admission finds nothing open
-	// and writes nothing more.
 	implVersion := readCardRecord(t, f, implCardID).ItemVersion
 	specVersion := readCardRecord(t, f, specCardID).ItemVersion
 	replayAttemptTwoAdmission(t, f, retry)
@@ -325,16 +284,9 @@ func TestReattemptSupersedesEarlierAttemptFailureCards(t *testing.T) {
 	}
 }
 
-// replayAttemptTwoAdmission re-runs attempt 2's production intake with the
-// converged spec ReattemptProductionRun used, so the sweep runs a second time
-// against an already-superseded card set.
 func replayAttemptTwoAdmission(t *testing.T, f *workflowFixture, retry engine.ProductionReattempt) {
 	t.Helper()
 	manifest := capabilityRetryManifest(t)
-	// Attempt 2's resolved policy reuses the campaign's keys, whose provenance
-	// digests derive from the shared specification run; the resolved digest is
-	// key-only, so rewrapping the same keys under attempt 2's run id matches
-	// the registered policy artifact.
 	resolved, err := domain.NewResolvedPolicy(retry.Attempt.ImplementationRunID,
 		capabilityRetryPolicy(t, manifest, retry.Attempt.SpecificationRunID))
 	if err != nil {
@@ -351,17 +303,12 @@ func replayAttemptTwoAdmission(t *testing.T, f *workflowFixture, retry engine.Pr
 	}
 }
 
-// TestReattemptLeavesConcludedFailureCardUntouched is acceptance case 3: an
-// earlier attempt's card an operator already concluded is not reopened,
-// rewritten, or reversioned by a later admission.
 func TestReattemptLeavesConcludedFailureCardUntouched(t *testing.T) {
 	t.Parallel()
 	f := openWideCapabilityRetryFixture(t, t.TempDir(), true)
 	driveApprovedCampaign(t, f)
 	implCardID := driveRunToFailureCard(t, f, attemptSweepRunID)
 
-	// Conclude the card as an operator would, out of band, before the
-	// reattempt.
 	concluded := concludeCard(t, f, implCardID)
 
 	reattempt(t, f, attemptSweepRunID)
@@ -378,8 +325,6 @@ func TestReattemptLeavesConcludedFailureCardUntouched(t *testing.T) {
 	}
 }
 
-// concludeCard resolves one open card the way a decision would, returning the
-// concluded record.
 func concludeCard(t *testing.T, f *workflowFixture, id domain.ItemID) domain.AttentionItem {
 	t.Helper()
 	ctx := context.Background()
@@ -397,16 +342,12 @@ func concludeCard(t *testing.T, f *workflowFixture, id domain.ItemID) domain.Att
 	return readCardRecord(t, f, id)
 }
 
-// TestThirdAttemptSupersedesSecondAttemptCard is acceptance case 6: attempt 3
-// retires attempt 2's open card naming attempt 3, and does not touch attempt
-// 1's card, which an earlier admission already superseded.
 func TestThirdAttemptSupersedesSecondAttemptCard(t *testing.T) {
 	t.Parallel()
 	f := openWideCapabilityRetryFixture(t, t.TempDir(), true)
 	campaignID, _ := driveApprovedCampaign(t, f)
 	firstCardID := driveRunToFailureCard(t, f, attemptSweepRunID)
 
-	// Attempt 2 supersedes attempt 1's card, then fails in turn.
 	second := reattempt(t, f, attemptSweepRunID)
 	if second.Attempt.AttemptNumber != 2 {
 		t.Fatalf("second attempt number = %d, want 2", second.Attempt.AttemptNumber)
@@ -422,8 +363,6 @@ func TestThirdAttemptSupersedesSecondAttemptCard(t *testing.T) {
 		t.Fatalf("attempt 1 card status after attempt 2 = %q, want superseded", firstAfterTwo.Status)
 	}
 
-	// Attempt 3's admission supersedes attempt 2's card and leaves attempt 1's
-	// already-superseded card exactly where attempt 2 left it.
 	third := reattempt(t, f, secondRunID)
 	if third.Attempt.AttemptNumber != 3 {
 		t.Fatalf("third attempt number = %d, want 3", third.Attempt.AttemptNumber)

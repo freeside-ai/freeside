@@ -11,11 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// TestGolden covers the serialized shape of the two committed result
-// contracts (the shapes store and api will carry); interfaces and fakes have
-// no serialized form. Each fixture is a fixed, valid value, so the goldens
-// double as validation-positive cases (the domain golden convention).
-// Regenerate with: go test ./internal/exec -run TestGolden -update.
 func TestGolden(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
@@ -65,7 +60,6 @@ func TestGolden(t *testing.T) {
 		},
 		RequestedAt: ts,
 	}
-	// The result returns the request's admission snapshot unchanged.
 	review := exec.ReviewResult{
 		InvocationID:        request.Admission.InvocationID,
 		BaseSHA:             "beefcafe",
@@ -93,9 +87,6 @@ func TestGolden(t *testing.T) {
 		}},
 	}
 
-	// The widened start spec, rendered from the record that authorizes it:
-	// pinning the spec's shape this way also pins the mapping, so a field
-	// added to the record and forgotten here shows up as a golden diff.
 	identity := domain.AuthIdentityID("auth-claude-owner")
 	conversationDigest := execStageDigest("7")
 	vendorDigest := execStageDigest("8")
@@ -141,8 +132,6 @@ func TestGolden(t *testing.T) {
 		Artifacts:    []domain.Digest{"sha256:blocked"},
 		Summary:      "Which retention period applies to exported logs?",
 	}
-	// A task's attachments reach the reviewer as task/<name> in submitted
-	// order; a request without them keeps the review_request shape.
 	inputsRequest := request
 	inputsRequest.Inputs = []domain.StageInputAttachment{
 		{
@@ -195,8 +184,6 @@ func TestGolden(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// StartSpec has no Validate (see driver.go): it is valid because
-			// the admission it was rendered from is.
 			if v, ok := tc.value.(interface{ Validate() error }); ok {
 				if err := v.Validate(); err != nil {
 					t.Fatalf("fixture must be valid: %v", err)

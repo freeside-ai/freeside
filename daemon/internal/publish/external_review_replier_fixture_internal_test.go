@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// Seed a real publication through the public store gates. This fixture follows
-// the store's ready-binding fixture so recovery tests never bypass authority.
 func putReplyFixtureItem(ctx context.Context, tx *store.WriteTx, item *domain.AttentionItem) error {
 	if err := storetest.BindSubject(ctx, tx, item); err != nil {
 		return err
@@ -37,9 +35,6 @@ type replyBindingFixture struct {
 	outcomePayload []byte
 }
 
-// readyAnchorSpecDigest is a well-formed content address, so an artifact
-// that must restate the run's spec digest (a finding adjudication) can be
-// written against this fixture.
 var readyAnchorSpecDigest = domain.Digest("sha256:" + strings.Repeat("5", 64))
 
 func seedReplyBinding(t *testing.T, branch, baseSHA, headSHA string) replyBindingFixture {

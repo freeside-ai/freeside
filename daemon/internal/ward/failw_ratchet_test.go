@@ -11,9 +11,6 @@ import (
 	"testing"
 )
 
-// errorNamedFailfArgs reports the file:line of every failf argument whose
-// name says it holds an error, in source parsed from body. A call like that
-// flattens its cause into Reason; failw keeps it reachable through Err.
 func errorNamedFailfArgs(filename string, body []byte) ([]string, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, filename, body, 0)
@@ -51,9 +48,6 @@ func argName(arg ast.Expr) string {
 	}
 }
 
-// isErrorName is a naming heuristic, not a type check: every flagged name
-// in ward held an error when the ratchet landed. A non-error value that
-// trips it gets renamed rather than exempted.
 func isErrorName(name string) bool {
 	if strings.HasSuffix(name, "stderr") || strings.HasSuffix(name, "Stderr") {
 		return false
@@ -93,9 +87,6 @@ func TestErrorNamedFailfArgDetection(t *testing.T) {
 	}
 }
 
-// TestFailfCarriesNoErrorCause keeps ward's failf calls from flattening an
-// error cause into Reason again (#574): a failure caused by an error goes
-// through failw so ConformanceFailure.Err keeps it.
 func TestFailfCarriesNoErrorCause(t *testing.T) {
 	t.Parallel()
 	paths, err := filepath.Glob("*.go")

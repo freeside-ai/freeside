@@ -33,9 +33,6 @@ func activeReadyItem(t *testing.T, st *store.Store) domain.AttentionItem {
 	})
 }
 
-// activeReadyItemSeed names another run, item, project, pull request, and
-// head for activeReadyItemIn, on the same repository. Two items need
-// different heads, since their publication identity names the head.
 type activeReadyItemSeed struct {
 	runID    domain.RunID
 	itemID   domain.ItemID
@@ -340,12 +337,10 @@ func TestActiveResourceReconcileWaitsForBoundIssueThenConcludes(t *testing.T) {
 	if len(pulls) != 1 || !pulls[0].Merged || len(issues) != 2 || completion == nil {
 		t.Fatalf("capture = pulls %v issues %v completion %v", pulls, issues, completion)
 	}
-	// A fresh reconciler after restart sees the terminal item, settles no-op
-	// schedules, and never polls the concluded resource again.
 	if failures, err := reconcileActiveResource(&reconciler, ctx); err != nil || len(failures) != 0 {
 		t.Fatalf("restart Reconcile = %v, %v", failures, err)
 	}
-	if pullCalls != 4 { // two active passes, each with a repository-identity recheck
+	if pullCalls != 4 {
 		t.Fatalf("pull calls after terminal replay = %d, want 4", pullCalls)
 	}
 }
@@ -444,7 +439,6 @@ func TestActiveResourcePRCompletionIgnoresOptionalBoundIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCompletionMilestone(t, st, "run-pr-only", recordedAt)
-	// A second pass over the settled unit appends nothing new.
 	if failures, err := reconcileActiveResource(&reconciler, ctx); err != nil || len(failures) != 0 {
 		t.Fatalf("second Reconcile = %v, %v", failures, err)
 	}
@@ -689,10 +683,6 @@ func TestActiveResourceReconcileSameIdentityRenameStaysReady(t *testing.T) {
 	}
 }
 
-// TestActiveResourceReconcileInvalidatesReadyOnBindingDivergence covers #496's
-// same-PR candidate changes and #514's identity divergence. Either withdraws
-// the ready claim, records the precise readiness-invalidation reason, and
-// concludes the publication schedules so a stale pass cannot remain actionable.
 func TestActiveResourceReconcileInvalidatesReadyOnBindingDivergence(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -764,8 +754,6 @@ func TestActiveResourceReconcileInvalidatesReadyOnBindingDivergence(t *testing.T
 				!inv.ObservedAt.Equal(activeResourceTestTime) {
 				t.Fatalf("invalidation = %+v", inv)
 			}
-			// The publication watches are concluded alongside the supersession,
-			// so no later fire acts on the invalidated item.
 			for _, id := range publicationScheduleIDs(item.ID) {
 				if sc := readScheduleRow(t, st, id); !sc.Status.Terminal() {
 					t.Fatalf("schedule %s not concluded: %s", id, sc.Status)
@@ -827,7 +815,7 @@ func TestActiveResourceIdentityInvalidationRejectsChangedBindingAtCommit(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	observation.binding.PRNumber++ // simulates a replacement between observe and commit
+	observation.binding.PRNumber++
 	if err := reconciler.commit(ctx, observation); !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("commit = %v, want ErrImmutableConflict", err)
 	}
@@ -908,8 +896,6 @@ func TestActiveResourceIdentityDivergenceAtCompletionRecheck(t *testing.T) {
 		},
 		issue: func(context.Context, string, int) (publish.IssueObservation, error) {
 			return publish.IssueObservation{
-				// The identity recheck takes precedence over fact validation, so
-				// this malformed foreign issue response cannot strand readiness.
 				Number: 999, State: "not-an-issue-state",
 			}, nil
 		},
@@ -998,11 +984,6 @@ func TestActiveResourceMalformedIdentityAtCompletionRecheckRetriesWithoutChurn(t
 	}
 }
 
-// TestActiveResourceReconcileInvalidationYieldsToConcurrentConclusion is the
-// #496 race: a conclusion that serializes between the observation and the
-// commit wins, because the commit re-reads the item and only supersedes a
-// still-open one. The pull observer concludes the item as a side effect,
-// standing in for the concurrent writer.
 func TestActiveResourceReconcileInvalidationYieldsToConcurrentConclusion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1012,8 +993,6 @@ func TestActiveResourceReconcileInvalidationYieldsToConcurrentConclusion(t *test
 	reconciler := ActiveResourceReconciler{
 		Store: st,
 		Pull: func(context.Context, string, int) (publish.PullObservation, error) {
-			// A decision concludes the item after the observation reads it open
-			// but before the commit re-reads it.
 			concluded := readActiveItem(t, st, item.ID)
 			concluded.Status = domain.StatusResolved
 			concluded.ItemVersion++
@@ -1274,10 +1253,6 @@ func TestActiveResourceReconcileRecoversSupersededCompletion(t *testing.T) {
 	}
 }
 
-// TestActiveResourceReconcileRequiresWorkUnitBindingAnchor: a work-unit
-// binding that no longer restates the independently reconstructed ready
-// binding is refused before anything is recorded through it, so a corrupt
-// row never settles the unit.
 func TestActiveResourceReconcileRequiresWorkUnitBindingAnchor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1335,10 +1310,6 @@ func TestActiveResourceReconcileRequiresWorkUnitBindingAnchor(t *testing.T) {
 	assertNoActiveCompletion(t, st, item)
 }
 
-// TestActiveResourceReconcileRefusesReadyBindingOffTheItemHead: a concluded
-// item whose published head no longer restates its ready binding fails the
-// store's re-gate, so the completion pass observes and records nothing
-// through the unanchored binding.
 func TestActiveResourceReconcileRefusesReadyBindingOffTheItemHead(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1706,12 +1677,6 @@ func TestActiveResourceReconcileRecoversAfterClosedUnmergedPull(t *testing.T) {
 	}
 }
 
-// TestActiveResourceReconcileWaitsOnARebaseProof is a lander that rebases the
-// reviewed head and merges it (issue #2129). The merged head is not the
-// published one, which alone would foreclose the unit, so the reconciler waits
-// while the head_changed cycle for exactly that head has not reached a
-// verdict. A proven rebase completes the unit; a refusal, or a cycle that
-// retired with none, forecloses it as any diverged merge does.
 func TestActiveResourceReconcileWaitsOnARebaseProof(t *testing.T) {
 	t.Parallel()
 	published, rebased := reentryTestHead, reentryTestNewHead

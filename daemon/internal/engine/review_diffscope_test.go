@@ -9,19 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestReviewedDiffScopeResolvesReviewedChange proves the engine's trusted
-// reviewed-diff derivation feeds diffscope the real `git diff -U0` for the bound
-// base/head pair, over a genuine two-commit checkout: an overlapping location on
-// a modified or added path resolves, while an unchanged line, an untouched path,
-// a concrete line on a candidate-deleted path, and a nil location all fail
-// closed. The whole-file location on a candidate-deleted path (the #855
-// representation) is accepted, since a deleted file has no new-side line.
-//
-// It also exercises the header-only changes the -U0 diff omits and the
-// name-status companion pass recovers: a deleted *empty* file (the reachable
-// #855 trap), a mode-only change, a binary-content change, and an added empty
-// file all resolve for a whole-file finding, while a concrete line on them
-// still fails closed.
 func TestReviewedDiffScopeResolvesReviewedChange(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -29,34 +16,29 @@ func TestReviewedDiffScopeResolvesReviewedChange(t *testing.T) {
 	writeReviewedFile(t, repo, "mod.txt", "keep-1\nold-2\nkeep-3\n")
 	writeReviewedFile(t, repo, "steady.txt", "unchanged\n")
 	writeReviewedFile(t, repo, "del.txt", "gone-1\ngone-2\n")
-	writeReviewedFile(t, repo, "empty-del.txt", "")            // empty file, deleted in head
-	writeReviewedFile(t, repo, "mode.sh", "#!/bin/sh\necho\n") // non-exec, chmod +x in head
-	writeReviewedFile(t, repo, "bin.dat", "\x00\x01bin\x02")   // binary, changed in head
+	writeReviewedFile(t, repo, "empty-del.txt", "")
+	writeReviewedFile(t, repo, "mode.sh", "#!/bin/sh\necho\n")
+	writeReviewedFile(t, repo, "bin.dat", "\x00\x01bin\x02")
 	runRemediationGit(t, repo, nil, "add", "-A")
 	runRemediationGit(t, repo, nil, "commit", "-q", "-m", "base")
 	baseSHA := strings.TrimSpace(string(runRemediationGit(t, repo, nil, "rev-parse", "HEAD")))
 
-	writeReviewedFile(t, repo, "mod.txt", "keep-1\nNEW-2\nkeep-3\n")  // change line 2 only
-	writeReviewedFile(t, repo, "add.txt", "added-1\nadded-2\n")       // new file
-	if err := os.Remove(filepath.Join(repo, "del.txt")); err != nil { // delete file
+	writeReviewedFile(t, repo, "mod.txt", "keep-1\nNEW-2\nkeep-3\n")
+	writeReviewedFile(t, repo, "add.txt", "added-1\nadded-2\n")
+	if err := os.Remove(filepath.Join(repo, "del.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(repo, "empty-del.txt")); err != nil { // delete empty file
+	if err := os.Remove(filepath.Join(repo, "empty-del.txt")); err != nil {
 		t.Fatal(err)
 	}
-	// The exec bit forces git to record a mode-only change, which the -U0 diff
-	// emits with no ---/+++ header; the name-status seed must still resolve it.
 	if err := os.Chmod(filepath.Join(repo, "mode.sh"), 0o755); err != nil { //nolint:gosec // G302: the exec bit is the deliberate mode change under test
 		t.Fatal(err)
 	}
-	writeReviewedFile(t, repo, "bin.dat", "\x00\x01BIN\x02\xff\xfe") // binary content change
-	writeReviewedFile(t, repo, "empty-add.txt", "")                  // add empty file
+	writeReviewedFile(t, repo, "bin.dat", "\x00\x01BIN\x02\xff\xfe")
+	writeReviewedFile(t, repo, "empty-add.txt", "")
 	runRemediationGit(t, repo, nil, "add", "-A")
 	runRemediationGit(t, repo, nil, "commit", "-q", "-m", "head")
 	headSHA := strings.TrimSpace(string(runRemediationGit(t, repo, nil, "rev-parse", "HEAD")))
-	// The reviewed-diff derivation must resolve both commits from an arbitrary
-	// checkout state, so leave the working tree at head (as a retained review
-	// workspace is), not reset to base.
 
 	scope, err := reviewedDiffScope(t.Context(), t.TempDir(), repo, baseSHA, headSHA)
 	if err != nil {
@@ -93,9 +75,6 @@ func TestReviewedDiffScopeResolvesReviewedChange(t *testing.T) {
 	}
 }
 
-// TestReviewedDiffScopeFailsOnNonRepositoryCheckout proves a diff-derivation
-// failure surfaces as an error (the engine-fault / retry path in the gate),
-// never as a silently empty scope that would wave every finding through.
 func TestReviewedDiffScopeFailsOnNonRepositoryCheckout(t *testing.T) {
 	t.Parallel()
 	if _, err := reviewedDiffScope(
@@ -106,8 +85,6 @@ func TestReviewedDiffScopeFailsOnNonRepositoryCheckout(t *testing.T) {
 	}
 }
 
-// The batch parameter introduces a defect in the unchanged body. Its finding
-// must anchor on the causal signature change, not the unchanged return line.
 func TestReviewedDiffScopeSignatureChangeRequiresChangedLocation(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -137,8 +114,6 @@ func TestReviewedDiffScopeSignatureChangeRequiresChangedLocation(t *testing.T) {
 	}
 }
 
-// Removing the guard leaves no changed candidate-side line. The existing
-// file-level location represents the removed code without citing unchanged code.
 func TestReviewedDiffScopePureDeletionUsesWholeFileLocation(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -165,19 +140,10 @@ func TestReviewedDiffScopePureDeletionUsesWholeFileLocation(t *testing.T) {
 	}
 }
 
-// TestReviewedDiffScopeRendersRenameAsDeleteAndAdd proves the derivation
-// disables git rename detection: a candidate that removes a file and adds a
-// similar one keeps both endpoints resolvable, so the candidate-deleted file's
-// whole-file (0,0) location (the §7/#855 representation) still overlaps, as does
-// a line on the added file. With rename detection left on, git re-keys the
-// change under the new path, the deleted path vanishes, and a valid deleted-file
-// finding would be rejected in the wrong direction.
 func TestReviewedDiffScopeRendersRenameAsDeleteAndAdd(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	runRemediationGit(t, repo, nil, "init", "-q", "-b", "main", "--object-format=sha1")
-	// Shared content makes git's default rename heuristic pair the removed and
-	// added files; --no-renames must defeat that pairing.
 	writeReviewedFile(t, repo, "renamed-src.txt", "line-a\nline-b\nline-c\nline-d\nline-e\n")
 	runRemediationGit(t, repo, nil, "add", "-A")
 	runRemediationGit(t, repo, nil, "commit", "-q", "-m", "base")
