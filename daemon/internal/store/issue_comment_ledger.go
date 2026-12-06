@@ -11,29 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Issue comment ledger (plan §5.13, issue #3147). Daemon-internal: never
-// synchronized, written on InternalTx. It mirrors the follow-up filing
-// ledger (follow_up_filing_ledger.go) and keeps its write discipline: every
-// write is a transition the pure rule in domain permits from the intent's
-// stored state, persisted as exactly its delta under a guard that refuses a
-// row another writer moved first. Only opening an intent is idempotent.
-//
-// The scope that serializes creates is the target issue: one outstanding
-// intent per (repository, issue), and an ambiguous outcome blocks adoption
-// on that issue only.
-//
-// Trust posture: no stored bit is believed on its own. An intent is rebuilt
-// from its rows, validated as a history the rule could have produced, and
-// re-gated against current rows: its instance must still be an approved
-// issue comment whose re-derived repository and issue are the ones the
-// intent names. A posted-comment row must decode to its key columns and be
-// backed by a ledgered intent whose attempts account for the comment. A row
-// that fails any of that is an error, never an absent answer. Every row the
-// re-gate reads is write-once (the proposal instance, its decision or policy
-// approval, the deciding command, the item binding, the duplicate search
-// record) or immutable where it matters (a project's repository identity, a
-// run's pinned policy).
-
 const (
 	selectCommentIntentsSQL = `
 SELECT instance_id, repository_id, issue_number, opened_at, pre_dispatch_comment_ids,
@@ -54,17 +31,6 @@ FROM posted_issue_comments`
 	instancePostedCommentSQL = selectPostedCommentsSQL + ` WHERE instance_id = ?`
 )
 
-// OpenIssueCommentIntent records the durable posting intent for one approved
-// issue comment proposal instance and returns it. A repeat for an instance
-// that already has an intent returns that intent unchanged, whatever state it
-// has reached.
-//
-// The instance must be an issue comment with a recorded approve decision or
-// policy approval (ErrIssueCommentNotApproved otherwise). The repository and
-// issue come from the proposal's re-gated target, never from the caller. An
-// issue holds one outstanding intent at a time: while another instance's
-// intent there has no terminal outcome, opening is refused with
-// ErrIssueCommentIssueBusy.
 func (tx *InternalTx) OpenIssueCommentIntent(
 	ctx context.Context, instanceID domain.ProposalInstanceID, openedAt time.Time,
 ) (domain.IssueCommentIntent, error) {
@@ -105,10 +71,6 @@ func (tx *InternalTx) OpenIssueCommentIntent(
 	return tx.GetIssueCommentIntent(ctx, instanceID)
 }
 
-// RecordIssueCommentPreDispatch records the App's comments on the target
-// issue seen before the first attempt, with botUserID, the account they were
-// listed under and every create of the intent is sent as. The set is written
-// once, before any attempt (ErrIssueCommentPreDispatchFixed otherwise).
 func (tx *InternalTx) RecordIssueCommentPreDispatch(
 	ctx context.Context, instanceID domain.ProposalInstanceID, commentIDs []int64, botUserID int64, at time.Time,
 ) (domain.IssueCommentIntent, error) {
@@ -128,10 +90,6 @@ func (tx *InternalTx) RecordIssueCommentPreDispatch(
 		})
 }
 
-// StartIssueCommentAttempt records the dispatch-started marker for the next
-// create, which the caller commits before it sends the create. It is refused
-// with ErrIssueCommentCreateUnproven unless no earlier attempt exists or the
-// last one recorded a transient rejection.
 func (tx *InternalTx) StartIssueCommentAttempt(
 	ctx context.Context, instanceID domain.ProposalInstanceID, at time.Time,
 ) (domain.IssueCommentIntent, error) {
@@ -151,10 +109,6 @@ func (tx *InternalTx) StartIssueCommentAttempt(
 		})
 }
 
-// RecordIssueCommentResponse records how the dispatched attempt's create was
-// answered when it did not return a comment: a transient rejection, a
-// definite rejection, or unproven. A success is recorded by
-// LedgerIssueCommentSuccess.
 func (tx *InternalTx) RecordIssueCommentResponse(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 	class domain.FollowUpFilingResponseClass, at time.Time,
@@ -168,9 +122,6 @@ func (tx *InternalTx) RecordIssueCommentResponse(
 		})
 }
 
-// LedgerIssueCommentSuccess records that the dispatched attempt's create
-// returned a comment: the success response, the ledgered outcome, and the
-// posted-comment row, in the caller's transaction.
 func (tx *InternalTx) LedgerIssueCommentSuccess(
 	ctx context.Context, instanceID domain.ProposalInstanceID, commentID int64, at time.Time,
 ) (domain.PostedIssueComment, error) {
@@ -180,14 +131,6 @@ func (tx *InternalTx) LedgerIssueCommentSuccess(
 		}, true)
 }
 
-// AdoptIssueCommentCandidate ledgers a comment found after an attempt whose
-// create may have committed without an answer. The store refuses with
-// ErrIssueCommentAdoptionRefused when the intent has no dispatched attempt,
-// when the comment was present before the first dispatch, and when the issue
-// holds an ambiguous outcome; a comment another instance already ledgered is
-// refused with ErrIssueCommentLedgered. Whether the candidate is otherwise
-// the daemon's (its issue, its author, its creation window) is the caller's
-// to establish.
 func (tx *InternalTx) AdoptIssueCommentCandidate(
 	ctx context.Context, instanceID domain.ProposalInstanceID, commentID int64, at time.Time,
 ) (domain.PostedIssueComment, error) {
@@ -201,9 +144,6 @@ func (tx *InternalTx) AdoptIssueCommentCandidate(
 		}, false)
 }
 
-// RefuseIssueComment resolves the intent as refused: no comment was posted
-// and none will be. The reason must be one the last attempt supports
-// (ErrIssueCommentOutcomeRefused otherwise).
 func (tx *InternalTx) RefuseIssueComment(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 	reason domain.FollowUpFilingRefusalReason, at time.Time,
@@ -217,9 +157,6 @@ func (tx *InternalTx) RefuseIssueComment(
 		})
 }
 
-// RecordIssueCommentAmbiguous resolves the intent as ambiguous: an attempt
-// was dispatched and nothing establishes whether its comment exists. From
-// then on no intent on the issue adopts.
 func (tx *InternalTx) RecordIssueCommentAmbiguous(
 	ctx context.Context, instanceID domain.ProposalInstanceID, at time.Time,
 ) (domain.IssueCommentIntent, error) {
@@ -232,9 +169,6 @@ func (tx *InternalTx) RecordIssueCommentAmbiguous(
 		})
 }
 
-// advanceIssueComment is the single write path for an existing intent: read
-// and re-gate it, apply one pure transition, persist its delta, and return
-// the intent as the store now reconstructs it.
 func (tx *InternalTx) advanceIssueComment(
 	ctx context.Context, operation string, instanceID domain.ProposalInstanceID,
 	transition func(domain.IssueCommentIntent) (domain.IssueCommentIntent, error),
@@ -261,9 +195,6 @@ func (tx *InternalTx) advanceIssueComment(
 	return stored, nil
 }
 
-// ledgerIssueComment resolves an intent as ledgered and appends its
-// posted-comment row. respond says whether the transition also recorded the
-// success response on the dispatched attempt.
 func (tx *InternalTx) ledgerIssueComment(
 	ctx context.Context, operation string, instanceID domain.ProposalInstanceID, commentID int64, at time.Time,
 	transition func(domain.IssueCommentIntent) (domain.IssueCommentIntent, error),
@@ -309,7 +240,6 @@ func (tx *InternalTx) ledgerIssueComment(
 			return tx.writeCommentTerminal(ctx, next)
 		})
 	if err != nil {
-		// advanceIssueComment already named the operation and instance.
 		return domain.PostedIssueComment{}, err
 	}
 	posted, err := tx.PostedIssueCommentForInstance(ctx, instanceID)
@@ -322,8 +252,6 @@ func (tx *InternalTx) ledgerIssueComment(
 	return *posted, nil
 }
 
-// writeCommentResponse persists the response the transition recorded on the
-// intent's last attempt, guarded so a response is written once.
 func (tx *InternalTx) writeCommentResponse(ctx context.Context, next domain.IssueCommentIntent) error {
 	attempt := next.Attempts[len(next.Attempts)-1]
 	var commentID any
@@ -337,8 +265,6 @@ func (tx *InternalTx) writeCommentResponse(ctx context.Context, next domain.Issu
 		next.InstanceID, attempt.Ordinal)
 }
 
-// writeCommentTerminal persists the terminal outcome the transition
-// recorded, guarded so an outcome is written once.
 func (tx *InternalTx) writeCommentTerminal(ctx context.Context, next domain.IssueCommentIntent) error {
 	var reason any
 	if next.Terminal.Reason != nil {
@@ -350,10 +276,6 @@ func (tx *InternalTx) writeCommentTerminal(ctx context.Context, next domain.Issu
 		next.Terminal.Outcome, reason, formatTime(next.Terminal.ResolvedAt), next.InstanceID)
 }
 
-// GetIssueCommentIntent reconstructs one instance's intent with its
-// pre-dispatch set, attempts, and terminal outcome. ErrNotFound means the
-// instance has no intent; an intent whose rows or backing proposal no longer
-// hold together is an error, never ErrNotFound.
 func (tx *ReadTx) GetIssueCommentIntent(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (domain.IssueCommentIntent, error) {
@@ -369,9 +291,6 @@ func (tx *ReadTx) GetIssueCommentIntent(
 	return intent, nil
 }
 
-// OutstandingIssueCommentIntent returns the issue's intent that has no
-// terminal outcome, or nil when every intent there is resolved. Every intent
-// on the issue must reconstruct for the answer to be nil.
 func (tx *ReadTx) OutstandingIssueCommentIntent(
 	ctx context.Context, repositoryID int64, issueNumber int,
 ) (*domain.IssueCommentIntent, error) {
@@ -396,8 +315,6 @@ func (tx *ReadTx) OutstandingIssueCommentIntent(
 	return outstanding, nil
 }
 
-// IssueCommentIssueAmbiguous reports whether any intent on the issue
-// resolved as ambiguous, the state in which no later intent there may adopt.
 func (tx *ReadTx) IssueCommentIssueAmbiguous(ctx context.Context, repositoryID int64, issueNumber int) (bool, error) {
 	intents, err := tx.issueCommentIntents(ctx, repositoryID, issueNumber)
 	if err != nil {
@@ -412,9 +329,6 @@ func (tx *ReadTx) IssueCommentIssueAmbiguous(ctx context.Context, repositoryID i
 	return false, nil
 }
 
-// PostedIssueComment returns the ledger row for one comment, or nil when the
-// daemon did not post it. A row that does not reconstruct is an error, never
-// nil.
 func (tx *ReadTx) PostedIssueComment(
 	ctx context.Context, repositoryID, commentID int64,
 ) (*domain.PostedIssueComment, error) {
@@ -428,10 +342,6 @@ func (tx *ReadTx) PostedIssueComment(
 	return &posted[0], nil
 }
 
-// PostedIssueCommentForInstance returns the comment ledgered for one
-// proposal instance, or nil when it has none. With no row the answer comes
-// from the instance's intent: a ledgered intent whose row is gone fails to
-// reconstruct, so that state is an error here too, never nil.
 func (tx *ReadTx) PostedIssueCommentForInstance(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (*domain.PostedIssueComment, error) {
@@ -448,8 +358,6 @@ func (tx *ReadTx) PostedIssueCommentForInstance(
 	return nil, nil
 }
 
-// issueCommentIntents reconstructs every intent the issue's key columns
-// name, in opening order.
 func (tx *ReadTx) issueCommentIntents(
 	ctx context.Context, repositoryID int64, issueNumber int,
 ) ([]domain.IssueCommentIntent, error) {
@@ -469,7 +377,6 @@ func (tx *ReadTx) issueCommentIntents(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Reconstruction runs its own queries, so the cursor is drained first.
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -484,8 +391,6 @@ func (tx *ReadTx) issueCommentIntents(
 	return intents, nil
 }
 
-// commentIntentRow is one scanned intent row, before its attempts are read
-// and before anything in it is trusted.
 type commentIntentRow struct {
 	instanceID          string
 	repositoryID        int64
@@ -507,12 +412,6 @@ func scanCommentIntentRow(row scanner) (commentIntentRow, error) {
 	return stored, err
 }
 
-// reconstructCommentIntent is the single reconstruction path for an intent:
-// rebuild it from its row and attempt rows, validate it as a history the
-// rule could have produced, then re-gate it against current rows. The
-// instance must still be an approved issue comment whose re-gated repository
-// and issue are the intent's, and the posted-comment row must be present
-// exactly when the outcome is ledgered.
 func (tx *ReadTx) reconstructCommentIntent(
 	ctx context.Context, stored commentIntentRow,
 ) (domain.IssueCommentIntent, error) {
@@ -567,11 +466,6 @@ func (tx *ReadTx) reconstructCommentIntent(
 	return intent, nil
 }
 
-// decodeCommentPreDispatch reads the recorded pre-dispatch set. The IDs are
-// stored as a canonical JSON array, so a column that does not re-encode to
-// itself was not written by the store. The identity is written with the set
-// and never trusted from here: the dispatcher compares it with the
-// repository's live App identity before every step that relies on it.
 func decodeCommentPreDispatch(stored commentIntentRow) (*domain.IssueCommentPreDispatchSet, error) {
 	if !stored.preDispatchIDs.Valid && !stored.preDispatchRecorded.Valid && !stored.preDispatchBot.Valid {
 		return nil, nil
@@ -599,9 +493,6 @@ func decodeCommentPreDispatch(stored commentIntentRow) (*domain.IssueCommentPreD
 	}, nil
 }
 
-// commentAttempts reads an intent's attempt rows in ordinal order. It returns
-// an empty, non-nil list for an intent with none, the shape the domain type
-// requires.
 func (tx *ReadTx) commentAttempts(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) ([]domain.IssueCommentAttempt, error) {
@@ -647,8 +538,6 @@ func (tx *ReadTx) commentAttempts(
 	return attempts, nil
 }
 
-// postedIssueComments reconstructs the ledger rows one of this file's
-// key-column queries selects.
 func (tx *ReadTx) postedIssueComments(
 	ctx context.Context, query string, args ...any,
 ) ([]domain.PostedIssueComment, error) {
@@ -668,7 +557,6 @@ func (tx *ReadTx) postedIssueComments(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// The backing checks run their own queries, so the cursor is drained first.
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -686,8 +574,6 @@ func (tx *ReadTx) postedIssueComments(
 	return decoded, nil
 }
 
-// scanPostedIssueComment decodes and validates a ledger row's body, the
-// authority, and cross-checks every key column against it.
 func scanPostedIssueComment(row scanner) (domain.PostedIssueComment, error) {
 	var (
 		repositoryID int64
@@ -713,10 +599,6 @@ func scanPostedIssueComment(row scanner) (domain.PostedIssueComment, error) {
 	return posted, nil
 }
 
-// ApprovedIssueComment is what an approved issue comment instance authorizes,
-// re-derived from current rows: the repository and issue it posts on, the
-// body, and the subject it originates from. ByPolicy says the policy actor
-// approved it (gates.issue_comment off) rather than a person on its card.
 type ApprovedIssueComment struct {
 	RepositoryID int64
 	Repo         string
@@ -728,26 +610,12 @@ type ApprovedIssueComment struct {
 	ByPolicy     bool
 }
 
-// ApprovedIssueComment re-derives what an approved issue comment instance
-// authorizes, for the dispatcher. It is approvedIssueComment exported, so
-// the dispatcher never reads the target from the decoded body alone.
 func (tx *ReadTx) ApprovedIssueComment(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (ApprovedIssueComment, error) {
 	return tx.approvedIssueComment(ctx, instanceID)
 }
 
-// approvedIssueComment re-derives, from current rows, what an approved issue
-// comment instance authorizes. GetProposalInstance re-runs the registry gate
-// and the comment gate (gateIssueComment), which re-reads the duplicate
-// search record and re-derives the issue from it and the repository from the
-// project row. The approval comes from exactly one recorder: a human approve,
-// re-tied to its authoring command and the rendered digest that command
-// decided, as RecordProposalDecision checked on write; or a policy approval,
-// re-checked against the instance and the run's resolved policy
-// (issueCommentPolicyApproval). Both recorded is corruption and fails closed.
-// ErrIssueCommentNotApproved covers an instance of another effect kind, an
-// undecided one, and a declined one.
 func (tx *ReadTx) approvedIssueComment(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (ApprovedIssueComment, error) {
@@ -789,9 +657,6 @@ func (tx *ReadTx) approvedIssueComment(
 	if err != nil {
 		return fail(err)
 	}
-	// gateIssueComment, run inside GetProposalInstance, proved the comment's
-	// repository id is the project's and its issue is the search record's
-	// duplicate, so both are current determinations, not decoded claims.
 	return ApprovedIssueComment{
 		RepositoryID: project.RepositoryID, Repo: project.Repo, IssueNumber: comment.IssueNumber,
 		Body: comment.Body, Handle: comment.SubjectHandle,
@@ -799,9 +664,6 @@ func (tx *ReadTx) approvedIssueComment(
 	}, nil
 }
 
-// humanIssueCommentApproval re-ties a comment's recorded decision to its
-// authoring command and the rendered digest that command decided. An
-// undecided or declined comment is ErrIssueCommentNotApproved.
 func (tx *ReadTx) humanIssueCommentApproval(ctx context.Context, instanceID domain.ProposalInstanceID) error {
 	var commandID, action string
 	var selectedDigest sql.NullString
@@ -832,8 +694,6 @@ func (tx *ReadTx) humanIssueCommentApproval(ctx context.Context, instanceID doma
 	return nil
 }
 
-// commentBackingError keeps a missing or unapproved backing row from reading
-// as an absent ledger fact, as filingBackingError does for filings.
 func commentBackingError(err error) error {
 	if errors.Is(err, ErrNotFound) || errors.Is(err, domain.ErrIssueCommentNotApproved) {
 		return fmt.Errorf("%w: %v", errRowInconsistent, err) //nolint:errorlint // deliberately unwrapped, see above
@@ -841,12 +701,6 @@ func commentBackingError(err error) error {
 	return err
 }
 
-// RunPostsMayHaveCreated counts the instances whose subject is handle, other
-// than exclude, whose follow-up filing or issue comment intent may have
-// created something on GitHub. The filing per-run cap counts filings and
-// comments together (issue #3147), so the filer and the comment dispatcher
-// both read it. Each intent is read through its gated getter, so one that no
-// longer reads fails the count: a cap that cannot be evaluated does not pass.
 func (tx *ReadTx) RunPostsMayHaveCreated(
 	ctx context.Context, handle domain.OpaqueSubjectHandle, exclude domain.ProposalInstanceID,
 ) (int, error) {
@@ -866,7 +720,6 @@ ORDER BY i.instance_id`, handle, exclude, domain.EffectFollowUpFiling, domain.Ef
 	if err != nil {
 		return fail(err)
 	}
-	// Collect before reading each intent, on the store's one connection.
 	var candidates []candidate
 	for rows.Next() {
 		var c candidate

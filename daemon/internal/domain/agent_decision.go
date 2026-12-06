@@ -10,12 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// Bounds on the decisions an agent may hand back instead of a result. They
-// keep a card seconds-readable (plan §9) and bound the artifact both
-// producers record. Only a decision that blocks an implementation-ready
-// specification belongs here: product, policy, compatibility, security
-// posture, data migration, or scope. A detail with one repository-practice
-// default stays a bounded assumption.
 const (
 	MaxDecisionsPerResult = 8
 	MinDecisionOptions    = 2
@@ -26,16 +20,11 @@ const (
 	MaxBlockedOutcomeBytes        = strictjson.Limit(64 << 10)
 )
 
-// DecisionOption is one enumerated answer to a Decision.
 type DecisionOption struct {
 	Label     string `json:"label"`
 	Tradeoffs string `json:"tradeoffs"`
 }
 
-// Decision is one question an agent cannot answer without the human. It is
-// shared by the specifier's needs_decision output, the implementer's blocked
-// outcome, and the agent_question card. Recommendation is an agent claim
-// naming one option label exactly; the card labels it as such.
 type Decision struct {
 	Question       string           `json:"question"`
 	WhyBlocking    string           `json:"why_blocking"`
@@ -48,9 +37,6 @@ func validDecisionText(text string) bool {
 		utf8.ValidString(text) && len(text) <= MaxDecisionTextBytes
 }
 
-// Validate enforces the per-decision limits: trimmed non-empty UTF-8 text
-// within MaxDecisionTextBytes, two to six uniquely labeled options, and a
-// recommendation equal to one option's label.
 func (d Decision) Validate() error {
 	if !validDecisionText(d.Question) {
 		return fmt.Errorf("decision question: %w", ErrDecisionInvalid)
@@ -79,8 +65,6 @@ func (d Decision) Validate() error {
 	return nil
 }
 
-// ValidateDecisions enforces the per-result bound: one to
-// MaxDecisionsPerResult valid decisions.
 func ValidateDecisions(decisions []Decision) error {
 	if len(decisions) == 0 || len(decisions) > MaxDecisionsPerResult {
 		return fmt.Errorf("%d decisions, want 1 to %d: %w",
@@ -106,10 +90,6 @@ func cloneDecisions(in []Decision) []Decision {
 	return out
 }
 
-// BlockedOutcome is the implementer's typed stop: the kind of blocker and the
-// decisions that would unblock it. It travels as the launcher-declared
-// .freeside-evidence/blocked.json evidence file and is re-decoded strictly at
-// every boundary that reads it.
 type BlockedOutcome struct {
 	Version   string      `json:"version"`
 	Kind      BlockedKind `json:"kind"`
@@ -129,8 +109,6 @@ func (o BlockedOutcome) Validate() error {
 	return nil
 }
 
-// DecodeBlockedOutcome strictly reconstructs and validates one blocked
-// outcome from the bytes the implementer wrote.
 func DecodeBlockedOutcome(data []byte) (BlockedOutcome, error) {
 	var out BlockedOutcome
 	if err := strictjson.Decode(data, &out, strictjson.RejectInvalidUTF8, MaxBlockedOutcomeBytes); err != nil {
@@ -142,8 +120,6 @@ func DecodeBlockedOutcome(data []byte) (BlockedOutcome, error) {
 	return out, nil
 }
 
-// EncodeBlockedOutcome emits the canonical bytes a fake driver or fixture
-// writes so the real and fake paths authenticate the same content.
 func EncodeBlockedOutcome(out BlockedOutcome) ([]byte, error) {
 	if err := out.Validate(); err != nil {
 		return nil, err
@@ -159,10 +135,6 @@ func EncodeBlockedOutcome(out BlockedOutcome) ([]byte, error) {
 	return body, nil
 }
 
-// ComputeDigest returns the content address an agent_question's Question
-// claim must carry. The two producer stages persist different canonical
-// payloads: specification stores the decisions array, while implementation
-// stores the versioned blocked outcome that also carries the blocker kind.
 func (f AgentQuestionFacts) ComputeDigest() (Digest, error) {
 	if err := f.Validate(); err != nil {
 		return "", err

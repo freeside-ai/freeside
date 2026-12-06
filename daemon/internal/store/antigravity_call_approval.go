@@ -10,13 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Antigravity call approvals (migration 0161) hold the owner's standing
-// approval on an Antigravity enrollment, one per sign-in generation it was
-// given at, and the kinds of call it names (#3946). Each unit that adds an
-// Antigravity call no person starts calls AntigravityCallApproved before any
-// guest starts; no such call exists yet. The rows are daemon-internal, so the
-// writes live on InternalTx.
-
 const (
 	getAntigravityCallApprovalSQL = `
 SELECT approved_at, withdrawn_at FROM antigravity_call_approvals
@@ -35,13 +28,6 @@ UPDATE antigravity_call_approvals SET withdrawn_at = ?
 WHERE enrollment_id = ? AND withdrawn_at IS NULL`
 )
 
-// RecordAntigravityCallApproval records the approval given at the sign-in
-// that recorded approval.Generation. It refuses an approval Validate
-// refuses, one already withdrawn, an enrollment that isn't antigravity_cli,
-// a generation that isn't the enrollment's current one, and a second
-// approval on that generation. The caller runs it in the transaction that
-// appends the generation, so a generation never becomes current with an
-// approval it wasn't given at.
 func (tx *InternalTx) RecordAntigravityCallApproval(
 	ctx context.Context, approval domain.AntigravityCallApproval,
 ) error {
@@ -66,7 +52,6 @@ func (tx *InternalTx) RecordAntigravityCallApproval(
 		return fail(fmt.Errorf("current generation is %d: %w",
 			current.Ordinal, domain.ErrAntigravityCallApprovalInvalid))
 	}
-	// A primary-key collision is a second approval on the generation.
 	if _, err := tx.tx.ExecContext(ctx, insertAntigravityCallApprovalSQL,
 		approval.EnrollmentID, approval.Generation, formatTime(approval.ApprovedAt)); err != nil {
 		return fail(err)
@@ -80,10 +65,6 @@ func (tx *InternalTx) RecordAntigravityCallApproval(
 	return nil
 }
 
-// EndAntigravityCallApproval withdraws every live approval on the
-// enrollment at now and reports whether one was live. Ending when none is
-// live is not an error. The re-sign-in runs it in the transaction that
-// takes its lease, and the operator's withdraw command runs it alone.
 func (tx *InternalTx) EndAntigravityCallApproval(
 	ctx context.Context, enrollmentID domain.ClientEnrollmentID, now time.Time,
 ) (bool, error) {
@@ -107,29 +88,6 @@ func (tx *InternalTx) EndAntigravityCallApproval(
 	return ended > 0, nil
 }
 
-// AntigravityCallApproved is the gate an Antigravity call no person starts
-// passes before any guest starts. It returns the enrollment's current
-// generation only when a live approval given at that generation names kind,
-// and it re-checks at each call, trusting no stored bit alone:
-//
-//   - kind is in the enum, or it refuses with ErrAntigravityCallKindUnknown;
-//   - the enrollment reconstructs through GetClientEnrollment, which re-runs
-//     its identity binding, and its client is antigravity_cli;
-//   - the current generation reconstructs through CurrentEnrollmentGeneration;
-//   - the approval read is for that exact generation, so an approval given at
-//     an earlier sign-in never matches;
-//   - every stored kind of that approval is in the enum, or the whole read
-//     fails, never just that kind;
-//   - the approval is not withdrawn and names kind.
-//
-// A missing, withdrawn, stale, or narrower approval refuses with
-// ErrAntigravityCallNotApproved. An unknown enrollment refuses with
-// ErrNotFound and one that isn't antigravity_cli with
-// domain.ErrEnrollmentPairing; every error refuses the call. The caller mounts exactly the returned
-// generation and runs this gate in the read that picks it, so a re-sign-in
-// can't land between the check and the choice. The gate decides only the
-// owner's approval: a caller still runs admission's own checks on the
-// identity and the generation it mounts.
 func (tx *ReadTx) AntigravityCallApproved(
 	ctx context.Context, enrollmentID domain.ClientEnrollmentID, kind domain.AntigravityCallKind,
 ) (domain.EnrollmentGeneration, error) {
@@ -164,10 +122,6 @@ func (tx *ReadTx) AntigravityCallApproved(
 	return current, nil
 }
 
-// GetAntigravityCallApproval reconstructs the approval given at one
-// generation, or ErrNotFound. A stored kind outside the enum fails the read
-// with ErrAntigravityCallKindUnknown, and an approval naming no kind with
-// ErrAntigravityCallApprovalInvalid.
 func (tx *ReadTx) GetAntigravityCallApproval(
 	ctx context.Context, enrollmentID domain.ClientEnrollmentID, generation int,
 ) (domain.AntigravityCallApproval, error) {
@@ -204,7 +158,6 @@ func (tx *ReadTx) GetAntigravityCallApproval(
 	return approval, nil
 }
 
-// antigravityCallApprovalKinds reads one approval's kinds, parsing each.
 func (tx *ReadTx) antigravityCallApprovalKinds(
 	ctx context.Context, enrollmentID domain.ClientEnrollmentID, generation int,
 ) ([]domain.AntigravityCallKind, error) {
@@ -228,8 +181,6 @@ func (tx *ReadTx) antigravityCallApprovalKinds(
 	return kinds, rows.Err()
 }
 
-// antigravityEnrollment reconstructs the enrollment and refuses any client
-// but antigravity_cli: an approval binds only an Antigravity sign-in.
 func (tx *ReadTx) antigravityEnrollment(
 	ctx context.Context, enrollmentID domain.ClientEnrollmentID,
 ) (domain.ClientEnrollment, error) {

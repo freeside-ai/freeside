@@ -11,31 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Follow-up filing ledger (plan §5.17 follow-up filing recovery, issue
-// #1626). Daemon-internal: never synchronized, written on InternalTx.
-//
-// Every write is a transition the pure rule in domain permits from the
-// intent's stored state: the store reads the intent, applies the transition,
-// and persists exactly its delta under a guard that refuses a row another
-// writer moved first. A write is therefore never repeated blindly. Recovery
-// reads the intent and continues from the state it finds; only opening an
-// intent is idempotent.
-//
-// Trust posture: no stored bit is believed on its own. An intent is rebuilt
-// from its rows, validated as a history the rule could have produced, and
-// re-gated against current rows: its instance must still be an approved
-// follow-up filing whose derived target repository is the one the intent
-// names. A filed-issue row must decode to its key columns, be backed by a
-// ledgered intent whose attempts account for the issue number, and carry the
-// origin the proposal's subject resolves to now. A row that fails any of
-// that is an error, never an absent answer: the yes/no reads below return
-// the error instead of "no", so a caller cannot mistake an unreadable ledger
-// for a clean one. Every row the re-gate reads is write-once (the proposal
-// instance, its decision, the deciding command, the item binding) or
-// immutable where it matters (a project's repository identity, a run's
-// pinned policy), so a read fails only for a real inconsistency and not
-// because ordinary work moved on.
-
 const (
 	selectFilingIntentsSQL = `
 SELECT instance_id, repository_id, opened_at, pre_dispatch_issue_numbers,
@@ -56,19 +31,6 @@ FROM follow_up_filed_issues`
 	instanceFiledIssueSQL      = selectFiledFollowUpIssuesSQL + ` WHERE instance_id = ?`
 )
 
-// OpenFollowUpFilingIntent records the durable creation intent for one
-// approved follow-up filing proposal instance and returns it. A repeat for
-// an instance that already has an intent returns that intent unchanged,
-// whatever state it has reached, so a recovering caller opens first and then
-// reads where it stands.
-//
-// The instance must be a follow-up filing with a recorded approve decision
-// (ErrFollowUpFilingNotApproved otherwise, which covers another effect kind,
-// an undecided proposal, and a declined one). The repository comes from the
-// proposal's re-derived target, never from the caller. A repository holds
-// one outstanding intent at a time: while another instance's intent there
-// has no terminal outcome, opening is refused with
-// ErrFollowUpFilingRepositoryBusy.
 func (tx *InternalTx) OpenFollowUpFilingIntent(
 	ctx context.Context, instanceID domain.ProposalInstanceID, openedAt time.Time,
 ) (domain.FollowUpFilingIntent, error) {
@@ -110,12 +72,6 @@ func (tx *InternalTx) OpenFollowUpFilingIntent(
 	return tx.GetFollowUpFilingIntent(ctx, instanceID)
 }
 
-// RecordFollowUpFilingPreDispatch records the issue numbers a candidate
-// search found before the first create attempt, with botUserID, the App bot
-// account the search listed under and every create of the intent is sent as.
-// The set is written once, before any attempt, and an empty set is a recorded
-// fact distinct from no set: a second set, and any set after an attempt, is
-// refused with ErrFollowUpFilingPreDispatchFixed.
 func (tx *InternalTx) RecordFollowUpFilingPreDispatch(
 	ctx context.Context, instanceID domain.ProposalInstanceID, issueNumbers []int, botUserID int64, at time.Time,
 ) (domain.FollowUpFilingIntent, error) {
@@ -135,12 +91,6 @@ func (tx *InternalTx) RecordFollowUpFilingPreDispatch(
 		})
 }
 
-// StartFollowUpFilingAttempt records the dispatch-started marker for the
-// next create attempt, which the caller commits before it sends the create.
-// It is the §5.17 evidence rule: a create is allowed only when no earlier
-// create for this instance can have committed, so the attempt is refused
-// with ErrFollowUpFilingCreateUnproven unless there is no earlier attempt or
-// the last one recorded a transient rejection.
 func (tx *InternalTx) StartFollowUpFilingAttempt(
 	ctx context.Context, instanceID domain.ProposalInstanceID, at time.Time,
 ) (domain.FollowUpFilingIntent, error) {
@@ -160,11 +110,6 @@ func (tx *InternalTx) StartFollowUpFilingAttempt(
 		})
 }
 
-// RecordFollowUpFilingResponse records how the dispatched attempt's create
-// was answered when it did not return an issue: a transient rejection, a
-// definite rejection, or unproven (an answer that leaves it unknown whether
-// the issue exists). A success is recorded by LedgerFollowUpFilingSuccess,
-// with its issue. A response is written once.
 func (tx *InternalTx) RecordFollowUpFilingResponse(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 	class domain.FollowUpFilingResponseClass, at time.Time,
@@ -178,9 +123,6 @@ func (tx *InternalTx) RecordFollowUpFilingResponse(
 		})
 }
 
-// LedgerFollowUpFilingSuccess records that the dispatched attempt's create
-// returned an issue: the success response, the ledgered outcome, and the
-// filed-issue row, in the caller's transaction.
 func (tx *InternalTx) LedgerFollowUpFilingSuccess(
 	ctx context.Context, instanceID domain.ProposalInstanceID, issueNumber int, at time.Time,
 ) (domain.FiledFollowUpIssue, error) {
@@ -190,15 +132,6 @@ func (tx *InternalTx) LedgerFollowUpFilingSuccess(
 		}, true)
 }
 
-// AdoptFollowUpFilingCandidate ledgers an issue found after an attempt whose
-// create may have committed without an answer. The store enforces the
-// adoption conditions it can see and refuses with
-// ErrFollowUpFilingAdoptionRefused when the intent has no dispatched
-// attempt, when the issue was already present before the first dispatch, and
-// when the repository holds an ambiguous outcome; an issue another instance
-// already ledgered is refused with ErrFollowUpFilingIssueLedgered. Whether
-// the candidate is otherwise the daemon's (its author, its creation window)
-// is the caller's to establish before it calls.
 func (tx *InternalTx) AdoptFollowUpFilingCandidate(
 	ctx context.Context, instanceID domain.ProposalInstanceID, issueNumber int, at time.Time,
 ) (domain.FiledFollowUpIssue, error) {
@@ -212,10 +145,6 @@ func (tx *InternalTx) AdoptFollowUpFilingCandidate(
 		}, false)
 }
 
-// RefuseFollowUpFiling resolves the intent as refused: no issue was created
-// and none will be. The reason must be one the last attempt supports, and no
-// refusal is available while that attempt is unproven
-// (ErrFollowUpFilingOutcomeRefused).
 func (tx *InternalTx) RefuseFollowUpFiling(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 	reason domain.FollowUpFilingRefusalReason, at time.Time,
@@ -229,9 +158,6 @@ func (tx *InternalTx) RefuseFollowUpFiling(
 		})
 }
 
-// RecordFollowUpFilingAmbiguous resolves the intent as ambiguous: an attempt
-// was dispatched and nothing establishes whether its issue exists. From then
-// on no intent in the repository adopts.
 func (tx *InternalTx) RecordFollowUpFilingAmbiguous(
 	ctx context.Context, instanceID domain.ProposalInstanceID, at time.Time,
 ) (domain.FollowUpFilingIntent, error) {
@@ -244,9 +170,6 @@ func (tx *InternalTx) RecordFollowUpFilingAmbiguous(
 		})
 }
 
-// advanceFollowUpFiling is the single write path for an existing intent:
-// read and re-gate it, apply one pure transition, persist that transition's
-// delta, and return the intent as the store now reconstructs it.
 func (tx *InternalTx) advanceFollowUpFiling(
 	ctx context.Context, operation string, instanceID domain.ProposalInstanceID,
 	transition func(domain.FollowUpFilingIntent) (domain.FollowUpFilingIntent, error),
@@ -273,9 +196,6 @@ func (tx *InternalTx) advanceFollowUpFiling(
 	return stored, nil
 }
 
-// ledgerFollowUpFiling resolves an intent as ledgered and appends its
-// filed-issue row. respond says whether the transition also recorded the
-// success response on the dispatched attempt.
 func (tx *InternalTx) ledgerFollowUpFiling(
 	ctx context.Context, operation string, instanceID domain.ProposalInstanceID, issueNumber int, at time.Time,
 	transition func(domain.FollowUpFilingIntent) (domain.FollowUpFilingIntent, error),
@@ -322,7 +242,6 @@ func (tx *InternalTx) ledgerFollowUpFiling(
 			return tx.writeFilingTerminal(ctx, next)
 		})
 	if err != nil {
-		// advanceFollowUpFiling already named the operation and instance.
 		return domain.FiledFollowUpIssue{}, err
 	}
 	filed, err := tx.FiledFollowUpIssueForInstance(ctx, instanceID)
@@ -335,8 +254,6 @@ func (tx *InternalTx) ledgerFollowUpFiling(
 	return *filed, nil
 }
 
-// writeFilingResponse persists the response the transition recorded on the
-// intent's last attempt, guarded so a response is written once.
 func (tx *InternalTx) writeFilingResponse(ctx context.Context, next domain.FollowUpFilingIntent) error {
 	attempt := next.Attempts[len(next.Attempts)-1]
 	var issueNumber any
@@ -350,8 +267,6 @@ func (tx *InternalTx) writeFilingResponse(ctx context.Context, next domain.Follo
 		next.InstanceID, attempt.Ordinal)
 }
 
-// writeFilingTerminal persists the terminal outcome the transition recorded,
-// guarded so an outcome is written once.
 func (tx *InternalTx) writeFilingTerminal(ctx context.Context, next domain.FollowUpFilingIntent) error {
 	var reason any
 	if next.Terminal.Reason != nil {
@@ -363,10 +278,6 @@ func (tx *InternalTx) writeFilingTerminal(ctx context.Context, next domain.Follo
 		next.Terminal.Outcome, reason, formatTime(next.Terminal.ResolvedAt), next.InstanceID)
 }
 
-// execOneFilingRow runs a guarded ledger update and requires it to change
-// exactly one row. The transition was computed from a read in this
-// transaction, so a guard that matches nothing means the stored row is not
-// the one that was read.
 func (tx *InternalTx) execOneFilingRow(ctx context.Context, query string, args ...any) error {
 	result, err := tx.tx.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -382,10 +293,6 @@ func (tx *InternalTx) execOneFilingRow(ctx context.Context, query string, args .
 	return nil
 }
 
-// GetFollowUpFilingIntent reconstructs one instance's intent with its
-// pre-dispatch set, attempts, and terminal outcome. ErrNotFound means the
-// instance has no intent; an intent whose rows or backing proposal no longer
-// hold together is an error, never ErrNotFound.
 func (tx *ReadTx) GetFollowUpFilingIntent(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (domain.FollowUpFilingIntent, error) {
@@ -401,9 +308,6 @@ func (tx *ReadTx) GetFollowUpFilingIntent(
 	return intent, nil
 }
 
-// OutstandingFollowUpFilingIntent returns the repository's intent that has
-// no terminal outcome, or nil when every intent there is resolved. Every
-// intent in the repository must reconstruct for the answer to be nil.
 func (tx *ReadTx) OutstandingFollowUpFilingIntent(
 	ctx context.Context, repositoryID int64,
 ) (*domain.FollowUpFilingIntent, error) {
@@ -427,9 +331,6 @@ func (tx *ReadTx) OutstandingFollowUpFilingIntent(
 	return outstanding, nil
 }
 
-// FollowUpFilingRepositoryAmbiguous reports whether any intent in the
-// repository resolved as ambiguous, the state in which no later intent may
-// adopt.
 func (tx *ReadTx) FollowUpFilingRepositoryAmbiguous(ctx context.Context, repositoryID int64) (bool, error) {
 	intents, err := tx.repositoryFilingIntents(ctx, repositoryID)
 	if err != nil {
@@ -443,13 +344,6 @@ func (tx *ReadTx) FollowUpFilingRepositoryAmbiguous(ctx context.Context, reposit
 	return false, nil
 }
 
-// FollowUpFilingMayHaveCreated reports whether the daemon may have created
-// an issue in the repository: true when any intent there has an attempt not
-// recorded as rejected, resolved as ledgered or ambiguous, or when the
-// ledger holds a row for the repository. False is a positive statement that
-// every create the daemon dispatched there is recorded as rejected, so it is
-// returned only when every intent and ledger row for the repository
-// reconstructs; anything unreadable is an error.
 func (tx *ReadTx) FollowUpFilingMayHaveCreated(ctx context.Context, repositoryID int64) (bool, error) {
 	fail := func(err error) (bool, error) {
 		return false, fmt.Errorf("follow-up filing may have created in repository %d: %w", repositoryID, err)
@@ -473,9 +367,6 @@ func (tx *ReadTx) FollowUpFilingMayHaveCreated(ctx context.Context, repositoryID
 	return false, nil
 }
 
-// FiledFollowUpIssue returns the ledger row for one issue, or nil when the
-// daemon did not file it. A row that does not reconstruct is an error, never
-// nil.
 func (tx *ReadTx) FiledFollowUpIssue(
 	ctx context.Context, repositoryID int64, issueNumber int,
 ) (*domain.FiledFollowUpIssue, error) {
@@ -489,10 +380,6 @@ func (tx *ReadTx) FiledFollowUpIssue(
 	return &filed[0], nil
 }
 
-// FiledFollowUpIssueForInstance returns the issue ledgered for one proposal
-// instance, or nil when it has none. With no row the answer comes from the
-// instance's intent: a ledgered intent whose row is gone fails to
-// reconstruct, so that state is an error here too, never nil.
 func (tx *ReadTx) FiledFollowUpIssueForInstance(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (*domain.FiledFollowUpIssue, error) {
@@ -509,8 +396,6 @@ func (tx *ReadTx) FiledFollowUpIssueForInstance(
 	return nil, nil
 }
 
-// repositoryFilingIntents reconstructs every intent the repository's key
-// column names, in opening order.
 func (tx *ReadTx) repositoryFilingIntents(
 	ctx context.Context, repositoryID int64,
 ) ([]domain.FollowUpFilingIntent, error) {
@@ -530,7 +415,6 @@ func (tx *ReadTx) repositoryFilingIntents(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Reconstruction runs its own queries, so the cursor is drained first.
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -545,8 +429,6 @@ func (tx *ReadTx) repositoryFilingIntents(
 	return intents, nil
 }
 
-// filingIntentRow is one scanned intent row, before its attempts are read
-// and before anything in it is trusted.
 type filingIntentRow struct {
 	instanceID          string
 	repositoryID        int64
@@ -567,12 +449,6 @@ func scanFilingIntentRow(row scanner) (filingIntentRow, error) {
 	return stored, err
 }
 
-// reconstructFilingIntent is the single reconstruction path for an intent:
-// rebuild it from its row and attempt rows, validate it as a history the
-// §5.17 rule could have produced, then re-gate it against current rows. The
-// instance must still be an approved follow-up filing whose derived target
-// repository is the intent's, and the filed-issue row must be present
-// exactly when the outcome is ledgered.
 func (tx *ReadTx) reconstructFilingIntent(
 	ctx context.Context, stored filingIntentRow,
 ) (domain.FollowUpFilingIntent, error) {
@@ -624,12 +500,6 @@ func (tx *ReadTx) reconstructFilingIntent(
 	return intent, nil
 }
 
-// decodeFilingPreDispatch reads the recorded pre-dispatch set. The numbers
-// are stored as a canonical JSON array, so a column that does not re-encode
-// to itself was not written by the store. The dispatching identity is
-// written with the set and is absent only on a set that predates migration
-// 0093; it is never trusted from here, because the filer compares it with the
-// repository's live App identity before every step that relies on it.
 func decodeFilingPreDispatch(stored filingIntentRow) (*domain.FollowUpFilingPreDispatchSet, error) {
 	if !stored.preDispatchNumbers.Valid && !stored.preDispatchRecorded.Valid {
 		if stored.preDispatchBot.Valid {
@@ -684,9 +554,6 @@ func decodeFilingTerminal(stored filingIntentRow) (*domain.FollowUpFilingTermina
 	return terminal, nil
 }
 
-// filingAttempts reads an intent's attempt rows in ordinal order. It returns
-// an empty, non-nil list for an intent with none, the shape the domain type
-// requires.
 func (tx *ReadTx) filingAttempts(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) ([]domain.FollowUpFilingAttempt, error) {
@@ -732,8 +599,6 @@ func (tx *ReadTx) filingAttempts(
 	return attempts, nil
 }
 
-// filedFollowUpIssues reconstructs the ledger rows one of this file's
-// key-column queries selects.
 func (tx *ReadTx) filedFollowUpIssues(
 	ctx context.Context, query string, args ...any,
 ) ([]domain.FiledFollowUpIssue, error) {
@@ -753,7 +618,6 @@ func (tx *ReadTx) filedFollowUpIssues(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// The backing checks run their own queries, so the cursor is drained first.
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -765,8 +629,6 @@ func (tx *ReadTx) filedFollowUpIssues(
 	return decoded, nil
 }
 
-// scanFiledFollowUpIssue decodes and validates a ledger row's body, the
-// authority, and cross-checks every key column against it.
 func scanFiledFollowUpIssue(row scanner) (domain.FiledFollowUpIssue, error) {
 	var (
 		repositoryID int64
@@ -788,11 +650,6 @@ func scanFiledFollowUpIssue(row scanner) (domain.FiledFollowUpIssue, error) {
 	return filed, nil
 }
 
-// gateFiledFollowUpIssue re-derives everything a ledger row claims: its
-// intent must reconstruct (which re-gates the approved proposal and its
-// target repository), be ledgered with an attempt that accounts for the
-// issue number, and the row's origin must be the project and run the
-// proposal's subject resolves to now.
 func (tx *ReadTx) gateFiledFollowUpIssue(ctx context.Context, filed domain.FiledFollowUpIssue) error {
 	intent, err := tx.GetFollowUpFilingIntent(ctx, filed.InstanceID)
 	if err != nil {
@@ -811,19 +668,12 @@ func (tx *ReadTx) gateFiledFollowUpIssue(ctx context.Context, filed domain.Filed
 	return nil
 }
 
-// ApprovedFollowUpFiling is the re-gated determination of what an approved
-// follow-up filing instance authorizes: its derived target repository, its
-// origin project and run, and whether the policy actor approved it rather than
-// a person on a card.
 type ApprovedFollowUpFiling struct {
 	RepositoryID int64
 	Origin       domain.FollowUpFilingOrigin
 	ByPolicy     bool
 }
 
-// ApprovedFollowUpFiling re-derives what an approved follow-up filing instance
-// authorizes from current rows. ErrFollowUpFilingNotApproved means the
-// instance is not an approved follow-up filing; any inconsistency fails closed.
 func (tx *ReadTx) ApprovedFollowUpFiling(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (ApprovedFollowUpFiling, error) {
@@ -834,17 +684,6 @@ func (tx *ReadTx) ApprovedFollowUpFiling(
 	return approved, nil
 }
 
-// approvedFollowUpFiling re-derives, from current rows, what an approved
-// follow-up filing instance authorizes: the repository it files into, the
-// project and run it originates from, and which actor approved it.
-// GetProposalInstance re-runs the registry gate; the target comes from the
-// project row and the run's pinned policy, not the decoded proposal body; and
-// the approval comes from exactly one recorder: a human approve, re-tied to
-// its authoring command and the rendered digest that command decided, or a
-// policy approval, re-checked against the instance and the run's resolved
-// policy (followUpFilingPolicyApproval). Both recorded is corruption and fails
-// closed. ErrFollowUpFilingNotApproved covers an instance of another effect
-// kind, an undecided one, and a declined one.
 func (tx *ReadTx) approvedFollowUpFiling(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (ApprovedFollowUpFiling, error) {
@@ -895,9 +734,6 @@ func (tx *ReadTx) approvedFollowUpFiling(
 	}, nil
 }
 
-// humanFollowUpFilingApproval re-ties a filing's recorded decision to its
-// authoring command and the rendered digest that command decided. An undecided
-// or declined filing is ErrFollowUpFilingNotApproved.
 func (tx *ReadTx) humanFollowUpFilingApproval(ctx context.Context, instanceID domain.ProposalInstanceID) error {
 	var commandID, action string
 	var selectedDigest sql.NullString
@@ -928,11 +764,6 @@ func (tx *ReadTx) humanFollowUpFilingApproval(ctx context.Context, instanceID do
 	return nil
 }
 
-// filingBackingError keeps a missing or unapproved backing row from reading
-// as an absent ledger fact. A stored intent or ledger row whose proposal is
-// gone or no longer approved is inconsistent; the cause is reported as text
-// so ErrNotFound and ErrFollowUpFilingNotApproved cannot leak to a caller
-// that treats them as "nothing recorded".
 func filingBackingError(err error) error {
 	if errors.Is(err, ErrNotFound) || errors.Is(err, domain.ErrFollowUpFilingNotApproved) {
 		return fmt.Errorf("%w: %v", errRowInconsistent, err) //nolint:errorlint // deliberately unwrapped, see above

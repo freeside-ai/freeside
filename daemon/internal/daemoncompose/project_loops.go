@@ -14,30 +14,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// repositoryLoop is one repository's inputs to the loops the daemon runs
-// per repository (#3210): image upkeep, its tip trigger, and its host-fault
-// card. One repository's loop never waits on another's.
 type repositoryLoop struct {
 	Repo         string
 	RepositoryID int64
 	BaseRef      string
-	// Project is the enabled project that names the repository, empty for a
-	// composition from flags.
-	Project  domain.ProjectID
-	Projects []domain.ProjectID
-	// Manual are the repository's manual-submission projects; the first in
-	// ProjectID order takes the repository's image repair tasks
-	// (ImageRepairProject).
-	Manual map[domain.ProjectID]engine.ManualInitiator
-	// Policy is the policy upkeep bounds a dependency change on the
-	// repository with (repositoryUpkeepPolicy).
-	Policy domain.ResolvedPolicy
+	Project      domain.ProjectID
+	Projects     []domain.ProjectID
+	Manual       map[domain.ProjectID]engine.ManualInitiator
+	Policy       domain.ResolvedPolicy
 }
 
-// cardProject is the project the repository's image-upkeep host-fault card
-// is filed under, so each repository's healthy pass clears only its own
-// card: the enabled project, else the first project on the repository, else
-// the scheduler's system project for a composition that names none.
 func (l repositoryLoop) cardProject() domain.ProjectID {
 	switch {
 	case l.Project != "":
@@ -49,8 +35,6 @@ func (l repositoryLoop) cardProject() domain.ProjectID {
 	}
 }
 
-// loopRepository is a repository the daemon serves and the branch its loops
-// read the tip of.
 type loopRepository struct {
 	Repo         string
 	RepositoryID int64
@@ -58,8 +42,6 @@ type loopRepository struct {
 	Project      domain.ProjectID
 }
 
-// servedLoopRepositories are the repositories cfg's projects are on, in
-// serving order, as repositoryLoops takes them.
 func servedLoopRepositories(cfg ClaudeDriverConfig) []loopRepository {
 	var repositories []loopRepository
 	for _, project := range cfg.served() {
@@ -70,9 +52,6 @@ func servedLoopRepositories(cfg ClaudeDriverConfig) []loopRepository {
 	return repositories
 }
 
-// boundManualProject is a manual-submission project and the repository its
-// projects binding names; RepositoryID is zero for a project with no
-// binding yet.
 type boundManualProject struct {
 	ID           domain.ProjectID
 	RepositoryID int64
@@ -144,7 +123,6 @@ func repositoryLoops(
 	return loops, nil
 }
 
-// servedLoops are the loop entries of the repositories cfg's daemon serves.
 func servedLoops(
 	ctx context.Context, st *store.Store, cfg ClaudeStartupConfig, wiring *ClaudeComposition,
 	manualProjects map[domain.ProjectID]engine.ManualInitiator,
@@ -157,8 +135,6 @@ func servedLoops(
 	if err != nil {
 		return nil, err
 	}
-	// A project the start left out takes no repository's cards or tasks,
-	// even one with no binding to say which repository is its own.
 	leftOut := slices.Concat(cfg.LeftOut, wiring.leftOut)
 	bound = slices.DeleteFunc(bound, func(project boundManualProject) bool {
 		return slices.ContainsFunc(leftOut, func(out LeftOutProject) bool { return out.ProjectID == project.ID })
@@ -167,8 +143,6 @@ func servedLoops(
 		logger.With("subsystem", "image_upkeep"))
 }
 
-// tipWatches are the served repositories' tip watches, one per repository
-// in loop order.
 func tipWatches(loops []repositoryLoop) []repositoryTipWatch {
 	watches := make([]repositoryTipWatch, 0, len(loops))
 	for _, loop := range loops {
@@ -179,9 +153,6 @@ func tipWatches(loops []repositoryLoop) []repositoryTipWatch {
 	return watches
 }
 
-// bindManualProjects reads the repository each manual-submission project's
-// projects binding names, so repositoryLoops can group the projects by
-// repository. A project with no binding yet keeps a zero repository.
 func bindManualProjects(
 	ctx context.Context, st *store.Store, projects map[domain.ProjectID]engine.ManualInitiator,
 ) ([]boundManualProject, error) {
@@ -208,19 +179,6 @@ func bindManualProjects(
 	return bound, nil
 }
 
-// repositoryUpkeepPolicy is the policy image upkeep bounds a dependency
-// change on one repository with: the registry set that repository's
-// manual-submission projects declare. Upkeep keeps one image per
-// repository, so projects on one repository that declare different
-// registry sets leave no single answer, and the daemon refuses to start
-// rather than pick one; projects on different repositories may differ. No
-// declaration is a policy with no registry set, under which upkeep refuses
-// any lockfile change.
-//
-// The result is not a run's policy and is never persisted, so it carries
-// only keys: the gate and the room sizes read nothing else, and
-// NewResolvedPolicy refuses the empty key set a config without a
-// declaration yields.
 func repositoryUpkeepPolicy(projects map[domain.ProjectID]engine.ManualInitiator) (domain.ResolvedPolicy, error) {
 	var keys []domain.PolicyKey
 	for _, projectID := range slices.Sorted(maps.Keys(projects)) {

@@ -12,68 +12,26 @@ import (
 )
 
 const (
-	PublicationSuccessorKind       = "publication_successor_authority"
-	PublicationSuccessorVersion    = "freeside.publication-successor/v1"
-	PublicationContinuationVersion = "freeside.publication-successor/v2"
-	PublicationReentryVersion      = "freeside.publication-successor/v3"
-	// PublicationExternalReviewVersion is the v3 shape plus the finding and
-	// trust profile an external_review re-entry rests on.
-	PublicationExternalReviewVersion = "freeside.publication-successor/v4"
-	// PublicationHandoffConflictVersion is the v3 shape plus a cause and a
-	// first-publication flag, for a remediation at the tip a handoff check
-	// sealed (issue #2646).
+	PublicationSuccessorKind          = "publication_successor_authority"
+	PublicationSuccessorVersion       = "freeside.publication-successor/v1"
+	PublicationContinuationVersion    = "freeside.publication-successor/v2"
+	PublicationReentryVersion         = "freeside.publication-successor/v3"
+	PublicationExternalReviewVersion  = "freeside.publication-successor/v4"
 	PublicationHandoffConflictVersion = "freeside.publication-successor/v7"
-	// PublicationHandBackVersion is the v4 shape for a hand_back re-entry: the
-	// hand-back comment and the trust profile that admitted its author
-	// (issue #3160).
-	PublicationHandBackVersion = "freeside.publication-successor/v8"
-	// PublicationCheckFailureVersion is the v3 shape, with no reason, plus
-	// the digest of the required-check failure record a check_failure
-	// re-entry answers (issue #3598).
-	PublicationCheckFailureVersion = "freeside.publication-successor/v9"
+	PublicationHandBackVersion        = "freeside.publication-successor/v8"
+	PublicationCheckFailureVersion    = "freeside.publication-successor/v9"
 )
 
 type PublicationSuccessorOrigin string
 
 const (
-	PublicationSuccessorFeedback    PublicationSuccessorOrigin = "feedback"
-	PublicationSuccessorRemediation PublicationSuccessorOrigin = "remediation_continuation"
-	// PublicationSuccessorReadinessInvalidation re-enters verification and
-	// review for a ready item the daemon invalidated (issue #1622). No operator
-	// command starts it, so its identities key on the superseded item.
+	PublicationSuccessorFeedback              PublicationSuccessorOrigin = "feedback"
+	PublicationSuccessorRemediation           PublicationSuccessorOrigin = "remediation_continuation"
 	PublicationSuccessorReadinessInvalidation PublicationSuccessorOrigin = "readiness_invalidation"
-	// PublicationSuccessorExternalReview re-enters review for a ready item
-	// whose published head drew a finding from an admitted external reviewer
-	// (issue #1623). Like a readiness invalidation it has no operator command
-	// and pushes nothing of its own, so it shares that origin's identities.
-	PublicationSuccessorExternalReview PublicationSuccessorOrigin = "external_review"
-	// PublicationSuccessorHandoffConflict remediates a head whose handoff
-	// check found a conflict at the target's tip (plan §7, revision 110;
-	// issue #2646): a textual conflict, or a merge that failed verification.
-	// The cycle's remediations are admitted at the tip the check sealed, and
-	// their new head is verified, reviewed, and handed off again. It makes
-	// the run's first publication when nothing published before it and
-	// otherwise updates the run's pull request. No operator command starts
-	// it, so its identities key on its predecessor.
-	PublicationSuccessorHandoffConflict PublicationSuccessorOrigin = "handoff_conflict"
-	// PublicationSuccessorHandBack reworks a pull request the lander handed
-	// back (plan §7; issue #3160). It adopts the pull request's current head,
-	// which no Freeside invocation produced, verifies and reviews it in full,
-	// and then hands it off again on the target's current tip. The hand-back
-	// label and an admitted account's comment on that head are its trigger;
-	// the comment and the profile that admitted its author are named on the
-	// record. No operator command starts it, so its identities key on its
-	// predecessor.
-	PublicationSuccessorHandBack PublicationSuccessorOrigin = "hand_back"
-	// PublicationSuccessorCheckFailure reworks a published pull request whose
-	// required check failed on a test or build (plan §7; issue #3598). It
-	// runs as a hand_back cycle does, on the head Freeside itself published:
-	// it reviews that head, hands it off onto the target's tip, and then
-	// starts a remediation that answers the failed check. The failure record
-	// the daemon wrote from the check's jobs is named on the authority. It
-	// never adopts a head someone else pushed. No operator command starts
-	// it, so its identities key on its predecessor.
-	PublicationSuccessorCheckFailure PublicationSuccessorOrigin = "check_failure"
+	PublicationSuccessorExternalReview        PublicationSuccessorOrigin = "external_review"
+	PublicationSuccessorHandoffConflict       PublicationSuccessorOrigin = "handoff_conflict"
+	PublicationSuccessorHandBack              PublicationSuccessorOrigin = "hand_back"
+	PublicationSuccessorCheckFailure          PublicationSuccessorOrigin = "check_failure"
 )
 
 var AllPublicationSuccessorOrigins = []PublicationSuccessorOrigin{
@@ -93,14 +51,10 @@ func (o PublicationSuccessorOrigin) valid() bool {
 	}
 }
 
-// HandoffConflictCause is what a handoff check found at the target's tip.
 type HandoffConflictCause string
 
 const (
-	// HandoffConflictTextual: the head does not merge cleanly into the tip.
-	HandoffConflictTextual HandoffConflictCause = "textual_conflict"
-	// HandoffConflictMergeVerificationFailed: the merge of the head into the
-	// tip failed verification.
+	HandoffConflictTextual                 HandoffConflictCause = "textual_conflict"
 	HandoffConflictMergeVerificationFailed HandoffConflictCause = "merge_verification_failed"
 )
 
@@ -117,21 +71,12 @@ func (c HandoffConflictCause) valid() bool {
 	}
 }
 
-// PublicationSuccessorReentry names what a superseded ready item re-enters
-// for: the base and head already on its pull request. A re-entered cycle
-// builds no candidate and pushes nothing; it re-earns readiness in place
-// (devlog/2026-10-02-0222-readiness-reentry-authority.md). Reason is the
-// readiness invalidation behind a readiness_invalidation re-entry and is
-// empty for an external_review one, whose item was never invalidated: the
-// pull request did not move, a reviewer spoke.
 type PublicationSuccessorReentry struct {
 	Reason  ReadinessInvalidationReason `json:"reason,omitempty"`
 	BaseSHA string                      `json:"base_sha"`
 	HeadSHA string                      `json:"head_sha"`
 }
 
-// A retarget records no base SHA to re-check and an identity change offers no
-// pull request that is provably this one, so neither re-enters.
 func (r PublicationSuccessorReentry) valid() bool {
 	switch r.Reason {
 	case ReadinessInvalidationBaseAdvanced, ReadinessInvalidationHeadChanged:
@@ -142,10 +87,6 @@ func (r PublicationSuccessorReentry) valid() bool {
 	return false
 }
 
-// PublicationSuccessor binds a cycle to an accepted feedback return, a recheck
-// approval, a readiness invalidation, an admitted external review, a handoff
-// conflict, or a hand-back. Remediation may produce a later candidate under it
-// (AllowsRemediation), but cannot change its predecessor or review floor.
 type PublicationSuccessor struct {
 	Version                 string                       `json:"version"`
 	RunID                   RunID                        `json:"run_id"`
@@ -157,29 +98,13 @@ type PublicationSuccessor struct {
 	Origin                  PublicationSuccessorOrigin   `json:"origin,omitempty"`
 	ReevaluationCommandID   string                       `json:"reevaluation_command_id,omitempty"`
 	Reentry                 *PublicationSuccessorReentry `json:"reentry,omitempty"`
-	// ExternalFindingID and AdmittingProfileDigest are set together, on an
-	// external_review or hand_back record only: the finding that triggered
-	// the cycle (for hand_back, the hand-back comment) and the trust profile
-	// revision whose allowlist admitted its reviewer. The
-	// profile is named, not looked up, so removing the reviewer later stops
-	// new cycles without making this one unreadable.
-	ExternalFindingID      FindingID `json:"external_finding_id,omitempty"`
-	AdmittingProfileDigest Digest    `json:"admitting_profile_digest,omitempty"`
-	// HandoffConflictCause and FirstPublication are set on a handoff_conflict
-	// record only. Reentry.BaseSHA is the tip the handoff check sealed and
-	// Reentry.HeadSHA the head that conflicted with it. FirstPublication says
-	// the cycle makes the run's first publication; the store proves it from
-	// the run's ready bindings on every read.
-	HandoffConflictCause HandoffConflictCause `json:"handoff_conflict_cause,omitempty"`
-	FirstPublication     bool                 `json:"first_publication,omitempty"`
-	// CheckFailureDigest is set on a check_failure record only: the content
-	// address of the RequiredCheckFailure record the cycle answers.
-	// Reentry.BaseSHA is the base the prior review used and Reentry.HeadSHA
-	// the published head whose check failed.
-	CheckFailureDigest Digest `json:"check_failure_digest,omitempty"`
+	ExternalFindingID       FindingID                    `json:"external_finding_id,omitempty"`
+	AdmittingProfileDigest  Digest                       `json:"admitting_profile_digest,omitempty"`
+	HandoffConflictCause    HandoffConflictCause         `json:"handoff_conflict_cause,omitempty"`
+	FirstPublication        bool                         `json:"first_publication,omitempty"`
+	CheckFailureDigest      Digest                       `json:"check_failure_digest,omitempty"`
 }
 
-// EffectiveOrigin preserves the byte-identical v1 feedback representation.
 func (s PublicationSuccessor) EffectiveOrigin() PublicationSuccessorOrigin {
 	if s.Version == PublicationSuccessorVersion || s.Origin == "" {
 		return PublicationSuccessorFeedback
@@ -187,17 +112,10 @@ func (s PublicationSuccessor) EffectiveOrigin() PublicationSuccessorOrigin {
 	return s.Origin
 }
 
-// commandless reports whether the cycle's identities key on its predecessor
-// item. The derivations branch on this, not on the origin's name, so a later
-// commandless origin joins without changing them.
 func (s PublicationSuccessor) commandless() bool {
 	return s.CommandID == ""
 }
 
-// predecessorKey depends only on the superseded item, never on the reason or
-// coordinates, so one item admits one commandless successor. Item IDs are free
-// text and the publication ID enters an outbox key unescaped; the digest keeps
-// it path-safe.
 func (s PublicationSuccessor) predecessorKey() string {
 	sum := sha256.Sum256([]byte(s.PredecessorItemID))
 	return hex.EncodeToString(sum[:])
@@ -331,101 +249,44 @@ func (s PublicationSuccessor) Validate() error {
 	return nil
 }
 
-// MakesFirstPublication reports whether the cycle publishes the run's first
-// pull request rather than updating one: a handoff conflict remediation (v7)
-// of a run that never published.
 func (s PublicationSuccessor) MakesFirstPublication() bool {
 	return s.RemediatesHandoffConflict() && s.FirstPublication
 }
 
-// CarriesForeignHead reports whether the authority's head is one no Freeside
-// invocation produced: a head_changed readiness re-entry adopts the head
-// someone pushed to the branch. A handoff conflict on such a head gets no
-// remediation (issue #2646), since rewriting it would overwrite their work.
-//
-// A hand_back head is foreign too, but the authority itself is the
-// permission to adopt it (issue #3160), so it is not refused as one.
 func (s PublicationSuccessor) CarriesForeignHead() bool {
 	return s.Reentry != nil && s.Reentry.Reason == ReadinessInvalidationHeadChanged
 }
 
-// HandsBack reports whether the authority reworks a pull request the lander
-// handed back (v8).
 func (s PublicationSuccessor) HandsBack() bool {
 	return s.EffectiveOrigin() == PublicationSuccessorHandBack
 }
 
-// ReworksCheckFailure reports whether the authority reworks a published head
-// whose required check failed on a test or build (v9).
 func (s PublicationSuccessor) ReworksCheckFailure() bool {
 	return s.Version == PublicationCheckFailureVersion && s.Origin == PublicationSuccessorCheckFailure
 }
 
-// HandsOffInPlace reports whether the cycle hands its re-entered head off
-// onto the target's tip before it goes on: a hand_back cycle, whose head no
-// Freeside handoff checked, and a check_failure cycle, whose remediation is
-// admitted only once that head merges cleanly.
 func (s PublicationSuccessor) HandsOffInPlace() bool {
 	return s.HandsBack() || s.ReworksCheckFailure()
 }
 
-// AnswersExternalFindings reports whether the cycle answers admitted
-// external findings in its first round: an external_review re-entry (v4), or
-// a hand_back one (v8), whose findings are the hand-back comment and any other
-// admitted comment on the adopted head. The two share the first round's
-// adjudication, dispositions, and producer gates.
 func (s PublicationSuccessor) AnswersExternalFindings() bool {
 	origin := s.EffectiveOrigin()
 	return origin == PublicationSuccessorExternalReview || origin == PublicationSuccessorHandBack
 }
 
-// HandBackComment reports whether finding is the conversation comment this
-// hand_back authority consumed. The comment asks for rework of the pull
-// request as a whole, so it carries no location, and it is the one finding a
-// fix may answer without one: a person may route it to a fix and the engine
-// grants it `allowed` (HandBackCommentCompatibility), while the import still
-// holds the fix to the run's declared paths (issue #3160).
 func (s PublicationSuccessor) HandBackComment(finding Finding) bool {
 	return s.HandsBack() && finding.ID == s.ExternalFindingID && finding.Location == nil
 }
 
-// InPlaceHandoffID names the handoff check a hand_back or check_failure
-// cycle runs on its re-entered head (HandsOffInPlace). It is not the cycle's
-// publication ID: a fix the cycle starts publishes under that ID and hands
-// its own head off there, and a publication has one handoff check.
 func (s PublicationSuccessor) InPlaceHandoffID() InvocationID {
 	return InvocationID("handoff-" + string(s.PublicationID()))
 }
 
-// RemediatesHandoffConflict reports whether the authority remediates a head
-// whose handoff check conflicted with the target's tip (v7).
 func (s PublicationSuccessor) RemediatesHandoffConflict() bool {
 	return s.Version == PublicationHandoffConflictVersion &&
 		s.Origin == PublicationSuccessorHandoffConflict
 }
 
-// AllowsRemediation binds the first continuation producer to the recheck's
-// findings round. Later producers obey the cycle's ordinary review floor. A
-// re-entered cycle admits remediation after a base advance or an external
-// review and never after a head change: a remediation candidate is rebuilt
-// from the admitted base, so on a head Freeside did not produce it would
-// replace the commits someone else pushed. The store refuses an
-// external_review authority on such a head for the same reason. The authority
-// is for one base, so every request must be for findings reviewed against it,
-// and the cycle's first review must be of the head it re-entered for.
-//
-// A hand_back re-entry (v8) adopts a head no Freeside invocation produced,
-// and admits remediation on it all the same: its authority is the permission
-// to replace that head, and its cycle verified and reviewed it first.
-//
-// A check_failure re-entry (v9) admits remediation on its own head at the
-// base it names, as external_review does. Its first remediation answers the
-// failed check and no review finding (AdmitsCheckFailureRemediation).
-//
-// A handoff conflict (v7) is the one authority whose remediations are
-// admitted at a base other than the run's: every one is at the tip it
-// sealed. Its first answers the conflict on the prior review's round, on the
-// head that conflicted; the rest answer its own review rounds.
 func (s PublicationSuccessor) AllowsRemediation(r RemediationInvocationIntent) bool {
 	if r.RunID != s.RunID || r.SuccessorPublicationID != s.PublicationID() {
 		return false
@@ -452,11 +313,6 @@ func (s PublicationSuccessor) AllowsRemediation(r RemediationInvocationIntent) b
 		r.Round == s.ReviewRound-1 && r.ReviewInvocationID == s.PriorReviewInvocationID)
 }
 
-// AdmitsHandoffConflictRemediation reports whether r is the cycle's first
-// remediation: the one that answers the conflict itself rather than a
-// review. It names no adjudication, because no round adjudicated it, and it
-// is on the prior review's round and invocation and the head that
-// conflicted, at the sealed tip.
 func (s PublicationSuccessor) AdmitsHandoffConflictRemediation(r RemediationInvocationIntent) bool {
 	return s.RemediatesHandoffConflict() && r.RunID == s.RunID &&
 		r.SuccessorPublicationID == s.PublicationID() &&
@@ -465,11 +321,6 @@ func (s PublicationSuccessor) AdmitsHandoffConflictRemediation(r RemediationInvo
 		r.AdjudicationDigest == "" && len(r.FindingIDs) == 0
 }
 
-// AdmitsCheckFailureRemediation reports whether r is a check_failure cycle's
-// first remediation: the one that answers the failed check. Its round's
-// review of the cycle's head was clean, so it names no adjudication and no
-// findings; it is on the cycle's own round, on the head whose check failed,
-// at the base the authority names. The store proves the review clean.
 func (s PublicationSuccessor) AdmitsCheckFailureRemediation(r RemediationInvocationIntent) bool {
 	return s.ReworksCheckFailure() && r.RunID == s.RunID &&
 		r.SuccessorPublicationID == s.PublicationID() && r.Round == s.ReviewRound &&

@@ -10,31 +10,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Handoff checks (migration 0126; issue #2644) record each publication's
-// handoff: the tip the audit resolved, sealed once, and for a moved tip the
-// verified merge into it, recorded once. Since migration 0129 (#2073) the row
-// names the workflow_audits row its tip was sealed from (workflow_audit_id),
-// so the store, not the engine, proves the tip was observed on the run's
-// target. The rows are ordinary state (Tier B): they decode with plain
-// validation, and a legacy row with no audit decodes with a zero id. The
-// authority they grant is re-checked where it is spent, and both checks are
-// Tier A: the publication decision (publish.storePublicationDecision)
-// re-reads the named audit and refuses a check that names none, and the v7
-// handoff_conflict gate (validateHandoffConflictSuccessor) runs
-// checkHandoffTipAudit before a remediation is admitted at the sealed tip.
-
 const handoffCheckColumns = `run_id, publication_id, head_sha, evidence_base_sha, tip_sha,
     workflow_audit_id, merge_sha, verification_proof_digest`
 
-// SealHandoffTip records the tip a publication's handoff resolved. It is the
-// first write of the row and takes no merge. The check must name the audit
-// its tip came from: a recorded audit that resolved the repository and ref
-// the run's admissions target to TipSHA; anything else is
-// domain.ErrParentKeyMismatch, so a wrong audit is refused before the run
-// verifies, reviews, or authors against its tip. The publication decision
-// re-checks the same audit against the candidate. Sealing the same values again is a no-op, so a retry converges; any other
-// value, a different tip or audit above all, is ErrImmutableConflict: the
-// tip is never re-resolved for the publication.
 func (tx *InternalTx) SealHandoffTip(ctx context.Context, check domain.HandoffCheck, at time.Time) error {
 	if err := check.Validate(); err != nil {
 		return fmt.Errorf("seal handoff tip: %w", err)
@@ -66,10 +44,6 @@ func (tx *InternalTx) SealHandoffTip(ctx context.Context, check domain.HandoffCh
 	return nil
 }
 
-// checkHandoffTipAudit requires the audit a check names to be a recorded
-// audit that resolved the run's target, the one repository and ref its
-// admissions name, to the check's tip. The seal runs it, and so does the v7
-// handoff_conflict gate, which admits a remediation at that tip.
 func (tx *ReadTx) checkHandoffTipAudit(ctx context.Context, check domain.HandoffCheck) error {
 	if check.WorkflowAuditID == 0 {
 		return fmt.Errorf("handoff check names no workflow audit: %w", domain.ErrParentKeyMismatch)
@@ -104,10 +78,6 @@ func (tx *ReadTx) checkHandoffTipAudit(ctx context.Context, check domain.Handoff
 	return nil
 }
 
-// ProveHandoffMerge records the verified merge on a sealed handoff whose tip
-// moved. The proof must already be recorded and name this head, this tip,
-// and this merge. Recording the same merge again is a no-op; another merge
-// is ErrImmutableConflict.
 func (tx *InternalTx) ProveHandoffMerge(
 	ctx context.Context, runID domain.RunID, publicationID domain.InvocationID,
 	merge domain.HandoffMerge, at time.Time,
@@ -144,8 +114,6 @@ func (tx *InternalTx) ProveHandoffMerge(
 	return nil
 }
 
-// GetHandoffCheck returns the publication's handoff check, ErrNotFound when
-// its tip was never sealed.
 func (tx *ReadTx) GetHandoffCheck(
 	ctx context.Context, runID domain.RunID, publicationID domain.InvocationID,
 ) (domain.HandoffCheck, error) {

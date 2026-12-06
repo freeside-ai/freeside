@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// RecordPublicationSuccessor seals the cycle before verification or any
-// external publication effect. It shares the export/task transaction.
 func (tx *WriteTx) RecordPublicationSuccessor(ctx context.Context, successor domain.PublicationSuccessor) error {
 	if err := tx.validatePublicationSuccessor(ctx, successor); err != nil {
 		return err
@@ -55,9 +53,6 @@ func (tx *WriteTx) RecordPublicationSuccessor(ctx context.Context, successor dom
 		if err := tx.requireCurrentCheckFailure(ctx, successor); err != nil {
 			return err
 		}
-		// A successor that replaces the publication's merge retires the
-		// replaced card here, once, at the seal; a cycle that publishes admits
-		// its own closure proposal.
 		if reason, retires := closureRetirementReason(successor.EffectiveOrigin()); retires {
 			if _, err := tx.RetireOpenClosureProposals(ctx, successor.RunID, reason, entry.CreatedAt); err != nil {
 				return err
@@ -67,13 +62,6 @@ func (tx *WriteTx) RecordPublicationSuccessor(ctx context.Context, successor dom
 	return tx.MarkOutboxDispatched(ctx, successor.Key())
 }
 
-// closureRetirementReason is the closed card's sentence for a closure
-// proposal whose publication a successor cycle replaced, and whether the
-// origin retires the card at all. An external review re-enters in place on the
-// head and base its pull request already has, so the card still binds the
-// merge the cycle re-earns readiness for and stays open. A readiness
-// invalidation re-enters in place too, but only after the head or base moved,
-// so its card binds a merge that no longer exists.
 func closureRetirementReason(origin domain.PublicationSuccessorOrigin) (string, bool) {
 	switch origin {
 	case domain.PublicationSuccessorFeedback:
@@ -94,16 +82,10 @@ func closureRetirementReason(origin domain.PublicationSuccessorOrigin) (string, 
 	return "Superseded because a successor cycle replaced the publication.", true
 }
 
-// ErrPublicationCompleted distinguishes an obsolete accepted request from
-// damaged immutable history while preserving the transition-refusal contract.
 var ErrPublicationCompleted = fmt.Errorf("publication already completed: %w", domain.ErrImmutableTransition)
 
-// ErrNoPublishedContinuationTarget is a legitimate refusal when the original
-// cycle stopped before its first publication, not damaged retained authority.
 var ErrNoPublishedContinuationTarget = fmt.Errorf("no published continuation target: %w", domain.ErrImmutableTransition)
 
-// A completed unit cannot start a new publication cycle. Check row presence,
-// not a derived current completion, so damaged completion evidence also blocks.
 func (tx *ReadTx) RequireIncompletePublication(ctx context.Context, runID domain.RunID) error {
 	var completed bool
 	if err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS (
@@ -143,8 +125,6 @@ func (tx *ReadTx) GetPublicationSuccessor(ctx context.Context, runID domain.RunI
 	return successor, err
 }
 
-// sealedPublicationSuccessor decodes the stored record and checks it against
-// its own key. It runs no gate, so its result is not yet an authority.
 func (tx *ReadTx) sealedPublicationSuccessor(ctx context.Context, runID domain.RunID, publication domain.InvocationID) (domain.PublicationSuccessor, error) {
 	entry, err := tx.GetOutbox(ctx, "publication-successor/"+url.PathEscape(string(runID))+"/"+string(publication))
 	if err != nil {
@@ -198,20 +178,10 @@ func (tx *ReadTx) validatePublicationSuccessor(ctx context.Context, successor do
 	return nil
 }
 
-// requireCurrentExternalReviewAdmission is the seal-time half of external
-// review and hand-back admission. The gate proves the profile the authority
-// names admits its reviewer; a new cycle additionally needs that profile to
-// be the repository's active one, so removing a reviewer stops new cycles. It
-// runs only when the record is first sealed: a sealed cycle keeps reading
-// under the profile it named, and its replay converges.
 func (tx *ReadTx) requireCurrentExternalReviewAdmission(ctx context.Context, successor domain.PublicationSuccessor) error {
 	if !successor.AnswersExternalFindings() {
 		return nil
 	}
-	// The gate admits any superseded, uninvalidated ready item, which is also
-	// what an operator's feedback return leaves behind. Only the run's
-	// current ready item may start a cycle, or a second successor of one item
-	// would branch the chain and make every later read of it fail.
 	chain, err := tx.PublicationSuccessorChain(ctx, successor.RunID)
 	if err != nil {
 		return err
@@ -219,9 +189,6 @@ func (tx *ReadTx) requireCurrentExternalReviewAdmission(ctx context.Context, suc
 	current := domain.ProductionReadyItemID(successor.RunID)
 	handedBack := false
 	for _, sealed := range chain {
-		// One finding starts one cycle. A cycle that re-earned readiness in
-		// place leaves the finding on the published head, where it would
-		// otherwise pass the gate again without limit.
 		if sealed.ExternalFindingID == successor.ExternalFindingID {
 			return domain.ErrParentKeyMismatch
 		}
@@ -246,17 +213,6 @@ func (tx *ReadTx) requireCurrentExternalReviewAdmission(ctx context.Context, suc
 	return nil
 }
 
-// requireCurrentHandBack is the seal-time half of the hand-back gate (issue
-// #3160): what holds only at the moment a cycle starts. The pull request is
-// open and unmerged, and its latest recorded head is the one the authority
-// adopts; the every-read gate accepts any recorded fact with that head,
-// because the cycle's own push moves the latest one. And when an earlier
-// hand-back cycle of the run ended on a person, a new comment does not
-// start another over that person's open item.
-//
-// The hand-back label is not checked here. It is a forge observation the
-// store does not record, and Freeside removes it once the cycle succeeds, so
-// the trigger checks it instead.
 func (tx *ReadTx) requireCurrentHandBack(
 	ctx context.Context, successor domain.PublicationSuccessor, ready domain.ReadyItemPRBinding, handedBack bool,
 ) error {
@@ -280,36 +236,11 @@ func (tx *ReadTx) requireCurrentHandBack(
 	return nil
 }
 
-// handBackPullFact reports whether a recorded pull fact shows the bound pull
-// request open and unmerged on head, against the bound base branch.
 func handBackPullFact(fact domain.PullMergeFact, ready domain.ReadyItemPRBinding, head string) bool {
 	return fact.Repo == ready.Repo && fact.RepositoryID == ready.RepositoryID && fact.PRNumber == ready.PRNumber &&
 		fact.State == domain.PullRequestOpen && !fact.Merged && fact.BaseRef == ready.BaseRef && fact.HeadSHA == head
 }
 
-// handBackPredecessorBinding is the every-read gate of a hand_back authority
-// (issue #3160). The head it adopts is one no Freeside invocation produced:
-// the lander or the owner pushed it, then handed the pull request back. So,
-// as for head_changed, the record's coordinates are never trusted, and every
-// read re-proves each one from the daemon's own records:
-//
-//   - The prior review is the round before the cycle's. The cycle's base is
-//     not proved here: it is the adopted head's merge base with the target
-//     as the forge reported it, which the store cannot check, so the cycle
-//     proves it with git before it reviews (the base is reachable from the
-//     target branch and the head descends from it).
-//   - The predecessor is the run's root ready item or a sealed successor's,
-//     and it is not open: the trigger supersedes an open one as it seals.
-//     It may have no item at all, as after a proven rebase ends a
-//     head_changed cycle quietly, so the pull request is the one the latest
-//     published ready binding at or before it names.
-//   - The daemon recorded that pull request open and unmerged on the adopted
-//     head, against the bound base branch.
-//   - The finding is an external one on this run, left as a conversation
-//     comment on the adopted head, and the profile the authority names
-//     admits its author.
-//
-// It returns that published binding, as reentryPredecessorBinding does.
 func (tx *ReadTx) handBackPredecessorBinding(
 	ctx context.Context, successor domain.PublicationSuccessor,
 ) (domain.ReadyItemPRBinding, error) {
@@ -360,26 +291,6 @@ func (tx *ReadTx) handBackPredecessorBinding(
 	return ready, nil
 }
 
-// validateHandoffConflictSuccessor is the every-read gate of an authority
-// that remediates a conflict the predecessor's handoff found (issue #2646).
-// The tip it admits a remediation at is the one the handoff sealed, never a
-// value the engine or a task row supplied, and never a fresh audit tip:
-//
-//   - The predecessor's publication has a sealed handoff check for this head
-//     whose tip moved past the evidence base and whose merge was never
-//     proved, so the predecessor never published, and the authority's base
-//     is that check's tip.
-//   - The check names the workflow audit that observed its tip on the run's
-//     target. A check sealed before migration 0129 names none and admits no
-//     remediation, as the publication decision refuses it (#2704).
-//   - The head is the one the round before the cycle reviewed, at the
-//     check's evidence base, and the cycle's round follows it.
-//   - The head is one a Freeside invocation produced. A head_changed
-//     re-entry's head is someone else's and admits no remediation; an
-//     in-place cycle never reaches the handoff, so no other predecessor
-//     carries a foreign head there.
-//   - FirstPublication says whether no ancestor published, so the cycle
-//     opens the pull request, or one did, so it updates that one.
 func (tx *ReadTx) validateHandoffConflictSuccessor(ctx context.Context, successor domain.PublicationSuccessor) error {
 	reentry := successor.Reentry
 	publication := domain.ProductionPublicationInvocationID(successor.RunID)
@@ -429,11 +340,6 @@ func (tx *ReadTx) validateHandoffConflictSuccessor(ctx context.Context, successo
 	return nil
 }
 
-// handoffCheckPublication names the handoff check a conflict on head under
-// parent resolved. A hand_back or check_failure cycle hands its re-entered
-// head off under its own key before it goes on (domain InPlaceHandoffID); a
-// head a fix remediation built hands off under the cycle's publication ID,
-// as every other cycle's does.
 func handoffCheckPublication(parent domain.PublicationSuccessor, head string) domain.InvocationID {
 	if parent.HandsOffInPlace() && parent.Reentry.HeadSHA == head {
 		return parent.InPlaceHandoffID()
@@ -441,22 +347,11 @@ func handoffCheckPublication(parent domain.PublicationSuccessor, head string) do
 	return parent.PublicationID()
 }
 
-// validateReentrySuccessor re-derives every coordinate of a re-entry authority
-// from the superseded item's daemon-recorded invalidation fact, its
-// authenticated binding, and the review pass that earned it. For head_changed
-// the head is a forge observation of commits no Freeside invocation produced,
-// so the record's own coordinates are never trusted: a decoded or
-// caller-supplied record must restate exactly what current state proves
-// (devlog/2026-10-02-0222-readiness-reentry-authority.md).
 func (tx *ReadTx) validateReentrySuccessor(ctx context.Context, successor domain.PublicationSuccessor) error {
 	_, err := tx.reentryPredecessorBinding(ctx, successor)
 	return err
 }
 
-// reentryPredecessorBinding is the re-entry gate. It returns the predecessor
-// binding it authenticated so the re-entered binding's gate can compare
-// against it without authenticating the whole ancestry a second time: two
-// reads per level would double the cost with every consecutive re-entry.
 func (tx *ReadTx) reentryPredecessorBinding(ctx context.Context, successor domain.PublicationSuccessor) (domain.ReadyItemPRBinding, error) {
 	none := domain.ReadyItemPRBinding{}
 	if err := successor.Validate(); err != nil {
@@ -470,9 +365,6 @@ func (tx *ReadTx) reentryPredecessorBinding(ctx context.Context, successor domai
 		return tx.handBackPredecessorBinding(ctx, successor)
 	}
 	if successor.ReworksCheckFailure() {
-		// A check_failure cycle never re-earns readiness in place: a clean
-		// handoff of its head starts the remediation that answers the
-		// check, so no in-place binding may rest on it.
 		return none, fmt.Errorf("in-place binding under check_failure %s: %w",
 			successor.PublicationID(), domain.ErrParentKeyMismatch)
 	}
@@ -483,18 +375,11 @@ func (tx *ReadTx) reentryPredecessorBinding(ctx context.Context, successor domai
 	external := successor.EffectiveOrigin() == domain.PublicationSuccessorExternalReview
 	var fact domain.ReadinessInvalidation
 	if external {
-		// Nothing invalidated this item, so no fact proves its state: it must
-		// itself be a ready_for_final_review item, superseded in the
-		// transaction that seals this authority and not by an invalidation,
-		// which has its own origin.
 		if item.Type != domain.AttentionReadyForFinalReview || item.Status != domain.StatusSuperseded ||
 			item.ReadinessInvalidation != nil {
 			return none, domain.ErrParentKeyMismatch
 		}
 	} else {
-		// The fact alone proves a superseded ready_for_final_review item: the
-		// item's own validation admits it on nothing else. The binding gate
-		// below ties that item to the binding's run.
 		if item.ReadinessInvalidation == nil || item.ReadinessInvalidation.Reason != reentry.Reason {
 			return none, domain.ErrParentKeyMismatch
 		}
@@ -513,16 +398,10 @@ func (tx *ReadTx) reentryPredecessorBinding(ctx context.Context, successor domai
 		if err := tx.requireAdmittedExternalFinding(ctx, successor, ready); err != nil {
 			return none, err
 		}
-		// This origin admits remediation, which rebuilds the candidate and
-		// replaces the published head, so the head must be one Freeside
-		// pushed. A review-only cycle on someone else's commits would need an
-		// authority that says so; until one exists the finding drives nothing.
 		foreign, err := tx.publishedHeadIsForeign(ctx, ready)
 		if err != nil || foreign {
 			return none, errors.Join(err, domain.ErrParentKeyMismatch)
 		}
-		// The pull request did not move: the cycle reviews the published
-		// head against the base its last review used.
 		if prior.BaseSHA == "" || reentry.BaseSHA != prior.BaseSHA || reentry.HeadSHA != ready.HeadSHA {
 			return none, domain.ErrParentKeyMismatch
 		}
@@ -531,9 +410,6 @@ func (tx *ReadTx) reentryPredecessorBinding(ctx context.Context, successor domai
 	wantBase, wantHead := "", ""
 	switch reentry.Reason {
 	case domain.ReadinessInvalidationBaseAdvanced:
-		// Nothing seals this reason for a published item since plan
-		// revision 110, but an authority sealed before it is history every
-		// ready-binding and closure read re-gates, so it still validates.
 		wantBase, wantHead = fact.Observed, ready.HeadSHA
 	case domain.ReadinessInvalidationHeadChanged:
 		if fact.Bound != ready.HeadSHA {
@@ -549,28 +425,6 @@ func (tx *ReadTx) reentryPredecessorBinding(ctx context.Context, successor domai
 	return ready, nil
 }
 
-// checkFailurePredecessorBinding is the every-read gate of a check_failure
-// authority (issue #3598). It returns the published binding the cycle
-// reworks. The authority is the permission to replace a head Freeside itself
-// published whose required check failed, so every read re-proves, from the
-// daemon's own records:
-//
-//   - The predecessor is the run's root ready item or a sealed successor's,
-//     a ready_for_final_review item of this run that is no longer open and
-//     was not invalidated, with its own published binding: the item the
-//     card that showed the failure was.
-//   - The head is that binding's, the item's required-check reading is a
-//     failure of class code on it, and the daemon recorded the pull request
-//     open and unmerged on it against the bound base branch.
-//   - The head is not foreign (publishedHeadIsForeign): this authority
-//     never adopts commits someone else pushed, so it never rests on a
-//     binding a head_changed re-entry left.
-//   - The prior review is the round before the cycle's, of that head, at
-//     the base the authority names.
-//   - The failure record the authority names is this run's, on that head
-//     and pull request.
-//
-// What holds only when the cycle starts is requireCurrentCheckFailure's.
 func (tx *ReadTx) checkFailurePredecessorBinding(
 	ctx context.Context, successor domain.PublicationSuccessor,
 ) (domain.ReadyItemPRBinding, error) {
@@ -620,19 +474,11 @@ func (tx *ReadTx) checkFailurePredecessorBinding(
 	return ready, nil
 }
 
-// codeFailureOn reports whether a ready item's required-check reading is a
-// failure of class code on head.
 func codeFailureOn(check *domain.RequiredCheck, head string) bool {
 	return check != nil && check.State == domain.RequiredCheckFailed && check.FailureClass != nil &&
 		*check.FailureClass == domain.CheckFailureCode && check.HeadSHA == head
 }
 
-// requireCurrentCheckFailure is the seal-time half of the check_failure gate:
-// what holds only at the moment a cycle starts. The predecessor is the run's
-// current chain item, so the chain does not branch; the pull request's
-// latest recorded fact is still open and unmerged on the head; no sealed
-// cycle of the run answered the same failure record; and when an earlier
-// check_failure cycle ended on a person, its item is no longer open.
 func (tx *ReadTx) requireCurrentCheckFailure(ctx context.Context, successor domain.PublicationSuccessor) error {
 	if !successor.ReworksCheckFailure() {
 		return nil
@@ -678,21 +524,11 @@ func (tx *ReadTx) requireCurrentCheckFailure(ctx context.Context, successor doma
 	return nil
 }
 
-// ReworkCycleEnding reports an open item a hand_back or check_failure cycle
-// ends on when it cannot re-earn readiness: a person's item, over which no
-// new cycle of the same origin starts.
 func ReworkCycleEnding(item domain.AttentionItem) bool {
 	return item.Type == domain.AttentionPublishBlocked || item.Type == domain.AttentionReviewDispute ||
 		item.Type == domain.AttentionReviewDiminishing
 }
 
-// requireAdmittedExternalFinding proves the finding and profile an
-// external_review authority names instead of trusting that it names them: the
-// finding is an external one on this run and on the published head, and the
-// named profile, re-read and re-validated, is for the bound repository and
-// lists the finding's reviewer with drive_round authority. The named profile
-// is checked here, not the active one, so the authority reads the same after
-// the owner edits the allowlist; sealing separately requires it to be active.
 func (tx *ReadTx) requireAdmittedExternalFinding(
 	ctx context.Context, successor domain.PublicationSuccessor, ready domain.ReadyItemPRBinding,
 ) error {
@@ -708,17 +544,6 @@ func (tx *ReadTx) requireAdmittedExternalFinding(
 	return externalFindingAdmittedBy(finding, profile, ready)
 }
 
-// publishedHeadIsForeign reports whether the head on an authenticated ready
-// binding came from a head_changed re-entry, that is, from commits no Freeside
-// invocation produced. An in-place binding inherits its head from the
-// authority it re-entered under: head_changed observed a foreign one,
-// external_review was itself refused on one by this check, hand_back adopted
-// one under an authority that permits replacing it (issue #3160), and
-// base_advanced kept its predecessor's, so only that link is followed
-// further. The walk
-// reads rows without re-running their gates: authenticating the binding it
-// starts from already authenticated every ancestor, and a gated read per
-// level would make the cost grow with every consecutive re-entry.
 func (tx *ReadTx) publishedHeadIsForeign(ctx context.Context, ready domain.ReadyItemPRBinding) (bool, error) {
 	publication := ready.PublicationInvocationID
 	for {
@@ -745,11 +570,6 @@ func (tx *ReadTx) publishedHeadIsForeign(ctx context.Context, ready domain.Ready
 	}
 }
 
-// ReadyHeadIsForeign reports whether a ready item's published head is one no
-// Freeside invocation produced, which is the head an external_review
-// authority is refused on. It lets the trigger decide that refusal from a
-// read, before it supersedes anything. The binding is read through its gate
-// here, never taken from the caller.
 func (tx *ReadTx) ReadyHeadIsForeign(ctx context.Context, itemID domain.ItemID) (bool, error) {
 	ready, err := tx.GetReadyItemPRBinding(ctx, itemID)
 	if err != nil {
@@ -758,10 +578,6 @@ func (tx *ReadTx) ReadyHeadIsForeign(ctx context.Context, itemID domain.ItemID) 
 	return tx.publishedHeadIsForeign(ctx, ready)
 }
 
-// requireUninvalidatedPredecessor keeps an invalidated ready item from
-// counting as the current ready item for any authority but re-entry. A cycle
-// that stopped before publication has no item row, which is not an
-// invalidation.
 func (tx *ReadTx) requireUninvalidatedPredecessor(ctx context.Context, successor domain.PublicationSuccessor) error {
 	item, err := tx.GetAttentionItemRecord(ctx, successor.PredecessorItemID)
 	if errors.Is(err, ErrNotFound) {
@@ -776,9 +592,6 @@ func (tx *ReadTx) requireUninvalidatedPredecessor(ctx context.Context, successor
 	return nil
 }
 
-// dispatchedPublicationSuccessors decodes every dispatched successor record
-// stored under one run's key prefix, in insertion order. It runs no gate, so
-// nothing it returns is an authority until GetPublicationSuccessor says so.
 func (tx *ReadTx) dispatchedPublicationSuccessors(ctx context.Context, runID domain.RunID) ([]domain.PublicationSuccessor, error) {
 	prefix := "publication-successor/" + url.PathEscape(string(runID)) + "/"
 	entries, err := tx.listOutboxQuery(ctx, `SELECT id, idempotency_key, kind, payload,
@@ -803,12 +616,6 @@ func (tx *ReadTx) dispatchedPublicationSuccessors(ctx context.Context, runID dom
 	return sealed, nil
 }
 
-// linkPublicationSuccessors orders a run's sealed successors into its one
-// chain from the root ready item. Two successors of one item are a branch,
-// and a successor no walk from the root reaches is an orphan: both fail,
-// because neither insertion order nor anything else says which row is the
-// run's. It checks structure only, so a linked row is still not an authority
-// until GetPublicationSuccessor says so.
 func linkPublicationSuccessors(
 	runID domain.RunID, sealed []domain.PublicationSuccessor,
 ) ([]domain.PublicationSuccessor, error) {
@@ -833,8 +640,6 @@ func linkPublicationSuccessors(
 	return chain, nil
 }
 
-// CurrentPublicationSuccessor follows one unbranched, authenticated chain.
-// No insertion order or caller-supplied "latest" bit grants precedence.
 func (tx *ReadTx) PublicationSuccessorChain(ctx context.Context, runID domain.RunID) ([]domain.PublicationSuccessor, error) {
 	sealed, err := tx.dispatchedPublicationSuccessors(ctx, runID)
 	if err != nil {
@@ -879,8 +684,6 @@ func (tx *ReadTx) CurrentPublicationInvocationID(ctx context.Context, runID doma
 	return domain.ProductionPublicationInvocationID(runID), nil
 }
 
-// PublishedProductionReadyItemID keeps completion authority with the last
-// published cycle while a sealed successor is still being verified or reviewed.
 func (tx *ReadTx) PublishedProductionReadyItemID(ctx context.Context, runID domain.RunID) (domain.ItemID, error) {
 	successor, err := tx.CurrentPublicationSuccessor(ctx, runID)
 	if err != nil {
@@ -896,8 +699,6 @@ func (tx *ReadTx) PublishedProductionReadyItemID(ctx context.Context, runID doma
 	return ready.ItemID, nil
 }
 
-// reentryPublicationPrefix is the publication ID shape of a commandless
-// successor (domain.PublicationSuccessor.PublicationID).
 const reentryPublicationPrefix = "publish-reentry-"
 
 func (tx *ReadTx) PublicationSuccessorForReadyItem(ctx context.Context, runID domain.RunID, itemID domain.ItemID) (domain.PublicationSuccessor, error) {
@@ -918,8 +719,6 @@ func (tx *ReadTx) PublicationSuccessorForReadyItem(ctx context.Context, runID do
 	return s, nil
 }
 
-// A rechecked cycle may have stopped before publication. Its place in the
-// chain remains sealed, while only an actually published ancestor owns a head.
 func (tx *ReadTx) publishedReadyAtOrBefore(ctx context.Context, runID domain.RunID, itemID domain.ItemID) (domain.ReadyItemPRBinding, error) {
 	seen := make(map[domain.ItemID]bool)
 	for {
@@ -974,18 +773,11 @@ func (tx *ReadTx) PublicationSuccessorForBlockedItem(ctx context.Context, runID 
 	return nil, nil
 }
 
-// EffectiveWorkUnitPRBinding derives the current head without changing the
-// immutable first-publication record. A pending successor has no merge
-// authority: the head is the last published ready item's, or a proven rebase
-// of it (provenWorkUnitHead).
 func (tx *ReadTx) EffectiveWorkUnitPRBinding(ctx context.Context, unitID domain.WorkUnitID) (domain.WorkUnitPRBinding, error) {
 	binding, _, err := tx.effectiveWorkUnitPRBinding(ctx, unitID)
 	return binding, err
 }
 
-// effectiveWorkUnitPRBinding is EffectiveWorkUnitPRBinding that also returns
-// the published head, which differs from the binding's head exactly when a
-// proven rebase moved it.
 func (tx *ReadTx) effectiveWorkUnitPRBinding(
 	ctx context.Context, unitID domain.WorkUnitID,
 ) (domain.WorkUnitPRBinding, string, error) {
@@ -1027,13 +819,6 @@ func (tx *ReadTx) effectiveWorkUnitPRBinding(
 	return binding, published, nil
 }
 
-// provenWorkUnitHead returns the head the latest proven rebase of the
-// published head names, or "" when none applies. A stored proven bit is never
-// trusted on its own (the store's reconstruction-gate convention): a row moves
-// the head only while it proves the published head, on the unit's pull
-// request, against exactly the pair the latest review record covered. A later
-// review, a newer published head, or a row for another pull request leaves
-// the published head in place, so the gate fails closed.
 func (tx *ReadTx) provenWorkUnitHead(
 	ctx context.Context, runID domain.RunID, published domain.WorkUnitPRBinding,
 ) (string, error) {
@@ -1060,12 +845,6 @@ func (tx *ReadTx) provenWorkUnitHead(
 	return proven, nil
 }
 
-// WorkUnitBindingCovers reports whether effective, a binding
-// EffectiveWorkUnitPRBinding returned, describes the pull request a ready or
-// held binding at readyHeadSHA names. The heads agree, or readyHeadSHA is the
-// published head and effective carries the proven rebase of it: the ready
-// binding keeps the head that was reviewed, while completion compares the
-// head the lander merged. The caller compares the other coordinates.
 func (tx *ReadTx) WorkUnitBindingCovers(
 	ctx context.Context, effective domain.WorkUnitPRBinding, readyHeadSHA string,
 ) (bool, error) {
@@ -1079,14 +858,10 @@ func (tx *ReadTx) WorkUnitBindingCovers(
 	return derived.HeadSHA == effective.HeadSHA && published == readyHeadSHA, nil
 }
 
-// AuthenticateSuccessorProducer excludes the original export and other
-// feedback cycles even if their old evidence still validates independently.
 func (tx *ReadTx) AuthenticateSuccessorProducer(ctx context.Context, successor domain.PublicationSuccessor, producer domain.InvocationID) error {
 	if err := tx.validatePublicationSuccessor(ctx, successor); err != nil {
 		return err
 	}
-	// A re-entry or continuation authority has no feedback invocation; an
-	// empty producer must not match that empty field.
 	if producer == "" {
 		return domain.ErrParentKeyMismatch
 	}
@@ -1132,21 +907,12 @@ func (tx *ReadTx) AuthenticateSuccessorProducer(ctx context.Context, successor d
 		return errors.Join(err, domain.ErrParentKeyMismatch)
 	}
 	if successor.AdmitsHandoffConflictRemediation(request) {
-		// A handoff conflict's first remediation answers the conflict, not a
-		// review: it has no findings or adjudication, and its review is the
-		// prior one, at the evidence base, while the request is at the tip.
-		// The authority's gate above proved that review and that tip against
-		// the sealed handoff check.
 		return nil
 	}
 	if review.BaseSHA != request.BaseSHA {
 		return domain.ErrParentKeyMismatch
 	}
 	if successor.AdmitsCheckFailureRemediation(request) {
-		// A check_failure cycle's first remediation answers the failed
-		// check, not a finding: its round's review of the cycle's head was
-		// clean, so it names no adjudication. The authority's gate above
-		// proved the head, base, and failure record.
 		if review.Outcome != domain.ReviewClean {
 			return domain.ErrParentKeyMismatch
 		}
@@ -1156,20 +922,6 @@ func (tx *ReadTx) AuthenticateSuccessorProducer(ctx context.Context, successor d
 	if err != nil || adjudication.RunID != successor.RunID || adjudication.Round != request.Round || len(request.FindingIDs) == 0 {
 		return errors.Join(err, domain.ErrParentKeyMismatch)
 	}
-	// An external review cycle's first round may route the cycle's admitted
-	// external findings to a fix (issue #1767). No review record lists one,
-	// so under that round the gate admits each such ID through the cycle's
-	// own admission, and admits a clean record when every ID is one. The
-	// admission is rebuilt from the authority in hand: this gate runs inside
-	// the authority's own read, which must not look the authority up again.
-	//
-	// The admission says only that the cycle answers the finding, which is
-	// also true of one the request's adjudication declined, deferred, or
-	// never saw. A review finding is tied to the request through the review
-	// record; an external one is tied through the adjudication, which must
-	// hold it on a remediate route. An operator's alternative route can only
-	// take that route away, so the recorded route is necessary, and the
-	// engine's gate holds the request to the exact effective set.
 	var cycle *externalReviewCycleAdmission
 	if successor.AnswersExternalFindings() &&
 		successor.Reentry != nil && request.Round == successor.ReviewRound {
@@ -1203,12 +955,6 @@ func (tx *ReadTx) AuthenticateSuccessorProducer(ctx context.Context, successor d
 	return nil
 }
 
-// HandBackReadyBinding returns the binding of the run's current ready item
-// when a hand-back cycle earned it (issue #3160): the item is open, and a
-// hand_back authority lies on the chain between it and the last ready item
-// that published before it. The hand-back label comes off such a pull
-// request. It reports false for any other run, and reads every authority it
-// walks through its gate.
 func (tx *ReadTx) HandBackReadyBinding(
 	ctx context.Context, runID domain.RunID,
 ) (domain.ReadyItemPRBinding, bool, error) {
@@ -1244,11 +990,6 @@ func (tx *ReadTx) HandBackReadyBinding(
 	return ready, true, nil
 }
 
-// handBackHeadBefore returns the head on the pull request when an unpublished
-// hand_back cycle lies between itemID and the last ready item that published:
-// that cycle adopted the head the lander or the owner pushed, which is what
-// the pull request carries until a later cycle publishes. It walks sealed
-// authorities read through their gates, nearest first.
 func (tx *ReadTx) handBackHeadBefore(
 	ctx context.Context, runID domain.RunID, itemID domain.ItemID,
 ) (string, bool, error) {
@@ -1273,11 +1014,6 @@ func (tx *ReadTx) handBackHeadBefore(
 	return "", false, nil
 }
 
-// ReentryPredecessorBinding returns the published binding an in-place
-// re-entry continues: the predecessor's own, or for a hand_back authority,
-// whose predecessor may have ended without one (a head_changed cycle that
-// proved a rebase, or a cycle that stopped), the last binding at or before
-// it, the one handBackPredecessorBinding proves the authority against.
 func (tx *ReadTx) ReentryPredecessorBinding(
 	ctx context.Context, successor domain.PublicationSuccessor,
 ) (domain.ReadyItemPRBinding, error) {
@@ -1287,11 +1023,6 @@ func (tx *ReadTx) ReentryPredecessorBinding(
 	return tx.GetReadyItemPRBinding(ctx, successor.PredecessorItemID)
 }
 
-// PublicationSuccessorTarget derives branch and PR coordinates from the
-// predecessor's authenticated outcome, never from an agent or client. The PR
-// number, branch and identity come from the last ancestor that published; the
-// expected old head is the head now on the PR, which after a re-entry is the
-// authority's head, not the head that ancestor pushed.
 func (tx *ReadTx) PublicationSuccessorTarget(ctx context.Context, runID domain.RunID, publication domain.InvocationID) (publicationrecord.SuccessorTarget, error) {
 	successor, err := tx.GetPublicationSuccessor(ctx, runID, publication)
 	if err != nil {
@@ -1306,10 +1037,6 @@ func (tx *ReadTx) PublicationSuccessorTarget(ctx context.Context, runID domain.R
 		return publicationrecord.SuccessorTarget{}, err
 	}
 	outcome, err := publicationrecord.DecodeOutcome(entry.Payload)
-	// A binding re-earned in place inherits its ancestor's publication
-	// identity, so the outcome under that identity records the ancestor's
-	// head, not this one's. The binding's own gate already proved its head
-	// against its authority.
 	inPlace, inPlaceErr := tx.reenteredInPlace(ctx, ready)
 	if inPlaceErr != nil {
 		return publicationrecord.SuccessorTarget{}, inPlaceErr
@@ -1323,8 +1050,6 @@ func (tx *ReadTx) PublicationSuccessorTarget(ctx context.Context, runID domain.R
 		ItemID: ready.ItemID, Identity: ready.PublicationIdentity, HeadSHA: ready.HeadSHA,
 		PRNumber: ready.PRNumber, Branch: outcome.Branch,
 	}
-	// An unpublished hand_back cycle before this one adopted the head the
-	// pull request carries, which is not the published ancestor's.
 	adopted, found, err := tx.handBackHeadBefore(ctx, runID, successor.PredecessorItemID)
 	if err != nil {
 		return publicationrecord.SuccessorTarget{}, err
@@ -1332,10 +1057,6 @@ func (tx *ReadTx) PublicationSuccessorTarget(ctx context.Context, runID domain.R
 	if found {
 		target.HeadSHA = adopted
 	}
-	// An in-place re-entry's head is the one on the pull request, which may
-	// not be the published ancestor's. A handoff conflict's head never
-	// published, so the pull request still carries the ancestor's, or the
-	// head a hand_back cycle before it adopted.
 	if successor.Reentry != nil && !successor.RemediatesHandoffConflict() {
 		target.HeadSHA = successor.Reentry.HeadSHA
 	}
@@ -1349,10 +1070,6 @@ type publicationReadLink struct {
 	parent *publicationReadLink
 }
 
-// Include every active link: a proof under one ancestry must not suppress a
-// cycle error under another. Length prefixes distinguish keys containing the
-// separators. PublicationSuccessor contains only scalar fields, so a cached
-// value cannot be mutated by its caller.
 func publicationReadPath(ctx context.Context) string {
 	var path strings.Builder
 	for link, _ := ctx.Value(publicationReadKey{}).(*publicationReadLink); link != nil; link = link.parent {
@@ -1361,15 +1078,11 @@ func publicationReadPath(ctx context.Context) string {
 	return path.String()
 }
 
-// publicationReadActive reports whether the read is already reconstructing a
-// ready item, feedback, or successor record.
 func publicationReadActive(ctx context.Context) bool {
 	link, _ := ctx.Value(publicationReadKey{}).(*publicationReadLink)
 	return link != nil
 }
 
-// Carry the active reconstruction path across ready, feedback and successor
-// reads. A forged cycle fails closed before recursively trusting its own row.
 func publicationReadContext(ctx context.Context, key string) (context.Context, error) {
 	parent, _ := ctx.Value(publicationReadKey{}).(*publicationReadLink)
 	for link := parent; link != nil; link = link.parent {

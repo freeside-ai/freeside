@@ -11,7 +11,6 @@ func socketPeerUID(fd int) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	// XUCRED_VERSION is 0 in the Darwin local-socket credential ABI.
 	if cred.Version != 0 {
 		return 0, errors.New("unrecognized local peer credential version")
 	}

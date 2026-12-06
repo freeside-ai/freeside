@@ -15,36 +15,16 @@ import (
 
 const maxCommandBodyBytes = 1 << 20
 
-// maxAttachmentBodyBytes caps one attachment upload. 32 MiB covers the §4
-// card-rendering payloads (screenshots, logs) with headroom; attachments are
-// octet-stream blobs, so the JSON command cap does not apply to them.
 const maxAttachmentBodyBytes = 32 << 20
 
-// RequestAuthorizer validates the paired-device credential on an HTTP
-// request and returns the credential's device identity. The device unit (#67)
-// supplies the real implementation; requiring this dependency now keeps the
-// first HTTP surface fail-closed and prevents one device from naming another
-// device_id in a command body.
 type RequestAuthorizer func(*http.Request) (domain.DeviceID, bool)
 
-// NewHTTPHandler serves the currently implemented OpenAPI surface. Listener
-// placement stays with daemon composition, which must bind only to loopback
-// or the configured Tailscale address (plan §5.2). A nil authorizer denies
-// every authenticated route; there is no fallback around those checks. JSON
-// responses are gzipped for clients that accept it; attachments never are.
 func NewHTTPHandler(service *Service, authorize RequestAuthorizer, configuredHealth ...HealthResponse) http.Handler {
 	health := HealthResponse{Status: "ok", Version: "devel", StartedAt: time.Now().UTC()}
 	if len(configuredHealth) > 0 {
 		health = configuredHealth[0]
 	}
 	health.Status = "ok"
-	// The contract digest identifies the compiled-in spec and must not be
-	// overridable by a caller, the way Status is forced to "ok". The
-	// compatibility level and floor come from the same spec: an app decides
-	// from them whether it may talk to this daemon at all, so they state
-	// only what this build is. The feature list is the build's registry for
-	// the same reason: an app turns a surface on from it, so it names only
-	// what this build serves.
 	health.ContractDigest = APIContractDigest
 	health.CompatibilityLevel = APIContractCompatibilityLevel
 	health.CompatibilityFloor = APIContractCompatibilityFloor
@@ -57,24 +37,13 @@ func NewHTTPHandler(service *Service, authorize RequestAuthorizer, configuredHea
 	return compressJSON(mux)
 }
 
-// httpRoute is one served pattern and the handler registered for it.
 type httpRoute struct {
 	pattern string
 	handler http.Handler
 }
 
-// routes is the only place the HTTP surface is registered: NewHTTPHandler
-// mounts exactly these entries, and the unauthenticated-route test reads the
-// same table, so a route added here without h.authenticated fails that test
-// unless it joins the test's explicit allowlist. Each entry writes its
-// wrapping out instead of deriving it from a flag, so the test checks the
-// handler that is served. A route registered anywhere else escapes the test.
 func (h httpHandler) routes() []httpRoute {
 	return []httpRoute{
-		// GET /health, POST /pairing, and POST /pairing/preview are the
-		// unauthenticated routes (api/openapi.yaml security: []). Health exposes
-		// only process liveness; pairing and its preview use the short-lived
-		// code as the authenticator.
 		{"GET /health", http.HandlerFunc(h.getHealth)},
 		{"POST /pairing", http.HandlerFunc(h.pairDevice)},
 		{"POST /pairing/preview", http.HandlerFunc(h.previewPairing)},
@@ -105,10 +74,6 @@ func (h httpHandler) routes() []httpRoute {
 		{"POST /commands", h.authenticated(h.submitCommand)},
 		{"PUT /attachments/{digest}", h.authenticated(h.putAttachment)},
 		{"GET /attachments/{digest}", h.authenticated(h.getAttachment)},
-		// Comprehension telemetry (plan §8, §5.14): capability registration, the
-		// daemon-derived action surface, and event ingestion. Each is deliberately
-		// not a ClientCommand, like reportDeliveryOpened. The device is always the
-		// bearer credential's; the capability path device must equal it (else 404).
 		{"PUT /devices/{device_id}/capability-contract", h.authenticated(h.registerCapabilityContract)},
 		{"GET /attention/items/{item_id}/action-surface", h.authenticated(h.getActionSurface)},
 		{"PUT /telemetry/comprehension/{event_id}", h.authenticated(h.recordComprehensionEvent)},
@@ -121,15 +86,6 @@ type httpHandler struct {
 	health    HealthResponse
 }
 
-// HealthResponse is the deliberately minimal unauthenticated liveness
-// response from plan §5.2. Status is fixed at "ok", ContractDigest at the
-// compiled-in APIContractDigest, CompatibilityLevel and CompatibilityFloor
-// at the compiled-in APIContractCompatibilityLevel and
-// APIContractCompatibilityFloor, and Features at domain.AllDaemonFeatures
-// by the HTTP boundary; richer operational state remains behind
-// authenticated routes. The daemon reports its level and floor and reads
-// no client's: the app decides whether it can talk to this daemon, and the
-// daemon serves every paired client (api/README.md, Compatibility Level).
 type HealthResponse struct {
 	Status             string                 `json:"status"`
 	ContractDigest     string                 `json:"contract_digest"`
@@ -159,8 +115,6 @@ func (h httpHandler) authenticated(next authenticatedHandler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, errorResponse{Message: "unauthorized"})
 			return
 		}
-		// Recorded before the handler runs, so a device listing the devices
-		// sees its own request.
 		h.service.recordDeviceActivity(r.Context(), deviceID)
 		next(w, r, deviceID)
 	})
@@ -175,10 +129,6 @@ func (h httpHandler) getBootstrap(w http.ResponseWriter, r *http.Request, _ doma
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
-// getRevision serves the heartbeat, or with ?after=N its long poll
-// (RevisionAfter). The authenticated wrapper checks the credential only before
-// a wait that can last RevisionWaitBound, so the long poll re-runs the check
-// before answering: a device revoked during the wait gets 401, not state.
 func (h httpHandler) getRevision(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
 	raw, waits := r.URL.Query()["after"]
 	if !waits {
@@ -197,7 +147,6 @@ func (h httpHandler) getRevision(w http.ResponseWriter, r *http.Request, _ domai
 	}
 	revision, err := h.service.RevisionAfter(r.Context(), after)
 	if r.Context().Err() != nil {
-		// The client went away during the wait; nobody reads a response.
 		return
 	}
 	if err != nil {
@@ -257,11 +206,6 @@ func (h httpHandler) listAttentionItemDeliveries(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, deliveries)
 }
 
-// reportDeliveryOpened is the one client write on the deliveries surface
-// (api/openapi.yaml reportDeliveryOpened): the attempt's identity comes from
-// the path, the device solely from the authenticated credential — a device
-// can open only its own deliveries, and another device's attempt is a plain
-// 404. The request body is deliberately ignored (the spec declares none).
 func (h httpHandler) reportDeliveryOpened(w http.ResponseWriter, r *http.Request, deviceID domain.DeviceID) {
 	attempt, err := strconv.Atoi(r.PathValue("attempt"))
 	if err != nil || attempt < 1 {
@@ -340,15 +284,10 @@ func (h httpHandler) getConversation(w http.ResponseWriter, r *http.Request, _ d
 	writeJSON(w, http.StatusOK, conversation)
 }
 
-// attachmentReceipt mirrors the API's AttachmentReceipt.
 type attachmentReceipt struct {
 	Digest domain.Digest `json:"digest"`
 }
 
-// putAttachment is the digest-addressed upload (api/openapi.yaml PUT
-// /attachments/{digest}; §5.14 sync test 10): 201 on first store, 200 when
-// the digest was already present and the (verified) body converged on the
-// existing bytes, 422 on a body that does not hash to the path digest.
 func (h httpHandler) putAttachment(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
 	if h.service.blobs == nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Message: "attachments are not available"})
@@ -381,8 +320,6 @@ func (h httpHandler) putAttachment(w http.ResponseWriter, r *http.Request, _ dom
 	writeJSON(w, status, attachmentReceipt{Digest: digest})
 }
 
-// getAttachment streams the stored bytes (api/openapi.yaml GET
-// /attachments/{digest}): opaque octet-stream, immutable per digest.
 func (h httpHandler) getAttachment(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
 	if h.service.blobs == nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Message: "attachments are not available"})
@@ -405,39 +342,24 @@ func (h httpHandler) getAttachment(w http.ResponseWriter, r *http.Request, _ dom
 	defer func() { _ = blob.Close() }()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.WriteHeader(http.StatusOK)
-	// The connection is the failure surface once the status is written; a
-	// copy error here cannot be reported over the same response.
 	_, _ = io.Copy(w, blob)
 }
 
 type clientCommandRequest struct {
-	CommandID string          `json:"command_id"`
-	DeviceID  domain.DeviceID `json:"device_id"`
-	// The envelope fields are pointers so their presence can be detected: a
-	// decision command requires both, a submit_task command carries neither and
-	// is rejected as malformed if it does. Payload is decoded per kind below,
-	// so it is captured raw here and the kind is probed before the strict arm
-	// decode (strictjson rejects unknown fields, so the shared kind cannot be
-	// decoded into either arm before the payload is routed).
+	CommandID             string                    `json:"command_id"`
+	DeviceID              domain.DeviceID           `json:"device_id"`
 	ExpectedEntityVersion *int64                    `json:"expected_entity_version"`
 	ExpectedBindings      *map[string]domain.Digest `json:"expected_bindings"`
 	Payload               json.RawMessage           `json:"payload"`
 }
 
 type decisionPayloadRequest struct {
-	// Kind is the payload discriminator; accepted here so the strict arm decode
-	// does not reject a decision payload that carries it. A missing kind is
-	// treated as a decision for older clients.
-	Kind            domain.CommandKind `json:"kind"`
-	ItemID          domain.ItemID      `json:"item_id"`
-	Action          domain.Action      `json:"action"`
-	ItemVersion     int                `json:"item_version"`
-	PRHeadSHA       *string            `json:"pr_head_sha"`
-	ArtifactDigests *[]domain.Digest   `json:"artifact_digests"`
-	// Message and Attachments are optional on the wire (api/openapi.yaml:
-	// pure decisions omit them); the service's per-action content policy
-	// decides whether their presence or absence is an error, so nil maps to
-	// the zero values rather than a required-field 400 here.
+	Kind                        domain.CommandKind             `json:"kind"`
+	ItemID                      domain.ItemID                  `json:"item_id"`
+	Action                      domain.Action                  `json:"action"`
+	ItemVersion                 int                            `json:"item_version"`
+	PRHeadSHA                   *string                        `json:"pr_head_sha"`
+	ArtifactDigests             *[]domain.Digest               `json:"artifact_digests"`
 	Message                     *string                        `json:"message"`
 	Attachments                 *[]domain.Digest               `json:"attachments"`
 	TaskProposalRevision        *TaskProposalRevisionInput     `json:"task_proposal_revision"`
@@ -453,10 +375,6 @@ type decisionPayloadRequest struct {
 	DecisionActionSurfaceDigest *domain.Digest                 `json:"decision_action_surface_digest"`
 }
 
-// questionAnswerRequest is the wire shape of one QuestionAnswer. decision_index
-// is required. option_label is null or absent for an answer written in the
-// note: the app's generated client omits a nil optional instead of writing
-// null, so the two forms can't be told apart on the wire.
 type questionAnswerRequest struct {
 	DecisionIndex *int    `json:"decision_index"`
 	OptionLabel   *string `json:"option_label"`
@@ -469,33 +387,19 @@ func (r questionAnswerRequest) answer() (domain.QuestionAnswer, error) {
 	return domain.QuestionAnswer{DecisionIndex: *r.DecisionIndex, OptionLabel: r.OptionLabel}, nil
 }
 
-// effectProposalRevisionRequest is the wire shape of effect_proposal_revision:
-// a kind-keyed arm carrying only the resolve flag. The daemon-internal
-// EffectProposalRevisionInput is flat ({resolves}) because the store's revise
-// path stores that exact canonical message; http.go maps between the two.
-// strictjson rejects unknown fields inside the arm.
 type effectProposalRevisionRequest struct {
 	SourceIssueClosure *struct {
-		// Resolves is a pointer so an absent member is distinguished from an
-		// explicit false. openapi.yaml declares it required, but strictjson
-		// rejects only unknown fields, not missing ones, so a request with an
-		// empty source_issue_closure would otherwise decode resolves to false
-		// and be accepted as an explicit revision to non-resolving.
 		Resolves *bool `json:"resolves"`
 	} `json:"source_issue_closure"`
 }
 
 type submitTaskPayloadRequest struct {
-	Kind      domain.CommandKind `json:"kind"`
-	ProjectID domain.ProjectID   `json:"project_id"`
-	Source    string             `json:"source"`
-	Name      *string            `json:"name"`
-	// TaskLines is nil when absent and empty when the client sent an empty
-	// list; the service refuses the empty list, so the two stay distinct.
-	TaskLines []domain.TaskLineChoice `json:"task_lines"`
-	// Attachments is nil when absent and empty when the client sent an
-	// empty list, as TaskLines is; the service refuses the empty list.
-	Attachments []TaskAttachmentInput `json:"attachments"`
+	Kind        domain.CommandKind      `json:"kind"`
+	ProjectID   domain.ProjectID        `json:"project_id"`
+	Source      string                  `json:"source"`
+	Name        *string                 `json:"name"`
+	TaskLines   []domain.TaskLineChoice `json:"task_lines"`
+	Attachments []TaskAttachmentInput   `json:"attachments"`
 }
 
 func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authenticatedDevice domain.DeviceID) {
@@ -517,9 +421,6 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 		writeJSON(w, http.StatusBadRequest, errorResponse{Message: "payload is required"})
 		return
 	}
-	// The payload's kind selects the arm. It is probed from the raw payload
-	// before the strict arm decode: strictjson rejects unknown fields, so the
-	// shared kind cannot be decoded into either typed arm first.
 	var kindProbe struct {
 		Kind domain.CommandKind `json:"kind"`
 	}
@@ -527,9 +428,6 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 		writeJSON(w, http.StatusBadRequest, errorResponse{Message: "payload.kind is invalid"})
 		return
 	}
-	// No default: the exhaustive linter makes a newly registered kind take an
-	// arm here, so a kind this build serves never reaches the refusal below,
-	// which tells the app to drop the command.
 	switch kindProbe.Kind {
 	case domain.CommandKindStopTask:
 		h.stopTaskCommand(w, r, request)
@@ -543,14 +441,9 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 		h.operatorCommand(w, r, request, kindProbe.Kind)
 		return
 	case domain.CommandKindDecision, "":
-		// A missing kind is treated as a decision for clients that predate the
-		// discriminator; the decision arm is otherwise unchanged.
 		h.submitDecisionCommand(w, r, request)
 		return
 	}
-	// A newer app may send a kind this build predates. The typed reason lets
-	// it drop the command instead of retrying; nothing is applied or
-	// recorded, so the refusal is the same on every retry.
 	writeJSON(w, http.StatusBadRequest, commandRequestRejection{
 		Message: "payload.kind is not a command kind this daemon serves",
 		Reason:  domain.CommandRequestRejectionUnknownCommandKind,
@@ -682,8 +575,6 @@ func (h httpHandler) stopTaskCommand(w http.ResponseWriter, r *http.Request, req
 }
 
 func (h httpHandler) submitTaskCommand(w http.ResponseWriter, r *http.Request, request clientCommandRequest) {
-	// A submit_task command binds to no entity, so the decision envelope must be
-	// absent; carrying it is malformed (api/openapi.yaml).
 	if request.ExpectedEntityVersion != nil || request.ExpectedBindings != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{
 			Message: "submit_task command must not carry expected_entity_version or expected_bindings",
@@ -691,11 +582,6 @@ func (h httpHandler) submitTaskCommand(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	var arm submitTaskPayloadRequest
-	// RejectInvalidUTF8, not TolerateInvalidUTF8: an operator name must be valid
-	// UTF-8, and tolerating would substitute U+FFFD for invalid bytes before
-	// operatorTaskName sees them, storing a name the reject-invalid-UTF-8
-	// contract forbids. This also requires valid UTF-8 for project_id and
-	// source, which submit_task equally expects.
 	if err := strictjson.Decode(request.Payload, &arm, strictjson.RejectInvalidUTF8, strictjson.Limit(maxCommandBodyBytes)); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Message: err.Error()})
 		return
@@ -731,10 +617,6 @@ func (h httpHandler) submitTaskCommand(w http.ResponseWriter, r *http.Request, r
 	writeJSON(w, http.StatusOK, normalizeCommandResult(result))
 }
 
-// operatorCommand decodes one operator command's payload strictly and submits
-// it. None carries the decision envelope. An omitted agent or
-// expected_revision decodes as null, as an omitted pr_head_sha does for a
-// decision: the generated client leaves a nil member out of the body.
 func (h httpHandler) operatorCommand(
 	w http.ResponseWriter, r *http.Request, request clientCommandRequest, kind domain.CommandKind,
 ) {
@@ -802,10 +684,6 @@ type capabilityContractRequest struct {
 	Actions []domain.Action `json:"actions"`
 }
 
-// registerCapabilityContract records the actions the authenticated device's app
-// build can present. The path device must equal the bearer credential's device
-// (else a plain 404, the deliveries posture): a device registers only its own
-// contract.
 func (h httpHandler) registerCapabilityContract(w http.ResponseWriter, r *http.Request, deviceID domain.DeviceID) {
 	if domain.DeviceID(r.PathValue("device_id")) != deviceID {
 		writeJSON(w, http.StatusNotFound, errorResponse{Message: "not found"})
@@ -838,9 +716,6 @@ func (h httpHandler) registerCapabilityContract(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, contract)
 }
 
-// getActionSurface derives the action surface the authenticated device is
-// offered for one item's current decision surface. A device that has registered
-// no capability contract earns 409; a missing item is 404.
 func (h httpHandler) getActionSurface(w http.ResponseWriter, r *http.Request, deviceID domain.DeviceID) {
 	surface, err := h.service.DeriveActionSurface(r.Context(), deviceID, domain.ItemID(r.PathValue("item_id")))
 	if err != nil {
@@ -868,10 +743,6 @@ type comprehensionEventRequest struct {
 	Sequence                    int                           `json:"sequence"`
 }
 
-// recordComprehensionEvent ingests one typed decision-path event. The device is
-// the bearer credential's and the event_id is the path idempotency key, so the
-// body carries neither. A malformed event or an unbacked action reference is a
-// 400; a revoked device is 403; a missing item is 404.
 func (h httpHandler) recordComprehensionEvent(w http.ResponseWriter, r *http.Request, deviceID domain.DeviceID) {
 	var request comprehensionEventRequest
 	if err := decodeRequest(w, r, &request); err != nil {
@@ -904,8 +775,6 @@ func (h httpHandler) recordComprehensionEvent(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, event)
 }
 
-// isComprehensionRequestError classifies the deterministic invalid-client-input
-// rejections of comprehension ingestion as 400.
 func isComprehensionRequestError(err error) bool {
 	for _, target := range []error{
 		ErrComprehensionEventUnbacked,
@@ -947,9 +816,6 @@ func (h httpHandler) pairDevice(w http.ResponseWriter, r *http.Request) {
 	grant, err := h.service.Pair(r.Context(), *request.PairingCode, *request.DisplayName)
 	if err != nil {
 		if errors.Is(err, ErrPairingRejected) {
-			// One undifferentiated rejection (api/openapi.yaml POST /pairing
-			// 403): the response never says whether the code was unknown,
-			// expired, or consumed, so a caller cannot probe code validity.
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: "pairing rejected"})
 			return
 		}
@@ -981,9 +847,6 @@ func (h httpHandler) previewPairing(w http.ResponseWriter, r *http.Request) {
 	facts, err := h.service.PreviewPairing(r.Context(), *request.PairingCode)
 	if err != nil {
 		if errors.Is(err, ErrPairingRejected) {
-			// The same undifferentiated 403 as pairDevice (api/openapi.yaml
-			// POST /pairing/preview): a preview must not be a finer validity
-			// oracle than redemption.
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: "pairing rejected"})
 			return
 		}
@@ -1005,9 +868,6 @@ func (h httpHandler) listDevices(w http.ResponseWriter, r *http.Request, _ domai
 func (h httpHandler) revokeDevice(w http.ResponseWriter, r *http.Request, authenticatedDevice domain.DeviceID) {
 	snapshot, err := h.service.Revoke(r.Context(), authenticatedDevice, domain.DeviceID(r.PathValue("device_id")))
 	if err != nil {
-		// The caller's in-tx gate can reject a device revoked after the
-		// middleware authorized it; that is a credential failure, not a
-		// missing target.
 		if errors.Is(err, ErrDeviceNotActive) {
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: err.Error()})
 			return
@@ -1038,9 +898,6 @@ type errorResponse struct {
 	Message string `json:"message"`
 }
 
-// commandRequestRejection is a POST /commands 400 whose reason the client
-// acts on (api/openapi.yaml CommandRequestRejection). Every other 400 there
-// is an errorResponse, the same shape without a reason.
 type commandRequestRejection struct {
 	Message string                               `json:"message"`
 	Reason  domain.CommandRequestRejectionReason `json:"reason"`
@@ -1125,51 +982,21 @@ func isCommandRequestError(err error) bool {
 		ErrCapabilityManifestNotOffered,
 		ErrInvalidAlternateAgentDecisionPayload, ErrAlternateAgentNotOffered, ErrAlternateAgentSelectionUnserved,
 		ErrMessageRequired, ErrContentNotAllowed, ErrAnswerRouteRequired, ErrAttachmentNotStored,
-		// A referenced action surface that does not match the command is
-		// deterministic invalid client input (a foreign/stale/unknown surface),
-		// rejected before the write, so it is a 400 like the cases beside it.
 		ErrActionSurfaceMismatch,
-		// An over-limit request_changes message is deterministic invalid
-		// client input, rejected by validateCommandContent before the write,
-		// so it is a 400 like the empty-message and content-not-allowed cases
-		// beside it, never an ambiguous 500.
 		domain.ErrClaimTextTooLarge,
-		// A malformed attachment digest in the payload surfaces from the
-		// blob-store gate through validateCommandContent: the client sent
-		// it, so it is a request error like the unstored-digest case.
 		ErrInvalidDigest,
 		store.ErrActionNotOffered, store.ErrImmutableConflict,
 		ErrInvalidSubmitTaskPayload, ErrInvalidStopTaskPayload, ErrInvalidOperatorCommandPayload,
-		// A collector must be enrolled on its pool; a policy orders only
-		// roles the lineup binds and enrollments the daemon holds on an
-		// enabled identity that serve the role's lineup model, named by
-		// enrollment or tree agent, and a drain-first account one of them
-		// is on; and a task line selection names an enrollment the daemon
-		// holds and a model and effort it serves: each is the client's
-		// request.
 		store.ErrEnrollmentNotOnPool, domain.ErrRoutingPolicyAgentUnknown, ErrTaskLineSelectionUnserved,
 		domain.ErrRoutingPolicyDrainFirstUnknown, domain.ErrRoutingPolicyEnrollmentUnknown,
 		domain.ErrRoutingPolicyEnrollmentDisabled, domain.ErrRoutingPolicyEnrollmentUnserved,
 		domain.ErrRoutingPolicyRoleUnbound,
-		// A workflow policy change names a project the daemon serves.
 		domain.ErrWorkflowPolicyProjectUnserved,
-		// An operator hook the daemon has not bound, such as one that needs
-		// a committed agent tree, is returned inside the command's
-		// transaction before anything is written: the transaction rolls
-		// back and nothing is recorded, so the outcome is definite, and the
-		// refusal may clear once the daemon's state changes. That makes it
-		// a 400, never an ambiguous 500.
 		ErrOperatorSettingUnavailable, ErrUsageOperationUnavailable,
-		// An operator message is refused before it is recorded for its
-		// text or command ID, an unbound sender, or an invocation that
-		// isn't a cordoned writer: nothing is written, so the outcome is
-		// definite.
 		domain.ErrInvalidOperatorMessageText, domain.ErrInvalidOperatorMessageCommandID,
 		ErrWriterMessageUnavailable, ErrNotACordonedWriter,
 		domain.ErrEmptyID, domain.ErrEmptyField, domain.ErrInvalidAction, domain.ErrInvalidAnswerRoute,
 		domain.ErrNonPositive, domain.ErrDigestsNotCanonical, domain.ErrDuplicate,
-		// question_answers that don't answer the question exactly are the
-		// client's request, refused before the write.
 		domain.ErrQuestionAnswerInvalid, domain.ErrQuestionAnswersIncomplete,
 		domain.ErrQuestionAnswerOptionUnknown, domain.ErrQuestionAnswerNoteRequired,
 	} {
@@ -1180,23 +1007,13 @@ func isCommandRequestError(err error) bool {
 	return false
 }
 
-// isCommandAuthorityRejection classifies the determinate recovery-decision
-// rejections a Submit can earn from the signet gates and the store's write
-// re-gate: the accepting transaction rolled back and the item stays open, so
-// the client must see an authoritative no-effect 4xx (a definitive rejection
-// it can retry past once the operator repairs the state) rather than a
-// possibly-committed 5xx that holds its pending slot and replays forever.
 func isCommandAuthorityRejection(err error) bool {
 	for _, target := range []error{
 		ErrDoctorUnavailable,
-		// The offer or park the client acted on no longer holds: the agent
-		// stopped qualifying, or the parked attempt started or closed.
 		ErrAlternateAgentNotQualified, ErrTaskNotParked,
-		// The task has a Stop, so no retry on its failure cards can start.
 		ErrTaskStopped,
 		ErrProposalSnoozed,
 		ErrImagePolicyAdoptionStale,
-		// The host answered, was declared lost, or holds other launches now.
 		ErrHostLossStale,
 		domain.ErrReviewConfigAdoptionIneffective,
 		domain.ErrReviewConfigSupersessionInvalid,
@@ -1212,8 +1029,6 @@ func isCommandAuthorityRejection(err error) bool {
 		store.ErrCodexReenrollmentOutcomeConflict,
 		domain.ErrTransitionCommandMismatch,
 		domain.ErrTransitionUnbacked,
-		// The project's readiness gate refused new work; the message names
-		// the checks that did not pass (#3205).
 		domain.ErrProjectNotReady,
 	} {
 		if errors.Is(err, target) {

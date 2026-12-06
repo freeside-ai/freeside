@@ -13,28 +13,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// imagePolicyAdoptionBatchVersion versions the batch-ID preimage.
 const imagePolicyAdoptionBatchVersion = "image-policy-adoption/v1"
 
-// imagePolicyAdoptionWithdrawnReason is the daemon's conclusion text for a
-// card the repository has moved past.
 const imagePolicyAdoptionWithdrawnReason = "Withdrawn: the repository no longer needs this adoption, " +
 	"because its tip or admitted image changed."
 
-// imagePolicyAdoptionBatchID is the one batch a refusal's card is admitted
-// in, so the card is found from its refusal.
 func imagePolicyAdoptionBatchID(refusal domain.Digest) domain.ProposalBatchID {
 	sum := sha256.Sum256([]byte(imagePolicyAdoptionBatchVersion + "\x00" + string(refusal)))
 	return domain.ProposalBatchID("batch-image-policy-adoption-" + hex.EncodeToString(sum[:]))
 }
 
-// proposeAdoption raises the adoption card that answers a policy-class
-// refusal (plan §5.7, Project-image upkeep). It re-derives the exact digest
-// and hosts from the checkout at the refusal's tip, and raises none when the
-// re-derivation finds a clause no adoption answers or the facts do not cover
-// every finding: the refusal is then a repair. The card is admitted under
-// the refusal-keyed admission key, and only a fresh insert opens its item,
-// so a rerun of the same refusal raises no second card.
 func (u *ImageUpkeep) proposeAdoption(
 	ctx context.Context, dir string, image domain.ProjectImage, refusal domain.ImageUpkeepRefusal,
 ) error {
@@ -66,9 +54,6 @@ func (u *ImageUpkeep) proposeAdoption(
 			ProjectID: project, RefusalRecordID: refusal.ID,
 			RecipeDigest: adoption.RecipeDigest, RegistryAuthorities: adoption.Hosts,
 		}
-		// The facts come from the repository: a tip with no recipe, a host
-		// the registry set can't name, or too many hosts is no card to
-		// raise, not a fault in this pass.
 		if err := params.Validate(); err != nil {
 			u.Logger.Warn("image upkeep: the tip's adoption facts are not a card",
 				"refusal", refusal.ID, "error", err)
@@ -89,9 +74,6 @@ func (u *ImageUpkeep) proposeAdoption(
 	})
 }
 
-// adoptionAnswers reports whether adopting adoption clears every finding of
-// refusal: a changed recipe needs the tip's digest, and an authority finding
-// needs at least one host.
 func adoptionAnswers(adoption projectimage.UpkeepAdoption, refusal domain.ImageUpkeepRefusal) bool {
 	for _, finding := range refusal.Findings {
 		switch finding.Clause {
@@ -110,7 +92,6 @@ func adoptionAnswers(adoption projectimage.UpkeepAdoption, refusal domain.ImageU
 	return len(refusal.Findings) != 0
 }
 
-// adoptionProject is the first of Projects registered for the repository.
 func (u *ImageUpkeep) adoptionProject(ctx context.Context, tx *store.ReadTx) (domain.ProjectID, bool, error) {
 	for _, id := range u.Projects {
 		project, err := tx.GetProject(ctx, id)
@@ -127,11 +108,6 @@ func (u *ImageUpkeep) adoptionProject(ctx context.Context, tx *store.ReadTx) (do
 	return "", false, nil
 }
 
-// withdrawAdoptions concludes as superseded every open adoption card in
-// Projects that does not answer current, the refusal a settled pass reached
-// (nil when it reached none), so a card the repository has moved past can't
-// be approved. A stale approve is refused at the decision too
-// (signet.ErrImagePolicyAdoptionStale); this keeps the queue clear of it.
 func (u *ImageUpkeep) withdrawAdoptions(ctx context.Context, current *domain.ImageUpkeepRefusal) error {
 	stale, err := u.staleAdoptionItems(ctx, current)
 	if err != nil || len(stale) == 0 {
@@ -144,7 +120,6 @@ func (u *ImageUpkeep) withdrawAdoptions(ctx context.Context, current *domain.Ima
 			if err != nil {
 				return err
 			}
-			// A decision may have landed since the read.
 			if item.Status != domain.StatusOpen {
 				continue
 			}
@@ -198,11 +173,6 @@ func (u *ImageUpkeep) staleAdoptionItems(
 	return stale, nil
 }
 
-// PendingAdoption is the AdoptionPending lookup: the item of refusal's
-// adoption card while that card can still resolve the refusal, which is
-// while it is open, or once it is approved until upkeep settles past the
-// refusal. A declined or withdrawn card resolves nothing, so held work
-// takes the blocked outcome.
 func (u *ImageUpkeep) PendingAdoption(
 	ctx context.Context, refusal domain.ImageUpkeepRefusal,
 ) (domain.ItemID, bool, error) {

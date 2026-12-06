@@ -35,25 +35,18 @@ type pairingCodeResult struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
-// pairingControl exposes only host-authorized minting, separate from Signet's
-// network listener and device authority. The state-directory lock prevents two
-// daemons with different databases from advertising over each other's endpoint.
 type pairingControl struct {
-	dbPath     string
-	stateDir   string
-	lock       *daemonlock.Lock
-	listener   *net.UnixListener
-	server     *http.Server
-	mux        *http.ServeMux
-	peerUID    func(*net.UnixConn) (uint32, error)
-	owned      []pairingControlFile
-	closeOnce  sync.Once
-	closeError error
-	// adoptDeps is what auth adopt runs on through the control socket; the
-	// zero value is production's. A test replaces the volume observation.
-	adoptDeps authAdoptDeps
-	// onboardDeps holds test hooks for POST /onboard; the zero value uses
-	// production defaults.
+	dbPath      string
+	stateDir    string
+	lock        *daemonlock.Lock
+	listener    *net.UnixListener
+	server      *http.Server
+	mux         *http.ServeMux
+	peerUID     func(*net.UnixConn) (uint32, error)
+	owned       []pairingControlFile
+	closeOnce   sync.Once
+	closeError  error
+	adoptDeps   authAdoptDeps
 	onboardDeps onboardControlDeps
 }
 
@@ -67,8 +60,6 @@ func newPairingControl(dbPath, stateDir string) (_ *pairingControl, err error) {
 	if err != nil {
 		return nil, err
 	}
-	// Production composition already supports a fresh state root. Reserve it
-	// before those consumers run; command-side discovery never creates it.
 	var lock *daemonlock.Lock
 	if stateDir != "" {
 		if err := os.MkdirAll(stateDir, 0o700); err != nil {
@@ -92,8 +83,6 @@ func newPairingControl(dbPath, stateDir string) (_ *pairingControl, err error) {
 			err = errors.Join(err, p.Close())
 		}
 	}()
-	// macOS limits Unix socket addresses to 104 bytes. State roots and even
-	// os.TempDir() can exceed that; advertise a short, private runtime path.
 	dir, err := os.MkdirTemp(cordon.ControlSocketParent, cordon.ControlSocketPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("create pairing socket directory: %w", err)
@@ -106,7 +95,6 @@ func newPairingControl(dbPath, stateDir string) (_ *pairingControl, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen for host pairing: %w", err)
 	}
-	// net's default unlink-on-close would remove a replacement socket too.
 	p.listener.SetUnlinkOnClose(false)
 	if err := p.remember(socketPath); err != nil {
 		return nil, err
@@ -129,8 +117,6 @@ func (p *pairingControl) configure(apiURL string, mint func(context.Context) (st
 			}
 			code, record, err := mint(r.Context())
 			if err != nil {
-				// The response and ordinary logs must never echo a code or a
-				// credential-bearing service error.
 				http.Error(w, "could not mint pairing code", http.StatusInternalServerError)
 				return
 			}

@@ -72,10 +72,6 @@ func (tx *ReadTx) gateExecutableReviewDispute(ctx context.Context, item domain.A
 				slices.Contains(external, row.FindingID) && authority.HandBackComment(finding))) {
 			return domain.ErrParentKeyMismatch
 		}
-		// The adjudication block is re-derived, never trusted. A row with no
-		// block passes as one written before the block existed (#2059): it
-		// carries no authority, since routes come only from offered_routes,
-		// and an item already open at the upgrade is never rebuilt to add it.
 		if row.Adjudication != nil {
 			derived, err := domain.DisputedFindingAdjudicationIn(adjudication, row.FindingID, threshold)
 			if err != nil {
@@ -85,12 +81,6 @@ func (tx *ReadTx) gateExecutableReviewDispute(ctx context.Context, item domain.A
 				return domain.ErrParentKeyMismatch
 			}
 		}
-		// A settled route lets the row go unanswered, so it is re-derived
-		// from the round's latest model-authored adjudication, never trusted:
-		// a stored one that disagrees would let a finding that waits for a
-		// person, or a route nobody adjudicated, through without an answer. A
-		// row with none must be answered, so it grants nothing; it passes as a
-		// fallback card's row or one stored before the field existed.
 		if row.SettledRoute != nil {
 			derived, err := domain.SettledDisputeRouteIn(adjudication, finding, threshold)
 			if err != nil {
@@ -119,8 +109,6 @@ func (tx *ReadTx) gateExecutableReviewDispute(ctx context.Context, item domain.A
 	return nil
 }
 
-// ReviewDisputeDecision reconstructs the terminal decision independently of
-// later delivery version advances. Discuss never concludes the dispute.
 func (tx *ReadTx) ReviewDisputeDecision(ctx context.Context, id domain.ItemID) (domain.AttentionItem, *domain.Command, error) {
 	item, err := tx.GetAttentionItem(ctx, id)
 	if err != nil {
@@ -170,8 +158,6 @@ func (tx *ReadTx) validateHumanAdjudicationDecision(ctx context.Context, artifac
 		item.ReviewDispute.Round != artifact.Round || !artifact.CreatedAt.Equal(*item.DecidedAt) || len(command.Attachments) != 0 {
 		return domain.ErrParentKeyMismatch
 	}
-	// The command's canonical message: Reason is omitted when empty, so a
-	// command stored before reasons existed re-marshals byte for byte.
 	type choice struct {
 		FindingID domain.FindingID         `json:"finding_id"`
 		Route     domain.AdjudicationRoute `json:"route"`
@@ -204,8 +190,6 @@ func (tx *ReadTx) validateHumanAdjudicationDecision(ctx context.Context, artifac
 		}
 		chosen[choice.FindingID] = choice
 	}
-	// An unanswered row must be a settled one, and its entry below is the
-	// predecessor's, which must hold the settled route the card showed.
 	kept := make(map[domain.FindingID]domain.AdjudicationRoute)
 	for _, row := range item.ReviewDispute.Findings {
 		if _, answered := chosen[row.FindingID]; answered {
@@ -242,10 +226,6 @@ func (tx *ReadTx) validateHumanAdjudicationDecision(ctx context.Context, artifac
 	return nil
 }
 
-// humanDecisionPredecessor reconstructs the revision a human decision
-// succeeds and checks the chain link between them; revision 1 has none. It
-// reads no dispute item, so a read that must skip a human revision's decision
-// gate can still hold the revision to its chain.
 func (tx *ReadTx) humanDecisionPredecessor(
 	ctx context.Context, artifact domain.FindingAdjudication,
 ) (*domain.FindingAdjudication, error) {

@@ -6,28 +6,16 @@ import (
 	"slices"
 )
 
-// HostLossBinding is what declaring an execution host lost covers, on the
-// unreachable or other-build notice that offers the declaration (plan §5.7,
-// Host states): every launch the host held when the notice was last written, and the
-// enrollment each holds a lease on. The accepting write compares it with
-// what the host holds then. On the concluded notice it stays as the record
-// of whose sign-ins the lost host had.
 type HostLossBinding struct {
-	HostID ExecutionHostID `json:"host_id"`
-	// Launches is sorted by invocation and never empty: a host that holds
-	// nothing has nothing to declare lost.
+	HostID   ExecutionHostID  `json:"host_id"`
 	Launches []HostLossLaunch `json:"launches"`
 }
 
-// HostLossLaunch is one launch a HostLossBinding covers. AuthIdentityID is
-// null for a launch admitted with no enrollment.
 type HostLossLaunch struct {
 	InvocationID   InvocationID    `json:"invocation_id"`
 	AuthIdentityID *AuthIdentityID `json:"auth_identity_id"`
 }
 
-// NewHostLossBinding is the binding for the launches host holds, and nil
-// when it holds none.
 func NewHostLossBinding(host ExecutionHostID, held []ExecutionAdmission) *HostLossBinding {
 	if len(held) == 0 {
 		return nil
@@ -46,8 +34,6 @@ func compareHostLossLaunches(a, b HostLossLaunch) int {
 	return cmp.Compare(a.InvocationID, b.InvocationID)
 }
 
-// Validate checks the binding's shape. Whether it still describes the host
-// is the accepting write's question.
 func (b HostLossBinding) Validate() error {
 	switch b.HostID {
 	case "":
@@ -69,8 +55,6 @@ func (b HostLossBinding) Validate() error {
 	return nil
 }
 
-// Equal reports whether two bindings cover the same launches of the same
-// host under the same enrollments.
 func (b *HostLossBinding) Equal(other *HostLossBinding) bool {
 	if b == nil || other == nil {
 		return b == other
@@ -92,9 +76,6 @@ func (b *HostLossBinding) clone() *HostLossBinding {
 	return &out
 }
 
-// validateHostLoss holds the declaration to what it covers: the action and
-// the binding come together, only on a system_health item. Offering the
-// action on another type is the allowed-action policy's to refuse.
 func (i AttentionItem) validateHostLoss() error {
 	if i.HostLossBinding == nil {
 		if i.Type == AttentionSystemHealth && i.Offers(ActionDeclareHostLost) {

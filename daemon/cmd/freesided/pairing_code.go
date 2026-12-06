@@ -68,11 +68,6 @@ func runPairingCodeCommand(ctx context.Context, args []string, stdout, stderr io
 	return nil
 }
 
-// pairingControlClient connects a host command to the running daemon that
-// owns stateDir. It returns the canonical state directory, which every
-// request names so a daemon refuses a command meant for another, and a client
-// whose every connection is a peer-authenticated Unix socket. Discovery is
-// read-only: only the running daemon may write in its store.
 func pairingControlClient(stateDir string, timeout time.Duration) (string, *http.Client, func(), error) {
 	canonical, err := canonicalPairingStateDir(stateDir)
 	if err != nil {
@@ -115,15 +110,6 @@ func pairingControlClient(stateDir string, timeout time.Duration) (string, *http
 	return canonical, client, transport.CloseIdleConnections, nil
 }
 
-// pairingControlAbsent explains a state directory with no pairing control
-// address. A daemon takes the pairing control lock early in start-up but
-// publishes the address only once it serves, after ward conformance, which
-// can take minutes; a held lock tells that window apart from no daemon.
-//
-// The probe opens the lock file only if it exists and never creates it, so
-// discovery stays read-only. Its flock can make a daemon starting in the
-// same instant fail with ErrAlreadyRunning, the window openStoreOrControl
-// already accepts; the lock is released at once.
 func pairingControlAbsent(stateDir string) error {
 	lockPath := filepath.Join(stateDir, pairingControlFileName) + ".daemon.lock"
 	held, err := pairingControlLockHeld(lockPath)

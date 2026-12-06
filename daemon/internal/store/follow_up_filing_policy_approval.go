@@ -10,42 +10,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Policy approval of a follow-up filing (issue #3198, plan §5.17). When
-// gates.follow_up_filing resolves off in a run's resolved policy and the
-// repository's trust profile accepts its issues workflows, the engine inserts
-// the follow_up_filing instance without a card, and the follow-up filer records
-// this approval after its first recheck of the issues set at the default-branch
-// tip passes. It is the policy actor's counterpart of a human decision, so an
-// instance carries one recorder or the other, never both.
-//
-// What it re-checks: the writer re-gates the instance and its source as a
-// human approve does (gateFollowUpFilingSourceCurrent), reads
-// gates.follow_up_filing from the run's pinned resolved policy, and refuses
-// when the gate is on, when a decision exists, when the instance has a card, or
-// when the instance is not a follow-up filing. The reader
-// (followUpFilingPolicyApproval) re-derives the proposal digest and the policy
-// digest from the instance and the run, re-reads the gate from that pinned
-// policy, and checks that no card is bound. Every row it reads is write-once
-// (the instance, the run's pinned policy, the card binding), so a filed issue
-// stays readable for intake's origin check after the trust profile or Workflow
-// layers change; it never reads the trust profile or Workflow layers. The
-// follow-up filer rechecks the profile's issues set at the default-branch tip
-// before recording this row and again immediately before each create.
-
-// ErrFollowUpFilingApprovalActorConflict is returned when a follow-up filing
-// instance would carry both a human card/decision and a policy approval.
 var ErrFollowUpFilingApprovalActorConflict = errors.New("follow-up filing approval already recorded by the other actor")
 
-// ErrFollowUpFilingGateOn is returned when a policy approval is asked for a
-// filing whose run's resolved policy turns gates.follow_up_filing on, or does
-// not parse it: a person must decide that filing's card.
 var ErrFollowUpFilingGateOn = errors.New("follow-up filing gate is on in the run's resolved policy")
 
-// RecordPolicyFollowUpFilingApproval records the policy actor's approval of a
-// follow-up filing instance. It re-gates the instance and refuses when its
-// source no longer backs it, the run's resolved policy turns the gate on, a
-// decision is recorded, the instance has a card, or the instance is not a
-// filing. A repeat for an instance already approved this way writes nothing.
 func (tx *WriteTx) RecordPolicyFollowUpFilingApproval(
 	ctx context.Context, instanceID domain.ProposalInstanceID, approvedAt time.Time,
 ) error {
@@ -62,8 +30,6 @@ func (tx *WriteTx) RecordPolicyFollowUpFilingApproval(
 	if err != nil {
 		return fail(err)
 	}
-	// As a human approve does (gateFollowUpFilingApproval): a filing whose
-	// source stopped backing it gains no authority.
 	if err := tx.gateFollowUpFilingSourceCurrent(ctx, declaration, instance.Proposal.FilingProposal.Source); err != nil {
 		return fail(err)
 	}
@@ -99,9 +65,6 @@ func (tx *WriteTx) RecordPolicyFollowUpFilingApproval(
 	return nil
 }
 
-// followUpFilingPolicyBinding reads what a filing's policy approval binds: the
-// instance, through the registry gate, and the work unit and resolved policy
-// of the run its subject names.
 func (tx *ReadTx) followUpFilingPolicyBinding(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (domain.ProposalInstance, domain.WorkUnitDeclaration, domain.ResolvedPolicy, error) {
@@ -144,12 +107,6 @@ func (tx *ReadTx) storedFollowUpFilingPolicyApproval(
 	return row, true, nil
 }
 
-// followUpFilingPolicyApproval checks a stored policy approval against the
-// instance and the run's resolved policy it was read with: the digests must
-// be the ones they derive, the gate must be off, and the instance must have
-// no card. The writer refuses each of these, so a row that fails one is
-// corruption, not a stale approval. It reads only write-once rows and never
-// reads the trust profile or Workflow layers.
 func (tx *ReadTx) followUpFilingPolicyApproval(
 	ctx context.Context, instance domain.ProposalInstance, policy domain.ResolvedPolicy,
 ) error {
@@ -188,12 +145,6 @@ func (tx *ReadTx) countFollowUpFilingPolicyApprovals(ctx context.Context, instan
 	return n, nil
 }
 
-// PolicyApprovedFollowUpFiling locates one policy-approved filing for the
-// filer's discovery. It is a pre-filter, not an authority: the filer reads the
-// approval through ApprovedFollowUpFiling before it opens an intent or files.
-// ProjectID and ProposalBatchID are where the filing's notices go, the project
-// and subject its card would have had. Err is set when the row's creation time,
-// subject, or project does not read.
 type PolicyApprovedFollowUpFiling struct {
 	InstanceID      domain.ProposalInstanceID
 	ProposalBatchID domain.ProposalBatchID
@@ -204,9 +155,6 @@ type PolicyApprovedFollowUpFiling struct {
 	Err             error
 }
 
-// ListPolicyApprovedFollowUpFilings lists every filing instance with a policy
-// approval, oldest instance first. A row that does not read is listed with
-// its Err, so one bad row cannot hide the others.
 func (tx *ReadTx) ListPolicyApprovedFollowUpFilings(ctx context.Context) ([]PolicyApprovedFollowUpFiling, error) {
 	rows, err := tx.tx.QueryContext(ctx, `
 SELECT a.instance_id, i.proposal_batch_id, i.subject_handle, i.created_at
@@ -260,11 +208,6 @@ ORDER BY i.created_at, a.instance_id`)
 	return filings, nil
 }
 
-// PendingFollowUpFiling locates one filing instance waiting for the filer's
-// first issues-workflow recheck: no card, no decision, and no policy approval,
-// under a run whose pinned policy has gates.follow_up_filing off. It is a
-// pre-filter, not an authority: the filer rechecks the issues set and records
-// the policy approval (or opens the card on refusal) through the store's gates.
 type PendingFollowUpFiling struct {
 	InstanceID      domain.ProposalInstanceID
 	ProposalBatchID domain.ProposalBatchID
@@ -277,11 +220,6 @@ type PendingFollowUpFiling struct {
 	Err             error
 }
 
-// RequireFollowUpFilingSourceCurrent checks that the stored follow-up filing
-// instance's source still backs it (gateFollowUpFilingSourceCurrent). The
-// follow-up filer calls it under the write lock before opening a card on an
-// autonomy refusal, so a filing whose source went stale during the audit
-// never gets a card nobody can approve.
 func (tx *ReadTx) RequireFollowUpFilingSourceCurrent(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) error {
@@ -295,13 +233,6 @@ func (tx *ReadTx) RequireFollowUpFilingSourceCurrent(
 	return nil
 }
 
-// ListPendingFollowUpFilings lists every follow-up filing instance with no
-// card, no decision, and no policy approval whose run's pinned policy turns
-// gates.follow_up_filing off and whose source is still current, oldest
-// instance first. A filing whose source went stale (ErrFollowUpFilingSourceStale)
-// is skipped; if its source becomes current again, it is listed again. A row
-// whose creation time, subject, project, instance, or source check fails for
-// any other reason is listed with its Err so one bad row cannot hide the others.
 func (tx *ReadTx) ListPendingFollowUpFilings(ctx context.Context) ([]PendingFollowUpFiling, error) {
 	rows, err := tx.tx.QueryContext(ctx, `
 SELECT i.instance_id, i.proposal_batch_id, i.subject_handle, i.created_at

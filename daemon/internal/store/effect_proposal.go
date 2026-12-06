@@ -30,10 +30,6 @@ RETURNING instance_id, admission_key, proposal_batch_id, effect_kind,
           content_digest, resolved_policy_run_id, resolved_policy_digest,
           subject_handle, created_at, body`
 
-// gateAdmissionSource ties the upkeep_refusal source to the adoption card a
-// refusal raises: that source admits only an adoption card, keyed by the
-// refusal the card answers, and an adoption card is admitted under no other
-// source, so one refusal admits at most one card.
 func gateAdmissionSource(admission domain.ProposalAdmissionKey, proposal domain.EffectProposal) error {
 	adoption := proposal.Kind == domain.EffectImagePolicyAdoption
 	if adoption != (admission.Source == domain.ProposalSourceUpkeepRefusal) {
@@ -46,9 +42,6 @@ func gateAdmissionSource(admission domain.ProposalAdmissionKey, proposal domain.
 	return nil
 }
 
-// AllocateProposalInstance atomically chooses the daemon-generated effect
-// identity under the typed occurrence key. A retry returns the surviving row;
-// changed content under one occurrence key is an immutable conflict.
 func (tx *WriteTx) AllocateProposalInstance(
 	ctx context.Context,
 	admission domain.ProposalAdmissionKey,
@@ -73,7 +66,6 @@ func (tx *WriteTx) AllocateProposalInstance(
 	if err != nil {
 		return domain.ProposalInstance{}, false, fmt.Errorf("allocate proposal instance gate: %w", err)
 	}
-	// An adoption card has no run, so no run workflow fences it.
 	if subject.declaration != nil {
 		if err := tx.RequireRunWorkflowOpen(ctx, subject.declaration.RunID); err != nil {
 			return domain.ProposalInstance{}, false, err
@@ -134,10 +126,6 @@ func randomProposalInstanceID() (domain.ProposalInstanceID, error) {
 	return domain.ProposalInstanceID("proposal-" + hex.EncodeToString(body[:])), nil
 }
 
-// gateEffectProposalArtifact prevents the registry's compiled metadata recipe
-// from becoming generic publish authority. A carrier using that recipe must
-// reproduce exactly what EvidenceArtifact derives from a durable instance or
-// revision; every other artifact continues through the ordinary recipe gate.
 func (tx *ReadTx) gateEffectProposalArtifact(ctx context.Context, artifact domain.Artifact) error {
 	if artifact.Provenance.VerificationRecipeDigest == nil ||
 		*artifact.Provenance.VerificationRecipeDigest != domain.EffectProposalRecipeDigest {
@@ -199,8 +187,7 @@ func scanProposalInstance(sc scanner) (domain.ProposalInstance, string, error) {
 	var (
 		instanceID, admissionKey, batchID, effectKind, contentDigest string
 		subjectHandle, createdAt, body                               string
-		// NULL for a kind that binds no resolved policy.
-		policyRunID, policyDigest sql.NullString
+		policyRunID, policyDigest                                    sql.NullString
 	)
 	if err := sc.Scan(&instanceID, &admissionKey, &batchID, &effectKind,
 		&contentDigest, &policyRunID, &policyDigest, &subjectHandle, &createdAt, &body); err != nil {
@@ -237,10 +224,6 @@ func scanProposalInstance(sc scanner) (domain.ProposalInstance, string, error) {
 	return instance, admissionKey, nil
 }
 
-// ProposalSubjectHandle returns the opaque subject handle for any registry
-// kind: the work unit for a run-bound kind, and the project for an adoption
-// card. The switch dispatches behaviour and so omits default; the trailing
-// return guards an unregistered kind.
 func ProposalSubjectHandle(proposal domain.EffectProposal) (domain.OpaqueSubjectHandle, error) {
 	switch proposal.Kind {
 	case domain.EffectTaskProposal:
@@ -264,7 +247,6 @@ func ProposalSubjectHandle(proposal domain.EffectProposal) (domain.OpaqueSubject
 		}
 		return proposal.CommentProposal.SubjectHandle, nil
 	case domain.EffectImagePolicyAdoption:
-		// An adoption card is about a project's image policy, not a work unit.
 		if proposal.AdoptionProposal == nil {
 			return "", domain.ErrEffectProposalInconsistent
 		}
@@ -273,8 +255,6 @@ func ProposalSubjectHandle(proposal domain.EffectProposal) (domain.OpaqueSubject
 	return "", domain.ErrInvalidEffectKind
 }
 
-// GetProposalInstance reconstructs one instance and re-runs the registry gate
-// against the policy independently resolved from its opaque work-unit handle.
 func (tx *ReadTx) GetProposalInstance(
 	ctx context.Context,
 	id domain.ProposalInstanceID,
@@ -292,15 +272,6 @@ func (tx *ReadTx) GetProposalInstance(
 	return instance, nil
 }
 
-// BindProposalItem writes the immutable anchor from an attention item to its
-// proposal instance and rendered digest. A task_proposal item carries no
-// prospective merge (merge must be nil). An effect_proposal item's merge
-// follows its instance's effect kind, read from the durable row: a closure
-// requires one, and its candidate head must equal the item's PRHeadSHA so the
-// approval binding and the command binding check judge the same head; a
-// follow-up filing files an issue and merges nothing, so it carries none. The
-// bind is idempotent: a repeat with the same instance, digest, and merge is a
-// no-op, and any divergence is an immutable conflict.
 func (tx *WriteTx) BindProposalItem(
 	ctx context.Context,
 	itemID domain.ItemID,
@@ -329,8 +300,6 @@ func (tx *WriteTx) BindProposalItem(
 			return fmt.Errorf("bind proposal item %q: %w", itemID, err)
 		}
 		if kind == domain.EffectFollowUpFiling {
-			// A policy-approved filing carries no card; refuse binding one so
-			// a card cannot open beside a policy approval.
 			policies, err := tx.countFollowUpFilingPolicyApprovals(ctx, instanceID)
 			if err != nil {
 				return fmt.Errorf("bind proposal item %q policy approvals: %w", itemID, err)
@@ -372,16 +341,11 @@ func (tx *WriteTx) BindProposalItem(
 	return tx.RequireItemWorkflowOpen(ctx, item)
 }
 
-// gateEffectProposalItemMerge checks an effect_proposal item's prospective
-// merge against its instance's effect kind. The switch dispatches behaviour
-// and so omits default, forcing a new registry member to say whether its card
-// binds a merge; the trailing return guards an unregistered kind.
 func gateEffectProposalItemMerge(
 	kind domain.EffectKind, item domain.AttentionItem, merge *domain.ProspectiveMerge,
 ) error {
 	switch kind {
 	case domain.EffectTaskProposal:
-		// A task proposal is decided on its own task_proposal item.
 		return fmt.Errorf("task proposal on an effect proposal item: %w", errRowInconsistent)
 	case domain.EffectSourceIssueClosure:
 		if merge == nil {
@@ -405,7 +369,6 @@ func gateEffectProposalItemMerge(
 		}
 		return nil
 	case domain.EffectImagePolicyAdoption:
-		// An adoption card is decided before any pull request exists.
 		if merge != nil {
 			return fmt.Errorf("image policy adoption carries a merge: %w", errRowInconsistent)
 		}
@@ -414,8 +377,6 @@ func gateEffectProposalItemMerge(
 	return domain.ErrInvalidEffectKind
 }
 
-// sameProspectiveMerge reports whether two optional merges are equal, treating
-// two absent merges as equal (both task proposals).
 func sameProspectiveMerge(a, b *domain.ProspectiveMerge) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -423,8 +384,6 @@ func sameProspectiveMerge(a, b *domain.ProspectiveMerge) bool {
 	return *a == *b
 }
 
-// ProposalForItem returns the instance and exact rendered proposal revision,
-// re-gated against the declaration and policy resolved from its opaque handle.
 func (tx *ReadTx) ProposalForItem(
 	ctx context.Context,
 	itemID domain.ItemID,
@@ -468,11 +427,6 @@ func (tx *ReadTx) ProposalForItem(
 	return instance, proposal, nil
 }
 
-// ProposalTask returns the task a task_proposal card would start: the task
-// of the run its work-unit subject declares. Label intake creates that task
-// before it admits the card, so a start decision adds to an existing task.
-// The proposal decision writer and the task-line anchor both resolve the
-// task here, so the two cannot disagree on which task a start names.
 func (tx *ReadTx) ProposalTask(ctx context.Context, itemID domain.ItemID) (domain.TaskID, error) {
 	_, proposal, err := tx.ProposalForItem(ctx, itemID)
 	if err != nil {
@@ -500,11 +454,6 @@ func (tx *ReadTx) ProposalTask(ctx context.Context, itemID domain.ItemID) (domai
 	return run.TaskID, nil
 }
 
-// ProposalForItemWithRevisionContext returns the authenticated rendered
-// proposal plus the exact digest it supersedes. The extra context is a read
-// projection for operator review; it is reconstructed from the append-only
-// revision row and its durable start_with_changes command, never trusted from
-// the attention item or a client.
 func (tx *ReadTx) ProposalForItemWithRevisionContext(
 	ctx context.Context,
 	itemID domain.ItemID,
@@ -528,11 +477,6 @@ func (tx *ReadTx) ProposalForItemWithRevisionContext(
 	return instance, proposal, &prior, nil
 }
 
-// authenticatedProposalRevision reconstructs one revision through the full
-// append-only authority chain: row body, superseded digest, authoring command,
-// original item binding, opaque subject, current policy, and command-authored
-// bounded delta. Carrier and facts reads share this path so neither can treat
-// a self-consistent revision body as its own authority.
 func (tx *ReadTx) authenticatedProposalRevision(
 	ctx context.Context,
 	instance domain.ProposalInstance,
@@ -579,9 +523,6 @@ func (tx *ReadTx) authenticatedProposalRevision(
 	if err != nil {
 		return domain.EffectProposal{}, domain.EffectProposal{}, err
 	}
-	// The authoring item is historical authentication input, not evidence to
-	// present as currently trusted. Re-entering its evidence gate here would
-	// recurse if corruption rebound that item to this revision carrier.
 	item, err := tx.GetAttentionItemRecord(ctx, command.ItemID)
 	if err != nil {
 		return domain.EffectProposal{}, domain.EffectProposal{}, err
@@ -592,11 +533,6 @@ func (tx *ReadTx) authenticatedProposalRevision(
 		!slices.Equal(item.ArtifactDigests, command.ArtifactDigests) {
 		return domain.EffectProposal{}, domain.EffectProposal{}, errRowInconsistent
 	}
-	// Rebuild the expected revised proposal from the command-authored bounded
-	// delta and current durable inputs, then require the stored revision body to
-	// reproduce it exactly. A closure revision's rebuild draws its target,
-	// provenance, and origin from the daemon's current closable-source
-	// determination, so a decoded resolves flag is the only client-authored bit.
 	expected, err := tx.expectedRevision(ctx, prior, declaration, policy, command.Message)
 	if err != nil || expected.Digest != proposal.Digest {
 		return domain.EffectProposal{}, domain.EffectProposal{}, errRowInconsistent
@@ -604,10 +540,6 @@ func (tx *ReadTx) authenticatedProposalRevision(
 	return proposal, prior, nil
 }
 
-// expectedRevision recomputes the revised proposal one revise command should
-// produce, from the command's canonical bounded delta and current durable
-// state. The switch dispatches on the prior kind and so omits default; the
-// trailing return guards an unregistered kind.
 func (tx *ReadTx) expectedRevision(
 	ctx context.Context,
 	prior domain.EffectProposal,
@@ -651,25 +583,15 @@ func (tx *ReadTx) expectedRevision(
 			Resolves:       revision.Resolves,
 		}, policy)
 	case domain.EffectFollowUpFiling:
-		// A filing has no parameter an operator may change, so no command
-		// authors a revision of one and a stored revision row is not authority.
 		return domain.EffectProposal{}, domain.ErrTransitionCommandMismatch
 	case domain.EffectIssueComment:
-		// A comment has no parameter an operator may change either.
 		return domain.EffectProposal{}, domain.ErrTransitionCommandMismatch
 	case domain.EffectImagePolicyAdoption:
-		// No revise command is defined for an adoption card.
 		return domain.EffectProposal{}, domain.ErrTransitionCommandMismatch
 	}
 	return domain.EffectProposal{}, domain.ErrInvalidEffectKind
 }
 
-// ReviseClosureProposal rebuilds the revised source-issue-closure proposal a
-// approve_with_changes command produces, from the prior proposal and the
-// command's canonical {resolves} delta, drawing target, provenance, and origin
-// from the daemon's current closable-source determination. It is the closure
-// counterpart of the task path's inline revise construction; the caller checks
-// that the digest actually changed (an unchanged resolves is rejected there).
 func (tx *ReadTx) ReviseClosureProposal(
 	ctx context.Context,
 	prior domain.EffectProposal,
@@ -685,9 +607,6 @@ func (tx *ReadTx) ReviseClosureProposal(
 	return tx.expectedRevision(ctx, prior, declaration, policy, message)
 }
 
-// ProspectiveMergeForItem returns the stored prospective merge of an effect
-// proposal (closure) item, or nil for a task-proposal item. It fails closed on
-// a partial merge (via proposalItemBinding).
 func (tx *ReadTx) ProspectiveMergeForItem(
 	ctx context.Context,
 	itemID domain.ItemID,
@@ -699,9 +618,6 @@ func (tx *ReadTx) ProspectiveMergeForItem(
 	return merge, nil
 }
 
-// decodeCanonicalRevision strictly decodes a revise command's message into the
-// kind's bounded delta and rejects any message that is not the delta's exact
-// canonical JSON, so a self-consistent but non-canonical body is not authority.
 func decodeCanonicalRevision(message string, into any) error {
 	if err := strictjson.Decode(
 		[]byte(message), into, strictjson.RejectInvalidUTF8, domain.MaxEffectProposalBytes,
@@ -738,11 +654,6 @@ func (tx *ReadTx) proposalItemBinding(
 	return domain.ProposalInstanceID(instanceID), domain.Digest(renderedDigest), merge, nil
 }
 
-// scanProspectiveMerge reconstructs the closure item's prospective merge from
-// its four nullable columns. All four are set together for a closure item and
-// all null for a task-proposal item; a partially populated row is a corrupt
-// binding and fails closed. The reconstructed merge is validated so a blank
-// column that slipped past the CHECK cannot become a trusted binding value.
 func scanProspectiveMerge(
 	publicationIdentity, candidateHeadSHA, baseRef, baseSHA sql.NullString,
 ) (*domain.ProspectiveMerge, error) {
@@ -771,10 +682,6 @@ func scanProspectiveMerge(
 	}
 }
 
-// ResolveProposalSubject resolves an opaque handle through the daemon-owned
-// work-unit registry. Policy comes from the resolved declaration rather than
-// the proposal's claimed run binding, so decision-time re-gating is not
-// tautological.
 func (tx *ReadTx) ResolveProposalSubject(
 	ctx context.Context,
 	handle domain.OpaqueSubjectHandle,
@@ -793,9 +700,6 @@ func (tx *ReadTx) ResolveProposalSubject(
 	return declaration, policy, nil
 }
 
-// proposalSubject is what gateProposalSubject resolved a proposal's opaque
-// handle to: the project the proposal belongs to and, for a run-bound kind,
-// its work unit. An adoption card has no run, so its declaration is nil.
 type proposalSubject struct {
 	projectID   domain.ProjectID
 	declaration *domain.WorkUnitDeclaration
@@ -805,12 +709,6 @@ func workUnitSubject(declaration domain.WorkUnitDeclaration) proposalSubject {
 	return proposalSubject{projectID: declaration.ProjectID, declaration: &declaration}
 }
 
-// gateProposalSubject is the single store boundary for a proposal's opaque
-// handle: resolve the durable subject (and, for a run-bound kind, its current
-// policy) independently, then run each kind's gate against state the store
-// derives from current rows, never from the proposal body. The switch
-// dispatches behaviour and so omits default; the trailing return guards an
-// unregistered kind.
 func (tx *ReadTx) gateProposalSubject(
 	ctx context.Context,
 	proposal domain.EffectProposal,
@@ -874,15 +772,11 @@ func (tx *ReadTx) gateProposalSubject(
 		}
 		return workUnitSubject(declaration), nil
 	case domain.EffectImagePolicyAdoption:
-		// Gated above: the card's handle names a project, not a work unit.
 		return proposalSubject{}, domain.ErrEffectProposalInconsistent
 	}
 	return proposalSubject{}, domain.ErrInvalidEffectKind
 }
 
-// gateImagePolicyAdoptionCard re-gates an adoption card against the project
-// it names and the refusal record it answers, read from current rows. A
-// missing project or refusal refuses the card.
 func (tx *ReadTx) gateImagePolicyAdoptionCard(
 	ctx context.Context, proposal domain.EffectProposal,
 ) (proposalSubject, error) {
@@ -909,13 +803,6 @@ func (tx *ReadTx) gateImagePolicyAdoptionCard(
 	return proposalSubject{projectID: project.ID}, nil
 }
 
-// followUpFilingTarget derives, from current durable rows, where a work
-// unit's follow-up issues are filed and what they carry: the project's own
-// repository, and the labels and milestone of the run's resolved policy. The
-// derived target, not the decoded proposal body, is the authority the filing
-// gate re-checks against, and the run-to-project join is verified so a
-// tampered declaration cannot redirect a filing to another project's
-// repository.
 func (tx *ReadTx) followUpFilingTarget(
 	ctx context.Context,
 	declaration domain.WorkUnitDeclaration,
@@ -928,9 +815,6 @@ func (tx *ReadTx) followUpFilingTarget(
 	return domain.DeriveFollowUpFilingTarget(project, policy)
 }
 
-// subjectProject reads the project a work unit's run belongs to, verifying
-// the run-to-project join so a tampered declaration cannot name another
-// project.
 func (tx *ReadTx) subjectProject(ctx context.Context, declaration domain.WorkUnitDeclaration) (domain.Project, error) {
 	project, err := tx.GetProject(ctx, declaration.ProjectID)
 	if errors.Is(err, ErrNotFound) {
@@ -949,16 +833,6 @@ func (tx *ReadTx) subjectProject(ctx context.Context, declaration domain.WorkUni
 	return project, nil
 }
 
-// gateIssueComment re-gates a comment proposal against current rows on every
-// admission and reconstruction: the repository is the subject's project's,
-// the source's duplicate search record is re-read by its key, must belong to
-// the subject's run, and must be the record the source's digest names and
-// answer a duplicate that is the proposal's issue (domain.GateIssueComment);
-// the finding must still have the adjudication link that search was made
-// for (gateFollowUpFilingSource); and the body passes its recorded ruleset
-// again. Every row read here is append-only, so a proposal that passed once
-// keeps passing on reads; whether the source still backs the comment is
-// gateIssueCommentSourceCurrent, run at admission and approval.
 func (tx *ReadTx) gateIssueComment(
 	ctx context.Context, declaration domain.WorkUnitDeclaration, proposal domain.EffectProposal,
 ) error {
@@ -986,8 +860,6 @@ func (tx *ReadTx) gateIssueComment(
 	return nil
 }
 
-// issueCommentSearch re-reads the duplicate search a comment's source names
-// and checks it belongs to the subject's run. A missing record refuses.
 func (tx *ReadTx) issueCommentSearch(
 	ctx context.Context, declaration domain.WorkUnitDeclaration, source domain.IssueCommentSource,
 ) (domain.DuplicateSearch, error) {
@@ -1006,20 +878,12 @@ func (tx *ReadTx) issueCommentSearch(
 	return search, nil
 }
 
-// issueCommentFilingSource is the filing-shaped view of the finding a comment
-// answers: the duplicate search was made for a deferred or separate-work
-// finding, and the record carries which.
 func issueCommentFilingSource(search domain.DuplicateSearch) domain.FollowUpFilingSource {
 	return domain.FollowUpFilingSource{
 		FindingID: search.FindingID, AdjudicationDigest: search.AdjudicationDigest, Kind: search.Kind,
 	}
 }
 
-// gateIssueCommentSourceCurrent refuses a comment whose finding no longer
-// concludes the way its search was made for: a deferred disposition that is
-// no longer effective, or a separate-work verdict whose adjudication was
-// revised. It runs where a comment gains authority, at admission and at
-// approval, never on a read. It assumes gateIssueComment already passed.
 func (tx *ReadTx) gateIssueCommentSourceCurrent(
 	ctx context.Context, declaration domain.WorkUnitDeclaration, source domain.IssueCommentSource,
 ) error {
@@ -1030,30 +894,6 @@ func (tx *ReadTx) gateIssueCommentSourceCurrent(
 	return tx.gateFollowUpFilingSourceBacked(ctx, declaration, issueCommentFilingSource(search))
 }
 
-// gateFollowUpFilingSource re-reads a filing proposal's source link from
-// durable rows on every admission and reconstruction. The named adjudication
-// artifact must exist, belong to the subject's run, and route the finding the
-// way the source kind says: defer for a deferred disposition,
-// park_separate_work for a separate-work verdict. A deferred source must also
-// have its disposition row, recorded as deferred under that artifact; a
-// separate-work verdict writes no disposition, so its entry is the whole
-// link. Every mismatch fails closed.
-//
-// The stored finding row, never the proposal, says which disposition record
-// a deferred source re-checks: an external finding's outcome is an
-// ExternalFindingDisposition (issue #1787), any other finding's is a review
-// disposition. An external finding the source's cycle does not admit is
-// refused by the entry check, because reading the adjudication re-proves that
-// its cycle admits every external finding it names, and reading the external
-// dispositions re-proves the same for each of their rows.
-//
-// Every row read here is append-only, so a proposal that passed once keeps
-// passing: this gate runs inside every attention-item reconstruction, and a
-// check on state that ordinary work moves would turn a fixed finding into an
-// unreadable inbox. External admission keeps that true: it reads the trust
-// profile the cycle's sealed authority names, not the active one. Whether the
-// source still backs the filing is the separate question
-// gateFollowUpFilingSourceCurrent answers.
 func (tx *ReadTx) gateFollowUpFilingSource(
 	ctx context.Context,
 	declaration domain.WorkUnitDeclaration,
@@ -1118,23 +958,6 @@ func (tx *ReadTx) gateFollowUpFilingSource(
 	return nil
 }
 
-// gateFollowUpFilingSourceCurrent refuses a filing whose source no longer
-// backs it. A deferred disposition must still be the finding's effective one,
-// so a finding a later round fixed or re-routed is not filed. No disposition
-// row pins which revision carried a separate-work verdict, so its artifact
-// must still be its round's head: a later revision is the amended
-// adjudication, and a verdict it replaced backs nothing.
-//
-// An external finding's deferred source is current while that deferred row
-// is the finding's latest external disposition. External dispositions have
-// no drift reversals, so the latest row is the effective one.
-//
-// The source must also have been searched for a duplicate, and the search
-// must have answered "new" (gateFollowUpFilingSearched).
-//
-// It runs where a filing gains authority, at admission and at approval, and
-// never on a read: the state it checks moves with ordinary review work. It
-// assumes gateFollowUpFilingSource already passed for the same source.
 func (tx *ReadTx) gateFollowUpFilingSourceCurrent(
 	ctx context.Context,
 	declaration domain.WorkUnitDeclaration,
@@ -1146,13 +969,6 @@ func (tx *ReadTx) gateFollowUpFilingSourceCurrent(
 	return tx.gateFollowUpFilingSearched(ctx, source)
 }
 
-// gateFollowUpFilingSearched refuses a filing whose finding has no duplicate
-// search under the source's adjudication, or whose search named an open issue
-// that already tracks it (plan §7 Finding Adjudication). The daemon never
-// files without having searched, and a duplicate is answered with a comment
-// on that issue, never a new one. The record is re-read, which re-runs its
-// handle rule and binding, so a stored answer outside its own candidates
-// refuses here too.
 func (tx *ReadTx) gateFollowUpFilingSearched(ctx context.Context, source domain.FollowUpFilingSource) error {
 	search, err := tx.GetDuplicateSearch(ctx, source.AdjudicationDigest, source.FindingID)
 	if errors.Is(err, ErrNotFound) {
@@ -1169,8 +985,6 @@ func (tx *ReadTx) gateFollowUpFilingSearched(ctx context.Context, source domain.
 	return nil
 }
 
-// gateFollowUpFilingSourceBacked is the backing half of
-// gateFollowUpFilingSourceCurrent: the source still concludes the finding.
 func (tx *ReadTx) gateFollowUpFilingSourceBacked(
 	ctx context.Context,
 	declaration domain.WorkUnitDeclaration,
@@ -1198,8 +1012,6 @@ func (tx *ReadTx) gateFollowUpFilingSourceBacked(
 	if external {
 		return tx.gateExternalFollowUpFilingSourceCurrent(ctx, declaration, source)
 	}
-	// Every recorded round counts: the effective disposition is the finding's
-	// latest, with drift reversals applied.
 	effective, err := tx.EffectiveFindingDispositions(ctx, declaration.RunID, math.MaxInt)
 	if err != nil {
 		return err
@@ -1216,10 +1028,6 @@ func (tx *ReadTx) gateFollowUpFilingSourceBacked(
 	return nil
 }
 
-// gateExternalFollowUpFilingSourceCurrent is gateFollowUpFilingSourceCurrent
-// for a deferred source on an external finding: the finding's external
-// disposition with the highest round must be deferred under the source's
-// adjudication.
 func (tx *ReadTx) gateExternalFollowUpFilingSourceCurrent(
 	ctx context.Context,
 	declaration domain.WorkUnitDeclaration,
@@ -1243,9 +1051,6 @@ func (tx *ReadTx) gateExternalFollowUpFilingSourceCurrent(
 	return nil
 }
 
-// followUpSourceIsExternal reads, from the stored finding row, whether a
-// source names a finding from outside Freeside. A source naming no stored
-// finding is a mismatch.
 func (tx *ReadTx) followUpSourceIsExternal(ctx context.Context, id domain.FindingID) (bool, error) {
 	finding, err := tx.GetFinding(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -1258,9 +1063,6 @@ func (tx *ReadTx) followUpSourceIsExternal(ctx context.Context, id domain.Findin
 	return finding.External != nil, nil
 }
 
-// followUpSourceRoute maps a source kind to the adjudication route that
-// produces it (plan §7 routing table). The switch dispatches behaviour and so
-// omits default; the trailing return guards an unregistered kind.
 func followUpSourceRoute(kind domain.FollowUpSourceKind) (domain.AdjudicationRoute, error) {
 	switch kind {
 	case domain.FollowUpSourceDeferredDisposition:
@@ -1271,12 +1073,6 @@ func followUpSourceRoute(kind domain.FollowUpSourceKind) (domain.AdjudicationRou
 	return "", domain.ErrEffectProposalInconsistent
 }
 
-// screenFollowUpFilingText screens the stored title and body again under the
-// ruleset each records. The proposal's own verdict is a claim domain cannot
-// check (the screen imports the github/1 rules, which domain cannot), so a
-// row marked passed whose text fails, or whose ruleset the registry no longer
-// holds, is refused here on every admission and reconstruction. The wrapped
-// screen error names the failing check, never the text.
 func screenFollowUpFilingText(filing domain.FollowUpFilingParameters) error {
 	if err := publicationtext.ScreenIssueTitle(
 		filing.Title.Ruleset, filing.Title.Text, domain.MaxFollowUpFilingTitleBytes,
@@ -1291,14 +1087,6 @@ func screenFollowUpFilingText(filing domain.FollowUpFilingParameters) error {
 	return nil
 }
 
-// closableSource derives, from current durable rows, whether the work unit
-// behind a declaration has a closable source, which issue it is, and the
-// provenance it earns. A daemon-bound issue subject is the verified target;
-// any other task source leaves only a same-repository recommended target whose
-// exact issue number the client chose and the daemon cannot re-derive (#1417).
-// The derived fact, not the decoded proposal body, is the sole authority the
-// closure gate re-checks against, and every cross-row identity is verified so
-// a tampered join cannot redirect the target.
 func (tx *ReadTx) closableSource(
 	ctx context.Context,
 	declaration domain.WorkUnitDeclaration,
@@ -1327,15 +1115,6 @@ func (tx *ReadTx) closableSource(
 	}
 	if task.Source != nil && task.Source.Kind == domain.SpecificationSourceIssueSubject && task.Source.IssueSubject != nil {
 		subject := task.Source.IssueSubject
-		// A daemon-bound issue subject is verified only when it names the
-		// project's own repository. Label intake binds occurrences in that
-		// repository, so a verified target is always same-repository, and a
-		// cross-repository source yields no proposal (plan §5.13). Re-anchor the
-		// verified target to project.RepositoryID here, alongside the run and
-		// task ProjectID joins above, so a tampered task-source row cannot label
-		// a foreign-repository close as verified and mislead an approver. The id
-		// alone decides (#1537): a subject bound before a rename keeps the old
-		// name, and the target reports the project's current one.
 		if subject.RepositoryID != project.RepositoryID {
 			return domain.ClosableSource{}, errRowInconsistent
 		}
@@ -1350,9 +1129,6 @@ func (tx *ReadTx) closableSource(
 	}, nil
 }
 
-// PutProposalRevision records a command-authored revision under the same
-// effect identity. The command and prior item must already be persisted in the
-// enclosing decision transaction.
 func (tx *WriteTx) PutProposalRevision(
 	ctx context.Context,
 	instance domain.ProposalInstance,
@@ -1367,9 +1143,6 @@ func (tx *WriteTx) PutProposalRevision(
 	if err := revised.Validate(); err != nil {
 		return fmt.Errorf("put proposal revision: %w", err)
 	}
-	// A revision keeps the effect kind; the authoring action is the kind's
-	// revise action (start_with_changes for a task, approve_with_changes for a
-	// closure).
 	if prior.Kind != revised.Kind {
 		return fmt.Errorf("put proposal revision command %q kind: %w", commandID, domain.ErrTransitionCommandMismatch)
 	}
@@ -1407,10 +1180,6 @@ func (tx *WriteTx) PutProposalRevision(
 	if err != nil {
 		return err
 	}
-	// gateProposalSubject re-derives the declaration and current policy and runs
-	// the kind's full gate against live rows (task scope + effect gate, or the
-	// closable-source re-gate for a closure), so the revised body is never its
-	// own authority.
 	subject, err := tx.gateProposalSubject(ctx, revised)
 	if err != nil {
 		return fmt.Errorf("put proposal revision command %q gate: %w", commandID, err)
@@ -1432,9 +1201,6 @@ func (tx *WriteTx) PutProposalRevision(
 	return nil
 }
 
-// proposalInstanceKind reads the effect kind of a stored instance. It is the
-// authority for the action-family gate, taken from the durable row rather than
-// any decoded proposal body.
 func (tx *ReadTx) proposalInstanceKind(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -1448,14 +1214,6 @@ func (tx *ReadTx) proposalInstanceKind(
 	return domain.EffectKind(kind), nil
 }
 
-// gateDecisionActionKind rejects a decision action that does not belong to the
-// instance's effect kind. start and start_with_changes decide task proposals;
-// approve decides a closure, a follow-up filing, an adoption card, or an
-// issue comment; approve_with_changes decides a closure only, because none of
-// the others has a parameter an operator may change; decline
-// terminates any kind. This is a predicate over the proposal-decision
-// subset of the Action union, so it uses default rather than exhaustive
-// dispatch.
 func gateDecisionActionKind(action domain.Action, kind domain.EffectKind) error {
 	switch action {
 	case domain.ActionStart, domain.ActionStartWithChanges:
@@ -1481,10 +1239,6 @@ func gateDecisionActionKind(action domain.Action, kind domain.EffectKind) error 
 	}
 }
 
-// revisionActionForKind returns the decision action that authors a revision for
-// the given effect kind. The switch dispatches behaviour and so omits default,
-// forcing a new registry member to declare its revise action, or, as a
-// follow-up filing does, that it has none.
 func revisionActionForKind(kind domain.EffectKind) (domain.Action, error) {
 	switch kind {
 	case domain.EffectTaskProposal:
@@ -1499,9 +1253,6 @@ func revisionActionForKind(kind domain.EffectKind) (domain.Action, error) {
 	return "", domain.ErrInvalidEffectKind
 }
 
-// RecordProposalDecision appends the terminal ledger row for one effect
-// identity. selectedDigest is required for start, start_with_changes, approve,
-// and approve_with_changes, and absent for decline.
 func (tx *WriteTx) RecordProposalDecision(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -1531,17 +1282,10 @@ func (tx *WriteTx) RecordProposalDecision(
 	if err != nil {
 		return fmt.Errorf("record proposal decision command %q kind: %w", commandID, err)
 	}
-	// The action family must match the effect kind: start/start_with_changes
-	// decide a task proposal, approve/approve_with_changes an effect (closure)
-	// proposal. Enforcing it here keeps a start from landing on a closure
-	// instance (or an approve on a task instance) even if a caller mis-routes.
 	if err := gateDecisionActionKind(action, kind); err != nil {
 		return fmt.Errorf("record proposal decision command %q: %w", commandID, err)
 	}
 	if kind == domain.EffectFollowUpFiling {
-		// The second-actor rule for a filing: a policy approval
-		// (RecordPolicyFollowUpFilingApproval) is the other recorder, so no
-		// decision, a decline included, lands beside one.
 		policies, err := tx.countFollowUpFilingPolicyApprovals(ctx, instanceID)
 		if err != nil {
 			return fmt.Errorf("record proposal decision command %q policy approvals: %w", commandID, err)
@@ -1556,9 +1300,6 @@ func (tx *WriteTx) RecordProposalDecision(
 		}
 	}
 	if kind == domain.EffectIssueComment {
-		// The second-actor rule for a comment: a policy approval
-		// (RecordPolicyIssueCommentApproval) is the other recorder, so no
-		// decision, a decline included, lands beside one.
 		policies, err := tx.countIssueCommentPolicyApprovals(ctx, instanceID)
 		if err != nil {
 			return fmt.Errorf("record proposal decision command %q policy approvals: %w", commandID, err)
@@ -1575,10 +1316,6 @@ func (tx *WriteTx) RecordProposalDecision(
 	if err := tx.checkDecisionSelection(ctx, instanceID, commandID, action, selectedDigest, boundDigest); err != nil {
 		return err
 	}
-	// The second-actor rule: a policy approval and a human decision are the two
-	// recorders of one closure, and the per-project gate mode admits exactly one.
-	// Refuse a human decision once a policy approval exists (RecordPolicyClosure-
-	// Approval refuses the mirror), so the two never coexist on one instance.
 	policies, err := tx.countPolicyClosureApprovals(ctx, instanceID)
 	if err != nil {
 		return fmt.Errorf("record proposal decision command %q policy approvals: %w", commandID, err)
@@ -1599,13 +1336,6 @@ func (tx *WriteTx) RecordProposalDecision(
 	return nil
 }
 
-// checkDecisionSelection checks what a decision selects against the item it
-// decides: a "digest" decision (start/approve) binds the item's rendered
-// digest; a "revision" decision (start_with_changes/approve_with_changes)
-// binds a revision row authored by this command; decline binds none. The
-// writer runs it before recording a decision and the decision read re-runs it
-// on the recorded row; no writer changes an item's rendered digest, so a row
-// that passed once passes again.
 func (tx *ReadTx) checkDecisionSelection(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -1644,10 +1374,6 @@ func (tx *ReadTx) checkDecisionSelection(
 	}
 }
 
-// gateFollowUpFilingApproval refuses an approval of a filing whose source
-// stopped backing it after the card opened. Reads stay open for a stale
-// filing so it can still be shown and declined; approval is where it would
-// gain authority to file.
 func (tx *ReadTx) gateFollowUpFilingApproval(ctx context.Context, instanceID domain.ProposalInstanceID) error {
 	instance, err := tx.GetProposalInstance(ctx, instanceID)
 	if err != nil {
@@ -1664,9 +1390,6 @@ func (tx *ReadTx) gateFollowUpFilingApproval(ctx context.Context, instanceID dom
 	return tx.gateFollowUpFilingSourceCurrent(ctx, declaration, filing.Source)
 }
 
-// gateIssueCommentApproval is gateFollowUpFilingApproval for a comment: an
-// approval is refused when the comment's source stopped backing it after the
-// card opened.
 func (tx *ReadTx) gateIssueCommentApproval(ctx context.Context, instanceID domain.ProposalInstanceID) error {
 	instance, err := tx.GetProposalInstance(ctx, instanceID)
 	if err != nil {
@@ -1683,12 +1406,6 @@ func (tx *ReadTx) gateIssueCommentApproval(ctx context.Context, instanceID domai
 	return tx.gateIssueCommentSourceCurrent(ctx, declaration, comment.Source)
 }
 
-// policyApprovableClosureOrigin says which closure origins may carry a policy
-// approval, for both the recorder and the reader. It switches with no default
-// arm so the exhaustive linter makes a new origin decide here instead of being
-// honored silently. A daemon_fallback closure gets the non-holding notice item,
-// never a policy approval: its resolves flag is always false, so an approval
-// would authorize no close, and admitting one would blur the two recorders.
 func policyApprovableClosureOrigin(origin domain.ClosureFlagOrigin) bool {
 	switch origin {
 	case domain.ClosureFlagOriginProposeSite, domain.ClosureFlagOriginPolicyDefault:
@@ -1699,18 +1416,6 @@ func policyApprovableClosureOrigin(origin domain.ClosureFlagOrigin) bool {
 	return false
 }
 
-// RecordPolicyClosureApproval records the project policy actor's approval of a
-// source-issue closure at publication, bound to the merge the daemon observes
-// now. It is the policy counterpart of a human decision: there is no attention
-// item and no command, so the approval is its own durable row. It re-gates
-// before writing exactly as AllocateProposalInstance does (GetProposalInstance
-// re-runs the closable-source gate against current rows), refuses a proposal
-// that is not a closure or is a daemon_fallback one (propose_site and
-// policy_default are admitted), and refuses the second actor when a human
-// decision already exists. One row per instance, upserted, so a moved merge
-// replaces the prior binding (which AuthorizesClose would reject anyway). The
-// returned ClosureApproval carries the policy actor and the instance's current
-// proposal digest.
 func (tx *WriteTx) RecordPolicyClosureApproval(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -1726,8 +1431,6 @@ func (tx *WriteTx) RecordPolicyClosureApproval(
 	if err := merge.Validate(); err != nil {
 		return domain.ClosureApproval{}, fmt.Errorf("record policy closure approval %q merge: %w", instanceID, err)
 	}
-	// GetProposalInstance re-runs the closed effect-registry gate against current
-	// rows, so a source that is no longer closable admits no approval.
 	instance, err := tx.GetProposalInstance(ctx, instanceID)
 	if err != nil {
 		return domain.ClosureApproval{}, fmt.Errorf("record policy closure approval %q: %w", instanceID, err)
@@ -1776,9 +1479,6 @@ func (tx *WriteTx) RecordPolicyClosureApproval(
 	return approval, nil
 }
 
-// countProposalDecisions counts the terminal decision rows for an instance, over
-// every action. It is the second-actor guard for the policy-approval write and
-// the human-versus-policy branch selector in ClosureApprovalForInstance.
 func (tx *ReadTx) countProposalDecisions(ctx context.Context, instanceID domain.ProposalInstanceID) (int, error) {
 	var n int
 	if err := tx.tx.QueryRowContext(ctx,
@@ -1788,9 +1488,6 @@ func (tx *ReadTx) countProposalDecisions(ctx context.Context, instanceID domain.
 	return n, nil
 }
 
-// countPolicyClosureApprovals counts the policy-approval rows for an instance
-// (zero or one, by the primary key). It is the mirror second-actor guard for the
-// human decision write and the branch selector in ClosureApprovalForInstance.
 func (tx *ReadTx) countPolicyClosureApprovals(ctx context.Context, instanceID domain.ProposalInstanceID) (int, error) {
 	var n int
 	if err := tx.tx.QueryRowContext(ctx,
@@ -1800,19 +1497,6 @@ func (tx *ReadTx) countPolicyClosureApprovals(ctx context.Context, instanceID do
 	return n, nil
 }
 
-// ClosureApprovalForInstance rebuilds the source-issue-closure approval binding
-// for an instance, from whichever recorder established it: a human decision on
-// the effect_proposal item, or the project policy actor at publication. It first
-// counts both recorders. Both present is a corrupt state (the gate mode is per
-// project, and both writes refuse the other actor) and fails closed; neither is
-// nil (the caller reads "no approval" as no close). A policy-only instance is
-// rebuilt from the policy row, a human-only instance from the decision row.
-// Every arm fails closed: a non-closure instance, a source no longer closable, a
-// digest that does not match the instance's current proposal, an absent or
-// partial merge, a candidate head that disagrees with the item's PRHeadSHA, an
-// approved digest no authenticated proposal or revision backs, or a malformed
-// ClosureApproval all yield an error. #1419 passes the result to
-// ClosureApproval.AuthorizesClose with the merge it observes now.
 func (tx *ReadTx) ClosureApprovalForInstance(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -1837,15 +1521,6 @@ func (tx *ReadTx) ClosureApprovalForInstance(
 	}
 }
 
-// policyClosureApproval rebuilds a policy-actor approval from its durable row. It
-// re-reads the instance through GetProposalInstance, so a source that is no
-// longer closable fails closed on read too, and requires a propose_site or
-// policy_default closure whose current proposal digest equals the row's (the
-// write refuses daemon_fallback, so a fallback or a stale digest here is
-// corruption; propose_site stays admitted for rows stored before the default
-// policy stopped asking the site, #3023). The merge
-// columns are validated through ClosureApproval.Validate, so a blank column that
-// slipped a CHECK cannot become a trusted binding value.
 func (tx *ReadTx) policyClosureApproval(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -1886,12 +1561,6 @@ func (tx *ReadTx) policyClosureApproval(
 	return &approval, nil
 }
 
-// humanClosureApproval rebuilds the source-issue-closure approval binding an
-// approve or approve_with_changes decision established, from the durable decision
-// row, its authoring command, the decided item, and that item's stored
-// prospective merge. It returns nil for a declined instance (a decline is a
-// decision row with no approve action), the caller reading "no approval" as no
-// close.
 func (tx *ReadTx) humanClosureApproval(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -1922,11 +1591,6 @@ func (tx *ReadTx) humanClosureApproval(
 	if err != nil {
 		return nil, fmt.Errorf("closure approval for instance %q: %w", instanceID, err)
 	}
-	// Re-gate the authoring command's action against the ledger row, exactly as
-	// the write path (RecordProposalDecision) does. A durable row whose action
-	// was corrupted to approve (from a decline, say) still names its original
-	// command; without this check that decline command would pass the remaining
-	// binding checks and mint a closure-authorizing approval.
 	if command.Action != domain.Action(action) {
 		return nil, fmt.Errorf("closure approval for instance %q: %w", instanceID, errRowInconsistent)
 	}
@@ -1937,9 +1601,6 @@ func (tx *ReadTx) humanClosureApproval(
 	if boundInstance != instanceID || merge == nil {
 		return nil, fmt.Errorf("closure approval for instance %q: %w", instanceID, errRowInconsistent)
 	}
-	// Re-tie the approved digest to an authenticated proposal: an approve binds
-	// the item's rendered digest; an approve_with_changes binds a revision row
-	// this command authored. A tampered selected_digest fails here.
 	approved := domain.Digest(selectedDigest.String)
 	switch domain.Action(action) {
 	case domain.ActionApprove:
@@ -1981,12 +1642,6 @@ func (tx *ReadTx) humanClosureApproval(
 	return &approval, nil
 }
 
-// OpenEffectItemForInstance returns the single open effect_proposal item bound
-// to an instance and its stored merge, for OpenEffectProposalItem's idempotency
-// and supersession. found is false when the instance has no open effect item.
-// More than one open item for one instance is a corrupt state and fails closed,
-// because OpenEffectProposalItem supersedes the prior item before opening a new
-// one.
 func (tx *ReadTx) OpenEffectItemForInstance(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -1996,9 +1651,6 @@ func (tx *ReadTx) OpenEffectItemForInstance(
 	if err != nil {
 		return domain.AttentionItem{}, nil, false, fmt.Errorf("open effect item for instance %q: %w", instanceID, err)
 	}
-	// Collect the ids and close the cursor before loading each item: the store
-	// runs on one connection, so a per-row GetAttentionItem while rows is open
-	// would contend with the cursor.
 	var itemIDs []domain.ItemID
 	for rows.Next() {
 		var id string
@@ -2042,14 +1694,6 @@ func (tx *ReadTx) OpenEffectItemForInstance(
 	return open, merge, true, nil
 }
 
-// DecidedEffectItemForInstance returns the item a recorded decision on an
-// instance was made against, for OpenEffectProposalItem's refusal to reopen a
-// decided instance. found is false when the instance has no decision row. The
-// effect_proposal_decisions row is the authority, never an item's status: the
-// item is the one the deciding command names, which for approve_with_changes is
-// the original card, not the replacement that carries the conclusion. A
-// command whose item is not bound to the instance is a corrupt state and fails
-// closed.
 func (tx *ReadTx) DecidedEffectItemForInstance(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -2082,21 +1726,13 @@ func (tx *ReadTx) DecidedEffectItemForInstance(
 	return item, true, nil
 }
 
-// ProposalDecision is an instance's ledger decision as an operator read shows
-// it. It grants nothing: a closure's authority is ClosureApprovalForInstance.
 type ProposalDecision struct {
-	CommandID string
-	Action    domain.Action
-	// SelectedDigest is nil for a decline.
+	CommandID      string
+	Action         domain.Action
 	SelectedDigest *domain.Digest
 	DecidedAt      time.Time
 }
 
-// ProposalDecisionForInstance returns the instance's recorded decision, or nil
-// when it has none. The row must name a command whose item is bound to the
-// instance and whose action it repeats, and select what that action binds, as
-// RecordProposalDecision required when it wrote the row; a row that does not
-// fails closed.
 func (tx *ReadTx) ProposalDecisionForInstance(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -2138,10 +1774,6 @@ func (tx *ReadTx) ProposalDecisionForInstance(
 	return decision, nil
 }
 
-// ProposalItemIDsForSubject returns, in order, the id of every card, open or
-// closed, bound to an instance of kind whose subject is handle. It selects
-// candidates only: a caller re-reads each item through GetAttentionItem,
-// which runs the item's integrity gates.
 func (tx *ReadTx) ProposalItemIDsForSubject(
 	ctx context.Context,
 	handle domain.OpaqueSubjectHandle,
@@ -2170,10 +1802,6 @@ ORDER BY p.item_id`, handle, kind)
 	return ids, nil
 }
 
-// ListOpenClosureProposalSubjects returns, in order, every subject handle
-// whose source_issue_closure instances hold an open card. It selects sweep
-// candidates only and grants nothing: the retirement re-reads each card
-// through OpenEffectItemForInstance, which runs the item's integrity guards.
 func (tx *ReadTx) ListOpenClosureProposalSubjects(ctx context.Context) ([]domain.OpaqueSubjectHandle, error) {
 	rows, err := tx.tx.QueryContext(ctx, `
 SELECT DISTINCT i.subject_handle FROM effect_proposal_instances i
@@ -2199,15 +1827,6 @@ ORDER BY i.subject_handle`, domain.EffectSourceIssueClosure)
 	return handles, nil
 }
 
-// RetireOpenClosureProposals concludes by supersession every open
-// effect_proposal card bound to a source_issue_closure instance of the run's
-// work unit, with reason as the closed card's sentence, and returns the
-// concluded item ids. Each publication admits its own closure instance, so a
-// replaced or refused publication would otherwise leave its card decidable
-// beside its successor's. A decided card is already closed, so it, another
-// effect kind's card, and another run's cards are untouched; a run with no
-// open closure card is a no-op, so a repeated call retires nothing further.
-// A card is concluded at now, or at its own creation when now is earlier.
 func (tx *WriteTx) RetireOpenClosureProposals(
 	ctx context.Context,
 	runID domain.RunID,
@@ -2221,8 +1840,6 @@ func (tx *WriteTx) RetireOpenClosureProposals(
 	if err != nil {
 		return nil, fmt.Errorf("retire closure proposals for run %q: %w", runID, err)
 	}
-	// Collect the ids and close the cursor before reading each instance's
-	// card, as OpenEffectItemForInstance does on the store's one connection.
 	var instanceIDs []domain.ProposalInstanceID
 	for rows.Next() {
 		var id string
@@ -2244,9 +1861,6 @@ func (tx *WriteTx) RetireOpenClosureProposals(
 		if !found {
 			continue
 		}
-		// The settlement sweep passes the settling fact's observed_at, which
-		// can predate a card bound after that observation; a conclusion
-		// before the card existed would misstate its lifetime.
 		at := now.UTC()
 		if item.CreatedAt != nil && item.CreatedAt.After(at) {
 			at = *item.CreatedAt
@@ -2264,8 +1878,6 @@ func (tx *WriteTx) RetireOpenClosureProposals(
 	return retired, nil
 }
 
-// RecordProposalSnooze appends a bounded deferral and leaves the proposal
-// open. The item's version transition makes every pre-snooze command stale.
 func (tx *WriteTx) RecordProposalSnooze(
 	ctx context.Context,
 	instanceID domain.ProposalInstanceID,
@@ -2319,10 +1931,6 @@ type proposalSnooze struct {
 	releasedAt *time.Time
 }
 
-// proposalSnoozes reconstructs the complete deferral ledger for an instance.
-// The row fragment is never authority on its own: every row must bind to a
-// durable snooze command for that instance, preserve canonical daemon timing,
-// and begin no earlier than the preceding deferral ends.
 func (tx *ReadTx) proposalSnoozes(ctx context.Context, itemID domain.ItemID) ([]proposalSnooze, error) {
 	instanceID, _, _, err := tx.proposalItemBinding(ctx, itemID)
 	if err != nil {
@@ -2395,8 +2003,6 @@ func (tx *ReadTx) proposalSnoozes(ctx context.Context, itemID domain.ItemID) ([]
 	return snoozes, nil
 }
 
-// ProposalSnoozeUntil returns the latest authenticated durable deferral for
-// the proposal item. A missing row means the item has never been snoozed.
 func (tx *ReadTx) ProposalSnoozeUntil(ctx context.Context, itemID domain.ItemID) (*time.Time, error) {
 	snoozes, err := tx.proposalSnoozes(ctx, itemID)
 	if err != nil || len(snoozes) == 0 {
@@ -2405,8 +2011,6 @@ func (tx *ReadTx) ProposalSnoozeUntil(ctx context.Context, itemID domain.ItemID)
 	return &snoozes[len(snoozes)-1].until, nil
 }
 
-// ProposalSnoozed reports whether the latest durable deferral is still active
-// at the daemon-owned instant.
 func (tx *ReadTx) ProposalSnoozed(
 	ctx context.Context,
 	itemID domain.ItemID,
@@ -2420,8 +2024,6 @@ func (tx *ReadTx) ProposalSnoozed(
 	return now.Before(latest.until), nil
 }
 
-// ProposalSnoozeReleasePending reports whether expiry has changed visibility
-// without yet producing the synchronized item-version transition.
 func (tx *ReadTx) ProposalSnoozeReleasePending(ctx context.Context, now time.Time) (bool, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT c.item_id FROM effect_proposal_snoozes s
 		JOIN commands c ON c.command_id = s.command_id
@@ -2459,9 +2061,6 @@ func (tx *ReadTx) ProposalSnoozeReleasePending(ctx context.Context, now time.Tim
 	return false, nil
 }
 
-// ReleaseExpiredProposalSnoozes durably exposes each expired proposal. The
-// item version is the sync-visible release marker; released_at authenticates
-// that the same ledger row cannot advance it again.
 func (tx *WriteTx) ReleaseExpiredProposalSnoozes(ctx context.Context, now time.Time) (bool, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT c.item_id FROM effect_proposal_snoozes s
 		JOIN commands c ON c.command_id = s.command_id
@@ -2522,8 +2121,6 @@ func (tx *WriteTx) ReleaseExpiredProposalSnoozes(ctx context.Context, now time.T
 	return released, nil
 }
 
-// ListProposalBatch returns one batch in stable instance-id order, re-gating
-// every row through the same reconstruction path as GetProposalInstance.
 func (tx *ReadTx) ListProposalBatch(
 	ctx context.Context,
 	batchID domain.ProposalBatchID,
@@ -2553,12 +2150,6 @@ func (tx *ReadTx) ListProposalBatch(
 	return slices.Clone(instances), nil
 }
 
-// ListProposalEvidence returns every durable proposal body an evidence
-// artifact can name: each instance as admitted and, for each authenticated
-// revision, a copy of its instance carrying that revision. Instances in
-// instance-id order come first, then revisions in (instance id, digest) order.
-// Rows reconstruct and re-gate through the paths the evidence artifact gate
-// uses, so a row that gate refuses fails this read too.
 func (tx *ReadTx) ListProposalEvidence(ctx context.Context) ([]domain.ProposalInstance, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT instance_id, admission_key,
 		proposal_batch_id, effect_kind, content_digest, resolved_policy_run_id, resolved_policy_digest,
@@ -2626,8 +2217,6 @@ func (tx *ReadTx) ListProposalEvidence(ctx context.Context) ([]domain.ProposalIn
 	return evidence, nil
 }
 
-// marshalProposalInstance is used only by adversarial internal tests to
-// produce canonical seed bodies before tampering extracted columns.
 func marshalProposalInstance(instance domain.ProposalInstance) ([]byte, error) {
 	return json.Marshal(instance)
 }

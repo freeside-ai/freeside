@@ -27,8 +27,6 @@ func (w *productionPublicationWorkflow) routedReviewDisputeBinding(ctx context.C
 	slices.Sort(binding.FindingIDs)
 	err = w.store.Read(ctx, func(tx *store.ReadTx) error {
 		if listed != nil {
-			// Early external dispositions disappear from openExternalFindings.
-			// Keep the whole stored batch bound even after those replies settle.
 			artifact, err := tx.GetFindingAdjudicationForRound(ctx, record.RunID, record.Round)
 			if err != nil {
 				return err
@@ -75,8 +73,6 @@ func (w *productionPublicationWorkflow) routedReviewDisputeBinding(ctx context.C
 			if err != nil {
 				return err
 			}
-			// Only the per-finding card lists settled findings; a fallback
-			// card, which lists the round with no subset, has every row answered.
 			if listed != nil {
 				row.SettledRoute, err = domain.SettledDisputeRouteIn(adjudication, finding, threshold)
 				if err != nil {
@@ -90,8 +86,6 @@ func (w *productionPublicationWorkflow) routedReviewDisputeBinding(ctx context.C
 	return binding, err
 }
 
-// Consume the decision before the parked-batch early return. The decision time
-// and canonical entry order make a replay after either durable hook identical.
 func (w *productionPublicationWorkflow) consumeReviewDisputeDecision(ctx context.Context, task productionPublicationTask, binding productionBinding, record domain.ReviewRecord) (*domain.FindingAdjudication, error) {
 	id := domain.ProductionFindingAdjudicationItemID(task.RunID, record.Round, 1)
 	var item domain.AttentionItem
