@@ -20,68 +20,19 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 )
 
-// The staging refusals of a source past the byte budget: a file's copy, and
-// the canonical .git/config's growth. seedWorkspace matches them to name the
-// volume when the volume, not the configured budget, set that budget.
 const (
 	seedOverBudgetReason       = "seed source exceeds the byte budget"
 	seedConfigOverBudgetReason = "canonical seed git config exceeds the byte budget"
 )
 
-// gitHeadPath is the file the observer later reads the seeded base from. A
-// source without it is refused on the host rather than staged and then found
-// wanting two VMs later.
 const gitHeadPath = ".git/HEAD"
 
-// maxGitHeadBytes is one full SHA-1 commit plus Git's terminating newline.
-// The observer's shell reads HEAD through command substitution, so the host
-// must reject a corrupted multi-megabyte file before it reaches that VM.
 const maxGitHeadBytes = 41
 
-// stageSeedSource materializes a private, gate-owned snapshot of the seed
-// source and returns the digest of what it wrote.
-//
-// Verifying the caller's directory and then staging from it left a window: a
-// concurrent mutation between the two could add a symlink, an empty directory,
-// or bytes past the budget, and the copy would carry them. Widening the
-// attestation caught each variant after the fact; copying first and verifying
-// what was copied removes the window instead, because nothing else can touch
-// the snapshot and the digest is computed from the bytes actually written.
-//
-// Everything here is about what the *daemon* stages, not about what the guest
-// then does with it. The source is copied into a volume that a
-// credential-bearing VM mounts read-write, so the gate refuses anything it
-// cannot describe exactly:
-//
-//   - containment: SeedRoot is opened first and the source is opened through
-//     that descriptor, so a swapped path cannot redirect either handle outside
-//     the daemon's own checkout root;
-//   - no symlinks anywhere in the tree, of any kind. publish.Transport's
-//     FetchBase leaves none, so refusing them costs an honest source nothing,
-//     while support for the symlinks git legitimately tracks remains deferred
-//     to #339 because the reference runtime silently drops escaping links;
-//   - regular files and directories only, so no device node, socket, or FIFO
-//     is staged;
-//   - local Git config reduced to validated daemon-authored facts, so neither
-//     hostile values nor ignored comments cross into the writer;
-//   - bounded bytes and entries, because the tree lands twice (the seeder's
-//     root filesystem and then the workspace volume).
-//
-// The returned error is a CheckWorkspaceSeeding ConformanceFailure: by the time
-// the gate is reading the filesystem, a bad source is a failed seeding
-// assertion, not the syntactic caller error WorkspaceSeed.validate reports.
 func stageSeedSource(cfg Config, dir, declaredRepo string, declaredRepositoryID int64, snapshot string) (digest string, err error) {
 	if cfg.SeedRoot == "" {
 		return "", failf(CheckWorkspaceSeeding, "backend is not configured with a seed root")
 	}
-	// Anchor on SeedRoot's own descriptor first, then open the source THROUGH
-	// it. Resolving names and comparing strings left the anchor itself
-	// acquired by pathname: the source could be swapped for a symlink after the
-	// containment test and before the open, and the root descriptor would land
-	// outside SeedRoot entirely. A descriptor cannot be swapped, and every
-	// component of the path opened through it is validated against it, so
-	// containment stops being a check that can go stale and becomes a property
-	// of the handle.
 	anchor, err := os.OpenRoot(cfg.SeedRoot)
 	if err != nil {
 		return "", failf(CheckWorkspaceSeeding, "seed root could not be opened")
@@ -89,15 +40,10 @@ func stageSeedSource(cfg Config, dir, declaredRepo string, declaredRepositoryID 
 	defer anchor.Close() //nolint:errcheck // read-only handle
 	rel, err := filepath.Rel(cfg.SeedRoot, dir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		// Lexically outside; the descriptor below would refuse it too, but the
-		// reason is clearer said here.
 		return "", failf(CheckWorkspaceSeeding, "seed source does not resolve under the daemon's seed root")
 	}
 	srcRoot, err := anchor.OpenRoot(filepath.ToSlash(rel))
 	if err != nil {
-		// Escaping the anchor, absent, or not a directory all land here; none of
-		// them is a source the gate will stage, and distinguishing them would
-		// report the daemon's layout into a ConformanceFailure.Reason.
 		return "", failf(CheckWorkspaceSeeding, "seed source could not be opened under the daemon's seed root")
 	}
 	defer srcRoot.Close() //nolint:errcheck // read-only handle
@@ -127,9 +73,6 @@ func stageSeedSource(cfg Config, dir, declaredRepo string, declaredRepositoryID 
 			}
 			return false, failf(CheckWorkspaceSeeding, "seed source contains a non-regular OS metadata entry")
 		}
-		// A newline in a path would make the guest's line-oriented digest
-		// ambiguous, and no git checkout needs one. Refused rather than
-		// escaped, like every other delimiter this package meets.
 		if strings.ContainsAny(rel, "\n\r") {
 			return false, failf(CheckWorkspaceSeeding, "seed source contains a path with a line break")
 		}
@@ -140,25 +83,13 @@ func stageSeedSource(cfg Config, dir, declaredRepo string, declaredRepositoryID 
 					return false, failf(CheckWorkspaceSeeding, "seed snapshot directory could not be created")
 				}
 			}
-			// Directories are digested too: an empty one is invisible in a
-			// content-only digest, and an injected .git/rebase-apply changes
-			// git's behaviour without changing a single file.
 			dirPaths = append(dirPaths, findPath(rel))
 			return true, nil
 		case d.Type()&fs.ModeSymlink != 0:
-			// Named separately from the catch-all below because it is the case
-			// an honest checkout could plausibly hit, and a reader debugging a
-			// refusal should not have to guess which irregular kind it was.
 			return false, failf(CheckWorkspaceSeeding, "seed source contains a symbolic link")
 		case !d.Type().IsRegular():
 			return false, failf(CheckWorkspaceSeeding, "seed source contains a non-regular file")
 		}
-		// Copy and hash in one pass, bounded as it goes. The budget applies to
-		// bytes actually written, not to a size read before the copy, so a file
-		// growing underneath cannot spend more than the cap allows. The mode
-		// comes from the opened descriptor, not from the walk entry, for the
-		// same reason the open refuses to follow: the entry describes what was
-		// there at walk time.
 		sum, written, perm, copyErr := copySeedFile(srcRoot, snapshotRoot, rel, remaining)
 		if copyErr != nil {
 			return false, copyErr
@@ -170,7 +101,6 @@ func stageSeedSource(cfg Config, dir, declaredRepo string, declaredRepositoryID 
 			gitConfigSourceBytes = written
 		}
 		contentLines = append(contentLines, contentLine)
-		// The user-execute bit only, which is the one a git tree records.
 		if perm&0o100 != 0 {
 			execPaths = append(execPaths, findPath(rel))
 		}
@@ -183,8 +113,6 @@ func stageSeedSource(cfg Config, dir, declaredRepo string, declaredRepositoryID 
 		}
 		return "", failf(CheckWorkspaceSeeding, "seed source could not be walked")
 	}
-	// The observer reads the seeded base from this file; a source without it
-	// could only ever produce a failed attestation.
 	head, err := snapshotRoot.Lstat(filepath.FromSlash(gitHeadPath))
 	if err != nil || !head.Mode().IsRegular() {
 		return "", failf(CheckWorkspaceSeeding, "seed source does not carry a regular %s", gitHeadPath)
@@ -192,14 +120,6 @@ func stageSeedSource(cfg Config, dir, declaredRepo string, declaredRepositoryID 
 	if head.Size() > maxGitHeadBytes {
 		return "", failf(CheckWorkspaceSeeding, "seed source carries an oversized %s", gitHeadPath)
 	}
-	// Do not infer materialization from the presence of an ordinary worktree
-	// file. A legitimately empty commit has none. The read-only observer
-	// compares the raw files and modes with HEAD and distinguishes that valid
-	// case from an unmaterialized checkout of a non-empty commit.
-	// Bound to the SNAPSHOT, not the source it came from. Checking the mutable
-	// source would leave the same window the snapshot exists to close: a
-	// checkout swapped mid-walk could put another repository into the snapshot,
-	// and its digest and HEAD would be self-consistent about the wrong thing.
 	if err := canonicalizeSeedRepoBinding(snapshotRoot, declaredRepo, declaredRepositoryID); err != nil {
 		return "", err
 	}
@@ -221,22 +141,10 @@ func stageSeedSource(cfg Config, dir, declaredRepo string, declaredRepositoryID 
 	return treeDigest(contentLines, execPaths, dirPaths), nil
 }
 
-// osMetadataName is the one staging exception to the ward's fail-closed
-// source policy. These are regular files Finder and macOS create merely by
-// browsing a checkout; every other name and every non-regular entry remains
-// part of the proof or a hard refusal.
 func osMetadataName(base string) bool {
 	return base == ".DS_Store" || base == "Icon\r" || strings.HasPrefix(base, "._")
 }
 
-// checkCanonicalSeedWorkspaceClean names source dirt from the private
-// snapshot after stageSeedSource has replaced its repository config with
-// daemon-authored values. Running Git against the caller's checkout before
-// that gate could execute a configured clean filter. The guest proof remains
-// categorical because its bytes are attacker-influenceable; this preflight
-// only improves diagnosis before any VM launches. A snapshot without Git
-// metadata is used by the Codex review path and has no host repository status
-// to inspect.
 func checkCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntries int) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -285,9 +193,6 @@ func checkCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntrie
 		if err != nil {
 			return err
 		}
-		// The raw observer admits only ordinary blobs. Refuse gitlinks and
-		// every other unsupported index mode before status, so Git never has
-		// reason to enter a nested repository whose config was not canonicalized.
 		mode, stage := string(fields[0]), string(fields[2])
 		if (mode != "100644" && mode != "100755") || stage != "0" {
 			return dirty(path)
@@ -307,9 +212,6 @@ func checkCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntrie
 		if err != nil {
 			return err
 		}
-		// git ls-files -v lowercases an assume-unchanged tag; S is a
-		// skip-worktree entry. Neither index promise is trustworthy enough to
-		// suppress the raw worktree diagnostic the guest will enforce.
 		if record[0] != 'H' || osMetadataName(filepath.Base(filepath.FromSlash(path))) {
 			return dirty(path)
 		}
@@ -371,8 +273,6 @@ func checkCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntrie
 	return nil
 }
 
-// CheckCanonicalSeedWorkspaceClean exposes the ward's exact host-side seed
-// cleanliness gate to read-only composition preflights.
 func CheckCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntries int) error {
 	return checkCanonicalSeedWorkspaceClean(ctx, dir, maxEntries)
 }
@@ -488,8 +388,6 @@ func printableWorkspacePath(path string) string {
 	return path
 }
 
-// findPath renders a source-relative path the way `find .` prints it in the
-// guest, so the host and the observer sort and hash identical strings.
 func findPath(rel string) string {
 	if rel == "." {
 		return "."
@@ -497,17 +395,6 @@ func findPath(rel string) string {
 	return "./" + filepath.ToSlash(rel)
 }
 
-// copySeedFile copies one regular file into the snapshot, hashing the bytes it
-// writes and refusing to write more than budget. Hashing what is written, not
-// what was read from a separate pass, is what makes the digest describe the
-// snapshot exactly.
-//
-// The open refuses to follow a symlink, and the type and permissions come from
-// the opened descriptor rather than the walk's directory entry. That entry
-// describes what was there when the walk passed it; an entry replaced by a
-// symlink in between would otherwise be followed, and the target's bytes, from
-// anywhere on the host, would be stored as a regular file whose digest and
-// irregular=absent report are perfectly self-consistent about the wrong thing.
 func copySeedFile(source, destination *os.Root, rel string, budget int64) (sum string, written int64, perm fs.FileMode, err error) {
 	rootPath := filepath.FromSlash(rel)
 	in, err := source.OpenFile(rootPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
@@ -528,7 +415,6 @@ func copySeedFile(source, destination *os.Root, rel string, budget int64) (sum s
 		return "", 0, 0, failf(CheckWorkspaceSeeding, "seed snapshot entry could not be created")
 	}
 	h := sha256.New()
-	// One byte past the budget is enough to know the source outgrew it.
 	written, copyErr := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, budget+1))
 	closeErr := out.Close()
 	if copyErr != nil {
@@ -543,11 +429,6 @@ func copySeedFile(source, destination *os.Root, rel string, budget int64) (sum s
 	return hex.EncodeToString(h.Sum(nil)), written, perm, nil
 }
 
-// The daemon-authored marks the checkout materialization boundary stamps name
-// the managed repository in local config and its canonical forge ID in a
-// daemon metadata file. Ward re-gates against them without importing the
-// publishing lane; the repository key literal is duplicated deliberately and
-// a change to it must move both.
 const (
 	seedRepoBindingSectionName = "freeside"
 	seedRepoBindingSubsection  = "transport"
@@ -559,14 +440,6 @@ const (
 	maxRepositoryIDBytes       = 64
 )
 
-// seedGitConfigKeys is the safe subset of publish.pristineConfigKeys that can
-// describe an ordinary daemon-authored working tree. Ward cannot import the
-// publishing lane, so these literals are duplicated deliberately and changes
-// to their shared keys must move both. core.worktree is intentionally absent:
-// FetchBase initializes .git inside its checkout and never authors that key,
-// while accepting an arbitrary path would redirect the writer's worktree.
-// user.* is likewise absent: canonicalSeedGitConfig appends the fixed worker
-// identity only after every source-provided key and value has passed this gate.
 var seedGitConfigKeys = map[string]bool{
 	"core.bare":                    true,
 	"core.filemode":                true,
@@ -591,28 +464,7 @@ var seedGitConfigKeyOrder = []string{
 	"freeside.transport.repo",
 }
 
-// canonicalizeSeedRepoBinding proves the checkout was materialized from the
-// repository the caller declared, then replaces its local config with the
-// validated daemon-authored facts and the fixed worker commit identity in one
-// canonical, comment-free form.
-//
-// Containment under SeedRoot is not enough on its own. A seed root holds
-// checkouts for every managed repository, and forks share commits, so a source
-// naming another repository whose HEAD happens to equal the declared SHA would
-// satisfy every other check here: the digest is computed from that same source,
-// so the observer would agree with it, and the writer would receive the wrong
-// repository's entire object database under a correct-looking base.
-//
-// The config is read as text rather than through git, which ward may not shell
-// out to. Anything ambiguous is refused rather than resolved: an include can
-// define a key elsewhere, a repeated key has no single answer, and even an
-// allowlisted key can hide credential bytes in its value. Full-line comments
-// and formatting are discarded when the canonical file is written, so no
-// ignored input reaches the credential-bearing writer.
 func canonicalizeSeedRepoBinding(root *os.Root, declaredRepo string, declaredRepositoryID int64) error {
-	// A linked-worktree layout can redirect local config through commondir and
-	// optionally add config.worktree. The daemon-owned checkout needs neither;
-	// refuse both before Git can choose a config other than the one below.
 	for _, path := range []string{".git/commondir", ".git/config.worktree"} {
 		if _, err := root.Lstat(filepath.FromSlash(path)); err == nil {
 			return failf(CheckWorkspaceSeeding, "seed source git config uses an alternate layout")
@@ -625,10 +477,6 @@ func canonicalizeSeedRepoBinding(root *os.Root, declaredRepo string, declaredRep
 		return failf(CheckWorkspaceSeeding, "seed source carries no readable git config to bind it to a repository")
 	}
 	defer f.Close() //nolint:errcheck // read-only handle
-	// Bounded at read time, not after: reading first and measuring second would
-	// let a corrupted source pull hundreds of megabytes into the daemon before
-	// the budget it is supposed to be held to ever applies. One byte past the
-	// cap is enough to know it is over.
 	data, err := io.ReadAll(io.LimitReader(f, maxGitConfigBytes+1))
 	if err != nil {
 		return failf(CheckWorkspaceSeeding, "seed source git config could not be read")
@@ -637,8 +485,6 @@ func canonicalizeSeedRepoBinding(root *os.Root, declaredRepo string, declaredRep
 		return failf(CheckWorkspaceSeeding, "seed source git config exceeds the readable budget")
 	}
 	text := string(data)
-	// An include can define the binding in a file this check never reads, so a
-	// config carrying one cannot be evaluated here at all.
 	if strings.Contains(strings.ToLower(text), "[include") {
 		return failf(CheckWorkspaceSeeding, "seed source git config carries an include directive")
 	}
@@ -648,10 +494,6 @@ func canonicalizeSeedRepoBinding(root *os.Root, declaredRepo string, declaredRep
 	for _, line := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 		if strings.HasPrefix(t, "[") {
-			// Git removes backslashes while parsing quoted subsection names:
-			// [freeside "trans\port"] therefore aliases "transport". The
-			// daemon-authored config needs no escaped section header at all, so
-			// refuse one rather than implementing only the latest alias.
 			if end := strings.IndexByte(t, ']'); end >= 0 && strings.Contains(t[:end+1], `\`) {
 				return failf(CheckWorkspaceSeeding, "seed source git config carries an escaped section header")
 			}
@@ -673,8 +515,6 @@ func canonicalizeSeedRepoBinding(root *os.Root, declaredRepo string, declaredRep
 		}
 		key += "." + strings.ToLower(name)
 		if !seedGitConfigKeys[key] {
-			// Never echo the rejected key or value: either can contain
-			// credential material in a corrupted checkout.
 			return failf(CheckWorkspaceSeeding, "seed source git config carries a non-daemon key")
 		}
 		if !ok {
@@ -760,9 +600,6 @@ func canonicalSeedGitConfig(values map[string]string) string {
 		b.WriteString(value)
 		b.WriteByte('\n')
 	}
-	// The worker may author disposable checkpoint history, but the fetched
-	// checkout may not choose who authored it. Inject the identity after source
-	// validation rather than admitting user.* into seedGitConfigKeys.
 	b.WriteString("[user]\n\tname = ")
 	b.WriteString(seedWorkerGitName)
 	b.WriteString("\n\temail = ")
@@ -771,9 +608,6 @@ func canonicalSeedGitConfig(values map[string]string) string {
 	return b.String()
 }
 
-// parseSeedGitConfigSection recognizes the section forms accepted from the
-// daemon-authored config. Git folds section names, preserves modern quoted
-// subsection case, and folds the deprecated dotted subsection spelling.
 func parseSeedGitConfigSection(line string) (section, subsection string, ok bool) {
 	if len(line) < 3 || line[0] != '[' {
 		return "", "", false
@@ -835,33 +669,11 @@ func rootFileSHA256(root *os.Root, rel string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// treeDigest reduces the tree to one digest over three dimensions: every
-// file's path and bytes, which files are executable, and which directories
-// exist. Directories are in scope because an empty one is invisible to a
-// content-only digest, and an injected .git/rebase-apply changes git's
-// behaviour without changing a single file.
-// Each dimension is hashed from bytewise-sorted lines and the two results are
-// hashed together, exactly as the guest assembles them, so the host and the
-// observer compute the same value from the same tree without either running
-// git.
-//
-// The executable bit is in scope because a git tree records it (100755 versus
-// 100644), so a workspace whose scripts lost it is not the approved tree even
-// with identical bytes. Verified on the reference runtime that `container
-// copy` and the seeder's `cp -a` preserve modes end to end, so including it
-// cannot make an honest seed fail.
-//
-// Ownership is deliberately out of scope: files cross the host boundary owned
-// by the host uid rather than the source's, so a uid-sensitive digest could
-// never match. Directory modes are out of scope because git does not track
-// them.
 func treeDigest(contentLines, execPaths, dirPaths []string) string {
 	return hex.EncodeToString(sha256Sum(
 		digestLines(contentLines) + "\n" + digestLines(execPaths) + "\n" + digestLines(dirPaths) + "\n"))
 }
 
-// digestLines hashes bytewise-sorted lines, each newline-terminated: the shape
-// `... | sort | sha256sum` produces in the guest.
 func digestLines(lines []string) string {
 	sort.Strings(lines)
 	h := sha256.New()
@@ -877,45 +689,18 @@ func sha256Sum(s string) []byte {
 	return sum[:]
 }
 
-// seedWorkspace puts the declared base into the workspace volume before
-// anything else attaches it. A blank seed is a no-op.
-//
-// The shape is forced by the reference runtime, not chosen: Apple container
-// 1.1.0 refuses to copy into a container that is not running, and silently
-// discards a copy whose destination lies inside a mounted volume. So the gate
-// starts a pinned seeder holding the workspace read-write, copies the checkout
-// into the seeder's own root filesystem, and lets the seeder's fixed command
-// move the tree onto the mount. The staged copy and the completion sentinel are
-// two separate copies because a directory copy is not atomic.
-//
-// Nothing here is trusted afterwards. The copy's exit status, the seeder's exit
-// status, and the fact that the seeder stopped are all statements about the
-// seeding attempt, not about the volume; the observer reads the volume.
-//
-// The seeder is proven absent before returning, so its read-write attachment is
-// provably released before the writer's own attach.
 func (b runtimeOps) seedWorkspace(
 	ctx context.Context, hs HandoffSpec, names handoffNames, st *runState, hooks runtimeSeedHooks,
 ) error {
 	if hs.Seed.Mode != SeedBaseCheckout {
 		return nil
 	}
-	// Everything below stages the private snapshot, never the caller's mutable
-	// path. The source was opened through SeedRoot's descriptor and every byte
-	// was copied through that anchored handle before this runtime boundary.
 	snapshot, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-seed-")
 	if err != nil {
 		return failw(CheckWorkspaceSeeding, err, "create seed snapshot directory: %v", err)
 	}
 	st.seedSnapshotDir = snapshot
 	seedCfg := b.cfg.seedConfig()
-	// A seed the volume can't hold fails inside the seeder, whose exit status
-	// the gate ignores, so the observer would report only a categorical proof
-	// mismatch over a partial tree. Holding the byte budget to the volume
-	// refuses such a seed here, by name, before any container starts. File
-	// bytes are a lower bound on what the volume needs, so this never refuses
-	// a seed that fits; one within the bound that still overflows is left to
-	// the observer, as before.
 	volumeBound := false
 	if volumeBytes := hs.WorkspaceSizeMB << 20; volumeBytes < seedCfg.MaxSeedBytes {
 		seedCfg.MaxSeedBytes = volumeBytes
@@ -933,24 +718,15 @@ func (b runtimeOps) seedWorkspace(
 		}
 		return err
 	}
-	// Git may honor command-bearing repository configuration while computing
-	// status. stageSeedSource directly validated and replaced that config in
-	// this private snapshot, so the diagnostic never invokes Git against the
-	// caller-controlled checkout.
 	if err := b.cfg.checkWorkspace(ctx, snapshot, b.cfg.MaxSeedEntries); err != nil {
 		return err
 	}
 	source := snapshot
-	// The observer recomputes this over the volume, so the attestation covers
-	// the tree that landed and not merely the HEAD pointer that came with it.
 	st.seedTreeDigest = digest
 	readyDir, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-ready-")
 	if err != nil {
 		return failw(CheckWorkspaceSeeding, err, "create seed sentinel directory: %v", err)
 	}
-	// The sentinel directory is the gate's own, made fresh under the host temp
-	// root, so it needs no containment check; it carries one file the gate
-	// wrote.
 	defer os.RemoveAll(readyDir) //nolint:errcheck // best-effort cleanup of a host scratch dir holding no run output
 	if err := os.WriteFile(filepath.Join(readyDir, seedReadyFile), []byte("ready\n"), 0o600); err != nil {
 		return failw(CheckWorkspaceSeeding, err, "write seed sentinel: %v", err)
@@ -960,8 +736,6 @@ func (b runtimeOps) seedWorkspace(
 	if hooks.seederCommand != nil {
 		spec.Command = hooks.seederCommand(seedCfg)
 	}
-	// Each copy is bounded on its own so a wedged transfer cannot consume the
-	// whole handoff budget while the seeder holds the workspace read-write.
 	copyIntoSeeder := b.copyIntoSeeder
 	if hooks.copyIntoSeeder != nil {
 		copyIntoSeeder = hooks.copyIntoSeeder
@@ -978,25 +752,11 @@ func (b runtimeOps) seedWorkspace(
 			if err := copyIntoSeeder(ctx, names.Seeder, source, b.cfg.SeedStageDir); err != nil {
 				return err
 			}
-			// Ordering signal, sent only after the staged tree is complete.
 			return copyIntoSeeder(ctx, names.Seeder, readyDir, b.cfg.SeedReadyDir)
 		},
 	})
 }
 
-// observeSeededBase reads the base the workspace actually holds and checks it
-// against the one the caller declared, returning the observed value.
-//
-// This is the whole point of the unit. Everything before it is an attempt; this
-// is the evidence. The observation is taken by a different VM than the one that
-// wrote the workspace, after that VM was proven absent, through a read-only
-// mount, and it reaches the host as bytes in the observer's own exported root
-// filesystem rather than as anything the runtime says. A blank seed has no
-// declared base and is not observed.
-//
-// The observer runs before the writer, because the base is a pre-writer fact:
-// once the agent runs it may legitimately move HEAD, and an observation taken
-// afterwards would attest the agent's work rather than the base it started from.
 func (b runtimeOps) observeSeededBase(
 	ctx context.Context, hs HandoffSpec, names handoffNames, st *runState, hooks runtimeSeedHooks,
 ) (string, error) {
@@ -1026,20 +786,12 @@ func (b runtimeOps) observeSeededBase(
 		return "", err
 	}
 
-	// The comparison runs only after the observer is proven absent, so a
-	// mismatch leaves nothing of this role for teardown.
 	if observed != hs.Seed.Base.BaseSHA {
-		// Categorical: the observed value comes from an archive nothing has
-		// scanned, so neither side of the comparison is echoed.
 		return "", failf(CheckObservedBaseIdentity, "workspace holds a different base than the one declared")
 	}
 	return observed, nil
 }
 
-// readBaseProof collects the observer's proof out of its stopped root
-// filesystem and validates it. The archive is streamed under the same byte cap
-// as the export path and removed as soon as the proof is read: it is evidence
-// for this decision, never output.
 func (b runtimeOps) readBaseProof(ctx context.Context, runID, id string, st *runState) (string, error) {
 	dir, err := os.MkdirTemp("", "freeside-handoff-"+runID+"-base-")
 	if err != nil {
@@ -1047,7 +799,7 @@ func (b runtimeOps) readBaseProof(ctx context.Context, runID, id string, st *run
 	}
 	st.baseArchiveDir = dir
 	defer func() {
-		_ = os.RemoveAll(dir) // best-effort; the deferred teardown removes it again
+		_ = os.RemoveAll(dir)
 		st.baseArchiveDir = ""
 	}()
 	tarPath := filepath.Join(dir, "observer.tar")
@@ -1069,17 +821,12 @@ func (b runtimeOps) readBaseProof(ctx context.Context, runID, id string, st *run
 	return verifyBaseProof(data, st.ownershipLabel.Value, st.seedTreeDigest, nil)
 }
 
-// maxBaseProofBytes bounds the proof read into the daemon's heap. The honest
-// proof is four short lines; this sits far above that and far below anything
-// that could pressure the host.
 const maxBaseProofBytes = 4 << 10
 
 func (b runtimeOps) copyIntoSeeder(ctx context.Context, id, hostDir, targetDir string) error {
 	ctx, cancel := context.WithTimeout(ctx, b.cfg.SeedTimeout)
 	defer cancel()
 	if err := b.rt.CopyIntoContainer(ctx, id, hostDir, targetDir); err != nil {
-		// The reason names the destination, which is gate-generated
-		// configuration, and never the host source path.
 		return failw(CheckWorkspaceSeeding, err, "copy into seeder at %s: %v", targetDir, err)
 	}
 	return nil

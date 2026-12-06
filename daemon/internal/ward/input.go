@@ -18,46 +18,27 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Operator input files reach the writer read-only, outside the workspace, at
-// InputFilesTarget/<name>. They are operator input, never evidence (plan
-// §5.15): nothing here reads them back or exports them.
 const (
-	InputFilesTarget  = "/var/lib/freeside/inputs"
-	inputVolumeTarget = "/inputs-volume"
-	inputStageDir     = "/inputs-input"
-	inputReadyDir     = "/inputs-ready"
-	inputArchiveName  = "inputs.tar"
-	// inputEntryOverheadBytes covers one file's block rounding and its share
-	// of directory and inode space on the input volume.
+	InputFilesTarget              = "/var/lib/freeside/inputs"
+	inputVolumeTarget             = "/inputs-volume"
+	inputStageDir                 = "/inputs-input"
+	inputReadyDir                 = "/inputs-ready"
+	inputArchiveName              = "inputs.tar"
 	inputEntryOverheadBytes int64 = 8 << 10
 )
 
-// ErrInputBlobMismatch reports stored input bytes that differ from the
-// admitted digest or size, so staging stops before any seeder runs.
 var ErrInputBlobMismatch = errors.New("ward input bytes do not match the admitted manifest")
 
-// InputFile is one operator file the writer reads at
-// InputFilesTarget/<Name>: its admitted relative name, content address, and
-// byte size. The media type stays with the stage: ward copies bytes and never
-// interprets them.
 type InputFile struct {
 	Name      domain.TaskAttachmentName
 	Digest    domain.Digest
 	SizeBytes int64
 }
 
-// InputBlobSource opens an input's stored bytes by digest (production: the
-// daemon's attachment blob store). Ward verifies what it reads against the
-// manifest, so the source is trusted for availability, not for content.
 type InputBlobSource interface {
 	OpenContext(ctx context.Context, digest domain.Digest) (io.ReadCloser, error)
 }
 
-// validateInputFiles holds a manifest to the task-attachment list rules: each
-// name valid, at most domain.MaxTaskAttachments files and
-// domain.MaxTaskAttachmentsTotalBytes in total, and names that coexist on a
-// case-sensitive filesystem. Ward has no media type, so every entry is checked
-// against the larger per-file limit; the stage already held images to theirs.
 func validateInputFiles(files []InputFile) error {
 	list := make([]domain.TaskAttachment, len(files))
 	for i, f := range files {
@@ -73,8 +54,6 @@ func validateInputFiles(files []InputFile) error {
 	return nil
 }
 
-// inputDirectories returns every directory the names imply, each once, in
-// first-use order.
 func inputDirectories(files []InputFile) []string {
 	seen := map[string]bool{}
 	var dirs []string
@@ -90,11 +69,6 @@ func inputDirectories(files []InputFile) []string {
 	return dirs
 }
 
-// inputListingDigest is the digest the input observer must report: SHA-256
-// over the byte-sorted lines it prints, newline-terminated. A directory is
-// "d <path>" and a file "f <sha256 hex> <path>", each path as find prints it
-// from the volume root ("." or "./<name>"). Names hold no control character,
-// so a line cannot be forged by another name.
 func inputListingDigest(files []InputFile) string {
 	lines := []string{"d ."}
 	for _, dir := range inputDirectories(files) {
@@ -108,8 +82,6 @@ func inputListingDigest(files []InputFile) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// inputVolumeSizeMB leaves room for the bytes, per-file overhead, and the
-// filesystem's own metadata and journal.
 func inputVolumeSizeMB(files []InputFile) int64 {
 	var total int64
 	for _, f := range files {
@@ -118,9 +90,6 @@ func inputVolumeSizeMB(files []InputFile) int64 {
 	return 16 + (total*5/4+(1<<20)-1)>>20
 }
 
-// prepareInputs copies the manifest's files onto an owned volume and proves
-// every file's bytes and path, and every entry's type, owner, and mode, before
-// the writer can exist.
 func (b *Backend) prepareInputs(ctx context.Context, hs HandoffSpec, names handoffNames, st *runState) error {
 	files := hs.Agent.Inputs
 	if len(files) == 0 {
@@ -144,10 +113,6 @@ func (b *Backend) prepareInputs(ctx context.Context, hs HandoffSpec, names hando
 	}, st)
 }
 
-// writeInputArchive streams each blob into one tar archive, hashing as it
-// goes. Names live only inside the archive, never as host paths, so the
-// host's case-insensitive filesystem cannot merge "A.png" and "a.png". The
-// GNU format carries long and non-ASCII names byte for byte.
 func writeInputArchive(ctx context.Context, path string, files []InputFile, blobs InputBlobSource) (err error) {
 	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // gate-owned temp path
 	if err != nil {
@@ -175,8 +140,6 @@ func writeInputArchive(ctx context.Context, path string, files []InputFile, blob
 	return tw.Close()
 }
 
-// copyInputBlob writes exactly f.SizeBytes bytes of f's blob and fails closed
-// when the blob is shorter, longer, or hashes to another digest.
 func copyInputBlob(ctx context.Context, w io.Writer, f InputFile, blobs InputBlobSource) (err error) {
 	body, err := blobs.OpenContext(ctx, f.Digest)
 	if err != nil {
@@ -201,9 +164,6 @@ func copyInputBlob(ctx context.Context, w io.Writer, f InputFile, blobs InputBlo
 	return nil
 }
 
-// inputVolumeRoles names one input volume and the seeder and observer that
-// fill and prove it, so the writer handoff and the review lifecycle run the
-// same scripts and check the same proof.
 type inputVolumeRoles struct {
 	runID, volume, seeder, observer, image string
 	size                                   ContainerSize
@@ -216,10 +176,6 @@ func handoffInputRoles(cfg Config, hs HandoffSpec, names handoffNames) inputVolu
 	}
 }
 
-// buildInputSeederSpec extracts the staged archive onto the fresh volume and
-// leaves everything root-owned: directories 0755 and files 0444, readable but
-// not writable by the agent's user. The observer, not this script's exit
-// status, decides whether the result is accepted.
 func buildInputSeederSpec(cfg Config, roles inputVolumeRoles, ownership Label) ContainerSpec {
 	root := shellQuote(inputVolumeTarget)
 	script := stateSeederScript(inputVolumeTarget, stateManifestEmpty) + "; n=0; while [ ! -f " + shellQuote(inputReadyDir+"/"+seedReadyFile) +
@@ -236,10 +192,6 @@ func buildInputSeederSpec(cfg Config, roles inputVolumeRoles, ownership Label) C
 	}
 }
 
-// inputObserverEntryScript prints one listing line per path argument: a
-// root-owned 0755 directory, a root-owned 0444 regular file with its hash, or
-// an "x" line no manifest produces for anything else (a link, a special
-// file, another owner or mode). A failed hash prints nothing for its file.
 const inputObserverEntryScript = `for p do case "$(stat -c "%F:%a:%u:%g" "$p")" in ` +
 	`"directory:755:0:0") printf "d %s\n" "$p";; ` +
 	`"regular file:444:0:0"|"regular empty file:444:0:0") h=$(sha256sum < "$p") && printf "f %s %s\n" "${h%% *}" "$p";; ` +

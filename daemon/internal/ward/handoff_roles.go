@@ -7,8 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
-// handoffRoleKind is the runtime class of a handoff role's object. The zero
-// value is invalid by design.
 type handoffRoleKind string
 
 const (
@@ -17,7 +15,6 @@ const (
 	handoffNetwork   handoffRoleKind = "network"
 )
 
-// AllHandoffRoleKinds is the single registration point for handoffRoleKind.
 var AllHandoffRoleKinds = []handoffRoleKind{handoffContainer, handoffVolume, handoffNetwork}
 
 func (k handoffRoleKind) valid() bool {
@@ -29,27 +26,16 @@ func (k handoffRoleKind) valid() bool {
 	}
 }
 
-// handoffFeature is the spec feature whose presence makes a handoff create
-// a role's object. The zero value is invalid by design.
 type handoffFeature string
 
 const (
-	// featureAlways roles exist in every handoff, the conformance suite's
-	// synthetic handoffs included.
-	featureAlways handoffFeature = "always"
-	// featureAuthStoreLease roles exist when the spec leases a writable
-	// credential store (HandoffSpec.AuthStoreLease).
+	featureAlways         handoffFeature = "always"
 	featureAuthStoreLease handoffFeature = "auth_store_lease"
-	// featureClaudeClean roles exist for the Claude clean launch state.
-	featureClaudeClean handoffFeature = "claude_clean_launch_state"
-	// featurePromptFile roles exist when the prompt rides as a file.
-	featurePromptFile handoffFeature = "prompt_file"
-	// featureOperatorInputs roles exist when the spec carries operator
-	// input files.
+	featureClaudeClean    handoffFeature = "claude_clean_launch_state"
+	featurePromptFile     handoffFeature = "prompt_file"
 	featureOperatorInputs handoffFeature = "operator_inputs"
 )
 
-// AllHandoffFeatures is the single registration point for handoffFeature.
 var AllHandoffFeatures = []handoffFeature{
 	featureAlways, featureAuthStoreLease, featureClaudeClean, featurePromptFile, featureOperatorInputs,
 }
@@ -63,7 +49,6 @@ func (f handoffFeature) valid() bool {
 	}
 }
 
-// enabledBy reports whether hs makes the handoff create this feature's roles.
 func (f handoffFeature) enabledBy(hs HandoffSpec) bool {
 	switch f {
 	case featureAlways:
@@ -80,36 +65,15 @@ func (f handoffFeature) enabledBy(hs HandoffSpec) bool {
 	return false
 }
 
-// handoffRole is one row of handoffRoles: a deterministic runtime object one
-// handoff run may create.
 type handoffRole struct {
-	// role is the wardname suffix that names the object.
-	role    string
-	kind    handoffRoleKind
-	feature handoffFeature
-	// recoveryReap is the role's 1-based place in recovery's adoption reap
-	// order, or 0 when adoption does not reap it.
+	role         string
+	kind         handoffRoleKind
+	feature      handoffFeature
 	recoveryReap int
 	name         func(*handoffNames) *string
 	claim        func(*runState) *objectClaim
 }
 
-// handoffRoles is the one list of handoff roles: namesFor, the runtime
-// namespace functions, teardown, and recovery all read it, so a role added
-// here is named, bound, reaped, and recovered together.
-//
-// Row order is teardown's reap order: containers (prompt and inputs helpers
-// first, the exporter last), then volumes, then the network.
-//
-// recoveryReap is a second order, recovery's adoption reap over the
-// containers a dead process may have left standing. The exporter, the
-// post-writer credential observer, and the writer observer come first: their
-// pre-execution inspections died with the process, so they are reaped and
-// rerun, never trusted. The pre-writer roles follow, and the pre-writer
-// credential observer comes last. The agent has no place: adoption proves it
-// absent instead of reaping it. Each reap is independent and the
-// token-stray check runs only after all of them, so this order is kept as
-// recovery has always run it, not because a different order is unsafe.
 var handoffRoles = []handoffRole{
 	{
 		role: wardname.PromptSeed, kind: handoffContainer, feature: featurePromptFile, recoveryReap: 12,
@@ -238,21 +202,16 @@ var handoffRoles = []handoffRole{
 	},
 }
 
-// handoffRolesOfKind returns the rows of one kind in teardown order.
 func handoffRolesOfKind(kind handoffRoleKind) []handoffRole {
 	return slices.DeleteFunc(slices.Clone(handoffRoles), func(r handoffRole) bool { return r.kind != kind })
 }
 
-// handoffRecoveryReapOrder returns the rows recovery's adoption reaps, in
-// recoveryReap order.
 func handoffRecoveryReapOrder() []handoffRole {
 	rows := slices.DeleteFunc(slices.Clone(handoffRoles), func(r handoffRole) bool { return r.recoveryReap == 0 })
 	slices.SortFunc(rows, func(a, b handoffRole) int { return cmp.Compare(a.recoveryReap, b.recoveryReap) })
 	return rows
 }
 
-// appendRuntimeNames appends each row's name for runID to its class in
-// resources.
 func appendRuntimeNames(resources RuntimeResourceNames, names handoffNames, rows []handoffRole) RuntimeResourceNames {
 	for _, r := range rows {
 		name := *r.name(&names)

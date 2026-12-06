@@ -29,13 +29,6 @@ var errInstructionBudget = errors.New(
 	"repository instructions exceed the bundle byte limit",
 )
 
-// errInstructionImportUnresolved marks an @import whose target simply is not
-// a readable file in the snapshot. That is the ordinary-markdown case, not an
-// attack: a decorator, a handle, a CSS at-rule, or a retina suffix anywhere in
-// a managed repository's CLAUDE.md begins a line with "@" and names nothing.
-// Such a line keeps its literal text. A target that exists but reaches outside
-// the snapshot, through git metadata, through a symbolic link, or into a
-// cycle, stays fatal: those are shapes prose does not produce by accident.
 var errInstructionImportUnresolved = errors.New(
 	"repository instruction import names no readable snapshot file",
 )
@@ -45,12 +38,6 @@ type repositoryInstruction struct {
 	body         []byte
 }
 
-// composeClaudeInstructions turns the admitted host file and every
-// path-scoped CLAUDE.md in ward's immutable exact-base snapshot into the one
-// explicit safe-mode bundle the writer receives. The workspace is never read:
-// it is a future writer surface, while seedSnapshotDir is the private tree
-// stageSeedSource already copied, bounded, and hashed before a separate VM
-// proved the workspace byte-for-byte identical.
 func composeClaudeInstructions(
 	hs HandoffSpec,
 	st *runState,
@@ -72,12 +59,6 @@ func composeClaudeInstructions(
 	var repositoryBytes int64
 	err = walkRoot(snapshotRoot, func(rel string, entry fs.DirEntry) (bool, error) {
 		if entry.IsDir() {
-			// Git metadata is skipped at any depth, not only at the
-			// repository root. A vendored checkout or a committed fixture can
-			// hold a nested .git, expansion refuses any path with a .git
-			// component outright, and that refusal is fatal, so walking into
-			// one would make composition (and therefore every run on that
-			// repository) fail on ordinary repository content.
 			if entry.Name() == ".git" {
 				return false, nil
 			}
@@ -174,17 +155,6 @@ func composeClaudeInstructions(
 	}, nil
 }
 
-// writeClaudeInstructionLiteral wraps one trusted-base instruction body in a
-// backtick fence one longer than the longest backtick run the body contains
-// (minimum three), so no unclosed or maximal Markdown construct inside an
-// earlier CLAUDE.md can syntactically capture the later path scopes or the
-// operator-host block that follow it in the bundle. The source and manifest
-// digests are still taken over the raw body, upstream of this framing.
-//
-// It is a deliberate mirror of exec.writeReviewInstructionLiteral (#949): that
-// helper is unexported and this unit does not touch the review file (#946
-// Non-goal), so the primitive is duplicated rather than shared. A later
-// rule-of-three refactor may promote one audited copy across exec and ward.
 func writeClaudeInstructionLiteral(bundle *bytes.Buffer, body []byte) {
 	fenceLength := 3
 	longestRun := 0
@@ -212,14 +182,6 @@ func writeClaudeInstructionLiteral(bundle *bytes.Buffer, body []byte) {
 	bundle.WriteByte('\n')
 }
 
-// expandRepositoryInstruction resolves standalone Claude @imports from the
-// same private exact-base snapshot and inlines their bytes into the importing
-// CLAUDE.md scope. The aggregate remaining budget flows through recursive
-// reads, so rejected repositories never accumulate an unbounded source set in
-// memory before the final bundle-size check. An import naming nothing
-// readable in the snapshot keeps its line verbatim, because ordinary markdown
-// starts lines with "@"; every hostile shape (escape, git metadata, symbolic
-// link, cycle) still fails the whole composition closed.
 func expandRepositoryInstruction(
 	root *os.Root, rel string, remaining int64, stack map[string]bool,
 ) ([]byte, error) {
@@ -300,9 +262,6 @@ func expandRepositoryInstruction(
 			stack,
 		)
 		if errors.Is(err, errInstructionImportUnresolved) {
-			// Ordinary prose that merely starts with "@". Keep the line
-			// exactly as the repository wrote it rather than refusing to
-			// compose, which would make the run unstartable.
 			expanded.Write(line)
 			continue
 		}
@@ -328,12 +287,6 @@ func standaloneInstructionImport(line []byte) (string, bool) {
 	return strings.TrimSpace(trimmed[1:]), true
 }
 
-// seedVendorInstructions writes the exact explicit bundle into the run-owned
-// instruction volume. State-free synthetic callers retain the legacy admitted
-// host-only shape; a production Claude launch must use the deterministic
-// host-plus-trusted-base composition above. The seeder is pinned,
-// credential-free, and network-free; an independent read-only observer below
-// proves what actually landed.
 func (b *Backend) seedVendorInstructions(
 	ctx context.Context, hs HandoffSpec, names handoffNames, st *runState,
 ) error {
@@ -411,10 +364,6 @@ func (b *Backend) copyInstructionInput(
 	return nil
 }
 
-// observeVendorInstructions proves the seeder's result from a different VM
-// through a read-only mount. It checks both content identity and topology:
-// present means exactly CLAUDE.md and no neighbor; absent means an empty
-// overlay, which masks any image-baked user instruction directory.
 func (b *Backend) observeVendorInstructions(
 	ctx context.Context, hs HandoffSpec, names handoffNames, st *runState,
 ) error {
@@ -430,8 +379,6 @@ func (b *Backend) observeVendorInstructions(
 		readProof: func(ctx context.Context) ([]byte, error) {
 			return b.readInstructionProof(ctx, hs.RunID, names.InstructionObserver, st)
 		},
-		// The journal write stays ahead of the delete, as the proof that
-		// earns it is read from the stopped observer.
 		checkProof: func(proof []byte) error {
 			if err := verifyInstructionProof(
 				proof, st.ownershipLabel.Value, expectedInstructions(hs, st),
@@ -459,8 +406,6 @@ func expectedInstructions(hs HandoffSpec, st *runState) VendorInstructions {
 	if st.preparedInstructions == nil {
 		return hs.Agent.VendorInstructions
 	}
-	// BundleDigest is computed from a sha256 sum while preparing the bundle, so
-	// the inverse cannot fail here without an internal invariant violation.
 	digest, _ := contentaddr.FromHex(st.preparedInstructions.BundleDigest)
 	return VendorInstructions{
 		Vendor:   hs.Agent.VendorInstructions.Vendor,

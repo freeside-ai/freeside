@@ -8,9 +8,6 @@ import (
 	"sort"
 )
 
-// walkRoot visits raw relative names beneath root without io/fs path
-// validation or absolute-path reconstruction. descend controls directory
-// recursion; the root itself is reported as ".".
 func walkRoot(root *os.Root, visit func(string, fs.DirEntry) (bool, error)) error {
 	rootInfo, err := root.Stat(".")
 	if err != nil {

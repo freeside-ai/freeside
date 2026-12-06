@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	// MaxPromptFileBytes bounds the new transport independently of shell argv.
 	MaxPromptFileBytes = 1 << 20
 	PromptFileTarget   = "/var/lib/freeside/prompt"
 	PromptFilePath     = PromptFileTarget + "/prompt.txt"
@@ -25,8 +24,6 @@ const (
 	promptReadyDir     = "/prompt-ready"
 )
 
-// PromptFile is immutable user input, never a vendor instruction bundle.
-// Ward observes these exact bytes before the writer can consume them on stdin.
 type PromptFile struct {
 	Digest domain.Digest
 	Body   []byte
@@ -55,8 +52,6 @@ func (p *PromptFile) Validate() error {
 	return nil
 }
 
-// preparePrompt binds the prompt bytes to an owned read-only volume through
-// the staged-volume handshake before the writer can consume them on stdin.
 func (b *Backend) preparePrompt(ctx context.Context, hs HandoffSpec, names handoffNames, st *runState) error {
 	if hs.Agent.PromptFile == nil {
 		return nil
@@ -95,8 +90,6 @@ func buildPromptSeederSpec(cfg Config, hs HandoffSpec, names handoffNames, owner
 
 func buildPromptObserverSpec(cfg Config, hs HandoffSpec, names handoffNames, ownership Label) ContainerSpec {
 	root, file := shellQuote(promptVolumeTarget), shellQuote(promptVolumeTarget+"/prompt.txt")
-	// Prove a single regular file, its root-owned modes and actual byte hash.
-	// A failed check emits no accepted proof, including failed sha256sum.
 	script := "set -eu; LC_ALL=C; export LC_ALL; [ -f " + file + " ] && [ ! -L " + file + " ]; " +
 		"[ \"$(find " + root + " -mindepth 1 -maxdepth 1 -exec sh -c 'printf x' \\;)\" = x ]; " +
 		"[ \"$(stat -c '%a:%u:%g' " + root + ")\" = '755:0:0' ]; " +

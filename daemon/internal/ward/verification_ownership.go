@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// VerificationOwnership retains task-bound launch ownership before the CLI
-// starts. A command interrupted by a daemon crash remains uncertain even if
-// no container is visible: its old CLI could still be creating that container.
-// Cleanup may remove proven owned containers, but cannot erase that uncertainty.
 type VerificationOwnership struct {
 	root    string
 	runtime Runtime
@@ -62,8 +58,6 @@ func verificationRunKey(id domain.RunID) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Bind attaches immutable workflow coordinates without changing verify.Room.
-// The factory must run under the engine's registered task-work context.
 func (o *VerificationOwnership) Bind(room *ProjectImageRoom, task domain.TaskID, run domain.RunID, invocation domain.InvocationID) error {
 	if room == nil || task == "" || run == "" || invocation == "" {
 		return domain.ErrEmptyID
@@ -83,8 +77,6 @@ func (o *VerificationOwnership) begin(ctx context.Context, binding verificationO
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", nil, err
 	}
-	// The run directory holds the call's cidfile, so it must be private even
-	// when it predates this call.
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return nil, "", nil, errors.Join(err, errors.New("verification run directory must be a private directory"))
 	}
@@ -96,8 +88,6 @@ func (o *VerificationOwnership) begin(ctx context.Context, binding verificationO
 	binding.Owner = owner
 	name := verificationRunKey(domain.RunID(owner.Value))
 	cidPath := filepath.Join(dir, name+".cid")
-	// Refused before the record is written, so a refused call leaves no
-	// record, live entry, or container.
 	if err := refuseExistingCIDFile(cidPath); err != nil {
 		return nil, "", nil, err
 	}
@@ -128,9 +118,6 @@ func writeVerificationOwner(path string, record verificationOwner) error {
 	return atomicfile.WriteFile(path, body, 0o600)
 }
 
-// StopRun fences future room launches, joins live calls, and retries exact
-// owned cleanup from private records. Missing records are not a legacy-runtime
-// absence proof; the caller must establish that this inventory covers the run.
 func (o *VerificationOwnership) StopRun(ctx context.Context, task domain.TaskID, run domain.RunID) error {
 	dir := filepath.Join(o.root, verificationRunKey(run))
 	o.mu.Lock()
@@ -164,38 +151,14 @@ func (o *VerificationOwnership) StopRun(ctx context.Context, task domain.TaskID,
 	return o.proveRecordsAbsent(ctx, dir, names, task, run, "", true)
 }
 
-// ErrVerificationCommandUnjoined marks a proof that failed because a
-// recorded command has no quiescence proof: a daemon crash, or a runner that
-// could not prove its process group gone, interrupted the call before it
-// joined. The engine reads it to tell the operator which release applies.
 var ErrVerificationCommandUnjoined = errors.New("host command has no quiescence proof")
 
-// ProveInvocationAbsent retries owned cleanup for every recorded container
-// call of one invocation, across all of its rooms and passes, and proves each
-// such container absent and each such command joined. It re-checks the
-// private ownership records, never the caller's view of which rooms ran, so a
-// container an earlier pass left behind still blocks the proof. Unlike
-// StopRun it writes no stopped fence and cancels nothing: a later room of the
-// run still launches. A live call of the invocation is refused rather than
-// reaped, and a record it cannot read or check fails the proof whatever
-// invocation it names, since it may be this one's. A run with no records for
-// the invocation has nothing left to prove. Every failure to prove is marked
-// ErrVerificationAbsenceUnproven, and an unjoined command's also
-// ErrVerificationCommandUnjoined.
 func (o *VerificationOwnership) ProveInvocationAbsent(
 	ctx context.Context, task domain.TaskID, run domain.RunID, invocation domain.InvocationID,
 ) error {
 	return o.proveInvocationAbsent(ctx, task, run, invocation, true)
 }
 
-// ProveInvocationContainersAbsent is ProveInvocationAbsent without the
-// quiescence condition: a record whose command never joined passes once its
-// containers are proved absent. It still refuses a live call, retries owned
-// cleanup, and fails on a record it cannot read. Only the operator-confirmed
-// release (freesided release-verification-memory -command-gone) calls it:
-// the operator has confirmed the old CLI is gone, which is the one fact the
-// daemon cannot prove for a call a crash interrupted. Every automatic release
-// keeps ProveInvocationAbsent's strict rule.
 func (o *VerificationOwnership) ProveInvocationContainersAbsent(
 	ctx context.Context, task domain.TaskID, run domain.RunID, invocation domain.InvocationID,
 ) error {
@@ -214,8 +177,6 @@ func (o *VerificationOwnership) proveInvocationAbsent(
 		return errors.Join(ErrVerificationAbsenceUnproven, err)
 	}
 	proof := o.proveRecordsAbsent(ctx, dir, names, task, run, invocation, requireJoined)
-	// A call of the invocation that began while the proof ran is one the
-	// snapshot missed.
 	after, err := o.quiescentRecordNames(dir, invocation)
 	for _, name := range after {
 		if err != nil {
@@ -235,9 +196,6 @@ func (o *VerificationOwnership) proveInvocationAbsent(
 	return nil
 }
 
-// quiescentRecordNames snapshots the run's records under the lock begin
-// writes them under, refusing while a call of the invocation is live: its
-// container is still running, and owned cleanup would delete it.
 func (o *VerificationOwnership) quiescentRecordNames(dir string, invocation domain.InvocationID) ([]string, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -267,11 +225,6 @@ func verificationRecordNames(dir string) ([]string, error) {
 	return names, nil
 }
 
-// proveRecordsAbsent retries exact owned cleanup for each named record and
-// proves its containers absent and, when requireJoined, its command joined.
-// An empty invocation selects every record; otherwise a consistent record of
-// another invocation is skipped, while an inconsistent one still fails the
-// proof.
 func (o *VerificationOwnership) proveRecordsAbsent(
 	ctx context.Context, dir string, names []string,
 	task domain.TaskID, run domain.RunID, invocation domain.InvocationID, requireJoined bool,
@@ -296,8 +249,6 @@ func (o *VerificationOwnership) proveRecordsAbsent(
 			room.cleanupOwnedContainers(ctx, id, record.Owner),
 			room.verifyOwnedContainersAbsent(ctx, id, record.Owner))
 		if cleanup != nil {
-			// Name what the operator has to remove: the container the call
-			// recorded, or its owner label when a crash came before the record.
 			if id != "" {
 				cleanup = fmt.Errorf("verification %s container %s: %w", record.InvocationID, id, cleanup)
 			} else {
@@ -313,8 +264,6 @@ func (o *VerificationOwnership) proveRecordsAbsent(
 	return pending
 }
 
-// readVerificationRecord reads one record of the run's directory and checks
-// it names this task and run and the owner label its file name binds.
 func readVerificationRecord(dir, name string, task domain.TaskID, run domain.RunID) (verificationOwner, error) {
 	body, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- directory entry beneath the hashed run's private ownership directory.
 	var record verificationOwner

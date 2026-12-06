@@ -5,9 +5,6 @@ import (
 	"time"
 )
 
-// runtimeOps owns the runtime-and-configuration primitives shared by the
-// handoff gate and the Codex review lifecycle. Domain-specific state remains
-// on those two owners and is passed in only where a primitive needs it.
 type runtimeOps struct {
 	rt  Runtime
 	cfg runtimeOpsConfig
@@ -111,9 +108,6 @@ type runtimeSeedHooks struct {
 	seederCommand  func(Config) []string
 }
 
-// Backend delegates the shared primitives through runtimeOps so its existing
-// handoff surface and method count remain stable while the implementation is
-// reusable by the review lifecycle.
 func (b *Backend) materializeRootFS(ctx context.Context, id, tarPath string, c Check) error {
 	return b.runtimeOps.materializeRootFS(ctx, id, tarPath, c)
 }

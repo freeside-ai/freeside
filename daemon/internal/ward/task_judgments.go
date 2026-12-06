@@ -22,9 +22,6 @@ type (
 	}
 )
 
-// WithTaskOwner binds advisory calls to the same task as their engine work.
-// It carries coordinates, never authorization; the engine checks the durable
-// fence before registration and cancels this context when Stop commits.
 func WithTaskOwner(ctx context.Context, task domain.TaskID, run domain.RunID) context.Context {
 	return context.WithValue(ctx, taskOwnerKey{}, taskOwner{Task: task, Run: run})
 }
@@ -36,21 +33,12 @@ type taskJudgmentRecord struct {
 	Quiescent bool      `json:"quiescent"`
 }
 
-// TaskJudgments sits below inference.Client, whose timeout may return while
-// Driver.Complete still runs. Each actual provider entry is journaled first.
-// Drivers without a concrete quiescence adapter still receive cancellation,
-// but their return alone cannot confirm native descendants are absent.
 type TaskJudgments struct {
 	root   string
 	driver inference.Driver
 	mu     sync.Mutex
 }
 
-// NewTaskJudgments opens the ownership journal under root. A nil driver is
-// judgments switched off: the journal makes no call and refuses one, but a
-// task stop still confirms a run against the records an earlier process with
-// judgments on left under root, because those records outlive the process
-// that wrote them (#1945).
 func NewTaskJudgments(root string, driver inference.Driver) (*TaskJudgments, error) {
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("task judgments need an absolute ownership directory")

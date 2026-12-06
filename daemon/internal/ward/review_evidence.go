@@ -9,15 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// DecodeRetainedCodexReview authenticates the opaque journal at the read-only
-// client boundary, for whichever provider ran the round. It re-checks the
-// outcome's completion evidence under the provider the invocation's journal
-// binding names (retainedReviewProvider), never one the outcome row chooses,
-// and holds a returned admission against the persisted request.
-// journalBindingBody and journalBindingDigest are the invocation's journal
-// binding row; an empty body means the round has none, which only a failure
-// fence that carries no collection evidence and no result may lack. This does
-// not authorize execution, cleanup, readiness, or publication.
 func DecodeRetainedCodexReview(binding domain.ReviewRequestRecord, requestBody []byte, requestDigest, state string, body []byte, bodyDigest string, journalBindingBody []byte, journalBindingDigest string) (CodexReviewSourceOutcome, error) {
 	var outcome CodexReviewSourceOutcome
 	if state != "ready" && state != "collected" {
@@ -63,15 +54,6 @@ func DecodeRetainedCodexReview(binding domain.ReviewRequestRecord, requestBody [
 	return outcome, nil
 }
 
-// retainedReviewProvider resolves the provider that ran a retained round from
-// the invocation's journal binding, the record its source wrote before
-// launch, so an outcome row never chooses the gate it is held to. It
-// re-checks the binding's digest against its body, that the binding belongs
-// to the invocation, and that exactly one registered provider owns its
-// topology version. Recovery validates the whole binding
-// (reviewProviderForStartedIntent) because it acts on resources; a read
-// grants nothing, so it decodes only the two fields it needs and stays
-// readable across later binding schema changes.
 func retainedReviewProvider(invocationID domain.InvocationID, body []byte, digest string) (reviewProvider, error) {
 	if len(body) == 0 || contentaddr.Sum(body) != digest {
 		return nil, domain.ErrInvalidReviewCompletionEvidence
@@ -102,11 +84,6 @@ func retainedReviewProvider(invocationID domain.InvocationID, body []byte, diges
 	return matched, nil
 }
 
-// DecodeRetainedCodexReviewRequestFacts authenticates request facts for the exact
-// candidate. It also recovers the original request time when an in-flight
-// provider journal predates the typed review request table; it grants no
-// execution authority. The caller must select the row by binding.InvocationID.
-// Legacy instruction validation remains the execution source's responsibility.
 func DecodeRetainedCodexReviewRequestFacts(binding domain.ReviewRequestRecord, body []byte, digest string) (domain.ReviewRequestRecord, error) {
 	var request exec.ReviewRequest
 	if contentaddr.Sum(body) != digest {

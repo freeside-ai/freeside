@@ -6,12 +6,6 @@ import (
 	"path/filepath"
 )
 
-// stagedVolume is one read-only writer input ward fills on a fresh state
-// volume. A network-disabled seeder waits for host-staged files copied into
-// its root filesystem and writes them onto the volume; a separate observer
-// mounts the volume read-only and writes only a nonce-bound proof, which
-// verify checks before the writer can exist. The prompt file and the operator
-// input directory share this handshake.
 type stagedVolume struct {
 	label         string
 	volume        string
@@ -24,13 +18,10 @@ type stagedVolume struct {
 	observerClaim *objectClaim
 	stageDir      string
 	readyDir      string
-	// stage writes the seeder's input files into a fresh host directory.
-	stage func(dir string) error
-	// verify checks the observer's proof against the immutable input.
-	verify func(proof []byte) error
+	stage         func(dir string) error
+	verify        func(proof []byte) error
 }
 
-// prepareStagedVolume uses the controlled rootfs-copy handshake.
 func (b *Backend) prepareStagedVolume(ctx context.Context, hs HandoffSpec, sv stagedVolume, st *runState) error {
 	if err := b.createStateVolume(ctx, hs.RunID, sv.volume, sv.sizeMB, sv.volumeClaim, st); err != nil {
 		return err
@@ -68,8 +59,6 @@ func (b *Backend) prepareStagedVolume(ctx context.Context, hs HandoffSpec, sv st
 		return err
 	}
 	observer := b.stagedRole(hs, sv, sv.observer, sv.observerClaim, "observer", st)
-	// Reuse the bounded rootfs proof reader. The observer exports only its
-	// nonce/digest proof; the content itself lives on the separate volume.
 	observer.readProof = func(ctx context.Context) ([]byte, error) {
 		return b.readStateProof(ctx, hs.RunID, sv.observer.Name, st)
 	}
@@ -77,8 +66,6 @@ func (b *Backend) prepareStagedVolume(ctx context.Context, hs HandoffSpec, sv st
 	return b.runtimeOps.runHelperRole(ctx, observer)
 }
 
-// stagedRole is the part of a staged volume's seeder or observer the two
-// share: both mount the one volume and pass the seed-role allowlist.
 func (b *Backend) stagedRole(
 	hs HandoffSpec, sv stagedVolume, spec ContainerSpec, claim *objectClaim, role string, st *runState,
 ) helperRole {
