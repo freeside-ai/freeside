@@ -217,6 +217,18 @@ func TestSandboxParamsQuoteRegexInputs(t *testing.T) {
 	}
 }
 
+func TestSandboxParamsQuoteEveryRegexInput(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	cfg.Home, cfg.Projects, cfg.UserTemp, cfg.UserCache = "/h.a", "/p.b", "/t.c", "/c.d"
+	params := sandboxParams(cfg, "/r.e", "/t.f")
+	for _, want := range []string{`HOME=/h.a`, `HOME_RE=/h\.a`, `PROJECTS_RE=/p\.b`, `USER_TEMP_RE=/t\.c`, `USER_CACHE_RE=/c\.d`, `RUN_ROOT=/r.e`, `LAUNCH_TAG=/t.f`} {
+		if !slices.Contains(params, want) {
+			t.Errorf("params %q lack %s", params, want)
+		}
+	}
+}
+
 func TestConfigValidateRefusals(t *testing.T) {
 	t.Parallel()
 	base := testConfig(t)
@@ -254,5 +266,48 @@ func TestConfigValidateRefusals(t *testing.T) {
 	}
 	if err := base.validate(); err != nil {
 		t.Fatalf("base configuration: %v", err)
+	}
+}
+
+func TestRenameGuardsCoverEveryDirectoryAboveADenial(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	launcher := "/opt/approved/bin/launcher"
+	guards := renameGuards(cfg, launcher)
+	if !slices.IsSorted(guards) || slices.Contains(guards, "/") || slices.Contains(guards, launcher) {
+		t.Fatalf("renameGuards = %q, want a sorted list without / or the launcher itself", guards)
+	}
+	var want []string
+	above := func(path string) {
+		for dir := filepath.Dir(path); dir != "/"; dir = filepath.Dir(dir) {
+			want = append(want, dir)
+		}
+	}
+	matches := homePath.FindAllStringSubmatch(ruleTemplate, -1)
+	if len(matches) == 0 {
+		t.Fatal("rules.sb names no HOME-relative path")
+	}
+	for _, m := range matches {
+		above(cfg.Home + m[1])
+	}
+	for _, path := range append([]string{cfg.Home, cfg.OwnerClaudeConfig, cfg.Projects, cfg.UserTemp, cfg.UserCache}, cfg.ProtectedRoots...) {
+		want = append(want, path)
+		above(path)
+	}
+	above(launcher)
+	for _, dir := range want {
+		if !slices.Contains(guards, dir) {
+			t.Errorf("renameGuards leaves %s unguarded", dir)
+		}
+	}
+	if slices.Contains(renameGuards(cfg, ""), filepath.Dir(launcher)) {
+		t.Error("a backend with no launcher guards the launcher's directory")
+	}
+}
+
+func TestSbStringEscapesWhatSeatbeltsReaderUnescapes(t *testing.T) {
+	t.Parallel()
+	if got, want := sbString(`/a"b\c`), `"/a\"b\\c"`; got != want {
+		t.Fatalf("sbString = %s, want %s", got, want)
 	}
 }
