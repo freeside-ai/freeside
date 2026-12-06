@@ -1789,3 +1789,125 @@ func TestStartingOutlastsTheWait(t *testing.T) {
 		t.Error("a returned launch is still on its way")
 	}
 }
+
+func TestNewServerServesTheCordonedClassFirstAndEachClassOnce(t *testing.T) {
+	t.Parallel()
+	cordoned := &fakeServed{}
+	simulator := &fakeServed{class: domain.BackendUncordonedSimulatorHostProcess}
+	if _, err := newServer("build", []served{cordoned, simulator}, Account{Name: "run"}, t.TempDir(), slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("the cordoned class, then another: %v", err)
+	}
+	for name, backends := range map[string][]served{
+		"none":               nil,
+		"cordoned not first": {simulator, cordoned},
+		"a class twice":      {cordoned, simulator, simulator},
+	} {
+		if _, err := newServer("build", backends, Account{Name: "run"}, t.TempDir(), slog.New(slog.DiscardHandler)); err == nil {
+			t.Errorf("%s: newServer accepted it", name)
+		}
+	}
+}
+
+func TestHelloNamesNoFactsTheLauncherCouldNotRead(t *testing.T) {
+	t.Parallel()
+	backend := &fakeServed{digest: digestOf("config"), facts: func() (cordon.HostFacts, error) {
+		return cordon.HostFacts{}, errors.New("approvals unreadable")
+	}}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	hello, err := c.Hello(t.Context())
+	if err != nil || hello.Facts != nil {
+		t.Fatalf("hello facts = %+v, %v, want none", hello.Facts, err)
+	}
+}
+
+func TestReadFailureBodySendsOnlyABoundedRegularFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	small := filepath.Join(dir, "small")
+	if err := os.WriteFile(small, []byte("it failed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if body := readFailureBody(small); body == nil || string(body.Bytes) != "it failed\n" {
+		t.Fatalf("a small transcript = %+v", body)
+	}
+	large := filepath.Join(dir, "large")
+	if err := os.WriteFile(large, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(large, ward.MaxFailureTranscriptBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", filepath.Join(dir, "absent"), large, dir, os.DevNull} {
+		if body := readFailureBody(path); body != nil {
+			t.Errorf("%q sent %d bytes", path, len(body.Bytes))
+		}
+	}
+}
+
+func TestALauncherSeedsALaunchOnlyFromItsOwnStagedBase(t *testing.T) {
+	t.Parallel()
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	dir := t.TempDir()
+	if err := (NoForgeSeeder{}).FetchBaseWorktree(t.Context(), "owner/repo", "main", sha, filepath.Join(dir, "forge")); err == nil {
+		t.Fatal("the launcher's own seeder fetched a base")
+	}
+	tree := filepath.Join(dir, "tree")
+	if err := os.Mkdir(tree, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staged := &stagedSeed{tree: tree, repository: "owner/repo", baseRef: "main", baseSHA: sha}
+	if err := staged.FetchBaseWorktree(t.Context(), "owner/repo", "main", strings.Repeat("ab", 20), filepath.Join(dir, "other")); err == nil {
+		t.Fatal("the staged seed seeded another base")
+	}
+	if err := staged.FetchBaseWorktree(t.Context(), "owner/repo", "main", sha, filepath.Join(dir, "run")); err != nil {
+		t.Fatalf("the staged seed's own base: %v", err)
+	}
+	if err := staged.FetchBaseWorktree(t.Context(), "owner/repo", "main", sha, filepath.Join(dir, "again")); err == nil {
+		t.Fatal("the staged seed seeded twice")
+	}
+}
+
+func TestAStagedSeedThisConnectionDidNotStageStays(t *testing.T) {
+	t.Parallel()
+	backend := &fakeServed{digest: digestOf("config")}
+	backend.launch = func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error) {
+		return cordon.LaunchResult{}, errors.New("a launch whose seed was another's started")
+	}
+	s := serve(t, "build", backend)
+	other := filepath.Join(s.seeds, "run-1", "tree")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	if _, err := c.Launch(t.Context(), launchRequest(t, "run-1")); err == nil {
+		t.Fatal("a launch staged over another's seed")
+	}
+	if _, err := os.Lstat(other); err != nil {
+		t.Fatalf("the other connection's seed went: %v", err)
+	}
+}
+
+func TestARunCanceledAroundItsExportKeepsTheExportOrNeverExports(t *testing.T) {
+	t.Parallel()
+	exp := exportFixture(t, map[string]string{"README": "the change\n"})
+	backend := &fakeServed{digest: digestOf("config")}
+	backend.export = func(_ context.Context, req cordon.ExportRequest) (cordon.ExportResult, error) {
+		return cordon.ExportResult{}, fmt.Errorf("%w: %s", cordon.ErrAlreadyExported, req.RunID)
+	}
+	backend.recover = func(_ context.Context, req cordon.RecoverRequest) (cordon.RecoveryResult, error) {
+		if req.RunID == "run-exported" {
+			return cordon.RecoveryResult{Outcome: cordon.RecoveryExported, EndedBy: cordon.EndedByCanceled, ExitCode: -1, Export: exp}, nil
+		}
+		return cordon.RecoveryResult{Outcome: cordon.RecoveryCanceled, EndedBy: cordon.EndedByCanceled, ExitCode: -1}, nil
+	}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	res, err := c.Recover(t.Context(), cordon.RecoverRequest{RunID: "run-exported", Export: cordon.ExportRequest{RunID: "run-exported"}})
+	if err != nil || res.Outcome != cordon.RecoveryExported || res.EndedBy != cordon.EndedByExited {
+		t.Fatalf("an export canceled after it was written recovered %+v, %v", res, err)
+	}
+	if _, err := c.Export(t.Context(), cordon.ExportRequest{RunID: "run-canceled"}); !errors.Is(err, cordon.ErrCanceled) || !errors.Is(err, cordon.ErrNotExportable) {
+		t.Fatalf("an export of a run canceled before it = %v, want ErrCanceled and ErrNotExportable", err)
+	}
+}
