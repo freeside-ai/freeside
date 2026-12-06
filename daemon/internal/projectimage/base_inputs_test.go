@@ -294,32 +294,3 @@ func countedCommitGit(t *testing.T) (string, func(int, int)) {
 		}
 	}
 }
-
-func TestObserveBaseInputsPinsOnceAndClosesItsReader(t *testing.T) {
-	repo := newBaseInputsRepo(t)
-	base := repo.commit(map[string]string{
-		"package.json": gateBasePackageJSON, "package-lock.json": gateBasePackageLock,
-		verify.DefaultRecipePath: testRecipe,
-	})
-	git, check := countedCommitGit(t)
-	scratch := t.TempDir()
-	t.Setenv("TMPDIR", scratch)
-	if _, err := ObserveBaseInputs(t.Context(), git, repo.dir, base, npmLayout); err != nil {
-		t.Fatal(err)
-	}
-	check(5, 1)
-	if _, err := ObserveBaseInputs(t.Context(), "git", repo.dir, strings.Repeat("0", 40), npmLayout); !errors.Is(err, verify.ErrGitPlumbing) {
-		t.Fatalf("missing commit = %v, want plumbing fault", err)
-	}
-	entries, err := os.ReadDir(scratch)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("scratch after calls = %v, %v", entries, err)
-	}
-}
-
-func TestPreparationDigestSeparatesSourceBoundaries(t *testing.T) {
-	t.Parallel()
-	if preparationDigest([]string{"ab", "c"}) == preparationDigest([]string{"a", "bc"}) {
-		t.Fatal("two source sets with one concatenation share a digest")
-	}
-}

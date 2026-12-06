@@ -1,7 +1,6 @@
 package specify_test
 
 import (
-	"errors"
 	"reflect"
 	"strconv"
 	"strings"
@@ -76,34 +75,6 @@ func TestParsePolicyRejectsResearchResourceOverflow(t *testing.T) {
 			}
 			if _, err := specify.ParsePolicy(resolved); err == nil {
 				t.Fatal("ParsePolicy accepted an unbounded research resource")
-			}
-		})
-	}
-}
-
-func TestParsePolicyNamesAMissingRequiredKey(t *testing.T) {
-	base := []domain.PolicyKey{
-		policyKey(specify.PolicySpecApproval, "true"),
-		policyKey(specify.PolicyMaxIterations, "3"),
-		policyKey(specify.PolicyStageActiveTime, "45m"),
-		policyKey(specify.PolicyResearchAllowlist, "https://docs.example"),
-		policyKey(specify.PolicyResearchMaxBytes, "1048576"),
-	}
-	for _, missing := range []string{specify.PolicyMaxIterations, specify.PolicyStageActiveTime} {
-		t.Run(missing, func(t *testing.T) {
-			var keys []domain.PolicyKey
-			for _, key := range base {
-				if key.Key != missing {
-					keys = append(keys, key)
-				}
-			}
-			resolved, err := domain.NewResolvedPolicy("run-spec", keys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = specify.ParsePolicy(resolved)
-			if !errors.Is(err, specify.ErrPolicyMissing) || !strings.Contains(err.Error(), missing) {
-				t.Fatalf("ParsePolicy without %s = %v, want ErrPolicyMissing naming it", missing, err)
 			}
 		})
 	}

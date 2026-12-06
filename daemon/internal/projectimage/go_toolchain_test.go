@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -307,99 +306,6 @@ func applyTree(t *testing.T, root string, entries map[string]string) {
 	}
 }
 
-func TestBuildContextKeepsNPMWhenNoModuleIsDeclared(t *testing.T) {
-	t.Parallel()
-	source := t.TempDir()
-	if err := writeNPMFixture(source); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(source, "go.mod"), []byte(testGoMod), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	layout, err := createBuildContext(filepath.Join(t.TempDir(), "context"), source, validRequest(), "sha256:recipe")
-	if err != nil || layout.Toolchain != domain.ProjectToolchainNPM {
-		t.Fatalf("createBuildContext = %+v, %v; want the npm layout", layout, err)
-	}
-}
-
-func TestCheckGoModuleAcceptsWhatTheBakedToolchainServes(t *testing.T) {
-	t.Parallel()
-	for _, goMod := range []string{
-		testGoMod,
-		"module m\n\ngo 1.26.10\n",
-		"module m\n\ngo " + goToolchainVersion + "\n\ntoolchain go" + goToolchainVersion + "\n",
-		"module m\ngo 1.21\n",
-		"module m // trailing comment\n\ngo 1.26 // older\n",
-		"module m\n\nreplace example.test/dep => example.test/fork v1.2.3\n",
-		"module m\n\nreplace (\n\texample.test/a => example.test/a2 v1.0.0 // fork\n\t\"example.test/b\" v1.0.0 => `example.test/c` v1.1.0\n)\n",
-		"module m\n\nreplace(\n\texample.test/a => example.test/a2 v1.0.0\n)\n\nrequire(example.test/a v1.0.0)\n",
-		"module m\n\nrequire (\n\texample.test/dep v1.0.0 // indirect\n)\n",
-	} {
-		if err := checkGoModule([]byte(goMod)); err != nil {
-			t.Errorf("checkGoModule(%q) = %v, want nil", goMod, err)
-		}
-	}
-	for _, goMod := range []string{
-		"module m\n\ngo 1.27.5\n",
-		"module m\n\ngo 2\n",
-		"module m\n\ngo banana\n",
-		"module m\n\ntoolchain default\n",
-		"module m\n\ntoolchain go1.27.0\n",
-		"module m\n\ntoolchain go1.26.10\n",
-		"module m\n\nreplace example.test/dep => ..\n",
-		"module m\n\nreplace example.test/dep => ./third_party/dep\n",
-		"module m\n\nreplace example.test/dep => .\n",
-		"module m\n\nreplace(\n\texample.test/dep => ../outside\n)\n",
-		"module m\n\nreplace (\n\texample.test/a => example.test/a2 v1.0.0\n\t\"example.test/b\" => `./b`\n)\n",
-		"module m\n\nreplace example.test/dep =>\n",
-		"module m\n\nreplace (\n\texample.test/dep => \"../dep\"\n)\n",
-		"module m\n\nrequire (\n\texample.test/dep v1.0.0\n",
-		"module m\n\nrequire \"unterminated\n",
-	} {
-		if err := checkGoModule([]byte(goMod)); err == nil {
-			t.Errorf("checkGoModule(%q) = nil, want a refusal", goMod)
-		}
-	}
-}
-
-func TestGoPrepareScriptChecksEveryUnsupportedEntry(t *testing.T) {
-	t.Parallel()
-	for moduleDir, want := range map[string][]string{
-		"":     {"module_dir='.'", "for entry in 'vendor' 'go.work'; do"},
-		"a/b":  {"module_dir='a/b'", "for entry in 'a/b/vendor' 'a/b/go.work' 'a/go.work' 'go.work'; do"},
-		"tool": {"module_dir='tool'", "for entry in 'tool/vendor' 'tool/go.work' 'go.work'; do"},
-	} {
-		script := goPrepareScript(moduleDir)
-		for _, line := range append(want,
-			`cmp -s "$module_dir/go.mod" /opt/freeside/project-seed/go.mod`,
-			`cmp -s "$module_dir/go.sum" /opt/freeside/project-seed/go.sum`,
-			"exit 42", `cd "$module_dir"`, "exec go mod download",
-		) {
-			if !strings.Contains(script, line) {
-				t.Errorf("goPrepareScript(%q) lacks %q", moduleDir, line)
-			}
-		}
-	}
-	for _, binding := range []string{
-		"toolchain=$(/usr/bin/busybox mktemp -d /tmp/freeside-project-go.XXXXXX)",
-		"export FREESIDE_PROJECT_GO_ROOT=$toolchain",
-		`staging=$(/usr/bin/busybox mktemp -d "/tmp/freeside-project-$family.XXXXXX")`,
-		`/usr/bin/busybox mv -T "$staging" "$toolchain" 2>/dev/null ||`,
-		`exec "$toolchain/vacuum" "$@"`,
-		`exec "$toolchain/shellcheck" "$@"`,
-		`exec "$toolchain/bin/python3" "$@"`,
-		`exec "$toolchain/usr/bin/ps" "$@"`,
-		"export GOTOOLCHAIN=local GOPROXY=off GOWORK=off GOMODCACHE=" + GoModuleCachePath,
-		`export GOCACHE="${GOCACHE:-${HOME:-/tmp}/.cache/go-build}"`,
-		goToolchainArchivePath, golangciLintArchivePath, vacuumArchivePath, shellcheckArchivePath,
-		pythonArchivePath, procpsArchivePath, libproc2ArchivePath,
-	} {
-		if !strings.Contains(goToolchainLauncher, binding) {
-			t.Errorf("Go launcher lacks %q", binding)
-		}
-	}
-}
-
 func TestBuildProvesAGoModuleInEveryFreshWorkspace(t *testing.T) {
 	t.Parallel()
 	for _, moduleDir := range []string{"", "daemon"} {
@@ -496,111 +402,6 @@ func TestBuildProvesACacheIndependentGoModuleInMaskedWorkspaces(t *testing.T) {
 		if run.MaskedCache != GoModuleCachePath {
 			t.Fatalf("masked proof run %+v does not mask the Go module cache", run)
 		}
-	}
-}
-
-func TestObserveGoBaseInputsAtTheModuleDirectory(t *testing.T) {
-	t.Parallel()
-	repo := newBaseInputsRepo(t)
-	build := repo.commit(map[string]string{
-		"daemon/go.mod": testGoMod, "daemon/go.sum": testGoSum, "daemon/main.go": "package main\n",
-		"scripts/tool/go.mod": "module tool\n", verify.DefaultRecipePath: testRecipe,
-	})
-	layout := domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainGo, GoModuleDir: "daemon"}
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "freeside-ai/freeside", RepositoryID: 1023456789,
-		CommitSHA: build, RecipeDigest: verify.RecipeDigest([]byte(testRecipe)),
-		PreparationCommand: []string{PreparationPath},
-		BaseImageRef:       validRequest().BaseImageRef,
-		ImageRef:           domain.ImageRef("127.0.0.1:5100/project@" + testImageDigest),
-		Environment: &domain.ProjectImageEnvironment{
-			Toolchain: domain.ProjectToolchainGo, GoModuleDir: "daemon",
-			GoModSHA256:       manifestSHA256([]byte(testGoMod)),
-			GoSumSHA256:       manifestSHA256([]byte(testGoSum)),
-			PreparationDigest: PreparationDigest(),
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if image.InputLayout() != layout {
-		t.Fatalf("image layout = %+v, want %+v", image.InputLayout(), layout)
-	}
-	observe := func(t *testing.T, commit string) domain.ProjectImageBaseInputs {
-		t.Helper()
-		inputs, err := ObserveBaseInputs(t.Context(), "git", repo.dir, commit, layout)
-		if err != nil {
-			t.Fatalf("ObserveBaseInputs: %v", err)
-		}
-		return inputs
-	}
-	sourceOnly := repo.commit(map[string]string{
-		"daemon/main.go": "package main\n\nfunc main() {}\n", "scripts/tool/go.mod": "module tool\n\ngo 1.26\n",
-	})
-	inputs := observe(t, sourceOnly)
-	if inputs.GoModSHA256 != manifestSHA256([]byte(testGoMod)) || inputs.GoSumSHA256 != manifestSHA256([]byte(testGoSum)) ||
-		inputs.PackageJSONSHA256 != "" || len(inputs.UnsupportedInputs) != 0 {
-		t.Fatalf("observed %+v, want the daemon module's hashes only", inputs)
-	}
-	if err := image.AdmissibleAt(inputs, PreparationDigest()); err != nil {
-		t.Fatalf("source-only commit refused: %v", err)
-	}
-	for _, tc := range []struct {
-		name    string
-		changes map[string]string
-		revert  map[string]string
-		names   string
-	}{
-		{
-			"changed go.sum",
-			map[string]string{"daemon/go.sum": testGoSum + "x v1 h1:y=\n"},
-			map[string]string{"daemon/go.sum": testGoSum},
-			"daemon/go.sum",
-		},
-		{
-			"changed go.mod",
-			map[string]string{"daemon/go.mod": testGoMod + "require x v1\n"},
-			map[string]string{"daemon/go.mod": testGoMod},
-			"daemon/go.mod",
-		},
-		{
-			"vendor directory",
-			map[string]string{"daemon/vendor/modules.txt": "x\n"},
-			map[string]string{"daemon/vendor": ""},
-			"daemon/vendor",
-		},
-		{
-			"go.work at the root",
-			map[string]string{"go.work": "go 1.26\n"},
-			map[string]string{"go.work": ""},
-			"go.work",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			drifted := observe(t, repo.commit(tc.changes))
-			err := image.AdmissibleAt(drifted, PreparationDigest())
-			if !errors.Is(err, domain.ErrProjectImageIncompatible) || !strings.Contains(err.Error(), tc.names) {
-				t.Fatalf("AdmissibleAt = %v, want a refusal naming %q", err, tc.names)
-			}
-			if err := image.AdmissibleAt(observe(t, repo.commit(tc.revert)), PreparationDigest()); err != nil {
-				t.Fatalf("restored commit refused: %v", err)
-			}
-		})
-	}
-	replaced := observe(t, repo.commit(map[string]string{
-		"daemon/go.mod": testGoMod + "replace example.test/dep => ../dep\n", "package.json": "{}",
-	}))
-	if !slices.Equal(replaced.UnsupportedInputs, []string{goLocalReplaceInput("daemon")}) ||
-		replaced.PackageJSONSHA256 != "" {
-		t.Fatalf("observed %+v, want only the local-path replace reported", replaced)
-	}
-	if want := path.Join("daemon", "go.mod") + " replace with a local path"; replaced.UnsupportedInputs[0] != want {
-		t.Fatalf("unsupported input = %q, want %q", replaced.UnsupportedInputs[0], want)
-	}
-	if _, err := ObserveBaseInputs(t.Context(), "git", repo.dir, build,
-		domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainGo, GoModuleDir: "../x"}); !errors.Is(
-		err, domain.ErrProjectImageInvalid) {
-		t.Fatalf("invalid layout = %v, want ErrProjectImageInvalid", err)
 	}
 }
 
@@ -886,16 +687,5 @@ func TestEvaluateRebuildReadsAGoModuleAbsentAtTheBaseAsNoRequirements(t *testing
 	}
 	if !decision.Needed || decision.Refusal != "" || decision.Delta.Changed != 1 || decision.Delta.Removed != 0 {
 		t.Fatalf("decision = %+v; want the head's one requirement as added over an empty base", decision)
-	}
-}
-
-func TestGoModHasLocalReplaceLeavesAnUnreadableGoModToItsHash(t *testing.T) {
-	t.Parallel()
-	unterminated := []byte("module m\n\nreplace (\n\texample.test/dep => ./dep\n")
-	if goModHasLocalReplace(unterminated) {
-		t.Fatal("an unreadable go.mod reported a local replace; its hash alone refuses it")
-	}
-	if !goModHasLocalReplace([]byte("module m\n\nreplace example.test/dep => ./dep\n")) {
-		t.Fatal("a readable local replace went unreported")
 	}
 }

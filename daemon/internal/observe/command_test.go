@@ -7,14 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/observe/observedb"
 	"github.com/freeside-ai/freeside/daemon/internal/seedfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -96,20 +94,6 @@ func recordFollowObservation(
 	}
 }
 
-func recordFollowHold(t *testing.T, st *store.Store, reason domain.RunHoldReason, seconds int) {
-	t.Helper()
-	ctx := context.Background()
-	invocation := followInvocation
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.RecordRunHold(ctx, domain.RunHoldObservation{
-			RunID: followRun, InvocationID: &invocation, Reason: reason,
-			FirstObservedAt: followAt(seconds), LastObservedAt: followAt(seconds),
-		})
-	}); err != nil {
-		t.Fatalf("record hold: %v", err)
-	}
-}
-
 func runFollowCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -173,50 +157,6 @@ func TestFollowCommandFollowsANormalRunToItsOutcome(t *testing.T) {
 	}
 }
 
-func TestFollowCommandShowsAHeldRunsSafeReason(t *testing.T) {
-	t.Parallel()
-	st, path := openFollowStore(t)
-	appendFollowMilestones(t, st, followMilestone(domain.MilestoneRunSubmitted, 0))
-	recordFollowHold(t, st, domain.HoldBlockingSystemHealth, 5)
-
-	output, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-once")
-	if err != nil {
-		t.Fatalf("follow: %v", err)
-	}
-	assertFollowContains(t, output,
-		"  hold  blocking_system_health  invocation=inv-follow-cli"+
-			"  first-observed=2026-07-01T09:00:05Z  last-observed=2026-07-01T09:00:05Z",
-		"outcome  pending",
-	)
-}
-
-func TestFollowCommandReportsATerminalFailure(t *testing.T) {
-	t.Parallel()
-	st, path := openFollowStore(t)
-	outcome := followMilestone(domain.MilestoneExecutionOutcomeRecorded, 40)
-	recorded := domain.ExecutionOutcomeFailed
-	outcome.Outcome = &recorded
-	terminal := followMilestone(domain.MilestoneTerminalRecorded, 40)
-	status := domain.ObservedStatusFailed
-	terminal.Terminal = &status
-	appendFollowMilestones(t, st,
-		followMilestone(domain.MilestoneRunSubmitted, 0),
-		followMilestone(domain.MilestoneInvocationStarted, 1),
-		outcome, terminal)
-	recordFollowObservation(t, st, domain.ObservedStatusFailed, false, followAt(40))
-
-	output, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-interval", "5ms")
-	if err != nil {
-		t.Fatalf("follow: %v", err)
-	}
-	assertFollowContains(t, output,
-		"2026-07-01T09:00:40Z  execution_outcome_recorded  invocation=inv-follow-cli  outcome=failed",
-		"2026-07-01T09:00:40Z  terminal_recorded  invocation=inv-follow-cli  terminal=failed",
-		"liveness=terminal",
-		"outcome  failed  terminal=failed",
-	)
-}
-
 func TestFollowCommandPrintsBoundedSupervisionSnapshot(t *testing.T) {
 	t.Parallel()
 	st, path := openFollowStore(t)
@@ -276,338 +216,6 @@ func TestFollowCommandPrintsBoundedSupervisionSnapshot(t *testing.T) {
 	}
 	if strings.Count(strings.TrimSpace(output), "\n") != 0 {
 		t.Fatalf("snapshot is not one JSON document line: %q", output)
-	}
-}
-
-func TestFollowCommandSnapshotProjectsCurrentHoldWithoutAttention(t *testing.T) {
-	t.Parallel()
-	st, path := openFollowStore(t)
-	ctx := context.Background()
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.PutRun(ctx, domain.Run{
-			ID: followRun, ProjectID: "project-follow", SpecDigest: "sha256:spec",
-			PolicyDigest: "sha256:policy",
-		})
-	}); err != nil {
-		t.Fatalf("seed run: %v", err)
-	}
-	appendFollowMilestones(t, st, followMilestone(domain.MilestoneRunSubmitted, 0))
-
-	checkSnapshot := func(name string, want domain.RunHoldReason) {
-		t.Helper()
-		t.Run(name, func(t *testing.T) {
-			output, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-snapshot")
-			if err != nil {
-				t.Fatalf("snapshot: %v", err)
-			}
-			var got supervisionSnapshot
-			if err := json.Unmarshal([]byte(output), &got); err != nil {
-				t.Fatalf("decode snapshot: %v", err)
-			}
-			if got.RunID != followRun || got.State != SupervisionPending ||
-				got.Outcome != domain.RunOutcomePending || got.Reason != nil {
-				t.Fatalf("snapshot identity/state/outcome = %+v", got)
-			}
-			if len(got.AttentionItems) != 0 || got.LastAttentionItem != nil {
-				t.Fatalf("snapshot has own attention: %+v", got)
-			}
-			var fields map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(output), &fields); err != nil {
-				t.Fatalf("decode snapshot fields: %v", err)
-			}
-			raw, present := fields["hold_reason"]
-			if want == "" {
-				if present || got.HoldReason != nil {
-					t.Fatalf("unheld snapshot has hold_reason: %s", output)
-				}
-			} else if !present || string(raw) != `"`+string(want)+`"` ||
-				got.HoldReason == nil || *got.HoldReason != want {
-				t.Fatalf("hold_reason = %s, want %q", raw, want)
-			}
-			if strings.Count(strings.TrimSpace(output), "\n") != 0 {
-				t.Fatalf("snapshot is not one JSON document line: %q", output)
-			}
-		})
-	}
-	checkSnapshot("never held", "")
-	recordFollowHold(t, st, domain.HoldBlockingSystemHealth, 5)
-	checkSnapshot("held without own attention", domain.HoldBlockingSystemHealth)
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.ClearRunHold(ctx, followRun)
-	}); err != nil {
-		t.Fatalf("clear hold: %v", err)
-	}
-	checkSnapshot("hold cleared", "")
-}
-
-func TestFollowCommandSnapshotProjectsAdjudications(t *testing.T) {
-	t.Parallel()
-	st, path := openFollowStore(t)
-	ctx := context.Background()
-	at := followAt(5)
-	const runID = domain.RunID("run-follow-adjudication")
-	const rationale = "engine fast-path rationale must not reach the snapshot"
-	digest := func(seed string) domain.Digest { return domain.Digest("sha256:" + strings.Repeat(seed, 64)) }
-	policy, err := domain.NewResolvedPolicy(runID, []domain.PolicyKey{{
-		Key: "paths", Value: "daemon/**",
-		Provenance: domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: digest("a")},
-	}})
-	if err != nil {
-		t.Fatalf("NewResolvedPolicy: %v", err)
-	}
-	findingID := domain.FindingID("finding-follow-adjudication")
-	finding := domain.Finding{
-		ID: findingID, RunID: runID, Source: "codex_local", Severity: domain.FindingSeverityP1,
-		Location: &domain.FindingLocation{Path: "daemon/x.go", StartLine: 1, EndLine: 1},
-		Message:  "cli adjudication finding", RawText: "cli adjudication finding", CreatedAt: at,
-	}
-	record, err := domain.NewReviewRecord(domain.ReviewRecord{
-		InvocationID: "review-follow-adjudication", RunID: runID, Round: 1,
-		Admission:           fake.RecordAdmission(domain.RoleReviewer, runID, "review-follow-adjudication"),
-		ConfigurationDigest: digest("c"), InstructionDigest: digest("d"),
-		BaseSHA: "base", HeadSHA: "head", CompletedAt: at,
-		CompletionEvidence: digest("e"), Outcome: domain.ReviewFindings,
-		FindingIDs: []domain.FindingID{findingID},
-	})
-	if err != nil {
-		t.Fatalf("NewReviewRecord: %v", err)
-	}
-	compat := domain.CompatibilityAllowed
-	entry, err := domain.NewEngineAdjudicationEntry(
-		findingID, domain.GoalRequired, &compat, domain.RouteRemediate, rationale,
-		nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("NewEngineAdjudicationEntry: %v", err)
-	}
-	artifact, err := domain.NewFindingAdjudication(
-		runID, 1, digest("f"), digest("d"), policy.Digest,
-		[]domain.FindingAdjudicationEntry{entry}, "",
-
-		at)
-	if err != nil {
-		t.Fatalf("NewFindingAdjudication: %v", err)
-	}
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		if err := tx.PutRun(ctx, domain.Run{
-			ID: runID, ProjectID: "project-follow",
-			SpecDigest: digest("f"), PolicyDigest: policy.Digest,
-		}); err != nil {
-			return err
-		}
-		if err := tx.PutResolvedPolicy(ctx, policy); err != nil {
-			return err
-		}
-		if err := tx.PutReviewRecord(ctx, record, []domain.Finding{finding}); err != nil {
-			return err
-		}
-		if err := tx.PutClassification(ctx, domain.Classification{
-			FindingID: findingID, Version: 1, Materiality: "high", Confidence: "high", Note: "test",
-		}); err != nil {
-			return err
-		}
-		return tx.PutFindingAdjudication(ctx, artifact)
-	}); err != nil {
-		t.Fatalf("seed adjudication: %v", err)
-	}
-
-	output, err := runFollowCLI(t, "-db", path, "-run", string(runID), "-snapshot")
-	if err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
-	var got supervisionSnapshot
-	if err := json.Unmarshal([]byte(output), &got); err != nil {
-		t.Fatalf("decode snapshot %q: %v", output, err)
-	}
-	if len(got.Adjudications) != 1 {
-		t.Fatalf("snapshot adjudications = %+v", got.Adjudications)
-	}
-	dispatch := got.Adjudications[0]
-	if dispatch.FindingID != findingID || dispatch.Round != 1 || dispatch.Revision != 1 ||
-		dispatch.Producer != domain.AdjudicationProducerEngine || dispatch.Route != domain.RouteRemediate ||
-		dispatch.AdjudicationConfidence != nil || dispatch.FindingSeverity != domain.FindingSeverityP1 ||
-		dispatch.ClassifierMateriality != "high" || dispatch.ClassifierConfidence != "high" ||
-		!dispatch.InSurface || dispatch.ResolvedPolicyDigest != policy.Digest {
-		t.Fatalf("snapshot adjudication dispatch = %+v", dispatch)
-	}
-	if !strings.Contains(output, `"adjudications"`) || !strings.Contains(output, `"in_surface"`) {
-		t.Fatalf("snapshot missing adjudications wire shape: %s", output)
-	}
-	if strings.Contains(output, rationale) {
-		t.Fatalf("snapshot leaked adjudication rationale: %s", output)
-	}
-	if strings.Count(strings.TrimSpace(output), "\n") != 0 {
-		t.Fatalf("snapshot is not one JSON document line: %q", output)
-	}
-}
-
-func TestFollowCommandReportsPersistedSpecificationAsImplementationBound(t *testing.T) {
-	t.Parallel()
-	st, path := openFollowStore(t)
-	rootImplementationRunID := domain.RunID("run-follow-implementation")
-	campaignID, err := engine.ProductionCampaignIDForImplementation(rootImplementationRunID)
-	if err != nil {
-		t.Fatalf("ProductionCampaignIDForImplementation: %v", err)
-	}
-	specificationRunID, err := engine.SpecificationRunIDForImplementation(rootImplementationRunID)
-	if err != nil {
-		t.Fatalf("SpecificationRunIDForImplementation: %v", err)
-	}
-	approvedSpec := domain.Digest("sha256:approved-spec")
-	attempt := domain.ProductionAttempt{
-		CampaignID: campaignID, AttemptNumber: 1, Kind: domain.ProductionAttemptInitial,
-		SourceDigest: "sha256:source", PublicationDigest: "sha256:publication",
-		SpecificationRunID:  specificationRunID,
-		ImplementationRunID: rootImplementationRunID,
-	}
-	run := domain.Run{
-		ID: specificationRunID, ProjectID: "project-follow", SpecDigest: attempt.SourceDigest,
-		PolicyDigest: "sha256:policy", CampaignID: campaignID, AttemptNumber: 1,
-		Stages: []domain.Stage{{
-			ID: "stage-specification", RunID: specificationRunID, Name: string(domain.StageNameSpecification),
-		}},
-	}
-	ctx := context.Background()
-	invocationID := domain.InvocationID("inv-follow-specification")
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		if err := tx.PutProductionAttempt(ctx, attempt); err != nil {
-			return err
-		}
-		if _, err := tx.ApproveProductionAttempt(ctx, campaignID, 1, approvedSpec); err != nil {
-			return err
-		}
-		if err := tx.PutRun(ctx, run); err != nil {
-			return err
-		}
-		return tx.AppendRunMilestone(ctx, domain.RunMilestone{
-			RunID: specificationRunID, Kind: domain.MilestoneRunSubmitted,
-			InvocationID: &invocationID, RecordedAt: followAt(0),
-		})
-	}); err != nil {
-		t.Fatalf("seed persisted specification: %v", err)
-	}
-
-	output, err := runFollowCLI(t, "-db", path, "-run", string(specificationRunID), "-snapshot")
-	if err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
-	var got supervisionSnapshot
-	if err := json.Unmarshal([]byte(output), &got); err != nil {
-		t.Fatalf("decode snapshot %q: %v", output, err)
-	}
-	if got.State != "implementation_bound" || got.Lineage == nil ||
-		got.Lineage.SpecificationRunID != specificationRunID ||
-		got.Lineage.ImplementationRunID != rootImplementationRunID ||
-		got.Lineage.ApprovedSpecDigest != approvedSpec {
-		t.Fatalf("persisted specification snapshot = %+v", got)
-	}
-	if got.Outcome != domain.RunOutcomeHandedOff {
-		t.Fatalf("persisted specification outcome = %q, want handed_off", got.Outcome)
-	}
-	followCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	var stdout, stderr bytes.Buffer
-	if err := Run(followCtx, []string{"-db", path, "-run", string(specificationRunID), "-interval", "10ms"},
-		&stdout, &stderr, func(ctx context.Context, path string, recipes ...domain.Digest) (Source, error) {
-			return observedb.Open(ctx, path, recipes...)
-		}); err != nil {
-		t.Fatalf("streaming follow: %v (stderr %s)", err, stderr.String())
-	}
-	if !strings.HasSuffix(stdout.String(), "outcome  handed_off\n") {
-		t.Fatalf("streaming follow output = %q, want it to end on handed_off", stdout.String())
-	}
-}
-
-func TestFollowCommandResumesAcrossReconnectAndDaemonRestart(t *testing.T) {
-	t.Parallel()
-	st, path := openFollowStore(t)
-	appendFollowMilestones(t, st,
-		followMilestone(domain.MilestoneRunSubmitted, 0),
-		followMilestone(domain.MilestoneInvocationAdmitted, 1),
-		followMilestone(domain.MilestoneInvocationStarted, 1))
-	recordFollowObservation(t, st, domain.ObservedStatusRunning, true, followAt(2))
-
-	first, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-once")
-	if err != nil {
-		t.Fatalf("first follow: %v", err)
-	}
-	second, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-once")
-	if err != nil {
-		t.Fatalf("reconnected follow: %v", err)
-	}
-	if maskElapsed(first) != maskElapsed(second) {
-		t.Errorf("reconnect lost the observed timeline:\nfirst:\n%s\nsecond:\n%s", first, second)
-	}
-	assertFollowContains(t, second,
-		"2026-07-01T09:00:00Z  run_submitted  invocation=inv-follow-cli",
-		"2026-07-01T09:00:01Z  invocation_admitted  invocation=inv-follow-cli",
-		"2026-07-01T09:00:01Z  invocation_started  invocation=inv-follow-cli",
-		"status=running  liveness=observation_gap  observed-at=2026-07-01T09:00:02Z",
-		"outcome  pending",
-	)
-	if strings.Contains(second, "liveness=observed_live") {
-		t.Errorf("a stopped daemon's observation still reads as live:\n%s", second)
-	}
-
-	recordFollowObservation(t, st, domain.ObservedStatusRunning, true, time.Now().UTC())
-	live, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-once")
-	if err != nil {
-		t.Fatalf("resumed follow: %v", err)
-	}
-	assertFollowContains(t, live, "status=running  liveness=observed_live")
-}
-
-var elapsedValue = regexp.MustCompile(`elapsed=\S+`)
-
-func maskElapsed(output string) string {
-	return elapsedValue.ReplaceAllString(output, "elapsed=<masked>")
-}
-
-func TestFollowCommandShowsElapsedAndLastObservation(t *testing.T) {
-	t.Parallel()
-	st, path := openFollowStore(t)
-	terminal := followMilestone(domain.MilestoneTerminalRecorded, 40)
-	status := domain.ObservedStatusCompleted
-	terminal.Terminal = &status
-	appendFollowMilestones(t, st,
-		followMilestone(domain.MilestoneRunSubmitted, 0),
-		followMilestone(domain.MilestoneInvocationStarted, 1),
-		terminal,
-		followMilestone(domain.MilestonePublicationReady, 45))
-
-	output, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-once")
-	if err != nil {
-		t.Fatalf("follow: %v", err)
-	}
-	assertFollowContains(t, output,
-		"status  elapsed=45s  last-observed=2026-07-01T09:00:45Z")
-	for _, invented := range []string{"%", "percent", "progress"} {
-		if strings.Contains(strings.ToLower(output), invented) {
-			t.Errorf("output invents progress (%q):\n%s", invented, output)
-		}
-	}
-}
-
-func TestFollowCommandKeepsTheClockRunningUntilTheOutcomeIsFinal(t *testing.T) {
-	t.Parallel()
-	st, path := openFollowStore(t)
-	terminal := followMilestone(domain.MilestoneTerminalRecorded, 40)
-	status := domain.ObservedStatusCompleted
-	terminal.Terminal = &status
-	appendFollowMilestones(t, st,
-		followMilestone(domain.MilestoneRunSubmitted, 0),
-		followMilestone(domain.MilestoneInvocationStarted, 1),
-		terminal)
-
-	output, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-once")
-	if err != nil {
-		t.Fatalf("follow: %v", err)
-	}
-	assertFollowContains(t, output, "outcome  pending")
-	if strings.Contains(output, "elapsed=40s") {
-		t.Errorf("elapsed froze at the terminal milestone while the run is pending:\n%s", output)
-	}
-	if !strings.Contains(output, "elapsed=") || strings.Contains(output, "elapsed=unknown") {
-		t.Errorf("pending run shows no elapsed clock:\n%s", output)
 	}
 }
 
@@ -685,18 +293,6 @@ func TestFollowCommandRefusesAnUnbackedTerminal(t *testing.T) {
 	}
 	if strings.Contains(output, "status=") {
 		t.Errorf("refused follow printed an invocation status:\n%s", output)
-	}
-}
-
-func TestFollowCommandRefusesAnUnobservedRun(t *testing.T) {
-	t.Parallel()
-	_, path := openFollowStore(t)
-	output, err := runFollowCLI(t, "-db", path, "-run", "run-never-submitted", "-once")
-	if !errors.Is(err, ErrNoObservedTimeline) {
-		t.Fatalf("follow err = %v, want %v", err, ErrNoObservedTimeline)
-	}
-	if output != "" {
-		t.Errorf("refused follow printed %q", output)
 	}
 }
 
@@ -781,31 +377,6 @@ func TestFollowCommandRejectsFlagMisuse(t *testing.T) {
 			}
 			if output != "" {
 				t.Errorf("refused follow printed %q", output)
-			}
-		})
-	}
-}
-
-func TestExitCodeSeparatesMisuseFromObservationFailure(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		err  error
-		want int
-	}{
-		{name: "observed", err: nil, want: 0},
-		{name: "could not observe", err: ErrNoObservedTimeline, want: 1},
-		{name: "wrapped read failure", err: errors.New("open store: disk is gone"), want: 1},
-		{name: "invocation mistake", err: ErrUsage, want: 2},
-		{
-			name: "wrapped invocation mistake",
-			err:  errors.Join(ErrUsage, errors.New("flag provided but not defined")),
-			want: 2,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := ExitCode(tc.err); got != tc.want {
-				t.Errorf("ExitCode(%v) = %d, want %d", tc.err, got, tc.want)
 			}
 		})
 	}

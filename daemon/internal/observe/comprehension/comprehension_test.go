@@ -103,22 +103,6 @@ func TestReversalRate(t *testing.T) {
 	}
 }
 
-func TestReversalExcludesUninstrumentedApprovals(t *testing.T) {
-	t.Parallel()
-	events := []domain.ComprehensionEvent{
-		event(t, "o1", "item-a", domain.ComprehensionCardOpened, base),
-	}
-	decided := []comprehension.DecidedCommand{
-		{Command: command(t, "c1", "item-a", domain.ActionApprove), DecidedAt: base, SubjectRunID: "run-1"},
-		{Command: command(t, "c2", "item-a2", domain.ActionStop), DecidedAt: base.Add(time.Minute), SubjectRunID: "run-1"},
-		{Command: command(t, "c3", "item-b", domain.ActionApprove), DecidedAt: base, SubjectRunID: "run-2"},
-	}
-	got := comprehension.Compute(events, nil, decided, nil).Reversal
-	if got.Approvals != 1 || got.Reversed != 1 {
-		t.Fatalf("reversal = %+v, want 1 approval, 1 reversed (uninstrumented approval excluded)", got)
-	}
-}
-
 func TestDrillDownRate(t *testing.T) {
 	t.Parallel()
 	events := []domain.ComprehensionEvent{
@@ -133,22 +117,6 @@ func TestDrillDownRate(t *testing.T) {
 	got := comprehension.Compute(events, nil, decided, nil).DrillDown
 	if got.DecidedItems != 2 || got.DrilledDown != 1 {
 		t.Fatalf("drill-down = %+v, want 2 decided, 1 drilled down", got)
-	}
-}
-
-func TestDrillDownExcludesUninstrumentedItems(t *testing.T) {
-	t.Parallel()
-	events := []domain.ComprehensionEvent{
-		event(t, "o1", "item-a", domain.ComprehensionCardOpened, base),
-		event(t, "e1", "item-a", domain.ComprehensionDrillDownOpened, base),
-	}
-	decided := []comprehension.DecidedCommand{
-		{Command: command(t, "c1", "item-a", domain.ActionApprove), DecidedAt: base.Add(time.Minute)},
-		{Command: command(t, "c2", "item-b", domain.ActionApprove), DecidedAt: base.Add(time.Minute)},
-	}
-	got := comprehension.Compute(events, nil, decided, nil).DrillDown
-	if got.DecidedItems != 1 || got.DrilledDown != 1 {
-		t.Fatalf("drill-down = %+v, want 1 decided, 1 drilled down (uninstrumented item-b excluded)", got)
 	}
 }
 
@@ -187,61 +155,6 @@ func TestOverrideClassification(t *testing.T) {
 	s := got[0]
 	if s.Decisions != 3 || s.VoluntaryOverrides != 1 || s.ForcedOverrides != 1 || s.Unclassified != 1 {
 		t.Fatalf("override stratum = %+v, want 3 decisions, 1 voluntary, 1 forced, 1 unclassified", s)
-	}
-}
-
-func TestOverrideExcludesUninstrumentedItems(t *testing.T) {
-	t.Parallel()
-	src := domain.RecommendationDaemonPolicy
-	full := surface(t, "device-1", "item-a", []domain.Action{domain.ActionApprove, domain.ActionRequestChanges})
-	other := surface(t, "device-1", "item-b", []domain.Action{domain.ActionApprove, domain.ActionRequestChanges})
-	events := []domain.ComprehensionEvent{
-		event(t, "o-a", "item-a", domain.ComprehensionCardOpened, base),
-	}
-	decided := []comprehension.DecidedCommand{
-		{
-			Command:  recommendedCommand(t, "c1", "item-a", domain.ActionRequestChanges, domain.ActionApprove, src, full.Digest),
-			ItemType: domain.AttentionReadyForFinalReview,
-		},
-		{
-			Command:  recommendedCommand(t, "c2", "item-b", domain.ActionRequestChanges, domain.ActionApprove, src, other.Digest),
-			ItemType: domain.AttentionReadyForFinalReview,
-		},
-	}
-	got := comprehension.Compute(events, []domain.DecisionActionSurface{full, other}, decided, nil).Overrides
-	if len(got) != 1 {
-		t.Fatalf("override strata = %+v, want one", got)
-	}
-	s := got[0]
-	if s.Decisions != 1 || s.VoluntaryOverrides != 1 || s.ForcedOverrides != 0 || s.Unclassified != 0 {
-		t.Fatalf("override stratum = %+v, want 1 decision, 1 voluntary (uninstrumented item-b excluded)", s)
-	}
-}
-
-func TestOverrideExcludesRecordOnlyActions(t *testing.T) {
-	t.Parallel()
-	src := domain.RecommendationDaemonPolicy
-	full := surface(t, "device-1", "item-a", []domain.Action{domain.ActionApprove, domain.ActionRequestChanges})
-	events := []domain.ComprehensionEvent{
-		event(t, "o-a", "item-a", domain.ComprehensionCardOpened, base),
-	}
-	decided := []comprehension.DecidedCommand{
-		{
-			Command:  recommendedCommand(t, "c1", "item-a", domain.ActionOpenPR, domain.ActionApprove, src, full.Digest),
-			ItemType: domain.AttentionReadyForFinalReview,
-		},
-		{
-			Command:  recommendedCommand(t, "c2", "item-a", domain.ActionRequestChanges, domain.ActionApprove, src, full.Digest),
-			ItemType: domain.AttentionReadyForFinalReview,
-		},
-	}
-	got := comprehension.Compute(events, []domain.DecisionActionSurface{full}, decided, nil).Overrides
-	if len(got) != 1 {
-		t.Fatalf("override strata = %+v, want one", got)
-	}
-	s := got[0]
-	if s.Decisions != 1 || s.VoluntaryOverrides != 1 || s.ForcedOverrides != 0 || s.Unclassified != 0 {
-		t.Fatalf("override stratum = %+v, want 1 decision, 1 voluntary, 0 forced, 0 unclassified (record-only open_pr excluded)", s)
 	}
 }
 

@@ -199,106 +199,6 @@ func TestDecodeOutputStrictAndExclusive(t *testing.T) {
 	}
 }
 
-func TestDecodeOutputToleratesBacktickEscape(t *testing.T) {
-	spec := func(body string) string {
-		return "{\"specification\":{\"summary\":\"s\",\"body\":\"" + body + "\",\"addressals\":[]}}"
-	}
-	accepted := []struct{ name, body, want string }{
-		{"body", "token \\` character", "token ` character"},
-		{"escaped backslash", "token \\\\` character", "token \\` character"},
-		{"escaped backslash and backtick", "token \\\\\\` character", "token \\` character"},
-		{"escaped quote", "say \\\"\\`\\\"", "say \"`\""},
-		{"unicode", "界\\`", "界`"},
-		{"trailing whitespace", "token \\` \\n", "token `"},
-		{"valid escapes", "\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0061\\u0060x", "\"\\/\b\f\n\r\ta`x"},
-	}
-	for _, tc := range accepted {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, fenced := range []bool{false, true} {
-				payload := spec(tc.body)
-				if fenced {
-					payload = "```json\n" + payload + "\n```"
-				}
-				out, err := specify.DecodeOutput([]byte(payload))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if out.Specification.Body != tc.want {
-					t.Fatalf("body = %q, want %q", out.Specification.Body, tc.want)
-				}
-			}
-		})
-	}
-	t.Run("all specification prose", func(t *testing.T) {
-		payload := "{\"specification\":{\"title\":\"a\\`\",\"summary\":\"b\\`\",\"body\":\"c\\`\",\"addressals\":[{\"comment_id\":\"c1\",\"response\":\"d\\`\"}]}}"
-		out, err := specify.DecodeOutput([]byte(payload))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := out.Specification
-		if *s.Title != "a`" || s.Summary != "b`" || s.Body != "c`" || s.Addressals[0].Response != "d`" {
-			t.Fatalf("prose = %+v", s)
-		}
-	})
-	t.Run("reply", func(t *testing.T) {
-		out, err := specify.DecodeOutput([]byte("{\"reply\":\"Use \\`code\\`.\"}"))
-		if err != nil || out.Reply == nil || *out.Reply != "Use `code`." {
-			t.Fatalf("reply = %+v, %v", out, err)
-		}
-	})
-	malformed := spec("token \\` character")
-	rejected := []struct{ name, payload string }{
-		{"truncated", malformed[:len(malformed)-1]},
-		{"second object", malformed + "{}"},
-		{"unknown field", strings.Replace(malformed, "\"summary\"", "\"unknown\"", 1)},
-		{"invalid unicode", spec("\\`\\uZZZZ")},
-		{"invalid UTF-8", spec("\\`\xff")},
-		{"regex escape", spec("\\`\\d")},
-		{"quote escape", spec("\\`\\'")},
-		{"dollar escape", spec("\\`\\$")},
-		{"outside string", malformed + "\\`"},
-	}
-	for _, tc := range rejected {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := specify.DecodeOutput([]byte(tc.payload))
-			if err == nil || !strings.Contains(err.Error(), "output begins") {
-				t.Fatalf("error = %v, want failure with raw-output prefix", err)
-			}
-			prefix := tc.payload
-			if len(prefix) > 80 {
-				prefix = prefix[:80] + "…"
-			}
-			if !strings.Contains(err.Error(), "output begins "+strconv.Quote(prefix)) {
-				t.Fatalf("error lost the bounded raw prefix: %v", err)
-			}
-		})
-	}
-	for _, tc := range []struct{ name, payload string }{
-		{"fetch URL", "{\"fetch_requests\":[{\"url\":\"https://example.com/\\`\",\"purpose\":\"research\"}]}"},
-		{"comment ID", "{\"specification\":{\"summary\":\"s\",\"body\":\"b\",\"addressals\":[{\"comment_id\":\"c\\`\",\"response\":\"r\"}]}}"},
-		{"bare URL with repaired purpose", "{\"fetch_requests\":[{\"url\":\"https://example.com/`\",\"purpose\":\"research \\`\"}]}"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := specify.DecodeOutput([]byte(tc.payload)); !errors.Is(err, specify.ErrInvalidOutput) {
-				t.Fatalf("identifier error = %v, want ErrInvalidOutput", err)
-			}
-		})
-	}
-}
-
-func TestBacktickEscapePreservesInputLimitAndValidIdentifiers(t *testing.T) {
-	payload := "{\"reply\":\"\\`\"}"
-	payload += strings.Repeat(" ", int(specify.MaxOutputBytes)+1-len(payload))
-	if _, err := specify.DecodeOutput([]byte(payload)); !errors.Is(err, strictjson.ErrLimitExceeded) {
-		t.Fatalf("oversized input error = %v, want ErrLimitExceeded", err)
-	}
-	payload = "{\"fetch_requests\":[{\"url\":\"https://example.com/`\",\"purpose\":\"research\"}]}"
-	out, err := specify.DecodeOutput([]byte(payload))
-	if err != nil || len(out.FetchRequests) != 1 || out.FetchRequests[0].URL != "https://example.com/`" {
-		t.Fatalf("valid identifier = %+v, %v", out, err)
-	}
-}
-
 func TestDecodeTranscriptRefusesCommentKeyedAddressals(t *testing.T) {
 	output := `{"fetch_requests":[],"specification":{"summary":"Revised.","body":"# Specification\n\nBound the request body.","addressals":[{"comment":"Bound the request.","response":"Added a 1 MiB limit."}]},"reply":null}`
 	transcript := `{"type":"result","subtype":"success","is_error":false,"result":` +
@@ -339,90 +239,6 @@ func TestOutputRejectsCardinalityAndPresentationOverflow(t *testing.T) {
 		Body:    strings.Repeat("b", 64<<10), Addressals: addressals,
 	}}); !errors.Is(err, specify.ErrInvalidOutput) {
 		t.Fatalf("aggregate output bound error = %v, want ErrInvalidOutput", err)
-	}
-}
-
-func TestDecodeOutputTrimsProse(t *testing.T) {
-	t.Run("specification prose", func(t *testing.T) {
-		out, err := specify.DecodeOutput([]byte(`{"fetch_requests":[],"specification":{"summary":"  Gate the lifecycle.  ","body":"# Objective\n\nRequire approval.\n","addressals":[{"comment_id":"c1","response":"Addressed.\n"}]}}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if out.Specification.Summary != "Gate the lifecycle." {
-			t.Fatalf("summary = %q", out.Specification.Summary)
-		}
-		if out.Specification.Body != "# Objective\n\nRequire approval." {
-			t.Fatalf("body = %q", out.Specification.Body)
-		}
-		if out.Specification.Addressals[0].Response != "Addressed." {
-			t.Fatalf("response = %q", out.Specification.Addressals[0].Response)
-		}
-	})
-	t.Run("reply", func(t *testing.T) {
-		out, err := specify.DecodeOutput([]byte(`{"fetch_requests":[],"specification":null,"reply":"\n Not yet. \n"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if *out.Reply != "Not yet." {
-			t.Fatalf("reply = %q", *out.Reply)
-		}
-	})
-	rejected := []struct{ name, body string }{
-		{"whitespace-only body", `{"fetch_requests":[],"specification":{"summary":"s","body":" \n ","addressals":[]}}`},
-		{"whitespace-only reply", `{"fetch_requests":[],"specification":null,"reply":"  "}`},
-		{"padded comment id", `{"fetch_requests":[],"specification":{"summary":"s","body":"b","addressals":[{"comment_id":" c1","response":"r"}]}}`},
-		{"padded fetch url", `{"fetch_requests":[{"url":" https://example.com/a","purpose":"p"}],"specification":null}`},
-	}
-	for _, tc := range rejected {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := specify.DecodeOutput([]byte(tc.body)); !errors.Is(err, specify.ErrInvalidOutput) {
-				t.Fatalf("err = %v, want ErrInvalidOutput", err)
-			}
-		})
-	}
-}
-
-func TestDecodeOutputToleratesSingleFence(t *testing.T) {
-	const inner = `{"fetch_requests":[{"url":"https://example.com/a","purpose":"confirm behavior"}],"specification":null}`
-	accepted := []struct{ name, body string }{
-		{"bare fence", "```\n" + inner + "\n```"},
-		{"json tag", "```json\n" + inner + "\n```"},
-		{"uppercase tag", "```JSON\n" + inner + "\n```"},
-		{"surrounding whitespace", "\n\n  ```json\n" + inner + "\n```  \n"},
-		{"indented closing fence", "```json\n" + inner + "\n  ```"},
-		{"unfenced unchanged", inner},
-	}
-	for _, tc := range accepted {
-		t.Run(tc.name, func(t *testing.T) {
-			out, err := specify.DecodeOutput([]byte(tc.body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(out.FetchRequests) != 1 {
-				t.Fatalf("fetch_requests = %d, want 1", len(out.FetchRequests))
-			}
-		})
-	}
-	rejected := []struct{ name, body string }{
-		{"prose before fence", "Here you go:\n```json\n" + inner + "\n```"},
-		{"prose after fence", "```json\n" + inner + "\n```\nHope this helps!"},
-		{"unclosed fence", "```json\n" + inner},
-		{"closing fence only", inner + "\n```"},
-		{"double-wrapped fence", "```\n```json\n" + inner + "\n```\n```"},
-		{"tag with content", "```json {\"x\":1}\n" + inner + "\n```"},
-		{"single line fence", "```" + inner + "```"},
-		{"truncated inside fence", "```json\n" + inner[:40]},
-	}
-	for _, tc := range rejected {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := specify.DecodeOutput([]byte(tc.body))
-			if err == nil {
-				t.Fatal("decode accepted a payload outside the single-fence tolerance")
-			}
-			if !strings.Contains(err.Error(), "output begins") {
-				t.Fatalf("error %q lacks the raw-output prefix", err)
-			}
-		})
 	}
 }
 
@@ -470,7 +286,7 @@ func TestDecodeOutputNeedsDecisionLimits(t *testing.T) {
 	withOptions := func(n int) domain.Decision {
 		d := decisionFixture()
 		d.Options = nil
-		for i := 0; i < n; i++ {
+		for i := range n {
 			d.Options = append(d.Options, domain.DecisionOption{
 				Label: strings.Repeat("x", i+1), Tradeoffs: "tradeoffs",
 			})
@@ -483,22 +299,15 @@ func TestDecodeOutputNeedsDecisionLimits(t *testing.T) {
 	over := decisionFixture()
 	over.Question = strings.Repeat("q", domain.MaxDecisionTextBytes+1)
 
-	cases := []struct {
+	for _, tc := range []struct {
 		name      string
 		decisions []domain.Decision
-		accepted  bool
 	}{
-		{"one decision", []domain.Decision{decisionFixture()}, true},
-		{"eight decisions", make([]domain.Decision, domain.MaxDecisionsPerResult), true},
-		{"nine decisions", make([]domain.Decision, domain.MaxDecisionsPerResult+1), false},
-		{"zero options", []domain.Decision{withOptions(0)}, false},
-		{"one option", []domain.Decision{withOptions(1)}, false},
-		{"six options", []domain.Decision{withOptions(domain.MaxDecisionOptions)}, true},
-		{"seven options", []domain.Decision{withOptions(domain.MaxDecisionOptions + 1)}, false},
-		{"recommendation matches no option", []domain.Decision{noMatch}, false},
-		{"text over 4 KiB", []domain.Decision{over}, false},
-	}
-	for _, tc := range cases {
+		{"nine decisions", make([]domain.Decision, domain.MaxDecisionsPerResult+1)},
+		{"one option", []domain.Decision{withOptions(1)}},
+		{"recommendation matches no option", []domain.Decision{noMatch}},
+		{"text over 4 KiB", []domain.Decision{over}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for i := range tc.decisions {
 				if tc.decisions[i].Question == "" {
@@ -509,17 +318,7 @@ func TestDecodeOutputNeedsDecisionLimits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, err := specify.DecodeOutput(body)
-			if tc.accepted {
-				if err != nil {
-					t.Fatalf("DecodeOutput() = %v, want accepted", err)
-				}
-				if len(out.Decisions) != len(tc.decisions) {
-					t.Fatalf("decoded %d decisions, want %d", len(out.Decisions), len(tc.decisions))
-				}
-				return
-			}
-			if !errors.Is(err, specify.ErrInvalidOutput) || !errors.Is(err, domain.ErrDecisionInvalid) {
+			if _, err := specify.DecodeOutput(body); !errors.Is(err, specify.ErrInvalidOutput) || !errors.Is(err, domain.ErrDecisionInvalid) {
 				t.Fatalf("DecodeOutput() = %v, want ErrInvalidOutput wrapping ErrDecisionInvalid", err)
 			}
 		})

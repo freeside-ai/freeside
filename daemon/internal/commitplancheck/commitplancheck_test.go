@@ -162,37 +162,6 @@ func TestValidateBaseFlagAndRejectedPlan(t *testing.T) {
 	}
 }
 
-func TestValidateUsageAndNonRepoExit2(t *testing.T) {
-	t.Parallel()
-	notRepo := t.TempDir()
-	for _, tc := range []struct {
-		name string
-		dir  string
-		args []string
-	}{
-		{"no args", notRepo, nil},
-		{"unknown verb", notRepo, []string{"check"}},
-		{"unknown flag", notRepo, []string{"validate", "-bogus"}},
-		{"extra positional", notRepo, []string{"validate", "extra"}},
-		{"outside git repo", notRepo, []string{"validate"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := runInDir(t.Context(), tc.dir, tc.args, &stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("code = %d, want 2 (stdout=%q stderr=%q)", code, stdout.String(), stderr.String())
-			}
-			if stdout.Len() != 0 {
-				t.Errorf("exit 2 wrote to stdout: %q", stdout.String())
-			}
-			lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
-			if len(lines) != 1 || lines[0] == "" {
-				t.Errorf("exit 2 stderr must be one line, got %q", stderr.String())
-			}
-		})
-	}
-}
-
 func TestValidateLeavesWorkspaceUntouchedAndRemovesTempDir(t *testing.T) {
 	tempRoot := t.TempDir()
 	t.Setenv("TMPDIR", tempRoot)

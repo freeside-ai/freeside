@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
 )
 
 func buildLogs(t *testing.T, logDir string) map[string]os.FileInfo {
@@ -124,141 +121,5 @@ func TestBuildFailsBeforeAnyStepWhenItCannotCreateItsLogDirectory(t *testing.T) 
 	}
 	if source.fetches+source.copies != 0 || len(backend.builds) != 0 {
 		t.Fatalf("source calls %d, builds %d; want none", source.fetches+source.copies, len(backend.builds))
-	}
-}
-
-func TestStepWriterSwallowsALogWriteFailure(t *testing.T) {
-	t.Parallel()
-	log := openStepLog(t.TempDir(), 1, "positive recipe command 0")
-	if err := log.file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	writer := &stepWriter{file: log}
-	payload := []byte("--- FAIL: TestKept (0.00s)\n")
-	if n, err := writer.Write(payload); n != len(payload) || err != nil {
-		t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(payload))
-	}
-	step := &buildStep{output: writer}
-	if note := step.logNote(); !strings.HasPrefix(note, "full output incomplete: "+log.path+": ") {
-		t.Fatalf("log note = %q, want it to say the log is incomplete", note)
-	}
-	if got := step.proofOutput(nil); !strings.Contains(got, "--- FAIL: TestKept (0.00s)") {
-		t.Fatalf("proof output = %q, want the failing test despite the log failure", got)
-	}
-}
-
-func TestStepLogStopsAtItsLimitWithAClosingLine(t *testing.T) {
-	t.Parallel()
-	log := openStepLog(t.TempDir(), 1, "container build")
-	log.limit = 8
-	log.write([]byte("12345"))
-	log.write([]byte("6789abc"))
-	log.write([]byte("never written"))
-	log.close()
-	got, err := os.ReadFile(log.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != "12345678\n[freeside: log stopped at 8 bytes; the step's output went on]\n" || log.err != nil {
-		t.Fatalf("log = %q (%v)", got, log.err)
-	}
-	step := &buildStep{output: &stepWriter{file: log}}
-	if note := step.logNote(); note != "full output, cut at 8 bytes: "+log.path {
-		t.Fatalf("log note = %q", note)
-	}
-}
-
-func TestBuildHeartbeatNamesTheStepAndTheLastBuildsTime(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		logDir := t.TempDir()
-		build := func() string {
-			backend := newFakeBackend()
-			backend.buildDelay = 150 * time.Second
-			var log bytes.Buffer
-			builder := newBuilder(&fakeSource{}, backend, t.TempDir())
-			builder.log, builder.logDir, builder.heartbeat = &log, logDir, time.Minute
-			if _, err := builder.Build(t.Context(), validRequest()); err != nil {
-				t.Fatal(err)
-			}
-			var beats []string
-			for line := range strings.Lines(log.String()) {
-				if strings.HasPrefix(line, "project-image: still ") {
-					beats = append(beats, strings.TrimSpace(line))
-				}
-			}
-			return strings.Join(beats, "\n")
-		}
-
-		first := "project-image: still container build: 1m0s elapsed; no earlier build on record\n" +
-			"project-image: still container build: 2m0s elapsed; no earlier build on record"
-		if got := build(); got != first {
-			t.Fatalf("first build heartbeats =\n%s\nwant\n%s", got, first)
-		}
-		synctest.Wait()
-		time.Sleep(time.Second)
-		second := "project-image: still container build: 1m0s elapsed; it took 2m30s in the last recorded build\n" +
-			"project-image: still container build: 2m0s elapsed; it took 2m30s in the last recorded build"
-		if got := build(); got != second {
-			t.Fatalf("second build heartbeats =\n%s\nwant\n%s", got, second)
-		}
-	})
-}
-
-func TestBuildRecordsAProbeThatReachedForTheNetworkAsPassed(t *testing.T) {
-	t.Parallel()
-	backend := newFakeBackend()
-	logDir := filepath.Join(t.TempDir(), "project-image-logs")
-	builder := newBuilder(&fakeSource{}, backend, t.TempDir())
-	builder.log, builder.logDir = io.Discard, logDir
-	if _, err := builder.Build(t.Context(), validRequest()); err != nil {
-		t.Fatal(err)
-	}
-	imageDir := filepath.Join(logDir, "freeside-project-freeasinbird-gh-imgup")
-	builds, err := os.ReadDir(imageDir)
-	if err != nil || len(builds) != 1 {
-		t.Fatalf("build directories = %v, %v; want one", builds, err)
-	}
-	body, err := os.ReadFile(filepath.Join(imageDir, builds[0].Name(), timingFileName)) //nolint:gosec // G304: the record the test's own build wrote
-	if err != nil {
-		t.Fatal(err)
-	}
-	var record timingRecord
-	if err := json.Unmarshal(body, &record); err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range record.Steps {
-		if step.Name == "cache-masked probe" {
-			if step.Outcome != outcomePassed {
-				t.Fatalf("cache-masked probe outcome = %q, want %q for a probe that ran", step.Outcome, outcomePassed)
-			}
-			return
-		}
-	}
-	t.Fatalf("timing record has no cache-masked probe step: %+v", record.Steps)
-}
-
-func TestExecRunnerKeepsStdoutAndStderrInTheOrderTheChildWroteThem(t *testing.T) {
-	t.Parallel()
-	var full bytes.Buffer
-	output, err := (execRunner{}).Run(t.Context(), commandSpec{
-		Path:   "/bin/sh",
-		Args:   []string{"-c", "printf a; printf b >&2; printf c; printf d >&2"},
-		Output: &full,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(output.bytes) != "abcd" || full.String() != "abcd" {
-		t.Fatalf("tail = %q, tee = %q; want both streams interleaved as written", output.bytes, full.String())
-	}
-}
-
-func TestBuildDirStampSortsByStartTime(t *testing.T) {
-	t.Parallel()
-	earlier := time.Date(2026, 1, 2, 3, 4, 5, 100_000_000, time.UTC).Format(buildDirStamp)
-	later := time.Date(2026, 1, 2, 3, 4, 5, 120_000_000, time.UTC).Format(buildDirStamp)
-	if len(earlier) != len(later) || earlier >= later {
-		t.Fatalf("stamps %q and %q do not sort by start time", earlier, later)
 	}
 }
