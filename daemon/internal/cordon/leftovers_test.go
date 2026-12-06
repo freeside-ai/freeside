@@ -2,6 +2,7 @@ package cordon
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -243,5 +244,45 @@ func TestLeftoversAsksNoSimulatorWithoutARunThatUsedOne(t *testing.T) {
 	sim := &fakeSimulator{readErr: errors.New("no simctl")}
 	if got, err := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost(), simulator: sim}).Leftovers(t.Context()); err != nil || !got.Empty() {
 		t.Fatalf("Leftovers = %+v, %v; want none", got, err)
+	}
+}
+
+func TestLeftoversValidRefusesAListPastTheBound(t *testing.T) {
+	t.Parallel()
+	devices := func(n int) []string {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i)
+		}
+		return ids
+	}
+	runs := func(n int) []string {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = "run-" + strconv.Itoa(i)
+		}
+		return ids
+	}
+	if !(Leftovers{Runs: runs(maxLeftovers), Marked: devices(maxLeftovers), Running: devices(maxLeftovers)}).Valid() {
+		t.Fatal("lists at the bound are refused")
+	}
+	for name, l := range map[string]Leftovers{
+		"runs":    {Runs: runs(maxLeftovers + 1)},
+		"marked":  {Marked: devices(maxLeftovers + 1)},
+		"running": {Running: devices(maxLeftovers + 1)},
+	} {
+		if l.Valid() {
+			t.Errorf("%s past the bound is valid", name)
+		}
+	}
+}
+
+func TestLeftoversCountsARunReleasedSinceTheListingEnded(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	host := newFakeHost()
+	alive, err := fakeBackend(t, cfg, &fakeLauncher{host: host}).mayBeAlive(t.Context(), "run-gone", host)
+	if err != nil || alive {
+		t.Fatalf("mayBeAlive of a released run = %t, %v; want ended", alive, err)
 	}
 }
