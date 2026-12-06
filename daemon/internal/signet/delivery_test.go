@@ -80,7 +80,7 @@ func newDeliveryFixture(t *testing.T) deliveryFixture {
 		signet.WithNtfy(signet.NtfyConfig{
 			BaseURL:  server.URL,
 			Client:   server.Client(),
-			Token:    signet.Secret(secretValue),
+			Token:    signet.NewSecret(secretValue),
 			TopicKey: testTopicKey,
 		}),
 	)

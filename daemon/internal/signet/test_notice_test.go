@@ -363,7 +363,7 @@ func TestHTTPDeviceTestNotificationNeverLeaksSecrets(t *testing.T) {
 		signet.WithNtfy(signet.NtfyConfig{
 			BaseURL:  f.server.URL,
 			Client:   f.server.Client(),
-			Token:    signet.Secret(secretValue),
+			Token:    signet.NewSecret(secretValue),
 			TopicKey: testTopicKey,
 		}),
 	)
