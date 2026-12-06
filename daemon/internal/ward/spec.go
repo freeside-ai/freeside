@@ -37,7 +37,7 @@ var (
 
 var requiredObserverTools = []string{
 	"sh", "git", "env", "mkdir", "rm", "cat", "head", "find", "xargs", "sort",
-	"cmp", "sha256sum", "cut", "readlink", "stat", "ls", "sync",
+	"cmp", "sha256sum", "cut", "readlink", "stat", "ls", "sync", "wc", "tr",
 }
 
 func RequiredObserverTools() []string {
