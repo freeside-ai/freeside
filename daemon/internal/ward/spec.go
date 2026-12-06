@@ -79,11 +79,7 @@ func RequiredObserverTools() []string {
 // @digest is present, so a caller comparing observed against expected fails
 // closed on a tagless (unpinned) reference.
 //
-// The digest is the trust anchor: check 2/4 pin the image by digest, and Apple
-// container 1.1.0 reports the pinned digest in configuration.image.reference
-// while dropping the tag (a spec of "repo/name:3.22@sha256:PIN" is observed as
-// "repo/name@sha256:PIN"). Stripping the tag from the name's final path segment
-// lets those match on both name and digest.
+// The digest is the trust anchor: check 2/4 pin the image by digest.
 func splitImageRef(ref string) (name, digest string, ok bool) {
 	name, digest, ok = strings.Cut(ref, "@")
 	if !ok {

@@ -53,9 +53,7 @@ const ProjectRecipePath = "/usr/local/share/freeside/project-recipe.json"
 // outside the room's HOME.
 const buildCacheMount = "/freeside-build-cache"
 
-// buildCacheEnv points the toolchain at the mounted cache. The image's Go
-// launcher keeps a caller's GOCACHE, and scripts/check.sh passes a set
-// GOLANGCI_LINT_CACHE through.
+// buildCacheEnv points the toolchain at the mounted cache.
 var buildCacheEnv = []string{
 	"GOCACHE=" + buildCacheMount + "/" + buildcache.GoBuildDir,
 	"GOLANGCI_LINT_CACHE=" + buildCacheMount + "/" + buildcache.LintDir,

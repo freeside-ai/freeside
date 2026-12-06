@@ -47,12 +47,6 @@ func (c LaunchClass) valid() bool {
 }
 
 // ContainerSize is the CPU cap and memory limit ward declares for a container.
-// Apple container 1.1.0 enforces both inside the guest with a cgroup
-// (cpu.max and memory.max hold exactly these values); the VM itself gets one
-// extra CPU, and once a build has touched guest memory it costs the host 137
-// to 155 MiB more than the declared size until it is deleted. The budget
-// covers that with a per-VM overhead (VMOverheadMiB; ward density spike,
-// devlog/2026-11-02-1210-vm-overhead-reservation.md).
 // The zero value is invalid: a launch with no declared size is refused rather
 // than sent with the runtime's default.
 type ContainerSize struct {
@@ -63,9 +57,6 @@ type ContainerSize struct {
 // ErrInvalidContainerSize marks a size that cannot be declared to the runtime.
 var ErrInvalidContainerSize = errors.New("invalid container size")
 
-// minContainerMemoryMiB is Apple container 1.1.0's floor: create refuses
-// "minimum memory amount allowed is 200 MiB". Refusing here keeps a
-// too-small size a spec error rather than an opaque runtime failure.
 const minContainerMemoryMiB = 200
 
 func (s ContainerSize) validate() error {

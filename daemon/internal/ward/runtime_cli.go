@@ -335,9 +335,6 @@ func createContainerArgs(spec ContainerSpec) ([]string, error) {
 		return nil, fmt.Errorf("refusing to create container %q with contradictory network settings", spec.Name)
 	}
 	if spec.NetworkDisabled {
-		// Apple container 1.1.0's public no-network sentinel produces an empty
-		// configuration.networks attachment set. The pre-start inspect verifies
-		// that realized state before any exporter payload executes.
 		args = append(args, "--network", "none")
 	} else if spec.Network != "" {
 		if !cliSafe(spec.Network) || strings.HasPrefix(spec.Network, "-") {
@@ -366,9 +363,7 @@ func createContainerArgs(spec ContainerSpec) ([]string, error) {
 	return args, nil
 }
 
-// SizeArgs declares a container's CPU cap and memory limit. Apple container
-// 1.1.0 takes memory with a unit suffix at 1 MiB granularity; without these
-// flags it applies its own default of 4 CPUs and 1 GiB.
+// SizeArgs declares a container's CPU cap and memory limit.
 func SizeArgs(s ContainerSize) []string {
 	return []string{"--cpus", fmt.Sprint(s.CPUs), "--memory", fmt.Sprintf("%dM", s.MemoryMiB)}
 }
@@ -475,10 +470,7 @@ func (c *CLIRuntime) ListContainers(ctx context.Context) ([]ContainerSummary, er
 
 func (c *CLIRuntime) ExportRootFS(ctx context.Context, id string, dest io.Writer, _ int64) error {
 	// Omit --output so the CLI copies its completed archive to stdout, where
-	// the caller-owned Writer enforces the gate's exact byte cap. Apple
-	// container 1.1.0 first asks its already-running XPC service to materialize
-	// a private temp archive; a resource limit on this CLI child would not
-	// constrain that separate writer and must not be represented as doing so.
+	// the caller-owned Writer enforces the gate's exact byte cap.
 	// Stderr is withheld (false): a failed export can reference a foreign object
 	// recycled into the name, and this error reaches ConformanceFailure.Reason.
 	return c.runTo(ctx, dest, false, "export", id)
