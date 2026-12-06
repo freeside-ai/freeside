@@ -9,6 +9,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 const supersedeConfigDigest = domain.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
@@ -181,6 +182,127 @@ func TestSupersedeUnstartedExecutionAdmission(t *testing.T) {
 	if err := recordAdmission(t, f.store, f.stale); !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("replay of the superseded admission = %v, want %v", err, store.ErrImmutableConflict)
 	}
+}
+
+func TestSupersedeRefusesWaiverOnLaterOffer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	profile := testTrustProfile(t, "owner/repo", 424242)
+	const staleConfigDigest = domain.Digest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
+	buildOffer := func(
+		host domain.ExecutionHostID, digest domain.Digest, admittedAt time.Time, waiver *domain.BackupEncryptionWaiver,
+	) domain.ExecutionAdmission {
+		t.Helper()
+		return newAdmissionFixture(t, func(in *domain.ExecutionAdmissionInput) {
+			in.Backend = string(domain.BackendCordonedHostProcess)
+			in.Capabilities = domain.CordonedCapabilities()
+			in.BackendConfigurationDigest = digest
+			in.OperatingMode = domain.ModeUnattended
+			in.EgressProfile = domain.EgressHostOpen
+			in.TrustProfileDigest = &profile.ProfileDigest
+			in.BackupEncryptionWaiver = waiver
+			in.ExecutionHostID = host
+			in.AdmittedAt = admittedAt
+		}).admission
+	}
+	base := newAdmissionFixture(t, nil)
+	stale := buildOffer(domain.DaemonHostID, staleConfigDigest, admissionEpoch, nil)
+	path := tempDBPath(t)
+	s := storetest.Open(t, path, unattendedSupersedeOptions())
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RegisterProject(ctx, domain.Project{
+			ID: "proj-1", Repo: "owner/repo", RepositoryID: 424242,
+		}); err != nil {
+			return err
+		}
+		task, err := tx.GetOrCreateTask(ctx, "proj-1", domain.SpecificationSource{
+			Kind: domain.SpecificationSourceIssueSubject,
+			IssueSubject: &domain.IssueSubjectRef{
+				Repo: "owner/repo", RepositoryID: 424242, IssueNumber: 1,
+			},
+		})
+		if err != nil {
+			return err
+		}
+		base.run.TaskID = task.ID
+		if err := tx.PutRun(ctx, base.run); err != nil {
+			return err
+		}
+		if err := tx.RecordAuthIdentity(ctx, base.identity, admissionEpoch); err != nil {
+			return err
+		}
+		return tx.AddExecutionHost(ctx, extraExecutionHost("a-studio", "studio"))
+	}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	recordTrustProfileRevision(t, s, profile, admissionEpoch)
+	proveCordoned := func(host domain.ExecutionHostID, digest domain.Digest) {
+		t.Helper()
+		record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+			Backend:             domain.BackendCordonedHostProcess,
+			Outcome:             domain.ConformancePassed,
+			ConfigurationDigest: digest,
+			Capabilities:        domain.CordonedCapabilities(),
+			ProvedAt:            admissionEpoch,
+		})
+		if err != nil {
+			t.Fatalf("NewBackendConformance: %v", err)
+		}
+		recordConformanceOn(t, s, host, record)
+	}
+	proveCordoned(domain.DaemonHostID, staleConfigDigest)
+	if err := recordAdmission(t, s, stale); err != nil {
+		t.Fatalf("record stale admission: %v", err)
+	}
+	proveCordoned(domain.DaemonHostID, supersedeConfigDigest)
+	proveCordoned("a-studio", supersedeConfigDigest)
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.SetExecutionHostCondition(
+			ctx, domain.DaemonHostID, domain.ExecutionHostMemoryPressure, admissionEpoch,
+		)
+		return err
+	}); err != nil {
+		t.Fatalf("set memory pressure: %v", err)
+	}
+
+	f := supersedeFixture{store: s, path: path, stale: stale}
+	freshAt := admissionEpoch.Add(time.Hour)
+	waiverA := &domain.BackupEncryptionWaiver{RepositoryID: 424242, Reason: "phase 1a.2 supervised runs"}
+	waiverB := &domain.BackupEncryptionWaiver{RepositoryID: 424242, Reason: "phase 1a.2 supervised runs"}
+
+	mixed := store.AdmissionOffers{
+		Admissions: []domain.ExecutionAdmission{
+			buildOffer(domain.DaemonHostID, supersedeConfigDigest, freshAt, nil),
+			buildOffer("a-studio", supersedeConfigDigest, freshAt, waiverA),
+		},
+	}
+	var chosen domain.ExecutionAdmission
+	err := s.Write(ctx, func(tx *store.WriteTx) error {
+		var err error
+		chosen, err = tx.SupersedeUnstartedExecutionAdmission(ctx, stale, mixed, nil)
+		return err
+	})
+	if !errors.Is(err, store.ErrInvalidAdmissionOffers) {
+		t.Fatalf("supersede mixed-waiver offers = (%s on %q, %v), want %v",
+			chosen.ID, chosen.Host(), err, store.ErrInvalidAdmissionOffers)
+	}
+	f.requireAdmissions(t, stale)
+
+	uniform := store.AdmissionOffers{
+		Admissions: []domain.ExecutionAdmission{
+			buildOffer(domain.DaemonHostID, supersedeConfigDigest, freshAt, waiverA),
+			buildOffer("a-studio", supersedeConfigDigest, freshAt, waiverB),
+		},
+	}
+	err = s.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.SupersedeUnstartedExecutionAdmission(ctx, stale, uniform, nil)
+		return err
+	})
+	if !errors.Is(err, domain.ErrBackupEncryptionWaiverUnsupported) {
+		t.Fatalf("supersede uniform-waiver offers = %v, want %v",
+			err, domain.ErrBackupEncryptionWaiverUnsupported)
+	}
+	f.requireAdmissions(t, stale)
 }
 
 func (f supersedeFixture) storedHostColumn(t *testing.T) string {
