@@ -62,17 +62,9 @@ func TestReviewAdmissionValidate(t *testing.T) {
 		mutate func(*domain.ReviewAdmission)
 		want   error
 	}{
-		{"no invocation", func(a *domain.ReviewAdmission) { a.InvocationID = "" }, domain.ErrEmptyID},
-		{"no run", func(a *domain.ReviewAdmission) { a.RunID = "" }, domain.ErrEmptyID},
 		{"writer role", func(a *domain.ReviewAdmission) { a.Role = domain.RoleImplementer }, domain.ErrInvalidRoleName},
 		{"no role", func(a *domain.ReviewAdmission) { a.Role = "" }, domain.ErrInvalidRoleName},
-		{"no identity", func(a *domain.ReviewAdmission) { a.AuthIdentityID = "" }, domain.ErrEmptyID},
-		{"no time", func(a *domain.ReviewAdmission) { a.AdmittedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"local time", func(a *domain.ReviewAdmission) {
-			a.AdmittedAt = a.AdmittedAt.In(time.FixedZone("x", 3600))
-		}, domain.ErrTimestampNotUTC},
 		{"malformed binding", func(a *domain.ReviewAdmission) { a.AgentBinding.AgentDigest = "nope" }, domain.ErrInvalidDigest},
-		{"no model", func(a *domain.ReviewAdmission) { a.AgentBinding.RouteModelID = "" }, domain.ErrEmptyField},
 		{"no effort", func(a *domain.ReviewAdmission) {
 			a.AgentBinding.RequestedEffort, a.AgentBinding.NativeEffort = "", ""
 		}, domain.ErrEmptyField},

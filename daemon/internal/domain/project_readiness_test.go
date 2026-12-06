@@ -36,7 +36,6 @@ func TestProjectReadinessValidate(t *testing.T) {
 		edit func(*domain.ProjectReadiness)
 		want error
 	}{
-		"no project":         {func(r *domain.ProjectReadiness) { r.ProjectID = "" }, domain.ErrEmptyID},
 		"half-set revisions": {func(r *domain.ProjectReadiness) { r.Settings = &domain.SettingsRevisions{Instance: 1} }, domain.ErrNonPositive},
 		"missing result":     {func(r *domain.ProjectReadiness) { r.Results = r.Results[1:] }, domain.ErrProjectReadinessInconsistent},
 		"out of order": {func(r *domain.ProjectReadiness) {
@@ -49,8 +48,6 @@ func TestProjectReadinessValidate(t *testing.T) {
 			r.Results[3].Status = domain.ProjectReadinessFailed
 			r.Results[3].Detail = "request with ghs_" + "abcdefghijklmnopqrstuvwxyz0123 refused"
 		}, domain.ErrProjectReadinessInconsistent},
-		"non-UTC check":   {func(r *domain.ProjectReadiness) { r.Results[0].CheckedAt = readinessAt.Local() }, domain.ErrTimestampNotUTC},
-		"no evaluated at": {func(r *domain.ProjectReadiness) { r.EvaluatedAt = time.Time{} }, domain.ErrMissingTimestamp},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

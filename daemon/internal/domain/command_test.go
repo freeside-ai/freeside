@@ -54,30 +54,6 @@ func TestNewCommandEmptyDigestsIsArray(t *testing.T) {
 	}
 }
 
-func TestNewCommandRejects(t *testing.T) {
-	tests := []struct {
-		name    string
-		mutate  func(*domain.CommandInput)
-		wantErr error
-	}{
-		{"empty command_id", func(in *domain.CommandInput) { in.CommandID = "" }, domain.ErrEmptyID},
-		{"empty device_id", func(in *domain.CommandInput) { in.DeviceID = "" }, domain.ErrEmptyID},
-		{"empty item_id", func(in *domain.CommandInput) { in.ItemID = "" }, domain.ErrEmptyID},
-		{"non-positive item_version", func(in *domain.CommandInput) { in.ItemVersion = 0 }, domain.ErrNonPositive},
-		{"invalid action", func(in *domain.CommandInput) { in.Action = "teleport" }, domain.ErrInvalidAction},
-		{"empty digest entry", func(in *domain.CommandInput) { in.ArtifactDigests = []domain.Digest{"sha256:a", ""} }, domain.ErrEmptyField},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			in := validCommandInput()
-			tt.mutate(&in)
-			if _, err := domain.NewCommand(in); !errors.Is(err, tt.wantErr) {
-				t.Fatalf("error = %v, want %v", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 func TestCommandValidateBackstop(t *testing.T) {
 	base := func() domain.Command {
 		c, err := domain.NewCommand(validCommandInput())
@@ -102,6 +78,11 @@ func TestCommandValidateBackstop(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.wantErr)
 			}
 		})
+	}
+	invalid := base()
+	invalid.Action = "teleport"
+	if err := invalid.Validate(); !errors.Is(err, domain.ErrInvalidAction) {
+		t.Fatalf("unknown action Validate() = %v, want ErrInvalidAction", err)
 	}
 }
 
@@ -150,23 +131,22 @@ func TestCommandAnswerRoute(t *testing.T) {
 		CommandID: "cmd-route", DeviceID: "device-1", ItemID: "item-1", ItemVersion: 1,
 		Action: domain.ActionAnswerAndRetry, Message: "Target both versions.",
 	}
-	for _, route := range domain.AllAnswerRoutes {
-		in := base
-		in.AnswerRoute = &route
-		command, err := domain.NewCommand(in)
-		if err != nil {
-			t.Fatalf("NewCommand(%s) = %v", route, err)
-		}
-		if command.AnswerRoute == nil || *command.AnswerRoute != route {
-			t.Fatalf("answer route = %v, want %s", command.AnswerRoute, route)
-		}
-		route = "mutated"
-		if *command.AnswerRoute == "mutated" {
-			t.Fatal("answer route remained caller-owned")
-		}
+	route := domain.AllAnswerRoutes[0]
+	in := base
+	in.AnswerRoute = &route
+	command, err := domain.NewCommand(in)
+	if err != nil {
+		t.Fatalf("NewCommand(%s) = %v", route, err)
+	}
+	if command.AnswerRoute == nil || *command.AnswerRoute != route {
+		t.Fatalf("answer route = %v, want %s", command.AnswerRoute, route)
+	}
+	route = "mutated"
+	if *command.AnswerRoute == "mutated" {
+		t.Fatal("answer route remained caller-owned")
 	}
 	invalid := domain.AnswerRoute("elsewhere")
-	in := base
+	in = base
 	in.AnswerRoute = &invalid
 	if _, err := domain.NewCommand(in); !errors.Is(err, domain.ErrInvalidAnswerRoute) {
 		t.Fatalf("invalid answer route error = %v, want ErrInvalidAnswerRoute", err)

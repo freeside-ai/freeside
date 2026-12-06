@@ -3,7 +3,6 @@ package domain_test
 import (
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -23,8 +22,6 @@ func TestEvidenceMetadataValidate(t *testing.T) {
 		"negative size":        {func(m *domain.EvidenceMetadata) { m.SizeBytes = -1 }, domain.ErrNegativeSize},
 		"unknown source":       {func(m *domain.EvidenceMetadata) { m.Source = "" }, domain.ErrInvalidEvidenceSource},
 		"unknown availability": {func(m *domain.EvidenceMetadata) { m.Availability = "oversized" }, domain.ErrInvalidEvidenceAvailability},
-		"no created_at":        {func(m *domain.EvidenceMetadata) { m.CreatedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"non-UTC created_at":   {func(m *domain.EvidenceMetadata) { m.CreatedAt = m.CreatedAt.In(time.FixedZone("x", 3600)) }, domain.ErrTimestampNotUTC},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

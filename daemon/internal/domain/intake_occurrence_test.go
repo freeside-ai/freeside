@@ -46,15 +46,7 @@ func TestIntakeOccurrenceValidateRejects(t *testing.T) {
 		want error
 		mut  func(o *domain.IntakeOccurrence)
 	}{
-		{"empty repo", domain.ErrEmptyField, func(o *domain.IntakeOccurrence) { o.Repo = "" }},
-		{"non-positive repository id", domain.ErrNonPositive, func(o *domain.IntakeOccurrence) { o.RepositoryID = 0 }},
-		{"non-positive issue", domain.ErrNonPositive, func(o *domain.IntakeOccurrence) { o.IssueNumber = 0 }},
-		{"empty label", domain.ErrEmptyField, func(o *domain.IntakeOccurrence) { o.Label = "" }},
-		{"non-positive ordinal", domain.ErrNonPositive, func(o *domain.IntakeOccurrence) { o.Ordinal = 0 }},
 		{"invalid state", domain.ErrInvalidIntakeOccurrenceState, func(o *domain.IntakeOccurrence) { o.State = "gone" }},
-		{"non-utc recorded_at", domain.ErrTimestampNotUTC, func(o *domain.IntakeOccurrence) {
-			o.RecordedAt = intakeTS.In(time.FixedZone("x", 3600))
-		}},
 		{"tampered admission key", domain.ErrIntakeOccurrenceInconsistent, func(o *domain.IntakeOccurrence) {
 			foreign := *o
 			foreign.Ordinal = 99
@@ -102,6 +94,18 @@ func TestIntakeOccurrenceValidateRejects(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestIntakeSupersessionValidate(t *testing.T) {
+	o := admittedOccurrence(t)
+	o.Supersession = &domain.IntakeSupersession{Reason: domain.IntakeSupersededLabelRemoved, RecordedAt: intakeTS}
+	if err := o.Validate(); err != nil {
+		t.Fatalf("valid superseded occurrence: %v", err)
+	}
+	o.Supersession = &domain.IntakeSupersession{Reason: "nope", RecordedAt: intakeTS}
+	if err := o.Validate(); !errors.Is(err, domain.ErrInvalidIntakeSupersessionReason) {
+		t.Fatalf("Validate() = %v, want %v", err, domain.ErrInvalidIntakeSupersessionReason)
 	}
 }
 

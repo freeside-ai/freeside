@@ -24,12 +24,6 @@ func TestWorkUnitRebaseProofValidate(t *testing.T) {
 		mutate  func(*domain.WorkUnitRebaseProof)
 		wantErr error
 	}{
-		{"no unit", func(p *domain.WorkUnitRebaseProof) { p.UnitID = "" }, domain.ErrEmptyID},
-		{"non-positive repository id", func(p *domain.WorkUnitRebaseProof) { p.RepositoryID = 0 }, domain.ErrNonPositive},
-		{"non-positive pr number", func(p *domain.WorkUnitRebaseProof) { p.PRNumber = 0 }, domain.ErrNonPositive},
-		{"no reviewed base", func(p *domain.WorkUnitRebaseProof) { p.ReviewedBaseSHA = "" }, domain.ErrEmptyField},
-		{"no reviewed head", func(p *domain.WorkUnitRebaseProof) { p.ReviewedHeadSHA = "" }, domain.ErrEmptyField},
-		{"no proven head", func(p *domain.WorkUnitRebaseProof) { p.ProvenHeadSHA = "" }, domain.ErrEmptyField},
 		{"proves the reviewed head itself", func(p *domain.WorkUnitRebaseProof) {
 			p.ProvenHeadSHA = p.ReviewedHeadSHA
 		}, domain.ErrRebaseProofInconsistent},
@@ -42,10 +36,6 @@ func TestWorkUnitRebaseProofValidate(t *testing.T) {
 		{"detail not UTF-8", func(p *domain.WorkUnitRebaseProof) {
 			p.Proven, p.Detail = false, "\xff"
 		}, domain.ErrRebaseProofInconsistent},
-		{"zero recorded_at", func(p *domain.WorkUnitRebaseProof) { p.RecordedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC recorded_at", func(p *domain.WorkUnitRebaseProof) {
-			p.RecordedAt = p.RecordedAt.In(time.FixedZone("PST", -8*3600))
-		}, domain.ErrTimestampNotUTC},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

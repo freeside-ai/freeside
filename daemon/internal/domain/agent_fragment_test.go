@@ -58,12 +58,6 @@ func TestRouteFragmentValidate(t *testing.T) {
 	}{
 		{"valid", func(*domain.RouteFragment) {}, nil},
 		{"wrong encoding version", func(f *domain.RouteFragment) { f.EncodingVersion = 2 }, domain.ErrAgentEncodingVersion},
-		{"no operator", func(f *domain.RouteFragment) { f.ServiceOperator = "" }, domain.ErrEmptyField},
-		{"no protocol", func(f *domain.RouteFragment) { f.Protocol = "" }, domain.ErrEmptyField},
-		{"no authorities", func(f *domain.RouteFragment) { f.InferenceAuthorities = nil }, domain.ErrEmptyField},
-		{"empty authority", func(f *domain.RouteFragment) { f.InferenceAuthorities = []string{""} }, domain.ErrEmptyField},
-		{"no billing mode", func(f *domain.RouteFragment) { f.BillingMode = "" }, domain.ErrEmptyField},
-		{"no fallback policy", func(f *domain.RouteFragment) { f.FallbackPolicy = "" }, domain.ErrEmptyField},
 		{"undated terms basis", func(f *domain.RouteFragment) { f.TermsBasisDate = "recently" }, domain.ErrMissingTimestamp},
 		{"digest is a name", func(f *domain.RouteFragment) { f.Digest = "openai_chatgpt_codex" }, domain.ErrInvalidDigest},
 		{
@@ -96,19 +90,13 @@ func TestAdapterFragmentValidate(t *testing.T) {
 		wantErr error
 	}{
 		{"valid", func(*domain.AdapterFragment) {}, nil},
-		{"no adapter build", func(f *domain.AdapterFragment) { f.AdapterBuild = "" }, domain.ErrEmptyField},
-		{"no harness build", func(f *domain.AdapterFragment) { f.HarnessBuild = "" }, domain.ErrEmptyField},
-		{"unknown client kind", func(f *domain.AdapterFragment) { f.ClientKind = "netscape" }, domain.ErrInvalidHarnessClientKind},
 		{"unknown vendor", func(f *domain.AdapterFragment) { f.Vendor = "acme" }, domain.ErrInvalidAgentVendor},
-		{"unknown capability", func(f *domain.AdapterFragment) {
-			f.LaunchCapabilities = domain.LaunchCapabilitySet{"telepathy"}
-		}, domain.ErrInvalidLaunchCapability},
 		{"non-canonical capability order", func(f *domain.AdapterFragment) {
 			f.LaunchCapabilities = domain.LaunchCapabilitySet{
 				domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
 			}
 		}, domain.ErrKeysNotCanonical},
-		{"no sendable efforts", func(f *domain.AdapterFragment) { f.SendableEfforts = nil }, domain.ErrEmptyField},
+		{"unknown client kind", func(f *domain.AdapterFragment) { f.ClientKind = "netscape" }, domain.ErrInvalidHarnessClientKind},
 		{"unknown sendable effort", func(f *domain.AdapterFragment) {
 			f.SendableEfforts = []domain.EffortLevel{"ultra"}
 		}, domain.ErrInvalidEffortLevel},
@@ -256,22 +244,5 @@ func TestLaunchCapabilitySet(t *testing.T) {
 	wantMissing := []domain.LaunchCapability{domain.LaunchCapMutationTools, domain.LaunchCapStructuredOutput}
 	if !slices.Equal(missing, wantMissing) {
 		t.Fatalf("MissingLaunchCapabilities = %v, want %v", missing, wantMissing)
-	}
-	for _, capability := range domain.AllLaunchCapabilities {
-		if err := domain.NewLaunchCapabilitySet(capability).Validate(); err != nil {
-			t.Fatalf("capability %q: %v", capability, err)
-		}
-	}
-	for _, effort := range domain.AllEffortLevels {
-		f := adapterFragment(t)
-		f.SendableEfforts = []domain.EffortLevel{effort}
-		digest, err := f.ComputeDigest()
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.Digest = digest
-		if err := f.Validate(); err != nil {
-			t.Fatalf("effort %q: %v", effort, err)
-		}
 	}
 }

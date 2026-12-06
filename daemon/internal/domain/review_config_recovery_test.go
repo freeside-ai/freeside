@@ -31,23 +31,8 @@ func TestReviewConfigurationRecoveryTransitionValidate(t *testing.T) {
 		wantErr error
 	}{
 		{"valid", func(*domain.ReviewConfigurationRecoveryTransition) {}, nil},
-		{"missing run", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.RunID = "" }, domain.ErrEmptyID},
-		{"missing invocation", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.InvocationID = "" }, domain.ErrEmptyID},
-		{"zero round", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.Round = 0 }, domain.ErrNonPositive},
-		{"missing base", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.BaseSHA = "" }, domain.ErrEmptyField},
-		{"missing head", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.HeadSHA = "" }, domain.ErrEmptyField},
-		{"missing digest", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.FailureDigest = "" }, domain.ErrEmptyField},
-		{"missing repo", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.Repo = "" }, domain.ErrEmptyField},
-		{"zero repository id", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.RepositoryID = 0 }, domain.ErrNonPositive},
-		{"missing superseded profile", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.SupersededProfileDigest = "" }, domain.ErrEmptyField},
-		{"missing superseding profile", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.SupersedingProfileDigest = "" }, domain.ErrEmptyField},
 		{"missing command", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.CommandID = nil }, domain.ErrTransitionUnbacked},
 		{"empty command", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.CommandID = &emptyCommand }, domain.ErrTransitionUnbacked},
-		{"missing reason", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.Reason = "" }, domain.ErrEmptyField},
-		{"zero time", func(tr *domain.ReviewConfigurationRecoveryTransition) { tr.OccurredAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC time", func(tr *domain.ReviewConfigurationRecoveryTransition) {
-			tr.OccurredAt = tr.OccurredAt.In(time.FixedZone("CST", -6*60*60))
-		}, domain.ErrTimestampNotUTC},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

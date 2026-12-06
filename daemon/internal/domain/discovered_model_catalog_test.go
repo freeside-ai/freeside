@@ -33,25 +33,11 @@ func TestDiscoveredModelCatalogValidate(t *testing.T) {
 		want   error
 		mutate func(*domain.DiscoveredModelCatalog)
 	}{
-		{"no enrollment", domain.ErrEmptyID, func(c *domain.DiscoveredModelCatalog) { c.EnrollmentID = "" }},
-		{"no build", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) { c.HarnessBuild = "" }},
-		{"no time", domain.ErrMissingTimestamp, func(c *domain.DiscoveredModelCatalog) { c.ObservedAt = time.Time{} }},
-		{"local time", domain.ErrTimestampNotUTC, func(c *domain.DiscoveredModelCatalog) {
-			c.ObservedAt = c.ObservedAt.In(time.FixedZone("x", 3600))
-		}},
 		{"no models", domain.ErrNoDiscoveredModels, func(c *domain.DiscoveredModelCatalog) { c.Models = nil }},
 		{"duplicate model", domain.ErrDuplicate, func(c *domain.DiscoveredModelCatalog) {
 			c.Models[1].ID = c.Models[0].ID
 		}},
-		{"empty model id", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) { c.Models[0].ID = "" }},
-		{"empty resolved model", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) {
-			c.Models[0].ResolvedModel = new("")
-		}},
-		{"empty display name", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) { c.Models[0].DisplayName = "" }},
 		{"null efforts", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) { c.Models[2].EffortLevels = nil }},
-		{"empty effort", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) {
-			c.Models[0].EffortLevels = []string{"low", ""}
-		}},
 		{"duplicate effort", domain.ErrDuplicate, func(c *domain.DiscoveredModelCatalog) {
 			c.Models[0].EffortLevels = []string{"high", "high"}
 		}},

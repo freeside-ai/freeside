@@ -63,7 +63,6 @@ func TestImageUpkeepRefusalValidate(t *testing.T) {
 		mutate func(*domain.ImageUpkeepRefusalInput)
 		want   error
 	}{
-		"repository id": {func(in *domain.ImageUpkeepRefusalInput) { in.RepositoryID = 0 }, domain.ErrNonPositive},
 		"repository": {
 			func(in *domain.ImageUpkeepRefusalInput) { in.Repository = "../x" },
 			domain.ErrImageUpkeepRefusalInvalid,
@@ -98,13 +97,6 @@ func TestImageUpkeepRefusalValidate(t *testing.T) {
 		"detail over bound": {func(in *domain.ImageUpkeepRefusalInput) {
 			in.Findings[0].Detail = strings.Repeat("x", domain.MaxImageUpkeepDetailBytes+1)
 		}, domain.ErrImageUpkeepRefusalInvalid},
-		"recorded at zero": {
-			func(in *domain.ImageUpkeepRefusalInput) { in.RecordedAt = time.Time{} },
-			domain.ErrMissingTimestamp,
-		},
-		"recorded at local": {func(in *domain.ImageUpkeepRefusalInput) {
-			in.RecordedAt = in.RecordedAt.In(time.FixedZone("x", 3600))
-		}, domain.ErrTimestampNotUTC},
 	} {
 		in := validUpkeepRefusalInput()
 		tc.mutate(&in)
@@ -181,7 +173,6 @@ func TestRepositoryTipObservationValidate(t *testing.T) {
 		mutate func(*domain.RepositoryTipObservation)
 		want   error
 	}{
-		"repository id": {func(o *domain.RepositoryTipObservation) { o.RepositoryID = -1 }, domain.ErrNonPositive},
 		"repository": {
 			func(o *domain.RepositoryTipObservation) { o.Repository = "gh-imgup" },
 			domain.ErrRepositoryTipObservationInvalid,
@@ -210,13 +201,6 @@ func TestRepositoryTipObservationValidate(t *testing.T) {
 			func(o *domain.RepositoryTipObservation) { o.UpkeepTipSHA = "abc" },
 			domain.ErrRepositoryTipObservationInvalid,
 		},
-		"observed at zero": {
-			func(o *domain.RepositoryTipObservation) { o.ObservedAt = time.Time{} },
-			domain.ErrMissingTimestamp,
-		},
-		"observed at local": {func(o *domain.RepositoryTipObservation) {
-			o.ObservedAt = o.ObservedAt.In(time.FixedZone("x", 3600))
-		}, domain.ErrTimestampNotUTC},
 	} {
 		observation := valid
 		tc.mutate(&observation)

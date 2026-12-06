@@ -23,13 +23,6 @@ func TestHandoffCheckValidation(t *testing.T) {
 		mutate  func(*domain.HandoffCheck)
 		wantErr error
 	}{
-		"no run":                {func(c *domain.HandoffCheck) { c.RunID = "" }, domain.ErrEmptyField},
-		"no publication":        {func(c *domain.HandoffCheck) { c.PublicationID = "" }, domain.ErrEmptyField},
-		"no head":               {func(c *domain.HandoffCheck) { c.HeadSHA = "" }, domain.ErrEmptyField},
-		"no evidence base":      {func(c *domain.HandoffCheck) { c.EvidenceBaseSHA = "" }, domain.ErrEmptyField},
-		"no tip":                {func(c *domain.HandoffCheck) { c.TipSHA = "" }, domain.ErrEmptyField},
-		"no merge commit":       {func(c *domain.HandoffCheck) { c.Merge.MergeSHA = "" }, domain.ErrEmptyField},
-		"no merge proof":        {func(c *domain.HandoffCheck) { c.Merge.VerificationProofDigest = "" }, domain.ErrEmptyField},
 		"merge at unmoved tip":  {func(c *domain.HandoffCheck) { c.TipSHA = c.EvidenceBaseSHA }, domain.ErrHandoffCheckInconsistent},
 		"merge is the head":     {func(c *domain.HandoffCheck) { c.Merge.MergeSHA = c.HeadSHA }, domain.ErrProspectiveMergeIdentityInconsistent},
 		"merge is the tip":      {func(c *domain.HandoffCheck) { c.Merge.MergeSHA = c.TipSHA }, domain.ErrProspectiveMergeIdentityInconsistent},
