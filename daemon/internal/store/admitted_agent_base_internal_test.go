@@ -186,3 +186,65 @@ func TestAdmittedAgentBaseRefsOnRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAdmittedAgentBaseReadFailsWhenItsColumnsNoLongerAddressIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openProjectImageStore(t)
+	at := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	base := testAdmittedAgentBase(t, domain.HarnessClientClaudeCode, "a", at)
+	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
+		if _, err := tx.RecordAdmittedAgentBase(ctx, base); err != nil {
+			return err
+		}
+		return tx.AdvanceAdmittedAgentBasePointer(ctx, domain.AdmittedAgentBasePointer{
+			Harness: domain.HarnessClientClaudeCode, BaseID: base.ID, AdvancedAt: at,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`UPDATE admitted_agent_bases SET source_commit = ? WHERE id = ?`, strings.Repeat("3", 40), base.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		if _, _, _, err := tx.GetAdmittedAgentBasePointer(ctx, domain.HarnessClientClaudeCode); !errors.Is(err, errRowInconsistent) {
+			t.Errorf("pointer read over a re-addressed base = %v, want errRowInconsistent", err)
+		}
+		if _, _, err := tx.FindAdmittedAgentBaseByImage(ctx, base.ImageRef); !errors.Is(err, errRowInconsistent) {
+			t.Errorf("find by image over a re-addressed base = %v, want errRowInconsistent", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdmittedAgentBasePointerReadRefusesABaseOfAnotherHarness(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openProjectImageStore(t)
+	at := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	codex := testAdmittedAgentBase(t, domain.HarnessClientCodexCLI, "b", at)
+	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
+		_, err := tx.RecordAdmittedAgentBase(ctx, codex)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO admitted_agent_base_pointers (harness, base_id, advanced_at) VALUES (?, ?, ?)`,
+		string(domain.HarnessClientClaudeCode), codex.ID, formatTime(at),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		if _, _, found, err := tx.GetAdmittedAgentBasePointer(ctx, domain.HarnessClientClaudeCode); !errors.Is(err, errRowInconsistent) || found {
+			t.Errorf("pointer naming a codex base found=%v err=%v, want errRowInconsistent", found, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

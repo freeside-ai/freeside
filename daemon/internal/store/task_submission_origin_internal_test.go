@@ -249,3 +249,42 @@ func TestDaemonSubmissionRequiresBumpOccurrence(t *testing.T) {
 		t.Fatalf("list without its occurrence: err = %v, want ErrRowInconsistent", err)
 	}
 }
+
+func TestTaskSubmissionReadFailsWhenItsColumnsOrBodyDisagree(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		tamper   string
+		columnOf bool
+	}{
+		"project column":   {`UPDATE task_submission_commands SET project_id = 'proj-2'`, true},
+		"version column":   {`UPDATE task_submission_commands SET entity_version = 2`, true},
+		"body-only source": {`UPDATE task_submission_commands SET body = replace(body, '"sha256:` + strings.Repeat("4", 64) + `"', '"not-a-digest"')`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := openProjectImageStore(t)
+			taskID, runID := seedOriginTestTarget(t, ctx, st)
+			submission := domain.TaskSubmission{
+				CommandID: "device-cmd-1", Origin: domain.TaskSubmissionOriginDevice,
+				DeviceID: new(domain.DeviceID("device-1")), ProjectID: "proj-1",
+				SourceDigest: domain.Digest("sha256:" + strings.Repeat("4", 64)),
+				TaskID:       taskID, SpecificationRunID: runID,
+				Name: domain.DisplayName{Text: "Fixture task", Source: domain.DisplayNameSourceOperator},
+			}
+			if err := st.Write(ctx, func(tx *WriteTx) error { return tx.PutTaskSubmission(ctx, submission) }); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.db.ExecContext(ctx, tc.tamper); err != nil {
+				t.Fatal(err)
+			}
+			err := st.Read(ctx, func(tx *ReadTx) error {
+				_, err := tx.GetTaskSubmission(ctx, submission.CommandID)
+				return err
+			})
+			if err == nil || (tc.columnOf && !errors.Is(err, errRowInconsistent)) {
+				t.Errorf("read after %s tamper = %v, want it refused", name, err)
+			}
+		})
+	}
+}
