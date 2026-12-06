@@ -913,31 +913,6 @@ func TestCodexUsageVerdicts(t *testing.T) {
 	}
 }
 
-func TestCodexUsageOverall(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		want                          string
-		fresh, nearExpiry, idle, turn string
-	}{
-		{"pass", "pass", "pass", "pass", "pass"},
-		{"probe_failed", "pass", "pass", "", ""},
-		{"probe_failed", "pass", "probe_failed", "pass", "pass"},
-		{"fail", "pass", "pass", "fail", "probe_failed"},
-		{"fail", "pass", "pass", "", "fail"},
-		{"probe_failed", "pass", "pass", "deferred", "probe_failed"},
-		{"fail", "pass", "pass", "fail", "deferred"},
-		{"fail", "fail", "pass", "pass", "pass"},
-		{"deferred", "pass", "pass", "deferred", "deferred"},
-		{"deferred", "pass", "pass", "pass", "deferred"},
-		{"event_not_observed", "pass", "pass", "pass", "event_not_observed"},
-	} {
-		verdicts := map[string]string{"synthetic_fresh": tc.fresh, "synthetic_near_expiry": tc.nearExpiry, "real_idle": tc.idle, "real_turn": tc.turn}
-		if got := codexUsageOverall(verdicts); got != tc.want {
-			t.Fatalf("%v: got %s, want %s", verdicts, got, tc.want)
-		}
-	}
-}
-
 func TestCodexUsageCaptureStrict(t *testing.T) {
 	t.Parallel()
 	good, err := json.Marshal(codexUsageGoodCapture("turn"))

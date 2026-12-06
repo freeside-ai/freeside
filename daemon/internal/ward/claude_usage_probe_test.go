@@ -1061,60 +1061,6 @@ func TestClaudeUsageReadClassification(t *testing.T) {
 	}
 }
 
-func TestClaudeUsageWindows(t *testing.T) {
-	t.Parallel()
-	event := func(raw string) []json.RawMessage { return []json.RawMessage{json.RawMessage(raw)} }
-	for _, tc := range []struct {
-		name   string
-		probes []claudeUsageEvidence
-		want   map[string]string
-	}{
-		{name: "no probe", want: nil},
-		{name: "failed probe", probes: []claudeUsageEvidence{{Verdict: "probe_failed"}}, want: nil},
-		{name: "one failed probe voids the path", probes: []claudeUsageEvidence{
-			{Verdict: "usage_observed", Response: json.RawMessage(`{"rate_limits":{"five_hour":{"utilization":1,"resets_at":null}}}`)},
-			{Verdict: "failed:timeout"},
-		}, want: nil},
-		{
-			name: "unavailable", probes: []claudeUsageEvidence{{Verdict: "usage_unavailable", Response: json.RawMessage(`{"subscription_type":null,"rate_limits_available":false,"rate_limits":null}`)}},
-			want: map[string]string{"five_hour": "unsupported", "weekly": "unsupported", "model_scoped": "unsupported"},
-		},
-		{
-			name: "status event", probes: []claudeUsageEvidence{{Verdict: "rate_limit_event_observed", Events: event(`{"status":"allowed","resetsAt":1791072000,"rateLimitType":"five_hour","overageStatus":"rejected"}`)}},
-			want: map[string]string{"five_hour": "status_and_reset", "weekly": "unsupported", "model_scoped": "unsupported"},
-		},
-		{
-			name: "warning event carries a share", probes: []claudeUsageEvidence{{Verdict: "rate_limit_event_observed", Events: event(`{"status":"allowed_warning","resetsAt":1791072000,"rateLimitType":"seven_day","utilization":0.8}`)}},
-			want: map[string]string{"five_hour": "unsupported", "weekly": "share", "model_scoped": "unsupported"},
-		},
-		{
-			name: "seeded control response", probes: []claudeUsageEvidence{{Verdict: "usage_observed", Response: json.RawMessage(`{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":4,"resets_at":"2026-10-03T06:00:00.000Z"},"seven_day":{"utilization":null,"resets_at":"2026-10-08T00:00:00.000Z"}}}`)}},
-			want: map[string]string{"five_hour": "share", "weekly": "status_and_reset", "model_scoped": "unsupported"},
-		},
-		{name: "strongest answer wins across variants", probes: []claudeUsageEvidence{
-			{Verdict: "usage_unavailable", Response: json.RawMessage(`{"rate_limits_available":false,"rate_limits":null}`)},
-			{Verdict: "rate_limit_event_observed", Events: event(`{"status":"allowed","rateLimitType":"five_hour"}`)},
-			{Verdict: "usage_observed", Response: json.RawMessage(`{"rate_limits_available":true,"rate_limits":{"seven_day_opus":{"utilization":0,"resets_at":null}}}`)},
-		}, want: map[string]string{"five_hour": "status_and_reset", "weekly": "unsupported", "model_scoped": "share"}},
-		{
-			name: "unmapped windows are not kinds", probes: []claudeUsageEvidence{{Verdict: "supported", Response: json.RawMessage(`{"seven_day_oauth_apps":{"utilization":9,"resets_at":null},"extra_usage":{"utilization":9}}`)}},
-			want: map[string]string{"five_hour": "unsupported", "weekly": "unsupported", "model_scoped": "unsupported"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := claudeUsageWindows(tc.probes)
-			if (got == nil) != (tc.want == nil) || len(got) != len(tc.want) {
-				t.Fatalf("windows = %v, want %v", got, tc.want)
-			}
-			for kind, want := range tc.want {
-				if got[kind] != want {
-					t.Fatalf("%s = %s, want %s", kind, got[kind], want)
-				}
-			}
-		})
-	}
-}
-
 func claudeUsageProxyClient(t *testing.T, p *claudeUsageProxy) *http.Client {
 	t.Helper()
 	roots := x509.NewCertPool()

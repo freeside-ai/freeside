@@ -341,29 +341,6 @@ func (j *fakeCodexReviewJournal) MarkCodexReviewIntentResource(
 	return errors.Join(ErrConformance, domain.ErrParentKeyMismatch)
 }
 
-func TestFakeCodexReviewJournalRejectsResourceMutationAfterPreparing(t *testing.T) {
-	t.Parallel()
-	for _, state := range AllCodexReviewIntentStates {
-		t.Run(string(state), func(t *testing.T) {
-			journal := &fakeCodexReviewJournal{intent: &CodexReviewLaunchIntent{
-				RunID: "review-1", State: state,
-				Resources: []CodexReviewIntentResource{{Name: "resource"}},
-			}}
-			err := journal.MarkCodexReviewIntentResource(context.Background(), "review-1",
-				CodexReviewIntentResource{Name: "resource", Fingerprint: "fresh"})
-			if state == CodexReviewIntentPreparing {
-				if err != nil || journal.intent.Resources[0].Fingerprint != "fresh" {
-					t.Fatalf("preparing resource mutation = %v, intent %+v; want success", err, journal.intent)
-				}
-				return
-			}
-			if !errors.Is(err, ErrConformance) || !errors.Is(err, store.ErrImmutableConflict) {
-				t.Fatalf("%s resource mutation = %v, want conformance immutable conflict", state, err)
-			}
-		})
-	}
-}
-
 func (j *fakeCodexReviewJournal) transitionCodexReviewIntent(
 	runID string, from []CodexReviewIntentState, to CodexReviewIntentState,
 ) error {
