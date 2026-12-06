@@ -1,7 +1,3 @@
-// Package publicationrecord owns the durable, store-independent publication
-// intent and outcome contracts. Both the publisher and data migrations decode
-// through this package so historical rows cannot acquire authority under a
-// weaker reconstruction rule.
 package publicationrecord
 
 import (

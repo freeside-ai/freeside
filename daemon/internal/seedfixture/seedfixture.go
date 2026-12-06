@@ -1,14 +1,3 @@
-// Package seedfixture loads named development fixtures into an empty store so
-// an ephemeral daemon has representative runs, tasks, and attention items to
-// serve (#1503). Fixtures are Go code, not data files: most records are
-// accepted only alongside their authority records, and every write goes
-// through the store's own gates, so a seeded row is exactly as trusted as one
-// the daemon wrote itself.
-//
-// The fixture's execution admissions record the attended_dev capability class
-// in AdmissionCapabilities. A store serving the fixture must be opened with an
-// attended_dev floor that snapshot satisfies; without one the store refuses
-// the admissions on write and fails their runs closed on read.
 package seedfixture
 
 import (

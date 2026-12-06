@@ -1,5 +1,3 @@
-// Package domaintest builds domain values that tests in several packages
-// need and production code never constructs this way.
 package domaintest
 
 import (

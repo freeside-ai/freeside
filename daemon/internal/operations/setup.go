@@ -1,5 +1,3 @@
-// Package operations composes the already-proven daemon primitives into the
-// operator-facing setup, onboarding, and doctor workflows.
 package operations
 
 import (

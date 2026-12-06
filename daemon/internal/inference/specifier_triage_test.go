@@ -126,3 +126,10 @@ func TestTriageFallbackOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestTriagerFailSafeIsTheEscalatedTierSoAnOutageNeverDowngrades(t *testing.T) {
+	site := inference.TriagerSite(testBudget(1))
+	if !strings.Contains(site.FailSafe, `"tier":"`+string(domain.TriageTierEscalated)+`"`) {
+		t.Fatalf("triager fail-safe = %s, want the escalated tier", site.FailSafe)
+	}
+}

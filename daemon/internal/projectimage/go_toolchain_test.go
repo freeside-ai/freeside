@@ -916,3 +916,14 @@ func TestEvaluateRebuildReadsAGoModuleAbsentAtTheBaseAsNoRequirements(t *testing
 		t.Fatalf("decision = %+v; want the head's one requirement as added over an empty base", decision)
 	}
 }
+
+func TestGoModHasLocalReplaceLeavesAnUnreadableGoModToItsHash(t *testing.T) {
+	t.Parallel()
+	unterminated := []byte("module m\n\nreplace (\n\texample.test/dep => ./dep\n")
+	if goModHasLocalReplace(unterminated) {
+		t.Fatal("an unreadable go.mod reported a local replace; its hash alone refuses it")
+	}
+	if !goModHasLocalReplace([]byte("module m\n\nreplace example.test/dep => ./dep\n")) {
+		t.Fatal("a readable local replace went unreported")
+	}
+}

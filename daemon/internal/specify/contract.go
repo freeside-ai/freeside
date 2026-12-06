@@ -1,6 +1,3 @@
-// Package specify owns the unit-local contract between the specifier and
-// the daemon. It deliberately stays outside domain: these bytes are one
-// workflow's stage output, not shared persisted vocabulary.
 package specify
 
 import (

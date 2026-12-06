@@ -1,5 +1,3 @@
-// Package storetest provides file-backed test stores from a migrated template.
-// Tests of migrations or Open behavior must use store.Open directly instead.
 package storetest
 
 import (

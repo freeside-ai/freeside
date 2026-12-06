@@ -249,3 +249,28 @@ func TestBuildRecordsAProbeThatReachedForTheNetworkAsPassed(t *testing.T) {
 	}
 	t.Fatalf("timing record has no cache-masked probe step: %+v", record.Steps)
 }
+
+func TestExecRunnerKeepsStdoutAndStderrInTheOrderTheChildWroteThem(t *testing.T) {
+	t.Parallel()
+	var full bytes.Buffer
+	output, err := (execRunner{}).Run(t.Context(), commandSpec{
+		Path:   "/bin/sh",
+		Args:   []string{"-c", "printf a; printf b >&2; printf c; printf d >&2"},
+		Output: &full,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(output.bytes) != "abcd" || full.String() != "abcd" {
+		t.Fatalf("tail = %q, tee = %q; want both streams interleaved as written", output.bytes, full.String())
+	}
+}
+
+func TestBuildDirStampSortsByStartTime(t *testing.T) {
+	t.Parallel()
+	earlier := time.Date(2026, 1, 2, 3, 4, 5, 100_000_000, time.UTC).Format(buildDirStamp)
+	later := time.Date(2026, 1, 2, 3, 4, 5, 120_000_000, time.UTC).Format(buildDirStamp)
+	if len(earlier) != len(later) || earlier >= later {
+		t.Fatalf("stamps %q and %q do not sort by start time", earlier, later)
+	}
+}

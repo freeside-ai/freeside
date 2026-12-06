@@ -1,15 +1,3 @@
-// Command freeside-signet-dev composes the signet HTTP surface into a
-// runnable process for the §5.14 real-daemon convergence pass (issue #72):
-// store, service, and request authorizer behind the contract handler on one
-// loopback listener, plus a dev-only control surface on a second loopback
-// listener for test choreography the contract deliberately does not offer
-// (minting pairing codes, checkpointing and restoring the store through the
-// real §5.14 epoch-rotating restore path, rotating the sync epoch on its own,
-// seeding attention items). It is a test harness, not the product daemon:
-// `freesided` and its operational surface stay with plan §10. Both listeners
-// refuse non-loopback addresses outright (plan §5.2), and the pairing key is
-// random per process, so nothing this binary serves can outlive or leave the
-// machine that ran it.
 package main
 
 import (

@@ -1,5 +1,3 @@
-// Package daemonlock owns the process-lifetime database lock and the
-// operator-held production acceptance rig lease.
 package daemonlock
 
 import (

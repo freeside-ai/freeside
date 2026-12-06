@@ -1,12 +1,3 @@
-// Package usagecollect runs usage collection and refresh over each usage
-// pool's observation record (plan §10, usage collection rules). It decides
-// when the pool's one collector is asked and what of its answer reaches the
-// record; the collector itself is a ward.UsageCollector.
-//
-// Collection only observes. It calls the collector, never another enrollment,
-// and writes nothing but the observation record: it redeems no reset credit,
-// refreshes no token, and writes no auth store. Its imports are held to that
-// by containment_test.go.
 package usagecollect
 
 import (

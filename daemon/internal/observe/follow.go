@@ -1,15 +1,3 @@
-// Package observe renders the operator-facing follow view of one run's
-// observation projection (issue #409; contract in issue #394, plan §8). It is
-// a pure consumer of the run-observation aggregate: it classifies, formats,
-// and paces, and it decides nothing the workflow reads back.
-//
-// Containment is structural, not a runtime check. The run state this package
-// can reach is the observation aggregate plus observedb's bounded lineage,
-// admission, and AttentionItem identity projections. None can express a
-// writer's stdout, stderr, filesystem, transcript, attention reason, evidence,
-// or claims (#394). Nothing here can name a file, start a process, or open a
-// socket. containment_test.go pins that import boundary and states where a
-// mechanical proof stops and reading the observedb surface takes over.
 package observe
 
 import (

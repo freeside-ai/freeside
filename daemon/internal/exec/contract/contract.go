@@ -1,6 +1,3 @@
-// Package contract holds reusable tests for implementations of the execution
-// interfaces. Implementations call the runners from their own test packages;
-// production binaries do not import this package.
 package contract
 
 import (

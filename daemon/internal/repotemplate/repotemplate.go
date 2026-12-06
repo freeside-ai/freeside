@@ -1,4 +1,3 @@
-// Package repotemplate copies small, test-owned repository fixtures from memory.
 package repotemplate
 
 import (

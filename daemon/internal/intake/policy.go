@@ -1,12 +1,3 @@
-// Package intake holds the label-initiator intake contract surface: the typed
-// view over the WIP-cap and initiator-mode resolved-policy keys, and the pure
-// gates a start decision composes (issue #720, plan §5.12). The cap bounds
-// concurrent work-in-progress tasks, counted from recorded task lifecycle
-// facts (issue #1318), not runs: two runs of one task use one slot. The
-// reconciliation loop that counts WIP tasks, calls these gates under the store
-// write lock, and authors the start command or the durable refusal is start
-// execution and lands with #659; this package is only the decidable contract
-// those calls stand on.
 package intake
 
 import (

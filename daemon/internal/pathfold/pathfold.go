@@ -1,6 +1,3 @@
-// Package pathfold centralizes the daemon's case, normalization, and
-// filesystem-alias decisions for repository paths. It is a neutral leaf so
-// import and verification trust boundaries cannot drift apart.
 package pathfold
 
 import (

@@ -47,3 +47,16 @@ func TestInspectKeyNeverCreatesMissingKey(t *testing.T) {
 		t.Fatalf("stat key after inspection = %v, want ErrNotExist", err)
 	}
 }
+
+func TestOpenRefusesExistingStoreWithoutItsKey(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	if err := os.WriteFile(dbPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Open(t.Context(), dbPath, store.Options{}); !errors.Is(err, ErrKeyMissing) {
+		t.Fatalf("Open error = %v, want ErrKeyMissing", err)
+	}
+	if _, err := os.Stat(dbPath + KeySuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stat key after refused open = %v, want ErrNotExist", err)
+	}
+}

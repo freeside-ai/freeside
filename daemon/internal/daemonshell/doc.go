@@ -31,4 +31,27 @@
 // root and gives the file to the agent's account. macOS's /var/run is
 // root-owned and writable only by root and group daemon. Darwin's
 // local-socket credential ABI reports XUCRED_VERSION 0.
+//
+// Close imposes no deadline on the credential-bearing session teardown: plan
+// §5.2 closes the stop-wait fork on the unlimited side, because any finite
+// grace recreates SIGKILL mid-lease, and the supervisor's exit timeout is
+// effectively unlimited to match. The wait cannot be indefinite by accident:
+// each subprocess site is bounded by internal/procbound, and Serve restores
+// signal disposition before it closes, so a second SIGTERM ends the process.
+// Abandoning a lease is then a human's deliberate choice, which is the
+// distinction §5.2 draws. Close releases the App authority writer lock only
+// after the sessions and workers that use it have stopped.
+// ServerShutdownBudget, by contrast, bounds only the HTTP drain, which holds
+// no credential lease and loses nothing durable when a slow request is
+// abandoned.
+//
+// A primary bound to a Tailscale-owned address always gets a loopback twin at
+// its port, IPv6 primaries included, so a same-host client has a path a host
+// VPN cannot drop; the daemon never runs reachable only over Tailscale. The
+// readiness file's same-host reader uses that loopback URL, while stdout and
+// pairing keep the primary URL for remote devices (plan §5.2 Reachability).
+// ConnectionModeOf has only loopback and tailscale, the two addresses the
+// listener admits; a relay mode arrives with the §5.19 relay. A requested
+// restart exits with status 0, and the LaunchAgent's KeepAlive starts the
+// daemon again, which reads its stored state afresh.
 package daemonshell

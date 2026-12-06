@@ -1,14 +1,3 @@
-// Package inference owns daemon-side model calls made at explicit judgment
-// sites. It is separate from execution drivers: requests carry no tool,
-// workspace, or ward capability.
-//
-// A Driver performs one structured completion without tools or a workspace.
-// It must stop provider work and return when its context is canceled; Client
-// also keeps a non-conforming driver from accumulating more than one orphaned
-// call per site. A driver may name why a call failed by returning a
-// *DriverFailure, directly or wrapped, and Client keeps that cause only when
-// it is one of AllDriverFailureCauses. Any other error is a plain driver
-// failure, and Client classifies a deadline from its own context too.
 package inference
 
 import (
