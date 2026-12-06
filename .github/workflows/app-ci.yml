@@ -89,10 +89,12 @@ jobs:
           # everything is still compiled here). The convergence job's
           # Swift build cache avoids that by keying on app/'s git tree.
           path: ~/.cache/org.swift.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ github.job }}-${{ hashFiles('app/Package.resolved') }}
+          key: swiftpm-${{ runner.os }}-${{ github.job }}-${{ hashFiles('app/Package.resolved', 'app/CommentTools/Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-${{ github.job }}-
       - name: Build and test the Linux targets (scripts/check.sh)
         run: bash scripts/check.sh app linux
+      - name: Test the Swift comment tools (scripts/check.sh)
+        run: bash scripts/check.sh app comment-tools
 
   # PR-only: a push to main carries a tree its PR built under the
   # up-to-date rule, and this build warms no cache a PR restores.

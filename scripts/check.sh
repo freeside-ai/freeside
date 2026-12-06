@@ -14,7 +14,7 @@
 #
 # Components and steps (`--list` prints the same table):
 #   daemon       build test vet lint
-#   app          generate format test linux build-mac build-ios
+#   app          generate format test linux build-mac build-ios comment-tools
 #   api          lint digest policy compat
 #   scripts      syntax shellcheck suites vocabulary tier-a-paths skill-mirrors credential-literals recipe-selectors trackercollect
 #   convergence  run
@@ -253,7 +253,7 @@ COMPONENTS='daemon app api scripts convergence docs'
 steps_for() { # <component>; prints the component's steps in default order
   case $1 in
     daemon) echo 'build test vet lint' ;;
-    app) echo 'generate format test linux build-mac build-ios' ;;
+    app) echo 'generate format test linux build-mac build-ios comment-tools' ;;
     api) echo 'lint digest policy compat' ;;
     scripts) echo 'syntax shellcheck suites vocabulary tier-a-paths skill-mirrors credential-literals recipe-selectors trackercollect' ;;
     convergence) echo 'run' ;;
@@ -867,10 +867,10 @@ daemon_lint() {
 app_generate() { in_dir "$ROOT/app" ./scripts/generate-api-client.sh; }
 app_format() (
   cd "$ROOT/app"
-  local files=(Package.swift)
+  local files=(Package.swift CommentTools/Package.swift)
   while IFS= read -r -d '' file; do
     files+=("$file")
-  done < <(find Sources Tests Apps -name '*.swift' \
+  done < <(find Sources Tests Apps CommentTools/Sources CommentTools/Tests -name '*.swift' \
     -not -path 'Sources/FreesideAPI/GeneratedSources/*' -print0)
   run xcrun swift-format lint --strict "${files[@]}"
 )
@@ -887,6 +887,9 @@ app_linux() {
   in_dir "$ROOT/app" swift build --only-use-versions-from-resolved-file --target FreesideModel
   in_dir "$ROOT/app" swift test --only-use-versions-from-resolved-file \
     --filter 'FreesideAPITests|FreesideModelTests'
+}
+app_comment_tools() {
+  in_dir "$ROOT/app/CommentTools" swift test --only-use-versions-from-resolved-file
 }
 xcodebuild_scheme() { # <scheme> <destination> [build-setting...]
   local scheme=$1 destination=$2

@@ -4,6 +4,8 @@
 
 # SwiftPM build output (app/Package.swift; app/.gitignore .build/)
 app/.build/
+# SwiftPM build output of the comment tools (app/CommentTools/Package.swift)
+app/CommentTools/.build/
 # Xcode derived data from the install scripts and dev-instance.sh
 # (app/.gitignore DerivedData/)
 app/DerivedData/
