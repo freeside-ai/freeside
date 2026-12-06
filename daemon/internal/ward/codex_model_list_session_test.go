@@ -123,3 +123,10 @@ func TestCodexModelListSessionEndsWhenTheAppServerExits(t *testing.T) {
 		t.Fatal("decoded a session with no answers")
 	}
 }
+
+func TestCodexModelListSessionAsksForThePickerListWithoutHiddenModels(t *testing.T) {
+	t.Parallel()
+	if strings.Contains(codexModelListSession(), "includeHidden") {
+		t.Fatal("the model/list request sets includeHidden, so the picker would list hidden models")
+	}
+}

@@ -2959,3 +2959,90 @@ func TestHandoffWaitStoppedCeilingBudget(t *testing.T) {
 		t.Fatalf("Handoff with a non-multiple stop timeout = %v, want success", err)
 	}
 }
+
+func TestHandoffMisidentifiedPreExecutionReportNeverBindsTheFingerprint(t *testing.T) {
+	t.Parallel()
+	names := namesFor(testHandoffSpec().RunID)
+	for _, id := range []string{names.Agent, names.Exporter} {
+		t.Run(id, func(t *testing.T) {
+			fx := newHandoffFixture(t)
+			misreported := false
+			fx.rt.onInspect = func(got string, rep InspectReport) (InspectReport, error) {
+				if got == id && !misreported {
+					misreported = true
+					rep.ID = "another-object"
+					rep.CreationDate = "misreported-instant"
+				}
+				return rep, nil
+			}
+			if _, err := fx.run(t); err == nil {
+				t.Fatal("Handoff accepted a pre-execution report for another object")
+			}
+			if !misreported {
+				t.Fatal("the pre-execution inspect was not exercised")
+			}
+			fx.assertReaped(t)
+		})
+	}
+}
+
+func TestHandoffContradictoryCompleteRowIsNeverReinspectedIntoOwnership(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	names := namesFor(testHandoffSpec().RunID)
+	fx.rt.onDeleteContainer = func(id string) (bool, error) {
+		return id == names.Agent, nil
+	}
+	fx.rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
+		for i := range list {
+			if list[i].ID == names.Agent {
+				list[i].Labels = slices.DeleteFunc(slices.Clone(list[i].Labels), func(l Label) bool {
+					return l.Key == ownershipLabelKey
+				})
+			}
+		}
+		return list, nil
+	}
+
+	_, err := fx.run(t)
+	wantCheckFailure(t, err, CheckWriterTermination)
+	fx.rt.mu.Lock()
+	defer fx.rt.mu.Unlock()
+	deletes := 0
+	for _, call := range fx.rt.calls {
+		if call == "delete-container "+names.Agent {
+			deletes++
+		}
+	}
+	if deletes != 1 {
+		t.Errorf("agent delete issued %d times, want only the run's own delete: a fully observed contradictory row must not earn an inspect that re-proves ownership", deletes)
+	}
+	delete(fx.rt.ctrs, names.Agent)
+}
+
+func TestHandoffCallerRewritingItsSpecAfterValidationCannotChangeTheWriter(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	hs := testHandoffSpec()
+	names := namesFor(hs.RunID)
+	validated := hs.Agent.Command[0]
+	fx.rt.onInspectVolume = func(_ string, v VolumeSummary) (VolumeSummary, error) {
+		hs.Agent.Command[0] = "caller-rewrite"
+		return v, nil
+	}
+	var launched []string
+	fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+		if spec.Name == names.Agent {
+			launched = slices.Clone(spec.Command)
+		}
+		return nil
+	}
+
+	if _, err := fx.runSpec(t, hs); err != nil {
+		t.Fatalf("Handoff = %v, want success", err)
+	}
+	if len(launched) == 0 || launched[0] != validated {
+		t.Errorf("writer launched with command %q, want the validated %q: the caller's later rewrite reached the runtime", launched, validated)
+	}
+	fx.assertReaped(t)
+}

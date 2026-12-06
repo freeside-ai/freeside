@@ -214,3 +214,17 @@ func TestLineupProbeKeepsItsOutputCap(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestDecodeClaudeModelReportGivesNoLevelsToAModelWithoutEffortSupport(t *testing.T) {
+	t.Parallel()
+	answer := `{"type":"control_response","response":{"subtype":"success","request_id":"freeside-model-discovery",` +
+		`"response":{"models":[{"value":"haiku","displayName":"Haiku","supportsEffort":false,` +
+		`"supportedEffortLevels":["low","high"]}]}}}`
+	report, err := DecodeClaudeModelReport(initializeOutput(answer, 0), lineupProbeTestToken(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Models) != 1 || report.Models[0].EffortLevels == nil || len(report.Models[0].EffortLevels) != 0 {
+		t.Fatalf("models = %+v, want haiku with an empty level list", report.Models)
+	}
+}

@@ -853,3 +853,20 @@ func TestRootedLookupAsksForTheRootedName(t *testing.T) {
 			resolver.host, resolver.network, testRegistryHost+".")
 	}
 }
+
+func TestProxyAllowlistIsSortedForTheRealizedCheck(t *testing.T) {
+	t.Parallel()
+	allowed := map[string]bool{}
+	var wantProviders, wantRegistries []string
+	for i := range 16 {
+		provider := fmt.Sprintf("provider-%02d.example:443", i)
+		registry := fmt.Sprintf("registry-%02d.example:443", i)
+		allowed[provider], allowed[registry] = false, true
+		wantProviders = append(wantProviders, provider)
+		wantRegistries = append(wantRegistries, registry)
+	}
+	providers, registries := (&connectProxy{allowed: allowed}).Allowlist()
+	if !slices.Equal(providers, wantProviders) || !slices.Equal(registries, wantRegistries) {
+		t.Fatalf("Allowlist = %v, %v; want each list sorted", providers, registries)
+	}
+}

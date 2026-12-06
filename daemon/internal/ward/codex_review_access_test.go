@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
 // The probe is a shell program, so its meaning is whatever Git and sh make of
@@ -74,5 +76,46 @@ func TestCodexReviewAccessProbeBindsTheWorkspaceCommit(t *testing.T) {
 				t.Fatalf("probe = %v, %q; want %q", err, out, tc.wantReport)
 			}
 		})
+	}
+}
+
+func TestCodexReviewAccessProbeFailsWhenTheDiffCannotBeRead(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		return strings.TrimSpace(rungitLive(t, root, args...))
+	}
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("start\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q", "-b", "main")
+	git("add", "--all")
+	git("commit", "-q", "-m", "start")
+	base := git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(root, "feature.txt"), []byte("head\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "--all")
+	git("commit", "-q", "-m", "head")
+	head := git("rev-parse", "HEAD")
+	realGit, err := osexec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	execfixture.Write(t, filepath.Join(bin, "git"), []byte("#!/bin/sh\n"+
+		"if [ \"$1\" = --no-pager ] && [ \"$2\" = diff ]; then echo 'fatal: unreadable object' >&2; exit 128; fi\n"+
+		"exec "+shellQuote(realGit)+" \"$@\"\n"), 0o700)
+	cmd := osexec.Command( //nolint:gosec // generated probe, test-owned checkout
+		"sh", "-c", codexReviewAccessProbe(root, base, head))
+	cmd.Dir = root
+	cmd.Env = append(scrubbedLiveGitEnv(),
+		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull,
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("probe passed although the reviewed diff could not be read:\n%s", out)
 	}
 }

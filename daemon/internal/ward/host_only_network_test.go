@@ -74,3 +74,19 @@ func TestObserveCodexReviewNetworkRefusesAnUnfingerprintedNetwork(t *testing.T) 
 		t.Fatalf("Observe = %v, want a %s conformance failure", err, CheckAgentEgress)
 	}
 }
+
+func TestAttestHostOnlyNetworkLeavesAnUndatedNetworkToItsCaller(t *testing.T) {
+	t.Parallel()
+	owner := testOwnershipLabel()
+	const name = "freeside-test-egress"
+	report := NetworkReport{
+		NetworkSummary: NetworkSummary{
+			Name: name, Mode: NetworkHostOnly,
+			Labels: []Label{owner}, LabelsObserved: true,
+		},
+	}
+	fingerprint, err := attestHostOnlyNetwork(report, name, owner, "test")
+	if err != nil || fingerprint != "" {
+		t.Fatalf("attestHostOnlyNetwork = %q, %v; want an empty fingerprint and no refusal", fingerprint, err)
+	}
+}

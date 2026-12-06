@@ -144,3 +144,29 @@ func TestRigReviewRecoveryOrphanWorkspace(t *testing.T) {
 		t.Fatal("orphan binding retained")
 	}
 }
+
+func TestRigReviewRecoveryKeepsTheWorkspaceOfAFailedTeardown(t *testing.T) {
+	t.Parallel()
+	fx := testCodexReviewPrepRecoveryFixture(t)
+	resources := concatRuntimeResourceNames(
+		codexReviewRuntimeResourceNames(fx.launch.RunID, fx.names),
+		codexReviewWorkspaceRuntimeResourceNames(fx.launch.RunID),
+	)
+	fx.rt.onDeleteVolume = func(name string) (bool, error) {
+		if name == fx.names.shadowVolume {
+			return true, errors.New("runtime unavailable")
+		}
+		return false, nil
+	}
+	if err := RecoverCodexReviewResources(
+		t.Context(), fx.rt, fx.journal, fx.backend.cfg.ExportRoot, resources,
+	); err == nil {
+		t.Fatal("failed teardown reported success")
+	}
+	if _, exists := fx.rt.vols[fx.launch.WorkspaceVolume]; !exists {
+		t.Fatal("orphan sweep deleted the workspace of a review whose teardown failed")
+	}
+	if fx.journal.workspaceBinding.SourceRunID == "" {
+		t.Fatal("orphan sweep dropped the binding of a review whose teardown failed")
+	}
+}

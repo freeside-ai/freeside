@@ -2344,3 +2344,11 @@ func writeFile(t *testing.T, dir, name, body string) {
 		t.Fatal(err)
 	}
 }
+
+func TestSuitePreJobRefusesARuntimeReplacedSinceConstruction(t *testing.T) {
+	t.Parallel()
+	s, _ := newSuiteTest(t)
+	s.b.runtimeIdentity = "container@sha256:" + strings.Repeat("e", 64)
+	err := s.PreJob(context.Background())
+	wantCheckFailure(t, err, CheckPreJobProbe)
+}

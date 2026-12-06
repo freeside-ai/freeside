@@ -122,3 +122,14 @@ func TestClassifyEnrollmentProbeWithholdsARefusalCarryingTheToken(t *testing.T) 
 		})
 	}
 }
+
+func TestClassifyEnrollmentProbeQuotesARefusalNamingOnlyTheTokenPrefix(t *testing.T) {
+	t.Parallel()
+	refusal := "API Error: 401 authentication_error: an " + setupTokenPrefix + "01- token was refused"
+	err := classifyEnrollmentProbe(LineupProbeOutput{
+		Stdout: claudeResultLine(true, refusal), ExitStatus: 1, ProviderReached: true,
+	}, lineupProbeTestToken(t))
+	if !errors.Is(err, ErrSetupTokenRejected) || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("classify = %v, want the rejection to quote %q", err, refusal)
+	}
+}

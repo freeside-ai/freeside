@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -777,4 +780,306 @@ func (*fakeAdoptionStore) Enrolled(
 	context.Context, domain.AuthIdentityID, domain.HarnessClientKind,
 ) (domain.ClientEnrollment, domain.EnrollmentGeneration, bool, error) {
 	return domain.ClientEnrollment{}, domain.EnrollmentGeneration{}, false, nil
+}
+
+func TestEnrollAntigravityRefusesAnExistingHomeVolume(t *testing.T) {
+	t.Parallel()
+	t.Run("before anything is recorded", func(t *testing.T) {
+		t.Parallel()
+		fx := newAgyEnrollFixture(t)
+		fx.rt.vols[agyTestVolume] = &fakeVol{created: "prior"}
+		_, err := fx.enroll(t)
+		if !errors.Is(err, ErrCredentialVolumeExists) || fx.store.identity.ID != "" || len(fx.rt.specs) != 0 {
+			t.Fatalf("enroll = %v after beginning %q and %d guest(s), want ErrCredentialVolumeExists first", err, fx.store.identity.ID, len(fx.rt.specs))
+		}
+		if fx.rt.vols[agyTestVolume] == nil || fx.rt.callIndex("delete-volume "+agyTestVolume) >= 0 {
+			t.Fatalf("existing home was touched; calls = %v", fx.rt.calls)
+		}
+	})
+	t.Run("again under the lease", func(t *testing.T) {
+		t.Parallel()
+		fx := newAgyEnrollFixture(t)
+		lists := 0
+		fx.rt.onListVolumes = func(list []VolumeSummary) ([]VolumeSummary, error) {
+			lists++
+			if lists > 1 {
+				list = append(list, VolumeSummary{Name: agyTestVolume})
+			}
+			return list, nil
+		}
+		_, err := fx.enroll(t)
+		if !errors.Is(err, ErrCredentialVolumeExists) || fx.store.identity.ID == "" {
+			t.Fatalf("enroll = %v with begun identity %q, want ErrCredentialVolumeExists under the lease", err, fx.store.identity.ID)
+		}
+		if fx.rt.callIndex("create-volume "+agyTestVolume) >= 0 || fx.rt.callIndex("delete-volume "+agyTestVolume) >= 0 {
+			t.Fatalf("home that appeared after Begin was touched; calls = %v", fx.rt.calls)
+		}
+	})
+}
+
+func TestEnrollAntigravityCreatesAnUnlabeledHome(t *testing.T) {
+	t.Parallel()
+	fx := newAgyEnrollFixture(t)
+	if _, err := fx.enroll(t); err != nil {
+		t.Fatalf("enroll = %v", err)
+	}
+	if vol := fx.rt.vols[agyTestVolume]; vol == nil || len(vol.labels) != 0 {
+		t.Fatalf("home volume = %+v, want one with no labels", vol)
+	}
+}
+
+func TestEnrollAntigravityRecordsACLIHeldStoreWithNoDigest(t *testing.T) {
+	t.Parallel()
+	fx := newAgyEnrollFixture(t)
+	if _, err := fx.enroll(t); err != nil {
+		t.Fatalf("enroll = %v", err)
+	}
+	bootstrap := fx.store.bootstrap
+	if bootstrap.Binding.StoreManifestDigest != nil || bootstrap.Enrollment.AuthMethod != domain.AuthMethodCLIHeld ||
+		bootstrap.Enrollment.RefreshStrategy != domain.RefreshExternal {
+		t.Fatalf("bootstrap = %+v, want a CLI-held enrollment the CLI refreshes, bound with no digest", bootstrap)
+	}
+}
+
+func TestEnrollAntigravityTreatsAnEndedLeaseWindowAsReleased(t *testing.T) {
+	t.Parallel()
+	fx := newAgyEnrollFixture(t)
+	fx.leaser.onRelease = func(domain.AuthIdentityID, domain.InvocationID, int64, time.Time) error {
+		return fmt.Errorf("fake leaser: %w", ErrLeaseWindowEnded)
+	}
+	result, err := fx.enroll(t)
+	if err != nil || result.Generation != 1 {
+		t.Fatalf("enroll with an ended lease window = %+v, %v, want generation one", result, err)
+	}
+}
+
+func TestEnrollAntigravityRefusesAWardNamespaceHomeBeforeRecording(t *testing.T) {
+	t.Parallel()
+	fx := newAgyEnrollFixture(t)
+	fx.cfg.Volume = "freeside-handoff-conf-0123456789abcdef-ws"
+	_, err := fx.enroll(t)
+	if !errors.Is(err, ErrInvalidConfig) || fx.store.identity.ID != "" || len(fx.rt.specs) != 0 {
+		t.Fatalf("enroll = %v after beginning %q and %d guest(s), want ErrInvalidConfig first", err, fx.store.identity.ID, len(fx.rt.specs))
+	}
+}
+
+func TestValidateHomeVolumeNameRefusesANamePastTheRuntimeIDLimit(t *testing.T) {
+	t.Parallel()
+	if err := validateHomeVolumeName(strings.Repeat("h", appleContainerIDLimit)); err != nil {
+		t.Fatalf("name at the limit = %v", err)
+	}
+	if err := validateHomeVolumeName(strings.Repeat("h", appleContainerIDLimit+1)); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("name past the limit = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestCheckAntigravityTrustTakesNoContainerCLIStatusAsAFinding(t *testing.T) {
+	t.Parallel()
+	for status, want := range map[int]error{
+		0:                          nil,
+		antigravityTrustFound:      ErrAntigravityTrustedWorkspace,
+		antigravityTrustUnreadable: ErrAntigravityCheckInconclusive,
+		1:                          ErrAntigravityCheckInconclusive,
+		64:                         ErrAntigravityCheckInconclusive,
+	} {
+		rt := newAgyStandIn(t)
+		rt.seedHome(agyTestVolume, nil)
+		rt.guests[wardname.AgyTrust] = agyStatus(status)
+		err := CheckAntigravityTrust(t.Context(), agyTestHome(rt))
+		if (want == nil && err != nil) || (want != nil && !errors.Is(err, want)) {
+			t.Errorf("trust guest exiting %d = %v, want %v", status, err, want)
+		}
+	}
+}
+
+func TestAntigravityTrustScript(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		settings func(path string) error
+		want     int
+	}{
+		{"no settings file", func(string) error { return nil }, 0},
+		{"plain settings", func(p string) error { return os.WriteFile(p, []byte(`{"theme":"dark"}`), 0o600) }, 0},
+		{"an empty trusted list", func(p string) error {
+			return os.WriteFile(p, []byte(`{"trustedWorkspaces":[]}`), 0o600)
+		}, antigravityTrustFound},
+		{"a directory", func(p string) error { return os.Mkdir(p, 0o700) }, antigravityTrustUnreadable},
+		{"a dangling link", func(p string) error { return os.Symlink(p+".missing", p) }, antigravityTrustUnreadable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			settings := filepath.Join(t.TempDir(), "settings.json")
+			if err := tc.settings(settings); err != nil {
+				t.Fatal(err)
+			}
+			script := strings.Replace(antigravityTrustScript,
+				"f="+antigravitySettingsFile, "f="+shellQuote(settings), 1)
+			if script == antigravityTrustScript {
+				t.Fatal("the script does not start by naming the settings file")
+			}
+			err := exec.CommandContext(t.Context(), "/bin/sh", "-c", script).Run() //nolint:gosec // G204: the script under test
+			status := 0
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				status = exit.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if status != tc.want {
+				t.Errorf("status = %d, want %d", status, tc.want)
+			}
+		})
+	}
+}
+
+func TestRefuseHomeInUseFailsClosedOnAnUninspectableContainer(t *testing.T) {
+	t.Parallel()
+	rt := newFakeRuntime(t)
+	if err := rt.CreateContainer(t.Context(), ContainerSpec{Name: "freeside-other", Image: agyTestImage, Size: DefaultLaunchSize(LaunchReview)}); err != nil {
+		t.Fatal(err)
+	}
+	rt.onInspect = func(string, InspectReport) (InspectReport, error) {
+		return InspectReport{}, errors.New("inspect refused")
+	}
+	if err := refuseHomeInUse(t.Context(), rt, agyTestVolume); err == nil {
+		t.Fatal("refuseHomeInUse with a container it cannot inspect = nil, want a refusal")
+	}
+}
+
+func TestReadAntigravityTierReturnsAtOnceWhenTheGuestExitsSilently(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rt := newAgyStandIn(t)
+		rt.seedHome(agyTestVolume, map[string][]byte{agySignInFile: []byte("token")})
+		rt.guests[wardname.AgyTier] = agyStatus(0)
+		start := time.Now()
+		_, err := ReadAntigravityTier(context.Background(), agyTestHome(rt))
+		if !errors.Is(err, errAntigravityTierUnread) || time.Since(start) != 0 {
+			t.Fatalf("tier read of a silent guest = %v after %v, want errAntigravityTierUnread at once", err, time.Since(start))
+		}
+	})
+}
+
+func converseWithScriptedTierGuest(answerSession bool) (tierAnswer, time.Duration) {
+	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	go func() {
+		lines := bufio.NewScanner(stdinR)
+		for lines.Scan() {
+			switch {
+			case strings.Contains(lines.Text(), `"initialize"`):
+				_, _ = fmt.Fprintln(stdoutW, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+			case answerSession:
+				_, _ = fmt.Fprintln(stdoutW, `{"jsonrpc":"2.0","id":2,"result":{"_meta":{"antigravity":{"tier":{"name":"Google AI Pro"}}}}}`)
+			}
+		}
+		_ = stdoutW.Close()
+	}()
+	start := time.Now()
+	answer := converseTier(stdinW, stdoutR)
+	return answer, time.Since(start)
+}
+
+func TestConverseTierGivesUpAfterItsAnswerBudget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		answer, elapsed := converseWithScriptedTierGuest(false)
+		if !errors.Is(answer.err, errAntigravityTierUnread) || elapsed != antigravityTierAnswerBudget {
+			t.Fatalf("unanswered session = %+v after %v, want errAntigravityTierUnread after %v", answer, elapsed, antigravityTierAnswerBudget)
+		}
+	})
+}
+
+func TestConverseTierEndsTheSessionBeforeDrainingTheGuest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		answer, elapsed := converseWithScriptedTierGuest(true)
+		if answer.err != nil || answer.tier != "Google AI Pro" || elapsed != 0 {
+			t.Fatalf("answered session = %+v after %v, want the tier at once", answer, elapsed)
+		}
+	})
+}
+
+func TestAwaitACPAnswerSkipsOtherMessagesAndRefusesANonJSONLine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{"a notification and a blank line first", "{\"method\":\"session/update\"}\n\n{\"id\":1,\"method\":\"fs/read\"}\n{\"id\":2,\"result\":{}}\n", false},
+		{"a non-JSON line", "not json\n{\"id\":2,\"result\":{}}\n", true},
+		{"no answer before the end", "{\"id\":1,\"result\":{}}\n", true},
+	} {
+		message, err := awaitACPAnswer(bufio.NewReader(strings.NewReader(tc.input)), "2")
+		if tc.wantErr != (err != nil) || (err != nil && !errors.Is(err, errAntigravityTierUnread)) ||
+			(err == nil && string(message.ID) != "2") {
+			t.Errorf("%s: await = %+v, %v, want error %t", tc.name, message, err, tc.wantErr)
+		}
+	}
+}
+
+func TestAntigravityGuestLeftBehindKeepsItsNetwork(t *testing.T) {
+	t.Parallel()
+	rt := newAgyStandIn(t)
+	rt.seedHome(agyTestVolume, map[string][]byte{agySignInFile: []byte("token")})
+	rt.onDeleteContainer = func(id string) (bool, error) {
+		return strings.HasSuffix(id, "-"+string(wardname.AgyTier)), nil
+	}
+	_, err := ReadAntigravityTier(t.Context(), agyTestHome(rt))
+	if err == nil || !strings.Contains(err.Error(), "container network delete") {
+		t.Fatalf("tier read with its guest left behind = %v, want the network removal instruction", err)
+	}
+	for _, call := range rt.calls {
+		if strings.HasPrefix(call, "delete-network ") {
+			t.Fatalf("deleted a network a left-behind guest may still use: %q", call)
+		}
+	}
+}
+
+func TestVerifyAntigravityGuestAllowlistRefusesEachDeparture(t *testing.T) {
+	t.Parallel()
+	spec := ContainerSpec{
+		Name: "freeside-agy-guest", Image: agyTestImage, Command: []string{"agy", "models"},
+		Env:      slices.Clone(antigravityGuestEnv),
+		Mounts:   []Mount{{Type: MountVolume, Source: agyTestVolume, Target: antigravityHomeTarget, ReadOnly: true}},
+		Size:     DefaultLaunchSize(LaunchReview),
+		Terminal: true, NetworkDisabled: true,
+	}
+	baseline := func() InspectReport {
+		return InspectReport{
+			ID: spec.Name, AllowlistFieldsObserved: true, State: StateStopped,
+			ImageReference: spec.Image, WorkingDirectory: "/", Command: slices.Clone(spec.Command),
+			Env:    append([]string{fixedContainerPathEnv}, spec.Env...),
+			Mounts: slices.Clone(spec.Mounts), TerminalObserved: true, Terminal: true,
+			NetworksObserved: true, ResourcesObserved: true,
+			CPUs: spec.Size.CPUs, MemoryBytes: int64(spec.Size.MemoryMiB) << 20,
+		}
+	}
+	if err := verifyAntigravityGuestAllowlist(baseline(), spec); err != nil {
+		t.Fatalf("baseline report = %v, want it admitted", err)
+	}
+	for name, depart := range map[string]func(*InspectReport){
+		"terminal omitted": func(r *InspectReport) { r.TerminalObserved = false },
+		"no terminal":      func(r *InspectReport) { r.Terminal = false },
+		"another image":    func(r *InspectReport) { r.ImageReference = "example.test/other@sha256:" + strings.Repeat("1", 64) },
+		"another command":  func(r *InspectReport) { r.Command = []string{"agy", "chat"} },
+		"another env":      func(r *InspectReport) { r.Env = append(r.Env, "EXTRA=1") },
+		"a writable home": func(r *InspectReport) {
+			r.Mounts = []Mount{{Type: MountVolume, Source: agyTestVolume, Target: antigravityHomeTarget}}
+		},
+		"ssh forwarding":     func(r *InspectReport) { r.SSH = true },
+		"a published port":   func(r *InspectReport) { r.PublishedPorts = []string{"8080"} },
+		"a network":          func(r *InspectReport) { r.NetworkAttachmentCount = 1 },
+		"another size":       func(r *InspectReport) { r.CPUs++ },
+		"networks omitted":   func(r *InspectReport) { r.NetworksObserved = false },
+		"a published socket": func(r *InspectReport) { r.PublishedSockets = []string{"/tmp/s"} },
+	} {
+		rep := baseline()
+		depart(&rep)
+		if err := verifyAntigravityGuestAllowlist(rep, spec); err == nil {
+			t.Errorf("%s: report admitted, want a refusal", name)
+		}
+	}
 }

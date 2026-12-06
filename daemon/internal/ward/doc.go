@@ -19,7 +19,10 @@
 // advertised at the network's host gateway; the proxy admits only configured
 // canonical DNS host:port authorities and, under provider_registry, the run's
 // declared registry hosts on port 443, and requires matching TLS SNI before
-// forwarding the ClientHello. A registry host comes from run policy, not
+// forwarding the ClientHello. The vmnet gateway a guest sees as its host is
+// not an address on any macOS interface, so the daemon cannot bind it; the
+// proxy listens on all host interfaces and admits only clients in the run's
+// attested /24. A registry host comes from run policy, not
 // daemon configuration, so the proxy resolves it itself and refuses the
 // tunnel unless every address it resolves to is public unicast. After the
 // proxy starts, the gate reads back the allowlist it enforces and fails
@@ -208,15 +211,20 @@
 //
 //   - The sign-in guest mounts the home writable, alone, with the operator's
 //     terminal attached, and runs `agy acp --login`. Its exit status decides
-//     nothing; the check and tier guests do.
-//   - The trust guest is networkless and reads the home's settings.json for
+//     nothing; the check and tier guests do. Production attaches the
+//     process's own *os.File streams, which the container CLI receives as
+//     descriptors, so no Freeside code reads the code the operator pastes.
+//   - The trust guest is networkless and reads the home's settings.json,
+//     which the CLI keeps beside its token under ~/.gemini/antigravity-cli, for
 //     a trustedWorkspaces key, which an interactive session can write to
 //     widen trust for every later run (spike item 2). The run-settings guest
 //     also refuses useG1Credits.
 //   - The check guest runs `agy models` and reads whether the CLI is signed
-//     in from its status and one fixed phrase.
+//     in from its status and one fixed phrase: signed out, it exits 1 and
+//     prints "Please sign in" (spike item 6).
 //   - The tier guest opens an ACP session and reads the plan tier's name,
-//     which is display text only.
+//     which is display text only. Signed out, session/new answers ACP error
+//     code -32000 (spike item 6).
 //   - The usage guest runs `agy usage --json`, the CLI's account call, which
 //     reaches no model (spike item 12).
 //
@@ -239,6 +247,30 @@
 // token-bearing request of its own for the reading (plan §5.4, Antigravity:
 // A Sign-In the CLI Holds). TestAntigravityUsageCollectorReadsTheHomeReadOnlyAndWritesNothing
 // holds that promise.
+//
+// Model discovery asks an enrollment's pinned Claude CLI which models and
+// effort levels it can run. The CLI lists them in its answer to the control
+// protocol's initialize request, which it gives without running a turn; the
+// stream's system/init record carries no model list.
+//
+// The Claude CLI's --safe-mode makes it ignore the workspace's .claude
+// settings, commands, hooks, and MCP config, so the review launch passes it
+// and a reviewed repository cannot configure its own review.
+//
+// Codex merges a named TOML sandbox profile with ambient configuration, so
+// it can inherit permissions; a --sandbox-state-json state fixes the effective
+// profile, which is why the review access probe passes one.
+//
+// Neither pinned CLI names the account it is signed in to: the Claude CLI
+// exposes no account identity, and no supported Antigravity interface names
+// the Google account (spike item 3). An enrollment's account binding is
+// therefore the operator's attestation. Enrollment reports a failed copy into
+// its container with the runtime's error, which names paths, never file
+// contents.
+//
+// A CodexReviewLifecycle's per-run gate is process-local, so every review
+// source and recovery path that can address the same run IDs shares one
+// instance; composition builds one per review provider.
 //
 // Layout, by concept:
 //

@@ -3806,3 +3806,448 @@ func digestBody(body []byte) domain.Digest {
 	sum := sha256.Sum256(body)
 	return domain.Digest(fmt.Sprintf("sha256:%x", sum))
 }
+
+func TestCollectCodexReviewReadsNothingFromAContainerItCannotAuthenticate(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launchSpec, _ := testCodexReviewLifecycle(t)
+	launch, err := backend.CodexReview(context.Background(), cfg, launchSpec)
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if err := launch.Close(); err != nil {
+		t.Fatalf("close proxy: %v", err)
+	}
+	reviewContainer := codexReviewContainerName(launchSpec.RunID)
+	rt.onInspect = func(id string, report InspectReport) (InspectReport, error) {
+		if id == reviewContainer {
+			report.Env = append(slices.Clone(report.Env), "EXTRA=inert")
+		}
+		return report, nil
+	}
+	if _, err := backend.CollectCodexReview(context.Background(), cfg, launchSpec.RunID); !errors.Is(err, ErrConformance) {
+		t.Fatalf("CollectCodexReview = %v, want an authentication refusal", err)
+	}
+}
+
+func TestInspectCodexReviewRefusesAnIntentNamingAContainerTheRunIDDoesNotDerive(t *testing.T) {
+	t.Parallel()
+	backend, _, cfg, launchSpec, journal := testCodexReviewLifecycle(t)
+	launch, err := backend.CodexReview(context.Background(), cfg, launchSpec)
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if err := launch.Close(); err != nil {
+		t.Fatalf("close proxy: %v", err)
+	}
+	journal.intent.ReviewContainer = codexReviewContainerName("review-run-sibling")
+	journal.binding.ReviewContainer = journal.intent.ReviewContainer
+	_, err = backend.InspectCodexReview(context.Background(), cfg, launchSpec.RunID)
+	if !errors.Is(err, ErrConformance) || errors.Is(err, ErrCodexReviewOperational) {
+		t.Fatalf("InspectCodexReview = %v, want a conformance refusal before the runtime is asked", err)
+	}
+}
+
+func TestCodexReviewSnapshotStagesFixedBasenamesWhateverTheHostFilesAreCalled(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	hostCredential := filepath.Join(cfg.InputRoot, "host-credential.json")
+	if err := os.Rename(launch.AuthSnapshot, hostCredential); err != nil {
+		t.Fatal(err)
+	}
+	launch.AuthSnapshot = hostCredential
+	launch.InstructionFile = writeCodexReviewFile(t, cfg.InputRoot, "repo-instructions.md", launch.Instructions.Body)
+	cfg.AuthStoreLeaser = &fakeLeaser{volume: launch.AuthSnapshot}
+	var staged []string
+	rt.onCopyIntoContainer = func(id, hostDir, _ string) error {
+		if id != codexReviewSnapshotSeederName(launch.RunID) || staged != nil {
+			return nil
+		}
+		entries, err := os.ReadDir(hostDir)
+		if err != nil {
+			return err
+		}
+		staged = []string{}
+		for _, entry := range entries {
+			staged = append(staged, entry.Name())
+		}
+		return nil
+	}
+	review, err := backend.CodexReview(t.Context(), cfg, launch)
+	if err != nil {
+		t.Fatalf("CodexReview = %v", err)
+	}
+	_ = review.Close()
+	if want := []string{"AGENTS.md", "auth.json"}; !slices.Equal(staged, want) {
+		t.Fatalf("snapshot stage = %v, want %v", staged, want)
+	}
+}
+
+func TestCodexReviewRefusesARefreshThresholdNotAboveTheLifetimeFloor(t *testing.T) {
+	t.Parallel()
+	for name, threshold := range map[string]time.Duration{
+		"equal to the floor": time.Hour,
+		"below the floor":    time.Minute,
+	} {
+		cfg, req := testCodexReview(t)
+		cfg.AccessTokenRefreshThreshold = threshold
+		if _, _, err := BuildCodexReviewAgentSpec(cfg, req); !errors.Is(err, ErrInvalidCodexReviewSpec) {
+			t.Errorf("%s: BuildCodexReviewAgentSpec = %v, want ErrInvalidCodexReviewSpec", name, err)
+		}
+	}
+}
+
+func TestObserveCodexReviewWorkspaceRefusesAProofOfAnotherHead(t *testing.T) {
+	t.Parallel()
+	cfg, _ := testCodexReview(t)
+	const runID = "review-1"
+	volume := namesFor(runID).Workspace
+	workspaceOwner := testOwnershipLabel()
+	observerOwner := testOwnershipLabel()
+	spec, err := BuildCodexReviewWorkspaceObserverSpec(cfg, runID, volume, observerOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumeReport := VolumeSummary{
+		Name: volume, Labels: []Label{workspaceOwner}, LabelsObserved: true,
+		CreationDate: "2026-08-03T11:59:59Z",
+	}
+	observerReport := InspectReport{
+		ID: spec.Name, ImageReference: spec.Image, Command: slices.Clone(spec.Command),
+		WorkingDirectory: "/", State: StateStopped, AllowlistFieldsObserved: true,
+		Mounts: slices.Clone(spec.Mounts), Env: []string{fixedContainerPathEnv},
+		NetworksObserved: true, Labels: slices.Clone(spec.Labels), LabelsObserved: true,
+		CreationDate: "2026-08-03T12:00:03Z",
+	}
+	proof := []byte(fmt.Sprintf(
+		"nonce=%s\ngit_dir=present\nhead_detached=yes\nbase_sha=%s\nworktree=clean\n"+
+			"git_replacements=absent\nirregular=absent\ntree_sha256=%s\n"+
+			codexWorkspaceAgentsKey+"=absent\n",
+		observerOwner.Value, testCodexReviewHead, testCodexReviewTreeDigest,
+	))
+	if _, err := ObserveCodexReviewWorkspace(
+		cfg, runID, volume, testCodexReviewHead, workspaceOwner, observerOwner,
+		volumeReport, observerReport, proof,
+	); err != nil {
+		t.Fatalf("proof of the requested head refused: %v", err)
+	}
+	if _, err := ObserveCodexReviewWorkspace(
+		cfg, runID, volume, strings.Repeat("e", 40), workspaceOwner, observerOwner,
+		volumeReport, observerReport, proof,
+	); !errors.Is(err, ErrConformance) {
+		t.Fatalf("proof of another head = %v, want a conformance failure", err)
+	}
+}
+
+func TestInspectCodexHostAuthRefusesNonCodexModes(t *testing.T) {
+	t.Parallel()
+	_, req := testCodexReview(t)
+	body, err := os.ReadFile(req.AuthSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := inspectCodexHostAuth(req.AuthMode, body); err != nil {
+		t.Fatalf("Codex store refused under its own mode: %v", err)
+	}
+	for _, mode := range []CodexAuthMode{CodexAuthSetupToken, CodexAuthCLIHeld} {
+		if _, _, err := inspectCodexHostAuth(mode, body); err == nil {
+			t.Errorf("Codex parser accepted a store under %q", mode)
+		}
+	}
+}
+
+func TestReviewWorkspaceMayNotShadowTheClaudeHomes(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{claudeReviewHome + "/project", claudeReviewConfigTarget + "/project"} {
+		if !codexReviewWorkspaceOverlapsControlPath(claudeReviewProvider{}, target) {
+			t.Errorf("Claude workspace target %q overlaps no control path", target)
+		}
+	}
+}
+
+func TestCodexReviewSpecValidationRefusesASnapshotOfOtherBytes(t *testing.T) {
+	t.Parallel()
+	other := string(digestBody([]byte("other snapshot bytes")))
+	for name, mutate := range map[string]func(*CodexReviewSnapshotObservation){
+		"auth":         func(o *CodexReviewSnapshotObservation) { o.authDigest = other },
+		"instructions": func(o *CodexReviewSnapshotObservation) { o.instructionDigest = other },
+	} {
+		cfg, req := testCodexReview(t)
+		spec, binding, err := BuildCodexReviewAgentSpec(cfg, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutate(&req.Snapshot)
+		if err := validateCodexReviewAgentSpec(cfg, req, spec, binding); !errors.Is(err, ErrConformance) {
+			t.Errorf("%s: snapshot of other bytes = %v, want a conformance failure", name, err)
+		}
+	}
+}
+
+func TestCodexReviewSnapshotVolumeHoldsBothFilesAtTheirCeilings(t *testing.T) {
+	t.Parallel()
+	const mib = 1 << 20
+	ceilings := int64(maxCodexAuthSnapshotBytes) + int64(domain.MaxVendorInstructionBytes)
+	if codexReviewSnapshotVolumeSizeMB*mib <= 2*ceilings {
+		t.Fatalf("snapshot volume %d MiB leaves no room above the %d-byte file ceilings",
+			codexReviewSnapshotVolumeSizeMB, ceilings)
+	}
+}
+
+func TestCodexReviewLaunchesNothingWhenThePriorIntentCannotBeRead(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launch, journal := testCodexReviewLifecycle(t)
+	journal.failGetIntent = errors.New("journal unavailable")
+	if got, err := backend.CodexReview(t.Context(), cfg, launch); got != nil ||
+		!errors.Is(err, ErrCodexReviewOperational) {
+		t.Fatalf("CodexReview = (%v, %v), want a retryable refusal", got, err)
+	}
+	if journal.intent != nil || len(rt.calls) != 0 {
+		t.Fatalf("unreadable prior intent let the launch proceed: intent=%v calls=%v", journal.intent, rt.calls)
+	}
+}
+
+func TestCodexReviewRelaunchRecoversAnOpenPriorIntentFirst(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launch, journal := testCodexReviewLifecycle(t)
+	journal.failStarting = errors.New("journal unavailable")
+	if got, err := backend.CodexReview(t.Context(), cfg, launch); err == nil || got != nil {
+		t.Fatalf("CodexReview = (%v, %v), want starting transition failure", got, err)
+	}
+	if journal.intent.State != CodexReviewIntentPrepared {
+		t.Fatalf("intent state = %q, want an open prepared intent", journal.intent.State)
+	}
+	journal.failStarting = nil
+	review, err := backend.CodexReview(t.Context(), cfg, launch)
+	if err != nil {
+		t.Fatalf("relaunch over an open prior intent = %v", err)
+	}
+	_ = review.Close()
+	if journal.intent.State != CodexReviewIntentStarted {
+		t.Fatalf("relaunched intent state = %q, want started", journal.intent.State)
+	}
+	if _, exists := rt.ctrs[codexReviewContainerName(launch.RunID)]; !exists {
+		t.Fatal("relaunch did not create its review container")
+	}
+}
+
+func TestCodexReviewLaunchRefusesAWorkspaceNotDerivedFromItsRun(t *testing.T) {
+	t.Parallel()
+	for name, mutate := range map[string]func(*CodexReviewLaunchSpec){
+		"another run's source": func(l *CodexReviewLaunchSpec) { l.WorkspaceSourceRunID = "review-other" },
+		"another run's volume": func(l *CodexReviewLaunchSpec) { l.WorkspaceVolume = namesFor("review-other").Workspace },
+	} {
+		backend, rt, cfg, launch, journal := testCodexReviewLifecycle(t)
+		mutate(&launch)
+		if got, err := backend.CodexReview(t.Context(), cfg, launch); got != nil ||
+			!errors.Is(err, ErrInvalidCodexReviewSpec) {
+			t.Errorf("%s: CodexReview = (%v, %v), want ErrInvalidCodexReviewSpec", name, got, err)
+		}
+		if journal.intent != nil || len(rt.calls) != 0 {
+			t.Errorf("%s: underivable workspace reached the journal or runtime: calls=%v", name, rt.calls)
+		}
+	}
+}
+
+func TestCodexReviewDeliversOnlyASetupTokenWithoutAHostSnapshot(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []CodexAuthMode{CodexAuthSubscription, CodexAuthAPIKey} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			backend, rt, cfg, launch, journal := testCodexReviewLifecycle(t)
+			body, err := os.ReadFile(launch.AuthSnapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == CodexAuthAPIKey {
+				launch.AuthMode = CodexAuthAPIKey
+				cfg.ProviderEndpoints = []string{"api.openai.com:443"}
+				body = []byte(`{"auth_mode":"api_key","OPENAI_API_KEY":"not-a-real-key","tokens":null}`)
+			}
+			credential := NewReviewCredential(body)
+			launch.AuthSnapshot, launch.Credential = "", &credential
+			if got, err := backend.CodexReview(t.Context(), cfg, launch); got != nil ||
+				!errors.Is(err, ErrInvalidCodexReviewSpec) {
+				t.Fatalf("CodexReview = (%v, %v), want ErrInvalidCodexReviewSpec", got, err)
+			}
+			if journal.intent != nil || len(rt.calls) != 0 {
+				t.Fatalf("in-memory %s credential reached the journal or runtime: calls=%v", mode, rt.calls)
+			}
+		})
+	}
+}
+
+func TestCodexReviewRecoveryRefusesAFenceOnlyOutcomeCarryingAResult(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	backend := fx.codexReviewLifecycle(t)
+	cfg, _ := testCodexReview(t)
+	leaser, err := NewRuntimeCodexReviewVolumeLeaser(fx.rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const runID = "review-fence-only-result"
+	result := exec.ReviewResult{
+		InvocationID: runID, BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40),
+		Admission:           testReviewAdmission("run-fence-only-result"),
+		ConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
+		InstructionDigest:   domain.Digest("sha256:" + strings.Repeat("d", 64)),
+		CompletedAt:         codexReviewEpoch,
+	}
+	retained := CodexReviewRetainedCollection{Result: []byte(`{"findings":[]}`), Events: []byte("ev\n")}
+	evidence := collectionEvidence(codexReviewProvider{}, retained)
+	result.CompletionEvidence, err = CodexReviewResultEvidence(result, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome := CodexReviewSourceOutcome{
+		InvocationID: runID, Result: &result, CollectionEvidence: evidence, Collection: &retained,
+	}
+	if err := outcome.Validate(); err != nil {
+		t.Fatalf("fixture outcome is invalid: %v", err)
+	}
+	journal := &fakeCodexReviewJournal{outcomes: map[string]CodexReviewSourceOutcome{runID: outcome}}
+	recovery, err := NewCodexReviewRecovery(backend, journal, leaser, cfg.InputRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recovery.Reconcile(t.Context()); !errors.Is(err, ErrConformance) {
+		t.Fatalf("Reconcile = %v, want a conformance failure", err)
+	}
+	if journal.ready[runID] {
+		t.Fatal("fence-only outcome carrying a result was marked ready")
+	}
+}
+
+func TestClosedReviewReleaseCoversEveryProvidersNames(t *testing.T) {
+	t.Parallel()
+	const runID = "review-1"
+	intent := currentCodexReviewIntentForTest(runID, strings.Repeat("d", 64), testOwnershipLabel().Value)
+	released := concatRuntimeResourceNames(closedReviewRuntimeResourceNames(runID, *intent)...)
+	for _, provider := range allReviewProviders() {
+		for _, container := range reviewRuntimeResourceNamesFor(provider, runID).Containers {
+			if !slices.Contains(released.Containers, container) {
+				t.Errorf("closed release omits %s container %q", provider.sourceLabel(), container)
+			}
+		}
+	}
+}
+
+func TestCodexReviewCredentialStageIsPrivateWhileSeeding(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	var modes map[string]os.FileMode
+	rt.onCopyIntoContainer = func(id, hostDir, _ string) error {
+		if id != codexReviewSnapshotSeederName(launch.RunID) || modes != nil {
+			return nil
+		}
+		modes = map[string]os.FileMode{}
+		return filepath.WalkDir(hostDir, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				return err
+			}
+			modes[strings.TrimPrefix(path, hostDir)] = info.Mode()
+			return nil
+		})
+	}
+	review, err := backend.CodexReview(t.Context(), cfg, launch)
+	if err != nil {
+		t.Fatalf("CodexReview = %v", err)
+	}
+	_ = review.Close()
+	want := map[string]os.FileMode{
+		"": os.ModeDir | 0o700, "/AGENTS.md": 0o400, "/auth.json": 0o400,
+	}
+	if !reflect.DeepEqual(modes, want) {
+		t.Fatalf("credential stage modes = %v, want %v", modes, want)
+	}
+}
+
+func TestCodexReviewCredentialStagingFailuresStayRetryable(t *testing.T) {
+	t.Parallel()
+	t.Run("stage cannot be created", func(t *testing.T) {
+		t.Parallel()
+		if os.Geteuid() == 0 {
+			t.Skip("running as root: chmod 0500 does not block creating the stage")
+		}
+		backend, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+		root := backend.cfg.ExportRoot
+		if err := os.Chmod(root, 0o500); err != nil { //nolint:gosec // a read-only private directory fixture
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(root, 0o700) }) //nolint:gosec // restores the private directory fixture
+		if got, err := backend.CodexReview(t.Context(), cfg, launch); got != nil ||
+			!errors.Is(err, ErrCodexReviewOperational) {
+			t.Fatalf("CodexReview = (%v, %v), want a retryable failure", got, err)
+		}
+	})
+	t.Run("stage copy fails", func(t *testing.T) {
+		t.Parallel()
+		backend, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+		rt.onCopyIntoContainer = func(id, _, _ string) error {
+			if id == codexReviewSnapshotSeederName(launch.RunID) {
+				return errors.New("copy interrupted")
+			}
+			return nil
+		}
+		if got, err := backend.CodexReview(t.Context(), cfg, launch); got != nil ||
+			!errors.Is(err, ErrCodexReviewOperational) {
+			t.Fatalf("CodexReview = (%v, %v), want a retryable failure", got, err)
+		}
+	})
+}
+
+func TestCodexReviewHoldsTheHostAuthLeaseThroughStartOnly(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	cfg.AuthStoreLeaser = &fakeLeaser{rt: rt, volume: launch.AuthSnapshot}
+	review, err := backend.CodexReview(t.Context(), cfg, launch)
+	if err != nil {
+		t.Fatalf("CodexReview = %v", err)
+	}
+	_ = review.Close()
+	start := rt.callIndex("start-container " + codexReviewContainerName(launch.RunID))
+	var acquires, releases []int
+	for index, call := range rt.calls {
+		switch {
+		case strings.HasPrefix(call, "lease-acquire "):
+			acquires = append(acquires, index)
+		case strings.HasPrefix(call, "lease-release "):
+			releases = append(releases, index)
+		}
+	}
+	if len(acquires) != 1 || len(releases) != 1 {
+		t.Fatalf("auth lease acquires %v, releases %v: want one of each", acquires, releases)
+	}
+	if acquire, release := acquires[0], releases[0]; start == -1 || acquire > start || release < start {
+		t.Fatalf("auth lease acquire %d, review start %d, release %d: want held across start and released after", acquire, start, release)
+	}
+}
+
+func TestCodexReviewWorkspaceCopyBelongsToContainerRoot(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	seedSpec := fx.seed(t)
+	backend := fx.codexReviewLifecycle(t)
+	var commands []string
+	fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+		commands = append(commands, strings.Join(spec.Command, " "))
+		return nil
+	}
+	candidate := domain.BaseRevision{
+		Repo: seedSpec.Seed.Base.Repo, RepositoryID: seedSpec.Seed.Base.RepositoryID,
+		BaseRef: seedSpec.Seed.Base.BaseRef, BaseSHA: seedSpec.Seed.Base.BaseSHA,
+	}
+	if _, err := backend.PrepareCodexReviewWorkspace(
+		t.Context(), &fakeCodexReviewJournal{}, "review-chown", seedSpec.Seed.SourceDir, candidate, 64,
+	); err != nil {
+		t.Fatal(err)
+	}
+	const chown = "; chown -R 0:0 "
+	if !slices.ContainsFunc(commands, func(command string) bool { return strings.Contains(command, chown) }) {
+		t.Fatalf("no workspace seeder ran %q: %v", chown, commands)
+	}
+}

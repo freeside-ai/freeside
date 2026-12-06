@@ -222,3 +222,27 @@ func TestDiscoverCodexModelsRefusesAnExportStillHoldingTheCredential(t *testing.
 		})
 	}
 }
+
+func TestDecodeCodexModelReportRefusesTheAPIKeyOfEitherCredentialMode(t *testing.T) {
+	t.Parallel()
+	const apiKey = "sk-proj-codexmodellistapikey0123456789abcdef" //nolint:gosec // G101 false positive: a fixture key, not a credential.
+	output := codexModelListOutput(strings.Join([]string{
+		`{"id":1,"result":{}}`,
+		`{"id":2,"result":{"data":[{"model":"x` + apiKey[3:24] + `","displayName":"a","supportedReasoningEfforts":[]}],"nextCursor":null}}`,
+	}, "\n"), 0)
+	for name, credential := range map[string]LineupProbeCredential{
+		"api key": {mode: CodexAuthAPIKey, body: []byte(`{"OPENAI_API_KEY":"` + apiKey + `","tokens":null}`)},
+		"subscription with an exchanged key": {mode: CodexAuthSubscription, body: []byte(`{"OPENAI_API_KEY":"` + apiKey +
+			`","tokens":{"id_token":"` + codexModelListTestIDToken + `","access_token":"` + codexModelListTestAccessToken + `"}}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := DecodeCodexModelReport(output, credential); !errors.Is(err, ErrModelReportCarriesCredential) {
+				t.Fatalf("err = %v, want the API key refused as a carried credential", err)
+			}
+		})
+	}
+	keyless := LineupProbeCredential{mode: CodexAuthAPIKey, body: []byte(`{"OPENAI_API_KEY":null,"tokens":null}`)}
+	if _, err := DecodeCodexModelReport(codexModelListOutput(codexModelListTranscript, 0), keyless); err == nil {
+		t.Fatal("decoded under an API key credential with no key to scan for")
+	}
+}
