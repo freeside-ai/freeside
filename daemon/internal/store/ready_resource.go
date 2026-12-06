@@ -243,12 +243,6 @@ func (tx *ReadTx) validateReadyItemPRBinding(
 	if err != nil {
 		return fmt.Errorf("item: %w", err)
 	}
-	return tx.validateReadyItemPRBindingAgainst(ctx, item, binding)
-}
-
-func (tx *ReadTx) validateReadyItemPRBindingAgainst(
-	ctx context.Context, item domain.AttentionItem, binding domain.ReadyItemPRBinding,
-) error {
 	return tx.validateItemPRBindingAgainst(ctx, item, binding, domain.AttentionReadyForFinalReview)
 }
 
