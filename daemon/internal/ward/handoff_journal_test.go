@@ -3,6 +3,7 @@ package ward
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -478,4 +479,124 @@ func TestHandoffJournalledShortWindowReleasedClosesLossNotRecoverOnly(t *testing
 	if rec == nil || rec.Outcome == nil || *rec.Outcome != HandoffLoss {
 		t.Fatalf("record = %+v, want closed as loss once the short window was released", rec)
 	}
+}
+
+func TestHandoffWriterFailureMarksJournalOnceAndReaps(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	j := fx.journalled()
+	hs, leaser := fx.leased(t)
+	hs.Agent.OutcomeMarkerPath = fx.cfg.WorkspaceTarget + "/.freeside/evidence/writer-outcome"
+	hs.Agent.Command = []string{
+		"sh", "-c", "printf '%s 7\\n' " + WriterNoncePlaceholder + " > " + hs.Agent.OutcomeMarkerPath,
+	}
+	fx.rt.writerStatus = 7
+
+	inject := errors.New("fixture: second writer-failure mark failed")
+	markCalls := 0
+	j.onCall = func(call string) {
+		if call != "journal-writer-failed "+hs.RunID {
+			return
+		}
+		markCalls++
+		if markCalls == 2 {
+			j.failMark = inject
+		}
+	}
+
+	_, err := fx.backend(t).Handoff(context.Background(), hs)
+	if !errors.Is(err, ErrWriterFailed) {
+		t.Fatalf("Handoff error = %v, want ErrWriterFailed", err)
+	}
+	if errors.Is(err, inject) {
+		t.Fatalf("Handoff error = %v, did not expect second mark failure", err)
+	}
+	if markCalls != 1 {
+		t.Fatalf("MarkWriterFailed calls = %d, want 1", markCalls)
+	}
+	rec := j.snapshot(hs.RunID)
+	if rec == nil || rec.Outcome == nil || *rec.Outcome != HandoffFailed {
+		t.Fatalf("record = %+v, want closed HandoffFailed", rec)
+	}
+	if rec.WriterFailureStatus == nil || *rec.WriterFailureStatus != 7 {
+		t.Fatalf("record = %+v, want durable writer status 7", rec)
+	}
+	if !leaser.released {
+		t.Fatal("auth-store lease was not released")
+	}
+	fx.assertReaped(t)
+}
+
+func TestHandoffWriterFailureMarkFailureLeavesRecordAndLeaseToRecovery(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	j := fx.journalled()
+	hs, leaser := fx.leased(t)
+	hs.Agent.OutcomeMarkerPath = fx.cfg.WorkspaceTarget + "/.freeside/evidence/writer-outcome"
+	hs.Agent.Command = []string{
+		"sh", "-c", "printf '%s 7\\n' " + WriterNoncePlaceholder + " > " + hs.Agent.OutcomeMarkerPath,
+	}
+	fx.rt.writerStatus = 7
+	names := namesFor(hs.RunID)
+
+	inject := errors.New("fixture: writer-failure mark failed")
+	j.onCall = func(call string) {
+		if call == "journal-writer-failed "+hs.RunID {
+			j.failMark = inject
+		}
+	}
+
+	backend := fx.backend(t)
+	_, err := backend.Handoff(context.Background(), hs)
+	if !errors.Is(err, ErrWriterFailed) {
+		t.Fatalf("Handoff error = %v, want ErrWriterFailed", err)
+	}
+	if !errors.Is(err, inject) {
+		t.Fatalf("Handoff error = %v, want journal mark error", err)
+	}
+	rec := j.snapshot(hs.RunID)
+	if rec == nil || rec.Outcome != nil || rec.WriterFailureStatus != nil {
+		t.Fatalf("record = %+v, want open without outcome or writer failure status", rec)
+	}
+	if leaser.released {
+		t.Fatal("auth-store lease was released while preserving run for recovery")
+	}
+	if _, ok := fx.rt.vols[names.Workspace]; !ok {
+		t.Fatal("workspace volume was removed while preserving run for recovery")
+	}
+	if _, ok := fx.rt.ctrs[names.WriterObserver]; !ok {
+		t.Fatal("writer-outcome observer was removed while preserving run for recovery")
+	}
+
+	j.onCall = nil
+	j.failMark = nil
+	out, err := backend.Recover(context.Background(), hs.RunID, hs)
+	if err != nil {
+		t.Fatalf("Recover = %v, want nil", err)
+	}
+	if out.Outcome != RecoveryFailed || out.FailureStatus != 7 {
+		t.Fatalf("Recover outcome = %+v, want RecoveryFailed with status 7", out)
+	}
+	rec = j.snapshot(hs.RunID)
+	if rec == nil || rec.Outcome == nil || *rec.Outcome != HandoffFailed {
+		t.Fatalf("recovered record = %+v, want closed HandoffFailed", rec)
+	}
+	if rec.WriterFailureStatus == nil || *rec.WriterFailureStatus != 7 {
+		t.Fatalf("recovered record = %+v, want durable writer status 7", rec)
+	}
+	if !leaser.released {
+		t.Fatal("auth-store lease was not released during recovery")
+	}
+	fx.assertReaped(t)
+
+	next := testLeasedHandoffSpec()
+	next.RunID = hs.RunID + "-next"
+	next.AuthStoreLease.Holder = hs.AuthStoreLease.Holder + "-next"
+	fx.rt.writerStatus = 0
+	res, err := backend.Handoff(context.Background(), next)
+	if err != nil {
+		t.Fatalf("subsequent leased Handoff after recovery = %v, want nil", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
+	fx.assertReaped(t)
 }
