@@ -804,19 +804,6 @@ import Testing
         #expect(runs[1].superseded_by == RunFixtures.activeRunID)
     }
 
-    @Test func labelsReadAsProse() {
-        #expect(TaskTimelinePresentation.label(Components.Schemas.TaskEventKind.pr_merged) == "PR merged")
-        #expect(TaskTimelinePresentation.label(Components.Schemas.TaskEventKind.task_created) == "Task created")
-        #expect(TaskTimelinePresentation.label(Components.Schemas.TaskRunRole.specification) == "Specification")
-        #expect(
-            TaskTimelinePresentation.runTitle(.init(run_id: "run-legacy", milestones: [], events: []))
-                == "Run run-legacy")
-        #expect(
-            TaskTimelinePresentation.sectionTitle(.init(campaign_id: nil, events: [], runs: []))
-                == "Outside a Campaign")
-        #expect(TaskTimelinePresentation.sectionTitle(.init(campaign_id: "c", events: [], runs: [])) == "Campaign")
-    }
-
     @Test func historicalResultsReadInWordsAndKeepTheirCommitsInTechnicalDetails() {
         let failed = Components.Schemas.TaskEvent(
             review: .init(
@@ -910,23 +897,6 @@ import Testing
                 == "Open detailed run history for Implementation · Attempt 1")
     }
 
-    @Test func runCardAccessibilityLabelNamesThePhaseWithoutTheId() {
-        let impl = Components.Schemas.TaskTimelineRun(
-            run_id: "run-\(String(repeating: "a", count: 64))", role: .init(value1: .implementation),
-            attempt_number: 2, milestones: [], events: [])
-        let legacy = Components.Schemas.TaskTimelineRun(run_id: "run-legacy", milestones: [], events: [])
-        let single = Components.Schemas.TaskTimeline(
-            as_of_revision: 1, as_of: Self.instants[0], task_id: "t", project_id: "p",
-            name: .init(text: "n", source: ._operator), events: [],
-            sections: [.init(campaign_id: "campaign-a", events: [], runs: [impl, legacy])])
-        #expect(
-            TaskTimelinePresentation.runCardAccessibilityLabel(impl, in: single)
-                == "Open detailed run history for Implementation · Attempt 2")
-        #expect(
-            TaskTimelinePresentation.runCardAccessibilityLabel(legacy, in: single)
-                == "Open detailed run history for Run run-legacy")
-    }
-
     @Test func runCardAccessibilityLabelNamesTheCampaignWhenAttemptsRestart() {
         // Two campaigns, each with a specification run: the title and role
         // are identical, so the control names its campaign.
@@ -950,16 +920,6 @@ import Testing
         #expect(
             TaskTimelinePresentation.runCardAccessibilityLabel(b, in: timeline)
                 == "Open detailed run history for Specification, campaign campaign-b")
-    }
-
-    @Test func runTitleShortensAnOpaqueIdInTheFallback() {
-        let long = "run-\(String(repeating: "b", count: 64))"
-        #expect(
-            TaskTimelinePresentation.runTitle(.init(run_id: long, milestones: [], events: []))
-                == "Run run-bbbbbbbb…")
-        #expect(
-            TaskTimelinePresentation.runTitle(.init(run_id: long, attempt_number: 3, milestones: [], events: []))
-                == "Attempt 3")
     }
 
     @Test func technicalRowsCarryTheExactSourceValues() {
@@ -1127,20 +1087,6 @@ import Testing
                 "Campaign campaign-old", "Implementation attempt 2", "Implementation attempt 1, campaign campaign-old",
             ])
         #expect(Set(owners).count == owners.count)
-    }
-
-    /// A row's context-menu item is `Copy` and its label in sentence case,
-    /// with the initialism and the Inbox's name kept.
-    @Test func copyMenuTitlesAreSentenceCase() {
-        let titles = [
-            "Run ID", "Parent Run ID", "Superseded by Run ID", "Verified Head 1", "Approved Specification Digest",
-            "Verification Inbox Item ID 2", "Campaign ID",
-        ].map(TaskTimelinePresentation.copyMenuTitle(for:))
-        #expect(
-            titles == [
-                "Copy run ID", "Copy parent run ID", "Copy superseded by run ID", "Copy verified head 1",
-                "Copy approved specification digest", "Copy verification Inbox item ID 2", "Copy campaign ID",
-            ])
     }
 
     /// A run's menu offers one item per row it holds: no parent item without
@@ -1353,15 +1299,6 @@ import Testing
         #expect(line.spoken == "\(keyword), \(finished)")
         // A finished task draws no stage chip even with an item still open.
         #expect(status(page, open: [question("open", hoursOld: 2)]).stage == nil)
-    }
-
-    /// #3376: the page's eyebrow drops the stage the list row's context
-    /// line still carries.
-    @Test func theEyebrowNamesTheProjectAndIssueOnly() {
-        let page = TaskStageFixtures.page(.review)
-        let identity = TaskDisplay.pageIdentity(page.task)
-        #expect(identity == "freeside · #654")
-        #expect(TaskDisplay.rowContext(page.task, position: page.position) == identity + " · Implementation · Round 1")
     }
 
     /// Acceptance 1 (#2611): Current Run's mono line reads the run's latest

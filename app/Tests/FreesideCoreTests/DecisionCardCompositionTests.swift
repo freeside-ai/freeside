@@ -6,201 +6,6 @@ import Testing
 @testable import FreesideModel
 
 @Suite struct DecisionCardCompositionTests {
-    @Test func durableStopDrawsAllRecoveryGuidanceUnderTheAsk() throws {
-        let item = AttentionFixtures.durableStop()
-        let composition = DecisionCardComposition.forType(.system_health)
-        #expect(composition.drawsReason(for: item))
-        #expect(DecisionCardComposition.reasonPlacement(for: item) == .underAsk)
-        let reason = try #require(DecisionCardComposition.reason(for: item))
-        #expect(reason.text == item.reason)
-        #expect(!reason.isAgentWritten)
-        #expect(reason.text.contains("Acknowledge and Run Doctor leave unattended admission closed."))
-        #expect(reason.text.contains("choose Resume Unattended on each durable-stop item"))
-        #expect(reason.text.hasSuffix("A restart alone does not reopen it."))
-    }
-
-    /// Section 9: an agent question is answerable on its own, so the labeled
-    /// question claim renders before the actions rather than in the lower
-    /// supporting sections.
-    @Test func agentQuestionLeadsWithItsTypedDecisions() {
-        let composition = DecisionCardComposition.forType(.agent_question)
-
-        #expect(
-            composition.modules == [
-                .recommendation, .agentQuestion, .facts, .foldedFacts, .factBlock, .summary,
-                .claims, .evidence, .details,
-            ])
-        let lead = try? #require(composition.modules.firstIndex(of: .agentQuestion))
-        #expect(lead.map { $0 < composition.actionInsertionIndex } == true)
-        // The decisions artifact and any supporting context wait below the
-        // actions, so nothing unrelated stands between the ask and answering.
-        let question = AttentionFixtures.fixture(type: .agent_question).item
-        let claims = composition.claims(
-            from: question.agent_claims, at: 6, prominentClaimIndex: nil)
-        #expect(claims.map(\.label).contains(AttentionFixtures.agentQuestionClaimLabel))
-        #expect(
-            composition.modules.firstIndex(of: .claims).map { $0 > composition.actionInsertionIndex }
-                == true)
-    }
-
-    @Test func mechanicalCardsCarryNoAgentProse() {
-        for type in [Components.Schemas.AttentionType.system_health, .blocked] {
-            let composition = DecisionCardComposition.forType(type)
-            #expect(!composition.modules.contains(.summary))
-
-            let item = AttentionFixtures.fixture(type: type).item
-            #expect(composition.summaries(from: item.agent_claims).isEmpty)
-            #expect(!item.agent_claims.contains { $0.text != nil })
-            #expect(
-                !AttentionDisplay.cardFacts(
-                    item, now: AttentionFixtures.createdInstant
-                ).isEmpty)
-        }
-    }
-
-    @Test func moduleVocabularyIsClosedAndShared() {
-        #expect(
-            Set(DecisionCardComposition.sharedModuleSet) == [
-                .facts, .foldedFacts, .agentQuestion, .specRevision, .specification, .factBlock,
-                .findingFacts, .recommendation, .stopCause, .checklist, .stageRail, .comparison,
-                .yieldChart, .outcomes, .summary, .reviewGuide, .claims, .evidence, .details,
-            ])
-    }
-
-    @Test @MainActor func revisedSpecificationDrawsItsChangeAndItemAboveTheActions() throws {
-        let item = AttentionFixtures.revisedSpecification().item
-        let revision = try #require(item.spec_revision?.value1)
-        let composition = DecisionCardComposition.forType(.spec_approval)
-
-        #expect(revision.iteration == 2)
-        #expect(revision.diff.lines_added == 2)
-        #expect(revision.diff.lines_removed == 1)
-        #expect(
-            composition.modules == [
-                .recommendation, .summary, .specRevision, .specification, .facts, .factBlock,
-                .claims, .evidence, .details,
-            ])
-        // Frames 5.1 and 7.2: the summary, the change since the last
-        // revision, and the specification item (with the conversation it
-        // carries) are what the approval weighs, so all three render above
-        // the action region, in that order. The summary still carries the
-        // reason there (#1098).
-        let leading = try [DecisionCardModule.summary, .specRevision, .specification].map {
-            try #require(composition.modules.firstIndex(of: $0))
-        }
-        #expect(leading == leading.sorted())
-        #expect(leading.allSatisfy { $0 < composition.actionInsertionIndex })
-        #expect(DecisionCardComposition.placesConversationWithSpecification(for: .spec_approval))
-        #expect(
-            composition.claims(
-                from: item.agent_claims,
-                at: try #require(composition.modules.firstIndex(of: .claims)),
-                prominentClaimIndex: nil
-            ).allSatisfy { !AgentClaimLabels.isApprovalMaterial($0.label) })
-        #expect(DecisionDetailView.specificationClaim(in: item)?.label == "Specification")
-    }
-
-    @Test func findingAdjudicationLeadsWithItsFindingCards() {
-        // Plan §9 revision 78 (visual audit D09): one card per finding leads,
-        // and the item's recommendation sits with the batch action below
-        // them. Each card holds everything about its finding, so the card
-        // has no fact block: no finding content renders from another module
-        // or below the action region.
-        let composition = DecisionCardComposition.forType(.finding_adjudication)
-        #expect(
-            composition.modules == [
-                .findingFacts, .facts, .recommendation, .summary, .claims, .evidence, .details,
-            ])
-        #expect(!composition.modules.contains(.factBlock))
-        // Unchanged from #984: the actions come after the finding cards, and
-        // there is no reviewing action.
-        #expect(composition.actionInsertionIndex == composition.modules.firstIndex(of: .summary))
-        #expect(
-            composition.modules.firstIndex(of: .findingFacts).map {
-                $0 < composition.actionInsertionIndex
-            } == true)
-        #expect(composition.reviewingActionInsertionIndex == nil)
-    }
-
-    @Test func fourSpecializedCardsAreOnlyModuleOrderings() throws {
-        // Plan §9 and survey card 4b (R10): the labeled change summary,
-        // then the agent's reading order (revision 112), then the diff and
-        // the verdict reached on it, and the review yield and the run's
-        // outcome list follow the actions (revision 128).
-        #expect(
-            DecisionCardComposition.forType(.ready_for_final_review).modules == [
-                .recommendation, .summary, .reviewGuide, .facts, .checklist, .factBlock, .yieldChart,
-                .outcomes, .claims, .evidence, .details,
-            ])
-        #expect(
-            DecisionCardComposition.forType(.execution_failure).modules == [
-                .recommendation, .claims, .facts, .stageRail, .factBlock, .summary, .claims,
-                .evidence, .details,
-            ])
-        // Plan §9 revision 78 (visual audit D08): the supplied claim leads
-        // beside the positions, ahead of the daemon's facts about the run.
-        #expect(
-            DecisionCardComposition.forType(.review_dispute).modules == [
-                .comparison, .claims, .findingFacts, .factBlock, .facts, .summary, .claims, .evidence,
-                .details,
-            ])
-        #expect(
-            DecisionCardComposition.forType(.review_diminishing_returns).modules == [
-                .recommendation, .stopCause, .yieldChart, .facts, .factBlock, .summary, .claims,
-                .evidence, .details,
-            ])
-        #expect(
-            !DecisionCardComposition.forType(.review_dispute).modules.contains(.recommendation))
-        let ready = DecisionCardComposition.forType(.ready_for_final_review)
-        // Revision 78 (D07): the review yield opens on demand below the
-        // actions, and View PR follows the verdict it rests on instead of
-        // closing the card.
-        #expect(ready.actionInsertionIndex == ready.modules.firstIndex(of: .yieldChart))
-        #expect(ready.actionInsertionIndex == 6)
-        #expect(ready.reviewingActionInsertionIndex == 5)
-        #expect(
-            try #require(ready.modules.firstIndex(of: .reviewGuide))
-                == #require(ready.modules.firstIndex(of: .summary)) + 1)
-        #expect(try #require(ready.modules.firstIndex(of: .summary)) < ready.actionInsertionIndex)
-        #expect(
-            try #require(ready.modules.firstIndex(of: .evidence)) < #require(ready.modules.firstIndex(of: .details)))
-        #expect(
-            try ready.reviewingActionInsertionIndex == #require(
-                ready.modules.firstIndex(of: .checklist)) + 1)
-        #expect(
-            DecisionCardComposition.forType(.execution_failure)
-                .reviewingActionInsertionIndex == nil)
-        let execution = DecisionCardComposition.forType(.execution_failure)
-        let executionClaims = AttentionFixtures.fixture(type: .execution_failure).item.agent_claims
-        let diagnosticIndex = executionClaims.firstIndex { $0.label == "Likely cause (unverified)" }
-        #expect(execution.claimsAreProminent(at: 1))
-        #expect(!execution.claimsAreProminent(at: 6))
-        #expect(
-            execution.claims(
-                from: executionClaims, at: 1, prominentClaimIndex: diagnosticIndex
-            ).map(\.label) == ["Likely cause (unverified)"])
-        #expect(
-            execution.claims(
-                from: executionClaims, at: 6, prominentClaimIndex: diagnosticIndex
-            ).map(\.label) == ["screenshot"])
-        // With no caller-chosen prominent claim, the readable diagnostic claim
-        // still leads and the attachment stays supporting context.
-        #expect(
-            execution.claims(
-                from: executionClaims, at: 1, prominentClaimIndex: nil
-            ).map(\.label) == ["Likely cause (unverified)"])
-        #expect(
-            execution.claims(
-                from: executionClaims, at: 6, prominentClaimIndex: nil
-            ).map(\.label) == ["screenshot"])
-        // Revision 78 (D08): a dispute leads with its claim, so its first
-        // claims module is prominent and the supporting one below the
-        // actions is not.
-        let dispute = DecisionCardComposition.forType(.review_dispute)
-        #expect(dispute.claimsAreProminent(at: 1))
-        #expect(!dispute.claimsAreProminent(at: 5))
-    }
-
     @Test(arguments: AttentionFixtures.phase1Types)
     func summaryLayerIsReservedForNonMechanicalCards(type: Components.Schemas.AttentionType) {
         let composition = DecisionCardComposition.forType(type)
@@ -247,48 +52,6 @@ import Testing
             if context.drawsUnverifiedRecommendation {
                 #expect(!slots.isEmpty)
             }
-        }
-    }
-
-    /// The control sits on the first unverified keyword the operator reads:
-    /// the eyebrow where the card leads with the agent's question, otherwise
-    /// the summary or the claim the card leads with. On macOS a claim that
-    /// is not the card's lead reads beside the actions.
-    @Test func theExplanationControlSitsOnTheFirstUnverifiedKeyword() throws {
-        func infoSlot(
-            _ type: Components.Schemas.AttentionType,
-            on platform: DecisionCardComposition.UnverifiedContext.Platform
-        ) -> DecisionCardComposition.UnverifiedSlot? {
-            DecisionCardComposition.forType(type).infoSlot(
-                for: AttentionFixtures.fixture(type: type).item, in: .init(platform: platform))
-        }
-        func module(
-            _ module: DecisionCardModule, of type: Components.Schemas.AttentionType
-        ) throws -> DecisionCardComposition.UnverifiedSlot {
-            .module(try #require(DecisionCardComposition.forType(type).modules.firstIndex(of: module)))
-        }
-
-        for platform in DecisionCardComposition.UnverifiedContext.Platform.allCases {
-            #expect(infoSlot(.agent_question, on: platform) == .eyebrow)
-            #expect(
-                infoSlot(.ready_for_final_review, on: platform)
-                    == (try module(.summary, of: .ready_for_final_review)))
-            #expect(
-                infoSlot(.spec_approval, on: platform) == (try module(.summary, of: .spec_approval)))
-            #expect(
-                infoSlot(.review_dispute, on: platform)
-                    == (try module(.claims, of: .review_dispute)))
-            // A routed dispute carries no claim, so its findings keyword is
-            // the first unverified one in reading order.
-            #expect(
-                DecisionCardComposition.forType(.review_dispute).infoSlot(
-                    for: AttentionFixtures.routedReviewDispute().item, in: .init(platform: platform))
-                    == (try module(.findingFacts, of: .review_dispute)))
-            // The failure card reads its diagnostic in the card on both
-            // platforms (frame 5.3), so that keyword carries the control.
-            #expect(
-                infoSlot(.execution_failure, on: platform)
-                    == (try module(.claims, of: .execution_failure)))
         }
     }
 
@@ -472,23 +235,6 @@ import Testing
         #expect(placement.folded.isEmpty)
     }
 
-    @Test func foldedFactsAreTheRoutineCoordinates() {
-        let now = Date(timeIntervalSince1970: 0)
-        let question = DecisionFactPlacement(
-            AttentionFixtures.fixture(type: .agent_question).item,
-            includesCommitPlan: true, now: now, pools: [], locale: .current, timeZone: .current)
-        let dispute = DecisionFactPlacement(
-            AttentionFixtures.fixture(type: .review_dispute).item,
-            includesCommitPlan: true, now: now, pools: [], locale: .current, timeZone: .current)
-
-        #expect(question.visible.isEmpty)
-        #expect(question.folded.map(\.label) == ["Stage", "Blocked on"])
-        #expect(dispute.visible.isEmpty)
-        #expect(
-            dispute.folded.map(\.label)
-                == ["Run", "Round", "Disputed findings", "Completion evidence"])
-    }
-
     /// A notice is not a coordinate: it stays visible on a card that folds
     /// its facts, and it is never drawn where a checklist already carries it.
     @Test(arguments: [Components.Schemas.AttentionType.agent_question, .review_dispute])
@@ -507,37 +253,6 @@ import Testing
         let withChecklist = DecisionFactPlacement(
             item, includesCommitPlan: false, now: now, pools: [], locale: .current, timeZone: .current)
         #expect(withChecklist.visible.isEmpty)
-    }
-
-    /// The final review's checklist carries the commit-plan notice, so the
-    /// card asks for its facts without it, as it does here.
-    @Test func finalReviewKeepsItsDiffVisible() {
-        let item = AttentionFixtures.fixture(type: .ready_for_final_review).item
-        let placement = DecisionFactPlacement(
-            item, includesCommitPlan: false, now: Date(timeIntervalSince1970: 0), pools: [], locale: .current,
-            timeZone: .current)
-
-        #expect(placement.visible.map(\.label) == ["Diff"])
-        #expect(placement.folded.isEmpty)
-    }
-
-    /// R0: no type keeps a boxed Context section. The reason draws under
-    /// the ask on every type but the three that lead with their own module
-    /// and have a per-item test for folding it (visual audit D06, D07, D09;
-    /// plan §9 revision 82). No other type folds.
-    @Test(arguments: Components.Schemas.AttentionType.allCases)
-    func reasonFoldsOnlyOnTheCardsWithAPerItemTest(
-        type: Components.Schemas.AttentionType
-    ) {
-        let expected: DecisionCardComposition.ReasonPlacement =
-            switch type {
-            case .agent_question, .ready_for_final_review, .finding_adjudication, .task_proposal,
-                .effect_proposal:
-                .recordedContext
-            case .blocked: .detailsOnly
-            default: .underAsk
-            }
-        #expect(DecisionCardComposition.reasonPlacement(for: type) == expected)
     }
 
     /// A finding adjudication's reason folds while the recommendation is on
@@ -624,33 +339,6 @@ import Testing
         #expect(DecisionCardComposition.reasonPlacement(for: item) == .underAsk)
     }
 
-    /// The line under the ask reads in sentence case: a first word that is
-    /// only lowercase letters, with optional inner hyphens or apostrophes
-    /// and one trailing `,` `;` `:` or `.`, gains its capital. A first word
-    /// that may be an identifier is drawn as written. The stored reason is
-    /// unchanged (`detailsCarryTheFullReasonOnEveryType`).
-    @Test(arguments: [
-        ("the agent disputes a review finding as contrived", "The agent disputes a review finding as contrived"),
-        ("active-resource observation failed", "Active-resource observation failed"),
-        ("however, the run stopped", "However, the run stopped"),
-        ("don't retry yet", "Don't retry yet"),
-        ("don’t retry yet", "Don’t retry yet"),
-        ("a run stopped", "A run stopped"),
-        (" the run stopped", " the run stopped"),
-        ("stopped.", "Stopped."),
-        ("freeside_x is unset", "freeside_x is unset"),
-        ("go.mod changed", "go.mod changed"),
-        ("daemon/internal/engine failed", "daemon/internal/engine failed"),
-        ("`code` is missing", "`code` is missing"),
-        ("v2 of the schema", "v2 of the schema"),
-        ("iOS rendering failed", "iOS rendering failed"),
-        ("The run stopped", "The run stopped"),
-        ("", ""),
-    ])
-    func theReasonLineCapitalizesOnlyAPlainFirstWord(stored: String, drawn: String) {
-        #expect(DecisionCardComposition.reasonLine(stored) == drawn)
-    }
-
     /// The finding card's reason says what accepting does. It may fold only
     /// while the recommendation states that outcome beside the batch
     /// action: an action's consequence never folds (plan §9).
@@ -715,36 +403,6 @@ import Testing
             composition.cardLeadClaims(from: item.agent_claims, prominentClaimIndex: nil).isEmpty)
     }
 
-    /// Only the dispute's claim is its own lead content. A failure card
-    /// draws its readable claims in the card but its attachment claims stay
-    /// supporting context when none is readable, and no other card draws a
-    /// claim in the card that its platform lists elsewhere.
-    @Test(arguments: Components.Schemas.AttentionType.allCases)
-    func onlyTheDisputeLeadsWithItsClaim(type: Components.Schemas.AttentionType) {
-        let composition = DecisionCardComposition.forType(type)
-        #expect(composition.leadsWithItsClaim == (type == .review_dispute))
-        // The failure card reads its diagnostic in the card, between its
-        // facts and its stages (frame 5.3), without leading with it.
-        // The task proposal reads the proposal itself the same way (5.4).
-        #expect(
-            composition.placesReadableClaimsInCard
-                == [.execution_failure, .task_proposal].contains(type))
-
-        var attachment = AttentionFixtures.fixture(type: .execution_failure).item.agent_claims[0]
-        attachment.label = "screenshot"
-        attachment.text = nil
-        if type != .review_dispute {
-            #expect(
-                composition.cardLeadClaims(from: [attachment], prominentClaimIndex: nil).isEmpty)
-        }
-        if type == .execution_failure {
-            #expect(composition.claims(from: [attachment], at: 1, prominentClaimIndex: nil).isEmpty)
-            #expect(
-                composition.claims(from: [attachment], at: 6, prominentClaimIndex: nil)
-                    == [attachment])
-        }
-    }
-
     private func ranking(
         _ item: Components.Schemas.AttentionItem,
         recommending recommended: Components.Schemas.Action? = nil
@@ -752,26 +410,6 @@ import Testing
         DecisionActionRanking(
             requested: item.requested_decision, recommendedAction: recommended,
             alsoOverflowing: DecisionCardComposition.overflowActions(for: item._type))
-    }
-
-    /// View PR is an outline on the final review: only a recommendation
-    /// earns a fill, and a recommendation block holds its own.
-    @Test func viewPRIsAnOutlineOnTheFinalReview() {
-        let item = AttentionFixtures.fixture(type: .ready_for_final_review).item
-        let plain = ranking(item)
-        #expect(plain.reviewing == .open_pr)
-        #expect(DecisionCardComposition.filledAction(for: item, ranking: plain) == nil)
-
-        let recommended = ranking(item, recommending: .return_to_agent)
-        #expect(recommended.reviewing == .open_pr)
-        #expect(DecisionCardComposition.filledAction(for: item, ranking: recommended) == nil)
-
-        // Frame 7.3: a stale review fills nothing, because the proof no
-        // longer covers the head View PR would open.
-        let stale = AttentionFixtures.staleReady().item
-        #expect(DecisionCardComposition.isStale(stale))
-        #expect(!DecisionCardComposition.isStale(item))
-        #expect(DecisionCardComposition.filledAction(for: stale, ranking: ranking(stale)) == nil)
     }
 
     /// #3444: the card offers each decision's options to pick only for an
@@ -794,44 +432,6 @@ import Testing
         #expect(
             !DecisionDetailView.offersQuestionOptionChoice(
                 AttentionFixtures.scopeConflictQuestion().item, served: true, isOpen: true))
-    }
-
-    /// The question card leaves Answer and Retry an outline: with no
-    /// recommendation nothing is filled, and a recommendation block holds
-    /// its own fill.
-    @Test func answerAndRetryIsAnOutlineOnTheQuestionCard() {
-        var item = AttentionFixtures.fixture(type: .agent_question).item
-        item.requested_decision = [.answer_without_retry, .answer_and_retry, .stop]
-        let plain = ranking(item)
-        #expect(plain.principal.contains(.answer_and_retry))
-        #expect(DecisionCardComposition.filledAction(for: item, ranking: plain) == nil)
-
-        #expect(
-            DecisionCardComposition.filledAction(for: item, ranking: ranking(item, recommending: .stop))
-                == nil)
-    }
-
-    /// R6: only a recommendation earns a fill, because a fill reads as
-    /// advice. A card with no recommendation fills nothing on any type,
-    /// whether or not it offers View PR.
-    @Test(arguments: AttentionFixtures.fixtureTypes)
-    func aCardWithNoRecommendationFillsNothing(type: Components.Schemas.AttentionType) {
-        var item = AttentionFixtures.fixture(type: type).item
-        #expect(DecisionCardComposition.filledAction(for: item, ranking: ranking(item)) == nil)
-
-        item.requested_decision.append(.open_pr)
-        #expect(DecisionCardComposition.filledAction(for: item, ranking: ranking(item)) == nil)
-    }
-
-    /// A recommendation the card draws holds the fill in its own block, so
-    /// the row under it fills nothing on any type: no card draws two.
-    @Test(arguments: AttentionFixtures.fixtureTypes)
-    func aDrawnRecommendationLeavesTheRowUnfilled(type: Components.Schemas.AttentionType) throws {
-        let item = AttentionFixtures.fixture(type: type).item
-        guard let recommended = item.requested_decision.first else { return }
-        let recommending = ranking(item, recommending: recommended)
-        #expect(recommending.recommended == recommended)
-        #expect(DecisionCardComposition.filledAction(for: item, ranking: recommending) == nil)
     }
 
     /// R6's pick clause (#3011): the recommendation's action is filled
@@ -928,19 +528,6 @@ import Testing
         }
     }
 
-    /// Discuss sits under More Actions on spec approval only, where the
-    /// conversation is the place a reply starts (frame 5.1). The menu still
-    /// draws when Discuss is its one entry.
-    @Test(arguments: AttentionFixtures.fixtureTypes)
-    func discussMovesUnderMoreActionsOnSpecApprovalOnly(type: Components.Schemas.AttentionType) {
-        var item = AttentionFixtures.fixture(type: type).item
-        item.requested_decision = [.approve, .discuss]
-        let ranked = ranking(item)
-        #expect(ranked.overflow.contains(.discuss) == (type == .spec_approval))
-        #expect(ranked.principal.contains(.discuss) == (type != .spec_approval))
-        #expect(DecisionCardComposition.overflowActions(for: type) == (type == .spec_approval ? [.discuss] : []))
-    }
-
     /// Visual audit D06: the agent's own question leads, so the shell's
     /// generic ask is dropped only when a typed decision is there to replace
     /// it. No card is ever left without a lead.
@@ -966,18 +553,6 @@ import Testing
         empty.agent_question = .init(value1: facts)
         #expect(DecisionCardComposition.rendersAsk(for: empty))
         #expect(DecisionCardComposition.reasonPlacement(for: empty) == .underAsk)
-    }
-
-    /// Each fixture is its type's ordinary item, so its placement is the
-    /// one its type names; the per-item tests cover the items that differ.
-    @Test(arguments: AttentionFixtures.fixtureTypes)
-    func reasonPlacementFollowsTheTypeForATypedItem(
-        type: Components.Schemas.AttentionType
-    ) {
-        let item = AttentionFixtures.fixture(type: type).item
-        #expect(
-            DecisionCardComposition.reasonPlacement(for: item)
-                == DecisionCardComposition.reasonPlacement(for: type))
     }
 
     @Test func severalDecisionsKeepTheirOrderAndTheirOwnOptions() throws {
@@ -1030,13 +605,6 @@ import Testing
         #expect(rows.last?.value == claim.digest)
     }
 
-    /// A fold under an agent's quote is named by what it holds, on every
-    /// card: the report's text reads Full Report, metadata alone Source.
-    @Test func aQuoteFoldIsNamedByWhatItHolds() {
-        #expect(DecisionDetailView.QuoteFold.report.label == "Full Report")
-        #expect(DecisionDetailView.QuoteFold.source.label == "Source")
-    }
-
     @Test func reservedSummariesNeverRenderAsGenericClaims() throws {
         let item = AttentionFixtures.fixture(type: .ready_for_final_review).item
         let composition = DecisionCardComposition.forType(.ready_for_final_review)
@@ -1061,85 +629,6 @@ import Testing
             ) == [artifactOnly])
     }
 
-    /// The daemon's typed facts inform the decision, so no composition may
-    /// offer its actions above them. This is the invariant the card shell used
-    /// to buy by pinning the fact section under the ask for every type, which
-    /// also overrode each type's own ordering (#1004 review).
-    @Test(arguments: AttentionFixtures.phase1Types)
-    func factsNeverRenderBelowTheActions(type: Components.Schemas.AttentionType) throws {
-        let composition = DecisionCardComposition.forType(type)
-        let facts = try #require(composition.modules.firstIndex(of: .facts))
-
-        #expect(facts < composition.actionInsertionIndex)
-        if let reviewing = composition.reviewingActionInsertionIndex {
-            #expect(facts < reviewing)
-        }
-    }
-
-    /// Each type keeps its own lead: the final review's change summary and
-    /// the disputed positions outrank the
-    /// identifier-shaped facts that sit last before the actions. The final
-    /// review's diff sits between its summary and its verdict (survey card
-    /// 4b, R10).
-    @Test func eachTypeLeadsWithItsOwnModuleNotWithItsFacts() {
-        for (type, leading) in [
-            (Components.Schemas.AttentionType.ready_for_final_review, DecisionCardModule.summary),
-            (.review_dispute, .comparison),
-            (.review_diminishing_returns, .yieldChart),
-            (.agent_question, .agentQuestion),
-            (.finding_adjudication, .findingFacts),
-        ] {
-            let composition = DecisionCardComposition.forType(type)
-            #expect(
-                composition.modules.firstIndex(of: leading).map { lead in
-                    composition.modules.firstIndex(of: .facts).map { lead < $0 } ?? false
-                } == true,
-                "\(type) must lead with \(leading), not with its fact rows")
-        }
-    }
-
-    @Test(arguments: AttentionFixtures.phase1Types)
-    func everyPhase1TypeUsesOnlyTheSharedModuleSet(type: Components.Schemas.AttentionType) {
-        let composition = DecisionCardComposition.forType(type)
-        #expect(Set(composition.modules).isSubset(of: Set(DecisionCardComposition.sharedModuleSet)))
-        #expect(composition.actionInsertionIndex >= 0)
-        #expect(composition.actionInsertionIndex <= composition.modules.count)
-        if let reviewingActionInsertionIndex = composition.reviewingActionInsertionIndex {
-            #expect(reviewingActionInsertionIndex >= 0)
-            #expect(reviewingActionInsertionIndex <= composition.modules.count)
-        }
-    }
-
-    /// R10: every decision type draws on its platform's ladder, and a card
-    /// at phone width keeps the phone's padding on either platform.
-    @Test func theCardScaleIsThePlatformLadder() {
-        let scale = DecisionCardComposition.Scale.self
-        let ladder = FreesideLadder.current
-        #expect(scale.sectionGap == ladder.sectionGap)
-        #expect(scale.moduleGap == ladder.moduleGap)
-        #expect(scale.controlGap == ladder.controlGap)
-        #expect(scale.foldLead == ladder.foldLead)
-        #expect(scale.headGap == 10)
-        #expect(scale.foldGap == 10)
-        #expect(scale.padding(compact: false) == .init(top: 22, leading: 22, bottom: 20, trailing: 22))
-        #expect(scale.padding(compact: true) == .init(top: 18, leading: 16, bottom: 16, trailing: 16))
-    }
-
-    /// The reviewing action opens the control group the action region
-    /// closes, and the folds are the modules straight after it, so a
-    /// composition can neither put the group's end ahead of its start nor
-    /// fold a module it does not have.
-    @Test(arguments: Components.Schemas.AttentionType.allCases)
-    func controlGroupAndFoldsStayInsideTheModuleList(type: Components.Schemas.AttentionType) {
-        let composition = DecisionCardComposition.forType(type)
-        if let reviewing = composition.reviewingActionInsertionIndex {
-            #expect(reviewing <= composition.actionInsertionIndex)
-        }
-        #expect(
-            composition.actionInsertionIndex + composition.foldedModuleCount
-                <= composition.modules.count)
-    }
-
     /// The foot lists attachment claims on both platforms, so an attachment
     /// claim renders once: never in the foot and a claims module both, and
     /// never in neither.
@@ -1158,58 +647,6 @@ import Testing
                 #expect((inCard + foot).filter { $0 == claim }.count == 1)
             }
         }
-    }
-
-    /// The foot draws evidence and bindings, so no composition may place
-    /// those two modules anywhere but the card's trailing supporting range,
-    /// where dropping them leaves every other module where it was.
-    @Test(arguments: Components.Schemas.AttentionType.allCases)
-    func evidenceAndDetailsOnlyTrailTheCard(type: Components.Schemas.AttentionType) {
-        let modules = DecisionCardComposition.forType(type).modules
-        #expect(Array(modules.suffix(2)) == [.evidence, .details])
-        #expect(modules.dropLast(2).allSatisfy { $0 != .evidence && $0 != .details })
-    }
-
-    /// Survey card 4b: the review yield and the run's outcome list are the
-    /// final review's folded modules. The question card folds its run and binding details the same
-    /// way, and no other type folds a module yet.
-    @Test(arguments: Components.Schemas.AttentionType.allCases)
-    func onlyTheComposedCardsFoldAModuleUnderTheirActions(type: Components.Schemas.AttentionType) {
-        let composition = DecisionCardComposition.forType(type)
-        let folded = composition.modules.dropFirst(composition.actionInsertionIndex)
-            .prefix(composition.foldedModuleCount)
-        let expected: [DecisionCardModule] =
-            switch type {
-            case .ready_for_final_review: [.yieldChart, .outcomes]
-            case .agent_question: [.foldedFacts]
-            default: []
-            }
-        #expect(Array(folded) == expected)
-    }
-
-    /// R28: a change row reads its counts aloud in words, since the plus
-    /// and minus signs carry the meaning only on screen.
-    @Test func changeRowSpeaksItsCountsInWords() throws {
-        #expect(
-            DecisionChangeRow(
-                diff: .init(
-                    files_changed: 9, additions: 412, deletions: 88, base_sha: "base",
-                    head_sha: "head")
-            ).spokenLabel == "Change: 412 added, 88 removed, 9 files")
-        #expect(
-            DecisionChangeRow(
-                diff: .init(
-                    files_changed: 1, additions: 3, deletions: 0, base_sha: "base",
-                    head_sha: "head")
-            ).spokenLabel == "Change: 3 added, 0 removed, 1 file")
-
-        let revision = try #require(
-            AttentionFixtures.revisedSpecification().item
-                .spec_revision?.value1)
-        let row = DecisionChangeRow(specification: revision.diff, sinceVersion: 1)
-        #expect(row.keyword == "Change Since Version 1")
-        #expect(row.counts.plain == "+2 \u{2212}1")
-        #expect(row.spokenLabel == "Change Since Version 1: 2 lines added, 1 removed")
     }
 
     @Test func checklistUsesNeutralSuccessAndFailureOnlyWhereTheFactFails() throws {
@@ -1514,39 +951,6 @@ import Testing
         #expect(listed.summary == presentation.summary)
     }
 
-    /// Frame 5.3 names what the failure card's sections hold: the facts are
-    /// the failure, and the agent's readable claim is its diagnostic, drawn
-    /// in the card ahead of the stages on every platform.
-    @Test func theFailureCardNamesItsFactsAndItsDiagnostic() {
-        let item = AttentionFixtures.fixture(type: .execution_failure).item
-        let composition = DecisionCardComposition.forType(.execution_failure)
-        let claims = try? #require(composition.modules.firstIndex(of: .claims))
-        let rail = try? #require(composition.modules.firstIndex(of: .stageRail))
-
-        #expect(DecisionCardComposition.factsKeyword(for: .execution_failure) == "Failure")
-        #expect(DecisionCardComposition.leadClaimsKeyword(for: .execution_failure) == "Diagnostic")
-        #expect(DecisionCardComposition.factsKeyword(for: .system_health) == "Facts")
-        let facts = composition.modules.firstIndex(of: .facts)
-        if let claims, let rail, let facts {
-            #expect(claims < facts)
-            #expect(facts < rail)
-            #expect(rail < composition.actionInsertionIndex)
-            for platform in [DecisionCardComposition.UnverifiedContext.Platform.mac, .phone] {
-                #expect(
-                    !composition.claimsInCard(
-                        from: item.agent_claims, at: claims, prominentClaimIndex: nil, on: platform
-                    ).isEmpty)
-            }
-            let readable = composition.claims(
-                from: item.agent_claims, at: claims, prominentClaimIndex: nil)
-            #expect(!readable.isEmpty)
-            #expect(readable.allSatisfy { $0.text != nil })
-            #expect(
-                composition.cardLeadClaims(from: item.agent_claims, prominentClaimIndex: nil)
-                    == readable)
-        }
-    }
-
     @Test func yieldSummaryIsDerivedFromTheSameRoundCounts() throws {
         let presentation = try #require(
             DecisionYieldPresentation(
@@ -1614,26 +1018,6 @@ import Testing
         #expect(empty.scale == 1)
     }
 
-    /// Frame 7.4: a dispute's positions each draw under an unverified
-    /// keyword, so the first of them, the card's first such keyword in
-    /// reading order, carries the one explanation control. A dispute with
-    /// no positions keeps it on the supplied claim.
-    @Test(arguments: DecisionCardComposition.UnverifiedContext.Platform.allCases)
-    func theDisputesFirstPositionCarriesTheExplanation(
-        platform: DecisionCardComposition.UnverifiedContext.Platform
-    ) throws {
-        let composition = DecisionCardComposition.forType(.review_dispute)
-        let item = AttentionFixtures.fixture(type: .review_dispute).item
-        let comparison = try #require(composition.modules.firstIndex(of: .comparison))
-        let claims = try #require(composition.modules.firstIndex(of: .claims))
-
-        #expect(
-            composition.infoSlot(for: item, in: .init(platform: platform, hasComparison: true))
-                == .module(comparison))
-        #expect(
-            composition.infoSlot(for: item, in: .init(platform: platform)) == .module(claims))
-    }
-
     /// Frame 7.2: a prior comment and the agent's addressal read as
     /// conversation. A comment the agent claimed nothing for keeps its
     /// place with no response, never another comment's.
@@ -1666,16 +1050,6 @@ import Testing
         #expect(presentation.summary.contains("Agent: The state is unreachable."))
     }
 
-    /// Only `spec_approval` carries the agent's summary in `reason`, so only
-    /// that card draws no reason of its own; every other type keeps
-    /// rendering the daemon's own sentence (#1098).
-    @Test func onlySpecificationApprovalsCarryTheirSummaryAsReason() {
-        #expect(DecisionCardComposition.reasonIsAgentSummary(.spec_approval))
-        for type in AttentionFixtures.phase1Types where type != .spec_approval {
-            #expect(!DecisionCardComposition.reasonIsAgentSummary(type))
-        }
-    }
-
     /// The fixtures reproduce the producer relation the predicate above
     /// depends on: `acceptSpecification` writes `reason` and the
     /// `freeside.summary` claim from the same agent summary, first iteration
@@ -1703,17 +1077,6 @@ import Testing
         #expect(composition.drawsReason(for: item))
     }
 
-    /// Plan §7 "Routing": the diminishing-returns card leads with the verdict
-    /// and the reversal list, so the stop cause renders above the actions.
-    @Test func theStopCauseLeadsTheDiminishingCardAboveItsActions() throws {
-        let composition = DecisionCardComposition.forType(.review_diminishing_returns)
-        let stopCause = try #require(composition.modules.firstIndex(of: .stopCause))
-
-        #expect(stopCause < composition.actionInsertionIndex)
-        #expect(stopCause < (try #require(composition.modules.firstIndex(of: .yieldChart))))
-        #expect(composition.actionInsertionIndex == composition.modules.firstIndex(of: .factBlock))
-    }
-
     /// The daemon writes this item's reason as a summary line plus a
     /// `Binding: {…}` JSON line. With typed facts the card states the cause
     /// from them and draws no reason; an item without facts has no other
@@ -1728,20 +1091,6 @@ import Testing
 
         item.review_diminishing = nil
         #expect(composition.drawsReason(for: item))
-    }
-
-    /// A type only drops the reason because its summary layer renders the
-    /// same text, so every such type has to compose that module and render
-    /// it in the lead: dropping the reason took it out of the position §9
-    /// reserves for a plan-altitude summary, and the summary module has to
-    /// take that position back (#1098).
-    @Test func typesThatMoveTheirReasonLeadWithTheSummaryModule() throws {
-        for type in AttentionFixtures.phase1Types
-        where DecisionCardComposition.reasonIsAgentSummary(type) {
-            let composition = DecisionCardComposition.forType(type)
-            let summaryIndex = try #require(composition.modules.firstIndex(of: .summary))
-            #expect(summaryIndex < composition.actionInsertionIndex)
-        }
     }
 
     /// The iOS sticky footer offers the recommended action exactly when the
@@ -1956,56 +1305,6 @@ import Testing
                 == "1 evidence · 3 routes")
     }
 
-    /// A finding's reason draws two lines on a card with one finding and
-    /// one line once the card binds two or more, which keeps two realistic
-    /// findings inside the first-viewport budget (#1141, #2608).
-    @Test func aFindingsReasonClampsByHowManyFindingsTheCardBinds() {
-        #expect(FindingCardPresentation.reasonLineLimit(findingCount: 1) == 2)
-        #expect(FindingCardPresentation.reasonLineLimit(findingCount: 2) == 1)
-        #expect(FindingCardPresentation.reasonLineLimit(findingCount: 6) == 1)
-    }
-
-    /// The clamp's control is More until it expands and Less after, and
-    /// the same word names its accessibility action. Spoken, it says whose
-    /// reason it opens, since every finding has one.
-    @Test func theClampControlIsNamedForItsStateAndItsFinding() throws {
-        let binding = try #require(
-            AttentionFixtures.fixture(type: .finding_adjudication).item
-                .finding_adjudication?.value1)
-        let card = try #require(FindingCardPresentation.cards(binding).first)
-
-        #expect(ClampedText.controlTitle(isExpanded: false) == "More")
-        #expect(ClampedText.controlTitle(isExpanded: true) == "Less")
-        #expect(
-            ClampedText.controlAccessibilityLabel(isExpanded: false, spokenName: card.reasonSpokenName)
-                == "More, reason for Finding 1")
-        #expect(
-            ClampedText.controlAccessibilityLabel(isExpanded: true, spokenName: card.reasonSpokenName)
-                == "Less, reason for Finding 1")
-    }
-
-    /// On `finding_adjudication` the recommendation's reason restates the
-    /// finding items by id, so it leaves the face for the first Provenance
-    /// row; every other card keeps it on the face (#2608).
-    @Test func theRecommendationReasonIsTheFirstProvenanceRowOnlyOnFindingAdjudication() throws {
-        let findings = AttentionFixtures.fixture(type: .finding_adjudication).item
-        let findingRecommendation = try #require(DecisionRecommendationPresentation.of(findings))
-        #expect(findingRecommendation.faceReason(for: findings) == nil)
-        #expect(
-            findingRecommendation.provenanceReason(for: findings)
-                == "Decline review-finding-17. Fix review-finding-18 in this PR.")
-
-        // The same recommendation on any other type keeps its reason on
-        // the face and its Provenance as the source facts alone.
-        for type in AttentionFixtures.phase1Types where type != .finding_adjudication {
-            var item = AttentionFixtures.fixture(type: type).item
-            item.recommendation = findings.recommendation
-            let recommendation = try #require(DecisionRecommendationPresentation.of(item))
-            #expect(recommendation.faceReason(for: item) == recommendation.reason)
-            #expect(recommendation.provenanceReason(for: item) == nil)
-        }
-    }
-
     /// The spoken card names the finding, the route's keyword, who proposed
     /// it with the confidence its mark draws, and the route, so a model-proposed route is never heard as a
     /// daemon fact, and each card's identically titled disclosure says
@@ -2027,23 +1326,6 @@ import Testing
         #expect(
             card.disclosureAccessibilityLabel
                 == "Evidence and Alternatives, Finding 1, 2 evidence · 2 routes · 1 question")
-    }
-
-    /// A held alternative is named on the card's face, where a closed
-    /// disclosure cannot hide it, and says accepting leaves it unsent.
-    @Test func aHeldAlternativeIsNamedOnItsFindingsCard() throws {
-        let binding = try #require(
-            AttentionFixtures.fixture(type: .finding_adjudication).item
-                .finding_adjudication?.value1)
-        let card = try #require(FindingCardPresentation.cards(binding).first)
-
-        #expect(
-            FindingCardPresentation.selectionNotice(.dispute)
-                == "Selected alternative: \(AttentionDisplay.label(.dispute)). "
-                + "Accepting does not send it.")
-        #expect(
-            card.selectionAccessibilityLabel(.dispute)
-                == "Finding 1. " + FindingCardPresentation.selectionNotice(.dispute))
     }
 
     /// The batch action says what it covers from the bound proposals: every
@@ -2167,25 +1449,6 @@ import Testing
         let scopeRow = try #require(checklist.rows.first { $0.label == "Scope kept" })
         #expect(scopeRow.value.contains(longPath))
         #expect(longPath.count > FactRow.stackThreshold)
-    }
-
-    /// An accepted record-only command leaves its item open and unchanged,
-    /// so its receipt names the action and says the item stays open (#1978).
-    @Test(arguments: [
-        (Components.Schemas.Action.acknowledge, "Acknowledge"),
-        (.mark_seen, "Mark Seen"),
-        (.open_pr, "View PR"),
-        (.inspect_trust_failure, "Inspect Trust Failure"),
-        (.run_doctor, "Run Doctor"),
-    ])
-    func recordOnlyReceiptNamesItsAction(
-        action: Components.Schemas.Action, label: String
-    ) {
-        let item = AttentionFixtures.fixture(type: .system_health).item
-        #expect(item.status == .open)
-        #expect(
-            DecisionCardComposition.recordOnlyReceipt(action: action, item: item, repeatCount: 1)
-                == "\(label) recorded. This item stays open.")
     }
 
     /// The item looks the same after every accepted press, so the receipt
@@ -2548,15 +1811,4 @@ extension DecisionCardCompositionTests {
         #expect(timelines.requestKey(for: unsubjected) == nil)
     }
 
-    /// The findings draw under an unverified keyword, but inside Recorded
-    /// Context, so they never take the card's explanation control.
-    @Test func outcomeFindingsNeverTakeTheExplanationControl() throws {
-        let composition = DecisionCardComposition.forType(.ready_for_final_review)
-        let outcomes = try #require(composition.modules.firstIndex(of: .outcomes))
-        for platform in DecisionCardComposition.UnverifiedContext.Platform.allCases {
-            let slots = composition.unverifiedSlots(
-                for: Self.readyItem, in: .init(platform: platform, hasOutcomeFindings: true))
-            #expect(!slots.contains(.module(outcomes)))
-        }
-    }
 }

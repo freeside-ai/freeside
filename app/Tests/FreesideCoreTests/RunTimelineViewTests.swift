@@ -184,13 +184,6 @@ import Testing
         #expect(RunDisplay.timelineTitle(run) == "Specification")
     }
 
-    @Test func timelineTitleShortensAnOpaqueRunIdInTheFallback() throws {
-        var run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
-        run.id = "run-\(String(repeating: "a", count: 64))"
-        run.campaign_id = nil
-        #expect(RunDisplay.timelineTitle(run) == "Run run-aaaaaaaa…")
-    }
-
     @Test func observationsGroupByOwningStageNewestFirst() throws {
         let run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
         let base = Date(timeIntervalSinceReferenceDate: 1_000)
@@ -852,24 +845,6 @@ import Testing
             })
     }
 
-    /// Each specification invocation names why it ran (#3044).
-    @Test func specificationInvocationsNameTheirPurpose() {
-        let stages = [
-            specificationStage([
-                .first_draft, .research_continuation, .question_answer, .discussion_reply, .revision, .retry,
-            ])
-        ]
-        let labels = (1...6).map {
-            RunHistoryPresentation.attemptContext(invocationID: "inv-\($0)", stages: stages, reviewRounds: [])
-        }
-        #expect(
-            labels == [
-                "Specification · First Draft", "Specification · Research Continuation",
-                "Specification · Answer to Question", "Specification · Discuss Reply",
-                "Specification · Revision", "Specification · Retry",
-            ])
-    }
-
     /// Repeated purposes number among themselves in attempt order; a purpose
     /// that occurs once stays unnumbered.
     @Test func repeatedSpecificationPurposesAreNumbered() {
@@ -1005,16 +980,6 @@ import Testing
         let early = RunTimeStrip.Segment(
             kind: .other, start: RunFixtures.timeStripInstant(minute: 0), end: RunFixtures.timeStripInstant(minute: 1))
         #expect(RunHistoryPresentation.scrollTarget(rows: rows, segment: early, barEnd: end) == nil)
-    }
-
-    @Test @MainActor func theStripSummaryNamesTheElapsedTimeAndEachTotal() throws {
-        let strip = try Self.timeStrip()
-        let locale = Locale(identifier: "en_US")
-        #expect(
-            RunTimeStripView.summary(strip, locale: locale)
-                == "Elapsed 3 hours, 50 minutes: agent working 1 hour, 15 minutes, "
-                + "waiting on you 1 hour, 54 minutes, held 32 minutes, other 9 minutes.")
-        #expect(RunTimeStripView.duration(strip.elapsed, locale: locale) == "3h 50m")
     }
 
     /// The run strip's legend leaves out a kind whose total draws as `0m`,

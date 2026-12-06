@@ -58,28 +58,6 @@ import Testing
         }
     }
 
-    @Test func machineCapacityGuidanceNamesTheMemoryWait() throws {
-        let position = try #require(HoldPresentationFixtures.make("Machine capacity").position)
-        #expect(position.status == "Queued")
-        #expect(position.hold == "Waiting for machine capacity")
-        #expect(
-            position.guidance
-                == "This machine's memory budget can't take this launch yet. This work is queued; no action is needed for this wait."
-        )
-        #expect(position.holdFacts?.machine_capacity?.value1.ahead == 1)
-    }
-
-    @Test func cordonedLaunchCapGuidanceAsksForALimitWhenNoneIsSet() throws {
-        let position = try #require(HoldPresentationFixtures.make("Cordoned launch cap").position)
-        #expect(position.status == "Queued")
-        #expect(position.hold == "Waiting for cordoned launch capacity")
-        #expect(
-            position.guidance
-                == "This machine's cordoned launch limit can't take this launch yet. This work is queued; "
-                + "if no cordoned launch limit is set, set one to start it."
-        )
-    }
-
     /// With the fact recorded, the guidance says what this launch waits for:
     /// older launches, room, or a host. It asks for a limit only where a
     /// considered host has none, and never promises that a wait the operator

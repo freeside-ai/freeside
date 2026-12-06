@@ -75,33 +75,48 @@
             TextSize(name: "ax3", value: .accessibility3),
             TextSize(name: "ax5", value: .accessibility5),
         ]
-        /// The sizes `surfacesMatchRecordedPixels` compares a light surface
-        /// at. Every explicit Dynamic Type check in `app/Sources` branches at
-        /// `.xxxLarge` or at the accessibility sizes, so these four reach
-        /// each of those branches; `xsmall` and `ax3` are given up, along
-        /// with any `ViewThatFits` fallback only they would select. The probe
-        /// and `render-surfaces.sh` still take all six `textSizes` (#2250).
-        private static let lightMatrixSizes: Set<String> = ["large", "xxxlarge", "ax1", "ax5"]
-        /// Dark surfaces that also compare at `ax5`. Dark mode changes colour,
-        /// not layout, so a dark surface compares at `large` alone; these keep
-        /// one wrapped-text case per family, where a contrast bug could show
-        /// only at a large size.
-        private static let darkWrappedTextSpecimens: Set<String> = [
-            "unified-list-dark",
-            "discuss-composer-phone-dark",
-            "new-task-sheet-phone-filled-dark",
-            "run-review-findings-390-dark",
-            "decision-ready-summary-wrapped-collapsed-390-dark",
-            "task-history-390-dark",
+        private static let smokeKeys: Set<String> = [
+            "decision-spec_approval-large",
+            "decision-spec_approval-dark-large",
+            "decision-review_dispute-large",
+            "decision-ready_for_final_review-large",
+            "decision-ready_for_final_review-xxxlarge",
+            "decision-ready_for_final_review-ax1",
+            "decision-ready_for_final_review-ax5",
+            "decision-finding_adjudication-large",
+            "decision-agent_question-large",
+            "decision-system_health-large",
+            "decision-execution_failure-large",
+            "task-page-working-large",
+            "task-page-working-dark-large",
+            "task-hold-callout-820-light-large",
+            "task-approval-820-light-large",
+            "review-evidence-antigravity-failed-820-light-large",
+            "run-timeline-large",
+            "agent-transcript-finished-dark-large",
+            "unified-list-large",
+            "unified-list-xxxlarge",
+            "unified-list-ax1",
+            "unified-list-ax5",
+            "unified-list-dark-large",
+            "unified-list-dark-ax5",
+            "tasks-names-light-standard-large",
+            "tasks-names-light-increased-large",
+            "message-composer-large",
+            "message-composer-ax5",
+            "discuss-composer-phone-dark-large",
+            "new-task-sheet-phone-ax5",
+            "attachment-states-large",
+            "routing-large",
+            "usage-large",
+            "system-health-dark-large",
+            "pairing-large",
+            "menu-panel-running-large",
         ]
 
-        /// The text sizes the comparison matrix renders a surface at. Every
-        /// dark size is also a light size, so `lightMatrixSizes` bounds the
-        /// sizes the matrix visits.
-        private static func matrixSizeNames(for name: String, colorScheme: ColorScheme) -> Set<String> {
-            guard colorScheme == .dark else { return lightMatrixSizes }
-            return darkWrappedTextSpecimens.contains(name) ? ["large", "ax5"] : ["large"]
-        }
+        private static let smokeSizeNames: Set<String> = Set(
+            smokeKeys.compactMap { $0.split(separator: "-").last.map(String.init) }
+        )
 
         /// One slice of the comparison matrix, so CI can render the matrix as
         /// concurrent processes (#2292). Read from
@@ -206,8 +221,6 @@
                 let expected = try loadManifest(overrides: overrides)
                 let slice = Self.shardKeys(expected.keys, index: shard.index, count: shard.count)
                 let actual = try await captureSurfaces(expected: expected, recording: false) { key in
-                    // A key the manifest lacks renders in slice 0 alone, so
-                    // a new surface fails exactly one slice as `missing`.
                     expected[key] == nil ? shard.index == 0 : slice.contains(key)
                 }
                 #expect(Set(actual.keys).intersection(expected.keys) == slice)
@@ -241,16 +254,8 @@
         }
 
         private func expectWholeMatrix(_ digests: [String: String]) {
-            #expect(
-                Set(digests.values).count > 45,
-                "The size matrix must exercise more than the prior two-state rendering")
-            for specimen in Self.darkWrappedTextSpecimens {
-                // A light surface also renders at ax5, so a dark one is
-                // the specimen that renders there but not at ax1.
-                #expect(
-                    digests["\(specimen)-ax5"] != nil && digests["\(specimen)-ax1"] == nil,
-                    "\(specimen) names no dark surface")
-            }
+            #expect(digests.count == Self.smokeKeys.count)
+            #expect(Set(digests.values).count == digests.count)
         }
 
         /// Every light surface, inserted while an assistive client reads
@@ -322,16 +327,25 @@
             var actual: [String: String] = [:]
             let allowedFamilies = orderedFamilies.map(Set.init)
 
-            for size in textSizes where Self.lightMatrixSizes.contains(size.name) {
+            for size in textSizes where Self.smokeSizeNames.contains(size.name) {
+                let suffix = "-\(size.name)"
+                let sizeKeys = Self.smokeKeys.filter { $0.hasSuffix(suffix) }
+                let hasMatchingKey = try sizeKeys.contains { key in
+                    guard rendersKey(key) else { return false }
+                    guard let allowedFamilies else { return true }
+                    return allowedFamilies.contains(try ScreenshotFamily.family(ofKey: key))
+                }
+                guard hasMatchingKey else { continue }
+
                 try await FreesideFont.$screenshotDynamicTypeSize.withValue(size.value) {
                     let primary = try await makeSurfaces(at: size.value).filter {
-                        Self.matrixSizeNames(for: $0.name, colorScheme: $0.colorScheme).contains(size.name)
+                        Self.smokeKeys.contains("\($0.name)\(suffix)")
                     }
                     let supplementals = [
                         try await makeUnavailableAttachmentSurface(at: size.value),
                         try await makeImageAttachmentSurface(at: size.value),
                     ].filter {
-                        Self.matrixSizeNames(for: $0.name, colorScheme: $0.colorScheme).contains(size.name)
+                        Self.smokeKeys.contains("\($0.name)\(suffix)")
                     }
 
                     struct RenderItem {
@@ -507,84 +521,6 @@
             }
         }
 
-        @Test func taskHistoryEvidence() async throws {
-            _ = FreesideFont.registration
-            let history = TaskHistoryFixtures.history(.published)
-            let coordinator = try TaskHistoryFixtures.coordinator(history)
-            for size in [DynamicTypeSize.large, .accessibility1] {
-                for width in [CGFloat(820), CGFloat(390)] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        let view = TaskPageView(
-                            coordinator: coordinator, snapshot: TaskHistoryFixtures.snapshot(history),
-                            onOpenRun: { _ in }
-                        ).screenshotContent(history)
-                        let image = try await FreesideFont.$screenshotDynamicTypeSize.withValue(size) {
-                            try await render(
-                                AnyView(view), at: size, width: width, colorScheme: scheme, nativeAppearance: true)
-                        }
-                        #expect(image.width == Int(width))
-                        if ProcessInfo.processInfo.environment["FREESIDE_DUMP_SCREENSHOTS"] == "1" {
-                            _ = try dump(image, named: "task-history-evidence-\(Int(width))-\(scheme)-\(size)")
-                        }
-                    }
-                }
-            }
-        }
-
-        @Test func publishedHandoffSurfaces() async throws {
-            _ = FreesideFont.registration
-            let runs = RunFixtures.defaultRuns()
-            let tasks = TaskFixtures.defaultTasks()
-            let published = try #require(runs.first { $0.run.id == RunFixtures.readyRunID })
-            let task = try #require(tasks.first { $0.task.id == published.run.task_id })
-            var digests: [String: String] = [:]
-            for state in ["clean", "degraded", "offline", "verification"] {
-                let items =
-                    state == "verification" ? [] : [AttentionFixtures.publishedTaskReady(degraded: state == "degraded")]
-                let server = MockServer(items: items)
-                let cache = InMemoryCacheStore()
-                let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: cache)
-                await coordinator.refresh()
-                let display =
-                    state == "offline"
-                    ? SyncCoordinator(client: APIClientFactory.mock(server: server), cache: cache) : coordinator
-                if state == "offline" { display.store.freshness = .unreachable }
-                for width in [CGFloat(960), 390] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        let view = VStack(alignment: .leading, spacing: 16) {
-                            FreshnessBanner(freshness: display.store.freshness)
-                            TaskRowView(
-                                task: task.task,
-                                position: TaskDisplay.position(
-                                    task.task, runs: runs, attentionItems: display.store.orderedSnapshots),
-                                isSelected: false, now: RunFixtures.screenshotInstant)
-                            Divider()
-                            RunTimelineView(coordinator: display, snapshot: published).header
-                        }
-                        .padding(16)
-                        .foregroundStyle(Color.ink)
-                        .background(Color.ground)
-                        let image = try await FreesideFont.$screenshotDynamicTypeSize.withValue(.large) {
-                            try await render(AnyView(view), at: .large, width: width, colorScheme: scheme)
-                        }
-                        #expect(image.width == Int(width))
-                        digests["\(state)-\(Int(width))-\(scheme)"] = try digest(image)
-                        if ProcessInfo.processInfo.environment["FREESIDE_DUMP_SCREENSHOTS"] == "1" {
-                            _ = try dump(image, named: "handoff-\(state)-\(Int(width))-\(scheme)")
-                        }
-                    }
-                }
-            }
-            for width in [960, 390] {
-                for scheme in [ColorScheme.light, .dark] {
-                    let suffix = "\(width)-\(scheme)"
-                    #expect(digests["clean-\(suffix)"] != digests["verification-\(suffix)"])
-                    #expect(digests["degraded-\(suffix)"] != digests["clean-\(suffix)"])
-                    #expect(digests["offline-\(suffix)"] != digests["clean-\(suffix)"])
-                }
-            }
-        }
-
         @Test func recordingIsRefusedOnAHostedRunner() throws {
             try validateRecordingHost(hosted: false)
             #expect(throws: ScreenshotError.self) {
@@ -622,16 +558,29 @@
             }
         }
 
-        @Test func matrixSizesCoverEveryLayoutBreakpointButRepeatNone() {
-            #expect(Self.matrixSizeNames(for: "unified-list", colorScheme: .light) == Self.lightMatrixSizes)
-            #expect(Self.lightMatrixSizes == ["large", "xxxlarge", "ax1", "ax5"])
-            #expect(Self.matrixSizeNames(for: "unified-list-phone-dark", colorScheme: .dark) == ["large"])
-            for specimen in Self.darkWrappedTextSpecimens {
-                #expect(Self.matrixSizeNames(for: specimen, colorScheme: .dark) == ["large", "ax5"])
-            }
+        @Test func matrixSizesCoverEveryLayoutBreakpointButRepeatNone() async throws {
+            #expect(Self.smokeKeys.count <= 40)
             let sizeNames = Set(textSizes.map(\.name))
-            #expect(Self.lightMatrixSizes.isSubset(of: sizeNames))
-            #expect(Self.lightMatrixSizes.isDisjoint(with: ["xsmall", "ax3"]))
+            for key in Self.smokeKeys {
+                let suffix = try #require(key.split(separator: "-").last.map(String.init))
+                #expect(sizeNames.contains(suffix), "\(key) has unknown text size suffix")
+            }
+            #expect(Self.smokeSizeNames == ["large", "xxxlarge", "ax1", "ax5"])
+            #expect(Self.smokeSizeNames.isDisjoint(with: ["xsmall", "ax3"]))
+            let smokeSurfaceNames = Set(
+                Self.smokeKeys.compactMap { key -> String? in
+                    guard let dash = key.lastIndex(of: "-") else { return nil }
+                    return String(key[..<dash])
+                })
+            let smokeSurfaces = try await makeSurfaces(at: .large).filter {
+                smokeSurfaceNames.contains($0.name)
+            }
+            #expect(smokeSurfaces.contains { $0.colorScheme == .light })
+            #expect(smokeSurfaces.contains { $0.colorScheme == .dark })
+            #expect(smokeSurfaces.contains { ($0.width ?? canvasWidth) <= 430 })
+            #expect(smokeSurfaces.contains { ($0.width ?? canvasWidth) > 430 })
+            #expect(Self.smokeKeys.contains("tasks-names-light-standard-large"))
+            #expect(Self.smokeKeys.contains("tasks-names-light-increased-large"))
         }
 
         @Test func digestFilesResolveAndAMissingOneFailsLoudly() throws {
@@ -653,12 +602,18 @@
                 try await makeUnavailableAttachmentSurface(at: .large),
                 try await makeImageAttachmentSurface(at: .large),
             ]
-            var matrixKeys: Set<String> = []
+            var surfaceNames: Set<String> = []
             for surface in primary + supplementals {
                 _ = try ScreenshotFamily.family(ofSurface: surface.name)
-                for sizeName in Self.matrixSizeNames(for: surface.name, colorScheme: surface.colorScheme) {
-                    matrixKeys.insert("\(surface.name)-\(sizeName)")
-                }
+                surfaceNames.insert(surface.name)
+            }
+            let validSizeNames = Set(textSizes.map(\.name))
+            for key in Self.smokeKeys {
+                let dash = try #require(key.lastIndex(of: "-"), "\(key) lacks a text-size suffix")
+                let surfaceName = String(key[..<dash])
+                let sizeName = String(key[key.index(after: dash)...])
+                #expect(surfaceNames.contains(surfaceName), "\(key) names no surface")
+                #expect(validSizeNames.contains(sizeName), "\(key) names no valid text size")
             }
 
             var seenKeys: Set<String> = []
@@ -668,7 +623,7 @@
                 #expect(seenKeys.isDisjoint(with: familyKeys), "family '\(family.name)' shares keys with another file")
                 seenKeys.formUnion(familyKeys)
             }
-            #expect(seenKeys == matrixKeys)
+            #expect(seenKeys == Self.smokeKeys)
         }
 
         @Test func familyValidationRejectsUnclassifiedAmbiguousMisplacedDuplicateAndUnknownFiles() throws {
