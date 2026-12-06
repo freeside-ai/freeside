@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ProductionReattemptSpec identifies one deliberate retry request. Exactly one
-// of ParentRunID and CampaignID is required; the store resolves a campaign to
-// its latest complete attempt and allocates the next ordinal.
 type ProductionReattemptSpec struct {
 	ParentRunID              domain.RunID
 	CampaignID               domain.CampaignID
@@ -21,14 +18,9 @@ type ProductionReattemptSpec struct {
 	OperatorCommandID        string
 	RetryOfInvocationID      domain.InvocationID
 	CapabilityManifestDigest domain.Digest
-	// AlternateAgentRetryID is the alternate-agent record an operator retry
-	// runs under, in place of CapabilityManifestDigest: one retry carries
-	// one choice.
-	AlternateAgentRetryID domain.Digest
+	AlternateAgentRetryID    domain.Digest
 }
 
-// ProductionReattempt reports the new run and the lineage/input identities
-// the CLI exposes alongside the ordinary submit lanes.
 type ProductionReattempt struct {
 	Created                   bool
 	Run                       ProductionRun
@@ -43,10 +35,6 @@ type ProductionReattempt struct {
 	HasWorkUnit               bool
 }
 
-// ReattemptProductionRun creates one new implementation attempt from the
-// approved specification of a terminal campaign run. The store allocates the
-// ordinal, admission and derived run commit together. An interrupted command
-// with a legacy incomplete allocation reuses it only for the same intent.
 func ReattemptProductionRun(
 	ctx context.Context, st *store.Store, spec ProductionReattemptSpec,
 ) (ProductionReattempt, error) {
@@ -65,9 +53,6 @@ func ReattemptProductionRun(
 	return result, nil
 }
 
-// reattemptProductionRunTx is ReattemptProductionRun inside a caller's
-// transaction, so a daemon-initiated retry commits with the terminal that
-// asks for it.
 func reattemptProductionRunTx(
 	ctx context.Context, tx *store.WriteTx, spec ProductionReattemptSpec,
 ) (ProductionReattempt, error) {
@@ -92,8 +77,6 @@ func reattemptProductionRunTx(
 	if choice != "" && !contentaddr.Valid(string(choice)) {
 		return ProductionReattempt{}, errors.New("operator retry choice digest is invalid")
 	}
-	// A choice needs the command and failed invocation it answers; a plain
-	// Retry command (#3440) binds those two and no choice.
 	if operatorBindings == 1 || (choice != "" && operatorBindings != 2) {
 		return ProductionReattempt{}, errors.New("partial operator retry bindings")
 	}
@@ -159,8 +142,6 @@ func reattemptProductionRunTx(
 				}
 			}
 
-			// Recover the only safe partial state: allocation committed, derived run
-			// absent, and the retried operator intent is byte-identical.
 			if latest.Kind == domain.ProductionAttemptRetry {
 				_, runErr := tx.GetRun(ctx, latest.ImplementationRunID)
 				if errors.Is(runErr, store.ErrNotFound) {
@@ -249,8 +230,6 @@ func reattemptProductionRunTx(
 		if err := allocate(); err != nil {
 			return err
 		}
-		// Replays also retain cancellation fences. A pre-existing allocation is
-		// history, never authority to restart a stopped task.
 		task, err := tx.GetTask(ctx, parentRun.TaskID)
 		if err != nil {
 			return err
@@ -278,9 +257,7 @@ func reattemptProductionRunTx(
 	}
 	return ProductionReattempt{
 		Created: created || resumed, Run: run, Attempt: attempt, SourceArtifactID: sourceArtifact.ID,
-		RootSourceArtifactID: request.InputArtifactIDs[0],
-		// request is the run's first dispatch (iteration 2 for a revision
-		// campaign, 1 otherwise, #1083), so its invocation is the run's root.
+		RootSourceArtifactID:      request.InputArtifactIDs[0],
 		SpecificationInvocationID: request.InvocationID,
 		SpecificationStageID:      specificationStageID(attempt.SpecificationRunID),
 		PolicyArtifactID:          policyArtifact.ID, PolicyDigest: policyArtifact.Digest,
@@ -298,8 +275,6 @@ func operatorRetryAttemptMatches(
 		attempt.ParentRunID == spec.ParentRunID && attempt.Reason == reason
 }
 
-// optionalDigestIs reports whether an attempt's optional binding is the
-// spec's, where the spec's empty value means absent.
 func optionalDigestIs(bound *domain.Digest, want domain.Digest) bool {
 	if bound == nil {
 		return want == ""
@@ -376,9 +351,6 @@ func loadReattemptInputs(
 		return fmt.Errorf("parent run %q publication metadata unavailable: %w",
 			parentRunID, errors.Join(err, domain.ErrParentKeyMismatch))
 	}
-	// A revision campaign's specification run roots at iteration 2, so bind
-	// against its first dispatch marker rather than a fixed iteration 1 (#1083).
-	// The root fields checked below are invariant across a run's iterations.
 	specKey, present, err := tx.FirstSpecificationMarkerKey(ctx, parentAttempt.SpecificationRunID)
 	if err != nil {
 		return err

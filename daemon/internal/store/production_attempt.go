@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Keep in sync with export.SummaryEvidenceLabel without making the storage
-// trust boundary depend on the higher-level evidence-export package.
 const summaryEvidenceLabel = "freeside.summary"
 
 func nullableString(value string) any {
@@ -81,10 +79,6 @@ func (tx *ReadTx) authenticateRunProductionLineage(ctx context.Context, run doma
 	return nil
 }
 
-// authenticateInitialAttemptAuthority binds the mutable run/attempt rows to
-// the immutable specification dispatch intent written at admission. Store owns
-// this narrow wire projection to avoid an engine import cycle at the
-// reconstruction trust boundary.
 func (tx *ReadTx) authenticateInitialAttemptAuthority(ctx context.Context, attempt domain.ProductionAttempt) error {
 	if attempt.AttemptNumber != 1 {
 		return nil
@@ -106,9 +100,6 @@ func (tx *ReadTx) authenticateInitialAttemptAuthority(ctx context.Context, attem
 	return nil
 }
 
-// These are every caller-supplied coordinate read by the initial authority
-// checks. The remaining evidence comes from the same immutable read snapshot.
-// No publication recursion or mutable returned object is cached.
 type initialAttemptAuthorityKey struct {
 	campaignID          domain.CampaignID
 	specificationRunID  domain.RunID
@@ -129,9 +120,6 @@ func (tx *ReadTx) authenticateInitialAttemptAuthorityUncached(ctx context.Contex
 	return nil
 }
 
-// authenticateInitialAttemptSource binds the original source and run identities
-// to the immutable dispatch. Migration uses this before task reconstruction is
-// available; approval authentication remains a separate authority check.
 func (tx *ReadTx) authenticateInitialAttemptSource(ctx context.Context, attempt domain.ProductionAttempt) (bool, error) {
 	if attempt.RevisesRunID != nil {
 		return tx.authenticateRevisionAttemptSource(ctx, attempt)
@@ -139,10 +127,6 @@ func (tx *ReadTx) authenticateInitialAttemptSource(ctx context.Context, attempt 
 	entry, err := tx.GetOutbox(ctx, string(domain.SpecificationInvocationID(attempt.SpecificationRunID, 1)))
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			// Admission reserves the attempt before a human or auto-start writes
-			// the specification marker. A marker-absent row therefore has no
-			// implementation run to expose yet; authenticate it once start makes
-			// the immutable authority available.
 			var exists int
 			err := tx.tx.QueryRowContext(ctx, `SELECT 1 FROM runs WHERE id = ?`, attempt.ImplementationRunID).Scan(&exists)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -182,11 +166,6 @@ func (tx *ReadTx) authenticateInitialAttemptSource(ctx context.Context, attempt 
 	return true, nil
 }
 
-// FirstSpecificationMarkerKey returns the minimum-iteration specification
-// dispatch marker for a run, or present=false when none is written yet. A
-// revision campaign's specification run has no iteration-1 marker (its first
-// request is the revision at iteration 2, #1083), so every root-marker lookup
-// binds against this first marker rather than a fixed iteration 1.
 func (tx *ReadTx) FirstSpecificationMarkerKey(
 	ctx context.Context, specificationRunID domain.RunID,
 ) (string, bool, error) {
@@ -227,15 +206,6 @@ WHERE kind = ? AND idempotency_key LIKE ?`,
 	return bestKey, found, nil
 }
 
-// authenticateRevisionAttemptSource authenticates a revision campaign's initial
-// attempt against its first specification dispatch marker (#1083 D2, D3). Its
-// first request seeds three inputs in role-canonical order (the original
-// source, then the revised campaign's approved specification, then the answer's
-// feedback artifact) at an iteration that continues the prior campaign's count.
-// The marker must name exactly those seeded inputs, and each is bound to
-// durable evidence: the source by digest, the prior specification by digest to
-// the revised campaign's approved spec, and the feedback to the daemon-produced
-// artifact of the linked command.
 func (tx *ReadTx) authenticateRevisionAttemptSource(
 	ctx context.Context, attempt domain.ProductionAttempt,
 ) (bool, error) {
@@ -244,13 +214,6 @@ func (tx *ReadTx) authenticateRevisionAttemptSource(
 		return false, err
 	}
 	if !present {
-		// No marker yet: a revision campaign writes its attempt and run before
-		// its iteration-2 marker within one transaction, so this pre-dispatch
-		// state is legitimate while the implementation run is still absent
-		// (matching the ordinary initial path). Once the implementation run
-		// exists the immutable authority must too, so a marker-less attempt then
-		// is inconsistent. The reverse projection additionally requires the
-		// marker before treating a revision as a successor.
 		var exists int
 		err := tx.tx.QueryRowContext(ctx, `SELECT 1 FROM runs WHERE id = ?`, attempt.ImplementationRunID).Scan(&exists)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -297,12 +260,6 @@ func (tx *ReadTx) authenticateRevisionAttemptSource(
 	if source.Digest != attempt.SourceDigest {
 		return false, domain.ErrParentKeyMismatch
 	}
-	// Read the revised run's attempt without re-entering full reconstruction:
-	// the cross-campaign revision link is not bounded by decreasing attempt
-	// numbers the way the parent chain is, so recursing here would let mutually
-	// referencing (corrupted) rows exhaust the stack instead of failing closed
-	// (#1083). The scan still validates the row; the revised run authenticates
-	// its own ancestry when it is read.
 	revised, err := tx.productionAttemptByRun(ctx, *attempt.RevisesRunID)
 	if err != nil {
 		return false, err
@@ -319,12 +276,6 @@ func (tx *ReadTx) authenticateRevisionAttemptSource(
 	if err != nil {
 		return false, errors.Join(domain.ErrParentKeyMismatch, err)
 	}
-	// Pin the full daemon-minted provenance tuple, mirroring the engine's
-	// requireSpecificationOutputProvenance: the feedback artifact is minted at
-	// the revision run's iteration-2 dispatch invocation, head-independent, with
-	// no source head, no verification recipe, and normal sensitivity. A forged
-	// row differing in any of those fields fails closed. The body-digest binding
-	// stays with the engine, which owns the composition (see the note below).
 	if feedback.Type != domain.ArtifactKindResearch ||
 		feedback.Provenance.ProducerClass != domain.ProducerDaemon ||
 		feedback.Provenance.ProducerInvocationID != domain.SpecificationInvocationID(attempt.SpecificationRunID, 2) ||
@@ -334,14 +285,6 @@ func (tx *ReadTx) authenticateRevisionAttemptSource(
 		feedback.Provenance.SensitivityClass != domain.SensitivityNormal {
 		return false, domain.ErrParentKeyMismatch
 	}
-	// Bind the answering command as the blocked question's effective decision
-	// (#1083, the store twin of the engine's verifyRevisionRoot re-gate): the
-	// revision command must be an answer_and_retry that chose revise_specification
-	// on the blocked run's implementation-stage agent_question, and be that item's
-	// superseding decision. Fails closed so a reconstructed attempt cannot project
-	// a revision the answer never authorized. The feedback body's digest binding
-	// to the composed decision-and-answer stays with the engine, which owns the
-	// composition; here the structural command and item bindings are the boundary.
 	command, err := tx.GetCommand(ctx, *attempt.RevisionCommandID)
 	if err != nil {
 		return false, errors.Join(domain.ErrParentKeyMismatch, err)
@@ -363,11 +306,6 @@ func (tx *ReadTx) authenticateRevisionAttemptSource(
 	return true, nil
 }
 
-// authenticateInitialApprovedSpec reconstructs the specification terminal that
-// authorized the initial implementation. The attempt and implementation run
-// are mutually editable rows, so agreement between them is not approval
-// evidence: the output artifact and, when approval is enabled, the resolved
-// digest-bound command must independently name the stored digest.
 func (tx *ReadTx) authenticateInitialApprovedSpec(
 	ctx context.Context, attempt domain.ProductionAttempt,
 ) error {
@@ -575,10 +513,6 @@ func authenticatesInitialApprovalClaims(
 	return slices.Equal(item.ArtifactDigests, expectedDigests)
 }
 
-// PutProductionAttempt records one campaign attempt. A new ordinal must be
-// exactly the next ordinal currently stored for the campaign; SQLite's write
-// transaction serializes concurrent allocators, so clients never choose or
-// race the monotonic number. An exact existing record is an idempotent replay.
 func (tx *WriteTx) PutProductionAttempt(ctx context.Context, attempt domain.ProductionAttempt) error {
 	if err := attempt.Validate(); err != nil {
 		return fmt.Errorf("put production attempt: %w", err)
@@ -661,10 +595,6 @@ INSERT INTO production_attempts (
 	if err != nil {
 		return fmt.Errorf("put production attempt %s/%d: %w", attempt.CampaignID, attempt.AttemptNumber, err)
 	}
-	// Mirror the revision link into its reverse index. A revision attempt exists
-	// only after the column's migration, so the update is skipped for the
-	// ordinary attempts that legacy backfills reconstruct, keeping the base
-	// insert schema-agnostic.
 	if attempt.RevisesRunID != nil {
 		if _, err := tx.tx.ExecContext(ctx,
 			`UPDATE production_attempts SET revises_run_id = ? WHERE campaign_id = ? AND attempt_number = ?`,
@@ -676,25 +606,10 @@ INSERT INTO production_attempts (
 	return nil
 }
 
-// gateRevisionRevisedRun binds a revision campaign's initial attempt to the
-// blocked implementation run it revises (#1083 D2). The revised run must be a
-// terminal implementation run carrying its own recorded production attempt, and
-// in a different campaign than the one being written. Task equality is not
-// checked here: at write time the new run's task is not yet assigned, so
-// campaignTask enforces it when the new specification and implementation runs
-// are gated, deriving their expected task from this link. Returned rows are
-// never trusted: the revised run's attempt is reconstructed through
-// GetProductionAttemptByRun and its terminal through the run's own milestones.
 func (tx *ReadTx) gateRevisionRevisedRun(ctx context.Context, attempt domain.ProductionAttempt) error {
 	if attempt.RevisesRunID == nil {
 		return nil
 	}
-	// Read the revised run's attempt without re-entering full reconstruction:
-	// the cross-campaign revision link is not bounded by decreasing attempt
-	// numbers the way the parent chain is, so recursing here would let mutually
-	// referencing (corrupted) rows exhaust the stack instead of failing closed
-	// (#1083). The scan still validates the row; the revised run authenticates
-	// its own ancestry when it is read.
 	revised, err := tx.productionAttemptByRun(ctx, *attempt.RevisesRunID)
 	if err != nil {
 		return err
@@ -715,9 +630,6 @@ func (tx *ReadTx) gateRevisionRevisedRun(ctx context.Context, attempt domain.Pro
 	return domain.ErrParentKeyMismatch
 }
 
-// ApproveProductionAttempt fills the one field unavailable at initial submit.
-// It may move only from empty to the authenticated approved digest; exact
-// replay converges and every other rewrite fails closed.
 func (tx *WriteTx) ApproveProductionAttempt(
 	ctx context.Context, campaignID domain.CampaignID, number int, approved domain.Digest,
 ) (domain.ProductionAttempt, error) {
@@ -777,12 +689,6 @@ func (tx *ReadTx) scanProductionAttempt(sc scanner) (domain.ProductionAttempt, e
 	if err != nil {
 		return domain.ProductionAttempt{}, err
 	}
-	// RevisesRunID/RevisionCommandID stay in the body only, like the operator
-	// retry bindings. The revises_run_id column is an unread reverse index that
-	// PutProductionAttempt mirrors from the body; RevisionSpecificationRunFor
-	// re-reads and re-verifies the body, so the scan needs no column cross-check
-	// here and the shared scanner stays migration-safe for the version-70
-	// backfill that predates the column.
 	if attempt.CampaignID != domain.CampaignID(campaignID) || attempt.AttemptNumber != number ||
 		attempt.Kind != domain.ProductionAttemptKind(kind) ||
 		!optionalStringEqual(parentRunID, string(attempt.ParentRunID)) ||
@@ -854,10 +760,6 @@ func (tx *ReadTx) authenticateReconstructedProductionAttempt(ctx context.Context
 	return tx.authenticateReconstructedProductionAttempt(ctx, parent)
 }
 
-// authenticateOperatorRetryAttempt re-checks an operator retry's binding
-// against the decision that made it: the command, its superseded card, and
-// for an alternate-agent retry the stored record. An attempt no operator
-// asked for has none to check.
 func (tx *ReadTx) authenticateOperatorRetryAttempt(
 	ctx context.Context, attempt domain.ProductionAttempt,
 ) error {
@@ -872,12 +774,6 @@ func (tx *ReadTx) authenticateOperatorRetryAttempt(
 	return tx.authenticateCapabilityRetryAttempt(ctx, attempt)
 }
 
-// authenticatePlainRetryAttempt binds a plain Retry (#3440) to the command
-// that asked for it and the failure card it resolved: an accepted retry
-// command that decided the card's prior version, a card for the failed
-// implementation invocation the attempt retries on the attempt's parent run,
-// and a card that offered Retry and whose facts, which Validate checks
-// against the derived outlook, still offer it.
 func (tx *ReadTx) authenticatePlainRetryAttempt(
 	ctx context.Context, attempt domain.ProductionAttempt,
 ) error {
@@ -908,12 +804,6 @@ func (tx *ReadTx) authenticatePlainRetryAttempt(
 	return nil
 }
 
-// authenticateAlternateAgentRetryAttempt binds an alternate-agent retry to
-// its record and the card it answered: the record was made by the attempt's
-// command on that card, for the failed invocation the attempt retries, holds
-// what the command chose (alternateAgentRecordChosen), and names an offer of
-// the card with the offer's pool and rule. It does not re-derive the rule;
-// admission does that against current state before the agent runs.
 func (tx *ReadTx) authenticateAlternateAgentRetryAttempt(
 	ctx context.Context, attempt domain.ProductionAttempt,
 ) error {
@@ -955,10 +845,6 @@ func (tx *ReadTx) authenticateAlternateAgentRetryAttempt(
 	return nil
 }
 
-// alternateAgentRecordChosen reports whether the record holds the choice the
-// command's message names: a v2 record the message's enrollment and, where
-// the message names them, its model and effort (the others are the lineup's,
-// which acceptance filled in); a v1 record the agent name the message was.
 func alternateAgentRecordChosen(message string, record domain.AlternateAgentRetry) bool {
 	if record.Selection == nil {
 		return message == record.Agent
@@ -967,8 +853,6 @@ func alternateAgentRecordChosen(message string, record domain.AlternateAgentRetr
 	return err == nil && choice.Chose(*record.Selection)
 }
 
-// alternateAgentRecordOffered reports whether the offer is the one the record
-// chose: by enrollment for a v2 record, by agent for a v1 record.
 func alternateAgentRecordOffered(offer domain.AlternateAgentOffer, record domain.AlternateAgentRetry) bool {
 	if record.Selection == nil {
 		return offer.Agent != "" && offer.Agent == record.Agent
@@ -1045,11 +929,6 @@ func (tx *ReadTx) productionAttemptByRun(
 	return attempt, nil
 }
 
-// RevisionSpecificationRunFor returns the specification run of the revision
-// campaign that revises the given implementation run, if one exists (#1083 D4).
-// The link lives on the revision campaign's initial attempt; the attempt is
-// re-authenticated through GetProductionAttempt (returned-object trust
-// boundary), so a forged row cannot fabricate a successor.
 func (tx *ReadTx) RevisionSpecificationRunFor(
 	ctx context.Context, revisedRunID domain.RunID,
 ) (domain.RunID, bool, error) {
@@ -1073,12 +952,6 @@ func (tx *ReadTx) RevisionSpecificationRunFor(
 	if attempt.RevisesRunID == nil || *attempt.RevisesRunID != revisedRunID {
 		return "", false, errRowInconsistent
 	}
-	// Only project a materialized revision as a successor. GetProductionAttempt
-	// accepts a pre-dispatch attempt (marker not yet written), which is a
-	// legitimate transient during creation but, on a committed row, means an
-	// inconsistent revision whose specification run was never dispatched. Require
-	// the marker so a corrupt marker-less row is not projected as a nonexistent
-	// superseded_by (#1083).
 	_, present, err := tx.FirstSpecificationMarkerKey(ctx, attempt.SpecificationRunID)
 	if err != nil {
 		return "", false, err

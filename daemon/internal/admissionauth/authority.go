@@ -24,96 +24,15 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// Authority binds private driver state back to the durable admission and
-// the trust profile its mode requires at import. The driver's state file is
-// replay data, not an authorization source, so every call re-checks it
-// against durable and current state. Every entry point first re-checks the
-// admission itself, in this order:
-//
-//   - The recorded admission. Start and import read it under current
-//     admission policy (store.ReadTx.GetExecutionAdmission); terminal replay
-//     (AuthenticateAdmission, ImportOptionsRecord) authenticates the immutable
-//     record without it.
-//   - Current backend conformance, before a start or recovery only
-//     (AuthenticateStart): an unattended intent starts only when the running
-//     backend of the admission's class on the admission's recorded host
-//     yields the admission's configuration digest for the admission's image
-//     (BackendConfigurationDigestFor), and that configuration's current
-//     durable record still authorizes it. A cordoned admission is checked
-//     against its host's cordon, a warded one against the ward, so neither
-//     starts on the other's configuration or on another host's.
-//   - To read a started run's end (AuthenticateCollect), the same, except
-//     that an unattended cordoned_host_process run may be read under the
-//     configuration its host runs now, when that one's current durable proof
-//     covers the admission's capabilities
-//     (store.ReadTx.RequireCollectingConfigurationConformant). The admitted
-//     configuration's own record must still authorize it, and nothing starts
-//     on this check (#3855).
-//   - Under current policy, the run's project authority (Projects), read in
-//     the same transaction: the admitted base must name the project's
-//     current repository, repository ID, and base ref
-//     (domain.ErrRepositoryIdentityMismatch), so a task of one project never
-//     starts or imports against another's repository.
-//   - The resolved policy's digest against the admission and, under current
-//     policy, its path allowlist against the project's current allowed
-//     paths (AdmittedPathAllowlist): every recorded pattern must still be
-//     allowed, and the run keeps its recorded paths.
-//   - The start spec against the admission.
-//
-// AuthenticateStart, AuthenticateCollect, and AuthenticateImport then re-check
-// the invocation's marker in the outbox: a specification invocation must carry an
-// authenticated specification transition, and an invocation shaped like one
-// without its marker fails closed. Any other invocation's commit-author
-// claim must match the live GitHub App identity from CommitAuthors, resolved
-// at start and cached per invocation in StartAuthors.
-//
-// ImportOptions and ImportOptionsRecord instead re-check, in order: the trust
-// profile (the admission-bound revision, or for attended_dev the
-// repository's currently active profile) and its repository against the
-// admitted base; the run's specification digest against the admission and
-// the specification bytes against that digest, for the fallback commit
-// message; the specification marker, which selects the finding profile; and
-// the commit author. ImportOptions revalidates the author against the live
-// App identity; ImportOptionsRecord reads the durable claim without live
-// GitHub authority, so terminal replay survives a restart.
 type Authority struct {
-	Store *store.Store
-	// Blobs serves the approved specification the fallback commit message
-	// derives from; import refuses without it.
-	Blobs *signet.BlobStore
-	// Projects reads a run's project authority: its repository and allowed
-	// paths as the project's settings hold them now, so an edit reaches the
-	// run's next start or import without a restart (#3209). At start and
-	// import, every pattern a run's resolved paths policy recorded must
-	// appear in the project's allowed paths exactly (AdmittedPathAllowlist):
-	// a wider edit lets an in-flight run continue under its own recorded
-	// paths, and a narrower edit that removes a recorded pattern refuses the
-	// run until the pattern is restored. Intake keeps exact equality
-	// (ResolvedPathAllowlist). Required for start and import; terminal
-	// replay reads no current policy and never calls it.
-	Projects engine.ProjectAuthoritySource
-	// CommitAuthors resolves the live GitHub App identity; without it a
-	// production commit-author claim is refused.
-	CommitAuthors CommitAuthorResolver
-	// StartAuthors caches start-time commit-author authentication per
-	// invocation; nil authenticates on every start.
-	StartAuthors *CommitAuthorCache
-	// BackendConfigurationDigestFor returns the configuration digest the
-	// running backend of class yields on host for a writer image: the
-	// ward's per image, the cordon's one configuration whatever the image,
-	// and "" for a class this process composes no backend for there. An
-	// uncordoned class has no configuration on the daemon's host and one per
-	// host elsewhere, so the host is part of the question. An unattended
-	// start or recovery is refused unless it returns the admission's
-	// recorded digest for the admission's host, class, and image, except as
-	// AuthenticateCollect allows for a started cordoned run; nil refuses
-	// every unattended start and recovery.
+	Store                         *store.Store
+	Blobs                         *signet.BlobStore
+	Projects                      engine.ProjectAuthoritySource
+	CommitAuthors                 CommitAuthorResolver
+	StartAuthors                  *CommitAuthorCache
 	BackendConfigurationDigestFor func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest
 }
 
-// CommitAuthorResolver resolves the GitHub App identity selected for a
-// repository. Both methods authenticate the current App binding; the
-// authority calls Resolve at start and Revalidate at the import boundary.
 type CommitAuthorResolver interface {
 	Resolve(context.Context, string) (publish.AppBotIdentity, error)
 	Revalidate(context.Context, string) (publish.AppBotIdentity, error)
@@ -127,17 +46,11 @@ type productionCommitAuthorAuthenticationBinding struct {
 	botUserID int64
 }
 
-// CommitAuthorCache remembers which invocations authenticated their commit
-// author at start, keyed by the repository and App identity they
-// authenticated against; import forgets the entry. Its zero value is not
-// usable; use NewCommitAuthorCache.
 type CommitAuthorCache struct {
 	mu      sync.Mutex
 	entries map[domain.InvocationID]productionCommitAuthorAuthenticationBinding
 }
 
-// NewCommitAuthorCache returns an empty cache, bounded to
-// maxProductionCommitAuthorAuthentications entries.
 func NewCommitAuthorCache() *CommitAuthorCache {
 	return &CommitAuthorCache{
 		entries: map[domain.InvocationID]productionCommitAuthorAuthenticationBinding{},
@@ -152,10 +65,6 @@ func (c *CommitAuthorCache) authenticate(
 	if c == nil {
 		return authenticate()
 	}
-	// The lock guards only the map. authenticate reaches GitHub through the
-	// bot identity lookup, so holding the lock across it would make every
-	// invocation's check wait on one repository's slow call; two checks of
-	// one invocation at once both authenticate, which is harmless.
 	c.mu.Lock()
 	cached, ok := c.entries[id]
 	c.mu.Unlock()
@@ -188,9 +97,8 @@ type admissionReadKind string
 const (
 	admissionRecorded     admissionReadKind = "recorded"
 	admissionForExecution admissionReadKind = "execution"
-	// admissionForCollect reads a started run's end. It launches nothing.
-	admissionForCollect admissionReadKind = "collect"
-	admissionForImport  admissionReadKind = "import"
+	admissionForCollect   admissionReadKind = "collect"
+	admissionForImport    admissionReadKind = "import"
 )
 
 var AllAdmissionReadKinds = []admissionReadKind{
@@ -226,16 +134,6 @@ func (a Authority) admission(
 			return err
 		}
 		if kind == admissionForExecution || kind == admissionForCollect {
-			// Existing attempts bypass fresh admission on replay. Re-run the
-			// recording-time conformance check here so an intent admitted under
-			// backend configuration A cannot start once this process can no
-			// longer run A, or start or recover once A's own current record no
-			// longer authorizes it. A started cordoned run's end may be read
-			// under the configuration its host runs now, on that one's own
-			// proof; every other run recovers only under A. Authenticated
-			// released output can only be imported, so its current-policy read
-			// omits this launch gate while retaining the admission and path
-			// checks.
 			if kind == admissionForCollect {
 				err = a.requireCollectingConfiguration(ctx, tx, admission)
 			} else {
@@ -244,15 +142,9 @@ func (a Authority) admission(
 			if err != nil {
 				return err
 			}
-			// The authenticate gate judges A by A's own rows (#3211) and
-			// tolerates a recheck of A in progress (a supersession marker for
-			// A), so this daemon's re-proof cannot permanently reject an
-			// in-flight admission (#761). A failed proof for A still refuses.
 			if err := tx.AuthenticateBackendConformant(ctx, admission); err != nil {
 				return err
 			}
-			// An uncordoned launch starts only on a host whose run account
-			// is still not the daemon owner's.
 			if err := tx.RequireUncordonedHost(ctx, admission); err != nil {
 				return err
 			}
@@ -285,9 +177,6 @@ func (a Authority) admission(
 	return admission, allowedPaths, nil
 }
 
-// currentProject reads the admitted run's project authority in tx and
-// refuses an admission whose base no longer names the project's repository,
-// repository ID, and base ref.
 func (a Authority) currentProject(
 	ctx context.Context, tx *store.ReadTx, admission domain.ExecutionAdmission,
 ) (engine.ProjectAuthority, error) {
@@ -314,20 +203,6 @@ func (a Authority) currentProject(
 	return project, nil
 }
 
-// requireRunnableConfiguration re-checks, for an unattended admission, that
-// the running backend of the admission's class yields the admission's
-// recorded configuration digest for the admission's image. It is the gate that stops an attempt admitted
-// under one configuration from starting in a process that runs another, for
-// example after a restart with a changed runtime, daemon binary, or ward
-// setting, and from recovering in one, except a started cordoned run
-// (requireCollectingConfiguration). The store's gate cannot: it judges each
-// configuration by its own rows, so A's passed row still stands after the
-// daemon moves to B. The digest is a pure function of this process's
-// configuration and the image, so the check reads no proof state; whether
-// A is proven is the store's question. Attended admissions bind no digest.
-// An attempt the driver never started does not wait here for ever: the
-// engine re-admits it under the running configuration before it starts
-// (engine.readmitStaleAdmission), and this gate then checks that admission.
 func (a Authority) requireRunnableConfiguration(admission domain.ExecutionAdmission) error {
 	if admission.OperatingMode != domain.ModeUnattended {
 		return nil
@@ -345,15 +220,6 @@ func (a Authority) requireRunnableConfiguration(admission domain.ExecutionAdmiss
 	return nil
 }
 
-// requireCollectingConfiguration is requireRunnableConfiguration for reading
-// the end of a run that started (#3855). A host's update changes its
-// configuration under the runs it holds, and what it says about a run's end
-// is then the new configuration's word, so an unattended
-// cordoned_host_process run passes when the configuration its host runs now
-// has a current passed proof of its own covering the admission's
-// capabilities. The class is the admission's, never the start spec's, so a
-// ward run and an uncordoned one, whose end includes a device step the proof
-// doesn't cover (#3807), keep the exact check.
 func (a Authority) requireCollectingConfiguration(
 	ctx context.Context, tx *store.ReadTx, admission domain.ExecutionAdmission,
 ) error {
@@ -371,9 +237,6 @@ func (a Authority) requireCollectingConfiguration(
 	return tx.RequireCollectingConfigurationConformant(ctx, admission, current)
 }
 
-// runningConfiguration is the configuration digest the running backend of the
-// admission's class yields on its host for its image, or "" when none is
-// composed there.
 func (a Authority) runningConfiguration(admission domain.ExecutionAdmission) (domain.Digest, error) {
 	if a.BackendConfigurationDigestFor == nil {
 		return "", fmt.Errorf("admission %s: no backend configuration to check against: %w",
@@ -383,19 +246,9 @@ func (a Authority) runningConfiguration(admission domain.ExecutionAdmission) (do
 		admission.Host(), domain.RunnerBackendClass(admission.Backend), string(admission.ImageRef)), nil
 }
 
-// ResolvedPathAllowlist is the intake half of the path gate: it binds the
-// submitted, digest-addressed policy to the configured containment
-// boundary exactly, so new work always records the current allowlist.
-// Start and import apply AdmittedPathAllowlist instead.
 func ResolvedPathAllowlist(
 	policy domain.ResolvedPolicy, admittedDigest domain.Digest, configured []string,
 ) ([]string, error) {
-	// A digest disagreement is record corruption and stays fatal. Every other
-	// verdict here compares the durable policy against this daemon's current
-	// -allowed-paths, so it is a configuration verdict: it must fail closed
-	// without starting the writer, and it must not end the reconcile loop,
-	// because an operator reconfiguring the boundary resolves it without
-	// touching the recorded attempt (engine.MutableAdmissionPolicyRefusal).
 	if policy.Digest != admittedDigest {
 		return nil, fmt.Errorf(
 			"resolved policy digest %q disagrees with admitted %q: %w",
@@ -426,19 +279,6 @@ func ResolvedPathAllowlist(
 	)
 }
 
-// AdmittedPathAllowlist is the start and import half of the path gate. It
-// lets a run admitted under an older allowlist continue when the operator
-// has since widened it: every pattern the run recorded must appear,
-// pattern for pattern, in this daemon's configured allowlist, and it
-// returns the recorded patterns, so the run imports under its own paths,
-// never the wider configured ones. A narrower edit that removes a recorded
-// pattern refuses the run with ErrPathBoundaryMismatch, a configuration
-// verdict that holds the attempt until the pattern is restored
-// (engine.MutableAdmissionPolicyRefusal). The match is by exact pattern
-// with no glob reasoning: a configured "daemon/**" does not cover a
-// recorded "daemon/internal/**", since proving one glob contains another
-// is a containment question this gate doesn't answer. A digest
-// disagreement stays record corruption, as in ResolvedPathAllowlist.
 func AdmittedPathAllowlist(
 	policy domain.ResolvedPolicy, admittedDigest domain.Digest, configured []string,
 ) ([]string, error) {
@@ -502,10 +342,6 @@ func (a Authority) AuthenticateStart(
 	return a.authenticateInvocationStart(ctx, id, admission, spec.Base.Repo)
 }
 
-// AuthenticateCollect authenticates reading the end of a run that started. It
-// is AuthenticateStart with requireCollectingConfiguration in place of
-// requireRunnableConfiguration, and it authorizes no launch: a caller that
-// would launch calls AuthenticateStart first.
 func (a Authority) AuthenticateCollect(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
 ) error {
@@ -601,9 +437,6 @@ func (a Authority) ImportOptions(
 	if err != nil {
 		return importer.Options{}, err
 	}
-	// A specification run imports under the specification finding profile: it
-	// publishes a typed JSON result, never workspace content, so incidental
-	// investigation debris must not definitively fail the invocation (#768).
 	if err := a.applySpecificationFindingProfile(ctx, id, admission, &opts); err != nil {
 		return importer.Options{}, err
 	}
@@ -618,12 +451,6 @@ func (a Authority) ImportOptions(
 	return opts, nil
 }
 
-// ProtectedPatterns lists the patterns whose edit would fail the invocation
-// at import under publish_strict, from the trust profile ImportOptions would
-// apply. It informs the writer's prompt only: it authorizes nothing, and
-// ImportOptions derives the import's own patterns again at import. An attended
-// admission reads the repository's latest profile, so an owner re-approval
-// during the run can leave the writer's list stale; the import gate decides.
 func (a Authority) ProtectedPatterns(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
 ) ([]string, error) {
@@ -634,11 +461,6 @@ func (a Authority) ProtectedPatterns(
 	return a.protectedPatterns(ctx, admission, spec)
 }
 
-// protectedPatterns derives the list for an authenticated admission. An
-// attended admission binds no profile, and its repository may have none
-// approved yet; import then waits for one, and start must not refuse a run
-// that admission accepted. The built-in patterns apply under every profile,
-// so they are the list until one is approved.
 func (a Authority) protectedPatterns(
 	ctx context.Context, admission domain.ExecutionAdmission, spec exec.StartSpec,
 ) ([]string, error) {
@@ -661,10 +483,6 @@ func (a Authority) protectedPatterns(
 	return policy.PublishBlockingPatterns(), nil
 }
 
-// applySpecificationFindingProfile sets the specification finding profile when
-// the invocation is an authenticated specification one, so both the live import
-// and its terminal replay reconstruct the same profile from the same durable
-// marker (the omitempty field keeps a non-specification policy byte-identical).
 func (a Authority) applySpecificationFindingProfile(
 	ctx context.Context, id domain.InvocationID, admission domain.ExecutionAdmission, opts *importer.Options,
 ) error {
@@ -704,14 +522,9 @@ func (a Authority) ImportOptionsRecord(
 	if err != nil {
 		return importer.Options{}, err
 	}
-	// Reconstruct the same specification profile the live import used, from the
-	// same durable specification marker, so the replayed ImportOptions match.
 	if err := a.applySpecificationFindingProfile(ctx, id, admission, &opts); err != nil {
 		return importer.Options{}, err
 	}
-	// This reconstructs an already-completed import from immutable records.
-	// App attribution was authenticated before the actual import; requiring
-	// live GitHub authority here would strand terminal replay after a restart.
 	author, production, err := a.invocationImportRecordAuthor(ctx, id, admission)
 	if err != nil {
 		return importer.Options{}, err
@@ -847,11 +660,6 @@ func (a Authority) productionCommitAuthor(
 	return publication.CommitAuthor, true, nil
 }
 
-// invocationCommitAuthor authenticates the durable marker for either an
-// initial production invocation or a remediation invocation. Remediation
-// inherits only the original production request's commit-author claim after
-// the complete review/adjudication transition is reconstructed in this same
-// store snapshot.
 func (a Authority) invocationCommitAuthor(
 	ctx context.Context,
 	id domain.InvocationID,
@@ -1045,14 +853,6 @@ func (a Authority) authenticateProductionCommitAuthorClaim(
 	return nil
 }
 
-// commitAuthorUnavailable reports whether a resolver failure means GitHub
-// couldn't be reached, so the commit author's verdict is unknown rather than
-// refused: a transport failure, a timeout, or a 408, 429, or 5xx answer. An
-// identity mismatch is always a refusal, whatever else it wraps. A 403,
-// secondary rate limits included, stays a refusal too: a permanent one (a
-// suspended App, say) would otherwise retry without a bound and never raise
-// the quarantine's health item. Any other failure is a refusal, so this
-// classifies only what it names.
 func commitAuthorUnavailable(err error) bool {
 	if errors.Is(err, publish.ErrAppBotIdentityMismatch) {
 		return false

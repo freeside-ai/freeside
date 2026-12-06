@@ -13,12 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// HostVerificationAdmission is what the host verification gate admitted: the
-// credential-free macOS verification executor (§5.7, macOS Execution), named
-// by its class, with the declaration and configuration it was admitted
-// under, for one run's verification job. It is an in-memory result room
-// selection logs and then drops: no durable record of it exists, because a
-// restart reruns verification from its checkpoint and admits again.
 type HostVerificationAdmission struct {
 	InvocationID               domain.InvocationID
 	RunID                      domain.RunID
@@ -29,16 +23,8 @@ type HostVerificationAdmission struct {
 	AdmittedAt                 time.Time
 }
 
-// ErrHostVerificationNotAdmissible is the class sentinel for every host
-// verification refusal; HostVerificationRefusal unwraps to it.
 var ErrHostVerificationNotAdmissible = errors.New("host verification is not admissible")
 
-// HostVerificationRefusal is the typed refusal of the host verification gate.
-// Missing names the capabilities the executor failed to declare; a
-// conformance refusal instead unwraps to the store's or domain's sentinel
-// (ErrBackendNotConformant, ErrAdmissionConfigurationMismatch,
-// ErrAdmissionExceedsConformance, ErrConformanceConfigurationUnbound), so a
-// caller reads the reason without parsing the message.
 type HostVerificationRefusal struct {
 	InvocationID domain.InvocationID
 	Reason       string
@@ -60,13 +46,6 @@ func (r *HostVerificationRefusal) Unwrap() []error {
 	return []error{ErrHostVerificationNotAdmissible, r.cause}
 }
 
-// WithHostVerificationAdmission configures the credential-free macOS
-// verification executor as the engine's host verification backend, and
-// newRoom as the constructor of the room its admitted jobs run in. Only a
-// backend named by that class is accepted, and the ward admitter refuses
-// one (WithAdmission), so the executor serves verification and nothing else.
-// The gate also needs WithAdmission, for the operating mode and clock; it
-// checks that on each call, since option order is not fixed.
 func WithHostVerificationAdmission(
 	backend exec.ConfigurationBoundBackend, newRoom func() (verify.Room, error),
 ) Option {
@@ -87,23 +66,6 @@ func WithHostVerificationAdmission(
 	}
 }
 
-// admitHostVerification is the Tier A gate that places a run's verification
-// job on the host executor. It re-checks, on every call:
-//
-//   - the operating mode is attended_dev or unattended;
-//   - the job is the task's own verification invocation, derived from its
-//     producing invocation, from its sealed successor (a re-entry), or from
-//     its own publication (the handoff merge check), and never an
-//     invocation a ward role (writer, remediator, specifier) runs under;
-//   - the executor's live declaration clears the class-aware minimum for the
-//     operating mode (domain.RequiredCapabilities): nothing under
-//     attended_dev, exactly supports_credential_free_host_verification under
-//     unattended;
-//   - under unattended, the executor's configuration digest is bound and the
-//     executor class's current durable conformance record is a pass for that
-//     digest covering the declaration (store.RequireHostVerificationConformant).
-//
-// Any failure is a HostVerificationRefusal.
 func (e *Engine) admitHostVerification(
 	ctx context.Context, task productionPublicationTask,
 ) (HostVerificationAdmission, error) {
@@ -129,10 +91,6 @@ func (e *Engine) admitHostVerification(
 
 	backend := e.hostVerification
 	mode := e.admission.environment.OperatingMode
-	// The conformance checks below run only under unattended, so a mode
-	// outside the vocabulary must refuse here rather than skip them: no
-	// persisted record re-validates this admission the way
-	// ExecutionAdmission.Validate does for a ward stage.
 	switch mode {
 	case domain.ModeAttendedDev, domain.ModeUnattended:
 	default:
@@ -179,11 +137,6 @@ func (e *Engine) admitHostVerification(
 	}, nil
 }
 
-// ownVerificationInvocation reports whether task.VerificationID is one the
-// task's own authority derives: its producer's verification (a first cycle or
-// a remediation round), its sealed successor's re-entry verification, or the
-// handoff merge check of its own publication. A successor of another run
-// derives nothing here.
 func ownVerificationInvocation(task productionPublicationTask) bool {
 	if task.VerificationID == "" {
 		return false
@@ -205,10 +158,6 @@ func ownVerificationInvocation(task productionPublicationTask) bool {
 	return task.PublicationID == publication && task.VerificationID == handoffVerificationInvocationID(task)
 }
 
-// admitHostVerificationRoom admits task's verification job onto the host
-// executor (admitHostVerification) and builds the room it runs in. A room the
-// constructor cannot build is a refusal too: the configuration that failed it
-// fails it again on every call.
 func (e *Engine) admitHostVerificationRoom(
 	ctx context.Context, task productionPublicationTask,
 ) (verify.Room, HostVerificationAdmission, error) {
@@ -225,10 +174,6 @@ func (e *Engine) admitHostVerificationRoom(
 	return room, admission, nil
 }
 
-// wardInvocationRole reports the ward role an invocation of run would run
-// under, if any: the production writer, a remediation round or operator
-// feedback return, or a specification iteration. The host executor never
-// runs one.
 func wardInvocationRole(runID domain.RunID, id domain.InvocationID) (domain.RoleName, bool) {
 	switch {
 	case id == productionInvocationID(runID):

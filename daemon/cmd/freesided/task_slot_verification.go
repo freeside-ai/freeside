@@ -31,20 +31,12 @@ type taskSlotVerificationConfig struct {
 	Clear  bool
 }
 
-// taskSlotVerificationResult reports the task's setting after the command:
-// SlotVerification is null once it is cleared. Removed is true when -clear
-// removed a setting the task had.
 type taskSlotVerificationResult struct {
 	TaskID           domain.TaskID                `json:"task_id"`
 	SlotVerification *domain.TaskSlotVerification `json:"slot_verification"`
 	Removed          bool                         `json:"removed"`
 }
 
-// runTaskSlotVerificationCommand sets or clears a task's setting that the
-// host executor's slots verify its cordoned candidates (#3628). The store
-// refuses a task that doesn't exist and one whose project has no project
-// image. Each verification reads the setting when it picks where its commands
-// run, so a running daemon needs no restart.
 func runTaskSlotVerificationCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseTaskSlotVerificationConfig(args, stderr)
 	if err != nil {

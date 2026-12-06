@@ -13,55 +13,26 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The alternate-agent retry (plan §4, §5.4 admission step 5; issues #869
-// and #2735) lets an operator run a role under another enrollment, model, and
-// effort after a failure the agent's quota, credential, or capacity caused.
-// The daemon offers only enrollments that escape what failed
-// (domain.QualifyAlternate) and would pass admission now under the role's
-// lineup model and effort; the operator picks one, a record stores the
-// selection, and admission re-derives the rule against the failed admission
-// before it runs. Nothing here picks an enrollment: an offer is a choice for
-// the operator, never a fallback.
-
-// alternateAgentFailure is the failure an offer answers: the task and role
-// whose agent failed, the classified cause, and the invocation whose
-// admission names the failed enrollment.
 type alternateAgentFailure struct {
 	taskID       domain.TaskID
 	role         domain.RoleName
 	cause        domain.FailureCause
 	invocationID domain.InvocationID
-	// policyOnly limits the candidates to the enrollments the routing
-	// policy in effect orders for the role (roleOrder). A parked
-	// task's move writes router-shaped lines, whose provenance cites a
-	// policy revision, so only an enrollment a policy orders can be moved to.
-	policyOnly bool
+	policyOnly   bool
 }
 
-// failedAlternateFacts is what the failed invocation ran on: the enrollment
-// and generation its credential came from, and the route and pool
-// QualifyAlternate compares an alternate's to.
 type failedAlternateFacts struct {
 	enrollment domain.ClientEnrollmentID
 	generation int
 	facts      domain.FailureFacts
 }
 
-// freshCredential reports whether a credential is another than the one
-// that failed: another enrollment, or a later generation of the same one. A
-// second run on the failed generation would run the expired or revoked
-// credential again, so it does not escape a credential failure.
 func (f failedAlternateFacts) freshCredential(
 	enrollment domain.ClientEnrollmentID, generation domain.EnrollmentGeneration,
 ) bool {
 	return enrollment != f.enrollment || generation.Ordinal != f.generation
 }
 
-// readFailedAlternateFacts reads the failed invocation's admission. found is
-// false when it has no agent binding to compare against (an admission made
-// before agent selection), which offers nothing. The pool is the one its
-// admitted identity meters; the route is its enrollment's route id, empty
-// when the enrollment is gone, which qualifies no capacity alternate.
 func readFailedAlternateFacts(
 	ctx context.Context, tx *store.ReadTx, invocationID domain.InvocationID,
 ) (failedAlternateFacts, bool, error) {
@@ -88,8 +59,6 @@ func readFailedAlternateFacts(
 	return failed, true, nil
 }
 
-// failedBinding is the failed invocation's agent binding, or false when its
-// admission is missing or binds no agent.
 func failedBinding(
 	ctx context.Context, tx *store.ReadTx, invocationID domain.InvocationID,
 ) (*domain.AdmissionAgentBinding, bool, error) {
@@ -103,11 +72,6 @@ func failedBinding(
 	return admission.AgentBinding, admission.AgentBinding != nil, nil
 }
 
-// lineupServes reports whether an enrollment serves line's model and effort
-// (domain.SelectionServed) given its catalog. With no recorded catalog the
-// bridge would take any model as named, so such an enrollment serves the
-// line only when it binds the client the line's own enrollment does,
-// lineupClient: the bridge never puts one harness's model on another.
 func lineupServes(
 	enrollment domain.ClientEnrollment, catalog *domain.DiscoveredModelCatalog, line domain.LineupSelection,
 	lineupClient domain.HarnessClientKind,
@@ -118,8 +82,6 @@ func lineupServes(
 	return domain.SelectionServed(enrollment.HarnessClient, catalog, line.Names.Model, line.Names.Effort) == nil
 }
 
-// lineupClient is the client the line's own enrollment binds, empty when the
-// store no longer holds that enrollment.
 func lineupClient(ctx context.Context, tx *store.ReadTx, line domain.LineupSelection) (domain.HarnessClientKind, error) {
 	enrollment, err := tx.GetClientEnrollment(ctx, domain.ClientEnrollmentID(line.Names.Enrollment))
 	if errors.Is(err, store.ErrNotFound) {
@@ -131,20 +93,6 @@ func lineupClient(ctx context.Context, tx *store.ReadTx, line domain.LineupSelec
 	return enrollment.HarnessClient, nil
 }
 
-// alternateAgentOffers returns the enrollments the operator may retry the
-// role on, sorted by enrollment id, or nil when none qualifies or the role
-// has no lineup line. A candidate is every enrollment of an enabled identity
-// the store holds, or under policyOnly every one the policy in effect orders
-// for the role. It is offered only when it serves the role's lineup model
-// and effort (lineupServes) and passes the admission steps that need no
-// launch at now (its generation is unmarked and valid through the attempt's
-// deadline and margin, and its route admits the daemon's egress), its pool
-// marks no window for that model with a reset ahead, and it escapes the
-// failure's cause. The failed enrollment is offered only for a credential
-// failure, and then only with a later generation.
-//
-// The offers are a snapshot for the operator. Acceptance and admission
-// re-derive the rule rather than trust them.
 func (s AgentSelection) alternateAgentOffers(
 	ctx context.Context, tx *store.ReadTx, failure alternateAgentFailure, now time.Time,
 ) ([]domain.AlternateAgentOffer, error) {
@@ -178,17 +126,11 @@ func (s AgentSelection) alternateAgentOffers(
 	return offers, nil
 }
 
-// alternateCandidate is an enrollment with the enabled identity it is bound
-// to.
 type alternateCandidate struct {
 	enrollment domain.ClientEnrollment
 	identity   domain.AuthIdentity
 }
 
-// alternateCandidates lists the enrollments a failure's offers draw from:
-// every enrollment of an enabled identity, limited under policyOnly to those
-// the policy in effect orders for the role, and none when no policy is in
-// effect then.
 func (s AgentSelection) alternateCandidates(
 	ctx context.Context, tx *store.ReadTx, failure alternateAgentFailure, now time.Time,
 ) ([]alternateCandidate, error) {
@@ -222,9 +164,6 @@ func (s AgentSelection) alternateCandidates(
 	return candidates, nil
 }
 
-// alternateOffer reports the candidate's offer, or false when it does not
-// serve the lineup line, would not pass admission now, is held on its pool,
-// or escapes nothing the cause names.
 func (s AgentSelection) alternateOffer(
 	ctx context.Context, tx *store.ReadTx, candidate alternateCandidate, line domain.LineupSelection,
 	client domain.HarnessClientKind, cause domain.FailureCause, failed failedAlternateFacts, now time.Time,
@@ -288,11 +227,6 @@ func (s AgentSelection) alternateOffer(
 	return offer, true, nil
 }
 
-// requalifyAlternate re-derives, against current state, the rule a choice
-// names: the enrollment must still be offered for the failure it answers,
-// under the same pool and rule. Acceptance runs it before writing a record,
-// so it never trusts an offer made earlier; admission re-derives the rule
-// again (regateCardAgent).
 func (s AgentSelection) requalifyAlternate(
 	ctx context.Context, tx *store.ReadTx, failure alternateAgentFailure, chosen domain.AlternateAgentOffer, now time.Time,
 ) error {
@@ -307,12 +241,6 @@ func (s AgentSelection) requalifyAlternate(
 	return nil
 }
 
-// chosenSelection is the selection a choice from an offer runs for role: the
-// offered enrollment with the choice's model and effort, or the role's
-// lineup line's where it names none. The enrollment's catalog must serve the
-// pair (domain.SelectionServed); an enrollment with no recorded catalog,
-// which the bridge would take any model on, accepts only the lineup's. A
-// refusal names the field, never the operator's text.
 func (s AgentSelection) chosenSelection(
 	ctx context.Context, tx *store.ReadTx, role domain.RoleName, choice domain.AlternateAgentChoice,
 ) (domain.TaskLineSelection, error) {
@@ -348,12 +276,6 @@ func (s AgentSelection) chosenSelection(
 	return selection, nil
 }
 
-// attemptCard returns the alternate-agent record the run's production attempt
-// cites for role, or false when the run has no attempt, its attempt cites no
-// record, or the record chose another role's agent. The store authenticates
-// the attempt's binding to the record, its command, and its card on read
-// (GetProductionAttemptByRun), so the record returned is the one the operator
-// accepted for this attempt.
 func attemptCard(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, role domain.RoleName,
 ) (domain.AlternateAgentRetry, bool, error) {
@@ -377,14 +299,6 @@ func attemptCard(
 	return record, true, nil
 }
 
-// regateCardAgent re-derives a card's rule for the selection the record
-// names, as admission resolved it (plan §5.4 admission step 5): it runs
-// another credential than the failed one (freshCredential), it draws on the
-// pool the operator chose, and against the failed invocation's recorded
-// cause and facts it still escapes what failed under the rule the record
-// names. agent's generation must already be read: whether it is unexpired
-// and unmarked is admission step 4's to prove. The refusals name no
-// selection and none of the failed invocation's facts.
 func regateCardAgent(
 	ctx context.Context, tx *store.ReadTx, record domain.AlternateAgentRetry, agent RoleAgent,
 ) error {
