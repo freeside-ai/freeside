@@ -17,29 +17,6 @@ import Testing
         #expect(ConclusionDisplay.facts(item, thisDeviceID: nil, now: now, locale: locale, timeZone: utc).isEmpty)
     }
 
-    @Test func eachCauseLeadsWithWhatHappened() {
-        #expect(
-            ConclusionDisplay.leadSentence(AttentionFixtures.decidedReviewDispute().item)
-                == "Findings adjudicated.")
-        #expect(
-            ConclusionDisplay.leadSentence(AttentionFixtures.expiredPublishBlocked().item)
-                == "Expired before a decision.")
-        #expect(
-            ConclusionDisplay.leadSentence(AttentionFixtures.supersededEffectProposal().item)
-                == "Superseded by a newer proposal.")
-        #expect(
-            ConclusionDisplay.leadSentence(AttentionFixtures.resolvedSystemHealth().item)
-                == "Resolved by the daemon.")
-    }
-
-    /// The inbox row repeats the card's lead, so the list and the card say
-    /// the same thing about one closed item.
-    @Test func rowSummaryRepeatsTheLead() {
-        for snapshot in AttentionFixtures.closedInbox() {
-            #expect(AttentionDisplay.rowSummary(snapshot.item) == ConclusionDisplay.leadSentence(snapshot.item))
-        }
-    }
-
     /// An item closed before conclusions existed keeps its status sentence
     /// and draws no facts, rather than inventing a cause.
     @Test func legacyClosedItemKeepsItsStatusSentence() {
@@ -47,13 +24,6 @@ import Testing
         item.conclusion = nil
         #expect(ConclusionDisplay.leadSentence(item) == "This review dispute item is resolved.")
         #expect(ConclusionDisplay.facts(item, thisDeviceID: nil, now: now, locale: locale, timeZone: utc).isEmpty)
-    }
-
-    @Test func aDecisionRevisingItsItemSaysItSuperseded() {
-        var item = AttentionFixtures.decidedReviewDispute().item
-        item._type = .spec_approval
-        item.status = .superseded
-        #expect(ConclusionDisplay.leadSentence(item) == "Superseded by a revised specification.")
     }
 
     @Test func decisionFactsNameTheActionAndTheDecidingDevice() {

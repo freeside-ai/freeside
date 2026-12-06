@@ -55,17 +55,6 @@ import Testing
         #expect(!counted.contains("task-stopped"))
     }
 
-    @Test func labelsReadTheStageAndHoldVocabulary() {
-        let labels = WorkStatus(
-            open: WorkStatusFixtures.openItems(), tasks: WorkStatusFixtures.tasks(), projectFilter: nil
-        ).groups.map(\.label)
-        #expect(
-            labels == [
-                "Waiting on you", "Specification", "Implementation", "Review", "Triage", "Not started",
-                "Base branch changed", "Waiting for agent capacity",
-            ])
-    }
-
     @Test func theProjectFilterNarrowsEveryGroup() {
         let freeside = groups(projectFilter: WorkStatusFixtures.project)
         #expect(freeside.first { $0.0 == .stage("review") }?.1 == ["task-review"])

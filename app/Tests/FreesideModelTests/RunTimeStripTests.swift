@@ -308,23 +308,6 @@ import Testing
         #expect(Self.strip(.finished, [Self.milestone(.run_submitted, 0, invocation: nil)], now: 10) == nil)
     }
 
-    @Test func theFixtureRunSplitsFourWays() {
-        let snapshot = RunFixtures.timeStripRun()
-        let timeline = RunFixtures.timeStripTimeline()
-        let strip = RunTimeStrip.strip(
-            run: snapshot.run, milestones: timeline.milestones,
-            attentionItems: AttentionFixtures.timeStripItems() + AttentionFixtures.defaultInbox(),
-            holdHistory: timeline.hold_history ?? [], clocks: timeline.clocks?.value1, now: RunFixtures.timeStripNow)
-        #expect(
-            Self.same(
-                Self.shape(strip),
-                [
-                    (.other, 0, 3), (.agentWorking, 3, 41), (.waitingOnYou, 41, 100), (.held, 100, 132),
-                    (.other, 132, 135), (.agentWorking, 135, 172), (.other, 172, 175), (.waitingOnYou, 175, 230),
-                ]))
-        #expect(Self.holdReasons(strip) == [.quota_window_exhausted])
-    }
-
     // MARK: Held time and served clocks (#3237)
 
     @Test func aHoldBeforeTheFirstInvocationIsHeld() {

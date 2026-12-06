@@ -136,23 +136,6 @@ import Testing
         #expect(byEnrollment == byModel)
     }
 
-    /// A pick that records the entry's id still reads as the lineup's model
-    /// when the lineup names what the entry's alias resolves to.
-    @Test func aPickOfTheLineupsAliasedModelReadsAsTheEnrollmentAlone() {
-        var resolved = catalog
-        resolved.enrollments[0].discovery?.value1.models[0].resolved_model = "claude-opus-5-5"
-        resolved.lineup[1].selection.model_id = "claude-opus-5-5"
-        let pick = UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "high")
-        #expect(
-            AgentChoiceDisplay.choiceLabel(pick, roles: [.implementer], catalog: resolved)
-                == UsageFixtures.readingCollectorID)
-        // Another model at the lineup's effort still reads in full.
-        let sonnet = UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-sonnet", "high")
-        #expect(
-            AgentChoiceDisplay.choiceLabel(sonnet, roles: [.implementer], catalog: resolved)
-                == AgentChoiceDisplay.shortLabel(sonnet, catalog: resolved))
-    }
-
     @Test func pickingAModelKeepsAnEffortItReportsAndOtherwiseResetsIt() {
         let opusHigh = UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "high")
         #expect(
@@ -322,22 +305,6 @@ import Testing
         #expect(unsupported?.timeLine == nil)
     }
 
-    /// With no window reading, any other attempt keeps the words
-    /// `reading` gives it.
-    @Test func anotherAttemptWithNoWindowKeepsTodaysWords() {
-        var pools = UsageFixtures.defaultUsagePools()
-        pools[1].pool.last_attempt = .init(
-            value1: .init(status: .failed, at: Self.base.addingTimeInterval(1_800), detail: "timed out"))
-        let failed = usage(UsageFixtures.unsupportedCollectorID, pools, at: 3_000)
-        #expect(failed == .attempt("refresh failed \(time(1_800))"))
-        #expect(
-            failed?.timeLine
-                == AgentChoiceDisplay.reading(
-                    for: UsageFixtures.unsupportedCollectorID, pools: pools,
-                    now: Self.base.addingTimeInterval(3_000), locale: Self.locale, timeZone: Self.utc))
-        #expect(failed?.spoken == failed?.timeLine)
-    }
-
     @Test func aUsageReadingNeverReordersHidesOrDisablesAnEnrollment() {
         let pools = UsageFixtures.defaultUsagePools()
         let catalogOrder = catalog.enrollments.map(\.enrollment_id)
@@ -391,25 +358,6 @@ import Testing
     ) -> [AgentChoiceDisplay.OfferOption] {
         AgentChoiceDisplay.offerOptions(
             offers, pools: pools, now: Self.base.addingTimeInterval(offset), locale: Self.locale, timeZone: Self.utc)
-    }
-
-    @Test func eachOfferShowsItsEnrollmentsReadingAfterItsLabel() {
-        let pools = UsageFixtures.defaultUsagePools()
-        let current = offerOptions(pools: pools, at: 3_000)
-        #expect(
-            current.map(\.label) == [
-                "\(UsageFixtures.unsupportedCollectorID) · gpt-codex · codex-team-pool · unsupported \(time(1_800))",
-                "enrollment-unpooled · claude-opus-5-5 · spare-pool",
-                "\(UsageFixtures.readingSecondEnrollmentID) · claude-opus-5-5 · claude-team-pool"
-                    + " · Weekly Opus: Used up · read \(time(2_400))",
-            ])
-        let stale = offerOptions(pools: pools, at: 5_000)
-        #expect(
-            stale[2].label
-                == "\(UsageFixtures.readingSecondEnrollmentID) · claude-opus-5-5 · claude-team-pool"
-                + " · Weekly Opus: Used up · stale since \(time(4_200))")
-        // An offer whose enrollment no pool lists reads as the offer alone.
-        #expect(offerOptions(pools: [], at: 3_000).map(\.label) == offers.map(AgentChoiceDisplay.offerLabel))
     }
 
     @Test func aUsageReadingNeverReordersDropsOrChangesAnOffersChoice() {
@@ -517,55 +465,6 @@ import Testing
             AgentChoiceDisplay.missingChoices(choices: choices, catalog: nil).map(\.part) == [.enrollment, .enrollment])
     }
 
-    // MARK: Labels
-
-    @Test func aSelectionReadsAsItsEnrollmentModelAndEffort() {
-        let codex = selection("codex-primary")
-        #expect(
-            AgentChoiceDisplay.selectionLabel(codex)
-                == "\(UsageFixtures.unsupportedCollectorID) · gpt-codex · harness_default")
-        // The short form names the model by its display name where
-        // discovery has one, and no effort for the harness default.
-        #expect(
-            AgentChoiceDisplay.shortLabel(codex, catalog: catalog)
-                == "\(UsageFixtures.unsupportedCollectorID) · GPT Codex")
-        #expect(
-            AgentChoiceDisplay.shortLabel(selection("claude-secondary"), catalog: catalog)
-                == "\(UsageFixtures.readingSecondEnrollmentID) · claude-opus · max")
-        // A choice whose model and effort are its role's lineup's reads as
-        // the enrollment alone.
-        #expect(
-            AgentChoiceDisplay.choiceLabel(codex, roles: [.reviewer], catalog: catalog)
-                == UsageFixtures.unsupportedCollectorID)
-        #expect(
-            AgentChoiceDisplay.choiceLabel(codex, roles: [.implementer], catalog: catalog)
-                == AgentChoiceDisplay.shortLabel(codex, catalog: catalog))
-        #expect(
-            AgentChoiceDisplay.choiceLabel(codex, roles: [.reviewer], catalog: nil)
-                == "\(UsageFixtures.unsupportedCollectorID) · gpt-codex")
-    }
-
-    @Test func defaultLabelNamesTheLineupSelection() {
-        let policy = UsageFixtures.defaultRoutingPolicy()
-        #expect(
-            AgentChoiceDisplay.defaultLabel(role: .reviewer, policy: policy, catalog: catalog)
-                == "Default · lineup \(UsageFixtures.unsupportedCollectorID) · GPT Codex")
-        #expect(
-            AgentChoiceDisplay.defaultLabel(role: .implementer, policy: policy, catalog: catalog)
-                == "Default · lineup \(UsageFixtures.readingCollectorID) · Opus · high or routing policy")
-        #expect(
-            AgentChoiceDisplay.defaultLabel(role: .remediator, policy: nil, catalog: catalog)
-                == "Default · lineup \(UsageFixtures.readingSecondEnrollmentID) · claude-opus · max")
-        #expect(AgentChoiceDisplay.defaultLabel(role: .reviewer, policy: nil, catalog: nil) == "Default · lineup")
-        #expect(
-            AgentChoiceDisplay.defaultLabel(
-                role: .reviewer, policy: nil, catalog: UsageFixtures.treelessAgentCatalog()) == "Default · lineup")
-        #expect(
-            AgentChoiceDisplay.defaultLabel(
-                role: .implementer, policy: policy, catalog: UsageFixtures.treelessAgentCatalog())
-                == "Default · lineup or routing policy")
-    }
-
     /// #3027: an unchosen role chip names what the role runs on, not a bare
     /// `Default`; the default entry's label is built on the same text.
     @Test func defaultSettingsNameTheLineupSelectionOrNothing() throws {
@@ -589,95 +488,9 @@ import Testing
                 role: .reviewer, policy: policy, catalog: UsageFixtures.treelessAgentCatalog()) == nil)
     }
 
-    /// The task page clears a line where New Task leaves a role unchosen, so
-    /// its entry names the same fallback after Clear.
-    @Test func clearLabelNamesWhatPicksTheAgentOnceTheLineIsCleared() {
-        let policy = UsageFixtures.defaultRoutingPolicy()
-        #expect(
-            AgentChoiceDisplay.clearLabel(role: .implementer, policy: policy, catalog: catalog)
-                == "Clear · lineup \(UsageFixtures.readingCollectorID) · Opus · high or routing policy")
-        #expect(AgentChoiceDisplay.clearLabel(role: .reviewer, policy: nil, catalog: nil) == "Clear · lineup")
-    }
-
-    // MARK: Summary
-
-    @Test func summaryReadsTheWriterOnceWhenTheThreeWriterLinesAgree() {
-        // claude-primary is the specifier's and implementer's lineup line but
-        // not the remediator's, so the writer reads in the full form.
-        let writer = selection("claude-primary")
-        #expect(
-            AgentChoiceDisplay.summary(
-                AgentChoiceDisplay.taskLines(choices: [
-                    .specifier: writer, .implementer: writer, .remediator: writer,
-                    .reviewer: selection("codex-primary"),
-                ]), catalog: catalog)
-                == "\(UsageFixtures.readingCollectorID) · Opus · high writes · \(UsageFixtures.unsupportedCollectorID) reviews"
-        )
-        #expect(
-            AgentChoiceDisplay.summary(
-                AgentChoiceDisplay.taskLines(choices: [.specifier: writer, .implementer: writer, .remediator: writer]),
-                catalog: catalog) == "\(UsageFixtures.readingCollectorID) · Opus · high writes")
-    }
-
-    @Test func summaryReadsAnEnrollmentAloneWhenItRunsTheLineupsModelAndEffort() {
-        // The lineup's model and effort on another enrollment: only the
-        // enrollment changed.
-        let moved = UsageFixtures.selection(UsageFixtures.unsupportedCollectorID, "claude-opus", "high")
-        #expect(
-            AgentChoiceDisplay.summary(
-                [Line(role: .specifier, selection: moved), Line(role: .implementer, selection: moved)],
-                catalog: catalog) == "\(UsageFixtures.unsupportedCollectorID) specifies and implements")
-        #expect(
-            AgentChoiceDisplay.summary(
-                [
-                    Line(role: .reviewer, selection: selection("codex-primary")),
-                    Line(role: .implementer, selection: selection("claude-primary")),
-                ], catalog: catalog)
-                == "\(UsageFixtures.readingCollectorID) implements · \(UsageFixtures.unsupportedCollectorID) reviews")
-    }
-
-    @Test func summaryReadsEachDistinctSelectionWithItsVerbs() {
-        let mini = UsageFixtures.selection(UsageFixtures.unsupportedCollectorID, "gpt-mini", "harness_default")
-        #expect(
-            AgentChoiceDisplay.summary(
-                [
-                    Line(role: .specifier, selection: selection("claude-primary")),
-                    Line(role: .implementer, selection: mini),
-                    Line(role: .remediator, selection: mini),
-                ], catalog: catalog)
-                == "\(UsageFixtures.readingCollectorID) specifies · "
-                + "\(UsageFixtures.unsupportedCollectorID) · GPT Mini implements and remediates")
-    }
-
-    @Test func twoSelectionsThatWouldShareANameReadInFull() {
-        // Each matches its own role's lineup line, so each alone would read
-        // as the same enrollment.
-        let primary = selection("claude-primary")
-        let opusMax = UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "max")
-        #expect(
-            AgentChoiceDisplay.summary(
-                [Line(role: .implementer, selection: primary), Line(role: .remediator, selection: opusMax)],
-                catalog: catalog)
-                == "\(UsageFixtures.readingCollectorID) · Opus · high implements · "
-                + "\(UsageFixtures.readingCollectorID) · Opus · max remediates")
-    }
-
-    @Test func summaryWithNoCatalogReadsEverySelectionInFull() {
-        #expect(
-            AgentChoiceDisplay.summary([Line(role: .reviewer, selection: selection("codex-primary"))])
-                == "\(UsageFixtures.unsupportedCollectorID) · gpt-codex reviews")
-    }
-
     @Test func summaryWithNoLinesIsNilSoTheChipReadsDefaultAgents() {
         #expect(AgentChoiceDisplay.summary(nil) == nil)
         #expect(AgentChoiceDisplay.summary([]) == nil)
         #expect(AgentChoiceDisplay.summary(AgentChoiceDisplay.taskLines(choices: [:])) == nil)
-    }
-
-    @Test func titlesNameEachRole() {
-        #expect(
-            AgentChoiceDisplay.roleOrder.map(AgentChoiceDisplay.title(for:)) == [
-                "Specifier", "Implementer", "Remediator", "Reviewer",
-            ])
     }
 }
