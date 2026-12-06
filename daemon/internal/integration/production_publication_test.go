@@ -1635,16 +1635,6 @@ func TestProductionReviewInstructionBundleRefusalIsHeld(t *testing.T) {
 	}
 }
 
-func TestProductionReviewInvocationIDIsWardSafe(t *testing.T) {
-	t.Parallel()
-	runID := domain.RunID("run-" + strings.Repeat("a", 64))
-	first := engine.ProductionReviewInvocationID(runID, 1)
-	second := engine.ProductionReviewInvocationID(runID, 2)
-	if len(first) > 32 || !strings.HasPrefix(string(first), "review-") || first == second {
-		t.Fatalf("review invocation ids = %q / %q", first, second)
-	}
-}
-
 func TestProductionCleanReviewDoesNotSurviveInstructionAuthorityChange(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

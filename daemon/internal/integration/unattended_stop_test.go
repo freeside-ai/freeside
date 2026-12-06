@@ -44,11 +44,6 @@ func openUnattendedFixtureWithPoolLimit(
 	return openUnattendedFixtureWith(t, t.TempDir(), true, identity, limit, nil, nil)
 }
 
-func openUnattendedFixtureAt(t *testing.T, root string, seed bool) *workflowFixture {
-	t.Helper()
-	return openUnattendedFixtureAtWithIdentity(t, root, seed, testIdentity)
-}
-
 func openUnattendedFixtureAtWithIdentity(
 	t *testing.T, root string, seed bool, identity domain.AuthIdentity,
 ) *workflowFixture {

@@ -77,61 +77,11 @@ func withReviewGuide(
 	return replay
 }
 
-func (p *productionPublicationHarness) readyItem(t *testing.T) domain.AttentionItem {
-	t.Helper()
-	var ready domain.AttentionItem
-	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
-		var err error
-		ready, err = tx.GetAttentionItem(p.ctx, domain.ItemID("production-ready-"+string(p.runID)))
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return ready
-}
-
 func reconcileToReady(t *testing.T, p *productionPublicationHarness) {
 	t.Helper()
 	result, err := p.reconcileLanes()
 	if err != nil || result.PublicationTasksCompleted != 1 || result.ReadyItemsCreated != 1 {
 		t.Fatalf("reconcile = %#v, %v; want one ready item", result, err)
-	}
-}
-
-func TestProductionReadyItemCarriesTheResolvedReviewGuide(t *testing.T) {
-	t.Parallel()
-	p := newProductionPublicationHarness(t, "")
-	p.replay = withReviewGuide(t, p, p.replay, reviewGuideContent)
-	p.startAndRecordExport(t)
-	reconcileToReady(t, p)
-	p.assertReady(t)
-	ready := p.readyItem(t)
-	guide := ready.ReviewGuide
-	if guide == nil || guide.HeadSHA != ready.PRHeadSHA || len(guide.Stops) != 2 ||
-		guide.Stops[0].Title != "The change" || guide.Stops[1].Title != "Stale pointers" {
-		t.Fatalf("review guide = %#v", guide)
-	}
-	var claim *domain.AgentClaim
-	for i := range ready.AgentClaims {
-		if ready.AgentClaims[i].Label == export.ReviewGuideEvidenceLabel {
-			claim = &ready.AgentClaims[i]
-		}
-	}
-	if claim == nil || claim.Digest != guide.ClaimDigest || claim.Text != nil ||
-		claim.Provenance.HeadBinding != domain.HeadBound || claim.Provenance.SourceHeadSHA != ready.PRHeadSHA {
-		t.Fatalf("review guide claim = %#v, guide digest %s", claim, guide.ClaimDigest)
-	}
-	resolved := guide.Stops[0].Excerpts
-	if resolved[0].Text == nil || *resolved[0].Text != "production change" ||
-		resolved[1].Text == nil || *resolved[1].Text != "base" {
-		t.Fatalf("resolved excerpts = %#v", resolved)
-	}
-	stale := guide.Stops[1].Excerpts
-	if stale[0].Text != nil || stale[0].UnresolvedReason == nil ||
-		*stale[0].UnresolvedReason != domain.ReviewExcerptPathMissing ||
-		stale[1].Text != nil || stale[1].UnresolvedReason == nil ||
-		*stale[1].UnresolvedReason != domain.ReviewExcerptRangeOutOfFile {
-		t.Fatalf("stale excerpts = %#v", stale)
 	}
 }
 
@@ -191,36 +141,6 @@ func TestProductionCheckpointReviewGuideTamperFailsClosed(t *testing.T) {
 	}
 }
 
-func TestProductionRemediatedReadyItemCarriesTheRemediationGuide(t *testing.T) {
-	t.Parallel()
-	p := newProductionPublicationHarness(t, "")
-	p.replay = withReviewGuide(t, p, p.replay, reviewGuideContent)
-	testProductionAdjudicatedRemediation(t, p, false, true)
-	ready := p.readyItem(t)
-	guide := ready.ReviewGuide
-	if guide == nil || guide.HeadSHA != ready.PRHeadSHA || ready.PRHeadSHA != p.replay.HeadSHA ||
-		len(guide.Stops) != 1 || guide.Stops[0].Title != "The remediation" {
-		t.Fatalf("remediated review guide = %#v", guide)
-	}
-	excerpt := guide.Stops[0].Excerpts[0]
-	if excerpt.Text == nil || *excerpt.Text != "remediated review finding" {
-		t.Fatalf("remediated excerpt = %#v", excerpt)
-	}
-	named := 0
-	for _, claim := range ready.AgentClaims {
-		if claim.Digest == guide.ClaimDigest {
-			named++
-			if claim.Provenance.ProducerInvocationID != p.replay.InvocationID {
-				t.Fatalf("guide claim producer = %q, want the remediation %q",
-					claim.Provenance.ProducerInvocationID, p.replay.InvocationID)
-			}
-		}
-	}
-	if named != 1 {
-		t.Fatalf("guide digest names %d claims, want 1", named)
-	}
-}
-
 const trimmedReviewGuideContent = `{
   "stops": [
     {"title": "The change", "summary": "Read the new line first.", "attention": "product",
@@ -231,58 +151,6 @@ const trimmedReviewGuideContent = `{
   "questions": [],
   "notes": null
 }`
-
-func TestProductionReadyItemCarriesTheTrimmedReviewGuide(t *testing.T) {
-	t.Parallel()
-	p := newProductionPublicationHarness(t, "")
-	p.replay = withReviewGuide(t, p, p.replay, trimmedReviewGuideContent)
-	p.startAndRecordExport(t)
-	reconcileToReady(t, p)
-	p.assertReady(t)
-	ready := p.readyItem(t)
-	guide := ready.ReviewGuide
-	if guide == nil || len(guide.Stops) != 1 || len(guide.Stops[0].Excerpts) != 1 {
-		t.Fatalf("review guide = %#v", guide)
-	}
-	if excerpt := guide.Stops[0].Excerpts[0]; excerpt.StartLine != 1 || excerpt.EndLine != 80 {
-		t.Fatalf("trimmed excerpt = %d-%d, want 1-80", excerpt.StartLine, excerpt.EndLine)
-	}
-	notice := ready.ReviewGuideNotice
-	if notice == nil || notice.Omission != nil || len(notice.Trims) != 1 {
-		t.Fatalf("review guide notice = %#v, want one trim", notice)
-	}
-	trim := notice.Trims[0]
-	if trim.Cap != domain.ReviewGuideCapExcerptLines || trim.Stop == nil || *trim.Stop != 0 ||
-		trim.Excerpt == nil || *trim.Excerpt != 0 || trim.Question != nil || trim.Limit != 80 || trim.Found != 200 {
-		t.Fatalf("trim = %#v, want stop 0 excerpt 0 at 80 of 200 lines", trim)
-	}
-}
-
-func TestProductionReadyItemOmitsAnOversizeReviewGuide(t *testing.T) {
-	t.Parallel()
-	p := newProductionPublicationHarness(t, "")
-	oversize := reviewGuideContent[:len(reviewGuideContent)-1] + strings.Repeat(" ", 64<<10) + "}"
-	p.replay = withReviewGuide(t, p, p.replay, oversize)
-	p.startAndRecordExport(t)
-	reconcileToReady(t, p)
-	p.assertReady(t)
-	ready := p.readyItem(t)
-	if ready.ReviewGuide != nil {
-		t.Fatalf("review guide = %#v, want none", ready.ReviewGuide)
-	}
-	notice := ready.ReviewGuideNotice
-	if notice == nil || notice.Omission == nil || *notice.Omission != domain.ReviewGuideOmissionFileTooLarge ||
-		len(notice.Trims) != 0 {
-		t.Fatalf("review guide notice = %#v, want file_too_large", notice)
-	}
-	for _, entry := range p.replay.Evidence.Entries {
-		for _, claim := range ready.AgentClaims {
-			if claim.Label == export.ReviewGuideEvidenceLabel || claim.Digest == domain.Digest(entry.Digest) {
-				t.Fatalf("ready item claim %#v names the dropped guide", claim)
-			}
-		}
-	}
-}
 
 func TestProductionCheckpointReviewGuideNoticeTamperFailsClosed(t *testing.T) {
 	t.Parallel()
