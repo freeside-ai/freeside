@@ -13,11 +13,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// CommitPlanFilename is both the reserved top-level workspace path and the
-// declared handoff member carrying the agent's opaque commit-plan proposal.
-// The repo walk reserves this component, its case/normalization aliases, and
-// every descendant beneath them; a near-prefix remains ordinary repository
-// content.
 const CommitPlanFilename = ".freeside-commit-plan.json"
 
 var (
@@ -25,23 +20,13 @@ var (
 	commitPlanComponent = commitPlanPathFold.String(norm.NFC.String(CommitPlanFilename))
 )
 
-// IsCommitPlanNamespacePath reports whether p's first complete component is
-// the reserved plan name under the reference checkout's case and Unicode
-// normalization folding. A near-prefix remains ordinary content.
 func IsCommitPlanNamespacePath(p string) bool {
 	component, _, _ := strings.Cut(p, "/")
 	return commitPlanPathFold.String(norm.NFC.String(component)) == commitPlanComponent
 }
 
-// DefaultMaxCommitPlanBytes keeps the opaque plan in the same intake class as
-// manifest.json. A legitimate plan is much smaller; the generous bound avoids
-// inventing a second practical limit while still bounding every later pass.
 const DefaultMaxCommitPlanBytes int64 = 64 << 20
 
-// resolveCommitPlan lifts the reserved plan as opaque bytes. It deliberately
-// performs no JSON parsing and never consults workspace git state. Absence is
-// benign, but any present irregular inode or over-cap file fails the export
-// closed before manifest.json, the handoff commit marker, is written.
 func resolveCommitPlan(fsys fs.FS, maxBytes int64, opts Options) ([]byte, error) {
 	info, err := fs.Lstat(fsys, CommitPlanFilename)
 	if err != nil {

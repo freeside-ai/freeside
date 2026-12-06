@@ -12,8 +12,6 @@ import (
 	"unicode/utf8"
 )
 
-// UTF8Policy states whether the boundary rejects invalid UTF-8 before decode.
-// The zero value is invalid so a caller cannot select a posture by omission.
 type UTF8Policy string
 
 const (
@@ -21,7 +19,6 @@ const (
 	TolerateInvalidUTF8 UTF8Policy = "tolerate_invalid"
 )
 
-// AllUTF8Policies is the single registration point for valid UTF-8 postures.
 var AllUTF8Policies = []UTF8Policy{RejectInvalidUTF8, TolerateInvalidUTF8}
 
 func (p UTF8Policy) valid() bool {
@@ -33,9 +30,6 @@ func (p UTF8Policy) valid() bool {
 	}
 }
 
-// Limit is the maximum accepted encoded size in bytes. Positive values are
-// inclusive. NoLimit is the only unbounded value; zero is invalid so every
-// call site must state its size posture explicitly.
 type Limit int64
 
 const NoLimit Limit = -1
@@ -46,21 +40,13 @@ var (
 	ErrInvalidLimit      = errors.New("strictjson: invalid byte limit")
 	ErrInvalidUTF8Policy = errors.New("strictjson: invalid UTF-8 policy")
 	ErrTrailingData      = errors.New("strictjson: trailing data after the JSON value")
-	// ErrDuplicateName marks a duplicate object member name. The returned
-	// error wraps both it and jsontext.ErrDuplicateName, so errors.Is matches
-	// either.
-	ErrDuplicateName = errors.New("strictjson: duplicate object member name")
+	ErrDuplicateName     = errors.New("strictjson: duplicate object member name")
 )
 
-// Decode decodes exactly one JSON value from data and rejects unknown object
-// fields. The UTF-8 and size postures are required positional arguments.
 func Decode(data []byte, dst any, policy UTF8Policy, max Limit) error {
 	return decodeBytes(data, dst, policy, max, false)
 }
 
-// DecodeReader buffers and decodes exactly one JSON value from r and rejects
-// unknown object fields. A bounded read consumes at most max+1 bytes so an
-// over-limit input is rejected rather than silently truncated.
 func DecodeReader(r io.Reader, dst any, policy UTF8Policy, max Limit) error {
 	if err := validateArguments(policy, max); err != nil {
 		return err
@@ -72,15 +58,10 @@ func DecodeReader(r io.Reader, dst any, policy UTF8Policy, max Limit) error {
 	return decodeBytes(data, dst, policy, NoLimit, false)
 }
 
-// DecodeAllowingUnknownFields decodes exactly one JSON value from data and
-// skips unknown object members, for formats that may add fields. A skipped
-// member is still checked for duplicate names.
 func DecodeAllowingUnknownFields(data []byte, dst any, policy UTF8Policy, max Limit) error {
 	return decodeBytes(data, dst, policy, max, true)
 }
 
-// DecodeReaderAllowingUnknownFields is DecodeAllowingUnknownFields for a
-// reader input. It exists for external response formats that may add fields.
 func DecodeReaderAllowingUnknownFields(r io.Reader, dst any, policy UTF8Policy, max Limit) error {
 	if err := validateArguments(policy, max); err != nil {
 		return err
@@ -103,12 +84,8 @@ func decodeBytes(data []byte, dst any, policy UTF8Policy, max Limit, allowUnknow
 		return ErrInvalidUTF8
 	}
 
-	// DefaultOptionsV1 must come first: it sets AllowDuplicateNames(true) and
-	// AllowInvalidUTF8(true) itself, and a later option wins.
 	options := json.JoinOptions(
 		jsonv1.DefaultOptionsV1(),
-		// v2 error reporting keeps io.ErrUnexpectedEOF on truncation and
-		// exposes jsontext.ErrDuplicateName.
 		jsonv1.ReportErrorsWithLegacySemantics(false),
 		jsontext.AllowDuplicateNames(false),
 		jsontext.AllowInvalidUTF8(policy == TolerateInvalidUTF8),
@@ -137,9 +114,6 @@ func readAll(r io.Reader, max Limit) ([]byte, error) {
 		return io.ReadAll(r)
 	}
 	if max == Limit(math.MaxInt64) {
-		// A Go byte slice cannot contain more than MaxInt64 bytes. Treat the
-		// largest valid explicit bound like an ordinary unbounded read rather
-		// than overflowing the max+1 probe below.
 		return io.ReadAll(r)
 	}
 	limited := &io.LimitedReader{R: r, N: int64(max) + 1}

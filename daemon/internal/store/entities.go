@@ -21,28 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// The statements below are deliberately spelled out per entity, as constants.
-// The store builds SQL from runtime values in two places. restore.go's generic
-// table copy quotes table names read from sqlite_master and checked by
-// safeTableName, because SQLite can't bind an identifier, and it drops guard
-// triggers by their constant names. store.go's openWritableDB and
-// openReadOnlyDB format the configured busy timeout as an integer into the
-// busy_timeout pragma the driver runs on each connection.
-// Two write shapes, chosen by the domain
-// contract: current-state aggregates (Run, Conversation, AttentionItem,
-// AttentionDelivery) upsert, keeping the extracted key columns in sync with
-// the body, incrementing entity_version, and stamping the enclosing
-// transaction's as_of_revision (§5.14); write-once records (Artifact,
-// AgentInvocation, Finding, Classification, ResolvedPolicy) go through
-// putImmutable, since the domain corrects them with new versions or
-// identities, never in place. An updating Put on a current-state aggregate
-// still guards what the domain fixes at creation: identity bindings never
-// change, and recorded history (a run's stages and attempts, a
-// conversation's messages) only appends. Each Get selects the extracted
-// columns alongside the body and cross-checks them; the synchronized
-// aggregates funnel that reconstruction through one scan function per entity
-// (see scanner), which their collection Lists reuse.
-
 const putRunSQL = `
 INSERT INTO runs (
     id, project_id, task_id, policy_digest, campaign_id, attempt_number,
@@ -115,9 +93,6 @@ func (tx *WriteTx) PutRun(ctx context.Context, run domain.Run) error {
 	return tx.recordTaskRun(ctx, run)
 }
 
-// scanRunSnapshot reconstructs one runs row (see the scanner doc for the
-// shared gate sequence). Errors are returned unwrapped; callers add the
-// entity/key context.
 func (tx *ReadTx) scanRunSnapshot(ctx context.Context, sc scanner) (domain.Run, Snapshot, error) {
 	var (
 		id           string
@@ -166,9 +141,6 @@ func (tx *ReadTx) GetRun(ctx context.Context, id domain.RunID) (domain.Run, erro
 	return snapshot.Value, err
 }
 
-// GetRunSnapshot reconstructs one run with the sync metadata read from the
-// same row. It shares scanRunSnapshot with GetRun and ListRuns so every read
-// re-runs the identical returned-object trust gate.
 func (tx *ReadTx) GetRunSnapshot(ctx context.Context, id domain.RunID) (Snapshotted[domain.Run], error) {
 	query := `SELECT id, project_id, task_id, policy_digest, campaign_id, attempt_number, attempt_reason,
                 parent_run_id, entity_version, as_of_revision, body
@@ -183,22 +155,6 @@ func (tx *ReadTx) GetRunSnapshot(ctx context.Context, id domain.RunID) (Snapshot
 	return Snapshotted[domain.Run]{Value: run, Snapshot: snapshot}, nil
 }
 
-// RunSuccessor returns the run that retried runID, if any: the earliest
-// attempt whose parent_run_id names it (attempt_number, then id; a row with
-// no attempt number sorts last). A run with a successor is finished for the
-// runs list whatever its own outcome, because the engine only retries a
-// final run and the successor now owns the work. Zero children is the
-// ordinary case and never an error.
-//
-// The extracted column only selects the candidate; the row is then
-// reconstructed through scanRunSnapshot, the same returned-object trust gate
-// every other run read runs. That gate cross-checks the canonical body
-// against every extracted column (the 0048 rule) and re-runs the production
-// lineage against the attempt row, so neither a divergent lineage column nor
-// a forged retry authority can make a parent report a successor it does not
-// have. A candidate that fails the gate fails this read closed rather than
-// silently promoting the next child, exactly as a damaged row does when the
-// run is served in its own right.
 func (tx *ReadTx) RunSuccessor(ctx context.Context, runID domain.RunID) (domain.RunID, bool, error) {
 	successor, _, err := tx.scanRunSnapshot(ctx, tx.tx.QueryRowContext(ctx,
 		`SELECT id, project_id, task_id, policy_digest, campaign_id, attempt_number, attempt_reason,
@@ -250,8 +206,6 @@ func (tx *WriteTx) PutConversation(ctx context.Context, conversation domain.Conv
 	return nil
 }
 
-// scanConversationSnapshot reconstructs one conversations row (see the
-// scanner doc for the shared gate sequence).
 func (tx *ReadTx) scanConversationSnapshot(sc scanner) (domain.Conversation, Snapshot, error) {
 	var (
 		id   string
@@ -326,10 +280,6 @@ func (tx *WriteTx) PutArtifact(ctx context.Context, artifact domain.Artifact) er
 	if err != nil {
 		return fmt.Errorf("put artifact %q: %w", artifact.ID, err)
 	}
-	// Re-derive publish_eligibility against policy before persisting: encode's
-	// Validate is policy-free, so a caller bypassing NewArtifact could otherwise
-	// persist a forged publish_eligible under an unapproved recipe (plan §5.15
-	// rule 2). Runs before the write, so an idempotent replay is gated too.
 	recipes, err := tx.storeRecipeSet(ctx)
 	if err != nil {
 		return fmt.Errorf("put artifact %q: %w", artifact.ID, err)
@@ -365,11 +315,6 @@ func (tx *ReadTx) GetArtifact(ctx context.Context, id domain.ArtifactID) (domain
 	if artifact.ID != id || artifact.Digest != domain.Digest(digest) {
 		return domain.Artifact{}, fmt.Errorf("get artifact %q: %w", id, errRowInconsistent)
 	}
-	// Reconstruction re-runs the policy gate: decode's Validate cannot check
-	// recipe approval, so a row whose publish_eligible disagrees with the
-	// current approved-recipe set (a forged row, or one written under a policy
-	// that no longer approves the recipe) fails closed rather than leaking as
-	// valid evidence.
 	recipes, err := tx.storeRecipeSet(ctx)
 	if err != nil {
 		return domain.Artifact{}, fmt.Errorf("get artifact %q: %w", id, err)
@@ -398,21 +343,10 @@ ON CONFLICT (id) DO UPDATE SET
     as_of_revision  = excluded.as_of_revision,
     body            = excluded.body`
 
-// PutAttentionItem creates an item or records its next transition. On an
-// existing item it never changes timing: the stored summary stands whatever
-// the caller passed, and PutAttentionItemTiming is the one way to change it.
 func (tx *WriteTx) PutAttentionItem(ctx context.Context, item domain.AttentionItem) error {
 	return tx.putAttentionItem(ctx, item, false, "")
 }
 
-// PutAttentionItemTiming replaces the stored item's timing summary and
-// nothing else: the derived task name and recommendation keep their stored
-// values. It raises entity_version, because sync invalidation and
-// command acceptance key on it and one entity_version must mean one body, and
-// it leaves item_version alone, so work bound to the item's exact version
-// stays bound across a delivery or an opened receipt (#1946). An unchanged
-// summary writes nothing, and a missing item is ErrNotFound. The write
-// re-persists a stored row, so it passes the same gates as any other put.
 func (tx *WriteTx) PutAttentionItemTiming(ctx context.Context, id domain.ItemID, timing domain.TimingSummary) error {
 	item, _, err := tx.GetAttentionItemSnapshot(ctx, id)
 	if err != nil {
@@ -422,22 +356,12 @@ func (tx *WriteTx) PutAttentionItemTiming(ctx context.Context, id domain.ItemID,
 	return tx.putAttentionItem(ctx, item, true, "")
 }
 
-// putAttentionItem is the one item writer. timingUpdate selects the rule an
-// existing item's changed body must pass: a transition, which advances
-// item_version and keeps the stored timing, or a timing update, which changes
-// timing alone and keeps the version.
 func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionItem, timingUpdate bool, taskRunID domain.RunID) error {
-	// Recommendation and DecisionSurface are daemon-derived fields. Normalize
-	// them before the caller boundary validation so a caller-supplied source,
-	// payload, epoch, or digest grants no authority and is overwritten below.
 	item.Recommendation = nil
 	item.DecisionSurface = domain.DecisionSurfaceRef{}
 	if _, err := encode(item); err != nil {
 		return fmt.Errorf("put attention item %q: %w", item.ID, err)
 	}
-	// Gate the embedded evidence against policy before persisting. This also
-	// authenticates the typed finding-adjudication binding used by an
-	// agent_judgment recommendation.
 	if err := tx.gateEvidence(ctx, item); err != nil {
 		return fmt.Errorf("put attention item %q: %w", item.ID, err)
 	}
@@ -460,9 +384,6 @@ func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionIt
 	if err := tx.gateAgentQuestionItem(ctx, item); err != nil {
 		return fmt.Errorf("put attention item %q agent question binding: %w", item.ID, err)
 	}
-	// No write path restores these facts from the stored body (a same-version
-	// replay can only drop them), so one check before the replay branches
-	// covers every path below.
 	if err := tx.gateReviewDiminishingItem(ctx, item); err != nil {
 		return fmt.Errorf("put attention item %q review diminishing facts: %w", item.ID, err)
 	}
@@ -470,10 +391,6 @@ func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionIt
 	if err != nil {
 		return fmt.Errorf("put attention item %q: %w", item.ID, err)
 	}
-	// old is the decoded stored item, and stays nil exactly when this write
-	// creates the item. prepareDecisionSurface re-gates the persisted surface
-	// record against it, so the read-modify-write cannot advance from a row
-	// planted on some other surface.
 	var old *domain.AttentionItem
 	if existing != nil {
 		decoded, err := decode[domain.AttentionItem](existing)
@@ -492,33 +409,17 @@ func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionIt
 		if err := tx.bindSubjectTask(ctx, item.ProjectID, &item.Subject); err != nil {
 			return err
 		}
-		// Derived fields do not create a version-advance demand. A constructor-
-		// built replay, or a caller trying to substitute either field, is compared
-		// with the stored values normalized back in.
 		item.Recommendation = decoded.Recommendation
 		item.DecisionSurface = decoded.DecisionSurface
-		// Timing moves without the version, so the version check below cannot
-		// tell a stale summary from the stored one. A transition therefore
-		// never carries timing: a copy read before a delivery landed, or a
-		// constructor-built one with none, keeps what the store holds.
 		if !timingUpdate {
 			item.Timing = decoded.Timing
 		}
-		// Read-modify-write paths created before display names existed must not
-		// erase producer-derived labels already attached to the item.
 		if item.DisplayNames == nil && decoded.DisplayNames != nil {
 			item.DisplayNames = decoded.DisplayNames
 		}
-		// A recorded conclusion is immutable (ValidateAttentionItemTransition),
-		// so a constructor-built replay of a closed item that omits it keeps the
-		// stored one instead of reading as an erasure. The restored value came
-		// through decode, which re-ran its structural gate. An open write is
-		// left alone so a stale pre-close copy still fails as stale below.
 		if item.Status != domain.StatusOpen && item.Conclusion == nil && decoded.Conclusion != nil {
 			item.Conclusion = decoded.Conclusion
 		}
-		// The task name is derived from the task, so it cannot force a
-		// new item version during a read-modify-write replay.
 		if item.DisplayNames != nil && decoded.DisplayNames != nil {
 			names := *item.DisplayNames
 			names.Task = decoded.DisplayNames.Task
@@ -553,18 +454,10 @@ func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionIt
 				item.AgentQuestion = decoded.AgentQuestion
 			}
 		}
-		// A constructor replay must also converge against a legacy row that
-		// predates card facts. Backfilling those rows is intentionally not a
-		// same-version side effect; a later real transition may add the facts.
 		if item.ItemVersion == decoded.ItemVersion {
 			if decoded.DisplayNames == nil {
 				item.DisplayNames = nil
 			}
-			// The project label is derived from the projects row, which an
-			// admission or the 0081 backfill can add after the item was
-			// stored (#1535), and a repository rename can change (#1537).
-			// Like the task name it cannot force a new version; a later real
-			// transition picks up the new label.
 			if item.DisplayNames != nil && decoded.DisplayNames != nil {
 				names := *item.DisplayNames
 				names.Project = decoded.DisplayNames.Project
@@ -605,19 +498,10 @@ func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionIt
 		if err != nil {
 			return fmt.Errorf("put attention item %q: %w", item.ID, err)
 		}
-		// A byte-identical replay (a retried command) converges without a
-		// write, so it causes no entity_version churn.
 		if string(existing) == body {
 			return tx.putAttentionItemPRReference(ctx, item)
 		}
 		old = &decoded
-		// A row persisted under an older encoding can carry this item's exact
-		// content in different bytes: a since-added optional member (e.g.
-		// commit_plan_notice, #222) renders as an explicit null the stored
-		// body predates. Re-encode the decoded row so the idempotence compare
-		// is canonical content, not raw bytes, and an unchanged replay against
-		// such a row still converges without a version-advance demand; the
-		// row itself is rewritten only by a real transition.
 		oldCanonical, err := encode(decoded)
 		if err != nil {
 			return fmt.Errorf("put attention item %q: %w", item.ID, err)
@@ -639,16 +523,10 @@ func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionIt
 			return fmt.Errorf("put attention item %q: %w", item.ID, mapTransition(err))
 		}
 	}
-	// An item created already closed has no open-to-closed transition to
-	// carry its conclusion, so creation requires one directly; only rows
-	// stored before the field existed may be closed without one.
 	if existing == nil && item.Status != domain.StatusOpen && item.Conclusion == nil {
 		return fmt.Errorf("put attention item %q status %q: %w", item.ID, item.Status, domain.ErrConclusionMissing)
 	}
 	if !timingUpdate && item.Status != domain.StatusExpired {
-		// A new proposal gets its authoritative target at BindProposalItem.
-		// Immutable subject checks precede this gate; closure cannot retarget
-		// an existing item or change the established conflict classification.
 		if taskRunID != "" {
 			err = tx.RequireRunWorkflowOpen(ctx, taskRunID)
 		} else if existing != nil || (item.Type != domain.AttentionEffectProposal && item.Type != domain.AttentionTaskProposal) {
@@ -658,9 +536,6 @@ func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionIt
 			return err
 		}
 	}
-	// A version-advancing write can restore an omitted fact from the stored
-	// body above. Authenticate that restored value only after normalization, so
-	// a tampered persisted binding cannot be carried into its successor.
 	if err := tx.gateExecutionFailureItem(ctx, item); err != nil {
 		return fmt.Errorf("put attention item %q execution failure binding: %w", item.ID, err)
 	}
@@ -676,11 +551,6 @@ func (tx *WriteTx) putAttentionItem(ctx context.Context, item domain.AttentionIt
 	if err := tx.bindSubjectTask(ctx, item.ProjectID, &item.Subject); err != nil {
 		return err
 	}
-	// A timing update persists the stored body with its new timing and
-	// nothing else. The task name and the recommendation derive from state
-	// that moves without the item (a rename, a later judgment); a transition
-	// refreshes them, and the timing update keeps the stored values restored
-	// above, because only timing may change under an unchanged item_version.
 	if !timingUpdate {
 		if err := tx.projectTaskName(ctx, &item); err != nil {
 			return err
@@ -782,14 +652,6 @@ func (tx *ReadTx) gateFindingAdjudicationItem(
 	}
 	for _, proposal := range binding.Proposals {
 		entry, ok := entries[proposal.FindingID]
-		// OfferedAlternatives and Evidence are compared here so an offered route,
-		// consequence, or evidence line introduced or rewritten only in the item
-		// payload fails closed against the digest-bound artifact (#893, #892).
-		// OfferedAlternative is a comparable struct, so sameSlice compares
-		// element-wise on route and consequence, order-sensitive, with the same
-		// nil-versus-empty parity as the other list fields. This single gate covers
-		// PutAttentionItem and every snapshot reconstruction, so restart and raw-row
-		// tampering reject too.
 		if !ok || proposal.Producer != entry.Producer ||
 			proposal.GoalRelationship != entry.GoalRelationship ||
 			!sameOptionalComparable(proposal.Compatibility, entry.Compatibility) ||
@@ -803,13 +665,6 @@ func (tx *ReadTx) gateFindingAdjudicationItem(
 			!sameSlice(proposal.OfferedAlternatives, entry.OfferedAlternatives) {
 			return domain.ErrParentKeyMismatch
 		}
-		// The finding message and location are daemon-authenticated coordinates
-		// with no artifact-entry counterpart, so they are re-gated against the
-		// immutable stored Finding rather than the adjudication artifact (#892).
-		// The message is compared through the same normalization the producer
-		// projects with, so cosmetic reflowing never reads as tampering; the
-		// location is compared by value (nil for a review-level finding). A missing
-		// finding fails closed exactly as a mismatch does.
 		finding, err := tx.GetFinding(ctx, proposal.FindingID)
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
@@ -825,11 +680,6 @@ func (tx *ReadTx) gateFindingAdjudicationItem(
 	return nil
 }
 
-// gateReviewDisputeItem authenticates the daemon-authored dispute coordinates
-// against an immutable routed or shadow review pass instead of trusting a
-// caller-supplied or decoded copy of the round, finding set, or completion
-// evidence. The finding lanes are disjoint, so one exact record match also
-// identifies which authority produced the dispute without another wire field.
 func (tx *ReadTx) gateReviewDisputeItem(
 	ctx context.Context, item domain.AttentionItem,
 ) error {
@@ -861,11 +711,6 @@ func (tx *ReadTx) gateReviewDisputeItem(
 	return domain.ErrParentKeyMismatch
 }
 
-// gateSpecRevisionItem authenticates an initial specification and re-derives
-// each typed revision projection from immutable artifacts, approval items, and
-// request_changes commands. The item body is a presentation carrier, not
-// authority to invent an approval object, diff, comment lineage, or addressal
-// binding.
 func (tx *ReadTx) gateSpecRevisionItem(ctx context.Context, item domain.AttentionItem) error {
 	if item.SpecRevision == nil {
 		if item.Type != domain.AttentionSpecApproval || !hasSpecificationClaim(item) {
@@ -876,8 +721,6 @@ func (tx *ReadTx) gateSpecRevisionItem(ctx context.Context, item domain.Attentio
 	facts := item.SpecRevision
 	itemSuffix, ok := domain.CutSpecificationApprovalPrefix(string(item.ID))
 	currentPrefix, suffixOK := strings.CutSuffix(string(item.ID), fmt.Sprintf("-%d", facts.Iteration))
-	// The last comparison refuses an ID whose implementation run is empty, the
-	// one ID where the prefix left after removing the iteration is bare.
 	if !ok || !suffixOK || item.ID == domain.SpecificationApprovalItemID("", facts.Iteration) ||
 		item.Subject.RunID == nil {
 		return domain.ErrParentKeyMismatch
@@ -945,9 +788,6 @@ func (tx *ReadTx) gateSpecRevisionItem(ctx context.Context, item domain.Attentio
 		) {
 		return domain.ErrParentKeyMismatch
 	}
-	// Bound recursive authentication before descending. Each prior revision
-	// must have exactly one fewer comment, and the public fact cap therefore
-	// limits even a forged persisted chain to MaxSpecRevisionComments frames.
 	if err := tx.gateSpecRevisionItem(ctx, priorItem); err != nil {
 		return err
 	}
@@ -1112,9 +952,6 @@ func (tx *ReadTx) gateSpecificationArtifactClaim(
 	return *matched, nil
 }
 
-// gateBlockedItem authenticates a spec-approval wait against the referenced
-// immutable item record. Current status is deliberately irrelevant: resolving
-// the approval ends the wait but does not rewrite the historical wait origin.
 func (tx *ReadTx) gateBlockedItem(ctx context.Context, item domain.AttentionItem) error {
 	if item.BlockedOn == nil {
 		return nil
@@ -1160,10 +997,6 @@ func (tx *ReadTx) gateBlockedItem(ctx context.Context, item domain.AttentionItem
 	return nil
 }
 
-// blockedWaitStart authenticates the wait origin against the approval's own
-// timestamp when present. Historical approval items predate CreatedAt, so
-// their immutable specification artifact identifies the producing invocation
-// whose accepted inbox record supplied the engine's legacy fallback instant.
 func (tx *ReadTx) blockedWaitStart(
 	ctx context.Context, approval domain.AttentionItem,
 ) (time.Time, error) {
@@ -1300,11 +1133,6 @@ func decodeBlockedWaitSpecificationTerminal(
 	return terminal, nil
 }
 
-// getAttentionItemBindingRecord authenticates one immutable item's stored
-// columns and decision surface without recursively applying its card-fact
-// gates. A forged blocked item may point at itself, so gateBlockedItem cannot
-// use GetAttentionItemRecord before it has established that the target is a
-// spec-approval item.
 func (tx *ReadTx) getAttentionItemBindingRecord(
 	ctx context.Context, id domain.ItemID,
 ) (domain.AttentionItem, error) {
@@ -1322,13 +1150,6 @@ func (tx *ReadTx) getAttentionItemBindingRecord(
 	return item, nil
 }
 
-// gateExecutionFailureItem authenticates an execution_failure item's copied
-// terminal coordinates against the invocation's terminal authority: the
-// outcome record, including its cause, for execution-failure facts, and the
-// export record for interpretation-failure facts, whose cause the engine
-// assigns after reading that export. Either way it then binds the item to
-// the immutable admission and maps the admitted run stage to the card's
-// stable StageName vocabulary.
 func (tx *ReadTx) gateExecutionFailureItem(ctx context.Context, item domain.AttentionItem) error {
 	if facts := item.ExecutionFailure; facts != nil {
 		outcome, err := tx.GetExecutionOutcomeRecord(ctx, facts.InvocationID)
@@ -1363,10 +1184,6 @@ func (tx *ReadTx) gateExecutionFailureItem(ctx context.Context, item domain.Atte
 	return nil
 }
 
-// gateExportRejectionFacts re-derives an item's export rejection facts from
-// the invocation's rejection record. The record is written best-effort, so an
-// item without the facts passes; an item with them needs the record and its
-// exact projection.
 func (tx *ReadTx) gateExportRejectionFacts(ctx context.Context, facts *domain.ExecutionFailureFacts) error {
 	if facts.ExportRejection == nil {
 		return nil
@@ -1384,9 +1201,6 @@ func (tx *ReadTx) gateExportRejectionFacts(ctx context.Context, facts *domain.Ex
 	return nil
 }
 
-// gateAdmittedStage binds a card fact's invocation to the item's run subject
-// and project through the immutable admission, and checks that the admitted
-// stage maps to the fact's stage.
 func (tx *ReadTx) gateAdmittedStage(
 	ctx context.Context, item domain.AttentionItem, invocationID domain.InvocationID, factStage domain.StageName,
 ) error {
@@ -1454,10 +1268,6 @@ func (tx *ReadTx) GetAttentionItem(ctx context.Context, id domain.ItemID) (domai
 	return item, err
 }
 
-// GetAttentionItemSnapshot returns the item together with its persisted sync
-// metadata, for the command-acceptance boundary (#91): the binding fields
-// inside the body cannot distinguish a stale expected_entity_version when the
-// domain content matches, so acceptance needs the store's own version counter.
 func (tx *ReadTx) GetAttentionItemSnapshot(ctx context.Context, id domain.ItemID) (domain.AttentionItem, Snapshot, error) {
 	item, snap, err := tx.scanAttentionItemSnapshot(ctx, tx.tx.QueryRowContext(ctx,
 		`SELECT id, project_id, conversation_id, item_type, status, health_posture, subject_run_id, subject_task_id, readiness_summary, readiness_detail, yield_history, entity_version, as_of_revision, body FROM attention_items WHERE id = ?`, id))
@@ -1467,10 +1277,6 @@ func (tx *ReadTx) GetAttentionItemSnapshot(ctx context.Context, id domain.ItemID
 	return item, snap, nil
 }
 
-// GetAttentionItemRecord authenticates immutable item history without
-// re-applying mutable current recipe approval. It is for terminal workflow
-// recovery only: any path that presents an item's evidence as currently
-// trusted must use GetAttentionItem or GetAttentionItemSnapshot.
 func (tx *ReadTx) GetAttentionItemRecord(
 	ctx context.Context,
 	id domain.ItemID,
@@ -1486,14 +1292,6 @@ func (tx *ReadTx) GetAttentionItemRecord(
 	return item, nil
 }
 
-// scanAttentionItemHistory is the record tier's reconstruction: the row
-// cross-check plus the decision-surface re-gate, and none of the mutable
-// current-policy gates the tier exists to see past. The surface record
-// belongs here as well as in the snapshot path (issue #942) because it is
-// daemon-owned identity that advances only with the item's structural fields
-// or presented set: a missing or disagreeing surface row is row corruption
-// every reconstruction must refuse, not a later policy change a
-// terminal-recovery read is entitled to ignore.
 func (tx *ReadTx) scanAttentionItemHistory(ctx context.Context, sc scanner) (domain.AttentionItem, Snapshot, error) {
 	item, snap, err := scanAttentionItemRecord(sc)
 	if err != nil {
@@ -1529,11 +1327,6 @@ func (tx *ReadTx) scanAttentionItemHistory(ctx context.Context, sc scanner) (dom
 	return item, snap, nil
 }
 
-// scanAttentionItemSnapshot reconstructs one attention_items row (see the
-// scanner doc for the shared gate sequence), including the evidence policy
-// re-gate. It repeats the surface gate last rather than reusing
-// scanAttentionItemHistory so a row tampered to reach a typed binding gate
-// still reports that gate's own error, which is the more specific diagnosis.
 func (tx *ReadTx) scanAttentionItemSnapshot(ctx context.Context, sc scanner) (domain.AttentionItem, Snapshot, error) {
 	columns, err := scanAttentionItemColumns(sc)
 	if err != nil {
@@ -1542,8 +1335,6 @@ func (tx *ReadTx) scanAttentionItemSnapshot(ctx context.Context, sc scanner) (do
 	return tx.reconstructAttentionItemSnapshot(ctx, columns)
 }
 
-// reconstructAttentionItemSnapshot is scanAttentionItemSnapshot after the
-// column scan: the row cross-check, then every snapshot-tier gate.
 func (tx *ReadTx) reconstructAttentionItemSnapshot(ctx context.Context, columns attentionItemColumns) (domain.AttentionItem, Snapshot, error) {
 	item, snap, err := columns.reconstruct()
 	if err != nil {
@@ -1552,9 +1343,6 @@ func (tx *ReadTx) reconstructAttentionItemSnapshot(ctx context.Context, columns 
 	if err := tx.gateReviewDisputeRows(ctx, item); err != nil {
 		return domain.AttentionItem{}, Snapshot{}, err
 	}
-	// Reconstruction re-runs the evidence gate: decode's Validate cannot check
-	// recipe approval, so an item carrying evidence under a now-unapproved (or
-	// forged) recipe fails closed rather than reconstructing as valid.
 	if err := tx.gateSubjectTask(ctx, item.ProjectID, item.Subject); err != nil {
 		return domain.AttentionItem{}, Snapshot{}, err
 	}
@@ -1603,8 +1391,6 @@ func scanAttentionItemRecord(sc scanner) (domain.AttentionItem, Snapshot, error)
 	return columns.reconstruct()
 }
 
-// attentionItemColumns is one attention_items row as scanned, before
-// reconstruct checks the extracted columns against the canonical body.
 type attentionItemColumns struct {
 	id             string
 	projectID      string
@@ -1629,8 +1415,6 @@ func scanAttentionItemColumns(sc scanner) (attentionItemColumns, error) {
 	return c, err
 }
 
-// reconstruct decodes the body and cross-checks every extracted column
-// against it.
 func (c attentionItemColumns) reconstruct() (domain.AttentionItem, Snapshot, error) {
 	id, projectID, conversationID, itemType, status := c.id, c.projectID, c.conversationID, c.itemType, c.status
 	healthPosture, subjectRunID, subjectTaskID := c.healthPosture, c.subjectRunID, c.subjectTaskID
@@ -1639,11 +1423,6 @@ func (c attentionItemColumns) reconstruct() (domain.AttentionItem, Snapshot, err
 	if err != nil {
 		return domain.AttentionItem{}, Snapshot{}, err
 	}
-	// item_type and status are the admission gate's lookup keys (issue #321),
-	// while health_posture independently binds the safety decision the gate
-	// acts on (issue #625), and subject_run_id binds run-scoped selection
-	// (issue #824). A column diverging from the canonical body is a forged or
-	// corrupt row, not repairable skew.
 	consistent := item.ID == domain.ItemID(id) && item.ProjectID == domain.ProjectID(projectID) &&
 		item.Type == domain.AttentionType(itemType) && item.Status == domain.ItemStatus(status)
 	if conversationID.Valid {
@@ -1679,8 +1458,6 @@ func (c attentionItemColumns) reconstruct() (domain.AttentionItem, Snapshot, err
 		consistent = consistent && item.Readiness == nil
 	}
 	if detailBody.Valid {
-		// The detail carries slices, so compare the canonical encodings of the
-		// column and the body's copy, as the yield history does below.
 		detail, err := decode[domain.ReadinessDetail]([]byte(detailBody.String))
 		if err != nil {
 			return domain.AttentionItem{}, Snapshot{}, err
@@ -1720,9 +1497,6 @@ func (c attentionItemColumns) reconstruct() (domain.AttentionItem, Snapshot, err
 	} else {
 		consistent = consistent && item.YieldHistory == nil
 	}
-	// The metadata is store-stamped, so anything outside the values the Puts
-	// can produce (versions start at 1, revisions are client-visible and
-	// positive) is a forged or corrupt row, refused like a diverging column.
 	consistent = consistent && snap.EntityVersion >= 1 && snap.AsOfRevision >= 1
 	if !consistent {
 		return domain.AttentionItem{}, Snapshot{}, errRowInconsistent
@@ -1730,11 +1504,6 @@ func (c attentionItemColumns) reconstruct() (domain.AttentionItem, Snapshot, err
 	return item, snap, nil
 }
 
-// gateEvidence re-runs the approved-recipe evidence gate over an item's
-// snapshot at the persistence/reconstruction boundary, using the effective
-// set of the item's repository. It is the store's enforcement of the
-// recipe-approval half of the evidence rule that AttentionItem.Validate cannot
-// check (it holds no policy).
 func (tx *ReadTx) gateEvidence(ctx context.Context, item domain.AttentionItem) error {
 	if len(item.EvidenceSnapshot) == 0 {
 		return nil
@@ -1745,8 +1514,6 @@ func (tx *ReadTx) gateEvidence(ctx context.Context, item domain.AttentionItem) e
 	}
 	for _, a := range item.EvidenceSnapshot {
 		if err := domain.EligibleForEvidenceSnapshot(a, recipes); err != nil {
-			// Name the recipe so an operator can tell which digest a read
-			// with no daemon must approve (-approved-recipe).
 			if recipe := a.Provenance.VerificationRecipeDigest; recipe != nil && errors.Is(err, domain.ErrUnapprovedRecipe) {
 				return fmt.Errorf("%w: recipe %s", err, *recipe)
 			}
@@ -1759,12 +1526,6 @@ func (tx *ReadTx) gateEvidence(ctx context.Context, item domain.AttentionItem) e
 	return nil
 }
 
-// itemRecipeSet returns the effective recipe set of the item's repository:
-// the recipe base (the operator's set and every stored project's recipe)
-// plus that repository's adopted digests, so evidence under a digest
-// adopted for another repository is refused here. With no adoption in the
-// store it is the recipe base. An item whose project has no authority row
-// gains no adoption.
 func (tx *ReadTx) itemRecipeSet(ctx context.Context, item domain.AttentionItem) (map[domain.Digest]bool, error) {
 	adoptions, err := tx.imagePolicyAdoptions(ctx)
 	if err != nil {
@@ -1783,16 +1544,6 @@ func (tx *ReadTx) itemRecipeSet(ctx context.Context, item domain.AttentionItem) 
 	return tx.EffectiveApprovedRecipes(ctx, project.RepositoryID)
 }
 
-// gateItemPRReference re-anchors an item's client-visible pull request
-// coordinates to the immutable store-owned reference. Production ready items
-// additionally re-run the deeper first-party publication binding gate. The
-// mutable synchronized body is data, never authority to retarget an operator
-// action.
-//
-// A ready item always has an anchor. A publish_blocked item has one exactly
-// when it carries a reference: a hold that predates its run's publication has
-// neither, and a body that gained, lost, or changed a reference without the
-// anchor agreeing fails closed.
 func (tx *ReadTx) gateItemPRReference(ctx context.Context, item domain.AttentionItem) error {
 	if item.Type != domain.AttentionReadyForFinalReview && item.Type != domain.AttentionPublishBlocked {
 		return nil
@@ -1826,10 +1577,6 @@ func (tx *ReadTx) gateItemPRReference(ctx context.Context, item domain.Attention
 	return nil
 }
 
-// gateHeldItemPRBinding re-runs the held binding's gate when the item has
-// one. That gate compares the binding to the item and its anchor, so a
-// binding that reads at all names the item's pull request. The read reports
-// ErrNotFound only when the item has no binding row.
 func (tx *ReadTx) gateHeldItemPRBinding(ctx context.Context, itemID domain.ItemID) error {
 	if _, err := tx.GetHeldItemPRBinding(ctx, itemID); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
@@ -1861,8 +1608,6 @@ func (tx *WriteTx) PutAttentionDelivery(ctx context.Context, delivery domain.Att
 		return wrap(err)
 	}
 	if existing != nil {
-		// A byte-identical replay (a retried poll or outbox redelivery)
-		// converges without a write.
 		if string(existing) == body {
 			return nil
 		}
@@ -1882,8 +1627,6 @@ func (tx *WriteTx) PutAttentionDelivery(ctx context.Context, delivery domain.Att
 	return nil
 }
 
-// scanAttentionDeliverySnapshot reconstructs one attention_deliveries row
-// (see the scanner doc for the shared gate sequence).
 func (tx *ReadTx) scanAttentionDeliverySnapshot(sc scanner) (domain.AttentionDelivery, Snapshot, error) {
 	var (
 		itemID   string
@@ -1923,10 +1666,6 @@ INSERT INTO findings (id, run_id, entity_version, as_of_revision, body)
 VALUES (?, ?, 1, ?, ?)
 ON CONFLICT (id) DO NOTHING`
 
-// PutFinding persists a finding from a Freeside-invoked review. It refuses
-// an external finding, so PutExternalFinding is that record's only write
-// door and every caller of this one, the review-record and shadow-record
-// writes included, inherits the plan §5.19 quarantine.
 func (tx *WriteTx) PutFinding(ctx context.Context, finding domain.Finding) error {
 	if finding.External != nil {
 		return fmt.Errorf("put finding %q: %w", finding.ID, domain.ErrExternalFindingQuarantined)
@@ -2009,18 +1748,10 @@ VALUES (?, ?, 1, ?, ?)
 ON CONFLICT (run_id) DO NOTHING`
 
 func (tx *WriteTx) PutResolvedPolicy(ctx context.Context, policy domain.ResolvedPolicy) error {
-	// encode calls policy.Validate, which recomputes the digest from the keys
-	// and rejects a forged one, so body carries an authenticated content digest
-	// (domain.ResolvedPolicy.ComputeDigest), not a caller label.
 	body, err := encode(policy)
 	if err != nil {
 		return fmt.Errorf("put resolved policy %q: %w", policy.RunID, err)
 	}
-	// The run binds its resolved policy by digest (§5.3): a policy whose digest
-	// disagrees with its run's policy_digest column is rejected. Because the
-	// digest above is now authenticated, this transitively binds the run's
-	// policy_digest to the verified content digest in this same transaction. A
-	// missing run falls through to the foreign-key failure on insert.
 	var runPolicyDigest string
 	err = tx.tx.QueryRowContext(ctx,
 		`SELECT policy_digest FROM runs WHERE id = ?`, policy.RunID).Scan(&runPolicyDigest)
@@ -2129,30 +1860,6 @@ func decodeStoredCommand(
 		domain.Digest(contentaddr.Format(sum[:])), nil
 }
 
-// PutCommand records one accepted client decision as a write-once, immutable
-// row keyed by command_id (§5.14 ClientCommand; §5.9 effectively-once). Three
-// checks, in this order:
-//
-//  1. Idempotency. A command_id already on record returns its original result
-//     regardless of the item's current state, so a lost-response retry converges
-//     rather than being re-judged as stale (§5.14 test 4). A different body under
-//     that id is a conflict.
-//  2. Openness. A genuinely new command commits only against an item whose
-//     status is still open (issue #55). This runs before the binding check
-//     because a closed item is the more fundamental rejection: a stale error
-//     invites a rebind-and-retry that can never succeed once the lifecycle has
-//     concluded. Version advance alone does not imply closure (and closure at
-//     the current version defeats the binding check), so status is gated
-//     explicitly.
-//  3. Binding authority. For a genuinely new command, its pinned bindings (the
-//     accepted item version, PR head, and rendered digest set) must still
-//     describe the live item, or the submission is stale and the caller gets the
-//     current item as the canonical replacement (§5.14 test 2). This closes the
-//     stale-approval class (plan §3.1) at the persistence boundary: an approval
-//     cannot commit against inputs that changed after it was prepared.
-//
-// It is client-visible, so it must run inside Write (which bumps revision and
-// stamps as_of_revision, the row's recorded committed result).
 func (tx *WriteTx) PutCommand(ctx context.Context, command domain.Command) error {
 	if err := tx.rejectStopCommandID(ctx, command.CommandID); err != nil {
 		return err
@@ -2182,17 +1889,12 @@ func (tx *WriteTx) PutCommand(ctx context.Context, command domain.Command) error
 		}
 		return fmt.Errorf("put command %q: %w", command.CommandID, ErrImmutableConflict)
 	}
-	// The command_id is unique across command kinds: a task-submission command
-	// already recorded under this id makes this decision an immutable conflict.
 	if conflict, err := tx.existingBody(ctx,
 		`SELECT body FROM task_submission_commands WHERE command_id = ?`, command.CommandID); err != nil {
 		return fmt.Errorf("put command %q: %w", command.CommandID, err)
 	} else if conflict != nil {
 		return fmt.Errorf("put command %q: %w", command.CommandID, ErrImmutableConflict)
 	}
-	// GetAttentionItem returns a wrapped ErrNotFound when the bound item does not
-	// exist (a command can only decide an item that is present), and re-runs the
-	// evidence gate so the item compared against is itself well-formed.
 	item, err := tx.GetAttentionItem(ctx, command.ItemID)
 	if err != nil {
 		return fmt.Errorf("put command %q: %w", command.CommandID, err)
@@ -2208,10 +1910,6 @@ func (tx *WriteTx) PutCommand(ctx context.Context, command domain.Command) error
 		return fmt.Errorf("put command %q: %w", command.CommandID,
 			&StaleCommandError{CommandID: command.CommandID, Replacement: item})
 	}
-	// The command binds the live item; its action must also be one the item
-	// offered. A stale item is handled above (the client re-decides against the
-	// replacement's offered set), so reaching here means the action was checked
-	// against the exact version the decision was rendered from.
 	if !item.Offers(command.Action) {
 		return fmt.Errorf("put command %q: action %q not offered by item %q: %w",
 			command.CommandID, command.Action, command.ItemID, ErrActionNotOffered)
@@ -2253,12 +1951,6 @@ func (tx *ReadTx) GetCommand(ctx context.Context, commandID string) (domain.Comm
 	return command, err
 }
 
-// GetCommandSnapshot returns the command together with its persisted sync
-// metadata. The row is write-once, so its AsOfRevision is the command's
-// original committed result: the revision an idempotent retry must return
-// unchanged (§5.14 test 4). Inside the accepting Write itself the row already
-// carries the revision that transaction will commit as, so the fresh-accept
-// and retry paths read the result the same way.
 func (tx *ReadTx) GetCommandSnapshot(ctx context.Context, commandID string) (domain.Command, Snapshot, error) {
 	command, _, snap, err := tx.getStoredCommandSnapshot(ctx, commandID)
 	return command, snap, err
@@ -2289,13 +1981,6 @@ func (tx *ReadTx) getStoredCommandSnapshot(
 	if err != nil {
 		return domain.Command{}, nil, Snapshot{}, fmt.Errorf("get command %q: %w", commandID, err)
 	}
-	// Every binding the store extracts into a column is cross-checked against the
-	// body: a forged row whose JSON disagrees with its authoritative columns (the
-	// bound version, head, action, device, or item) fails loudly instead of
-	// returning a decision record the columns do not back. The metadata is held
-	// to what PutCommand can produce: the row is written once at entity_version 1
-	// and never updated, and its revision is client-visible, so anything else is
-	// a forged or corrupt result.
 	if command.CommandID != commandID ||
 		command.ItemID != domain.ItemID(itemID) ||
 		command.ItemVersion != itemVersion ||
@@ -2329,8 +2014,6 @@ func (tx *WriteTx) PutDevice(ctx context.Context, device domain.Device) error {
 		return fmt.Errorf("put device %q: %w", device.ID, err)
 	}
 	if existing != nil {
-		// A byte-identical replay (a retried revocation) converges without a
-		// write, so it causes no entity_version churn.
 		if string(existing) == body {
 			return nil
 		}
@@ -2354,10 +2037,6 @@ func (tx *ReadTx) GetDevice(ctx context.Context, id domain.DeviceID) (domain.Dev
 	return device, err
 }
 
-// GetDeviceSnapshot returns the device together with its persisted sync
-// metadata (#106): the pairing and revocation responses render the device as
-// a DeviceSnapshot, and deriving entity_version/as_of_revision outside the
-// store would duplicate its private revision-stamping invariant.
 func (tx *ReadTx) GetDeviceSnapshot(ctx context.Context, id domain.DeviceID) (domain.Device, Snapshot, error) {
 	device, snap, err := tx.scanDeviceSnapshot(tx.tx.QueryRowContext(ctx,
 		`SELECT id, status, entity_version, as_of_revision, body FROM devices WHERE id = ?`, id))
@@ -2371,9 +2050,6 @@ const listDevicesSQL = `
 SELECT id, status, entity_version, as_of_revision, body
 FROM devices ORDER BY id`
 
-// ListDevices enumerates every paired device, active or revoked (List
-// semantics in list.go). The rows carry no credential material: that lives in
-// device_credentials, which this read never touches.
 func (tx *ReadTx) ListDevices(ctx context.Context) ([]Snapshotted[domain.Device], error) {
 	devices, err := listSnapshotted(ctx, tx, listDevicesSQL, (*ReadTx).scanDeviceSnapshot)
 	if err != nil {
@@ -2382,8 +2058,6 @@ func (tx *ReadTx) ListDevices(ctx context.Context) ([]Snapshotted[domain.Device]
 	return devices, nil
 }
 
-// scanDeviceSnapshot reconstructs one devices row for both the single Get and
-// the list, so the two apply the same gates.
 func (tx *ReadTx) scanDeviceSnapshot(sc scanner) (domain.Device, Snapshot, error) {
 	var (
 		id, status string
@@ -2397,9 +2071,6 @@ func (tx *ReadTx) scanDeviceSnapshot(sc scanner) (domain.Device, Snapshot, error
 	if err != nil {
 		return domain.Device{}, Snapshot{}, err
 	}
-	// Devices are mutable (revocation bumps entity_version), so the metadata
-	// is held to the mutable-entity range PutDevice can produce: versions
-	// start at 1, revisions are client-visible and positive.
 	if device.ID != domain.DeviceID(id) || device.Status != domain.DeviceStatus(status) ||
 		snap.EntityVersion < 1 || snap.AsOfRevision < 1 {
 		return domain.Device{}, Snapshot{}, errRowInconsistent

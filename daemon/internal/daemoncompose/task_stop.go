@@ -10,24 +10,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// stageStopDriver is what a task Stop needs of the production stage driver.
 type stageStopDriver interface {
 	CancelAndConfirm(context.Context, domain.InvocationID) error
 	ProveNeverLaunched(context.Context, domain.InvocationID) error
 }
 
-// stopStageAttempt stops one recorded attempt and decides which proof stands
-// in for its terminal result when the driver holds no intent for it. Its nil
-// error with no reason confirms a task Stop's child, so it is a Tier A gate.
-//
-// Any answer but exec.ErrUnknownInvocation is the driver's own and is returned
-// unchanged, so an invocation that launched always needs the runtime's proof.
-// For an unknown one, the admission the store recorded names the class it
-// would have run under. It is read without re-applying current admission
-// policy, which a Stop must not depend on. Only the warded class has a
-// never-launched proof, and it is matched positively: every other class, and
-// an attempt with no admission, gets a reason, which settles the Stop instead
-// of confirming or retrying it. A failed read is an error, never a reason.
 func stopStageAttempt(
 	ctx context.Context, st *store.Store, driver stageStopDriver, id domain.InvocationID,
 ) (reason string, err error) {
@@ -49,8 +36,6 @@ func stopStageAttempt(
 	return proveUnlaunchedAttempt(ctx, driver, id, domain.RunnerBackendClass(admission.Backend))
 }
 
-// proveUnlaunchedAttempt is stopStageAttempt's decision by class. The switch
-// omits default, so a new class has to decide its proof here.
 func proveUnlaunchedAttempt(
 	ctx context.Context, driver stageStopDriver, id domain.InvocationID, class domain.RunnerBackendClass,
 ) (reason string, err error) {

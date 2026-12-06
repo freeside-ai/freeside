@@ -12,19 +12,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ErrHandoffJournalClosed is returned when an amendment or terminal close
-// targets a record that already has an outcome. A closed record is immutable:
-// one run has one durable lifecycle, ever.
 var ErrHandoffJournalClosed = errors.New("handoff journal record is closed")
 
-// ErrHandoffJournalProofConflict is returned when a proof amendment tries to
-// replace a different value already committed for the run. Exact retries
-// converge, but an earned proof is never rewritable.
 var ErrHandoffJournalProofConflict = errors.New("handoff journal proof is already recorded differently")
 
-// HandoffJournalOutcome is the store-owned persistence vocabulary. The ward
-// adapter maps it one-for-one to ward.HandoffJournalOutcome without making the
-// store import the runner boundary.
 type HandoffJournalOutcome string
 
 const (
@@ -34,7 +25,6 @@ const (
 	HandoffLoss      HandoffJournalOutcome = "loss"
 )
 
-// AllHandoffJournalOutcomes lists every valid HandoffJournalOutcome.
 var AllHandoffJournalOutcomes = []HandoffJournalOutcome{
 	HandoffCompleted, HandoffCanceled, HandoffFailed, HandoffLoss,
 }
@@ -48,8 +38,6 @@ func (o HandoffJournalOutcome) valid() bool {
 	}
 }
 
-// HandoffJournalLease is the persisted reference to the exact mutation
-// window the journal and lease transaction opened.
 type HandoffJournalLease struct {
 	AuthIdentityID domain.AuthIdentityID `json:"auth_identity_id"`
 	Holder         domain.InvocationID   `json:"holder"`
@@ -71,9 +59,6 @@ func (l HandoffJournalLease) validate() error {
 	return nil
 }
 
-// HandoffJournalReadHold is the persisted reference to the exact shared read
-// window the journal and read-hold transaction opened. A record carries it
-// or a HandoffJournalLease, never both.
 type HandoffJournalReadHold struct {
 	AuthIdentityID domain.AuthIdentityID `json:"auth_identity_id"`
 	Holder         domain.InvocationID   `json:"holder"`
@@ -91,8 +76,6 @@ func (h HandoffJournalReadHold) validate() error {
 	return nil
 }
 
-// HandoffJournalState is the persistence projection of ward's prepared
-// lifecycle-scoped provider state.
 type HandoffJournalState struct {
 	ConfigRootFingerprint     string `json:"config_root_fingerprint"`
 	ContinuityFingerprint     string `json:"continuity_fingerprint"`
@@ -129,12 +112,8 @@ func (s HandoffJournalState) validate() error {
 	return nil
 }
 
-// Validate makes the extracted state binding eligible for the store's
-// canonical encoder.
 func (s HandoffJournalState) Validate() error { return s.validate() }
 
-// HandoffJournalInstructions is the persistence projection of ward's
-// explicit trusted instruction-bundle proof.
 type HandoffJournalInstructions struct {
 	CompositionVersion       string `json:"composition_version"`
 	HostDigest               string `json:"host_digest"`
@@ -150,14 +129,8 @@ func (i HandoffJournalInstructions) validate() error {
 	return nil
 }
 
-// Validate makes the extracted instruction binding eligible for the store's
-// canonical encoder.
 func (i HandoffJournalInstructions) Validate() error { return i.validate() }
 
-// HandoffJournalRecord is the store persistence shape mapped by the production
-// ward adapter. It is daemon-internal bookkeeping, not a synchronized domain
-// entity. Every extracted column is cross-checked against the validated body
-// when reconstructed.
 type HandoffJournalRecord struct {
 	RunID                      string                      `json:"run_id"`
 	OwnershipToken             string                      `json:"ownership_token"`
@@ -179,9 +152,6 @@ type HandoffJournalRecord struct {
 	OpenedAt                   time.Time                   `json:"opened_at"`
 }
 
-// Validate re-runs the store-owned state and shape gates. Ward applies its
-// stricter run/token/digest grammar again after the adapter reconstructs this
-// value.
 func (r HandoffJournalRecord) Validate() error {
 	if r.FailureEvidenceDigest != "" || r.FailureEvidenceUnavailable {
 		if r.WriterFailureStatus == nil || (r.FailureEvidenceDigest != "" &&
@@ -254,8 +224,6 @@ func (r HandoffJournalRecord) Validate() error {
 	return nil
 }
 
-// hasCredentialWindow reports whether the record opened an auth-store window,
-// exclusive or shared, whose credential bytes ward must observe.
 func (r HandoffJournalRecord) hasCredentialWindow() bool {
 	return r.Lease != nil || r.ReadHold != nil
 }
@@ -295,8 +263,6 @@ SET ownership_token = ?, spec_digest = ?, observed_base_sha = ?,
 WHERE run_id = ? AND outcome IS NULL`
 )
 
-// BeginHandoffJournal durably opens one record. A run id is single-use:
-// reopening either an open or closed record fails.
 func (tx *InternalTx) BeginHandoffJournal(ctx context.Context, rec HandoffJournalRecord) error {
 	if rec.hasCredentialWindow() {
 		return errors.New("begin handoff journal: leased records require BeginLeasedHandoffJournal or BeginReadHeldHandoffJournal")
@@ -350,9 +316,6 @@ func (tx *InternalTx) insertHandoffJournal(ctx context.Context, rec HandoffJourn
 	return nil
 }
 
-// BeginLeasedHandoffJournal acquires the identity's mutation lease and opens
-// its journal record in this one SQLite transaction. A crash can therefore
-// observe neither state or both, never a live lease with no recovery record.
 func (tx *InternalTx) BeginLeasedHandoffJournal(
 	ctx context.Context,
 	rec HandoffJournalRecord,
@@ -370,11 +333,6 @@ func (tx *InternalTx) BeginLeasedHandoffJournal(
 	if err != nil {
 		return domain.AuthStoreMutationLease{}, err
 	}
-	// Same-holder acquisition converges on an existing live window. That is
-	// useful to idempotent lease callers, but a new run must not attach the
-	// old window to a fresh ownership token: recovery could then release the
-	// prior run's lease after auditing only the new run's runtime objects.
-	// A window opened by this call has exactly the requested bounds.
 	if !lease.AcquiredAt.Equal(now) || !lease.ExpiresAt.Equal(expiresAt) {
 		return domain.AuthStoreMutationLease{}, errors.New(
 			"begin leased handoff journal: acquisition converged on an existing lease window",
@@ -393,11 +351,6 @@ func (tx *InternalTx) BeginLeasedHandoffJournal(
 	return lease, nil
 }
 
-// BeginReadHeldHandoffJournal takes a shared read hold on the identity's auth
-// store and opens the journal record in this one SQLite transaction, as
-// BeginLeasedHandoffJournal does for the exclusive lease. A read hold never
-// converges on an existing window, so the recorded window is always the one
-// this call opened.
 func (tx *InternalTx) BeginReadHeldHandoffJournal(
 	ctx context.Context,
 	rec HandoffJournalRecord,
@@ -427,7 +380,6 @@ func (tx *InternalTx) BeginReadHeldHandoffJournal(
 	return hold, nil
 }
 
-// GetHandoffJournal reconstructs and cross-checks one journal record.
 func (tx *ReadTx) GetHandoffJournal(ctx context.Context, runID string) (HandoffJournalRecord, error) {
 	var (
 		ownership, specDigest, observedBase, credentialPre string
@@ -477,14 +429,12 @@ func (tx *ReadTx) GetHandoffJournal(ctx context.Context, runID string) (HandoffJ
 	return rec, nil
 }
 
-// MarkHandoffSeedObserved commits the pre-writer base proof.
 func (tx *InternalTx) MarkHandoffSeedObserved(ctx context.Context, runID, observedBaseSHA string) error {
 	return tx.amendHandoffJournal(ctx, runID, func(rec *HandoffJournalRecord) error {
 		return setJournalString(&rec.ObservedBaseSHA, observedBaseSHA)
 	})
 }
 
-// MarkHandoffCredentialObserved commits the pre-writer credential digest.
 func (tx *InternalTx) MarkHandoffCredentialObserved(ctx context.Context, runID, preDigest string) error {
 	return tx.amendHandoffJournal(ctx, runID, func(rec *HandoffJournalRecord) error {
 		if !rec.hasCredentialWindow() {
@@ -494,8 +444,6 @@ func (tx *InternalTx) MarkHandoffCredentialObserved(ctx context.Context, runID, 
 	})
 }
 
-// MarkHandoffStatePrepared commits the clean state-volume identities and
-// manifests before the writer can be created.
 func (tx *InternalTx) MarkHandoffStatePrepared(
 	ctx context.Context,
 	runID string,
@@ -518,8 +466,6 @@ func (tx *InternalTx) MarkHandoffStatePrepared(
 	})
 }
 
-// MarkHandoffInstructionsPrepared commits the explicit instruction sources
-// and result digest before the writer can be created.
 func (tx *InternalTx) MarkHandoffInstructionsPrepared(
 	ctx context.Context,
 	runID string,
@@ -542,7 +488,6 @@ func (tx *InternalTx) MarkHandoffInstructionsPrepared(
 	})
 }
 
-// MarkHandoffWriterComplete commits the process-local writer-complete proof.
 func (tx *InternalTx) MarkHandoffWriterComplete(ctx context.Context, runID string) error {
 	return tx.amendHandoffJournal(ctx, runID, func(rec *HandoffJournalRecord) error {
 		if rec.CancellationRequested || rec.WriterFailureStatus != nil {
@@ -553,9 +498,6 @@ func (tx *InternalTx) MarkHandoffWriterComplete(ctx context.Context, runID strin
 	})
 }
 
-// MarkHandoffCancellationRequested commits daemon cancellation intent before
-// ward issues any stop. Exact retries converge and the durable bit outranks a
-// launcher marker produced by the resulting signal.
 func (tx *InternalTx) MarkHandoffCancellationRequested(
 	ctx context.Context, runID string,
 ) error {
@@ -565,10 +507,6 @@ func (tx *InternalTx) MarkHandoffCancellationRequested(
 	})
 }
 
-// MarkHandoffWriterMemoryLimitKill commits that the stopped writer's boot
-// log named a kill at its container's memory limit. Ward amends it before
-// deleting the container, because the log goes with the delete; the bit
-// only names a failure the status amendment later records. Retries converge.
 func (tx *InternalTx) MarkHandoffWriterMemoryLimitKill(ctx context.Context, runID string) error {
 	return tx.amendHandoffJournal(ctx, runID, func(rec *HandoffJournalRecord) error {
 		rec.WriterMemoryLimitKill = true
@@ -576,7 +514,6 @@ func (tx *InternalTx) MarkHandoffWriterMemoryLimitKill(ctx context.Context, runI
 	})
 }
 
-// MarkHandoffWriterFailed commits the authenticated nonzero launcher status.
 func (tx *InternalTx) MarkHandoffWriterFailed(
 	ctx context.Context, runID string, status int,
 ) error {
@@ -599,7 +536,6 @@ func (tx *InternalTx) MarkHandoffWriterFailed(
 	})
 }
 
-// MarkHandoffFailureEvidence records one immutable diagnostic disposition.
 func (tx *InternalTx) MarkHandoffFailureEvidence(ctx context.Context, runID, digest string, unavailable bool) error {
 	return tx.amendHandoffJournal(ctx, runID, func(rec *HandoffJournalRecord) error {
 		if rec.WriterFailureStatus == nil || (digest == "") == !unavailable {
@@ -616,22 +552,16 @@ func (tx *InternalTx) MarkHandoffFailureEvidence(ctx context.Context, runID, dig
 	})
 }
 
-// MarkHandoffExportMaterialized commits the verified export's host location.
 func (tx *InternalTx) MarkHandoffExportMaterialized(ctx context.Context, runID, exportDir string) error {
 	return tx.amendHandoffJournal(ctx, runID, func(rec *HandoffJournalRecord) error {
 		if exportDir == "" {
 			return errors.New("handoff journal export location is empty")
 		}
-		// Unlike the pre-writer proofs, this path is replaceable diagnostic
-		// state. Recovery deliberately materializes a fresh export and must
-		// replace the location left by a crash before terminal close.
 		rec.ExportDir = exportDir
 		return nil
 	})
 }
 
-// CloseHandoffJournal commits one terminal outcome. A second close fails,
-// including an exact replay, because terminality is the one-close contract.
 func (tx *InternalTx) CloseHandoffJournal(
 	ctx context.Context, runID string, outcome HandoffJournalOutcome,
 ) error {
