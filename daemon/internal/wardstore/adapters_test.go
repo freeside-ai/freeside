@@ -1318,3 +1318,199 @@ func TestReadHoldAdaptersShareIdentityAndExcludeTheLease(t *testing.T) {
 		t.Fatalf("lease after the read holds ended = %v, want nil", err)
 	}
 }
+
+func adaptersCodexStore(t *testing.T) (*store.Store, *wardstore.Adapters, domain.AuthIdentity, domain.RunID) {
+	t.Helper()
+	ctx := context.Background()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	adapters, err := wardstore.New(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{
+		ID: "run-codex-first", ProjectID: "project-1",
+		SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error { return tx.PutRun(ctx, run) }); err != nil {
+		t.Fatal(err)
+	}
+	identity := domain.AuthIdentity{
+		ID: "codex-first", Provider: domain.AuthProviderOpenAI, AuthStoreMutationLease: true,
+		Interim: domain.InterimClientFacts{
+			AuthStoreVolume: "/private/auth/codex.json", RefreshStrategy: domain.RefreshOnDemand,
+			SupportsReadOnlyAuthSnapshot: true,
+		},
+	}
+	return st, adapters, identity, run.ID
+}
+
+func adaptersAssertSupersededBy(t *testing.T, st *store.Store, old domain.ItemID) {
+	t.Helper()
+	ctx := context.Background()
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		closed, err := tx.GetAttentionItem(ctx, old)
+		if err != nil {
+			return err
+		}
+		if closed.Conclusion == nil || closed.Conclusion.Cause != domain.ConcludedBySupersession ||
+			closed.Conclusion.SuccessorItemID == nil {
+			t.Fatalf("superseded marker = %+v, want a supersession naming its successor", closed)
+		}
+		successor, err := tx.GetAttentionItem(ctx, *closed.Conclusion.SuccessorItemID)
+		if err != nil {
+			return err
+		}
+		if successor.ID == old || successor.Status != domain.StatusOpen {
+			t.Errorf("named successor = %+v, want the open replacement marker", successor)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCodexRevocationSupersedesAVerifiedMarkerAndNamesItsSuccessor(t *testing.T) {
+	ctx := context.Background()
+	st, adapters, identity, runID := adaptersCodexStore(t)
+	at := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	if err := adapters.AuthState.MarkCodexAuthNeedsReenrollment(ctx, runID, identity.ID); err != nil {
+		t.Fatal(err)
+	}
+	verified, _ := enrollCodexThroughAdapter(t, adapters, identity, "replacement-holder", at)
+	if err := adapters.AuthState.MarkCodexAuthNeedsReenrollment(ctx, runID, identity.ID); err != nil {
+		t.Fatal(err)
+	}
+	adaptersAssertSupersededBy(t, st, verified.ID)
+}
+
+func TestCodexReplacementEnrollmentSupersedesAProjectedMarkerAndNamesItsSuccessor(t *testing.T) {
+	ctx := context.Background()
+	st, adapters, identity, runID := adaptersCodexStore(t)
+	at := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	if err := adapters.AuthState.MarkCodexAuthNeedsReenrollment(ctx, runID, identity.ID); err != nil {
+		t.Fatal(err)
+	}
+	projected, _ := enrollCodexThroughAdapter(t, adapters, identity, "first-holder", at)
+	later := at.Add(time.Hour)
+	if _, err := adapters.Enrollment.Begin(
+		ctx, identity, "project-1", "second-holder", nil, later, later.Add(time.Minute),
+	); err != nil {
+		t.Fatalf("replacement enrollment over a projected marker = %v", err)
+	}
+	adaptersAssertSupersededBy(t, st, projected.ID)
+}
+
+func TestCodexEnrollmentAcceptsAnIdentityTheOperatorHasCharacterized(t *testing.T) {
+	ctx := context.Background()
+	st, adapters, identity, _ := adaptersCodexStore(t)
+	at := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	characterized := identity
+	characterized.Enabled = true
+	characterized.CostOwner = "operator"
+	characterized.AccountBinding = "acct-codex-first"
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RecordAuthIdentity(ctx, characterized, at)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapters.Enrollment.Begin(ctx, identity, "project-1", "holder", nil, at, at.Add(time.Minute)); err != nil {
+		t.Fatalf("enrollment of an identity the operator characterized = %v", err)
+	}
+}
+
+func TestCodexEnrollmentFailAfterItsLeaseEndedRecordsLeaseLost(t *testing.T) {
+	ctx := context.Background()
+	st, adapters, identity, _ := adaptersCodexStore(t)
+	at := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	lease, err := adapters.Enrollment.Begin(ctx, identity, "project-1", "holder", nil, at, at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapters.Enrollment.Fail(
+		ctx, identity.ID, "holder", lease.Fence, ward.CodexAuthEnrollmentVerificationFailed, at.Add(2*time.Minute),
+	); err != nil {
+		t.Fatalf("Fail after the lease ended = %v", err)
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		latest, found, err := tx.LatestCodexReenrollmentJournal(ctx, identity.ID)
+		if err != nil {
+			return err
+		}
+		if !found || latest.Terminal == nil || latest.Terminal.FailureClass == nil ||
+			*latest.Terminal.FailureClass != store.CodexReenrollmentLeaseLost {
+			t.Errorf("journal = %+v, want a lease_lost terminal", latest)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCodexEnrollmentVerifyWhoseGenerationFailsRecordsNothing(t *testing.T) {
+	ctx := context.Background()
+	st, adapters, identity, _ := adaptersCodexStore(t)
+	at := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	lease, err := adapters.Enrollment.Begin(ctx, identity, "project-1", "holder", nil, at, at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrecorded := &domain.EnrollmentGeneration{
+		EnrollmentID: "codex-first/codex_cli", AuthStoreVolume: identity.Interim.AuthStoreVolume,
+		StoreManifestDigest: new(domain.Digest("sha256:holder")), LeaseFence: lease.Fence,
+		AccountBinding: "acct-codex-first", RecordedAt: at.Add(time.Second),
+	}
+	if err := adapters.Enrollment.Verify(
+		ctx, identity.ID, "holder", lease.Fence, "sha256:holder", at.Add(4*time.Hour), at.Add(time.Second), unrecorded,
+	); err == nil {
+		t.Fatal("Verify appended a generation for an unrecorded enrollment")
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		latest, found, err := tx.LatestCodexReenrollmentJournal(ctx, identity.ID)
+		if err == nil && (!found || latest.Terminal != nil) {
+			t.Errorf("journal after a failed Verify = %+v, want it still open", latest)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := adapters.Enrollment.RecoverableVerified(ctx, identity); err != nil || found {
+		t.Errorf("recoverable after a failed Verify = %t, %v; want none", found, err)
+	}
+}
+
+func TestLeaserMapsAWindowNoLongerHeldToTheEndedSentinel(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	at := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	identity := domain.AuthIdentity{
+		ID: "auth-1", Provider: "claude", AuthStoreMutationLease: true,
+		Interim: domain.InterimClientFacts{AuthStoreVolume: "provider-cred", RefreshStrategy: domain.RefreshOnDemand},
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RecordAuthIdentity(ctx, identity, at)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	adapters, err := wardstore.New(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := adapters.Leaser.Acquire(ctx, identity.ID, "inv-1", at, at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	takeover := at.Add(2 * time.Minute)
+	if _, err := adapters.Leaser.Acquire(ctx, identity.ID, "inv-2", takeover, takeover.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := adapters.Leaser.Release(
+		ctx, identity.ID, "inv-1", first.Fence, takeover.Add(time.Second),
+	); !errors.Is(err, ward.ErrLeaseWindowEnded) || !errors.Is(err, store.ErrLeaseNotHeld) {
+		t.Errorf("release after a takeover = %v, want %v", err, ward.ErrLeaseWindowEnded)
+	}
+	if err := adapters.Leaser.ReleaseRead(
+		ctx, identity.ID, "inv-unknown", takeover, takeover.Add(time.Second),
+	); !errors.Is(err, ward.ErrLeaseWindowEnded) || !errors.Is(err, store.ErrReadHoldNotHeld) {
+		t.Errorf("read release of a window never held = %v, want %v", err, ward.ErrLeaseWindowEnded)
+	}
+}
