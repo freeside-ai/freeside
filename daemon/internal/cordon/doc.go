@@ -215,4 +215,30 @@
 // exec.Cmd's ExtraFiles inherits it. A macOS pipe buffers at least 16 KiB,
 // so writing a setup token, at most ward.MaxSetupTokenBytes (4096), before
 // its reader starts can't block.
+//
+// # Rule File, Process Table, and Simulator Facts
+//
+// Seatbelt's reader takes backslash escapes in a string literal. Seatbelt
+// passes a process's rules to every child, and a process can't shed them; a
+// setuid program changes a process's uid but not its rules. macOS charges a
+// screen-recording or accessibility approval to a program by its path.
+// System Events asks for its approval per app and acts with its own.
+//
+// From darwin's <sys/proc.h>: SIDL (1) is a process fork is still
+// creating, SZOMB (5) a zombie, and the P_WEXIT flag (0x2000) a process
+// working on its exit. sandbox_check's answer for a process in any of
+// these can't be trusted, and a zombie reads as denied every path.
+// kern.proc.pid answers a pid it doesn't know with an empty entry or EIO,
+// depending on the release; KERN_PROCARGS2 answers EINVAL for a process
+// that is exiting or gone. The kernel cuts a process's name to 16 bytes.
+//
+// A Simulator device's first process is launchd_sim, whose arguments name
+// its bootstrap file under the device's data directory, whatever set the
+// device is in. CoreSimulator also runs per-device helpers outside that
+// tree, which name no device, and CoreSimulatorService and
+// SimulatorTrampoline, which outlive every device. simctl takes words that
+// name many devices ("all", "booted", "unavailable") where it takes an
+// identifier. xcrun caches its lookup in a file the account can write,
+// which --no-cache skips, and an inherited DEVELOPER_DIR selects another
+// Xcode than the one xcode-select names.
 package cordon
