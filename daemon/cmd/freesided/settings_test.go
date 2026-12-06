@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os/user"
 	"path/filepath"
 	"reflect"
@@ -736,5 +737,137 @@ func TestSettingsSetAndImportAdvanceServerRevision(t *testing.T) {
 	afterImport := readRevision(importDB)
 	if afterImport != beforeImport+1 {
 		t.Fatalf("revision after settings import = %d, want %d", afterImport, beforeImport+1)
+	}
+}
+
+func TestSettingsSetAgentBaseAppliesAtTheNextUpkeepPass(t *testing.T) {
+	t.Parallel()
+	if got := settingsSetTakesEffect("", string(domain.InstanceSectionAgentBase)); got != nextUpkeepTakeEffect {
+		t.Fatalf("agent_base takes effect %q, want %q", got, nextUpkeepTakeEffect)
+	}
+}
+
+func TestSettingsSetHandBackLabelAppliesAtTheNextGate(t *testing.T) {
+	t.Parallel()
+	if got := settingsSetTakesEffect("project-widgets", string(domain.ProjectSectionHandBackLabel)); got != nextGateTakeEffect {
+		t.Fatalf("hand_back_label takes effect %q, want %q", got, nextGateTakeEffect)
+	}
+}
+
+func TestSettingsSetRefusesAnUnknownProjectSectionBeforeWriting(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	if _, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-project", "project-widgets",
+		"-section", "listen", "-clear"); err == nil || !strings.Contains(err.Error(), "listen") {
+		t.Fatalf("clear of an unknown project section: error %v, want a refusal naming it", err)
+	}
+	out, err := runSettings(t, t.Context(), "show", "-db", dbPath, "-project", "project-widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project domain.ProjectSettingsRecord
+	if err := json.Unmarshal([]byte(out), &project); err != nil {
+		t.Fatal(err)
+	}
+	if project.Revision != 0 {
+		t.Fatalf("refused set wrote project revision %d", project.Revision)
+	}
+}
+
+func TestImportEffectsListProjectSectionsInSectionOrder(t *testing.T) {
+	t.Parallel()
+	label := "needs-rework"
+	effects, err := importEffects(domain.ProjectSettings{
+		AllowedPaths: []string{"src/**"}, HandBackLabel: &label,
+		Simulator: &domain.EnabledSettings{Enabled: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sections []domain.ProjectSettingsSection
+	for _, effect := range effects.Project {
+		sections = append(sections, effect.Section)
+	}
+	position := func(section domain.ProjectSettingsSection) int {
+		return slices.Index(domain.AllProjectSettingsSections, section)
+	}
+	if !slices.IsSortedFunc(sections, func(a, b domain.ProjectSettingsSection) int { return position(a) - position(b) }) ||
+		!slices.Contains(sections, domain.ProjectSectionHandBackLabel) || !slices.Contains(sections, domain.ProjectSectionSimulator) {
+		t.Fatalf("import effects list %v, want the set sections in section order", sections)
+	}
+}
+
+func TestSettingsImportRefusesARelativeSettingsPath(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	if _, err := runSettings(t, t.Context(), "import", "-db", dbPath, "-settings", "settings.json",
+		"-container-bin", settingsTestContainer); err == nil || !strings.Contains(err.Error(), "-settings must be an absolute path") {
+		t.Fatalf("import of a relative settings path: error %v", err)
+	}
+}
+
+func TestSettingsImportWritesOneRevisionPerSetSection(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	settingsPath, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
+	if _, err := runSettings(t, t.Context(), "import", "-db", dbPath, "-settings", settingsPath,
+		"-container-bin", settingsTestContainer); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.Context(), dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		instance, err := tx.InstanceSettingsRevisions(t.Context())
+		if err != nil {
+			return err
+		}
+		project, err := tx.ProjectSettingsRevisions(t.Context(), "project-widgets")
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, revision := range instance {
+			if seen["instance/"+string(revision.Section)] {
+				t.Errorf("instance section %s has more than one revision", revision.Section)
+			}
+			seen["instance/"+string(revision.Section)] = true
+		}
+		for _, revision := range project {
+			if seen["project/"+string(revision.Section)] {
+				t.Errorf("project section %s has more than one revision", revision.Section)
+			}
+			seen["project/"+string(revision.Section)] = true
+		}
+		if len(instance) == 0 || len(project) == 0 {
+			t.Errorf("import wrote %d instance and %d project revisions, want both scopes", len(instance), len(project))
+		}
+		loaded, err := loadDeputySettings(settingsPath)
+		if err != nil {
+			return err
+		}
+		run := loaded.runSettings(settingsTestContainer)
+		want := map[string]bool{}
+		for _, section := range domain.AllInstanceSettingsSections {
+			if value, err := run.Instance.SectionValue(section); err != nil || value != nil {
+				want["instance/"+string(section)] = true
+			}
+		}
+		for _, section := range domain.AllProjectSettingsSections {
+			if value, err := run.Project.SectionValue(section); err != nil || value != nil {
+				want["project/"+string(section)] = true
+			}
+		}
+		if !maps.Equal(seen, want) {
+			t.Errorf("import wrote sections %v, want the file's set sections %v", seen, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

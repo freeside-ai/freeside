@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -460,5 +461,40 @@ func TestStoredDriverConfigServesTheDecisionsProjects(t *testing.T) {
 	}
 	if err := cfg.validateServed(); err != nil {
 		t.Fatalf("the decision's projects do not validate: %v", err)
+	}
+}
+
+func TestStoredDriverConfigBindsTheJudgmentDigestAndNamesABadPin(t *testing.T) {
+	t.Parallel()
+	pinned, _ := judgmentFixture(t)
+	judgment := domain.JudgmentSettings{
+		ClaudeBin: pinned.CLI.Binary, ClaudeSHA256: pinned.CLI.SHA256,
+		PublicationAuthorPrompt: pinned.PublicationAuthorPrompt,
+	}
+	_, want, err := ComposeJudgments(JudgmentConfig{CLI: pinned.CLI, PublicationAuthorPrompt: pinned.PublicationAuthorPrompt})
+	if err != nil || want == "" {
+		t.Fatalf("fixture judgment configuration: digest %q, err %v", want, err)
+	}
+	cfg, err := storedDriverConfig([]RunSettings{{Instance: domain.InstanceSettings{Judgment: &judgment}}}, RunLaunch{})
+	if err != nil || cfg.Judgments.ExpectedDigest != want {
+		t.Errorf("stored judgment section: digest %q, err %v; want the composed digest %q", cfg.Judgments.ExpectedDigest, err, want)
+	}
+	unpinned := judgment
+	unpinned.ClaudeSHA256 = ""
+	var named *HostCheckError
+	if _, err := storedDriverConfig([]RunSettings{{Instance: domain.InstanceSettings{Judgment: &unpinned}}}, RunLaunch{}); !errors.As(err, &named) || named.Check != "judgment_configuration" {
+		t.Errorf("unpinned judgment section: err %v, want the judgment_configuration check", err)
+	}
+}
+
+func TestManualInitiatorLookupHandsEachCallerItsOwnPolicyKeys(t *testing.T) {
+	t.Parallel()
+	lookup := ManualInitiatorLookup(map[domain.ProjectID]engine.ManualInitiator{
+		"project-a": {PolicyKeys: []domain.PolicyKey{{Key: "paths", Value: "daemon/**"}}},
+	})
+	first, _ := lookup("project-a")
+	first.PolicyKeys[0].Value = "**"
+	if again, ok := lookup("project-a"); !ok || again.PolicyKeys[0].Value != "daemon/**" {
+		t.Fatalf("after a caller edited its keys: %+v, want the configured value", again.PolicyKeys)
 	}
 }

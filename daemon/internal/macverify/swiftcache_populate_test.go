@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -500,5 +501,82 @@ func TestPopulateSwiftCacheRefusesASourceWithoutPackageResolved(t *testing.T) {
 		(&fakePopulateTools{t: t}).tools())
 	if err == nil || !strings.Contains(err.Error(), "holds no Package.resolved") {
 		t.Fatalf("populate error = %v", err)
+	}
+}
+
+func TestPopulateSwiftCacheNeverWritesTheSource(t *testing.T) {
+	t.Parallel()
+	source := swiftWorkspace(t)
+	listing := func() []string {
+		var paths []string
+		if err := filepath.WalkDir(source, func(p string, _ fs.DirEntry, err error) error {
+			paths = append(paths, p)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return paths
+	}
+	before := listing()
+	fake := &fakePopulateTools{t: t, swiftRepos: []string{"https://example.com/org/alpha"}}
+	if _, err := populateSwiftCache(t.Context(), PopulateOptions{ExecutorRoot: cacheRoot(t), Source: source}, fake.tools()); err != nil {
+		t.Fatalf("populate: %v", err)
+	}
+	if after := listing(); !slices.Equal(after, before) {
+		t.Fatalf("populate changed the source tree: %d paths before, %d after", len(before), len(after))
+	}
+	if key := mustKey(t, source); key.Key != mustKey(t, swiftWorkspace(t)).Key {
+		t.Fatal("populate rewrote the source's Package.resolved")
+	}
+}
+
+func TestRefuseNonGitPinsAcceptsOnlyGitPins(t *testing.T) {
+	t.Parallel()
+	for body, ok := range map[string]bool{
+		`{"pins":[{"identity":"alpha","kind":"remoteSourceControl"}],"version":3}`:                              true,
+		`{"object":{"pins":[{"package":"alpha","repositoryURL":"https://example.com/org/alpha"}]},"version":1}`: true,
+		`{"pins":[{"identity":"alpha","kind":"localSourceControl"}],"version":3}`:                               false,
+		`{"pins":[{"identity":"alpha","kind":"fileSystem"}],"version":3}`:                                       false,
+	} {
+		dir := t.TempDir()
+		writeWorkspaceFile(t, dir, "Package.resolved", body)
+		if err := refuseNonGitPins(dir, "Package.resolved"); (err == nil) != ok {
+			t.Errorf("refuseNonGitPins(%s) = %v, want ok %t", body, err, ok)
+		}
+	}
+}
+
+func TestMakeEntryReadableKeepsTheExecutableBit(t *testing.T) {
+	t.Parallel()
+	entry := t.TempDir()
+	writeWorkspaceFile(t, entry, "hooks/run", "#!/bin/sh\n")
+	writeWorkspaceFile(t, entry, "hooks/data", "data")
+	if err := os.Chmod(filepath.Join(entry, "hooks", "run"), 0o700); err != nil { //nolint:gosec // G302: the executable bit under test
+		t.Fatal(err)
+	}
+	if err := makeEntryReadable(entry); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]fs.FileMode{"hooks": 0o755, "hooks/run": 0o755, "hooks/data": 0o644} {
+		info, err := os.Lstat(filepath.Join(entry, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s = %v, want %v", rel, got, want)
+		}
+	}
+}
+
+func TestSubdirectoriesOfAMissingDirectoryAreNone(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeWorkspaceFile(t, dir, "sub/file", "x")
+	writeWorkspaceFile(t, dir, "file", "x")
+	if got, err := subdirectories(dir); err != nil || !slices.Equal(got, []string{filepath.Join(dir, "sub")}) {
+		t.Fatalf("subdirectories = %v, %v; want only sub", got, err)
+	}
+	if got, err := subdirectories(filepath.Join(dir, "missing")); err != nil || got != nil {
+		t.Fatalf("subdirectories of a missing directory = %v, %v; want none", got, err)
 	}
 }

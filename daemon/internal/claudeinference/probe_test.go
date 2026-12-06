@@ -20,6 +20,7 @@ func probeScript(body, status string) string {
 fi
 test -z "$CLAUDE_CODE_OAUTH_TOKEN" || exit 2
 test "$CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR" = 3 || exit 2
+test "$CLAUDE_CODE_MAX_OUTPUT_TOKENS" = 4096 || exit 6
 test "$(cat <&3)" = 'synthetic-credential' || exit 2
 case "$*" in *synthetic-credential*) exit 3;; esac
 case "$*" in *"--model probe-model --effort high --safe-mode --tools  "*"--max-turns 1 --system-prompt ` + ProbePrompt + `") ;; *) exit 4;; esac
@@ -96,5 +97,18 @@ head -c 70000 /dev/zero
 `)
 	if _, err := d.Probe(t.Context(), "probe-model", "", inference.Secret("synthetic-credential")); err == nil {
 		t.Fatal("probe accepted output past its bound")
+	}
+}
+
+func TestProbeRefusesABusyDriver(t *testing.T) {
+	d := testDriver(t, probeScript(`{}`, "0"))
+	call, err := d.acquire(t.Context(), inference.ClassifierSiteID, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.release(call)
+	if _, err := d.Probe(t.Context(), "probe-model", "high", inference.Secret("synthetic-credential")); err == nil ||
+		!strings.Contains(err.Error(), "busy") {
+		t.Fatalf("probe on a busy driver: err = %v", err)
 	}
 }

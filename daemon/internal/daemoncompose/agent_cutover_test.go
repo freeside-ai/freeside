@@ -230,3 +230,79 @@ func TestAgentSelectionGateRechecksALaunchCoverageHold(t *testing.T) {
 		}
 	})
 }
+
+func TestRoutedReviewEndpointsFollowTheVendorAndAuthMode(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		client domain.HarnessClientKind
+		mode   ward.CodexAuthMode
+		want   []string
+	}{
+		"Claude":             {domain.HarnessClientClaudeCode, ward.CodexAuthSetupToken, []string{"api.anthropic.com:443"}},
+		"Codex subscription": {domain.HarnessClientCodexCLI, ward.CodexAuthSubscription, []string{"chatgpt.com:443"}},
+		"Codex API key":      {domain.HarnessClientCodexCLI, ward.CodexAuthAPIKey, []string{"api.openai.com:443"}},
+	} {
+		if got := RoutedReviewEndpoints(mustRoutedReviewProvider(tc.client), tc.mode); !slices.Equal(got, tc.want) {
+			t.Errorf("%s endpoints = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestRoutedReviewConfigGivesOnlyCodexATokenFloor(t *testing.T) {
+	t.Parallel()
+	codex := RoutedReviewConfig(mustRoutedReviewProvider(domain.HarnessClientCodexCLI), ward.CodexReviewConfig{})
+	if codex.AccessTokenLifetimeFloor != time.Hour || codex.AccessTokenRefreshThreshold != 2*time.Hour {
+		t.Fatalf("Codex config = %+v, want an hour floor and a two-hour refresh threshold", codex)
+	}
+	claude := RoutedReviewConfig(mustRoutedReviewProvider(domain.HarnessClientClaudeCode), ward.CodexReviewConfig{})
+	if claude.AccessTokenLifetimeFloor != 0 || claude.AccessTokenRefreshThreshold != 0 {
+		t.Fatalf("Claude config = %+v, want no floor", claude)
+	}
+}
+
+func TestHealthItemKindsShareNoPrefix(t *testing.T) {
+	t.Parallel()
+	kinds := []healthItemKind{agentSelectionItemKind, judgmentRoleItemKind, inferenceLedgerItemKind, stageIntentItemKind}
+	for i, a := range kinds {
+		for j, b := range kinds {
+			if i != j && strings.HasPrefix(a.Prefix, b.Prefix) {
+				t.Errorf("kind %s's prefix %q starts with kind %s's %q", a.Code, a.Prefix, b.Code, b.Prefix)
+			}
+		}
+	}
+}
+
+func TestAgentSelectionItemsBlockUnattendedAdmission(t *testing.T) {
+	t.Parallel()
+	for cause, item := range agentSelectionCauses(map[string]string{RoleCausePrefix + "implementer": "inactive"}) {
+		if item.Posture != domain.HealthPostureBlocking || item.Impairs != domain.ImpairedCapabilityUnattendedAdmission {
+			t.Errorf("cause %s = %+v, want a blocking item impairing unattended admission", cause, item)
+		}
+	}
+}
+
+func TestConvergeHealthItemsKeepsAnOpenItemsFirstReason(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	for _, reason := range []string{"first reason", "second reason"} {
+		if err := convergeHealthItems(ctx, st, agentSelectionItemKind, agentSelectionCauses(map[string]string{
+			RoleCausePrefix + "implementer": reason,
+		}), nil, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		items, err := tx.ListOpenAttentionItems(ctx, domain.AttentionSystemHealth)
+		if err != nil {
+			return err
+		}
+		if len(items) != 1 || items[0].Reason != "first reason" {
+			t.Errorf("open items %+v, want the one item with the reason it opened with", items)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

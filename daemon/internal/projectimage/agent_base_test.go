@@ -265,3 +265,51 @@ func TestBuildAgentBaseRecordsLoopbackBuildAndCleansUpOnFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestAgentBaseLocalTagNamesOneDigestAndNothingForAnUnpinnedRef(t *testing.T) {
+	t.Parallel()
+	other := "sha256:" + strings.Repeat("c", 64)
+	local := AgentBaseLocalTag(domain.ImageRef("127.0.0.1:5100/" + AgentBaseImageName + "@" + testImageDigest))
+	remote := AgentBaseLocalTag(domain.ImageRef("ghcr.io/owner/" + AgentBaseImageName + "@" + testImageDigest))
+	if local == "" || local != remote {
+		t.Fatalf("tags %q and %q, want one tag for one digest wherever it was published", local, remote)
+	}
+	if another := AgentBaseLocalTag(domain.ImageRef("127.0.0.1:5100/" + AgentBaseImageName + "@" + other)); another == local {
+		t.Fatalf("two digests share the tag %q", local)
+	}
+	if tag := AgentBaseLocalTag(domain.ImageRef("127.0.0.1:5100/" + AgentBaseImageName + ":latest")); tag != "" {
+		t.Fatalf("an unpinned reference got the tag %q", tag)
+	}
+}
+
+func TestBuildAgentBaseProbesManagedSettingsAsTheAgentUser(t *testing.T) {
+	t.Parallel()
+	builder, backend := agentBaseFixture(t, agentBaseContainerfile(testClaudeVersion))
+	if _, err := builder.BuildAgentBase(t.Context(), agentBaseRequest()); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range backend.runs {
+		if run.Argv[0] == "setpriv" {
+			if !slices.Contains(run.Argv, "--reuid=1001") || !slices.Contains(run.Argv, "--regid=1001") {
+				t.Fatalf("settings probe argv %v does not drop to the agent user 1001", run.Argv)
+			}
+			return
+		}
+	}
+	t.Fatal("no managed-settings probe ran")
+}
+
+func TestBuildAgentBasePublishesToARemoteDestinationsRegistry(t *testing.T) {
+	t.Parallel()
+	builder, backend := agentBaseFixture(t, agentBaseContainerfile(testClaudeVersion))
+	backend.published = domain.ImageRef("ghcr.io/owner/" + AgentBaseImageName + "@" + testImageDigest)
+	request := agentBaseRequest()
+	request.Destination = domain.ImageRef("ghcr.io/owner/freeside-project-freeasinbird-gh-imgup@" + testImageDigest)
+	if _, err := builder.BuildAgentBase(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.publishes) != 1 || backend.publishes[0].Registry != "ghcr.io/owner" ||
+		backend.publishes[0].LocalRegistryPort != 0 {
+		t.Fatalf("publishes = %+v, want registry ghcr.io/owner and no loopback port", backend.publishes)
+	}
+}

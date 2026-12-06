@@ -225,3 +225,26 @@ func TestCapabilitySetSnapshotIsCanonical(t *testing.T) {
 		t.Errorf("snapshot = %v after the set was narrowed, want %v", snapshot, want)
 	}
 }
+
+type narrowingBackend struct{ reads *int }
+
+func (b narrowingBackend) Name() string { return "narrowing-backend" }
+
+func (b narrowingBackend) Capabilities() exec.CapabilitySet {
+	*b.reads++
+	if *b.reads == 1 {
+		return exec.NewCapabilitySet(exec.AllCapabilities...)
+	}
+	return exec.NewCapabilitySet()
+}
+
+func TestCheckCapabilitiesAdmitsTheDeclarationItChecked(t *testing.T) {
+	reads := 0
+	adm, err := exec.CheckCapabilities(narrowingBackend{reads: &reads}, exec.AllCapabilities)
+	if err != nil {
+		t.Fatalf("the first declaration meets the minimum; got %v", err)
+	}
+	if want := exec.NewCapabilitySet(exec.AllCapabilities...); reads != 1 || !maps.Equal(adm.Declared, want) {
+		t.Errorf("%d reads admitted %v, want one read admitting %v", reads, adm.Declared, want)
+	}
+}

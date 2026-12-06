@@ -561,3 +561,21 @@ func TestConvergeHandBackWaitAnsweredReason(t *testing.T) {
 		})
 	}
 }
+
+func TestHandBackLabelLookupNamesNoLabelForARefusedProject(t *testing.T) {
+	t.Parallel()
+	refused := func(context.Context, *store.ReadTx, domain.ProjectID) (engine.ProjectAuthority, error) {
+		return engine.ProjectAuthority{HandBackLabel: handBackTestLabel},
+			errors.Join(engine.ErrProjectSettingsRefused, errors.New("allowed paths too broad"))
+	}
+	if label, err := handBackLabelLookup(refused)(t.Context(), nil, "project-a"); label != "" || err != nil {
+		t.Fatalf("refused project: label %q, err %v; want no label and no error", label, err)
+	}
+	unreadable := errors.New("disk I/O error")
+	failing := func(context.Context, *store.ReadTx, domain.ProjectID) (engine.ProjectAuthority, error) {
+		return engine.ProjectAuthority{}, unreadable
+	}
+	if _, err := handBackLabelLookup(failing)(t.Context(), nil, "project-a"); !errors.Is(err, unreadable) {
+		t.Fatalf("read failure: err %v, want it returned", err)
+	}
+}

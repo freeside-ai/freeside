@@ -63,3 +63,58 @@ func TestProjectRecipeSetAfterOpenReadsEvidence(t *testing.T) {
 		t.Fatalf("scope naming the project's recipe: %v", err)
 	}
 }
+
+func TestProjectRecipeAppendResetsTheRecipesThisTransactionRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	artifact := adoptedEvidence(t)
+	value, err := json.Marshal(adoptedRecipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.PutArtifact(ctx, artifact); !errors.Is(err, domain.ErrPublishEligibleInconsistent) {
+			t.Errorf("PutArtifact before the append = %v, want ErrPublishEligibleInconsistent", err)
+		}
+		if _, err := tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
+			ProjectID: otherProjectID, Section: domain.ProjectSectionApprovedRecipe,
+			Value: value, SetBy: "cli:operator",
+		}, adoptionAt); err != nil {
+			return err
+		}
+		if err := tx.PutArtifact(ctx, artifact); err != nil {
+			t.Errorf("PutArtifact after the append in the same transaction: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProjectRecipeOfADisabledProjectStillReadsEvidence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	artifact := adoptedEvidence(t)
+	value, err := json.Marshal(adoptedRecipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error {
+		for _, in := range []domain.ProjectSettingsInput{
+			{ProjectID: otherProjectID, Section: domain.ProjectSectionApprovedRecipe, Value: value, SetBy: "cli:operator"},
+			{ProjectID: otherProjectID, Section: domain.ProjectSectionEnabled, Value: json.RawMessage(`{"enabled":false}`), SetBy: "cli:operator"},
+		} {
+			if _, err := tx.AppendProjectSettingsRevision(ctx, in, adoptionAt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error { return tx.PutArtifact(ctx, artifact) }); err != nil {
+		t.Fatalf("PutArtifact under a disabled project's recipe: %v", err)
+	}
+}

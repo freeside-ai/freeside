@@ -109,6 +109,7 @@ func TestConfigurationDigestTracksEveryField(t *testing.T) {
 		"slots":               func(c *macverify.Config) { c.Slots = []string{"slot1"} },
 		"Xcode build":         func(c *macverify.Config) { c.Toolchain.XcodeBuild = "17F43" },
 		"Swift":               func(c *macverify.Config) { c.Toolchain.Swift = "swiftlang-6.1.2.1.3" },
+		"port base":           func(c *macverify.Config) { c.PortBase = macverify.DefaultPortBase + 100 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := testConfig()

@@ -158,3 +158,18 @@ func TestCordonLaunchRefusals(t *testing.T) {
 func instructions(vendor domain.AgentVendor, body []byte) ward.VendorInstructions {
 	return ward.VendorInstructions{Vendor: vendor, Present: true, Body: body}
 }
+
+func TestCordonLaunchLeavesTheInstructionsBodyUnwritten(t *testing.T) {
+	t.Parallel()
+	in := testCordonInput()
+	in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
+	body := make([]byte, 0, 4096)
+	body = append(body, "# Host\n\n\n"...)
+	in.Instructions = instructions(domain.AgentVendorClaude, body)
+	if _, _, err := (claudeProvider{}).CordonLaunch(context.Background(), in); err != nil {
+		t.Fatalf("CordonLaunch: %v", err)
+	}
+	if got := string(body[:cap(body)][:len(body)+len(simulatorInstructions)]); got != "# Host\n\n\n"+strings.Repeat("\x00", len(simulatorInstructions)) {
+		t.Errorf("the instructions body was written to: %q", got)
+	}
+}

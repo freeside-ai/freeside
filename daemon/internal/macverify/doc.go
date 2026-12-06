@@ -40,7 +40,11 @@
 // room needs (the slot accounts and group, the executor root and helper, the
 // sudoers rule, and the packet-filter anchor with its boot LaunchDaemon),
 // behind freesided macverify. They act through a Host, and every decision
-// about what they may adopt or delete is theirs (install.go).
+// about what they may adopt or delete is theirs (install.go). The anchor
+// loads under com.apple/ because the stock /etc/pf.conf declares anchor
+// "com.apple/*", so pf evaluates every child loaded there. Stock macOS loads
+// /etc/pf.conf at boot (com.apple.pfctl runs pfctl -f) but never enables pf,
+// so the boot job takes an enable reference itself.
 //
 // Tier A gates. The backend declares the capability only from a passed
 // BackendConformance record for its own class and current configuration
@@ -63,4 +67,11 @@
 // only from an archive with the pinned SHA-256 and refuses a go.mod that
 // asks for a newer Go. Each writes an entry's record last, after proving the
 // entry resolves offline.
+//
+// SwiftPM derives a mirrored package's identity from the mirror URL's last
+// path component, so each Swift cache mirror keeps its dependency URL's last
+// component as its name (swiftcache.go). SwiftPM fetches binary artifacts and
+// registry archives with URLSession, which ignores the proxy variables that
+// close the offline proof, so the Swift cache serves git dependencies only
+// (swiftcache_populate.go).
 package macverify

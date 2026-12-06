@@ -653,6 +653,19 @@ func TestInstallCompletesAnIncompleteAccount(t *testing.T) {
 	requireAllPresent(t, spec, h)
 }
 
+func TestInstallRefusesAPartialAccountItDidNotBegin(t *testing.T) {
+	t.Parallel()
+	h, spec := newFakeHost(), testSpec()
+	foreign := Account{Name: "fvslot1", UID: unsetID, PrimaryGID: 20}
+	h.users["fvslot1"] = foreign
+	if _, err := Install(spec, h); err == nil {
+		t.Fatal("install adopted a partial account whose primary gid is not install's")
+	}
+	if h.users["fvslot1"] != foreign {
+		t.Fatalf("account = %+v, want it left as %+v", h.users["fvslot1"], foreign)
+	}
+}
+
 func TestInspectCountsAnchorRulesPerSlot(t *testing.T) {
 	t.Parallel()
 	h, spec := installed(t)
@@ -784,5 +797,94 @@ func TestRemoveReadsNoPortBase(t *testing.T) {
 	}
 	if _, ok := h.files[spec.portsConfPath()]; ok {
 		t.Fatal("ports.conf survived removal")
+	}
+}
+
+func TestInstallBootsOutTheJobBeforeRewritingItsPlist(t *testing.T) {
+	t.Parallel()
+	h, spec := installed(t)
+	f := h.files[spec.plistPath()]
+	f.data = append(slices.Clone(f.data), "<!-- the previous daemon's job -->\n"...)
+	h.files[spec.plistPath()] = f
+	if _, err := Install(spec, h); err != nil {
+		t.Fatal(err)
+	}
+	bootout := slices.Index(h.changes, "bootout "+spec.Label)
+	write := slices.Index(h.changes, "write "+spec.plistPath())
+	if bootout < 0 || write < bootout {
+		t.Fatalf("changes = %q, want the loaded job booted out before its plist is rewritten", h.changes)
+	}
+}
+
+func TestInstallAdoptsAnInterruptedWritesTemporaryFile(t *testing.T) {
+	t.Parallel()
+	h, spec := installed(t)
+	h.files[spec.path("bin", ".slots.conf.tmp-1")] = fakeFile{info: FileInfo{Kind: FileRegular, Mode: 0o600}}
+	if _, err := Install(spec, h); err != nil {
+		t.Fatalf("install over an interrupted write's temporary file: %v", err)
+	}
+}
+
+func TestRemoveClearsASlotsFlagsBeforeDeletingIt(t *testing.T) {
+	t.Parallel()
+	h, spec := installed(t)
+	if _, err := Remove(spec, h); err != nil {
+		t.Fatal(err)
+	}
+	cleared := slices.Index(h.changes, "clear flags "+spec.homePath("fvslot1")+" as fvslot1")
+	deleted := slices.Index(h.changes, "delete account fvslot1")
+	if cleared < 0 || deleted < cleared {
+		t.Fatalf("changes = %q, want fvslot1's flags cleared before its account is deleted", h.changes)
+	}
+}
+
+func TestRemoveFlushesADeletedSlotsRulesWithoutTheJobOrRoot(t *testing.T) {
+	t.Parallel()
+	h, spec := installed(t)
+	delete(h.files, helperPath(spec.Root))
+	delete(h.files, spec.plistPath())
+	if _, err := Remove(spec, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.anchors[spec.anchorPath()]; ok {
+		t.Fatalf("changes %q: a deleted slot's uid kept its anchor rules", h.changes)
+	}
+}
+
+func TestRemoveKeepsARootRootDoesNotOwn(t *testing.T) {
+	t.Parallel()
+	h, spec := installed(t)
+	f := h.files[spec.Root]
+	f.info.UID = 501
+	h.files[spec.Root] = f
+	if _, err := Remove(spec, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.files[spec.path("bin")]; !ok {
+		t.Fatal("removal deleted under a root another user owns")
+	}
+}
+
+func TestBootPlistTakesAPacketFilterEnableReference(t *testing.T) {
+	t.Parallel()
+	spec := testSpec()
+	var args []string
+	for _, m := range plistString.FindAllStringSubmatch(string(spec.bootPlist()), -1) {
+		args = append(args, m[1])
+	}
+	if !slices.Contains(args, "-E") {
+		t.Fatalf("boot job arguments %q take no pf enable reference, so pf stays off after boot", args)
+	}
+}
+
+func TestInstallWritesNoSudoersDropInTheCheckRefuses(t *testing.T) {
+	t.Parallel()
+	h, spec := newFakeHost(), testSpec()
+	h.sudoersRefused = errors.New("visudo: syntax error")
+	if _, err := Install(spec, h); err == nil {
+		t.Fatal("install succeeded with a sudoers drop-in the check refused")
+	}
+	if _, ok := h.files[spec.sudoersPath()]; ok {
+		t.Fatal("a refused sudoers drop-in landed")
 	}
 }

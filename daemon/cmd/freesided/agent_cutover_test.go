@@ -1384,3 +1384,32 @@ func lineupSelection(t *testing.T, tree agenttree.Tree, role domain.RoleName) do
 	t.Fatalf("the tree has no %s line", role)
 	return domain.TaskLineSelection{}
 }
+
+func TestDisabledIdentityThatHoldsAnEnrollmentOwnsNoRetiredWork(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, _ := legacyAdmittedTask(t, "flag-era-auth")
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		identity, err := tx.GetAuthIdentity(ctx, "flag-era-auth")
+		if err != nil {
+			return err
+		}
+		identity.AccountBinding = "flag-era@example.test"
+		if err := tx.RecordAuthIdentity(ctx, identity, time.Now().UTC()); err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(ctx, domain.ClientEnrollment{
+			ID: "flag-era-auth/claude_code", AuthIdentityID: identity.ID, HarnessClient: domain.HarnessClientClaudeCode,
+			Route: "anthropic-subscription", AuthMethod: domain.AuthMethodSetupToken,
+			CredentialMode:  domain.CredentialSubscriptionContained,
+			RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true,
+			AccountBinding: identity.AccountBinding,
+		}, time.Now().UTC())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setIdentityEnabled(t, st, "flag-era-auth", false)
+	if err := daemoncompose.AgentSelectionGate(st, nil)(ctx); err != nil {
+		t.Fatalf("gate with a disabled identity that still holds an enrollment = %v, want open", err)
+	}
+}

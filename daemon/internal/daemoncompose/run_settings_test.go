@@ -478,3 +478,16 @@ func TestSettingsGateRefusesAnAmbiguousOrWardedNoImageProject(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsGateRefusesABuildProxyWithoutABaseRef(t *testing.T) {
+	t.Parallel()
+	settings, _, err := domain.DecodeInstanceSection(domain.InstanceSectionBuild,
+		json.RawMessage(`{"proxy":"https://proxy.example.test","base_build_ref":"","dns":[]}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if err := daemoncompose.CheckInstanceSettingsSection(settings, domain.InstanceSectionBuild); err == nil ||
+		!strings.Contains(err.Error(), "build.proxy") {
+		t.Fatalf("gate = %v, want a refusal naming build.proxy", err)
+	}
+}

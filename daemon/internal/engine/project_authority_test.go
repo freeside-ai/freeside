@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -118,5 +119,13 @@ func TestAdmissionReadsTheRunsProject(t *testing.T) {
 	delete(projects, widgets.ProjectID)
 	if _, _, err := f.admit(t); !errors.Is(err, ErrProjectSettingsRefused) {
 		t.Fatalf("admit with no project settings: %v, want ErrProjectSettingsRefused", err)
+	}
+}
+
+func TestProjectAuthorityWithoutASourceIsTheZeroAuthority(t *testing.T) {
+	t.Parallel()
+	authority, err := (&Engine{}).projectAuthority(t.Context(), "project-any")
+	if err != nil || !reflect.DeepEqual(authority, ProjectAuthority{}) {
+		t.Fatalf("authority = %+v, %v; want the zero authority", authority, err)
 	}
 }

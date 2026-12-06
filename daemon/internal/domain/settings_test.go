@@ -850,3 +850,125 @@ func TestUncordonedSettingsReadOffUnlessSetOn(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsKeysTaggedOmitemptyMayBeLeftOut(t *testing.T) {
+	for _, tc := range []struct {
+		section domain.InstanceSettingsSection
+		value   string
+	}{
+		{domain.InstanceSectionMacosVerification, `{"root":"/m","slots":["fvslot1"],"xcode_build":"17A100","swift":"swiftlang-6.2"}`},
+		{domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, settingsHex, `"/p"`, ``)},
+	} {
+		if _, _, err := domain.DecodeInstanceSection(tc.section, json.RawMessage(tc.value)); err != nil {
+			t.Errorf("%s without its optional key: %v", tc.section, err)
+		}
+	}
+	_, _, err := domain.DecodeInstanceSection(domain.InstanceSectionMacosVerification,
+		json.RawMessage(`{"root":"/m","slots":["fvslot1"],"swift":"swiftlang-6.2"}`))
+	if !errors.Is(err, domain.ErrSettingsKeyMissing) || !strings.Contains(err.Error(), "xcode_build") {
+		t.Errorf("macos_verification without xcode_build: error %v, want ErrSettingsKeyMissing naming it", err)
+	}
+}
+
+func TestSettingsValueRefusesInvalidUTF8AndAnOversizedValue(t *testing.T) {
+	if _, _, err := domain.DecodeInstanceSection(domain.InstanceSectionSeedRoot,
+		json.RawMessage("\"/rig/seed\xff\"")); err == nil {
+		t.Error("a seed_root holding invalid UTF-8 decoded")
+	}
+	if _, _, err := domain.DecodeProjectSection(domain.ProjectSectionAllowedPaths,
+		json.RawMessage(`["`+strings.Repeat("a", 64<<10)+`"]`)); err == nil {
+		t.Error("an allowed_paths value over 64 KiB decoded")
+	}
+}
+
+func TestSettingsRevisionStoresItsTimeInUTC(t *testing.T) {
+	setAt := settingsSetAt.In(time.FixedZone("X", 3600))
+	instance, err := domain.NewInstanceSettingsRevision(domain.InstanceSettingsInput{
+		Section: domain.InstanceSectionSeedRoot, Value: json.RawMessage(`"/rig/seed"`), SetBy: "cli:operator",
+	}, 1, setAt)
+	if err != nil || instance.SetAt.Location() != time.UTC || !instance.SetAt.Equal(settingsSetAt) {
+		t.Errorf("instance revision set_at %v, error %v; want %v in UTC", instance.SetAt, err, settingsSetAt)
+	}
+	project, err := domain.NewProjectSettingsRevision(domain.ProjectSettingsInput{
+		ProjectID: "project-widgets", Section: domain.ProjectSectionAllowedPaths,
+		Value: json.RawMessage(`["src/**"]`), SetBy: "cli:operator",
+	}, 1, setAt)
+	if err != nil || project.SetAt.Location() != time.UTC || !project.SetAt.Equal(settingsSetAt) {
+		t.Errorf("project revision set_at %v, error %v; want %v in UTC", project.SetAt, err, settingsSetAt)
+	}
+}
+
+func TestSettingsSectionValueIsNilForAnUnsetSection(t *testing.T) {
+	if value, err := (domain.InstanceSettings{}).SectionValue(domain.InstanceSectionJudgment); value != nil || err != nil {
+		t.Errorf("unset judgment = %s, %v; want nil", value, err)
+	}
+	if value, err := (domain.ProjectSettings{}).SectionValue(domain.ProjectSectionHandBackLabel); value != nil || err != nil {
+		t.Errorf("unset hand_back_label = %s, %v; want nil", value, err)
+	}
+}
+
+func TestAgentBaseReadsAlone(t *testing.T) {
+	empty, err := domain.NewInstanceSettingsRecord(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base, err := empty.AgentBase(); base != nil || err != nil {
+		t.Fatalf("unset agent_base = %+v, %v; want nil", base, err)
+	}
+	record, err := domain.NewInstanceSettingsRecord([]domain.InstanceSettingsRevision{
+		instanceRevision(t, 1, domain.InstanceSectionAgentBase, json.RawMessage(`{"repository_id":42,"repository":"acme/freeside"}`)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base, err := record.AgentBase(); err != nil || base == nil || *base != (domain.AgentBaseSettings{RepositoryID: 42, Repository: "acme/freeside"}) {
+		t.Fatalf("agent_base = %+v, %v; want acme/freeside at 42", base, err)
+	}
+}
+
+func TestSettingsRecordListsSectionsInRegistrationOrder(t *testing.T) {
+	instance, err := domain.NewInstanceSettingsRecord([]domain.InstanceSettingsRevision{
+		instanceRevision(t, 1, domain.InstanceSectionSeedRoot, json.RawMessage(`"/rig/seed"`)),
+		instanceRevision(t, 2, domain.InstanceSectionHostTools, json.RawMessage(`{"container":"/usr/local/bin/container"}`)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(instance.Sections) != 2 || instance.Sections[0].Section != domain.InstanceSectionHostTools {
+		t.Errorf("instance record sections %+v, want host_tools first", instance.Sections)
+	}
+	project, err := domain.NewProjectSettingsRecord("project-widgets", []domain.ProjectSettingsRevision{
+		projectRevision(t, 1, domain.ProjectSectionAllowedPaths, json.RawMessage(`["src/**"]`)),
+		projectRevision(t, 2, domain.ProjectSectionRepository, json.RawMessage(`{"repo":"acme/widgets","repository_id":42,"base_ref":"main"}`)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(project.Sections) != 2 || project.Sections[0].Section != domain.ProjectSectionRepository {
+		t.Errorf("project record sections %+v, want repository first", project.Sections)
+	}
+}
+
+func TestProjectSettingsRecordRefusesAGapInItsRevisions(t *testing.T) {
+	_, err := domain.NewProjectSettingsRecord("project-widgets", []domain.ProjectSettingsRevision{
+		projectRevision(t, 2, domain.ProjectSectionAllowedPaths, json.RawMessage(`["src/**"]`)),
+	})
+	if !errors.Is(err, domain.ErrSettingsRevisionOrder) {
+		t.Errorf("fold from revision 2: error %v, want ErrSettingsRevisionOrder", err)
+	}
+}
+
+func TestInstanceSettingsValidateSkipsUnsetOptionalSectionsAndRefusesAnEmptyRequiredOne(t *testing.T) {
+	t.Parallel()
+	settings := instanceSettingsFixture()
+	settings.Judgment, settings.ManualSubmissionConfig, settings.MacosVerification = nil, nil, nil
+	settings.ExecutionPause, settings.CordonedLaunches, settings.Execution = nil, nil, nil
+	settings.ImageBuilds, settings.AgentBase, settings.Cordon, settings.ExecutionHostLauncher = nil, nil, nil, nil
+	if err := settings.Validate(); err != nil {
+		t.Fatalf("Validate with every optional section unset = %v, want nil", err)
+	}
+	settings.SeedRoot = ""
+	if err := settings.Validate(); err == nil {
+		t.Fatal("Validate accepted an empty seed_root")
+	}
+}

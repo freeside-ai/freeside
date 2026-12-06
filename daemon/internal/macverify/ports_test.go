@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,6 +90,15 @@ func TestConfigReservesPort(t *testing.T) {
 	}
 }
 
+func TestReservedPortListIsEverySlotsPortsAscending(t *testing.T) {
+	t.Parallel()
+	cfg := Config{Slots: []string{"slot2", "slot1"}, PortBase: 47000}
+	want := []int{47000, 47001, 47002, 47003, 47004, 47005, 47006, 47007}
+	if got := cfg.ReservedPortList(); !slices.Equal(got, want) {
+		t.Fatalf("ReservedPortList = %v, want %v", got, want)
+	}
+}
+
 func TestRenderPortsConfSortsTheSlots(t *testing.T) {
 	t.Parallel()
 	got := string(RenderPortsConf(47000, []string{"fvslot2", "fvslot1"}))
@@ -137,6 +147,20 @@ func TestHostPortHoldersFindsWhatHoldsAPort(t *testing.T) {
 	holders, err = hostPortHolders(t.Context(), udpPort)
 	if err != nil || !slices.Contains(holders, "udp 127.0.0.1:"+strconv.Itoa(udpPort)) {
 		t.Fatalf("hostPortHolders with a bound UDP socket = %v, %v", holders, err)
+	}
+}
+
+func TestHostPortHoldersFindsAWildcardListenerThroughLoopback(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp4", "0.0.0.0:0") //nolint:gosec // G102: the wildcard listener is what the test finds
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	port := ln.Addr().(*net.TCPAddr).Port
+	holders, err := hostPortHolders(t.Context(), port)
+	if err != nil || !slices.Contains(holders, "tcp 127.0.0.1:"+strconv.Itoa(port)) {
+		t.Fatalf("hostPortHolders with a wildcard listener = %v, %v; want the loopback connection to find it", holders, err)
 	}
 }
 
@@ -340,5 +364,34 @@ func TestHelperSelectPorts(t *testing.T) {
 		if !errors.As(err, &exit) || exit.ExitCode() != 3 || !strings.HasPrefix(out, "refused: ") {
 			t.Errorf("select_ports(%q) = %q, %v; want a refusal", line, out, err)
 		}
+	}
+}
+
+func TestLocalAddrsListsEachAddressOnceWithLinkLocalZones(t *testing.T) {
+	t.Parallel()
+	addrs, err := localAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Addr{netip.IPv4Unspecified(), netip.IPv6Unspecified(), netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
+	if len(addrs) < len(want) || !slices.Equal(addrs[:len(want)], want) {
+		t.Fatalf("localAddrs = %v, want the wildcards and loopbacks first", addrs)
+	}
+	seen := map[netip.Addr]bool{}
+	var linkLocal int
+	for _, a := range addrs {
+		if seen[a] {
+			t.Fatalf("localAddrs lists %s twice", a)
+		}
+		seen[a] = true
+		if a.Is6() && a.IsLinkLocalUnicast() {
+			linkLocal++
+			if a.Zone() == "" {
+				t.Fatalf("link-local %s carries no interface zone, so binding it fails", a)
+			}
+		}
+	}
+	if linkLocal == 0 {
+		t.Skip("this host has no IPv6 link-local address")
 	}
 }

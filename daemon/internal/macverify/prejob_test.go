@@ -95,6 +95,12 @@ func TestRunPreJobProbeFailsClosed(t *testing.T) {
 			},
 			want: ConfinementSandboxNetwork,
 		},
+		"report past the cap": {
+			probe: func(spec probeSpec) (string, int) {
+				return passingReport(spec) + strings.Repeat("  (detail)\n", maxProbeReport/len("  (detail)\n")+1), 0
+			},
+			want: ConfinementSandboxNetwork,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -126,6 +132,19 @@ func TestRunPreJobProbeFailsClosed(t *testing.T) {
 				t.Fatal("the declaration survived a failed pre-job probe")
 			}
 		})
+	}
+}
+
+func TestRunRefusingABusyReservedPortKeepsTheDeclaration(t *testing.T) {
+	t.Parallel()
+	room := newTestRoom(t, newFakeLauncher())
+	declareProven(t, room.backend)
+	room.portHolders = func(context.Context, int) ([]string, error) { return []string{"tcp 127.0.0.1:47001"}, nil }
+	if _, err := room.Run(t.Context(), t.TempDir(), []string{"true"}); !errors.Is(err, ErrReservedPortBusy) {
+		t.Fatalf("Run = %v, want ErrReservedPortBusy", err)
+	}
+	if !room.backend.proven.Load() {
+		t.Fatal("a host listener on a reserved port withdrew the declaration")
 	}
 }
 

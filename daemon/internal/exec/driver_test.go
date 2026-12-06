@@ -512,3 +512,32 @@ func TestStartSpecCloneDetachesAttachments(t *testing.T) {
 		t.Fatal("StartSpec.Clone shared the snapshot's attachment slice")
 	}
 }
+
+func TestStageResultValidateRefusesAnUnreconcilableOrMismatchedResult(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		result exec.StageResult
+		want   error
+	}{
+		"no invocation id": {exec.StageResult{Status: exec.StatusCompleted}, domain.ErrEmptyID},
+		"not terminal":     {exec.StageResult{InvocationID: "inv-1", Status: exec.StatusRunning}, exec.ErrNonTerminalResult},
+		"a handoff check cause without its check": {
+			exec.StageResult{InvocationID: "inv-1", Status: exec.StatusFailed, Cause: domain.FailureCauseHandoffCheck},
+			exec.ErrHandoffCheckWithoutCause,
+		},
+		"a handoff check beside another cause": {
+			exec.StageResult{
+				InvocationID: "inv-1", Status: exec.StatusFailed, Cause: domain.FailureCauseQuota,
+				CheckFailure: &domain.HandoffCheckFailure{},
+			},
+			exec.ErrHandoffCheckWithoutCause,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if err := tc.result.Validate(); !errors.Is(err, tc.want) {
+				t.Errorf("Validate() = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

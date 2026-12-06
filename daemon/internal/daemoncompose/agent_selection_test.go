@@ -379,3 +379,72 @@ func TestRecordObservedAdapterConformance(t *testing.T) {
 		}
 	}
 }
+
+func TestAdapterProofBudgetCauseIsADeadline(t *testing.T) {
+	t.Parallel()
+	if !errors.Is(errAdapterProofBudget, context.DeadlineExceeded) {
+		t.Fatalf("budget cause %v is not a deadline, so a caller returning context.Cause changes class", errAdapterProofBudget)
+	}
+}
+
+func TestAdapterProofReturnsARecheckFailureWithoutLaunching(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	adapter, err := agentbaseline.ClaudeWardAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeFailure := errors.New("database is locked")
+	err = proveAdapterOnCandidates(t.Context(), st, []engine.RoleAgent{{Adapter: adapter}, {Adapter: adapter}},
+		func(engine.RoleAgent) error { return storeFailure },
+		func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			t.Fatal("launched a candidate whose recheck failed")
+			return nil, nil
+		})
+	if !errors.Is(err, storeFailure) {
+		t.Fatalf("proof = %v, want the recheck failure", err)
+	}
+}
+
+func TestAdapterProofLaunchesNothingOnceCanceled(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	adapter, err := agentbaseline.ClaudeWardAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := proveAdapterOnCandidates(ctx, st, []engine.RoleAgent{{Adapter: adapter}}, noRecheck,
+		func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			t.Fatal("launched a candidate after cancellation")
+			return nil, nil
+		}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnloadableSelectionRecordsAFailedAdapterProof(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	if err := recordTestClaudeAdapterConformance(t.Context(), st, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ClaudeDriverConfig{AgentTreeCheckout: filepath.Join(t.TempDir(), "missing"), AgentTreeCommit: strings.Repeat("a", 40)}
+	if err := proveClaudeAdapter(t.Context(), st, nil, cfg, "", domain.BaseRevision{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := agentbaseline.ClaudeWardAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+		if err == nil && record.Outcome != domain.ConformanceFailed {
+			t.Fatalf("record = %+v, want an unloadable selection to revoke the earlier pass", record)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

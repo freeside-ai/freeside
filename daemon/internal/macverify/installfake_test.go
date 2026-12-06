@@ -35,8 +35,9 @@ type fakeHost struct {
 	// bootstrap, as before.
 	bootPolls int
 	// bootExit is the boot job's exit code; bootNever keeps it running.
-	bootExit  int
-	bootNever bool
+	bootExit       int
+	bootNever      bool
+	sudoersRefused error
 	// pending is the boot job's load still in flight.
 	pending *[2]string
 	// runs counts each loaded job's runs.
@@ -242,6 +243,9 @@ func (h *fakeHost) RemoveEmptyDir(path string) (bool, error) {
 }
 
 func (h *fakeHost) CheckSudoers(content []byte) error {
+	if h.sudoersRefused != nil {
+		return h.sudoersRefused
+	}
 	if !strings.HasSuffix(string(content), "\n") {
 		return errors.New("visudo: missing newline")
 	}

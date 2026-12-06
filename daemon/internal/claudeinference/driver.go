@@ -1,7 +1,3 @@
-// Package claudeinference adapts the existing Claude subscription CLI to the
-// tool-free daemon inference interface. Execution capability stays here, outside
-// the inference contract, and cannot be selected by a Request or model output.
-// A Request names only the model and effort its admitted agent's launch passes.
 package claudeinference
 
 import (

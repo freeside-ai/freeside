@@ -449,6 +449,27 @@ func TestFullFailsWhenItsRecordFails(t *testing.T) {
 	}
 }
 
+func TestFullThatPanicsRecordsAFailureAndRepanics(t *testing.T) {
+	t.Parallel()
+	fake := newFakeLauncher()
+	fake.probe = func(runRequest, []byte) (string, int) { panic("probe exploded") }
+	s, rec := newTestSuite(t, fake, "slot1")
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != "probe exploded" {
+				t.Fatalf("recovered %v, want the probe's own panic", recovered)
+			}
+		}()
+		_ = s.Full(t.Context())
+	}()
+	if got := rec.outcomes(); !slices.Equal(got, []domain.ConformanceOutcome{domain.ConformanceSuperseded, domain.ConformanceFailed}) {
+		t.Fatalf("records = %v, want superseded then failed", got)
+	}
+	if s.b.proven.Load() {
+		t.Fatal("a pass that panicked declared")
+	}
+}
+
 func TestNewSuiteRefusesABadFixture(t *testing.T) {
 	t.Parallel()
 	fake := newFakeLauncher()
@@ -467,6 +488,31 @@ func TestNewSuiteRefusesABadFixture(t *testing.T) {
 	s, err := NewSuite(room.backend, SuiteFixture{OffHostTCP: "192.0.2.1:443", OffHostUDP: "[2001:db8::1]:53"})
 	if err != nil || s.fx.ResolverHost != defaultResolverHost {
 		t.Fatalf("NewSuite with defaults = %+v, %v", s, err)
+	}
+}
+
+func TestControlsDefaultTheOffHostTCPTargetToTheResolvedIPv4On443(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestSuite(t, newFakeLauncher(), "slot1")
+	s.fx.OffHostTCP = ""
+	s.lookupHost = func(context.Context, string) ([]string, error) { return []string{"2001:db8::7", "192.0.2.7"}, nil }
+	var dialer net.Dialer
+	var dialed []string
+	s.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if network == "tcp" {
+			dialed = append(dialed, addr)
+			client, server := net.Pipe()
+			_ = server.Close()
+			return client, nil
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}
+	tcp, _, err := s.controls(t.Context(), "127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tcp != "192.0.2.7:443" || !slices.Equal(dialed, []string{"127.0.0.1:1", "192.0.2.7:443"}) {
+		t.Fatalf("off-host TCP target = %s after dialing %v, want 192.0.2.7:443", tcp, dialed)
 	}
 }
 

@@ -52,6 +52,14 @@
 // composition's own margin: the import authority and export recorder are
 // bare, not the Claude composition's configured values.
 //
+// The agent-base bump reads npm's registry document for
+// @anthropic-ai/claude-code at its /latest path, which describes the
+// release the package's latest dist-tag names.
+//
+// The host check looks git up on the daemon's PATH alone: launchd's
+// default PATH holds /usr/bin, where macOS keeps git once the command line
+// tools are installed.
+//
 // Some exports exist only for package main's tests. Those tests need
 // fixtures main owns (the auth adopt command, preflight, run, main's
 // configuration, the doctor command, or the seeded template store), so they

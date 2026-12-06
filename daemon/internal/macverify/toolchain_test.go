@@ -3,6 +3,7 @@ package macverify
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -70,5 +71,20 @@ func TestRunRefusesAToolchainOtherThanThePin(t *testing.T) {
 				t.Fatalf("the room reached the helper: %v", calls)
 			}
 		})
+	}
+}
+
+func TestToolEnvInheritsOnlyHomeAndTemporaryDirectory(t *testing.T) {
+	t.Setenv("DEVELOPER_DIR", "/Applications/Other.app/Contents/Developer")
+	t.Setenv("HOME", "/Users/daemon")
+	t.Setenv("TMPDIR", "/private/var/folders/xx/T")
+	want := []string{"PATH=" + commandPath, "LC_ALL=C", "HOME=/Users/daemon", "TMPDIR=/private/var/folders/xx/T"}
+	got := toolEnv()
+	if !slices.Equal(got, want) {
+		keys := make([]string, len(got))
+		for i, kv := range got {
+			keys[i], _, _ = strings.Cut(kv, "=")
+		}
+		t.Fatalf("toolEnv sets %v, want exactly PATH, LC_ALL, HOME, and TMPDIR with the expected values", keys)
 	}
 }

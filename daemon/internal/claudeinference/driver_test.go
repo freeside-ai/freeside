@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
@@ -577,5 +578,77 @@ func TestProcessFailureOrdersItsCauses(t *testing.T) {
 	}
 	if err := processFailure(true, false, false, nil, nil); err != nil {
 		t.Fatalf("clean exit refused: %v", err)
+	}
+}
+
+func TestNewRefusesAnUnpinnedOrRelativeCLI(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "cli")
+	body := []byte("#!/bin/sh\nexit 0\n")
+	execfixture.Write(t, p, body, 0o700)
+	sum := sha256.Sum256(body)
+	pin := hex.EncodeToString(sum[:])
+	other := sha256.Sum256([]byte("another build"))
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(wd, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, config := range map[string]Config{
+		"relative path":  {Binary: relative, SHA256: pin},
+		"unclean path":   {Binary: filepath.Dir(p) + "/./cli", SHA256: pin},
+		"short digest":   {Binary: p, SHA256: pin[:63]},
+		"non-hex digest": {Binary: p, SHA256: strings.Repeat("z", 64)},
+		"another digest": {Binary: p, SHA256: hex.EncodeToString(other[:])},
+		"missing binary": {Binary: p + "-missing", SHA256: pin},
+	} {
+		if _, err := New(config); err == nil {
+			t.Errorf("%s: New accepted %+v", name, config)
+		}
+	}
+	if _, err := New(Config{Binary: p, SHA256: pin}); err != nil {
+		t.Fatalf("pinned CLI refused: %v", err)
+	}
+}
+
+func TestCompleteExecutesThePrivateCopy(t *testing.T) {
+	b, _ := json.Marshal(completion())
+	d := testDriver(t, `test "$(dirname "$0")" -ef "$PWD" || exit 10
+printf '%s' '`+string(b)+`'
+`)
+	if _, err := d.Complete(t.Context(), classifierRequest(), inference.Secret("synthetic-credential")); err != nil {
+		t.Fatalf("complete ran something other than the private copy: %v", err)
+	}
+}
+
+func TestCredentialPipeHoldsTheLargestCredentialUnread(t *testing.T) {
+	done := make(chan error, 1)
+	go func() {
+		r, err := credentialPipe(inference.Secret(strings.Repeat("x", maxCredentialBytes)))
+		if err == nil {
+			got, readErr := io.ReadAll(r)
+			if readErr == nil && len(got) != maxCredentialBytes {
+				readErr = io.ErrShortWrite
+			}
+			err = readErr
+			_ = r.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("writing the largest credential blocked on an unread pipe")
+	}
+}
+
+func TestSiteForRefusesTheProbeReservation(t *testing.T) {
+	if _, ok := siteFor(probeSiteID); ok {
+		t.Fatal("siteFor answered the probe's reservation as a site")
 	}
 }

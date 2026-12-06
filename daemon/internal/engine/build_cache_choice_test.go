@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
@@ -297,4 +298,58 @@ func readCacheFiles(t *testing.T, dir string) map[string]string {
 		t.Fatal(err)
 	}
 	return files
+}
+
+func TestVerificationBuildCacheTakesTheNewestOfEquallyNearCaches(t *testing.T) {
+	t.Parallel()
+	f := newCacheChoiceFixture(t)
+	binding, err := buildcache.BindingFor(f.image, f.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newest domain.Digest
+	for i, builtAt := range []time.Time{
+		time.Date(2026, 11, 29, 6, 0, 0, 0, time.UTC),
+		time.Date(2026, 11, 30, 6, 0, 0, 0, time.UTC),
+		time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC),
+	} {
+		work := t.TempDir()
+		if err := os.Mkdir(filepath.Join(work, buildcache.GoBuildDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		body := []byte("built at " + f.base + " " + strings.Repeat("x", i))
+		if err := os.WriteFile(filepath.Join(work, buildcache.GoBuildDir, "entry"), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		record, err := f.caches.Put(context.Background(), work, binding, builtAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			newest = record.Digest
+		}
+	}
+	if got := chosen(t, f.choose(t)); got != newest {
+		t.Fatalf("chose %s, want the newest of the caches at the base, %s", got, newest)
+	}
+}
+
+func TestCommitsSinceReportsTheEndedPassRatherThanANo(t *testing.T) {
+	t.Parallel()
+	f := newCacheChoiceFixture(t)
+	runner, err := gitrun.New(gitrun.Options{Scratch: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.PinCheckout(t.Context(), f.repo.dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := commitsSince(t.Context(), runner, strings.Repeat("d", 40), f.base); ok || err != nil {
+		t.Fatalf("a commit the checkout lacks = ok %v, err %v; want a plain no", ok, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, ok, err := commitsSince(ctx, runner, f.first, f.base); ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("an ended pass = ok %v, err %v; want the cancellation", ok, err)
+	}
 }
