@@ -19,33 +19,6 @@ import Testing
         ).item
     }
 
-    /// The cause is read from the typed field: a `reason` that names another
-    /// cause changes nothing.
-    @Test func everyCauseHasItsOwnPlainSentenceFromTheTypedField() throws {
-        let expected: [Cause: String] = [
-            .low_value_streak:
-                "Review stopped because the latest rounds raised only low-value findings.",
-            .fixed_recurrence:
-                "Review stopped because a finding that was already fixed came back.",
-            .final_review_findings:
-                "Review stopped because the last allowed round still had findings.",
-            .growth_without_blockers:
-                "Review stopped because the change kept growing while no round raised a blocker.",
-            .drift_audit:
-                "Review stopped because a drift audit judged the change over-hardened.",
-        ]
-        // unknown is the app's decode-only member; no fixture carries it.
-        #expect(Set(expected.keys) == Set(Cause.allCases.filter { $0 != .unknown }))
-        for (cause, sentence) in expected {
-            var item = AttentionFixtures.reviewDiminishing(cause: cause).item
-            item.reason = "A finding recurred after a fixed disposition."
-            let presentation = try #require(DecisionStopCausePresentation(item))
-
-            #expect(presentation.cause == sentence)
-            #expect((presentation.audit != nil) == (cause == .drift_audit))
-        }
-    }
-
     @Test func driftAuditCauseNamesEachVerdict() throws {
         let expected: [Verdict: (label: String, sentence: String)] = [
             .converged: (

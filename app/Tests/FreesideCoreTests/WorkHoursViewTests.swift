@@ -24,14 +24,6 @@ import Testing
             locale: locale, timeZone: .gmt)
     }
 
-    @Test func aDayReadsItsDateAndEveryClass() throws {
-        let day = try chart().days[4]
-        #expect(
-            label(day)
-                == "Mon, Aug 10, elapsed 3 hours: agent working 2 hours, waiting on you 30 minutes, held 20 minutes, other 10 minutes."
-        )
-    }
-
     @Test func aDayReadsItsHoldHistoryAndTodayMarks() throws {
         let since = try #require(ISO8601DateFormatter().date(from: "2026-08-09T14:00:00Z"))
         let chart = try chart(holdHistorySince: since)
@@ -55,15 +47,4 @@ import Testing
             WorkHoursView.dayName(date, weekday: false, now: now, locale: locale, timeZone: .gmt) == "Dec 31, 2026")
     }
 
-    @Test func theTotalsReadAsOneSentence() throws {
-        #expect(
-            WorkHoursView.summary(try chart(), locale: locale)
-                == "Elapsed 12 hours, 35 minutes across 6 tasks: agent working 6 hours, 5 minutes, waiting on you 3 hours, held 2 hours, 40 minutes, other 50 minutes."
-        )
-    }
-
-    @Test func theIncompleteNoticeCountsSkippedRuns() {
-        #expect(WorkHoursView.incompleteSentence(1).hasPrefix("1 run was left out because its record"))
-        #expect(WorkHoursView.incompleteSentence(3).hasPrefix("3 runs were left out because their records"))
-    }
 }

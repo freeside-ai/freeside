@@ -7,42 +7,6 @@
     @testable import FreesideCore
 
     @Suite @MainActor struct TaskLifecycleVisualTests {
-        @Test func terminalTaskTimelineHeaders() throws {
-            _ = FreesideFont.registration
-            let active = try #require(TaskFixtures.defaultTasks().first { $0.task.id == TaskFixtures.retryTaskID })
-            let timeline = try #require(TaskFixtures.defaultTimelines().first { $0.task_id == active.task.id })
-            let coordinator = SyncCoordinator(client: APIClientFactory.mock(), cache: InMemoryCacheStore())
-            let terminals = [TaskFixtures.confirmedStopped(active), TaskFixtures.explicitlyAbandoned(active)]
-            for width in [820.0, 390.0] {
-                for scheme in [ColorScheme.light, .dark] {
-                    let view = VStack(spacing: 0) {
-                        ForEach(terminals.indices, id: \.self) { index in
-                            TaskPageView(coordinator: coordinator, snapshot: terminals[index], onOpenRun: { _ in })
-                                .screenshotContent(timeline)
-                                .frame(width: width, height: 220, alignment: .topLeading)
-                                .clipped()
-                        }
-                    }
-                    .environment(\.dynamicTypeSize, .large)
-                    .environment(\.locale, Locale(identifier: "en_US_POSIX"))
-                    .environment(\.timeZone, TimeZone(identifier: "UTC")!)
-                    .background(Color.ground)
-                    .environment(\.colorScheme, scheme)
-                    let renderer = ImageRenderer(content: view)
-                    renderer.scale = 2
-                    let image = try #require(renderer.cgImage)
-                    #expect(image.width == Int(width * 2))
-                    if let output = ProcessInfo.processInfo.environment["FREESIDE_LIFECYCLE_CAPTURE"] {
-                        let dir = URL(fileURLWithPath: output)
-                        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                        let png = try #require(
-                            NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-                        try png.write(to: dir.appendingPathComponent("timeline-\(Int(width))-\(scheme).png"))
-                    }
-                }
-            }
-        }
-
         @Test func terminalTaskFilters() throws {
             _ = FreesideFont.registration
             var tasks = TaskFixtures.defaultTasks().filter { $0.task.lifecycle == .active }

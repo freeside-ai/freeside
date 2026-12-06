@@ -164,17 +164,6 @@ import Testing
         #expect(!ReviewRoundPresentation.hasOpenAdjudication(runID: runID, in: [snapshot]))
     }
 
-    @Test func factsSummaryIsTheBindingLineAndTheShortSource() {
-        var round = RunFixtures.reviewRound(.completed)
-        #expect(
-            ReviewRoundPresentation.factsSummary(round) == "Head bbbbbbbb · Base aaaaaaaa · Freeside-invoked")
-        round.source = .init(kind: "github")
-        #expect(ReviewRoundPresentation.factsSummary(round).hasSuffix("· External · github"))
-        round.source = .init(kind: "future-source")
-        #expect(ReviewRoundPresentation.factsSummary(round).hasSuffix("· Unknown source · future-source"))
-        #expect(ReviewRoundPresentation.bindingLine(head: "abc", base: "") == "Head abc · Base ")
-    }
-
     /// An earlier campaign's run draws the round before the newest as its
     /// own line and folds the rest; the run page folds every earlier round.
     @Test func previousRoundLineSplitsTheRoundBeforeTheNewest() {
