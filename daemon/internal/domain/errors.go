@@ -15,11 +15,7 @@ var (
 	ErrRecommendationSourceDigestMismatch   = errors.New("recommendation source digest does not match its canonical content")
 )
 
-// Sentinel validation errors. Validators wrap these with %w and context, so
-// callers match a class with errors.Is without string comparison. Each names
-// the invariant it guards.
 var (
-	// Enum-membership failures.
 	ErrUnknownAttentionType             = errors.New("unknown attention type")
 	ErrInvalidBlockedKind               = errors.New("invalid blocked kind")
 	ErrInvalidAnswerRoute               = errors.New("invalid answer route")
@@ -130,12 +126,8 @@ var (
 	ErrInvalidEvidenceSource            = errors.New("invalid evidence source")
 	ErrInvalidEvidenceAvailability      = errors.New("invalid evidence availability")
 
-	// Structural failures.
-	ErrEmptyID    = errors.New("required identifier is empty")
-	ErrEmptyField = errors.New("required field is empty")
-	// ErrNoActions is raised by signet's per-type action policy, not by
-	// structural validation: an empty requested_decision is structurally valid
-	// (the read-only blocked type offers none, plan §4).
+	ErrEmptyID                       = errors.New("required identifier is empty")
+	ErrEmptyField                    = errors.New("required field is empty")
 	ErrNoActions                     = errors.New("attention item offers no requested decision")
 	ErrNonPositiveSeq                = errors.New("message sequence must be positive")
 	ErrNonPositive                   = errors.New("value must be positive")
@@ -280,7 +272,6 @@ var (
 	ErrProjectInvalid                     = errors.New("project record is invalid")
 	ErrProductionAttemptInconsistent      = errors.New("production attempt lineage is inconsistent")
 
-	// Finding-adjudication failures (plan §7).
 	ErrInvalidGoalRelationship            = errors.New("invalid finding-adjudication goal relationship")
 	ErrInvalidWorkUnitCompatibility       = errors.New("invalid finding-adjudication work-unit compatibility")
 	ErrInvalidProposedCompatibility       = errors.New("invalid finding-adjudication proposed compatibility")
@@ -312,7 +303,6 @@ var (
 	ErrPublicationAuthoringInconsistent   = errors.New("publication authoring fields are internally inconsistent")
 	ErrPublicationAuthoringDigestMismatch = errors.New("publication authoring digest does not match its canonical content")
 
-	// Trust-boundary failures.
 	ErrPlaintextCredential               = errors.New("credential material must be a sha256 digest, never plaintext")
 	ErrAgentArtifactInEvidence           = errors.New("agent-produced artifact cannot enter evidence snapshot")
 	ErrUnapprovedRecipe                  = errors.New("artifact was not produced under an approved recipe")
@@ -350,18 +340,14 @@ var (
 	ErrBackupAuthorizationMissing        = errors.New("unattended admission presents no backup authorization")
 	ErrBackupEncryptionWaiverUnsupported = errors.New(
 		"backup encryption waiver is unsupported by this encrypted-checkpoint build")
-	ErrBackupHealthUnavailable    = errors.New("backup health is unavailable")
-	ErrCheckpointNotEncrypted     = errors.New("backup checkpoint is not encrypted")
-	ErrCheckpointAuthentication   = errors.New("backup checkpoint authentication failed")
-	ErrCheckpointDigestMismatch   = errors.New("backup checkpoint digest does not match its content")
-	ErrCheckpointNotCurrent       = errors.New("backup checkpoint is not current")
-	ErrArtifactClosureIncomplete  = errors.New("backup artifact closure is incomplete")
-	ErrRestoreTestStale           = errors.New("backup restore test is stale")
-	ErrRepositoryIdentityMismatch = errors.New("recorded repository identity does not match the repository's trusted profile")
-	// ErrPathBoundaryMismatch is a current-configuration verdict, not record
-	// corruption: the run's durable declared paths and the containment
-	// boundary this runner is configured to enforce disagree, which a
-	// reconfigured daemon resolves without touching the recorded attempt.
+	ErrBackupHealthUnavailable       = errors.New("backup health is unavailable")
+	ErrCheckpointNotEncrypted        = errors.New("backup checkpoint is not encrypted")
+	ErrCheckpointAuthentication      = errors.New("backup checkpoint authentication failed")
+	ErrCheckpointDigestMismatch      = errors.New("backup checkpoint digest does not match its content")
+	ErrCheckpointNotCurrent          = errors.New("backup checkpoint is not current")
+	ErrArtifactClosureIncomplete     = errors.New("backup artifact closure is incomplete")
+	ErrRestoreTestStale              = errors.New("backup restore test is stale")
+	ErrRepositoryIdentityMismatch    = errors.New("recorded repository identity does not match the repository's trusted profile")
 	ErrPathBoundaryMismatch          = errors.New("resolved run policy's declared paths disagree with the configured containment boundary")
 	ErrStageInputDigestMismatch      = errors.New("stage input snapshot digest does not match its content")
 	ErrNonWaivableFinding            = errors.New("finding class is non-waivable")
@@ -376,55 +362,32 @@ var (
 		"requirement resolution does not match its trusted requirement definition")
 	ErrCheckProofAuthorityUnregistered = errors.New("check class has no registered proof recipe authority")
 
-	// Admitted-agent enrollment and admission failures (plan §5.4, issue
-	// #894). ErrInvalidDigest is the generic shape refusal for a field that
-	// must be a content address; digest-vs-content mismatches keep their
-	// per-type sentinels.
 	ErrInvalidDigest                    = errors.New("digest is not a valid content address")
 	ErrCapabilityManifestInvalid        = errors.New("capability manifest is invalid")
 	ErrCapabilityManifestDigestMismatch = errors.New(
 		"capability manifest digest does not match its canonical content")
-	// ErrRegistrySetInvalid refuses a declared registry set, or a policy that
-	// requests provider_registry without one (plan §5.4).
 	ErrRegistrySetInvalid     = errors.New("registry set is invalid")
 	ErrAccountBindingMismatch = errors.New(
 		"credential account binding does not match its identity's")
 	ErrAccountBindingTaken = errors.New(
 		"account binding already belongs to another identity")
-	// ErrEnrollmentPairing refuses an enrollment whose harness client, auth
-	// method, credential mode, and identity provider don't belong together:
-	// the Antigravity CLI holds its own Google sign-in (cli_held), and
-	// nothing else does.
 	ErrEnrollmentPairing = errors.New(
 		"enrollment harness client, auth method, credential mode, and provider do not pair")
 	ErrGenerationExpiryInconsistent = errors.New(
 		"enrollment generation expiry is inconsistent with its auth method")
 	ErrGenerationDigestInconsistent = errors.New(
 		"enrollment generation store manifest digest is inconsistent with its auth method")
-	// ErrGenerationUndigested refuses a use that needs the store bytes a
-	// generation recorded, such as an admission, when the generation (a
-	// CLI-held sign-in's) records no digest.
 	ErrGenerationUndigested = errors.New(
 		"enrollment generation records no store manifest digest")
 	ErrInvalidAdmissionStoreBinding = errors.New(
 		"admission agent binding must record exactly one of a store manifest digest and an auth store volume")
 	ErrGenerationExpiryInsufficient = errors.New(
 		"enrollment generation token expiry does not cover the attempt deadline plus margin")
-	// ErrAntigravityCallNotApproved refuses an Antigravity call no person
-	// started when no live approval on the enrollment's current generation
-	// names its kind (#3946).
 	ErrAntigravityCallNotApproved = errors.New(
 		"no standing approval on the enrollment's current sign-in names this kind of Antigravity call")
-	// ErrAntigravityCallKindUnknown refuses a call kind outside the enum,
-	// whether a launch names it or a stored approval claims it.
-	ErrAntigravityCallKindUnknown = errors.New("unknown Antigravity call kind")
-	// ErrAntigravityCallApprovalInvalid refuses a malformed approval record.
+	ErrAntigravityCallKindUnknown     = errors.New("unknown Antigravity call kind")
 	ErrAntigravityCallApprovalInvalid = errors.New("antigravity call approval is invalid")
-	// ErrGenerationIntegrityMarked classifies the refusal of work that would
-	// start on a generation the credential-integrity probe marked (§5.4
-	// admission rule 4, issue #1624); GenerationIntegrityMarkedError is its
-	// concrete form.
-	ErrGenerationIntegrityMarked = errors.New(
+	ErrGenerationIntegrityMarked      = errors.New(
 		"enrollment generation is marked by the credential-integrity probe")
 	ErrInvalidCredentialIntegrityFinding = errors.New(
 		"invalid credential-integrity finding")
@@ -432,17 +395,10 @@ var (
 		"agent document carries an unsupported encoding version")
 	ErrAgentDigestMismatch = errors.New(
 		"agent document digest does not match its canonical content")
-	// ErrAgentJoinInvalid classifies every §5.4 resolution-join refusal: an
-	// enrollment whose route or client kind disagrees with the agent's, an
-	// effort the offer does not allow or the adapter cannot send, or a
-	// disabled identity. The wrapping message names the exact leg.
 	ErrAgentJoinInvalid = errors.New(
 		"agent resolution join is invalid")
 	ErrEffortUntranslatable = errors.New(
 		"requested effort has no native value for the harness client")
-	// ErrNoAdapterForLaunch and ErrAmbiguousAdapterForLaunch are
-	// SelectAdapterForLaunch's refusals: no adapter for the client kind
-	// sends the effort and covers the stage launch, or more than one does.
 	ErrNoAdapterForLaunch = errors.New(
 		"no adapter for the client kind sends the effort and covers the stage launch")
 	ErrAmbiguousAdapterForLaunch = errors.New(
@@ -467,9 +423,6 @@ var (
 		"task line source is not a path that may set a line")
 	ErrInvalidTaskLineSelection = errors.New(
 		"task line selection needs an enrollment, a model, and an effort, each one launch option value")
-	// ErrInvalidRouteModelList marks a route model list with an unknown mode,
-	// no model, a duplicate model, or a model that is not one launch option
-	// value.
 	ErrInvalidRouteModelList = errors.New(
 		"route model list needs allow or deny and distinct models, each one launch option value")
 	ErrInvalidTaskLineEncoding = errors.New(
@@ -548,16 +501,12 @@ var (
 		"operator message text is empty, not UTF-8, or over the size limit")
 	ErrInvalidOperatorMessageCommandID = errors.New(
 		"operator message command id is over the size limit")
-	ErrInvalidOperatorMessageState   = errors.New("invalid operator message state")
-	ErrInvalidOperatorMessageRefusal = errors.New("invalid operator message refusal")
-	// ErrInvalidOperatorMessageSettlement marks a record whose ordinal,
-	// times, or refusal disagree with its state.
+	ErrInvalidOperatorMessageState      = errors.New("invalid operator message state")
+	ErrInvalidOperatorMessageRefusal    = errors.New("invalid operator message refusal")
 	ErrInvalidOperatorMessageSettlement = errors.New("operator message settlement disagrees with its state")
 	ErrOperatorMessageSettled           = errors.New("operator message is already settled")
-	// ErrTaskLinesNotCanonical marks a submission record whose lines are
-	// present but empty or out of role order.
-	ErrTaskLinesNotCanonical       = errors.New("recorded task lines are empty or out of role order")
-	ErrInvalidAgentSelectionSource = errors.New(
+	ErrTaskLinesNotCanonical            = errors.New("recorded task lines are empty or out of role order")
+	ErrInvalidAgentSelectionSource      = errors.New(
 		"agent selection source is not lineup, task_line, or card")
 	ErrAgentSelectionInconsistent = errors.New(
 		"agent selection record id does not fit its selection source")
@@ -577,13 +526,8 @@ var (
 		"role is not a wardless role")
 	ErrLineupSelectionMismatch = errors.New(
 		"resolved agent or prompt digest is not the one the lineup line names")
-	// ErrCallLaunchUnproved classifies the wardless Proved-step refusals of a
-	// well-formed input: no launch proof, or a proof that does not cover the
-	// agent's adapter build. A malformed proof fails with its field's error.
 	ErrCallLaunchUnproved = errors.New(
 		"adapter build has no proof that its call launch runs with no tools")
-	// ErrInvalidCallLaunch refuses a call launch that states anything but the
-	// one launch plan §5.4 defines for a judgment call.
 	ErrInvalidCallLaunch = errors.New(
 		"call launch does not state the judgment call's fixed clauses")
 	ErrInvalidLineageRelation = errors.New(
@@ -597,7 +541,6 @@ var (
 	ErrAdmissionFactsInconsistent = errors.New(
 		"invocation admission facts are not ones an admission record could carry")
 
-	// Backend-conformance failures (issues #327, #320).
 	ErrConformanceOverclaim = errors.New(
 		"conformance record claims capabilities beyond the backend class's provable ceiling")
 	ErrConformanceCapabilitiesWithoutPass = errors.New(
@@ -609,7 +552,6 @@ var (
 	ErrAdmissionConfigurationMismatch = errors.New(
 		"admission backend configuration differs from the current conformance proof")
 
-	// Unattended operating-state and §4 blocking failures (issues #319, #321).
 	ErrInvalidUnattendedOperationState     = errors.New("unknown unattended operation state")
 	ErrInvalidHealthPosture                = errors.New("unknown system_health posture")
 	ErrHealthPostureInconsistent           = errors.New("health posture is required exactly for system_health items")
@@ -642,46 +584,22 @@ var (
 	ErrFindingAdjudicationBindingOutsideItem  = errors.New("finding adjudication binding is a finding_adjudication semantic")
 	ErrFindingAdjudicationBindingMismatch     = errors.New("finding adjudication binding disagrees with its persisted authority")
 	ErrReviewConfigSupersessionInvalid        = errors.New("review configuration supersession exceeds the review configuration digest")
-	// ErrReviewConfigRecoveryIneffective classifies every determinate
-	// integrity or policy rejection of a persisted adoption on the read
-	// re-gate (tampered, unbacked, missing referents, moved-on, or
-	// over-broad): the row grants nothing right now, as opposed to an
-	// environmental read failure that should retry. Consumers treat it as
-	// no adoption so the run stays visibly parked instead of error-looping.
-	ErrReviewConfigRecoveryIneffective = errors.New("review configuration recovery cannot currently grant authority")
-	// ErrReviewConfigAdoptionIneffective rejects an adoption at decision
-	// time when the resolved target could not grant authority even if
-	// recorded: accepting it would conclude the item and permanently park
-	// the run behind an ineffective transition (one adoption per failure
-	// row). The item stays open so the operator can activate the matching
-	// revision and retry. This is a usability gate at the decision
-	// boundary; authority is still re-derived on every read.
-	ErrReviewConfigAdoptionIneffective = errors.New("adopted profile does not approve the effective reviewer configuration")
+	ErrReviewConfigRecoveryIneffective        = errors.New("review configuration recovery cannot currently grant authority")
+	ErrReviewConfigAdoptionIneffective        = errors.New("adopted profile does not approve the effective reviewer configuration")
 
-	// Transition failures: how a persisted aggregate may change between its
-	// stored version and an update (the transition validators). A writer maps
-	// these onto its own conflict/stale-write errors at its boundary.
 	ErrImmutableTransition = errors.New("an immutable field or recorded history would change")
 	ErrStaleTransition     = errors.New("an update does not advance the aggregate's version or lifecycle")
 )
 
-// ErrUnsupportedVendorInstructionBinding is a typed admission refusal for a
-// vendor/delivery pair that has not passed its native-binding conformance gate.
 var ErrUnsupportedVendorInstructionBinding = errors.New(
 	"vendor instruction delivery binding is unsupported")
 
-// Decision-surface identity (plan §4; decision_surface.go). A mismatch is the
-// per-record refusal #917 maps onto an invalid, non-rendering recommendation;
-// the other two are shape and transition refusals the store fails closed on.
 var (
 	ErrDecisionSurfaceMismatch     = errors.New("decision surface digest does not match the item's current surface")
 	ErrDecisionSurfaceNotCanonical = errors.New("decision surface set field is not sorted and deduplicated")
 	ErrDecisionSurfaceEpoch        = errors.New("decision surface epoch must advance by exactly one per surface change")
 )
 
-// Comprehension telemetry (plan §8, §9; comprehension.go). The digest
-// mismatches are content-address refusals on decode; the inconsistency
-// sentinels guard the by-kind field contract and the derived-surface shape.
 var (
 	ErrInvalidComprehensionEventKind       = errors.New("invalid comprehension event kind")
 	ErrActionsNotCanonical                 = errors.New("action set is not in canonical (sorted, deduplicated) order")
@@ -693,46 +611,27 @@ var (
 	ErrCommandDecisionEvidenceInconsistent = errors.New("command decision evidence recommendation action and source must be present together")
 )
 
-// ErrProspectiveMergeIdentityInconsistent marks a prospective-merge identity
-// whose base, head, and merge are not three distinct commits.
 var ErrProspectiveMergeIdentityInconsistent = errors.New("prospective merge identity does not name three distinct commits")
 
-// Settings record errors (issue #2082).
 var (
 	ErrUnknownSettingsSection         = errors.New("unknown settings section")
 	ErrRequiredSettingsSectionCleared = errors.New("a required settings section cannot be cleared")
 	ErrSettingsSectionMissing         = errors.New("required settings section is not set")
 	ErrSettingsKeyMissing             = errors.New("required settings key is absent")
 	ErrSettingsRevisionOrder          = errors.New("settings revisions are not numbered 1, 2, 3 in order")
-	// ErrProjectRecipeSourceAmbiguous refuses project settings that hold
-	// both agent_image and recipe_binding (#3620).
-	ErrProjectRecipeSourceAmbiguous = errors.New("a project's settings hold both a project image and a recipe binding")
-	// ErrProjectNotReady refuses or defers work for a project whose
-	// readiness record is missing, unreadable, keyed to other settings
-	// revisions, or holds a check that has not passed.
-	ErrProjectNotReady              = errors.New("project is not ready to run unattended work")
-	ErrProjectReadinessInconsistent = errors.New("project readiness record is inconsistent")
+	ErrProjectRecipeSourceAmbiguous   = errors.New("a project's settings hold both a project image and a recipe binding")
+	ErrProjectNotReady                = errors.New("project is not ready to run unattended work")
+	ErrProjectReadinessInconsistent   = errors.New("project readiness record is inconsistent")
 )
 
-// Writer class errors (issue #3471).
 var (
-	ErrInvalidWriterClass       = errors.New("not a class a writer may run on")
-	ErrTaskWriterClassNotWarded = errors.New("a task can only require the warded writer class")
-	// ErrWardedWithoutProjectImage refuses the warded class for a project
-	// with no project image, or for one of its tasks (#3620): the warded
-	// writer runs in the project image.
-	ErrWardedWithoutProjectImage = errors.New("the warded writer class needs a project image, and the project has none")
-	// ErrSlotVerificationWithoutProjectImage refuses the operator's setting
-	// that the host executor's slots verify a project's cordoned candidates,
-	// or one of its tasks', when the project has no project image (#3628).
+	ErrInvalidWriterClass                  = errors.New("not a class a writer may run on")
+	ErrTaskWriterClassNotWarded            = errors.New("a task can only require the warded writer class")
+	ErrWardedWithoutProjectImage           = errors.New("the warded writer class needs a project image, and the project has none")
 	ErrSlotVerificationWithoutProjectImage = errors.New("the project has no project image, and so no slot to verify in")
-	// ErrUncordonedOnDaemonOwnerHost refuses an uncordoned admission on a
-	// host whose run account is the daemon owner's, the daemon's own host
-	// always among them, or on a host with no record (#3629).
-	ErrUncordonedOnDaemonOwnerHost = errors.New("an uncordoned launch runs only on a host whose run account isn't the daemon owner's")
+	ErrUncordonedOnDaemonOwnerHost         = errors.New("an uncordoned launch runs only on a host whose run account isn't the daemon owner's")
 )
 
-// Execution host errors (issue #2162).
 var (
 	ErrInvalidExecutionHostCondition = errors.New("unknown execution host condition")
 	ErrInvalidExecutionHost          = errors.New("execution host record is invalid")
@@ -741,15 +640,12 @@ var (
 	ErrInvalidCordonedLaunchHold     = errors.New("cordoned launch hold names no host, or repeats or misorders one")
 )
 
-// Control-plane record errors (issue #265).
 var (
 	ErrInvalidControlPlane = errors.New("control plane record is invalid")
 	ErrInvalidEnrolledHost = errors.New("enrolled host record is invalid")
 	ErrEnrolledHostExists  = errors.New("an enrolled host with this id or public key already exists")
 )
 
-// Control-plane seat errors (issue #265): an invalid remote head, and each
-// reason ControlPlane.Seat grants no seat.
 var (
 	ErrInvalidRemoteHead     = errors.New("remote head is invalid")
 	ErrSeatHeadInStandalone  = errors.New("a standalone control plane takes no remote head")
@@ -760,6 +656,4 @@ var (
 	ErrSeatHeldByOtherHost   = errors.New("the remote head names another active host")
 )
 
-// ErrInvalidWorkHoursPeriod refuses a work-hours period outside 1 to
-// MaxWorkHoursDays days or without a time zone (issue #3241).
 var ErrInvalidWorkHoursPeriod = errors.New("invalid work hours period")

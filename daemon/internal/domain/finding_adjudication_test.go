@@ -77,6 +77,33 @@ func TestAdjudicationEnumRegistrationReferences(t *testing.T) {
 	}
 }
 
+func TestResolvedDispatchThresholdFallsBackToTheDefault(t *testing.T) {
+	t.Parallel()
+	key := domain.FindingConfidenceThresholdKey
+	selecting := func(value string) domain.ResolvedPolicy {
+		return domain.ResolvedPolicy{Keys: []domain.PolicyKey{
+			{Key: "review.other", Value: string(domain.DispatchThresholdMedium)},
+			{Key: key, Value: value},
+		}}
+	}
+	cases := []struct {
+		name   string
+		policy domain.ResolvedPolicy
+		want   domain.DispatchThreshold
+	}{
+		{"absent key", domain.ResolvedPolicy{Keys: []domain.PolicyKey{{Key: "review.other", Value: "medium"}}}, domain.DefaultDispatchThreshold},
+		{"medium", selecting("medium"), domain.DispatchThresholdMedium},
+		{"high", selecting("high"), domain.DispatchThresholdHigh},
+		{"below the bound", selecting("low"), domain.DefaultDispatchThreshold},
+		{"empty value", selecting(""), domain.DefaultDispatchThreshold},
+	}
+	for _, tc := range cases {
+		if got := domain.ResolvedDispatchThreshold(tc.policy, key); got != tc.want {
+			t.Errorf("%s: ResolvedDispatchThreshold = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 var validAdjudicationRows = map[[3]string]struct{}{
 	{"required", "allowed", "remediate"}:                                {},
 	{"required", "work_unit_revision_required", "park_revision"}:        {},
@@ -225,6 +252,23 @@ func TestAdjudicationProducerAndConfidenceRules(t *testing.T) {
 	if err := modelNoConfidence.Validate(); !errors.Is(err, domain.ErrAdjudicationConfidenceMisplaced) {
 		t.Errorf("model-no-confidence: got %v, want ErrAdjudicationConfidenceMisplaced", err)
 	}
+	engineModelNoConfidence, err := domain.NewEngineModelAdjudicationEntry(
+		"f", domain.GoalRequired, domain.ConfidenceHigh, "x", nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("engine-model entry construct: %v", err)
+	}
+	engineModelNoConfidence.Confidence = nil
+	if err := engineModelNoConfidence.Validate(); !errors.Is(err, domain.ErrAdjudicationConfidenceMisplaced) {
+		t.Errorf("engine-model-no-confidence: got %v, want ErrAdjudicationConfidenceMisplaced", err)
+	}
+	humanWithConfidence, err := domain.NewHumanAdjudicationEntry("f", domain.RouteDecline, "x")
+	if err != nil {
+		t.Fatalf("human entry construct: %v", err)
+	}
+	humanWithConfidence.Confidence = ptr(domain.ConfidenceHigh)
+	if err := humanWithConfidence.Validate(); !errors.Is(err, domain.ErrAdjudicationConfidenceMisplaced) {
+		t.Errorf("human+confidence: got %v, want ErrAdjudicationConfidenceMisplaced", err)
+	}
 
 	entry, err := domain.NewModelAdjudicationEntry(
 		"f", domain.GoalRequired, ptr(domain.ProposedWorkUnitRevision),
@@ -270,10 +314,18 @@ func TestAdjudicationEntryRejectsInvalidUTF8FreeText(t *testing.T) {
 	if err := rationaleBad.Validate(); !errors.Is(err, domain.ErrFindingAdjudicationInconsistent) {
 		t.Errorf("invalid-utf8 rationale: got %v, want ErrFindingAdjudicationInconsistent", err)
 	}
-	listBad := base
-	listBad.Evidence = []string{"bad \xff item"}
-	if err := listBad.Validate(); !errors.Is(err, domain.ErrFindingAdjudicationInconsistent) {
-		t.Errorf("invalid-utf8 list item: got %v, want ErrFindingAdjudicationInconsistent", err)
+	for name, set := range map[string]func(*domain.FindingAdjudicationEntry){
+		"evidence":       func(e *domain.FindingAdjudicationEntry) { e.Evidence = []string{"ok", "bad \xff item"} },
+		"cited rules":    func(e *domain.FindingAdjudicationEntry) { e.CitedRules = []string{"bad \xff item"} },
+		"assumptions":    func(e *domain.FindingAdjudicationEntry) { e.Assumptions = []string{"bad \xff item"} },
+		"alternatives":   func(e *domain.FindingAdjudicationEntry) { e.Alternatives = []string{"bad \xff item"} },
+		"open questions": func(e *domain.FindingAdjudicationEntry) { e.OpenQuestions = []string{"bad \xff item"} },
+	} {
+		listBad := base
+		set(&listBad)
+		if err := listBad.Validate(); !errors.Is(err, domain.ErrFindingAdjudicationInconsistent) {
+			t.Errorf("invalid-utf8 %s item: got %v, want ErrFindingAdjudicationInconsistent", name, err)
+		}
 	}
 }
 
@@ -380,6 +432,11 @@ func TestDeriveRemediationSurfaceFailsClosed(t *testing.T) {
 		{"traversal path", &domain.FindingLocation{Path: "a/../b"}, existsBoth, ""},
 		{"backslash path", &domain.FindingLocation{Path: "a\\b"}, existsBoth, ""},
 		{"control character path", &domain.FindingLocation{Path: "a\x00b"}, existsBoth, ""},
+		{"invalid utf8 path", &domain.FindingLocation{Path: "a\xffb"}, existsBoth, ""},
+		{"DEL path", &domain.FindingLocation{Path: "a\x7fb"}, existsBoth, ""},
+		{"trailing slash path", &domain.FindingLocation{Path: "daemon/"}, existsBoth, ""},
+		{"double slash path", &domain.FindingLocation{Path: "daemon//x.go"}, existsBoth, ""},
+		{"dot segment path", &domain.FindingLocation{Path: "daemon/./x.go"}, existsBoth, ""},
 		{"unresolvable", &domain.FindingLocation{Path: "daemon/x.go"}, existsNeither, ""},
 		{"resolves in base and candidate", &domain.FindingLocation{Path: "daemon/x.go"}, existsBoth, "daemon/x.go"},
 		{"candidate-added file keeps its route", &domain.FindingLocation{Path: "daemon/new.go"}, candidateAdded, "daemon/new.go"},
@@ -1037,6 +1094,18 @@ func TestFindingAdjudicationEntryOffersAlternatives(t *testing.T) {
 	if err := forged.Validate(); !errors.Is(err, domain.ErrDuplicate) {
 		t.Fatalf("forged offered Validate = %v, want ErrDuplicate", err)
 	}
+
+	authored := decline
+	authored.OfferedAlternatives = []domain.OfferedAlternative{{
+		Route: domain.RouteDispute, Consequence: "A consequence the derivation never writes.",
+	}}
+	if err := authored.Validate(); err != nil {
+		t.Fatalf("non-derived offered consequence Validate = %v, want it representable", err)
+	}
+	authored.OfferedAlternatives[0].Consequence = "bad \xff consequence"
+	if err := authored.Validate(); !errors.Is(err, domain.ErrFindingAdjudicationInconsistent) {
+		t.Fatalf("invalid-utf8 offered consequence Validate = %v, want ErrFindingAdjudicationInconsistent", err)
+	}
 }
 
 func TestAdjudicationRouteLabelsNameOutcomes(t *testing.T) {
@@ -1195,5 +1264,139 @@ func TestDemotedEntryGoldenAndRoundTrip(t *testing.T) {
 	}
 	if _, err := domain.DecodeFindingAdjudication([]byte(stripped)); !errors.Is(err, domain.ErrFindingAdjudicationDigestMismatch) {
 		t.Fatalf("stripped proposed_route: got %v, want ErrFindingAdjudicationDigestMismatch", err)
+	}
+}
+
+func resignedAdjudication(t *testing.T, artifact domain.FindingAdjudication) domain.FindingAdjudication {
+	t.Helper()
+	ids := make([]domain.FindingID, 0, len(artifact.Entries))
+	for _, entry := range artifact.Entries {
+		ids = append(ids, entry.FindingID)
+	}
+	body, err := json.Marshal(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.FindingBatchDigest = domain.Digest(contentaddr.Sum(body))
+	if artifact.Digest, err = artifact.ComputeDigest(); err != nil {
+		t.Fatal(err)
+	}
+	return artifact
+}
+
+func TestFindingAdjudicationValidateRejectsResignedForgeries(t *testing.T) {
+	t.Parallel()
+	valid := validAdjudicationFixture(t)
+	if err := resignedAdjudication(t, valid).Validate(); err != nil {
+		t.Fatalf("re-signing the valid fixture changed it: %v", err)
+	}
+	batchForged := valid
+	batchForged.FindingBatchDigest = adjDigest("another-batch")
+	var err error
+	if batchForged.Digest, err = batchForged.ComputeDigest(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		artifact domain.FindingAdjudication
+		want     error
+	}{
+		{"version-1 encoding", func() domain.FindingAdjudication {
+			a := valid
+			a.EncodingVersion = 1
+			return resignedAdjudication(t, a)
+		}(), domain.ErrFindingAdjudicationInconsistent},
+		{"batch digest that is not the entries'", batchForged, domain.ErrFindingAdjudicationInconsistent},
+		{"no entries", func() domain.FindingAdjudication {
+			a := valid
+			a.Entries = []domain.FindingAdjudicationEntry{}
+			return resignedAdjudication(t, a)
+		}(), domain.ErrFindingAdjudicationInconsistent},
+		{"entries out of order", func() domain.FindingAdjudication {
+			a := valid
+			a.Entries = []domain.FindingAdjudicationEntry{valid.Entries[1], valid.Entries[0]}
+			return resignedAdjudication(t, a)
+		}(), domain.ErrFindingsNotCanonical},
+		{"repeated entry", func() domain.FindingAdjudication {
+			a := valid
+			a.Entries = []domain.FindingAdjudicationEntry{valid.Entries[0], valid.Entries[0]}
+			return resignedAdjudication(t, a)
+		}(), domain.ErrFindingsNotCanonical},
+	} {
+		if err := tc.artifact.Validate(); !errors.Is(err, tc.want) {
+			t.Errorf("%s: Validate = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestFindingAdjudicationRequiresAUTCInstant(t *testing.T) {
+	t.Parallel()
+	valid := validAdjudicationFixture(t)
+	_, err := domain.NewFindingAdjudication(
+		valid.RunID, valid.Round, valid.ApprovedSpecDigest, valid.InstructionSnapshotDigest,
+		valid.ResolvedPolicyDigest, valid.Entries, valid.DecisionSurfaceDigest,
+		valid.CreatedAt.In(time.FixedZone("x", 3600)),
+	)
+	if !errors.Is(err, domain.ErrTimestampNotUTC) {
+		t.Fatalf("non-UTC createdAt = %v, want ErrTimestampNotUTC", err)
+	}
+}
+
+func TestSuccessorFindingAdjudicationRequiresCompleteFeedback(t *testing.T) {
+	t.Parallel()
+	prior := validAdjudicationFixture(t)
+	complete := domain.AdjudicationFeedback{
+		InvocationID: "invocation-discuss-1", ConversationID: "conversation-adjudication-1",
+		ThroughSequence: 2, PrefixDigest: adjDigest("conversation-prefix"),
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*domain.AdjudicationFeedback)
+		want   error
+	}{
+		"no invocation":   {func(f *domain.AdjudicationFeedback) { f.InvocationID = "" }, domain.ErrEmptyID},
+		"no conversation": {func(f *domain.AdjudicationFeedback) { f.ConversationID = "" }, domain.ErrEmptyID},
+		"sequence zero":   {func(f *domain.AdjudicationFeedback) { f.ThroughSequence = 0 }, domain.ErrNonPositiveSeq},
+		"bad prefix":      {func(f *domain.AdjudicationFeedback) { f.PrefixDigest = "sha256:short" }, domain.ErrFindingAdjudicationInconsistent},
+	} {
+		feedback := complete
+		tc.mutate(&feedback)
+		if _, err := domain.NewSuccessorFindingAdjudication(prior, feedback, prior.Entries, "", prior.CreatedAt); !errors.Is(err, tc.want) {
+			t.Errorf("%s: NewSuccessorFindingAdjudication = %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
+func TestDecodeFindingAdjudicationRefusesExplicitZeroRevisionFields(t *testing.T) {
+	t.Parallel()
+	legacy, err := validAdjudicationFixture(t).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(legacy, []byte(`"revision"`)) {
+		t.Fatalf("revision-1 encoding carries revision fields: %s", legacy)
+	}
+	if _, err := domain.DecodeFindingAdjudication(legacy); err != nil {
+		t.Fatalf("legacy body with absent revision fields: %v", err)
+	}
+	for _, field := range []string{`"revision":0,`, `"predecessor_digest":null,`} {
+		body := bytes.Replace(legacy, []byte(`"run_id"`), []byte(field+`"run_id"`), 1)
+		if _, err := domain.DecodeFindingAdjudication(body); !errors.Is(err, domain.ErrFindingAdjudicationInconsistent) {
+			t.Errorf("legacy body with %s: decode = %v, want ErrFindingAdjudicationInconsistent", field, err)
+		}
+	}
+}
+
+func TestDecodeFindingAdjudicationRefusesInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	body, err := validAdjudicationFixture(t).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := bytes.Replace(body, []byte("in declared scope"), []byte("in declared \xffscope"), 1)
+	if bytes.Equal(invalid, body) {
+		t.Fatal("fixture rationale not found in the encoded body")
+	}
+	if _, err := domain.DecodeFindingAdjudication(invalid); !errors.Is(err, strictjson.ErrInvalidUTF8) {
+		t.Fatalf("invalid UTF-8 body: decode = %v, want strictjson.ErrInvalidUTF8", err)
 	}
 }

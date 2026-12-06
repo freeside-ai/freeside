@@ -173,3 +173,49 @@ func TestExecutionFailureAdmittedFacts(t *testing.T) {
 		t.Fatalf("a review's facts = %v, want %v", err, domain.ErrCardFactInconsistent)
 	}
 }
+
+func TestAdmittedFactsLeaveUnrecordedFieldsNull(t *testing.T) {
+	t.Parallel()
+	execution, _, _, _, _, _, _, _ := selectionClosure(t)
+	review, _, _, _, _, _, _ := reviewAdmissionClosure(t)
+	legacy := execution
+	legacy.AgentBinding = nil
+	facts := domain.AdmittedFactsOfExecution(legacy, "")
+	if facts.Role != nil {
+		t.Errorf("role = %q for a recording that names none, want null", *facts.Role)
+	}
+	if facts.AgentDigest != nil || facts.Harness != nil || facts.Model != nil || facts.CostOwner != nil || facts.LineageGroup != nil {
+		t.Errorf("facts of an admission with no agent binding carry agent fields: %+v", facts)
+	}
+	beforeHarness := execution
+	binding := *execution.AgentBinding
+	binding.HarnessClient = ""
+	binding.LineageGroup = ""
+	binding.CostOwner = ""
+	beforeHarness.AgentBinding = &binding
+	facts = domain.AdmittedFactsOfExecution(beforeHarness, domain.RoleImplementer)
+	if facts.Harness != nil || facts.LineageGroup != nil || facts.CostOwner != nil {
+		t.Errorf("binding with no harness, lineage group, or cost owner read as harness %v, lineage %v, cost owner %v",
+			facts.Harness, facts.LineageGroup, facts.CostOwner)
+	}
+	facts = domain.AdmittedFactsOfReview(review, nil)
+	if facts.CredentialMode != nil || facts.EgressProfile != nil || facts.OperatingMode != nil || facts.IsolationClass != nil {
+		t.Errorf("review facts carry execution-only fields: %+v", facts)
+	}
+}
+
+func TestAdmittedFactsSelectionTupleIsNullTogetherBeforeSelections(t *testing.T) {
+	t.Parallel()
+	execution, _, _, _, _, _, _, _ := selectionClosure(t)
+	binding := *execution.AgentBinding
+	binding.EnrollmentID = "enrollment-1"
+	binding.SelectionDigest = ""
+	binding.SelectionModelID = ""
+	binding.SelectionEffort = ""
+	execution.AgentBinding = &binding
+	facts := domain.AdmittedFactsOfExecution(execution, domain.RoleImplementer)
+	if facts.EnrollmentID != nil || facts.SelectionModelID != nil || facts.SelectionEffort != nil || facts.SelectionDigest != nil {
+		t.Fatalf("binding admitted before selections read a partial selection tuple: enrollment %v, model %v, effort %v, digest %v",
+			facts.EnrollmentID, facts.SelectionModelID, facts.SelectionEffort, facts.SelectionDigest)
+	}
+}

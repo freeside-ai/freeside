@@ -124,3 +124,6 @@ cebe26d2bccdd6882afb63d7b37cbc0099c4c94a
 
 # Strip comments from the daemon's Go test files (#4082)
 1cf6edc9047f86e3a8296ff6a04e8479e5fdf076
+
+# Strip comments from domain admitted_image to readiness (#4077)
+cd2b1bf81f1cfd1b8eaaf1a63b86b530d3cf8bc2

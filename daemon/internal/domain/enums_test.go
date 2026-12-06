@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -647,6 +648,50 @@ func TestEnumValidity(t *testing.T) {
 		valids["TaskProposalIntent"] = append(valids["TaskProposalIntent"], v.valid)
 	}
 	invalids["TaskProposalIntent"] = TaskProposalIntent("").valid
+	for _, v := range AllClosureProvenances {
+		valids["ClosureProvenance"] = append(valids["ClosureProvenance"], v.valid)
+	}
+	invalids["ClosureProvenance"] = ClosureProvenance("").valid
+	for _, v := range AllClosureFlagOrigins {
+		valids["ClosureFlagOrigin"] = append(valids["ClosureFlagOrigin"], v.valid)
+	}
+	invalids["ClosureFlagOrigin"] = ClosureFlagOrigin("").valid
+	for _, v := range AllClosureApprovalActors {
+		valids["ClosureApprovalActor"] = append(valids["ClosureApprovalActor"], v.valid)
+	}
+	invalids["ClosureApprovalActor"] = ClosureApprovalActor("").valid
+	for _, v := range AllRecommendationSources {
+		valids["RecommendationSource"] = append(valids["RecommendationSource"], v.valid)
+	}
+	invalids["RecommendationSource"] = RecommendationSource("").valid
+	for _, v := range AllGoalRelationships {
+		valids["GoalRelationship"] = append(valids["GoalRelationship"], v.valid)
+	}
+	invalids["GoalRelationship"] = GoalRelationship("").valid
+	for _, v := range AllWorkUnitCompatibilities {
+		valids["WorkUnitCompatibility"] = append(valids["WorkUnitCompatibility"], v.valid)
+	}
+	invalids["WorkUnitCompatibility"] = WorkUnitCompatibility("").valid
+	for _, v := range AllProposedCompatibilities {
+		valids["ProposedCompatibility"] = append(valids["ProposedCompatibility"], v.valid)
+	}
+	invalids["ProposedCompatibility"] = ProposedCompatibility("").valid
+	for _, v := range AllAdjudicationRoutes {
+		valids["AdjudicationRoute"] = append(valids["AdjudicationRoute"], v.valid)
+	}
+	invalids["AdjudicationRoute"] = AdjudicationRoute("").valid
+	for _, v := range AllAdjudicationProducers {
+		valids["AdjudicationProducer"] = append(valids["AdjudicationProducer"], v.valid)
+	}
+	invalids["AdjudicationProducer"] = AdjudicationProducer("").valid
+	for _, v := range AllAdjudicationConfidences {
+		valids["AdjudicationConfidence"] = append(valids["AdjudicationConfidence"], v.valid)
+	}
+	invalids["AdjudicationConfidence"] = AdjudicationConfidence("").valid
+	for _, v := range AllTaskLifecycleFactKinds {
+		valids["TaskLifecycleFactKind"] = append(valids["TaskLifecycleFactKind"], v.valid)
+	}
+	invalids["TaskLifecycleFactKind"] = TaskLifecycleFactKind("").valid
 
 	for name, checks := range valids {
 		for i, check := range checks {
@@ -707,5 +752,37 @@ func TestSensitivityClassMoreRestrictiveThan(t *testing.T) {
 	}
 	if invalid.MoreRestrictiveThan(invalid) {
 		t.Fatal("invalid class is not more restrictive than itself")
+	}
+}
+
+func TestProposedCompatibilityWidensToItsTwinNeverAllowed(t *testing.T) {
+	for _, proposed := range AllProposedCompatibilities {
+		widened := proposed.compatibility()
+		if widened == CompatibilityAllowed || string(widened) != string(proposed) || !widened.valid() {
+			t.Errorf("%q.compatibility() = %q, want its valid non-allowed twin", proposed, widened)
+		}
+	}
+}
+
+func TestInvalidAdjudicationConfidenceNeverMeetsAValidThreshold(t *testing.T) {
+	for _, threshold := range AllDispatchThresholds {
+		for _, confidence := range []AdjudicationConfidence{"", "elevated"} {
+			if confidence.meets(threshold) {
+				t.Errorf("%q.meets(%q) = true, want false", confidence, threshold)
+			}
+		}
+	}
+}
+
+func TestOrderedEnumSlicesKeepTheirOrder(t *testing.T) {
+	t.Parallel()
+	if want := []FindingSeverity{FindingSeverityP0, FindingSeverityP1, FindingSeverityP2, FindingSeverityP3}; !slices.Equal(AllFindingSeverities, want) {
+		t.Errorf("AllFindingSeverities = %v, want severity order %v", AllFindingSeverities, want)
+	}
+	if want := []AdjudicationConfidence{ConfidenceLow, ConfidenceMedium, ConfidenceHigh}; !slices.Equal(AllAdjudicationConfidences, want) {
+		t.Errorf("AllAdjudicationConfidences = %v, want ascending %v", AllAdjudicationConfidences, want)
+	}
+	if want := []DispatchThreshold{DispatchThresholdMedium, DispatchThresholdHigh}; !slices.Equal(AllDispatchThresholds, want) {
+		t.Errorf("AllDispatchThresholds = %v, want ascending %v", AllDispatchThresholds, want)
 	}
 }

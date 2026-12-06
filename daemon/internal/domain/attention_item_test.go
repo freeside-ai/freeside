@@ -260,6 +260,12 @@ func TestAttentionItemPRReferenceIsExactAndTypeScoped(t *testing.T) {
 		"empty repo":      {Number: 123},
 		"extra path":      {Repo: "owner/other/repo", Number: 123},
 		"path traversal":  {Repo: "owner/../repo", Number: 123},
+		"dot-dot owner":   {Repo: "../repo", Number: 123},
+		"dot owner":       {Repo: "./repo", Number: 123},
+		"dot-dot name":    {Repo: "owner/..", Number: 123},
+		"dot name":        {Repo: "owner/.", Number: 123},
+		"empty owner":     {Repo: "/repo", Number: 123},
+		"empty name":      {Repo: "owner/", Number: 123},
 		"non-positive pr": {Repo: "owner/repo"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -753,6 +759,36 @@ func TestNewAttentionItemRejects(t *testing.T) {
 			wantErr: domain.ErrInvalidCommitPlanNotice,
 		},
 		{
+			name: "agent claim without metadata",
+			mutate: func(in *domain.AttentionItemInput) {
+				in.AgentClaims = []domain.AgentClaim{{
+					Label: "shot", Artifact: "art-1", Digest: "sha256:s", Provenance: provenance(domain.ProducerAgent, nil),
+				}}
+			},
+			wantErr: domain.ErrInvalidEvidenceMediaType,
+		},
+		{
+			name: "agent claim on the run evidence channel",
+			mutate: func(in *domain.AttentionItemInput) {
+				meta := claimMeta(domain.EvidenceMediaImagePNG)
+				meta.Source = domain.EvidenceSourceRun
+				in.AgentClaims = []domain.AgentClaim{{
+					Label: "shot", Artifact: "art-1", Digest: "sha256:s", Provenance: provenance(domain.ProducerAgent, nil),
+					Metadata: meta,
+				}}
+			},
+			wantErr: domain.ErrEvidenceSourceMismatch,
+		},
+		{
+			name: "text claim whose metadata names another media type",
+			mutate: func(in *domain.AttentionItemInput) {
+				claims := textClaims(domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "shown text"}, "")
+				claims[0].Metadata.MediaType = domain.EvidenceMediaTextMarkdown
+				in.AgentClaims = claims
+			},
+			wantErr: domain.ErrClaimTextMediaTypeMismatch,
+		},
+		{
 			name: "agent claim without label",
 			mutate: func(in *domain.AttentionItemInput) {
 				in.AgentClaims = []domain.AgentClaim{{Artifact: "art-1", Metadata: claimMeta(domain.EvidenceMediaImagePNG)}}
@@ -1018,6 +1054,13 @@ func TestBlockingSupersessionSupersedes(t *testing.T) {
 	if err := cond.Supersedes(domain.AdmissionPolicy{BackupHealth: &healthy}); err != nil {
 		t.Fatalf("healthy encrypted backup did not supersede legacy waiver notice: %v", err)
 	}
+	unhealthy := healthyBackupHealth()
+	unhealthy.Encryption = domain.BackupHealthUnhealthy
+	waived := configure(42)
+	waived.BackupHealth = &unhealthy
+	if err := cond.Supersedes(waived); !errors.Is(err, domain.ErrCheckpointNotEncrypted) {
+		t.Fatalf("unhealthy encrypted backup under a configured waiver = %v, want %v", err, domain.ErrCheckpointNotEncrypted)
+	}
 	malformed := domain.BlockingSupersession{Kind: "operator_snooze", RepositoryID: 42}
 	if err := malformed.Supersedes(configure(42)); !errors.Is(err, domain.ErrInvalidSupersessionKind) {
 		t.Fatalf("malformed condition = %v, want %v", err, domain.ErrInvalidSupersessionKind)
@@ -1163,5 +1206,133 @@ func TestValidateSurfaceFirstOpenedAt(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestProductionFindingAdjudicationItemIDKeepsTheRoundIdentityAtRevisionOne(t *testing.T) {
+	if got := domain.ProductionFindingAdjudicationItemID("run-1", 2, 1); got != "production-review-run-1-2" {
+		t.Fatalf("revision 1 id = %q", got)
+	}
+	if got := domain.ProductionFindingAdjudicationItemID("run-1", 2, 2); got != "production-review-run-1-2-revision-2" {
+		t.Fatalf("revision 2 id = %q", got)
+	}
+}
+
+func TestClaimTextDigestIsTheContentAddressOfItsBytes(t *testing.T) {
+	got := domain.ClaimText{MediaType: domain.MediaTypeTextMarkdown, Content: "abc"}.ComputeDigest()
+	if got != "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Fatalf("digest = %q", got)
+	}
+}
+
+func TestReadinessInvalidationValidate(t *testing.T) {
+	valid := domain.ReadinessInvalidation{
+		Reason: domain.ReadinessInvalidationHeadChanged, Bound: "head-1", Observed: "head-2",
+		ObservedAt: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC),
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("divergent fact: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*domain.ReadinessInvalidation)
+		want   error
+	}{
+		"observed equals bound": {func(r *domain.ReadinessInvalidation) { r.Observed = r.Bound }, domain.ErrReadinessInvalidationNotDivergent},
+		"no observation time":   {func(r *domain.ReadinessInvalidation) { r.ObservedAt = time.Time{} }, domain.ErrMissingTimestamp},
+		"observed off UTC": {func(r *domain.ReadinessInvalidation) {
+			r.ObservedAt = r.ObservedAt.In(time.FixedZone("CST", -6*60*60))
+		}, domain.ErrTimestampNotUTC},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := valid
+			tc.mutate(&got)
+			if err := got.Validate(); !errors.Is(err, tc.want) {
+				t.Fatalf("Validate = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewAttentionItemDetachesSubjectClaimsAndConversation(t *testing.T) {
+	in := validItemInput(domain.AttentionSpecApproval)
+	runID, conversation := domain.RunID("run-1"), domain.ConversationID("conversation-1")
+	in.Subject.RunID = &runID
+	in.ConversationID = &conversation
+	in.AgentClaims = textClaims(domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "shown text"}, "")
+	item := mustItem(t, in)
+	runID, conversation = "run-other", "conversation-other"
+	in.AgentClaims[0].Label = "mutated"
+	in.AgentClaims[0].Text.Content = "mutated"
+	if *item.Subject.RunID != "run-1" || *item.ConversationID != "conversation-1" {
+		t.Fatalf("item shares its caller's pointers: run %q conversation %q", *item.Subject.RunID, *item.ConversationID)
+	}
+	if claim := item.AgentClaims[0]; claim.Label != "summary" || claim.Text.Content != "shown text" {
+		t.Fatalf("item shares its caller's claim: %+v", claim)
+	}
+
+	task := validItemInput(domain.AttentionSpecApproval)
+	taskID := domain.TaskID("task-1")
+	task.Subject = domain.Subject{Type: domain.SubjectTask, ID: "task-1", TaskID: &taskID}
+	taskItem := mustItem(t, task)
+	taskID = "task-other"
+	if *taskItem.Subject.TaskID != "task-1" {
+		t.Fatalf("item shares its caller's task id: %q", *taskItem.Subject.TaskID)
+	}
+}
+
+func TestClaimsMayShareAnArtifactAndDigestUnderTwoLabels(t *testing.T) {
+	in := validItemInput(domain.AttentionSpecApproval)
+	shot := domain.AgentClaim{
+		Label: "before", Artifact: "art-1", Digest: "sha256:s",
+		Provenance: provenance(domain.ProducerAgent, nil), Metadata: claimMeta(domain.EvidenceMediaImagePNG),
+	}
+	again := shot
+	again.Label = "after"
+	in.AgentClaims = []domain.AgentClaim{shot, again}
+	item := mustItem(t, in)
+	if !slices.Equal(item.ArtifactDigests, []domain.Digest{"sha256:s"}) {
+		t.Fatalf("artifact_digests = %v, want the shared digest once", item.ArtifactDigests)
+	}
+}
+
+func TestAttentionItemFromALegacyNullBindingSetValidates(t *testing.T) {
+	item := mustItem(t, validItemInput(domain.AttentionSystemHealth))
+	item.ArtifactDigests = nil
+	if err := item.Validate(); err != nil {
+		t.Fatalf("legacy null artifact_digests = %v, want accepted", err)
+	}
+}
+
+func TestAttentionItemOffersOnlyItsRequestedDecisions(t *testing.T) {
+	item := mustItem(t, validItemInput(domain.AttentionSpecApproval))
+	if !item.Offers(domain.ActionStop) {
+		t.Fatal("item does not offer its requested decision")
+	}
+	if item.Offers(domain.ActionApprove) {
+		t.Fatal("item offers a valid action it did not request")
+	}
+}
+
+func TestCanonicalizeStoredRowRewritesExpiresWhenToTheSameUTCInstant(t *testing.T) {
+	fresh := mustItem(t, validItemInput(domain.AttentionSpecApproval))
+	expires := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	fresh.ExpiresWhen = &expires
+	stored := fresh
+	local := expires.In(time.FixedZone("CET", 60*60))
+	stored.ExpiresWhen = &local
+	stored.CanonicalizeStoredRow()
+	if err := stored.Validate(); err != nil {
+		t.Fatalf("canonicalized row = %v", err)
+	}
+	want, err := json.Marshal(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("canonicalized row encodes as\n%s\nwant\n%s", got, want)
 	}
 }

@@ -122,3 +122,12 @@ func TestFindingAdjudicationBindingValidationRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestFindingAdjudicationBindingCarriesAnEmptyFindingMessage(t *testing.T) {
+	binding := *validItemInput(domain.AttentionFindingAdjudication).FindingAdjudication
+	binding.Proposals = slices.Clone(binding.Proposals)
+	binding.Proposals[0].FindingMessage = ""
+	if err := binding.Validate(); err != nil {
+		t.Fatalf("Validate = %v, want an empty finding message carried", err)
+	}
+}

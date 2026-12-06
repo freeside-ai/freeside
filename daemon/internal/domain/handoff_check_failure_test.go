@@ -151,6 +151,14 @@ func TestDecideRetryOutlook(t *testing.T) {
 		"invalid configuration":    {ExecutionOutcomeFailed, FailureCauseInvalidConfiguration, nil, RetryOutlookWouldRepeat},
 		"provider unavailable":     {ExecutionOutcomeFailed, FailureCauseProviderUnavailable, nil, RetryOutlookMaySucceed},
 		"unknown":                  {ExecutionOutcomeFailed, FailureCauseUnknown, nil, RetryOutlookMaySucceed},
+		"invalid evidence":         {ExecutionOutcomeFailed, FailureCauseInvalidEvidence, nil, RetryOutlookWouldRepeat},
+		"contract contradiction":   {ExecutionOutcomeFailed, FailureCauseContractContradiction, nil, RetryOutlookWouldRepeat},
+		"memory limit":             {ExecutionOutcomeFailed, FailureCauseMemoryLimit, nil, RetryOutlookWouldRepeat},
+		"quota":                    {ExecutionOutcomeFailed, FailureCauseQuota, nil, RetryOutlookMaySucceed},
+		"credential expired":       {ExecutionOutcomeFailed, FailureCauseCredentialExpired, nil, RetryOutlookMaySucceed},
+		"credential revoked":       {ExecutionOutcomeFailed, FailureCauseCredentialRevoked, nil, RetryOutlookMaySucceed},
+		"service capacity":         {ExecutionOutcomeFailed, FailureCauseServiceCapacity, nil, RetryOutlookMaySucceed},
+		"failed handoff check":     {ExecutionOutcomeFailed, FailureCauseHandoffCheck, transient, RetryOutlookMaySucceed},
 	} {
 		for _, stage := range AllStageNames {
 			if got := DecideRetryOutlook(stage, tc.outcome, tc.cause, tc.check); got != tc.want {
@@ -275,5 +283,29 @@ func TestFailureRecordsWithoutNewFieldsKeepTheirBytes(t *testing.T) {
 				t.Errorf("%s: re-encoding added %q: %s", name, key, again)
 			}
 		}
+	}
+}
+
+func TestScreenedFindingPathCutsALongPathToTheEvidenceBound(t *testing.T) {
+	t.Parallel()
+	path := strings.Repeat("dir/", MaxHandoffEvidenceBytes)
+	shown := screenedFindingPath(path)
+	if len(shown) > MaxHandoffEvidenceBytes || !strings.HasPrefix(shown, "dir/") || !strings.HasSuffix(shown, "dir/") {
+		t.Fatalf("long path shows as %d bytes %q", len(shown), shown)
+	}
+	facts := ExportRejectionFacts{Findings: []ExportRejectionFindingFacts{{Kind: "oversized", Path: shown}}, Total: 1}
+	if err := facts.Validate(); err != nil {
+		t.Fatalf("cut path: %v", err)
+	}
+}
+
+func TestScreenedFindingPathRedactsACredentialTheCutWouldSplit(t *testing.T) {
+	t.Parallel()
+	path := strings.Repeat("d/", 120) + testGitHubToken + "/" + strings.Repeat("e/", MaxHandoffEvidenceBytes)
+	if cut := cutHeadAndTail(path, MaxHandoffEvidenceBytes); matchesCredentialRule(cut) || !strings.Contains(cut, "ghp_") {
+		t.Fatalf("fixture's cut does not split the token: %q", cut)
+	}
+	if shown := screenedFindingPath(path); shown != RedactedName(path) {
+		t.Fatalf("path shows as %q, want its redaction token", shown)
 	}
 }

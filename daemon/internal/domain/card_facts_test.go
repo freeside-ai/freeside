@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,14 @@ func TestCardFactValidation(t *testing.T) {
 			Cause: domain.InterpretationFailureResearchFetchFailed, Stage: domain.StageNameSpecification,
 			InvocationID: "inv-1",
 		},
+		domain.ExecutionFailureFacts{
+			Outcome: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseExportRejected,
+			Stage: domain.StageNameImplementation, InvocationID: "inv-1",
+			ExportRejection: &domain.ExportRejectionFacts{
+				Findings: []domain.ExportRejectionFindingFacts{{Kind: "oversized", Path: "big.bin"}}, Total: 1,
+			},
+			RetryOutlook: domain.RetryOutlookWouldRepeat,
+		},
 		domain.PublishBlockFacts{HoldReason: &hold},
 		domain.PublishBlockFacts{TrustRule: &rule},
 		domain.DiffStats{FilesChanged: 1, Additions: 2, BaseSHA: "base", HeadSHA: "head"},
@@ -124,6 +133,19 @@ func TestCardFactValidation(t *testing.T) {
 
 	invalid := []interface{ Validate() error }{
 		domain.DisplayName{Source: domain.DisplayNameSourceName},
+		domain.DisplayName{Text: "owner/repo"},
+		domain.DisplayNames{Project: domain.DisplayName{Text: "owner/repo", Source: domain.DisplayNameSourceName}},
+		domain.ExecutionFailureFacts{
+			Outcome: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseUnknown,
+			Stage: domain.StageNameImplementation, InvocationID: "inv-1",
+			ExportRejection: &domain.ExportRejectionFacts{
+				Findings: []domain.ExportRejectionFindingFacts{{Kind: "oversized", Path: "big.bin"}}, Total: 1,
+			},
+		},
+		domain.ExecutionFailureFacts{
+			Outcome: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseExportRejected,
+			Stage: domain.StageNameImplementation, InvocationID: "inv-1", RetryOutlook: domain.RetryOutlookMaySucceed,
+		},
 		domain.CostSoFar{Currency: "usd", Amount: "01", Invocations: 0},
 		domain.ExecutionFailureFacts{Outcome: domain.ExecutionOutcomeFailed},
 		domain.ExecutionFailureFacts{
@@ -535,4 +557,169 @@ func cardFactInputs() []domain.AttentionItemInput {
 		InvocationID: "inv-1",
 	}
 	return []domain.AttentionItemInput{display, cost, failure, publish, ready, blocked, health, dispute, interpretation}
+}
+
+func TestSpecRevisionFactsBoundEachCommentAndResponse(t *testing.T) {
+	base := *specRevisionInput(t).SpecRevision
+	withComment := func(body string) domain.SpecRevisionFacts {
+		facts := base
+		facts.PriorComments = slices.Clone(base.PriorComments)
+		facts.PriorComments[0].Body = body
+		facts.PriorComments[0].Digest = domain.Digest(contentaddr.Sum([]byte(body)))
+		return facts
+	}
+	withResponse := func(response string) domain.SpecRevisionFacts {
+		facts := base
+		facts.ClaimedAddressals = []domain.SpecAddressalClaim{{CommentID: "revise-spec", Response: response}}
+		body, err := json.Marshal(facts.ClaimedAddressals)
+		if err != nil {
+			t.Fatal(err)
+		}
+		facts.AddressalsDigest = domain.Digest(contentaddr.Sum(body))
+		return facts
+	}
+	atLimit := strings.Repeat("c", domain.MaxSpecRevisionCommentBytes)
+	for name, facts := range map[string]domain.SpecRevisionFacts{
+		"comment at the bound": withComment(atLimit), "response at the bound": withResponse(atLimit),
+	} {
+		if err := facts.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, facts := range map[string]domain.SpecRevisionFacts{
+		"comment over the bound": withComment(atLimit + "c"), "response over the bound": withResponse(atLimit + "c"),
+	} {
+		if err := facts.Validate(); !errors.Is(err, domain.ErrCardFactInconsistent) {
+			t.Errorf("%s: Validate = %v, want ErrCardFactInconsistent", name, err)
+		}
+	}
+}
+
+func TestSpecRevisionFactsCarryAtMostTheCommentBound(t *testing.T) {
+	withComments := func(count int) domain.SpecRevisionFacts {
+		facts := *specRevisionInput(t).SpecRevision
+		facts.Iteration = count + 1
+		facts.PriorComments = make([]domain.SpecRevisionComment, count)
+		for index := range facts.PriorComments {
+			id := fmt.Sprintf("comment-%d", index)
+			facts.PriorComments[index] = domain.SpecRevisionComment{
+				CommentID: id, ArtifactID: domain.SpecificationFeedbackArtifactID(id),
+				Digest: domain.Digest(contentaddr.Sum([]byte("Revise."))), Body: "Revise.",
+				RaisedOnItemID: domain.ItemID(fmt.Sprintf("spec-approval-%d", index)), Iteration: index + 1,
+			}
+		}
+		facts.PriorComments[count-1].RaisedOnItemID = facts.PriorItemID
+		facts.ClaimedAddressals = []domain.SpecAddressalClaim{}
+		facts.AddressalsDigest = domain.Digest(contentaddr.Sum([]byte("[]")))
+		return facts
+	}
+	if err := withComments(domain.MaxSpecRevisionComments).Validate(); err != nil {
+		t.Fatalf("comments at the bound: %v", err)
+	}
+	if err := withComments(domain.MaxSpecRevisionComments + 1).Validate(); !errors.Is(err, domain.ErrCardFactInconsistent) {
+		t.Fatalf("comments over the bound = %v, want ErrCardFactInconsistent", err)
+	}
+}
+
+func TestLostFailureFactsKeepTheirStoredBytes(t *testing.T) {
+	stored := `{"outcome":"lost","stage":"implementation","invocation_id":"inv"}`
+	var facts domain.ExecutionFailureFacts
+	if err := json.Unmarshal([]byte(stored), &facts); err != nil {
+		t.Fatal(err)
+	}
+	again, err := json.Marshal(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != stored {
+		t.Fatalf("re-encoded as %s, want %s", again, stored)
+	}
+}
+
+func TestDisputedFindingMayNameRoutesItDoesNotOffer(t *testing.T) {
+	waits := domain.DisputedFinding{
+		FindingID: "finding-1", Message: "The update can be applied twice.",
+		OfferedRoutes: []domain.AdjudicationRoute{domain.RouteRemediate},
+		Adjudication: &domain.DisputedFindingAdjudication{
+			Lean: ptr(domain.RouteDefer), Confidence: domain.ConfidenceLow, Rationale: "Out of scope.",
+		},
+	}
+	settled := domain.DisputedFinding{
+		FindingID: "finding-2", Message: "Rename the helper.",
+		OfferedRoutes: []domain.AdjudicationRoute{domain.RouteRemediate},
+		SettledRoute:  ptr(domain.RouteDecline),
+	}
+	binding := domain.ReviewDisputeBinding{
+		RunID: "run-1", Round: 1, FindingIDs: []domain.FindingID{"finding-1", "finding-2"},
+		CompletionEvidence: "sha256:evidence", Findings: []domain.DisputedFinding{waits, settled},
+	}
+	if err := binding.Validate(); err != nil {
+		t.Fatalf("lean and settled route outside the offered routes = %v, want accepted", err)
+	}
+}
+
+func TestDeriveSpecDiffTruncatesToTheClaimTextBound(t *testing.T) {
+	lines := make([]string, domain.MaxClaimTextBytes/10)
+	for index := range lines {
+		lines[index] = fmt.Sprintf("line %06d", index)
+	}
+	diff := domain.DeriveSpecDiff("start", "start\n"+strings.Join(lines, "\n"))
+	if !diff.Truncated || len(diff.Unified) > domain.MaxClaimTextBytes ||
+		!strings.HasSuffix(diff.Unified, "\n... diff truncated ...") {
+		t.Fatalf("diff of %d bytes, truncated %t, ends %q", len(diff.Unified), diff.Truncated,
+			diff.Unified[max(0, len(diff.Unified)-40):])
+	}
+	if diff.LinesAdded != len(lines) || diff.LinesRemoved != 0 {
+		t.Fatalf("counts +%d/-%d, want the whole diff's +%d/-0", diff.LinesAdded, diff.LinesRemoved, len(lines))
+	}
+	if err := diff.Validate(); err != nil {
+		t.Fatalf("truncated diff: %v", err)
+	}
+}
+
+func TestAttentionItemTransitionsFixRecoveryBindingsAndOffersButFollowRenames(t *testing.T) {
+	successor := func(item domain.AttentionItem) domain.AttentionItem {
+		item.ItemVersion++
+		return item
+	}
+
+	contradiction := mustItem(t, validItemInput(domain.AttentionReviewContradiction))
+	rebound := successor(contradiction)
+	recovery := *contradiction.ReviewRecoveryBinding
+	recovery.FailureDigest = "sha256:other"
+	rebound.ReviewRecoveryBinding = &recovery
+	if err := domain.ValidateAttentionItemTransition(contradiction, rebound); !errors.Is(err, domain.ErrImmutableTransition) {
+		t.Errorf("changed review recovery binding = %v, want ErrImmutableTransition", err)
+	}
+
+	configuration := mustItem(t, validItemInput(domain.AttentionReviewConfiguration))
+	reconfigured := successor(configuration)
+	parked := *configuration.ReviewConfigurationRecovery
+	parked.FailureDigest = "sha256:other"
+	reconfigured.ReviewConfigurationRecovery = &parked
+	if err := domain.ValidateAttentionItemTransition(configuration, reconfigured); !errors.Is(err, domain.ErrImmutableTransition) {
+		t.Errorf("changed review configuration recovery = %v, want ErrImmutableTransition", err)
+	}
+
+	named := mustItem(t, cardFactInputs()[0])
+	renamed := successor(named)
+	renamed.DisplayNames = &domain.DisplayNames{
+		Project: domain.DisplayName{Text: "owner/renamed", Source: domain.DisplayNameSourceName},
+		Task:    named.DisplayNames.Task,
+	}
+	if err := domain.ValidateAttentionItemTransition(named, renamed); err != nil {
+		t.Errorf("renamed project = %v, want accepted", err)
+	}
+
+	runID := domain.RunID("run-1")
+	failure := validItemInput(domain.AttentionExecutionFailure)
+	failure.Subject.RunID = &runID
+	failure.RequestedDecision = []domain.Action{domain.ActionRetryWithAlternateAgent, domain.ActionStop}
+	failure.AlternateAgents = []domain.AlternateAgentOffer{testOffer("a")}
+	offered := mustItem(t, failure)
+	reoffered := successor(offered)
+	reoffered.AlternateAgents = []domain.AlternateAgentOffer{testOffer("a"), testOffer("b")}
+	if err := domain.ValidateAttentionItemTransition(offered, reoffered); !errors.Is(err, domain.ErrImmutableTransition) {
+		t.Errorf("added alternate agent = %v, want ErrImmutableTransition", err)
+	}
 }

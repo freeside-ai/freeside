@@ -53,6 +53,12 @@ func TestExternalFindingDispositionValidate(t *testing.T) {
 		"fixed with an empty adjudication": {
 			func(d *domain.ExternalFindingDisposition) { d.AdjudicationDigest = &emptyDigest }, domain.ErrEmptyField,
 		},
+		"declined with an empty remediation": {
+			func(d *domain.ExternalFindingDisposition) {
+				d.Disposition, d.AdjudicationDigest, d.RemediationInvocationID =
+					domain.ReviewDispositionDeclined, &adjudicationDigest, &empty
+			}, domain.ErrEmptyField,
+		},
 		"declined without adjudication": {
 			func(d *domain.ExternalFindingDisposition) {
 				d.Disposition, d.RemediationInvocationID = domain.ReviewDispositionDeclined, nil

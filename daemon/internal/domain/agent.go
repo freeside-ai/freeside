@@ -10,62 +10,31 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// maxAgentNameBytes was sized to leave room for the nine-byte ".attended"
-// mark suffix in a 255-byte policy-tree filename component. Plan revision 97
-// removed the mark; the limit stays, because widening the name rule is its
-// own decision.
 const maxAgentNameBytes = 246
 
-// LineupRoleKeyPrefix namespaces the lineup's ResolvedPolicy keys (§5.4: a
-// lineup is a policy's map of roles to agents and prompts, and the only
-// standing selection). A role's line is one key, lineup.role.<role>, so a
-// project lineup overrides a whole line and never half of one. A wardless
-// role's optional shadow line is a second key under the same role,
-// lineup.role.<role>.shadow.<shadow-name>. The specifier's optional escalated
-// lines are keys lineup.role.specifier.escalated.<enrollment-id>, one for
-// each enrollment the specifier may run on that has an escalated model and
-// effort (§5.13, Specifier Triage). The enrollment id is verbatim: it holds a
-// slash, which a policy key allows and the lineup file never splits on. One
-// provenance entry per line rides the PolicyKey it lands on.
 const LineupRoleKeyPrefix = "lineup.role."
 
-// lineupShadowSegment separates the role from the shadow name in a shadow
-// line's key. Role names carry no '.', so the key parses one way only.
 const lineupShadowSegment = "shadow"
 
-// lineupEscalatedSegment separates the role from the enrollment id in an
-// escalated line's key.
 const lineupEscalatedSegment = "escalated"
 
-// LineupSelection is one parsed lineup value: the selection the line binds
-// for its role (enrollment, model, and effort, resolved at admission against
-// the enrollment's catalog, never at tree load) and the prompt, as a tree name
-// and the exact digest admission matches.
 type LineupSelection struct {
 	Names        AgentSelectionNames
 	PromptName   string
 	PromptDigest Digest
 }
 
-// TaskLineSelection returns the line's names in the shape a task line and a
-// card move carry, so one comparison reads both.
 func (s LineupSelection) TaskLineSelection() TaskLineSelection {
 	return TaskLineSelection{
 		EnrollmentID: ClientEnrollmentID(s.Names.Enrollment), ModelID: s.Names.Model, Effort: s.Names.Effort,
 	}
 }
 
-// LineupShadowLine is a wardless role's optional shadow line: a second agent
-// and prompt that answer the same call beside the primary line (§5.13). The
-// name keys the line, so a later plan revision can allow several shadows
-// without changing a key that already exists.
 type LineupShadowLine struct {
 	Name      string
 	Selection LineupSelection
 }
 
-// LineupRoleKey returns the policy key for a role's line. Only a member of
-// the closed role list mints a key: a stage name is not a role name.
 func LineupRoleKey(role RoleName) (string, error) {
 	if !role.valid() {
 		return "", fmt.Errorf("lineup role %q: %w", role, ErrInvalidRoleName)
@@ -73,9 +42,6 @@ func LineupRoleKey(role RoleName) (string, error) {
 	return LineupRoleKeyPrefix + string(role), nil
 }
 
-// LineupShadowKey returns the policy key for a wardless role's shadow line.
-// A ward role takes no shadow line, and the shadow name follows the agent
-// name rule.
 func LineupShadowKey(role RoleName, shadowName string) (string, error) {
 	key, err := LineupRoleKey(role)
 	if err != nil {
@@ -90,8 +56,6 @@ func LineupShadowKey(role RoleName, shadowName string) (string, error) {
 	return key + "." + lineupShadowSegment + "." + shadowName, nil
 }
 
-// LineupEscalatedKey returns the policy key for the escalated line of one
-// enrollment the role may run on. Only the specifier takes escalated lines.
 func LineupEscalatedKey(role RoleName, enrollmentID string) (string, error) {
 	key, err := LineupRoleKey(role)
 	if err != nil {
@@ -106,16 +70,6 @@ func LineupEscalatedKey(role RoleName, enrollmentID string) (string, error) {
 	return key + "." + lineupEscalatedSegment + "." + enrollmentID, nil
 }
 
-// ParseLineupSelection parses a lineup line's value,
-// "<enrollment>/<model>/<effort>/<prompt-name>@<prompt-digest>". It reads
-// from the right: the last '@' starts the digest, and three '/' cuts take
-// the prompt name, the effort, and the model, leaving the enrollment, whose
-// id holds a slash of its own.
-// The prompt digest must be a real content address, because a line that does
-// not pin it could follow a prompt edit nobody approved for the role. Each
-// selection name must be a launch option value; whether the enrollment
-// exists and offers the model and effort is admission's question, not
-// load's.
 func ParseLineupSelection(value string) (LineupSelection, error) {
 	malformed := func(part string) error {
 		return fmt.Errorf("lineup selection %q %s: %w", value, part, ErrInvalidLineupKey)
@@ -152,7 +106,6 @@ func ParseLineupSelection(value string) (LineupSelection, error) {
 	return selection, nil
 }
 
-// cutLast splits s around the last sep.
 func cutLast(s string, sep byte) (before, after string, found bool) {
 	cut := strings.LastIndexByte(s, sep)
 	if cut < 0 {
@@ -178,33 +131,12 @@ func validAgentName(name string) bool {
 	return true
 }
 
-// Lineup is the resolved map of roles to lines. It holds only what the keys
-// name: nothing here fills a missing line from another role's line or from a
-// shadow line.
 type Lineup struct {
 	lines     map[RoleName]LineupSelection
 	shadows   map[RoleName]LineupShadowLine
 	escalated map[RoleName]map[string]LineupSelection
 }
 
-// ResolveLineup is the namespaced key validator applied at policy resolution
-// and approval, scoped to the keys this contract adds (no global policy-key
-// registry). Every key under lineup.role. must name a role from the closed
-// list and carry a parseable selection-and-prompt value. A stage name that is
-// not a role name, "verification", and an unknown role each fail closed; so
-// do a shadow line on a ward role and a second shadow line on one role (one
-// shadow per role is a cost limit, owner decision 2026-09-19). An escalated
-// line fails closed on any role but the specifier, as a second key for one
-// enrollment, when its key's enrollment is not its value's (escalation
-// changes the model and effort and never the credential, #2593), when it
-// names the role's own line again (an escalation that changes nothing), and
-// when its prompt is not its role's line's prompt, name and digest; a role
-// with escalated lines and no line of its own has no prompt to match.
-// Whether the enrollment exists is admission's question, so a line on an
-// enrollment the store lacks loads and refuses when triage reaches it.
-// Nothing here compares lineage groups: review independence is a recorded
-// fact, never a gate (plan revision 65). Keys outside the namespace pass
-// through untouched, so submit's free-form policy keys keep working.
 func ResolveLineup(keys []PolicyKey) (Lineup, error) {
 	lineup := Lineup{
 		lines: map[RoleName]LineupSelection{}, shadows: map[RoleName]LineupShadowLine{},
@@ -284,41 +216,26 @@ func ResolveLineup(keys []PolicyKey) (Lineup, error) {
 	return lineup, nil
 }
 
-// ValidateLineupPolicyKeys reports whether the lineup keys resolve; see
-// ResolveLineup for the rules.
 func ValidateLineupPolicyKeys(keys []PolicyKey) error {
 	_, err := ResolveLineup(keys)
 	return err
 }
 
-// Line returns the role's own line and whether the role is bound. One role
-// never falls back to another's line, and a shadow line is never a fallback:
-// a role with no primary line is unbound whatever else the lineup holds.
 func (l Lineup) Line(role RoleName) (LineupSelection, bool) {
 	selection, bound := l.lines[role]
 	return selection, bound
 }
 
-// ShadowLine returns the role's optional shadow line. It says nothing about
-// whether the role is bound.
 func (l Lineup) ShadowLine(role RoleName) (LineupShadowLine, bool) {
 	shadow, present := l.shadows[role]
 	return shadow, present
 }
 
-// EscalatedCounterpart returns the escalated line the role's lineup names for
-// one enrollment it may run on, and whether it names one. The line's
-// enrollment is that enrollment (ResolveLineup), so escalation moves only the
-// model and effort.
 func (l Lineup) EscalatedCounterpart(role RoleName, enrollmentID string) (LineupSelection, bool) {
 	selection, present := l.escalated[role][enrollmentID]
 	return selection, present
 }
 
-// UnboundRoles returns, in the order asked, the roles policy asks work from
-// that have no primary line. A role outside asked is off, not unbound, and is
-// never reported: the shadow reviewer at a zero rate, the drift auditor with
-// its key unset, and a role whose work is not built need no line (§5.4).
 func (l Lineup) UnboundRoles(asked []RoleName) []RoleName {
 	var unbound []RoleName
 	for _, role := range asked {
@@ -329,13 +246,6 @@ func (l Lineup) UnboundRoles(asked []RoleName) []RoleName {
 	return unbound
 }
 
-// CanonicalStageRole maps a persisted stage name onto the canonical
-// StageName vocabulary: canonical names map to themselves, and the exhaustive
-// set of legacy engine spellings maps to its canonical member. Persisted rows
-// are preserved byte-for-byte; this resolver changes how a row's stage is
-// read, never what is stored. It has nothing to do with lineup keys, which
-// name roles. An unknown name resolves to nothing and the caller fails
-// closed.
 func CanonicalStageRole(name string) (StageName, error) {
 	if canonical := StageName(name); canonical.valid() {
 		return canonical, nil
@@ -347,18 +257,8 @@ func CanonicalStageRole(name string) (StageName, error) {
 	return "", fmt.Errorf("stage name %q: %w", name, ErrUnknownStageRole)
 }
 
-// TreatmentEncodingVersion tags the treatment digest's canonical
-// serialization. Version 2 groups by the selection's model and effort where
-// version 1 grouped by the offer; a binding keeps the digest it was admitted
-// with, so the two versions never meet in one comparison.
 const TreatmentEncodingVersion = 2
 
-// canonicalTreatment is the §5.4/§8 comparison grouping: route behaviour,
-// adapter, launch, the model the launch sends, and requested plus effective
-// effort. Excluded by design: enrollment, generation, cost owner, pricing,
-// terms (the route's billing mode and terms basis), and labels. Two runs with
-// one treatment digest differ only in things that should not change
-// behaviour; the agent digest stays the audit key.
 type canonicalTreatment struct {
 	EncodingVersion int `json:"encoding_version"`
 	Route           struct {
@@ -367,19 +267,13 @@ type canonicalTreatment struct {
 		InferenceAuthorities []string `json:"inference_authorities"`
 		FallbackPolicy       string   `json:"fallback_policy"`
 	} `json:"route"`
-	AdapterDigest Digest `json:"adapter_digest"`
-	LaunchDigest  Digest `json:"launch_digest"`
-	RouteModelID  string `json:"route_model_id"`
-	// RequestedEffort is the effort the selection names, in the harness's
-	// own vocabulary.
+	AdapterDigest   Digest `json:"adapter_digest"`
+	LaunchDigest    Digest `json:"launch_digest"`
+	RouteModelID    string `json:"route_model_id"`
 	RequestedEffort string `json:"requested_effort"`
-	// EffectiveEffort is the harness-native value the adapter actually sent,
-	// so a clamp lands in the grouping explicitly.
 	EffectiveEffort string `json:"effective_effort"`
 }
 
-// ComputeTreatmentDigest returns the versioned treatment digest for one run's
-// admitted configuration and observed effective effort.
 func ComputeTreatmentDigest(
 	route RouteFragment, adapterDigest, launchDigest Digest,
 	routeModelID, requestedEffort, effectiveEffort string,

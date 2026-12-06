@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +80,66 @@ func TestProjectReadinessNotPassed(t *testing.T) {
 		want := check == domain.ProjectReadinessTrustProfile || check == domain.ProjectReadinessReviewConfiguration
 		if check.StoreLocal() != want {
 			t.Errorf("%s.StoreLocal() = %v, want %v", check, check.StoreLocal(), want)
+		}
+	}
+}
+
+func TestProjectReadinessDetailIsBounded(t *testing.T) {
+	t.Parallel()
+	for size, want := range map[int]error{1024: nil, 1025: domain.ErrProjectReadinessInconsistent} {
+		r := passingReadiness()
+		r.Results[0].Status, r.Results[0].Detail = domain.ProjectReadinessFailed, strings.Repeat("x", size)
+		if err := r.Validate(); !errors.Is(err, want) {
+			t.Errorf("detail of %d bytes: Validate() = %v, want %v", size, err, want)
+		}
+	}
+}
+
+func TestSameSettings(t *testing.T) {
+	t.Parallel()
+	revisions := domain.SettingsRevisions{Instance: 3, Project: 2}
+	same, other := revisions, domain.SettingsRevisions{Instance: 3, Project: 4}
+	for name, tc := range map[string]struct {
+		a, b *domain.SettingsRevisions
+		want bool
+	}{
+		"both from a file":    {nil, nil, true},
+		"file and revisions":  {nil, &revisions, false},
+		"revisions and file":  {&revisions, nil, false},
+		"equal revisions":     {&revisions, &same, true},
+		"different revisions": {&revisions, &other, false},
+	} {
+		if got := domain.SameSettings(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: SameSettings() = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestProjectNotReadyErrorUnwrapsToSentinel(t *testing.T) {
+	t.Parallel()
+	var err error = &domain.ProjectNotReadyError{ProjectID: "proj-1", Reason: "no record"}
+	if !errors.Is(err, domain.ErrProjectNotReady) {
+		t.Fatalf("errors.Is(%v, ErrProjectNotReady) = false", err)
+	}
+}
+
+func TestProjectNotReadyErrorOnlyNotPassed(t *testing.T) {
+	t.Parallel()
+	failed := func(check domain.ProjectReadinessCheck) domain.ProjectReadinessResult {
+		return domain.ProjectReadinessResult{Check: check, Status: domain.ProjectReadinessFailed, Detail: "no"}
+	}
+	image := failed(domain.ProjectReadinessWriterImage)
+	for name, tc := range map[string]struct {
+		err  domain.ProjectNotReadyError
+		want bool
+	}{
+		"the one check":      {domain.ProjectNotReadyError{NotPassed: []domain.ProjectReadinessResult{image}}, true},
+		"no record read":     {domain.ProjectNotReadyError{Reason: "no record", NotPassed: []domain.ProjectReadinessResult{image}}, false},
+		"another check too":  {domain.ProjectNotReadyError{NotPassed: []domain.ProjectReadinessResult{image, failed(domain.ProjectReadinessTrustProfile)}}, false},
+		"only another check": {domain.ProjectNotReadyError{NotPassed: []domain.ProjectReadinessResult{failed(domain.ProjectReadinessTrustProfile)}}, false},
+	} {
+		if got := tc.err.OnlyNotPassed(domain.ProjectReadinessWriterImage); got != tc.want {
+			t.Errorf("%s: OnlyNotPassed() = %v, want %v", name, got, tc.want)
 		}
 	}
 }

@@ -318,3 +318,21 @@ func TestLegacyProjectImageIsAdmissibleOnlyAtItsBuildCommit(t *testing.T) {
 		t.Fatalf("legacy record at another commit = %v, want a rebuild refusal", err)
 	}
 }
+
+func TestLegacyProjectImageInputsLiveAtTheNPMRoot(t *testing.T) {
+	if got := projectImageFixture(t).InputLayout(); got != (domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}) {
+		t.Fatalf("legacy InputLayout() = %+v, want npm at the root", got)
+	}
+}
+
+func TestProjectImageRefusalLeadsWithItsCause(t *testing.T) {
+	legacy := projectImageFixture(t)
+	err := legacy.AdmissibleAt(domain.ProjectImageBaseInputs{CommitSHA: "0123456789abcdef0123456789abcdef01234567"}, "")
+	if err == nil {
+		t.Fatal("legacy record admitted at another commit")
+	}
+	cause, identities := strings.Index(err.Error(), "predates environment evidence"), strings.Index(err.Error(), "(image ")
+	if cause < 0 || identities < 0 || cause > identities {
+		t.Fatalf("refusal %q does not lead with its cause", err)
+	}
+}

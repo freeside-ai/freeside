@@ -1,11 +1,15 @@
 package domain_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 func routeFragment(t *testing.T) domain.RouteFragment {
@@ -65,6 +69,12 @@ func TestRouteFragmentValidate(t *testing.T) {
 		{
 			"digest of different content",
 			func(f *domain.RouteFragment) { f.Protocol = "responses_api" },
+			domain.ErrAgentDigestMismatch,
+		},
+		{"terms edit keeps the old digest", func(f *domain.RouteFragment) { f.TermsBasisDate = "2026-09-01" }, domain.ErrAgentDigestMismatch},
+		{
+			"endpoint edit keeps the old digest",
+			func(f *domain.RouteFragment) { f.InferenceAuthorities = []string{"api.openai.com"} },
 			domain.ErrAgentDigestMismatch,
 		},
 	}
@@ -141,6 +151,88 @@ func TestFragmentRoundTrips(t *testing.T) {
 	}
 	if _, err := domain.DecodeRouteFragment(append(routeBody, "trailing"...)); err == nil {
 		t.Fatal("trailing data decoded")
+	}
+}
+
+func TestFragmentDecodeRefusals(t *testing.T) {
+	route := routeFragment(t)
+	body, err := route.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oversized := routeFragment(t)
+	oversized.InferenceAuthorities = []string{strings.Repeat("a", 64<<10)}
+	if oversized.Digest, err = oversized.ComputeDigest(); err != nil {
+		t.Fatal(err)
+	}
+	oversizedBody, err := json.Marshal(oversized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want error
+	}{
+		{"oversized", oversizedBody, strictjson.ErrLimitExceeded},
+		{"invalid UTF-8", bytes.Replace(body, []byte(`"openai"`), []byte("\"\xff\""), 1), strictjson.ErrInvalidUTF8},
+		{"tampered content", bytes.Replace(body, []byte(`"chatgpt_backend"`), []byte(`"responses_api"`), 1), domain.ErrAgentDigestMismatch},
+	} {
+		if _, err := domain.DecodeRouteFragment(tc.body); !errors.Is(err, tc.want) {
+			t.Errorf("%s: DecodeRouteFragment = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+	unknownField := append(bytes.TrimSuffix(body, []byte("}")), []byte(`,"trusted":true}`)...)
+	if _, err := domain.DecodeRouteFragment(unknownField); err == nil {
+		t.Error("unknown field decoded")
+	}
+	route.Protocol = ""
+	if _, err := route.Encode(); !errors.Is(err, domain.ErrEmptyField) {
+		t.Errorf("Encode of an invalid fragment = %v, want %v", err, domain.ErrEmptyField)
+	}
+}
+
+func TestAdapterFragmentDigestCanonicalizesCapabilities(t *testing.T) {
+	canonical := adapterFragment(t)
+	scrambled := canonical
+	scrambled.LaunchCapabilities = slices.Clone(canonical.LaunchCapabilities)
+	slices.Reverse(scrambled.LaunchCapabilities)
+	scrambled.LaunchCapabilities = append(scrambled.LaunchCapabilities, domain.LaunchCapReadTools)
+	got, err := scrambled.ComputeDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != canonical.Digest {
+		t.Fatalf("scrambled capability digest = %q, canonical %q", got, canonical.Digest)
+	}
+}
+
+func TestLaunchCapabilitySetBoundaries(t *testing.T) {
+	duplicate := domain.LaunchCapabilitySet{domain.LaunchCapReadTools, domain.LaunchCapReadTools}
+	if err := duplicate.Validate(); !errors.Is(err, domain.ErrKeysNotCanonical) {
+		t.Errorf("duplicate member Validate = %v, want %v", err, domain.ErrKeysNotCanonical)
+	}
+	input := []domain.LaunchCapability{domain.LaunchCapReadTools, domain.LaunchCapExactResume}
+	set := domain.NewLaunchCapabilitySet(input...)
+	input[0] = domain.LaunchCapMutationTools
+	want := domain.LaunchCapabilitySet{domain.LaunchCapExactResume, domain.LaunchCapReadTools}
+	if !slices.Equal(set, want) {
+		t.Errorf("set after the caller reused its array = %v, want %v", set, want)
+	}
+	if err := domain.NewLaunchCapabilitySet("telepathy").Validate(); !errors.Is(err, domain.ErrInvalidLaunchCapability) {
+		t.Errorf("unknown member Validate = %v, want %v", err, domain.ErrInvalidLaunchCapability)
+	}
+	declared := domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools)
+	missing := domain.MissingLaunchCapabilities(declared, []domain.LaunchCapability{
+		domain.LaunchCapStructuredOutput, domain.LaunchCapMutationTools,
+		domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
+	})
+	wantMissing := []domain.LaunchCapability{domain.LaunchCapMutationTools, domain.LaunchCapStructuredOutput}
+	if !slices.Equal(missing, wantMissing) {
+		t.Errorf("MissingLaunchCapabilities = %v, want %v", missing, wantMissing)
+	}
+	if covered := domain.MissingLaunchCapabilities(declared, []domain.LaunchCapability{domain.LaunchCapReadTools}); covered != nil {
+		t.Errorf("covered MissingLaunchCapabilities = %#v, want nil", covered)
 	}
 }
 

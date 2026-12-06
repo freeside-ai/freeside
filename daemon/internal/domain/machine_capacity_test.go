@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -90,6 +91,40 @@ func TestLaunchReservationKindsSplitByRun(t *testing.T) {
 		}
 		if err := r.Validate(); err != nil {
 			t.Fatalf("%s reservation: %v", kind, err)
+		}
+	}
+}
+
+func TestCapacityRefusalErrorsMatchTheirSentinelAndNameTheirFacts(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err      error
+		sentinel error
+		names    []string
+	}{
+		"machine capacity": {
+			&MachineCapacityError{Hold: MachineCapacityHold{ReservationMiB: 1280, ReservedMiB: 3072, BudgetMiB: 4096, Ahead: 2}},
+			ErrMachineCapacity,
+			[]string{"1280 MiB", "3072 of 4096 MiB", "2 launches ahead"},
+		},
+		"never fits": {
+			&LaunchNeverFitsError{SizeMiB: 8192, OverheadMiB: 256, BudgetMiB: 4096},
+			ErrLaunchNeverFits,
+			[]string{"8192 MiB declared", "256 MiB per-VM overhead", "4096 MiB budget"},
+		},
+		"unknown overhead": {
+			&RuntimeOverheadUnknownError{RuntimeVersion: "apple-container 9.9.9"},
+			ErrRuntimeOverheadUnknown,
+			[]string{"apple-container 9.9.9"},
+		},
+	} {
+		if !errors.Is(tc.err, tc.sentinel) {
+			t.Errorf("%s: errors.Is(%v, %v) = false", name, tc.err, tc.sentinel)
+		}
+		for _, fact := range tc.names {
+			if !strings.Contains(tc.err.Error(), fact) {
+				t.Errorf("%s: %q does not name %q", name, tc.err, fact)
+			}
 		}
 	}
 }

@@ -8,12 +8,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// InvocationIntentKind names a durable dispatch-intent protocol member. The
-// zero value is invalid by design.
 type InvocationIntentKind string
 
-// Invocation dispatch intent kinds are durable protocol vocabulary shared by
-// the lanes that create them and readers that authenticate a started attempt.
 const (
 	AgentInvocationRequestedKind            InvocationIntentKind = "agent_invocation_requested"
 	ProductionInvocationRequestedKind       InvocationIntentKind = "production_invocation_requested"
@@ -42,18 +38,12 @@ func (k InvocationIntentKind) valid() bool {
 	}
 }
 
-// InvocationDispatchIntent is the store-independent part of an outbox row.
-// Keeping this boundary in domain lets projection readers authenticate an
-// already-dispatched intent without importing an execution lane.
 type InvocationDispatchIntent struct {
 	Kind           string
 	IdempotencyKey string
 	Payload        []byte
 }
 
-// ConversationInvocationIntent is the durable payload of a conversation-lane
-// invocation request. Its binding to a run is reconstructed by the reader
-// through the named invocation and attention item.
 type ConversationInvocationIntent struct {
 	InvocationID   InvocationID   `json:"invocation_id"`
 	ConversationID ConversationID `json:"conversation_id"`
@@ -63,9 +53,6 @@ type ConversationInvocationIntent struct {
 
 const SpecificationDiscussionInvocationIntentVersion = "freeside.specification-discussion-request/v1"
 
-// SpecificationDiscussionInvocationIntent is the complete signed dispatch
-// intent for one provider-only specification discussion. Readers reconstruct
-// every authority-bearing field before trusting a started attempt.
 type SpecificationDiscussionInvocationIntent struct {
 	Version             string         `json:"version"`
 	SpecificationRunID  RunID          `json:"specification_run_id"`
@@ -138,10 +125,6 @@ func DecodeConversationInvocationIntent(payload []byte) (ConversationInvocationI
 	return request, nil
 }
 
-// AuthenticateInvocationDispatchIntent proves that a dispatched outbox row
-// names the supplied invocation and its run/stage binding. Conversation
-// intents do not encode a run or stage, so their durable admission supplies
-// that second half of the binding at the caller.
 func AuthenticateInvocationDispatchIntent(
 	entry InvocationDispatchIntent, invocation InvocationID, runID RunID, stageID StageID,
 ) error {

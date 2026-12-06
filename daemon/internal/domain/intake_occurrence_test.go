@@ -182,3 +182,65 @@ func TestSpecificationSourceValidateRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestIntakeOccurrenceValidateRejectsAnInvalidDerivedUpstreamEventID(t *testing.T) {
+	o := admittedOccurrence(t)
+	o.Admission = nil
+	o.Label = "\xff"
+	if err := o.Validate(); !errors.Is(err, domain.ErrIntakeOccurrenceInconsistent) {
+		t.Fatalf("Validate() = %v, want %v", err, domain.ErrIntakeOccurrenceInconsistent)
+	}
+}
+
+func TestIntakeOccurrenceAdmissionSubjectNamesTheOccurrencesOwnRepository(t *testing.T) {
+	cases := map[string]func(ref *domain.IssueSubjectRef){
+		"foreign repo name":     func(ref *domain.IssueSubjectRef) { ref.Repo = "owner/other" },
+		"foreign repository id": func(ref *domain.IssueSubjectRef) { ref.RepositoryID = 43 },
+	}
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			o := admittedOccurrence(t)
+			mut(o.Admission.Subject.Source.IssueSubject)
+			if err := o.Validate(); !errors.Is(err, domain.ErrIntakeOccurrenceInconsistent) {
+				t.Fatalf("Validate() = %v, want %v", err, domain.ErrIntakeOccurrenceInconsistent)
+			}
+		})
+	}
+}
+
+func TestIntakeOccurrenceUpstreamEventIDsOfDistinctOccurrencesDiffer(t *testing.T) {
+	base := domain.IntakeOccurrence{RepositoryID: 42, IssueNumber: 7, Label: "a", Ordinal: 2}
+	variants := map[string]func(o *domain.IntakeOccurrence){
+		"repository":         func(o *domain.IntakeOccurrence) { o.RepositoryID = 43 },
+		"issue":              func(o *domain.IntakeOccurrence) { o.IssueNumber = 8 },
+		"label":              func(o *domain.IntakeOccurrence) { o.Label = "b" },
+		"ordinal":            func(o *domain.IntakeOccurrence) { o.Ordinal = 3 },
+		"label with a slash": func(o *domain.IntakeOccurrence) { o.Label = "a/2" },
+	}
+	for name, mut := range variants {
+		other := base
+		mut(&other)
+		if base.UpstreamEventID() == other.UpstreamEventID() {
+			t.Errorf("%s: distinct occurrences share upstream-event id %q", name, base.UpstreamEventID())
+		}
+	}
+}
+
+func TestNewIntakeOccurrenceStampsRecordedAtInUTC(t *testing.T) {
+	local := intakeTS.In(time.FixedZone("x", 3600))
+	o, err := domain.NewIntakeOccurrence("owner/repo", 42, 7, "freeside", 1, local)
+	if err != nil {
+		t.Fatalf("NewIntakeOccurrence: %v", err)
+	}
+	if o.RecordedAt.Location() != time.UTC || !o.RecordedAt.Equal(intakeTS) {
+		t.Fatalf("RecordedAt = %v, want %v in UTC", o.RecordedAt, intakeTS)
+	}
+}
+
+func TestIntakeImplementationRunIDIsStableForAnOccurrence(t *testing.T) {
+	o := domain.IntakeOccurrence{RepositoryID: 42, IssueNumber: 7, Label: "freeside", Ordinal: 2}
+	const want = domain.RunID("run-3b7df0fc213bf7d2b617fe560b89bcb7e35850f0ce3cfb227e0419ac2ac73db1")
+	if got := domain.IntakeImplementationRunID(o); got != want {
+		t.Fatalf("IntakeImplementationRunID = %q, want %q", got, want)
+	}
+}

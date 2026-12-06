@@ -3,6 +3,7 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,6 +93,14 @@ func TestConclusionShape(t *testing.T) {
 		if _, err := domain.NewDaemonConclusion(domain.ConcludedBySupersession, conclusionAt, "Replaced.", &successor); err != nil {
 			t.Fatalf("supersession = %v", err)
 		}
+		alternative := adjudicate(routes)
+		alternative.Action = domain.ActionChooseAlternativeRoute
+		if _, err := domain.NewDecisionConclusion(conclusionAt, alternative); err != nil {
+			t.Fatalf("alternative route = %v", err)
+		}
+		if _, err := domain.NewDaemonConclusion(domain.ConcludedByDaemon, conclusionAt, strings.Repeat("r", 1024), nil); err != nil {
+			t.Fatalf("reason at the bound = %v", err)
+		}
 	})
 	rejected := []struct {
 		name  string
@@ -135,6 +144,22 @@ func TestConclusionShape(t *testing.T) {
 		}},
 		{"duplicate route", func() error {
 			_, err := domain.NewDecisionConclusion(conclusionAt, adjudicate([]domain.ConcludedRoute{routes[0], routes[0]}))
+			return err
+		}},
+		{"decision with a reason", func() error {
+			decision := dismissDecision()
+			return domain.Conclusion{
+				Cause: domain.ConcludedByDecision, ConcludedAt: conclusionAt, Reason: "Dismissed.", Decision: &decision,
+			}.Validate()
+		}},
+		{"daemon close carrying a decision", func() error {
+			decision := dismissDecision()
+			return domain.Conclusion{
+				Cause: domain.ConcludedByExpiry, ConcludedAt: conclusionAt, Reason: "Expired.", Decision: &decision,
+			}.Validate()
+		}},
+		{"reason over the bound", func() error {
+			_, err := domain.NewDaemonConclusion(domain.ConcludedByDaemon, conclusionAt, strings.Repeat("r", 1025), nil)
 			return err
 		}},
 		{"non-UTC instant", func() error {
@@ -266,5 +291,58 @@ func TestAttentionItemConclusionDecodesLegacyBody(t *testing.T) {
 	}
 	if err := decoded.Validate(); err != nil {
 		t.Fatalf("legacy body = %v, want valid", err)
+	}
+}
+
+func TestConcludeByCommandStampsOneInstantAndKeepsTheVersion(t *testing.T) {
+	open := mustItem(t, validItemInput(domain.AttentionSpecApproval))
+	closed, err := open.ConcludeByCommand(domain.StatusDismissed, conclusionAt, dismissDecision())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.Status != domain.StatusDismissed || closed.DecidedAt == nil || !closed.DecidedAt.Equal(conclusionAt) ||
+		closed.Conclusion == nil || closed.Conclusion.Cause != domain.ConcludedByDecision ||
+		!closed.Conclusion.ConcludedAt.Equal(conclusionAt) || closed.ItemVersion != open.ItemVersion {
+		t.Fatalf("closed item = status %q decided %v conclusion %+v version %d", closed.Status, closed.DecidedAt,
+			closed.Conclusion, closed.ItemVersion)
+	}
+	if _, err := closedItem(t, domain.StatusExpired, false).ConcludeByCommand(domain.StatusDismissed, conclusionAt,
+		dismissDecision()); !errors.Is(err,
+		domain.ErrImmutableTransition) {
+		t.Fatalf("closing a closed item = %v, want ErrImmutableTransition", err)
+	}
+}
+
+func TestConcludeByDaemonClosesToTheCausesStatus(t *testing.T) {
+	open := mustItem(t, validItemInput(domain.AttentionSpecApproval))
+	for cause, status := range map[domain.ConclusionCause]domain.ItemStatus{
+		domain.ConcludedByExpiry:       domain.StatusExpired,
+		domain.ConcludedBySupersession: domain.StatusSuperseded,
+		domain.ConcludedByDaemon:       domain.StatusResolved,
+	} {
+		closed, err := open.ConcludeByDaemon(cause, conclusionAt, "Closed by the daemon.", nil)
+		if err != nil {
+			t.Fatalf("%s: %v", cause, err)
+		}
+		if closed.Status != status || closed.Conclusion == nil || closed.Conclusion.Cause != cause ||
+			closed.Conclusion.Reason != "Closed by the daemon." || closed.DecidedAt != nil ||
+			closed.ItemVersion != open.ItemVersion {
+			t.Fatalf("%s: status %q conclusion %+v decided %v version %d", cause, closed.Status, closed.Conclusion,
+				closed.DecidedAt, closed.ItemVersion)
+		}
+	}
+	successor := domain.ItemID("item-2")
+	replaced, err := open.ConcludeByDaemon(domain.ConcludedBySupersession, conclusionAt, "Replaced.", &successor)
+	if err != nil || replaced.Conclusion.SuccessorItemID == nil || *replaced.Conclusion.SuccessorItemID != successor {
+		t.Fatalf("replaced = %+v, %v; want successor %q", replaced.Conclusion, err, successor)
+	}
+	if _, err := open.ConcludeByDaemon(domain.ConcludedByDecision, conclusionAt, "Closed.", nil); !errors.Is(err,
+		domain.ErrInvalidConclusion) {
+		t.Fatalf("decision cause = %v, want ErrInvalidConclusion", err)
+	}
+	if _, err := closedItem(t, domain.StatusSuperseded, false).ConcludeByDaemon(domain.ConcludedByExpiry, conclusionAt,
+		"Expired.", nil); !errors.Is(err,
+		domain.ErrImmutableTransition) {
+		t.Fatalf("closing a closed item = %v, want ErrImmutableTransition", err)
 	}
 }

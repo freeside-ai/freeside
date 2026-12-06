@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +106,45 @@ func TestRunProductionLineageValidation(t *testing.T) {
 	run.AttemptReason = ""
 	if err := run.Validate(); !errors.Is(err, ErrProductionAttemptInconsistent) {
 		t.Fatalf("Validate() = %v, want ErrProductionAttemptInconsistent", err)
+	}
+}
+
+func TestProductionAttemptRetryBindings(t *testing.T) {
+	t.Parallel()
+	command := "cmd-retry"
+	invocation := InvocationID("inv-failed")
+	manifest := Digest("sha256:" + strings.Repeat("a", 64))
+	alternate := Digest("sha256:" + strings.Repeat("b", 64))
+	cases := []struct {
+		name string
+		bind func(*ProductionAttempt)
+		want error
+	}{
+		{"plain retry", func(a *ProductionAttempt) {
+			a.OperatorCommandID, a.RetryOfInvocationID = &command, &invocation
+		}, nil},
+		{"capability retry", func(a *ProductionAttempt) {
+			a.OperatorCommandID, a.RetryOfInvocationID, a.CapabilityManifestDigest = &command, &invocation, &manifest
+		}, nil},
+		{"alternate-agent retry", func(a *ProductionAttempt) {
+			a.OperatorCommandID, a.RetryOfInvocationID, a.AlternateAgentRetryID = &command, &invocation, &alternate
+		}, nil},
+		{"command alone", func(a *ProductionAttempt) { a.OperatorCommandID = &command }, ErrProductionAttemptInconsistent},
+		{"choice without its command and invocation", func(a *ProductionAttempt) {
+			a.CapabilityManifestDigest = &manifest
+		}, ErrProductionAttemptInconsistent},
+		{"manifest and alternate together", func(a *ProductionAttempt) {
+			a.OperatorCommandID, a.RetryOfInvocationID = &command, &invocation
+			a.CapabilityManifestDigest, a.AlternateAgentRetryID = &manifest, &alternate
+		}, ErrProductionAttemptInconsistent},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			attempt := validProductionAttempt()
+			tc.bind(&attempt)
+			if err := attempt.Validate(); !errors.Is(err, tc.want) {
+				t.Fatalf("Validate() = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

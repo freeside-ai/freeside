@@ -138,6 +138,15 @@ func TestFollowUpFilingPreDispatchIsWrittenOnce(t *testing.T) {
 	if open.PreDispatch != nil {
 		t.Fatal("recording the set changed the intent it was applied to")
 	}
+	callerNumbers := []int{9, 7}
+	detached, err := open.RecordPreDispatch(callerNumbers, filingBotUserID, filingLedgerAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callerNumbers[0] = 99
+	if got := detached.PreDispatch.IssueNumbers; !slices.Equal(got, []int{7, 9}) {
+		t.Fatalf("pre-dispatch set = %v after the caller reused its slice, want [7 9]", got)
+	}
 	empty := filingIntentAfter(t, filingPreDispatch())
 	if empty.PreDispatch == nil || empty.PreDispatch.IssueNumbers == nil || len(empty.PreDispatch.IssueNumbers) != 0 {
 		t.Fatalf("empty pre-dispatch set = %+v, want a recorded empty set", empty.PreDispatch)
@@ -353,6 +362,16 @@ func TestFollowUpFilingIntentValidateRejectsUnreachableStates(t *testing.T) {
 			domain.ErrFollowUpFilingLedgerInconsistent,
 		},
 		{
+			"null pre-dispatch set", filingIntentAfter(t, set),
+			func(i *domain.FollowUpFilingIntent) { i.PreDispatch.IssueNumbers = nil },
+			domain.ErrFollowUpFilingLedgerInconsistent,
+		},
+		{
+			"repeated pre-dispatch issue", filingIntentAfter(t, set),
+			func(i *domain.FollowUpFilingIntent) { i.PreDispatch.IssueNumbers = []int{7, 7} },
+			domain.ErrFollowUpFilingLedgerInconsistent,
+		},
+		{
 			"non-positive dispatching identity", filingIntentAfter(t, set),
 			func(i *domain.FollowUpFilingIntent) { *i.PreDispatch.BotUserID = 0 }, domain.ErrNonPositive,
 		},
@@ -363,6 +382,18 @@ func TestFollowUpFilingIntentValidateRejectsUnreachableStates(t *testing.T) {
 		{
 			"attempt after an unproven attempt", filingIntentAfter(t, set, filingAttempt, transient, filingAttempt),
 			func(i *domain.FollowUpFilingIntent) { i.Attempts[0].Response = nil },
+			domain.ErrFollowUpFilingLedgerInconsistent,
+		},
+		{
+			"attempt after a definite rejection", filingIntentAfter(t, set, filingAttempt, transient, filingAttempt),
+			func(i *domain.FollowUpFilingIntent) {
+				i.Attempts[0].Response.Class = domain.FollowUpFilingResponseDefiniteRejection
+			},
+			domain.ErrFollowUpFilingLedgerInconsistent,
+		},
+		{
+			"success without its issue number", filingIntentAfter(t, set, filingAttempt, filingLedgerSuccess(40)),
+			func(i *domain.FollowUpFilingIntent) { i.Attempts[0].Response.IssueNumber = nil },
 			domain.ErrFollowUpFilingLedgerInconsistent,
 		},
 		{
@@ -388,6 +419,12 @@ func TestFollowUpFilingIntentValidateRejectsUnreachableStates(t *testing.T) {
 			"refusal reason its attempt does not support",
 			filingIntentAfter(t, set, filingAttempt, transient, filingRefuse(domain.FollowUpFilingRefusalRetryBoundSpent)),
 			func(i *domain.FollowUpFilingIntent) { i.Terminal.Reason = &definite },
+			domain.ErrFollowUpFilingLedgerInconsistent,
+		},
+		{
+			"refused outcome without a reason",
+			filingIntentAfter(t, set, filingAttempt, transient, filingRefuse(domain.FollowUpFilingRefusalRetryBoundSpent)),
+			func(i *domain.FollowUpFilingIntent) { i.Terminal.Reason = nil },
 			domain.ErrFollowUpFilingLedgerInconsistent,
 		},
 		{

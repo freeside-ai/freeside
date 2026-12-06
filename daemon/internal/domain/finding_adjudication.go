@@ -14,104 +14,29 @@ import (
 )
 
 const (
-	// FindingAdjudicationEncodingVersion tags the canonical encoding; a change
-	// bumps it so every digest visibly changes rather than silently colliding.
-	// Version 2 (#893) adds the digest-bound OfferedAlternatives typed set to
-	// each entry; a version-1 body no longer decodes, which is a clean break for
-	// this pre-release artifact type rather than a graceful upgrade.
-	FindingAdjudicationEncodingVersion = 2
-	// MaxFindingAdjudicationBytes bounds a persisted artifact body: Encode
-	// refuses a body above it and DecodeFindingAdjudication rejects one, so the
-	// two accept the same set. A review batch carries one entry per finding,
-	// each with bounded prose, so this cap is generous headroom, not a design
-	// limit.
-	MaxFindingAdjudicationBytes = 512 << 10
-	// FindingAdjudicationEnvelopeHeadroomBytes is the growth reserved between
-	// the adjudicator's provider output and the persisted artifact (#961). The
-	// artifact envelope is under 1 KiB (five 71-byte digests, the feedback
-	// record, ids, timestamps), and converting a proposal to a domain entry adds
-	// a bounded constant per entry: the producer label, the offered
-	// alternatives (at most one route and its consequence text), and the
-	// proposed route on demotion. 128 KiB covers that structure for a batch of
-	// a few hundred entries at the full provider cap. It does not cover text
-	// escaping: json.Marshal writes each '<', '>', and '&' as a six-byte
-	// escape, so prose dense in them grows with its content. The guarantee
-	// does not rest on the headroom: a batch that outgrows it, by entry count
-	// or by escaping, fails the exact Encode check and the engine parks the
-	// round.
+	FindingAdjudicationEncodingVersion       = 2
+	MaxFindingAdjudicationBytes              = 512 << 10
 	FindingAdjudicationEnvelopeHeadroomBytes = 128 << 10
-	// MaxFindingAdjudicationProposalBytes bounds the adjudicator's provider
-	// output, below the persisted bound by the envelope headroom, so an
-	// ordinary accepted batch always fits the persisted artifact.
-	MaxFindingAdjudicationProposalBytes = MaxFindingAdjudicationBytes - FindingAdjudicationEnvelopeHeadroomBytes
+	MaxFindingAdjudicationProposalBytes      = MaxFindingAdjudicationBytes - FindingAdjudicationEnvelopeHeadroomBytes
 )
 
-// FindingAdjudicationEntry is the per-finding adjudication of one review finding
-// (plan §7 Finding Adjudication): a recommended route plus its two-axis
-// evidence, rationale, cited repository rules, assumptions, viable alternatives,
-// open questions, and the typed offered-alternative routes with their
-// consequences. The route is the decision; the axes are its evidence.
-//
-// OfferedAlternatives is the durable authority for the executable routes an
-// operator may choose instead of the recommendation, and their consequences
-// (#893). It lives on this digest-bound artifact, not only on the sync-carried
-// item payload, so persistence reconstruction and choose_alternative_route
-// re-gate the item's offered set against a content-addressed source the item
-// creator cannot forge. It is distinct from the free-text Alternatives prose,
-// which stays the §7 viable-alternatives narrative.
-//
-// Two structural rules make the trust boundary unforgeable rather than merely
-// checked. Compatibility is present exactly when the goal relationship is
-// `required` — the only row where remediating here is on the table. And the
-// producer distinguishes an engine fast-path routing fact (`engine`, no
-// proposal confidence), a model-residue proposal (`model`, self-assessed
-// confidence present), and their explicit composition (`engine_model`): the
-// model supplies the goal judgment and confidence while the engine supplies
-// `allowed` compatibility and remediation authority. A pure model entry can
-// never carry `allowed`, because its constructor takes a ProposedCompatibility,
-// whose widening has no `allowed` image.
 type FindingAdjudicationEntry struct {
-	FindingID        FindingID            `json:"finding_id"`
-	Producer         AdjudicationProducer `json:"producer"`
-	GoalRelationship GoalRelationship     `json:"goal_relationship"`
-	// Compatibility is non-nil exactly when GoalRelationship is `required`.
-	Compatibility *WorkUnitCompatibility `json:"compatibility"`
-	Route         AdjudicationRoute      `json:"route"`
-	Rationale     string                 `json:"rationale"`
-	Evidence      []string               `json:"evidence"`
-	CitedRules    []string               `json:"cited_rules"`
-	Assumptions   []string               `json:"assumptions"`
-	Alternatives  []string               `json:"alternatives"`
-	OpenQuestions []string               `json:"open_questions"`
-	// Confidence is non-nil exactly on model-backed (`model` or `engine_model`)
-	// entries (plan §7). Its ordinal value is engine-judged against the dispatch
-	// threshold by Accepted; a below-threshold value is a not-accepted proposal,
-	// not an invalid entry.
-	Confidence *AdjudicationConfidence `json:"confidence"`
-	// ProposedRoute is the route a below-threshold `required` model answer
-	// implied before the engine demoted it to the `unknown` park (#2059). Only
-	// NewDemotedModelAdjudicationEntry sets it, and it is nil when the answer was
-	// itself `unknown`. It is the operator's view of the adjudicator's lean and
-	// carries no authority: routing, acceptance, and offered routes read Route
-	// alone. Unlike the project's explicit-null convention it is omitted when
-	// nil, because the entry is part of a digest-bound artifact and every
-	// artifact stored before this field must keep its bytes and digest.
-	ProposedRoute *AdjudicationRoute `json:"proposed_route,omitempty"`
-	// OfferedAlternatives is the digest-bound set of executable routes other than
-	// the recommendation, each with the consequence of choosing it (#893). It is
-	// empty on every row whose (goal, compatibility) admits a single route, and
-	// carries the one alternate route on the two-route `contradictory` row.
-	OfferedAlternatives []OfferedAlternative `json:"offered_alternatives"`
+	FindingID           FindingID               `json:"finding_id"`
+	Producer            AdjudicationProducer    `json:"producer"`
+	GoalRelationship    GoalRelationship        `json:"goal_relationship"`
+	Compatibility       *WorkUnitCompatibility  `json:"compatibility"`
+	Route               AdjudicationRoute       `json:"route"`
+	Rationale           string                  `json:"rationale"`
+	Evidence            []string                `json:"evidence"`
+	CitedRules          []string                `json:"cited_rules"`
+	Assumptions         []string                `json:"assumptions"`
+	Alternatives        []string                `json:"alternatives"`
+	OpenQuestions       []string                `json:"open_questions"`
+	Confidence          *AdjudicationConfidence `json:"confidence"`
+	ProposedRoute       *AdjudicationRoute      `json:"proposed_route,omitempty"`
+	OfferedAlternatives []OfferedAlternative    `json:"offered_alternatives"`
 }
 
-// deriveOfferedAlternatives is the deterministic offered-alternative set for one
-// entry's (goal, route) row. It is the single authority that populates the
-// digest-bound OfferedAlternatives at construction (#893), moving the derivation
-// out of the sync projection so the artifact — not the item payload — owns the
-// offered routes and consequences. Only the two-route `contradictory` row offers
-// an alternative: the route the recommendation did not take. Every single-route
-// row offers nothing. A future model-authored offered set is a later contract
-// change; the representation is already its forward-compatible home.
 func deriveOfferedAlternatives(goal GoalRelationship, route AdjudicationRoute) []OfferedAlternative {
 	if goal != GoalContradictory {
 		return nil
@@ -128,12 +53,6 @@ func deriveOfferedAlternatives(goal GoalRelationship, route AdjudicationRoute) [
 	}}
 }
 
-// AdjudicationRouteLabel is the operator-facing name of a route: the outcome
-// accepting it produces, never the enum value (#1551). Every route whose
-// acceptance parks the run starts with "Park". The app mirrors these labels in
-// AttentionDisplay.label(_ route:), so a change here changes both. The switch
-// dispatches behaviour, so it omits default and the exhaustive linter forces a
-// new route to get a label; the trailing return covers the invalid zero value.
 func AdjudicationRouteLabel(route AdjudicationRoute) string {
 	switch route {
 	case RouteRemediate:
@@ -158,11 +77,6 @@ func AdjudicationRouteLabel(route AdjudicationRoute) string {
 	return ""
 }
 
-// ParksRun reports whether accepting the route leaves its finding with
-// neither a disposition nor a remediation and blocks new remediation for
-// the whole card, so the review round stays incomplete and can't publish.
-// It describes executeFindingAdjudication and persistFindingRouteDispositions;
-// the engine tests pin that behavior, and a change there must change this too.
 func (r AdjudicationRoute) ParksRun() bool {
 	switch r {
 	case RouteRemediate, RouteDefer, RouteDecline:
@@ -174,25 +88,12 @@ func (r AdjudicationRoute) ParksRun() bool {
 	return true
 }
 
-// FindingAdjudicationAcceptance is what accepting every recommended route on
-// one card does to the run. It is the single statement of that outcome the
-// item reason and the recommendation reason share.
 type FindingAdjudicationAcceptance struct {
-	// ParksRun: no new remediation starts and the round can't complete,
-	// so nothing is published. Defer and decline still record dispositions
-	// unless Halted is also true.
-	ParksRun bool
-	// Halted: a disputed finding stops the engine before it records any
-	// disposition or starts any remediation, so no finding is acted on.
-	Halted bool
-	// Remediates: a remediator is dispatched to edit the PR.
+	ParksRun   bool
+	Halted     bool
 	Remediates bool
 }
 
-// AcceptFindingAdjudication derives the card-level outcome of accepting
-// entries' recommended routes. The engine checks a dispute before anything
-// else, and dispatches remediation only when a finding remediates and none
-// parks the run.
 func AcceptFindingAdjudication(entries []FindingAdjudicationEntry) FindingAdjudicationAcceptance {
 	var outcome FindingAdjudicationAcceptance
 	parks := false
@@ -216,8 +117,6 @@ func AcceptFindingAdjudication(entries []FindingAdjudicationEntry) FindingAdjudi
 	return outcome
 }
 
-// adjudicationRouteNeed completes "the finding ..." for a parking route: what
-// the finding needs that this run can't give it. Non-parking routes return "".
 func adjudicationRouteNeed(route AdjudicationRoute) string {
 	switch route {
 	case RouteParkRevision:
@@ -237,10 +136,6 @@ func adjudicationRouteNeed(route AdjudicationRoute) string {
 	return ""
 }
 
-// NewEngineAdjudicationEntry builds a pure-engine fast-path routing fact. It may
-// carry `allowed` but never proposal confidence; the separate engine-model
-// constructor represents the confidence-gated composed shape. compat is non-nil
-// exactly when goal is `required`.
 func NewEngineAdjudicationEntry(
 	findingID FindingID,
 	goal GoalRelationship,
@@ -262,11 +157,6 @@ func NewEngineAdjudicationEntry(
 	return entry, nil
 }
 
-// NewModelAdjudicationEntry builds a model-residue proposal. compat is a
-// ProposedCompatibility (the `allowed`-free subset), so `allowed` is
-// unreachable through this constructor rather than merely rejected: the
-// widening has no `allowed` image. compat is non-nil exactly when goal is
-// `required`. confidence is the self-assessed ordinal proposal confidence.
 func NewModelAdjudicationEntry(
 	findingID FindingID,
 	goal GoalRelationship,
@@ -301,12 +191,6 @@ func NewModelAdjudicationEntry(
 	return entry, nil
 }
 
-// NewDemotedModelAdjudicationEntry rebuilds a not-accepted `required` model
-// answer as the `unknown` park (plan §7: "unknown only where compatibility
-// exists"), keeping the model's confidence and reasoning and recording the
-// route it proposed as ProposedRoute. A mixed engine-model answer demotes to a
-// pure model entry, since the engine's `allowed` half is not an accepted fact
-// once the goal judgment is below threshold.
 func NewDemotedModelAdjudicationEntry(entry FindingAdjudicationEntry) (FindingAdjudicationEntry, error) {
 	if entry.GoalRelationship != GoalRequired || entry.Confidence == nil {
 		return FindingAdjudicationEntry{}, fmt.Errorf("demote adjudication entry %q: %w",
@@ -329,11 +213,6 @@ func NewDemotedModelAdjudicationEntry(entry FindingAdjudicationEntry) (FindingAd
 	return demoted, nil
 }
 
-// NewEngineModelAdjudicationEntry composes a model-produced goal judgment and
-// confidence with the engine's independently derived allowed-remediation
-// authority. The engine-owned half is deliberately not parameterized: this
-// constructor can represent only the required/allowed/remediate row, while the
-// pure model constructor's ProposedCompatibility input remains allowed-free.
 func NewEngineModelAdjudicationEntry(
 	findingID FindingID,
 	goal GoalRelationship,
@@ -357,8 +236,6 @@ func NewEngineModelAdjudicationEntry(
 	return entry, nil
 }
 
-// Validate is the structural and trust-boundary backstop for one entry,
-// including reconstructed values that bypassed a constructor.
 func (e FindingAdjudicationEntry) Validate() error {
 	if e.FindingID == "" {
 		return fmt.Errorf("adjudication entry finding_id: %w", ErrEmptyID)
@@ -378,23 +255,9 @@ func (e FindingAdjudicationEntry) Validate() error {
 	if err := validAdjudicationRow(e.GoalRelationship, e.Compatibility, e.Route); err != nil {
 		return fmt.Errorf("adjudication entry %q: %w", e.FindingID, err)
 	}
-	// A model entry can never mint `allowed`; the constructor makes it
-	// unreachable and this backstops a hand-built or decoded value.
 	if e.Producer == AdjudicationProducerModel && e.Compatibility != nil && *e.Compatibility == CompatibilityAllowed {
 		return fmt.Errorf("adjudication entry %q: %w", e.FindingID, ErrModelEntryMintsAllowed)
 	}
-	// Symmetrically, an engine entry is a fast-path routing fact, and the no-model
-	// fast path is one-directional toward remediation (plan §7), so it carries the
-	// single `required`/`allowed`/`remediate` row and no other. Every other valid
-	// row is model residue: `adjacent` "always takes the model adjudication", a
-	// spec `contradictory` and an `unclear` goal are spec-relative, and the
-	// `unknown` park is not an engine fact but the not-accepted representation of a
-	// model proposal ("`unknown` ... only where compatibility exists (`required`)")
-	// or an attention routing — EngineCompatibility's `unknown` return is a derived
-	// compatibility value that fails the finding into that model residue, never an
-	// engine-produced entry. An engine label on any non-remediation row forges a
-	// spec-blind fast-path fact the engine cannot produce, so this backstops a
-	// hand-built or decoded value just as the model rule above does.
 	if e.Producer == AdjudicationProducerEngine {
 		fastPath := e.GoalRelationship == GoalRequired && e.Compatibility != nil &&
 			*e.Compatibility == CompatibilityAllowed
@@ -402,8 +265,6 @@ func (e FindingAdjudicationEntry) Validate() error {
 			return fmt.Errorf("adjudication entry %q: %w", e.FindingID, ErrEngineEntryNonDeterministicRow)
 		}
 	}
-	// The mixed provenance is just as narrow as the pure engine fast path, but
-	// remains confidence-gated because its goal relationship came from the model.
 	if e.Producer == AdjudicationProducerEngineModel {
 		remediation := e.GoalRelationship == GoalRequired && e.Compatibility != nil &&
 			*e.Compatibility == CompatibilityAllowed && e.Route == RouteRemediate
@@ -411,7 +272,6 @@ func (e FindingAdjudicationEntry) Validate() error {
 			return fmt.Errorf("adjudication entry %q: %w", e.FindingID, ErrEngineModelEntryNonRemediationRow)
 		}
 	}
-	// Proposal confidence is present exactly on model-backed entries.
 	switch e.Producer {
 	case AdjudicationProducerModel, AdjudicationProducerEngineModel:
 		if e.Confidence == nil {
@@ -445,11 +305,6 @@ func (e FindingAdjudicationEntry) Validate() error {
 	if strings.TrimSpace(e.Rationale) == "" {
 		return fmt.Errorf("adjudication entry %q rationale: %w", e.FindingID, ErrEmptyField)
 	}
-	// Every free-text field is UTF-8-validated before it can be hashed or
-	// persisted: json.Marshal silently rewrites invalid bytes to U+FFFD, so an
-	// unguarded field would let the stored, digest-addressed artifact differ from
-	// the content the caller submitted while still validating against the
-	// rewritten form. Rationale is guarded here alongside the list fields below.
 	if !utf8.ValidString(e.Rationale) {
 		return fmt.Errorf("adjudication entry %q rationale: %w", e.FindingID, ErrFindingAdjudicationInconsistent)
 	}
@@ -468,14 +323,6 @@ func (e FindingAdjudicationEntry) Validate() error {
 	return nil
 }
 
-// validateOfferedAlternatives is the structural backstop for one entry's
-// digest-bound offered set (#893), including a reconstructed value that bypassed
-// deriveOfferedAlternatives. Each offered route must be a valid route for the
-// entry's (goal, compatibility) row, distinct, and different from the
-// recommendation, and each consequence non-empty valid UTF-8. It does not
-// require the deterministic derivation: the digest is the authority, and a
-// future model-authored offered set stays representable. The binding projection
-// reuses this by validating the entry it reconstructs from each proposal.
 func validateOfferedAlternatives(
 	findingID FindingID,
 	goal GoalRelationship,
@@ -514,12 +361,6 @@ func validateOfferedAlternatives(
 	return nil
 }
 
-// validAdjudicationRow enforces the §7 validity table: compatibility is present
-// exactly under `required`, and each (goal, compatibility) row admits exactly
-// its listed route(s). `contradictory` admits two routes (decline or dispute);
-// every other row admits one. The switches enumerate every enum member with no
-// default — so the exhaustive linter forces a new axis member to be handled —
-// and any row whose route does not match falls through to the trailing reject.
 func validAdjudicationRow(goal GoalRelationship, compat *WorkUnitCompatibility, route AdjudicationRoute) error {
 	if (goal == GoalRequired) != (compat != nil) {
 		return ErrAdjudicationAxisMismatch
@@ -564,19 +405,6 @@ func validAdjudicationRow(goal GoalRelationship, compat *WorkUnitCompatibility, 
 	return ErrAdjudicationAxisMismatch
 }
 
-// Accepted reports whether the entry's proposal is accepted at the dispatch
-// threshold. An engine entry is always accepted (it is an engine fact). A
-// model-backed entry is accepted iff its confidence meets the threshold; a
-// below-threshold confidence is the not-accepted case (plan §7). An invalid
-// threshold is an error.
-//
-// Accepted is authority-bearing: a true result routes the finding to dispatch,
-// so it re-runs the full entry validation and fails closed before deciding.
-// Otherwise a caller-supplied or decoded entry that bypassed a constructor —
-// a model-minted `allowed`, a forged engine row, an out-of-scale confidence —
-// would be accepted here even though Validate rejects it upstream. After
-// Validate a model-backed entry always carries a valid confidence, so the
-// ordinal comparison is total.
 func (e FindingAdjudicationEntry) Accepted(threshold DispatchThreshold) (bool, error) {
 	if err := e.Validate(); err != nil {
 		return false, err
@@ -593,9 +421,6 @@ func (e FindingAdjudicationEntry) Accepted(threshold DispatchThreshold) (bool, e
 	return false, fmt.Errorf("adjudication accept producer %q: %w", e.Producer, ErrInvalidAdjudicationProducer)
 }
 
-// NotAcceptedRepresentation returns the compatibility a not-accepted proposal
-// takes: `unknown` where compatibility exists (under `required`), and nil
-// otherwise — the "unknown only where compatibility exists" rule (plan §7).
 func (e FindingAdjudicationEntry) NotAcceptedRepresentation() *WorkUnitCompatibility {
 	if e.GoalRelationship == GoalRequired {
 		unknown := CompatibilityUnknown
@@ -604,23 +429,11 @@ func (e FindingAdjudicationEntry) NotAcceptedRepresentation() *WorkUnitCompatibi
 	return nil
 }
 
-// RemediationSurface is the opaque, engine-derived presumptive fix surface of
-// one finding: the canonical repository-relative path its normalized location
-// points at, resolved to exist on at least one side of the bound base and
-// candidate trees. It is the sole input to the `allowed` declared-path
-// containment check. Its fields stay private so callers cannot mint the
-// authority-bearing derivation result themselves; the zero value is invalid.
 type RemediationSurface struct {
 	path    string
 	derived bool
 }
 
-// DeriveRemediationSurface derives one finding's presumptive remediation surface
-// from its location, failing closed to no surface (never a vacuously contained
-// `allowed`) whenever the surface is undecidable: a nil location, a path that is
-// not canonical repository-relative syntax, or a path that resolves in neither
-// the base nor the candidate tree. resolve reports the path's existence on each
-// side of the bound trees; only a resolve error propagates as an error.
 func DeriveRemediationSurface(
 	location *FindingLocation,
 	resolve func(path string) (existsInBase, existsInCandidate bool, err error),
@@ -641,23 +454,6 @@ func DeriveRemediationSurface(
 	return &RemediationSurface{path: location.Path, derived: true}, nil
 }
 
-// EngineCompatibility is the producer of `allowed` for a located finding;
-// HandBackCommentCompatibility is the only other. It returns `allowed`
-// only when the presumptive surface is contained in the work unit's declared
-// paths, and the fail-closed `unknown` on a nil surface or a surface that exits
-// the declared paths (which requires rule interpretation, the model residue).
-//
-// Containment is not decided here: match is injected so the domain package stays
-// a dependency-light leaf (importing pathfold would pull golang.org/x/text into
-// the contract package). Callers MUST inject the importer's own allowlist
-// matcher exactly, so an `allowed` verdict never diverges from the import
-// boundary's path-scope enforcement:
-//
-//	domain.EngineCompatibility(surface, declaredPaths,
-//	    func(patterns []string, p string) bool { return pathfold.MatchAny(patterns, p, false) })
-//
-// The matcher uses no case fold, matching internal/importer/policy.go, because
-// the allowlist names this repository's declared paths exactly.
 func EngineCompatibility(
 	surface *RemediationSurface,
 	declaredPaths []string,
@@ -672,12 +468,6 @@ func EngineCompatibility(
 	return CompatibilityUnknown
 }
 
-// HandBackCommentCompatibility is the engine's compatibility for the comment a
-// hand_back cycle answers (PublicationSuccessor.HandBackComment). The comment
-// names no path, so no surface can be derived; it asks for rework of the
-// pull request, whose scope is the run's declared paths. It is `allowed`
-// whenever the run declares a path, because the import refuses a fix that
-// leaves them, and `unknown` otherwise.
 func HandBackCommentCompatibility(declaredPaths []string) WorkUnitCompatibility {
 	if len(declaredPaths) == 0 {
 		return CompatibilityUnknown
@@ -685,11 +475,6 @@ func HandBackCommentCompatibility(declaredPaths []string) WorkUnitCompatibility 
 	return CompatibilityAllowed
 }
 
-// canonicalRepoPath reports whether p is a canonical repository-relative path:
-// non-empty valid UTF-8, no C0 control character or DEL (which git itself
-// rejects in a tree path), no backslash, no leading/trailing/double slash, and
-// no `.` or `..` segment. Containment runs only over such paths so a traversal
-// or absolute path can never be vacuously contained (plan §7).
 func canonicalRepoPath(p string) bool {
 	if p == "" || !utf8.ValidString(p) {
 		return false
@@ -710,25 +495,14 @@ func canonicalRepoPath(p string) bool {
 	return true
 }
 
-// FindingAdjudication is the immutable, digest-addressed artifact one review
-// round with findings produces (plan §7). It binds the run, the exact finding
-// batch and round, the approved specification digest, the trusted
-// repository-instruction snapshot digest, and the resolved policy digest, and
-// carries one adjudication entry per finding. Digest is computed by the
-// constructor, never caller-supplied.
 type FindingAdjudication struct {
-	EncodingVersion int   `json:"encoding_version"`
-	RunID           RunID `json:"run_id"`
-	Round           int   `json:"round"`
-	// Revision is the positive, per-round position in the immutable adjudication
-	// chain. Revision 1 is encoded in the legacy byte shape for upgrade
-	// compatibility; successors carry it explicitly with their provenance.
-	Revision          int                   `json:"revision"`
-	PredecessorDigest *Digest               `json:"predecessor_digest"`
-	Feedback          *AdjudicationFeedback `json:"feedback"`
-	Decision          *AdjudicationDecision `json:"decision,omitempty"`
-	// FindingBatchDigest is the content address of the sorted entry finding-ID
-	// list, so the "exact batch" binding is itself checkable.
+	EncodingVersion           int                        `json:"encoding_version"`
+	RunID                     RunID                      `json:"run_id"`
+	Round                     int                        `json:"round"`
+	Revision                  int                        `json:"revision"`
+	PredecessorDigest         *Digest                    `json:"predecessor_digest"`
+	Feedback                  *AdjudicationFeedback      `json:"feedback"`
+	Decision                  *AdjudicationDecision      `json:"decision,omitempty"`
 	FindingBatchDigest        Digest                     `json:"finding_batch_digest"`
 	ApprovedSpecDigest        Digest                     `json:"approved_spec_digest"`
 	InstructionSnapshotDigest Digest                     `json:"instruction_snapshot_digest"`
@@ -739,8 +513,6 @@ type FindingAdjudication struct {
 	Digest                    Digest                     `json:"digest"`
 }
 
-// AdjudicationDecision binds a human revision to the persisted terminal
-// command. The store re-gates its item version and selected routes.
 type AdjudicationDecision struct {
 	CommandID   string `json:"command_id"`
 	ItemID      ItemID `json:"item_id"`
@@ -754,9 +526,6 @@ func (d AdjudicationDecision) Validate() error {
 	return nil
 }
 
-// AdjudicationFeedback binds a successor revision to the accepted agent turn
-// and exact immutable conversation prefix that caused it. The store re-gates
-// every copied value against the persisted invocation and conversation.
 type AdjudicationFeedback struct {
 	InvocationID    InvocationID   `json:"invocation_id"`
 	ConversationID  ConversationID `json:"conversation_id"`
@@ -764,8 +533,6 @@ type AdjudicationFeedback struct {
 	PrefixDigest    Digest         `json:"prefix_digest"`
 }
 
-// Validate reports whether the feedback binding is structurally complete.
-// Persistence is the authority for whether these copied values are true.
 func (f AdjudicationFeedback) Validate() error {
 	if f.InvocationID == "" {
 		return fmt.Errorf("adjudication feedback invocation_id: %w", ErrEmptyID)
@@ -844,11 +611,6 @@ type encodedSuccessorFindingAdjudication struct {
 	Digest                    Digest                     `json:"digest"`
 }
 
-// NewFindingAdjudication builds one round's adjudication artifact. The decision
-// surface digest commits the artifact to the prospective item surface it opens;
-// empty means uncommitted and cannot yield a recommendation. The constructor
-// sorts the entries by finding id, computes the finding-batch and content
-// digests, and validates. createdAt must be a UTC instant.
 func NewFindingAdjudication(
 	runID RunID,
 	round int,
@@ -898,11 +660,6 @@ func newFindingAdjudication(
 	return artifact, nil
 }
 
-// NewSuccessorFindingAdjudication builds the next immutable adjudication for a
-// review round after Discuss feedback. The decision surface digest commits the
-// successor to the prospective replacement item surface it opens; empty means
-// uncommitted and cannot yield a recommendation. It preserves every other
-// version binding and requires the exact finding set of its predecessor.
 func NewSuccessorFindingAdjudication(
 	prior FindingAdjudication,
 	feedback AdjudicationFeedback,
@@ -958,9 +715,6 @@ func NewSuccessorFindingAdjudication(
 	return artifact, nil
 }
 
-// computeFindingBatchDigest is the content address of the sorted finding-ID
-// list. Entry order is the caller's responsibility (Validate enforces sorted,
-// unique entries); this hashes the ids in the order given.
 func computeFindingBatchDigest(entries []FindingAdjudicationEntry) (Digest, error) {
 	ids := make([]FindingID, 0, len(entries))
 	for _, entry := range entries {
@@ -973,10 +727,6 @@ func computeFindingBatchDigest(entries []FindingAdjudicationEntry) (Digest, erro
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate is the structural and content-address backstop for a reconstructed
-// artifact. Entries must be non-empty, each valid, and strictly ascending by
-// finding id (sorted and unique). The finding-batch and content digests must
-// match their canonical content.
 func (a FindingAdjudication) Validate() error {
 	if a.EncodingVersion != FindingAdjudicationEncodingVersion {
 		return fmt.Errorf("finding adjudication encoding_version %d: %w", a.EncodingVersion, ErrFindingAdjudicationInconsistent)
@@ -1067,10 +817,6 @@ func (a FindingAdjudication) Validate() error {
 	return nil
 }
 
-// AuthorizesFinalDisposition reports whether this artifact's typed axes admit
-// the final declined or deferred disposition for findingID. It revalidates the
-// artifact before consulting an entry so a caller-supplied or decoded value
-// cannot grant authority without passing the content-addressed contract.
 func (a FindingAdjudication) AuthorizesFinalDisposition(
 	findingID FindingID, disposition ReviewDisposition,
 ) error {
@@ -1135,8 +881,6 @@ func (a FindingAdjudication) canonical() any {
 	}
 }
 
-// MarshalJSON preserves the pre-revision byte shape for legacy revision 1.
-// Successors and human decisions carry revision identity and provenance.
 func (a FindingAdjudication) MarshalJSON() ([]byte, error) {
 	if a.Revision == 1 && a.PredecessorDigest == nil && a.Feedback == nil && a.Decision == nil {
 		return json.Marshal(encodedFindingAdjudication{
@@ -1150,9 +894,6 @@ func (a FindingAdjudication) MarshalJSON() ([]byte, error) {
 	return json.Marshal(encodedSuccessorFindingAdjudication(a))
 }
 
-// UnmarshalJSON accepts the legacy revision-1 encoding only when all revision
-// fields are absent. Explicit zero or null revision fields remain malformed and
-// fail Validate rather than being silently upgraded.
 func (a *FindingAdjudication) UnmarshalJSON(body []byte) error {
 	type wireFindingAdjudication struct {
 		EncodingVersion           int                        `json:"encoding_version"`
@@ -1208,9 +949,6 @@ func (a *FindingAdjudication) UnmarshalJSON(body []byte) error {
 	return nil
 }
 
-// ComputeDigest hashes the explicit-version canonical encoding, which excludes
-// only the Digest field. Struct field order is part of the contract and is
-// pinned by a golden.
 func (a FindingAdjudication) ComputeDigest() (Digest, error) {
 	body, err := json.Marshal(a.canonical())
 	if err != nil {
@@ -1219,9 +957,6 @@ func (a FindingAdjudication) ComputeDigest() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Encode emits the validated canonical persisted form. A body above
-// MaxFindingAdjudicationBytes fails with ErrFindingAdjudicationOversized, so
-// every encoded artifact also decodes through DecodeFindingAdjudication.
 func (a FindingAdjudication) Encode() ([]byte, error) {
 	if err := a.Validate(); err != nil {
 		return nil, err
@@ -1237,8 +972,6 @@ func (a FindingAdjudication) Encode() ([]byte, error) {
 	return body, nil
 }
 
-// DecodeFindingAdjudication rejects oversized, unknown-field, invalid-UTF8, and
-// trailing-data payloads before revalidating the content address.
 func DecodeFindingAdjudication(body []byte) (FindingAdjudication, error) {
 	var artifact FindingAdjudication
 	if err := strictjson.Decode(body, &artifact, strictjson.RejectInvalidUTF8, MaxFindingAdjudicationBytes); err != nil {

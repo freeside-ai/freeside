@@ -222,3 +222,18 @@ func TestGoSwiftProjectImageAdmissibleAt(t *testing.T) {
 		t.Fatalf("ChangedManifests() = %q, want the Go pair then the Swift pair", got)
 	}
 }
+
+func TestAllProjectToolchainsListsMembersBeforeTheirComposite(t *testing.T) {
+	t.Parallel()
+	position := map[domain.ProjectToolchain]int{}
+	for index, toolchain := range domain.AllProjectToolchains {
+		position[toolchain] = index
+	}
+	for _, toolchain := range domain.AllProjectToolchains {
+		for _, member := range toolchain.Members() {
+			if member != toolchain && position[member] >= position[toolchain] {
+				t.Errorf("%s is listed after its composite %s", member, toolchain)
+			}
+		}
+	}
+}

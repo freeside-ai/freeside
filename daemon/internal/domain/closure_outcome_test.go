@@ -171,6 +171,9 @@ func TestClosureOutcomeForErrors(t *testing.T) {
 	}); !errors.Is(err, domain.ErrClosureOutcomeInconsistent) {
 		t.Fatalf("invalid approval error = %v, want ErrClosureOutcomeInconsistent", err)
 	}
+	if _, err := domain.ClosureOutcomeFor(domain.ClosureOutcomeInput{}); !errors.Is(err, domain.ErrClosureOutcomeInconsistent) {
+		t.Fatalf("zero approval with no closable source error = %v, want ErrClosureOutcomeInconsistent", err)
+	}
 
 	resolvingFallback := closureOutcomeParams(domain.ClosureProvenanceVerified, true, df)
 	if _, err := domain.ClosureOutcomeFor(domain.ClosureOutcomeInput{

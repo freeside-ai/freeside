@@ -238,4 +238,42 @@
 //
 // GitHub limits a label name to 50 characters. MaxFollowUpFilingLabelBytes
 // holds that limit in bytes, which is never looser than the forge's own.
+//
+// GitHub limits a pull request body to 65,536 characters.
+// MaxPublicationAuthoringBodyBytes caps the authored prose at 32 KiB, which
+// leaves room under that limit for the publisher's own sections.
+//
+// # Failure Model
+//
+// A failed attempt is described on three separate axes. The terminal
+// outcome, ExecutionOutcomeStatus, says how the attempt ended. The cause,
+// FailureCause, says what went wrong and nothing about what to do next. The
+// disposition, FailureDisposition, says what policy allows next; it is
+// computed by DecideFailureDisposition from the cause plus recorded facts,
+// never stored with the cause, and never inferred by a diagnostic model.
+//
+// # Cordoned Count
+//
+// DefaultCordonedCount counts a host's cordoned writers and self-checks
+// together. The count can't see what each run's builds use, so the memory
+// pressure hold, which reads the host itself, withholds new launches while
+// the host's memory pressure isn't normal.
+//
+// # Agent Fragments
+//
+// Route and adapter fragments (plan §5.4) are operator-authored,
+// content-addressed configuration in the control-plane tree; they carry
+// authority, while identities, enrollments, generations, and admissions are
+// facts and records. A fragment's name lives only in the tree's name-to-digest
+// map, never in its digest, so the same content under two names is one
+// fragment and a rename leaves it unchanged.
+//
+// # Harness Effort Tables
+//
+// The native effort tables in harness_effort.go follow the harness builds the
+// agent images pin: CLAUDE_CODE_VERSION in images/agent-claude/Containerfile
+// and CODEX_VERSION in images/agent-codex/Containerfile. Moving a pin to a
+// build with a different value set changes its table in the same change. The
+// pinned Codex build passes the value to the service unchecked, so a level the
+// service refuses for a model fails that launch, not the table.
 package domain

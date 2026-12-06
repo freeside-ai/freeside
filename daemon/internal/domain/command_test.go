@@ -172,3 +172,100 @@ func TestCommandAnswerRoute(t *testing.T) {
 		t.Fatalf("invalid answer route error = %v, want ErrInvalidAnswerRoute", err)
 	}
 }
+
+func TestCommandDecisionEvidenceValidate(t *testing.T) {
+	action := domain.ActionOpenPR
+	source := domain.RecommendationDaemonPolicy
+	unknownAction := domain.Action("teleport")
+	unknownSource := domain.RecommendationSource("horoscope")
+	surface := domain.Digest("sha256:" + strings.Repeat("ab", 32))
+	for _, tc := range []struct {
+		name     string
+		evidence domain.CommandDecisionEvidence
+		wantErr  error
+	}{
+		{"unclassified", domain.CommandDecisionEvidence{}, nil},
+		{"classified", domain.CommandDecisionEvidence{ActionSurfaceDigest: surface, RecommendedAction: &action, RecommendationSource: &source}, nil},
+		{"surface not a content address", domain.CommandDecisionEvidence{ActionSurfaceDigest: "surface-1"}, domain.ErrInvalidDigest},
+		{"action without source", domain.CommandDecisionEvidence{RecommendedAction: &action}, domain.ErrCommandDecisionEvidenceInconsistent},
+		{"source without action", domain.CommandDecisionEvidence{RecommendationSource: &source}, domain.ErrCommandDecisionEvidenceInconsistent},
+		{"unknown action", domain.CommandDecisionEvidence{RecommendedAction: &unknownAction, RecommendationSource: &source}, domain.ErrInvalidAction},
+		{"unknown source", domain.CommandDecisionEvidence{RecommendedAction: &action, RecommendationSource: &unknownSource}, domain.ErrInvalidRecommendationSource},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.evidence.Validate(); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Validate() = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestWithDecisionEvidenceDetachesTheStampedCopy(t *testing.T) {
+	in := validCommandInput()
+	in.Attachments = []domain.Digest{"sha256:shot"}
+	route := domain.AnswerRouteRetryImplementation
+	in.AnswerRoute = &route
+	label := "yes"
+	in.QuestionAnswers = []domain.QuestionAnswer{{DecisionIndex: 0, OptionLabel: &label}}
+	original, err := domain.NewCommand(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamped, err := original.WithDecisionEvidence(domain.CommandDecisionEvidence{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if original.DecisionEvidence != nil || stamped.DecisionEvidence == nil {
+		t.Fatalf("evidence original = %v, stamped = %v", original.DecisionEvidence, stamped.DecisionEvidence)
+	}
+	original.ArtifactDigests[0] = "sha256:mutated"
+	original.Attachments[0] = "sha256:mutated"
+	*original.AnswerRoute = "mutated"
+	*original.QuestionAnswers[0].OptionLabel = "mutated"
+	if stamped.ArtifactDigests[0] != "sha256:log" || stamped.Attachments[0] != "sha256:shot" ||
+		*stamped.AnswerRoute != domain.AnswerRouteRetryImplementation || *stamped.QuestionAnswers[0].OptionLabel != "yes" {
+		t.Fatalf("stamped copy aliases the original: %+v", stamped)
+	}
+}
+
+func TestNewCommandLeavesTheCallerDigestsInPlace(t *testing.T) {
+	in := validCommandInput()
+	in.ArtifactDigests = []domain.Digest{"sha256:c", "sha256:a"}
+	if _, err := domain.NewCommand(in); err != nil {
+		t.Fatal(err)
+	}
+	if want := []domain.Digest{"sha256:c", "sha256:a"}; !slices.Equal(in.ArtifactDigests, want) {
+		t.Fatalf("caller digests = %v, want %v", in.ArtifactDigests, want)
+	}
+}
+
+func TestCommandValidateRefusesAnEmptyAnswerSet(t *testing.T) {
+	c, err := domain.NewCommand(validCommandInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.QuestionAnswers = []domain.QuestionAnswer{}
+	if err := c.Validate(); !errors.Is(err, domain.ErrQuestionAnswerInvalid) {
+		t.Fatalf("Validate() = %v, want %v", err, domain.ErrQuestionAnswerInvalid)
+	}
+}
+
+func TestCommandAttachmentsKeepAuthoredOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		attachments []domain.Digest
+		wantErr     error
+	}{
+		{"authored order", []domain.Digest{"sha256:b", "sha256:a"}, nil},
+		{"empty entry", []domain.Digest{""}, domain.ErrEmptyField},
+		{"repeat", []domain.Digest{"sha256:a", "sha256:a"}, domain.ErrDuplicate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := validCommandInput()
+			in.Attachments = tc.attachments
+			if _, err := domain.NewCommand(in); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("NewCommand() = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}

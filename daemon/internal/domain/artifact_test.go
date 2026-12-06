@@ -136,6 +136,20 @@ func TestArtifactRejectsClaimChannelMetadata(t *testing.T) {
 	}
 }
 
+func TestAgentClaimRejectsRunChannelMetadata(t *testing.T) {
+	t.Parallel()
+	meta := runMeta()
+	meta.MediaType = domain.EvidenceMediaImagePNG
+	claim := domain.AgentClaim{
+		Label: "shot", Artifact: "c1", Digest: "sha256:aaa",
+		Provenance: provenance(domain.ProducerAgent, nil),
+		Metadata:   meta,
+	}
+	if err := claim.Validate(); !errors.Is(err, domain.ErrEvidenceSourceMismatch) {
+		t.Fatalf("run-channel claim = %v, want %v", err, domain.ErrEvidenceSourceMismatch)
+	}
+}
+
 func TestAgentArtifactRejectedFromItemEvidence(t *testing.T) {
 	agentArt := domain.Artifact{ID: "a1", Type: domain.ArtifactKindImage, Digest: "sha256:x", Provenance: provenance(domain.ProducerAgent, nil), Metadata: runMeta()}
 	in := validItemInput(domain.AttentionReadyForFinalReview)

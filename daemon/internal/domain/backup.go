@@ -5,9 +5,6 @@ import (
 	"time"
 )
 
-// BackupCheckpoint is the authenticated metadata bound to one encrypted
-// SQLite snapshot (plan §5.10). The ciphertext is a store concern; this shape
-// is the durable contract a restore verifies before trusting the plaintext.
 type BackupCheckpoint struct {
 	CheckpointID           string     `json:"checkpoint_id"`
 	SyncEpoch              string     `json:"sync_epoch"`
@@ -19,8 +16,6 @@ type BackupCheckpoint struct {
 	RestoreTestedAt        *time.Time `json:"restore_tested_at"`
 }
 
-// Validate rejects incomplete or non-canonical checkpoint metadata before it
-// is accepted as authenticated restore input.
 func (c BackupCheckpoint) Validate() error {
 	switch {
 	case c.CheckpointID == "":
@@ -53,9 +48,6 @@ func (c BackupCheckpoint) Validate() error {
 	return nil
 }
 
-// BackupHealthStatus is one independently evaluated dimension of backup
-// health. The zero value is invalid so an unpopulated signal cannot be
-// mistaken for a failing-but-complete evaluation.
 type BackupHealthStatus string
 
 const (
@@ -63,8 +55,6 @@ const (
 	BackupHealthUnhealthy BackupHealthStatus = "unhealthy"
 )
 
-// AllBackupHealthStatuses is the single registration point for backup-health
-// statuses.
 var AllBackupHealthStatuses = []BackupHealthStatus{
 	BackupHealthHealthy,
 	BackupHealthUnhealthy,
@@ -79,14 +69,6 @@ func (s BackupHealthStatus) valid() bool {
 	}
 }
 
-// BackupHealth is the queryable §5.7 signal admission consumes. Each
-// dimension is explicit so encryption, currency, closure, and restore proof
-// remain independently queryable and cannot silently substitute for one
-// another.
-//
-// The signal describes health, not a checkpoint representation. The encrypted
-// BackupCheckpoint source and any later portable source satisfy the same
-// admission contract.
 type BackupHealth struct {
 	Encryption         BackupHealthStatus `json:"encryption"`
 	CheckpointCurrency BackupHealthStatus `json:"checkpoint_currency"`
@@ -94,7 +76,6 @@ type BackupHealth struct {
 	RestoreTestAge     BackupHealthStatus `json:"restore_test_age"`
 }
 
-// Validate reports whether every dimension was evaluated.
 func (h BackupHealth) Validate() error {
 	for _, dimension := range []struct {
 		name   string
@@ -113,9 +94,6 @@ func (h BackupHealth) Validate() error {
 	return nil
 }
 
-// RequireHealthy enforces every dimension that gates unattended admission.
-// Validation runs first so an absent dimension is not reported as an ordinary
-// unhealthy observation.
 func (h BackupHealth) RequireHealthy() error {
 	if err := h.Validate(); err != nil {
 		return err

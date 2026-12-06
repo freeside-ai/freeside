@@ -6,14 +6,8 @@ import (
 	"time"
 )
 
-// ErrCommandReceiptArms reports a CommandReceipt that sets no arm or more than
-// one.
 var ErrCommandReceiptArms = errors.New("command receipt must set exactly one arm")
 
-// CommandReceipt is the recorded result of one accepted operator command
-// (refresh_usage, reassign_collector, change_task_line, set_routing_policy,
-// move_parked_task, set_workflow_policy): exactly one arm is set. The accepting transaction records it with the
-// command's effect, and a replay of the command_id returns it unchanged.
 type CommandReceipt struct {
 	UsageRefresh          *UsageRefreshReceipt
 	CollectorReassignment *CollectorReassignmentReceipt
@@ -23,7 +17,6 @@ type CommandReceipt struct {
 	WorkflowPolicyChange  *WorkflowPolicyChangeReceipt
 }
 
-// Kind names the set arm; it is empty unless exactly one arm is set.
 func (r CommandReceipt) Kind() CommandKind {
 	var kinds []CommandKind
 	if r.UsageRefresh != nil {
@@ -50,7 +43,6 @@ func (r CommandReceipt) Kind() CommandKind {
 	return kinds[0]
 }
 
-// CommandID is the set arm's command_id; empty unless exactly one arm is set.
 func (r CommandReceipt) CommandID() string {
 	switch r.Kind() {
 	case CommandKindRefreshUsage:
@@ -70,8 +62,6 @@ func (r CommandReceipt) CommandID() string {
 	return ""
 }
 
-// Validate reports whether exactly one arm is set and that arm is well-formed.
-// The store re-runs it on every decode.
 func (r CommandReceipt) Validate() error {
 	switch r.Kind() {
 	case CommandKindRefreshUsage:
@@ -91,8 +81,6 @@ func (r CommandReceipt) Validate() error {
 	return ErrCommandReceiptArms
 }
 
-// CommandIdentity is the command_id and the authenticated device every
-// receipt carries.
 type CommandIdentity struct {
 	CommandID string   `json:"command_id"`
 	DeviceID  DeviceID `json:"device_id"`
@@ -105,14 +93,11 @@ func (c CommandIdentity) validate() error {
 	return nil
 }
 
-// UsageRefreshRequest is a refresh_usage command as accepted.
 type UsageRefreshRequest struct {
 	CommandIdentity
 	Pool UsagePoolID `json:"pool"`
 }
 
-// UsageRefreshReceipt records that a refresh was requested. New readings
-// arrive through the pool's usage record, never through the receipt.
 type UsageRefreshReceipt struct {
 	UsageRefreshRequest
 	RequestedAt time.Time `json:"requested_at"`
@@ -131,14 +116,12 @@ func (r UsageRefreshReceipt) Validate() error {
 	return nil
 }
 
-// CollectorReassignmentRequest is a reassign_collector command as accepted.
 type CollectorReassignmentRequest struct {
 	CommandIdentity
 	Pool      UsagePoolID        `json:"pool"`
 	Collector ClientEnrollmentID `json:"collector"`
 }
 
-// CollectorReassignmentReceipt records that the pool's collector moved.
 type CollectorReassignmentReceipt struct {
 	CollectorReassignmentRequest
 	RecordedAt time.Time `json:"recorded_at"`
@@ -157,11 +140,6 @@ func (r CollectorReassignmentReceipt) Validate() error {
 	return nil
 }
 
-// TaskLineChangeRequest is a change_task_line command as accepted. It holds
-// at most one of Agent and Selection, and neither for a clear: a request
-// accepted since #2598 carries the client's selection, and one accepted
-// before it the agent name the client sent then. Selection is omitted when
-// nil, so a stored receipt from before it keeps its bytes.
 type TaskLineChangeRequest struct {
 	CommandIdentity
 	TaskID    TaskID             `json:"task_id"`
@@ -170,7 +148,6 @@ type TaskLineChangeRequest struct {
 	Selection *TaskLineSelection `json:"selection,omitempty"`
 }
 
-// Same reports whether two requests ask for the same change.
 func (r TaskLineChangeRequest) Same(other TaskLineChangeRequest) bool {
 	sameAgent := (r.Agent == nil) == (other.Agent == nil) && (r.Agent == nil || *r.Agent == *other.Agent)
 	sameSelection := (r.Selection == nil) == (other.Selection == nil) &&
@@ -203,10 +180,6 @@ func (r TaskLineChangeRequest) validate() error {
 	return nil
 }
 
-// TaskLineChangeReceipt records a line change. Recorded is false when the
-// role already had the line asked for. Line is the role's current line after
-// the request: nil when the role has none, because it never had one or the
-// change cleared it.
 type TaskLineChangeReceipt struct {
 	TaskLineChangeRequest
 	Recorded bool      `json:"recorded"`
@@ -218,7 +191,6 @@ func (r TaskLineChangeReceipt) Validate() error {
 		return fmt.Errorf("task line change receipt %q: %w", r.CommandID, err)
 	}
 	if r.Line == nil {
-		// Only a clear leaves the role with no line.
 		if r.Agent != nil || r.Selection != nil {
 			return fmt.Errorf("task line change receipt %q line: %w", r.CommandID, ErrParentKeyMismatch)
 		}
@@ -237,11 +209,6 @@ func (r TaskLineChangeReceipt) Validate() error {
 	return nil
 }
 
-// lineMatches reports whether line holds what the request asked for. A
-// request since #2598 records its own selection as a v2 line. One from
-// before it named an agent: a v1 line holds that name, and a v2 line the
-// selection the daemon's tree translated it to then, which is the tree's
-// question, so such a line is not compared here.
 func (r TaskLineChangeReceipt) lineMatches(line TaskLine) bool {
 	switch {
 	case r.Selection != nil:
@@ -253,26 +220,17 @@ func (r TaskLineChangeReceipt) lineMatches(line TaskLine) bool {
 	}
 }
 
-// RoutingPolicyChangeRequest is a set_routing_policy command as accepted,
-// less its roles and drain-first account: the receipt's policy holds them,
-// the roles in canonical form.
-// ExpectedRevision is nil when the client saw no policy.
 type RoutingPolicyChangeRequest struct {
 	CommandIdentity
 	ExpectedRevision *int `json:"expected_revision"`
 }
 
-// RoutingPolicyChangeReceipt records a routing policy change. Recorded is
-// false when the policy already held the rule asked for; either way Policy
-// is the revision current after the request and holds that rule.
 type RoutingPolicyChangeReceipt struct {
 	RoutingPolicyChangeRequest
 	Recorded bool          `json:"recorded"`
 	Policy   RoutingPolicy `json:"policy"`
 }
 
-// SameRequest reports whether a request with these canonical roles and this
-// drain-first account is the one this receipt records.
 func (r RoutingPolicyChangeReceipt) SameRequest(
 	request RoutingPolicyChangeRequest, roles []RoutingPolicyRole, drainFirst *UsagePoolID,
 ) bool {
@@ -295,8 +253,6 @@ func (r RoutingPolicyChangeReceipt) Validate() error {
 		return fmt.Errorf("routing policy change receipt %q policy source %q: %w",
 			r.CommandID, r.Policy.Source, ErrInvalidRoutingPolicySource)
 	}
-	// A change is accepted only against the current revision, so a recorded
-	// one follows it and an unrecorded one is it.
 	expected := 0
 	if r.ExpectedRevision != nil {
 		expected = *r.ExpectedRevision
@@ -308,15 +264,6 @@ func (r RoutingPolicyChangeReceipt) Validate() error {
 	return nil
 }
 
-// ParkedTaskMoveRequest is a move_parked_task command as accepted: the task
-// parked on an exhausted quota window and the choice it moves to.
-//
-// Choice is what the operator sent since #2808, which the engine resolves
-// against the lineup and the enrollment's catalog. Agent and Selection are
-// the older encodings, kept only so their receipts still decode: a request
-// recorded under #2735 holds the tree agent the wire named and the selection
-// it reduced to, and one recorded before #2735 holds only the agent, which
-// its record names. Exactly one of Choice and Agent is set.
 type ParkedTaskMoveRequest struct {
 	CommandIdentity
 	TaskID    TaskID                `json:"task_id"`
@@ -349,21 +296,15 @@ func (r ParkedTaskMoveRequest) validate() error {
 	return nil
 }
 
-// Same reports whether two requests are one: a replay of a command must
-// carry the request its receipt records.
 func (r ParkedTaskMoveRequest) Same(other ParkedTaskMoveRequest) bool {
 	return r.CommandIdentity == other.CommandIdentity && r.TaskID == other.TaskID && r.Agent == other.Agent &&
 		samePtr(r.Choice, other.Choice) && samePtr(r.Selection, other.Selection)
 }
 
-// samePtr reports whether two optional values are both absent or equal.
 func samePtr[T comparable](a, b *T) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
-// ParkedTaskMoveReceipt records a move: the card record it wrote and the
-// task lines it set, each citing that record. The parked attempt's hold is
-// released in the same transaction.
 type ParkedTaskMoveReceipt struct {
 	ParkedTaskMoveRequest
 	Retry AlternateAgentRetry `json:"retry"`
@@ -377,9 +318,6 @@ func (r ParkedTaskMoveReceipt) Validate() error {
 	if err := r.Retry.Validate(); err != nil {
 		return fmt.Errorf("parked task move receipt %q: %w", r.CommandID, err)
 	}
-	// A v2 record holds the selection the request's choice resolved to, or
-	// under #2735 the selection its agent reduced to; a v1 record the agent
-	// it named.
 	chose := r.Retry.Agent == r.Agent && r.Selection == nil && r.Choice == nil
 	switch {
 	case r.Retry.Selection != nil && r.Choice != nil:
@@ -390,10 +328,6 @@ func (r ParkedTaskMoveReceipt) Validate() error {
 	if !r.Retry.ParkedMove() || r.Retry.CommandID != r.CommandID || r.Retry.TaskID != r.TaskID || !chose {
 		return fmt.Errorf("parked task move receipt %q retry: %w", r.CommandID, ErrParentKeyMismatch)
 	}
-	// The parked role's line is always among them: under a v2 record it
-	// holds the record's selection; under a v1 record it names the chosen
-	// agent, or on a v2 line the selection the tree translated it to, which
-	// admission holds to the record (anchorAlternateAgentMoveLine).
 	moved := false
 	for _, line := range r.Lines {
 		if err := line.Validate(); err != nil {
@@ -412,7 +346,6 @@ func (r ParkedTaskMoveReceipt) Validate() error {
 	return nil
 }
 
-// movesTo reports whether line runs what the receipt's record chose.
 func (r ParkedTaskMoveReceipt) movesTo(line TaskLine) bool {
 	if r.Retry.Selection != nil {
 		return line.Selection != nil && *line.Selection == *r.Retry.Selection

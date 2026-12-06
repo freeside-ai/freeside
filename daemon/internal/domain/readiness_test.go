@@ -519,3 +519,90 @@ func TestReadinessSummaryAcceptsOnlyReadyClassesWithDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckProofBindsItsResolutionAndBaseDependence(t *testing.T) {
+	t.Parallel()
+	dependent := readinessResolution(t, "verification", domain.CheckClassCleanVerification, domain.RequirementRequired, true)
+	headOnly := readinessResolution(t, "policy", domain.CheckClassRepoChangePolicy, domain.RequirementRequired, false)
+	otherHeadOnly := readinessResolution(t, "other-policy", domain.CheckClassRepoChangePolicy, domain.RequirementRequired, false)
+	if _, err := domain.NewCheckProof(dependent, "head", nil, "sha256:recipe"); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("base-dependent proof without a base error = %v, want ErrParentKeyMismatch", err)
+	}
+	if _, err := domain.NewCheckProof(headOnly, "head", readinessBase("base"), "sha256:recipe"); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("head-only proof with a base error = %v, want ErrParentKeyMismatch", err)
+	}
+	proof, err := domain.NewCheckProof(headOnly, "head", nil, "sha256:recipe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.NewPassedCheckState(otherHeadOnly, proof); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("proof in another requirement's state error = %v, want ErrParentKeyMismatch", err)
+	}
+}
+
+func TestCheckStateHoldsExactlyOneApplicableResult(t *testing.T) {
+	t.Parallel()
+	r := readinessResolution(t, "policy", domain.CheckClassRepoChangePolicy, domain.RequirementRequired, false)
+	proof, err := domain.NewCheckProof(r, "head", nil, "sha256:recipe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, applicable := range map[string]*domain.ApplicableCheckState{
+		"proof and failure": {Proof: &proof, Failure: &domain.CheckFailure{}},
+		"neither":           {},
+	} {
+		state := domain.CheckState{Resolution: r, Applicable: applicable}
+		if err := state.Validate(); !errors.Is(err, domain.ErrCheckStateInconsistent) {
+			t.Fatalf("%s: Validate() = %v, want ErrCheckStateInconsistent", name, err)
+		}
+	}
+}
+
+func TestWaiverLifecycleChainStartsWithItsOnlyGrant(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 8, 11, 1, 2, 3, 0, time.UTC)
+	previous := domain.Digest("sha256:previous")
+	for name, tc := range map[string]struct {
+		sequence uint64
+		status   domain.WaiverLifecycleStatus
+		previous *domain.Digest
+	}{
+		"first event chains a previous": {1, domain.WaiverLifecycleGranted, &previous},
+		"later event chains nothing":    {2, domain.WaiverLifecycleRevoked, nil},
+		"first event is not a grant":    {1, domain.WaiverLifecycleRevoked, nil},
+		"later event grants again":      {2, domain.WaiverLifecycleGranted, &previous},
+	} {
+		if _, err := domain.NewWaiverLifecycleEvent("waiver-1", tc.sequence, tc.status, tc.previous, now); !errors.Is(err, domain.ErrCheckStateInconsistent) {
+			t.Fatalf("%s: error = %v, want ErrCheckStateInconsistent", name, err)
+		}
+	}
+}
+
+func TestProductionRequirementSetDigestIsPinned(t *testing.T) {
+	t.Parallel()
+	got, err := domain.ProductionRequirementSetDigest(domain.CurrentVerificationFloorRegistryGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := domain.Digest("sha256:289da61a6187e0135af627f6cda4fd072152e00ef0819f01ee105fdff5b5959e"); got != want {
+		t.Fatalf("ProductionRequirementSetDigest() = %s, want %s", got, want)
+	}
+}
+
+func TestCheckStateRefusesWaiverWhereNoneIsEligible(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 8, 11, 1, 2, 3, 0, time.UTC)
+	for name, r := range map[string]domain.RequirementResolution{
+		"optional requirement":     readinessResolution(t, "policy", domain.CheckClassRepoChangePolicy, domain.RequirementOptional, false),
+		"non-waivable requirement": readinessResolution(t, "review", domain.CheckClassIndependentReview, domain.RequirementRequired, false),
+	} {
+		waiver := domain.ValidatedDegradedWaiver{
+			ID: "waiver-1", RequirementResolutionDigest: r.Digest, Dimension: "policy",
+			Authority: domain.WaiverAuthorityHumanApproval, GrantDigest: "sha256:grant",
+			LifecycleDigest: "sha256:lifecycle", FloorRegistryGeneration: r.FloorRegistryGeneration, GrantedAt: now,
+		}
+		if _, err := domain.NewNonPassingCheckState(r, domain.AdvisoryFailed, &waiver); !errors.Is(err, domain.ErrWaiverInconsistent) {
+			t.Fatalf("%s: waiver error = %v, want ErrWaiverInconsistent", name, err)
+		}
+	}
+}

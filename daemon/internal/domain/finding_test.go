@@ -376,6 +376,9 @@ func TestExternalFindingValidate(t *testing.T) {
 		{"message too large", func(f *domain.Finding) { f.Message = tooLarge }, domain.ErrNativeReviewTextTooLarge},
 		{"location path not UTF-8", func(f *domain.Finding) { f.Location.Path = "bad\xff.go" }, domain.ErrNativeReviewTextNotUTF8},
 		{"thread too large", func(f *domain.Finding) { f.External.ThreadID = tooLarge }, domain.ErrNativeReviewTextTooLarge},
+		{"head too large", func(f *domain.Finding) { f.External.HeadSHA = tooLarge }, domain.ErrNativeReviewTextTooLarge},
+		{"reviewer login too large", func(f *domain.Finding) { f.External.ReviewerLogin = tooLarge }, domain.ErrNativeReviewTextTooLarge},
+		{"raw text too large under its digest", func(f *domain.Finding) { f.RawText = tooLarge }, domain.ErrNativeReviewTextTooLarge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -9,35 +9,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// Comprehension telemetry records the six decision-path signals plan §8 and §9
-// Measurement prescribe, so the wave-10 exit evaluation reads recorded facts
-// instead of impressions. The records are small and typed: identifiers,
-// digests, and instants, never prose. They are policy-input telemetry, kept
-// structurally unreachable by policy evaluation (the §5.13 advisory-segregation
-// discipline the store enforces). None of these records ever widens an item's
-// actions or authorizes a command.
-
-// ClientCapabilityContract is the set of decision actions one paired device's
-// app build can present and submit (plan §5.14). The daemon intersects it with
-// an item's requested decisions to derive a DecisionActionSurface. Digest
-// content-addresses the action set alone, so every device running one app build
-// shares a digest; DeviceID is carried for attribution, not for identity.
 type ClientCapabilityContract struct {
 	DeviceID DeviceID `json:"device_id"`
 	Actions  []Action `json:"actions"`
 	Digest   Digest   `json:"digest"`
 }
 
-// clientCapabilityContractPreimage is the digest preimage: the canonical action
-// set alone, so one app build's contract shares a digest across devices.
 type clientCapabilityContractPreimage struct {
 	Actions []Action `json:"actions"`
 }
 
-// NewClientCapabilityContract canonicalizes the action set, content-addresses
-// it, and validates the completed contract. It rejects an empty set or an
-// action outside AllActions. No later path takes the action list from a caller:
-// the daemon rebuilds the contract from the registered set.
 func NewClientCapabilityContract(deviceID DeviceID, actions []Action) (ClientCapabilityContract, error) {
 	c := ClientCapabilityContract{DeviceID: deviceID, Actions: canonicalActions(actions)}
 	digest, err := c.ComputeDigest()
@@ -51,7 +32,6 @@ func NewClientCapabilityContract(deviceID DeviceID, actions []Action) (ClientCap
 	return c, nil
 }
 
-// ComputeDigest returns the content address of the canonical action set.
 func (c ClientCapabilityContract) ComputeDigest() (Digest, error) {
 	body, err := json.Marshal(clientCapabilityContractPreimage{Actions: canonicalActions(c.Actions)})
 	if err != nil {
@@ -60,8 +40,6 @@ func (c ClientCapabilityContract) ComputeDigest() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate reports whether the contract is well-formed: a device, a non-empty
-// canonical set of valid actions, and a Digest equal to its recomputation.
 func (c ClientCapabilityContract) Validate() error {
 	if c.DeviceID == "" {
 		return fmt.Errorf("client capability contract device_id: %w", ErrEmptyID)
@@ -88,14 +66,6 @@ func (c ClientCapabilityContract) Validate() error {
 	return nil
 }
 
-// DecisionActionSurface is the daemon-derived record of the actions actually
-// offered to one device for one item's decision surface (plan §5.14): the
-// intersection of the item's requested decisions and the device's capability
-// contract. It is telemetry evidence only — it never widens the item's actions
-// and never authorizes a command. Digest content-addresses the four binding
-// fields (item id is already encoded by ItemDecisionSurfaceDigest), so an
-// action-taken event and its command reference the exact surface the daemon
-// derived.
 type DecisionActionSurface struct {
 	DeviceID                  DeviceID `json:"device_id"`
 	ItemID                    ItemID   `json:"item_id"`
@@ -105,9 +75,6 @@ type DecisionActionSurface struct {
 	Digest                    Digest   `json:"digest"`
 }
 
-// decisionActionSurfacePreimage is the digest preimage: the four binding fields
-// the record content-addresses. ItemID is omitted because
-// ItemDecisionSurfaceDigest already encodes the item and its epoch.
 type decisionActionSurfacePreimage struct {
 	DeviceID                  DeviceID `json:"device_id"`
 	ItemDecisionSurfaceDigest Digest   `json:"item_decision_surface_digest"`
@@ -115,11 +82,6 @@ type decisionActionSurfacePreimage struct {
 	Actions                   []Action `json:"actions"`
 }
 
-// DeriveDecisionActionSurface computes the offered-action intersection for a
-// device and an item's current decision surface, content-addresses it, and
-// validates it. Actions is the sorted intersection of the surface's requested
-// decisions and the contract's actions; an empty intersection is valid (the
-// item offers the device nothing). No action list is taken from a caller.
 func DeriveDecisionActionSurface(deviceID DeviceID, surface DecisionSurface, contract ClientCapabilityContract) (DecisionActionSurface, error) {
 	if err := surface.Validate(); err != nil {
 		return DecisionActionSurface{}, err
@@ -150,7 +112,6 @@ func DeriveDecisionActionSurface(deviceID DeviceID, surface DecisionSurface, con
 	return s, nil
 }
 
-// ComputeDigest returns the content address of the four binding fields.
 func (s DecisionActionSurface) ComputeDigest() (Digest, error) {
 	body, err := json.Marshal(decisionActionSurfacePreimage{
 		DeviceID:                  s.DeviceID,
@@ -164,9 +125,6 @@ func (s DecisionActionSurface) ComputeDigest() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate reports whether the surface is well-formed and its Digest equals its
-// recomputation, so a decoded or caller-supplied record with a substituted
-// action set or digest is refused before any consumer compares against it.
 func (s DecisionActionSurface) Validate() error {
 	if s.DeviceID == "" {
 		return fmt.Errorf("decision action surface device_id: %w", ErrEmptyID)
@@ -201,15 +159,10 @@ func (s DecisionActionSurface) Validate() error {
 	return nil
 }
 
-// Offers reports whether the derived surface contains an action, which the
-// override classification uses to separate a voluntary override (the accepted
-// action differed from a recommendation the surface still offered) from a
-// forced one (the surface omitted the recommendation).
 func (s DecisionActionSurface) Offers(action Action) bool {
 	return slices.Contains(s.Actions, action)
 }
 
-// intersectActions returns the canonical set of actions present in both inputs.
 func intersectActions(a, b []Action) []Action {
 	present := make(map[Action]struct{}, len(b))
 	for _, x := range b {
@@ -224,14 +177,6 @@ func intersectActions(a, b []Action) []Action {
 	return canonicalActions(out)
 }
 
-// ComprehensionEvent is one typed decision-path event a client emits and the
-// daemon records (plan §8, §9). Ingestion follows the delivery-receipt
-// discipline: it records the fact, makes no judgment, and has no version
-// precondition. EventID is the client-generated idempotency key; ReceivedAt is
-// daemon-stamped and so is absent from ComprehensionEventInput. Every event
-// carries the item decision surface digest it was rendered against; the
-// action-bearing kinds additionally reference the exact action surface and the
-// accepted command, and every other kind carries neither.
 type ComprehensionEvent struct {
 	DeviceID                    DeviceID               `json:"device_id"`
 	EventID                     string                 `json:"event_id"`
@@ -245,9 +190,6 @@ type ComprehensionEvent struct {
 	ReceivedAt                  time.Time              `json:"received_at"`
 }
 
-// ComprehensionEventInput carries the client-supplied fields of a
-// ComprehensionEvent. It omits ReceivedAt, which the daemon stamps at
-// ingestion.
 type ComprehensionEventInput struct {
 	DeviceID                    DeviceID
 	EventID                     string
@@ -260,8 +202,6 @@ type ComprehensionEventInput struct {
 	Sequence                    int
 }
 
-// NewComprehensionEvent stamps the daemon-assigned ReceivedAt and validates the
-// completed event.
 func NewComprehensionEvent(in ComprehensionEventInput, receivedAt time.Time) (ComprehensionEvent, error) {
 	e := ComprehensionEvent{
 		DeviceID:                    in.DeviceID,
@@ -281,8 +221,6 @@ func NewComprehensionEvent(in ComprehensionEventInput, receivedAt time.Time) (Co
 	return e, nil
 }
 
-// Validate reports whether the event is well-formed and matches its kind's
-// field contract.
 func (e ComprehensionEvent) Validate() error {
 	if e.DeviceID == "" {
 		return fmt.Errorf("comprehension event device_id: %w", ErrEmptyID)
@@ -309,9 +247,6 @@ func (e ComprehensionEvent) Validate() error {
 	if err := requireUTC(e.ReceivedAt, fmt.Sprintf("comprehension event %s received_at", e.EventID)); err != nil {
 		return err
 	}
-	// The action-bearing kinds reference the exact action surface and its
-	// accepted command; every other kind carries neither, so a stray reference
-	// is a contract violation rather than silently accepted telemetry.
 	if e.Kind.requiresDecisionCommand() {
 		if e.DecisionActionSurfaceDigest == nil || !isSHA256Digest(string(*e.DecisionActionSurfaceDigest)) {
 			return fmt.Errorf("comprehension event %s %s decision_action_surface_digest: %w",
@@ -334,10 +269,6 @@ func (e ComprehensionEvent) Validate() error {
 	return nil
 }
 
-// requiresDecisionCommand reports whether the kind references an accepted
-// command and its derived action surface: action_taken and
-// recommendation_override do, and every other kind does not. The switch omits
-// default so a new kind must be classified here.
 func (k ComprehensionEventKind) requiresDecisionCommand() bool {
 	switch k {
 	case ComprehensionActionTaken, ComprehensionRecommendationOverride:
@@ -349,10 +280,6 @@ func (k ComprehensionEventKind) requiresDecisionCommand() bool {
 	return false
 }
 
-// ComprehensionDefect records one comprehension defect the operator found for
-// an item (plan §9: the comprehension-defect count). Finding defects stays
-// manual; this type only records one the operator identified. Reason is capped
-// so a row stays small.
 type ComprehensionDefect struct {
 	ItemID      ItemID    `json:"item_id"`
 	ClaimDigest Digest    `json:"claim_digest"`
@@ -360,11 +287,8 @@ type ComprehensionDefect struct {
 	Reason      string    `json:"reason"`
 }
 
-// maxComprehensionDefectReasonBytes caps the operator-supplied defect reason so
-// a telemetry row stays small.
-const maxComprehensionDefectReasonBytes = 1 << 10 // 1 KiB
+const maxComprehensionDefectReasonBytes = 1 << 10
 
-// Validate reports whether the defect is well-formed.
 func (d ComprehensionDefect) Validate() error {
 	if d.ItemID == "" {
 		return fmt.Errorf("comprehension defect item_id: %w", ErrEmptyID)
@@ -384,9 +308,6 @@ func (d ComprehensionDefect) Validate() error {
 	return nil
 }
 
-// requireUTC reports whether t is a non-zero UTC instant, using label for
-// context. It centralizes the identity-timestamp check the telemetry records
-// share.
 func requireUTC(t time.Time, label string) error {
 	if t.IsZero() {
 		return fmt.Errorf("%s: %w", label, ErrMissingTimestamp)

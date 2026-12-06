@@ -3,6 +3,7 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -273,4 +274,73 @@ func mustInvocation(
 		t.Fatalf("NewAgentInvocation: %v", err)
 	}
 	return invocation
+}
+
+func TestNewMessageKeepsAuthoredAttachmentOrder(t *testing.T) {
+	authored := []domain.Digest{stageDigest("b"), stageDigest("a")}
+	m, err := domain.NewMessage("m1", "conv-1", domain.AuthorUser, "see both", authored,
+		time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.Attachments, []domain.Digest{stageDigest("b"), stageDigest("a")}) {
+		t.Fatalf("Attachments = %v, want authored order", m.Attachments)
+	}
+}
+
+func TestConversationOwnsItsContiguousSequence(t *testing.T) {
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	stray, err := domain.NewMessage("m1", "conv-other", domain.AuthorUser, "hello", nil, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := domain.NewMessage("m2", "conv-1", domain.AuthorAgent, "hi", nil, at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation := domain.Conversation{ID: "conv-1", Status: domain.ConversationIdle}
+	conversation, stamped := conversation.Append(stray)
+	conversation, _ = conversation.Append(second)
+	if stamped.ConversationID != "conv-1" || conversation.Messages[0].ConversationID != "conv-1" {
+		t.Fatalf("appended message conversation = %q, stored %q", stamped.ConversationID, conversation.Messages[0].ConversationID)
+	}
+	if err := conversation.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func([]domain.Message) []domain.Message
+		want error
+	}{
+		{"sequence gap", func(m []domain.Message) []domain.Message { m[1].Sequence = 3; return m }, domain.ErrNonPositiveSeq},
+		{"first sequence after 1", func(m []domain.Message) []domain.Message { m[1].Sequence = 2; return m[1:] }, domain.ErrNonPositiveSeq},
+		{"foreign message", func(m []domain.Message) []domain.Message { m[0].ConversationID = "conv-2"; return m }, domain.ErrEmptyID},
+	} {
+		broken := conversation
+		broken.Messages = tc.edit(slices.Clone(conversation.Messages))
+		if err := broken.Validate(); !errors.Is(err, tc.want) {
+			t.Errorf("%s: Validate = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestAgentInvocationInputsAreDetachedAndOrdered(t *testing.T) {
+	inputs := []domain.ArtifactID{"art-1", "art-2"}
+	forward := mustInvocation(t, "inv-1", inputs, nil, 0)
+	inputs[0] = "art-x"
+	if !slices.Equal(forward.InputIDs, []domain.ArtifactID{"art-1", "art-2"}) {
+		t.Fatalf("InputIDs after the caller reused its array = %v", forward.InputIDs)
+	}
+	reversed := mustInvocation(t, "inv-1", []domain.ArtifactID{"art-2", "art-1"}, nil, 0)
+	forwardDigest, err := forward.ComputeInputDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversedDigest, err := reversed.ComputeInputDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forwardDigest == reversedDigest {
+		t.Fatal("reordered inputs digest the same")
+	}
 }

@@ -7,52 +7,30 @@ import (
 	"unicode/utf8"
 )
 
-// Conclusion records how an attention item closed, so a closed card can say
-// what happened without the client reconstructing it from commands it may
-// never have seen (#2097). It is daemon-stamped on the transition that moves
-// the item off open and immutable after (ValidateAttentionItemTransition).
-// An item closed before the field existed keeps a nil Conclusion forever.
-//
-// A decision conclusion carries the accepting command and an empty Reason; a
-// daemon conclusion (expiry, supersession, the daemon's own resolution)
-// carries the daemon's one-sentence Reason and no Decision.
 type Conclusion struct {
-	Cause       ConclusionCause `json:"cause"`
-	ConcludedAt time.Time       `json:"concluded_at"`
-	Reason      string          `json:"reason"`
-	// SuccessorItemID names the item that replaced this one, when the daemon
-	// minted a replacement in the same transaction.
+	Cause           ConclusionCause     `json:"cause"`
+	ConcludedAt     time.Time           `json:"concluded_at"`
+	Reason          string              `json:"reason"`
 	SuccessorItemID *ItemID             `json:"successor_item_id"`
 	Decision        *ConclusionDecision `json:"decision"`
 }
 
-// ConclusionDecision is the accepted command that concluded an item, as it
-// stood at decision time. DeviceDisplayName is copied rather than looked up
-// later, so the record reads the same after the device is renamed or
-// unpaired.
 type ConclusionDecision struct {
-	CommandID         string   `json:"command_id"`
-	Action            Action   `json:"action"`
-	DeviceID          DeviceID `json:"device_id"`
-	DeviceDisplayName string   `json:"device_display_name"`
-	// FindingRoutes is the per-finding route list an adjudicate_findings or
-	// choose_alternative_route command carried, sorted by finding; nil for
-	// every other action.
-	FindingRoutes []ConcludedRoute `json:"finding_routes"`
-	AnswerRoute   *AnswerRoute     `json:"answer_route"`
+	CommandID         string           `json:"command_id"`
+	Action            Action           `json:"action"`
+	DeviceID          DeviceID         `json:"device_id"`
+	DeviceDisplayName string           `json:"device_display_name"`
+	FindingRoutes     []ConcludedRoute `json:"finding_routes"`
+	AnswerRoute       *AnswerRoute     `json:"answer_route"`
 }
 
-// ConcludedRoute is one finding's route as a concluding command chose it.
 type ConcludedRoute struct {
 	FindingID FindingID         `json:"finding_id"`
 	Route     AdjudicationRoute `json:"route"`
 }
 
-// maxConclusionReasonBytes bounds the daemon's close sentence; it is prose
-// for a card, not a log.
 const maxConclusionReasonBytes = 1024
 
-// NewDecisionConclusion records a concluding command accepted at at.
 func NewDecisionConclusion(at time.Time, decision ConclusionDecision) (Conclusion, error) {
 	c := Conclusion{Cause: ConcludedByDecision, ConcludedAt: at, Decision: &decision}
 	if err := c.Validate(); err != nil {
@@ -61,8 +39,6 @@ func NewDecisionConclusion(at time.Time, decision ConclusionDecision) (Conclusio
 	return c, nil
 }
 
-// NewDaemonConclusion records a close the daemon made on its own: cause is
-// any cause but decision, and reason says why in one sentence.
 func NewDaemonConclusion(cause ConclusionCause, at time.Time, reason string, successor *ItemID) (Conclusion, error) {
 	c := Conclusion{Cause: cause, ConcludedAt: at, Reason: reason, SuccessorItemID: successor}
 	if err := c.Validate(); err != nil {
@@ -71,8 +47,6 @@ func NewDaemonConclusion(cause ConclusionCause, at time.Time, reason string, suc
 	return c, nil
 }
 
-// Validate checks the conclusion's own shape; whether it fits its item's
-// status and decided_at is AttentionItem.Validate's check.
 func (c Conclusion) Validate() error {
 	if !c.Cause.valid() {
 		return fmt.Errorf("conclusion cause %q: %w", c.Cause, ErrInvalidConclusion)
@@ -80,7 +54,6 @@ func (c Conclusion) Validate() error {
 	if c.ConcludedAt.IsZero() {
 		return fmt.Errorf("conclusion concluded_at: %w", ErrMissingTimestamp)
 	}
-	// The item body's re-put convergence is a byte compare (mirrors DecidedAt).
 	if c.ConcludedAt.Location() != time.UTC {
 		return fmt.Errorf("conclusion concluded_at: %w", ErrTimestampNotUTC)
 	}
@@ -126,8 +99,6 @@ func (d ConclusionDecision) validate() error {
 			return fmt.Errorf("conclusion decision finding_routes[%d]: %w", index, ErrInvalidConclusion)
 		}
 	}
-	// One canonical order, strictly by finding, so a replayed conclusion
-	// encodes to the same bytes and no finding is routed twice.
 	for index := 1; index < len(d.FindingRoutes); index++ {
 		if d.FindingRoutes[index-1].FindingID >= d.FindingRoutes[index].FindingID {
 			return fmt.Errorf("conclusion decision finding_routes not strictly sorted at %d: %w",
@@ -137,12 +108,6 @@ func (d ConclusionDecision) validate() error {
 	return nil
 }
 
-// validateConclusion checks the item's conclusion against its status and
-// decision stamp. It runs on every store decode, so a row whose conclusion
-// disagrees with its status is refused rather than repaired. A closed item
-// with no conclusion passes: rows closed before the field existed carry none,
-// and the requirement that a close records one is the transition's
-// (ValidateAttentionItemTransition), not a structural invariant.
 func (i AttentionItem) validateConclusion() error {
 	if i.Conclusion == nil {
 		return nil
@@ -173,10 +138,6 @@ func (i AttentionItem) validateConclusion() error {
 	return nil
 }
 
-// WithConclusion returns a copy of the item carrying c. It is the one writer
-// of Conclusion: the item must already carry its closing status (and, for a
-// decision, its decided_at), and an item that already records a conclusion
-// cannot take a second.
 func (i AttentionItem) WithConclusion(c Conclusion) (AttentionItem, error) {
 	if i.Conclusion != nil {
 		return AttentionItem{}, fmt.Errorf("item %s conclusion already recorded: %w", i.ID, ErrImmutableTransition)
@@ -188,10 +149,6 @@ func (i AttentionItem) WithConclusion(c Conclusion) (AttentionItem, error) {
 	return i, nil
 }
 
-// ConcludeByCommand returns a copy of the open item closed by an accepted
-// command: status is the action's outcome, and decided_at and the decision
-// conclusion carry the same accepted instant. It leaves item_version to the
-// caller, which owns the version bump of the write it is making.
 func (i AttentionItem) ConcludeByCommand(status ItemStatus, at time.Time, decision ConclusionDecision) (AttentionItem, error) {
 	if i.Status != StatusOpen {
 		return AttentionItem{}, fmt.Errorf("item %s status %q is already closed: %w", i.ID, i.Status, ErrImmutableTransition)
@@ -207,11 +164,6 @@ func (i AttentionItem) ConcludeByCommand(status ItemStatus, at time.Time, decisi
 	return i.WithConclusion(conclusion)
 }
 
-// ConcludeByDaemon returns a copy of the open item closed by the daemon for
-// cause: the status the cause names (expired, superseded, or resolved) and a
-// conclusion carrying reason and, when the daemon minted a replacement, its
-// successor. It leaves item_version to the caller, which owns the version
-// bump of the write it is making.
 func (i AttentionItem) ConcludeByDaemon(cause ConclusionCause, at time.Time, reason string, successor *ItemID) (AttentionItem, error) {
 	if i.Status != StatusOpen {
 		return AttentionItem{}, fmt.Errorf("item %s status %q is already closed: %w", i.ID, i.Status, ErrImmutableTransition)

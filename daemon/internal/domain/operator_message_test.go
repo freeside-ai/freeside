@@ -109,7 +109,10 @@ func TestOperatorMessageRefusesAnInconsistentRecord(t *testing.T) {
 		edit func(*domain.OperatorMessage)
 		want error
 	}{
+		"no command id":            {func(m *domain.OperatorMessage) { m.CommandID = "" }, domain.ErrEmptyID},
 		"no sender":                {func(m *domain.OperatorMessage) { m.Sender = "" }, domain.ErrEmptyID},
+		"no run":                   {func(m *domain.OperatorMessage) { m.RunID = "" }, domain.ErrEmptyID},
+		"no invocation":            {func(m *domain.OperatorMessage) { m.InvocationID = "" }, domain.ErrEmptyID},
 		"ordinal zero":             {func(m *domain.OperatorMessage) { m.Ordinal = 0 }, domain.ErrInvalidOperatorMessageSettlement},
 		"no recorded time":         {func(m *domain.OperatorMessage) { m.RecordedAt = time.Time{} }, domain.ErrInvalidOperatorMessageSettlement},
 		"an unknown state":         {func(m *domain.OperatorMessage) { m.State = "sent" }, domain.ErrInvalidOperatorMessageState},

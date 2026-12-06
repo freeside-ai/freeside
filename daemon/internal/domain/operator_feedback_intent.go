@@ -13,17 +13,12 @@ const OperatorFeedbackInvocationIntentVersion = "freeside.operator-feedback-requ
 
 const OperatorFeedbackRetryIntentVersion = "freeside.operator-feedback-request/v2"
 
-// OperatorFeedbackRetry binds a fresh invocation to the command that retried
-// one failed invocation. The enclosing intent retains the original feedback
-// command and artifact coordinates; a retry never invents another input.
 type OperatorFeedbackRetry struct {
 	CommandID          string       `json:"command_id"`
 	ItemID             ItemID       `json:"item_id"`
 	FailedInvocationID InvocationID `json:"failed_invocation_id"`
 }
 
-// OperatorFeedbackInvocationIntent is shared by the producer and readers of
-// retained feedback history. Its wire shape also predates these readers.
 type OperatorFeedbackInvocationIntent struct {
 	Version             string                 `json:"version"`
 	InvocationID        InvocationID           `json:"invocation_id"`
