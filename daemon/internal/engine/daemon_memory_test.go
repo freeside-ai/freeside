@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -155,6 +156,20 @@ func TestDaemonMemoryRefusesAReservationThatCanNeverFit(t *testing.T) {
 		}
 		if found, _ := waiting(t, m, "huge"); found {
 			t.Fatal("a reservation that can never fit left a wait")
+		}
+	})
+}
+
+func TestDaemonMemoryWaitRefusesARuntimeWithNoRecordedOverhead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newDaemonMemory(t, daemonMemoryBudgetMiB)
+		m.Bound.RuntimeVersion = "9.9.9"
+		if _, err := m.Wait(t.Context(), daemonWork("unknown", 1024)); !errors.Is(err, domain.ErrRuntimeOverheadUnknown) {
+			t.Fatalf("Wait under an unknown runtime = %v, want %v", err, domain.ErrRuntimeOverheadUnknown)
+		}
+		if found, _ := waiting(t, m, "unknown"); found {
+			t.Fatal("a reservation under an unknown runtime left a wait")
 		}
 	})
 }
@@ -428,6 +443,126 @@ func TestDaemonMemoryWithoutABudgetReservesNothing(t *testing.T) {
 	}
 	if openReservation(t, m, "pass") {
 		t.Fatal("unbudgeted work wrote a reservation")
+	}
+}
+
+func daemonMemoryListed(t *testing.T, list func(context.Context) ([]domain.LaunchReservation, error)) []domain.InvocationID {
+	t.Helper()
+	reservations, err := list(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]domain.InvocationID, 0, len(reservations))
+	for _, r := range reservations {
+		ids = append(ids, r.InvocationID)
+	}
+	return ids
+}
+
+func TestDaemonMemoryListLeftNeverListsWorkThisProcessHolds(t *testing.T) {
+	t.Parallel()
+	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
+	earlier := &DaemonMemory{Store: m.Store, Bound: m.Bound, Now: time.Now}
+	if _, err := earlier.TryReserve(t.Context(), daemonWork("earlier", 512)); err != nil {
+		t.Fatal(err)
+	}
+	live, err := m.TryReserve(t.Context(), daemonWork("live", 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := daemonMemoryListed(t, m.ListLeft); !slices.Equal(got, []domain.InvocationID{"earlier"}) {
+		t.Fatalf("ListLeft with live work held = %v, want only the earlier process's", got)
+	}
+	if err := live.Release(t.Context(), errors.New("container still listed")); err != nil {
+		t.Fatal(err)
+	}
+	if got := daemonMemoryListed(t, m.ListLeft); !slices.Contains(got, "live") {
+		t.Fatalf("ListLeft after an unproven release = %v, want the kept reservation listed", got)
+	}
+}
+
+func TestDaemonMemoryRefusedReReservationKeepsAnOpenIDHeld(t *testing.T) {
+	t.Parallel()
+	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
+	if _, err := m.TryReserve(t.Context(), daemonWork("open", 512)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.TryReserve(t.Context(), daemonWork("open", 1024)); err == nil {
+		t.Fatal("a re-reservation of an open id at another size was granted")
+	}
+	if got := daemonMemoryListed(t, m.ListLeft); slices.Contains(got, "open") {
+		t.Fatalf("ListLeft after a refused re-reservation = %v, want the held id left out", got)
+	}
+}
+
+func TestDaemonMemoryListReleasableAddsOnlyHeldRegistries(t *testing.T) {
+	t.Parallel()
+	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
+	for _, work := range []DaemonWork{
+		daemonWork("proof-pass-live", 512),
+		{Kind: domain.ReservationImageBuild, ID: "image-build-live", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 512}, VMs: 1},
+		{Kind: domain.ReservationImageRegistry, ID: "image-registry-5000", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 512}, VMs: 1},
+	} {
+		if _, err := m.TryReserve(t.Context(), work); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := daemonMemoryListed(t, m.ListLeft); len(got) != 0 {
+		t.Fatalf("ListLeft = %v, want none of this process's held work", got)
+	}
+	if got := daemonMemoryListed(t, m.ListReleasable); !slices.Equal(got, []domain.InvocationID{"image-registry-5000"}) {
+		t.Fatalf("ListReleasable = %v, want only the held registry", got)
+	}
+}
+
+func TestDaemonMemoryReleasesAProvedReservationAfterItsCallerIsCanceled(t *testing.T) {
+	t.Parallel()
+	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
+	r, err := m.TryReserve(t.Context(), daemonWork("pass", 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := r.Release(canceled, nil); err != nil {
+		t.Fatalf("release under a canceled context = %v", err)
+	}
+	if openReservation(t, m, "pass") {
+		t.Fatal("a proved release under a canceled context kept the reservation")
+	}
+}
+
+func TestNewDaemonWorkIDKeepsTwoInstancesApart(t *testing.T) {
+	t.Parallel()
+	first, err := NewDaemonWorkID("image-build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewDaemonWorkID("image-build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second || !strings.HasPrefix(string(first), "image-build-") || !strings.HasPrefix(string(second), "image-build-") {
+		t.Fatalf("ids = %q, %q; want two distinct ids named for the work", first, second)
+	}
+}
+
+func TestDaemonMemoryClearWaitsRemovesAnEarlierProcesssWaits(t *testing.T) {
+	t.Parallel()
+	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
+	if err := m.Store.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.RecordDaemonLaunchWait(t.Context(), "left-waiter", time.Now().UTC())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := waiting(t, m, "left-waiter"); !found {
+		t.Fatal("the fixture recorded no wait")
+	}
+	if err := m.ClearWaits(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := waiting(t, m, "left-waiter"); found {
+		t.Fatal("ClearWaits left an earlier process's wait")
 	}
 }
 
