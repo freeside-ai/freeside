@@ -3,6 +3,7 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,5 +219,15 @@ func TestWorkflowPolicyOverlay(t *testing.T) {
 	}
 	if len(base) != 3 || base[1].Value != "true" {
 		t.Fatal("Overlay mutated its base")
+	}
+}
+
+func TestWorkflowPolicyValueRefusalOmitsTheValue(t *testing.T) {
+	const pasted = "sk-ant-oat01-pasted"
+	for _, key := range []domain.WorkflowPolicyKey{domain.WorkflowGateIssueComment, domain.WorkflowFollowUpMaxDepth} {
+		err := key.ValidateValue(pasted)
+		if !errors.Is(err, domain.ErrInvalidWorkflowPolicyValue) || strings.Contains(err.Error(), pasted) {
+			t.Fatalf("%s: err = %v, want a refusal without the value", key, err)
+		}
 	}
 }

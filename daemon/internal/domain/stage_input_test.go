@@ -393,3 +393,20 @@ func TestDecodedAdmissionRevalidatesAttachments(t *testing.T) {
 		t.Fatalf("Validate() = %v, want %v", err, domain.ErrInvalidTaskAttachmentName)
 	}
 }
+
+func TestStageInputSnapshotIDKeepsRolesAndOrderDistinct(t *testing.T) {
+	base := mustStageInputSnapshot(t)
+	swappedRoles := stageInputSnapshotInput()
+	swappedRoles.PromptPackageDigest, swappedRoles.PolicyDigest = swappedRoles.PolicyDigest, swappedRoles.PromptPackageDigest
+	reordered := stageInputSnapshotInput()
+	slices.Reverse(reordered.PriorArtifactDigests)
+	for name, in := range map[string]domain.StageInputSnapshotInput{"swapped roles": swappedRoles, "reordered prior artifacts": reordered} {
+		snapshot, err := domain.NewStageInputSnapshot(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.ID == base.ID {
+			t.Fatalf("%s kept the snapshot id %s", name, base.ID)
+		}
+	}
+}

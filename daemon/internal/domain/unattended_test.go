@@ -63,3 +63,18 @@ func TestUnattendedOperationTransitionValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestUnattendedOperationGateReportsTheOperatorStopBeforeABlockingItem(t *testing.T) {
+	first := errors.New("first blocking item")
+	blocking := []domain.UnattendedBlockingItem{{Err: first}, {Err: errors.New("second blocking item")}}
+	stopped := domain.UnattendedOperationGate{OperatorStop: &domain.UnattendedOperationTransition{}, Blocking: blocking}
+	if err := stopped.Err(); !errors.Is(err, domain.ErrUnattendedOperationStopped) {
+		t.Fatalf("stopped and blocked Err() = %v, want %v", err, domain.ErrUnattendedOperationStopped)
+	}
+	if err := (domain.UnattendedOperationGate{Blocking: blocking}).Err(); !errors.Is(err, first) {
+		t.Fatalf("blocked Err() = %v, want the first blocking item's", err)
+	}
+	if err := (domain.UnattendedOperationGate{}).Err(); err != nil {
+		t.Fatalf("open Err() = %v, want nil", err)
+	}
+}

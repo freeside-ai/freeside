@@ -589,3 +589,63 @@ func TestSettleInboxRefusesARowItDidNotProve(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 }
+
+func TestTryMarkOutboxDispatchingGrantsOneOwnerAndReleaseNeverReopensAHandoff(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, _, err := tx.EnqueueOutbox(ctx, "inv-1", "agent_invocation_requested", nil)
+		return err
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	try := func(step string, want bool) {
+		t.Helper()
+		var got bool
+		if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			var err error
+			got, err = tx.TryMarkOutboxDispatching(ctx, "inv-1")
+			return err
+		}); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got != want {
+			t.Fatalf("%s: TryMarkOutboxDispatching = %v, want %v", step, got, want)
+		}
+	}
+	write := func(step string, fn func(tx *store.InternalTx) error) {
+		t.Helper()
+		if err := s.WriteInternal(ctx, fn); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+	}
+	try("first claim", true)
+	try("second claim while reserved", false)
+	write("release", func(tx *store.InternalTx) error { return tx.ReleaseOutboxDispatch(ctx, "inv-1") })
+	try("claim after release", true)
+	write("mark dispatched", func(tx *store.InternalTx) error { return tx.MarkOutboxDispatched(ctx, "inv-1") })
+	write("release after handoff", func(tx *store.InternalTx) error { return tx.ReleaseOutboxDispatch(ctx, "inv-1") })
+	try("claim after handoff", false)
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		entry, err := tx.GetOutbox(ctx, "inv-1")
+		if err != nil {
+			return err
+		}
+		if !entry.Dispatched() {
+			t.Errorf("entry after release of a handoff = %+v, want dispatched", entry)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	write("empty keys", func(tx *store.InternalTx) error {
+		if _, err := tx.TryMarkOutboxDispatching(ctx, ""); err == nil {
+			t.Error("TryMarkOutboxDispatching accepted an empty key")
+		}
+		if err := tx.ReleaseOutboxDispatch(ctx, ""); err == nil {
+			t.Error("ReleaseOutboxDispatch accepted an empty key")
+		}
+		return nil
+	})
+}
