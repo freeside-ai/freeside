@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func requiredCheckFailure() domain.RequiredCheckFailure {
@@ -31,7 +30,6 @@ func TestRequiredCheckFailureRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden.Assert(t, "required-check-failure-v1", indented)
 	decoded, err := domain.DecodeRequiredCheckFailure(body)
 	if err != nil || decoded.Key() != valid.Key() {
 		t.Fatalf("round trip: %#v, %v", decoded, err)

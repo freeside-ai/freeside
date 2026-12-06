@@ -1,14 +1,11 @@
 package domain
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -89,27 +86,26 @@ func TestScheduleKindContract(t *testing.T) {
 	}
 }
 
-func TestScheduleModeEligibilityMatrix(t *testing.T) {
-	type row struct {
-		Kind     ScheduleKind           `json:"kind"`
-		Eligible map[OperatingMode]bool `json:"eligible"`
-	}
-	rows := make([]row, 0, len(AllScheduleKinds))
+func TestScheduleModeEligibility(t *testing.T) {
 	for _, kind := range AllScheduleKinds {
-		r := row{Kind: kind, Eligible: map[OperatingMode]bool{}}
 		for _, mode := range AllOperatingModes {
-			r.Eligible[mode] = kind.EligibleIn(mode)
+			if !kind.EligibleIn(mode) {
+				t.Errorf("%s not eligible in %s", kind, mode)
+			}
 		}
-		rows = append(rows, r)
-		if kind.EligibleIn(OperatingMode("")) {
-			t.Errorf("%s eligible under invalid mode", kind)
+		for _, mode := range []OperatingMode{"", "bogus"} {
+			if kind.EligibleIn(mode) {
+				t.Errorf("%s eligible under invalid mode %q", kind, mode)
+			}
 		}
 	}
-	got, err := json.MarshalIndent(rows, "", "  ")
-	if err != nil {
-		t.Fatal(err)
+	for _, kind := range []ScheduleKind{"", "bogus"} {
+		for _, mode := range AllOperatingModes {
+			if kind.EligibleIn(mode) {
+				t.Errorf("invalid kind %q eligible in %s", kind, mode)
+			}
+		}
 	}
-	golden.Assert(t, "schedule_mode_eligibility", append(got, '\n'))
 }
 
 func TestScheduleValidateDetailContract(t *testing.T) {

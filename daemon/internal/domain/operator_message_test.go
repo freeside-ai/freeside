@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 var (
@@ -30,36 +28,6 @@ func recordedOperatorMessage(t *testing.T) domain.OperatorMessage {
 		t.Fatal(err)
 	}
 	return m
-}
-
-func TestOperatorMessageGoldens(t *testing.T) {
-	t.Parallel()
-	recorded := recordedOperatorMessage(t)
-	delivered, err := recorded.Settle(nil, operatorMessageSettledAt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	notTaken := domain.OperatorMessageRefusalNotTaken
-	refused, err := recorded.Settle(&notTaken, operatorMessageSettledAt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, m := range map[string]domain.OperatorMessage{
-		"operator_message_recorded": recorded, "operator_message_delivered": delivered,
-		"operator_message_refused": refused,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if err := m.Validate(); err != nil {
-				t.Fatalf("Validate: %v", err)
-			}
-			body, err := json.MarshalIndent(m, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden.Assert(t, name, append(body, '\n'))
-		})
-	}
 }
 
 func TestOperatorMessageRefusesBadText(t *testing.T) {

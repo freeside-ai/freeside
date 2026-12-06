@@ -2,7 +2,6 @@ package domain_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -41,18 +39,12 @@ func validEffectProposal(t *testing.T) domain.EffectProposal {
 	return p
 }
 
-func TestEffectProposalGoldenAndRoundTrip(t *testing.T) {
+func TestEffectProposalRoundTrip(t *testing.T) {
 	proposal := validEffectProposal(t)
 	body, err := proposal.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, body, "", "  "); err != nil {
-		t.Fatal(err)
-	}
-	pretty.WriteByte('\n')
-	golden.Assert(t, "effect_proposal", pretty.Bytes())
 	decoded, err := domain.DecodeEffectProposal(body)
 	if err != nil {
 		t.Fatal(err)

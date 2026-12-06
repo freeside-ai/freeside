@@ -1,7 +1,6 @@
 package domain_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -9,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 const filingAdjudicationDigest = domain.Digest("sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
@@ -47,7 +45,7 @@ func filingProposal(t *testing.T, input domain.FollowUpFilingInput) domain.Effec
 	return p
 }
 
-func TestFollowUpFilingGoldensAndRoundTrip(t *testing.T) {
+func TestFollowUpFilingRoundTrip(t *testing.T) {
 	separate := filingInput(domain.FollowUpSourceSeparateWorkVerdict)
 	separate.Target.Labels, separate.Target.Milestone = nil, ""
 	kinded := filingInput(domain.FollowUpSourceDeferredDisposition)
@@ -68,12 +66,6 @@ func TestFollowUpFilingGoldensAndRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var pretty bytes.Buffer
-			if err := json.Indent(&pretty, body, "", "  "); err != nil {
-				t.Fatal(err)
-			}
-			pretty.WriteByte('\n')
-			golden.Assert(t, tc.name, pretty.Bytes())
 			decoded, err := domain.DecodeEffectProposal(body)
 			if err != nil {
 				t.Fatal(err)

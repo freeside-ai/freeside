@@ -355,6 +355,13 @@ func TestAdmissionWorkspaceHydrationEncoding(t *testing.T) {
 	if err := stripped.Validate(); !errors.Is(err, domain.ErrAdmissionInconsistent) {
 		t.Fatalf("stripped skip Validate() = %v, want ErrAdmissionInconsistent", err)
 	}
+
+	inWithManifest := admissionInput()
+	inWithManifest.CapabilityManifestDigest = new(stageDigest("e"))
+	withManifest := mustAdmission(t, inWithManifest)
+	if withManifest.ID == unset.ID {
+		t.Fatal("capability manifest digest did not change the admission identity")
+	}
 }
 
 func TestAdmissionSettingsRevisionsEncoding(t *testing.T) {

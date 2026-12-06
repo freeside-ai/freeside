@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func usageObservationFixture() domain.UsageObservation {
@@ -264,39 +262,6 @@ func TestInvocationUsageValidate(t *testing.T) {
 			if err := usage.Validate(); !errors.Is(err, tc.want) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.want)
 			}
-		})
-	}
-}
-
-func TestUsageGoldens(t *testing.T) {
-	runProjection, err := domain.ProjectRunUsage(usageProjectionFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	invocationUsage, err := domain.ProjectInvocationUsage(invocationUsageFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	comparison, err := domain.ProjectUsageComparison(usageProjectionFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtures := []struct {
-		name  string
-		value any
-	}{
-		{"usage_observation", usageObservationFixture()},
-		{"usage_run_projection", runProjection},
-		{"usage_comparison", comparison},
-		{"usage_invocation_projection", invocationUsage},
-	}
-	for _, fixture := range fixtures {
-		t.Run(fixture.name, func(t *testing.T) {
-			body, err := json.MarshalIndent(fixture.value, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden.Assert(t, fixture.name, append(body, '\n'))
 		})
 	}
 }

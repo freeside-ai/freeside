@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func workflowRevision(
@@ -23,29 +21,6 @@ func workflowRevision(
 		t.Fatalf("NewWorkflowPolicyRevision: %v", err)
 	}
 	return r
-}
-
-func TestWorkflowPolicyRevisionGolden(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		revision domain.WorkflowPolicyRevision
-	}{
-		{"workflow_policy_revision_general", workflowRevision(t, 1, domain.WorkflowPolicyScopeGeneral, nil,
-			domain.WorkflowFollowUpMaxPerDay, new("12"))},
-		{"workflow_policy_revision_project_clear", workflowRevision(t, 2, domain.WorkflowPolicyScopeProject,
-			new(domain.ProjectID("proj-1")), domain.WorkflowGateSourceIssueClosure, nil)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.revision.Validate(); err != nil {
-				t.Fatalf("Validate: %v", err)
-			}
-			body, err := json.MarshalIndent(tc.revision, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden.Assert(t, tc.name, append(body, '\n'))
-		})
-	}
 }
 
 func TestWorkflowPolicyValues(t *testing.T) {

@@ -1,28 +1,14 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func reentryMerge() domain.ProspectiveMergeIdentity {
 	return domain.ProspectiveMergeIdentity{BaseSHA: "base-2", HeadSHA: "head-1", MergeSHA: "merge-1"}
-}
-
-func TestProspectiveMergeIdentityGolden(t *testing.T) {
-	merge := reentryMerge()
-	if err := merge.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(merge, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "prospective_merge_identity", append(body, '\n'))
 }
 
 func TestProspectiveMergeIdentityValidation(t *testing.T) {

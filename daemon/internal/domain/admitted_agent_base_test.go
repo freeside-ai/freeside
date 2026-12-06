@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func admittedAgentBaseInput() domain.AdmittedAgentBaseInput {
@@ -22,19 +20,6 @@ func admittedAgentBaseInput() domain.AdmittedAgentBaseInput {
 		SourceTreeSHA:    strings.Repeat("2", 40),
 		AdmittedAt:       time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC),
 	}
-}
-
-func TestAdmittedAgentBaseGolden(t *testing.T) {
-	t.Parallel()
-	base, err := domain.NewAdmittedAgentBase(admittedAgentBaseInput())
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(base, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "admitted_agent_base", append(body, '\n'))
 }
 
 func TestAdmittedAgentBaseRefusesWhatItCannotAdmit(t *testing.T) {

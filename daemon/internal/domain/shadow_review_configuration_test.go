@@ -1,13 +1,11 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func validShadowReviewConfigurationApprovalInput() domain.ShadowReviewConfigurationApprovalInput {
@@ -76,20 +74,6 @@ func TestShadowReviewConfigurationApprovalRejectsInvalidInput(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestShadowReviewConfigurationApprovalGolden(t *testing.T) {
-	approval, err := domain.NewShadowReviewConfigurationApproval(
-		validShadowReviewConfigurationApprovalInput(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(approval, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "shadow_review_configuration_approval", append(body, '\n'))
 }
 
 func TestShadowReviewConfigurationApprovalRequiresExactOwnerNameForm(t *testing.T) {

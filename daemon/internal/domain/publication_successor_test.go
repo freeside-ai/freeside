@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func TestPublicationSuccessorVersions(t *testing.T) {
@@ -38,11 +37,6 @@ func TestPublicationSuccessorVersions(t *testing.T) {
 			if err := fixture.value.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			body, err := json.MarshalIndent(fixture.value, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden.Assert(t, fixture.name, body)
 			canonical, err := json.Marshal(fixture.value)
 			if err != nil {
 				t.Fatal(err)

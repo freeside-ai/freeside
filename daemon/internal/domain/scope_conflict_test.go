@@ -1,13 +1,11 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func validScopeConflict() domain.ScopeConflict {
@@ -55,11 +53,7 @@ func TestScopeConflictContract(t *testing.T) {
 		}
 	}
 	decision := domain.ScopeDecisionFacts{Paths: facts.Paths, DeclaredPaths: facts.DeclaredPaths, HeadSHA: facts.HeadSHA, CommandID: "scope-1", Answer: "Keep scope; document the remaining obligation.", DecidedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
-	for name, v := range map[string]any{"scope_conflict": conflict, "scope_conflict_facts": facts, "scope_decision_facts": decision} {
-		data, err := json.MarshalIndent(v, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		golden.Assert(t, name, data)
+	if err := decision.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

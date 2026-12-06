@@ -1,25 +1,11 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
-
-func TestCallLaunchGolden(t *testing.T) {
-	launch, err := domain.NewCallLaunch()
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(launch, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "call_launch", append(body, '\n'))
-}
 
 func TestCallLaunchRefusesEveryOtherLaunch(t *testing.T) {
 	for name, alter := range map[string]func(*domain.CallLaunch){

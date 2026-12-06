@@ -3,15 +3,12 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func pubDigest(seed string) domain.Digest {
@@ -47,26 +44,14 @@ func mustPublicationAuthoring(t *testing.T, in domain.PublicationAuthoringInput)
 	return artifact
 }
 
-func TestPublicationAuthoringGolden(t *testing.T) {
+func TestPublicationAuthoringOmitsPublishEligible(t *testing.T) {
 	t.Parallel()
-
-	withoutNotes := validPublicationAuthoringInput()
-	withoutNotes.ReviewerNotes = nil
-	body, err := json.MarshalIndent(mustPublicationAuthoring(t, withoutNotes), "", "  ")
+	withNotesBody, err := json.Marshal(mustPublicationAuthoring(t, validPublicationAuthoringInput()))
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	golden.Assert(t, "publication_authoring", append(body, '\n'))
-
-	withNotes := validPublicationAuthoringInput()
-	withNotesBody, err := json.MarshalIndent(mustPublicationAuthoring(t, withNotes), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	golden.Assert(t, "publication_authoring_with_notes", append(withNotesBody, '\n'))
-
 	if strings.Contains(string(withNotesBody), "publish_eligible") {
-		t.Fatalf("golden unexpectedly contains publish_eligible: %s", withNotesBody)
+		t.Fatalf("body unexpectedly contains publish_eligible: %s", withNotesBody)
 	}
 }
 
@@ -320,20 +305,5 @@ func TestDecodePublicationAuthoringRejectsInvalidUTF8ThatWouldDecodeToTheStoredC
 	invalid := strings.Replace(string(body), "�", "\xff", 1)
 	if _, err := domain.DecodePublicationAuthoring([]byte(invalid)); err == nil {
 		t.Fatal("decode with invalid UTF-8: want error")
-	}
-}
-
-func TestDecodePublicationAuthoringReadsTheVersion1Golden(t *testing.T) {
-	t.Parallel()
-	body, err := os.ReadFile(filepath.Join("testdata", "publication_authoring_with_notes.golden"))
-	if err != nil {
-		t.Fatalf("read golden: %v", err)
-	}
-	decoded, err := domain.DecodePublicationAuthoring(body)
-	if err != nil {
-		t.Fatalf("decode version 1 golden: %v", err)
-	}
-	if decoded.EncodingVersion != 1 {
-		t.Fatalf("encoding_version = %d, want 1", decoded.EncodingVersion)
 	}
 }

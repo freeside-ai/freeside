@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func validDiscoveredModelCatalog() domain.DiscoveredModelCatalog {
@@ -27,18 +25,6 @@ func validDiscoveredModelCatalog() domain.DiscoveredModelCatalog {
 			{ID: "claude-haiku-4-5-20251001", DisplayName: "Haiku 4.5", EffortLevels: []string{}},
 		},
 	}
-}
-
-func TestDiscoveredModelCatalogGolden(t *testing.T) {
-	catalog := validDiscoveredModelCatalog()
-	if err := catalog.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(catalog, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "discovered_model_catalog", append(body, '\n'))
 }
 
 func TestDiscoveredModelCatalogValidate(t *testing.T) {

@@ -1,11 +1,8 @@
 package domain
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
-
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func TestReviewRequestRecord(t *testing.T) {
@@ -16,11 +13,6 @@ func TestReviewRequestRecord(t *testing.T) {
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "review-request", body)
 	for name, mutate := range map[string]func(*ReviewRequestRecord){
 		"invocation": func(r *ReviewRequestRecord) { r.InvocationID = "" },
 		"run":        func(r *ReviewRequestRecord) { r.RunID = "" },

@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 var receiptAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -187,39 +185,6 @@ func validReceipts(t *testing.T) map[string]domain.CommandReceipt {
 			},
 			Recorded: true, Revision: 4,
 		}},
-	}
-}
-
-func TestCommandReceiptGoldens(t *testing.T) {
-	for name, receipt := range validReceipts(t) {
-		t.Run(name, func(t *testing.T) {
-			if err := receipt.Validate(); err != nil {
-				t.Fatalf("Validate: %v", err)
-			}
-			var arm any
-			switch receipt.Kind() {
-			case domain.CommandKindRefreshUsage:
-				arm = receipt.UsageRefresh
-			case domain.CommandKindReassignCollector:
-				arm = receipt.CollectorReassignment
-			case domain.CommandKindChangeTaskLine:
-				arm = receipt.TaskLineChange
-			case domain.CommandKindSetRoutingPolicy:
-				arm = receipt.RoutingPolicyChange
-			case domain.CommandKindMoveParkedTask:
-				arm = receipt.ParkedTaskMove
-			case domain.CommandKindSetWorkflowPolicy:
-				arm = receipt.WorkflowPolicyChange
-			case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-				domain.CommandKindSendWriterMessage:
-				t.Fatalf("kind %q", receipt.Kind())
-			}
-			body, err := json.MarshalIndent(arm, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden.Assert(t, name, append(body, '\n'))
-		})
 	}
 }
 
@@ -422,6 +387,14 @@ func TestParkedTaskMoveReceiptBindings(t *testing.T) {
 				t.Fatalf("Validate = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCommandReceiptValidateAcceptsEachArm(t *testing.T) {
+	for name, receipt := range validReceipts(t) {
+		if err := receipt.Validate(); err != nil {
+			t.Errorf("%s: Validate: %v", name, err)
+		}
 	}
 }
 

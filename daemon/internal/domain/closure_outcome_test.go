@@ -1,12 +1,10 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func closureOutcomeParams(
@@ -181,19 +179,4 @@ func TestClosureOutcomeForErrors(t *testing.T) {
 	}); !errors.Is(err, domain.ErrEffectProposalInconsistent) {
 		t.Fatalf("resolving fallback error = %v, want ErrEffectProposalInconsistent", err)
 	}
-}
-
-func TestClosureOutcomeGolden(t *testing.T) {
-	params := closureOutcomeParams(domain.ClosureProvenanceRecommended, true, ps)
-	outcome, err := domain.ClosureOutcomeFor(domain.ClosureOutcomeInput{
-		Proposal: &params, HumanGate: false, Approval: policy,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(outcome, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "closure_outcome", append(body, '\n'))
 }

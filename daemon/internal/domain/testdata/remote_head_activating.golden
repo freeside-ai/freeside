@@ -1,9 +1,0 @@
-{
-  "control_plane_id": "0123456789abcdef0123456789abcdef",
-  "mode": "activating",
-  "active_host_id": "studio",
-  "active_epoch": 1,
-  "checkpoint_id": "ckpt-1",
-  "journal_frontier": 0,
-  "blob_closure_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
-}

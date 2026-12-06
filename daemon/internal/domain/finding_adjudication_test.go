@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +11,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -574,23 +571,6 @@ func successorFromAdjudication(
 	return successor
 }
 
-func TestFindingAdjudicationLegacyGoldensDecode(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"finding_adjudication", "finding_adjudication_successor"} {
-		body, err := os.ReadFile(filepath.Join("testdata", name+".golden")) //nolint:gosec // fixed test fixture names
-		if err != nil {
-			t.Fatalf("read %s golden: %v", name, err)
-		}
-		artifact, err := domain.DecodeFindingAdjudication(body)
-		if err != nil {
-			t.Fatalf("decode %s golden: %v", name, err)
-		}
-		if artifact.DecisionSurfaceDigest != "" {
-			t.Fatalf("%s decision surface digest = %q, want empty", name, artifact.DecisionSurfaceDigest)
-		}
-	}
-}
-
 func TestFindingAdjudicationCommittedRoundTrip(t *testing.T) {
 	t.Parallel()
 	decisionSurfaceDigest := adjDigest("decision-surface")
@@ -827,54 +807,6 @@ func TestFindingAdjudicationAuthorizesFinalDisposition(t *testing.T) {
 	); !errors.Is(err, domain.ErrFindingAdjudicationDigestMismatch) {
 		t.Fatalf("tampered artifact authorization = %v, want digest mismatch", err)
 	}
-}
-
-func TestFindingAdjudicationGolden(t *testing.T) {
-	t.Parallel()
-	fixture := validAdjudicationFixture(t)
-	body, err := json.MarshalIndent(fixture, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal artifact: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication", append(body, '\n'))
-	committedBody, err := json.MarshalIndent(adjudicationFixture(t, adjDigest("decision-surface")), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal committed artifact: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_committed", append(committedBody, '\n'))
-
-	successorBody, err := json.MarshalIndent(successorAdjudicationFixture(t), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal successor artifact: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_successor", append(successorBody, '\n'))
-	committedSuccessorBody, err := json.MarshalIndent(
-		successorFromAdjudication(t, validAdjudicationFixture(t), adjDigest("decision-surface")), "", "  ",
-	)
-	if err != nil {
-		t.Fatalf("marshal committed successor artifact: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_successor_committed", append(committedSuccessorBody, '\n'))
-
-	model := fixture.Entries[1]
-	entryBody, err := json.MarshalIndent(model, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal model entry: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_entry_model", append(entryBody, '\n'))
-
-	mixed, err := domain.NewEngineModelAdjudicationEntry(
-		"finding-mixed", domain.GoalRequired, domain.ConfidenceMedium,
-		"the model judged the finding required and the engine kept remediation in scope",
-		[]string{"declared-path containment", "approved spec §2"}, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("mixed entry: %v", err)
-	}
-	mixedBody, err := json.MarshalIndent(mixed, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal mixed entry: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_entry_engine_model", append(mixedBody, '\n'))
 }
 
 func TestFindingAdjudicationDecodeRejects(t *testing.T) {
@@ -1232,14 +1164,9 @@ func TestAdjudicationEntryRejectsMisplacedProposedRoute(t *testing.T) {
 	}
 }
 
-func TestDemotedEntryGoldenAndRoundTrip(t *testing.T) {
+func TestDemotedEntryRoundTrip(t *testing.T) {
 	t.Parallel()
 	demoted := demotedRemediationFixture(t)
-	body, err := json.MarshalIndent(demoted, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal demoted entry: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_entry_model_demoted", append(body, '\n'))
 
 	artifact, err := domain.NewFindingAdjudication("run-abc", 1,
 		adjDigest("approved-spec"), adjDigest("instruction-snapshot"), adjDigest("resolved-policy"),

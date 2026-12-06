@@ -189,7 +189,8 @@ func TestWaiverIsLimitedToEligibleRequiredFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := domain.EvaluateReadiness(readinessTarget(nil), []domain.RequirementResolution{eligible}, []domain.CheckState{state}, func(r domain.RequirementResolution, w domain.ValidatedDegradedWaiver) error {
+	target := readinessTarget(readinessBase("base"))
+	v, err := domain.EvaluateReadiness(target, []domain.RequirementResolution{eligible}, []domain.CheckState{state}, func(r domain.RequirementResolution, w domain.ValidatedDegradedWaiver) error {
 		return domain.ValidateDegradedWaiver(r, lifecycle, w)
 	})
 	if err != nil {
@@ -197,6 +198,14 @@ func TestWaiverIsLimitedToEligibleRequiredFailure(t *testing.T) {
 	}
 	if v.Class != domain.ReadinessReadyDegraded || len(v.WaiverIDs) != 1 {
 		t.Fatalf("verdict = %+v", v)
+	}
+	detail, err := domain.NewReadinessDetail(target, v, []domain.CheckState{state}, "base", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.ReadinessWaiver{ID: "waiver-1", Dimension: "repo_change_policy", Authority: domain.WaiverAuthorityHumanApproval, GrantedAt: now}
+	if detail.Class() != domain.ReadinessReadyDegraded || detail.Requirements[0].Waiver == nil || *detail.Requirements[0].Waiver != want {
+		t.Fatalf("waived detail = %+v", detail)
 	}
 	nonWaivable := readinessResolution(t, "review", domain.CheckClassIndependentReview, domain.RequirementRequired, true)
 	if _, err := domain.NewValidatedDegradedWaiver(nonWaivable, "waiver-2", "review", domain.WaiverAuthorityHumanApproval, "sha256:grant", lifecycle, now); !errors.Is(err, domain.ErrWaiverInconsistent) {

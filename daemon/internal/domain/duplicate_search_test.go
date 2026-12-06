@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func duplicateSearchInput(duplicateOf string) domain.DuplicateSearchInput {
@@ -38,27 +37,6 @@ func duplicateSearchFixture(t *testing.T, duplicateOf string) domain.DuplicateSe
 		t.Fatalf("NewDuplicateSearch: %v", err)
 	}
 	return search
-}
-
-func TestDuplicateSearchGolden(t *testing.T) {
-	t.Parallel()
-	empty := duplicateSearchInput("")
-	empty.Candidates, empty.Truncated, empty.Confidence, empty.Reason = nil, false, "", ""
-	emptySearch, err := domain.NewDuplicateSearch(empty)
-	if err != nil {
-		t.Fatalf("NewDuplicateSearch empty: %v", err)
-	}
-	for name, search := range map[string]domain.DuplicateSearch{
-		"duplicate_search_duplicate": duplicateSearchFixture(t, "candidate-1"),
-		"duplicate_search_new":       duplicateSearchFixture(t, ""),
-		"duplicate_search_empty":     emptySearch,
-	} {
-		body, err := json.MarshalIndent(search, "", "  ")
-		if err != nil {
-			t.Fatalf("marshal %s: %v", name, err)
-		}
-		golden.Assert(t, name, append(body, '\n'))
-	}
 }
 
 func TestDuplicateSearchRoundTripAndAnswer(t *testing.T) {

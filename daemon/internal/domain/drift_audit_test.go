@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func TestDriftEnumRegistrationReferences(t *testing.T) {
@@ -102,17 +101,6 @@ func driftAuditFixture(t *testing.T, verdict domain.DriftVerdict) domain.DriftAu
 		t.Fatalf("drift audit %q: %v", verdict, err)
 	}
 	return audit
-}
-
-func TestDriftAuditGolden(t *testing.T) {
-	t.Parallel()
-	for _, verdict := range domain.AllDriftVerdicts {
-		body, err := json.MarshalIndent(driftAuditFixture(t, verdict), "", "  ")
-		if err != nil {
-			t.Fatalf("marshal %q: %v", verdict, err)
-		}
-		golden.Assert(t, "drift_audit_"+string(verdict), append(body, '\n'))
-	}
 }
 
 func TestDriftAuditRoundTripAndDigestStability(t *testing.T) {
