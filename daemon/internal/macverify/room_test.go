@@ -48,6 +48,7 @@ type fakeLauncher struct {
 	prepareHook func(ctx context.Context) error
 	// prepareErr fails every prepare, probe jobs included.
 	prepareErr error
+	reportHome string
 	// reportCaches overrides the cache keys a recipe job's prepare reports.
 	reportCaches *jobCaches
 	// ports are what prepare reports for each slot: the room's own sets,
@@ -198,10 +199,14 @@ func (f *fakeLauncher) prepare(ctx context.Context, slot, jobID, workdir string,
 	if recipe && f.reportCaches != nil {
 		reported = *f.reportCaches
 	}
+	home := filepath.Join(f.root, "homes", slot)
+	if f.reportHome != "" {
+		home = f.reportHome
+	}
 	return preparedJob{
 		Root:   f.root,
 		UID:    f.slotUID(),
-		Home:   filepath.Join(f.root, "homes", slot),
+		Home:   home,
 		Tmp:    "/private/var/folders/ab/" + slot + "/T",
 		Cache:  "/private/var/folders/ab/" + slot + "/C",
 		Ports:  f.ports[slot],
@@ -396,6 +401,28 @@ func TestRunPreparesRunsAndReleasesSlot(t *testing.T) {
 	// The one slot is free again.
 	if _, err := room.Run(t.Context(), workdir, []string{"true"}); err != nil {
 		t.Fatalf("second Run: %v", err)
+	}
+}
+
+func TestRunRefusesAPrepareActingOnAnotherRootOrHome(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		setup func(*Room, *fakeLauncher)
+		want  string
+	}{
+		"root": {setup: func(r *Room, _ *fakeLauncher) { r.root += "-other" }, want: "slot-run acted on executor root"},
+		"home": {setup: func(_ *Room, f *fakeLauncher) { f.reportHome = "/Users/slot1" }, want: "slot-run prepared home /Users/slot1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := newFakeLauncher()
+			room := newTestRoom(t, fake)
+			tc.setup(room, fake)
+			_, err := room.Run(t.Context(), t.TempDir(), []string{"true"})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Run = %v, want a refusal containing %q", err, tc.want)
+			}
+		})
 	}
 }
 
@@ -683,6 +710,9 @@ func TestRunQuarantinesSlotWhoseAbsenceIsUnproven(t *testing.T) {
 		"reap failure":      func(f *fakeLauncher) { f.reapErr = errors.New("sudo: a password is required") },
 		"cleanup failure":   func(f *fakeLauncher) { f.cleanupErr = errors.New("slot-run: cannot remove job") },
 		"uid changed":       func(f *fakeLauncher) { f.reapUID = testSlotUID() + 1 },
+		"process cleanup left": func(f *fakeLauncher) {
+			f.live = func(int) bool { calls, _, _ := f.snapshot(); return slices.Contains(calls, "cleanup slot1") }
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeLauncher()

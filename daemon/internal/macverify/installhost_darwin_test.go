@@ -3,6 +3,8 @@
 package macverify
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -133,5 +135,70 @@ func TestParseLaunchctlPrint(t *testing.T) {
 				t.Fatalf("parse = %+v, %v; want %+v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestAccountFromAnIncompleteRecordReadsUnsetIDs(t *testing.T) {
+	t.Parallel()
+	a, err := accountFromRecord("fvslot1", map[string][]string{"NFSHomeDirectory": {"/Library/Freeside/macverify/homes/fvslot1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.UID != unsetID || a.PrimaryGID != unsetID {
+		t.Fatalf("account = %+v, want unset ids for a record dscl stopped writing", a)
+	}
+}
+
+func TestSystemHostStatDoesNotFollowASymlink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	info, err := (systemHost{}).Stat(link)
+	if err != nil || info.Kind != FileOther {
+		t.Fatalf("Stat(symlink to a directory) = %+v, %v; want FileOther", info, err)
+	}
+}
+
+func TestSystemHostRemoveEmptyDirKeepsADirectoryWithEntries(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "d")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "kept"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := (systemHost{}).RemoveEmptyDir(dir); removed || err != nil {
+		t.Fatalf("RemoveEmptyDir(non-empty) = %v, %v; want false, nil", removed, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "kept")); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := (systemHost{}).RemoveEmptyDir(dir); !removed || err != nil {
+		t.Fatalf("RemoveEmptyDir(empty) = %v, %v; want true, nil", removed, err)
+	}
+}
+
+func TestSystemHostReportsAnUnknownServiceAsNotLoaded(t *testing.T) {
+	t.Parallel()
+	if loaded, err := (systemHost{}).ServiceLoaded("ai.freeside.macverify.no-such-job"); loaded || err != nil {
+		t.Fatalf("ServiceLoaded(unknown) = %v, %v; want false, nil", loaded, err)
+	}
+}
+
+func TestSystemHostReportsAMissingAccountAsAbsent(t *testing.T) {
+	t.Parallel()
+	if _, ok, err := (systemHost{}).User("fvnosuchslot"); ok || err != nil {
+		t.Fatalf("User(missing) = %v, %v; want false, nil", ok, err)
+	}
+}
+
+func TestSystemHostFindsAnAccountByID(t *testing.T) {
+	t.Parallel()
+	if name, ok, err := (systemHost{}).UserNameByID(0); name != "root" || !ok || err != nil {
+		t.Fatalf("UserNameByID(0) = %q, %v, %v; want root", name, ok, err)
 	}
 }
