@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -335,5 +336,87 @@ func TestSubmitReplaceIsPartOfTheSubmissionIdentity(t *testing.T) {
 	cfg.ReplaceTaskID = f.first.TaskID
 	if _, err := runSubmitCommand(ctx, cfg); !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("same identity with --replace: %v, want an immutable conflict", err)
+	}
+}
+
+func TestSubmitReplaceRefusesTaskWithoutStart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	taskPath, policyPath, publicationPath := writeSubmissionInputs(t, root)
+	cfg := submitCommandConfig{
+		SubmissionID: "replace-no-start", DBPath: filepath.Join(root, "freeside.db"),
+		TaskPath: taskPath, PolicyPath: policyPath, WorkUnitPath: declaredWorkUnit(t), PublicationPath: publicationPath,
+		ProjectID: "proj-replace",
+	}
+	seedTemplateStore(t, cfg.DBPath)
+	spec, err := readSubmissionFile(taskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	specArtifact, err := engine.SubmissionArtifact(
+		domain.ArtifactKindSpecification, spec.digest, domain.EvidenceMediaTextMarkdown, int64(len(spec.body)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.OpenExisting(ctx, cfg.DBPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seeded domain.Task
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := engine.RegisterSubmissionArtifact(ctx, tx, specArtifact); err != nil {
+			return err
+		}
+		task, err := tx.GetOrCreateTask(ctx, cfg.ProjectID, domain.SpecificationSource{
+			Kind: domain.SpecificationSourceWorkItemArtifact, WorkItemArtifactID: specArtifact.ID,
+		})
+		if err != nil {
+			return err
+		}
+		seeded = task
+		return nil
+	}); err != nil {
+		_ = st.Close()
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if seeded.CurrentStart() != nil || seeded.DisplayLifecycle(nil) != nil {
+		t.Fatalf("seeded task start = %v, lifecycle = %v; want unfinished task with no start",
+			seeded.CurrentStart(), seeded.DisplayLifecycle(nil))
+	}
+
+	cfg.ReplaceTaskID = seeded.ID
+	result, err := runSubmitCommand(ctx, cfg)
+	if !errors.Is(err, errReplaceRefused) || errors.Is(err, errDuplicateSource) ||
+		!strings.Contains(err.Error(), "has no execution failure open") || result.TaskID != "" {
+		t.Fatalf("result %+v, %v; want errReplaceRefused containing %q and no new task",
+			result, err, "has no execution failure open")
+	}
+
+	st, err = store.OpenExisting(ctx, cfg.DBPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		tasks, err := tx.ListTasks(ctx)
+		if err != nil {
+			return err
+		}
+		if len(tasks) != 1 || tasks[0].Value.ID != seeded.ID {
+			t.Fatalf("tasks = %d, want only %s", len(tasks), seeded.ID)
+		}
+		got := tasks[0].Value
+		if got.DisplayLifecycle(nil) != nil || got.CurrentStart() != nil {
+			t.Fatalf("task lifecycle = %v, start = %v; want unchanged nil lifecycle and start",
+				got.DisplayLifecycle(nil), got.CurrentStart())
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

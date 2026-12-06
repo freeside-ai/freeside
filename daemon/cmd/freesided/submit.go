@@ -881,12 +881,11 @@ func abandonReplacedTask(
 			errReplaceRefused, taskID, *lifecycle)
 	}
 	result := &abandonResult{TaskID: taskID, RetiredItems: []domain.ItemID{}}
-	start := task.CurrentStart()
-	items, err := replacedTaskOpenItems(ctx, &tx.ReadTx, task)
+	start, items, err := replacedTaskOpenItems(ctx, &tx.ReadTx, task)
 	if err != nil {
 		return nil, err
 	}
-	if len(items) == 0 {
+	if start == nil || len(items) == 0 {
 		return nil, fmt.Errorf("%w: task %s has no execution failure open; abandon it with `freesided abandon` first if it should stop",
 			errReplaceRefused, taskID)
 	}
@@ -900,21 +899,22 @@ func abandonReplacedTask(
 		return nil, fmt.Errorf("%w: task %s has items open other than execution failures: %s",
 			errReplaceRefused, taskID, strings.Join(open, ", "))
 	}
-	if start != nil {
-		result.Episode = start.Ordinal
-	}
+	result.Episode = start.Ordinal
 	if result.Released, err = tx.AbandonTask(ctx, taskID, now); err != nil {
 		return nil, err
 	}
 	return result, nil
 }
 
-func replacedTaskOpenItems(ctx context.Context, tx *store.ReadTx, task domain.Task) ([]domain.AttentionItem, error) {
+func replacedTaskOpenItems(
+	ctx context.Context, tx *store.ReadTx, task domain.Task,
+) (*domain.TaskLifecycleFact, []domain.AttentionItem, error) {
 	start := task.CurrentStart()
 	if start == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return engine.OpenTaskWorkflowItems(ctx, tx, task.ID, start.Ordinal)
+	items, err := engine.OpenTaskWorkflowItems(ctx, tx, task.ID, start.Ordinal)
+	return start, items, err
 }
 
 func replayedReplacement(ctx context.Context, st *store.Store, taskID domain.TaskID) (*abandonResult, error) {
@@ -1071,7 +1071,7 @@ func refuseUnfinishedDuplicate(
 			task.DisplayLifecycle(nil) != nil {
 			continue
 		}
-		items, err := replacedTaskOpenItems(ctx, tx, task)
+		_, items, err := replacedTaskOpenItems(ctx, tx, task)
 		if err != nil {
 			return err
 		}
