@@ -116,4 +116,14 @@
 // (submissionEgressCase, submissionEgressCases, withSubmissionEgress,
 // checkSubmissionEgressError, assertEgressPolicyAbsent). Main's copies sit
 // in the same file names, except main_test.go for startup_test.go.
+//
+// Facts about the host that the cordon and execution-host code rely on:
+// cfprefsd and verification jobs use the per-user temporary and cache
+// directories confstr names (DARWIN_USER_TEMP_DIR, DARWIN_USER_CACHE_DIR),
+// not HOME or TMPDIR, which a test harness or a shell may replace. A Unix
+// socket's path is limited to 104 bytes on macOS, so each forward's local
+// socket sits in a short directory of its own. TCP sends bytes that sat in
+// either machine's buffers again at most about a minute after a dropped
+// path returns, which bounds how long a launch whose connection dropped
+// can still reach a lost host's launcher.
 package daemoncompose

@@ -599,3 +599,84 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRecoverDaemonReservationsReturnsTheComposedRebuildOrARecoveryOne(t *testing.T) {
+	t.Parallel()
+	runtime := filepath.Join(t.TempDir(), "container")
+	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	memory := &engine.DaemonMemory{
+		Store: st, Bound: ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}, Now: time.Now,
+	}
+
+	recovery, err := recoverDaemonReservations(t.Context(), memory, nil, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovery == nil || recovery.Memory != memory || recovery.RecoverBuild == nil {
+		t.Fatalf("with no rebuild composed got %+v, want a recovery rebuild on the daemon's memory", recovery)
+	}
+
+	composed := &engine.ProjectImageRebuild{Memory: memory}
+	got, err := recoverDaemonReservations(t.Context(), memory, composed, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != composed {
+		t.Fatal("a composed rebuild was replaced by another")
+	}
+}
+
+func TestDaemonWorkRunnerSweepsWhatEarlierWorkOfItsKindLeft(t *testing.T) {
+	t.Parallel()
+	runner, _ := newWorkRunner(t, proofPassSize.MemoryMiB*proofPassVMs)
+	earlier := &engine.DaemonMemory{Store: runner.store, Bound: runner.memory.Bound, Now: time.Now}
+	if _, err := earlier.TryReserve(t.Context(), passWork("earlier")); err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	err := runner.run(t.Context(), domain.RestartBlockerProofPass, passWork("pass"), false,
+		func(context.Context) error { ran = true; return nil })
+	if err != nil || !ran {
+		t.Fatalf("a pass beside a left reservation with no container = %v, ran %t; want it swept and the pass run", err, ran)
+	}
+}
+
+func TestDaemonWorkRunnerWithNoMemoryRunsTheWorkUnreserved(t *testing.T) {
+	t.Parallel()
+	runner, _ := newWorkRunner(t, 16384)
+	runner.memory = nil
+	var (
+		ran   bool
+		under domain.InvocationID
+	)
+	err := runner.run(t.Context(), domain.RestartBlockerProofPass, passWork("pass"), true,
+		func(ctx context.Context) error {
+			ran = true
+			under, _ = ward.LaunchReservationFrom(ctx)
+			return nil
+		})
+	if err != nil || !ran || under != "" {
+		t.Fatalf("a runner with no memory = %v, ran %t under %q; want the work run with no reservation", err, ran, under)
+	}
+}
+
+func TestRegistryMemoryRefusesAtOnceRatherThanWaiting(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+		memory := &engine.DaemonMemory{
+			Store: st, Bound: ward.LaunchBound{BudgetMiB: projectimage.RegistrySize.MemoryMiB, RuntimeVersion: ward.RuntimeNone},
+			Now: time.Now,
+		}
+		registries := registryMemory{memory: memory}
+		if err := registries.Reserve(t.Context(), 5104); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		if err := registries.Reserve(ctx, 5105); !errors.Is(err, domain.ErrMachineCapacity) {
+			t.Fatalf("a registry beyond the budget = %v, want a capacity refusal at once", err)
+		}
+	})
+}

@@ -1166,3 +1166,61 @@ func TestLauncherTargetsNeedTheirControls(t *testing.T) {
 		t.Fatal("a relative forward socket directory was accepted")
 	}
 }
+
+func TestFullDeclaresOnlyARecordedPassItsGenerationStillOwns(t *testing.T) {
+	t.Parallel()
+	t.Run("no recorder", func(t *testing.T) {
+		t.Parallel()
+		b := fakeBackend(t, suiteFixture(t), &fakeLauncher{host: newFakeHost(), script: passingProbe})
+		s := testSuite(t, b)
+		s.outside = &fakeOutside{}
+		if err := s.Full(t.Context()); err != nil {
+			t.Fatalf("Full = %v", err)
+		}
+		if declares(b) {
+			t.Fatal("a pass with no recorder declares the class")
+		}
+	})
+	t.Run("superseded mid-pass", func(t *testing.T) {
+		t.Parallel()
+		b, s, rec, outside := fakedFull(t, &fakeLauncher{host: newFakeHost(), script: passingProbe})
+		outside.before = func(call string) {
+			if call == "startJob" {
+				if _, err := b.beginConformanceProof(nil); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		err := s.Full(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "superseded before it finished") {
+			t.Fatalf("Full = %v, want superseded", err)
+		}
+		if got, want := rec.recorded(), []domain.ConformanceOutcome{domain.ConformanceSuperseded}; !slices.Equal(got, want) {
+			t.Fatalf("recorded %v, want %v", got, want)
+		}
+		if declares(b) {
+			t.Fatal("a superseded pass declares the class")
+		}
+	})
+}
+
+func TestAliveNeedsTheRecordedStartTime(t *testing.T) {
+	t.Parallel()
+	start, err := processStart(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !alive(probeStandIn{Pid: os.Getpid(), Start: start}) {
+		t.Fatal("this process doesn't read as alive")
+	}
+	if alive(probeStandIn{Pid: os.Getpid(), Start: start - 1}) {
+		t.Fatal("a reused pid with another start time reads as alive")
+	}
+	cmd := exec.CommandContext(t.Context(), "/usr/bin/true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if alive(probeStandIn{Pid: cmd.Process.Pid, Start: start}) {
+		t.Fatal("an exited process reads as alive")
+	}
+}

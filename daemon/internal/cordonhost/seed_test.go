@@ -4,8 +4,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -127,5 +130,51 @@ func TestReadSeedRefusesWhatWriteSeedNeverWrites(t *testing.T) {
 	oversized.Write([]byte{0, 1, 0, 1})
 	if err := readTree(&oversized, filepath.Join(t.TempDir(), "dst"), seedRules); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("an oversized chunk = %v, want ErrProtocol", err)
+	}
+}
+
+func TestAnExportTreeCreatesEachFile0600(t *testing.T) {
+	t.Parallel()
+	stream := seedOf(t, func(tw *tar.Writer) {
+		_ = tw.WriteHeader(&tar.Header{Name: "run.sh", Typeflag: tar.TypeReg, Mode: 0o700, Size: 2})
+		_, _ = tw.Write([]byte("ok"))
+	})
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := readTree(stream, dst, exportRules); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(filepath.Join(dst, "run.sh"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("an export's executable file extracted as %v, %v", info, err)
+	}
+}
+
+func TestChunkReaderRefusesAChunkOrStreamOverItsBoundAsTheRulesClass(t *testing.T) {
+	t.Parallel()
+	rules := treeRules{what: "export", refused: ErrExportRefused, maxStreamBytes: 4}
+	for name, stream := range map[string][]byte{
+		"a chunk over streamChunk": {0, 1, 0, 1},
+		"a stream over its bound":  {0, 0, 0, 5, 'a', 'b', 'c', 'd', 'e'},
+	} {
+		_, err := io.ReadAll(&chunkReader{r: bytes.NewReader(stream), rules: rules})
+		if !errors.Is(err, ErrExportRefused) {
+			t.Errorf("%s = %v, want ErrExportRefused", name, err)
+		}
+	}
+}
+
+func TestExtractFailureLeavesTheHostsIOFailuresUnclassed(t *testing.T) {
+	t.Parallel()
+	for _, hostFailure := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EIO} {
+		err := extractFailure(&os.PathError{Op: "write", Path: "f", Err: hostFailure}, exportRules)
+		if errors.Is(err, ErrExportRefused) || errors.Is(err, ErrProtocol) {
+			t.Errorf("%v classed as %v", hostFailure, err)
+		}
+	}
+	if err := extractFailure(&os.PathError{Op: "open", Path: "f", Err: syscall.EEXIST}, exportRules); !errors.Is(err, ErrExportRefused) {
+		t.Errorf("an entry that already exists = %v, want ErrExportRefused", err)
+	}
+	if err := extractFailure(fmt.Errorf("%w: cut", ErrProtocol), exportRules); !errors.Is(err, ErrProtocol) || errors.Is(err, ErrExportRefused) {
+		t.Errorf("a cut stream = %v, want ErrProtocol alone", err)
 	}
 }

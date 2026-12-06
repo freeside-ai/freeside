@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
@@ -439,6 +440,10 @@ func TestCordonGateFailureEvidence(t *testing.T) {
 		{"a Google access token withholds it", ptr(googleAccess), "", cordon.EndedByExited, 1, "", true},
 		{"a Google refresh token withholds it", ptr(googleRefresh), "", cordon.EndedByExited, 1, "", true},
 		{"invalid UTF-8", ptr("\xff\xfe"), "", cordon.EndedByExited, 1, "", true},
+		{
+			"transcript and stderr past the bound together", ptr(strings.Repeat("a", ward.MaxFailureTranscriptBytes)), "boom\n",
+			cordon.EndedByExited, 1, "", true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -594,5 +599,96 @@ func writeFixture(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCordonGateRefusesEveryLaunchAndRecoverAfterDetach(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCordonLauncher()
+	backend.err = errors.New("the backend was asked")
+	read := false
+	backend.readFn = func(context.Context, string, int64, int) ([]byte, error) {
+		read = true
+		return []byte("live"), nil
+	}
+	gate, reads := newTestCordonGate(t, backend, false)
+	if err := gate.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-backend.detached:
+	default:
+		t.Fatal("Close didn't detach the backend")
+	}
+	if _, err := gate.Launch(t.Context(), testGateLaunch()); !errors.Is(err, stage.ErrCordonDetached) {
+		t.Fatalf("Launch after detach = %v, want detached", err)
+	}
+	if len(backend.launched()) != 0 || len(*reads) != 0 {
+		t.Fatalf("a detached gate launched %d runs after %d token reads", len(backend.launched()), len(*reads))
+	}
+	if _, err := gate.Recover(t.Context(), stage.CordonExportRequest{RunID: "run-cordon-gate"}); !errors.Is(err, stage.ErrCordonDetached) {
+		t.Fatalf("Recover after detach = %v, want detached", err)
+	}
+	if err := gate.SendMessage(t.Context(), "run-cordon-gate", 1, "command", "text"); !errors.Is(err, backend.err) {
+		t.Fatalf("SendMessage after detach = %v, want it sent to the backend", err)
+	}
+	if data, err := gate.ReadLiveTranscript(t.Context(), "run-cordon-gate", 0, 16); err != nil || !read || string(data) != "live" {
+		t.Fatalf("ReadLiveTranscript after detach = %q, %v; want it read from the backend", data, err)
+	}
+}
+
+func TestCordonGateReturnsTheLaunchsErrorWhenSettleFails(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCordonLauncher()
+	backend.err = errors.New("the probe refused")
+	gate, _ := newTestCordonGate(t, backend, true)
+	settleErr := errors.New("the condition couldn't be written")
+	gate.settle = func(context.Context, domain.RunnerBackendClass, error) error { return settleErr }
+	_, err := gate.Launch(t.Context(), testGateLaunch())
+	if !errors.Is(err, backend.err) || errors.Is(err, settleErr) {
+		t.Fatalf("Launch = %v, want the launch's own error", err)
+	}
+}
+
+type cordonGateSilentStart struct{ *fakeCordonLauncher }
+
+func (cordonGateSilentStart) Started(ctx context.Context, _ string) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+
+func TestCordonGateStartedGivesUpOnAHostThatNeverAnswers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		gate, _ := newTestCordonGate(t, newFakeCordonLauncher(), false)
+		gate.backend = cordonGateSilentStart{newFakeCordonLauncher()}
+		began := time.Now()
+		_, err := gate.Started(t.Context(), "run-cordon-gate")
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) != hostHelloTimeout {
+			t.Fatalf("Started = %v after %s, want it given up after %s", err, time.Since(began), hostHelloTimeout)
+		}
+	})
+}
+
+func TestCordonGateReadBoundedRefusesALinkAndAnOversizedFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	small := filepath.Join(dir, "small")
+	writeFixture(t, small, "kept\n")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(small, link); err != nil {
+		t.Fatal(err)
+	}
+	large := filepath.Join(dir, "large")
+	writeFixture(t, large, strings.Repeat("a", ward.MaxFailureTranscriptBytes+1))
+	for name, path := range map[string]string{
+		"a link": link, "a file past the bound": large, "a directory": dir, "an absent file": filepath.Join(dir, "absent"),
+	} {
+		if body, ok, err := readBounded(path); ok || err != nil {
+			t.Errorf("readBounded of %s = %q, %t, %v; want it unavailable", name, body, ok, err)
+		}
+	}
+	if body, ok, err := readBounded(small); !ok || err != nil || string(body) != "kept\n" {
+		t.Fatalf("readBounded of a small file = %q, %t, %v", body, ok, err)
 	}
 }

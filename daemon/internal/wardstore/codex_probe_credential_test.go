@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
@@ -136,4 +137,32 @@ func TestCodexProbeCredentialReaderRefuses(t *testing.T) {
 			t.Fatal("read without a store")
 		}
 	})
+}
+
+func TestCodexProbeCredentialReaderRefusesACodexEnrollmentThatIsNotOAuth(t *testing.T) {
+	ctx := context.Background()
+	r := newCredentialReadRig(t)
+	root, path := codexProbeAuthStore(t, r)
+	enrollment := domain.ClientEnrollmentID("codex-main/codex_cli")
+	r.bootstrap(domain.AuthIdentity{
+		ID: "codex-main", Provider: "openai", AccountBinding: "acct-codex-main", AuthStoreMutationLease: true,
+		Enabled: true, CostOwner: "operator",
+		Interim: domain.InterimClientFacts{
+			AuthStoreVolume: path, RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+		},
+	}, ward.EnrollmentBootstrap{
+		Enrollment: domain.ClientEnrollment{
+			ID: enrollment, AuthIdentityID: "codex-main", HarnessClient: domain.HarnessClientCodexCLI,
+			Route: "openai-subscription", AuthMethod: domain.AuthMethodSetupToken,
+			CredentialMode:  domain.CredentialSubscriptionContained,
+			RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+			AccountBinding: "acct-codex-main",
+		},
+		Binding: domain.LeaseGenerationBinding{
+			EnrollmentID: enrollment, AuthStoreVolume: path, StoreManifestDigest: new(probeDigest("store")),
+		},
+	}, nil)
+	if _, err := codexProbeReader(r, root).Read(ctx, enrollment); !errors.Is(err, wardstore.ErrCodexProbeCredentialUnsupported) {
+		t.Fatalf("a Codex setup-token enrollment's read = %v, want %v", err, wardstore.ErrCodexProbeCredentialUnsupported)
+	}
 }

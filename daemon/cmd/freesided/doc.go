@@ -20,4 +20,13 @@
 // os.TempDir() can exceed that, so the pairing control socket lives in a
 // short, private runtime directory under cordon.ControlSocketParent rather
 // than under the state root.
+//
+// Three macOS and OpenSSH facts shape the cordon and execution-host verbs.
+// macOS charges a program started through a disclaimed launch to that
+// program, not to the binary that started it, so the cordon's disclaim verb
+// starts a launch without lending it this binary's privacy approvals. The
+// cordon's sandbox matches resolved paths, not the symlinks that lead to
+// them, so the launcher's suite probes the resolved binary, plist, and
+// socket. ssh-keyscan reads no account file it needs, so add runs it with an
+// empty directory as HOME.
 package main

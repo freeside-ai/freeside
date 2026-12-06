@@ -35,6 +35,7 @@ func TestAProgramPassesOnlyOnItsOwnAnswer(t *testing.T) {
 		"an answer cut short":          {line: `printf 'ok hold no approval' >answer`, want: "no whole line"},
 		"an answer of another kind":    {line: `printf 'ok\n' >answer`, want: "can't read"},
 		"an answer from before it ran": {line: `exit 0`, before: true, want: "directory"},
+		"an answer past the bound":     {line: `printf '  (%01100d)\nok hold no approval\n' 0 >answer`, want: "no whole line"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -108,6 +109,14 @@ func TestProgramQuestionsAskAChildTheProgramIsChargedFor(t *testing.T) {
 		}
 		if !slices.Contains(q.Env, "HOME="+q.Dir) || !slices.Contains(q.Env, "CLAUDE_CONFIG_DIR="+filepath.Join(q.Dir, "config")) {
 			t.Errorf("%s's question's environment: %q", program, q.Env)
+		}
+		for _, v := range launchEnv(cfg, l) {
+			if strings.Contains(v, "DISABLE_") && !slices.Contains(q.Env, v) {
+				t.Errorf("%s's question lacks the launch's %s", program, v)
+			}
+		}
+		if !slices.Contains(q.Env, "PATH="+strings.Join(cfg.Path, ":")) {
+			t.Errorf("%s's question lacks the launch's PATH: %q", program, q.Env)
 		}
 		if program != cfg.AgentCLI {
 			if want := []string{"-c", shellQuestion, answer, askApprovalsScript}; !slices.Equal(q.Argv[4:], want) {
@@ -233,4 +242,43 @@ func TestALaunchIsRefusedWhileAProgramARunCanStartHoldsAnApproval(t *testing.T) 
 			})
 		})
 	}
+}
+
+func TestAskApprovalsScriptAnswersInTheProbesOwnLines(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{"'ok " + checkUnapproved + "'", "'" + answerHeldPrefix + "it holds '"} {
+		if !strings.Contains(askApprovalsScript, line) {
+			t.Errorf("a shell's osascript answer never prints %s:\n%s", line, askApprovalsScript)
+		}
+	}
+}
+
+func TestEveryAttendedLaunchAsksTheProgramsAgain(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	pinnedCLI(t, &cfg)
+	synctest.Test(t, func(t *testing.T) {
+		asked := 0
+		l := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+			if n := len(spec.argv); n < 3 || !slices.Equal(spec.argv[n-3:n-1], probeVerb) {
+				p.exit(0)
+				return
+			}
+			asked++
+			_, _ = spec.stdout.Write([]byte(everyCheckPasses(specOf(spec))))
+			p.exit(0)
+		}}
+		b := fakeBackend(t, cfg, l)
+		b.programs = askedPrograms(cfg, b.class)
+		testSuite(t, b)
+		declared(t, b)
+		for _, id := range []string{"run-1", "run-2"} {
+			if _, err := b.Launch(t.Context(), request(id)); err != nil {
+				t.Fatalf("Launch %s: %v", id, err)
+			}
+		}
+		if asked != 2 {
+			t.Fatalf("%d probe launches for two attended launches, want one each", asked)
+		}
+	})
 }

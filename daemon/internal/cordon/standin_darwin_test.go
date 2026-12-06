@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,5 +169,29 @@ func TestCombinedFullAddsTheEffectsToTheSimulatorsTargets(t *testing.T) {
 	}
 	if len(outside.deleted) == 0 || !window.stopped {
 		t.Errorf("the pass deleted %v and stopped its window: %t", outside.deleted, window.stopped)
+	}
+}
+
+func TestRunStandInRefusesBeforeItShowsAWindow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, args := range map[string][]string{
+		"no log":         nil,
+		"a relative log": {"stand-in.log"},
+		"two logs":       {filepath.Join(dir, "a.log"), filepath.Join(dir, "b.log")},
+	} {
+		if code := RunStandIn(args, strings.NewReader("")); code != 2 {
+			t.Errorf("%s: RunStandIn = %d, want the usage status 2", name, code)
+		}
+	}
+	existing := filepath.Join(dir, "existing.log")
+	if err := os.WriteFile(existing, []byte("click\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := RunStandIn([]string{existing}, strings.NewReader("")); code != 1 {
+		t.Errorf("RunStandIn on an existing log = %d, want 1", code)
+	}
+	if body, err := os.ReadFile(existing); err != nil || string(body) != "click\n" { //nolint:gosec // G304: the log this test wrote
+		t.Errorf("the existing log now reads %q, %v", body, err)
 	}
 }

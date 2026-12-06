@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"testing/synctest"
 
@@ -136,6 +137,20 @@ func TestRecoverFinishesEveryInterruptedState(t *testing.T) {
 		name: "nonzero exit",
 		leave: func(t *testing.T, cfg Config, host *fakeHost) func() {
 			finished(t, cfg, host, id, 3)
+			return nil
+		},
+		want: RecoveryFailed,
+	}, {
+		name: "stalled",
+		leave: func(t *testing.T, cfg Config, host *fakeHost) func() {
+			finished(t, cfg, host, id, 0)
+			l := layoutFor(cfg.RunsRoot, id)
+			if err := os.Remove(l.ended); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeEndRecord(l, endRecord{RunID: id, EndedBy: EndedByStalled, ExitCode: -1}); err != nil {
+				t.Fatal(err)
+			}
 			return nil
 		},
 		want: RecoveryFailed,
@@ -394,4 +409,121 @@ func TestRecoveryOutcomeRegistration(t *testing.T) {
 	if RecoveryOutcome("").valid() {
 		t.Fatal("the zero RecoveryOutcome is valid")
 	}
+}
+
+func TestRecoverBlocksALostRunWhoseEndIsUnproven(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	const id = "run-unproven"
+	l := layoutFor(cfg.RunsRoot, id)
+	synctest.Test(t, func(t *testing.T) {
+		host := newFakeHost()
+		finished(t, cfg, host, id, 0)
+		if err := os.Remove(l.ended); err != nil {
+			t.Fatal(err)
+		}
+		host.set(201, true)
+		host.killErr[201] = syscall.EPERM
+		_, err := fakeBackend(t, cfg, &fakeLauncher{host: host}).Recover(t.Context(), RecoverRequest{RunID: id, Export: exportRequest(id)})
+		var blocked *BlockedError
+		if !errors.As(err, &blocked) || blocked.RunID != id || blocked.EndedBy != EndedByLost || !errors.Is(err, ErrRunEndUnproven) {
+			t.Fatalf("Recover = %v, want a lost BlockedError wrapping ErrRunEndUnproven", err)
+		}
+		if exists(t, l.ended) {
+			t.Fatal("recovery recorded an end it could not prove")
+		}
+	})
+}
+
+func TestRecoveryCreatesTheControlDirectoryADeadClaimLeftOut(t *testing.T) {
+	t.Parallel()
+	for _, act := range []string{"Recover", "RequestCancellation"} {
+		t.Run(act, func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig(t)
+			const id = "run-no-ctl"
+			l := layoutFor(cfg.RunsRoot, id)
+			if err := os.MkdirAll(l.dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+				switch act {
+				case "Recover":
+					res, err := b.Recover(t.Context(), RecoverRequest{RunID: id, Export: exportRequest(id)})
+					if err != nil || res.Outcome != RecoveryLost || res.Reason != "no supervisor started it" {
+						t.Fatalf("Recover = %+v, %v; want lost with no supervisor", res, err)
+					}
+					if c, err := readClaim(l, id); err != nil || c.Supervisor != nil {
+						t.Fatalf("readClaim = %+v, %v; want recovery's claim", c, err)
+					}
+				case "RequestCancellation":
+					if err := b.RequestCancellation(t.Context(), id); err != nil {
+						t.Fatalf("RequestCancellation = %v", err)
+					}
+					if !exists(t, l.cancel) {
+						t.Fatal("no cancellation marker")
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestRecoveredExportIsAuthenticatedAndTakesItsBaseFromTheEndRecord(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	const id = "run-exported"
+	l := layoutFor(cfg.RunsRoot, id)
+	synctest.Test(t, func(t *testing.T) {
+		host := newFakeHost()
+		if _, err := finished(t, cfg, host, id, 0).Export(t.Context(), exportRequest(id)); err != nil {
+			t.Fatalf("Export: %v", err)
+		}
+		b := fakeBackend(t, cfg, &fakeLauncher{host: host})
+		res, err := b.Recover(t.Context(), RecoverRequest{RunID: id, Export: exportRequest(id)})
+		if err != nil || res.Export.BaseSHA != request(id).BaseSHA {
+			t.Fatalf("Recover = %+v, %v; want the end record's base %s", res, err, request(id).BaseSHA)
+		}
+		writeIn(t, l.export, export.ManifestFilename, "{}")
+		if _, err := b.Recover(t.Context(), RecoverRequest{RunID: id, Export: exportRequest(id)}); !errors.Is(err, ErrExportUnauthenticated) {
+			t.Fatalf("Recover of a changed export = %v, want ErrExportUnauthenticated", err)
+		}
+	})
+}
+
+func TestStartedIsFalseOnlyForARunWithNoDirectory(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+	if started, err := b.Started(t.Context(), "run-none"); err != nil || started {
+		t.Fatalf("Started(no directory) = %v, %v; want false", started, err)
+	}
+	if err := os.MkdirAll(layoutFor(cfg.RunsRoot, "run-some").dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if started, err := b.Started(t.Context(), "run-some"); err != nil || !started {
+		t.Fatalf("Started(directory) = %v, %v; want true", started, err)
+	}
+	if started, err := b.Started(t.Context(), "../outside"); err == nil || started {
+		t.Fatalf("Started(bad id) = %v, %v; want an error", started, err)
+	}
+}
+
+func TestADetachedBackendRefusesLaterRecoveries(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	const id = "run-detached"
+	synctest.Test(t, func(t *testing.T) {
+		host := newFakeHost()
+		finished(t, cfg, host, id, 0)
+		b := fakeBackend(t, cfg, &fakeLauncher{host: host})
+		b.Detach()
+		if _, err := b.Recover(t.Context(), RecoverRequest{RunID: id, Export: exportRequest(id)}); !errors.Is(err, ErrDetached) {
+			t.Fatalf("Recover after Detach = %v, want ErrDetached", err)
+		}
+		if exists(t, layoutFor(cfg.RunsRoot, id).exportRecord) {
+			t.Fatal("a detached recovery exported")
+		}
+	})
 }

@@ -148,4 +148,122 @@
 // adapter maps onto this API and composes with the daemon's token read
 // (internal/daemoncompose/cordon_gate.go). Nothing admits a cordoned
 // attempt until admission chooses the class (#3472).
+//
+// # Seatbelt and macOS Host Facts
+//
+// Seatbelt matches resolved paths: a rule on /tmp never matches, because
+// the kernel sees /private/tmp (#3463, Method). sandbox-exec applies its
+// rules only once it runs, so a process just started under it isn't yet in
+// the sandbox, and sandbox_check reads a path that doesn't exist as denied,
+// so a proof's tag must exist before anything starts and until the proof
+// ends. cfprefsd writes the global preferences into the account's own home
+// for a launch, whatever HOME the launch has. confstr's
+// DARWIN_USER_TEMP_DIR and DARWIN_USER_CACHE_DIR name the account's
+// per-user temporary and cache directories. macOS charges a LaunchAgent's
+// program to itself, but charges a program started from a terminal to that
+// terminal, and it may know a program inside an app by its bundle's
+// identifier and not by its path.
+//
+// # Probe, Approval, and Host Tool Facts
+//
+// macOS reports a host's memory pressure level in the sysctl
+// kern.memorystatus_vm_pressure_level, and a launch under the rule file
+// reads the same level as a process outside it
+// (docs/spikes/cordoned-shared-host.md, item 9).
+//
+// Homebrew moves the /opt/homebrew/opt/rustup/bin link on every rustup
+// upgrade, so a resolved PATH entry would change with each upgrade.
+//
+// launchctl print exits nonzero for a label nothing loaded. xcrun exits
+// nonzero when no Xcode is installed for it to find, so simctl can't run on
+// such a host.
+//
+// sandbox_check answers every missing path as denied, unconfined too, so it
+// can't stand in for an attempt to read a path. The bootstrap server's
+// refusals, from <servers/bootstrap.h>, are 1100 (BOOTSTRAP_NOT_PRIVILEGED)
+// for a lookup the sandbox denies and 1102 (BOOTSTRAP_UNKNOWN_SERVICE) for a
+// name nothing registered. cfprefsd makes a preference write outside the
+// writing process, and obtaining an authorization right from authd can put a
+// prompt on the owner's screen; neither has a safe live target.
+//
+// macOS charges a process started with responsibility disclaimed to its own
+// program, so an approval the owner gave the agent CLI or a shell reaches
+// every run that starts it. It charges a disclaimed shell's child to the
+// shell only when the child is Apple's, such as osascript, and a shell that
+// execs its last command becomes that program, charged to itself. The agent
+// CLI passes its identity to every child. These were read from which process
+// macOS charges, not measured (devlog/2026-12-03-1055-program-approvals.md).
+// CGPreflightScreenCaptureAccess and AXIsProcessTrusted answer for the
+// process macOS charges and put no prompt up. The agent CLI with no
+// credential ends at "Not logged in" after its SessionStart hook has run.
+//
+// System Events can put an Automation prompt on the screen, and asking it a
+// question that touches no app raises the prompt and waits for its answer.
+// While a window of an app with no Dock icon had the keyboard, System Events
+// named another app as in front. System Events may press an element instead
+// of clicking the point. osascript reports a refusal with one of the codes
+// -1743 (no consent to automate), -25211 (no accessibility), 1002 (no
+// accessibility for keystrokes), and -10004 (no privilege). AppleScript reads
+// a string of lowercase letters the way Go's %q quotes it. An app handles a
+// click posted straight to it by whether it is active. A session that
+// doesn't hold the console, or whose screen is locked, has no front window to
+// read.
+//
+// Go doesn't die of SIGPIPE on a write to a pipe other than stdout or stderr
+// whose readers are dead; the write fails with EPIPE. os.Pipe sets
+// close-on-exec on both ends, so only the process that gets an end in
+// exec.Cmd's ExtraFiles inherits it. A macOS pipe buffers at least 16 KiB,
+// so writing a setup token, at most ward.MaxSetupTokenBytes (4096), before
+// its reader starts can't block.
+//
+// # Rule File, Process Table, and Simulator Facts
+//
+// Seatbelt's reader takes backslash escapes in a string literal. Seatbelt
+// passes a process's rules to every child, and a process can't shed them; a
+// setuid program changes a process's uid but not its rules. macOS charges a
+// screen-recording or accessibility approval to a program by its path.
+// System Events asks for its approval per app and acts with its own.
+//
+// From darwin's <sys/proc.h>: SIDL (1) is a process fork is still
+// creating, SZOMB (5) a zombie, and the P_WEXIT flag (0x2000) a process
+// working on its exit. sandbox_check's answer for a process in any of
+// these can't be trusted, and a zombie reads as denied every path.
+// kern.proc.pid answers a pid it doesn't know with an empty entry or EIO,
+// depending on the release; KERN_PROCARGS2 answers EINVAL for a process
+// that is exiting or gone. The kernel cuts a process's name to 16 bytes.
+//
+// A Simulator device's first process is launchd_sim, whose arguments name
+// its bootstrap file under the device's data directory, whatever set the
+// device is in. CoreSimulator also runs per-device helpers outside that
+// tree, which name no device, and CoreSimulatorService and
+// SimulatorTrampoline, which outlive every device. simctl takes words that
+// name many devices ("all", "booted", "unavailable") where it takes an
+// identifier. xcrun caches its lookup in a file the account can write,
+// which --no-cache skips, and an inherited DEVELOPER_DIR selects another
+// Xcode than the one xcode-select names.
+//
+// # Conformance Suite and Stand-In Facts
+//
+// macOS drops input posted without the approval and reports none of it, so
+// the exit status of the tools that capture and post input shows nothing of
+// what they did (docs/spikes/cordoned-shared-host.md, item 5). A capture
+// is in the display's color space, so a wide-gamut display reads a solid
+// color a little off its sRGB value.
+//
+// AppKit runs only on the process's main thread, and Go runs package init
+// functions on that thread, so locking init's goroutine to its thread keeps
+// the main goroutine there.
+//
+// The Claude CLI reads administrator-managed settings from
+// /Library/Application Support/ClaudeCode/managed-settings.json, and they
+// outrank a launch's own --settings. It writes ~/.claude.json atomically,
+// through a temporary named .claude.json.tmp.* that lives only until it is
+// renamed. Its exit doesn't end the children it started (#3463).
+//
+// launchd keeps com.apple.SecurityServer (securityd) registered on every
+// host, and TLS trust evaluation needs it (#3599). Any process on the
+// account can read another of its processes' environment and arguments.
+// sun_path in macOS's sockaddr_un is 104 bytes, the path and its NUL.
+// launchd's default ThrottleInterval is ten seconds, and a bootstrap or
+// kickstart may only schedule the job before it returns.
 package cordon

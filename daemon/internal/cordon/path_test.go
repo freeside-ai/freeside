@@ -1,6 +1,8 @@
 package cordon
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -28,5 +30,21 @@ func TestLaunchPathIsTheCLIThenTheManagersThenTheSystem(t *testing.T) {
 		if got := LaunchPath(tc.cli, "/Users/run"); !slices.Equal(got, tc.want) {
 			t.Errorf("LaunchPath(%q) = %q, want %q", tc.cli, got, tc.want)
 		}
+	}
+}
+
+func TestLaunchPathResolvesNoEntry(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	moved := t.TempDir()
+	cargo := filepath.Join(home, ".cargo", "bin")
+	if err := os.MkdirAll(filepath.Dir(cargo), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, cargo); err != nil {
+		t.Fatal(err)
+	}
+	if got := LaunchPath("/opt/claude/bin", home); !slices.Contains(got, cargo) || slices.Contains(got, moved) {
+		t.Fatalf("LaunchPath = %q, want %s as written, not resolved to %s", got, cargo, moved)
 	}
 }

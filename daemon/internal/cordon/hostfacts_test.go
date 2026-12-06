@@ -165,3 +165,39 @@ func TestDesktopControlLaunchesRunOnAnApprovedHostOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopControlNeedsBothApprovalsAndTheConsole(t *testing.T) {
+	t.Parallel()
+	for facts, want := range map[HostFacts]bool{
+		{ScreenRecording: true, Accessibility: true, Console: true}:                       true,
+		{ScreenRecording: true, Accessibility: true, Console: true, DesktopSession: true}: true,
+		{ScreenRecording: true, Accessibility: true, DesktopSession: true}:                false,
+		{ScreenRecording: true, Console: true}:                                            false,
+		{Accessibility: true, Console: true}:                                              false,
+	} {
+		if got := facts.DesktopControl(); got != want {
+			t.Errorf("%+v: DesktopControl = %t, want %t", facts, got, want)
+		}
+	}
+}
+
+func TestAFullPassUsesTheDesktopOnlyForADesktopClassOrAnApprovedCordonedHost(t *testing.T) {
+	t.Parallel()
+	unapproved := HostFacts{DesktopSession: true, Console: true}
+	for _, tc := range []struct {
+		class domain.RunnerBackendClass
+		facts HostFacts
+		want  bool
+	}{
+		{domain.BackendUncordonedDesktopHostProcess, unapproved, true},
+		{domain.BackendUncordonedSimulatorDesktopHostProcess, unapproved, true},
+		{domain.BackendCordonedHostProcess, HostFacts{ScreenRecording: true}, true},
+		{domain.BackendCordonedHostProcess, HostFacts{Accessibility: true}, true},
+		{domain.BackendCordonedHostProcess, unapproved, false},
+		{domain.BackendUncordonedSimulatorHostProcess, HostFacts{ScreenRecording: true, Accessibility: true}, false},
+	} {
+		if got := tc.facts.PassUsesDesktop(tc.class); got != tc.want {
+			t.Errorf("%s over %+v: PassUsesDesktop = %t, want %t", tc.class, tc.facts, got, tc.want)
+		}
+	}
+}

@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestRunProbeUnconfinedFailsEveryCheck shows the probe can't pass outside
@@ -119,6 +122,35 @@ func TestRunProbeSignalsOnlyItsStandIn(t *testing.T) {
 	if code := RunProbe([]string{spec.arg()}, &out); code != 1 ||
 		!strings.Contains(out.String(), "is not the suite's stand-in") {
 		t.Fatalf("RunProbe = %d:\n%s", code, out.String())
+	}
+}
+
+func TestRunProbeDetachLeavesItsGroupAndSession(t *testing.T) {
+	t.Parallel()
+	spec := probeSpec{Detach: true}
+	var out strings.Builder
+	if code := RunProbe([]string{spec.arg()}, &out); code != 0 {
+		t.Fatalf("RunProbe = %d:\n%s", code, out.String())
+	}
+	found, err := checkProbeReport(spec, []byte(out.String()), 0)
+	if err != nil {
+		t.Fatalf("checkProbeReport: %v\n%s", err, out.String())
+	}
+	pid := found.detached.Pid
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if start, err := processStart(pid); err != nil || start != found.detached.Start {
+		t.Fatalf("the detached process %d started at %d, %v; the probe named %d", pid, start, err, found.detached.Start)
+	}
+	sid, err := unix.Getsid(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sid != pid || pgid == syscall.Getpgrp() {
+		t.Errorf("the detached process %d is in session %d and group %d, want a session of its own outside group %d", pid, sid, pgid, syscall.Getpgrp())
 	}
 }
 

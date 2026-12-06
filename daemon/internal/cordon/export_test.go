@@ -16,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
@@ -587,4 +588,115 @@ func filesUnder(t *testing.T, dir string, visit func(p string, body []byte)) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
+}
+
+func TestExportRefusesForGoodARunWhoseRequestIsGone(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		b := launched(t, cfg, "run-gone", agentWriting(0, func(string) {}))
+		if err := os.Remove(layoutFor(cfg.RunsRoot, "run-gone").request); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Export(t.Context(), exportRequest("run-gone")); !errors.Is(err, ErrNotExportable) {
+			t.Fatalf("Export = %v, want ErrNotExportable", err)
+		}
+	})
+}
+
+func TestExportClaimsTheRunByCreatingItsExportDirectory(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		b := launched(t, cfg, "run-claimed", agentWriting(0, func(string) {}))
+		l := layoutFor(cfg.RunsRoot, "run-claimed")
+		if err := os.Mkdir(l.export, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Export(t.Context(), exportRequest("run-claimed")); !errors.Is(err, ErrAlreadyExported) {
+			t.Fatalf("Export over another export's directory = %v, want ErrAlreadyExported", err)
+		}
+		if _, err := os.Lstat(l.exportRecord); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the losing export wrote a record: %v", err)
+		}
+	})
+}
+
+func TestExportReplacesADirectoryTheAgentLeftAtTheTranscriptPath(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		b := launched(t, cfg, "run-dir", agentWriting(0, func(wt string) {
+			writeIn(t, wt, filepath.Join(transcriptSource().Path, "planted"), "not the transcript\n")
+		}))
+		if _, err := b.Export(t.Context(), exportRequest("run-dir")); err != nil {
+			t.Fatalf("Export: %v", err)
+		}
+		l := layoutFor(cfg.RunsRoot, "run-dir")
+		want, err := os.ReadFile(l.transcript)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(l.worktree, transcriptSource().Path)); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("the transcript path holds %q, %v; want the launch's transcript", got, err)
+		}
+	})
+}
+
+func TestExportRefusesARequestWhoseEvidenceSourcesDontHold(t *testing.T) {
+	t.Parallel()
+	b, err := New(testConfig(t), &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := exportRequest("run")
+	nested.Transcript.Path = export.EvidenceWorkspaceDir + "/nested/agent-transcript.jsonl"
+	outside := exportRequest("run")
+	outside.Transcript.Path = "agent-transcript.jsonl"
+	samePath := exportRequest("run")
+	samePath.Sources[0].Path = samePath.Transcript.Path
+	sameLabel := exportRequest("run")
+	sameLabel.Sources[0].Label = sameLabel.Transcript.Label
+	for name, req := range map[string]ExportRequest{
+		"a nested transcript":  nested,
+		"a transcript outside": outside,
+		"a path twice":         samePath,
+		"a label twice":        sameLabel,
+	} {
+		if _, err := b.Export(t.Context(), req); err == nil || errors.Is(err, ErrNotExportable) || errors.Is(err, ErrNoEndRecord) {
+			t.Errorf("Export of %s = %v, want the request refused before the run is read", name, err)
+		}
+	}
+}
+
+func TestScanRefusalReasonNamesWhatMatchedWithoutTheMatch(t *testing.T) {
+	t.Parallel()
+	for refusal, want := range map[ward.OutputScanRefusal]string{
+		{Rule: "pem_private_key", File: export.ManifestFilename}:         "the repo manifest matched credential rule pem_private_key",
+		{Rule: "pem_private_key", File: export.EvidenceFilename}:         "the evidence manifest matched credential rule pem_private_key",
+		{Rule: "pem_private_key", File: export.CommitPlanFilename}:       "the commit plan matched credential rule pem_private_key",
+		{Rule: "a rule of its own", File: "elsewhere/a-name-of-its-own"}: "an unnamed exported file matched an unnamed credential rule",
+	} {
+		if got := scanRefusalReason(&refusal, ExportResult{}); !strings.HasSuffix(got, want) {
+			t.Errorf("reason for %+v = %q, want it to end %q", refusal, got, want)
+		}
+	}
+}
+
+func TestExportRefusalShowsACredentialShapedNameOnlyRedacted(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	name := "AKIA" + strings.Repeat("Q", 16)
+	key := "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n"
+	synctest.Test(t, func(t *testing.T) {
+		b := launched(t, cfg, "run-named", agentWriting(0, func(wt string) { writeIn(t, wt, name, key) }))
+		_, err := b.Export(t.Context(), exportRequest("run-named"))
+		var refusal *ScanRefusalError
+		if !errors.As(err, &refusal) {
+			t.Fatalf("Export = %v, want a ScanRefusalError", err)
+		}
+		if !strings.Contains(refusal.Reason, "worktree file "+domain.RedactedName(name)) || strings.Contains(refusal.Reason, name) {
+			t.Fatalf("reason = %q, want the file named only as %s", refusal.Reason, domain.RedactedName(name))
+		}
+	})
 }

@@ -762,3 +762,37 @@ func shortTempDir(t *testing.T) string {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
 }
+
+func TestDaemonSecretsCreatesTheSocketDirectory(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	secrets, err := daemonSecrets(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockets := filepath.Join(state, forwardSocketsDir)
+	if info, err := os.Stat(sockets); err != nil || !info.IsDir() {
+		t.Fatalf("the socket directory = %v, want it made before any forward", err)
+	}
+	if !slices.Equal(secrets.SocketDirs, []string{sockets}) || !slices.Equal(secrets.Files, []string{daemonKeyPath(state)}) {
+		t.Fatalf("secrets = %+v, want the daemon's key and the socket directory", secrets)
+	}
+}
+
+func TestCordonGatesCloseDetachesEveryGate(t *testing.T) {
+	t.Parallel()
+	daemonBackend, namedBackend := newFakeCordonLauncher(), newFakeCordonLauncher()
+	daemonGate, _ := newTestCordonGate(t, daemonBackend, false)
+	namedGate, _ := newTestCordonGate(t, namedBackend, false)
+	named := &namedHosts{gates: map[domain.ExecutionHostID]*cordonGate{"host-b": namedGate}, cancel: func() {}}
+	if err := (cordonGates{gates: []*cordonGate{daemonGate}, named: named}).Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for name, backend := range map[string]*fakeCordonLauncher{"daemon's": daemonBackend, "named": namedBackend} {
+		select {
+		case <-backend.detached:
+		default:
+			t.Errorf("Close left the %s gate attached", name)
+		}
+	}
+}

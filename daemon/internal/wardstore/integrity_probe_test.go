@@ -694,6 +694,11 @@ func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 			hook:     func() (ward.AntigravitySignIn, error) { return "", cause },
 			wantSkip: wardstore.IntegritySkipObservationFailed, wantErr: cause,
 		},
+		{
+			name:     "zero answer",
+			hook:     func() (ward.AntigravitySignIn, error) { return "", nil },
+			wantSkip: wardstore.IntegritySkipObservationFailed,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -752,4 +757,111 @@ func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 			t.Errorf("results = %+v, want a mutation_lease_live skip", results)
 		}
 	})
+}
+
+func integrityProbeAppendSignIn(r *probeRig, identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID, at time.Time) error {
+	ctx := context.Background()
+	return r.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		current, err := tx.CurrentEnrollmentGeneration(ctx, enrollment)
+		if err != nil {
+			return err
+		}
+		holder := domain.InvocationID("re-sign-in-" + string(identity))
+		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity, holder, &domain.LeaseGenerationBinding{
+			EnrollmentID: enrollment, AuthStoreVolume: current.AuthStoreVolume, Generation: current.Ordinal,
+		}, at, at.Add(time.Minute))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
+			EnrollmentID: enrollment, AuthStoreVolume: current.AuthStoreVolume, LeaseFence: lease.Fence,
+			AccountBinding: current.AccountBinding, RecordedAt: at,
+		}, at); err != nil {
+			return err
+		}
+		return tx.ReleaseAuthStoreMutationLease(ctx, identity, holder, lease.Fence, at)
+	})
+}
+
+func TestIntegrityProbeDiscardsASignInAnswerNoLongerUnderItsHold(t *testing.T) {
+	const (
+		identity = domain.AuthIdentityID("agy-main")
+		volume   = "agy-main-home"
+	)
+	for name, tc := range map[string]struct {
+		during func(*probeRig, domain.ClientEnrollmentID)
+		want   wardstore.IntegritySkipReason
+	}{
+		"hold ended": {
+			during: func(r *probeRig, _ domain.ClientEnrollmentID) {
+				r.clock = r.clock.Add(wardstore.DefaultIntegrityProbeHold)
+			},
+			want: wardstore.IntegritySkipReadHoldEnded,
+		},
+		"generation changed": {
+			during: func(r *probeRig, id domain.ClientEnrollmentID) {
+				if err := integrityProbeAppendSignIn(r, identity, id, r.clock.Add(2*wardstore.DefaultIntegrityProbeHold)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: wardstore.IntegritySkipGenerationChanged,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newProbeRig(t)
+			id := r.enrollAntigravity(identity, volume)
+			probe := r.probe()
+			probe.CheckAntigravitySignIn = func(context.Context, string) (ward.AntigravitySignIn, error) {
+				tc.during(r, id)
+				return ward.AntigravitySignedOut, nil
+			}
+			results, err := probe.Run(context.Background())
+			if err != nil || len(results) != 1 {
+				t.Fatalf("pass = %+v, %v", results, err)
+			}
+			if got := results[0]; got.Skipped != tc.want || got.SignInChecked || got.SignedOut {
+				t.Errorf("result = %+v, want a %s skip with no answer", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIntegrityProbeReleasesItsHoldWhenTheCallerCancels(t *testing.T) {
+	r := newProbeRig(t)
+	r.enrollClaude("claude-main", probeDigest("token bytes"))
+	ctx, cancel := context.WithCancel(context.Background())
+	r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
+		cancel()
+		return ward.SetupTokenIntegrity{TokenDigest: probeDigest("token bytes")}, nil
+	}
+	if _, err := r.probe().Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("pass = %v", err)
+	}
+	if _, err := r.adapters.Leaser.Acquire(
+		context.Background(), "claude-main", "mutator", r.clock, r.clock.Add(time.Minute),
+	); err != nil {
+		t.Errorf("a cancelled pass kept its hold: %v", err)
+	}
+}
+
+func TestIntegrityProbePassesOnOneIdentityEachTakeTheirOwnHold(t *testing.T) {
+	r := newProbeRig(t)
+	tokenHash := probeDigest("token bytes")
+	id := r.enrollClaude("claude-main", tokenHash)
+	intact := func() (ward.SetupTokenIntegrity, error) {
+		return ward.SetupTokenIntegrity{TokenDigest: tokenHash}, nil
+	}
+	nested := false
+	r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
+		if !nested {
+			nested = true
+			if result := r.run()[id]; result.Skipped != "" || !result.CorruptionChecked {
+				t.Errorf("a pass beside another = %+v, want it checked", result)
+			}
+		}
+		return intact()
+	}
+	if result := r.run()[id]; result.Skipped != "" || !result.CorruptionChecked {
+		t.Errorf("a pass whose neighbour finished first = %+v, want it checked", result)
+	}
 }

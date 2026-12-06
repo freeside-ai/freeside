@@ -295,3 +295,34 @@ func TestCoverageIsTheCordonedClasssAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalChecksAskAboutTheLauncherOnlyWhereItsApprovalsAreKept(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	l := layoutFor(cfg.RunsRoot, "probe-run")
+	probe := filepath.Join(l.runRoot, probeExecutable)
+	plain, err := New(cfg, &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unkept probeSpec
+	plain.addApprovalChecks(&unkept, l)
+	if unkept.Unapproved || unkept.Program != nil || len(unkept.AllowedCommands) != 0 {
+		t.Errorf("a backend that keeps no approvals asked %+v", unkept)
+	}
+	b := approvedBackend(t, cfg, &fakeSeeder{}, approvedHost)
+	allowed := probeCommand{Name: "already allowed", Argv: []string{"/usr/bin/true"}}
+	kept := probeSpec{AllowedCommands: []probeCommand{allowed}}
+	b.addApprovalChecks(&kept, l)
+	if !kept.Unapproved {
+		t.Error("the probe isn't asked whether it holds an approval")
+	}
+	if kept.Program == nil || kept.Program.Path != b.launcher || filepath.Dir(kept.Program.Link) != l.runRoot {
+		t.Errorf("the probe tries to start and link %+v, want the launcher %s linked inside %s", kept.Program, b.launcher, l.runRoot)
+	}
+	unapproved := slices.Concat([]string{probe, "cordon", "disclaim", probe}, probeVerb, []string{probeSpec{Unapproved: true}.arg()})
+	got := kept.AllowedCommands
+	if len(got) != 2 || got[0].Name != allowed.Name || got[1].Name != checkUnapproved || !slices.Equal(got[1].Argv, unapproved) {
+		t.Errorf("allowed commands = %+v, want %q then %q started disclaimed as %q", got, allowed.Name, checkUnapproved, unapproved)
+	}
+}

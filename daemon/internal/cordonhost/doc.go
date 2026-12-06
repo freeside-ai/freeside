@@ -151,6 +151,29 @@
 // change, or from a socket a run could reach. While any work runs, the
 // launcher holds a power assertion that keeps the host from idle sleep.
 //
+// # OpenSSH and macOS Facts
+//
+// The forward and the key tools lean on how OpenSSH behaves. ssh finds ~
+// from the account's passwd entry, not HOME, so only -F none, which reads
+// no user or system configuration file, and explicit known-hosts and
+// identity files keep the account's ~/.ssh out. ssh splits an -o value on
+// whitespace unless it is quoted, expands % and $ in these file paths, and
+// reads a colon in an -L argument as its separator. ClearAllForwardings
+// clears -L forwards too. ssh binds an -L local socket only once it has
+// authenticated the host, and ExitOnForwardFailure makes it exit when it
+// can't bind; StreamLocalBindUnlink replaces a socket an earlier ssh left,
+// and StreamLocalBindMask=0177 makes the socket 0600. ServerAliveInterval
+// and ServerAliveCountMax end a session whose host stopped answering.
+// HostKeyAlias makes ssh look a host's key up under the alias, whatever
+// address it dials. ssh-keyscan's answer is unauthenticated, so pinning it
+// is trust on first use. OpenSSH prints a key's fingerprint as "SHA256:"
+// and the unpadded base64 of the SHA-256 of the key's blob, and an ed25519
+// key's blob is a uint32 length and the type name, then a uint32 length
+// and the 32-byte key. On macOS a Unix socket's path must fit sun_path, 104
+// bytes with its terminating NUL. Keeping a Mac from idle sleep takes an
+// IOKit power assertion, which needs cgo, and a host that sleeps mid-run
+// stalls the run.
+//
 // Tier A: the launcher carries a launch's token and reports the end the
 // daemon's gate trusts, and the client admits the export the importer
 // reads, and the report that clears a lost host. The forward holds the

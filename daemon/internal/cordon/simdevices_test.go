@@ -330,3 +330,25 @@ func TestSimulatorLaunchGivesItsAgentTheRunsPrefix(t *testing.T) {
 		}
 	})
 }
+
+func TestSimctlEnvIsHomeAndPathAlone(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	want := []string{"HOME=" + cfg.Home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
+	if got := simctlEnv(cfg); !slices.Equal(got, want) {
+		t.Fatalf("simctlEnv = %q, want %q and no DEVELOPER_DIR", got, want)
+	}
+}
+
+func TestBoundedOutputKeepsNoMoreThanItsBound(t *testing.T) {
+	t.Parallel()
+	var out boundedOutput
+	for _, size := range []int{maxSimctlOutput - 1, 2, 1} {
+		if n, err := out.Write(make([]byte, size)); n != size || err != nil {
+			t.Fatalf("Write(%d bytes) = %d, %v; want every byte taken", size, n, err)
+		}
+	}
+	if !out.over || out.buf.Len() != maxSimctlOutput-1 {
+		t.Fatalf("over %v with %d bytes kept, want over with the %d before the bound was passed", out.over, out.buf.Len(), maxSimctlOutput-1)
+	}
+}

@@ -2,6 +2,8 @@ package cordon
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -110,5 +112,33 @@ func TestWithdrawalSupersedesAPassInFlight(t *testing.T) {
 	}
 	if published, _ := b.concludeConformanceProof(inFlight, true, nil); published || declares(b) {
 		t.Fatal("a pass that began before the withdrawal published over it")
+	}
+}
+
+func TestBinaryReplacedLeavesAnUnreadableExecutableToWhatRunsIt(t *testing.T) {
+	t.Parallel()
+	b, err := New(testConfig(t), &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	unreadable := filepath.Join(dir, "unreadable")
+	if err := os.Mkdir(unreadable, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other")
+	if err := os.WriteFile(other, []byte("another build"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for path, replaced := range map[string]bool{
+		b.daemonPath:                 false,
+		unreadable:                   false,
+		other:                        true,
+		filepath.Join(dir, "absent"): true,
+	} {
+		b.daemonPath = path
+		if err := b.binaryReplaced(); errors.Is(err, ErrBinaryReplaced) != replaced || !replaced && err != nil {
+			t.Errorf("binaryReplaced over %s = %v, want replaced %t", filepath.Base(path), err, replaced)
+		}
 	}
 }

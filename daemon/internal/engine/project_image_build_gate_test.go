@@ -93,6 +93,57 @@ func TestProjectImageBuildGateHoldsUpToItsLimit(t *testing.T) {
 	})
 }
 
+func TestProjectImageBuildGateTreatsALimitBelowOneAsOne(t *testing.T) {
+	t.Parallel()
+	for _, limit := range []int{0, -1} {
+		var gate projectImageBuildGate
+		if !gate.tryAcquire(limit) {
+			t.Fatalf("limit %d: an open gate refused a try", limit)
+		}
+		if gate.tryAcquire(limit) {
+			t.Fatalf("limit %d: a second try took a slot", limit)
+		}
+		gate.release()
+		if !gate.tryAcquireAll(limit) {
+			t.Fatalf("limit %d: an open gate refused an exclusive hold", limit)
+		}
+		gate.releaseAll(limit)
+		if !gate.tryAcquire(limit) {
+			t.Fatalf("limit %d: the gate stayed held after releaseAll", limit)
+		}
+	}
+}
+
+func TestProjectImageBuildGatePassesOnASlotHandedOverAsTheWaiterGivesUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		gaveUp := 0
+		for range 64 {
+			var gate projectImageBuildGate
+			if !gate.tryAcquire(1) {
+				t.Fatal("an open gate refused a try")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- gate.acquire(ctx, 1) }()
+			synctest.Wait()
+			cancel()
+			gate.release()
+			if err := <-done; err == nil {
+				gate.release()
+				continue
+			}
+			gaveUp++
+			if !gate.tryAcquire(1) {
+				t.Fatal("a slot handed to a waiter that gave up stayed held")
+			}
+		}
+		if gaveUp == 0 {
+			t.Fatal("no waiter gave up as its slot was handed over")
+		}
+	})
+}
+
 // TestProjectImageBuildGateExclusiveHold: tryAcquireAll succeeds only when no
 // slot is held and nobody waits, excludes both tryAcquire and acquire while
 // held, releaseAll wakes waiting acquirers in FIFO order up to the limit, and

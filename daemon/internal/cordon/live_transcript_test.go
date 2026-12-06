@@ -84,6 +84,18 @@ func TestReadLiveTranscriptBeforeTheWriterStarts(t *testing.T) {
 	})
 }
 
+func TestReadLiveTranscriptReadsAnEndedWritersTranscriptTheSame(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		b := launched(t, cfg, "run-ended", agentWriting(0, func(string) {}))
+		got, err := b.ReadLiveTranscript(t.Context(), "run-ended", 0, 1<<20)
+		if want := "{\"type\":\"result\"}\n"; err != nil || string(got) != want {
+			t.Fatalf("ReadLiveTranscript of an ended writer = %q, %v; want %q", got, err, want)
+		}
+	})
+}
+
 // TestReadLiveTranscriptRefusesAnythingButAWritersTranscript shows the
 // read refuses a check's run, and a symlink, a directory, or a FIFO in
 // place of the transcript, without blocking on the FIFO.

@@ -18,4 +18,17 @@
 // order of cleanup on a failed start stays in run(): it stops signal
 // handling first and then calls AbortStart, and it alone closes the store
 // and lock on a start that fails before the shell exists.
+//
+// Facts about macOS and Tailscale the listener checks rely on: tailscaled
+// serves its local API at /var/run/tailscaled.socket when it runs as a root
+// system daemon (Homebrew's and Tailscale's open-source tailscaled, after
+// `tailscaled install-system-daemon`); the Tailscale app serves no socket
+// there. The app's bundle (App Store or standalone) holds its CLI, and
+// Tailscale's own installer links a CLI into /usr/local/bin; root installs
+// both. Homebrew's /opt/homebrew/bin is writable by the owner's account. The
+// kernel's peer credentials on a Unix socket name whoever created the
+// listening socket, and launchd creates a user agent's listening socket as
+// root and gives the file to the agent's account. macOS's /var/run is
+// root-owned and writable only by root and group daemon. Darwin's
+// local-socket credential ABI reports XUCRED_VERSION 0.
 package daemonshell

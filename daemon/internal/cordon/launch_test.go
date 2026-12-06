@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -966,6 +967,108 @@ func TestLaunchSeedsFromTheRequestsSeeder(t *testing.T) {
 		}
 		if own.calls != 0 || brought.calls != 1 {
 			t.Fatalf("the backend's seeder ran %d times and the request's %d, want 0 and 1", own.calls, brought.calls)
+		}
+	})
+}
+
+type launchGitSeeder struct{ git func(dir string) error }
+
+func (s launchGitSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	return s.git(dir)
+}
+
+func TestSeedGivesTheWorktreeItsEvidenceDirectoryAndExcludesItsReservedPaths(t *testing.T) {
+	t.Parallel()
+	reserved := fmt.Sprintf("\n/%s/\n/%s\n", export.EvidenceWorkspaceDir, export.CommitPlanFilename)
+	for name, tc := range map[string]struct {
+		git     func(dir string) error
+		exclude string
+		want    string
+	}{
+		"an exclude file keeps what it held": {
+			git: func(dir string) error {
+				if err := os.MkdirAll(filepath.Join(dir, ".git", "info"), 0o700); err != nil {
+					return err
+				}
+				return os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("/kept\n"), 0o600)
+			},
+			exclude: filepath.Join(".git", "info", "exclude"),
+			want:    "/kept\n" + reserved,
+		},
+		"a .git directory without info gets one": {
+			git:     func(dir string) error { return os.Mkdir(filepath.Join(dir, ".git"), 0o700) },
+			exclude: filepath.Join(".git", "info", "exclude"),
+			want:    reserved,
+		},
+		"a .git file is left alone": {
+			git: func(dir string) error {
+				return os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: elsewhere\n"), 0o600)
+			},
+			exclude: ".git",
+			want:    "gitdir: elsewhere\n",
+		},
+		"a tree with no .git gets no exclude": {
+			git: func(string) error { return nil },
+		},
+	} {
+		cfg := testConfig(t)
+		b, err := New(cfg, launchGitSeeder{git: tc.git})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := layoutFor(cfg.RunsRoot, "run-seed")
+		if err := os.MkdirAll(l.runRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.seed(t.Context(), nil, "o/r", "main", "base", l); err != nil {
+			t.Fatalf("%s: seed: %v", name, err)
+		}
+		if info, err := os.Stat(filepath.Join(l.worktree, export.EvidenceWorkspaceDir)); err != nil || !info.IsDir() {
+			t.Errorf("%s: no evidence directory: %v", name, err)
+		}
+		if tc.exclude == "" {
+			if _, err := os.Lstat(filepath.Join(l.worktree, ".git")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: seed made a .git: %v", name, err)
+			}
+			continue
+		}
+		if got, err := os.ReadFile(filepath.Join(l.worktree, tc.exclude)); err != nil || string(got) != tc.want {
+			t.Errorf("%s: %s = %q, %v; want %q", name, tc.exclude, got, err, tc.want)
+		}
+	}
+}
+
+type launchFailingWriter struct{ writes int }
+
+func (w *launchFailingWriter) Write([]byte) (int, error) {
+	w.writes++
+	return 0, fmt.Errorf("write %d failed", w.writes)
+}
+
+func TestActivityKeepsAcceptingOutputAfterAWriteError(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := newActivity()
+		stream := a.to(&launchFailingWriter{})
+		started := a.last()
+		for range 2 {
+			time.Sleep(time.Second)
+			if n, err := stream.Write([]byte("output")); n != len("output") || err != nil {
+				t.Fatalf("Write after a failure = %d, %v; want the whole write accepted", n, err)
+			}
+		}
+		if err := a.err(); err == nil || err.Error() != "write 1 failed" {
+			t.Fatalf("err = %v, want the first write's error", err)
+		}
+		if moved := a.last().Sub(started); moved != 2*time.Second {
+			t.Fatalf("the heartbeat moved %s, want 2s", moved)
+		}
+		time.Sleep(time.Second)
+		if _, err := stream.Write(nil); err != nil || a.last().Sub(started) != 2*time.Second {
+			t.Fatalf("an empty write moved the heartbeat to %s, %v", a.last().Sub(started), err)
 		}
 	})
 }

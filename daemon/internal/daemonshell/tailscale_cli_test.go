@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,5 +132,61 @@ func TestRootOnlyWritableMode(t *testing.T) {
 				t.Fatalf("rootOnlyWritableMode(%d, %v) = %v; want ok=%v", tt.uid, tt.mode, err, tt.ok)
 			}
 		})
+	}
+}
+
+func TestTailscaleCLIPathsAreOnlyTheRootInstalledAppAndInstallerLink(t *testing.T) {
+	t.Parallel()
+	want := []string{"/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale"}
+	if !slices.Equal(tailscaleCLIPaths, want) {
+		t.Fatalf("tailscaleCLIPaths = %q; want %q", tailscaleCLIPaths, want)
+	}
+}
+
+func TestChooseTailscaleCLIReturnsTheResolvedFileNotTheLink(t *testing.T) {
+	t.Parallel()
+	entries, err := os.ReadDir("/usr/bin")
+	if err != nil {
+		t.Skipf("no /usr/bin: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink == 0 {
+			continue
+		}
+		link := filepath.Join("/usr/bin", entry.Name())
+		resolved, err := filepath.EvalSymlinks(link)
+		if err != nil || resolved == link {
+			continue
+		}
+		got, err := chooseTailscaleCLI([]string{link})
+		if err != nil {
+			continue
+		}
+		if got != resolved {
+			t.Fatalf("chooseTailscaleCLI(%q) = %q; want the resolved file %q", link, got, resolved)
+		}
+		return
+	}
+	t.Skip("no root-owned link to a root-owned executable in /usr/bin")
+}
+
+func TestChooseTailscaleCLIRefusesANonRegularOrNonExecutableFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	notExecutable := filepath.Join(dir, "not-executable")
+	if err := os.WriteFile(notExecutable, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(dir, "directory")
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for candidate, refusal := range map[string]string{
+		notExecutable: "is not executable",
+		directory:     "is not a regular file",
+	} {
+		if _, err := chooseTailscaleCLI([]string{candidate}); err == nil || !strings.Contains(err.Error(), refusal) {
+			t.Errorf("chooseTailscaleCLI(%q) = %v; want a refusal containing %q", candidate, err, refusal)
+		}
 	}
 }
