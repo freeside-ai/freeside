@@ -10,6 +10,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestInvocationStallNoticeLifecycle(t *testing.T) {
@@ -83,5 +84,15 @@ func TestInvocationStallNoticeLifecycle(t *testing.T) {
 	}
 	if ids := openIDs(); len(ids) != 0 {
 		t.Fatalf("open notices after the startup sweep = %v", ids)
+	}
+}
+
+func TestStallIntervalNamesWardsDefaultForAZeroFlag(t *testing.T) {
+	t.Parallel()
+	if got := StallInterval(0); got != ward.DefaultStallInterval {
+		t.Fatalf("StallInterval(0) = %s, want ward's default %s", got, ward.DefaultStallInterval)
+	}
+	if got := StallInterval(7 * time.Minute); got != 7*time.Minute {
+		t.Fatalf("StallInterval(7m) = %s, want the configured 7m", got)
 	}
 }

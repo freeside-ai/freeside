@@ -660,6 +660,35 @@ func TestSubmitDeliverySurvivesCallerCancellation(t *testing.T) {
 	}
 }
 
+func TestOpenedReceiptRacingTheAcceptanceWins(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newDeliveryFixture(t)
+	var openErr error
+	f.ntfy.onPublish = func() {
+		_, openErr = f.service.RecordDeliveryOpened(ctx, f.item.ID, f.device.ID, "ntfy", 1)
+	}
+
+	row, err := f.service.SubmitDelivery(ctx, f.item.ID, f.device.ID)
+	if err != nil {
+		t.Fatalf("SubmitDelivery: %v", err)
+	}
+	f.ntfy.recorded(t)
+	if openErr != nil {
+		t.Fatalf("RecordDeliveryOpened during the publish: %v", openErr)
+	}
+	stored, err := readDelivery(f.fixture, f.item.ID, f.device.ID, "ntfy", 1)
+	if err != nil {
+		t.Fatalf("GetAttentionDelivery: %v", err)
+	}
+	for name, got := range map[string]domain.AttentionDelivery{"returned": row, "stored": stored} {
+		if got.Status != domain.DeliveryOpened || got.OpenedAt == nil || got.ChannelAcceptedAt != nil {
+			t.Errorf("%s row = status %q opened_at %v accepted_at %v, want the opened receipt kept and no acceptance",
+				name, got.Status, got.OpenedAt, got.ChannelAcceptedAt)
+		}
+	}
+}
+
 func TestSubmitDeliveryErrorsNeverNameTheTopic(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

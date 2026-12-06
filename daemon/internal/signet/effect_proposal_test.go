@@ -203,6 +203,24 @@ func TestOpenEffectProposalItemIdempotentAndSupersedes(t *testing.T) {
 	}
 }
 
+func TestReopeningARevertedMergeOpensAFreshItem(t *testing.T) {
+	t.Parallel()
+	f := newClosureFixture(t, true, domain.ClosureFlagOriginProposeSite)
+	first := f.open(t, f.merge)
+	moved := f.merge
+	moved.CandidateHeadSHA = "head-bbb"
+	f.open(t, moved)
+
+	reverted := f.open(t, f.merge)
+	if reverted.ID == first.ID || reverted.Status != domain.StatusOpen || reverted.PRHeadSHA != f.merge.CandidateHeadSHA {
+		t.Fatalf("reverted merge item = %q status %q head %q, want a fresh open item distinct from %q",
+			reverted.ID, reverted.Status, reverted.PRHeadSHA, first.ID)
+	}
+	if superseded := f.readItem(t, first.ID); superseded.Status != domain.StatusSuperseded {
+		t.Fatalf("first item status = %q, want it still superseded", superseded.Status)
+	}
+}
+
 func (f closureFixture) assertNoOpenItem(t *testing.T) {
 	t.Helper()
 	if err := f.store.Read(context.Background(), func(tx *store.ReadTx) error {

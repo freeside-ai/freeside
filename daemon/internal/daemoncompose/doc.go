@@ -134,4 +134,120 @@
 // either machine's buffers again at most about a minute after a dropped
 // path returns, which bounds how long a launch whose connection dropped
 // can still reach a lost host's launcher.
+//
+// Active-resource reconciliation is a process cadence, not a durable
+// schedule kind: Run makes an immediate startup pass and then one pass per
+// interval. The tip-advance entry point runs inside a pass, so it hands the
+// tip off and returns rather than doing upkeep's work. Run logs each failure
+// at error severity with a timestamp because this is the GitHub-facing loop
+// where a recurring credential or rate-limit failure shows up. It logs a
+// pass's reactions refusals before it handles the pass's error, since
+// noteReactionsRefusal has already marked them reported, and a pass that
+// fails because Run's context was canceled is shutdown, not a failure. Each
+// project's run lists the attention items again rather than reading the
+// pass's list, because the project's previous run may have outlived that
+// pass and written newer versions, and a convergence that read an older
+// version would be refused as stale.
+//
+// CheckWriterImage runs selection with no proved image. A restored proof can
+// change which serving image the daemon picks, never whether one serves:
+// every image the proved-image rule can pick, the pointer or record-order
+// rule can pick too.
+//
+// A Tailscale-bound daemon also serves the identical API on 127.0.0.1 at the
+// same port, so a same-host client always has a path a host VPN cannot drop;
+// a twin bind failure is fatal, since the daemon must never be reachable
+// only over the Tailscale address. A host that cannot name itself fails the
+// start rather than pair devices under an empty name.
+//
+// The startup doctor pass takes no credential-integrity probe, so it reports
+// recorded marks only and starting the daemon starts no observer container;
+// scheduled passes run the live probe except while an update drain or an
+// execution pause is in force. The probe runs before the doctor's lock,
+// because it lasts as long as its observer containers and the unattended
+// engine waits on that lock before every dispatch. Project readiness reads
+// GitHub only in each project's own loop, so a doctor pass reruns only its
+// store-local checks, and a failed doctor check still refreshes readiness. A
+// usage reading goes stale once one scheduled doctor pass has been missed
+// (twice the doctor interval), the same age the bootstrap's stale_at uses.
+//
+// Usage collection and model discovery observe and are not supervised
+// components: nothing they meet stops the daemon. Attention deliveries are
+// supervised, except that a channel that cannot publish leaves the daemon
+// without phone notifications rather than stopping it: pairing already
+// fails closed on the same check, and the inbox still works. The
+// production publication lane runs in its own loop, because one task holds a
+// clone, a containerized verification, and GitHub calls for minutes.
+//
+// Label intake is a polling loop beside the active-resource reconciler. A
+// failure for one initiator or occurrence is logged and isolated, never
+// fatal to the loop. JudgmentSites is the same list preflight checks, so a
+// site added there is checked by preflight too.
+//
+// Claude startup order matters. The session closer is registered as soon as
+// the driver exists, because Reconcile can resume credential-bearing
+// sessions before later steps succeed. The daemon's memory reservations are
+// recovered before any site reserves, and leftover image scratch is swept
+// after builder recovery and before any upkeep pass or rebuild. A review
+// role the lineup cannot fill stops startup. Orphaned handoffs get their
+// first adoption attempt before the engine loop, a failed stranded-export
+// sweep is logged and never stops startup, and operator messages a stopped
+// daemon left are settled before the command surface serves. LiftUpdateDrain
+// runs just before the ward proof launches and again after the stored-state
+// steps. ComposeClaudeLoops builds loops without starting them, and the
+// doctor and janitor cadences run on the durable scheduler after their
+// direct startup passes. Every repository's image upkeep shares one rebuild
+// and its build gate. Cordon paths derive from the state directory, not the
+// seed root, because the cordon denies writes under the daemon's root and
+// the seed root can sit outside it. The inference ledger allows 20 calls per
+// root: it reserves each site's full bound per call, so that is the call
+// ceiling at the largest bound (120 seconds). StartupBindings.Agents falls
+// back from the Claude lineup to the scenario lineup, and with neither the
+// operator hooks answer signet.ErrOperatorSettingUnavailable.
+//
+// The doctor and janitor keep their obligations in every mode, attended_dev
+// included. Startup runs each obligation once directly, so a fresh
+// schedule's first fire is one interval out, and an unchanged schedule keeps
+// its durable clock across a restart. A failed image-upkeep or
+// agent-base-bump fire changed nothing, so it is logged and the next fire
+// retries; neither stops the daemon as a doctor or janitor failure does. The
+// bump is armed only where its handler is registered, and whether a fire
+// opens a task is read at the fire, so a setting change applies without a
+// restart.
+//
+// Image upkeep runs one worker per served repository. All of them share the
+// publication lane's project-image rebuild and so take one build gate; a nil
+// rebuild (no -base-build-ref) leaves upkeep able to keep a current image
+// and record what it cannot rebuild. That rebuild builder holds no token
+// source: it reads the candidate from the lane's own checkout and never
+// reaches the forge. A failed upkeep pass is not fatal, since the doctor's
+// schedule retries, and a tip handed off but not run when the daemon stops
+// is covered by the next start pass, which reads the tip itself.
+//
+// The judgment configuration digest commits to the configuration and to no
+// credential: ComposeJudgments reads none, and each call's token is its
+// enrollment generation's, which the call record names. A held-work notice
+// that freesided raise-item files uses an ID the engine's own held-work
+// sweep cannot parse, so the engine never resolves it; the startup stall
+// sweep resolves it in the same write as the stall notices.
+//
+// Local backup evidence is maintained at startup before anything can admit
+// work, because orphan reconciliation resumes writers through the unattended
+// admission gate, which reads backup health. Carrier rows written before
+// proposal paths persisted their evidence bodies are rebuilt from the
+// durable proposal rows first, so the same pass sees them. A durable row
+// this binary cannot reconstruct is reported through backup health, never
+// fatal: startup is the one pass an operator cannot retry past, and the
+// usual cause is a downgrade that starting is what lets them undo.
+//
+// CheckImageInStore uses `container image inspect`, which reads only the
+// local container store: it needs no rig lease and contacts no registry, so
+// a pinned digest whose seeding registry is gone fails the check rather than
+// being pulled again.
+//
+// ConvergeStoredState runs the startup steps that touch only the store, in
+// Start's order; Start and freesided check-database both call it, so the
+// check runs the code a start runs rather than a copy. Even explicit fake
+// execution starts without sample work: SeedWalkingSkeleton runs only under
+// -seed-walking-skeleton.
 package daemoncompose

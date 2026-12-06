@@ -424,3 +424,17 @@ func TestHTTPDeviceTestNotificationNeverLeaksSecrets(t *testing.T) {
 	}
 	assertSilent(t, "transport_failed", failed, topic)
 }
+
+func TestDeviceTestNotificationRefusesARevokedDeviceWithoutANotifier(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newDeliveryFixture(t)
+	f.seedDevice(t, "device-2")
+	if _, err := f.service.Revoke(ctx, "device-2", f.device.ID); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	unconfigured := signet.NewService(f.store, signet.WithClock(func() time.Time { return *f.now }))
+	if body, err := unconfigured.SendDeviceTestNotification(ctx, f.device.ID); !errors.Is(err, signet.ErrDeviceNotActive) {
+		t.Fatalf("SendDeviceTestNotification = %+v, %v; want ErrDeviceNotActive before the notifier check", body, err)
+	}
+}

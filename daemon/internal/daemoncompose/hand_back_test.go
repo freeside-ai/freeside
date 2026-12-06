@@ -133,6 +133,23 @@ func TestActiveResourceHandBackWaitsForAComment(t *testing.T) {
 	}
 }
 
+func TestActiveResourceHandBackWithoutMergeBaseReaderReportsAndStartsNothing(t *testing.T) {
+	t.Parallel()
+	st := schedTestStore(t)
+	item := reentryReadyItem(t, st, "run-hand-back-no-merge-base")
+	armActiveTestSchedules(t, st, item)
+	activateExternalTestProfile(t, st, activeResourceTestTime.Add(-time.Hour), externalTestMaintainer())
+	reconciler, _ := handBackReconciler(st, []string{handBackTestLabel}, true)
+	reconciler.mergeBase = nil
+
+	reconcileClean(t, reconciler, "first pass")
+	result, err := reconciler.Reconcile(context.Background())
+	if err != nil || len(result.Failures) != 1 || !strings.Contains(result.Failures[0].Error(), "merge-base reader") {
+		t.Fatalf("Reconcile = %+v, %v; want the missing merge-base reader reported", result, err)
+	}
+	assertNoReentry(t, st, *item.Subject.RunID)
+}
+
 func TestActiveResourceHandBackNeedsTheLabel(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)

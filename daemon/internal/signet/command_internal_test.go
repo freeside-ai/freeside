@@ -1,7 +1,9 @@
 package signet
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +67,24 @@ func TestAMoveReceiptWithoutAChoiceAndSelectionHasNoWireForm(t *testing.T) {
 		if _, err := kindedReceiptRecord(domain.CommandReceipt{ParkedTaskMove: &move}); !errors.Is(err, domain.ErrCommandReceiptArms) {
 			t.Errorf("%s: err = %v, want ErrCommandReceiptArms", name, err)
 		}
+	}
+}
+
+func TestALineClearReceiptCarriesAnExplicitNullSelection(t *testing.T) {
+	t.Parallel()
+	clear := domain.TaskLineChangeReceipt{
+		TaskLineChangeRequest: domain.TaskLineChangeRequest{TaskID: "task-1", Role: "implementer"},
+		Recorded:              true,
+	}
+	record, err := kindedReceiptRecord(domain.CommandReceipt{TaskLineChange: &clear})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"selection":null`) || !strings.Contains(string(body), `"line":null`) {
+		t.Fatalf("line clear on the wire = %s, want explicit null selection and line", body)
 	}
 }

@@ -1,6 +1,10 @@
 package signet
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestAcceptsGzip(t *testing.T) {
 	t.Parallel()
@@ -31,4 +35,20 @@ func TestAcceptsGzip(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCompressedWriterHidesFlushAndUnwrapSoNoFlushBypassesTheGzipBuffer(t *testing.T) {
+	t.Parallel()
+	recorder := httptest.NewRecorder()
+	var _ http.Flusher = recorder
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	compressJSON(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, ok := w.(http.Flusher); ok {
+			t.Error("the compressing writer exposes http.Flusher")
+		}
+		if _, ok := w.(interface{ Unwrap() http.ResponseWriter }); ok {
+			t.Error("the compressing writer exposes Unwrap")
+		}
+	})).ServeHTTP(recorder, request)
 }
