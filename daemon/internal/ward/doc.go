@@ -272,6 +272,37 @@
 // source and recovery path that can address the same run IDs shares one
 // instance; composition builds one per review provider.
 //
+// Facts about the systems outside this package that its code relies on and
+// no test here can observe. Apple container 1.1.0 reports a container created
+// but never started as stopped, and reports a pinned image in
+// configuration.image.reference as name@digest, dropping any tag. Its
+// `--network none` yields an empty configuration.networks set. It takes
+// memory with a unit suffix at 1 MiB granularity, defaults to 4 CPUs and
+// 1 GiB without size flags, and refuses a create under 200 MiB ("minimum
+// memory amount allowed is 200 MiB"). It enforces the declared CPU cap and
+// memory limit inside the guest with a cgroup whose cpu.max and memory.max
+// hold exactly those values; the VM itself gets one extra CPU, and once a
+// build has touched guest memory the VM costs the host 137 to 155 MiB more
+// than its declared size until it is deleted, which the per-VM overhead
+// (VMOverheadMiB; devlog/2026-11-02-1210-vm-overhead-reservation.md) covers.
+// It reports no peak memory: container stats gives current usage only. Its
+// export first asks the already-running XPC service to write a private temp
+// archive, so a resource limit on the CLI child does not bound that writer,
+// and ward never presents one as doing so.
+// Its copy error names host and guest paths, never the copied file's
+// contents. On any Unix host, a child that reads the terminal must stay in
+// the terminal's foreground process group, or its first read stops it with
+// SIGTTIN. On Linux, an unprivileged process can neither write into, rename,
+// nor unlink a root-owned directory that only root may write, inside a
+// root-owned sticky directory; the writer-outcome marker relies on that, not
+// on its nonce, which a writer sharing the launcher's PID namespace can read
+// from the launcher's cmdline. Claude Code answers a stream-json initialize
+// control_request with its models, commands, and agents without running a
+// turn, and still contacts the provider while it starts. The project image's
+// Go launcher keeps a caller-set GOCACHE, and scripts/check.sh passes a set
+// GOLANGCI_LINT_CACHE through, so the verification room's build-cache
+// environment reaches both tools.
+//
 // Layout, by concept:
 //
 //   - errors.go        the Check vocabulary and typed ConformanceFailure

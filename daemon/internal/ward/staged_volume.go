@@ -30,8 +30,7 @@ type stagedVolume struct {
 	verify func(proof []byte) error
 }
 
-// prepareStagedVolume uses the controlled rootfs-copy handshake. Runtime copy
-// directly into a mounted volume does not reliably populate that volume.
+// prepareStagedVolume uses the controlled rootfs-copy handshake.
 func (b *Backend) prepareStagedVolume(ctx context.Context, hs HandoffSpec, sv stagedVolume, st *runState) error {
 	if err := b.createStateVolume(ctx, hs.RunID, sv.volume, sv.sizeMB, sv.volumeClaim, st); err != nil {
 		return err

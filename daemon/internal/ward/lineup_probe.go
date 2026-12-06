@@ -95,9 +95,7 @@ const (
 	// LineupProbePrompt is the probe's one message.
 	LineupProbePrompt = "Reply with the single word OK."
 	// lineupProbeInitializeRequest is the one stdin line of an initialize
-	// probe: the control protocol's initialize request, which the CLI answers
-	// with its models, among other things, without running a turn. The CLI
-	// still contacts the provider while it starts.
+	// probe: the control protocol's initialize request.
 	lineupProbeInitializeRequest = `{"type":"control_request","request_id":"` + lineupProbeInitializeRequestID +
 		`","request":{"subtype":"initialize"}}`
 	lineupProbeInitializeRequestID = "freeside-model-discovery"
@@ -532,7 +530,6 @@ func (r *lineupProbeRun) deliver(ctx context.Context, credential LineupProbeCred
 		err := r.rt.CopyIntoContainer(copyCtx, r.name, copy.source, copy.target)
 		cancel()
 		if err != nil {
-			// The runtime's error names paths, never file contents.
 			return fmt.Errorf("copy lineup probe input: %w", err)
 		}
 	}

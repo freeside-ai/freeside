@@ -154,8 +154,7 @@ func (o launchObservation) nameFailure(class LaunchClass, size ContainerSize, er
 }
 
 // recordLaunch writes the one structured launch record per launch that sizes
-// are tuned from. Apple container 1.1.0 reports no peak memory (container
-// stats gives current usage only), so the record carries none.
+// are tuned from.
 func recordLaunch(
 	logger *slog.Logger, runID string, class LaunchClass, size ContainerSize,
 	err error, observed launchObservation,
