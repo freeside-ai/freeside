@@ -19,40 +19,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// Handoff is every publication: the run's first and each successor (a
-// feedback return, a remediation continuation). At handoff the workflow
-// audit resolves the target's tip and the store seals it for the
-// publication (plan §6, §7, revision 110; issue #2644). When the tip is the
-// base the run's evidence binds, the publication goes ahead as before. When it
-// moved, the daemon builds the prospective merge of the unchanged head into
-// that tip in its own checkout, never pushes it, verifies it under the
-// admitted recipe, records the merge and its proof on the handoff check, and
-// publishes the unchanged head. Review is not rerun: the head did not change.
-//
-// A textual conflict or a verification failure on the merge starts a
-// remediation at the sealed tip (plan §7, revision 110; issue #2646): the
-// conflicted task ends, a handoff_conflict successor authority is sealed, and
-// the remediation's new head is verified, reviewed, and handed off under that
-// authority's own publication, like any head Freeside changed. When no
-// remediation may start (the review bound has no room for its review, the
-// head is someone else's, the task recovers a pre-handoff intent or a trust
-// re-evaluation) the run ends on the ordinary publish_blocked item instead,
-// its reason naming the cause. So does a merge the tip keeps from being
-// verified at all: a rebuild trust refuses, a merged tree the image cannot
-// materialize, or an image that cannot serve the tip. Those block on the
-// handoff-verification reason, and their one daemon-written evidence artifact
-// names the cause, the head, and the tip, recorded on a write-once stop row
-// recovery reads it back from.
-
 const (
 	productionHandoffStopKind    = "production_handoff_stop"
 	productionHandoffStopVersion = "freeside.production-handoff-stop/v1"
 )
 
-// productionHandoffStop is the evidence of a handoff the tip stopped before
-// any verifier report existed. The handoff's re-entry checkpoint cannot hold
-// it: loadReentryCheckpoint reads the verifier's own report, and a stop has
-// none.
 type productionHandoffStop struct {
 	Version   string            `json:"version"`
 	TaskKey   string            `json:"task_key"`
@@ -62,36 +33,20 @@ type productionHandoffStop struct {
 	Artifacts []domain.Artifact `json:"artifacts"`
 }
 
-// handoffCheckpointKey names the verification checkpoint of a publication's
-// handoff merge. The tip is sealed per publication, so the publication names
-// the merge.
 func handoffCheckpointKey(task productionPublicationTask) string {
 	return productionVerificationCheckpointKey(task.RunID, task.HeadSHA, "") +
 		"/handoff/" + string(task.handoffID())
 }
 
-// handoffStopKey names a publication's handoff stop row, beside its
-// checkpoint. A handoff has a checkpoint or a stop, never both.
 func handoffStopKey(task productionPublicationTask) string {
 	return productionVerificationCheckpointKey(task.RunID, task.HeadSHA, "") +
 		"/handoff-stop/" + string(task.handoffID())
 }
 
-// handoffVerificationInvocationID is the verification invocation of a
-// publication's handoff merge, apart from the candidate's own so the evidence
-// the stored authorization names stays where it is.
 func handoffVerificationInvocationID(task productionPublicationTask) domain.InvocationID {
 	return domain.InvocationID("verify-handoff-" + string(task.handoffID()))
 }
 
-// reconcileHandoff returns the publication's satisfied handoff check, sealing
-// its tip and verifying the merge into a moved tip as needed. A non-nil
-// outcome ends or holds the task instead. It never reviews and never touches
-// the review round count.
-//
-// checkout is at the evidence base with the head imported, the checkout the
-// publisher pushes from; checkpoint is the candidate's own authorizing
-// verification.
 func (w *productionPublicationWorkflow) reconcileHandoff(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -105,10 +60,6 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 		return domain.HandoffCheck{}, nil, err
 	}
 	if unsealed {
-		// Refused before any tip is sealed (issue #3341): sealing one now
-		// would publish the intent against a tip its decision never named,
-		// and the publisher gates only a new reservation. No database a
-		// current build opens holds such an intent.
 		return domain.HandoffCheck{}, nil, fmt.Errorf(
 			"publication %s has an intent committed before handoff checks and no sealed tip: %w",
 			task.PublicationID, domain.ErrParentKeyMismatch)
@@ -126,8 +77,6 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 		return domain.HandoffCheck{}, &outcome, err
 	}
 	if task.HeadSHA == check.TipSHA {
-		// The head is already the target's tip: there is nothing to merge,
-		// and publishing a branch at the tip would propose no change.
 		return block(productionBlockBaseAdvanced, checkpoint.Artifacts)
 	}
 	transport, ok := w.transport.(interface {
@@ -146,15 +95,9 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 		}
 		if errors.Is(err, publish.ErrRemoteMissingBase) {
 			if sealedNow {
-				// The checkout was fetched at the start of the pass, before the
-				// audit sealed the tip, so a push in between leaves the tip
-				// out of it. The next pass fetches the branch again.
 				return domain.HandoffCheck{}, nil, productionPublicationRetryableError(
 					fmt.Errorf("handoff tip %s is newer than this pass's checkout: %w", check.TipSHA, err))
 			}
-			// A checkout fetched after the seal lacks the tip: the base
-			// branch was rewritten, and the sealed tip is not re-resolved
-			// for this publication.
 			return block(productionBlockBaseAdvanced, checkpoint.Artifacts)
 		}
 		outcome, err := w.publicationTransportFailure(ctx, task, "build the handoff merge", err)
@@ -169,16 +112,11 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 	if err != nil {
 		return domain.HandoffCheck{}, nil, err
 	}
-	// cycle is the binding the merge is verified under, at the tip. The
-	// original binding still names the candidate the publisher re-gates and
-	// the readiness its evidence earned.
 	cycle := binding
 	cycle.admission.Base.BaseSHA = check.TipSHA
 	cycle.evaluatedSHA = merge
 	cycle.remediation = nil
 	cycle.reentry = &reentryCycle{createdAt: createdAt, admittedBaseSHA: binding.admission.Base.BaseSHA}
-	// A stop an earlier pass recorded is the handoff's result: the merge is
-	// not verified again, and the evidence shown is the one first recorded.
 	stop, stopped, err := w.loadHandoffStop(ctx, task, check)
 	if err != nil {
 		return domain.HandoffCheck{}, nil, err
@@ -209,12 +147,6 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 			}
 			return block(productionBlockMemoryLimit, checkpoint.Artifacts)
 		}
-		// The tip itself decides these: a merged tree the image cannot
-		// verify, a rebuild trust refuses, or an image that cannot serve the
-		// tip with nothing pending in image upkeep (plan §5.7). Each blocks
-		// as a failed verification of the merge does, its evidence naming the
-		// cause. While upkeep has a resolution pending, verifyReentry returns
-		// a retryable error the lane holds the task under instead.
 		if account, stop := handoffStopAccount(task, check.TipSHA, merge, binding.image.ImageRef, err); stop {
 			if err := w.recordVerificationStopped(ctx, verifyTask); err != nil {
 				return domain.HandoffCheck{}, nil, err
@@ -232,9 +164,6 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 			return domain.HandoffCheck{}, nil, err
 		}
 	}
-	// Only a failed step is the remediator's to fix. A merge that passed with
-	// candidate findings carries policy findings (control-plane content,
-	// import integrity) that no code change at the tip answers, so it blocks.
 	if stored.Outcome == domain.VerificationFailed {
 		return w.remediateHandoffConflict(ctx, task, binding, checkpoint, check, checkoutDir,
 			handoffConflict{cause: domain.HandoffConflictMergeVerificationFailed, verification: stored.Artifacts})
@@ -249,11 +178,6 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 	return proved, nil, nil
 }
 
-// sealHandoffTip returns the publication's sealed handoff check, sealing it
-// from a fresh workflow audit on the first pass. The audit is recorded with
-// the seal, so the run's audit history names every tip a handoff relied on.
-// A sealed tip is never re-resolved. sealedNow reports a seal this call
-// wrote, whose tip the pass's checkout, fetched before it, may not hold yet.
 func (w *productionPublicationWorkflow) sealHandoffTip(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 ) (check domain.HandoffCheck, sealedNow bool, err error) {
@@ -286,7 +210,6 @@ func (w *productionPublicationWorkflow) sealHandoffTip(
 	return check, true, nil
 }
 
-// loadHandoffCheck reads the publication's sealed handoff check.
 func (w *productionPublicationWorkflow) loadHandoffCheck(
 	ctx context.Context, task productionPublicationTask,
 ) (check domain.HandoffCheck, found bool, err error) {
@@ -305,10 +228,6 @@ func (w *productionPublicationWorkflow) loadHandoffCheck(
 	return check, err == nil, err
 }
 
-// unsealedCommittedIntent reports a publication intent an earlier daemon
-// committed before handoff checks existed: one is pending and no tip was
-// sealed. A daemon with handoff checks seals before it commits an intent, so
-// reconcileHandoff refuses such an intent rather than publishing it.
 func (w *productionPublicationWorkflow) unsealedCommittedIntent(
 	ctx context.Context, task productionPublicationTask,
 ) (bool, error) {
@@ -319,9 +238,6 @@ func (w *productionPublicationWorkflow) unsealedCommittedIntent(
 	return w.hasPendingPublicationIntent(ctx, task.PublicationID)
 }
 
-// proveHandoffMerge records the proof that the merge passed verification,
-// under the run's own clean-verification resolution and the admitted recipe,
-// and the merge on the handoff check, in one transaction.
 func (w *productionPublicationWorkflow) proveHandoffMerge(
 	ctx context.Context,
 	binding productionBinding,
@@ -364,8 +280,6 @@ func (w *productionPublicationWorkflow) proveHandoffMerge(
 	return check, nil
 }
 
-// blockHandoff ends the run on a handoff cause no retry clears. The block
-// names the candidate's import; the evidence it shows is the cause's.
 func (w *productionPublicationWorkflow) blockHandoff(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -375,9 +289,6 @@ func (w *productionPublicationWorkflow) blockHandoff(
 	reason string,
 ) (productionTaskOutcome, error) {
 	if task.reentersInPlace() {
-		// A cycle that re-entered in place hands off only a head the pull
-		// request already carries, so a failed handoff stops the cycle on
-		// that pull request instead of ending the run.
 		return w.stopReentryCycle(ctx, task, reason, artifacts)
 	}
 	facts, err := definitivePublishBlockFacts(reason)
@@ -388,18 +299,6 @@ func (w *productionPublicationWorkflow) blockHandoff(
 		reason, productionShadowStopBlockActions, facts)
 }
 
-// handoffStopAccount reports whether verifying merge, the head merged into
-// the tip, failed on a cause the tip itself decides, with the evidence text
-// that names it: a rebuild trust refuses, a tree the image cannot verify, an
-// image that does not serve the tip, a recipe naming macos_host with no
-// admitted host executor, or a no-image recipe that asks for history.
-// imageRef is the image the run was admitted with, empty for a run with no
-// project image, which takes no image gate and so never meets the causes
-// that name it. Candidate-written text reaches the account only as the
-// rebuild gate already bounded and quoted it, or through reentryQuoted.
-//
-// Each first line is fixed, so a reader finds the cause in one place. A
-// rebuild refusal's is the one a first publication's refusal shows.
 func handoffStopAccount(
 	task productionPublicationTask, tipSHA, mergeSHA string, imageRef domain.ImageRef, err error,
 ) (string, bool) {
@@ -445,11 +344,6 @@ func handoffStopAccount(
 	return "", false
 }
 
-// recordHandoffStop writes the stop's evidence and its stop row, write-once,
-// and returns the artifacts the block shows. The row is in place before the
-// item, so a pass that restarts between them blocks on the same evidence,
-// unless the base branch was rewritten in between: that pass blocks as a
-// rewritten tip before it reads the row.
 func (w *productionPublicationWorkflow) recordHandoffStop(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -509,11 +403,6 @@ func (w *productionPublicationWorkflow) recordHandoffStop(
 	return artifacts, nil
 }
 
-// loadHandoffStop reads the publication's handoff stop row and binds it to
-// the task and its sealed check. A row that names another task, head, or tip
-// contradicts the daemon's own state; its evidence must still be in the
-// artifact store, as a checkpoint's must. The caller compares the merge with
-// the one it built.
 func (w *productionPublicationWorkflow) loadHandoffStop(
 	ctx context.Context, task productionPublicationTask, check domain.HandoffCheck,
 ) (productionHandoffStop, bool, error) {
@@ -555,11 +444,6 @@ func (w *productionPublicationWorkflow) loadHandoffStop(
 	return stop, true, nil
 }
 
-// withPublishedHandoff names on a published candidate's readiness detail the
-// tip its sealed handoff check resolved and the verified merge into it, and
-// returns that check. Every publication seals its check before it commits an
-// intent, so a published candidate without one, like a sealed moved tip
-// without a merge, is a broken invariant.
 func (w *productionPublicationWorkflow) withPublishedHandoff(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	readiness productionReadiness,
@@ -588,9 +472,6 @@ func (w *productionPublicationWorkflow) withPublishedHandoff(
 	return readiness, check, nil
 }
 
-// handoffBlockArtifacts is the evidence a recovered handoff-verification block
-// shows: the stop row's, when the tip kept the merge from being verified, or
-// else the stored verification of the merge that failed.
 func (w *productionPublicationWorkflow) handoffBlockArtifacts(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 ) ([]domain.Artifact, error) {
@@ -633,9 +514,6 @@ func (w *productionPublicationWorkflow) handoffBlockArtifacts(
 	return stored.Artifacts, nil
 }
 
-// loadHandoffCheckpointMerge reads which merge the publication's handoff
-// checkpoint verified. loadReentryCheckpoint then re-binds the whole row to
-// it, so this read decides nothing by itself.
 func (w *productionPublicationWorkflow) loadHandoffCheckpointMerge(
 	ctx context.Context, task productionPublicationTask,
 ) (string, error) {
@@ -663,9 +541,6 @@ func (w *productionPublicationWorkflow) loadHandoffCheckpointMerge(
 	return merge, err
 }
 
-// taskRecordedAt is when the task's row was recorded. A handoff stamps its
-// merge's verification evidence with it, so a re-run reproduces the same
-// bytes.
 func (w *productionPublicationWorkflow) taskRecordedAt(
 	ctx context.Context, task productionPublicationTask,
 ) (recordedAt time.Time, err error) {
@@ -690,17 +565,12 @@ func derefOutcome(outcome *productionTaskOutcome) productionTaskOutcome {
 	return *outcome
 }
 
-// handoffConflict is what the handoff check found that a code change can fix:
-// the textual conflict of the merge, or the evidence of its failed
-// verification.
 type handoffConflict struct {
 	cause        domain.HandoffConflictCause
 	merge        *publish.MergeConflictError
 	verification []domain.Artifact
 }
 
-// blockReason and blockArtifacts are the publish_blocked item the conflict
-// ends the run on when no remediation may start: today's handoff item.
 func (c handoffConflict) blockReason() string {
 	if c.cause == domain.HandoffConflictTextual {
 		return productionBlockHandoffConflict
@@ -715,20 +585,6 @@ func (c handoffConflict) blockArtifacts(checkpoint productionVerificationCheckpo
 	return c.verification
 }
 
-// remediateHandoffConflict ends the conflicted task and starts a remediation
-// at the sealed tip, in one write that seals the handoff_conflict authority,
-// marks the task's row done, and commits the remediation's intent. It blocks
-// as before when no remediation may start: the head is someone else's, the
-// remediation's review would pass the hard round limit, the task re-evaluates
-// trust on a blocked run, the round's remediation identity is taken, or the
-// input would pass the delivery cap. A state the run's own records contradict
-// (a latest review of another head or base, an unreadable verification
-// report) is an error the task retries, never a block: it is a daemon fault,
-// not a conflict a remediation answers.
-//
-// The write is atomic, so a crash leaves either the task to reconcile again,
-// which reaches the same sealed tip and the same conflict without auditing
-// again, or the remediation's intent for the dispatch lane to admit.
 func (w *productionPublicationWorkflow) remediateHandoffConflict(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -765,12 +621,6 @@ func (w *productionPublicationWorkflow) remediateHandoffConflict(
 	return domain.HandoffCheck{}, &productionTaskOutcome{completed: true}, nil
 }
 
-// handoffConflictSuccessor builds the authority a conflict at the task's
-// handoff seals, and reports false when no remediation may start. The store
-// gate re-proves every coordinate when the authority is sealed and on every
-// read; these checks only choose blocking over a refused seal. A check sealed
-// before migration 0129 names no workflow audit, so the gate would refuse its
-// tip as the remediation base.
 func (w *productionPublicationWorkflow) handoffConflictSuccessor(
 	ctx context.Context, task productionPublicationTask, check domain.HandoffCheck, cause domain.HandoffConflictCause,
 ) (domain.PublicationSuccessor, domain.ReviewRecord, bool, error) {
@@ -817,18 +667,11 @@ func (w *productionPublicationWorkflow) handoffConflictSuccessor(
 		PriorReviewInvocationID: prior.InvocationID, ReviewRound: prior.Round + 1,
 		Reentry:              &domain.PublicationSuccessorReentry{BaseSHA: check.TipSHA, HeadSHA: task.HeadSHA},
 		HandoffConflictCause: cause,
-		// The run's first publication never happened when the conflicted
-		// task was the root's, or was itself a first publication.
-		FirstPublication: task.Successor == nil || task.Successor.MakesFirstPublication(),
+		FirstPublication:     task.Successor == nil || task.Successor.MakesFirstPublication(),
 	}
 	return successor, prior, true, successor.Validate()
 }
 
-// prepareHandoffConflictRemediation builds the first remediation of a
-// handoff conflict: on the prior review's round, at the sealed tip, with the
-// candidate's patch against the evidence base it was written on and the
-// account of what the merge into the tip found. It answers no review, so it
-// carries no adjudication and no findings.
 func (w *productionPublicationWorkflow) prepareHandoffConflictRemediation(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -875,13 +718,6 @@ func (w *productionPublicationWorkflow) prepareHandoffConflictRemediation(
 	return intent, nil
 }
 
-// prepareUnadjudicatedRemediation stores input and builds the intent of a
-// remediation that answers no adjudication: a handoff conflict's first round
-// or a check_failure cycle's fix (label names which, for errors). The
-// remediation is on input's round, base, and head, answers review under
-// successor, and is seeded like every remediation with the run's
-// specification (initial's input) and its own input. The caller checks the
-// request against the authority it claims.
 func (w *productionPublicationWorkflow) prepareUnadjudicatedRemediation(
 	task productionPublicationTask,
 	initial domain.AgentInvocation,
@@ -946,10 +782,6 @@ func (w *productionPublicationWorkflow) prepareUnadjudicatedRemediation(
 	}, nil
 }
 
-// handoffConflictAccount is the input's account of the conflict. A textual
-// conflict names its paths, bounded and quoted. A failed verification names
-// the recipe's steps from the verifier's report and the tail of its
-// transcript, each read back from the artifact store under its digest.
 func (w *productionPublicationWorkflow) handoffConflictAccount(
 	check domain.HandoffCheck, conflict handoffConflict, verification domain.InvocationID,
 ) (handoffConflictInput, error) {
@@ -1000,20 +832,12 @@ func (w *productionPublicationWorkflow) handoffConflictAccount(
 	return handoffConflictInput{}, fmt.Errorf("handoff conflict cause %q: %w", conflict.cause, domain.ErrParentKeyMismatch)
 }
 
-// persistHandoffConflict commits a handoff conflict's first remediation: it
-// seals the authority, ends the conflicted task, whose candidate the
-// remediation replaces under the authority's own task, and commits the
-// remediation's stage, input, invocation, and intent. The store gate
-// re-proves the authority against the sealed handoff check as it seals.
 func (intent *preparedRemediationIntent) persistHandoffConflict(
 	ctx context.Context, tx *store.WriteTx, task productionPublicationTask, successor domain.PublicationSuccessor,
 ) error {
 	if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, intent.request.RunID); err != nil {
 		return err
 	}
-	// The authority's prior review must still be the run's latest: the
-	// store gate proves its round and coordinates on every read, and only
-	// here, as the authority is sealed, that nothing reviewed since.
 	latest, err := tx.LatestReviewRecord(ctx, intent.request.RunID)
 	if err != nil || !reflect.DeepEqual(latest, intent.reviewRecord) {
 		return errors.Join(err, domain.ErrParentKeyMismatch)
@@ -1042,8 +866,6 @@ func (intent *preparedRemediationIntent) persistHandoffConflict(
 	return intent.commitFirstRound(ctx, tx)
 }
 
-// commitFirstRound writes a remediation's stage, input, invocation, and
-// intent, refusing a round whose stage or intent already exists.
 func (intent *preparedRemediationIntent) commitFirstRound(ctx context.Context, tx *store.WriteTx) error {
 	run, err := tx.GetRun(ctx, intent.request.RunID)
 	if err != nil {

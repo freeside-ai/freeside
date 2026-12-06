@@ -17,13 +17,9 @@ import (
 
 const (
 	fallbackCommitSubjectMaxBytes = 72
-	// fallbackCommitReasonMaxBytes bounds the reason a v2 message carries:
-	// a sentence or two, never the specification body.
-	fallbackCommitReasonMaxBytes = 320
+	fallbackCommitReasonMaxBytes  = 320
 )
 
-// FallbackCommitMessageInput is the immutable authority for one
-// daemon-authored fallback commit message.
 type FallbackCommitMessageInput struct {
 	Spec       []byte
 	BoundIssue *int
@@ -32,37 +28,14 @@ type FallbackCommitMessageInput struct {
 	Policy     importer.Policy
 }
 
-// FallbackCommitMessage derives the single-commit floor from the approved,
-// digest-bound specification rather than workspace or forge content. It is
-// total: an unusable title produces a conspicuous rewrite marker while the
-// body retains the durable trace facts and failure reason.
-//
-// It returns the v2 recipe: v1's message with the specification's opening
-// paragraph, screened and cut to two sentences, as the body's first
-// paragraph. When that reason is unusable the result is byte-identical to
-// v1, so the reason never pushes a message onto the rewrite floor.
-//
-// Both recipes also depend on importer.ScreenMessage, and v2 on
-// publicationtext.Screen and autolinkTokenRe. Publication replay re-derives
-// the stored message, so a change to any of them that alters a derivation
-// refuses runs imported before it: such a change must freeze the current
-// derivation as another accepted recipe.
 func FallbackCommitMessage(in FallbackCommitMessageInput) string {
 	return fallbackCommitMessage(in, true)
 }
 
-// fallbackCommitMessageV1 is the frozen pre-reason recipe. Runs imported
-// before v2 stored its output, so publication replay still accepts it; it
-// must never change.
 func fallbackCommitMessageV1(in FallbackCommitMessageInput) string {
 	return fallbackCommitMessage(in, false)
 }
 
-// FallbackCommitMessageMatches reports whether message is one of the
-// daemon's own fallback derivations, v2 or the frozen v1, from in. It
-// re-checks a stored message against the approved specification, issue
-// binding, run ID, and specification digest, so publication replay accepts
-// a run imported under either recipe and refuses any other message.
 func FallbackCommitMessageMatches(in FallbackCommitMessageInput, message string) bool {
 	return message == FallbackCommitMessage(in) || message == fallbackCommitMessageV1(in)
 }
@@ -103,10 +76,6 @@ func fallbackCommitMessageFromTitle(
 		}
 	}
 	if failure == "" {
-		// The reason is added only to a message that already passes without
-		// it, and dropped when the whole message then fails: wrapping can
-		// put a trailer-shaped word at a line start, and the reason counts
-		// against the policy's byte cap.
 		if reason == "" {
 			return message
 		}
@@ -172,17 +141,9 @@ func fallbackSpecificationTitle(spec []byte) (string, string) {
 	return "", "approved specification title is absent"
 }
 
-// fallbackSpecificationReason returns the approved specification's first
-// prose paragraph after its title, cut to at most two sentences and
-// fallbackCommitReasonMaxBytes, or "" when there is no usable one. The text
-// is agent-written and reaches GitHub in a commit body, so it passes the
-// publication prose screen and must not contain anything GitHub turns into a
-// link or notification in a commit (autolinkTokenRe); a reason that fails
-// either is dropped, never rendered inert.
 func fallbackSpecificationReason(spec []byte) string {
 	lines := strings.Split(string(spec), "\n")
 	i := 0
-	// Skip the title line fallbackSpecificationTitle accepted.
 	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
 		i++
 	}
@@ -197,7 +158,6 @@ func fallbackSpecificationReason(spec []byte) string {
 			break
 		}
 		if len(paragraph) > 0 && setextUnderline(line) {
-			// The paragraph is a setext heading, not prose.
 			return ""
 		}
 		if len(paragraph) == 0 && markdownBlockStart(line, true) {
@@ -213,18 +173,11 @@ func fallbackSpecificationReason(spec []byte) string {
 		publicationtext.Screen(reason, fallbackCommitReasonMaxBytes, false) != nil {
 		return ""
 	}
-	// wrapCommitMessageLine hard-splits a word longer than a line, which
-	// could start a fresh link token mid-word after this screen ran. With
-	// no such word, wrapping only turns spaces into newlines, which keeps
-	// every token boundary the screen saw.
 	for _, word := range strings.Fields(reason) {
 		if len(word) > fallbackCommitSubjectMaxBytes {
 			return ""
 		}
 	}
-	// Check each HTML-decoding stage, as the prose screen does. A "www."
-	// anywhere is refused too: GFM links one after '_', where the
-	// autolink pattern's word boundary does not hold.
 	for text := reason; ; {
 		if autolinkTokenRe.MatchString(text) || strings.Contains(strings.ToLower(text), "www.") {
 			return ""
@@ -238,10 +191,6 @@ func fallbackSpecificationReason(spec []byte) string {
 	return reason
 }
 
-// markdownBlockStart reports whether line opens something other than a
-// paragraph: a heading, list item, quote, table row, HTML block, fence, or
-// thematic break, or, when it would open the paragraph (opening), indented
-// code. An indented line inside a paragraph only continues it.
 func markdownBlockStart(line string, opening bool) bool {
 	indent := 0
 	for indent < len(line) && line[indent] == ' ' {
@@ -285,10 +234,6 @@ func setextUnderline(line string) bool {
 		strings.Count(trimmed, "-") == len(trimmed))
 }
 
-// firstSentences returns the first two sentences of text when they fit in
-// maxBytes, else the first when it fits, else "". A sentence ends at '.',
-// '!', or '?' followed by a space and an uppercase letter, or at the end of
-// the text.
 func firstSentences(text string, maxBytes int) string {
 	first := sentenceEnd(text, 0)
 	second := sentenceEnd(text, first)

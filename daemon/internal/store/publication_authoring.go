@@ -18,19 +18,6 @@ ON CONFLICT (content_digest) DO NOTHING`
 
 const selectPublicationAuthoringColumns = `content_digest, run_id, created_at, body_digest, body`
 
-// gatePublicationAuthoring is the single evidence trust boundary for one
-// authoring artifact, run on put (caller-supplied) and on every read
-// (reconstructed), so no path can persist or return an artifact whose prose
-// links evidence it must not. It re-resolves each referenced artifact through
-// GetArtifact, which independently re-runs domain.ValidatePublishEligibility
-// against the current approved-recipe set, then requires a matching digest,
-// PublishEligible true, and a class no more restrictive than the authoring
-// artifact's target class. The gate fails closed: a missing artifact, a recipe
-// that lost approval, a digest disagreement, an ineligible artifact, or a more
-// restrictive class each stops the operation. ValidatePublishEligibility alone
-// is not enough, because it passes a legal artifact whose PublishEligible is
-// false; and publish eligibility ignores sensitivity, which is why the class
-// check is separate.
 func (tx *ReadTx) gatePublicationAuthoring(
 	ctx context.Context, artifact domain.PublicationAuthoring,
 ) error {
@@ -56,11 +43,6 @@ func (tx *ReadTx) gatePublicationAuthoring(
 	return nil
 }
 
-// PutPublicationAuthoring persists one immutable authoring artifact keyed by its
-// content digest. A byte-identical replay converges; a different body under the
-// same digest is an immutable conflict. The evidence gate runs before the write,
-// so an idempotent replay is gated too, and the run foreign key is enforced by
-// the database (the store runs with foreign_keys=ON).
 func (tx *WriteTx) PutPublicationAuthoring(
 	ctx context.Context, artifact domain.PublicationAuthoring,
 ) error {
@@ -98,11 +80,6 @@ func scanPublicationAuthoringRow(sc scanner) (publicationAuthoringRow, error) {
 	return row, err
 }
 
-// reconstructPublicationAuthoring decodes one row and re-runs every check a
-// decoded trust bit demands: the body integrity digest, the strict decode plus
-// full validation backstop (which recomputes the content digest), the agreement
-// of every extracted lookup column with the decoded body, and the evidence gate.
-// No copied column is trusted.
 func (tx *ReadTx) reconstructPublicationAuthoring(
 	ctx context.Context, row publicationAuthoringRow,
 ) (domain.PublicationAuthoring, error) {
@@ -124,7 +101,6 @@ func (tx *ReadTx) reconstructPublicationAuthoring(
 	return artifact, nil
 }
 
-// GetPublicationAuthoring reconstructs one artifact by its content digest.
 func (tx *ReadTx) GetPublicationAuthoring(
 	ctx context.Context, digest domain.Digest,
 ) (domain.PublicationAuthoring, error) {
@@ -141,17 +117,6 @@ func (tx *ReadTx) GetPublicationAuthoring(
 	return artifact, nil
 }
 
-// ListPublicationAuthoringsForRun returns one run's authoring artifacts oldest
-// first by created_at, then by content digest, reconstructing every row through
-// the shared gate. The reconstruction cross-check ties each returned artifact's
-// decoded run_id to the queried run, so a row that survives cannot belong to
-// another run. The list fails as a whole if any row fails the gate.
-//
-// The oldest-first order is computed in Go from the decoded time.Time, not from
-// a SQL ORDER BY on the stored column: formatTime writes RFC3339Nano, whose
-// trimmed fractional part is variable width, so a text sort would place
-// "...05.5Z" before "...05Z" and invert two same-second timestamps. The
-// (run_id, ...) index still serves the run filter.
 func (tx *ReadTx) ListPublicationAuthoringsForRun(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.PublicationAuthoring, error) {

@@ -24,10 +24,6 @@ func productionPublicationTaskKey(runID domain.RunID) string {
 	return productionPublicationTaskKeyPrefix + string(runID)
 }
 
-// productionRunIDFromPublicationTaskKey inverts productionPublicationTaskKey,
-// reporting false for a key this lane could not have filed. Like the marker's
-// inversion it attributes a row by its key, never by the payload that has
-// just failed to reconstruct.
 func productionRunIDFromPublicationTaskKey(key string) (domain.RunID, bool) {
 	runID, ok := strings.CutPrefix(key, productionPublicationTaskKeyPrefix)
 	if !ok || runID == "" {
@@ -43,8 +39,6 @@ func productionRunIDFromPendingTaskKey(key string) (domain.RunID, bool) {
 	if runID, ok := productionRunIDFromPublicationTaskKey(key); ok {
 		return runID, true
 	}
-	// The last segment is a command ID, or for a re-entry the digest of its
-	// predecessor item; either way only the run is read from the key.
 	for _, prefix := range []string{
 		"production-publication-successor/", "production-publication-continuation/",
 		"production-publication-reentry/",
@@ -83,21 +77,12 @@ func (task productionPublicationTask) intentKey() string {
 	return productionPublicationTaskKey(task.RunID)
 }
 
-// productionPublicationRoute names the path reconcileTask sends a task down.
-// The route is computed from the task on each pass and never stored. The
-// zero value "" is invalid.
 type productionPublicationRoute string
 
 const (
-	// productionPublicationRouteReentryInPlace re-earns readiness for an
-	// already published pull request: reconcileReentryTask.
 	productionPublicationRouteReentryInPlace productionPublicationRoute = "reentry_in_place"
-	// productionPublicationRouteContinuation starts a remediation
-	// continuation after import: startPublicationContinuation.
-	productionPublicationRouteContinuation productionPublicationRoute = "continuation"
-	// productionPublicationRouteForward imports, verifies, reviews, and
-	// publishes the task's head: the rest of reconcileTask.
-	productionPublicationRouteForward productionPublicationRoute = "forward"
+	productionPublicationRouteContinuation   productionPublicationRoute = "continuation"
+	productionPublicationRouteForward        productionPublicationRoute = "forward"
 )
 
 var allProductionPublicationRoutes = []productionPublicationRoute{
@@ -116,12 +101,6 @@ func (r productionPublicationRoute) valid() bool {
 	}
 }
 
-// route picks the task's path from its fields alone; the first match wins,
-// in the order reconcileTask dispatches. Two checks there are not routes,
-// because they read the store: the completed-publication check, which runs
-// in front of every route, and scope-conflict recovery, which runs in front
-// of every route but in-place re-entry and, once a conflict is answered,
-// falls through to the route.
 func (task productionPublicationTask) route() productionPublicationRoute {
 	switch {
 	case task.reentersInPlace():
@@ -140,18 +119,11 @@ func (task productionPublicationTask) readyItemID() domain.ItemID {
 	return productionReadyItemID(task.RunID)
 }
 
-// reentryCheckpointKey names a re-entered cycle's verification checkpoint.
-// Run plus head is not enough: a base-advance re-entry keeps its
-// predecessor's head, so the key names the cycle.
 func reentryCheckpointKey(runID domain.RunID, headSHA string, publicationID domain.InvocationID) string {
 	return productionVerificationCheckpointKey(runID, headSHA, "") +
 		"/reentry/" + string(publicationID)
 }
 
-// reentryCheckpointKey names the re-entry checkpoint of a task that
-// re-enters in place or before publication. The second kind keeps its
-// ordinary verificationCheckpointKey too: that names the checkpoint holding
-// its candidate authorization, at the base its head was imported over.
 func (task productionPublicationTask) reentryCheckpointKey() string {
 	return reentryCheckpointKey(task.RunID, task.HeadSHA, task.Successor.PublicationID())
 }
@@ -177,10 +149,6 @@ func (task productionPublicationTask) verificationInvocationID() domain.Invocati
 	return task.VerificationID
 }
 
-// blockedMilestoneInvocationID gives each reevaluation's publication_blocked
-// milestone its own identity; the store keeps one milestone per (run, kind,
-// invocation), so a rerun on the shared publication invocation would record
-// no block at all (signet.PublicationReevaluationBlockedMilestoneInvocationID).
 func (task productionPublicationTask) blockedMilestoneInvocationID() domain.InvocationID {
 	if task.reevaluation != nil {
 		return signet.PublicationReevaluationBlockedMilestoneInvocationID(
@@ -215,21 +183,12 @@ func productionReviewHardLimitItemID(
 	runID domain.RunID, hardLimit int, recoveredContradiction bool,
 ) domain.ItemID {
 	if recoveredContradiction {
-		// This namespace cannot collide with productionReviewItemID for any
-		// legal RunID: their fixed prefixes diverge before the run coordinate.
 		return domain.ItemID(fmt.Sprintf(
 			"production-recovered-review-exhaustion-%s-%d", runID, hardLimit))
 	}
-	// Preserve the pre-recovery identity for every existing exhaustion path,
-	// so an upgrade after its item write converges on the same durable row.
 	return productionReviewItemID(runID, hardLimit)
 }
 
-// quarantineTaskRow holds the run named by a publication task row this daemon
-// cannot reconstruct. The run comes from the row's key, so its project — which
-// the notice needs — is read from the store rather than from the payload that
-// just failed to decode. A run the store does not have is not quarantinable
-// state and stays the caller's loud failure.
 func (w *productionPublicationWorkflow) quarantineTaskRow(
 	ctx context.Context, runID domain.RunID,
 ) (bool, error) {
@@ -247,9 +206,6 @@ func (w *productionPublicationWorkflow) quarantineTaskRow(
 	return true, w.holdUnreadableTask(ctx, run, nil)
 }
 
-// releaseTaskQuarantineIfRowAbsent retires the task notice only when the task
-// row itself is gone, which is how an operator repairs an unreadable one that
-// the pending scan can no longer reach.
 func (w *productionPublicationWorkflow) releaseTaskQuarantineIfRowAbsent(
 	ctx context.Context, run domain.Run,
 ) error {
@@ -264,8 +220,6 @@ func (w *productionPublicationWorkflow) releaseTaskQuarantineIfRowAbsent(
 	return err
 }
 
-// holdUnreadableTask records one run's publication-task hold, keeping the
-// cause with any store fault so the failure that triggered it is not dropped.
 func (w *productionPublicationWorkflow) holdUnreadableTask(
 	ctx context.Context, run domain.Run, cause error,
 ) error {
@@ -278,12 +232,6 @@ func (w *productionPublicationWorkflow) holdUnreadableTask(
 	return nil
 }
 
-// quarantineTaskMarkers reports whether this task's run is held out of the
-// lane by either ownership marker in its production transition. The active
-// remediation transition comes from the run's durable stages, not from the
-// producer currently carried by the publication task: before remediation
-// export that task deliberately still names the prior producer. A task whose
-// complete marker chain reads again retires each marker's notice.
 func (w *productionPublicationWorkflow) quarantineTaskMarkers(
 	ctx context.Context, task productionPublicationTask,
 ) (bool, error) {
@@ -295,9 +243,6 @@ func (w *productionPublicationWorkflow) quarantineTaskMarkers(
 		var err error
 		transition, err = authenticateProductionRunTransition(ctx, tx, task.RunID)
 		run = transition.run
-		// A re-entered cycle carries no replay or publication to compare
-		// with the remediation that produced its head; its authority is
-		// re-gated against the store in loadBinding.
 		if err != nil || transition.remediation == nil || task.reentersInPlace() {
 			return err
 		}
@@ -316,12 +261,6 @@ func (w *productionPublicationWorkflow) quarantineTaskMarkers(
 			task.ProducingInvocationID == producing.FeedbackInvocationID
 		priorFeedback := feedback &&
 			verified.request.SuccessorPublicationID == producing.PublicationID()
-		// Feedback returned on a head reviewed after this remediation is a
-		// later producer: a round-N remediation answers review N, so its
-		// head is reviewed at N+1 or later, and the successor's review
-		// round, sealed one past the review covering the returned head,
-		// exceeds N+1. Its head is the feedback's own, not the head the
-		// remediation was asked to fix.
 		laterFeedback := feedback && !priorFeedback &&
 			producing.ReviewRound > verified.request.Round+1
 		if priorFeedback || laterFeedback {
@@ -387,12 +326,6 @@ func (w *productionPublicationWorkflow) quarantineTaskMarkers(
 	return false, nil
 }
 
-// errTaskMarkerMismatch marks a publication task that disagrees with its
-// run's remediation record although the record itself authenticates. Only the
-// publication lane makes that comparison, so it holds the run under its own
-// notice: under the shared remediation notice, the production lane, which
-// authenticates the record alone, retired it every pass and this lane raised
-// a new one, notifying every device each time (#2102).
 var errTaskMarkerMismatch = errors.New("publication task disagrees with its remediation marker")
 
 func taskMarkerMismatch(err error) error {
@@ -512,7 +445,6 @@ func productionReplayDigests(replay ProductionReplay) []domain.Digest {
 		set[*replay.CommitPlanDigest] = struct{}{}
 	}
 	for _, entry := range replay.Manifest.Entries {
-		// A withheld blob was never stored, so the replay needs none.
 		if entry.Kind == export.EntryRegular && !entry.BlobOmitted && entry.Digest != nil {
 			set[domain.Digest(*entry.Digest)] = struct{}{}
 		}
@@ -556,22 +488,9 @@ func decodeProductionPublicationTaskWithPublication(
 	return task, nil
 }
 
-// errReevaluationPredecessorPending is reconstructProductionReevaluationTask's
-// refusal of a genuine reevaluation intent: every authority check passed, but
-// the task that opened the answered card hasn't marked its own row finished.
-// A card opens before that mark, in its own write, so a decision can arrive
-// between the two, and a restart can leave the gap open until the task runs
-// again. The intent may start once the row is finished, so a caller that reads
-// pending rows waits (waitingReevaluationRun). It wraps ErrParentKeyMismatch,
-// so every other caller, such as a publication continuation, refuses it.
 var errReevaluationPredecessorPending = fmt.Errorf(
 	"the task that opened the answered card is unfinished: %w", domain.ErrParentKeyMismatch)
 
-// waitingReevaluationRun returns the run of a reevaluation entry whose
-// reconstruction failed only because its predecessor is unfinished, and
-// whether it did. The intent's key names the run, and reconstruction has
-// authenticated it by the time it returns that error. An entry of another
-// kind never waits, even when it fails on the reevaluation it names.
 func waitingReevaluationRun(entry store.QueueEntry, err error) (domain.RunID, bool) {
 	if entry.Kind != signet.PublicationReevaluationRequestedKind ||
 		!errors.Is(err, errReevaluationPredecessorPending) {
@@ -581,11 +500,6 @@ func waitingReevaluationRun(entry store.QueueEntry, err error) (domain.RunID, bo
 	return runID, ok
 }
 
-// reconstructProductionReevaluationTask rebuilds the task an accepted rerun
-// decision asks for, re-checking every record the intent names. The
-// predecessor check comes last, so only an intent that passed every authority
-// check can return errReevaluationPredecessorPending; any other mismatch fails
-// closed whatever state the predecessor is in.
 func (w *productionPublicationWorkflow) reconstructProductionReevaluationTask(
 	ctx context.Context, entry store.QueueEntry,
 ) (productionPublicationTask, error) {
@@ -632,9 +546,6 @@ func (w *productionPublicationWorkflow) reconstructProductionReevaluationTask(
 			return err
 		}
 		predecessors = []store.QueueEntry{taskRow}
-		// An earlier rerun that opened the card works the same task row, which
-		// was finished before it started, so only its own intent shows whether
-		// it has finished.
 		if _, priorCommandID, ok := signet.ReevaluatedBlockedItemCoordinates(request.ItemID); ok {
 			prior, err := tx.GetOutbox(ctx, signet.PublicationReevaluationKey(request.RunID, priorCommandID))
 			if err != nil {
@@ -686,7 +597,6 @@ func (w *productionPublicationWorkflow) reconstructProductionReevaluationTask(
 	if task.RunID != request.RunID || task.HeadSHA != request.PRHeadSHA {
 		return productionPublicationTask{}, domain.ErrParentKeyMismatch
 	}
-	// A quarantined predecessor never finishes, so nothing can wait on it.
 	if slices.ContainsFunc(predecessors, store.QueueEntry.Quarantined) {
 		return productionPublicationTask{}, domain.ErrParentKeyMismatch
 	}

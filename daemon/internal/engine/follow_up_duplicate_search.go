@@ -10,27 +10,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The duplicate search a follow-up filing waits on (plan §7 Finding
-// Adjudication, issue #3146). Before an entry's filing is proposed, the
-// filing target's open issues are listed and the finding adjudicator's
-// duplicate_search site judges whether one already tracks the work. Its
-// answer is recorded as a domain.DuplicateSearch, and the filing gate admits
-// a filing only under a record that answered "new".
-//
-// The record decides whether an issue is filed at all and, through its
-// handle rule, which open issue a duplicate verdict names, so this file is
-// Tier A. What it re-checks: the store binds each record to the adjudication
-// entry it searched for, and the domain refuses a verdict naming a handle the
-// record did not list; the site refuses a handle it was not shown.
-
-// followUpFilingDuplicateSearchUnavailable is the refusal-notice class for a
-// search that could not run: no lister or site, a failed listing, or a failed
-// or unusable answer. Such an entry gets no record and so no filing.
 const followUpFilingDuplicateSearchUnavailable = "duplicate_search_unavailable"
 
-// duplicateSearchFinding is the finding as the site sees it: the words the
-// adjudicator judged and its rationale for setting the finding aside. An
-// external finding is quoted as the adjudicator read it, never as a finding.
 type duplicateSearchFinding struct {
 	Message   string                  `json:"message,omitempty"`
 	Location  *domain.FindingLocation `json:"location,omitempty"`
@@ -38,35 +19,17 @@ type duplicateSearchFinding struct {
 	Rationale string                  `json:"rationale"`
 }
 
-// unsearchedFollowUpFiling is one entry with no record yet, with the finding
-// text the site reads.
 type unsearchedFollowUpFiling struct {
 	entry   followUpFilingEntry
 	finding string
 }
 
-// duplicateSearchWork is what one search pass has to do.
 type duplicateSearchWork struct {
 	target     domain.FollowUpFilingTarget
 	boundIssue int
 	unsearched []unsearchedFollowUpFiling
 }
 
-// searchFollowUpDuplicates records a duplicate search for each entry of kind
-// that has neither a filing instance nor a record. It runs outside any
-// transaction, before the write that proposes the filings, because it calls
-// GitHub and a model; each record commits in a write of its own.
-//
-// One listing serves every entry of the pass, and the run's bound issue is
-// left out of it: the run is closing that issue, so it cannot track follow-up
-// work. An empty listing records "new" with no site call.
-//
-// A search that cannot run raises the run's follow-up filing notice and
-// returns nil, so the caller's dispositions still commit and the entry gets no
-// filing. Once the notice exists no later pass searches again, so a parked run
-// re-entering on each reconcile makes no further listing or provider call. A
-// cancelled context returns its error instead: the reconcile ended, the search
-// did not fail.
 func (w *productionPublicationWorkflow) searchFollowUpDuplicates(
 	ctx context.Context,
 	projectID domain.ProjectID,
@@ -139,9 +102,6 @@ func (w *productionPublicationWorkflow) searchFollowUpDuplicates(
 		if err != nil {
 			return err
 		}
-		// The candidates come from the listing and the answer names only a
-		// shown handle, so a store refusal is a contradiction between stored
-		// rows, not a failed search, and it propagates.
 		if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
 			return tx.PutDuplicateSearch(ctx, search)
 		}); err != nil {
@@ -151,9 +111,6 @@ func (w *productionPublicationWorkflow) searchFollowUpDuplicates(
 	return nil
 }
 
-// readDuplicateSearchWork reads the entries a pass still has to search. A
-// refusal planFollowUpFilings names is left to the proposal step, which
-// raises its notice; a run whose notice already exists searches nothing.
 func readDuplicateSearchWork(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -196,8 +153,6 @@ func readDuplicateSearchWork(
 	return work, nil
 }
 
-// duplicateSearchFindingText composes the site's finding field from stored
-// rows only.
 func duplicateSearchFindingText(finding domain.Finding, entry domain.FindingAdjudicationEntry) (string, error) {
 	view := duplicateSearchFinding{Rationale: entry.Rationale}
 	if finding.External != nil {
@@ -216,18 +171,11 @@ func duplicateSearchFindingText(finding domain.Finding, entry domain.FindingAdju
 	return string(body), nil
 }
 
-// duplicateFollowUpEntry is a pending entry whose duplicate search named an
-// open issue, with the record that named it.
 type duplicateFollowUpEntry struct {
 	followUpFilingEntry
 	search domain.DuplicateSearch
 }
 
-// splitSearchedFollowUps sorts the pending entries by their duplicate
-// search's answer: an entry whose search answered "new" gets a filing, and
-// one whose search named an open issue gets a comment on that issue (plan §7).
-// An entry with no record gets neither: it waits for a search, or the run's
-// duplicate_search_unavailable notice already covers it.
 func splitSearchedFollowUps(
 	ctx context.Context,
 	tx *store.ReadTx,

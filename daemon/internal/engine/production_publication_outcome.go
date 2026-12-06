@@ -12,11 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// loadReadyPublicationOutcome authenticates the crash frontier after ready
-// attention committed but before terminal/task cleanup. The ready item is the
-// durable proof that live outcome verification already succeeded; without its
-// exact finalized outcome, authorization, checkpoint, and task bindings this
-// path fails closed rather than consulting mutable forge state.
 func (w *productionPublicationWorkflow) loadReadyPublicationOutcome(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -61,7 +56,6 @@ func (w *productionPublicationWorkflow) loadReadyPublicationOutcome(
 	return published, nil
 }
 
-// outcomeConverger is convergePublicationOutcome for task's recipe set.
 func (w *productionPublicationWorkflow) outcomeConverger(task productionPublicationTask) publish.OutcomeVerifier {
 	return func(ctx context.Context, candidate publish.Candidate, identity publish.Identity, outcome publish.Outcome) error {
 		return w.convergePublicationOutcome(ctx, task, candidate, identity, outcome)
@@ -216,10 +210,6 @@ func (w *productionPublicationWorkflow) loadPublicationOutcome(
 		return publish.Result{}, false, err
 	}
 	if candidate.RecipeDigest != nil {
-		// A dispatched outcome records effects authorized before current trust
-		// changed. Reconstruct its historical identity under its frozen recipe;
-		// the immutable authorization and live forge coordinates are still
-		// revalidated below. Current approval continues to gate every new effect.
 		outcomeRecipes[*candidate.RecipeDigest] = true
 	}
 	outcome, found, err := publish.LoadOutcome(
@@ -250,13 +240,6 @@ func isDurablePublicationConflict(err error) bool {
 		errors.Is(err, publish.ErrForeignResource)
 }
 
-// durablePublicationConflictReason is the publish_blocked card's reason for
-// a durable conflict. A pull request without this run's identity marker is
-// named with its branch (#2339). Usually it is another publication's, which
-// pins the branch for good: a pull request can't be deleted and the
-// committed intent can't change branch. It can also be this run's own pull
-// request with its marker edited away, which restoring the marker repairs,
-// so the reason gives both remedies.
 func durablePublicationConflictReason(err error) string {
 	var foreign *publish.ForeignPullRequestError
 	if !errors.As(err, &foreign) {

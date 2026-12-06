@@ -28,16 +28,9 @@ const (
 	productionReviewPending productionReviewGateState = iota
 	productionReviewPassed
 	productionReviewEscalated
-	// productionReviewContinue is consumed inside reconcileReviewGate. It asks
-	// the gate to schedule another candidate-bound pass and must never escape to
-	// publication as a passed state.
 	productionReviewContinue
 )
 
-// productionReviewRequest builds the request every review path derives from
-// current state: the routed and shadow launches and the authority-only re-gate
-// of a persisted request. The task's attachments ride in Inputs, so all three
-// bind the same files into the authority digest.
 func (w *productionPublicationWorkflow) productionReviewRequest(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -83,11 +76,6 @@ func (w *productionPublicationWorkflow) productionReviewRequest(
 	return request, authority, err
 }
 
-// reviewInputFiles reads the reviewed run's task attachments, nil when it has
-// none so a request without them keeps its earlier shape. Discussion
-// attachments are a writer's conversation input and never reach a reviewer.
-// As for writers, a run that names no task is a bug: skipping would drop the
-// task's files silently.
 func (w *productionPublicationWorkflow) reviewInputFiles(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.StageInputAttachment, error) {
@@ -111,8 +99,6 @@ func (w *productionPublicationWorkflow) reviewInputFiles(
 	return files, nil
 }
 
-// ProductionReviewInvocationID derives the bounded ward identity for one
-// run/round without embedding an arbitrarily long durable run ID.
 func ProductionReviewInvocationID(runID domain.RunID, round int) domain.InvocationID {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d", runID, round)))
 	return domain.InvocationID(fmt.Sprintf("review-%x", sum[:12]))
@@ -156,18 +142,6 @@ func (w *productionPublicationWorkflow) ensureReviewWorkspace(
 	if err := reclaimReviewWorkspaceStaging(parent, id); err != nil {
 		return "", err
 	}
-	// Retain, not move: under the pre-publication review anchor the sealed
-	// publication checkout must survive for the subsequent PushHead when a
-	// synchronous review source completes inline. The transport claims the
-	// fresh staged destination and copies from that capability, so raw
-	// materialization cannot clear a caller-nominated existing directory. Stage
-	// the retained candidate in a sibling temp dir, then rename it, so it cannot leave a
-	// partial workspace that a resumed unknown invocation could use on a later
-	// pass. An existing path can be a pre-upgrade, unmaterialized copy from the
-	// same pending invocation, so unknown means rebuild rather than accept it.
-	// The staged materialization finishes before the old directory is removed;
-	// os.Rename cannot replace a non-empty directory. If the process stops in
-	// the resulting absent window, the same guard rebuilds on the next pass.
 	staging, err := claimReviewWorkspaceStaging(parent, id)
 	if err != nil {
 		return "", err
@@ -214,38 +188,6 @@ func (w *productionPublicationWorkflow) removeReviewWorkspace(id domain.Invocati
 	return nil
 }
 
-// reviewedDiffScope renders the trusted `git diff -U0` for the bound
-// base-to-head pair from a daemon-owned candidate checkout and parses it into
-// the diff-overlap scope the routed review-finding gate consults. The engine
-// derives this diff itself and never accepts it from the reviewer, so a routed
-// finding can be admitted only against the exact reviewed change.
-//
-// It mirrors remediationCandidatePatch's gitrun idiom but deliberately forces
-// -U0 and omits --binary/--full-index: diffscope.Parse consumes text hunks with
-// zero context (it rejects a context line outright), and a binary patch carries
-// no new-side line ranges for Overlaps to resolve. --no-renames is likewise
-// deliberate: diffscope keys strictly on the new-side path, so a candidate that
-// deletes a file and adds a similar one would, under git's default rename
-// detection, re-key the deletion under the new path and drop the deleted path
-// from the diff entirely; a whole-file (0,0) finding on that candidate-deleted
-// file (the §7/#855 representation) would then fail closed in the wrong
-// direction. Disabling rename detection renders every touched path as its own
-// delete/add pair, so both endpoints stay resolvable and only genuinely
-// untouched paths are absent (the fail-closed direction is preserved).
-//
-// The -U0 unified diff alone still misses a header-only change: git emits only
-// `diff --git` and metadata (no ---/+++ headers, no hunk) for a file-mode
-// change, a binary-content change, or an empty-file add or delete, so those
-// touched paths never enter diffscope's index. A candidate-deleted *empty* file
-// is the reachable trap: its whole-file (0,0) finding (again the §7/#855
-// representation) would fail closed in the wrong direction. A companion
-// `git diff --name-status -z` pass over the same pair recovers every touched
-// path, so whole-file findings on header-only changes resolve while genuinely
-// untouched paths stay absent; a concrete line finding on such a path still
-// fails to overlap (it carries no new-side range). A failure in either pass is
-// an engine fault (a diff we produce deterministically), not a reviewer
-// contradiction, so the caller takes the retry/pending path rather than burning
-// the review.
 func reviewedDiffScope(
 	ctx context.Context, workDir, candidateRoot, baseSHA, headSHA string,
 ) (diffscope.Diff, error) {
@@ -272,11 +214,6 @@ func reviewedDiffScope(
 	if err != nil {
 		return diffscope.Diff{}, fmt.Errorf("parse reviewed diff: %w", err)
 	}
-	// Seed the touched paths a header-only change omits from the -U0 diff (a
-	// mode, binary, or empty-file add/delete carries no ---/+++ header), so a
-	// whole-file finding on a candidate-deleted empty file resolves instead of
-	// failing closed as a false contradiction. --no-renames matches the diff
-	// above, keeping every touched path keyed 1:1 by its own name.
 	nameStatus, err := runner.Run(
 		ctx, nil, "diff", "--name-status", "-z", "--no-renames", "--no-color",
 		"--no-ext-diff", "--no-textconv", baseSHA, headSHA, "--",
@@ -290,10 +227,6 @@ func reviewedDiffScope(
 	return scope, nil
 }
 
-// reconcileReviewGate runs one pass of the production review gate. After the
-// review-mode check it runs the gate's phases in a fixed order. Each phase
-// either ends the pass with the state and error it returns, or hands its
-// result to the next.
 func (w *productionPublicationWorkflow) reconcileReviewGate(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -349,18 +282,12 @@ func (w *productionPublicationWorkflow) reconcileReviewGate(
 		ctx, task, binding, checkpoint, workspace, reviewInstructions, inv, record, remediationOutcome)
 }
 
-// reviewGateSelection is what the select phase hands to the phases that
-// decide whether a new round is needed: the latest review record and failure
-// at or above the round floor, and that floor.
 type reviewGateSelection struct {
 	record       *domain.ReviewRecord
 	failure      *domain.ReviewFailure
 	minimumRound int
 }
 
-// reviewRoundInvocation is the round the request phase admitted and
-// requested, handed to the phases that launch, poll, record, and settle it.
-// The review workspace is req.Workspace.
 type reviewRoundInvocation struct {
 	id        domain.InvocationID
 	round     int
@@ -370,14 +297,6 @@ type reviewRoundInvocation struct {
 	verifier  exec.ReviewRequestAuthorityVerifier
 }
 
-// The phase methods below that may either end the pass or hand on share one
-// return shape: the values a phase hands on, then the gate state, a bool that
-// is true when the pass ends there, and the error. A phase that does not end
-// the pass returns a nil error.
-
-// selectReviewState reads the latest review record and failure, drops either
-// when it sits below a successor's or a reevaluation's round floor, and
-// removes the workspaces of settled rounds.
 func (w *productionPublicationWorkflow) selectReviewState(
 	ctx context.Context, task productionPublicationTask,
 ) (reviewGateSelection, error) {
@@ -419,11 +338,6 @@ func (w *productionPublicationWorkflow) selectReviewState(
 	}, nil
 }
 
-// recoverReviewContradiction handles a contradiction failure that outranks
-// the latest record. It refuses one bound to another candidate, parks the run
-// on the contradiction until reviewContradictionRecovered says the operator
-// recovered it, and then aborts the recovered invocation. The first result
-// reports that recovery for the hard-limit item ID.
 func (w *productionPublicationWorkflow) recoverReviewContradiction(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -458,10 +372,6 @@ func (w *productionPublicationWorkflow) recoverReviewContradiction(
 	return false, productionReviewPending, false, nil
 }
 
-// gateReviewConfiguration holds the profile's reviewer configuration digest
-// against the effective one. On a mismatch it passes only when
-// reviewConfigurationApproved finds an adopted supersession; otherwise it
-// parks the run on its configuration failure or records a new one.
 func (w *productionPublicationWorkflow) gateReviewConfiguration(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -470,12 +380,6 @@ func (w *productionPublicationWorkflow) gateReviewConfiguration(
 ) (productionReviewGateState, bool, error) {
 	latestRecord, latestFailure, minimumRound := sel.record, sel.failure, sel.minimumRound
 	if binding.profile.Review.ConfigDigest != w.reviewConfigurationDigest {
-		// The gate consults the adoption whenever the pinned profile disagrees
-		// with the effective configuration, not only while the parked failure
-		// outranks the latest review row: after the adopted round persists its
-		// record (or a later transient failure), a crash-recovered pass must
-		// still fall through here instead of re-recording a configuration
-		// failure and re-parking an already recovered run.
 		approved, err := w.reviewConfigurationApproved(ctx, binding)
 		if err != nil {
 			return productionReviewPending, true, err
@@ -505,22 +409,10 @@ func (w *productionPublicationWorkflow) gateReviewConfiguration(
 				})
 			return state, true, err
 		}
-		// approved: the operator-authorized supersession approves the
-		// effective configuration, so the gate falls through; when the latest
-		// row is still the parked failure, the round machinery below re-gates
-		// the exact-failure adoption binding before advancing past it.
 	}
 	return productionReviewPending, false, nil
 }
 
-// reconcileCurrentReviewRecord acts on the latest record when it is current.
-// It first holds the record's admission to the one the daemon stored.
-// A record bound to another candidate passes on only when a remediation
-// supersedes it. A current record (same candidate, current instructions)
-// runs the remediation reconcile, the shadow review, and external or
-// reentry escalation, then adjudicates its findings or passes
-// through passCurrentReviewRecord. The pass continues to a new round only
-// when the record is not current or adjudication asks for another round.
 func (w *productionPublicationWorkflow) reconcileCurrentReviewRecord(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -531,11 +423,6 @@ func (w *productionPublicationWorkflow) reconcileCurrentReviewRecord(
 	sel reviewGateSelection,
 ) (productionReviewGateState, bool, error) {
 	latestRecord, latestFailure := sel.record, sel.failure
-	// A record's snapshot is a decoded field, so it is held against the
-	// snapshot the daemon stored when it admitted the invocation. A record
-	// that names another agent, or one the daemon never admitted, is a
-	// contradiction, and nothing below acts on it. The store refuses a record
-	// without a snapshot on read, so every record here carries one.
 	var latestAdmission domain.ReviewAdmission
 	if latestRecord != nil {
 		stored, found, err := w.storedReviewAdmission(
@@ -612,9 +499,6 @@ func (w *productionPublicationWorkflow) reconcileCurrentReviewRecord(
 				state, err := w.escalateReentryFindings(ctx, task, *latestRecord)
 				return state, true, err
 			}
-			// An external review cycle's first round adjudicates its external
-			// findings whatever Freeside's own review found, so a clean record
-			// reaches adjudication there too.
 			if latestRecord.Outcome == domain.ReviewFindings || adjudicatesExternal {
 				candidateWorkspace, err := w.ensureReviewWorkspace(
 					ctx, latestRecord.InvocationID, workspace, task.HeadSHA)
@@ -660,10 +544,6 @@ func (w *productionPublicationWorkflow) reconcileCurrentReviewRecord(
 	return productionReviewPending, false, nil
 }
 
-// passCurrentReviewRecord passes a current record that needs no adjudication.
-// It rebuilds the record's request from current state, re-gates its persisted
-// authority through the review source's VerifyRequestAuthority, and clears the
-// pending retry before reporting the pass.
 func (w *productionPublicationWorkflow) passCurrentReviewRecord(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -691,9 +571,6 @@ func (w *productionPublicationWorkflow) passCurrentReviewRecord(
 		return productionReviewPending, fmt.Errorf(
 			"re-gate persisted review instruction authority: %w", err)
 	}
-	// This clean-pass re-entry is downstream of the record write that
-	// already cleared the durable row; clear its durable twin too so a
-	// crash-recovered pass never leaves an orphan pending retry.
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.DeleteReviewRetry(ctx, task.RunID)
 	}); err != nil {
@@ -703,14 +580,6 @@ func (w *productionPublicationWorkflow) passCurrentReviewRecord(
 	return productionReviewPassed, nil
 }
 
-// chooseReviewRound picks the next round. A failure that outranks the latest
-// record must be bound to this candidate; a quota failure escalates, a
-// configuration failure waits for reviewConfigurationRecovered, and a
-// transient one sets the retry deadline. It then escalates past
-// reviewHardRoundLimit and waits out the retry deadline, rebuilding a lost
-// one through reconstructReviewRetryDeadline. An adopted configuration
-// failure sets its own copy of recoveredContradiction, which only the
-// hard-limit item ID here reads.
 func (w *productionPublicationWorkflow) chooseReviewRound(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -754,10 +623,6 @@ func (w *productionPublicationWorkflow) chooseReviewRound(
 				state, err := w.parkReviewConfiguration(ctx, task, binding, *latestFailure)
 				return 0, state, true, err
 			}
-			// The adopted failure row's round may sit exactly at the hard
-			// limit; the exhaustion item below must then live under the
-			// recovered-identity namespace, because this round's ordinary
-			// identity already carries the concluded review_configuration item.
 			recoveredContradiction = true
 		}
 		if latestFailure.Class == domain.ReviewFailureTransient {
@@ -795,9 +660,6 @@ func (w *productionPublicationWorkflow) chooseReviewRound(
 			return 0, productionReviewPending, true, nil
 		}
 	} else {
-		// No process-local deadline: a restart may have dropped a pending
-		// same-invocation retry. Reconstruct it from the durable row, which
-		// fails closed on a corrupt or unreadable row rather than retrying.
 		pending, err := w.reconstructReviewRetryDeadline(ctx, task, binding, round)
 		if err != nil {
 			return 0, productionReviewPending, true, err
@@ -809,12 +671,6 @@ func (w *productionPublicationWorkflow) chooseReviewRound(
 	return round, productionReviewPending, false, nil
 }
 
-// requestReviewRound admits the round's reviewer through ensureReviewAdmission
-// (a refusal fails the invocation, a capacity or memory refusal waits),
-// releases a launch-memory quarantine, and records the request. Before any
-// launch it requires an authority verifier, checks the request against
-// VerifyReviewRequestSupersession, and re-gates its persisted authority
-// through VerifyRequestAuthority.
 func (w *productionPublicationWorkflow) requestReviewRound(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -824,9 +680,6 @@ func (w *productionPublicationWorkflow) requestReviewRound(
 	round int,
 ) (reviewRoundInvocation, productionReviewGateState, bool, error) {
 	id := ProductionReviewInvocationID(task.RunID, round)
-	// Admission comes before the request: the request and its authority
-	// digest carry the snapshot. A refusal fails the invocation as the
-	// source's own admission check does, and nothing is requested.
 	admission, err := w.ensureReviewAdmission(ctx, domain.RoleReviewer, task.RunID, id)
 	if err != nil {
 		var refusal *exec.ReviewSourceFailure
@@ -835,25 +688,16 @@ func (w *productionPublicationWorkflow) requestReviewRound(
 				binding.admission.Base.BaseSHA, task.HeadSHA, err)
 			return reviewRoundInvocation{}, state, true, err
 		}
-		// A full pool, memory that does not fit yet, a routed reviewer's
-		// marked window, or an update drain is a wait, not a source failure:
-		// it spends no retry budget, and a later pass asks again once
-		// capacity frees, the window resets, or the drain lifts.
 		if reviewCapacityRefusal(err) {
 			return reviewRoundInvocation{}, productionReviewPending, true,
 				w.holdReviewForCapacity(ctx, task.RunID, id, err)
 		}
-		// A launch the budget refuses for good, as under a runtime with no
-		// recorded overhead or a budget lowered below it, waits under the
-		// notice for a budget or start that fits it.
 		if launchMemoryRefusal(err) {
 			return reviewRoundInvocation{}, productionReviewPending, true, noticeLaunchMemoryRefusal(
 				ctx, w.store, w.attention, &w.holdPace, task.RunID, id, task.ProjectID, err)
 		}
 		return reviewRoundInvocation{}, productionReviewPending, true, err
 	}
-	// Not gated on the startup bound: a budget recorded since may have raised
-	// the notice.
 	if err := releaseProductionQuarantine(ctx, w.store, w.attention, launchMemoryRefusedPrefix, task.RunID); err != nil {
 		return reviewRoundInvocation{}, productionReviewPending, true, err
 	}
@@ -891,11 +735,6 @@ func (w *productionPublicationWorkflow) requestReviewRound(
 			return reviewRoundInvocation{}, state, true, err
 		}
 	}
-	// Re-gate the persisted request against the engine's current authority
-	// before Inspect may act on it: Inspect's restart-recovery window
-	// relaunches from the decoded journal row, so a rewritten-but-valid row
-	// must fail closed here, before it can prepare a workspace or start a
-	// credential-bearing review, not only after Poll delivers a result.
 	if err := authorityVerifier.VerifyRequestAuthority(ctx, id, requestAuthority); err != nil &&
 		!errors.Is(err, exec.ErrUnknownInvocation) {
 		state, err := w.retryOrRecordReviewFailure(ctx, task, id, round,
@@ -908,12 +747,6 @@ func (w *productionPublicationWorkflow) requestReviewRound(
 	}, productionReviewPending, false, nil
 }
 
-// launchReviewRound inspects the requested invocation, claiming provider
-// dispatch first. An unknown invocation is launched: its retained workspace
-// must match the request's, and the launch runs between the
-// DurableTransitionReviewRequest hooks with a dispatch claim before the
-// request and before the second Inspect. It records the observed status and
-// ends the pass while the review is pending or running.
 func (w *productionPublicationWorkflow) launchReviewRound(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -928,10 +761,6 @@ func (w *productionPublicationWorkflow) launchReviewRound(
 	}
 	status, err := w.reviewSource.Inspect(ctx, id)
 	if errors.Is(err, exec.ErrUnknownInvocation) {
-		// Unknown is also the workspace-staleness signal: no live review
-		// container can reference this invocation's retained path, and the
-		// launch below will seed its replacement. Keep that answer in this
-		// control flow instead of querying the review source again.
 		retainedWorkspace, workspaceErr := w.ensureReviewWorkspace(ctx, id, workspace, req.HeadSHA)
 		if workspaceErr != nil {
 			if errors.Is(workspaceErr, publish.ErrMaterializationRefused) {
@@ -990,12 +819,6 @@ func (w *productionPublicationWorkflow) launchReviewRound(
 	return productionReviewPending, false, nil
 }
 
-// pollReviewRound polls the finished invocation and validates its result
-// before anything is recorded: result.Validate, the invocation, base, head,
-// and configuration binding, the instruction digest, equality with the stored
-// admission, a post-result VerifyRequestAuthority, the source's Verify, each
-// finding's run, and each finding's overlap with the engine's own reviewed
-// diff. A failed check records a source failure or schedules a retry.
 func (w *productionPublicationWorkflow) pollReviewRound(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -1051,10 +874,6 @@ func (w *productionPublicationWorkflow) pollReviewRound(
 		)
 		return exec.ReviewResult{}, state, true, err
 	}
-	// The result says which agent reviewed by returning the snapshot it was
-	// asked under. One that differs from the stored snapshot names an agent
-	// the daemon did not admit for this invocation, so the pass is a
-	// contradiction and no record is written.
 	if !result.Admission.Equal(admission) {
 		state, err := w.recordReviewSourceFailure(ctx, task, id, round,
 			binding.admission.Base.BaseSHA, task.HeadSHA,
@@ -1096,16 +915,6 @@ func (w *productionPublicationWorkflow) pollReviewRound(
 			return exec.ReviewResult{}, state, true, err
 		}
 	}
-	// Fail closed unless every routed finding resolves into the exact reviewed
-	// base-to-head diff. The engine derives that diff itself (never trusting the
-	// reviewer's), so a syntactically valid finding on an untouched path or an
-	// unchanged line is a reviewer contradiction rejected before any review
-	// record, finding, disposition, or remediation intent is persisted. The
-	// routed ward schema always carries a location (a line range, or a whole-file
-	// marker for a candidate-deleted file), so a nil or non-overlapping location
-	// is a contract violation that Overlaps fails closed on. A failure to derive
-	// or parse our own trusted diff is an engine fault, not a reviewer
-	// contradiction, so it takes the retry/pending path instead.
 	if len(result.Findings) > 0 {
 		scope, err := reviewedDiffScope(
 			ctx, w.workDir, reviewWorkspace, binding.admission.Base.BaseSHA, req.HeadSHA)
@@ -1133,10 +942,6 @@ func (w *productionPublicationWorkflow) pollReviewRound(
 	return result, productionReviewPending, false, nil
 }
 
-// recordReviewRound builds the round's record from the stored admission,
-// never the result's, reconciles a remediation's dispositions, and writes the
-// usage, record, diff metrics, dispositions, and the retry delete in one
-// write between the DurableTransitionReviewResult hooks.
 func (w *productionPublicationWorkflow) recordReviewRound(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -1157,8 +962,6 @@ func (w *productionPublicationWorkflow) recordReviewRound(
 	}
 	record, err := domain.NewReviewRecord(domain.ReviewRecord{
 		InvocationID: id, RunID: task.RunID, Round: round,
-		// The stored snapshot, which the result was just held to: the record
-		// never takes its attribution from a returned object.
 		Admission:           &admission,
 		ConfigurationDigest: result.ConfigurationDigest,
 		InstructionDigest:   result.InstructionDigest,
@@ -1178,8 +981,6 @@ func (w *productionPublicationWorkflow) recordReviewRound(
 	if err != nil {
 		return domain.ReviewRecord{}, remediationReviewOutcome{}, err
 	}
-	// The completed record supersedes any pending same-invocation retry for
-	// this run: clear the durable row atomically with the record it writes.
 	if err := runDurableTransitionHook(w.transitionHook,
 		DurableTransitionReviewResult, DurableTransitionBefore); err != nil {
 		return domain.ReviewRecord{}, remediationReviewOutcome{}, err
@@ -1188,9 +989,6 @@ func (w *productionPublicationWorkflow) recordReviewRound(
 		if _, err := tx.AppendUsageObservations(ctx, id, result.Usage); err != nil {
 			return err
 		}
-		// Metrics are written only with the record they describe, never
-		// backfilled: an item may already have snapshotted a replayed round's
-		// history without them.
 		_, err := tx.GetReviewRecord(ctx, id)
 		created := errors.Is(err, store.ErrNotFound)
 		if err != nil && !created {
@@ -1226,11 +1024,6 @@ func (w *productionPublicationWorkflow) recordReviewRound(
 	return record, remediationOutcome, nil
 }
 
-// settleReviewRound concludes the recorded round: the shadow review first,
-// then a remediation's attention item, external or reentry escalation, and
-// finding adjudication, removing the round's workspaces. Unlike
-// reconcileCurrentReviewRecord, it turns productionReviewContinue into
-// productionReviewPending, so the next pass starts the next round.
 func (w *productionPublicationWorkflow) settleReviewRound(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -1274,9 +1067,6 @@ func (w *productionPublicationWorkflow) settleReviewRound(
 	if record.Outcome == domain.ReviewFindings && task.reentersInPlace() && !adjudicatesExternal {
 		return w.escalateReentryFindings(ctx, task, record)
 	}
-	// An external review cycle's first round adjudicates its external findings
-	// whatever Freeside's own review found, so a clean record reaches
-	// adjudication there too.
 	if record.Outcome == domain.ReviewFindings || adjudicatesExternal {
 		baseWorkspaceID := findingAdjudicationBaseWorkspaceID(id)
 		baseWorkspace, err := w.ensureReviewWorkspace(
@@ -1379,20 +1169,10 @@ func normalizeTerminalReviewFailure(err error) error {
 	return &exec.ReviewSourceFailure{Class: domain.ReviewFailureTransient, Err: err}
 }
 
-// reviewRetryDelay is the exponential same-invocation/terminal-transient
-// backoff: 1s doubling per round, capped at round 9 (2^8 s). The single
-// definition keeps the same-invocation scheduler, the terminal-transient
-// reconstruction, and the durable-row reconstruction from drifting apart.
 func reviewRetryDelay(round int) time.Duration {
 	return time.Second << min(round-1, 8)
 }
 
-// scheduleReviewInvocationRetry paces a same-invocation transient retry: it
-// sets the process-local deadline and durably records it so a restart during
-// the backoff reconstructs the remaining delay instead of retrying
-// immediately (issue #498). The row does not terminalize or advance the
-// invocation. On a persist failure it still holds the process-local bound,
-// then returns the error so the pass surfaces it rather than proceeding.
 func (w *productionPublicationWorkflow) scheduleReviewInvocationRetry(
 	ctx context.Context, id domain.InvocationID, runID domain.RunID, round int,
 	baseSHA, headSHA string, cause error,
@@ -1414,10 +1194,6 @@ func (w *productionPublicationWorkflow) scheduleReviewInvocationRetry(
 	return true, nil
 }
 
-// retryOrRecordReviewFailure paces a transient observation failure as a
-// same-invocation retry, or records a terminal failure otherwise. It
-// centralizes the pending-or-record branch shared by the observation call
-// sites; the two sites that also fold in ErrResultNotReady stay inline.
 func (w *productionPublicationWorkflow) retryOrRecordReviewFailure(
 	ctx context.Context, task productionPublicationTask, id domain.InvocationID,
 	round int, baseSHA, headSHA string, cause error,
@@ -1432,13 +1208,6 @@ func (w *productionPublicationWorkflow) retryOrRecordReviewFailure(
 	return w.recordReviewSourceFailure(ctx, task, id, round, baseSHA, headSHA, cause)
 }
 
-// reconstructReviewRetryDeadline restores a pending same-invocation retry that
-// a restart dropped from the process-local map. The decoded row is a delay
-// claim, never authority: a row bound to a superseded round, invocation, or
-// candidate is stale and dropped, and the deadline is re-derived from the
-// row's round, so the row can only postpone a retry, never authorize skipping
-// backoff, changing the invocation, or advancing the round. It returns
-// (true, nil) when a live deadline still binds the pass to pending.
 func (w *productionPublicationWorkflow) reconstructReviewRetryDeadline(
 	ctx context.Context, task productionPublicationTask, binding productionBinding, round int,
 ) (bool, error) {
@@ -1476,8 +1245,6 @@ func (w *productionPublicationWorkflow) reconstructReviewRetryDeadline(
 		w.setReviewRetryDeadline(task.RunID, retryAt)
 		return true, nil
 	}
-	// Deadline already passed: proceed now; the next transient overwrites the
-	// row and any terminal outcome clears it.
 	return false, nil
 }
 
@@ -1532,8 +1299,6 @@ func (w *productionPublicationWorkflow) recordReviewSourceFailure(
 		BaseSHA: baseSHA, HeadSHA: headSHA, Class: class,
 		Reason: sourceErr.Error(), ObservedAt: w.now().UTC(),
 	}
-	// The terminal outcome supersedes any pending same-invocation retry for
-	// this run: clear the durable row atomically with the failure it records.
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
 		if _, err := tx.AppendUsageObservations(
 			ctx, id, exec.ReviewSourceFailureUsage(sourceErr),
@@ -1552,9 +1317,6 @@ func (w *productionPublicationWorkflow) recordReviewSourceFailure(
 	}
 	switch class {
 	case domain.ReviewFailureTransient:
-		// A terminal transient advances the round; its deadline reconstructs
-		// from the persisted ReviewFailure.ObservedAt, not the same-invocation
-		// row (which the write above cleared).
 		w.setReviewRetryDeadline(task.RunID, w.now().Add(reviewRetryDelay(round)))
 		return productionReviewPending, nil
 	case domain.ReviewFailureQuota:
@@ -1570,12 +1332,6 @@ func (w *productionPublicationWorkflow) recordReviewSourceFailure(
 		}
 		return productionReviewEscalated, nil
 	case domain.ReviewFailureConfiguration:
-		// Parked, never terminalized (issue #611, revising issue #527
-		// decision 3 for this class: the approved configuration cannot always
-		// be restored, because the change may itself be a required safety
-		// fix). The run stays tickable; the review gate raises the
-		// recovery-bearing item with the trust binding in scope on the next
-		// reconcile and holds the run until an operator decision.
 		return productionReviewPending, nil
 	case domain.ReviewFailureContradiction:
 		if err := w.putReviewContradictionAttention(ctx, task, failure); err != nil {
@@ -1587,10 +1343,6 @@ func (w *productionPublicationWorkflow) recordReviewSourceFailure(
 		id, domain.ErrInvalidReviewFailureClass)
 }
 
-// reviewContradictionRecovered reports whether the latest command-backed
-// transition for this run matches every coordinate and the exact persisted
-// body digest of failure. An older recovery deliberately does not authorize a
-// later contradiction.
 func (w *productionPublicationWorkflow) reviewContradictionRecovered(
 	ctx context.Context, failure domain.ReviewFailure,
 ) (bool, error) {
@@ -1610,12 +1362,6 @@ func (w *productionPublicationWorkflow) reviewContradictionRecovered(
 	return recovered, err
 }
 
-// abortRecoveredReview reaps a recovered contradiction's invocation before the
-// next round reaches the usage pool gate. The gate never inspects that
-// invocation again, so only this abort, or a restart's recovery, writes the
-// ward's proof that ends its slot. The source makes a repeat call a no-op once
-// the proof exists. A transient failure keeps the slot and retries on a later
-// pass; any other failure fails loud, as startup recovery does.
 func (w *productionPublicationWorkflow) abortRecoveredReview(
 	ctx context.Context, id domain.InvocationID,
 ) error {
@@ -1627,7 +1373,7 @@ func (w *productionPublicationWorkflow) abortRecoveredReview(
 	}
 	err := adapter.AbortRecoveredReview(ctx, id)
 	if err == nil || errors.Is(err, exec.ErrUnknownInvocation) {
-		return nil // An unknown invocation was never journaled, so nothing runs.
+		return nil
 	}
 	err = fmt.Errorf("abort recovered review %q: %w", id, err)
 	if exec.ClassifyReviewSourceFailure(err) == domain.ReviewFailureTransient {
@@ -1636,10 +1382,6 @@ func (w *productionPublicationWorkflow) abortRecoveredReview(
 	return err
 }
 
-// putReviewContradictionAttention exposes one persisted contradiction without
-// terminalizing its publication task. The deterministic identity plus the
-// preflight below keeps subsequent ticks from rewriting the same open item or
-// consuming a new sync revision; any divergent row fails closed.
 func (w *productionPublicationWorkflow) putReviewContradictionAttention(
 	ctx context.Context, task productionPublicationTask, failure domain.ReviewFailure,
 ) error {
@@ -1698,11 +1440,6 @@ func (w *productionPublicationWorkflow) putReviewContradictionAttention(
 		if item.Subject.TaskID == nil {
 			item.Subject.TaskID = existing.Subject.TaskID
 		}
-		// Delivery receipts legitimately advance the item's derived timing
-		// while it remains parked, and before #1946 advanced its version too.
-		// Ignore only those two mutable telemetry fields; every identity,
-		// presentation, action, and recovery coordinate must still match the
-		// persisted contradiction exactly.
 		comparable := *existing
 		comparable.ItemVersion = item.ItemVersion
 		comparable.Timing = item.Timing
@@ -1717,16 +1454,6 @@ func (w *productionPublicationWorkflow) putReviewContradictionAttention(
 	return w.attention.PutItem(ctx, item)
 }
 
-// reviewConfigurationAdoption returns the run's operator-authorized profile
-// supersession when one is effective right now. Every trust fact is
-// re-derived on this read: the transition itself re-gates its command, item
-// binding, immutable failure row, latest-profile status, and
-// review-configuration-only delta inside the store; this helper adds the run
-// binding (the superseded revision must be the run's admission-pinned
-// profile) and the effective-configuration equality (the adopted revision
-// must approve the digest this daemon actually computes). A decoded or stale
-// transition therefore never carries authority the operator did not grant to
-// this exact run under this exact configuration.
 func (w *productionPublicationWorkflow) reviewConfigurationAdoption(
 	ctx context.Context, binding productionBinding,
 ) (domain.ReviewConfigurationRecoveryTransition, bool, error) {
@@ -1738,13 +1465,6 @@ func (w *productionPublicationWorkflow) reviewConfigurationAdoption(
 		var err error
 		transition, found, err = tx.LatestReviewConfigurationRecoveryTransition(ctx, binding.run.ID)
 		if err != nil {
-			// An ineffective row (the adopted revision was itself superseded,
-			// or the delta widened) and a tampered or unbacked row all grant
-			// nothing. The store classifies every determinate integrity or
-			// policy rejection under one sentinel; treat it as no adoption so
-			// the run stays visibly parked behind its item instead of
-			// error-looping the lane, while any other failure is environmental
-			// and propagates for retry.
 			if errors.Is(err, domain.ErrReviewConfigRecoveryIneffective) {
 				found = false
 				return nil
@@ -1783,10 +1503,6 @@ func reviewConfigurationUnapprovedError(pinned, effective domain.Digest) error {
 	)
 }
 
-// reviewConfigurationApproved reports whether the run's trust context
-// approves the daemon's effective reviewer configuration: directly through
-// its admission-pinned profile, or through an effective operator-authorized
-// review-configuration-only supersession.
 func (w *productionPublicationWorkflow) reviewConfigurationApproved(
 	ctx context.Context, binding productionBinding,
 ) (bool, error) {
@@ -1797,10 +1513,6 @@ func (w *productionPublicationWorkflow) reviewConfigurationApproved(
 	return adopted, err
 }
 
-// reviewConfigurationRecovered reports whether the run's effective adoption
-// also authorizes advancing past exactly this parked failure row: the
-// transition must match every coordinate and the exact persisted body
-// digest, so an older recovery never authorizes a later failure.
 func (w *productionPublicationWorkflow) reviewConfigurationRecovered(
 	ctx context.Context, binding productionBinding, failure domain.ReviewFailure,
 ) (bool, error) {
@@ -1819,13 +1531,6 @@ func (w *productionPublicationWorkflow) reviewConfigurationRecovered(
 	return transition.Binding().Matches(failure, digest), nil
 }
 
-// parkReviewConfiguration holds one run on a configuration-class review
-// failure without terminalizing its publication task (issue #611, revising
-// issue #527 decision 3 for this class). The run stays tickable: it resumes
-// when an operator adopts a review-configuration-only profile supersession
-// that approves the effective configuration, and it terminalizes only when
-// the operator concludes the displayed item without an effective recovery
-// (a stop, or an adoption whose target has since been superseded).
 func (w *productionPublicationWorkflow) parkReviewConfiguration(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -1833,10 +1538,6 @@ func (w *productionPublicationWorkflow) parkReviewConfiguration(
 	failure domain.ReviewFailure,
 ) (productionReviewGateState, error) {
 	if binding.admission.TrustProfileDigest == nil {
-		// Recovery rebinds an admission-pinned revision; a legacy admission
-		// without the pin resolves its profile as the repository's latest on
-		// every load, so the recovery binding would drift under the parked
-		// item. Keep #527 decision 3's terminalizing dispute for that shape.
 		record := domain.ReviewRecord{
 			InvocationID: failure.InvocationID, RunID: failure.RunID,
 			Round: failure.Round, BaseSHA: failure.BaseSHA, HeadSHA: failure.HeadSHA,
@@ -1866,12 +1567,6 @@ func (w *productionPublicationWorkflow) parkReviewConfiguration(
 	}
 	if existing != nil && existing.Type == domain.AttentionReviewConfiguration &&
 		existing.Status != domain.StatusOpen {
-		// Presence, not effectiveness, separates the operator's two exits: a
-		// conclusion that appended an adoption keeps the run parked (the
-		// signet transaction may have landed between this tick's transition
-		// and item reads, or the adoption may not be effective yet), while a
-		// conclusion without one is the explicit decline that ends the run
-		// exactly as #527 decision 3 always did for this class.
 		var digest domain.Digest
 		var adopted bool
 		if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -1897,10 +1592,6 @@ func (w *productionPublicationWorkflow) parkReviewConfiguration(
 	return productionReviewPending, nil
 }
 
-// putReviewConfigurationAttention exposes one parked configuration failure
-// without terminalizing its publication task. The deterministic identity plus
-// the preflight below keeps subsequent ticks from rewriting the same open
-// item or consuming a new sync revision; any divergent row fails closed.
 func (w *productionPublicationWorkflow) putReviewConfigurationAttention(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -1968,11 +1659,6 @@ func (w *productionPublicationWorkflow) putReviewConfigurationAttention(
 		if item.Subject.TaskID == nil {
 			item.Subject.TaskID = existing.Subject.TaskID
 		}
-		// Delivery receipts advance the item's derived timing, and a discuss
-		// decision advances its version and attaches its conversation, all
-		// while the item remains parked. Ignore only those mutable fields;
-		// every identity, presentation, action, and recovery coordinate must
-		// still match the persisted failure exactly.
 		comparable := *existing
 		comparable.ItemVersion = item.ItemVersion
 		comparable.Timing = item.Timing
@@ -2078,11 +1764,6 @@ func (w *productionPublicationWorkflow) putReviewAttentionWithListedFindings(
 	if strings.HasPrefix(string(itemID), domain.PublicationContinuationItemPrefix) {
 		reviewBinding = &domain.ReviewDisputeBinding{RunID: record.RunID, Round: record.Round, FindingIDs: slices.Clone(record.FindingIDs), CompletionEvidence: record.CompletionEvidence}
 	}
-	// The first item written at this round's deterministic identity durably
-	// binds its routing decision. Classification may recover differently on a
-	// later reconciliation, but changing the item's type in place is forbidden
-	// and would otherwise strand terminalization behind an immutable-transition
-	// error. Reuse the bound decision after verifying its run coordinates.
 	var existing *domain.AttentionItem
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		got, err := tx.GetAttentionItem(ctx, itemID)
@@ -2157,9 +1838,6 @@ func (w *productionPublicationWorkflow) putReviewAttentionWithListedFindings(
 			return fmt.Errorf("review attention item %q presentation disagrees with run %q: %w",
 				itemID, task.RunID, domain.ErrParentKeyMismatch)
 		}
-		// Reconcile an open dispute's context-appropriate controls and bound
-		// claims. The routing decision and recovery bindings stay fixed; the
-		// rendered decision surface advances together under one new version.
 		executableDisputeActions := disputeActions
 		if existing.Status == domain.StatusOpen && !presentationMatches {
 			repaired := *existing
@@ -2189,10 +1867,6 @@ func (w *productionPublicationWorkflow) putReviewAttentionWithListedFindings(
 	return w.attention.PutItem(ctx, item)
 }
 
-// completeReviewEscalationTask terminalizes a run whose §7 review escalated
-// before publication: no branch push, no PR, no publication intent. The durable
-// AttentionItem written by the gate (PRHeadSHA = task.HeadSHA) is the operator
-// surface; the terminal outcome carries no PR number (issue #527, decision 3).
 func (w *productionPublicationWorkflow) completeReviewEscalationTask(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -2211,10 +1885,6 @@ func (w *productionPublicationWorkflow) completeReviewEscalationTask(
 	}, nil
 }
 
-// storedReviewAdmission reads the snapshot an invocation was admitted under.
-// found is false for an invocation requested before review admission was
-// recorded. It never admits: a caller that needs a snapshot for a new
-// invocation uses ensureReviewAdmission.
 func (w *productionPublicationWorkflow) storedReviewAdmission(
 	ctx context.Context, role domain.RoleName, runID domain.RunID, id domain.InvocationID,
 ) (admission domain.ReviewAdmission, found bool, err error) {
@@ -2237,26 +1907,6 @@ func (w *productionPublicationWorkflow) storedReviewAdmission(
 	return admission, true, nil
 }
 
-// ensureReviewAdmission returns the one snapshot the invocation is admitted
-// under (plan §5.4 step 5). The first pass over an invocation resolves it and
-// stores it; every later pass reads the stored row, so a restart, a retry, or
-// a lineup change never replaces it. A refusal is a configuration failure of
-// the invocation, returned as a *exec.ReviewSourceFailure, and stores nothing.
-//
-// The admission takes a slot on its identity's usage pool and, under a budget,
-// reserves the review's memory, so both gates run in the transaction that
-// writes the row. A full pool or a reservation that does not fit yet stores
-// nothing and returns ErrUsagePoolExhausted or ErrMachineCapacity, for the
-// caller to wait on, and so does a routed reviewer whose pool's window is
-// marked, with ErrQuotaWindowExhausted, and any admission while an update
-// drain or an execution pause is in force, with store.ErrUpdateDrainInForce
-// or store.ErrExecutionPauseInForce; writing the admission
-// ends the wait, and with it the hold the wait recorded and that hold's pace.
-//
-// The drain refuses before the row is written, never after: a written
-// admission holds a review slot until its review launches and ends, so one
-// the drain kept from launching would keep a restart from ever being ready
-// (issue #3104). A stored admission returns above and launches, drain or not.
 func (w *productionPublicationWorkflow) ensureReviewAdmission(
 	ctx context.Context, role domain.RoleName, runID domain.RunID, id domain.InvocationID,
 ) (domain.ReviewAdmission, error) {
@@ -2276,8 +1926,6 @@ func (w *productionPublicationWorkflow) ensureReviewAdmission(
 			Class: domain.ReviewFailureConfiguration, Err: err,
 		}
 	}
-	// The resolver is a configured boundary: hold what it returned to the
-	// invocation it was asked about before the row makes it permanent.
 	if admission, err = domain.NewReviewAdmission(admission); err != nil {
 		return domain.ReviewAdmission{}, err
 	}
@@ -2328,34 +1976,23 @@ func (w *productionPublicationWorkflow) ensureReviewAdmission(
 	}); err != nil {
 		return domain.ReviewAdmission{}, err
 	}
-	// The key also paces the attended clear, so only an ended wait resets it.
 	if waited {
 		w.holdPace.forget("hold:" + string(runID))
 	}
 	return admission, nil
 }
 
-// reviewCapacityWait reports whether a hold reason is a review admission's
-// capacity wait: a full pool, memory that does not fit yet, a routed
-// reviewer's marked quota window, or an update drain or execution pause's
-// blocking card, which admit nothing.
 func reviewCapacityWait(reason domain.RunHoldReason) bool {
 	return reason == domain.HoldUsagePoolExhausted || reason == domain.HoldMachineCapacity ||
 		reason == domain.HoldQuotaWindowExhausted || reason == domain.HoldUpdateDrain ||
 		reason == domain.HoldBlockingSystemHealth
 }
 
-// reviewCapacityRefusal reports whether a review admission refusal is a wait
-// for capacity rather than a failure.
 func reviewCapacityRefusal(err error) bool {
 	return errors.Is(err, domain.ErrUsagePoolExhausted) || errors.Is(err, domain.ErrMachineCapacity) ||
 		errors.Is(err, ErrQuotaWindowExhausted) || store.NewWorkClosed(err)
 }
 
-// holdReviewForCapacity records the wait of a review refused for a full pool,
-// for memory, for a routed reviewer's marked window, or for an update drain.
-// cause is that refusal, which names the pool, the memory arithmetic, or the
-// window; a memory refusal also places the review in the memory order.
 func (w *productionPublicationWorkflow) holdReviewForCapacity(
 	ctx context.Context, runID domain.RunID, id domain.InvocationID, cause error,
 ) error {
@@ -2381,8 +2018,6 @@ func (w *productionPublicationWorkflow) holdReviewForCapacity(
 	return nil
 }
 
-// recordReviewRequest preserves the first attempt instant. RequestReview may
-// fail or be replayed after a crash; neither changes the request's binding.
 func (w *productionPublicationWorkflow) recordReviewRequest(ctx context.Context, id domain.InvocationID, req exec.ReviewRequest) error {
 	var prior domain.ReviewRequestRecord
 	err := w.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -2402,9 +2037,6 @@ func (w *productionPublicationWorkflow) recordReviewRequest(ctx context.Context,
 	if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	// Before migration 67, an in-flight Codex request has only its provider
-	// journal. Codex persists that request before launch; absence therefore
-	// identifies a new request, while a damaged row must fail closed.
 	err = w.store.Read(ctx, func(tx *store.ReadTx) error {
 		row, err := tx.GetCodexReviewRequest(ctx, string(id))
 		if errors.Is(err, store.ErrNotFound) {
@@ -2434,8 +2066,6 @@ func (w *productionPublicationWorkflow) recordReviewRequest(ctx context.Context,
 	})
 }
 
-// ReviewSource reports status, not the stage driver's separate Live evidence.
-// Preserve that distinction while using the same paced observation vocabulary.
 func (w *productionPublicationWorkflow) observeReviewInvocation(ctx context.Context, runID domain.RunID, id domain.InvocationID, status exec.Status) error {
 	observed, ok := observedStatus(status)
 	if !ok {

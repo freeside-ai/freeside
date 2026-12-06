@@ -1,10 +1,5 @@
 package engine
 
-// This file holds the publication core that production publication and
-// the fake lane share: the git publication transport, the artifact store
-// boundary, the publication lock, candidate identity, and the helpers both
-// paths call.
-
 import (
 	"bytes"
 	"context"
@@ -29,13 +24,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ErrForeignPublicationCheckout marks a checkout capability that did not
-// originate at the configured transport adapter.
 var ErrForeignPublicationCheckout = errors.New("publication checkout belongs to a different transport")
 
-// PublicationCheckout is the narrow capability the engine needs from a
-// daemon-owned base checkout. The publish package's sealed Checkout and test
-// fakes both satisfy it without exposing mutable transport bindings.
 type PublicationCheckout interface {
 	Dir() string
 	BaseSHA() string
@@ -43,16 +33,6 @@ type PublicationCheckout interface {
 	Repo() string
 }
 
-// PublicationTransport is the engine-facing composition seam over the
-// publish lane's sealed git transport. PushHead takes a publish.GatedHead
-// rather than a bare identity: only Publisher's post-gate callback can
-// produce one, so the seam itself cannot express an ungated push (#288).
-//
-// FetchHead and ProspectiveMerge serve a re-entered cycle (issue #502), which
-// evaluates a head already on the pull request instead of an export it can
-// replay: FetchHead brings that exact commit into the checkout from the
-// pull request's branch, and ProspectiveMerge builds the local, never-pushed
-// merge of it into the checkout's base.
 type PublicationTransport interface {
 	FetchBase(ctx context.Context, repo, baseRef, baseSHA, dir string) (PublicationCheckout, error)
 	RetainWorktree(ctx context.Context, checkout PublicationCheckout, dest, headSHA string) error
@@ -61,8 +41,6 @@ type PublicationTransport interface {
 	ProspectiveMerge(ctx context.Context, checkout PublicationCheckout, headSHA string) (string, error)
 }
 
-// GitPublicationTransport adapts publish.Transport's sealed Checkout to the
-// engine-facing interface while preserving its provenance check.
 type GitPublicationTransport struct {
 	transport *publish.Transport
 }
@@ -77,7 +55,6 @@ func (c gitPublicationCheckout) BaseSHA() string { return c.checkout.BaseSHA() }
 func (c gitPublicationCheckout) BaseRef() string { return c.checkout.BaseRef() }
 func (c gitPublicationCheckout) Repo() string    { return c.checkout.Repo() }
 
-// NewGitPublicationTransport constructs the production transport adapter.
 func NewGitPublicationTransport(transport *publish.Transport) (*GitPublicationTransport, error) {
 	if transport == nil {
 		return nil, errors.New("publication transport: nil git transport")
@@ -112,10 +89,6 @@ func (t *GitPublicationTransport) RetainWorktree(
 	return t.transport.RetainWorktree(ctx, sealed.checkout.Dir(), dest, headSHA)
 }
 
-// PushHead forwards both capabilities to the sealed transport: the
-// adapter's own owner check keeps a foreign checkout out, and the
-// publish.GatedHead it passes through is the Publisher's gate proof, which
-// this adapter can neither mint nor weaken.
 func (t *GitPublicationTransport) PushHead(
 	ctx context.Context,
 	checkout PublicationCheckout,
@@ -128,8 +101,6 @@ func (t *GitPublicationTransport) PushHead(
 	return t.transport.PushHead(ctx, sealed.checkout, gated)
 }
 
-// FetchHead forwards to the sealed transport, which re-gates the checkout and
-// proves the branch holds the requested commit before reporting it.
 func (t *GitPublicationTransport) FetchHead(
 	ctx context.Context, checkout PublicationCheckout, branch, headSHA string,
 ) (publish.HeadFetch, error) {
@@ -140,8 +111,6 @@ func (t *GitPublicationTransport) FetchHead(
 	return t.transport.FetchHead(ctx, sealed.checkout, branch, headSHA)
 }
 
-// ProspectiveMerge forwards to the sealed transport. The merge it builds
-// stays in the checkout: this adapter offers no way to push it.
 func (t *GitPublicationTransport) ProspectiveMerge(
 	ctx context.Context, checkout PublicationCheckout, headSHA string,
 ) (string, error) {
@@ -152,10 +121,6 @@ func (t *GitPublicationTransport) ProspectiveMerge(
 	return t.transport.ProspectiveMerge(ctx, sealed.checkout, headSHA)
 }
 
-// ProspectiveMergeOnto forwards to the sealed transport. Like UpdateHead it
-// is an optional seam the workflow asserts for: only a handoff whose target
-// tip moved past the checkout's base needs a merge into a base other than the
-// checkout's own.
 func (t *GitPublicationTransport) ProspectiveMergeOnto(
 	ctx context.Context, checkout PublicationCheckout, baseSHA, headSHA string,
 ) (string, error) {
@@ -166,10 +131,6 @@ func (t *GitPublicationTransport) ProspectiveMergeOnto(
 	return t.transport.ProspectiveMergeOnto(ctx, sealed.checkout, baseSHA, headSHA)
 }
 
-// RebaseProofTransport is the optional seam a head_changed re-entry asserts
-// for (issue #2129): it fetches a head someone else pushed and the reviewed
-// head it may be a rebase of, then decides whether it is. A transport
-// without it gets no proof, so the cycle reviews the head as it did before.
 type RebaseProofTransport interface {
 	FetchPullHead(ctx context.Context, checkout PublicationCheckout, prNumber int, headSHA, reviewedHeadSHA string) error
 	ProveRebase(ctx context.Context, checkout PublicationCheckout, reviewedBase, reviewedHead, newHead string) (publish.RebaseProof, error)
@@ -177,8 +138,6 @@ type RebaseProofTransport interface {
 
 var _ RebaseProofTransport = (*GitPublicationTransport)(nil)
 
-// FetchPullHead forwards to the sealed transport, which re-gates the checkout
-// and proves the pull request's ref holds headSHA.
 func (t *GitPublicationTransport) FetchPullHead(
 	ctx context.Context, checkout PublicationCheckout, prNumber int, headSHA, reviewedHeadSHA string,
 ) error {
@@ -189,8 +148,6 @@ func (t *GitPublicationTransport) FetchPullHead(
 	return t.transport.FetchPullHead(ctx, sealed.checkout, prNumber, headSHA, reviewedHeadSHA)
 }
 
-// ProveRebase forwards to the sealed transport. Like ProspectiveMerge it is
-// local and leaves nothing to push.
 func (t *GitPublicationTransport) ProveRebase(
 	ctx context.Context, checkout PublicationCheckout, reviewedBase, reviewedHead, newHead string,
 ) (publish.RebaseProof, error) {
@@ -201,8 +158,6 @@ func (t *GitPublicationTransport) ProveRebase(
 	return t.transport.ProveRebase(ctx, sealed.checkout, reviewedBase, reviewedHead, newHead)
 }
 
-// UpdateHead is a separate capability-bearing successor effect. Ordinary
-// publication transports remain create-only unless they implement this seam.
 func (t *GitPublicationTransport) UpdateHead(ctx context.Context, checkout PublicationCheckout, gated publish.GatedUpdate) (publish.PushResult, error) {
 	sealed, ok := checkout.(gitPublicationCheckout)
 	if !ok || sealed.owner != t {
@@ -213,18 +168,10 @@ func (t *GitPublicationTransport) UpdateHead(ctx context.Context, checkout Publi
 
 type attentionService interface {
 	PutItem(context.Context, domain.AttentionItem) error
-	// OpenEffectProposalItem opens (or supersedes and reopens) the human-gate
-	// effect_proposal card for a source-issue-closure instance and the merge its
-	// pull request has now. OpenEffectProposalNotice opens the non-holding
-	// default-policy fallback notice for a daemon_fallback closure instead
-	// (#1419 Part D). *signet.Service implements both.
 	OpenEffectProposalItem(context.Context, domain.ProposalInstanceID, domain.ProspectiveMerge) (domain.AttentionItem, error)
 	OpenEffectProposalNotice(context.Context, domain.ProposalInstanceID, domain.ProspectiveMerge) (domain.AttentionItem, error)
 }
 
-// ArtifactStore is the durable content-addressed boundary for the trusted
-// recipe and verifier-authored report and transcript bytes. Metadata and tasks
-// never commit before the bytes they require.
 type ArtifactStore interface {
 	Put(domain.Digest, io.Reader) (bool, error)
 	Open(domain.Digest) (io.ReadCloser, error)
@@ -286,25 +233,11 @@ func validatePublicationCheckoutBinding(
 	return requested, nil
 }
 
-// publicationBaseFetchError marks an error that came from FetchBase itself,
-// so a caller can classify it as a transport failure. It keeps the inner
-// error's text and errors.Is behavior.
 type publicationBaseFetchError struct{ err error }
 
 func (e *publicationBaseFetchError) Error() string { return e.err.Error() }
 func (e *publicationBaseFetchError) Unwrap() error { return e.err }
 
-// fetchAdmittedBase fetches base into scratch/checkout and refuses a checkout
-// that validatePublicationCheckoutBinding does not bind to base, returning the
-// checkout and its validated directory. Only a FetchBase failure comes back
-// as a *publicationBaseFetchError; a binding refusal, which wraps
-// domain.ErrParentKeyMismatch, is never marked, so no caller can treat a
-// substituted checkout as a transport failure to hold or retry. The marker is
-// a type rather than the absence of ErrParentKeyMismatch because a transport
-// error may wrap that sentinel too.
-//
-// The caller owns scratch: later steps write beside the checkout, so the
-// helper neither creates nor removes it.
 func (w *productionPublicationWorkflow) fetchAdmittedBase(
 	ctx context.Context, scratch string, base domain.BaseRevision,
 ) (PublicationCheckout, string, error) {
@@ -371,22 +304,12 @@ func publicationIdentity(candidate publish.Candidate) (publish.Identity, error) 
 }
 
 func compatibleTerminalItem(expected, current domain.AttentionItem) bool {
-	// The persisted subject's task was authenticated against its run. It is
-	// derived identity absent from older constructors, not a new replay input.
 	if expected.Subject.TaskID == nil {
 		expected.Subject.TaskID = current.Subject.TaskID
 	}
-	// Creation time is stamped when the item first lands. Recovery rebuilds
-	// the terminal shape, so compare it using the durable original stamp.
 	expected.CreatedAt = current.CreatedAt
 	normalized := current
-	// Display names are mutable presentation state. Recovery derives the
-	// current project and work-unit names, while the terminal item may retain
-	// an older label from before a rename.
 	normalized.DisplayNames = expected.DisplayNames
-	// A shadow-review stop writes its trust block with no facts, while
-	// recovery rebuilds the definitive reason's facts, so a stored block
-	// without facts still compares as the rebuilt one.
 	legacyPublishBlock := current.PublishBlock == nil && expected.PublishBlock != nil
 	if legacyPublishBlock {
 		normalized.PublishBlock = expected.PublishBlock
@@ -396,29 +319,9 @@ func compatibleTerminalItem(expected, current domain.AttentionItem) bool {
 	normalized.DecidedAt = expected.DecidedAt
 	normalized.Conclusion = expected.Conclusion
 	normalized.Timing = expected.Timing
-	// Readiness invalidation is recorded after creation, in the same
-	// transition that supersedes the item (§7, issue #496): the
-	// active-resource reconciler can set it during a crash seam before
-	// finishTask runs. Recovery must accept the resulting terminal item as
-	// compatible with the freshly derived ready shape rather than failing with
-	// "disagrees" and stranding the publication task; the transition check below
-	// still enforces that open -> superseded is a legal move.
 	normalized.ReadinessInvalidation = expected.ReadinessInvalidation
-	// Elapsed deadlines are appended after creation by the scheduler's
-	// deadline handler (#2752), which can fire while a publication task sits
-	// between arming its watches and recording its terminal result, or across
-	// a restart. Recovery rebuilds the item without them, so they must not
-	// make the stored ready item read as foreign. The rebuilt item carries no
-	// list, so the transition check below admits any stored one; the list's
-	// own rules hold because the stored row passed Validate on decode.
 	normalized.ElapsedDeadlines = expected.ElapsedDeadlines
-	// The required check is written after creation by the active-resource
-	// reconciler (#3598), under the same crash seam, so it is normalized the
-	// same way; the transition check below admits a stored reading.
 	normalized.RequiredCheck = expected.RequiredCheck
-	// These two fields are daemon projections added at the item persistence
-	// boundary. Recovery reconstructs the source shape, so neither may make an
-	// otherwise identical terminal item look foreign or stale.
 	normalized.Recommendation = expected.Recommendation
 	normalized.DecisionSurface = expected.DecisionSurface
 	if !reflect.DeepEqual(normalized, expected) {
@@ -427,11 +330,6 @@ func compatibleTerminalItem(expected, current domain.AttentionItem) bool {
 	if legacyPublishBlock {
 		expected.PublishBlock = nil
 	}
-	// Persistence projections do not constitute an item transition. Normalize
-	// them before the exact-replay check and before lifecycle validation so an
-	// otherwise identical item at the same version still converges. Timing is
-	// one of them: a delivery changes it and leaves item_version alone (#1946),
-	// so a delivered item is not a later version of the rebuilt one.
 	current.Recommendation = expected.Recommendation
 	current.DecisionSurface = expected.DecisionSurface
 	current.Timing = expected.Timing
@@ -440,17 +338,10 @@ func compatibleTerminalItem(expected, current domain.AttentionItem) bool {
 	if reflect.DeepEqual(current, expected) {
 		return true
 	}
-	// A row closed before conclusions existed (#2097) carries none. Recovery
-	// compares it rather than writing it, so the missing record, which the
-	// validator checks only after every other rule, does not make it foreign.
 	err := domain.ValidateAttentionItemTransition(expected, current)
 	return err == nil || (current.Conclusion == nil && errors.Is(err, domain.ErrConclusionMissing))
 }
 
-// readyItemID and blockedItemID keep production's ready and blocked items in
-// the fake-publication-ready- and fake-publication-blocked- namespaces the
-// retired fake lane introduced: every stored production item already carries
-// those IDs, so changing the derivation would orphan them.
 func readyItemID(runID domain.RunID) domain.ItemID {
 	return fakepublication.ReadyItemID(runID)
 }
@@ -459,10 +350,6 @@ func blockedItemID(runID domain.RunID) domain.ItemID {
 	return fakepublication.BlockedItemID(runID)
 }
 
-// candidateFindings lifts a candidate's import and verification findings into
-// the authorization's findings. stance is the bound trust profile's
-// automation-change stance, which decides whether an automation-control
-// import finding lifts as advisory; it is never read from a stored finding.
 func candidateFindings(
 	importFindings []importer.Finding,
 	verifyFindings []verify.Finding,
@@ -475,8 +362,6 @@ func candidateFindings(
 	return append(out, verificationCandidateFindings(verifyFindings)...)
 }
 
-// verificationCandidateFindings lifts verification findings, which are always
-// blocking verification-recipe findings under every profile stance.
 func verificationCandidateFindings(verifyFindings []verify.Finding) []domain.CandidateFinding {
 	out := make([]domain.CandidateFinding, 0, len(verifyFindings))
 	for _, finding := range verifyFindings {

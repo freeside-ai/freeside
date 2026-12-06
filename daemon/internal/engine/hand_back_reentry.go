@@ -13,37 +13,18 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// handBackReentryPlan is the hand-back cycle one trigger pass decided to
-// start, derived from reads alone. item is the open ready item the cycle
-// supersedes, or nil when the run has none. successor names no base: the
-// base is the head's merge base with the target, a forge read the caller
-// makes only once a cycle is due.
 type handBackReentryPlan struct {
 	item      *domain.AttentionItem
 	successor domain.PublicationSuccessor
 	projectID domain.ProjectID
 }
 
-// planHandBackReentry decides, from reads, whether a handed-back pull
-// request starts a cycle that adopts head, the head the caller observed on
-// it under the hand-back label (issue #3160), and returns nil when none
-// should. The probe and the writer both run it.
-//
-// The label is the caller's observation; everything else is read here and
-// proved again by the store when it seals the authority. A cycle starts only
-// when the run's current chain item is its open ready item or one that no
-// longer stands, the task that wrote it has ended, the run's last recorded
-// pull fact is open and unmerged on head, the run has a review and no later
-// review failure, and an admitted account's conversation
-// comment on head is one no sealed cycle named and no disposition answered.
-// One comment starts one cycle, the earliest first.
 func planHandBackReentry(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, head string,
 ) (*handBackReentryPlan, error) {
 	if head == "" {
 		return nil, nil
 	}
-	// Most passes end here: nothing was said on the handed-back head.
 	findings, err := tx.ListExternalFindings(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -102,8 +83,6 @@ func planHandBackReentry(
 		}
 		handedBack = handedBack || sealed.HandsBack()
 	}
-	// The task that wrote the current item, or ended without one, still acts
-	// for the run until it ends (planExternalReviewReentry).
 	owner, err := tx.GetOutbox(ctx, taskKey)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
@@ -122,9 +101,6 @@ func planHandBackReentry(
 	case item.Status == domain.StatusOpen:
 		open = &item
 	}
-	// An earlier hand-back that ended on a person leaves that person's item
-	// open, and the store refuses a new cycle over it. Decided here, the
-	// refusal costs no write transaction on every pass.
 	if handedBack {
 		items, err := tx.ListOpenAttentionItemRecordsForRun(ctx, runID)
 		if err != nil {
@@ -195,31 +171,11 @@ func planHandBackReentry(
 	return &handBackReentryPlan{item: open, successor: successor, projectID: run.ProjectID}, nil
 }
 
-// HandBackReentryDue reports whether StartHandBackReentry would start a
-// cycle for the run on head now, so a caller that runs on every pass opens a
-// write transaction only when one is due.
 func HandBackReentryDue(ctx context.Context, tx *store.ReadTx, runID domain.RunID, head string) (bool, error) {
 	plan, err := planHandBackReentry(ctx, tx, runID, head)
 	return plan != nil, err
 }
 
-// StartHandBackReentry starts the cycle that reworks a handed-back pull
-// request on its current head (issue #3160): it supersedes the run's open
-// ready item when it has one, seals the hand_back authority, and queues the
-// cycle's task, all in the caller's transaction. It returns the superseded
-// item's ID, empty when nothing was superseded, and whether a cycle started.
-// The decision is made again from this transaction's reads before its first
-// write; any failure after that write must fail the caller's transaction.
-//
-// base is the head's merge base with the target branch as the forge reports
-// it. The cycle reviews the head against it, so the review covers every
-// change the pull request makes, and the cycle proves it before reviewing:
-// the base must be reachable from the target branch and the head must
-// descend from it.
-//
-// gate is the project readiness gate. A project that is not ready returns
-// its refusal before any write; the hand-back stays due and the caller
-// offers it again on its next pass (#3205).
 func StartHandBackReentry(
 	ctx context.Context, tx *store.WriteTx, runID domain.RunID, head, base string, gate ProjectReadinessGate,
 ) (domain.ItemID, bool, error) {
