@@ -2,9 +2,10 @@
 # test-check-test-guards.sh — fixtures for the test-growth guards check.
 #
 # Builds synthetic repo roots (an AGENTS.md, Go test and store files, and
-# screenshot digest files) with no git and no network, and runs
-# scripts/check-test-guards.py against them. Exit code: 0 when every
-# assertion passes, 1 otherwise.
+# screenshot digest files) with no git and no network, runs
+# scripts/check-test-guards.py against them, and asserts the PR workflow runs
+# the check on every pull request. Exit code: 0 when every assertion passes,
+# 1 otherwise.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -306,6 +307,38 @@ assert_rc 0
 assert_contains 'check-test-guards: ok'
 assert_not_contains 'nested_claims_test.go'
 assert_not_contains 'cloned_claims_test.go'
+
+begin_case "the PR workflow runs the check unconditionally and requires it"
+set +e
+OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+workflow = (root / '.github/workflows/test-guards.yml').read_text()
+assert '  workflow_call:' in workflow
+assert '  contents: read' in workflow
+assert 'group: test-guards-${{' in workflow
+assert '        run: bash scripts/check.sh scripts test-guards\n' in workflow
+assert not re.search(r'^\s+if:', workflow, re.M)
+caller = (root / '.github/workflows/pull-request.yml').read_text()
+jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
+job_lines = [line.strip() for line in jobs['test-guards'].splitlines()
+             if line.strip() and not line.lstrip().startswith('#')]
+assert job_lines == ['uses: ./.github/workflows/test-guards.yml'], job_lines
+assert '      - test-guards\n' in jobs['required']
+assert '    if: always()\n' in jobs['required']
+assert '"test-guards"' in jobs['required'].split('keys ==')[1].split(']')[0]
+assert '.["test-guards"].result == "success"' in jobs['required']
+print('PASS: test-guards workflow is unconditional and required')
+PY
+)
+RC=$?
+set -e
+assert_rc 0
+assert_contains 'PASS: test-guards workflow is unconditional and required'
+
 echo
 echo "passed $pass assertion(s), failed $fail"
 [ "$fail" -eq 0 ]
