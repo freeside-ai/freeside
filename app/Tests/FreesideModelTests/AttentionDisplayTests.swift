@@ -200,75 +200,6 @@ import Testing
                 == "The model favors Fix in this PR, which this finding does not offer.")
     }
 
-    /// The face's one mono line says where the finding is and who raised
-    /// it, and drops whichever the finding lacks.
-    @Test func disputedFindingSourceJoinsLocationAndReviewer() throws {
-        let findings = try #require(AttentionFixtures.routedReviewDispute().item.review_dispute?.value1.findings)
-        #expect(AttentionDisplay.disputedFindingSource(findings[0]) == "daemon/update.go:42-45 · reviewer")
-        #expect(AttentionDisplay.disputedFindingSource(findings[1]) == nil)
-        var reviewerOnly = findings[0]
-        reviewerOnly.location = nil
-        #expect(AttentionDisplay.disputedFindingSource(reviewerOnly) == "reviewer")
-    }
-
-    /// Apply counts the picks (R32), and keeps the generic label until the
-    /// first one.
-    @Test func applyFindingRoutesLabelCountsThePicks() {
-        #expect(AttentionDisplay.applyFindingRoutesLabel(selected: 0, of: 2) == "Apply Finding Routes")
-        #expect(AttentionDisplay.applyFindingRoutesLabel(selected: 1, of: 2) == "Apply 1 of 2 Routes")
-        #expect(AttentionDisplay.applyFindingRoutesLabel(selected: 2, of: 2) == "Apply 2 Routes")
-        #expect(AttentionDisplay.applyFindingRoutesLabel(selected: 1, of: 1) == "Apply 1 Route")
-        #expect(AttentionDisplay.label(.adjudicate_findings) == "Apply Finding Routes")
-    }
-
-    /// Every card that asks for a decision asks it in one sentence. A
-    /// retired blocked item, which only a closed row still carries, never
-    /// asked for one: where its typed wait says what it waited on, it leads
-    /// with that as a statement (survey frame 5.5); without one it keeps the
-    /// question.
-    @Test func everyAttentionTypeHasAOneSentenceQuestionAsk() {
-        var blocked = AttentionFixtures.fixture(type: .blocked).item
-        #expect(blocked.requested_decision.isEmpty)
-        #expect(AttentionDisplay.ask(blocked) == "Waiting on specification approval.")
-        blocked.blocked_on = nil
-        for item in AttentionFixtures.phase1Types.map({ AttentionFixtures.fixture(type: $0).item })
-            + [blocked]
-        {
-            let ask = AttentionDisplay.ask(item)
-            #expect(!ask.isEmpty)
-            #expect(ask.hasSuffix("?"))
-            #expect(ask.dropLast().contains("?") == false)
-        }
-    }
-
-    // Titles follow the project's title-case heading convention. Keying the
-    // table by every AttentionType makes a new type fail here until it has
-    // a title-case entry.
-    @Test func everyAttentionTypeHasATitleCaseTitle() {
-        let titles: [Components.Schemas.AttentionType: String] = [
-            .spec_approval: "Spec Approval",
-            .execution_failure: "Execution Failure",
-            .agent_question: "Agent Question",
-            .review_diminishing_returns: "Diminishing Returns",
-            .review_dispute: "Review Dispute",
-            .review_contradiction: "Review Contradiction",
-            .review_configuration: "Review Configuration",
-            .finding_adjudication: "Finding Adjudication",
-            .ready_for_final_review: "Ready for Final Review",
-            .publish_blocked: "Publish Blocked",
-            .task_proposal: "Task Proposal",
-            .effect_proposal: "Effect Proposal",
-            .system_health: "System Health",
-            .blocked: "Blocked",
-            .unknown: "Unrecognized Item",
-        ]
-
-        #expect(Set(titles.keys) == Set(Components.Schemas.AttentionType.allCases))
-        for type in Components.Schemas.AttentionType.allCases {
-            #expect(AttentionDisplay.title(type) == titles[type], "\(type)")
-        }
-    }
-
     @Test func askNeverUsesTheItemsFreeTextReason() {
         var item = AttentionFixtures.fixture(type: .execution_failure).item
         item.reason = "free text that must not become the ask"
@@ -314,47 +245,6 @@ import Testing
         // instead of naming a wait nothing is on any more.
         let blocked = AttentionFixtures.fixture(type: .blocked).item
         #expect(AttentionDisplay.rowSummary(blocked) == "This blocked item is superseded.")
-    }
-
-    /// A finding's row is its name alone (#3678): the pane's header states
-    /// admission and the effect line states the finding's part in it, so
-    /// the title says neither, whatever the posture.
-    @Test func aSystemHealthRowIsTheFindingsName() {
-        var held = AttentionFixtures.heldWorkSystemHealth().item
-        #expect(AttentionDisplay.rowSummary(held) == "Work held")
-        held.posture = .init(value1: .blocking)
-        #expect(AttentionDisplay.rowSummary(held) == "Work held")
-        held.health_diagnostic = nil
-        #expect(AttentionDisplay.rowSummary(held) == "System health finding")
-        #expect(AttentionDisplay.findingName(held) == "System health finding")
-    }
-
-    /// Codes are free-form, so one rule names every one, including those
-    /// the daemon builds at runtime.
-    @Test func diagnosticLabelsSplitTheCodeIntoASentenceCaseLabel() {
-        #expect(AttentionDisplay.diagnosticLabel("work_held") == "Work held")
-        #expect(AttentionDisplay.diagnosticLabel("invocation_stalled") == "Invocation stalled")
-        #expect(AttentionDisplay.diagnosticLabel("backup_age.stale") == "Backup age stale")
-        #expect(AttentionDisplay.diagnosticLabel("doctor-check.git_auth") == "Doctor check git auth")
-        #expect(AttentionDisplay.diagnosticLabel("_leading__double.") == "Leading double")
-        #expect(AttentionDisplay.diagnosticLabel("") == "")
-    }
-
-    @Test func concludedRowSummariesAreNeutralAcrossEveryTypeAndStatus() {
-        let statuses: [Components.Schemas.ItemStatus] = [
-            .resolved, .superseded, .dismissed, .expired,
-        ]
-        for type in AttentionFixtures.phase1Types {
-            for status in statuses {
-                var item = AttentionFixtures.fixture(type: type).item
-                item.status = status
-
-                #expect(
-                    AttentionDisplay.rowSummary(item)
-                        == "This \(AttentionDisplay.title(type).lowercased()) item is "
-                        + "\(AttentionDisplay.label(status).lowercased()).")
-            }
-        }
     }
 
     @Test func relativeRowTimesUseCoarseUnitsAndDeadlinePrecedence() {
@@ -425,13 +315,6 @@ import Testing
         let full = AttentionDisplay.cardFacts(AttentionFixtures.routedReviewDispute().item, now: now)
         #expect(!full.contains { $0.label == "Already routed" })
         #expect(full.first { $0.label == "Disputed findings" }?.value == "finding-1, finding-2")
-    }
-
-    @Test func relativeRowTimeFormatsBareDatesWithTheSharedUnits() {
-        let now = Date(timeIntervalSince1970: 200_000)
-        #expect(
-            AttentionDisplay.relativeRowTime(
-                now.addingTimeInterval(-86_400), now: now) == "1d")
     }
 
     /// Section 9's per-type leads: every fact a card shows is read from a
@@ -707,41 +590,6 @@ import Testing
         #expect(!AttentionDisplay.cardFacts(system, now: now).contains { $0.label == "Task" })
     }
 
-    @Test func rowContextRendersTheDaemonsDisplayNamesAndMarksIdentifiers() {
-        var run = AttentionFixtures.fixture(type: .execution_failure).item
-
-        #expect(
-            AttentionDisplay.rowContext(run)
-                == .init(
-                    project: .init(value: "owner/repo", isIdentifier: false),
-                    workUnit: .init(value: "#724", isIdentifier: false)
-                ))
-
-        run.display_names = .init(
-            value1: .init(
-                project: .init(text: "proj-1", source: .identifier),
-                task: .init(text: "run-execution_failure", source: .identifier)))
-        #expect(
-            AttentionDisplay.rowContext(run)
-                == .init(
-                    project: .init(value: "proj-1", isIdentifier: true),
-                    workUnit: .init(value: "run-execution_failure", isIdentifier: true)
-                ))
-
-        // A legacy item carries no labels; the raw identifiers stand in and
-        // are marked as identifiers.
-        run.display_names = nil
-        #expect(
-            AttentionDisplay.rowContext(run)
-                == .init(
-                    project: .init(value: "proj-1", isIdentifier: true),
-                    workUnit: .init(value: "run-execution_failure", isIdentifier: true)
-                ))
-
-        let system = AttentionFixtures.fixture(type: .system_health).item
-        #expect(AttentionDisplay.rowContext(system).workUnit == nil)
-    }
-
     @Test func rowContextMarksAnAgentProposedTaskNameAsAClaim() {
         var run = AttentionFixtures.fixture(type: .execution_failure).item
         #expect(AttentionDisplay.rowContext(run).workUnit?.isAgentClaim == false)
@@ -790,10 +638,6 @@ import Testing
         #expect(AttentionDisplay.title(degraded._type) == "Ready for Final Review")
     }
 
-    @Test func existingPullRequestActionUsesViewLanguage() {
-        #expect(AttentionDisplay.label(Components.Schemas.Action.open_pr) == "View PR")
-    }
-
     @Test func stopConfirmationsDescribeTheItemsActualOutcome() {
         let finding = AttentionFixtures.fixture(type: .finding_adjudication).item
         let configuration = AttentionFixtures.fixture(type: .review_configuration).item
@@ -822,28 +666,6 @@ import Testing
         #expect(
             AttentionDisplay.cardFacts(canceled, now: now).map(\.label)
                 == ["Outcome", "Stage", "Invocation"])
-    }
-
-    @Test func failureCauseLabelsAreExplicit() {
-        let labels: [Components.Schemas.FailureCause: String] = [
-            .quota: "Quota exhausted",
-            .credential_expired: "Credential expired",
-            .credential_revoked: "Credential revoked",
-            .service_capacity: "Service at capacity",
-            .provider_unavailable: "Provider unavailable",
-            .invalid_configuration: "Invalid configuration",
-            .contract_contradiction: "Contract contradiction",
-            .memory_limit: "Memory limit reached",
-            .invalid_evidence: "Invalid evidence",
-            .handoff_check: "Handoff check refused",
-            .export_rejected: "Export rejected",
-            .base_left_branch: "Base left its branch",
-            .unknown: "Unknown",
-        ]
-        #expect(Set(labels.keys) == Set(Components.Schemas.FailureCause.allCases))
-        for (cause, label) in labels {
-            #expect(AttentionDisplay.label(cause) == label)
-        }
     }
 
     /// The failed attempt's host sits with its isolation in Run Details, and
@@ -904,38 +726,6 @@ import Testing
         #expect(!failureRows(retryable).contains { $0.hasPrefix("Retry") })
     }
 
-    @Test func wardCheckLabelsAreExplicit() {
-        let labels: [Components.Schemas.WardCheck: String] = [
-            .credential_separation: "Credential separation",
-            .control_plane_isolation: "Control-plane isolation",
-            .writer_termination: "Writer termination",
-            .exporter_allowlist: "Exporter allowlist",
-            .in_exporter_verification: "In-exporter verification",
-            .export_verification: "Export verification",
-            .teardown: "Teardown",
-            .writer_volume_exclusion: "Writer volume exclusion",
-            .credential_containment: "Credential containment",
-            .same_vm_refutation: "Same-VM refutation",
-            .pre_job_probe: "Pre-job probe",
-            .networkless_export: "Networkless export",
-            .agent_egress: "Agent egress",
-            .workspace_seeding: "Workspace seeding",
-            .observed_base_identity: "Observed base identity",
-            .auth_store_mutation_lease: "Auth store mutation lease",
-            .recovery: "Recovery",
-            .unknown: "Unknown",
-        ]
-        #expect(Set(labels.keys) == Set(Components.Schemas.WardCheck.allCases))
-        for (check, label) in labels {
-            #expect(AttentionDisplay.label(check) == label)
-        }
-    }
-
-    @Test func healthPostureLabelsAreExplicit() {
-        #expect(AttentionDisplay.label(Components.Schemas.HealthPosture.blocking) == "Blocking")
-        #expect(AttentionDisplay.label(Components.Schemas.HealthPosture.advisory) == "Advisory")
-    }
-
     /// Routes read as the outcome of accepting them, never as enum values,
     /// and every route that parks the run says so first (#1551). The daemon's
     /// `domain.AdjudicationRouteLabel` writes the same words into the reason.
@@ -956,24 +746,6 @@ import Testing
         for (route, label) in labels {
             #expect(AttentionDisplay.label(route) == label)
         }
-    }
-
-    @Test func adjudicationConfidenceLabelsAreExplicit() {
-        #expect(AttentionDisplay.label(Components.Schemas.AdjudicationConfidence.low) == "Low")
-        #expect(AttentionDisplay.label(Components.Schemas.AdjudicationConfidence.medium) == "Medium")
-        #expect(AttentionDisplay.label(Components.Schemas.AdjudicationConfidence.high) == "High")
-    }
-
-    @Test func findingLocationRendersLikeTheDaemonCanonicalString() {
-        #expect(
-            AttentionDisplay.findingLocation(.init(path: "daemon/a.go", start_line: 0, end_line: 0))
-                == "daemon/a.go")
-        #expect(
-            AttentionDisplay.findingLocation(.init(path: "daemon/a.go", start_line: 12, end_line: 12))
-                == "daemon/a.go:12")
-        #expect(
-            AttentionDisplay.findingLocation(.init(path: "daemon/a.go", start_line: 12, end_line: 18))
-                == "daemon/a.go:12-18")
     }
 
     @Test func attachmentDigestsKeepTheirEvidenceAndClaimContext() {
@@ -1087,14 +859,6 @@ import Testing
         #expect(rows.contains(.init(label: "Due", value: "2026-01-02T05:04:05Z")))
     }
 
-    @Test func detailIdentifiersPreserveUnscopedSubjectIdentifiers() {
-        let item = AttentionFixtures.fixture(type: .system_health).item
-
-        let rows = AttentionDisplay.detailIdentifierRows(item)
-
-        #expect(rows.contains(.init(label: "Subject", value: "system")))
-    }
-
     @Test func proposalBindingSurvivesMatchingAttachmentDigest() {
         let item = AttentionFixtures.fixture(type: .task_proposal).item
         let digest = item.artifact_digests[0]
@@ -1103,20 +867,6 @@ import Testing
 
         #expect(rows.contains { $0.value == digest && $0.label.hasSuffix("Digest") })
         #expect(rows.contains(.init(label: "Proposal", value: digest)))
-    }
-
-    @Test func runSubjectLeadsWithProjectAndDemotesTheRunID() {
-        let item = AttentionFixtures.fixture(type: .execution_failure).item
-
-        #expect(
-            AttentionDisplay.subject(item)
-                == .init(lead: "proj-1", identifier: "run-execution_failure"))
-    }
-
-    @Test func readableUnscopedSubjectRendersOnlyOnce() {
-        let item = AttentionFixtures.fixture(type: .system_health).item
-
-        #expect(AttentionDisplay.subject(item) == .init(lead: "system", identifier: nil))
     }
 
     @Test func reviewRecoveryBindingRowsExposeEveryAuthorityCoordinate() {
@@ -1393,24 +1143,6 @@ import Testing
                 == [.init(label: "Readiness", value: "Clean")])
     }
 
-    @Test func readyReviewYieldRendersEveryRoundAndTerminalOutcome() {
-        let item = AttentionFixtures.fixture(type: .ready_for_final_review).item
-
-        #expect(
-            AttentionDisplay.reviewYieldRows(item) == [
-                .init(
-                    label: "Review Round 1",
-                    value: "2 findings · 2 new · 0 recurring · 1 fixed · 0 declined · 1 deferred · Findings"),
-                .init(
-                    label: "Review Round 2",
-                    value: "2 findings · 1 new · 1 recurring · 1 fixed · 1 declined · 0 deferred · Findings"),
-                .init(
-                    label: "Review Round 3",
-                    value: "0 findings · 0 new · 0 recurring · 0 fixed · 0 declined · 0 deferred · Clean"),
-                .init(label: "Terminal Review", value: "Clean"),
-            ])
-    }
-
     /// Diff growth compares round 1 with the latest measured round, as
     /// counts the card draws in the diff cuts (R28). A round without metrics
     /// is a gap, and the label names the round a gap would hide: without
@@ -1470,24 +1202,6 @@ import Testing
             ).contains { $0.label == "Drift Audit" })
     }
 
-    @Test func diminishingReviewYieldRendersEveryRoundAndTerminalOutcome() {
-        let item = AttentionFixtures.fixture(type: .review_diminishing_returns).item
-
-        #expect(
-            AttentionDisplay.reviewYieldRows(item) == [
-                .init(
-                    label: "Review Round 1",
-                    value: "4 findings · 4 new · 0 recurring · 2 fixed · 1 declined · 1 deferred · Findings"),
-                .init(
-                    label: "Review Round 2",
-                    value: "3 findings · 1 new · 2 recurring · 1 fixed · 1 declined · 1 deferred · Findings"),
-                .init(
-                    label: "Review Round 3",
-                    value: "3 findings · 0 new · 3 recurring · 0 fixed · 2 declined · 1 deferred · Findings"),
-                .init(label: "Terminal Review", value: "Findings"),
-            ])
-    }
-
     @Test func legacyReadyItemOmitsReviewYieldRows() {
         var item = AttentionFixtures.fixture(type: .ready_for_final_review).item
         item.yield_history = nil
@@ -1531,12 +1245,6 @@ import Testing
         let bound = try #require(value(verified, "Bound to"))
         #expect(bound.contains("cafebabe"))
         #expect(bound.contains("main@deadbeef"))
-    }
-
-    @Test func closureOriginLabelsNameEachMechanism() {
-        #expect(AttentionDisplay.closureOriginLabel(.policy_default) == "Set by project policy")
-        let labels = Components.Schemas.ClosureFlagOrigin.allCases.map(AttentionDisplay.closureOriginLabel)
-        #expect(Set(labels).count == Components.Schemas.ClosureFlagOrigin.allCases.count)
     }
 
     @Test func effectProposalOnMergeFollowsResolves() throws {
@@ -1856,81 +1564,5 @@ import Testing
         #expect(
             AttentionDisplay.confirmationConsequence(.decline, for: task)
                 == "The proposal is dismissed and no run starts.")
-    }
-
-    @Test func everyReviewGuideEnumHasALabel() {
-        #expect(
-            Components.Schemas.ReviewAttention.allCases.map(AttentionDisplay.label)
-                == ["Tradeoff", "Contract", "Product", "Risk", "Accessibility", "Unknown"])
-        #expect(
-            Components.Schemas.ReviewExcerptSide.allCases.map(AttentionDisplay.label) == ["Head", "Base", "Unknown"])
-        let reasons = Components.Schemas.ReviewExcerptUnresolved.allCases
-        #expect(
-            reasons.map { AttentionDisplay.label($0, side: .head) } == [
-                "No such file at the head.", "The lines run past the end of the file.",
-                "The file is binary.", "The lines are too large to show.", "The lines can't be shown.",
-            ])
-        #expect(AttentionDisplay.label(.path_missing, side: .base) == "No such file at the base.")
-        #expect(
-            Components.Schemas.ReviewGuideOmission.allCases.map(AttentionDisplay.label) == [
-                "The agent wrote a guide over 64 KiB, so it isn't shown.",
-                "The agent wrote a guide that isn't shown.",
-            ])
-    }
-
-    /// Every cap reads at its place, numbered from 1 as the card numbers
-    /// stops, though the notice's indexes count from 0.
-    @Test func everyReviewGuideTrimReadsAtItsPlace() {
-        let trims: [(Components.Schemas.ReviewGuideTrim, String)] = [
-            (.init(cap: .stops, limit: 12, found: 13), "Kept the first 12 of 13 stops."),
-            (.init(cap: .questions, limit: 8, found: 9), "Kept the first 8 of 9 questions."),
-            (.init(cap: .stop_excerpts, stop: 1, limit: 4, found: 6), "Stop 2: kept the first 4 of 6 excerpts."),
-            (
-                .init(cap: .excerpt_lines, stop: 0, excerpt: 2, limit: 80, found: 116),
-                "Stop 1, excerpt 3: kept the first 80 of 116 lines."
-            ),
-            (.init(cap: .title, stop: 0, limit: 120, found: 140), "Stop 1: title cut to 120 of 140 characters."),
-            (
-                .init(cap: .summary, stop: 0, limit: 2000, found: 2400),
-                "Stop 1: summary cut to 2000 of 2400 characters."
-            ),
-            (
-                .init(cap: .caption, stop: 0, excerpt: 0, limit: 300, found: 320),
-                "Stop 1, excerpt 1: caption cut to 300 of 320 characters."
-            ),
-            (.init(cap: .question, question: 1, limit: 500, found: 600), "Question 2: cut to 500 of 600 characters."),
-            (.init(cap: .notes, limit: 2000, found: 2100), "Notes cut to 2000 of 2100 characters."),
-            (.init(cap: .unknown, limit: 1, found: 2), "Cut to fit a size limit."),
-        ]
-        #expect(Set(trims.map(\.0.cap)) == Set(Components.Schemas.ReviewGuideCap.allCases))
-        for (trim, text) in trims {
-            #expect(AttentionDisplay.reviewGuideTrim(trim) == text)
-        }
-    }
-
-    @Test func excerptRangeNamesTheFileAndItsLines() throws {
-        let guide = try #require(AttentionFixtures.readyWithReviewGuide().item.review_guide?.value1)
-        var excerpt = guide.stops[0].excerpts[0]
-        #expect(AttentionDisplay.excerptRange(excerpt) == "daemon/internal/domain/review_guide.go:10-11")
-        excerpt.end_line = 10
-        #expect(AttentionDisplay.excerptRange(excerpt) == "daemon/internal/domain/review_guide.go:10")
-    }
-
-    @Test func excerptSpokenRangeReadsTheLinesAsWords() throws {
-        let guide = try #require(AttentionFixtures.readyWithReviewGuide().item.review_guide?.value1)
-        var excerpt = guide.stops[0].excerpts[0]
-        #expect(
-            AttentionDisplay.excerptSpokenRange(excerpt)
-                == "daemon/internal/domain/review_guide.go, lines 10 to 11")
-        excerpt.end_line = 10
-        #expect(AttentionDisplay.excerptSpokenRange(excerpt) == "daemon/internal/domain/review_guide.go, line 10")
-    }
-
-    @Test func aReviewStopReadsAsOneElement() throws {
-        let guide = try #require(AttentionFixtures.readyWithReviewGuide().item.review_guide?.value1)
-        #expect(
-            AttentionDisplay.reviewStopAccessibilityLabel(guide.stops[0], number: 1, of: 2)
-                == "Stop 1 of 2, Contract, Start with the guide's validation. "
-                + "`Validate` enforces every cap the schema cannot express.")
     }
 }

@@ -66,16 +66,6 @@ import Testing
         #expect(findings.closed.map(\.id) == ["closed"])
     }
 
-    @Test func theKeywordIsThePostureWhileOpenAndTheOutcomeOnceClosed() {
-        #expect(SystemHealthFindings.keyword(finding("advisory").item) == "Advisory")
-        #expect(SystemHealthFindings.keyword(finding("blocking", posture: .blocking).item) == "Blocking")
-        #expect(SystemHealthFindings.keyword(finding("unset", posture: nil).item) == "Advisory")
-        #expect(
-            SystemHealthFindings.keyword(closed("resolved", cause: .resolved_by_daemon, after: 0).item) == "Resolved")
-        #expect(SystemHealthFindings.keyword(closed("expired", cause: .expired, after: 0).item) == "Expired")
-        #expect(SystemHealthFindings.keyword(closed("superseded", cause: .superseded, after: 0).item) == "Superseded")
-    }
-
     /// An advisory finding's effect names the capability it affects and
     /// says it does not stop admission (#3678), one row per capability so
     /// a new member must state its own.

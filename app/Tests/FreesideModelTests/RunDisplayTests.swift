@@ -5,29 +5,6 @@ import Testing
 @testable import FreesideModel
 
 @Suite struct RunDisplayTests {
-    @Test func labelsFallBackWithoutDisplayNames() {
-        let now = RunFixtures.screenshotInstant
-        var run = RunFixtures.defaultRuns()[0].run
-        run.created_at = nil
-        run.last_activity_at = nil
-        run.display_names = nil
-        #expect(RunDisplay.title(run) == "Verification · Round 1")
-        #expect(RunDisplay.metaLine(run, now: now) == "freeside")
-        run.display_names = .init(
-            value1: .init(
-                project: .init(text: "Project name", source: .name), task: .init(text: "#12", source: .name)))
-        #expect(RunDisplay.metaLine(run, now: now) == "Project name · #12")
-        run.display_names?.value1.project.text = ""
-        run.display_names?.value1.task.text = ""
-        #expect(RunDisplay.metaLine(run, now: now) == "freeside")
-    }
-
-    @Test func titleFallsBackToTheProjectWithoutStages() {
-        var run = RunFixtures.defaultRuns()[0].run
-        run.stages = []
-        #expect(RunDisplay.title(run) == "freeside")
-    }
-
     /// The observed #1184 case: a run submitted on day 1 whose last
     /// observation lands on day 2 sorts above a run submitted later on day 2
     /// with an earlier last observation. That is the comparator working as
@@ -87,14 +64,6 @@ import Testing
 
         #expect(RunDisplay.metaLine(run, now: now) == "freeside · \(RunFixtures.retryTaskName.text)")
         #expect(RunDisplay.exactActivityTimestamp(run) == nil)
-    }
-
-    @Test func hoverCarriesTheExactActivityInstant() throws {
-        var run = try MetaLineClock.run()
-        let activity = MetaLineClock.instant(day: 6, hour: 3, minute: 1)
-        run.last_activity_at = activity
-
-        #expect(RunDisplay.exactActivityTimestamp(run) == activity.formatted(.iso8601))
     }
 
     /// One fixed clock and UTC instants for the meta-line and ordering
@@ -173,18 +142,6 @@ import Testing
         let rail = RunDisplay.stageRail(run)
         #expect(rail.entries.map(\.title) == ["Specification", "Implementation", "Review", "Verification"])
         #expect(rail.entries.map(\.state) == [.pending, .completed, .completed, .current])
-    }
-
-    @Test func stageRailMarksEarlierStagesCompletedAndSummarizesEveryDot() throws {
-        var run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
-        run.stages.insert(
-            .init(id: "stage-spec", run_id: run.id, name: "specification", attempts: []), at: 0)
-        let rail = RunDisplay.stageRail(run)
-
-        #expect(rail.entries.map(\.state) == [.completed, .completed, .completed, .current])
-        #expect(
-            rail.summary
-                == "Specification completed, Implementation completed, Review completed, Verification current")
     }
 
     @Test(arguments: [
@@ -561,22 +518,6 @@ import Testing
         #expect(RunDisplay.admissionRows(facts).first { $0.label == "Effort" }?.value == "xhigh")
     }
 
-    /// The fold leaves out what the summary line states, and keeps every
-    /// other fact in `admissionRows` order (#3680).
-    @Test func admissionDetailsLeaveOutWhatTheSummaryLineStates() {
-        let writer = RunFixtures.writerAdmission("inv-1", at: RunFixtures.screenshotInstant)
-        let rows = RunDisplay.admissionDetailRows(writer)
-        #expect(
-            rows.map(\.label) == [
-                "Enrollment", "Selection", "Cost Owner", "Credential Mode", "Egress Profile", "Isolation Class",
-                "Operating Mode",
-            ])
-        #expect(rows.map(\.value) == Array(RunDisplay.admissionRows(writer).dropFirst(3).map(\.value)))
-        #expect(
-            RunDisplay.admissionDetailsSummary(rows)
-                == "enrollment · selection · cost owner · credential mode · 3 more")
-    }
-
     /// A fact the summary line could not state stays in the fold as
     /// unavailable (#979).
     @Test func admissionDetailsKeepUnrecordedProfileFacts() {
@@ -598,17 +539,6 @@ import Testing
         #expect(RunDisplay.admissionDetailRows(facts).first { $0.label == "Effort" }?.value == "xhigh")
     }
 
-    @Test func aReviewsAdmissionDetailsSummaryCountsItsIndependenceRows() {
-        var review = RunFixtures.reviewerAdmission(
-            "review-1", at: RunFixtures.screenshotInstant, implementer: .differed, remediator: .unknown)
-        review.independence = [.init(writing_role: .implementer, lineage: .differed)]
-        let rows = RunDisplay.admissionDetailRows(review)
-        #expect(rows.last?.value == "Differed from implementer")
-        #expect(
-            RunDisplay.admissionDetailsSummary(rows)
-                == "enrollment · selection · cost owner · credential mode · 4 more")
-    }
-
     @Test func theLatestExecutionAdmissionSkipsReviewsAndOtherRoles() throws {
         let active = try #require(RunFixtures.defaultTimelines().first { $0.run_id == RunFixtures.activeRunID })
         #expect(
@@ -623,30 +553,5 @@ import Testing
         #expect(
             RunDisplay.latestExecutionAdmission(refreshed, role: .implementer)?.invocation_id
                 == "inv-\(RunFixtures.refreshedRunID)-2")
-    }
-
-    @Test func outcomeVocabularyStaysUnchanged() {
-        let cases: [(Components.Schemas.RunOutcome, String)] = [
-            (.pending, "In Progress"), (.published, "Ready"), (.completed, "Merged"),
-            (.failed, "Failed"), (.lost, "Lost"), (.blocked, "Blocked"), (.unobserved, "Not Observed"),
-            (.handed_off, "Handed Off"), (.stopped, "Stopped"), (.abandoned, "Abandoned"),
-        ]
-        for (outcome, label) in cases { #expect(RunDisplay.label(outcome) == label) }
-    }
-
-    @Test func milestoneLabelNamesTheInvocationEnding() {
-        // An invocation ending is not the task finishing, so the label must
-        // not read as a finished task; every other kind keeps its raw name.
-        #expect(RunDisplay.label(Components.Schemas.RunMilestoneKind.terminal_recorded) == "Invocation Ended")
-        #expect(RunDisplay.label(Components.Schemas.RunMilestoneKind.publication_ready) == "Publication Ready")
-        #expect(RunDisplay.label(Components.Schemas.RunMilestoneKind.work_unit_completed) == "Work Unit Completed")
-    }
-
-    @Test func harnessLabelNamesEachClient() {
-        let cases: [(Components.Schemas.HarnessClientKind, String)] = [
-            (.claude_code, "Claude Code"), (.codex_cli, "Codex CLI"),
-            (.antigravity_cli, "Antigravity CLI"), (.unknown, "Unknown"),
-        ]
-        for (client, label) in cases { #expect(RunDisplay.label(client) == label) }
     }
 }

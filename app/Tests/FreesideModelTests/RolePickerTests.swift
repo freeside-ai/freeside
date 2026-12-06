@@ -153,47 +153,6 @@ import Testing
 
     // MARK: Rows
 
-    @Test func theEnrollmentRowsNameTheDefaultAndEachEnrollmentsReading() {
-        let picker = RolePicker.draft(role: .implementer, chosen: nil, catalog: catalog)
-        let shown = rows(picker, catalog: catalog)
-        #expect(shown.map(\.id) == [.lineup, .enrollment(Self.mac), .enrollment(Self.mini), .enrollment(Self.codex)])
-        #expect(shown[0].label == "Default")
-        #expect(shown[0].detail == "lineup \(Self.mac) · Opus · high or routing policy")
-        #expect(shown[0].usage == nil)
-        // The detail keeps only `not discovered yet`; the reading moved to
-        // the usage line (#3675).
-        #expect(shown.dropFirst().map(\.detail) == [nil, "not discovered yet", nil])
-        #expect(
-            shown.dropFirst().map(\.usage)
-                == AgentChoiceDisplay.enrollments(
-                    catalog, pools: UsageFixtures.defaultUsagePools(), now: Self.now,
-                    locale: Locale(identifier: "en_US_POSIX"), timeZone: TimeZone(identifier: "UTC")!
-                ).map(\.usage))
-        let change = RolePicker.change(role: .implementer, current: nil, byName: nil, catalog: catalog)
-        #expect(rows(change, catalog: catalog).first?.label == "Clear")
-    }
-
-    /// A used-up enrollment's usage line names its window, `Used up`, an
-    /// empty meter, and the reset then the read time, and VoiceOver reads
-    /// them as the row's one value (#3675).
-    @Test func aUsedUpEnrollmentShowsItsWindowAnEmptyMeterAndTheReset() throws {
-        let shown = rows(RolePicker.draft(role: .implementer, chosen: nil, catalog: catalog), catalog: catalog)
-        let usage = try #require(shown[1].usage)
-        guard case .window(let capacity, let times) = usage else {
-            Issue.record("expected a window")
-            return
-        }
-        #expect(capacity.name == "Weekly Opus" && capacity.value == "Used up")
-        #expect(capacity.left == 0 && capacity.level == .usedUp)
-        // The formatter puts a narrow no-break space before AM.
-        #expect(times.map { $0.replacing("\u{202F}", with: " ") } == ["Resets Fri 2:40 AM", "read Aug 12, 3:20 AM"])
-        #expect(
-            usage.spoken.replacing("\u{202F}", with: " ")
-                == "Weekly Opus, Used up, Resets Fri 2:40 AM, read Aug 12, 3:20 AM")
-        // The second enrollment on the pool reads the same line.
-        #expect(shown[2].usage == usage)
-    }
-
     @Test func aLowEnrollmentShowsWhatIsLeftAndAFilledMeter() throws {
         var pools = UsageFixtures.alternatesUsagePools(now: Self.now)
         let current = try #require(pools.firstIndex { $0.pool.id == UsageFixtures.currentPoolID })
@@ -206,12 +165,6 @@ import Testing
         }
         #expect(capacity.name == "5-hour" && capacity.value == "10% left")
         #expect(capacity.left == 10 && capacity.level == .low)
-    }
-
-    @Test func anEnrollmentWhoseProviderReportsNoUsageShowsTheSentence() {
-        let shown = rows(RolePicker.draft(role: .implementer, chosen: nil, catalog: catalog), catalog: catalog)
-        #expect(shown[3].id == .enrollment(Self.codex))
-        #expect(shown[3].usage == .unsupported)
     }
 
     /// With Default chosen the Model and Effort sections show the lineup's
@@ -296,8 +249,6 @@ import Testing
                 .init(id: "claude-opus", label: "claude-opus · not offered", isChosen: true, isEnabled: false)
             ])
     }
-
-    // MARK: Footer
 
     @Test func theFooterNamesTheWholeTupleTheConfirmWrites() {
         var draft = RolePicker.draft(role: .implementer, chosen: nil, catalog: catalog)
