@@ -647,3 +647,16 @@ func TestScanCommitPlanStringsIgnoresADocumentWithASecondValue(t *testing.T) {
 		t.Fatalf("single document findings = %+v, want one", got)
 	}
 }
+
+func TestScanCommitPlanStringsReportsOnlyTheFirstSecretYetReadsTheWholeDocument(t *testing.T) {
+	t.Parallel()
+	first := `"ghp_` + strings.Repeat("A", 36) + `"`
+	second := `"ghp_` + strings.Repeat("B", 36) + `"`
+	got := scanCommitPlanStrings([]byte(`{"a":` + first + `,"b":` + second + `}`))
+	if len(got) != 1 || got[0].Kind != FindingCommitPlanSecret || got[0].Detail != "decoded commit-plan JSON string 2" {
+		t.Fatalf("two-secret document findings = %+v, want one finding on string 2", got)
+	}
+	if got := scanCommitPlanStrings([]byte(`{"a":` + first + `,"b":"after",invalid}`)); got != nil {
+		t.Fatalf("syntax error after a secret: findings = %+v, want none", got)
+	}
+}
