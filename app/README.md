@@ -745,6 +745,22 @@ visible change, follow
 [Iterating on a Visible Change](#iterating-on-a-visible-change) instead of
 re-running it after every step.
 
+## Testing Conventions
+
+New app tests must catch a realistic client failure that no existing test
+covers. Three shapes do not grow:
+
+- **Screenshot digest total.** Do not grow the total number of keys across
+  `Tests/FreesideCoreTests/Resources/ScreenshotDigests*.json`.
+  `scripts/check.sh scripts test-guards` enforces the baseline total on every
+  pull request (`daemon/README.md`, Test-growth guards).
+- **Static layout and copy mirrors.** Do not write tests that restate static
+  SwiftUI layout structure, labels, or copy. Inspect visual changes with
+  selected renders (`app/scripts/render-surfaces.sh`).
+- **Mock server and `MockContractValidation` tests.** Do not add tests of the
+  in-process mock server or `MockContractValidation` beyond what
+  `RealDaemonConvergenceTests` checks against a real daemon.
+
 ## Control The Supervised Daemon From A Command
 
 The installed Mac app accepts lifecycle commands without opening a window or

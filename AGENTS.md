@@ -354,10 +354,11 @@ and their share of lines was rising. Decision record:
   directives, `nolint` and `#nosec` lines with their explanations, cgo
   preambles, generated-file markers, the SQL `-- drop:` line, shebangs), a
   package doc in `doc.go`, and a shell script's file header.
-- **Where the content goes:** a rule or reason goes in a test named for
-  it; failing that, in a helper or constant name that carries the intent;
-  failing that, in the package's `doc.go`. History and issue numbers go in
-  the commit body; unfinished work goes in an issue.
+- **Where the content goes:** by default, nowhere (delete the comment), or
+  into a clarifying helper or constant name, or into the package's `doc.go`.
+  Write a new test only when the comment states a rule a Tier A gate
+  enforces. History and issue numbers go in the commit body; unfinished work
+  goes in an issue.
 - **Existing comments:** delete or convert a comment when you change the
   code it describes. Leave the rest to the drain units on #4031.
 - **A false claim is a finding.** When a comment claims what the code
@@ -378,8 +379,8 @@ and their share of lines was rising. Decision record:
   do the same for the app's Swift files; the strip doesn't format, so
   run swift-format before the proof. Detail: `app/CommentTools/README.md`.
 - **Size check:** a `doc.go` past roughly 150 lines prompts the reviewer
-  to ask what in it belongs in a test or a name. It is a review prompt,
-  not a limit. Decision record:
+  to ask what in it belongs in a name or, for a rule a Tier A gate
+  enforces, a test. It is a review prompt, not a limit. Decision record:
   `devlog/2026-12-06-0823-comment-drain-closeout.md`.
 
 ## Daemon Coding Conventions
@@ -447,11 +448,16 @@ unit, never a fix in passing (Monorepo Scope Discipline).
   tests at its own layer. This is a ratchet, not a sweep. Detail:
   `daemon/README.md` (Testing conventions); decision record:
   `devlog/2026-11-16-2122-test-writing-rules.md`.
-- **Removing a test:** a test goes only as `superseded by <test>`, naming a
-  remaining test that still catches the failure, or `accepted: <reason>`,
-  stating why missing it is acceptable. Removing or disabling a Tier A gate
-  test stays Tier A work (Assurance Tiers, Classification). Detail:
-  `daemon/README.md` (Testing conventions).
+- **Adding a test:** a new non-gate test must justify a realistic production
+  failure mode that no existing test catches; adding, removing, or changing a
+  Tier A gate test stays Tier A work (Assurance Tiers, Classification).
+  `scripts/check.sh scripts test-guards` enforces the five test-growth limits
+  against `scripts/test-guards-baseline.json`. Detail: `daemon/README.md`
+  (Testing conventions).
+- **Removing a test:** only removing, disabling, or changing a Tier A gate
+  test needs a stated reason, and that stays Tier A work (Assurance Tiers,
+  Classification). Other tests go without ceremony. Detail: `daemon/README.md`
+  (Testing conventions).
 
 ## Assurance Tiers
 
