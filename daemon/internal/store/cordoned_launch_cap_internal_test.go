@@ -503,6 +503,37 @@ func TestAdmissionOffersRefuseAmbiguousShapes(t *testing.T) {
 	onDaemon := cordonedCapAdmission(t, "1-a", domain.BackendCordonedHostProcess, domain.DaemonHostID)
 	other := cordonedCapAdmission(t, "2-b", domain.BackendCordonedHostProcess, "a-studio")
 	warded := cordonedCapAdmission(t, "1-a", domain.BackendFreshVMReadOnlyVolumeHandoff)
+	unattendedOffer := func(host domain.ExecutionHostID, waiver *domain.BackupEncryptionWaiver) domain.ExecutionAdmission {
+		t.Helper()
+		identity := domain.AuthIdentityID("auth-1-a")
+		profile := domain.Digest("sha256:profile")
+		admission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
+			InvocationID: "inv-1-a", RunID: capacityRun("1-a"),
+			StageID: "stage-1-a", AttemptID: "attempt-1-a",
+			Backend:                    string(domain.BackendCordonedHostProcess),
+			Capabilities:               domain.CordonedCapabilities(),
+			BackendConfigurationDigest: "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+			OperatingMode:              domain.ModeUnattended,
+			CredentialMode:             domain.CredentialSubscriptionContained,
+			EgressProfile:              domain.EgressHostOpen,
+			ImageRef:                   domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+			SpecDigest:                 "sha256:spec", PolicyDigest: "sha256:policy", InputDigest: "sha256:input",
+			Base: domain.BaseRevision{
+				Repo: originTestRepository, RepositoryID: originTestRepositoryID,
+				BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
+			},
+			Workspace: "ws-1-a", AuthIdentityID: &identity, TrustProfileDigest: &profile,
+			BackupEncryptionWaiver: waiver, ExecutionHostID: host, AdmittedAt: cordonedCapAt,
+		})
+		if err != nil {
+			t.Fatalf("NewExecutionAdmission %s: %v", host, err)
+		}
+		return admission
+	}
+	waiverA := &domain.BackupEncryptionWaiver{RepositoryID: originTestRepositoryID, Reason: "waived"}
+	waiverB := &domain.BackupEncryptionWaiver{RepositoryID: originTestRepositoryID, Reason: "waived"}
+	waiverOtherReason := &domain.BackupEncryptionWaiver{RepositoryID: originTestRepositoryID, Reason: "other"}
+	waiverOtherRepo := &domain.BackupEncryptionWaiver{RepositoryID: originTestRepositoryID + 1, Reason: "waived"}
 	for name, offers := range map[string]AdmissionOffers{
 		"empty":                {},
 		"a host offered twice": {Admissions: []domain.ExecutionAdmission{onDaemon}, Closed: proofNotCurrent(domain.DaemonHostID)},
@@ -512,10 +543,43 @@ func TestAdmissionOffersRefuseAmbiguousShapes(t *testing.T) {
 			Admissions: []domain.ExecutionAdmission{onDaemon},
 			Closed:     map[domain.ExecutionHostID][]domain.ExecutionHostCondition{"a-studio": {}},
 		},
+		"waiver only on later offer": {
+			Admissions: []domain.ExecutionAdmission{
+				unattendedOffer(domain.DaemonHostID, nil),
+				unattendedOffer("a-studio", waiverA),
+			},
+		},
+		"waiver only on first offer": {
+			Admissions: []domain.ExecutionAdmission{
+				unattendedOffer(domain.DaemonHostID, waiverA),
+				unattendedOffer("a-studio", nil),
+			},
+		},
+		"waivers with different reasons": {
+			Admissions: []domain.ExecutionAdmission{
+				unattendedOffer(domain.DaemonHostID, waiverA),
+				unattendedOffer("a-studio", waiverOtherReason),
+			},
+		},
+		"waivers with different repositories": {
+			Admissions: []domain.ExecutionAdmission{
+				unattendedOffer(domain.DaemonHostID, waiverA),
+				unattendedOffer("a-studio", waiverOtherRepo),
+			},
+		},
 	} {
 		if err := offers.validate(); !errors.Is(err, ErrInvalidAdmissionOffers) {
 			t.Errorf("%s: validate = %v, want ErrInvalidAdmissionOffers", name, err)
 		}
+	}
+	equalWaivers := AdmissionOffers{
+		Admissions: []domain.ExecutionAdmission{
+			unattendedOffer(domain.DaemonHostID, waiverA),
+			unattendedOffer("a-studio", waiverB),
+		},
+	}
+	if err := equalWaivers.validate(); err != nil {
+		t.Errorf("distinct pointers to equal waivers: validate = %v, want nil", err)
 	}
 }
 
