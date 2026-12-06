@@ -16,69 +16,34 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// ProductionEngine is the one place a production composition (the Claude
-// workflow and the scenario) turns its parts into engine options, so the two
-// cannot drift apart unseen: a part one of them leaves out is an explicit
-// zero value at its call site.
-//
-// Contract: the builder passes every value through unchanged and decides
-// none of them. Required fields always become their option, nil or not, so
-// the engine's own checks still fail startup on a missing part. Optional
-// fields (SelectImage, Inference, HealthRefresh, Logger, UsageSink,
-// HostVerification, Cordon, CordonChecks, Running, StartAuthority) become
-// their option only when non-nil, because each of those engine options
-// rejects nil; a nil optional field means the part is not installed.
 type ProductionEngine struct {
-	// Required.
-	Lock  *daemonlock.Lock
-	Bound ward.LaunchBound
-	// Backend, AdmissionFloor, Admission, and AdmissionNow together make
-	// engine.WithAdmission.
-	Backend        exec.RunnerBackend
-	AdmissionFloor []exec.Capability
-	Admission      engine.AdmissionEnvironment
-	AdmissionNow   func() time.Time
-	Derive         engine.AdmissionDerivation
-	// ProjectAuthority is where the admission and publication gates read
-	// a task's project authority (#3209).
+	Lock               *daemonlock.Lock
+	Bound              ward.LaunchBound
+	Backend            exec.RunnerBackend
+	AdmissionFloor     []exec.Capability
+	Admission          engine.AdmissionEnvironment
+	AdmissionNow       func() time.Time
+	Derive             engine.AdmissionDerivation
 	ProjectAuthority   engine.ProjectAuthoritySource
 	DeliveryValidation func(context.Context, exec.StartSpec) error
 	Specification      engine.SpecificationConfig
 	Cancellation       engine.TaskCancellationRuntime
 	Publication        engine.ProductionPublicationConfig
 
-	// Optional: nil leaves the option out.
-	SelectImage   engine.ImageSelection
-	Inference     *inference.Client
-	HealthRefresh func(context.Context) error
-	Logger        *slog.Logger
-	UsageSink     engine.ClaudeUsageSink
-	// HostVerification, when set, is the macOS verification executor the
-	// engine admits macos_host recipe commands onto.
-	HostVerification *macverify.Backend
-	// Cordon, when set, is the daemon's host's cordoned writer backend, which
-	// admission offers a writer attempt whose resolved class is the cordon.
-	Cordon *cordon.Backend
-	// HostConfiguration, when set, yields the configuration each class under
-	// the cordon runs under on each named host, which admission binds.
+	SelectImage       engine.ImageSelection
+	Inference         *inference.Client
+	HealthRefresh     func(context.Context) error
+	Logger            *slog.Logger
+	UsageSink         engine.ClaudeUsageSink
+	HostVerification  *macverify.Backend
+	Cordon            *cordon.Backend
 	HostConfiguration engine.HostConfiguration
-	// NamedHosts are the named hosts a gate is composed for, which admission
-	// offers cordoned writers on beside Cordon's.
-	NamedHosts []domain.ExecutionHostID
-	// CordonChecks, when not empty, are the ports check launches run
-	// through, one for each composed host.
-	CordonChecks engine.CordonedCheckPorts
-	// Running is the daemon's count of in-process work, which the restart
-	// readiness read reports.
-	Running *engine.RunningWork
-	// StartAuthority, when set, is the stage driver's own first
-	// start-authority check, which the engine runs outside its pass before
-	// Start because it can call GitHub (#3224).
-	StartAuthority func(context.Context, domain.InvocationID, exec.StartSpec) error
+	NamedHosts        []domain.ExecutionHostID
+	CordonChecks      engine.CordonedCheckPorts
+	Running           *engine.RunningWork
+	StartAuthority    func(context.Context, domain.InvocationID, exec.StartSpec) error
 }
 
-// Options returns the engine Options in the order the Claude workflow has
-// always applied them.
 func (p ProductionEngine) Options() []engine.Option {
 	options := []engine.Option{
 		engine.WithDaemonLock(p.Lock),

@@ -19,8 +19,6 @@ const (
 	defaultFakeProjectID domain.ProjectID = "project-walking-skeleton"
 )
 
-// ComposeFakeWorkflow builds the fake-driver engine over driver. running is
-// the daemon's count of in-process work.
 func ComposeFakeWorkflow(
 	st *store.Store, attention *signet.Service, driver exec.StageDriver,
 	lock *daemonlock.Lock, bound ward.LaunchBound, running *engine.RunningWork, logger *slog.Logger,
@@ -34,9 +32,6 @@ func ComposeFakeWorkflow(
 	return engine.New(st, attention, driver, walkingSkeletonOptions...)
 }
 
-// SeedWalkingSkeleton starts the walking-skeleton sample run on workflow.
-// Even explicit fake execution starts without sample work unless asked, so
-// run calls it only under -seed-walking-skeleton.
 func SeedWalkingSkeleton(parent context.Context, workflow *engine.Engine) error {
 	if _, err := workflow.StartFakeRun(parent, engine.FakeRunSpec{
 		RunID: DefaultFakeRunID, ProjectID: defaultFakeProjectID,

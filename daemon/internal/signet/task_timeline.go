@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TaskTimeline carries only recorded facts, plus the current source-labeled
-// name claim. Every list is newest first, unlike RunTimeline.Milestones.
 type TaskTimeline struct {
 	AsOfRevision int64                 `json:"as_of_revision"`
 	AsOf         time.Time             `json:"as_of"`
@@ -40,10 +38,8 @@ type TaskTimelineRun struct {
 	Milestones    []domain.RunMilestone      `json:"milestones"`
 	Hold          *domain.RunHoldObservation `json:"hold"`
 	Events        []domain.TaskEvent         `json:"events"`
-	// HoldHistory and Clocks are the run timeline's fields, at this
-	// timeline's AsOf. The history stays oldest first, unlike Milestones.
-	HoldHistory []domain.RunHoldSpan `json:"hold_history"`
-	Clocks      *domain.RunClocks    `json:"clocks"`
+	HoldHistory   []domain.RunHoldSpan       `json:"hold_history"`
+	Clocks        *domain.RunClocks          `json:"clocks"`
 }
 
 type taskTimelineInput struct {
@@ -56,9 +52,6 @@ type taskTimelineInput struct {
 	prBinding         *domain.WorkUnitPRBinding
 }
 
-// taskTimelineExternalReentry is one external review re-entry's recorded
-// authority: the successor that sealed it, the ready card it withdrew, that
-// card's pull request, and the finding that started the cycle.
 type taskTimelineExternalReentry struct {
 	successor   domain.PublicationSuccessor
 	predecessor domain.AttentionItem
@@ -66,8 +59,6 @@ type taskTimelineExternalReentry struct {
 	finding     domain.Finding
 }
 
-// GetTaskTimeline authenticates every run and its observations under one
-// store revision, using the same trust gates as GetRunTimeline.
 func (s *Service) GetTaskTimeline(ctx context.Context, id domain.TaskID) (TaskTimeline, error) {
 	var out TaskTimeline
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -78,7 +69,6 @@ func (s *Service) GetTaskTimeline(ctx context.Context, id domain.TaskID) (TaskTi
 	if err != nil {
 		return TaskTimeline{}, fmt.Errorf("get task %q timeline: %w", id, err)
 	}
-	// The wire drops a hold's offers recorded before #2735 (renderHold).
 	for i := range out.Sections {
 		for j := range out.Sections[i].Runs {
 			out.Sections[i].Runs[j].Hold = renderHold(out.Sections[i].Runs[j].Hold)
@@ -87,10 +77,6 @@ func (s *Service) GetTaskTimeline(ctx context.Context, id domain.TaskID) (TaskTi
 	return out, nil
 }
 
-// ReadTaskTimeline is GetTaskTimeline's read in the caller's transaction, so
-// a caller can read the timeline and other facts under one store revision,
-// and can read it with no Service. asOf stamps the result. It reads no
-// agent tree: each line shows in its own encoding.
 func ReadTaskTimeline(
 	ctx context.Context, tx *store.ReadTx, id domain.TaskID, asOf time.Time,
 ) (TaskTimeline, error) {
@@ -107,8 +93,6 @@ func ReadTaskTimeline(
 	}
 	out, err := loadedTaskTimeline(ctx, tx, state, snapshot, asOf)
 	if err != nil {
-		// After reconstructing the task, missing required history is corrupt
-		// state rather than an absent requested resource.
 		if store.IsRowVerdict(err) {
 			err = fmt.Errorf("task history: %w: %w", ErrRunObservationIntegrity, err)
 		}
@@ -131,13 +115,10 @@ func loadedTaskTimeline(
 		return TaskTimeline{}, err
 	}
 	task.Name = names.Task
-	// The store re-derives each line's id and checks every role's chain, so
-	// an edited or missing version fails this read instead of showing.
 	lines, err := tx.TaskLines(ctx, id)
 	if err != nil {
 		return TaskTimeline{}, asRunObservationIntegrityError(err)
 	}
-	// The store validates the record, so a bad row fails this read too.
 	var triage *domain.TaskTriage
 	if record, found, err := tx.GetTaskTriage(ctx, id); err != nil {
 		return TaskTimeline{}, asRunObservationIntegrityError(err)
@@ -148,8 +129,6 @@ func loadedTaskTimeline(
 	if err != nil {
 		return TaskTimeline{}, err
 	}
-	// Enumerate from durable runs as well as the task index. Selecting
-	// only indexed rows would hide a run whose reverse edge was lost.
 	runs, err := tx.ListRuns(ctx)
 	if err != nil {
 		return TaskTimeline{}, err
@@ -221,8 +200,6 @@ func loadedTaskTimeline(
 			if err != nil {
 				return TaskTimeline{}, err
 			}
-			// Initial approval and implementation submission commit together.
-			// Retry reservations can legitimately precede their runs.
 			if attempt.AttemptNumber == 1 && attempt.ApprovedSpecDigest != "" {
 				if _, ok := runsByID[attempt.ImplementationRunID]; !ok {
 					return TaskTimeline{}, fmt.Errorf("approved campaign %s lacks implementation run %s: %w",
@@ -242,8 +219,6 @@ func loadedTaskTimeline(
 
 func taskTimelineReadinessBinding(ctx context.Context, tx *store.ReadTx, runID domain.RunID, itemID domain.ItemID) (bool, error) {
 	binding, err := tx.GetReadyItemPRBinding(ctx, itemID)
-	// Legacy and fixture ready items may have no production binding. Their
-	// display fields alone cannot establish a verification history event.
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
@@ -268,12 +243,6 @@ func taskTimelineReadinessBinding(ctx context.Context, tx *store.ReadTx, runID d
 	return false, domain.ErrParentKeyMismatch
 }
 
-// taskTimelineExternalReentries reads every external review re-entry on the
-// run from the authority StartExternalReviewReentry sealed. The finding is
-// read as recorded, not re-gated against the current trust profile: the
-// event is history, and admission gated the cycle when it started. A card
-// concluded before conclusions were recorded has no instant to place the
-// event at, so it yields none, as legacy readiness records yield none.
 func taskTimelineExternalReentries(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, items []store.Snapshotted[domain.AttentionItem],
 ) ([]taskTimelineExternalReentry, error) {
@@ -346,9 +315,6 @@ func taskTimelinePRBinding(ctx context.Context, tx *store.ReadTx, runID domain.R
 		}
 		return nil, err
 	}
-	// Re-anchor the PR to its published resource, as completion does. Keep
-	// the original binding's instant through successor republication; the
-	// event describes opening the PR, not its latest head update.
 	if _, err := authenticatedCompletionPRBinding(ctx, tx, runID, declaration.ID); err != nil {
 		return nil, asRunObservationIntegrityError(err)
 	}
@@ -391,9 +357,7 @@ func taskTimeline(
 			RunID: run.ID, SupersededBy: input.facts.supersededBy, Hold: input.observation.Hold,
 			Milestones: append([]domain.RunMilestone{}, input.observation.Milestones...), Events: []domain.TaskEvent{},
 			HoldHistory: nonNilSlice(input.facts.holdHistory),
-			// Computed before the milestones re-sort newest first: the
-			// clocks read record order.
-			Clocks: domain.RunClocksOf(input.observation.Milestones, input.facts.finished, asOf),
+			Clocks:      domain.RunClocksOf(input.observation.Milestones, input.facts.finished, asOf),
 		}
 		if run.CampaignID != "" {
 			if !observed || input.attempt == nil {
@@ -417,8 +381,6 @@ func taskTimeline(
 					CampaignID: &run.CampaignID, SpecificationRunID: &run.ID,
 				})
 			}
-			// Retries inherit approval. Only the initial implementation's
-			// submission is the transaction that first records that approval.
 			if role == domain.TaskRunImplementation && run.AttemptNumber == 1 {
 				section.Events = append(section.Events, domain.TaskEvent{
 					Kind: domain.TaskEventSpecificationApproved, RecordedAt: at,

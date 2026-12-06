@@ -37,25 +37,18 @@ type ReviewRoundEvidence struct {
 	Availability       domain.ReviewEvidenceAvailability `json:"availability"`
 }
 
-// ReviewRoundSubject names the invocation whose recorded export produced the
-// round's head. It is set only when exactly one export in the run produced
-// that head, so a nil subject means "not proven", never "implementation".
 type ReviewRoundSubject struct {
 	Kind            domain.ReviewSubjectKind `json:"kind"`
 	InvocationID    domain.InvocationID      `json:"invocation_id"`
 	RemediatesRound *int                     `json:"remediates_round"`
 }
 
-// ReviewRoundRemediation is the remediation this round's findings
-// adjudication dispatched, bound to the round's review invocation and head.
 type ReviewRoundRemediation struct {
 	InvocationID domain.InvocationID `json:"invocation_id"`
 	FindingIDs   []domain.FindingID  `json:"finding_ids"`
 	DecidedAt    *time.Time          `json:"decided_at"`
 }
 
-// RunReviewRound contains daemon-held facts. Retained reviewer output is
-// separately fetched and cannot supply any of these facts.
 type RunReviewRound struct {
 	Round              int                        `json:"round"`
 	InvocationID       domain.InvocationID        `json:"invocation_id"`
@@ -120,8 +113,6 @@ func runReviewFacts(ctx context.Context, tx *store.ReadTx, runID domain.RunID, o
 		return r, nil
 	}
 	for _, request := range requests {
-		// Keyed reads also catch a terminal row moved to a foreign run or
-		// round, which would otherwise be absent from this run's lists.
 		if record, err := tx.GetReviewRecord(ctx, request.InvocationID); err == nil {
 			if record.RunID != request.RunID || record.Round != request.Round || record.BaseSHA != request.BaseSHA || record.HeadSHA != request.HeadSHA {
 				return nil, domain.ErrParentKeyMismatch
@@ -141,9 +132,6 @@ func runReviewFacts(ctx context.Context, tx *store.ReadTx, runID domain.RunID, o
 			return nil, err
 		}
 		r.RequestedAt = &request.RequestedAt
-		// The admission snapshot is written before the request, so a round
-		// in progress names its reviewer and model before any result. A
-		// request recorded before admission has none and shows no identity.
 		if admission, err := tx.GetReviewAdmission(ctx, request.InvocationID); err == nil {
 			if admission.RunID != runID || admission.Role != domain.RoleReviewer {
 				return nil, domain.ErrParentKeyMismatch
@@ -170,10 +158,6 @@ func runReviewFacts(ctx context.Context, tx *store.ReadTx, runID domain.RunID, o
 			return nil, err
 		}
 		r.State, r.CompletedAt = domain.ReviewCompleted, &record.CompletedAt
-		// A round written since review admission shows its admitted agent's
-		// lineage group and model configuration, the same strings its stored
-		// snapshot showed while it ran; a legacy round shows the strings it
-		// stored.
 		r.Provider, r.ModelConfiguration = new(record.Provider()), new(record.ModelConfiguration())
 		r.Outcome, r.FindingsCount = &record.Outcome, new(len(record.FindingIDs))
 		r.Evidence.CompletionEvidence = &record.CompletionEvidence
@@ -234,8 +218,6 @@ func runReviewFacts(ctx context.Context, tx *store.ReadTx, runID domain.RunID, o
 		if r.Remediation, err = reviewRoundRemediation(ctx, tx, runID, *r); err != nil {
 			return nil, err
 		}
-		// Evidence integrity is checked again on download. A failed availability
-		// read stays unknown, never evidence of a clean or missing review.
 		evidence, err := retainedReviewEvidence(ctx, tx, runID, *r)
 		if err != nil {
 			r.Evidence.Availability = domain.ReviewEvidenceUnknown
@@ -248,10 +230,6 @@ func runReviewFacts(ctx context.Context, tx *store.ReadTx, runID domain.RunID, o
 	return facts, nil
 }
 
-// reviewedHeadProducers indexes every recorded export of the run's attempts by
-// the head it produced. The engine reviews exactly an export's head, so a head
-// with one producer proves what a round reviewed; a head exported twice (a
-// no-op remediation) or not at all proves nothing.
 func reviewedHeadProducers(ctx context.Context, tx *store.ReadTx, runID domain.RunID) (map[string][]domain.Attempt, error) {
 	run, err := tx.GetRun(ctx, runID)
 	if err != nil {
@@ -273,9 +251,6 @@ func reviewedHeadProducers(ctx context.Context, tx *store.ReadTx, runID domain.R
 	return producers, nil
 }
 
-// reviewRoundSubject classifies a proven producer by its authenticated
-// dispatch intent kind. A producer with no retained intent (legacy) or an
-// intent kind that never produces a reviewed candidate yields nil.
 func reviewRoundSubject(ctx context.Context, tx *store.ReadTx, runID domain.RunID, producer domain.Attempt) (*ReviewRoundSubject, error) {
 	entry, err := tx.GetOutbox(ctx, string(producer.InvocationID))
 	if errors.Is(err, store.ErrNotFound) {
@@ -314,12 +289,6 @@ func reviewRoundSubject(ctx context.Context, tx *store.ReadTx, runID domain.RunI
 	return nil, nil
 }
 
-// reviewRoundRemediation reads the remediation dispatched from this round's
-// findings. An intent bound to a different review invocation, base or head
-// did not supersede this round, the same rule the engine applies, so it
-// yields nil rather than an error. The one intent at another base that does
-// supersede its round is a handoff conflict's first remediation, which its
-// authority admits at the sealed tip (issue #3609).
 func reviewRoundRemediation(ctx context.Context, tx *store.ReadTx, runID domain.RunID, r RunReviewRound) (*ReviewRoundRemediation, error) {
 	id := domain.RemediationInvocationID(runID, r.Round)
 	entry, err := tx.GetOutbox(ctx, string(id))
@@ -366,14 +335,6 @@ func reviewRoundRemediation(ctx context.Context, tx *store.ReadTx, runID domain.
 	return &ReviewRoundRemediation{InvocationID: id, FindingIDs: slices.Clone(intent.FindingIDs), DecidedAt: decidedAt}, nil
 }
 
-// authenticateRemediationLineage re-gates a decoded remediation intent against
-// the review record and adjudication it names, as the successor-producer gate
-// does. Dispatch authentication binds only the intent's own identity, so its
-// round lineage and finding IDs are decoded claims until proven here. Two
-// cycles' first remediations answer something other than findings, so they
-// name no adjudication and yield none: a check_failure cycle's answers a
-// failed required check (issue #3598), and a handoff conflict's answers the
-// conflict, at the sealed tip rather than its review's base (issue #3609).
 func authenticateRemediationLineage(ctx context.Context, tx *store.ReadTx, runID domain.RunID, intent domain.RemediationInvocationIntent) (*domain.FindingAdjudication, error) {
 	mismatch := fmt.Errorf("remediation intent %q lineage: %w", intent.InvocationID, domain.ErrParentKeyMismatch)
 	review, err := tx.GetReviewRecord(ctx, intent.ReviewInvocationID)
@@ -392,10 +353,6 @@ func authenticateRemediationLineage(ctx context.Context, tx *store.ReadTx, runID
 	if review.BaseSHA != intent.BaseSHA {
 		return nil, mismatch
 	}
-	// An external review cycle's first round may fix the cycle's admitted
-	// external findings, which no review record lists, and may answer a clean
-	// record when it fixes nothing of the record's own (issue #1767). The
-	// cycle's admitted findings are read through the store's own gate.
 	var (
 		externalRound bool
 		external      []domain.Finding
@@ -439,9 +396,6 @@ func authenticateRemediationLineage(ctx context.Context, tx *store.ReadTx, runID
 	if adjudication.Digest != intent.AdjudicationDigest || adjudication.RunID != runID || adjudication.Round != intent.Round {
 		return nil, mismatch
 	}
-	// The cycle answers an external finding whether or not this adjudication
-	// sent it to a fix, so one outside the record must be an entry the
-	// adjudication routes to remediate, as the store's producer gate requires.
 	for _, finding := range intent.FindingIDs {
 		if !slices.Contains(review.FindingIDs, finding) &&
 			!slices.ContainsFunc(adjudication.Entries, func(entry domain.FindingAdjudicationEntry) bool {
@@ -453,14 +407,6 @@ func authenticateRemediationLineage(ctx context.Context, tx *store.ReadTx, runID
 	return &adjudication, nil
 }
 
-// authenticateFindinglessLineage proves an intent that names no finding is
-// the first remediation of the cycle whose authority it names, mirroring the
-// store's successor-producer gate. A handoff conflict's needs nothing more:
-// the authority's own read proved its review and tip against the sealed
-// handoff check, so its base is the tip, not the review's. A check_failure
-// cycle's must also be at its review's base, and that review, already
-// matched to its head, must be clean, as the store requires before it
-// commits one.
 func authenticateFindinglessLineage(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, intent domain.RemediationInvocationIntent,
 	review domain.ReviewRecord, mismatch error,
@@ -482,9 +428,6 @@ func authenticateFindinglessLineage(
 	return nil
 }
 
-// remediationSuccessor reads the publication successor a remediation intent
-// names through the store's own gate. An intent that names none, or names one
-// the run does not have, yields nil.
 func remediationSuccessor(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, intent domain.RemediationInvocationIntent,
 ) (*domain.PublicationSuccessor, error) {
@@ -501,13 +444,8 @@ func remediationSuccessor(
 	return &successor, nil
 }
 
-// findingAdjudicationDecidedAt returns when the adjudication's item was
-// decided. A missing item, or an item still open, yields nil; an item bound
-// to another adjudication fails closed.
 func findingAdjudicationDecidedAt(ctx context.Context, tx *store.ReadTx, adjudication domain.FindingAdjudication) (*time.Time, error) {
 	if adjudication.Decision != nil {
-		// Store reconstruction binds this timestamp to the accepted dispute
-		// command; human revisions have no finding-adjudication proposal card.
 		return &adjudication.CreatedAt, nil
 	}
 	runID, round, digest := adjudication.RunID, adjudication.Round, adjudication.Digest
@@ -529,8 +467,6 @@ func findingAdjudicationDecidedAt(ctx context.Context, tx *store.ReadTx, adjudic
 	return item.DecidedAt, nil
 }
 
-// authenticateReviewObservation extends the attempt-only observation gate
-// with a durable request binding. Legacy terminal reviews have no observations.
 func authenticateReviewObservation(ctx context.Context, tx *store.ReadTx, runID domain.RunID, id domain.InvocationID) error {
 	r, err := tx.GetReviewRequest(ctx, id)
 	if err != nil {

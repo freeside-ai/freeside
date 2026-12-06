@@ -13,56 +13,26 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// ErrInvalidSyncSnapshot marks state that cannot be served as a canonical
-// client snapshot. Store reconstruction checks the lower bound that is valid
-// in both reads and writes; signet adds the pure-read upper bound against the
-// ServerState read in the same transaction.
 var ErrInvalidSyncSnapshot = errors.New("invalid sync snapshot")
 
-// ErrRunObservationIntegrity marks a run whose observation projection cannot
-// bind to its own durable authority (issue #767): a powerless observation row
-// or milestone that retargets or lacks the run's attempt, admission, execution,
-// dispatch, or publication records. A paced status that merely lags
-// authenticated terminal authority is projected from that authority instead.
-// The listing reads (Bootstrap, ListRuns) isolate an integrity-failing run by
-// excluding it and logging the contradiction, so one damaged legacy run cannot
-// fail the whole operator observation surface; the single-run reads (GetRun,
-// GetRunTimeline) still surface it as this differentiated failure for the
-// specifically-requested run rather than a false-empty. An infrastructure
-// failure (a store or db read error) never carries this sentinel and still
-// fails the whole read closed.
 var ErrRunObservationIntegrity = errors.New("run observation projection integrity failure")
 
 var errNoProposalSnoozeRelease = errors.New("no proposal snooze release pending")
 
-// ServerRevision is the revision heartbeat payload. A changed SyncEpoch
-// invalidates every client cache; a higher Revision tells a client that it
-// missed one or more invalidations and must refetch or bootstrap. A changed
-// UnattendedOperation, LineupRevision, or Projects list also requires
-// bootstrap, even at the same revision.
 type ServerRevision struct {
 	SyncEpoch           string                      `json:"sync_epoch"`
 	Revision            int64                       `json:"revision"`
 	UnattendedOperation UnattendedOperationSnapshot `json:"unattended_operation"`
-	// LineupRevision is nil when the daemon holds no committed tree.
-	LineupRevision *domain.Digest `json:"lineup_revision"`
-	// Projects is never nil: every configured project in project id order,
-	// matching BootstrapSnapshot.Projects.
-	Projects []ConfiguredProject `json:"projects"`
+	LineupRevision      *domain.Digest              `json:"lineup_revision"`
+	Projects            []ConfiguredProject         `json:"projects"`
 }
 
-// AttentionItemSnapshot is an AttentionItem with its store-stamped sync
-// metadata, matching api/openapi.yaml.
 type AttentionItemSnapshot struct {
 	AsOfRevision  int64                `json:"as_of_revision"`
 	EntityVersion int64                `json:"entity_version"`
 	Item          domain.AttentionItem `json:"item"`
 }
 
-// TaskProposalFactsSnapshot is the authenticated, bounded review projection
-// for one task-proposal card. The opaque subject handle and policy identities
-// remain server-side; this tuple proves the facts match the rendered item and
-// its digest-bound proposal revision.
 type TaskProposalFactsSnapshot struct {
 	AsOfRevision      int64                      `json:"as_of_revision"`
 	EntityVersion     int64                      `json:"entity_version"`
@@ -74,8 +44,6 @@ type TaskProposalFactsSnapshot struct {
 	Scope             domain.TaskProposalScope   `json:"scope"`
 }
 
-// TaskProposalRevisionFacts is one bounded side of a revision comparison.
-// It contains no opaque handle or policy authority.
 type TaskProposalRevisionFacts struct {
 	ProposalDigest    domain.Digest             `json:"proposal_digest"`
 	Intent            domain.TaskProposalIntent `json:"intent"`
@@ -83,12 +51,6 @@ type TaskProposalRevisionFacts struct {
 	Scope             domain.TaskProposalScope  `json:"scope"`
 }
 
-// EffectProposalFactsSnapshot is the authenticated, bounded review projection
-// for one effect_proposal card. It mirrors TaskProposalFactsSnapshot: the
-// opaque subject handle and policy identities remain server-side, and the
-// version tuple proves the facts match the rendered item and its digest-bound
-// proposal revision. Exactly one kind arm is set, the one EffectKind names;
-// every other arm renders an explicit null.
 type EffectProposalFactsSnapshot struct {
 	AsOfRevision        int64                        `json:"as_of_revision"`
 	EntityVersion       int64                        `json:"entity_version"`
@@ -102,12 +64,6 @@ type EffectProposalFactsSnapshot struct {
 	IssueComment        *IssueCommentFacts           `json:"issue_comment"`
 }
 
-// IssueCommentFacts carries the bounded comment facts: the repository and the
-// open issue the comment would post on, the screened body it would post, and
-// the finding and duplicate search record it answers. The repository is the
-// card's project's current record, as followUpFilingFacts explains; the issue
-// is the one the store gate re-derived from the search record. It holds no
-// opaque handle or policy identity.
 type IssueCommentFacts struct {
 	Repository  domain.FollowUpFilingRepository `json:"repository"`
 	IssueNumber int                             `json:"issue_number"`
@@ -115,12 +71,6 @@ type IssueCommentFacts struct {
 	Source      domain.IssueCommentSource       `json:"source"`
 }
 
-// ImagePolicyAdoptionFacts carries an adoption card's parameters: the
-// repository the adoption widens, the refusal record it answers, and the
-// recipe digest and registry hosts it would adopt. The repository is the
-// card's project's current record, so a rename shows the new name, as
-// followUpFilingFacts explains. RegistryAuthorities is strictly ascending and
-// never nil.
 type ImagePolicyAdoptionFacts struct {
 	Repository          domain.FollowUpFilingRepository `json:"repository"`
 	RefusalRecordID     domain.Digest                   `json:"refusal_record_id"`
@@ -128,10 +78,6 @@ type ImagePolicyAdoptionFacts struct {
 	RegistryAuthorities []string                        `json:"registry_authorities"`
 }
 
-// FollowUpFilingFacts carries the bounded filing facts: the daemon-derived
-// target repository, labels, and milestone, the screened title and body the
-// filing would publish, and the finding the filing answers. It holds no opaque
-// handle or policy identity.
 type FollowUpFilingFacts struct {
 	Repository domain.FollowUpFilingRepository `json:"repository"`
 	Labels     []string                        `json:"labels"`
@@ -141,9 +87,6 @@ type FollowUpFilingFacts struct {
 	Source     domain.FollowUpFilingSource     `json:"source"`
 }
 
-// SourceIssueClosureFacts carries the bounded closure facts: the daemon-resolved
-// target, the resolve delta and its trust, and the prospective merge the
-// approval binds to. It holds no opaque handle or policy identity.
 type SourceIssueClosureFacts struct {
 	Target     domain.IssueSubjectRef   `json:"target"`
 	Resolves   bool                     `json:"resolves"`
@@ -152,8 +95,6 @@ type SourceIssueClosureFacts struct {
 	Merge      ProspectiveMergeFacts    `json:"merge"`
 }
 
-// ProspectiveMergeFacts is the wire projection of domain.ProspectiveMerge: the
-// exact merge a closure approval binds to.
 type ProspectiveMergeFacts struct {
 	PublicationIdentity domain.Digest `json:"publication_identity"`
 	CandidateHeadSHA    string        `json:"candidate_head_sha"`
@@ -161,96 +102,52 @@ type ProspectiveMergeFacts struct {
 	BaseSHA             string        `json:"base_sha"`
 }
 
-// EffectProposalRevisionFacts is one bounded side of an effect-proposal revision
-// comparison. It carries the prior digest and, for a source_issue_closure
-// effect, the prior resolve delta, so the card can show what an
-// approve_with_changes changed.
 type EffectProposalRevisionFacts struct {
 	ProposalDigest     domain.Digest                       `json:"proposal_digest"`
 	SourceIssueClosure *EffectProposalRevisionClosureFacts `json:"source_issue_closure"`
 }
 
-// EffectProposalRevisionClosureFacts is the bounded closure delta of a prior
-// revision: only the resolve flag, since the daemon owns target, provenance,
-// and origin.
 type EffectProposalRevisionClosureFacts struct {
 	Resolves bool `json:"resolves"`
 }
 
-// AttentionDeliverySnapshot is an AttentionDelivery with its store-stamped
-// sync metadata, matching api/openapi.yaml.
 type AttentionDeliverySnapshot struct {
 	AsOfRevision  int64                    `json:"as_of_revision"`
 	EntityVersion int64                    `json:"entity_version"`
 	Delivery      domain.AttentionDelivery `json:"delivery"`
 }
 
-// RunSnapshot is a Run with its store-stamped sync metadata, matching
-// api/openapi.yaml.
 type RunSnapshot struct {
 	AsOfRevision  int64 `json:"as_of_revision"`
 	EntityVersion int64 `json:"entity_version"`
 	Run           Run   `json:"run"`
 }
 
-// Run is the synchronized run aggregate plus its current daemon-derived
-// progress pulse. The summary is presentation, never workflow authority.
 type Run struct {
-	ID             domain.RunID         `json:"id"`
-	TaskID         domain.TaskID        `json:"task_id"`
-	ProjectID      domain.ProjectID     `json:"project_id"`
-	DisplayNames   *domain.DisplayNames `json:"display_names"`
-	CreatedAt      *time.Time           `json:"created_at"`
-	LastActivityAt *time.Time           `json:"last_activity_at"`
-	SpecDigest     domain.Digest        `json:"spec_digest"`
-	PolicyDigest   domain.Digest        `json:"policy_digest"`
-	CampaignID     *domain.CampaignID   `json:"campaign_id"`
-	AttemptNumber  *int                 `json:"attempt_number"`
-	AttemptReason  *string              `json:"attempt_reason"`
-	ParentRunID    *domain.RunID        `json:"parent_run_id"`
-	// RevisesRunID names the blocked implementation run this run's campaign
-	// revises, on both runs of a specification-revision campaign, or null
-	// (#1083 D4). It is the forward half of the same link whose reverse half is
-	// the blocked run's SupersededBy.
-	RevisesRunID    *domain.RunID            `json:"revises_run_id"`
-	Stages          []domain.Stage           `json:"stages"`
-	LatestMilestone *domain.RunMilestoneKind `json:"latest_milestone"`
-	Outcome         domain.RunOutcome        `json:"outcome"`
-	HoldReason      *domain.RunHoldReason    `json:"hold_reason"`
-	// HoldUsagePool names the pool of a usage_pool_exhausted hold, read from
-	// the same hold row the timeline's RunHold.usage_pool reads, so the two
-	// surfaces never disagree; nil renders explicit null beside every other
-	// reason and when there is no hold.
-	HoldUsagePool *domain.UsagePoolID `json:"hold_usage_pool"`
-	// Lifecycle splits the runs list into active and finished (#1134); it
-	// is derived from Outcome and SupersededBy, never stored. A superseded run
-	// reads finished whatever its outcome, which is how a bound specification
-	// run leaves the active list with a pending outcome (#1183).
-	Lifecycle domain.RunLifecycle `json:"lifecycle"`
-	// SupersededBy names the run that now owns this run's work, or null: the
-	// attempt that retried this run, or the implementation run a bound
-	// specification run's approved specification handed off to (#1183). The
-	// matching supervisor rule is deriveSupervisionState in observe/follow.go.
-	SupersededBy *domain.RunID `json:"superseded_by"`
-	// Completion carries the merge facts once the work unit is done, read
-	// from the re-gated completion row, or null.
-	Completion *WorkUnitCompletionFacts `json:"completion"`
-	// BillableCostSoFar is the run's render-only spend figure, computed the
-	// same way the attention cards compute theirs, or null before any
-	// billable observation. Like the other facts runProjectionFactsFor reads
-	// from other rows, it refreshes with as_of_revision: a usage append raises
-	// the server revision and leaves this run's entity_version alone (#1145).
-	BillableCostSoFar *domain.CostSoFar `json:"billable_cost_so_far"`
+	ID                domain.RunID             `json:"id"`
+	TaskID            domain.TaskID            `json:"task_id"`
+	ProjectID         domain.ProjectID         `json:"project_id"`
+	DisplayNames      *domain.DisplayNames     `json:"display_names"`
+	CreatedAt         *time.Time               `json:"created_at"`
+	LastActivityAt    *time.Time               `json:"last_activity_at"`
+	SpecDigest        domain.Digest            `json:"spec_digest"`
+	PolicyDigest      domain.Digest            `json:"policy_digest"`
+	CampaignID        *domain.CampaignID       `json:"campaign_id"`
+	AttemptNumber     *int                     `json:"attempt_number"`
+	AttemptReason     *string                  `json:"attempt_reason"`
+	ParentRunID       *domain.RunID            `json:"parent_run_id"`
+	RevisesRunID      *domain.RunID            `json:"revises_run_id"`
+	Stages            []domain.Stage           `json:"stages"`
+	LatestMilestone   *domain.RunMilestoneKind `json:"latest_milestone"`
+	Outcome           domain.RunOutcome        `json:"outcome"`
+	HoldReason        *domain.RunHoldReason    `json:"hold_reason"`
+	HoldUsagePool     *domain.UsagePoolID      `json:"hold_usage_pool"`
+	Lifecycle         domain.RunLifecycle      `json:"lifecycle"`
+	SupersededBy      *domain.RunID            `json:"superseded_by"`
+	Completion        *WorkUnitCompletionFacts `json:"completion"`
+	BillableCostSoFar *domain.CostSoFar        `json:"billable_cost_so_far"`
 }
 
-// WorkUnitCompletionFacts is the wire projection of the work unit's
-// completion record: the PR whose merge satisfied the criterion, the merge
-// commit, the bound issue when the criterion names one, and the instant the
-// daemon recorded it. The milestone that ends the timeline carries none of
-// these; they are read from the store's re-gated completion row.
-// PRReference is the same PR with its repository, taken from the
-// authenticated work-unit binding at read time rather than stored on the
-// completion, so a completion recorded before the field existed serves it.
 type WorkUnitCompletionFacts struct {
 	PRNumber       int                `json:"pr_number"`
 	PRReference    domain.PRReference `json:"pr_reference"`
@@ -259,73 +156,40 @@ type WorkUnitCompletionFacts struct {
 	RecordedAt     time.Time          `json:"recorded_at"`
 }
 
-// RunTimeline is the typed daemon-observation projection read under one
-// server revision. Its only free agent-authored text is the bounded finding
-// messages and reasons in Outcomes.
 type RunTimeline struct {
-	AsOfRevision      int64                          `json:"as_of_revision"`
-	AsOf              time.Time                      `json:"as_of"`
-	RunID             domain.RunID                   `json:"run_id"`
-	Milestones        []domain.RunMilestone          `json:"milestones"`
-	Hold              *domain.RunHoldObservation     `json:"hold"`
-	Invocations       []domain.InvocationObservation `json:"invocations"`
-	Completion        *WorkUnitCompletionFacts       `json:"completion"`
-	Review            *RunReviewFacts                `json:"review"`
-	BillableCostSoFar *domain.CostSoFar              `json:"billable_cost_so_far"`
-	// Admissions is what ran each admitted invocation of the run, as its
-	// execution or review admission recorded it, in admission order (#979).
-	Admissions []domain.InvocationAdmissionFacts `json:"admissions"`
-	// Verifications is where each verification of the run ran its recipe,
-	// command by command (#3627).
-	Verifications []RunVerificationFacts `json:"verifications"`
-	// Outcomes is what the run produced besides its pull request (#3149).
-	Outcomes RunOutcomes `json:"outcomes"`
-	// HoldHistory is every hold the run has been under, oldest first; the
-	// current hold, when there is one, is the last entry, with no clear
-	// time (#3236).
-	HoldHistory []domain.RunHoldSpan `json:"hold_history"`
-	// Clocks is the run's elapsed and active time as of AsOf
-	// (domain.RunClocksOf); nil for a run with no milestone.
-	Clocks *domain.RunClocks `json:"clocks"`
+	AsOfRevision      int64                             `json:"as_of_revision"`
+	AsOf              time.Time                         `json:"as_of"`
+	RunID             domain.RunID                      `json:"run_id"`
+	Milestones        []domain.RunMilestone             `json:"milestones"`
+	Hold              *domain.RunHoldObservation        `json:"hold"`
+	Invocations       []domain.InvocationObservation    `json:"invocations"`
+	Completion        *WorkUnitCompletionFacts          `json:"completion"`
+	Review            *RunReviewFacts                   `json:"review"`
+	BillableCostSoFar *domain.CostSoFar                 `json:"billable_cost_so_far"`
+	Admissions        []domain.InvocationAdmissionFacts `json:"admissions"`
+	Verifications     []RunVerificationFacts            `json:"verifications"`
+	Outcomes          RunOutcomes                       `json:"outcomes"`
+	HoldHistory       []domain.RunHoldSpan              `json:"hold_history"`
+	Clocks            *domain.RunClocks                 `json:"clocks"`
 }
 
-// ConversationSnapshot is a whole Conversation with its store-stamped sync
-// metadata, matching the Phase 1 whole-snapshot contract.
 type ConversationSnapshot struct {
 	AsOfRevision  int64               `json:"as_of_revision"`
 	EntityVersion int64               `json:"entity_version"`
 	Conversation  domain.Conversation `json:"conversation"`
 }
 
-// ScheduleSnapshot is a §5.16 Schedule with its store-stamped sync metadata,
-// matching api/openapi.yaml. The synced aggregate carries the binding,
-// cadence or deadline, and terminal resolution; the daemon-internal tick
-// bookkeeping (timers, occurrences) deliberately never rides sync
-// (migration 0025).
 type ScheduleSnapshot struct {
 	AsOfRevision  int64           `json:"as_of_revision"`
 	EntityVersion int64           `json:"entity_version"`
 	Schedule      domain.Schedule `json:"schedule"`
 }
 
-// UnattendedOperationSnapshot is the daemon's unattended-admission state,
-// matching api/openapi.yaml: the verdict of the one gate admission enforces
-// (store.UnattendedOperationGate) and every stop that closes it, plus an
-// update drain in force, which holds launches in every mode. It carries
-// no sync metadata of its own because it is not an entity: it is derived
-// at the read that produced it. Live inputs can change the verdict without
-// moving the sync revision.
 type UnattendedOperationSnapshot struct {
 	Admission domain.UnattendedAdmission `json:"admission"`
 	Stops     []UnattendedStop           `json:"stops"`
 }
 
-// UnattendedStop is one stop in force. ItemID is the open system_health item
-// whose decision or resolution reopens admission: the blocking item itself,
-// or for an operator stop the notice offering resume_unattended (null when
-// none is open). CommandID is the accepted stop_unattended command, null for
-// a blocking item. Since is null only for an item recorded without a
-// creation instant.
 type UnattendedStop struct {
 	Kind      domain.UnattendedStopKind `json:"kind"`
 	ItemID    *domain.ItemID            `json:"item_id"`
@@ -333,10 +197,6 @@ type UnattendedStop struct {
 	Since     *time.Time                `json:"since"`
 }
 
-// BootstrapSnapshot is one canonical view of all synchronized resources.
-// Service.Bootstrap constructs every field inside one Store.Read callback, so
-// Revision is the upper bound for every resource's AsOfRevision and no write
-// can tear the collections apart.
 type BootstrapSnapshot struct {
 	SyncEpoch           string                      `json:"sync_epoch"`
 	Revision            int64                       `json:"revision"`
@@ -348,22 +208,12 @@ type BootstrapSnapshot struct {
 	Schedules           []ScheduleSnapshot          `json:"schedules"`
 	UnattendedOperation UnattendedOperationSnapshot `json:"unattended_operation"`
 	UsagePools          []UsagePoolSnapshot         `json:"usage_pools"`
-	// RoutingPolicy is nil until a policy is first set.
-	RoutingPolicy *RoutingPolicySnapshot `json:"routing_policy"`
-	// WorkflowPolicy is never nil: with no revision every key projects its
-	// default.
-	WorkflowPolicy WorkflowPolicySnapshot `json:"workflow_policy"`
-	// AgentCatalog is never nil: its enrollments are read in the snapshot's
-	// transaction and its agents and lineup from the tree loaded at startup,
-	// empty when the daemon holds no committed tree.
-	AgentCatalog AgentCatalog `json:"agent_catalog"`
-	// Projects is never nil: every configured project in project id order.
-	Projects []ConfiguredProject `json:"projects"`
+	RoutingPolicy       *RoutingPolicySnapshot      `json:"routing_policy"`
+	WorkflowPolicy      WorkflowPolicySnapshot      `json:"workflow_policy"`
+	AgentCatalog        AgentCatalog                `json:"agent_catalog"`
+	Projects            []ConfiguredProject         `json:"projects"`
 }
 
-// Bootstrap returns the one response that advances a client's
-// last_full_snapshot_revision. All other reads below are partial resource
-// fetches and deliberately carry no whole-cache revision cursor.
 func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 	now := s.now().UTC()
 	if err := s.convergeProposalSnoozes(ctx, now); err != nil {
@@ -531,9 +381,6 @@ func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 	return out, nil
 }
 
-// Revision returns the periodic heartbeat. Only Bootstrap advances the
-// client's full-snapshot cursor; this value reveals revision gaps and gate
-// changes caused by live inputs that move no revision.
 func (s *Service) Revision(ctx context.Context) (ServerRevision, error) {
 	if err := s.convergeProposalSnoozes(ctx, s.now().UTC()); err != nil {
 		return ServerRevision{}, fmt.Errorf("sync revision proposal snoozes: %w", err)
@@ -573,26 +420,13 @@ func (s *Service) Revision(ctx context.Context) (ServerRevision, error) {
 	return out, nil
 }
 
-// RevisionWaitBound is the longest RevisionAfter holds a request. It sits
-// well under the app's 60-second staleness threshold, so an idle client still
-// stamps a fresh heartbeat several times before it would call itself stale,
-// and under URLSession's 60-second request timeout. Shutdown does not wait it
-// out: Shutdown releases waiters inside the daemon's 5-second drain budget.
 const RevisionWaitBound = 25 * time.Second
 
-// RevisionAfter is the heartbeat as a long poll, a latency channel only (plan
-// §5.14). It answers at once unless the revision equals after, and otherwise
-// waits until a commit moves the revision or epoch, RevisionWaitBound
-// elapses, or the service shuts down. Every answer is a fresh Revision read,
-// so a verdict, lineup, or configured-project change that moves no revision
-// still reaches the client by the bound. A cancelled ctx returns ctx.Err().
 func (s *Service) RevisionAfter(ctx context.Context, after int64) (ServerRevision, error) {
 	bound := time.NewTimer(RevisionWaitBound)
 	defer bound.Stop()
 	var epoch string
 	for {
-		// Taken before the read, so a commit between the read and the
-		// select still wakes this request.
 		changed := s.store.RevisionChanged()
 		out, err := s.Revision(ctx)
 		if err != nil {
@@ -601,8 +435,6 @@ func (s *Service) RevisionAfter(ctx context.Context, after int64) (ServerRevisio
 		if epoch == "" {
 			epoch = out.SyncEpoch
 		}
-		// A restore rotates the epoch and may leave the revision equal to
-		// after; the client must still learn of it at once.
 		if out.Revision != after || out.SyncEpoch != epoch {
 			return out, nil
 		}
@@ -618,18 +450,10 @@ func (s *Service) RevisionAfter(ctx context.Context, after int64) (ServerRevisio
 	}
 }
 
-// Shutdown releases every open RevisionAfter wait with its last read, and
-// makes later ones answer at once, so stopping the HTTP server never waits
-// out RevisionWaitBound. The daemon composition registers it with
-// http.Server.RegisterOnShutdown. Safe to call more than once.
 func (s *Service) Shutdown() {
 	s.closeOnce.Do(func() { close(s.closing) })
 }
 
-// ListAttentionItems returns a partial resource fetch. Its snapshots are
-// validated against one same-transaction ServerState, but that state is not
-// included in the result and therefore cannot be mistaken for a full-cache
-// cursor.
 func (s *Service) ListAttentionItems(ctx context.Context) ([]AttentionItemSnapshot, error) {
 	now := s.now().UTC()
 	if err := s.convergeProposalSnoozes(ctx, now); err != nil {
@@ -666,7 +490,6 @@ func (s *Service) ListAttentionItems(ctx context.Context) ([]AttentionItemSnapsh
 	return out, nil
 }
 
-// GetAttentionItem returns one current canonical item snapshot.
 func (s *Service) GetAttentionItem(ctx context.Context, id domain.ItemID) (AttentionItemSnapshot, error) {
 	now := s.now().UTC()
 	if err := s.convergeProposalSnoozes(ctx, now); err != nil {
@@ -701,9 +524,6 @@ func (s *Service) GetAttentionItem(ctx context.Context, id domain.ItemID) (Atten
 	return out, nil
 }
 
-// GetTaskProposalFacts returns only store-authenticated proposal facts whose
-// item/entity/digest tuple can be matched to the decision card. It follows the
-// same active-snooze visibility rule as the item reads.
 func (s *Service) GetTaskProposalFacts(ctx context.Context, id domain.ItemID) (TaskProposalFactsSnapshot, error) {
 	now := s.now().UTC()
 	if err := s.convergeProposalSnoozes(ctx, now); err != nil {
@@ -748,8 +568,6 @@ func (s *Service) GetTaskProposalFacts(ctx context.Context, id domain.ItemID) (T
 				Scope:             superseded.TaskProposal.Scope,
 			}
 		}
-		// The card matches facts to the served item by as_of_revision, so
-		// the facts carry the same view-raised revision the item does.
 		_, snapshot = s.withSurfaceView(ctx, tx, item, snapshot)
 		out = TaskProposalFactsSnapshot{
 			AsOfRevision: snapshot.AsOfRevision, EntityVersion: snapshot.EntityVersion,
@@ -766,12 +584,6 @@ func (s *Service) GetTaskProposalFacts(ctx context.Context, id domain.ItemID) (T
 	return out, nil
 }
 
-// GetEffectProposalFacts returns only store-authenticated source-issue-closure
-// facts whose item/entity/digest tuple can be matched to the decision card. It
-// follows GetTaskProposalFacts step for step, including the active-snooze and
-// wrong-type visibility rules, then rebuilds the closure facts and the merge the
-// approval binds to from the store rows alone. The opaque subject handle is left
-// out.
 func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) (EffectProposalFactsSnapshot, error) {
 	now := s.now().UTC()
 	if err := s.convergeProposalSnoozes(ctx, now); err != nil {
@@ -811,25 +623,17 @@ func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) 
 		if err != nil {
 			return err
 		}
-		// Matched to the served item as the task-proposal facts are.
 		_, snapshot = s.withSurfaceView(ctx, tx, item, snapshot)
 		out = EffectProposalFactsSnapshot{
 			AsOfRevision: snapshot.AsOfRevision, EntityVersion: snapshot.EntityVersion,
 			ItemVersion: item.ItemVersion, ProposalDigest: proposal.Digest,
 			EffectKind: proposal.Kind,
 		}
-		// The store gate already re-derived the proposal from current rows;
-		// each arm below re-checks only the item-level shape its kind binds.
-		// The run_proposal kind is served by the task-proposal facts read, so
-		// it falls through to the refusal with the invalid zero value.
 		switch proposal.Kind {
 		case domain.EffectSourceIssueClosure:
 			out.Supersedes, out.SourceIssueClosure, err = sourceIssueClosureFacts(item, proposal, superseded, merge)
 			return err
 		case domain.EffectFollowUpFiling:
-			// ProposalForItem tied the item's project to the proposal's
-			// subject, so this is the project the gate derived the target
-			// from.
 			project, err := tx.GetProject(ctx, item.ProjectID)
 			if err != nil {
 				return err
@@ -837,8 +641,6 @@ func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) 
 			out.FollowUpFiling, err = followUpFilingFacts(project, proposal, superseded, merge)
 			return err
 		case domain.EffectImagePolicyAdoption:
-			// ProposalForItem re-gated the card against its project and
-			// refusal record, and tied the item's project to the card's.
 			project, err := tx.GetProject(ctx, item.ProjectID)
 			if err != nil {
 				return err
@@ -846,9 +648,6 @@ func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) 
 			out.ImagePolicyAdoption, err = imagePolicyAdoptionFacts(project, proposal, superseded, merge)
 			return err
 		case domain.EffectIssueComment:
-			// ProposalForItem re-ran the comment gate, which re-derived the
-			// issue from the search record and tied the repository to this
-			// project.
 			project, err := tx.GetProject(ctx, item.ProjectID)
 			if err != nil {
 				return err
@@ -865,8 +664,6 @@ func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) 
 	return out, nil
 }
 
-// imagePolicyAdoptionFacts rebuilds the adoption arm. A card binds no merge
-// and has no revision, so either is an inconsistent row.
 func imagePolicyAdoptionFacts(
 	project domain.Project, proposal domain.EffectProposal,
 	superseded *domain.EffectProposal, merge *domain.ProspectiveMerge,
@@ -887,8 +684,6 @@ func imagePolicyAdoptionFacts(
 	return facts, nil
 }
 
-// sourceIssueClosureFacts rebuilds the closure arm and the merge the approval
-// binds to.
 func sourceIssueClosureFacts(
 	item domain.AttentionItem, proposal domain.EffectProposal, superseded *domain.EffectProposal,
 	merge *domain.ProspectiveMerge,
@@ -897,10 +692,6 @@ func sourceIssueClosureFacts(
 	if closure == nil || merge == nil {
 		return nil, nil, ErrInvalidSyncSnapshot
 	}
-	// Re-gate the merge candidate head against the item head, the same
-	// invariant ClosureApprovalForInstance enforces at approval time. This
-	// reconstruction boundary must fail closed rather than serve a
-	// candidate the approval path would later reject as row-inconsistent.
 	if merge.CandidateHeadSHA != item.PRHeadSHA {
 		return nil, nil, ErrInvalidSyncSnapshot
 	}
@@ -927,14 +718,6 @@ func sourceIssueClosureFacts(
 	}, nil
 }
 
-// followUpFilingFacts rebuilds the filing arm. A filing binds no merge and
-// admits no revision, so a row carrying either is inconsistent and the read
-// fails closed instead of serving a card the decision path would refuse.
-//
-// The repository shown is the project's current record, not the stored one.
-// The gate compares repositories by id alone so a rename keeps a proposal
-// valid (#1537), which leaves the stored name unchecked; the approver must
-// see where the issue will be filed, and that is the project's repository.
 func followUpFilingFacts(
 	project domain.Project, proposal domain.EffectProposal,
 	superseded *domain.EffectProposal, merge *domain.ProspectiveMerge,
@@ -952,9 +735,6 @@ func followUpFilingFacts(
 	}, nil
 }
 
-// issueCommentFacts rebuilds the comment arm. A comment binds no merge and
-// admits no revision, so a row carrying either is inconsistent and the read
-// fails closed, as followUpFilingFacts does.
 func issueCommentFacts(
 	project domain.Project, proposal domain.EffectProposal,
 	superseded *domain.EffectProposal, merge *domain.ProspectiveMerge,
@@ -995,9 +775,6 @@ func (s *Service) convergeProposalSnoozes(ctx context.Context, now time.Time) er
 	return err
 }
 
-// ListAttentionItemDeliveries returns every delivery attempt for one item in
-// the store's deterministic composite-key order. A missing parent is a
-// not-found result rather than an indistinguishable empty delivery history.
 func (s *Service) ListAttentionItemDeliveries(ctx context.Context, id domain.ItemID) ([]AttentionDeliverySnapshot, error) {
 	var out []AttentionDeliverySnapshot
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -1034,8 +811,6 @@ func (s *Service) ListAttentionItemDeliveries(ctx context.Context, id domain.Ite
 	return out, nil
 }
 
-// ListSchedules returns the current §5.16 schedule aggregates as partial
-// resource snapshots.
 func (s *Service) ListSchedules(ctx context.Context) ([]ScheduleSnapshot, error) {
 	state, values, err := readSnapshots(ctx, s.store, (*store.ReadTx).ListSchedules)
 	if err != nil {
@@ -1051,7 +826,6 @@ func (s *Service) ListSchedules(ctx context.Context) ([]ScheduleSnapshot, error)
 	return out, nil
 }
 
-// ListRuns returns the current run aggregates as partial resource snapshots.
 func (s *Service) ListRuns(ctx context.Context) ([]RunSnapshot, error) {
 	var out []RunSnapshot
 	var excluded []excludedRun
@@ -1098,7 +872,6 @@ func (s *Service) ListRuns(ctx context.Context) ([]RunSnapshot, error) {
 	return out, nil
 }
 
-// GetRun returns one current run aggregate snapshot.
 func (s *Service) GetRun(ctx context.Context, id domain.RunID) (RunSnapshot, error) {
 	var out RunSnapshot
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -1153,9 +926,6 @@ func (s *Service) GetRun(ctx context.Context, id domain.RunID) (RunSnapshot, err
 	return out, nil
 }
 
-// GetRunTimeline returns one run's observation timeline from a single store
-// transaction, after proving the run itself exists under the current trust
-// gate. The server revision is the upper bound for every returned fact.
 func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimeline, error) {
 	var out RunTimeline
 	var faults []error
@@ -1201,8 +971,6 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 		if err := readTimelineTimeFacts(ctx, tx, run.Value, observation, &facts); err != nil {
 			return err
 		}
-		// An outcome that cannot be read is listed as such and never fails
-		// the timeline.
 		var outcomes RunOutcomes
 		outcomes, faults, err = ReadRunOutcomes(ctx, tx, id)
 		if err != nil {
@@ -1215,14 +983,12 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 	if err != nil {
 		return RunTimeline{}, fmt.Errorf("get run %q timeline: %w", id, err)
 	}
-	// Logged after the read transaction closes, never inside it.
 	for _, fault := range faults {
 		s.logger.Warn("run outcome list incomplete", "run_id", id, "error", fault)
 	}
 	return out, nil
 }
 
-// GetConversation returns one whole Phase 1 conversation snapshot.
 func (s *Service) GetConversation(ctx context.Context, id domain.ConversationID) (ConversationSnapshot, error) {
 	state, values, err := readSnapshots(ctx, s.store, (*store.ReadTx).ListConversations)
 	if err != nil {
@@ -1279,11 +1045,6 @@ func validateSnapshot(state store.ServerState, snapshot store.Snapshot) error {
 	return nil
 }
 
-// itemSnapshot is the item as the wire carries it: normalized, its evidence
-// availability re-derived, and its alternate-agent offers as the wire carries
-// them (renderItem).
-// viewedItemSnapshot is itemSnapshot after projecting the item's view state
-// (withSurfaceView), for every read that serves a stored item.
 func (s *Service) viewedItemSnapshot(
 	ctx context.Context, tx *store.ReadTx, item domain.AttentionItem, snapshot store.Snapshot,
 ) AttentionItemSnapshot {
@@ -1291,16 +1052,6 @@ func (s *Service) viewedItemSnapshot(
 	return s.itemSnapshot(item, snapshot)
 }
 
-// withSurfaceView sets SurfaceFirstOpenedAt on a served copy of item from the
-// view recorded for its current decision-surface digest (issue #2930), and
-// raises the snapshot's as_of_revision to the view's so a client sees the
-// value move with the revision that wrote it. Every read that serves an
-// item's revision goes through it, the proposal facts reads included, since
-// the card requires their as_of_revision to equal the item's. entity_version
-// stays the item row's, so a view on one device never stales another device's command
-// precondition. The view is a Tier C display hint: a missing row serves nil,
-// and an unreadable one is logged and served as nil, so it can never fail a
-// listing.
 func (s *Service) withSurfaceView(
 	ctx context.Context, tx *store.ReadTx, item domain.AttentionItem, snapshot store.Snapshot,
 ) (domain.AttentionItem, store.Snapshot) {
@@ -1325,16 +1076,6 @@ func (s *Service) itemSnapshot(item domain.AttentionItem, snapshot store.Snapsho
 	}
 }
 
-// projectEvidenceAvailability recomputes every evidence and claim reference's
-// EvidenceMetadata.Availability from the blob store immediately before
-// serialization (§5.15). Availability is a daemon read-time fact, never a
-// trusted persisted value (the same re-gate discipline as publish_eligible):
-// a digest whose bytes are in the store projects available, one held without
-// bytes projects bytes_absent. A nil blob store (none configured) or a store
-// that cannot confirm presence projects bytes_absent for everything, the
-// truthful conservative state, since a fetch could not be served either way.
-// The mutated slices are cloned first, so the store's decoded value is never
-// touched (nonNilSlice returns the input slice unchanged when non-nil).
 func projectEvidenceAvailability(item domain.AttentionItem, blobs *BlobStore) domain.AttentionItem {
 	if len(item.EvidenceSnapshot) > 0 {
 		evidence := slices.Clone(item.EvidenceSnapshot)
@@ -1346,10 +1087,6 @@ func projectEvidenceAvailability(item domain.AttentionItem, blobs *BlobStore) do
 	if len(item.AgentClaims) > 0 {
 		claims := slices.Clone(item.AgentClaims)
 		for i := range claims {
-			// An inline text claim carries its content in-band (ClaimText), so
-			// the client renders it without a fetch: it is available regardless
-			// of blob-store state. Only a referenced claim (an image, or text
-			// carried out of line) is gated on the blob store.
 			if claims[i].Text != nil {
 				claims[i].Metadata.Availability = domain.EvidenceAvailable
 			} else {
@@ -1361,10 +1098,6 @@ func projectEvidenceAvailability(item domain.AttentionItem, blobs *BlobStore) do
 	return item
 }
 
-// blobAvailability is the read-time availability of one digest's bytes, the
-// rule projectEvidenceAvailability applies to every referenced item. A nil
-// store or a failed presence check reads as bytes_absent, since a fetch could
-// not be served either way.
 func blobAvailability(blobs *BlobStore, digest domain.Digest) domain.EvidenceAvailability {
 	if blobs == nil {
 		return domain.EvidenceBytesAbsent
@@ -1431,8 +1164,6 @@ func runSnapshot(
 	if observation.Hold != nil {
 		reason := observation.Hold.Reason
 		projection.HoldReason = &reason
-		// RunHoldObservation.Validate owns the rule that a pool is present
-		// exactly beside usage_pool_exhausted; copying it carries the rule.
 		projection.HoldUsagePool = observation.Hold.UsagePool
 	}
 	return RunSnapshot{
@@ -1462,37 +1193,18 @@ func runTimeline(
 	}
 }
 
-// runProjectionFacts are the store-read facts the run summary and timeline
-// carry beyond the observation itself (#1134): the authenticated completion
-// record's wire facts, the superseding attempt, and the spend figure.
 type runProjectionFacts struct {
-	review       *RunReviewFacts
-	completion   *WorkUnitCompletionFacts
-	supersededBy *domain.RunID
-	revisesRunID *domain.RunID
-	cost         *domain.CostSoFar
-	// admissions is read only for the run timeline, beside review, so the
-	// run list never pays for it.
-	admissions []domain.InvocationAdmissionFacts
-	// verifications is read only for the run timeline, beside admissions.
+	review        *RunReviewFacts
+	completion    *WorkUnitCompletionFacts
+	supersededBy  *domain.RunID
+	revisesRunID  *domain.RunID
+	cost          *domain.CostSoFar
+	admissions    []domain.InvocationAdmissionFacts
 	verifications []RunVerificationFacts
-	// holdHistory and finished are read only for the two timelines
-	// (readTimelineTimeFacts).
-	holdHistory []domain.RunHoldSpan
-	finished    bool
+	holdHistory   []domain.RunHoldSpan
+	finished      bool
 }
 
-// runProjectionFactsFor reads the projection facts inside the same
-// transaction as the observation. It runs after authenticateRunObservation,
-// so a work_unit_completed milestone has already been bound to its re-gated
-// completion row; the row is re-read here rather than threaded out of the
-// authentication pass. A missing row at this point is the same integrity
-// contradiction and fails closed the same way.
-//
-// It takes the whole run, not just its id, so it can resolve the specification
-// hand-off: a bound specification run has no retry successor but is superseded
-// by the implementation run its approved specification bound (#1183). A retry
-// successor keeps precedence over that hand-off.
 func runProjectionFactsFor(
 	ctx context.Context, tx *store.ReadTx, run domain.Run, observation domain.RunObservation,
 ) (runProjectionFacts, error) {
@@ -1520,11 +1232,6 @@ func runProjectionFactsFor(
 	case ok:
 		facts.supersededBy = &successor
 	case run.CampaignID != "":
-		// No retry successor: a bound specification run is instead superseded by
-		// the implementation run its approved specification bound. GetProductionAttempt
-		// re-authenticates the reconstructed attempt row (returned-object trust
-		// boundary); every campaign run has one, so a missing row is the same
-		// integrity failure the run read already fails on, propagated here.
 		attempt, err := tx.GetProductionAttempt(ctx, run.CampaignID, run.AttemptNumber)
 		if err != nil {
 			return runProjectionFacts{}, err
@@ -1533,8 +1240,6 @@ func runProjectionFactsFor(
 			facts.supersededBy = &implementationRun
 		}
 	}
-	// A specification-revision campaign carries the forward link on its initial
-	// attempt, projected onto every run of that campaign (#1083 D4).
 	if run.CampaignID != "" {
 		initial, err := tx.GetProductionAttempt(ctx, run.CampaignID, 1)
 		if err != nil {
@@ -1542,9 +1247,6 @@ func runProjectionFactsFor(
 		}
 		facts.revisesRunID = initial.RevisesRunID
 	}
-	// The reverse half: a run a later revision campaign revises is superseded by
-	// that campaign's specification run. A retry successor and the spec-to-impl
-	// hand-off keep precedence, so this only fills an otherwise-empty successor.
 	if facts.supersededBy == nil {
 		revisionSpec, revised, err := tx.RevisionSpecificationRunFor(ctx, run.ID)
 		if err != nil {
@@ -1561,17 +1263,6 @@ func runProjectionFactsFor(
 	return facts, nil
 }
 
-// boundImplementationRun reports the implementation run that has taken over a
-// bound specification run's work, if any. The run is that hand-off when the
-// production attempt names it as the specification run and carries an approved
-// specification digest, which the engine sets when it submits the
-// implementation run (store.ApproveProductionAttempt via
-// engine.authenticateProductionAttempt). It is the same fact the supervisor
-// reads as implementation_bound (observe/follow.go deriveSupervisionState).
-//
-// It never names the run itself: an implementation run reads its own attempt
-// row, whose specification run is a different run, so an implementation run is
-// never reported as superseded by its own attempt.
 func boundImplementationRun(run domain.Run, attempt domain.ProductionAttempt) (domain.RunID, bool) {
 	if attempt.ApprovedSpecDigest == "" {
 		return "", false
@@ -1582,9 +1273,6 @@ func boundImplementationRun(run domain.Run, attempt domain.ProductionAttempt) (d
 	return attempt.ImplementationRunID, true
 }
 
-// runAttemptBindings indexes a run's attempt invocations. The invocation
-// bindings are a pure projection of the run, so both the observation pass and
-// the conclusion can build them from the run alone.
 func runAttemptBindings(run domain.Run) map[domain.InvocationID]runAttemptBinding {
 	attempts := make(map[domain.InvocationID]runAttemptBinding)
 	for _, stage := range run.Stages {
@@ -1597,11 +1285,6 @@ func runAttemptBindings(run domain.Run) map[domain.InvocationID]runAttemptBindin
 	return attempts
 }
 
-// authenticatedCompletionMilestone binds one work_unit_completed milestone to
-// both of the authorities a completion rests on: the run's own publication
-// invocation, and the store's re-gated completion record. The observation
-// pass and the conclusion both go through it, so the sync boundary and the
-// direct-store observers cannot drift apart on which completions they accept.
 func authenticatedCompletionMilestone(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1622,20 +1305,6 @@ func authenticatedCompletionMilestone(
 	return completion, err
 }
 
-// authenticatedWorkUnitCompletion binds a work_unit_completed milestone to the
-// store's completion record for the run's work unit. The milestone is a
-// powerless mirror: the record is the authority, the store re-gates it
-// against the declaration, binding, and fact timelines on read, and the
-// milestone must restate the record's instant, so a milestone with no
-// supported record behind it, or one recorded at another instant, fails
-// closed as a parent-key mismatch. Every fail-closed verdict the store can
-// give about one of those rows (store.IsRowVerdict) is that per-run
-// contradiction, so one damaged row excludes its run rather than failing the
-// whole listing read; anything else is infrastructure and propagates. The
-// binding the record was derived from must also restate the run's ready
-// resource, so the completion is bound to the pull request this run
-// published rather than to any consistent set of rows. It returns that
-// authenticated binding beside the completion, for the PR's repository.
 func authenticatedWorkUnitCompletion(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, milestone domain.RunMilestone,
 ) (domain.WorkUnitCompletion, domain.WorkUnitPRBinding, error) {
@@ -1649,12 +1318,6 @@ func authenticatedWorkUnitCompletion(
 	}
 	completion, err := tx.GetWorkUnitCompletion(ctx, declaration.ID)
 	if store.IsRowVerdict(err) {
-		// No done bit, a done bit the store's own evidence does not derive,
-		// or a row it cannot reconstruct: either way there is no authority
-		// for this milestone, and the contradiction belongs to this run, so
-		// the listing reads exclude it instead of failing the whole request.
-		// Any other error is infrastructure and propagates unwrapped, so a
-		// transient failure never reads as an integrity contradiction.
 		return domain.WorkUnitCompletion{}, domain.WorkUnitPRBinding{}, fmt.Errorf("milestone %s has no supported completion record: %w (%w)",
 			milestone.Kind, domain.ErrParentKeyMismatch, err)
 	}
@@ -1672,17 +1335,6 @@ func authenticatedWorkUnitCompletion(
 	return completion, binding, nil
 }
 
-// authenticatedCompletionPRBinding requires the work-unit binding the
-// completion was derived from to restate the run's independently
-// reconstructed ready resource. The store re-derives a completion from the
-// declaration, the binding, and the merge facts, which binds those rows to
-// each other but not to the pull request this run actually published: a
-// consistently forged binding and merge fact would otherwise report a run
-// published as one PR as completed by another PR's merge. The capture pass
-// makes the same comparison before it observes anything through the binding
-// (scheduler.go, "work-unit binding disagrees with ready resource"), but a
-// write-time check is not read-time evidence, which is the whole reason the
-// store re-gates on read. It returns the effective binding it checked.
 func authenticatedCompletionPRBinding(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, unitID domain.WorkUnitID,
 ) (domain.WorkUnitPRBinding, error) {
@@ -1706,8 +1358,6 @@ func authenticatedCompletionPRBinding(
 	if err != nil {
 		return domain.WorkUnitPRBinding{}, err
 	}
-	// A proven rebase moves the work-unit head past the published one
-	// (issue #2129); the store re-gates that move on this read.
 	covers, err := tx.WorkUnitBindingCovers(ctx, binding, ready.HeadSHA)
 	if err != nil {
 		return domain.WorkUnitPRBinding{}, err
@@ -1720,11 +1370,6 @@ func authenticatedCompletionPRBinding(
 	return binding, nil
 }
 
-// projectRunSnapshot re-derives one run's authenticated observation projection
-// for the listing reads (Bootstrap, ListRuns). A returned error wrapping
-// ErrRunObservationIntegrity marks a per-run semantic contradiction the caller
-// isolates by excluding that run; any other error is an infrastructure failure
-// the caller propagates to fail the whole read closed.
 func projectRunSnapshot(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1754,9 +1399,6 @@ func projectRunSnapshot(
 	return runSnapshot(run, snapshot, observation, conclusion, state.Revision, displayNames, facts), nil
 }
 
-// settledRunConclusion is the run's authenticated, settled conclusion, the
-// input LifecycleOf reads. The run summary and both timelines read it, so a
-// timeline's clocks stop exactly when its run reads finished.
 func settledRunConclusion(
 	ctx context.Context, tx *store.ReadTx, run domain.Run, observation domain.RunObservation,
 ) (domain.RunConclusion, error) {
@@ -1773,9 +1415,6 @@ func settledRunConclusion(
 	return conclusion, nil
 }
 
-// readTimelineTimeFacts reads what both timelines serve beside the
-// observation and the summary does not: the run's hold spans, oldest first,
-// and whether the run is finished, which stops its clocks.
 func readTimelineTimeFacts(
 	ctx context.Context, tx *store.ReadTx, run domain.Run, observation domain.RunObservation,
 	facts *runProjectionFacts,
@@ -1793,15 +1432,6 @@ func readTimelineTimeFacts(
 	return nil
 }
 
-// observeAuthenticatedRun is signet's own read of one run's observation for
-// the client run reads: the full authentication pass over every milestone,
-// the hold, and the attention items, then the authenticated status overlay.
-// An authentication failure that is a parent-key mismatch comes back tagged
-// ErrRunObservationIntegrity, so a listing read excludes the run; any other
-// error, a missing record or a failed read, comes back as it is and fails
-// the read whole, as these reads classified it before they shared this one.
-// Readers outside signet, which have neither the server state nor the
-// attention items, use ReadRunObservation.
 func observeAuthenticatedRun(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1828,12 +1458,6 @@ func publicationReadyMilestone(observation domain.RunObservation) bool {
 	return false
 }
 
-// asRunObservationIntegrityError tags a semantic projection contradiction with
-// the ErrRunObservationIntegrity sentinel the listing reads isolate on, so the
-// skip keys on an intentional signal rather than the broadly-reused
-// domain.ErrParentKeyMismatch. An infrastructure error (a store or db read
-// failure) carries no ErrParentKeyMismatch and is returned unwrapped, so it
-// still fails the whole read closed.
 func asRunObservationIntegrityError(err error) error {
 	if errors.Is(err, domain.ErrParentKeyMismatch) {
 		return fmt.Errorf("%w: %w", ErrRunObservationIntegrity, err)
@@ -1841,21 +1465,12 @@ func asRunObservationIntegrityError(err error) error {
 	return err
 }
 
-// excludedRun pairs a run the listing reads dropped with the integrity
-// contradiction that dropped it, so logExcludedRuns can name both after the
-// read transaction closes. projectID carries the run's project so the durable
-// AttentionSystemHealth item the converge mints binds to the same project the
-// run does (#770); a mis-bound item would itself trip authenticateRunObservation.
 type excludedRun struct {
 	id        domain.RunID
 	projectID domain.ProjectID
 	err       error
 }
 
-// logExcludedRuns records one durable Warn per run a listing read excluded for
-// a projection integrity contradiction (#767), so the cause is diagnosable
-// server-side instead of vanishing into an undifferentiated 500. Called after
-// the read transaction closes, never inside it.
 func (s *Service) logExcludedRuns(excluded []excludedRun) {
 	for _, run := range excluded {
 		s.logger.Warn("run observation projection integrity failure; excluding run from listing",
@@ -1868,11 +1483,6 @@ type runAttemptBinding struct {
 	attemptID domain.AttemptID
 }
 
-// authenticateRunObservation re-binds every outcome-bearing projection row
-// to the durable authority it summarizes. Observation rows are deliberately
-// powerless workflow mirrors; serving one as an operator observation therefore
-// requires more than structural decoding. A forged milestone must fail the
-// read, not turn a failed run into a ready one.
 func authenticateRunObservation(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1990,9 +1600,6 @@ func authenticateRunObservation(
 		}
 		holdInvocation := *observation.Hold.InvocationID
 		if !publications[holdInvocation] && !runObservationInvocation(run.ID, holdInvocation, attempts) {
-			// Admission can hold either an initial invocation or a feedback
-			// continuation before it becomes an attempt. Both require a
-			// reserved intent bound to this run and a declared stage.
 			if _, err := authenticateReservedRunInvocation(ctx, tx, run, holdInvocation); err != nil {
 				return fmt.Errorf("hold invocation is not bound to run %q: %w",
 					run.ID, domain.ErrParentKeyMismatch)
@@ -2039,17 +1646,6 @@ func authenticateRunObservation(
 			if err := authenticateConversationInvocationIntent(ctx, tx, entry, invocation, run.ID); err != nil {
 				return fmt.Errorf("milestone %s: %w", milestone.Kind, err)
 			}
-			// A conversation intent omits its run and stage (see
-			// AuthenticateInvocationDispatchIntent) and, unlike a production or
-			// specification attempt, has no execution admission to bind against:
-			// the engine dispatches a conversation invocation unbound, so no
-			// admission record exists and demanding one would fail a legitimate
-			// start closed. Its attempt identity is still deterministic, so bind
-			// the started attempt to that identity: a run graph that retargets
-			// the conversation invocation to a different attempt fails this
-			// equality while a legitimately unbound start passes. Stage
-			// retargeting has no first-order authority for an unbound invocation
-			// and is left to run-record integrity (the note's boundary line).
 			if entry.Kind == string(domain.AgentInvocationRequestedKind) &&
 				attempts[invocation].attemptID != attemptIDForInvocation(invocation) {
 				return fmt.Errorf("milestone %s conversation invocation %q is not its own attempt: %w",
@@ -2062,9 +1658,6 @@ func authenticateRunObservation(
 			}
 		case domain.MilestoneVerificationStarted, domain.MilestoneVerificationPassed,
 			domain.MilestoneVerificationFailed:
-			// Projection only: they show when the run verified and grant
-			// nothing. The verdict's authority stays on the verification
-			// checkpoint and the readiness item, which publication re-gates.
 		case domain.MilestonePublicationReady:
 			if invocation == currentPublication {
 				readyMilestone = true
@@ -2104,10 +1697,6 @@ func authenticateRunObservation(
 					milestone.Kind, domain.ErrParentKeyMismatch)
 			}
 		case domain.MilestoneWorkUnitCompleted:
-			// The completion ends a published timeline: it carries the
-			// publication invocation, follows an authenticated ready that
-			// itself follows the last definitive block, and mirrors the
-			// store's re-gated completion record.
 			publication, err := tx.PublishedPublicationInvocationID(ctx, run.ID)
 			if err != nil {
 				return err
@@ -2140,11 +1729,6 @@ func authenticateRunObservation(
 	return nil
 }
 
-// authenticateStatusMilestone binds one status-bearing milestone (an export,
-// an outcome, or a terminal) to the durable record it summarizes and to the
-// run attempt it names. withAuthoritativeInvocationStatuses reads exactly
-// these kinds, so the full observation pass and ReadRunObservation
-// both go through it and cannot drift apart on which statuses they accept.
 func authenticateStatusMilestone(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -2186,26 +1770,6 @@ func authenticateStatusMilestone(
 	return nil
 }
 
-// ReadRunObservation is the read a reader outside signet uses for one run's
-// observation. It reads the run's observation in the caller's transaction,
-// authenticates every status-bearing milestone with the checks the full
-// observation pass runs for those kinds, and overlays each invocation's
-// authenticated terminal status (withAuthoritativeInvocationStatuses), the
-// status rule the client run reads apply. It does the read itself so a caller
-// cannot hand it a raw observation or stop before the overlay, which is how
-// `freesided inspect task` and `freesided follow` once showed a finished
-// invocation as running.
-//
-// A status milestone the durable records do not back fails the read with
-// ErrRunObservationIntegrity, whether the record contradicts it or is missing:
-// it must fail the read, never print a status. A failed observation read
-// returns its error untagged.
-//
-// It deliberately checks nothing else. The other milestone kinds, the hold,
-// the invocation rows' run binding, and attention items stay the full pass's
-// job, so one damaged attention item cannot blank every run's invocations
-// (devlog/2026-10-26-1500-task-record-invocation-authority.md). The returned
-// observation's milestones and hold are as stored.
 func ReadRunObservation(
 	ctx context.Context, tx *store.ReadTx, run domain.Run,
 ) (domain.RunObservation, error) {
@@ -2225,13 +1789,6 @@ func ReadRunObservation(
 	return withAuthoritativeInvocationStatuses(observation), nil
 }
 
-// withAuthoritativeInvocationStatuses overlays each authenticated terminal
-// fact on the paced driver observation returned to clients. An invocation
-// observation is a last-look cache and can legitimately lag an export,
-// outcome, or terminal record; the durable fact is the status authority while
-// the observation still owns its timestamp. A terminal invocation cannot be
-// live, so the projection also clears a stale live bit. The store-returned
-// slice is cloned before rewriting it.
 func withAuthoritativeInvocationStatuses(observation domain.RunObservation) domain.RunObservation {
 	terminalByInvocation := make(map[domain.InvocationID]domain.ObservedInvocationStatus)
 	for _, milestone := range observation.Milestones {
@@ -2307,10 +1864,6 @@ func validatePublicationAuthorityExclusivity(
 	return nil
 }
 
-// AuthenticateReevaluatedBlockedItemIdentity proves that itemID names the
-// successor of an accepted production reevaluation command. Each prior
-// reevaluation carrier is authenticated recursively back to the original
-// production blocked-item identity.
 func AuthenticateReevaluatedBlockedItemIdentity(
 	ctx context.Context, tx *store.ReadTx, itemID domain.ItemID,
 	runID domain.RunID, projectID domain.ProjectID,
@@ -2428,9 +1981,6 @@ func authenticateConversationInvocationIntent(
 		return fmt.Errorf("conversation invocation %q does not bind conversation %q: %w",
 			invocation, request.ConversationID, domain.ErrParentKeyMismatch)
 	}
-	// Later agent and operator actions supersede the item version after the
-	// request commits. It may advance but can never regress below the version
-	// named by the immutable dispatch intent.
 	if item.ConversationID == nil || *item.ConversationID != request.ConversationID ||
 		item.ItemVersion < request.ItemVersion || item.Subject.RunID == nil || *item.Subject.RunID != runID {
 		return fmt.Errorf("conversation invocation intent does not bind run %q: %w", runID, domain.ErrParentKeyMismatch)
@@ -2575,13 +2125,6 @@ func authenticatesSpecificationDiscussionArtifact(
 		provenance.VerificationRecipeDigest == nil && provenance.SensitivityClass == domain.SensitivityNormal
 }
 
-// attemptIDForInvocation mirrors the engine's deterministic attempt identity
-// (engine.attemptIDFor: "attempt-<invocation>"), which the engine enforces when
-// it records an attempt. The read boundary re-derives it to bind a conversation
-// start, which carries no run/stage-bearing dispatch intent and no execution
-// admission, to its own attempt. This is the same recompute-an-engine-id pattern
-// as productionPublicationInvocationID; both stay in step with their engine
-// convention by construction.
 func attemptIDForInvocation(invocation domain.InvocationID) domain.AttemptID {
 	return domain.AttemptID("attempt-" + string(invocation))
 }
@@ -2602,10 +2145,6 @@ func authenticatePublicationInvocation(
 	return nil
 }
 
-// authenticateBlockedMilestoneInvocation accepts the run's publication
-// invocation, or the reevaluation identity of a command whose reevaluated
-// blocked item this pass already authenticated. A reevaluation identity
-// naming any other command fails closed before the reason check.
 func authenticateBlockedMilestoneInvocation(
 	runID domain.RunID,
 	invocation, publicationInvocation domain.InvocationID,
@@ -2705,9 +2244,6 @@ func conversationSnapshot(conversation domain.Conversation, snapshot store.Snaps
 	}
 }
 
-// The OpenAPI domain mirrors make every slice a required, non-null array.
-// Domain validation permits nil for empty optional collections, so the wire
-// projection replaces those nils without mutating the store-returned value.
 func normalizeAttentionItem(item domain.AttentionItem) domain.AttentionItem {
 	item.RequestedDecision = nonNilSlice(item.RequestedDecision)
 	item.EvidenceSnapshot = nonNilSlice(item.EvidenceSnapshot)
@@ -2788,8 +2324,6 @@ func normalizeConversation(conversation domain.Conversation) domain.Conversation
 }
 
 func normalizeCommandResult(result CommandResult) CommandResult {
-	// A submit_task result carries a TaskSubmission, not a decision record, so
-	// the decision-record array normalization does not apply.
 	if result.Submission != nil || result.Stop != nil {
 		return result
 	}

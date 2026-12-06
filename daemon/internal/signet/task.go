@@ -17,38 +17,25 @@ type TaskSnapshot struct {
 	Task          Task  `json:"task"`
 }
 
-// Task is the task's stored identity and name plus its ordered run history.
-// Lifecycle describes task terminal decisions or the newest run for display.
 type Task struct {
-	ID           domain.TaskID       `json:"id"`
-	ProjectID    domain.ProjectID    `json:"project_id"`
-	DisplayNames domain.DisplayNames `json:"display_names"`
-	Source       *TaskSource         `json:"source"`
-	// Issue is the issue the task works on (domain.Task.Issue); descriptive,
-	// it grants nothing.
-	Issue           *domain.IssueSubjectRef `json:"issue"`
-	CreatedAt       time.Time               `json:"created_at"`
-	LastActivityAt  time.Time               `json:"last_activity_at"`
-	Lifecycle       *domain.TaskLifecycle   `json:"lifecycle"`
-	CurrentPosition *TaskPosition           `json:"current_position"`
-	CampaignIDs     []domain.CampaignID     `json:"campaign_ids"`
-	RunIDs          []domain.RunID          `json:"run_ids"`
-	// WIP is the authoritative admission-slot state, derived from lifecycle
-	// facts and bound confirmed cancellation; Lifecycle above is display only.
-	WIP            bool                     `json:"wip"`
-	LifecycleFacts []TaskLifecycleFact      `json:"lifecycle_facts"`
-	Cancellation   *domain.TaskCancellation `json:"cancellation"`
-	// TaskLines is each role's current line in domain.TaskLineRoles order:
-	// the lines the task's next admission of that role reads. A role with
-	// no line stays on the lineup and is absent; no lines is an empty array.
-	TaskLines []TaskLine `json:"task_lines"`
-	// Attachments are the files the task's submission carried, in submitted
-	// order; none is an empty array.
-	Attachments []domain.TaskAttachment `json:"attachments"`
+	ID              domain.TaskID            `json:"id"`
+	ProjectID       domain.ProjectID         `json:"project_id"`
+	DisplayNames    domain.DisplayNames      `json:"display_names"`
+	Source          *TaskSource              `json:"source"`
+	Issue           *domain.IssueSubjectRef  `json:"issue"`
+	CreatedAt       time.Time                `json:"created_at"`
+	LastActivityAt  time.Time                `json:"last_activity_at"`
+	Lifecycle       *domain.TaskLifecycle    `json:"lifecycle"`
+	CurrentPosition *TaskPosition            `json:"current_position"`
+	CampaignIDs     []domain.CampaignID      `json:"campaign_ids"`
+	RunIDs          []domain.RunID           `json:"run_ids"`
+	WIP             bool                     `json:"wip"`
+	LifecycleFacts  []TaskLifecycleFact      `json:"lifecycle_facts"`
+	Cancellation    *domain.TaskCancellation `json:"cancellation"`
+	TaskLines       []TaskLine               `json:"task_lines"`
+	Attachments     []domain.TaskAttachment  `json:"attachments"`
 }
 
-// TaskLifecycleFact renders one recorded lifecycle event for display. The
-// task's wip flag is derived from these server-side; a client reads wip.
 type TaskLifecycleFact struct {
 	Kind          domain.TaskLifecycleFactKind `json:"kind"`
 	RunID         domain.RunID                 `json:"run_id"`
@@ -71,10 +58,6 @@ type TaskPosition struct {
 	HoldReason *domain.RunHoldReason `json:"hold_reason"`
 }
 
-// TaskSource renders both union arms explicitly, including their null fields.
-// The stored domain union retains its existing persistence encoding.
-// WorkItemArtifactDigest is the artifact row's digest, so a client can fetch
-// the submitted text from the attachments read; projectTaskSnapshot fills it.
 type TaskSource struct {
 	Kind                   domain.SpecificationSourceKind `json:"kind"`
 	WorkItemArtifactID     *domain.ArtifactID             `json:"work_item_artifact_id"`
@@ -110,9 +93,6 @@ func projectTaskSnapshot(
 		WIP: domain.TaskWIP(task), LifecycleFacts: projectTaskLifecycleFacts(task.LifecycleFacts), Cancellation: task.Cancellation,
 	}
 	if value.Source != nil && value.Source.WorkItemArtifactID != nil {
-		// Task creation read this row (taskIntakeKey), so a missing or
-		// inconsistent row marks this one task inconsistent rather than
-		// failing the whole listing; any other error fails the read.
 		artifact, err := tx.GetArtifact(ctx, *value.Source.WorkItemArtifactID)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrRowInconsistent) {
@@ -195,7 +175,5 @@ func projectTaskSnapshot(
 	if c := task.Cancellation; c != nil && c.Acknowledgement != nil && c.Acknowledgement.RecordedAt.After(value.LastActivityAt) {
 		value.LastActivityAt = c.Acknowledgement.RecordedAt
 	}
-	// The summary depends on observations as well as the stored task. Use the
-	// transaction's revision so a changed run pulse cannot reuse an old version.
 	return TaskSnapshot{AsOfRevision: state.Revision, EntityVersion: state.Revision, Task: value}, nil
 }

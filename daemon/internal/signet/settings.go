@@ -11,36 +11,23 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// SettingsSnapshot is the response of GET /settings (api/openapi.yaml
-// SettingsSnapshot): the stored instance settings record and one record for
-// each project that holds a settings revision, in project id order, at one
-// server revision. It serves what is stored without running the settings gate;
-// stored records are not a grant because the gates re-check them at use.
 type SettingsSnapshot struct {
 	AsOfRevision int64                   `json:"as_of_revision"`
 	Instance     SettingsRecord          `json:"instance"`
 	Projects     []ProjectSettingsRecord `json:"projects"`
 }
 
-// SettingsRecord is the wire shape of the instance settings record
-// (api/openapi.yaml SettingsRecord).
 type SettingsRecord struct {
 	Revision int               `json:"revision"`
 	Sections []SettingsSection `json:"sections"`
 }
 
-// ProjectSettingsRecord is one project's stored settings record on the wire
-// (api/openapi.yaml ProjectSettingsRecord).
 type ProjectSettingsRecord struct {
 	ProjectID domain.ProjectID  `json:"project_id"`
 	Revision  int               `json:"revision"`
 	Sections  []SettingsSection `json:"sections"`
 }
 
-// SettingsSection is one section of a settings record on the wire
-// (api/openapi.yaml SettingsSection). A set section carries its stored JSON
-// value, who set it, when it was set, and the revision that set it; an unset
-// section carries nils, which marshal as explicit JSON nulls.
 type SettingsSection struct {
 	Section     string           `json:"section"`
 	Value       *json.RawMessage `json:"value"`
@@ -49,8 +36,6 @@ type SettingsSection struct {
 	SetRevision *int             `json:"set_revision"`
 }
 
-// Settings reads the stored instance settings and every project's settings in
-// one read transaction. It writes nothing and runs no settings gate.
 func (s *Service) Settings(ctx context.Context) (SettingsSnapshot, error) {
 	var (
 		serverState    store.ServerState
@@ -138,8 +123,6 @@ func renderProjectSettingsRecord(record domain.ProjectSettingsRecord) ProjectSet
 func (h httpHandler) getSettings(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
 	snapshot, err := h.service.Settings(r.Context())
 	if err != nil {
-		// Settings reads all stored records at once, so any failure is the
-		// daemon's, never a missing resource.
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Message: "internal server error"})
 		return
 	}

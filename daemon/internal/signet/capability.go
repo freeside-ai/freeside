@@ -9,10 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// RegisterClientCapability records the set of decision actions the device's app
-// build can present and submit (plan §5.14, §8). It gates the active device and
-// skips the write, avoiding a needless revision bump, when the stored contract
-// already carries the same content-address digest.
 func (s *Service) RegisterClientCapability(
 	ctx context.Context, deviceID domain.DeviceID, actions []domain.Action,
 ) (domain.ClientCapabilityContract, error) {
@@ -45,13 +41,6 @@ func (s *Service) RegisterClientCapability(
 	return out, nil
 }
 
-// DeriveActionSurface derives, and persists on first sight, the action surface
-// for a device and an item's current decision surface (plan §5.14, §8): the
-// intersection of the item's requested decisions with the device's capability
-// contract. It is telemetry evidence and never widens the item's actions. A
-// device that has registered no capability contract earns
-// ErrCapabilityNotRegistered. The write, and its revision bump, is skipped when
-// the surface's content-address digest is already recorded.
 func (s *Service) DeriveActionSurface(
 	ctx context.Context, deviceID domain.DeviceID, itemID domain.ItemID,
 ) (domain.DecisionActionSurface, error) {
@@ -67,8 +56,6 @@ func (s *Service) DeriveActionSurface(
 		if err != nil {
 			return err
 		}
-		// A gated item read backs the surface (404 for a missing item), and the
-		// decision-surface row is authenticated against its own digest.
 		if _, err := tx.GetAttentionItem(ctx, itemID); err != nil {
 			return err
 		}
@@ -99,14 +86,6 @@ func (s *Service) DeriveActionSurface(
 	return out, nil
 }
 
-// stampDecisionEvidence revalidates a referenced action surface, when the
-// client sent one, and stamps the daemon-authored decision evidence onto the
-// command: the accepted surface digest and the item's recommendation at
-// acceptance. The client's referenced surface is never trusted — a foreign
-// device, a different item, a stale capability contract, an unknown digest, or
-// a selected action the surface does not offer is ErrActionSurfaceMismatch,
-// while a stale item decision surface is the stale-version class. When neither
-// a surface nor a recommendation is present, the command carries no evidence.
 func (s *Service) stampDecisionEvidence(
 	ctx context.Context, tx *store.WriteTx, command domain.Command,
 	item domain.AttentionItem, digest *domain.Digest, snap store.Snapshot,
@@ -130,8 +109,6 @@ func (s *Service) stampDecisionEvidence(
 		if err != nil {
 			return domain.Command{}, err
 		}
-		// A surface bound to a superseded item decision surface is stale: the
-		// client rendered an older epoch, so it re-renders the replacement.
 		if surface.ItemDecisionSurfaceDigest != current.Digest {
 			return domain.Command{}, &StaleVersionError{
 				CommandID: command.CommandID, Replacement: item, Snapshot: snap,

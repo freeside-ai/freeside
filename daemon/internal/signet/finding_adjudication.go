@@ -52,11 +52,6 @@ func decodeAlternativeChoices(message string) ([]AlternativeChoice, error) {
 	return choices, nil
 }
 
-// canonicalFindingRoutes is canonicalAlternativeChoices for adjudicate_findings,
-// whose choices may carry a reason. It trims each reason, so the stored
-// message holds the text the reply will post; a reason that trims to nothing
-// is refused rather than read as absent. Whether a choice needs a reason
-// depends on its dispute row, which validateReviewDisputeDecision checks.
 func canonicalFindingRoutes(choices []FindingRouteChoice) (string, error) {
 	canonical := slices.Clone(choices)
 	sort.Slice(canonical, func(left, right int) bool {
@@ -83,9 +78,6 @@ func canonicalFindingRoutes(choices []FindingRouteChoice) (string, error) {
 	return string(body), nil
 }
 
-// decodeFindingRoutes reads an adjudicate_findings command message. It is the
-// only reader that accepts the reason key, and like decodeAlternativeChoices it
-// accepts only the canonical form canonicalFindingRoutes writes.
 func decodeFindingRoutes(message string) ([]FindingRouteChoice, error) {
 	var choices []FindingRouteChoice
 	if err := strictjson.Decode([]byte(message), &choices,
@@ -136,13 +128,6 @@ func validateFindingAdjudicationDecision(
 		for _, proposal := range item.FindingAdjudication.Proposals {
 			proposals[proposal.FindingID] = proposal
 		}
-		// The offered set consulted here is authenticated transitively: the
-		// caller loads the item through the store's re-gating snapshot read
-		// (Service.Submit's GetAttentionItemSnapshot, and PutCommand's
-		// GetAttentionItem), which binds proposal.OfferedAlternatives to the
-		// digest-bound artifact (#893). A route present only in a tampered item
-		// payload fails that read before reaching this check, so accepting a route
-		// from the item's offered set cannot authorize an unoffered choice.
 		for _, choice := range choices {
 			proposal, ok := proposals[choice.FindingID]
 			if !ok {

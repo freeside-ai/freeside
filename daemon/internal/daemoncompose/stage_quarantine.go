@@ -17,30 +17,14 @@ const stageIntentItemPrefix = "system-health-stage-intent-"
 
 var stageIntentItemKind = healthItemKind{Prefix: stageIntentItemPrefix, Code: "stage_intent_quarantined"}
 
-// heldClaudeRecovery reports whether a restart-recovery failure holds its
-// intent for the engine's later Inspect passes rather than quarantining it:
-// an operational retry, or a refusal under mutable admission policy, which
-// clears when the policy is restored. The stage driver cannot name the
-// engine's policy refusals itself, so startup injects this classifier.
 func heldClaudeRecovery(err error) bool {
 	return errors.Is(err, claude.ErrRecoveryRetryable) || engine.MutableAdmissionPolicyRefusal(err)
 }
 
-// stageIntentCauseKey keys a quarantined intent's item by its file name and
-// class, so each intent has its own item, a start that still quarantines it
-// the same way keeps that item, and a change of class replaces the item
-// rather than leaving the old class's repair text open.
 func stageIntentCauseKey(failure claude.IntentFailure) string {
 	return contentaddr.Hex(contentaddr.Sum([]byte(failure.Entry + "\x00" + string(failure.Cause))))[:12]
 }
 
-// stageIntentCause is the item for one intent restart recovery quarantined
-// (#386). It is advisory: the quarantine holds only that invocation, and
-// every other intent was still adopted. The reason names the file, the
-// invocation when the file decoded that far, and the failure class, never
-// the error: the error can carry decoder text or record content, so it goes
-// to the daemon log alone. The daemon never repairs the files; the item
-// says what the operator can do.
 func stageIntentCause(failure claude.IntentFailure) healthCause {
 	invocation := "an invocation the file does not name readably"
 	if failure.Invocation != "" {
@@ -86,8 +70,6 @@ func stageIntentRepairText(cause claude.QuarantineCause) string {
 	return ""
 }
 
-// convergeStageIntentItems keeps one open item per quarantined intent and
-// resolves the item of every intent this start no longer quarantines.
 func convergeStageIntentItems(
 	ctx context.Context, st *store.Store, quarantined []claude.IntentFailure, now time.Time,
 ) error {

@@ -12,49 +12,25 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// RunOutcomes is what a run produced besides its pull request (issue #3149):
-// each follow-up issue it filed or proposed, each issue comment it posted or
-// proposed, and each finding whose latest disposition set it aside. It is an
-// advisory read of records that already exist and decides nothing.
-// Complete is false when part of the list could not be read; the parts that
-// could are still listed.
 type RunOutcomes struct {
 	Posts    []RunOutcomePost    `json:"posts"`
 	Findings []RunOutcomeFinding `json:"findings"`
 	Complete bool                `json:"complete"`
 }
 
-// RunOutcomePostState is where one follow-up filing or issue comment stands.
-// The daemon never serves the wire's unknown member.
 type RunOutcomePostState string
 
 const (
-	// RunOutcomePending is nothing final yet: the card is open, or the
-	// proposal is approved, on its card or by policy, and the post isn't
-	// finished.
-	RunOutcomePending RunOutcomePostState = "pending"
-	// RunOutcomeCardDeclined is a proposal a person declined on its card.
+	RunOutcomePending      RunOutcomePostState = "pending"
 	RunOutcomeCardDeclined RunOutcomePostState = "card_declined"
-	// RunOutcomeWithdrawn is a proposal that will never be sent: no
-	// approval and no open card, or no intent when the run's workflow
-	// closed, after which the dispatchers open none.
-	RunOutcomeWithdrawn RunOutcomePostState = "withdrawn"
-	// RunOutcomeCompleted is an issue or comment that exists and is in the
-	// ledger.
-	RunOutcomeCompleted RunOutcomePostState = "completed"
-	// RunOutcomeRefused is an intent that ended refused.
-	RunOutcomeRefused RunOutcomePostState = "refused"
-	// RunOutcomeCapped is a refusal whose notice carries the capped code.
-	RunOutcomeCapped RunOutcomePostState = "capped"
-	// RunOutcomeAmbiguous is a create that may have reached GitHub with no
-	// issue or comment recorded.
-	RunOutcomeAmbiguous RunOutcomePostState = "ambiguous"
-	// RunOutcomeUnreadable is an instance the daemon could not read: its
-	// stored rows fail the store's checks, or the read itself failed.
-	RunOutcomeUnreadable RunOutcomePostState = "unreadable"
+	RunOutcomeWithdrawn    RunOutcomePostState = "withdrawn"
+	RunOutcomeCompleted    RunOutcomePostState = "completed"
+	RunOutcomeRefused      RunOutcomePostState = "refused"
+	RunOutcomeCapped       RunOutcomePostState = "capped"
+	RunOutcomeAmbiguous    RunOutcomePostState = "ambiguous"
+	RunOutcomeUnreadable   RunOutcomePostState = "unreadable"
 )
 
-// AllRunOutcomePostStates registers every post state.
 var AllRunOutcomePostStates = []RunOutcomePostState{
 	RunOutcomePending, RunOutcomeCardDeclined, RunOutcomeWithdrawn, RunOutcomeCompleted,
 	RunOutcomeRefused, RunOutcomeCapped, RunOutcomeAmbiguous, RunOutcomeUnreadable,
@@ -70,14 +46,6 @@ func (s RunOutcomePostState) valid() bool {
 	}
 }
 
-// RunOutcomePost is one follow-up filing or issue comment proposal instance
-// of the run. FindingID and Repository are nil only when the instance is
-// unreadable. IssueNumber is the filed issue once a filing completes, and
-// the target issue of a comment in any readable state. CommentID is set once
-// a comment completes. RefusalReason is the ledger's reason for a refused or
-// capped intent. Notice is the terminal notice the filer or comment
-// dispatcher raised for a refused, capped, or ambiguous outcome, when it
-// raised one.
 type RunOutcomePost struct {
 	EffectKind    domain.EffectKind                   `json:"effect_kind"`
 	FindingID     *domain.FindingID                   `json:"finding_id"`
@@ -89,16 +57,11 @@ type RunOutcomePost struct {
 	Notice        *RunOutcomeNotice                   `json:"notice"`
 }
 
-// RunOutcomeNotice is the code and text of the notice that explains a
-// post's terminal outcome.
 type RunOutcomeNotice struct {
 	Code   string `json:"code"`
 	Reason string `json:"reason"`
 }
 
-// RunOutcomeFinding is one finding whose latest disposition is declined or
-// deferred. Message and Reason are agent or reviewer text, cut to
-// maxRunOutcomeTextBytes.
 type RunOutcomeFinding struct {
 	FindingID   domain.FindingID         `json:"finding_id"`
 	Disposition domain.ReviewDisposition `json:"disposition"`
@@ -108,24 +71,15 @@ type RunOutcomeFinding struct {
 	Reason      string                   `json:"reason"`
 }
 
-// maxRunOutcomeTextBytes bounds each finding's message and reason, the cap
-// the pull request body's disposition history applies to the same claims.
 const maxRunOutcomeTextBytes = 4 << 10
 
 const runOutcomeTruncatedNote = " (truncated)"
 
-// The notice IDs and codes below repeat the ones daemon/internal/publish
-// writes (follow_up_filer.go and issue_comment_dispatcher.go), which are
-// private to that package. TestRunOutcomesReadTheDispatchersCappedNotices and
-// TestRunOutcomesReadEachRefusedAndAmbiguousNotice in daemon/internal/publish
-// drive the real filer and comment dispatcher to each terminal notice and
-// fail if these drift from what they write.
 const (
 	followUpFilingNoticePrefix = "follow-up-filing/"
 	issueCommentNoticePrefix   = "issue-comment/"
 )
 
-// postNoticeCodes are one effect kind's terminal notice codes.
 type postNoticeCodes struct {
 	prefix, refused, capped, ambiguous string
 }
@@ -147,11 +101,6 @@ func noticeCodesFor(kind domain.EffectKind) (postNoticeCodes, error) {
 	return postNoticeCodes{}, fmt.Errorf("effect kind %q posts nothing: %w", kind, domain.ErrEffectProposalInconsistent)
 }
 
-// ReadRunOutcomes builds the run's outcome list inside tx. A part that
-// cannot be read never fails the list: an unreadable instance becomes an
-// unreadable entry, an unreadable findings history becomes an empty
-// findings list, and either sets Complete to false and adds its error to
-// faults for the caller to log. err is set only when ctx is done.
 func ReadRunOutcomes(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID,
 ) (outcomes RunOutcomes, faults []error, err error) {
@@ -168,14 +117,9 @@ func ReadRunOutcomes(
 	var repos map[int64]string
 	closed := false
 	if len(candidates) > 0 {
-		// Every filing or comment was admitted against the run's project, so
-		// a run with any has a project to read.
 		if repos, err = projectRepositoryNames(ctx, tx, runID); err != nil {
 			fault(fmt.Errorf("run %q outcome repository names: %w", runID, err))
 		}
-		// Once the run's workflow closes, the dispatchers open no new intent,
-		// so a proposal without one is never sent. An unread closure leaves
-		// such posts pending and the list incomplete.
 		switch err := tx.RequireRunWorkflowOpen(ctx, runID); {
 		case errors.Is(err, store.ErrTaskWorkflowClosed):
 			closed = true
@@ -203,10 +147,6 @@ func ReadRunOutcomes(
 	return outcomes, faults, nil
 }
 
-// projectRepositoryNames maps the run's project's repository ID to its
-// current name, so a renamed repository shows its new name as the cards do
-// (followUpFilingFacts). When the project cannot be read, a post shows the
-// name stored with its proposal.
 func projectRepositoryNames(ctx context.Context, tx *store.ReadTx, runID domain.RunID) (map[int64]string, error) {
 	run, err := tx.GetRun(ctx, runID)
 	if err != nil {
@@ -219,8 +159,6 @@ func projectRepositoryNames(ctx context.Context, tx *store.ReadTx, runID domain.
 	return map[int64]string{project.RepositoryID: project.Repo}, nil
 }
 
-// readRunOutcomePost reads one instance through the store's gated reads and
-// decides its state. Any read that fails makes the whole entry unreadable.
 func readRunOutcomePost(
 	ctx context.Context, tx *store.ReadTx, candidate store.RunPostCandidate, repos map[int64]string, closed bool,
 ) (RunOutcomePost, error) {
@@ -284,8 +222,6 @@ func readRunOutcomePost(
 	return RunOutcomePost{}, fmt.Errorf("intent outcome %q: %w", terminal.Outcome, domain.ErrFollowUpFilingLedgerInconsistent)
 }
 
-// readPostIntent reads the instance's intent through its gated getter. opened
-// is false when the instance has none.
 func readPostIntent(
 	ctx context.Context, tx *store.ReadTx, candidate store.RunPostCandidate,
 ) (terminal *domain.FollowUpFilingTerminal, opened bool, err error) {
@@ -303,9 +239,6 @@ func readPostIntent(
 	return intent.Terminal, err == nil, err
 }
 
-// undispatchedState is the state of an instance with no intent: declined on
-// its card, never to be sent because the run's workflow closed, or waiting
-// on its card or its dispatcher.
 func undispatchedState(
 	ctx context.Context, tx *store.ReadTx, candidate store.RunPostCandidate, closed bool,
 ) (RunOutcomePostState, error) {
@@ -321,12 +254,9 @@ func undispatchedState(
 		return RunOutcomeWithdrawn, nil
 	}
 	if decision != nil {
-		// Approved, and the dispatcher has not opened the intent yet.
 		return RunOutcomePending, nil
 	}
 	if candidate.Kind == domain.EffectIssueComment {
-		// A comment whose gate is off has a policy approval in place of a
-		// card and a decision.
 		approved, err := tx.IssueCommentPolicyApproved(ctx, instanceID)
 		if err != nil {
 			return "", err
@@ -336,9 +266,6 @@ func undispatchedState(
 		}
 	}
 	if candidate.Kind == domain.EffectFollowUpFiling {
-		// A filing whose gate is off waits for the filer's first recheck
-		// without a card, and then waits with its policy approval until its
-		// intent opens.
 		waiting, err := tx.FollowUpFilingWaitingForFiler(ctx, instanceID)
 		if err != nil {
 			return "", err
@@ -357,7 +284,6 @@ func undispatchedState(
 	return RunOutcomeWithdrawn, nil
 }
 
-// readLedgeredPost fills in the issue or comment the ledger recorded.
 func readLedgeredPost(
 	ctx context.Context, tx *store.ReadTx, candidate store.RunPostCandidate, post *RunOutcomePost,
 ) error {
@@ -383,9 +309,6 @@ func readLedgeredPost(
 	return nil
 }
 
-// readPostNotice reads one terminal notice by its fixed item ID, whatever its
-// status, or nil when the dispatcher raised none: it raises nothing once the
-// proposal's workflow has closed.
 func readPostNotice(
 	ctx context.Context, tx *store.ReadTx, prefix string, instanceID domain.ProposalInstanceID, code string,
 ) (*RunOutcomeNotice, error) {
@@ -402,10 +325,6 @@ func readPostNotice(
 	return &RunOutcomeNotice{Code: code, Reason: item.Reason}, nil
 }
 
-// readRunOutcomeFindings lists the findings whose latest disposition is
-// declined or deferred: the run's own review findings as they stand after
-// its latest round, drift reversals applied, then its external findings by
-// their latest round.
 func readRunOutcomeFindings(ctx context.Context, tx *store.ReadTx, runID domain.RunID) ([]RunOutcomeFinding, error) {
 	out := []RunOutcomeFinding{}
 	latest, err := tx.LatestReviewRecord(ctx, runID)
@@ -448,10 +367,6 @@ func readRunOutcomeFindings(ctx context.Context, tx *store.ReadTx, runID domain.
 	return out, nil
 }
 
-// setAsideFinding is the entry for one of the run's own findings, and false
-// when its effective disposition is a fix. A fix a drift audit reversed reads
-// as declined, and its stored reason is the fix note; the reversal record
-// carries no reason of its own, so the entry says what happened instead.
 func setAsideFinding(disposition store.EffectiveFindingDisposition) (RunOutcomeFinding, bool) {
 	if !setAside(disposition.Effective) {
 		return RunOutcomeFinding{}, false
@@ -472,8 +387,6 @@ func setAside(disposition domain.ReviewDisposition) bool {
 	return disposition == domain.ReviewDispositionDeclined || disposition == domain.ReviewDispositionDeferred
 }
 
-// latestExternalDispositions keeps each external finding's highest-round
-// disposition, in finding order.
 func latestExternalDispositions(
 	dispositions []domain.ExternalFindingDisposition,
 ) []domain.ExternalFindingDisposition {
@@ -493,9 +406,6 @@ func latestExternalDispositions(
 	return out
 }
 
-// boundedRunOutcomeText cuts value to maxRunOutcomeTextBytes at a rune
-// boundary, ending with a note that it was cut. The full text stays in the
-// store.
 func boundedRunOutcomeText(value string) string {
 	if len(value) <= maxRunOutcomeTextBytes {
 		return value

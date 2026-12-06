@@ -14,28 +14,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ListenWait is how the installed daemon starts when its -listen names a
-// Tailscale address that Tailscale does not report yet, as at login before
-// Tailscale connects (#2083). The start waits up to Wait for the address,
-// then serves on loopback at the same port with a card that says the phone
-// cannot reach it. It never exits for this: launchd would restart it in a
-// loop, and the Mac app would lose its daemon. Any other listen failure, such
-// as a taken port, still fails the start.
 type ListenWait struct {
-	// Wait bounds how long the start waits for the address. Zero tries once.
-	Wait time.Duration
-	// TailscaleIPs reads this host's Tailscale addresses;
-	// daemonshell.ReadTailscaleIPs in production.
+	Wait         time.Duration
 	TailscaleIPs func() ([]netip.Addr, error)
 }
 
-// listenWaitPoll is how often the start asks Tailscale again while it waits.
 const listenWaitPoll = time.Second
 
-// listenWaiting binds addr as daemonshell.ListenPrivileged does. With a
-// ListenWait, an address Tailscale does not report is retried until the wait
-// ends, and then the listener binds loopback at the same port and absent
-// carries why, for the card. Without one, the first failure is returned.
 func listenWaiting(ctx context.Context, addr string, wait *ListenWait) (listener net.Listener, absent, err error) {
 	if wait == nil {
 		listener, err = daemonshell.ListenPrivileged(addr)
@@ -57,8 +42,6 @@ func listenWaiting(ctx context.Context, addr string, wait *ListenWait) (listener
 		case <-time.After(min(listenWaitPoll, remaining)):
 		}
 	}
-	// ErrTailscaleAddressAbsent is only ever about an address in Tailscale's
-	// ranges, which always has a loopback twin.
 	loopback, _, twinErr := daemonshell.LoopbackTwinListenAddress(addr)
 	if twinErr != nil {
 		return nil, nil, errors.Join(err, twinErr)
@@ -72,14 +55,8 @@ func listenWaiting(ctx context.Context, addr string, wait *ListenWait) (listener
 
 const listenerFallbackItemPrefix = "system-health-listener-fallback-"
 
-// ListenerFallbackCode is the card a daemon serving on loopback in place of
-// its Tailscale address raises.
 const ListenerFallbackCode = "listener_tailscale_absent"
 
-// convergeListenerFallback keeps the listener card in step with this start:
-// open while the daemon serves on loopback because Tailscale did not report
-// its address (absent), concluded once a start binds the address it was
-// given. The card is advisory, since the daemon serves this Mac in full.
 func convergeListenerFallback(
 	ctx context.Context, st *store.Store, configured string, bound net.Addr, absent error, now func() time.Time,
 ) error {

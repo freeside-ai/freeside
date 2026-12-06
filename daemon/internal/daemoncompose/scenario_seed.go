@@ -22,27 +22,20 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// The scenario world's fixed names. Nothing here reaches GitHub: the
-// repository is served by the in-process forge and the App identity is the
-// forge's token source.
 const (
-	scenarioRepo         = "freeside-scenario/scenario"
-	scenarioRepositoryID = int64(1)
-	ScenarioProjectID    = domain.ProjectID("project-scenario")
-	scenarioBaseRef      = "main"
-	ScenarioIdentityID   = domain.AuthIdentityID("auth-scenario")
-	// The writer enrollment on the scenario identity.
-	ScenarioAccountBinding = "acct-scenario"
-	ScenarioEnrollmentID   = domain.ClientEnrollmentID("auth-scenario/claude_code")
-	// The second subscription a SecondSubscription scenario seeds.
+	scenarioRepo                 = "freeside-scenario/scenario"
+	scenarioRepositoryID         = int64(1)
+	ScenarioProjectID            = domain.ProjectID("project-scenario")
+	scenarioBaseRef              = "main"
+	ScenarioIdentityID           = domain.AuthIdentityID("auth-scenario")
+	ScenarioAccountBinding       = "acct-scenario"
+	ScenarioEnrollmentID         = domain.ClientEnrollmentID("auth-scenario/claude_code")
 	scenarioSecondIdentityID     = domain.AuthIdentityID("auth-scenario-second")
 	scenarioSecondAccountBinding = "acct-scenario-second"
 	scenarioSecondEnrollmentID   = domain.ClientEnrollmentID("auth-scenario-second/claude_code")
 	scenarioForgeToken           = "scenario-token"
 )
 
-// ScenarioSubscription is one Claude writer subscription the scenario seeds:
-// an enabled identity on its own pool and its claude_code enrollment.
 type ScenarioSubscription struct {
 	Identity   domain.AuthIdentity
 	Enrollment domain.ClientEnrollment
@@ -68,8 +61,6 @@ func newScenarioSubscription(
 	}
 }
 
-// Subscriptions returns the scenario identity's subscription and, with
-// SecondSubscription, the second one.
 func (s Scenario) Subscriptions() []ScenarioSubscription {
 	subscriptions := []ScenarioSubscription{
 		newScenarioSubscription(ScenarioIdentityID, ScenarioEnrollmentID, ScenarioAccountBinding),
@@ -81,28 +72,18 @@ func (s Scenario) Subscriptions() []ScenarioSubscription {
 	return subscriptions
 }
 
-// ScenarioRecipe is the verification recipe the scenario's project image
-// bakes. It runs one host process that always passes.
 var ScenarioRecipe = []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`)
 
 var scenarioCommitAuthor = engine.ProductionCommitAuthor{AppSlug: "freeside-scenario", BotUserID: 1}
 
-// scenarioWorld is what seeding leaves for the composition: the paths it
-// laid out and the records admission and publication bind to.
 type scenarioWorld struct {
-	// Dir is <db dir>/scenario: the repositories, the fakes' state, the
-	// publication work directory, and the submit inputs all live under it.
-	Dir string
-	// Projects are the scenario's, in its order, never empty.
+	Dir      string
 	Projects []scenarioProjectWorld
 	Backend  fake.RunnerBackend
 }
 
-// scenarioProjectWorld is one project's part of the world.
 type scenarioProjectWorld struct {
 	ScenarioProject
-	// Dir holds the project's repository and submit inputs
-	// (ScenarioProject.Dir).
 	Dir     string
 	BaseDir string
 	BaseSHA string
@@ -120,7 +101,6 @@ func (w scenarioWorld) project(id domain.ProjectID) (scenarioProjectWorld, error
 	return scenarioProjectWorld{}, fmt.Errorf("the scenario serves no project %q", id)
 }
 
-// forgeToken is the token the project's forge accepts.
 func (p scenarioProjectWorld) forgeToken() string {
 	return scenarioForgeToken + "-" + string(p.ID)
 }
@@ -134,13 +114,11 @@ func (w scenarioWorld) repository(id int64) (scenarioProjectWorld, error) {
 	return scenarioProjectWorld{}, fmt.Errorf("the scenario serves no repository %d", id)
 }
 
-// image is the seeded image of the repository base names.
 func (w scenarioWorld) image(base domain.BaseRevision) (domain.ImageRef, error) {
 	project, err := w.repository(base.RepositoryID)
 	return project.Image.ImageRef, err
 }
 
-// recipe is the recipe image bakes.
 func (w scenarioWorld) recipe(image domain.ProjectImage) ([]byte, error) {
 	for _, project := range w.Projects {
 		if project.Image.ID == image.ID {
@@ -150,8 +128,6 @@ func (w scenarioWorld) recipe(image domain.ProjectImage) ([]byte, error) {
 	return nil, fmt.Errorf("the scenario seeded no image %s", image.ImageRef)
 }
 
-// authority is each project's own authority, as the installed daemon's
-// source answers it: another project's grants nothing.
 func (w scenarioWorld) authority(
 	_ context.Context, _ *store.ReadTx, id domain.ProjectID,
 ) (engine.ProjectAuthority, error) {
@@ -162,24 +138,10 @@ func (w scenarioWorld) authority(
 	return engine.ProjectAuthority{
 		ProjectID: project.ID, Repo: project.Repo, RepositoryID: project.RepositoryID, BaseRef: scenarioBaseRef,
 		ApprovedRecipe: verify.RecipeDigest(project.Recipe),
-		// The scenario composes no cordon, so its writers run warded on its
-		// fake stage driver.
-		WriterClass: new(domain.BackendFreshVMReadOnlyVolumeHandoff),
+		WriterClass:    new(domain.BackendFreshVMReadOnlyVolumeHandoff),
 	}, nil
 }
 
-// seedScenario lays out the scenario's world under the database's directory
-// and records what admission and publication require, mirroring the
-// production publication test harness (daemon/internal/integration,
-// newProductionPublicationHarness). It is idempotent: a restart on the same
-// root finds the repository and the records in place and changes nothing.
-//
-// The backend's and the Claude ward adapter's conformance proofs are claims
-// the fakes cannot back. Only the ephemeral refusal in run keeps them out of
-// a supervised store.
-//
-// lineupRevision is the revision of the tree the scenario admits through,
-// which a seeded routing policy names.
 func seedScenario(
 	ctx context.Context, st *store.Store, dbPath string, sc Scenario, lineupRevision domain.Digest, now time.Time,
 ) (scenarioWorld, error) {
@@ -210,8 +172,6 @@ func seedScenario(
 	return world, nil
 }
 
-// seedScenarioProject lays out one project's repository, the index-th of the
-// scenario's, and derives the records its runs bind to.
 func seedScenarioProject(
 	project ScenarioProject, scenarioDir string, index int, now time.Time,
 ) (scenarioProjectWorld, error) {
@@ -257,20 +217,6 @@ func seedScenarioProject(
 	return world, nil
 }
 
-// seedScenarioRecords records the auth identities, project images, backend
-// and adapter conformance, and trust profiles in one transaction, so a crash
-// leaves all of them or none. A store that already holds the first project's
-// trust profile was seeded.
-//
-// Each writer subscription is what lineup admission reads: an enabled
-// identity, its enrollment, and a current generation. The enrollment also
-// gives the pool a collector to own a refusal mark; without one a quota
-// refusal would raise a failure card instead of parking. A second
-// subscription comes with a routing policy that orders both enrollments for
-// the implementer, so a park offers the second. A refusal that names no
-// reset, which already keeps the task from parking, comes with an allowed
-// reading on every pool that names none either, so the client has a latest
-// reading to show beside the card's offers.
 func seedScenarioRecords(
 	ctx context.Context, st *store.Store, sc Scenario, world scenarioWorld,
 	ceiling domain.CapabilitySnapshot, lineupRevision domain.Digest, now time.Time,
@@ -298,18 +244,12 @@ func seedScenarioRecords(
 		return fmt.Errorf("seed scenario conformance: %w", err)
 	}
 	err = st.Write(ctx, func(tx *store.WriteTx) error {
-		// A profile row this build can't read was still seeded: after a
-		// profile encoding bump the owner re-approves it, and seeding again
-		// would conflict with the records already in place.
 		if _, err := tx.LatestTrustProfile(ctx, scenarioRepo); err == nil ||
 			errors.Is(err, store.ErrTrustProfileUnreadable) {
 			return nil
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		// A scripted specifier records no execution terminal, so its slot
-		// stays counted to the end, and the research round runs two of them
-		// for each project.
 		executions := 4
 		if sc.Outbound != nil {
 			executions += 2 * len(world.Projects)
@@ -373,9 +313,6 @@ func seedScenarioRecords(
 	return nil
 }
 
-// seedScenarioSubscription records the subscription's pool, which runs
-// executions at once, its identity, and its enrollment, and adopts the enrollment's first generation under a lease it
-// releases again, as enrollment does. It returns the generation.
 func seedScenarioSubscription(
 	ctx context.Context, tx *store.WriteTx, subscription ScenarioSubscription, executions int, now time.Time,
 ) (domain.EnrollmentGeneration, error) {
@@ -411,9 +348,6 @@ func seedScenarioSubscription(
 	return generation, tx.ReleaseAuthStoreMutationLease(ctx, identity.ID, holder, lease.Fence, now)
 }
 
-// seedScenarioResetlessReading records a successful collection on the
-// subscription's pool that reads window allowed and names no reset, so the
-// pool's record supplies none for a refusal on it.
 func seedScenarioResetlessReading(
 	ctx context.Context, tx *store.WriteTx, subscription ScenarioSubscription,
 	generation domain.EnrollmentGeneration, window string, now time.Time,
@@ -428,9 +362,6 @@ func seedScenarioResetlessReading(
 	}, now)
 }
 
-// seedScenarioRepository makes the scenario's one-commit repository, or
-// reads back the one an earlier start made. The forge's git helper pins the
-// identity and dates, so the base SHA is the same on every root.
 func seedScenarioRepository(dir string, files map[string]string) (string, error) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		if sha, err := scenarioGit(dir, "rev-parse", "--verify", "refs/heads/"+scenarioBaseRef); err == nil {
@@ -439,8 +370,6 @@ func seedScenarioRepository(dir string, files map[string]string) (string, error)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	// A directory without the base commit is a start that failed part way,
-	// before or after git init: begin again.
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
 	}
@@ -483,16 +412,11 @@ func writeTree(dir string, files map[string]string) error {
 	return nil
 }
 
-// writeScenarioSubmission writes the four inputs `freesided submit` reads
-// for the project's task, under dir: task.md, policy.json,
-// publication.json, and work-unit.json.
 func writeScenarioSubmission(dir string, sc Scenario, project ScenarioProject) error {
 	provenance := domain.KeyProvenance{
 		Source: domain.ProvenanceOverride,
 		Digest: scenarioDigest([]byte("scenario " + sc.Name + " policy")),
 	}
-	// The named scenarios research nothing, and their allowlist entry isn't
-	// an origin a fetch accepts.
 	allowlist := "example.com"
 	if sc.Outbound != nil {
 		allowlist = scenarioResearchOrigin

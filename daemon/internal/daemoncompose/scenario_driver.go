@@ -22,16 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// scenarioStageDriver answers every stage start from the scenario. It
-// scripts the invocation on the fake stage driver at Start, from the spec the
-// engine admitted, then starts it there; the fake's state lives under the
-// scenario directory, so a restart rejoins started invocations.
-//
-// The specifier returns the scenario's specification as its structured
-// result. The implementer's delivery is the scenario's files: Start exports
-// them, imports them over the admitted base under the options the engine
-// will replay, and records the execution export the way the ward pipeline
-// does, before the fake reports the stage complete.
 type scenarioStageDriver struct {
 	*fake.StageDriver
 	scenario Scenario
@@ -39,25 +29,16 @@ type scenarioStageDriver struct {
 	blobs    *signet.BlobStore
 	imports  ScenarioImportAuthority
 	exports  ScenarioExportLookup
-	// world names the repository each project's delivery imports over;
-	// workDir holds each delivery's workspace, handoff, and checkout while
-	// it is built.
-	world   scenarioWorld
-	workDir string
+	world    scenarioWorld
+	workDir  string
 }
 
-// ScenarioImportAuthority reconstructs a delivery's import options from its
-// admission records, as the publication lane will replay them. Its method
-// is stage.AdmissionAuthority's ImportOptionsRecord.
 type ScenarioImportAuthority interface {
 	ImportOptionsRecord(
 		ctx context.Context, id domain.InvocationID, spec exec.StartSpec, base importer.Options,
 	) (importer.Options, error)
 }
 
-// ScenarioExportLookup reports whether an invocation's execution export is
-// already recorded. Its method is stage.ExportRecorder's
-// LookupExecutionExportRecord.
 type ScenarioExportLookup interface {
 	LookupExecutionExportRecord(
 		ctx context.Context, id domain.InvocationID,
@@ -66,7 +47,6 @@ type ScenarioExportLookup interface {
 
 func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, spec exec.StartSpec) error {
 	if _, started := d.StartSpec(id); started {
-		// The fake refuses a second start of the same id.
 		return d.StageDriver.Start(ctx, id, spec)
 	}
 	var run domain.Run
@@ -96,8 +76,6 @@ func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, 
 	if refused, err := d.refuseOnQuota(ctx, id, spec, run); err != nil || refused {
 		return err
 	}
-	// Before the delivery commits: from then on the publication lane may take
-	// the run in another goroutine.
 	if outbound := d.scenario.Outbound; outbound != nil {
 		outbound.Delivering(project.ID)
 	}
@@ -111,9 +89,6 @@ func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, 
 	return d.StageDriver.Start(ctx, id, spec)
 }
 
-// refuseOnQuota starts the scenario's quota refusal in place of a delivery
-// when the scenario has one and the run is its campaign's first attempt. A
-// later attempt delivers.
 func (d scenarioStageDriver) refuseOnQuota(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec, run domain.Run,
 ) (bool, error) {
@@ -140,13 +115,8 @@ func (d scenarioStageDriver) refuseOnQuota(
 	return true, d.StageDriver.Start(ctx, id, spec)
 }
 
-// scenarioCommitDate is every delivery's commit date. The replay carries
-// it, so a fixed date gives the same head on every run and every root.
 var scenarioCommitDate = time.Unix(1700000000, 0).UTC()
 
-// deliver records the implementation export for one invocation. A start
-// retried after a crash finds the export already recorded and records
-// nothing.
 func (d scenarioStageDriver) deliver(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec, project scenarioProjectWorld,
 ) error {
@@ -209,8 +179,6 @@ func (d scenarioStageDriver) deliver(
 	}, nil, nil)
 }
 
-// putExport stores the export's manifest and every regular file's blob,
-// which the publication lane reads to replay the import.
 func (d scenarioStageDriver) putExport(manifest export.Manifest, handoff string) (domain.Digest, error) {
 	body, err := manifest.Encode()
 	if err != nil {
@@ -221,7 +189,6 @@ func (d scenarioStageDriver) putExport(manifest export.Manifest, handoff string)
 		return "", fmt.Errorf("store export manifest: %w", err)
 	}
 	for _, entry := range manifest.Entries {
-		// A withheld blob has no file in the handoff; the importer reads none.
 		if entry.Kind != export.EntryRegular || entry.BlobOmitted || entry.Digest == nil {
 			continue
 		}
@@ -242,8 +209,6 @@ func specificationOutput(project ScenarioProject) specify.Output {
 	return specify.Output{Specification: &specification}
 }
 
-// scenarioReviewSource completes every review the scenario's way. Unit 1's
-// scenario has one: a clean review of exactly the head it was asked about.
 type scenarioReviewSource struct {
 	*fake.ReviewSource
 }
@@ -256,8 +221,6 @@ func (s scenarioReviewSource) RequestReview(ctx context.Context, id domain.Invoc
 	return s.ReviewSource.RequestReview(ctx, id, req)
 }
 
-// scenarioRoom runs verification as host processes. Its recipe is the one
-// its project image records, as a real image room reads it from the image.
 type scenarioRoom struct {
 	verify.ProcRoom
 	recipe []byte

@@ -17,8 +17,6 @@ type StopTaskPayload struct {
 
 var ErrInvalidStopTaskPayload = errors.New("invalid stop_task payload")
 
-// StaleTaskError returns the current public task projection and epoch, so the
-// client can ask for a fresh decision without retargeting a prepared Stop.
 type StaleTaskError struct {
 	ReplacementTask TaskSnapshot `json:"replacement_task"`
 	SyncEpoch       string       `json:"sync_epoch"`

@@ -12,28 +12,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// handBackCommentMissingCode is the health diagnostic of the notice a
-// handed-back head with no admitted comment raises (issue #3192).
 const handBackCommentMissingCode = "hand_back_comment_missing"
 
-// handBackWaitPrefix scopes the notice to the ready item that observed the
-// wait, so an older ready item of the same run never resolves the current
-// one's notice.
 func handBackWaitPrefix(ready domain.ItemID) string {
 	digest := sha256.Sum256([]byte(ready))
 	return fmt.Sprintf("hand-back-comment-missing-%x-", digest[:])
 }
 
-// handBackWaitItemID names the first notice for ready and head. A repeat
-// notice for the same ready item and head appends "-N", starting at "-2"
-// (issue #3387).
 func handBackWaitItemID(ready domain.ItemID, head string) domain.ItemID {
 	return domain.ItemID(handBackWaitPrefix(ready) + head)
 }
 
-// handBackWaitMatches reports whether id is a notice for the ready item and
-// head whose first notice ID is base: either base itself, or base followed
-// by "-" and digits for a repeat notice.
 func handBackWaitMatches(id, base domain.ItemID) bool {
 	if id == base {
 		return true
@@ -50,22 +39,6 @@ func handBackWaitMatches(id, base domain.ItemID) bool {
 	return true
 }
 
-// convergeHandBackWait brings the hand-back notice for ready in line with
-// this pass's gap, nil when the pull request does not wait on a comment. It
-// resolves every open notice for another head, or all of them when there is
-// no gap, and keeps at most one open notice per ready item and head. It
-// raises a notice once the gap persists: when the previous pass saw the same
-// head wait for the same ready item. The one-pass grace covers a lander
-// whose comment arrives just after its label. The memory is process-local,
-// so a restart delays a notice by one pass. After the daemon resolves a
-// notice, the same head waiting again raises a new notice under a repeat ID
-// unless someone acknowledged an earlier notice for that ready item and head
-// (issue #3387).
-//
-// The notice is advisory and grants nothing. Its subject is the system, not
-// the run: an open run-subject item with a requested decision reads as
-// attention_required to run supervision, and a self-resolving notice must
-// not end a supervised run (invocation_stall.go).
 func (r *ActiveResourceReconciler) convergeHandBackWait(
 	ctx context.Context, snapshots []store.Snapshotted[domain.AttentionItem],
 	ready domain.AttentionItem, gap *engine.HandBackWait,
@@ -125,9 +98,6 @@ func (r *ActiveResourceReconciler) convergeHandBackWait(
 		displayNames *domain.DisplayNames
 	)
 	if err := r.Store.Read(ctx, func(tx *store.ReadTx) error {
-		// Acknowledge stores a command without closing the item, so an
-		// earlier notice's commands tell whether someone acknowledged it
-		// before the daemon resolved it.
 		for _, id := range prior {
 			commands, err := tx.ListCommandsForItem(ctx, id)
 			if err != nil {

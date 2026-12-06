@@ -8,11 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// applyReviewRecovery concludes the displayed contradiction item and appends
-// its exact-row authorization in the same accepting transaction as the
-// command. The store re-gates the command, item binding, and immutable failure
-// before accepting the transition, so a stale or forged carrier rolls the
-// whole decision back.
 func (s *Service) applyReviewRecovery(
 	ctx context.Context, tx *store.WriteTx,
 	command domain.Command, item domain.AttentionItem, status domain.ItemStatus,

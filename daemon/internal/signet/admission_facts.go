@@ -11,18 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runAdmissionFacts reads what ran each admitted invocation of a run (#979):
-// one fact set per execution admission and per review admission, in
-// admission order. Every value is the admission record's; nothing is read
-// from the current tree, identity, or enrollment. Execution admissions are
-// read without re-applying current policy, as presentation must be, so a
-// later floor or profile change cannot hide that an invocation ran.
-//
-// A review's independence compares its lineage group with the latest writer
-// admission of each writing role admitted no later than the review, since
-// that is the work the review could have judged. A writer whose admission
-// recorded no lineage group, or a role with no admission yet, compares as
-// unknown.
 func runAdmissionFacts(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID,
 ) ([]domain.InvocationAdmissionFacts, error) {
@@ -55,16 +43,12 @@ func runAdmissionFacts(
 	return facts, nil
 }
 
-// writerLineageAt maps each writing role to the lineage group its latest
-// admission no later than at recorded, empty when that admission recorded
-// none. writers are writer facts in admission order.
 func writerLineageAt(writers []domain.InvocationAdmissionFacts, at time.Time) map[domain.RoleName]string {
 	lineage := make(map[domain.RoleName]string, len(domain.WritingRoles))
 	for _, writer := range writers {
 		if writer.AdmittedAt.After(at) {
 			break
 		}
-		// A later writer of the role replaces an earlier one.
 		lineage[*writer.Role] = ""
 		if writer.LineageGroup != nil {
 			lineage[*writer.Role] = *writer.LineageGroup
@@ -73,15 +57,6 @@ func writerLineageAt(writers []domain.InvocationAdmissionFacts, at time.Time) ma
 	return lineage
 }
 
-// admittedWriterRole is the ward role an execution admission ran as, read
-// from its authenticated dispatch intent the way reviewRoundSubject reads a
-// reviewed head's producer, never from the invocation's identifier. It maps
-// the intent kinds as the engine's admission does (wardRole): a production
-// invocation is the implementer's, a remediation round or an operator-feedback
-// pass the remediator's, and a specification invocation or discussion the
-// specifier's. A generic agent invocation runs in the feedback stage, which
-// no ward role runs, and an admission with no retained intent (legacy) has
-// no kind to read; both name none.
 func admittedWriterRole(
 	ctx context.Context, tx *store.ReadTx, admission domain.ExecutionAdmission,
 ) (domain.RoleName, error) {

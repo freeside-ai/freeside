@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// ReviewEvidence is private reviewer output, not verifier evidence. The
-// authenticated device route preserves provenance and never publishes it.
 type ReviewEvidence struct {
 	Source             ReviewSource                      `json:"source"`
 	RunID              domain.RunID                      `json:"run_id"`
@@ -50,8 +48,6 @@ func retainedReviewEvidence(ctx context.Context, tx *store.ReadTx, runID domain.
 	if err != nil {
 		return evidence, err
 	}
-	// The journal binding names the provider that ran the round. A failure
-	// fence written before launch has none, and ward reads it without one.
 	journalBinding, err := tx.GetCodexReviewBinding(ctx, string(round.InvocationID))
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return evidence, err

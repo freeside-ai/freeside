@@ -12,49 +12,29 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// WithUsageRefreshAge sets how long a window reading counts as fresh after it
-// was observed: the projection's stale_at is the earlier of the reading's
-// reset and its observation plus this age. Zero, the default, leaves a reading
-// with no reset without a stale_at.
 func WithUsageRefreshAge(age time.Duration) Option {
 	return func(s *Service) { s.usageRefreshAge = age }
 }
 
-// UsagePoolSnapshot is one usage pool's usage record with its sync metadata,
-// matching api/openapi.yaml. AsOfRevision and EntityVersion are the record's;
-// a pool with no record yet carries the snapshot's revision and version 0, and
-// each write of the record adds one.
 type UsagePoolSnapshot struct {
 	AsOfRevision  int64          `json:"as_of_revision"`
 	EntityVersion int64          `json:"entity_version"`
 	Pool          UsagePoolUsage `json:"pool"`
 }
 
-// UsagePoolUsage is what the daemon recorded about one pool (plan §5.4, usage
-// observation): its declaration, its collector and refresh status, every
-// enrollment on it, and the record's readings and the exhausted marks it holds.
-// Nothing here is added across pools, and refusal marks stay out: each
-// exhausted mark already names its source.
 type UsagePoolUsage struct {
-	ID                    domain.UsagePoolID `json:"id"`
-	Provider              string             `json:"provider"`
-	MaxParallelExecutions int                `json:"max_parallel_executions"`
-	Plan                  *string            `json:"plan"`
-	// Collector is the record's collector, or the pool's default collector
-	// before the first record; nil when the pool has no enrollment.
-	Collector    *domain.ClientEnrollmentID `json:"collector"`
-	LastAttempt  *domain.CollectionAttempt  `json:"last_attempt"`
-	Enrollments  []UsagePoolEnrollment      `json:"enrollments"`
-	ModelWindows []domain.ModelWindow       `json:"model_windows"`
-	Windows      []UsageWindowReading       `json:"windows"`
-	// RecordedExhaustedMarks is every mark the record holds, lapsed ones
-	// included, so it changes only with a write. The client lapses each by its
-	// own clock, as it does a reading's StaleAt.
-	RecordedExhaustedMarks []domain.ExhaustedMark `json:"recorded_exhausted_marks"`
+	ID                     domain.UsagePoolID         `json:"id"`
+	Provider               string                     `json:"provider"`
+	MaxParallelExecutions  int                        `json:"max_parallel_executions"`
+	Plan                   *string                    `json:"plan"`
+	Collector              *domain.ClientEnrollmentID `json:"collector"`
+	LastAttempt            *domain.CollectionAttempt  `json:"last_attempt"`
+	Enrollments            []UsagePoolEnrollment      `json:"enrollments"`
+	ModelWindows           []domain.ModelWindow       `json:"model_windows"`
+	Windows                []UsageWindowReading       `json:"windows"`
+	RecordedExhaustedMarks []domain.ExhaustedMark     `json:"recorded_exhausted_marks"`
 }
 
-// UsagePoolEnrollment is one enrollment whose identity meters the pool, with
-// the availability answer the record holds for it, if any.
 type UsagePoolEnrollment struct {
 	EnrollmentID   domain.ClientEnrollmentID `json:"enrollment_id"`
 	AuthIdentityID domain.AuthIdentityID     `json:"auth_identity_id"`
@@ -62,14 +42,11 @@ type UsagePoolEnrollment struct {
 	Availability   *UsageAvailability        `json:"availability"`
 }
 
-// UsageAvailability is an enrollment's recorded availability answer.
 type UsageAvailability struct {
 	Answer     domain.AvailabilityAnswer `json:"answer"`
 	ObservedAt time.Time                 `json:"observed_at"`
 }
 
-// UsageWindowReading is domain.WindowReading on the wire: the length in whole
-// seconds, and the instant the daemon counts the reading stale.
 type UsageWindowReading struct {
 	Window        string                    `json:"window"`
 	EnrollmentID  domain.ClientEnrollmentID `json:"enrollment_id"`
@@ -81,25 +58,15 @@ type UsageWindowReading struct {
 	ResetsAt      *time.Time                `json:"resets_at"`
 	LengthSeconds *int64                    `json:"length_seconds"`
 	ObservedAt    time.Time                 `json:"observed_at"`
-	// StaleAt is the earlier of ResetsAt and ObservedAt plus the refresh age,
-	// nil when neither is known. A client compares it with its own clock; the
-	// daemon projects an instant because a staleness flag would go stale in a
-	// client's cache with no write to refresh it.
-	StaleAt *time.Time `json:"stale_at"`
+	StaleAt       *time.Time                `json:"stale_at"`
 }
 
-// RoutingPolicySnapshot is the current routing policy revision with sync
-// metadata, matching api/openapi.yaml. The policy row stores no revision of
-// its own, so AsOfRevision is the snapshot's; EntityVersion is the policy
-// revision, which every change advances.
 type RoutingPolicySnapshot struct {
 	AsOfRevision  int64             `json:"as_of_revision"`
 	EntityVersion int64             `json:"entity_version"`
 	Policy        RoutingPolicyWire `json:"policy"`
 }
 
-// RoutingPolicyWire is a routing policy revision as the client wire carries
-// it, matching api/openapi.yaml's RoutingPolicy (renderRoutingPolicy).
 type RoutingPolicyWire struct {
 	Revision          int                        `json:"revision"`
 	Roles             []RoutingPolicyRoleWire    `json:"roles"`
@@ -110,20 +77,12 @@ type RoutingPolicyWire struct {
 	DrainFirstAccount *domain.UsagePoolID        `json:"drain_first_account"`
 }
 
-// RoutingPolicyRoleWire is one role's order as the client wire carries it:
-// exactly one of Enrollments and Agents is non-nil, in the form the revision
-// was stored in. The stored role omits the empty form; the wire carries both
-// keys, the empty one null.
 type RoutingPolicyRoleWire struct {
 	Role        domain.RoleName             `json:"role"`
 	Enrollments []domain.ClientEnrollmentID `json:"enrollments"`
 	Agents      []string                    `json:"agents"`
 }
 
-// renderRoutingPolicy projects a revision for the client wire. A revision
-// stored since #2736 renders its enrollments and one stored before it the
-// agent names it recorded; neither is translated into the other, so the
-// rendering reads no agent tree.
 func renderRoutingPolicy(policy domain.RoutingPolicy) RoutingPolicyWire {
 	roles := make([]RoutingPolicyRoleWire, 0, len(policy.Roles))
 	for _, role := range policy.Roles {
@@ -141,7 +100,6 @@ func renderRoutingPolicy(policy domain.RoutingPolicy) RoutingPolicyWire {
 	}
 }
 
-// usagePoolSnapshots projects every pool, in pool id order.
 func usagePoolSnapshots(
 	ctx context.Context, tx *store.ReadTx, state store.ServerState, refreshAge time.Duration,
 ) ([]UsagePoolSnapshot, error) {
@@ -183,21 +141,13 @@ func usagePoolSnapshots(
 	return out, nil
 }
 
-// usagePoolInput is what the store holds for one pool.
 type usagePoolInput struct {
-	pool domain.UsagePool
-	// record is nil before the pool's first record write.
-	record *store.Snapshotted[domain.PoolUsageObservation]
-	// defaultCollector is read only for a pool with no record; nil when the
-	// pool has no enrollment.
+	pool             domain.UsagePool
+	record           *store.Snapshotted[domain.PoolUsageObservation]
 	defaultCollector *domain.ClientEnrollmentID
-	// enrollments is every enrollment on the pool, in id order.
-	enrollments []domain.ClientEnrollment
+	enrollments      []domain.ClientEnrollment
 }
 
-// projectUsagePool projects one pool from its record alone, so two reads at
-// one revision agree; revision is the snapshot's, carried by a pool with no
-// record.
 func projectUsagePool(in usagePoolInput, revision int64, refreshAge time.Duration) UsagePoolSnapshot {
 	snapshot := UsagePoolSnapshot{
 		AsOfRevision: revision,
@@ -236,8 +186,6 @@ func projectUsagePool(in usagePoolInput, revision int64, refreshAge time.Duratio
 	return snapshot
 }
 
-// poolEnrollments groups every enrollment by the pool its identity meters,
-// each group in enrollment id order.
 func poolEnrollments(
 	ctx context.Context, tx *store.ReadTx,
 ) (map[domain.UsagePoolID][]domain.ClientEnrollment, error) {
@@ -280,8 +228,6 @@ func usageWindowReading(reading domain.WindowReading, refreshAge time.Duration) 
 	return wire
 }
 
-// currentRoutingPolicySnapshot projects the current routing policy revision,
-// nil when none was ever set.
 func currentRoutingPolicySnapshot(
 	ctx context.Context, tx *store.ReadTx, state store.ServerState,
 ) (*RoutingPolicySnapshot, error) {

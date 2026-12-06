@@ -7,10 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// taskHistoryEvents summarizes already authenticated records. It never derives
-// an event from a current status, and does not create a second persistence log.
-// The lines arrive ordered by role and then version, as the store reads them;
-// each shows in its own encoding (choiceEncoding), so no tree is read.
 func taskHistoryEvents(
 	task domain.Task, lines []domain.TaskLine, triage *domain.TaskTriage,
 	inputs []taskTimelineInput, sections []TaskTimelineSection,
@@ -22,8 +18,6 @@ func taskHistoryEvents(
 			Source: line.Source, Provenance: line.Provenance,
 		}
 		detail.Agent, detail.Selection = choiceEncoding(line.Choice())
-		// The store checked each chain, so a later version's predecessor is
-		// the line just before it. A cleared predecessor names neither.
 		if line.Version > 1 {
 			detail.SupersededAgent, detail.SupersededSelection = choiceEncoding(lines[i-1].Choice())
 		}
@@ -75,15 +69,10 @@ func taskHistoryEvents(
 			switch milestone.Kind {
 			case domain.MilestoneRunSubmitted, domain.MilestoneInvocationStarted, domain.MilestoneTerminalRecorded,
 				domain.MilestonePublicationReady, domain.MilestonePublicationBlocked,
-				// The export marks the writer finishing with its import
-				// passed; the verification kinds show the run verifying.
 				domain.MilestoneExecutionExportRecorded, domain.MilestoneVerificationStarted,
 				domain.MilestoneVerificationPassed, domain.MilestoneVerificationFailed:
 				events = append(events, domain.TaskEvent{Kind: domain.TaskEventRunMilestone, RecordedAt: milestone.RecordedAt, RunID: &input.run.ID, Milestone: &milestone})
 			case domain.MilestoneInvocationAdmitted, domain.MilestoneExecutionOutcomeRecorded, domain.MilestoneWorkUnitCompleted:
-				// The exact execution authority remains in run detail. A failed
-				// attempt's outcome already shows as its terminal_recorded, and
-				// task and PR completion have their own summary events.
 			}
 		}
 		if review := input.facts.review; review != nil {
@@ -104,8 +93,6 @@ func taskHistoryEvents(
 			}
 		}
 		for _, item := range input.readiness {
-			// Legacy records can lack a timestamp or detailed verification.
-			// Neither publication nor a later read supplies the missing fact.
 			if item.CreatedAt == nil || item.ReadinessDetail == nil || item.Readiness == nil {
 				continue
 			}
@@ -114,8 +101,6 @@ func taskHistoryEvents(
 				Verification: &domain.TaskEventVerification{ItemID: item.ID, Class: item.Readiness.Class, HeadSHA: item.ReadinessDetail.CandidateHead, BaseSHA: item.ReadinessDetail.Base.BaseSHA},
 			})
 		}
-		// The withdrawn card's conclusion is the instant the re-entry was
-		// recorded: the same transaction sealed the cycle's authority.
 		for _, reentry := range input.externalReentries {
 			events = append(events, domain.TaskEvent{
 				Kind: domain.TaskEventExternalReviewReentered, RecordedAt: reentry.predecessor.Conclusion.ConcludedAt,
@@ -131,11 +116,6 @@ func taskHistoryEvents(
 	if err := orderTaskEvents(events); err != nil {
 		return nil, err
 	}
-	// Equal timestamps do not establish causality. Break ties by stable source
-	// identifiers so store enumeration order cannot reorder the display. The
-	// router sets every line in one instant, so tied lines first fall back to
-	// workflow role order (newest first, so the specifier reads oldest); a
-	// line ID carries no meaning to the reader.
 	slices.SortStableFunc(events, func(a, b domain.TaskEvent) int {
 		return cmp.Or(b.RecordedAt.Compare(a.RecordedAt), cmp.Compare(a.Kind, b.Kind),
 			compareTiedLines(b, a), cmp.Compare(historyEventSource(a), historyEventSource(b)))
@@ -143,8 +123,6 @@ func taskHistoryEvents(
 	return events, nil
 }
 
-// compareTiedLines orders two line events by role position in
-// domain.AllRoleNames, then by version. Any other pair compares equal.
 func compareTiedLines(a, b domain.TaskEvent) int {
 	if a.Line == nil || b.Line == nil {
 		return 0

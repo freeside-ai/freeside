@@ -16,35 +16,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// BlobStore is the digest-addressed attachment store (plan §5.14: "text in
-// SQLite; attachments in the artifact store by digest"). Content is immutable
-// per digest: a re-PUT of a stored digest converges on the existing bytes
-// (sync test 10), and a mismatch between path digest and body is rejected.
-// Bytes are opaque to the daemon (§5.15 rule 3); rendering happens in
-// clients.
-//
-// Durability contract (§5.14 agent completion: "finalize and fsync blobs"
-// before the SQLite transaction): Put streams to a temp file, fsyncs it,
-// renames it into place, and fsyncs the directory, so a blob whose Put
-// returned is durable before any row referencing it commits. A crash
-// mid-upload leaves only a temp file; a completed upload whose referencing
-// transaction never commits leaves a harmless orphan blob.
 type BlobStore struct {
 	dir string
 }
 
-// ErrDigestMismatch is returned when an uploaded body does not hash to the
-// digest naming it.
 var ErrDigestMismatch = errors.New("attachment body does not hash to the path digest")
 
-// ErrInvalidDigest is returned for a digest outside the strict form the store
-// accepts as a filename.
 var ErrInvalidDigest = errors.New("attachment digest is not sha256:<64 lowercase hex>")
 
-// ErrBlobNotFound is returned when no stored content carries the digest.
 var ErrBlobNotFound = errors.New("no attachment stored under the digest")
 
-// NewBlobStore opens (creating if needed) the attachment directory.
 func NewBlobStore(dir string) (*BlobStore, error) {
 	if err := makeBlobStoreDirectory(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("blob store %q: %w", dir, err)
@@ -52,8 +33,6 @@ func NewBlobStore(dir string) (*BlobStore, error) {
 	return &BlobStore{dir: dir}, nil
 }
 
-// makeBlobStoreDirectory re-syncs the deepest existing boundary before
-// creating and parent-syncing each missing component.
 func makeBlobStoreDirectory(path string, mode fs.FileMode) error {
 	return makeBlobStoreDirectoryWithSync(path, mode, atomicfile.SyncDir)
 }
@@ -105,12 +84,6 @@ func makeBlobStoreDirectoryWithSync(
 	return nil
 }
 
-// blobPath validates the digest and derives the content path. The digest
-// becomes a filename, so the accepted form is deliberately stricter than
-// domain.Digest's non-empty rule: exactly "sha256:" plus 64 lowercase hex
-// characters, no case folding, nothing else. Anything outside that form is
-// rejected before touching the filesystem, so path construction never sees
-// attacker-shaped input (separators, traversal, alternate encodings).
 func (b *BlobStore) blobPath(digest domain.Digest) (string, error) {
 	raw, ok := contentaddr.Parse(string(digest))
 	if !ok {
@@ -119,18 +92,10 @@ func (b *BlobStore) blobPath(digest domain.Digest) (string, error) {
 	return filepath.Join(b.dir, "sha256-"+raw), nil
 }
 
-// Put stores the reader's bytes under digest, verifying the content hashes to
-// it. It reports whether new content was stored: false means the digest was
-// already present and the upload converged on the existing immutable bytes
-// (the retried-upload half of sync test 10).
 func (b *BlobStore) Put(digest domain.Digest, r io.Reader) (created bool, err error) {
 	return b.put(digest, r, nil)
 }
 
-// PutStageInput stores daemon-created canonical stage-input bytes through the
-// same durable content-addressed boundary as attachments. A canceled caller
-// never receives success; a blob completed concurrently with cancellation is
-// a harmless immutable orphan until an admission references it.
 func (s *Service) PutStageInput(
 	ctx context.Context, digest domain.Digest, body []byte,
 ) error {
@@ -146,10 +111,6 @@ func (s *Service) PutStageInput(
 	return ctx.Err()
 }
 
-// DescribeAttachment returns a stored attachment blob's size and leading
-// bytes (BlobStore.Describe), so admission can name, sniff, and budget a
-// discussion attachment without reading it. It does not verify the content:
-// the materializer and Ward each hash every byte before a writer sees it.
 func (s *Service) DescribeAttachment(
 	ctx context.Context, digest domain.Digest,
 ) (size int64, head []byte, err error) {
@@ -186,9 +147,6 @@ func (b *BlobStore) put(
 		return false, fmt.Errorf("attachment %q: body hashes to %q: %w", digest, got, ErrDigestMismatch)
 	}
 
-	// Convergence check after hashing: the body must prove it names the
-	// stored content before the request is called converged, or a mismatched
-	// re-PUT of an existing digest would return success.
 	if _, err := os.Stat(path); err == nil {
 		if err := b.syncDirectory(syncDir); err != nil {
 			return false, fmt.Errorf("attachment %q: %w", digest, err)
@@ -198,8 +156,6 @@ func (b *BlobStore) put(
 		return false, fmt.Errorf("attachment %q: %w", digest, err)
 	}
 
-	// The shared commit preserves the §5.14 finalize order, so a visible blob
-	// is a durable blob.
 	var commitErr error
 	if syncDir == nil {
 		commitErr = tmp.Commit(path)
@@ -219,14 +175,10 @@ func (b *BlobStore) syncDirectory(syncDir func(string) error) error {
 	return atomicfile.SyncDir(b.dir)
 }
 
-// Open returns a reader over the stored bytes; the caller closes it.
 func (b *BlobStore) Open(digest domain.Digest) (io.ReadCloser, error) {
 	return b.OpenContext(context.Background(), digest)
 }
 
-// OpenContext returns a reader over the stored bytes unless lookup was
-// canceled. The post-open check closes a file obtained concurrently with
-// cancellation rather than handing it to a caller whose operation has ended.
 func (b *BlobStore) OpenContext(
 	ctx context.Context, digest domain.Digest,
 ) (io.ReadCloser, error) {
@@ -250,7 +202,6 @@ func (b *BlobStore) OpenContext(
 	return f, nil
 }
 
-// Has reports whether content is stored under the digest.
 func (b *BlobStore) Has(digest domain.Digest) (bool, error) {
 	path, err := b.blobPath(digest)
 	if err != nil {
@@ -265,11 +216,6 @@ func (b *BlobStore) Has(digest domain.Digest) (bool, error) {
 	return true, nil
 }
 
-// Describe returns a stored blob's byte size and up to
-// domain.SniffTaskAttachmentHeadBytes of its leading bytes, without reading
-// the rest, so a caller can size and sniff a digest. ErrBlobNotFound when
-// nothing is stored under it. Content is immutable per digest and the store
-// never deletes, so the answer holds for as long as the caller acts on it.
 func (b *BlobStore) Describe(digest domain.Digest) (size int64, head []byte, err error) {
 	path, err := b.blobPath(digest)
 	if err != nil {
@@ -283,7 +229,6 @@ func (b *BlobStore) Describe(digest domain.Digest) (size int64, head []byte, err
 		return 0, nil, fmt.Errorf("attachment %q: %w", digest, err)
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
-	// The size is the opened file's own, not a second lookup by path.
 	info, err := f.Stat()
 	if err != nil {
 		return 0, nil, fmt.Errorf("attachment %q: %w", digest, err)
@@ -295,9 +240,6 @@ func (b *BlobStore) Describe(digest domain.Digest) (size int64, head []byte, err
 	return info.Size(), head, nil
 }
 
-// Verify reports whether the stored bytes exist and hash to digest. Backup
-// closure uses this stronger check: a digest-named path is not evidence that
-// the bytes survived intact.
 func (b *BlobStore) Verify(digest domain.Digest) (bool, error) {
 	body, err := b.Open(digest)
 	if errors.Is(err, ErrBlobNotFound) {
@@ -317,8 +259,6 @@ func (b *BlobStore) Verify(digest domain.Digest) (bool, error) {
 	return got == string(digest), nil
 }
 
-// hasAttachment is the service-side gate: with no blob store composed,
-// attachment references fail closed rather than passing unverified.
 func (s *Service) hasAttachment(digest domain.Digest) (bool, error) {
 	if s.blobs == nil {
 		return false, ErrAttachmentsUnavailable

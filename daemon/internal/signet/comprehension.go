@@ -9,24 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// RecordComprehensionEvent ingests one typed decision-path event (plan §8). It
-// follows the delivery-receipt discipline: it records the fact on the internal
-// (non-synchronized) path, so recording never advances the sync revision, and
-// it has no version precondition. It gates the active device and requires the
-// item to exist. For the action-bearing kinds it additionally requires the
-// referenced command to exist, belong to this device and item, and carry the
-// same action surface digest in its stamped evidence. A replay of the client's
-// (device, event) idempotency key returns the recorded row unchanged.
-//
-// The one exception is the first card_opened for an (item, decision-surface
-// digest): it also records an AttentionItemView stamped with the event's
-// received_at, and that write commits on the synchronized path, one revision
-// bump, so every device's inbox learns the item was viewed (issue #2930). The
-// event and the view commit together. A repeat open of a surface already
-// viewed, and every other kind, stays on the internal path. Two devices
-// opening the same new surface at once can both take the synchronized path;
-// the view is insert-only, so the earlier commit's time stands and the cost is
-// one extra revision.
 func (s *Service) RecordComprehensionEvent(
 	ctx context.Context, in domain.ComprehensionEventInput,
 ) (domain.ComprehensionEvent, error) {
@@ -64,10 +46,6 @@ func (s *Service) RecordComprehensionEvent(
 	return out, nil
 }
 
-// isFirstSurfaceView reports whether in is a card_opened for a decision
-// surface no device has opened yet. It reads outside the recording
-// transaction, so the answer can be stale by the time that commits; the
-// insert-only view absorbs the race (RecordComprehensionEvent).
 func (s *Service) isFirstSurfaceView(ctx context.Context, in domain.ComprehensionEventInput) (bool, error) {
 	if in.Kind != domain.ComprehensionCardOpened {
 		return false, nil
@@ -80,8 +58,6 @@ func (s *Service) isFirstSurfaceView(ctx context.Context, in domain.Comprehensio
 			first = true
 			return nil
 		case err != nil:
-			// A malformed view row reads as viewed: the event still records on
-			// the internal path, and the item serves nil (withSurfaceView).
 			s.logger.Warn("treat unreadable attention item view as present",
 				"item_id", in.ItemID, "error", err)
 			return nil
@@ -92,8 +68,6 @@ func (s *Service) isFirstSurfaceView(ctx context.Context, in domain.Comprehensio
 	return first, err
 }
 
-// recordComprehensionEvent validates and records one event in tx, the shared
-// body of both recording paths.
 func (s *Service) recordComprehensionEvent(
 	ctx context.Context, tx *store.InternalTx, in domain.ComprehensionEventInput,
 ) (domain.ComprehensionEvent, error) {

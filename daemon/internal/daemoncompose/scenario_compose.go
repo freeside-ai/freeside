@@ -31,24 +31,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// ScenarioComposition is the production engine composed over the scenario's
-// fakes: what run starts as daemon components and what it closes.
 type ScenarioComposition struct {
-	Workflow  *engine.Engine
-	Scheduler *scheduler.Scheduler
-	forge     *http.Server
-	Listener  net.Listener
-	// Agents is the lineup the scenario admits through, which the operator
-	// hooks re-derive alternate-agent choices against, and Catalog its
-	// projection for clients.
-	Agents  *engine.AgentSelection
-	Catalog signet.AgentCatalog
-	// baseInputs fetches bases for image selection, only under
-	// Scenario.Outbound.
+	Workflow   *engine.Engine
+	Scheduler  *scheduler.Scheduler
+	forge      *http.Server
+	Listener   net.Listener
+	Agents     *engine.AgentSelection
+	Catalog    signet.AgentCatalog
 	baseInputs *baseInputsMemo
 }
 
-// Close ends the base fetches and waits for them.
 func (c *ScenarioComposition) Close(ctx context.Context) error {
 	if c.baseInputs == nil {
 		return nil
@@ -56,24 +48,12 @@ func (c *ScenarioComposition) Close(ctx context.Context) error {
 	return c.baseInputs.Close(ctx)
 }
 
-// The prompt packages a scenario run's stage inputs name. The materializer
-// requires their bytes in the artifact store; no agent reads them.
 var (
 	scenarioPromptPackage              = []byte("Scenario implementer prompt package.\n")
 	scenarioSpecificationPromptPackage = []byte("Scenario specifier prompt package.\n")
 	scenarioRemediationPromptPackage   = []byte("<!-- freeside:render-prior-artifacts=v1 -->\nScenario remediator prompt package.\n")
 )
 
-// ScenarioParts are what run hands ComposeScenario. AdmissionFloor through
-// AgentExpiryMargin are values the scenario does not compute for itself:
-// all but Imports have their helpers in package main, and Imports is an
-// internal/admissionauth Authority that run still builds. Run builds each
-// but AgentExpiryMargin exactly as the scenario built it in package main,
-// and passes the Claude composition's margin. The admission floor,
-// validators, watches, and expiry margin come from what the Claude
-// composition uses; the import authority and export recorder are the types
-// it uses, built bare, without the Claude composition's path, author, or
-// usage configuration.
 type ScenarioParts struct {
 	Store     *store.Store
 	Attention *signet.Service
@@ -83,39 +63,17 @@ type ScenarioParts struct {
 	DBPath    string
 	Logger    *slog.Logger
 	Scenario  *Scenario
-	// Running is the daemon's count of in-process work; nil counts nothing.
-	Running *engine.RunningWork
+	Running   *engine.RunningWork
 
-	// AdmissionFloor is the unattended admission floor.
-	AdmissionFloor []exec.Capability
-	// ImplementationDeliveryValidation and SpecificationDeliveryValidation
-	// check that a stage's prompt inputs are deliverable, over one
-	// production materializer.
+	AdmissionFloor                   []exec.Capability
 	ImplementationDeliveryValidation func(context.Context, exec.StartSpec) error
 	SpecificationDeliveryValidation  func(context.Context, exec.StartSpec) error
-	// Imports and Exports are the store's import authority and export
-	// recorder, which the scripted delivery uses the way the ward pipeline
-	// does.
-	Imports ScenarioImportAuthority
-	Exports ScenarioExportLookup
-	// PublicationWatches are the publication deadline registrations every
-	// production scheduler runs.
-	PublicationWatches map[domain.ScheduleKind]scheduler.Registration
-	// AgentExpiryMargin is how far past an attempt's deadline an expiring
-	// credential must last, which the scenario lineup admits with.
-	AgentExpiryMargin time.Duration
+	Imports                          ScenarioImportAuthority
+	Exports                          ScenarioExportLookup
+	PublicationWatches               map[domain.ScheduleKind]scheduler.Registration
+	AgentExpiryMargin                time.Duration
 }
 
-// ComposeScenario seeds the scenario's world and composes the production
-// engine over it through the builder the Claude branch uses
-// (ProductionEngine), with the scripted stage driver and review source, an
-// in-process forge per project on 127.0.0.1:0, and process-level verification. Each part
-// it leaves out is an explicit zero value with its reason. It runs
-// unattended because production publication holds every other mode's work
-// before publishing.
-//
-// run refuses a non-ephemeral environment before calling it: the fake
-// backend's conformance record claims a containment no process here has.
 func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioComposition, err error) {
 	st, blobs := parts.Store, parts.Blobs
 	now := func() time.Time { return time.Now().UTC() }
@@ -173,8 +131,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 				}
 			},
 		})
-		// The transport runs git inside HeadsDir, so it must exist; a restart
-		// reinitializes the bare repository there in place.
 		headsDir := filepath.Join(project.Dir, "heads")
 		if err := os.MkdirAll(headsDir, 0o750); err != nil {
 			return nil, err
@@ -240,7 +196,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		baseInputs     *baseInputsMemo
 		startAuthority func(context.Context, domain.InvocationID, exec.StartSpec) error
 	)
-	// Each repository's runs are admitted on the one image seeded for it.
 	selectImage := world.image
 	if sc.Outbound != nil {
 		baseInputs = newBaseInputsMemo(world.fetchBaseInputs(transports), cmp.Or(parts.Logger, slog.New(slog.DiscardHandler)))
@@ -271,9 +226,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 				Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile,
 				HostPath: vendorInstructions,
 			},
-			// Every stage admits through the lineup, as the Claude
-			// composition's do, so a park or a failure card can offer
-			// another agent.
 			AuthIdentityID: nil,
 			Agents:         &agents,
 		},
@@ -303,9 +255,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 				var joined error
 				for _, stage := range run.Stages {
 					for _, attempt := range stage.Attempts {
-						// A fake invocation runs no process, so one the driver
-						// no longer knows (never started, or lost to a
-						// restart) has nothing left to stop.
 						err := fakeStages.Cancel(stopCtx, attempt.InvocationID)
 						if err != nil && !errors.Is(err, exec.ErrUnknownInvocation) {
 							joined = errors.Join(joined, err)
@@ -323,34 +272,23 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			WorkDir:          filepath.Join(world.Dir, "publication"),
 			VerifyScratchDir: filepath.Join(world.Dir, "verify-scratch"),
 			Transport:        transports, Publisher: publisher, Artifacts: blobs,
-			// Another project's recipe is approved only by its own authority.
-			ApprovedRecipes:                map[domain.Digest]bool{verify.RecipeDigest(ScenarioRecipe): true},
-			RemediationPromptPackageDigest: digests["remediation"],
-			ReviewSource:                   reviews,
-			ReviewAdmission:                fake.AdmitReview,
-			ReviewRecovery:                 func(context.Context) error { return nil },
-			ReviewConfigurationDigest:      fake.DefaultReviewConfigurationDigest,
-			// No shadow review source is composed, so the engine requires
-			// none of the other shadow fields.
+			ApprovedRecipes:                 map[domain.Digest]bool{verify.RecipeDigest(ScenarioRecipe): true},
+			RemediationPromptPackageDigest:  digests["remediation"],
+			ReviewSource:                    reviews,
+			ReviewAdmission:                 fake.AdmitReview,
+			ReviewRecovery:                  func(context.Context) error { return nil },
+			ReviewConfigurationDigest:       fake.DefaultReviewConfigurationDigest,
 			ShadowReviewSource:              nil,
 			ShadowReviewConfigurationDigest: "",
 			ShadowReviewDefaultRate:         0,
 			ShadowReviewFailure:             nil,
-			// The fake review source reads no operator-host instructions;
-			// the zero value records the source as absent.
-			ReviewHostInstructions: engine.ReviewHostInstructions{},
-			// The scenario runs unattended (see the doc comment), so the
-			// publication queue advances.
-			HoldOnly: false,
-			// The image is fixed at seeding, so a dependency-changing
-			// candidate is refused as rebuild_not_configured.
-			RebuildProjectImage: nil,
-			// No image upkeep is composed, so nothing is pending.
-			ImageUpkeepPending: nil,
-			// No build cache is composed, so every verification runs cold.
-			BuildCaches:    nil,
-			Now:            now,
-			TransitionHook: sc.PublicationTransitionHook,
+			ReviewHostInstructions:          engine.ReviewHostInstructions{},
+			HoldOnly:                        false,
+			RebuildProjectImage:             nil,
+			ImageUpkeepPending:              nil,
+			BuildCaches:                     nil,
+			Now:                             now,
+			TransitionHook:                  sc.PublicationTransitionHook,
 			NewRoom: func(image domain.ProjectImage, _ ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
 				recipe, err := world.recipe(image)
 				if err != nil {
@@ -362,8 +300,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 				}
 				return &scenarioRoom{ProcRoom: verify.ProcRoom{Home: home}, recipe: recipe}, nil
 			},
-			// Verification runs as a host process (verify.ProcRoom), with no
-			// container to bind to task ownership, so NewRoom serves.
 			NewBoundRoom: nil,
 		},
 		SelectImage: func(
@@ -371,20 +307,11 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		) (domain.ImageRef, error) {
 			return selectImage(base)
 		},
-		// The scripted driver checks no authority of its own, so only
-		// Scenario.Outbound installs a check.
 		StartAuthority: startAuthority,
-		// No judgment runtime is composed; every judgment site takes its
-		// fail-safe.
-		Inference: nil,
-		// The refresh converges the doctor's review-configuration health,
-		// and no doctor runs without a Claude config (newDoctorPass); the
-		// scenario's review configuration is the fake's fixed default.
-		HealthRefresh: nil,
-		Logger:        parts.Logger,
-		// The scripted stage driver runs no Claude writer turn, so there is
-		// no usage capture to sink.
-		UsageSink: nil,
+		Inference:      nil,
+		HealthRefresh:  nil,
+		Logger:         parts.Logger,
+		UsageSink:      nil,
 	}
 	workflow, err := engine.New(st, parts.Attention, driver, production.Options()...)
 	if err != nil {
@@ -402,9 +329,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 	}, nil
 }
 
-// fetchBaseInputs fetches a base the way the Claude composition does before
-// it selects an image. The scenario's images record no inputs, so it reads
-// none.
 func (w scenarioWorld) fetchBaseInputs(transport engine.PublicationTransport) observeBaseInputs {
 	return func(
 		ctx context.Context, repositoryID int64, baseSHA string, _ domain.ProjectImageInputLayout,
@@ -423,9 +347,6 @@ func (w scenarioWorld) fetchBaseInputs(transport engine.PublicationTransport) ob
 	}
 }
 
-// scenarioStartAuthority stands in for the Claude stage driver's
-// start-authority check: one GitHub read of the invocation's repository. It
-// grants nothing. A read that fails holds the invocation.
 func scenarioStartAuthority(
 	st *store.Store, world scenarioWorld, github *http.Client, forgeURL string,
 ) func(context.Context, domain.InvocationID, exec.StartSpec) error {
@@ -460,8 +381,6 @@ func scenarioStartAuthority(
 	}
 }
 
-// scenarioResearch sends each project's research request through
-// ScenarioOutbound.
 type scenarioResearch struct {
 	outbound *ScenarioOutbound
 	projects []scenarioProjectWorld
@@ -477,18 +396,11 @@ func (r scenarioResearch) RoundTrip(request *http.Request) (*http.Response, erro
 	return nil, fmt.Errorf("no scenario project asks for research %s", request.URL)
 }
 
-// The scenario lineup's writer models. They name no real model: the
-// scripted stage driver runs no agent.
 const (
 	ScenarioWriterModel    = "claude-scenario"
 	scenarioSpecifierModel = "claude-scenario-specifier"
 )
 
-// scenarioAgentSelection is the baseline lineup on the scenario identity's
-// enrollment, with a second subscription's enrollment when the scenario
-// seeds one, for the prompt packages the scenario stores. digests is keyed
-// by stage: specification, implementation, and remediation. expiryMargin is
-// the Claude composition's, which run passes in ScenarioParts.
 func scenarioAgentSelection(
 	sc Scenario, digests map[string]domain.Digest, expiryMargin time.Duration,
 ) (engine.AgentSelection, error) {
@@ -496,8 +408,6 @@ func scenarioAgentSelection(
 	input := agentbaseline.TreeInput{
 		ClaudeEnrollment: subscriptions[0].Enrollment,
 		Writers: map[domain.RoleName]agentbaseline.Selection{
-			// The specifier asks its own model, so its lineup line differs
-			// from the implementer's.
 			domain.RoleSpecifier:   {Model: scenarioSpecifierModel, Effort: domain.EffortHigh},
 			domain.RoleImplementer: {Model: ScenarioWriterModel, Effort: domain.EffortHigh},
 			domain.RoleRemediator:  {Model: ScenarioWriterModel, Effort: domain.EffortHigh},
@@ -516,8 +426,6 @@ func scenarioAgentSelection(
 	if err != nil {
 		return engine.AgentSelection{}, fmt.Errorf("scenario agent tree: %w", err)
 	}
-	// The round trip through the tree's files gives the revision the
-	// Claude composition reads from a committed tree.
 	files, err := agenttree.Render(tree)
 	if err != nil {
 		return engine.AgentSelection{}, fmt.Errorf("render scenario agent tree: %w", err)
@@ -532,15 +440,11 @@ func scenarioAgentSelection(
 	return engine.AgentSelection{
 		Tree: tree, LineupRevision: revision, Launch: agentbaseline.RoleLaunch,
 		EffectiveEgress: []string{"api.anthropic.com:443"},
-		// The scenario policy's budgets.stage_active_time.
-		AttemptBudget: time.Hour, ExpiryMargin: expiryMargin,
-		// Seeding records every writer subscription before the engine
-		// starts, so nothing holds admission.
+		AttemptBudget:   time.Hour, ExpiryMargin: expiryMargin,
 		Gate: nil,
 	}, nil
 }
 
-// ServeForge serves the in-process forge until ctx ends.
 func (c *ScenarioComposition) ServeForge(ctx context.Context, logger *slog.Logger) error {
 	served := make(chan error, 1)
 	go func() { served <- c.forge.Serve(c.Listener) }()

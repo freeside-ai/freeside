@@ -13,24 +13,15 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The forge's review states whose body is not a finding. An approval is not
-// one by issue #524's decision 1. A dismissed review is one a maintainer
-// withdrew, and the forge no longer says whether it approved: counted, an
-// approval would become a finding the moment someone dismissed it.
 const (
 	externalReviewApprovedState  = "APPROVED"
 	externalReviewDismissedState = "DISMISSED"
 )
 
-// appBotIdentitySource resolves the App bot a repository's replies post as.
 type appBotIdentitySource interface {
 	Resolve(ctx context.Context, repo string) (publish.AppBotIdentity, error)
 }
 
-// conversationBotUserID resolves the App bot's account ID when the activity
-// holds a conversation comment to tell apart from the bot's replies. It
-// returns 0 when there is none or no identity source is wired, which keeps
-// every conversation comment out of the findings (buildExternalFindings).
 func (r ActiveResourceReconciler) conversationBotUserID(
 	ctx context.Context, repo string, obs publish.PullReviewObservation,
 ) (int64, error) {
@@ -47,40 +38,6 @@ func (r ActiveResourceReconciler) conversationBotUserID(
 	return identity.BotUserID, nil
 }
 
-// buildExternalFindings normalizes one raw observation of a published pull
-// request's review activity into external findings (plan §5.19, §7; issue
-// #524): one for each submitted review that has a body and is neither an
-// approval nor dismissed, one for each inline comment with a body, and one
-// for each conversation comment with a body that the App bot did not post
-// (#3127). The caller must have fetched obs for binding's own pull request: a
-// finding names no repository or pull request, so the run is its only tie to
-// one.
-//
-// botUserID is the App bot's forge account ID. The bot's conversation
-// comments are its own disposition replies, never review. With no known bot
-// (botUserID <= 0) no conversation comment becomes a finding, so a reply can
-// never be read back as one.
-//
-// Every identity's activity becomes a finding. Nothing here consults the
-// allowlist, and a stored finding grants nothing: admission is decided at the
-// trigger, against the trust profile active at that moment.
-//
-// The forge's fields are bound as returned, never repaired. The reviewer is
-// the account ID and the login exactly as the forge sent them for that
-// comment, because the allowlist matches both. The head is the commit the
-// reviewer commented on: a review's own commit, and a comment's original
-// commit and range, which the forge keeps when it re-anchors the comment to a
-// newer head. Bound to the moving commit, an old comment would become a new
-// finding on every later head. A conversation comment has no commit, so it
-// binds to conversationHead, the head this pass observed: the ready item's
-// own head while it is bound, and the head a hand-back adopts after
-// readiness ended (issue #3160). commitExternalFindings keeps it from
-// becoming a new finding under a later head. The timestamp is the
-// forge's, so a later pass over the same activity rebuilds the same bytes.
-//
-// Activity that cannot be a valid finding is reported in skipped and stored
-// nowhere: text is never truncated to fit, since the finding's digest names
-// the reviewer's exact words.
 func buildExternalFindings(
 	obs publish.PullReviewObservation, binding domain.ReadyItemPRBinding, conversationHead string, botUserID int64,
 ) (findings []domain.Finding, skipped []error) {
@@ -96,9 +53,6 @@ func buildExternalFindings(
 				what, id, binding.Repo, binding.PRNumber, err))
 			return false
 		}
-		// One reviewer repeating identical text in one thread on one head has
-		// one ID. The first by forge time is the finding; a repeat says
-		// nothing new.
 		if seen[finding.ID] {
 			return true
 		}
@@ -119,9 +73,6 @@ func buildExternalFindings(
 		if c.InReplyToID != 0 {
 			root = c.InReplyToID
 		}
-		// A range that starts on the other side of the diff carries a start
-		// line from the other file version, which can be past the end line.
-		// The finding then names the comment's own line alone.
 		startLine := c.OriginalStartLine
 		if startLine > c.OriginalLine {
 			startLine = 0
@@ -135,8 +86,6 @@ func buildExternalFindings(
 			commentedReviews[c.ReviewID] = true
 		}
 	}
-	// A review's body summarizes its usable inline findings. If none could
-	// be stored, retain the body so the reviewer's only usable text survives.
 	reviews := slices.Clone(obs.Reviews)
 	slices.SortFunc(reviews, func(a, b publish.PullReview) int {
 		return cmp.Or(a.SubmittedAt.Compare(b.SubmittedAt), cmp.Compare(a.ID, b.ID))
@@ -172,21 +121,6 @@ func buildExternalFindings(
 	return findings, skipped
 }
 
-// commitExternalFindings stores the pass's external findings in their own
-// transaction, so a failure here never blocks the pull and issue facts. Only
-// findings with no stored row are written. That makes a later pass over the
-// same activity a no-op without advancing the client-visible revision, and it
-// is also how a repeat converges: a stored row with the same ID and other
-// bytes is the reviewer's identical text in the same thread on the same head,
-// seen earlier with another timestamp, and it stays as first stored (devlog
-// 2026-10-02-1249).
-//
-// A conversation comment is final at its first stored finding in the run
-// (#3127): a finding for a conversation thread the run already has is not
-// written, so neither an edit nor a read under a later head stores a second
-// finding or starts a second round. Checking it before the write suffices:
-// the reconciler's passes run one at a time and this is the only writer of
-// external findings.
 func (r ActiveResourceReconciler) commitExternalFindings(
 	ctx context.Context, observation activeResourceObservation,
 ) error {
@@ -213,8 +147,6 @@ func (r ActiveResourceReconciler) commitExternalFindings(
 		return err
 	}
 	return r.Store.Write(ctx, func(tx *store.WriteTx) error {
-		// The findings were fetched for the pull request this binding named;
-		// storing them under the run is sound only while it still does.
 		binding, err := tx.GetReadyItemPRBinding(ctx, observation.itemID)
 		if err != nil {
 			return err
@@ -231,8 +163,6 @@ func (r ActiveResourceReconciler) commitExternalFindings(
 	})
 }
 
-// storedConversationThreads returns the conversation threads the run already
-// has a finding for, each of which is final (commitExternalFindings).
 func storedConversationThreads(ctx context.Context, tx *store.ReadTx, runID domain.RunID) (map[string]bool, error) {
 	stored, err := tx.ListExternalFindings(ctx, runID)
 	if err != nil {

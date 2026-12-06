@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// submitDecision orders a task-bound card Stop with runtime launch. The
-// accepting transaction authenticates the command again; this lookup grants
-// no authority and cannot turn a rejected decision into a cancellation.
 func (s *Service) submitDecision(ctx context.Context, in ClientCommand) (CommandResult, error) {
 	if in.Payload.Action != domain.ActionStop || s.taskStopGuard == nil {
 		return s.submitDecisionTransaction(ctx, in)
@@ -38,9 +35,6 @@ func (s *Service) submitDecision(ctx context.Context, in ClientCommand) (Command
 	return result, err
 }
 
-// applySpecificationStop shares the command's accepting transaction. A
-// replay never enters this method, so a historical decision cannot stop a
-// later episode or acquire authority in a new sync epoch.
 func (s *Service) applySpecificationStop(ctx context.Context, tx *store.WriteTx, command domain.Command, item domain.AttentionItem) error {
 	if command.Action != domain.ActionStop || item.Subject.RunID == nil ||
 		(item.Type != domain.AttentionSpecApproval && item.Type != domain.AttentionExecutionFailure && item.Type != domain.AttentionAgentQuestion) {
@@ -69,8 +63,6 @@ func (s *Service) applySpecificationStop(ctx context.Context, tx *store.WriteTx,
 	if err != nil {
 		return err
 	}
-	// The original command keeps its public receipt. A distinct stable key
-	// binds the internal adapter without reusing a command ID across kinds.
 	derived := "specification-stop-" + contentaddr.Sum([]byte(command.CommandID))
 	_, _, err = tx.StopTask(ctx, domain.StopTaskRequest{
 		CommandID: derived, DeviceID: command.DeviceID, TaskID: task.ID, ProjectID: task.ProjectID,
