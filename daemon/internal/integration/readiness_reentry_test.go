@@ -1326,3 +1326,45 @@ func TestUnreadableReentryTaskDoesNotEndTheEngineLoop(t *testing.T) {
 		t.Fatalf("task quarantine item = %#v", item)
 	}
 }
+
+func TestReadinessReentryStopIsTheNextVersionOfAnEarlierHold(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	p.publishReady(t)
+	pushed := p.pushToPullRequest(t, "FOLLOWUP.md", "pushed after readiness\n")
+	if _, started := p.invalidateReady(t, domain.ReadinessInvalidation{
+		Reason: domain.ReadinessInvalidationHeadChanged, Bound: p.replay.HeadSHA, Observed: pushed,
+	}); !started {
+		t.Fatal("a head change started no re-entry")
+	}
+	p.workflow = p.newEngineWithApprovedRecipes(t, productionCrashSeams{}, true,
+		map[domain.Digest]bool{productionDigest([]byte("another recipe")): true})
+	if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 1 {
+		t.Fatalf("held result = %#v, %v", result, err)
+	}
+	var hold domain.AttentionItem
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		successor, err := tx.CurrentPublicationSuccessor(p.ctx, p.runID)
+		if err != nil {
+			return err
+		}
+		hold, err = tx.GetAttentionItem(p.ctx, successor.BlockedItemID())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+	if err := p.transport.DeleteBranch(p.forge.PullRequests()[0].HeadRef); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.reconcileLanes(); err != nil {
+		t.Fatalf("stop after the hold: %v", err)
+	}
+	stop := p.reentryStopItem(t)
+	if stop.ID != hold.ID || stop.ItemVersion <= hold.ItemVersion ||
+		!strings.Contains(stop.Reason, "does not contain the head commit") {
+		t.Fatalf("stop = %s v%d %q, want the next version of hold %s v%d",
+			stop.ID, stop.ItemVersion, stop.Reason, hold.ID, hold.ItemVersion)
+	}
+}

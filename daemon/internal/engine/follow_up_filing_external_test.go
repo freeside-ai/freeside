@@ -134,3 +134,12 @@ func TestExternalFollowUpFilingText(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthoredFollowUpFilingSectionRefusesAProcessingInstruction(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"Run the <?php echo 1 ?> probe.", "Return a Result<T> from the call."} {
+		if got := authoredFollowUpFilingSection(text, domain.MaxFollowUpFilingObjectiveBytes); got != authoredFollowUpFilingFallbackSection {
+			t.Errorf("section for %q = %q, want the fallback", text, got)
+		}
+	}
+}

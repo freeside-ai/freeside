@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"net/http"
@@ -695,4 +696,24 @@ func TestFollowUpFilingWithAcceptedIssuesWorkflowsFollowsGate(t *testing.T) {
 		state := readFollowUpFilingState(t, f, 1)
 		assertOneFilingCard(t, f, state, domain.FollowUpSourceDeferredDisposition)
 	})
+}
+
+func TestIssueWorkflowsAcceptedErrsOnlyOnACancelledContext(t *testing.T) {
+	t.Parallel()
+	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
+	target := domain.FollowUpFilingTarget{Repo: "owner/unprofiled", RepositoryID: 9}
+	cancelled, cancel := context.WithCancel(f.ctx)
+	cancel()
+	if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
+		accepted, err := issueWorkflowsAccepted(f.ctx, tx, target)
+		if accepted || err != nil {
+			t.Fatalf("no profile: accepted, err = %v, %v, want false, nil", accepted, err)
+		}
+		if _, err := issueWorkflowsAccepted(cancelled, tx, target); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled context: err = %v, want context.Canceled", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

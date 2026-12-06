@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -254,5 +257,64 @@ func TestImageUpkeepHoldRecordedAgainIsClearedWithinThePacingWindow(t *testing.T
 		if hold, found := h.hold(t); found {
 			t.Fatalf("round %d: hold = %+v after a clear in the same window, want it cleared", round, hold)
 		}
+	}
+}
+
+func TestReentryHeadCycleTakesNoBaseServingFallback(t *testing.T) {
+	t.Parallel()
+	f := newReentryImageFixture(t)
+	binding := f.binding()
+	binding.admission.Base.BaseSHA = f.base
+	task := productionPublicationTask{RunID: "reentry-run", HeadSHA: f.merge}
+	bound, err := f.lane.bindReentryImage(t.Context(), task, binding, f.repo.dir, f.merge)
+	if !errors.Is(err, domain.ErrProjectImageIncompatible) || bound.rebuilt != nil {
+		t.Fatalf("head-verifying bind = (%v, %v), want the admitted image refused with no fallback", bound.rebuilt, err)
+	}
+}
+
+func TestReentryUnreadableManifestIsServedByNoImage(t *testing.T) {
+	t.Parallel()
+	f := newReentryImageFixture(t)
+	manifest := filepath.Join(f.repo.dir, "package.json")
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("package-lock.json", manifest); err != nil {
+		t.Fatal(err)
+	}
+	linked := f.repo.commit(map[string]string{})
+	bound, found, err := f.lane.bindBaseServingImage(t.Context(), f.binding(), f.repo.dir, linked, f.merge)
+	if err != nil || found || bound.rebuilt != nil {
+		t.Fatalf("bind at an unreadable manifest = (%v, %t, %v), want nothing served and no error", bound.rebuilt, found, err)
+	}
+}
+
+func productionVerificationClaimsFirstCycle(f reentryImageFixture, base string) productionBinding {
+	binding := f.binding()
+	binding.admission.Base.BaseSHA = base
+	return binding
+}
+
+func TestFirstCycleAdmittedImageTheGateNowRefusesIsAParentKeyMismatch(t *testing.T) {
+	t.Parallel()
+	f := newReentryImageFixture(t)
+	_, refusal, err := f.lane.bindFirstCycleImage(t.Context(), productionPublicationTask{},
+		productionVerificationClaimsFirstCycle(f, f.base), importer.Result{CommitSHA: f.merge}, f.repo.dir)
+	if !errors.Is(err, domain.ErrParentKeyMismatch) || !errors.Is(err, domain.ErrProjectImageIncompatible) || refusal != nil {
+		t.Fatalf("refused admitted image = %v, %v; want a parent-key mismatch, not a hold or refusal", refusal, err)
+	}
+}
+
+func TestFirstCycleBoundRebuiltImageTheGateNowRefusesIsAParentKeyMismatch(t *testing.T) {
+	t.Parallel()
+	f := newReentryImageFixture(t)
+	binding := productionVerificationClaimsFirstCycle(f, f.admitted.CommitSHA)
+	binding.rebuilt = &f.served
+	binding.resolvedPolicy.Keys = []domain.PolicyKey{{Key: domain.RegistrySetPolicyKey, Value: `["registry.npmjs.org"]`}}
+	f.lane.preparationDigest = domain.Digest("sha256:" + strings.Repeat("6", 64))
+	_, refusal, err := f.lane.bindFirstCycleImage(t.Context(), productionPublicationTask{},
+		binding, importer.Result{CommitSHA: f.base}, f.repo.dir)
+	if !errors.Is(err, domain.ErrParentKeyMismatch) || !errors.Is(err, domain.ErrProjectImageIncompatible) || refusal != nil {
+		t.Fatalf("refused bound rebuilt image = %v, %v; want a parent-key mismatch", refusal, err)
 	}
 }

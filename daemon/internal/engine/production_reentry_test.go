@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -520,5 +521,167 @@ func TestHandoffStopsOnCausesTheTipDecides(t *testing.T) {
 		if account, stopped := handoffStopAccount(task, tip, merge, image.ImageRef, cause); stopped || account != "" {
 			t.Errorf("%v stopped the handoff with %q; want a hold or a lane error", cause, account)
 		}
+	}
+}
+
+func checkFailureReentryClaimsRecord(names ...string) domain.RequiredCheckFailure {
+	jobs := make([]domain.CheckFailureJob, 0, len(names))
+	for _, name := range names {
+		jobs = append(jobs, domain.CheckFailureJob{Name: name})
+	}
+	return domain.RequiredCheckFailure{HeadSHA: "head", Jobs: jobs}
+}
+
+func TestNamesCardJobsAcceptsOnlyTheCardsLeadingJobsInOrder(t *testing.T) {
+	t.Parallel()
+	card := []string{"build", "test", "lint"}
+	for _, accepted := range [][]string{{"build"}, {"build", "test"}, {"build", "test", "lint"}} {
+		if !namesCardJobs(checkFailureReentryClaimsRecord(accepted...), card) {
+			t.Errorf("namesCardJobs(%v) = false, want the card's leading jobs accepted", accepted)
+		}
+	}
+	for _, refused := range [][]string{nil, {"test"}, {"test", "build"}, {"build", "test", "lint", "extra"}} {
+		if namesCardJobs(checkFailureReentryClaimsRecord(refused...), card) {
+			t.Errorf("namesCardJobs(%v) = true, want it refused", refused)
+		}
+	}
+}
+
+func TestReentryCheckpointLoaderRefusesAnotherEvaluatedCommit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	successor := reentrySuccessorForTest(
+		productionReadyItemID("run-reentry"), domain.ReadinessInvalidationBaseAdvanced)
+	task := newReentryTask("project-reentry", successor)
+	binding := productionBinding{image: domain.ProjectImage{ID: "sha256:image", RecipeDigest: "sha256:recipe"}}
+	binding.admission.Base.BaseSHA = successor.Reentry.BaseSHA
+	binding.evaluatedSHA = strings.Repeat("9", 40)
+	raw, err := json.MarshalIndent(verify.Report{
+		HeadSHA: task.HeadSHA, BaseSHA: successor.Reentry.BaseSHA, EvaluatedSHA: binding.evaluatedSHA,
+		RecipeDigest: binding.image.RecipeDigest, Outcome: verify.OutcomePassed,
+	}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, '\n')
+	artifacts := []domain.Artifact{{
+		Type: domain.ArtifactKindVerificationReport, Digest: domain.Digest(contentaddr.Sum(raw)),
+		Provenance: domain.Provenance{ProducerInvocationID: task.verificationInvocationID()},
+	}}
+	evidence, err := domain.ComputeEvidenceSnapshotDigest(artifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := productionReentryCheckpoint{
+		Version: productionReentryCheckpointVersion, TaskKey: task.intentKey(),
+		BaseSHA: successor.Reentry.BaseSHA, HeadSHA: task.HeadSHA, EvaluatedSHA: strings.Repeat("8", 40),
+		ProjectImage: "sha256:image", TreeSHA: strings.Repeat("7", 40),
+		Outcome: domain.VerificationPassed, RecipeDigest: "sha256:recipe",
+		EvidenceSnapshotDigest: evidence, Artifacts: artifacts,
+	}
+	payload, err := json.Marshal(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, _, err := tx.RecordInbox(ctx, task.reentryCheckpointKey(), productionReentryCheckpointKind, payload)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := &productionPublicationWorkflow{store: st, artifacts: &findingAdjudicationArtifactStore{
+		bodies: map[domain.Digest][]byte{artifacts[0].Digest: raw},
+	}}
+	if _, found, err := w.loadReentryCheckpoint(ctx, task.reentryCheckpointKey(), task, binding); found ||
+		!errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("checkpoint of another evaluated commit = (%t, %v), want a refused contradiction", found, err)
+	}
+}
+
+func TestOriginalCheckpointLoaderRefusesAReentryKindBeforeDecoding(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	successor := reentrySuccessorForTest(
+		productionReadyItemID("run-reentry"), domain.ReadinessInvalidationBaseAdvanced)
+	task := newReentryTask("project-reentry", successor)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, _, err := tx.RecordInbox(ctx, task.verificationCheckpointKey(), productionReentryCheckpointKind, []byte(`{}`))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := &productionPublicationWorkflow{store: st}
+	_, found, err := w.loadCheckpoint(ctx, task, productionBinding{})
+	if found || !errors.Is(err, domain.ErrParentKeyMismatch) || err.Error() != domain.ErrParentKeyMismatch.Error() {
+		t.Fatalf("original loader on a re-entry row = (%t, %v), want the kind refused before decoding", found, err)
+	}
+}
+
+func TestProveReentryRebaseReviewsTheHeadWhenTheTransportHasNoProofSeam(t *testing.T) {
+	t.Parallel()
+	w := &productionPublicationWorkflow{transport: fetchBaseTransport{}}
+	task := productionPublicationTask{RunID: "run-1", Successor: &domain.PublicationSuccessor{
+		Reentry: &domain.PublicationSuccessorReentry{Reason: domain.ReadinessInvalidationHeadChanged},
+	}}
+	done, err := w.proveReentryRebase(t.Context(), task, stubPublicationCheckout{}, domain.ReadyItemPRBinding{})
+	if done || err != nil {
+		t.Fatalf("proveReentryRebase() = %t, %v; want the head reviewed as before", done, err)
+	}
+}
+
+func TestUnprovableLeavesOnlyTransportAndMissingHeadFailuresUnproven(t *testing.T) {
+	t.Parallel()
+	for _, sentinel := range []error{
+		publish.ErrGitTransport, publish.ErrReviewedHeadUnavailable,
+		publish.ErrRemoteMissingHead, publish.ErrRemoteMissingBase,
+	} {
+		if !unprovable(fmt.Errorf("fetch: %w", sentinel)) {
+			t.Errorf("unprovable(%v) = false, want the head left unproven", sentinel)
+		}
+	}
+	if unprovable(errors.New("prove rebase: disk full")) {
+		t.Error("an unrelated failure read as unprovable instead of failing the pass")
+	}
+}
+
+func TestVerificationCheckpointKeyUsesTheReentryKeyOnlyForAnInPlaceCycle(t *testing.T) {
+	t.Parallel()
+	inPlace := productionPublicationTaskClaimsReentry("ready-1", "")
+	if got := inPlace.verificationCheckpointKey(); got != inPlace.reentryCheckpointKey() {
+		t.Fatalf("in-place verificationCheckpointKey() = %q, want the re-entry key", got)
+	}
+	beforePublication := productionPublicationTaskClaimsReentry("ready-1", "invocation-1")
+	if got := beforePublication.verificationCheckpointKey(); got == beforePublication.reentryCheckpointKey() {
+		t.Fatalf("before-publication verificationCheckpointKey() = %q, want its ordinary candidate key", got)
+	}
+}
+
+func productionPublicationTaskClaimsReentry(predecessor domain.ItemID, producer domain.InvocationID) productionPublicationTask {
+	return productionPublicationTask{
+		RunID: "run-1", HeadSHA: "head", ProducingInvocationID: producer,
+		Successor: &domain.PublicationSuccessor{
+			PredecessorItemID: predecessor,
+			Reentry: &domain.PublicationSuccessorReentry{
+				Reason: domain.ReadinessInvalidationBaseAdvanced, BaseSHA: "base", HeadSHA: "head",
+			},
+		},
+	}
+}
+
+func TestReentryCheckpointKeySeparatesBaseAdvanceCyclesOnTheSameHead(t *testing.T) {
+	t.Parallel()
+	first := productionPublicationTaskClaimsReentry("ready-1", "")
+	second := productionPublicationTaskClaimsReentry("ready-2", "")
+	if first.reentryCheckpointKey() == second.reentryCheckpointKey() {
+		t.Fatalf("two re-entries of head %s share checkpoint key %q", first.HeadSHA, first.reentryCheckpointKey())
+	}
+}
+
+func TestReentryStopOffersNoTrustReevaluation(t *testing.T) {
+	t.Parallel()
+	if slices.Contains(reentryStopActions, domain.ActionRerunTrustEvaluation) {
+		t.Fatalf("re-entry stop actions = %v, want no trust re-evaluation", reentryStopActions)
 	}
 }

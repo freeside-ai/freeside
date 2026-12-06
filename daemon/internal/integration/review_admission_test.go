@@ -379,3 +379,47 @@ func TestProductionRecoveredReviewContradictionFreesItsSlot(t *testing.T) {
 		})
 	}
 }
+
+func TestProductionReviewConfigurationAdoptionAtHardLimitEscalatesUnderDistinctItem(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
+		Key: "review.hard_round_limit", Value: "1",
+		Provenance: domain.KeyProvenance{
+			Source: domain.ProvenanceOverride,
+			Digest: submissionDigest("run-production-publication", "review-hard-round-limit"),
+		},
+	}})
+	effective := domain.Digest("sha256:" + strings.Repeat("d", 64))
+	snapshot := parkOnSupersededReviewConfiguration(t, p, effective)
+	recordSupersedingReviewProfile(t, p, effective, false)
+	if err := submitOnParkedConfigurationItem(
+		t, p, snapshot, "adopt-config-at-hard-limit", domain.ActionAdoptReviewConfiguration,
+	); err != nil {
+		t.Fatalf("submit adoption: %v", err)
+	}
+
+	p.now = p.now.Add(time.Second)
+	if _, err := p.reconcileLanes(); err != nil {
+		t.Fatalf("adopted review at the hard limit: %v", err)
+	}
+	exhaustionID := domain.ItemID("production-recovered-review-exhaustion-" + string(p.runID) + "-1")
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		configuration, err := tx.GetAttentionItem(p.ctx, productionReviewItemIDForTest(p.runID, 1))
+		if err != nil {
+			return err
+		}
+		if configuration.Type != domain.AttentionReviewConfiguration {
+			t.Fatalf("round-1 item = %#v, want the concluded configuration item kept", configuration)
+		}
+		exhaustion, err := tx.GetAttentionItem(p.ctx, exhaustionID)
+		if err != nil {
+			return err
+		}
+		if exhaustion.Status != domain.StatusOpen || exhaustion.Type != domain.AttentionReviewDiminishing {
+			t.Fatalf("hard-limit escalation = %#v", exhaustion)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
