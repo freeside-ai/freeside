@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
@@ -257,5 +259,28 @@ func TestDecodeEvidenceManifest(t *testing.T) {
 	nullEntries := []byte(strings.Replace(string(emptyWire), `"entries": []`, `"entries": null`, 1))
 	if _, err := export.DecodeEvidenceManifest(nullEntries); !errors.Is(err, export.ErrNullEntries) {
 		t.Errorf("null-entries error = %v, want ErrNullEntries", err)
+	}
+}
+
+func TestEvidenceProvenanceValidateMatchesDomainProducerClasses(t *testing.T) {
+	t.Parallel()
+
+	if len(domain.AllProducerClasses) == 0 {
+		t.Fatal("domain.AllProducerClasses is empty")
+	}
+	for _, producerClass := range domain.AllProducerClasses {
+		provenance := fullEvidenceManifest().Entries[0].Provenance
+		class := export.EvidenceProducerClass(producerClass)
+		provenance.ProducerClass = class
+		err := provenance.Validate()
+		if slices.Contains(export.AllEvidenceProducerClasses, class) {
+			if err != nil {
+				t.Errorf("Validate() for registered producer class %q = %v, want nil", class, err)
+			}
+			continue
+		}
+		if !errors.Is(err, export.ErrInvalidEvidenceProducer) {
+			t.Errorf("Validate() for unregistered producer class %q = %v, want ErrInvalidEvidenceProducer", class, err)
+		}
 	}
 }
