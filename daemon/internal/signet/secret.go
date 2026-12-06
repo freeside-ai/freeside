@@ -7,9 +7,15 @@ import (
 
 const redactedSecret = "[REDACTED]"
 
-type Secret string
+type Secret struct {
+	value string
+}
 
-func (s Secret) Reveal() string { return string(s) }
+func NewSecret(value string) Secret {
+	return Secret{value: value}
+}
+
+func (s Secret) Reveal() string { return s.value }
 
 func (Secret) String() string { return redactedSecret }
 
@@ -22,6 +28,6 @@ func (Secret) Format(f fmt.State, _ rune) {
 func (Secret) MarshalText() ([]byte, error) { return []byte(redactedSecret), nil }
 
 func (s *Secret) UnmarshalText(b []byte) error {
-	*s = Secret(b)
+	*s = Secret{value: string(b)}
 	return nil
 }
