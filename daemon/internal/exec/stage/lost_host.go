@@ -14,7 +14,7 @@ import (
 func (d *Driver) onLostHost(ctx context.Context, spec exec.StartSpec) (bool, error) {
 	cordoned, err := runnerClassOf(spec)
 	if err != nil || !cordoned {
-		return false, nil //nolint:nilerr // see above
+		return false, nil
 	}
 	host := cordonHost(spec)
 	if d.hostLost == nil || host == domain.DaemonHostID {

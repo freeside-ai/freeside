@@ -584,7 +584,7 @@ func startLauncher(t *testing.T, cfgPath, socket, seedRoot string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	var said syncBuffer
-	cmd := exec.Command(self, serveVerb, cfgPath, socket, seedRoot) //nolint:gosec,noctx // G204: this test binary; killed below or at cleanup
+	cmd := exec.Command(self, serveVerb, cfgPath, socket, seedRoot) //nolint:gosec // G204: this test binary; killed below or at cleanup
 	cmd.Stdout, cmd.Stderr = &said, &said
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

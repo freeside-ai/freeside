@@ -63,7 +63,7 @@ func TestRunPutsTheManagedProxyAheadOfTheCallersBuildArguments(t *testing.T) {
 		t.Fatalf("build output was not passed through: stdout %q, stderr %q", stdout.String(), stderr.String())
 	}
 	port := strings.TrimPrefix(args[2], prefix)
-	if conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port)); err == nil { //nolint:noctx // test dial to a local listener
+	if conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port)); err == nil {
 		_ = conn.Close()
 		t.Fatalf("managed proxy on port %s outlived the build", port)
 	}

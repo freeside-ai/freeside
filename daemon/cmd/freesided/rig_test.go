@@ -1058,7 +1058,7 @@ func droppedDial(context.Context, string, string) (net.Conn, error) {
 
 //nolint:paralleltest // Serial: probes a just-freed loopback port as idle; a parallel test's bind could take it first.
 func TestProbeDaemonAnswersByBindingWhenTheDialIsDropped(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test listener
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}

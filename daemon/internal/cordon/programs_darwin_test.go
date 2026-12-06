@@ -28,7 +28,7 @@ func init() {
 		}
 		for _, matcher := range settings.Hooks.SessionStart {
 			for _, hook := range matcher.Hooks {
-				cmd := exec.Command("/bin/sh", "-c", hook.Command) //nolint:gosec,noctx // G204: the hook the question set
+				cmd := exec.Command("/bin/sh", "-c", hook.Command) //nolint:gosec // G204: the hook the question set
 				cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 				_ = cmd.Run()
 			}

@@ -127,7 +127,7 @@ func TestUsageDriverRunsOneTurnAndOneUsageRead(t *testing.T) {
 			if got, want := strings.Join(stdinKinds(run.stdin), ","), "initialize:usage-init,user,get_usage:usage-read"; got != want {
 				t.Fatalf("CLI stdin = %s, want %s", got, want)
 			}
-			user := run.stdin[1]["message"].(map[string]any) //nolint:forcetypeassert // shape checked above
+			user := run.stdin[1]["message"].(map[string]any)
 			if user["role"] != "user" || user["content"] != prompt {
 				t.Errorf("user message = %v, want the prompt verbatim", user)
 			}

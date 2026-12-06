@@ -28,7 +28,7 @@ func TestTaskCancellationPinnedNativeCLI(t *testing.T) {
 	}
 	root := t.TempDir()
 	native := filepath.Join(root, "native-cli")
-	input, err := os.Open(os.Getenv("FREESIDE_JUDGMENT_CLI")) // #nosec G304 G703 -- intentional operator-selected executable, never a request path; bytes must match its explicit pin.
+	input, err := os.Open(os.Getenv("FREESIDE_JUDGMENT_CLI")) // #nosec G703 -- intentional operator-selected executable, never a request path; bytes must match its explicit pin.
 	if err != nil {
 		t.Fatal("pinned native CLI is unavailable")
 	}
