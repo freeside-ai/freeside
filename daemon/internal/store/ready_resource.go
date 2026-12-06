@@ -366,7 +366,12 @@ func (tx *ReadTx) validateReenteredItemPRBinding(
 		authority.Reentry.HeadSHA != binding.HeadSHA {
 		return errors.Join(err, domain.ErrParentKeyMismatch)
 	}
-	published, err := tx.reentryPredecessorBinding(ctx, authority)
+	var published domain.ReadyItemPRBinding
+	if !ready && authority.ReworksCheckFailure() {
+		published, err = tx.checkFailurePredecessorBinding(ctx, authority)
+	} else {
+		published, err = tx.reentryPredecessorBinding(ctx, authority)
+	}
 	if err != nil || published.RunID != binding.RunID || published.Repo != binding.Repo ||
 		published.RepositoryID != binding.RepositoryID || published.PRNumber != binding.PRNumber ||
 		published.BaseRef != binding.BaseRef || published.ProducingInvocationID != binding.ProducingInvocationID ||
