@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -348,4 +350,26 @@ func TestADroppedForwardLeavesTheLaunchRunning(t *testing.T) {
 	if ok, err := c2.Started(t.Context(), "run-dropped"); err != nil || !ok {
 		t.Fatalf("Started after the forward came back = %t, %v; want true", ok, err)
 	}
+}
+
+func TestStartProcessKillsItsWholeGroupWhenCanceled(t *testing.T) {
+	t.Parallel()
+	pidFile := filepath.Join(t.TempDir(), "child")
+	ctx, cancel := context.WithCancel(t.Context())
+	wait, err := startProcess(ctx, "/bin/sh", []string{"-c", `sleep 60 & echo $! > "$1"; wait`, "sh", pidFile},
+		[]string{"PATH=/usr/bin:/bin"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var child int
+	eventually(t, 30*time.Second, "the child's pid", func() bool {
+		body, err := os.ReadFile(pidFile) //nolint:gosec // G304: the test's own pid file
+		child, _ = strconv.Atoi(strings.TrimSpace(string(body)))
+		return err == nil && child > 0
+	})
+	cancel()
+	_ = wait()
+	eventually(t, 30*time.Second, "the child's end", func() bool {
+		return errors.Is(syscall.Kill(child, 0), syscall.ESRCH)
+	})
 }
