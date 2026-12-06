@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -667,5 +669,98 @@ func Marked() bool {
 	}
 	if output, profile := profiled(built); strings.Contains(output, "(cached)") || profile == cold {
 		t.Errorf("the mark alone keeps the profile out, so sealing need not:\n%s\n%s", output, profile)
+	}
+}
+
+func TestSealLeavesOutTestDataUnderAnyName(t *testing.T) {
+	t.Parallel()
+	s := openStore(t, nil)
+	dir := writeWork(t)
+	writeFile(t, filepath.Join(dir, GoBuildDir, "00", "inputs-d"), string(testLogMagic)+"stat /x\n", 0o600)
+	writeFile(t, filepath.Join(dir, LintDir, "00", "profile-d"), string(coverMagic)+"set\n", 0o600)
+	record, err := s.Put(context.Background(), dir, testBinding(), builtAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "copy")
+	if err := s.Unpack(context.Background(), record, dst); err != nil {
+		t.Fatal(err)
+	}
+	got := tree(t, dst)
+	for _, path := range []string{"go-build/00/inputs-d", "golangci-lint/00/profile-d"} {
+		if _, ok := got[path]; ok {
+			t.Errorf("the copy holds %s, a past test run's data", path)
+		}
+	}
+	if got["go-build/00/entry-a"] != "action\n" {
+		t.Errorf("the copy lost an ordinary entry: %v", got)
+	}
+}
+
+func TestUnpackStopsWhenItsContextIsCanceled(t *testing.T) {
+	t.Parallel()
+	s := openStore(t, nil)
+	record := put(t, s, testBinding(), builtAt)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dst := filepath.Join(t.TempDir(), "copy")
+	if err := s.Unpack(ctx, record, dst); !errors.Is(err, context.Canceled) {
+		t.Errorf("Unpack = %v, want context.Canceled", err)
+	}
+	if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a canceled copy still exists (%v)", err)
+	}
+}
+
+func TestOpenRefusesASymlinkOrAFile(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	created := filepath.Join(parent, "created")
+	if _, err := Open(created, nil); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(created); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("created directory: %v, %v, want mode 0700", info.Mode(), err)
+	}
+	file := filepath.Join(parent, "file")
+	writeFile(t, file, "", 0o600)
+	linked := filepath.Join(parent, "linked")
+	symlink(t, created, linked)
+	for name, dir := range map[string]string{"file": file, "symlink": linked} {
+		if _, err := Open(dir, nil); err == nil {
+			t.Errorf("Open accepted a %s", name)
+		}
+	}
+}
+
+func TestPutOfAStoredCacheLeavesTheStoredOne(t *testing.T) {
+	t.Parallel()
+	s := openStore(t, nil)
+	record := put(t, s, testBinding(), builtAt)
+	if _, err := s.Put(context.Background(), writeWork(t), testBinding(), builtAt); err == nil {
+		t.Error("a second Put of the same cache reported success")
+	}
+	if got := only(t, s); got != record {
+		t.Errorf("List = %+v, want the stored record %+v", got, record)
+	}
+	if err := s.Unpack(context.Background(), record, filepath.Join(t.TempDir(), "copy")); err != nil {
+		t.Errorf("the stored cache no longer unpacks: %v", err)
+	}
+}
+
+func TestReadArchiveCountsBytesAfterTheTarEnds(t *testing.T) {
+	t.Parallel()
+	var archive bytes.Buffer
+	if _, err := writeArchive(context.Background(), writeWork(t), &archive, defaultLimits); err != nil {
+		t.Fatal(err)
+	}
+	sealedLength := int64(archive.Len())
+	archive.WriteString("more")
+	got, err := readArchive(context.Background(), iotest.OneByteReader(&archive), t.TempDir(), defaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.bytes != sealedLength+4 {
+		t.Errorf("read %d bytes, want the %d sealed and the 4 appended", got.bytes, sealedLength)
 	}
 }
