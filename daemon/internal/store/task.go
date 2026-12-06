@@ -146,9 +146,6 @@ func (tx *ReadTx) taskLifecycleFacts(ctx context.Context, id domain.TaskID) ([]d
 	rows, err := tx.tx.QueryContext(ctx, `SELECT ordinal, kind, run_id, campaign_id, binding_unit_id, source_id, recorded_at
 		FROM task_lifecycle_facts WHERE task_id = ? ORDER BY ordinal`, id)
 	if err != nil {
-		if exists, existsErr := tx.tableExists(ctx, "task_lifecycle_facts"); existsErr == nil && !exists {
-			return nil, nil
-		}
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
