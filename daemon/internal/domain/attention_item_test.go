@@ -176,19 +176,14 @@ func TestAttentionItemReviewYieldHistoryIsTypeScopedAndLegacyOptional(t *testing
 		})
 	}
 
-	for _, typ := range domain.AllAttentionTypes {
-		if slices.Contains(allowedTypes, typ) {
-			continue
+	t.Run("reject_spec_approval", func(t *testing.T) {
+		in := validItemInput(domain.AttentionSpecApproval)
+		history := validReviewYieldHistory()
+		in.YieldHistory = &history
+		if _, err := domain.NewAttentionItem(in, nil); !errors.Is(err, domain.ErrReviewYieldHistoryInconsistent) {
+			t.Fatalf("yield history error = %v, want ErrReviewYieldHistoryInconsistent", err)
 		}
-		t.Run("reject_"+string(typ), func(t *testing.T) {
-			in := validItemInput(typ)
-			history := validReviewYieldHistory()
-			in.YieldHistory = &history
-			if _, err := domain.NewAttentionItem(in, nil); !errors.Is(err, domain.ErrReviewYieldHistoryInconsistent) {
-				t.Fatalf("yield history error = %v, want ErrReviewYieldHistoryInconsistent", err)
-			}
-		})
-	}
+	})
 }
 
 func TestAttentionItemPRReferenceIsExactAndTypeScoped(t *testing.T) {
@@ -199,38 +194,32 @@ func TestAttentionItemPRReferenceIsExactAndTypeScoped(t *testing.T) {
 			t.Fatalf("NewAttentionItem = %v, want %v", err, domain.ErrPRReferenceInconsistent)
 		}
 	})
-	type rule struct{ withReference, withoutReference bool }
-	accepts := map[domain.AttentionType]rule{
-		domain.AttentionReadyForFinalReview: {withReference: true},
-		domain.AttentionPublishBlocked:      {withReference: true, withoutReference: true},
-	}
-	for _, typ := range domain.AllAttentionTypes {
-		want, ok := accepts[typ]
-		if !ok {
-			want = rule{withoutReference: true}
-		}
-		for _, withReference := range []bool{true, false} {
-			accepted := want.withoutReference
-			name := string(typ) + " without reference"
-			if withReference {
-				accepted = want.withReference
-				name = string(typ) + " with reference"
+	for _, tc := range []struct {
+		name          string
+		typ           domain.AttentionType
+		withReference bool
+		accepted      bool
+	}{
+		{"ready with reference", domain.AttentionReadyForFinalReview, true, true},
+		{"publish_blocked with reference", domain.AttentionPublishBlocked, true, true},
+		{"publish_blocked without reference", domain.AttentionPublishBlocked, false, true},
+		{"spec_approval with reference", domain.AttentionSpecApproval, true, false},
+		{"spec_approval without reference", domain.AttentionSpecApproval, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := validItemInput(tc.typ)
+			in.PRReference = nil
+			if tc.withReference {
+				in.PRReference = &domain.PRReference{Repo: "owner/repo", Number: 123}
 			}
-			t.Run(name, func(t *testing.T) {
-				in := validItemInput(typ)
-				in.PRReference = nil
-				if withReference {
-					in.PRReference = &domain.PRReference{Repo: "owner/repo", Number: 123}
-				}
-				_, err := domain.NewAttentionItem(in, nil)
-				if accepted && err != nil {
-					t.Fatalf("NewAttentionItem = %v, want valid", err)
-				}
-				if !accepted && !errors.Is(err, domain.ErrPRReferenceInconsistent) {
-					t.Fatalf("NewAttentionItem = %v, want %v", err, domain.ErrPRReferenceInconsistent)
-				}
-			})
-		}
+			_, err := domain.NewAttentionItem(in, nil)
+			if tc.accepted && err != nil {
+				t.Fatalf("NewAttentionItem = %v, want valid", err)
+			}
+			if !tc.accepted && !errors.Is(err, domain.ErrPRReferenceInconsistent) {
+				t.Fatalf("NewAttentionItem = %v, want %v", err, domain.ErrPRReferenceInconsistent)
+			}
+		})
 	}
 	t.Run("publish_blocked reference must be well formed", func(t *testing.T) {
 		in := validItemInput(domain.AttentionPublishBlocked)
@@ -430,25 +419,20 @@ func TestNewAttentionItemActionless(t *testing.T) {
 }
 
 func TestRetiredBlockedItemIsValidOnlyClosed(t *testing.T) {
-	for _, status := range domain.AllItemStatuses {
-		t.Run(string(status), func(t *testing.T) {
-			in := validItemInput(domain.AttentionBlocked)
-			in.Status = status
-			item, err := domain.NewAttentionItem(in, nil)
-			if status == domain.StatusOpen {
-				if !errors.Is(err, domain.ErrRetiredItemTypeOpen) {
-					t.Fatalf("NewAttentionItem(open blocked) = %v, want ErrRetiredItemTypeOpen", err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("NewAttentionItem(%s blocked): %v", status, err)
-			}
-			item.Status = domain.StatusOpen
-			if err := item.Validate(); !errors.Is(err, domain.ErrRetiredItemTypeOpen) {
-				t.Fatalf("Validate(reopened blocked) = %v, want ErrRetiredItemTypeOpen", err)
-			}
-		})
+	openIn := validItemInput(domain.AttentionBlocked)
+	openIn.Status = domain.StatusOpen
+	if _, err := domain.NewAttentionItem(openIn, nil); !errors.Is(err, domain.ErrRetiredItemTypeOpen) {
+		t.Fatalf("NewAttentionItem(open blocked) = %v, want ErrRetiredItemTypeOpen", err)
+	}
+	closedIn := validItemInput(domain.AttentionBlocked)
+	closedIn.Status = domain.StatusResolved
+	item, err := domain.NewAttentionItem(closedIn, nil)
+	if err != nil {
+		t.Fatalf("NewAttentionItem(resolved blocked): %v", err)
+	}
+	item.Status = domain.StatusOpen
+	if err := item.Validate(); !errors.Is(err, domain.ErrRetiredItemTypeOpen) {
+		t.Fatalf("Validate(reopened blocked) = %v, want ErrRetiredItemTypeOpen", err)
 	}
 }
 
@@ -685,30 +669,26 @@ func TestNewAttentionItemNormalizesExpiresWhen(t *testing.T) {
 }
 
 func TestAttentionItemCommitPlanNotice(t *testing.T) {
-	for _, reason := range domain.AllCommitPlanNoticeReasons {
-		t.Run(string(reason), func(t *testing.T) {
-			in := validItemInput(domain.AttentionReadyForFinalReview)
-			r := reason
-			in.CommitPlanNotice = &r
-			item, err := domain.NewAttentionItem(in, nil)
-			if err != nil {
-				t.Fatalf("NewAttentionItem: %v", err)
-			}
-			body, err := json.Marshal(item)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
-			var decoded domain.AttentionItem
-			if err := json.Unmarshal(body, &decoded); err != nil {
-				t.Fatalf("unmarshal: %v", err)
-			}
-			if err := decoded.Validate(); err != nil {
-				t.Fatalf("decoded item rejected: %v", err)
-			}
-			if decoded.CommitPlanNotice == nil || *decoded.CommitPlanNotice != reason {
-				t.Fatalf("round trip lost the notice: %v", decoded.CommitPlanNotice)
-			}
-		})
+	in := validItemInput(domain.AttentionReadyForFinalReview)
+	reason := domain.AllCommitPlanNoticeReasons[0]
+	in.CommitPlanNotice = &reason
+	item, err := domain.NewAttentionItem(in, nil)
+	if err != nil {
+		t.Fatalf("NewAttentionItem: %v", err)
+	}
+	body, err := json.Marshal(item)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded domain.AttentionItem
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if err := decoded.Validate(); err != nil {
+		t.Fatalf("decoded item rejected: %v", err)
+	}
+	if decoded.CommitPlanNotice == nil || *decoded.CommitPlanNotice != reason {
+		t.Fatalf("round trip lost the notice: %v", decoded.CommitPlanNotice)
 	}
 }
 

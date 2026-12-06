@@ -14,7 +14,9 @@ func TestTaskCancellationValidation(t *testing.T) {
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, state := range domain.AllTaskCancellationStates {
+	for _, state := range []domain.TaskCancellationState{
+		domain.TaskCancellationRequested, domain.TaskCancellationConfirmed,
+	} {
 		t.Run(string(state), func(t *testing.T) {
 			value := c
 			value.State = state

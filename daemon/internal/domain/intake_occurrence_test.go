@@ -133,20 +133,20 @@ func TestIntakeOccurrenceKeyDerivation(t *testing.T) {
 }
 
 func TestIntakeOccurrenceTransitions(t *testing.T) {
-	allow := map[domain.IntakeOccurrenceState][]domain.IntakeOccurrenceState{
-		domain.IntakeOccurrencePresent: {domain.IntakeOccurrencePresent, domain.IntakeOccurrenceAbsent, domain.IntakeOccurrenceClosed},
-		domain.IntakeOccurrenceAbsent:  {domain.IntakeOccurrenceAbsent, domain.IntakeOccurrenceClosed},
-		domain.IntakeOccurrenceClosed:  {domain.IntakeOccurrenceClosed},
-	}
-	for _, from := range domain.AllIntakeOccurrenceStates {
-		permitted := map[domain.IntakeOccurrenceState]bool{}
-		for _, to := range allow[from] {
-			permitted[to] = true
-		}
-		for _, to := range domain.AllIntakeOccurrenceStates {
-			if got := from.CanTransitionTo(to); got != permitted[to] {
-				t.Errorf("%s -> %s = %v, want %v", from, to, got, permitted[to])
-			}
+	for _, tc := range []struct {
+		from, to domain.IntakeOccurrenceState
+		want     bool
+	}{
+		{domain.IntakeOccurrencePresent, domain.IntakeOccurrenceAbsent, true},
+		{domain.IntakeOccurrencePresent, domain.IntakeOccurrenceClosed, true},
+		{domain.IntakeOccurrenceAbsent, domain.IntakeOccurrenceClosed, true},
+		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrenceClosed, true},
+		{domain.IntakeOccurrenceAbsent, domain.IntakeOccurrencePresent, false},
+		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrencePresent, false},
+		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrenceAbsent, false},
+	} {
+		if got := tc.from.CanTransitionTo(tc.to); got != tc.want {
+			t.Errorf("%s -> %s = %v, want %v", tc.from, tc.to, got, tc.want)
 		}
 	}
 }

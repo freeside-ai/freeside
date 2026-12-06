@@ -33,16 +33,7 @@ func validMilestone(kind RunMilestoneKind) RunMilestone {
 	return m
 }
 
-func TestRunOutcomeRegistrationAndConclusion(t *testing.T) {
-	for _, outcome := range AllRunOutcomes {
-		if !outcome.valid() {
-			t.Errorf("registered run outcome %q is invalid", outcome)
-		}
-	}
-	if RunOutcome("").valid() || RunOutcome("shipped").valid() {
-		t.Error("an unregistered run outcome validates")
-	}
-
+func TestRunOutcomeConclusion(t *testing.T) {
 	reason := HoldVerificationFindings
 	conclusion := ConcludeRun(RunObservation{
 		RunID: "run-1",

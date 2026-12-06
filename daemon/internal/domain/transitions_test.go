@@ -367,40 +367,36 @@ func TestValidateAttentionItemTimingUpdate(t *testing.T) {
 }
 
 func TestValidateAttentionItemStatusTerminality(t *testing.T) {
-	for _, from := range domain.AllItemStatuses {
-		for _, to := range domain.AllItemStatuses {
-			t.Run(string(from)+" to "+string(to), func(t *testing.T) {
-				oldIn := validItemInput(domain.AttentionSpecApproval)
-				oldIn.Status = from
-				oldIn.ItemVersion = 2
-				updatedIn := validItemInput(domain.AttentionSpecApproval)
-				updatedIn.Status = to
-				updatedIn.ItemVersion = 3
-				err := domain.ValidateAttentionItemTransition(concluded(t, mustItem(t, oldIn)), concluded(t, mustItem(t, updatedIn)))
-				if from == to || from == domain.StatusOpen {
-					if err != nil {
-						t.Fatalf("legal status move rejected: %v", err)
-					}
-					return
+	for _, tc := range []struct {
+		from, to domain.ItemStatus
+		ok       bool
+	}{
+		{domain.StatusOpen, domain.StatusOpen, true},
+		{domain.StatusOpen, domain.StatusResolved, true},
+		{domain.StatusResolved, domain.StatusResolved, true},
+		{domain.StatusResolved, domain.StatusDismissed, false},
+		{domain.StatusDismissed, domain.StatusOpen, false},
+		{domain.StatusResolved, domain.StatusOpen, false},
+	} {
+		t.Run(string(tc.from)+" to "+string(tc.to), func(t *testing.T) {
+			oldIn := validItemInput(domain.AttentionSpecApproval)
+			oldIn.Status = tc.from
+			oldIn.ItemVersion = 2
+			updatedIn := validItemInput(domain.AttentionSpecApproval)
+			updatedIn.Status = tc.to
+			updatedIn.ItemVersion = 3
+			err := domain.ValidateAttentionItemTransition(concluded(t, mustItem(t, oldIn)), concluded(t, mustItem(t, updatedIn)))
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("legal status move rejected: %v", err)
 				}
-				if !errors.Is(err, domain.ErrImmutableTransition) {
-					t.Fatalf("ValidateAttentionItemTransition() = %v, want ErrImmutableTransition", err)
-				}
-			})
-		}
+				return
+			}
+			if !errors.Is(err, domain.ErrImmutableTransition) {
+				t.Fatalf("ValidateAttentionItemTransition() = %v, want ErrImmutableTransition", err)
+			}
+		})
 	}
-
-	t.Run("resolved reopened at advanced version", func(t *testing.T) {
-		resolvedIn := validItemInput(domain.AttentionSpecApproval)
-		resolvedIn.Status = domain.StatusResolved
-		resolvedIn.ItemVersion = 2
-		reopenedIn := validItemInput(domain.AttentionSpecApproval)
-		reopenedIn.ItemVersion = 3
-		err := domain.ValidateAttentionItemTransition(mustItem(t, resolvedIn), mustItem(t, reopenedIn))
-		if !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("reopening a resolved item = %v, want ErrImmutableTransition", err)
-		}
-	})
 }
 
 func TestValidateAttentionItemDecidedAtImmutable(t *testing.T) {

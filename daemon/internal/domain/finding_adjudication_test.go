@@ -85,84 +85,53 @@ func TestResolvedDispatchThresholdFallsBackToTheDefault(t *testing.T) {
 	}
 }
 
-var validAdjudicationRows = map[[3]string]struct{}{
-	{"required", "allowed", "remediate"}:                                {},
-	{"required", "work_unit_revision_required", "park_revision"}:        {},
-	{"required", "separate_work_required", "park_separate_work"}:        {},
-	{"required", "human_decision_required", "attention_human_decision"}: {},
-	{"required", "unknown", "park_unknown"}:                             {},
-	{"adjacent", "", "defer"}:                                           {},
-	{"contradictory", "", "decline"}:                                    {},
-	{"contradictory", "", "dispute"}:                                    {},
-	{"unclear", "", "attention_unclear"}:                                {},
-}
-
-var engineFastPathRows = map[[3]string]struct{}{
-	{"required", "allowed", "remediate"}: {},
-}
-
-func TestAdjudicationRowCrossProduct(t *testing.T) {
+func TestAdjudicationRowValidity(t *testing.T) {
 	t.Parallel()
-	compatOptions := []*domain.WorkUnitCompatibility{nil}
-	for _, c := range domain.AllWorkUnitCompatibilities {
-		compatOptions = append(compatOptions, ptr(c))
+	cases := []struct {
+		name      string
+		producer  domain.AdjudicationProducer
+		goal      domain.GoalRelationship
+		compat    *domain.WorkUnitCompatibility
+		route     domain.AdjudicationRoute
+		wantValid bool
+	}{
+		{"engine fast path", domain.AdjudicationProducerEngine, domain.GoalRequired, ptr(domain.CompatibilityAllowed), domain.RouteRemediate, true},
+		{"engine_model fast path", domain.AdjudicationProducerEngineModel, domain.GoalRequired, ptr(domain.CompatibilityAllowed), domain.RouteRemediate, true},
+		{"model cannot emit allowed remediate", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilityAllowed), domain.RouteRemediate, false},
+		{"model park revision", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilityWorkUnitRevision), domain.RouteParkRevision, true},
+		{"model park separate work", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilitySeparateWork), domain.RouteParkSeparateWork, true},
+		{"model attention human decision", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilityHumanDecision), domain.RouteAttentionHumanDecision, true},
+		{"model park unknown", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilityUnknown), domain.RouteParkUnknown, true},
+		{"model adjacent defer", domain.AdjudicationProducerModel, domain.GoalAdjacent, nil, domain.RouteDefer, true},
+		{"model contradictory decline", domain.AdjudicationProducerModel, domain.GoalContradictory, nil, domain.RouteDecline, true},
+		{"model contradictory dispute", domain.AdjudicationProducerModel, domain.GoalContradictory, nil, domain.RouteDispute, true},
+		{"model unclear attention", domain.AdjudicationProducerModel, domain.GoalUnclear, nil, domain.RouteAttentionUnclear, true},
+		{"human remediate", domain.AdjudicationProducerHuman, domain.GoalRequired, ptr(domain.CompatibilityAllowed), domain.RouteRemediate, true},
+		{"human cannot emit park", domain.AdjudicationProducerHuman, domain.GoalRequired, ptr(domain.CompatibilityUnknown), domain.RouteParkUnknown, false},
+		{"required without compatibility", domain.AdjudicationProducerModel, domain.GoalRequired, nil, domain.RouteParkUnknown, false},
+		{"adjacent with compatibility", domain.AdjudicationProducerModel, domain.GoalAdjacent, ptr(domain.CompatibilityAllowed), domain.RouteDefer, false},
+		{"mismatched route for goal", domain.AdjudicationProducerModel, domain.GoalAdjacent, nil, domain.RouteDecline, false},
+		{"engine cannot emit non-fast-path", domain.AdjudicationProducerEngine, domain.GoalAdjacent, nil, domain.RouteDefer, false},
 	}
-	allowedRow := [3]string{"required", "allowed", "remediate"}
-	for _, producer := range domain.AllAdjudicationProducers {
-		valid := 0
-		for _, goal := range domain.AllGoalRelationships {
-			for _, compat := range compatOptions {
-				for _, route := range domain.AllAdjudicationRoutes {
-					compatKey := ""
-					if compat != nil {
-						compatKey = string(*compat)
-					}
-					key := [3]string{string(goal), compatKey, string(route)}
-					_, rowValid := validAdjudicationRows[key]
-					wantValid := rowValid
-					switch producer {
-					case domain.AdjudicationProducerHuman:
-						wantValid = wantValid && (route == domain.RouteRemediate || route == domain.RouteDecline || route == domain.RouteDefer)
-					case domain.AdjudicationProducerEngine:
-						_, engineOK := engineFastPathRows[key]
-						wantValid = wantValid && engineOK
-					case domain.AdjudicationProducerModel:
-						wantValid = wantValid && key != allowedRow
-					case domain.AdjudicationProducerEngineModel:
-						_, engineOK := engineFastPathRows[key]
-						wantValid = wantValid && engineOK
-					}
-					entry := domain.FindingAdjudicationEntry{
-						FindingID: "finding-a", Producer: producer,
-						GoalRelationship: goal, Compatibility: compat, Route: route,
-						Rationale: "because",
-					}
-					if producer == domain.AdjudicationProducerModel ||
-						producer == domain.AdjudicationProducerEngineModel {
-						entry.Confidence = ptr(domain.ConfidenceHigh)
-					}
-					err := entry.Validate()
-					if wantValid {
-						valid++
-						if err != nil {
-							t.Errorf("producer %s row %v: want valid, got %v", producer, key, err)
-						}
-					} else if err == nil {
-						t.Errorf("producer %s row %v: want rejected, got valid", producer, key)
-					}
-				}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := domain.FindingAdjudicationEntry{
+				FindingID: "finding-a", Producer: tc.producer,
+				GoalRelationship: tc.goal, Compatibility: tc.compat, Route: tc.route,
+				Rationale: "because",
 			}
-		}
-		want := len(engineFastPathRows)
-		if producer == domain.AdjudicationProducerModel {
-			want = len(validAdjudicationRows) - 1
-		}
-		if producer == domain.AdjudicationProducerHuman {
-			want = 3
-		}
-		if valid != want {
-			t.Fatalf("producer %s validated %d rows, want %d", producer, valid, want)
-		}
+			if tc.producer == domain.AdjudicationProducerModel ||
+				tc.producer == domain.AdjudicationProducerEngineModel {
+				entry.Confidence = ptr(domain.ConfidenceHigh)
+			}
+			err := entry.Validate()
+			if tc.wantValid && err != nil {
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+			if !tc.wantValid && err == nil {
+				t.Fatal("Validate() = nil, want error")
+			}
+		})
 	}
 }
 

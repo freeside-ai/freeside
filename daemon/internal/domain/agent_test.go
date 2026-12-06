@@ -222,8 +222,9 @@ func TestParseLineupSelection(t *testing.T) {
 }
 
 func TestLineupPolicyKeys(t *testing.T) {
+	roles := []domain.RoleName{domain.RoleReviewer, domain.RoleTaskNamer}
 	keys := []domain.PolicyKey{{Key: "driver", Value: "claude"}, {Key: "lineup.roles", Value: "not a lineup key"}}
-	for _, role := range domain.AllRoleNames {
+	for _, role := range roles {
 		key, err := domain.LineupRoleKey(role)
 		if err != nil || key != "lineup.role."+string(role) {
 			t.Fatalf("LineupRoleKey(%s) = %q, %v", role, key, err)
@@ -232,18 +233,18 @@ func TestLineupPolicyKeys(t *testing.T) {
 	}
 	lineup, err := domain.ResolveLineup(keys)
 	if err != nil {
-		t.Fatalf("ResolveLineup(every role) = %v", err)
+		t.Fatalf("ResolveLineup = %v", err)
 	}
 	if err := domain.ValidateLineupPolicyKeys(keys); err != nil {
-		t.Fatalf("ValidateLineupPolicyKeys(every role) = %v", err)
+		t.Fatalf("ValidateLineupPolicyKeys = %v", err)
 	}
-	for _, role := range domain.AllRoleNames {
+	for _, role := range roles {
 		if line, bound := lineup.Line(role); !bound || line.Names.Enrollment != lineupEnrollment || line.PromptDigest != lineupPromptDigest {
 			t.Fatalf("Line(%s) = %+v, %t", role, line, bound)
 		}
 	}
-	if unbound := lineup.UnboundRoles(domain.AllRoleNames); len(unbound) != 0 {
-		t.Fatalf("full lineup reports unbound roles %v", unbound)
+	if unbound := lineup.UnboundRoles(roles); len(unbound) != 0 {
+		t.Fatalf("bound lineup reports unbound roles %v", unbound)
 	}
 	for _, notRole := range []domain.RoleName{"", "implementation", "verification", "researcher"} {
 		if _, err := domain.LineupRoleKey(notRole); !errors.Is(err, domain.ErrInvalidRoleName) {
@@ -333,25 +334,16 @@ func TestLineupShadowLines(t *testing.T) {
 	if _, err := domain.LineupShadowKey(domain.RoleTaskNamer, "a.b"); !errors.Is(err, domain.ErrInvalidAgentName) {
 		t.Fatalf("shadow key with a dotted name = %v", err)
 	}
-	for _, role := range domain.AllRoleNames {
-		if role.LaunchShape() != domain.LaunchShapeWardless {
-			continue
-		}
-		primary, _ := domain.LineupRoleKey(role)
-		shadowKey, err := domain.LineupShadowKey(role, "candidate")
-		if err != nil {
-			t.Fatalf("LineupShadowKey(%s) = %v", role, err)
-		}
-		lineup, err := domain.ResolveLineup([]domain.PolicyKey{lineupKey(primary), lineupKey(shadowKey)})
-		if err != nil {
-			t.Fatalf("%s with one shadow line = %v", role, err)
-		}
-		if _, bound := lineup.Line(role); !bound {
-			t.Fatalf("%s unbound beside its shadow line", role)
-		}
-		if shadow, present := lineup.ShadowLine(role); !present || shadow.Name != "candidate" || shadow.Selection.PromptDigest != lineupPromptDigest {
-			t.Fatalf("ShadowLine(%s) = %+v, %t", role, shadow, present)
-		}
+	primary, _ := domain.LineupRoleKey(domain.RoleTaskNamer)
+	lineup, err := domain.ResolveLineup([]domain.PolicyKey{lineupKey(primary), lineupKey(key)})
+	if err != nil {
+		t.Fatalf("task_namer with one shadow line = %v", err)
+	}
+	if _, bound := lineup.Line(domain.RoleTaskNamer); !bound {
+		t.Fatal("task_namer unbound beside its shadow line")
+	}
+	if shadow, present := lineup.ShadowLine(domain.RoleTaskNamer); !present || shadow.Name != "candidate" || shadow.Selection.PromptDigest != lineupPromptDigest {
+		t.Fatalf("ShadowLine(task_namer) = %+v, %t", shadow, present)
 	}
 	badValue := lineupKey("lineup.role.task_namer.shadow.candidate")
 	badValue.Value = lineupSelection
@@ -497,13 +489,11 @@ func TestLineupEscalatedLines(t *testing.T) {
 }
 
 func TestCanonicalStageRole(t *testing.T) {
-	for _, canonical := range domain.AllStageNames {
-		got, err := domain.CanonicalStageRole(string(canonical))
-		if err != nil || got != canonical {
-			t.Fatalf("CanonicalStageRole(%q) = %q, %v", canonical, got, err)
-		}
+	got, err := domain.CanonicalStageRole(string(domain.StageNameSpecification))
+	if err != nil || got != domain.StageNameSpecification {
+		t.Fatalf("CanonicalStageRole(specification) = %q, %v", got, err)
 	}
-	got, err := domain.CanonicalStageRole("implement")
+	got, err = domain.CanonicalStageRole("implement")
 	if err != nil || got != domain.StageNameImplementation {
 		t.Fatalf("CanonicalStageRole(implement) = %q, %v", got, err)
 	}

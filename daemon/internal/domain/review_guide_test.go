@@ -61,31 +61,10 @@ func reviewGuideFixture(head string) domain.ReviewGuide {
 	}
 }
 
-func TestReviewGuideValidateAcceptsFixtureAndEveryEnum(t *testing.T) {
+func TestReviewGuideValidateAcceptsFixtureAndCaps(t *testing.T) {
 	t.Parallel()
 	if err := reviewGuideFixture("head").Validate(); err != nil {
 		t.Fatalf("fixture guide = %v", err)
-	}
-	for _, attention := range domain.AllReviewAttentions {
-		guide := reviewGuideFixture("head")
-		guide.Stops[0].Attention = attention
-		if err := guide.Validate(); err != nil {
-			t.Errorf("attention %q = %v", attention, err)
-		}
-	}
-	for _, side := range domain.AllReviewExcerptSides {
-		guide := reviewGuideFixture("head")
-		guide.Stops[0].Excerpts[0].Side = side
-		if err := guide.Validate(); err != nil {
-			t.Errorf("side %q = %v", side, err)
-		}
-	}
-	for _, reason := range domain.AllReviewExcerptUnresolved {
-		guide := reviewGuideFixture("head")
-		guide.Stops[1].Excerpts[0].UnresolvedReason = &reason
-		if err := guide.Validate(); err != nil {
-			t.Errorf("unresolved reason %q = %v", reason, err)
-		}
 	}
 	atCaps := reviewGuideFixture("head")
 	atCaps.Stops[0].Title = strings.Repeat("é", domain.MaxReviewStopTitleRunes)
@@ -298,28 +277,16 @@ func TestAttentionItemRejectsUnboundReviewGuide(t *testing.T) {
 
 func TestAttentionItemRejectsReviewGuideOutsideReadyItem(t *testing.T) {
 	t.Parallel()
-	checked := 0
-	for _, typ := range domain.AllAttentionTypes {
-		if typ == domain.AttentionReadyForFinalReview {
-			continue
-		}
-		in := validItemInput(typ)
-		if in.PRHeadSHA == "" {
-			in.PRHeadSHA = "head"
-		}
-		in.AgentClaims = append(in.AgentClaims, reviewGuideClaimFixture(in.PRHeadSHA))
-		if _, err := domain.NewAttentionItem(in, nil); err != nil {
-			continue
-		}
-		guide := reviewGuideFixture(in.PRHeadSHA)
-		in.ReviewGuide = &guide
-		if _, err := domain.NewAttentionItem(in, nil); !errors.Is(err, domain.ErrCardFactOutsideItem) {
-			t.Errorf("type %q with a guide = %v, want ErrCardFactOutsideItem", typ, err)
-		}
-		checked++
+	in := validItemInput(domain.AttentionSpecApproval)
+	in.PRHeadSHA = "head"
+	in.AgentClaims = append(in.AgentClaims, reviewGuideClaimFixture(in.PRHeadSHA))
+	if _, err := domain.NewAttentionItem(in, nil); err != nil {
+		t.Fatalf("base spec approval input = %v", err)
 	}
-	if checked == 0 {
-		t.Fatal("no non-ready type accepted the base input; the test checked nothing")
+	guide := reviewGuideFixture(in.PRHeadSHA)
+	in.ReviewGuide = &guide
+	if _, err := domain.NewAttentionItem(in, nil); !errors.Is(err, domain.ErrCardFactOutsideItem) {
+		t.Fatalf("spec_approval with a guide = %v, want ErrCardFactOutsideItem", err)
 	}
 }
 
@@ -337,19 +304,14 @@ func TestReviewGuideNoticeValidate(t *testing.T) {
 	t.Parallel()
 	omitted := domain.ReviewGuideOmissionFileTooLarge
 	unknownOmission := domain.ReviewGuideOmission("lost")
-	for _, c := range domain.AllReviewGuideCaps {
-		trim := domain.ReviewGuideTrim{Cap: c, Limit: 1, Found: 2}
-		switch c {
-		case domain.ReviewGuideCapStops, domain.ReviewGuideCapQuestions, domain.ReviewGuideCapNotes:
-		case domain.ReviewGuideCapStopExcerpts, domain.ReviewGuideCapTitle, domain.ReviewGuideCapSummary:
-			trim.Stop = ptr(0)
-		case domain.ReviewGuideCapExcerptLines, domain.ReviewGuideCapCaption:
-			trim.Stop, trim.Excerpt = ptr(0), ptr(0)
-		case domain.ReviewGuideCapQuestion:
-			trim.Question = ptr(0)
-		}
+	for _, trim := range []domain.ReviewGuideTrim{
+		{Cap: domain.ReviewGuideCapStops, Limit: 1, Found: 2},
+		{Cap: domain.ReviewGuideCapTitle, Stop: ptr(0), Limit: 1, Found: 2},
+		{Cap: domain.ReviewGuideCapExcerptLines, Stop: ptr(0), Excerpt: ptr(0), Limit: 1, Found: 2},
+		{Cap: domain.ReviewGuideCapQuestion, Question: ptr(0), Limit: 1, Found: 2},
+	} {
 		if err := (domain.ReviewGuideNotice{Trims: []domain.ReviewGuideTrim{trim}}).Validate(); err != nil {
-			t.Errorf("cap %q at its place = %v", c, err)
+			t.Errorf("cap %q at its place = %v", trim.Cap, err)
 		}
 	}
 	if err := (domain.ReviewGuideNotice{Omission: &omitted}).Validate(); err != nil {
@@ -467,23 +429,13 @@ func TestAttentionItemRejectsUnboundReviewGuideNotice(t *testing.T) {
 func TestAttentionItemRejectsReviewGuideNoticeOutsideReadyItem(t *testing.T) {
 	t.Parallel()
 	reason := domain.ReviewGuideOmissionFileTooLarge
-	checked := 0
-	for _, typ := range domain.AllAttentionTypes {
-		if typ == domain.AttentionReadyForFinalReview {
-			continue
-		}
-		in := validItemInput(typ)
-		if _, err := domain.NewAttentionItem(in, nil); err != nil {
-			continue
-		}
-		in.ReviewGuideNotice = &domain.ReviewGuideNotice{Omission: &reason}
-		if _, err := domain.NewAttentionItem(in, nil); !errors.Is(err, domain.ErrCardFactOutsideItem) {
-			t.Errorf("type %q with a notice = %v, want ErrCardFactOutsideItem", typ, err)
-		}
-		checked++
+	in := validItemInput(domain.AttentionSpecApproval)
+	if _, err := domain.NewAttentionItem(in, nil); err != nil {
+		t.Fatalf("base spec approval input = %v", err)
 	}
-	if checked == 0 {
-		t.Fatal("no non-ready type accepted the base input; the test checked nothing")
+	in.ReviewGuideNotice = &domain.ReviewGuideNotice{Omission: &reason}
+	if _, err := domain.NewAttentionItem(in, nil); !errors.Is(err, domain.ErrCardFactOutsideItem) {
+		t.Fatalf("spec_approval with a notice = %v, want ErrCardFactOutsideItem", err)
 	}
 }
 

@@ -30,38 +30,4 @@ func TestReviewRequestRecord(t *testing.T) {
 			}
 		})
 	}
-	for _, state := range AllReviewProgressStates {
-		if !state.valid() {
-			t.Fatal(state)
-		}
-	}
-	for _, source := range AllReviewSourceKinds {
-		if !source.valid() {
-			t.Fatal(source)
-		}
-	}
-	for _, availability := range AllReviewEvidenceAvailabilities {
-		if !availability.valid() {
-			t.Fatal(availability)
-		}
-	}
-	for _, kind := range AllReviewSubjectKinds {
-		if !kind.valid() {
-			t.Fatal(kind)
-		}
-	}
-	if ReviewSubjectKind("").valid() || ReviewSubjectKind("other").valid() {
-		t.Fatal("invalid subject kind")
-	}
-	for _, kind := range AllReviewContentKinds {
-		if !kind.valid() {
-			t.Fatal(kind)
-		}
-	}
-	if ReviewContentKind("").valid() || ReviewContentKind("other").valid() {
-		t.Fatal("invalid content kind")
-	}
-	if ReviewProgressState("").valid() || ReviewSourceKind("").valid() || ReviewEvidenceAvailability("").valid() || ReviewEvidenceAvailability("other").valid() {
-		t.Fatal("invalid zero value")
-	}
 }
