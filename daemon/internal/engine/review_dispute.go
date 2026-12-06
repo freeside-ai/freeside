@@ -26,18 +26,6 @@ func (w *productionPublicationWorkflow) routedReviewDisputeBinding(ctx context.C
 	}
 	slices.Sort(binding.FindingIDs)
 	err = w.store.Read(ctx, func(tx *store.ReadTx) error {
-		if listed != nil {
-			artifact, err := tx.GetFindingAdjudicationForRound(ctx, record.RunID, record.Round)
-			if err != nil {
-				return err
-			}
-			for _, entry := range artifact.Entries {
-				if !slices.Contains(binding.FindingIDs, entry.FindingID) {
-					binding.FindingIDs = append(binding.FindingIDs, entry.FindingID)
-				}
-			}
-			slices.Sort(binding.FindingIDs)
-		}
 		policy, err := tx.GetResolvedPolicy(ctx, record.RunID)
 		if err != nil {
 			return err
