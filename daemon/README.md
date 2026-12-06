@@ -909,12 +909,54 @@ still right.
   no CHECK list stays (Adding a Migration); and a table that only calls
   `valid()` on each member is cheap and stays.
 
-**Removing a test.** A test may go when a named remaining test still catches
-the failure it guards (`superseded by <test>`), or when missing that failure
-is acceptable for a stated reason (`accepted: <reason>`). The pull request
-that removes a test gives one of the two for it. Removing or disabling a test
-of a Tier A gate stays Tier A work (AGENTS.md, Assurance Tiers,
-Classification).
+**Adding a test.** A new non-gate test must justify a realistic production
+failure mode that no existing test catches. Do not write a non-gate test only
+to carry a removed comment, prove a Tier B row rejects raw SQL tampering, or
+assert prompt prose substrings. Adding, removing, or changing a Tier A gate
+test stays Tier A work (AGENTS.md, Assurance Tiers, Classification).
+
+**Removing a test.** Only removing, disabling, or changing a Tier A gate test
+needs a stated reason, and that stays Tier A work (AGENTS.md, Assurance Tiers,
+Classification). Non-gate tests go without ceremony.
+
+**Test-growth guards.** `bash scripts/check.sh scripts test-guards` runs
+`scripts/check-test-guards.py` against `scripts/test-guards-baseline.json` on
+every pull request (through `required`) and fails on growth in five patterns:
+
+1. **Claims and clauses files (`claims_clauses_files`):** any new
+   `*_claims_test.go` or `*clauses*_test.go` file. Delete redundant comments or
+   move lasting rules into clarifying names or `doc.go`; add a test only for a
+   Tier A gate.
+2. **Non-Tier-A store raw mutations (`store_raw_mutation_tests`):** any new
+   `daemon/internal/store/*_test.go` file matching `UPDATE <table> SET` or
+   `DELETE FROM` unless its production sibling is Tier A. Test non-Tier-A
+   store behavior through the store API instead.
+3. **Non-Tier-A `errRowInconsistent` uses (`store_row_inconsistent`):** any
+   new non-Tier-A `daemon/internal/store/*.go` file using
+   `errRowInconsistent`, or a higher count in an existing one. Decode
+   non-Tier-A rows with plain validation instead.
+4. **Prompt-prose tests (`prompt_prose_tests`):** any new Go `*_test.go` file
+   declaring `Test*Prompt*` or `Test*Instruction*` with 3 or more
+   `strings.Contains(` calls, or a higher count in an existing one. Test
+   prompt behavior rather than prose substrings.
+5. **Screenshot digests (`screenshot_digests`):** any increase in the total
+   number of keys across
+   `app/Tests/FreesideCoreTests/Resources/ScreenshotDigests*.json`
+   (`app/README.md`, Testing Conventions).
+
+A baseline entry that no longer matches (a deleted file or a lower count)
+passes with a stale notice, so parallel cleanup units do not all edit the
+baseline. Room a cleanup frees stays in the baseline until someone runs
+`--update`, so until then a later pull request can grow back up to the old
+baseline without failing. Run `python3 scripts/check-test-guards.py --update`
+to tighten the baseline after cleanups: it rewrites the file only when nothing
+grew over the baseline, and exits 1 without writing otherwise. `--init` writes
+a fresh baseline and refuses when one exists. Adding an entry to
+`scripts/test-guards-baseline.json` by hand is the visible exception path; the
+pull request that adds one explains why. Renaming a baselined file, or a
+Tier A list change that moves a file out of Tier A, shows as a new entry that
+`--update` refuses, so it needs a hand edit of the baseline through that
+exception path.
 
 ## Adding a Migration
 

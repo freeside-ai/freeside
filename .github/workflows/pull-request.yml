@@ -164,6 +164,9 @@ jobs:
   recipe-selectors:
     uses: ./.github/workflows/recipe-selectors.yml
 
+  test-guards:
+    uses: ./.github/workflows/test-guards.yml
+
   # The job name is the context branch protection requires; keep it exact.
   required:
     name: required
@@ -183,6 +186,7 @@ jobs:
       - tier-a-paths
       - credential-literals
       - recipe-selectors
+      - test-guards
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected job to succeed
@@ -194,14 +198,15 @@ jobs:
           # Only an explicitly unselected component may skip. A selected
           # reusable workflow must propagate every failed or skipped child.
           jq -e 'keys == (["select", "commit-messages", "migration-history", "blame-ignore-revs",
-                          "tier-a-paths", "credential-literals", "recipe-selectors", "daemon",
-                          "app", "api", "docs", "scripts", "convergence", "vocabulary"] | sort)
+                          "tier-a-paths", "credential-literals", "recipe-selectors", "test-guards",
+                          "daemon", "app", "api", "docs", "scripts", "convergence", "vocabulary"] | sort)
             and .select.result == "success" and .["commit-messages"].result == "success"
             and .["migration-history"].result == "success"
             and .["blame-ignore-revs"].result == "success"
             and .["tier-a-paths"].result == "success"
             and .["credential-literals"].result == "success"
             and .["recipe-selectors"].result == "success"
+            and .["test-guards"].result == "success"
             and (. as $needs | all(["daemon", "app", "api", "docs", "scripts", "convergence", "vocabulary"][];
               . as $component | if $needs.select.outputs[$component] == "true"
               then $needs[$component].result == "success"

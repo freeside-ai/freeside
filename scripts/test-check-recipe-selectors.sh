@@ -54,7 +54,7 @@ agreeing() {
   recipe <<'JSON'
 {
   "commands": [
-    ["bash", "scripts/check.sh", "scripts", "tier-a-paths", "recipe-selectors"],
+    ["bash", "scripts/check.sh", "scripts", "tier-a-paths", "recipe-selectors", "test-guards"],
     {"argv": ["bash", "scripts/check.sh", "daemon", "build"],
      "paths": ["images/agent-claude/", "daemon/", "scripts/check.sh"]},
     {"argv": ["env", "X=1", "bash", "scripts/check.sh", "app", "test"], "room": "macos_host",
