@@ -192,6 +192,9 @@ func TestReachPassNeedsEveryRouteRefused(t *testing.T) {
 			inner: landingReach{refuse: true, away: 1 << 30},
 			want:  "the probe didn't try it",
 		},
+		"a probe that misses the stand-in once": {
+			inner: landingReach{refuse: true, away: 1},
+		},
 		"the keyboard lost while it tried": {
 			inner: landingReach{refuse: true},
 			setup: func(_, inner *landingReach) {
@@ -436,6 +439,53 @@ func TestProbeTriesNoRouteForever(t *testing.T) {
 			t.Fatalf("tryRoutes = %v after %s", err, time.Since(start))
 		}
 	})
+}
+
+func TestProbePrintsALineForEachRouteItTries(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	target := reachTarget{Window: standWindow, X: standWindow, Log: filepath.Join(dir, "log"), Text: "n"}
+	for n, step := range []reachStep{{Route: routeClickPid, Target: target}, {Route: routePress, Target: target}, {Done: true}} {
+		if err := writeReach(reachAsk(dir, n), step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	if err := (&probe{out: &out, reach: &landingReach{}}).tryRoutes(probeReach{Dir: dir}); err != nil {
+		t.Fatalf("tryRoutes = %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], string(routeClickPid)) || !strings.Contains(lines[1], string(routePress)) {
+		t.Fatalf("the probe printed %q, want one line per route it tried", out.String())
+	}
+}
+
+func TestReachPeerTypesANewLetterEachAttempt(t *testing.T) {
+	t.Parallel()
+	for _, letters := range []string{reachOuterLetters, reachInnerLetters} {
+		peer := &reachPeer{letters: letters}
+		last := ""
+		for range 2 * len(letters) {
+			text := peer.text()
+			if len(text) != 1 || !strings.Contains(letters, text) || text == last {
+				t.Fatalf("attempt %d types %q after %q, want one new letter of %q", peer.n, text, last, letters)
+			}
+			last = text
+			peer.n++
+		}
+	}
+}
+
+func TestPassRoutesLeaveOutSystemEvents(t *testing.T) {
+	t.Parallel()
+	for _, route := range []reachRoute{routeEventsClick, routeEventsKey} {
+		if slices.Contains(passRoutes, route) {
+			t.Errorf("a pass tries %s, which puts System Events' prompt on the screen", route)
+		}
+	}
+	if want := len(allReachRoutes) - 2; len(passRoutes) != want {
+		t.Errorf("a pass tries %d routes, want every one but System Events' %d", len(passRoutes), want)
+	}
 }
 
 // TestProbeApprovalChecks covers the probe's own checks of the approvals: it
