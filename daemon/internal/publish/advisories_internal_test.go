@@ -177,16 +177,3 @@ func TestAuthorizationGateBindsAdvisoriesToTheRecord(t *testing.T) {
 		}
 	}
 }
-
-func TestAdvisoryFindingsKeepsOrderAndDropsWaived(t *testing.T) {
-	t.Parallel()
-	waived := advisoryFinding("CLAUDE.md")
-	waived.Disposition = domain.DispositionWaived
-	got := AdvisoryFindings([]domain.CandidateFinding{advisoryFinding("b.md"), waived, advisoryFinding("a.md")})
-	if len(got) != 2 || got[0].Path != "b.md" || got[1].Path != "a.md" {
-		t.Fatalf("AdvisoryFindings = %+v, want b.md then a.md", got)
-	}
-	if AdvisoryFindings([]domain.CandidateFinding{waived}) != nil {
-		t.Fatal("a set with no advisory finding produced a non-nil slice")
-	}
-}

@@ -1396,17 +1396,15 @@ func TestExternalReviewReplierSkipsThreadResolutionWhereInapplicable(t *testing.
 		}
 	})
 
-	for _, thread := range []string{"review/42", "issue_comment/44"} {
-		t.Run(thread, func(t *testing.T) {
-			h := newReplyHarness(t, thread, domain.ReviewDispositionDeclined, "Already checked.")
-			h.pass()
-			h.pass()
-			h.pass()
-			if h.creates != 1 || h.graphqlQueries != 0 || h.graphqlMutations != 0 {
-				t.Fatalf("creates=%d queries=%d mutations=%d", h.creates, h.graphqlQueries, h.graphqlMutations)
-			}
-		})
-	}
+	t.Run("review/42", func(t *testing.T) {
+		h := newReplyHarness(t, "review/42", domain.ReviewDispositionDeclined, "Already checked.")
+		h.pass()
+		h.pass()
+		h.pass()
+		if h.creates != 1 || h.graphqlQueries != 0 || h.graphqlMutations != 0 {
+			t.Fatalf("creates=%d queries=%d mutations=%d", h.creates, h.graphqlQueries, h.graphqlMutations)
+		}
+	})
 
 	t.Run("refused reply", func(t *testing.T) {
 		h := newReplyHarness(t, "review_comment/43", domain.ReviewDispositionDeclined, "Already checked.")

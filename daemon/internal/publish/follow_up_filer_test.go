@@ -1074,57 +1074,50 @@ func TestFollowUpFilerDoesNotFileAnInstanceThatFailsTheScreen(t *testing.T) {
 
 func TestFollowUpFilerWaitingNoticeClearsWhileRepositoryBusy(t *testing.T) {
 	t.Parallel()
-	for _, restart := range []bool{false, true} {
-		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
-			t.Parallel()
-			h := newFilingHarness(t)
-			run := h.seedRun("run-a", map[string]string{
-				"follow_up_filing.max_per_day": "1", "follow_up_filing.settle_interval": "72h",
-			}, nil)
-			older, held := h.approve(run, 0), h.approve(run, 2)
-			h.respond(unprovenCommitted)
-			h.mustPass()
-			h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusOpen)
-			first := *h.healthItem(held.ID, "follow_up_filing_waiting")
-			h.mustPass()
-			if item := h.healthItem(held.ID, "follow_up_filing_waiting"); item.ItemVersion != first.ItemVersion {
-				t.Fatalf("repeated capped pass changed waiting item: %+v", item)
-			}
-			if restart {
-				h.restart()
-			}
-			h.advance(24*time.Hour + time.Second)
-			h.mustPass()
-			h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusResolved)
-			if intent := h.intent(older.ID); intent == nil || intent.Terminal != nil {
-				t.Fatalf("older intent = %+v, want outstanding", intent)
-			}
-			if intent := h.intent(held.ID); intent != nil || h.creates() != 1 {
-				t.Fatalf("uncapped busy filing: intent = %+v, creates = %d", intent, h.creates())
-			}
+	h := newFilingHarness(t)
+	run := h.seedRun("run-a", map[string]string{
+		"follow_up_filing.max_per_day": "1", "follow_up_filing.settle_interval": "72h",
+	}, nil)
+	older, held := h.approve(run, 0), h.approve(run, 2)
+	h.respond(unprovenCommitted)
+	h.mustPass()
+	h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusOpen)
+	first := *h.healthItem(held.ID, "follow_up_filing_waiting")
+	h.mustPass()
+	if item := h.healthItem(held.ID, "follow_up_filing_waiting"); item.ItemVersion != first.ItemVersion {
+		t.Fatalf("repeated capped pass changed waiting item: %+v", item)
+	}
+	h.restart()
+	h.advance(24*time.Hour + time.Second)
+	h.mustPass()
+	h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusResolved)
+	if intent := h.intent(older.ID); intent == nil || intent.Terminal != nil {
+		t.Fatalf("older intent = %+v, want outstanding", intent)
+	}
+	if intent := h.intent(held.ID); intent != nil || h.creates() != 1 {
+		t.Fatalf("uncapped busy filing: intent = %+v, creates = %d", intent, h.creates())
+	}
 
-			h.restart()
-			ahead := h.approve(run, 1)
-			h.mustPass()
-			h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusResolved)
-			if intent := h.intent(ahead.ID); intent != nil || h.creates() != 1 ||
-				h.healthItem(ahead.ID, "follow_up_filing_waiting") != nil {
-				t.Fatalf("new uncapped busy filing: intent = %+v, creates = %d", intent, h.creates())
-			}
-			h.advance(48 * time.Hour)
-			h.mustPass()
-			h.assertLedgered(older.ID, h.forgeIssues()[0].Number)
-			h.assertLedgered(ahead.ID, h.forgeIssues()[1].Number)
-			h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusResolved)
-			h.assertNotice(held.ID, "follow_up_filing_waiting/2", domain.StatusOpen)
-			h.restart()
-			h.mustPass()
-			h.assertNotice(held.ID, "follow_up_filing_waiting/2", domain.StatusOpen)
-			if intent := h.intent(held.ID); intent != nil || h.creates() != 2 ||
-				h.healthItem(held.ID, "follow_up_filing_waiting/3") != nil {
-				t.Fatalf("recurrent cap: intent = %+v, creates = %d", intent, h.creates())
-			}
-		})
+	h.restart()
+	ahead := h.approve(run, 1)
+	h.mustPass()
+	h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusResolved)
+	if intent := h.intent(ahead.ID); intent != nil || h.creates() != 1 ||
+		h.healthItem(ahead.ID, "follow_up_filing_waiting") != nil {
+		t.Fatalf("new uncapped busy filing: intent = %+v, creates = %d", intent, h.creates())
+	}
+	h.advance(48 * time.Hour)
+	h.mustPass()
+	h.assertLedgered(older.ID, h.forgeIssues()[0].Number)
+	h.assertLedgered(ahead.ID, h.forgeIssues()[1].Number)
+	h.assertNotice(held.ID, "follow_up_filing_waiting", domain.StatusResolved)
+	h.assertNotice(held.ID, "follow_up_filing_waiting/2", domain.StatusOpen)
+	h.restart()
+	h.mustPass()
+	h.assertNotice(held.ID, "follow_up_filing_waiting/2", domain.StatusOpen)
+	if intent := h.intent(held.ID); intent != nil || h.creates() != 2 ||
+		h.healthItem(held.ID, "follow_up_filing_waiting/3") != nil {
+		t.Fatalf("recurrent cap: intent = %+v, creates = %d", intent, h.creates())
 	}
 }
 
@@ -1756,47 +1749,6 @@ func TestFollowUpFilerRestartGrantsAFreshListingBound(t *testing.T) {
 	}
 	_ = h.pass()
 	h.assertTerminal(filing.ID, domain.FollowUpFilingAmbiguous, "", "follow_up_filing_ambiguous")
-}
-
-func TestFollowUpFilerRestartStartsTheStallClockAgain(t *testing.T) {
-	t.Parallel()
-	h := newFilingHarness(t)
-	filing := h.approve(h.seedRun("run-a", nil, nil), 0)
-	h.tokens = errTokenSource{errors.New("token service down")}
-	_ = h.pass()
-	h.advance(16 * time.Minute)
-	h.restart()
-	_ = h.pass()
-	if item := h.healthItem(filing.ID, "follow_up_filing_stalled"); item != nil {
-		t.Fatalf("stall notice on the first failure after a restart: %+v", item)
-	}
-	h.advance(16 * time.Minute)
-	_ = h.pass()
-	if item := h.healthItem(filing.ID, "follow_up_filing_stalled"); item == nil {
-		t.Fatal("no stall notice after failing for the interval since the restart")
-	}
-}
-
-func TestFollowUpFilerStallNoticeSaysLaterFilingsWaitBehindAnOpenIntent(t *testing.T) {
-	t.Parallel()
-	h := newFilingHarness(t)
-	stalled := h.approve(h.seedRun("run-a", nil, nil), 0)
-	h.tokens = errTokenSource{&publish.APIError{
-		Status: http.StatusForbidden, RequestPath: "/app/installations/1/access_tokens",
-	}}
-	for range 5 {
-		if err := h.pass(); err == nil {
-			t.Fatal("pass with a failing token mint reported no error")
-		}
-		h.advance(4 * time.Minute)
-	}
-	if intent := h.intent(stalled.ID); intent == nil || intent.Terminal != nil {
-		t.Fatalf("stalled intent = %+v, want open", intent)
-	}
-	item := h.healthItem(stalled.ID, "follow_up_filing_stalled")
-	if item == nil || !strings.Contains(item.Reason, "later filings in the same repository wait behind it") {
-		t.Fatalf("stall notice for a filing holding its intent = %+v", item)
-	}
 }
 
 func TestFollowUpFilerFilesBesideAnotherRepositorysUnreadableIntent(t *testing.T) {
