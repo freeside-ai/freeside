@@ -46,9 +46,7 @@ func TestExitClassificationIsComplete(t *testing.T) {
 	}
 }
 
-// The readiness shape is a daemon-local handshake the app parses with an
-// exact key set (#1504), so its keys are pinned here.
-func TestReadinessGolden(t *testing.T) {
+func TestReadinessKeysArePinnedForTheAppHandshake(t *testing.T) {
 	t.Parallel()
 	got, err := json.MarshalIndent(Readiness{
 		APIURL:      "http://127.0.0.1:8421",

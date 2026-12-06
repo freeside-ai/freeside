@@ -920,9 +920,7 @@ func TestRegisterRejectsNonLoopbackListener(t *testing.T) {
 	}
 }
 
-// TestRegisterDenied covers the cancelled flow: a redirect without a
-// code must not reach the conversion API.
-func TestRegisterDenied(t *testing.T) {
+func TestRegisterWithoutCodeIsDeniedBeforeConversion(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
 	r := publish.NewRegistrar(ks, http.DefaultClient, "http://unreachable.invalid", "https://github.example")

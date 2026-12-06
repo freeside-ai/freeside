@@ -7,11 +7,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// TestInspectionValidate: every status is representable, and liveness is
-// only representable beside a status that could still be executing — a
-// terminal or gone inspection claiming liveness is malformed by
-// construction (issue #394).
-func TestInspectionValidate(t *testing.T) {
+func TestInspectionValidateRefusesLivenessOnceTerminalOrGone(t *testing.T) {
 	for _, status := range exec.AllStatuses {
 		if err := (exec.Inspection{Status: status}).Validate(); err != nil {
 			t.Errorf("status %s without liveness: %v", status, err)

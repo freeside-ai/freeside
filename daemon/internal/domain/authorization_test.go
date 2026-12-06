@@ -314,13 +314,7 @@ func TestNonWaivableClasses(t *testing.T) {
 	}
 }
 
-// TestAdvisoryDisposition: advisory is a category-scoped policy stance
-// (plan §5.8, revision 42, and §5.5): AdvisoryUnder decides it per profile
-// stance, Validate admits an advisory disposition only on a category some
-// stance makes advisory, and it is never paired with a waiver and never
-// blocking. The table covers every category and stance so a new one must
-// take a stance here.
-func TestAdvisoryDisposition(t *testing.T) {
+func TestAdvisoryDispositionCoversEveryCategoryAndStance(t *testing.T) {
 	advisory := map[domain.AutomationChangePolicy]map[domain.ControlPlaneCategory]bool{
 		domain.AutomationChangesBlocked: {
 			domain.ControlPlaneWorkflowConfiguration: false,

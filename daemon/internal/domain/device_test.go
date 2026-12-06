@@ -9,10 +9,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestDeviceValidate checks the device's structural invariants, in particular
-// that revoked_at corresponds exactly to the revoked status in both
-// directions, so a device's access state is never ambiguous.
-func TestDeviceValidate(t *testing.T) {
+func TestDeviceValidateTiesRevokedAtToRevokedStatus(t *testing.T) {
 	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	valid := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone",
