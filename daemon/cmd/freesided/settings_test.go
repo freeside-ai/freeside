@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 const settingsTestContainer = "/usr/local/bin/container"
@@ -441,11 +442,7 @@ func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := loaded.runSettings(settingsTestContainer)
-			st, err := store.Open(t.Context(), dbPath, store.Options{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = st.Close() })
+			st := storetest.Open(t, dbPath, store.Options{})
 			got, err := daemoncompose.LoadRunSettings(t.Context(), st, "project-widgets")
 			if err != nil {
 				t.Fatal(err)
@@ -556,11 +553,7 @@ func TestSettingsImportAcceptsAStoreOnlyEverPausedCappedOrSwitched(t *testing.T)
 	if result.InstanceRevision <= 5 || result.ProjectRevision <= 1 {
 		t.Fatalf("import result %+v, want revisions after the five instance and one project revision", result)
 	}
-	st, err = store.Open(t.Context(), dbPath, store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st = storetest.Open(t, dbPath, store.Options{})
 	loaded, err := daemoncompose.LoadRunSettings(t.Context(), st, "project-widgets")
 	if err != nil {
 		t.Fatal(err)
@@ -764,11 +757,7 @@ func TestSettingsImportWritesOneRevisionPerSetSection(t *testing.T) {
 		"-container-bin", settingsTestContainer); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(t.Context(), dbPath, store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t, dbPath, store.Options{})
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		instance, err := tx.InstanceSettingsRevisions(t.Context())
 		if err != nil {

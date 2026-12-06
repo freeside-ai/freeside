@@ -25,6 +25,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
+	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -287,13 +288,31 @@ func gitForAdoptTest(t *testing.T, dir string, stdin []byte, args ...string) str
 	return strings.TrimSpace(string(out))
 }
 
+var (
+	adoptedEmptyRepos repotemplate.Cache[struct{}]
+	adoptedPatchRepos repotemplate.Cache[string]
+)
+
+func emptyAdoptRepo(t *testing.T) string {
+	t.Helper()
+	dir, _ := adoptedEmptyRepos.Copy(t, "empty", func() (string, struct{}) {
+		dir := t.TempDir()
+		gitForAdoptTest(t, dir, nil, "init", "-q")
+		gitForAdoptTest(t, dir, nil, "config", "maintenance.auto", "false")
+		gitForAdoptTest(t, dir, nil, "config", "gc.auto", "0")
+		return dir, struct{}{}
+	})
+	return dir
+}
+
 func commitAdoptedPatch(t *testing.T, patch []byte) (checkout, commit string) {
 	t.Helper()
-	checkout = t.TempDir()
-	gitForAdoptTest(t, checkout, nil, "init", "-q")
-	gitForAdoptTest(t, checkout, patch, "apply", "--index", "-")
-	gitForAdoptTest(t, checkout, nil, "commit", "-q", "-m", "adopt")
-	return checkout, gitForAdoptTest(t, checkout, nil, "rev-parse", "HEAD")
+	return adoptedPatchRepos.Copy(t, string(patch), func() (string, string) {
+		dir := emptyAdoptRepo(t)
+		gitForAdoptTest(t, dir, patch, "apply", "--index", "-")
+		gitForAdoptTest(t, dir, nil, "commit", "-q", "-m", "adopt")
+		return dir, gitForAdoptTest(t, dir, nil, "rev-parse", "HEAD")
+	})
 }
 
 func loadAdoptedPatch(t *testing.T, patch []byte) agenttree.Tree {
@@ -899,8 +918,7 @@ func TestAuthAdoptUnadoptableClaudeIdentityEmitsNoPatch(t *testing.T) {
 func TestAuthAdoptWritesThePatchToAFileOutsideAnyCheckout(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
-	checkout := t.TempDir()
-	gitForAdoptTest(t, checkout, nil, "init", "-q")
+	checkout := emptyAdoptRepo(t)
 	inside := filepath.Join(checkout, "sub")
 	if err := os.Mkdir(inside, 0o700); err != nil {
 		t.Fatal(err)
