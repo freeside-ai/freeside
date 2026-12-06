@@ -9,13 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// codexUsageMeasurements returns the reported-usage measurements from the last
-// turn.completed event in a Codex JSONL transcript. It mirrors
-// exec.ExtractClaudeUsage: malformed or missing telemetry is observation
-// absence, not a stage error, so a transcript with no turn.completed usage
-// yields nil, and a negative or non-integer count discards that event's
-// measurements. Codex reports usage on turn.completed (no per-turn USD cost, so
-// unlike the Claude transcript there is no billable-cost measurement here).
 func codexUsageMeasurements(events []byte, observedAt time.Time) []exec.UsageMeasurement {
 	var latest []exec.UsageMeasurement
 	for line := range bytes.SplitSeq(events, []byte("\n")) {

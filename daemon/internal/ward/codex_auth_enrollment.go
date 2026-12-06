@@ -25,17 +25,8 @@ const (
 
 var errCodexAuthEnrollmentRetryLiveStore = errors.New("verified codex auth enrollment needs live-store rotation")
 
-// ErrCodexAuthAlreadyEnrolled is EnrollCodexAuth's answer to a client
-// enrollment request (freesided auth add) for an identity whose first
-// enrollment already finished, by enroll-codex or an earlier auth add. Its
-// login is spent and its store is live, so the sequence reads no input and
-// writes nothing. The caller records the client enrollment over the store as
-// it stands with AdoptCodexAuth, which reuses one an earlier run recorded,
-// instead of spending another login.
 var ErrCodexAuthAlreadyEnrolled = errors.New("codex auth identity's first enrollment already finished")
 
-// CodexAuthEnrollmentFailure is the credential-free terminal class exposed
-// to ward's persistence adapter.
 type CodexAuthEnrollmentFailure string
 
 const (
@@ -43,8 +34,6 @@ const (
 	CodexAuthEnrollmentVerificationFailed CodexAuthEnrollmentFailure = "verification_failed"
 )
 
-// AllCodexAuthEnrollmentFailures is the complete registration point for
-// credential-free enrollment terminal classes.
 var AllCodexAuthEnrollmentFailures = []CodexAuthEnrollmentFailure{
 	CodexAuthEnrollmentReplacementFailed,
 	CodexAuthEnrollmentVerificationFailed,
@@ -59,10 +48,6 @@ func (f CodexAuthEnrollmentFailure) valid() bool {
 	}
 }
 
-// CodexAuthEnrollmentJournal is ward's narrow port to the #684 journal and
-// recovery-binding contract. Implementations own the transaction that creates
-// an initial identity and marker, or authenticates the existing marker, before
-// opening the pending operation under the exact lease.
 type CodexAuthEnrollmentJournal interface {
 	Begin(
 		ctx context.Context,
@@ -93,26 +78,14 @@ type CodexAuthEnrollmentJournal interface {
 		ctx context.Context,
 		identity domain.AuthIdentity,
 	) (CodexAuthRecovery, bool, error)
-	// ProjectVerified attaches the verified binding to the operation's
-	// marker. initial reports an identity's first enrollment, whose marker
-	// the daemon resolves in the same write; otherwise the marker stays open
-	// for the paired client's resolve_reenrollment.
 	ProjectVerified(ctx context.Context, id domain.AuthIdentityID) (item domain.AttentionItem, initial bool, err error)
 }
 
-// CodexAuthRecovery is the verified result RecoverableVerified found.
 type CodexAuthRecovery struct {
-	Binding domain.CodexReenrollmentRecoveryBinding
-	// Finished reports an identity's first enrollment whose marker the
-	// daemon already resolved at projection. Otherwise the result is pending:
-	// its marker is still open.
+	Binding  domain.CodexReenrollmentRecoveryBinding
 	Finished bool
 }
 
-// CodexAuthEnrollmentConfig identifies one operator-supplied login and its
-// daemon-owned destination. InputRoot and AuthStoreRoot must be separate
-// private directory trees so an enrollment input cannot be mistaken for the
-// live review store.
 type CodexAuthEnrollmentConfig struct {
 	InputRoot      string
 	InputFile      string
@@ -120,10 +93,7 @@ type CodexAuthEnrollmentConfig struct {
 	AuthStorePath  string
 	AuthIdentityID domain.AuthIdentityID
 	ProjectID      domain.ProjectID
-	// Enrollment, when set, also records the identity's Codex client
-	// enrollment and its first generation (freesided auth add). Unset, the
-	// sequence and its stored state are exactly enroll-codex's.
-	Enrollment *CodexClientEnrollmentRequest
+	Enrollment     *CodexClientEnrollmentRequest
 
 	Journal         CodexAuthEnrollmentJournal
 	AuthStoreLeaser AuthStoreLeaser
@@ -136,44 +106,24 @@ type CodexAuthEnrollmentConfig struct {
 	AccessTokenRefreshThreshold time.Duration
 }
 
-// CodexClientEnrollmentRequest names the enrollment a Codex login creates. The
-// account binding is not an input: it is read from the login itself, so the
-// enrollment can only ever bind the account whose credential it stores.
 type CodexClientEnrollmentRequest struct {
 	EnrollmentID domain.ClientEnrollmentID
 	Route        string
-	// CostOwner is recorded on a new identity, and on an existing one whose
-	// cost owner is still empty; a different recorded owner refuses.
-	CostOwner string
+	CostOwner    string
 }
 
-// CodexAuthEnrollmentResult contains only the durable, non-secret recovery
-// coordinates an operator needs to finish the command-backed resolution.
 type CodexAuthEnrollmentResult struct {
-	AuthIdentityID       domain.AuthIdentityID `json:"auth_identity_id"`
-	AuthStorePath        string                `json:"auth_store_path"`
-	LeaseFence           int64                 `json:"lease_fence"`
-	AuthStoreDigest      domain.Digest         `json:"auth_store_digest"`
-	AccessTokenExpiresAt time.Time             `json:"access_token_expires_at"`
-	AttentionItemID      domain.ItemID         `json:"attention_item_id"`
-	AttentionItemVersion int                   `json:"attention_item_version"`
-	// AttentionItemStatus is resolved after an identity's first enrollment,
-	// which needs no further step, and open after a revoked chain's
-	// replacement, which a paired client resolves. The item fields are empty
-	// when auth add adopted a store an earlier first enrollment left, since
-	// adoption touches no item.
-	AttentionItemStatus domain.ItemStatus `json:"attention_item_status"`
-	// EnrollmentID is set only when the sequence recorded an enrollment.
-	EnrollmentID domain.ClientEnrollmentID `json:"enrollment_id,omitempty"`
+	AuthIdentityID       domain.AuthIdentityID     `json:"auth_identity_id"`
+	AuthStorePath        string                    `json:"auth_store_path"`
+	LeaseFence           int64                     `json:"lease_fence"`
+	AuthStoreDigest      domain.Digest             `json:"auth_store_digest"`
+	AccessTokenExpiresAt time.Time                 `json:"access_token_expires_at"`
+	AttentionItemID      domain.ItemID             `json:"attention_item_id"`
+	AttentionItemVersion int                       `json:"attention_item_version"`
+	AttentionItemStatus  domain.ItemStatus         `json:"attention_item_status"`
+	EnrollmentID         domain.ClientEnrollmentID `json:"enrollment_id,omitempty"`
 }
 
-// EnrollCodexAuth seeds or replaces one Codex host auth store, deliberately
-// spends the operator's refresh token through the shared daemon-owned refresh
-// transaction, and projects exact verified evidence onto the recovery item.
-// After a revoked chain's replacement the operator still resolves that item
-// through resolve_reenrollment; this function never bypasses signet's
-// command-backed match-or-refuse boundary. An identity's first enrollment has
-// no hold to lift, so the journal resolves its item at projection.
 func EnrollCodexAuth(
 	ctx context.Context, cfg CodexAuthEnrollmentConfig,
 ) (_ CodexAuthEnrollmentResult, retErr error) {
@@ -208,18 +158,9 @@ func EnrollCodexAuth(
 		return CodexAuthEnrollmentResult{}, fmt.Errorf("recover verified Codex re-enrollment: %w", err)
 	} else if found {
 		if cfg.Enrollment != nil {
-			// A finished first enrollment is checked before the input is
-			// read: its login is the one that enrollment already spent.
 			if recovered.Finished {
 				return CodexAuthEnrollmentResult{}, ErrCodexAuthAlreadyEnrolled
 			}
-			// Recovery only re-projects an earlier verified replacement, so
-			// finishing it here would report an enrollment this run did not
-			// create. Once enroll-codex finishes it, a first enrollment's
-			// rerun takes the branch above and spends nothing, while a
-			// replaced chain's begins a new operation. That earlier run may
-			// have been an auth add whose generation committed with its
-			// verify, so the operator checks auth list before rerunning.
 			return CodexAuthEnrollmentResult{}, errors.New(
 				"a verified Codex enrollment awaits recovery; finish it with enroll-codex, " +
 					"resolve its item with a paired client if it stays open, then rerun auth add. " +
@@ -581,9 +522,6 @@ func recoverVerifiedCodexAuthEnrollment(
 	}, true, release()
 }
 
-// validateProjectedCodexAuthEnrollment checks the projected marker carries
-// the exact verified binding. An initial enrollment's marker must be resolved
-// by the daemon; any other must stay open for the paired client.
 func validateProjectedCodexAuthEnrollment(
 	item domain.AttentionItem,
 	binding domain.CodexReenrollmentRecoveryBinding,

@@ -21,16 +21,8 @@ import (
 
 const codexReviewShadowVolumeSizeMB int64 = 2
 
-// codexReviewSnapshotVolumeSizeMB sizes the read-only credential volume. It
-// must hold both admitted files at their independent ceilings (auth.json up to
-// maxCodexAuthSnapshotBytes, AGENTS.md up to domain.MaxVendorInstructionBytes,
-// 1 MiB each) plus filesystem overhead, so it is provisioned well above 2 MiB.
 const codexReviewSnapshotVolumeSizeMB int64 = 8
 
-// CodexReviewJournal is the durable seam for a prepared review launch. Put
-// must be durable before it returns. Get must decode a fresh copy rather than
-// return a caller-held value; CodexReview treats that copy as an untrusted
-// claim and reconstructs its runtime evidence before start.
 type CodexReviewJournal interface {
 	PutCodexReviewRequest(context.Context, string, exec.ReviewRequest) error
 	GetCodexReviewRequest(context.Context, string) (exec.ReviewRequest, error)
@@ -38,28 +30,10 @@ type CodexReviewJournal interface {
 	GetCodexReviewOutcome(context.Context, string) (CodexReviewSourceOutcome, bool, error)
 	ListCodexReviewOutcomeIDs(context.Context) ([]string, error)
 	MarkCodexReviewOutcomeReady(context.Context, string) error
-	// PutCodexReviewWorkspaceBinding records the ward-created candidate volume
-	// before any review topology may attach it. The row is live
-	// volume-ownership provenance, not review history: it exists while ward may
-	// still own the candidate volume. Normal review cleanup deletes the volume
-	// and closes the launch intent but deliberately leaves this row; the next
-	// CodexReviewRecovery.Reconcile orphan sweep removes it once the intent is
-	// closed or gone. So the table is expected to be empty after a completed
-	// review's cleanup plus one reconcile pass, even though reviews ran.
 	PutCodexReviewWorkspaceBinding(context.Context, CodexReviewWorkspaceBinding) error
-	// DeleteCodexReviewWorkspaceBinding removes the provenance row. It is called
-	// by the orphan sweep (see PutCodexReviewWorkspaceBinding), not by normal
-	// review cleanup, so the row outlives a single review and drains at the next
-	// reconcile once its launch intent is closed.
 	DeleteCodexReviewWorkspaceBinding(context.Context, CodexReviewWorkspaceBinding) error
 	ListCodexReviewWorkspaceIDs(context.Context) ([]string, error)
-	// GetCodexReviewWorkspaceBinding returns provenance durably written by
-	// the ward lifecycle that created the candidate volume. CodexReview treats
-	// every returned field as a claim and re-matches it to the live runtime.
-	// The row's lifetime is documented on PutCodexReviewWorkspaceBinding.
 	GetCodexReviewWorkspaceBinding(context.Context, string) (CodexReviewWorkspaceBinding, error)
-	// BeginCodexReviewIntent durably records the owner and every deterministic
-	// object name before a lease or runtime call can create an object.
 	BeginCodexReviewIntent(context.Context, CodexReviewLaunchIntent) error
 	GetCodexReviewIntent(context.Context, string) (CodexReviewLaunchIntent, error)
 	ListCodexReviewIntentIDs(context.Context) ([]string, error)
@@ -72,8 +46,6 @@ type CodexReviewJournal interface {
 	GetCodexReviewBinding(context.Context, string) (CodexReviewJournalBinding, error)
 }
 
-// ErrCodexReviewIntentNotFound distinguishes an unused run id from a durable
-// launch that a later daemon must recover before it can retry.
 var ErrCodexReviewIntentNotFound = errors.New("codex review launch intent not found")
 
 var ErrCodexReviewBindingNotFound = errors.New("codex review durable binding not found")
@@ -82,21 +54,10 @@ var ErrCodexReviewWorkspaceNotFound = errors.New("codex review workspace prepara
 
 var ErrCodexReviewOperational = errors.New("codex review operational failure")
 
-// ErrCodexReviewRequestRejected marks a persisted request body that decoded
-// or validated incorrectly. The production adapter keeps this distinct from
-// journal I/O so ReviewSource can authenticate and tear down any invocation
-// the original request already started before reporting the contradiction.
 var ErrCodexReviewRequestRejected = errors.New("codex review persisted request rejected")
 
-// ErrCodexReviewOutcomeRejected marks a persisted outcome body that decoded
-// or validated incorrectly. ReviewSource can still authenticate teardown from
-// the independent launch intent and binding before surfacing the contradiction.
 var ErrCodexReviewOutcomeRejected = errors.New("codex review persisted outcome rejected")
 
-// ErrCodexReviewOutputInvalid marks malformed terminal content read from an
-// already-authenticated, stopped review container. Unlike a topology
-// conformance failure, this contradiction is safe to persist before running
-// authenticated teardown.
 var ErrCodexReviewOutputInvalid = errors.New("codex review output is invalid")
 
 type CodexReviewIntentState string
@@ -109,11 +70,6 @@ const (
 	CodexReviewIntentClosed    CodexReviewIntentState = "closed"
 )
 
-// AllCodexReviewIntentStates is the single registration point for the durable
-// launch-intent lifecycle, ordered by progression. A new state joins here and
-// the validity predicate, the exhaustive settlement switch, and the wardstore
-// transition table then force every from-state and dispatch decision. The zero
-// value is invalid by design.
 var AllCodexReviewIntentStates = []CodexReviewIntentState{
 	CodexReviewIntentPreparing, CodexReviewIntentPrepared,
 	CodexReviewIntentStarting, CodexReviewIntentStarted, CodexReviewIntentClosed,
@@ -129,44 +85,26 @@ func (s CodexReviewIntentState) valid() bool {
 	}
 }
 
-// CodexReviewIntentResource is earned evidence for one side effect. An empty
-// fingerprint deliberately represents the create-return/inspect crash window:
-// recovery may still act only when the durable unpredictable owner is present.
 type CodexReviewIntentResource struct {
 	Name           string `json:"name"`
 	OwnershipToken string `json:"ownership_token"`
 	Fingerprint    string `json:"fingerprint"`
 }
 
-// CodexReviewLaunchIntent is the non-secret, restart-safe pre-start record.
-// It stores no prompt, auth snapshot, or instruction body. Runtime evidence is
-// re-observed on recovery; these fields only authenticate candidates and bind
-// a retry to the caller intent that opened the run.
 type CodexReviewLaunchIntent struct {
-	RunID           string `json:"run_id"`
-	SpecDigest      string `json:"spec_digest"`
-	OwnershipToken  string `json:"ownership_token"`
-	ShadowVolume    string `json:"shadow_volume"`
-	Network         string `json:"network"`
-	ReviewContainer string `json:"review_container"`
-	// SnapshotVolume is the ward-owned read-only credential volume added in #591.
-	// validatedResourceNames requires the current derived name, so an intent
-	// written before #591 without one is refused (#3326).
-	SnapshotVolume string                      `json:"snapshot_volume"`
-	Resources      []CodexReviewIntentResource `json:"resources"`
-	State          CodexReviewIntentState      `json:"state"`
+	RunID           string                      `json:"run_id"`
+	SpecDigest      string                      `json:"spec_digest"`
+	OwnershipToken  string                      `json:"ownership_token"`
+	ShadowVolume    string                      `json:"shadow_volume"`
+	Network         string                      `json:"network"`
+	ReviewContainer string                      `json:"review_container"`
+	SnapshotVolume  string                      `json:"snapshot_volume"`
+	Resources       []CodexReviewIntentResource `json:"resources"`
+	State           CodexReviewIntentState      `json:"state"`
 
-	// InputsVolume is the ward-owned operator input volume, set only for a
-	// review that delivers input files; its seeder and observer then join
-	// Resources. An empty value is the shape of every intent written before
-	// review inputs and of a review without them.
 	InputsVolume string `json:"inputs_volume,omitempty"`
 }
 
-// codexReviewLeaseVolumes is the exclusive-lease volume set for one review: the
-// workspace, shadow, and snapshot volumes, so the same helper serves the launch
-// path and recovery. The input volume joins last, only for a review that
-// delivers input files.
 func codexReviewLeaseVolumes(workspaceVolume, shadowVolume, snapshotVolume, inputsVolume string) []string {
 	volumes := []string{workspaceVolume, shadowVolume, snapshotVolume}
 	if inputsVolume != "" {
@@ -175,13 +113,6 @@ func codexReviewLeaseVolumes(workspaceVolume, shadowVolume, snapshotVolume, inpu
 	return volumes
 }
 
-// CodexReviewWorkspaceBinding is the minimum prior ward provenance needed to
-// authenticate a candidate volume without adopting its self-reported labels.
-// The row lives while ward may own the candidate volume: PrepareCodexReviewWorkspace
-// writes it before creating the volume, normal cleanup leaves it, and the next
-// CodexReviewRecovery.Reconcile orphan sweep deletes it once the launch intent
-// is closed or missing. An empty workspace table after completed reviews is
-// therefore expected, not lost history.
 type CodexReviewWorkspaceBinding struct {
 	SourceRunID         string
 	Volume              string
@@ -189,9 +120,6 @@ type CodexReviewWorkspaceBinding struct {
 	CreationFingerprint string
 }
 
-// CodexReviewLaunchSpec contains caller-owned intent only. Runtime identity,
-// ownership, network, and observer evidence are deliberately absent: ward
-// derives them inside CodexReview.
 type CodexReviewLaunchSpec struct {
 	RunID                string
 	WorkflowRunID        domain.RunID
@@ -210,20 +138,11 @@ type CodexReviewLaunchSpec struct {
 	Instructions         VendorInstructions
 	InstructionFile      string
 	InstructionBinding   exec.ReviewInstructionBinding
-	// ConfigurationDigest is the trust-profile configuration digest the
-	// launch is approved under; the journal binding records it.
-	ConfigurationDigest domain.Digest
-	// Inputs are the operator files the reviewer reads at
-	// InputFilesTarget/<name>, in order; empty for a review without them.
-	// Ward stages them from the lifecycle's InputBlobs and proves the volume
-	// before the review container can exist.
-	Inputs       []InputFile
-	RemovedPaths []string
+	ConfigurationDigest  domain.Digest
+	Inputs               []InputFile
+	RemovedPaths         []string
 }
 
-// CodexReviewLaunch is a started review and its reconstructed durable binding.
-// Close ends only the daemon CONNECT proxy. ReviewSource owns later container
-// collection and runtime cleanup in #427.
 type CodexReviewLaunch struct {
 	Binding CodexReviewJournalBinding
 	proxy   *connectProxy
@@ -238,10 +157,6 @@ func (l *CodexReviewLaunch) Close() error {
 	return err
 }
 
-// CodexReview is the only safe start path for the Codex review topology. It
-// owns runtime creation and observation, persists the final binding, reloads
-// it through the durable seam, reconstructs all live evidence, and only then
-// starts the credential-bearing review container.
 func (b *CodexReviewLifecycle) CodexReview(
 	ctx context.Context,
 	cfg CodexReviewConfig,
@@ -261,10 +176,6 @@ func (b *CodexReviewLifecycle) CodexReview(
 	return b.codexReview(ctx, cfg, launch)
 }
 
-// codexReview runs with the caller holding the per-run lifecycle gate. The
-// ReviewSource uses it so workspace preparation, runtime launch, and proxy
-// publication are one exclusive operation; direct backend callers use the
-// exported lifecycle wrapper above.
 func (b *CodexReviewLifecycle) codexReview(
 	ctx context.Context,
 	cfg CodexReviewConfig,
@@ -294,8 +205,6 @@ func (b *CodexReviewLifecycle) codexReview(
 	if err != nil {
 		return nil, fmt.Errorf("digest Codex review launch intent: %w", err)
 	}
-	// A prior pre-start record is never adopted into a second launch. Recovery
-	// proves its own objects absent first, then a new intent can be opened.
 	if prior, getErr := cfg.Journal.GetCodexReviewIntent(ctx, launch.RunID); getErr == nil {
 		if prior.validateIdentity(launch.RunID) != nil {
 			return nil, failf(CheckControlPlaneIsolation, "Codex review launch intent is invalid")
@@ -337,12 +246,6 @@ func (b *CodexReviewLifecycle) codexReview(
 	}
 	shadowName := codexReviewShadowVolumeName(launch.RunID)
 	snapshotName := codexReviewSnapshotVolumeName(launch.RunID)
-	// The review container name is provider-specific (-codex / -claude). The
-	// intent, its journalled resource, and the launch-failure cleanup target must
-	// all use the same provider-derived name the spec build will create, or a
-	// Claude launch journals a -codex intent while creating a -claude container:
-	// the mark returns ErrParentKeyMismatch and cleanup reaps the wrong
-	// (nonexistent) name, leaving the credential-bearing container behind.
 	reviewContainer := reviewContainerName(b.reviewProvider(), launch.RunID)
 	intent := CodexReviewLaunchIntent{
 		RunID: launch.RunID, SpecDigest: intentDigest, OwnershipToken: owner.Value,
@@ -469,9 +372,6 @@ func (b *CodexReviewLifecycle) codexReview(
 				cleanupCtx, reviewContainer, containerClaim, owner,
 			)
 			if containerErr != nil {
-				// Releasing the attachment lease while a credential-bearing
-				// pre-start container may still exist would make that object
-				// startable. Leave recovery a held, visible lease instead.
 				leaseReleasable = false
 				cleanupErrs = append(cleanupErrs, containerErr)
 			}
@@ -736,12 +636,6 @@ func (b *CodexReviewLifecycle) codexReview(
 	startErr := volumeLease.StartCodexReviewContainer(startCtx, spec.Name)
 	cancelStart()
 	if startErr != nil {
-		// Starting is durable before the effect, and the error can describe
-		// either no effect or a successful atomic lease transfer. A
-		// fresh-context review is disposable, so both outcomes resolve the same
-		// way: close the proxy, reap whatever this launch durably owns, and
-		// leave a clean retry. A failed recovery keeps the durable intent and
-		// lease visible; nothing live survives this error return either way.
 		leaseReleasable = false
 		started = true
 		startFailure := codexReviewOperationalCheckf(
@@ -754,11 +648,6 @@ func (b *CodexReviewLifecycle) codexReview(
 		}
 		return nil, errors.Join(startFailure, proxyErr)
 	}
-	// A successful Start already transferred the lease. From here recovery owns
-	// every durable object: if the process dies before the handoff record, a
-	// later recovery sees `starting` and reaps the review for a fresh retry.
-	// `started` is recorded only by the invocation that observed the successful
-	// start; #427 never owns a review whose start ward did not witness.
 	leaseTransferred = true
 	started = true
 	if err := authLease.release(ctx); err != nil {
@@ -772,9 +661,6 @@ func (b *CodexReviewLifecycle) codexReview(
 	}
 	authLeaseReleased = true
 	if err := cfg.Journal.MarkCodexReviewIntentStarted(ctx, launch.RunID); err != nil {
-		// Without the durable handoff record #427 can never own this review, so
-		// destroy it now rather than strand a running credential-bearing
-		// container behind an error return.
 		markErr := codexReviewJournalCheckf(
 			CheckControlPlaneIsolation, "mark Codex review ReviewSource handoff: %v", err,
 		)
@@ -815,9 +701,6 @@ func codexReviewOutcomeFence(ctx context.Context, provider reviewProvider, journ
 	return failf(CheckControlPlaneIsolation, "Codex review outcome fence already exists")
 }
 
-// acquireCodexReviewRun serializes launch and rejection cleanup for one run.
-// The gate is process-local by design: after a daemon restart no launch
-// goroutine survives, so durable recovery must be free to proceed immediately.
 func (b *CodexReviewLifecycle) acquireCodexReviewRun(ctx context.Context, runID string) (func(), error) {
 	for {
 		b.codexReviewMu.Lock()
@@ -861,10 +744,6 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: Image does not match the deployment-approved Codex pin", ErrInvalidCodexReviewSpec)
 	case !runIDPattern.MatchString(launch.WorkspaceSourceRunID):
 		return fmt.Errorf("%w: WorkspaceSourceRunID is invalid", ErrInvalidCodexReviewSpec)
-	// The review workspace must be self-sourced and carry the run-derived
-	// volume name: teardown re-derives its targets from the run id alone, so
-	// a workspace identity that cannot be re-derived could never be
-	// authenticated for cleanup under a rewritten-journal threat model.
 	case launch.WorkspaceSourceRunID != launch.RunID:
 		return fmt.Errorf("%w: review workspace must be sourced from its own run", ErrInvalidCodexReviewSpec)
 	case launch.WorkspaceVolume == "" || !cliSafe(launch.WorkspaceVolume) ||
@@ -892,8 +771,6 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: auth identity is invalid", ErrInvalidCodexReviewSpec)
 	case checkReviewCredentialSource(provider, launch.AuthMode, launch.AuthSnapshot, launch.Credential, launch.Home) != nil:
 		return fmt.Errorf("%w: the launch's credential source does not match its provider", ErrInvalidCodexReviewSpec)
-	// A credential read for one launch has no host file for a refresh to
-	// rewrite, so only a setup token, which takes no refresh, is delivered so.
 	case launch.Credential != nil && launch.AuthMode != CodexAuthSetupToken:
 		return fmt.Errorf("%w: only a setup token is delivered without a host snapshot", ErrInvalidCodexReviewSpec)
 	case !contentaddr.Valid(string(launch.ConfigurationDigest)):
@@ -944,8 +821,6 @@ func validateReviewModelConfiguration(provider reviewProvider, model, reasoningE
 	return ValidateCodexReviewModelConfiguration(model, reasoningEffort)
 }
 
-// ValidateCodexReviewModelConfiguration applies the production launcher's
-// container-CLI argument shape gate before a model configuration is admitted.
 func ValidateCodexReviewModelConfiguration(model, reasoningEffort string) error {
 	if model == "" || !cliSafe(model) || reasoningEffort == "" || !cliSafe(reasoningEffort) {
 		return fmt.Errorf("%w: model configuration is invalid", ErrInvalidCodexReviewSpec)
@@ -993,13 +868,6 @@ func validateCodexReviewLaunch(provider reviewProvider, cfg CodexReviewConfig, l
 	return nil
 }
 
-// codexReviewIntentDigest deliberately commits only non-secret launch shape.
-// The auth snapshot, prompt, and instruction body stay outside durable state;
-// their live content is re-read and re-gated before the handoff boundary.
-// WorkflowRunID routes a refresh failure to its owning run but does not change
-// runtime topology, so excluding it preserves compatibility with open intents.
-// A prospective-merge review once added a member under omitempty;
-// no launch names one now, so every intent digests as it did without it.
 func codexReviewIntentDigest(cfg CodexReviewConfig, launch CodexReviewLaunchSpec) (string, error) {
 	shape := struct {
 		ExpectedBase                                                          string `json:"ExpectedBase,omitempty"`
@@ -1034,11 +902,6 @@ func codexReviewIntentDigest(cfg CodexReviewConfig, launch CodexReviewLaunchSpec
 	return fmt.Sprintf("%x", sum), nil
 }
 
-// RecoverCodexReview cleans only a durably-owned launch that did not cross the
-// ReviewSource handoff boundary. It is intentionally cleanup-only: a
-// fresh-context review is disposable, so even a Start whose lease transfer
-// already succeeded is reaped rather than adopted, and resuming a partial
-// observer/proxy topology would turn missing observations into trust.
 func (b *CodexReviewLifecycle) RecoverCodexReview(
 	ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec,
 ) error {
@@ -1077,24 +940,10 @@ func (b *CodexReviewLifecycle) recoverCodexReviewIntent(
 		return codexReviewOperationalCheckf(
 			CheckControlPlaneIsolation, "authorize Codex review recovery resources: %v", err)
 	}
-	// Wipe the daemon's own host credential stage BEFORE the lease gate, so a
-	// crash in the seeder window cannot strand the plaintext auth.json even when
-	// the later runtime-object recovery fails closed. This is the daemon's own
-	// host file, derived from the
-	// trusted b.cfg.ExportRoot plus the validated runID, not a runtime object, so
-	// it needs no lease, claim, or owner proof. Fail closed on error: return an
-	// operational (retryable) error BEFORE acquiring the lease or closing the
-	// intent, so the reconciler retries the whole recovery next cycle and the
-	// intent stays open until the wipe succeeds. A transient FS error can never
-	// close the intent over a surviving credential (the closed-intent path never
-	// revisits this wipe). Idempotent: RemoveAll no-ops when the stage is
-	// absent.
 	if stageErr := os.RemoveAll(codexReviewSnapshotStagePath(b.cfg.ExportRoot, intent.RunID)); stageErr != nil {
 		return codexReviewOperationalCheckf(
 			CheckCredentialSeparation, "remove recovery Codex review snapshot stage: %v", stageErr)
 	}
-	// The input stage holds operator files, not a credential, but a crash
-	// before its own wipe leaves them under the same trusted root.
 	if stageErr := os.RemoveAll(codexReviewInputsStagePath(b.cfg.ExportRoot, intent.RunID)); stageErr != nil {
 		return codexReviewOperationalCheckf(
 			CheckControlPlaneIsolation, "remove recovery Codex review input stage: %v", stageErr)
@@ -1105,12 +954,6 @@ func (b *CodexReviewLifecycle) recoverCodexReviewIntent(
 	owner := Label{Key: ownershipLabelKey, Value: intent.OwnershipToken}
 	claims, owners := codexReviewRecoveryEvidence(intent)
 	preparationContainers := codexReviewPreparationContainers(names)
-	// Preparation containers attach only one member of the leased set, so they
-	// cannot pass the atomic-transfer reconstruction below. Reap only the exact
-	// journaled names whose current runtime identity authenticates against the
-	// intent. A foreign or unprovable candidate stays in place for the unchanged
-	// lease gate to reject; the transferred review container is deliberately not
-	// part of this pre-gate subset.
 	cleanupErrs, listErr := b.reapCodexReviewRecoveryContainers(
 		ctx, preparationContainers, claims, owners, false,
 	)
@@ -1140,11 +983,6 @@ func (b *CodexReviewLifecycle) recoverCodexReviewIntent(
 			return codexReviewOperationalCheckf(
 				CheckControlPlaneIsolation, "acquire Codex review recovery lease: %v", err)
 		}
-		// A restarted coordinator reconstructs the same evidence for a stopped
-		// container created before Start and for a container whose Start already
-		// transferred the lease. Every valid state reaching this branch is before
-		// the ReviewSource handoff, so reap the authenticated attachment, then
-		// re-acquire the freed lease for ordinary cleanup and a fresh retry.
 		if reapErr := b.reapCodexReviewTransferredAttachment(ctx, launch, intent, owner, transfer); reapErr != nil {
 			return reapErr
 		}
@@ -1203,9 +1041,6 @@ func (b *CodexReviewLifecycle) recoverCodexReviewIntent(
 		cleanupErrs = append(cleanupErrs,
 			codexReviewOperationalf("list recovery volumes: %v", listErr))
 	} else {
-		// The shadow and snapshot volumes are both ward-owned and part of the
-		// exclusive lease; the candidate workspace is cleaned on its own path and
-		// is never deleted here.
 		recoveryVolumes := []string{intent.ShadowVolume, intent.SnapshotVolume}
 		if intent.InputsVolume != "" {
 			recoveryVolumes = append(recoveryVolumes, intent.InputsVolume)
@@ -1287,10 +1122,6 @@ func codexReviewRecoveryEvidence(
 	owners := make(map[string]Label, len(intent.Resources))
 	for _, resource := range intent.Resources {
 		claims[resource.Name] = objectClaim{attempted: true, owned: true, fingerprint: resource.Fingerprint}
-		// Ward-created resources journal the intent token explicitly. Observers
-		// journal their independently minted token before CreateContainer; an
-		// empty observer token therefore proves no legitimate observer could yet
-		// exist and must not inherit the intent owner during destructive recovery.
 		owners[resource.Name] = Label{Key: ownershipLabelKey, Value: resource.OwnershipToken}
 	}
 	return claims, owners
@@ -1310,10 +1141,6 @@ func codexReviewPreparationContainers(names codexReviewResourceNames) []string {
 	return containers
 }
 
-// reapCodexReviewRecoveryContainers reaps authenticated containers from one
-// caller-selected resource subset. Pre-lease recovery tolerates foreign or
-// unprovable candidates so the lease gate remains the fail-closed authority;
-// post-lease cleanup reports the same evidence as a teardown contradiction.
 func (b *CodexReviewLifecycle) reapCodexReviewRecoveryContainers(
 	ctx context.Context,
 	names []string,
@@ -1353,10 +1180,6 @@ func (b *CodexReviewLifecycle) reapCodexReviewRecoveryContainers(
 	return cleanupErrs, nil
 }
 
-// CodexReviewRecovery converges only durable review topology left by a prior
-// daemon. It carries no launch credentials, prompt, instructions, or reviewer
-// configuration. The optional input root only lets it remove an already
-// materialized daemon-owned snapshot, never read or launch from one.
 type CodexReviewRecovery struct {
 	lifecycle *CodexReviewLifecycle
 	cfg       CodexReviewConfig
@@ -1373,10 +1196,6 @@ func NewCodexReviewRecovery(
 	}}, nil
 }
 
-// Reconcile retries every non-closed launch and every closed launch whose
-// terminal outcome still needs its ready mark. A started container cannot be
-// adopted after restart because its daemon-owned proxy is gone, so recovery
-// durably records that loss before authenticated abort cleanup.
 func (r *CodexReviewRecovery) Reconcile(ctx context.Context) error {
 	ids, err := r.cfg.Journal.ListCodexReviewIntentIDs(ctx)
 	if err != nil {
@@ -1461,20 +1280,12 @@ func (r *CodexReviewRecovery) Reconcile(ctx context.Context) error {
 	return errors.Join(recoveryErrs...)
 }
 
-// markFenceOnlyOutcomeReady converges a rejection fence written before a
-// launch persisted any intent or workspace. There is no runtime topology to
-// authenticate in this state; re-reading and validating the durable outcome
-// is the only required recovery evidence before its ready transition.
 func (r *CodexReviewRecovery) markFenceOnlyOutcomeReady(ctx context.Context, id string) error {
 	outcome, ready, err := r.cfg.Journal.GetCodexReviewOutcome(ctx, id)
 	if err != nil {
 		return codexReviewJournalCheckf(
 			CheckControlPlaneIsolation, "load fence-only Codex review outcome: %v", err)
 	}
-	// A fence written before any launch carries only a failure. With no intent or
-	// binding there is no trusted provider association against which a result
-	// could be verified, so fail closed instead of letting its decoded label pick
-	// an evidence namespace.
 	if outcome.Result != nil {
 		return failf(CheckControlPlaneIsolation,
 			"fence-only Codex review outcome unexpectedly carries a result")
@@ -1514,11 +1325,6 @@ func (r *CodexReviewRecovery) reconcileIntent(
 			}
 		}
 		if outcomeRejected {
-			// Recovery owns topology convergence, not result authority. A closed
-			// intent proves no credential-bearing resources remain; leave the
-			// rejected outcome for ReviewSource to fail closed if a workflow still
-			// tries to consume it. This also lets upgrades pass historical outcomes
-			// whose pre-instruction schema the current result decoder rejects.
 			return nil
 		}
 		return nil
@@ -1571,12 +1377,6 @@ func (r *CodexReviewRecovery) reconcileIntent(
 	return cleanupErr
 }
 
-// releaseFencedReviews releases, in one call, the names of every closed review
-// intent whose outcome is stored. cleanupCodexReview makes this release after
-// its close; this covers a crash before it or a release that failed. A stored
-// outcome, valid or rejected, fences any relaunch of its run, and recovery and
-// cleanup bind names again before they act, so no later path creates under
-// these names. A closed intent with no outcome keeps its names.
 func (r *CodexReviewRecovery) releaseFencedReviews(
 	ctx context.Context, closed map[string]CodexReviewLaunchIntent, outcomeIDs []string,
 ) {
@@ -1598,10 +1398,6 @@ func (r *CodexReviewRecovery) releaseFencedReviews(
 		lifecycle.cfg.Logger, strings.Join(runIDs, ","), concatRuntimeResourceNames(sets...))
 }
 
-// closedReviewRuntimeResourceNames is every name a closed review intent's
-// run may have held. The provider isn't re-derived: every provider's names
-// for id are included, and the absence check keeps any name an object still
-// holds.
 func closedReviewRuntimeResourceNames(id string, intent CodexReviewLaunchIntent) []RuntimeResourceNames {
 	var sets []RuntimeResourceNames
 	if names, err := intent.validatedResourceNames(id); err == nil {
@@ -1613,11 +1409,6 @@ func closedReviewRuntimeResourceNames(id string, intent CodexReviewLaunchIntent)
 	return sets
 }
 
-// reviewProviderForStartedIntent re-derives the provider from the complete
-// provider-specific binding and coherent intent topology. It does not trust a
-// stored provider bit or the container suffix alone: exactly one provider from
-// the deployment's closed registry must validate the whole teardown shape and
-// match the independently journalled intent owner and resources.
 func (r *CodexReviewRecovery) reviewProviderForStartedIntent(
 	ctx context.Context, id string, intent CodexReviewLaunchIntent,
 ) (reviewProvider, error) {
@@ -1672,14 +1463,6 @@ func allCodexReviewFailuresOperational(errs []error) bool {
 	})
 }
 
-// reapCodexReviewTransferredAttachment resolves a review container whose two
-// volume attachments survived the launching process. The evidence cannot say
-// whether Start ran, and adoption is deliberately not offered: after Start the
-// proxy listener died with the process, while before Start the remaining live
-// observations are incomplete. Ward authenticates the deployment's evidence
-// against the durable intent, then stops and deletes the recorded owner's
-// container and proves it absent; a foreign or unprovable object refuses,
-// leaving the attachment visible.
 func (b *CodexReviewLifecycle) reapCodexReviewTransferredAttachment(
 	ctx context.Context,
 	launch CodexReviewLaunchSpec,
@@ -1735,21 +1518,11 @@ func (intent CodexReviewLaunchIntent) validateFor(launch CodexReviewLaunchSpec, 
 	return intent.validateIdentity(launch.RunID)
 }
 
-// validateIdentity re-derives every deterministic resource name from the
-// caller-supplied run id and rejects a stored intent that diverges. Teardown
-// boundaries run it before trusting the row: under a rewritten-journal
-// threat model, a stored name that cannot be re-derived could redirect
-// destruction at a sibling invocation's resources or fake convergence by
-// naming resources that never existed.
 func (intent CodexReviewLaunchIntent) validateIdentity(runID string) error {
 	_, err := intent.validatedResourceNames(runID)
 	return err
 }
 
-// validatedResourceNames authenticates the stored resource set against the
-// current topology. The complete stored set must match one provider's
-// derived names, preventing a rewritten row from composing teardown targets.
-// The six-resource sets written before #591 are refused (#3326).
 func (intent CodexReviewLaunchIntent) validatedResourceNames(runID string) (codexReviewResourceNames, error) {
 	if intent.RunID != runID ||
 		!codexReviewOwnershipLabelValid(Label{Key: ownershipLabelKey, Value: intent.OwnershipToken}) {
@@ -1758,10 +1531,6 @@ func (intent CodexReviewLaunchIntent) validatedResourceNames(runID string) (code
 	if !intent.State.valid() {
 		return codexReviewResourceNames{}, errors.New("launch state is invalid")
 	}
-	// The topology is enumerated per provider: only the review-container
-	// suffix differs, so the persisted intent's own container name selects
-	// which provider actually ran. Teardown/recovery must authenticate a
-	// Claude review (-claude container) as readily as a Codex one.
 	for _, p := range allReviewProviders() {
 		names := reviewNames(p, runID)
 		if !intent.resourceNamesMatch(names) {
@@ -1776,8 +1545,6 @@ func (intent CodexReviewLaunchIntent) validatedResourceNames(runID string) (code
 }
 
 func (intent CodexReviewLaunchIntent) resourceNamesMatch(names codexReviewResourceNames) bool {
-	// A review without inputs journals no input volume, so its intent matches
-	// the derived names without the three input resources.
 	if intent.InputsVolume == "" {
 		names.inputsVolume, names.inputsSeeder, names.inputsObserver = "", "", ""
 	}
@@ -1813,9 +1580,6 @@ func (intent CodexReviewLaunchIntent) resourceNamesMatch(names codexReviewResour
 		if resource.OwnershipToken != "" && !ownershipTokenPattern.MatchString(resource.OwnershipToken) {
 			return false
 		}
-		// Resources ward creates directly carry the durable owner token; the three
-		// observers mint their own. snapshotSeeder and snapshotVolume are
-		// ward-created, so they must bear the intent owner; snapshotObserver may not.
 		if resource.Name == intent.ShadowVolume || resource.Name == intent.Network ||
 			resource.Name == intent.ReviewContainer || resource.Name == names.shadowInitializer ||
 			resource.Name == names.snapshotVolume || resource.Name == names.snapshotSeeder ||
@@ -1888,13 +1652,6 @@ func codexReviewSnapshotStagePath(exportRoot, runID string) string {
 	return filepath.Join(exportRoot, ".codex-review-snapshot-stage-"+runID)
 }
 
-// createPrivateStageDir creates path as a fresh, private (0700), daemon-owned
-// directory, defeating a pre-created symlink or residue under a possibly-shared
-// root (ExportRoot can default to a shared temp dir). It removes any existing
-// entry, including a symlink (RemoveAll unlinks the symlink itself, never its
-// target), recreates the directory, then Lstat-verifies the result is a real,
-// unsymlinked, 0700, euid-owned directory before the caller writes secrets into
-// it. This closes a /tmp-style pre-attack on the credential stage.
 func createPrivateStageDir(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		if !errors.Is(err, os.ErrExist) {
@@ -1934,21 +1691,7 @@ func (b *CodexReviewLifecycle) seedCodexReviewSnapshot(
 	if err != nil || !bytes.Equal(instructionBody, launch.Instructions.Body) {
 		return failf(CheckCredentialSeparation, "Codex review instruction snapshot changed before snapshot seeding")
 	}
-	// The stage is a deterministic, runID-keyed private 0700 directory under the
-	// trusted daemon-owned ExportRoot (not the mutable -review-input-root and not
-	// the journal), so no other host user can read the credential bytes and
-	// recovery re-derives the exact same path from the same trusted config. The
-	// files are 0400 and the whole stage is wiped on return whether or not seeding
-	// succeeded; the wipe error is surfaced rather than dropped, because a crash
-	// before the defer runs leaves the plaintext auth.json for
-	// recoverCodexReviewIntent to reap. createPrivateStageDir defeats a residue or
-	// pre-created symlink at the path under a possibly-shared ExportRoot.
 	dir := codexReviewSnapshotStagePath(b.cfg.ExportRoot, launch.RunID)
-	// Host-filesystem staging failures below are transient (full disk, temporary
-	// permission), so they are operational/retryable, not durable contradictions:
-	// a passing full disk must not terminate the review. codexReviewOperationalCheckf
-	// keeps the credential-separation check context while classifying retryable, the
-	// same way the seeder's create/start/inspect steps already are.
 	if err := createPrivateStageDir(dir); err != nil {
 		return codexReviewOperationalCheckf(CheckCredentialSeparation, "create Codex review snapshot stage: %v", err)
 	}
@@ -2016,9 +1759,6 @@ func (b *CodexReviewLifecycle) seedCodexReviewSnapshot(
 		},
 		afterStart: func(ctx context.Context) error {
 			if err := b.copyIntoSeeder(ctx, spec.Name, dir, b.cfg.SeedStageDir); err != nil {
-				// copyIntoSeeder classifies its CLI copy failure as a durable contradiction
-				// (shared with the workspace seeder); for the credential stage a transient
-				// host-copy failure is retryable, so reclassify operational at this site.
 				return codexReviewOperationalCheckf(CheckCredentialSeparation, "copy Codex review snapshot stage into seeder: %v", err)
 			}
 			if err := b.copyIntoSeeder(ctx, spec.Name, readyDir, b.cfg.SeedReadyDir); err != nil {
@@ -2145,12 +1885,6 @@ func (b *CodexReviewLifecycle) observeCodexReviewShadow(
 	)
 }
 
-// runCodexReviewObserverRole runs one Codex review observer on the ward
-// runner and returns its stopped inspection and proof. It owns the
-// observer's claim and reaps the container on any failure. The caller has
-// journaled the observer's name and ownership token before this runs, so
-// recovery can find the container even when it fails before its
-// fingerprint mark: verify runs before the fingerprint and the journal.
 func (b *CodexReviewLifecycle) runCodexReviewObserverRole(
 	ctx context.Context, spec ContainerSpec, owner Label, proofPath string, check Check,
 	mark func(CodexReviewIntentResource) error,
@@ -2322,9 +2056,6 @@ func validateCodexReviewStartLifetime(
 	return nil
 }
 
-// codexReviewFreshObservations is the pre-start re-observation of every
-// volume and the network a review container depends on. inputs is the zero
-// value for a review without input files.
 type codexReviewFreshObservations struct {
 	shadow    CodexReviewShadowObservation
 	workspace CodexReviewWorkspaceObservation

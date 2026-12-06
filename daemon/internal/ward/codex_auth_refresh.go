@@ -31,35 +31,21 @@ const (
 )
 
 var (
-	// ErrCodexAuthNeedsReenrollment is the durable configuration state raised
-	// when a refresh chain can no longer be used safely.
-	ErrCodexAuthNeedsReenrollment   = errors.New("codex auth identity needs re-enrollment")
-	errCodexAuthRefreshIntentExists = errors.New("codex auth refresh intent already exists")
-	// errCodexAuthRefreshPredecessorMayBeConsumed marks the only recovery
-	// state an explicit re-enrollment may replace: the previous holder wrote
-	// its durable predecessor intent but never persisted a response.  The
-	// caller must still hold the exact mutation lease before removing it.
+	ErrCodexAuthNeedsReenrollment               = errors.New("codex auth identity needs re-enrollment")
+	errCodexAuthRefreshIntentExists             = errors.New("codex auth refresh intent already exists")
 	errCodexAuthRefreshPredecessorMayBeConsumed = errors.New("codex auth refresh may have consumed its predecessor")
 )
 
-// CodexAuthRefreshTokens is the vendor's rotation result. Fields are never
-// formatted into errors or logs; only the host-store transaction consumes it.
 type CodexAuthRefreshTokens struct {
 	IDToken      string
 	AccessToken  string
 	RefreshToken string
 }
 
-// CodexAuthRefresher is the host-only refresh boundary. The production client
-// reaches auth.openai.com directly; the reviewer network never receives that
-// endpoint.
 type CodexAuthRefresher interface {
 	RefreshCodexAuth(ctx context.Context, refreshToken string) (CodexAuthRefreshTokens, error)
 }
 
-// CodexAuthState owns the durable, identity-scoped re-enrollment marker.
-// Implementations must authenticate the marker's complete AttentionItem shape,
-// not infer identity from its free-text reason.
 type CodexAuthState interface {
 	NeedsCodexAuthReenrollment(ctx context.Context, id domain.AuthIdentityID) (bool, error)
 	MarkCodexAuthNeedsReenrollment(
@@ -67,9 +53,6 @@ type CodexAuthState interface {
 	) error
 }
 
-// CodexAuthRefreshError classifies a provider refusal. Error deliberately
-// renders only the status: implementations outside this package can construct
-// the exported value, so Code is data for classification, never safe text.
 type CodexAuthRefreshError struct {
 	StatusCode int
 	Code       string
@@ -85,9 +68,6 @@ type codexAuthHTTPRefresher struct {
 	endpoint string
 }
 
-// NewCodexAuthHTTPRefresher returns the Codex refresh client. The request
-// shape and public OAuth client id mirror Codex 0.147.0; the 0.162.1 pin
-// carries the same client id and endpoint.
 func NewCodexAuthHTTPRefresher() CodexAuthRefresher {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -185,8 +165,6 @@ func classifyCodexAuthRefreshFailure(body []byte) (string, bool) {
 		"refresh_token_reused", "refresh_token_invalidated":
 		revoked = true
 	default:
-		// An untrusted response cannot choose text that will be formatted into
-		// host errors. Unknown vendor codes retain their HTTP status only.
 		code = ""
 	}
 	text := strings.ToLower(string(body))
@@ -242,9 +220,6 @@ func (g *codexAuthLeaseGuard) reserveStart(
 	); err != nil {
 		return nil, nil, err
 	}
-	// Capture the process clock before the lease clock. If the goroutine is
-	// suspended while sampling the lease clock, the mapped wall deadline only
-	// becomes more conservative; it can never slide later by that suspension.
 	wallNow := time.Now()
 	remaining := g.lease.ExpiresAt.Sub(g.cfg.Now()) - codexAuthStartLeaseMargin
 	if remaining <= 0 {
@@ -255,8 +230,6 @@ func (g *codexAuthLeaseGuard) reserveStart(
 		)
 	}
 	budget := min(codexAuthStartTimeout, remaining)
-	// Bind the absolute process-clock deadline before returning so scheduler
-	// delay between this verified fence and Start consumes the reserved window.
 	startCtx, cancel := context.WithDeadline(ctx, wallNow.Add(budget))
 	return startCtx, cancel, nil
 }
@@ -401,11 +374,6 @@ type codexAuthRefreshOperationalError struct{ err error }
 func (e *codexAuthRefreshOperationalError) Error() string { return e.err.Error() }
 func (e *codexAuthRefreshOperationalError) Unwrap() error { return e.err }
 
-// rotateCodexAuthStoreUnderLease is the one host-owned refresh transaction
-// shared by proactive review refresh and operator enrollment verification.
-// The caller owns acquisition and release; this function continuously
-// re-authenticates that exact holder and fence around the provider call and
-// filesystem commit.
 func rotateCodexAuthStoreUnderLease(
 	ctx context.Context,
 	cfg CodexReviewConfig,
@@ -887,10 +855,6 @@ func writeCodexAuthRefreshIntent(
 		return errors.New("commit Codex auth refresh intent")
 	}
 	if err := syncDirectory(filepath.Dir(path)); err != nil {
-		// Leave the exclusive intent in place. Rolling its fixed path back
-		// after a failed directory sync could unlink a successor's replacement
-		// if this holder lost its lease while descheduled. Recovery can safely
-		// authenticate the retained intent before deciding what to do with it.
 		return fmt.Errorf("%w: sync Codex auth refresh intent: %w", errCodexAuthRefreshIntentExists, err)
 	}
 	return nil
@@ -964,10 +928,6 @@ func (o codexAuthRefreshIntentObservation) matches(
 		o.Metadata.Device == metadata.Device && o.Metadata.Ino == metadata.Ino
 }
 
-// removeObservedCodexAuthRefreshIntent must run inside a
-// codexAuthLeaseMutation. Its body-and-inode check binds the deletion to the
-// transaction's observed intent; the store transaction prevents a successor
-// from taking the lease before the unlink completes.
 func removeObservedCodexAuthRefreshIntent(
 	root, path string, id domain.AuthIdentityID,
 	observed codexAuthRefreshIntentObservation,
@@ -1081,11 +1041,6 @@ func recoverCodexAuthRefreshTransactionUnderLease(
 	)
 }
 
-// discardCodexAuthRefreshIntentForReenrollmentUnderLease discards an
-// unbound refresh intent only after a new explicit enrollment holder has
-// verified its exact lease. A missing pending response means the predecessor
-// may have been spent, so normal refresh recovery must stop; a fresh operator
-// login is the one deliberate replacement authority for that terminal state.
 func discardCodexAuthRefreshIntentForReenrollmentUnderLease(
 	root, path string, id domain.AuthIdentityID, currentBody []byte,
 	currentMetadata codexReviewInputMetadata, mutate codexAuthLeaseMutation,
@@ -1165,9 +1120,6 @@ func recoverCodexAuthRefreshTransactionWithIntent(
 			}
 			return true, nil
 		}
-		// The exact body/inode/owner/mode binding proves another writer
-		// replaced the predecessor after this request began. Preserve that
-		// newer authority even when a crash left an incomplete pending file.
 		if err := mutate(func() error {
 			currentObserved, err := readCodexAuthRefreshIntent(root, path, id)
 			if err != nil || !observed.matches(currentObserved.Body, currentObserved.Metadata) {

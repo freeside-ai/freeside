@@ -22,74 +22,36 @@ import (
 )
 
 const (
-	antigravityHomeTarget = "/root"
-	antigravityBinary     = "/usr/local/bin/agy"
-	// antigravitySettingsFile is the CLI's settings, beside its token
-	// (spike item 2).
-	antigravitySettingsFile = antigravityHomeTarget + "/.gemini/antigravity-cli/settings.json"
-	// antigravitySignInTimeout bounds the operator's sign-in: opening the
-	// link on another device, signing in, and pasting the code back. It sits
-	// inside the enrollment lease with room for the other guests.
-	antigravitySignInTimeout = 20 * time.Minute
-	// antigravityGuestTimeout bounds every other guest from start to exit: a
-	// VM start and one short CLI call.
-	antigravityGuestTimeout = 2 * time.Minute
-	// antigravityStoppedWait bounds the stopped wait after an attached start
-	// returned, when the init process has already exited.
-	antigravityStoppedWait = time.Minute
-	// antigravityTierAnswerBudget bounds the tier guest's ACP answers, and
-	// antigravityTierGuestLimit the guest's own life, so the guest ends a
-	// session the CLI keeps open after its input closes.
-	antigravityTierAnswerBudget = 30 * time.Second
-	antigravityTierGuestLimit   = "45"
-	// antigravityOutputCap bounds what the check guest's output is matched
-	// against, as lineupProbeOutputCap bounds a probe's.
-	antigravityOutputCap = 64 << 10
-	// antigravityACPLineCap and antigravityACPOutputCap bound one ACP
-	// message and the whole tier conversation.
-	antigravityACPLineCap   = 64 << 10
-	antigravityACPOutputCap = 1 << 20
-	// antigravityTierNameCap bounds the tier's display name.
-	antigravityTierNameCap = 128
-	// antigravitySignedOutPhrase is what `agy models` prints signed out
-	// (spike item 6).
-	antigravitySignedOutPhrase = "Please sign in"
-	// antigravityTrustFound and antigravityTrustUnreadable are the trust
-	// guest's two refusing statuses. Neither is 1 or 64, the statuses the
-	// container CLI's own failures use, so a failed start can't read as a
-	// finding; any status but 0 and these two is inconclusive.
-	antigravityTrustFound      = 3
-	antigravityTrustUnreadable = 4
-	antigravityCreditsFound    = 5
-	// antigravityACPUnauthenticated is the ACP error code `session/new`
-	// answers signed out with (spike item 6).
+	antigravityHomeTarget         = "/root"
+	antigravityBinary             = "/usr/local/bin/agy"
+	antigravitySettingsFile       = antigravityHomeTarget + "/.gemini/antigravity-cli/settings.json"
+	antigravitySignInTimeout      = 20 * time.Minute
+	antigravityGuestTimeout       = 2 * time.Minute
+	antigravityStoppedWait        = time.Minute
+	antigravityTierAnswerBudget   = 30 * time.Second
+	antigravityTierGuestLimit     = "45"
+	antigravityOutputCap          = 64 << 10
+	antigravityACPLineCap         = 64 << 10
+	antigravityACPOutputCap       = 1 << 20
+	antigravityTierNameCap        = 128
+	antigravitySignedOutPhrase    = "Please sign in"
+	antigravityTrustFound         = 3
+	antigravityTrustUnreadable    = 4
+	antigravityCreditsFound       = 5
 	antigravityACPUnauthenticated = -32000
 )
 
-// antigravityEgressHosts is the whole egress allowlist of every networked
-// Antigravity guest: the token endpoint, the CLI's API host, and the host
-// that renews an expired token. Never the update host or the telemetry host
-// (images/agent-agy/README.md, Contract for the Daemon), so this list is the
-// one place a host is added, and it is never built from configuration.
 var antigravityEgressHosts = []string{
 	"oauth2.googleapis.com:443",
 	"daily-cloudcode-pa.googleapis.com:443",
 	"www.googleapis.com:443",
 }
 
-// antigravityGuestEnv is every guest's environment before the proxy: the
-// home is the volume, and the CLI never updates itself. The image sets no ENV,
-// so the launch supplies both.
 var antigravityGuestEnv = []string{
 	"HOME=" + antigravityHomeTarget,
 	"AGY_CLI_DISABLE_AUTO_UPDATE=true",
 }
 
-// antigravityTrustScript exits 0 when the settings file is absent or names no
-// trustedWorkspaces key, antigravityTrustFound when it names one, and
-// antigravityTrustUnreadable when the path is something it can't read as a
-// file. It refuses even an empty list: the CLI drops a key set to its default
-// (spike item 10), so a written key was written to say something.
 var antigravityTrustScript = fmt.Sprintf(`f=%s
 [ -e "$f" ] || [ -L "$f" ] || exit 0
 [ -f "$f" ] || exit %d
@@ -107,7 +69,6 @@ case $? in 0) exit %d ;; 1) exit 0 ;; *) exit %d ;; esac
 `, antigravitySettingsFile, antigravityTrustUnreadable, antigravityTrustFound, antigravityTrustUnreadable,
 	antigravityCreditsFound, antigravityTrustUnreadable)
 
-// ACP requests the tier guest sends, one per line.
 const (
 	antigravityACPInitialize = `{"jsonrpc":"2.0","id":1,"method":"initialize",` +
 		`"params":{"protocolVersion":1,"clientCapabilities":{}}}`
@@ -115,8 +76,6 @@ const (
 		`"params":{"cwd":"/tmp","mcpServers":[]}}`
 )
 
-// AntigravitySignIn is what a sign-in check found. A check that can't tell
-// returns ErrAntigravityCheckInconclusive instead. The zero value is invalid.
 type AntigravitySignIn string
 
 const (
@@ -136,24 +95,17 @@ func (s AntigravitySignIn) valid() bool {
 }
 
 var (
-	// ErrAntigravityCheckInconclusive means a guest ran but its answer
-	// matched no known shape. It grants nothing and records nothing.
 	ErrAntigravityCheckInconclusive = errors.New("the Antigravity check was inconclusive")
-	// ErrAntigravityTrustedWorkspace refuses a home whose settings name a
-	// trusted workspace.
-	ErrAntigravityTrustedWorkspace = errors.New(
+	ErrAntigravityTrustedWorkspace  = errors.New(
 		"the Antigravity home's settings.json names trustedWorkspaces, which would trust every later workspace; " +
 			"sign in again without opening the full-screen interface on this home")
 	ErrAntigravityCreditsOn = errors.New(
 		"the Antigravity home's settings.json names useG1Credits, which lets the CLI spend paid credits; " +
 			"turn credits off on this home before a run uses it")
 	ErrAntigravitySettingsUnreadable = errors.New("the Antigravity home's settings.json could not be read")
-	// ErrAntigravityHomeInUse refuses a home another container mounts.
-	ErrAntigravityHomeInUse = errors.New("another container mounts the Antigravity home volume")
+	ErrAntigravityHomeInUse          = errors.New("another container mounts the Antigravity home volume")
 )
 
-// AntigravityHome names one Antigravity home volume and the runtime and
-// digest-pinned agy image its guests run on.
 type AntigravityHome struct {
 	Runtime   AttachedRuntime
 	Image     string
@@ -174,12 +126,8 @@ func (h AntigravityHome) validate() error {
 	return validateHomeVolumeName(h.Volume)
 }
 
-// rigVolumeName is every volume name a rig recovery may delete.
 var rigVolumeName = regexp.MustCompile(wardname.RigVolumePattern())
 
-// validateHomeVolumeName refuses a name the runtime CLI could misparse, one
-// past its ID limit, and one in a ward namespace: rig cleanup deletes those,
-// and a home must outlive every run.
 func validateHomeVolumeName(name string) error {
 	if !cliSafe(name) || strings.HasPrefix(name, "-") {
 		return fmt.Errorf("%w: the Antigravity home volume name is empty or carries a CLI delimiter", ErrInvalidConfig)
@@ -194,10 +142,6 @@ func validateHomeVolumeName(name string) error {
 	return nil
 }
 
-// refuseHomeInUse refuses when any container the runtime lists, in any
-// state, mounts the home volume. A writable guest can't attach a volume
-// another guest holds, and a sign-in must never run beside a run that reads
-// the home. A container the inspect can't see fails closed.
 func refuseHomeInUse(ctx context.Context, rt Runtime, volume string) error {
 	containers, err := rt.ListContainers(ctx)
 	if err != nil {
@@ -217,7 +161,6 @@ func refuseHomeInUse(ctx context.Context, rt Runtime, volume string) error {
 	return nil
 }
 
-// antigravityGuest is one guest's fixed shape.
 type antigravityGuest struct {
 	role      string
 	label     string
@@ -256,17 +199,11 @@ var (
 	}
 )
 
-// antigravityStreams are the streams one guest's start attaches.
 type antigravityStreams struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 }
 
-// SignInAntigravity runs the sign-in guest with the operator's terminal
-// attached. The streams go to the runtime CLI as they are; pass the
-// process's own *os.File terminal so no Freeside code reads what is typed.
-// A nil return means the guest ran and stopped, not that anyone signed in:
-// CheckAntigravitySignIn answers that.
 func SignInAntigravity(ctx context.Context, home AntigravityHome, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err := home.validate(); err != nil {
 		return err
@@ -278,9 +215,6 @@ func SignInAntigravity(ctx context.Context, home AntigravityHome, stdin io.Reade
 	return err
 }
 
-// CheckAntigravityTrust refuses a home whose settings name trusted
-// workspaces, with ErrAntigravityTrustedWorkspace, and returns
-// ErrAntigravityCheckInconclusive when it can't tell.
 func CheckAntigravityTrust(ctx context.Context, home AntigravityHome) error {
 	if err := home.validate(); err != nil {
 		return err
@@ -319,17 +253,11 @@ func CheckAntigravityRunSettings(ctx context.Context, home AntigravityHome) erro
 	return fmt.Errorf("%w: the run-settings guest exited %d", ErrAntigravityCheckInconclusive, status)
 }
 
-// CheckAntigravitySignIn runs `agy models` on the home, read-only, and reads
-// whether the CLI is signed in: status 0 is signed in, and status 1 with the
-// CLI's fixed sign-in phrase is signed out. Anything else is
-// ErrAntigravityCheckInconclusive. The output is untrusted: it is matched
-// against the phrase and dropped, never returned or printed.
 func CheckAntigravitySignIn(ctx context.Context, home AntigravityHome) (AntigravitySignIn, error) {
 	if err := home.validate(); err != nil {
 		return "", err
 	}
 	output := procbound.NewTailBuffer(antigravityOutputCap)
-	// The same writer for both streams: os/exec then serializes its writes.
 	status, err := runAntigravityGuest(ctx, home, antigravityCheckGuest, antigravityStreams{stdout: output, stderr: output})
 	if err != nil {
 		return "", err
@@ -341,8 +269,6 @@ func CheckAntigravitySignIn(ctx context.Context, home AntigravityHome) (Antigrav
 	return answer, nil
 }
 
-// judgeAntigravitySignIn maps a check guest's status and output to its
-// answer; the empty answer is inconclusive.
 func judgeAntigravitySignIn(status int, output []byte) AntigravitySignIn {
 	switch {
 	case status == 0:
@@ -353,11 +279,6 @@ func judgeAntigravitySignIn(status int, output []byte) AntigravitySignIn {
 	return ""
 }
 
-// ReadAntigravityTier opens one ACP session on the home, read-only, and
-// returns the plan tier's display name. A session the CLI refuses as
-// unauthenticated returns ErrAntigravitySignedOut. Every other failure is a
-// fixed reason that never carries the CLI's text. The tier is display text:
-// nothing gates on it.
 func ReadAntigravityTier(ctx context.Context, home AntigravityHome) (string, error) {
 	if err := home.validate(); err != nil {
 		return "", err
@@ -367,7 +288,6 @@ func ReadAntigravityTier(ctx context.Context, home AntigravityHome) (string, err
 	answer := make(chan tierAnswer, 1)
 	go func() { answer <- converseTier(stdinW, stdoutR) }()
 	_, err := runAntigravityGuest(ctx, home, antigravityTierGuest, antigravityStreams{stdin: stdinR, stdout: stdoutW})
-	// Whatever the guest did, end both pipes so the conversation returns.
 	_ = stdoutW.Close()
 	_ = stdinR.CloseWithError(errors.New("the tier guest stopped"))
 	got := <-answer
@@ -380,8 +300,6 @@ func ReadAntigravityTier(ctx context.Context, home AntigravityHome) (string, err
 	return got.tier, nil
 }
 
-// ErrAntigravitySignedOut is the tier read's answer for a home the CLI
-// treats as signed out.
 var ErrAntigravitySignedOut = errors.New("the Antigravity CLI is not signed in")
 
 var errAntigravityTierUnread = errors.New("the Antigravity plan tier could not be read")
@@ -391,19 +309,11 @@ type tierAnswer struct {
 	err  error
 }
 
-// converseTier sends initialize, waits for its answer, sends session/new, and
-// reads the tier from its answer, all within antigravityTierAnswerBudget. It
-// closes stdin when done, which ends the CLI's session.
 func converseTier(stdin *io.PipeWriter, stdout *io.PipeReader) tierAnswer {
 	timer := time.AfterFunc(antigravityTierAnswerBudget, func() {
 		_ = stdout.CloseWithError(errAntigravityTierUnread)
 		_ = stdin.CloseWithError(errAntigravityTierUnread)
 	})
-	// Closing stdin ends the CLI's session; the guest's output is then
-	// drained to its end, so the runtime's copy never blocks on a reader
-	// that left. The order matters: the output ends only once the guest
-	// exits, which waits on stdin, and the answer budget no longer applies
-	// to a guest that has answered (its own limit still does).
 	defer func() {
 		_ = stdin.Close()
 		timer.Stop()
@@ -443,9 +353,6 @@ type acpMessage struct {
 	} `json:"error"`
 }
 
-// awaitACPAnswer reads ACP lines until the answer to id arrives. Every line
-// must be one JSON object; notifications and the CLI's own requests carry
-// other ids, or none, and are skipped.
 func awaitACPAnswer(lines *bufio.Reader, id string) (acpMessage, error) {
 	for {
 		line, err := lines.ReadSlice('\n')
@@ -468,8 +375,6 @@ func awaitACPAnswer(lines *bufio.Reader, id string) (acpMessage, error) {
 	}
 }
 
-// decodeAntigravityTier reads result._meta.antigravity.tier.name, and only
-// that, from a session/new answer.
 func decodeAntigravityTier(result json.RawMessage) (string, error) {
 	var answer struct {
 		Meta struct {
@@ -493,9 +398,6 @@ func decodeAntigravityTier(result json.RawMessage) (string, error) {
 	return name, nil
 }
 
-// antigravityGuestNames is the container, and the network when the guest is
-// networked, that one guest run under the owner slice creates: the names the
-// rig's Antigravity shape admits.
 func antigravityGuestNames(slice string, guest antigravityGuest) RuntimeResourceNames {
 	names := RuntimeResourceNames{
 		Containers: []string{wardname.Name(wardname.AntigravityGuestPrefix, slice, guest.role)},
@@ -506,10 +408,6 @@ func antigravityGuestNames(slice string, guest antigravityGuest) RuntimeResource
 	return names
 }
 
-// runAntigravityGuest runs one guest through the helper role runner and
-// returns its init process's exit status. It creates the guest's network
-// and proxy first when the guest is networked, and always tears down what it
-// made, proving the container gone before it deletes the network.
 func runAntigravityGuest(
 	ctx context.Context, home AntigravityHome, guest antigravityGuest, streams antigravityStreams,
 ) (int, error) {
@@ -609,12 +507,6 @@ func (r *antigravityGuestRun) run(
 	return status, err
 }
 
-// teardown removes the guest's container, proving it absent, then closes
-// the proxy and deletes the network. While the container may still exist
-// the network is left alone, since the runtime refuses to delete a network a
-// container uses, and the error names both and how to remove them. The
-// lineup probe retries its reap because an export can stall the runtime; no
-// guest exports, so one reap is enough.
 func (r *antigravityGuestRun) teardown(ctx context.Context) error {
 	var errs []error
 	if r.container.attempted {
@@ -637,17 +529,10 @@ func (r *antigravityGuestRun) teardown(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// guestLeftBehindError marks a guest that may still mount the home, so a
-// caller that tolerates a guest's own failure, as the tier read does, still
-// fails on it.
 type guestLeftBehindError struct{ error }
 
 func (e guestLeftBehindError) Unwrap() error { return e.error }
 
-// antigravityGuestLeftBehind is the teardown error of a guest that could not
-// prove its container gone. Its text is fixed apart from the guest's own
-// names. Deleting the container leaves the home volume, which it only
-// mounted, in place.
 func antigravityGuestLeftBehind(container, network string) error {
 	if network == "" {
 		return guestLeftBehindError{failf(CheckTeardown,
@@ -660,12 +545,6 @@ func antigravityGuestLeftBehind(container, network string) error {
 		container, network, container, network)}
 }
 
-// verifyAntigravityGuestAllowlist is a guest's pre-start inspection: exactly
-// the spec's image, command, environment, one home mount at its declared
-// access, pseudo-terminal, network, and size, with no SSH forwarding and no
-// publication. A report that omits the terminal field fails, since the
-// sign-in guest's terminal and every other guest's lack of one are part of
-// what was approved.
 func verifyAntigravityGuestAllowlist(rep InspectReport, spec ContainerSpec) error {
 	const c = CheckControlPlaneIsolation
 	switch {

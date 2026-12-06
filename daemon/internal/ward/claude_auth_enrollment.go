@@ -16,24 +16,10 @@ import (
 )
 
 const (
-	// MinSetupTokenBytes and MaxSetupTokenBytes bound an operator-entered
-	// setup token. A real token is roughly a hundred bytes; the bounds refuse
-	// an empty or truncated paste and a mistaken file, not a vendor format.
 	MinSetupTokenBytes = 32
 	MaxSetupTokenBytes = 4096
-	// setupTokenPrefix is the prefix every Claude setup token carries. It
-	// refuses the likeliest wrong paste, an API key (sk-ant-api...), whose
-	// scope is not the inference-only one subscription_contained assumes.
-	setupTokenPrefix = "sk-ant-oat" //nolint:gosec // G101: a public token-format prefix, not a credential
+	setupTokenPrefix   = "sk-ant-oat" //nolint:gosec // G101: a public token-format prefix, not a credential
 
-	// defaultClaudeAuthEnrollmentLeaseDuration covers one enrollment as it
-	// runs, not the sum of every step's bound. The provider probe can take
-	// 16 minutes (its two 1-minute copies, lineupProbeTimeout,
-	// lineupProbeExportTimeout, and a 2-minute teardown), and its export is
-	// the one step measured taking minutes (#3718); the authoring and
-	// read-back helpers took seconds, against bounds of several seed
-	// timeouts. A lease that expires mid-enrollment fences the generation's
-	// append, so an enrollment that outlasts it fails closed.
 	defaultClaudeAuthEnrollmentLeaseDuration = 30 * time.Minute
 	defaultClaudeAuthEnrollmentTeardown      = 30 * time.Second
 	claudeCredentialVolumeSizeMB             = 2
@@ -42,20 +28,10 @@ const (
 	claudeCredentialReadyDir                 = "/credential-ready"  //nolint:gosec // G101: a mount path
 )
 
-// SetupToken is a Claude setup token on its way into a credential volume or
-// read back out of one. Every implicit rendering (fmt verbs, JSON) yields a
-// fixed placeholder, so a value that reaches a log line or an error by
-// mistake shows nothing; the bytes leave only through the staged file the
-// seeder copies and through Reveal.
 type SetupToken struct{ value []byte }
 
-// Reveal returns a copy of the token's bytes, for the one caller that must
-// hand them to a launch. The zero SetupToken reveals nothing.
 func (t SetupToken) Reveal() []byte { return bytes.Clone(t.value) }
 
-// NewSetupToken validates and wraps an operator-entered token: printable
-// ASCII with no whitespace, within the byte bounds, carrying the setup-token
-// prefix. Errors are fixed strings that never echo the input.
 func NewSetupToken(value []byte) (SetupToken, error) {
 	if len(value) < MinSetupTokenBytes || len(value) > MaxSetupTokenBytes {
 		return SetupToken{}, fmt.Errorf("setup token must be %d to %d bytes",
@@ -77,19 +53,12 @@ const setupTokenPlaceholder = "[setup token]"
 func (SetupToken) String() string   { return setupTokenPlaceholder }
 func (SetupToken) GoString() string { return setupTokenPlaceholder }
 
-// Format covers every fmt verb, so %x cannot hex-dump the bytes.
 func (SetupToken) Format(f fmt.State, _ rune) {
 	io.WriteString(f, setupTokenPlaceholder) //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
 }
 
 func (SetupToken) MarshalText() ([]byte, error) { return []byte(setupTokenPlaceholder), nil }
 
-// ClaudeAuthEnrollmentStore is ward's persistence port for a Claude
-// enrollment. Begin binds the identity (recording it when new), records the
-// enrollment, and takes the lease bound to the enrollment's first generation
-// in one transaction; AppendGeneration records the authored store under that
-// live lease. There is no journal or recovery item: authoring a fresh volume
-// spends nothing, so a failed attempt is simply retried.
 type ClaudeAuthEnrollmentStore interface {
 	Begin(
 		ctx context.Context,
@@ -103,28 +72,18 @@ type ClaudeAuthEnrollmentStore interface {
 	) (domain.EnrollmentGeneration, error)
 }
 
-// ClaudeAuthEnrollmentConfig identifies one setup-token enrollment and the
-// runtime that authors its credential volume.
 type ClaudeAuthEnrollmentConfig struct {
 	Token          SetupToken
 	AuthIdentityID domain.AuthIdentityID
 	EnrollmentID   domain.ClientEnrollmentID
 	Route          string
 	CostOwner      string
-	// AccountBinding is the operator's attestation of the subscription the
-	// token belongs to: the pinned CLI exposes no account identity to read.
 	AccountBinding string
-	// Volume names the credential volume to author. It must not exist yet;
-	// replacing an enrolled volume is re-enroll.
-	Volume        string
-	Runtime       Runtime
-	ExporterImage string
-	// AgentImage is the digest-pinned Claude agent image the provider probe
-	// runs the token through, the image a writer launches.
-	AgentImage string
-	// Authorize, when set, durably records each helper container's name
-	// before it is created, as preflight's credential inspection does.
-	Authorize RuntimeResourceAuthorizer
+	Volume         string
+	Runtime        Runtime
+	ExporterImage  string
+	AgentImage     string
+	Authorize      RuntimeResourceAuthorizer
 
 	Store           ClaudeAuthEnrollmentStore
 	AuthStoreLeaser AuthStoreLeaser
@@ -133,13 +92,9 @@ type ClaudeAuthEnrollmentConfig struct {
 	LeaseDuration   time.Duration
 	TeardownTimeout time.Duration
 
-	// probe runs the provider probe; nil is ProbeLineupImage. Tests replace
-	// it inside a synctest bubble, where the real probe's proxy listener
-	// would keep bubble time from advancing.
 	probe func(context.Context, Runtime, LineupProbe, RuntimeResourceAuthorizer) (LineupProbeOutput, error)
 }
 
-// ClaudeAuthEnrollmentResult carries only non-secret coordinates.
 type ClaudeAuthEnrollmentResult struct {
 	AuthIdentityID      domain.AuthIdentityID     `json:"auth_identity_id"`
 	EnrollmentID        domain.ClientEnrollmentID `json:"enrollment_id"`
@@ -148,26 +103,8 @@ type ClaudeAuthEnrollmentResult struct {
 	Generation          int                       `json:"generation"`
 }
 
-// ErrCredentialVolumeExists refuses to author over a volume this command did
-// not create: it may hold another identity's live credential.
 var ErrCredentialVolumeExists = errors.New("credential volume already exists")
 
-// EnrollClaudeSetupToken enrolls one Claude setup token: it records the
-// identity and enrollment under the bound bootstrap lease, authors the
-// credential volume as the single root-owned 0400 token file the setup_token
-// manifest policy requires, proves that shape with the same observer
-// preflight uses, proves the provider accepts the token, and appends
-// generation one. Any failure after the volume exists deletes it, so a failed
-// enrollment leaves no store and no generation; the recorded enrollment stays
-// and a retry reuses it.
-//
-// The provider proof reads the token back out of the authored volume with
-// ReadSetupToken, so it checks the bytes a launch would load, and spends one
-// one-turn, toolless call through ProbeLineupImage in the agent image. It
-// sends no model, so a model the subscription refuses cannot read as a bad
-// token. A refusal wraps ErrSetupTokenRejected or
-// ErrClaudeProviderUnavailable (classifyEnrollmentProbe); a probe that could
-// not run returns the runtime's error.
 func EnrollClaudeSetupToken(
 	ctx context.Context, cfg ClaudeAuthEnrollmentConfig,
 ) (_ ClaudeAuthEnrollmentResult, retErr error) {
@@ -179,9 +116,6 @@ func EnrollClaudeSetupToken(
 		ID: cfg.AuthIdentityID, Provider: domain.AuthProviderClaude, AccountBinding: cfg.AccountBinding,
 		AuthStoreMutationLease: true, Enabled: true,
 		CostOwner: cfg.CostOwner,
-		// The interim facts the flag path reads today (-auth-identity with
-		// -auth-volume), so the daemon runs this identity unchanged until
-		// the #867 cutover moves them onto the enrollment.
 		Interim: domain.InterimClientFacts{
 			AuthStoreVolume: cfg.Volume, RefreshStrategy: domain.RefreshOnDemand,
 		},
@@ -190,10 +124,8 @@ func EnrollClaudeSetupToken(
 		Enrollment: domain.ClientEnrollment{
 			ID: cfg.EnrollmentID, AuthIdentityID: cfg.AuthIdentityID,
 			HarnessClient: domain.HarnessClientClaudeCode, Route: cfg.Route,
-			AuthMethod:     domain.AuthMethodSetupToken,
-			CredentialMode: domain.CredentialSubscriptionContained,
-			// No daemon refresh exists for a setup token; the operator
-			// re-mints it outside the daemon.
+			AuthMethod:      domain.AuthMethodSetupToken,
+			CredentialMode:  domain.CredentialSubscriptionContained,
 			RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true,
 			AccountBinding: cfg.AccountBinding,
 		},
@@ -208,10 +140,6 @@ func EnrollClaudeSetupToken(
 	}
 	holder := domain.InvocationID("claude-auth-enrollment-" + owner.Value)
 	author := newCredentialVolumeAuthor(cfg, owner)
-	// Refuse an existing volume before recording anything: the identity's
-	// interim volume is a fixed binding, so recording it first would leave
-	// an identity permanently bound to a volume it does not own. create
-	// checks again under the lease.
 	if err := author.refuseExisting(ctx); err != nil {
 		return ClaudeAuthEnrollmentResult{}, err
 	}
@@ -282,21 +210,12 @@ func normalizeClaudeAuthEnrollmentConfig(cfg *ClaudeAuthEnrollmentConfig) error 
 	if !cliSafe(cfg.Volume) {
 		return errors.New("credential volume name is not CLI-safe")
 	}
-	// Check the runtime's name limit here, not at create: Begin records the
-	// volume as the identity's fixed interim binding, so a name the runtime
-	// then refuses would leave the identity bound to a volume that can never
-	// exist.
 	if err := validateRuntimeResourceName(cfg.Volume); err != nil {
 		return fmt.Errorf("credential volume name: %w", err)
 	}
-	// The seeder and manifest observer run this image with the token's
-	// volume mounted, so it is trusted compute under the same pin rule as
-	// ward.Config, checked before anything is recorded.
 	if !digestPinnedImagePattern.MatchString(cfg.ExporterImage) {
 		return errors.New("exporter image is not digest-pinned")
 	}
-	// The probe hands this image the token, so the same rule holds, checked
-	// here for the same reason.
 	if !digestPinnedImagePattern.MatchString(cfg.AgentImage) {
 		return errors.New("agent image is not digest-pinned")
 	}
@@ -321,8 +240,6 @@ func normalizeClaudeAuthEnrollmentConfig(cfg *ClaudeAuthEnrollmentConfig) error 
 	return nil
 }
 
-// probeEnrolledToken reads the token back out of the authored volume, checks
-// it is the one entered, and runs it through one provider call.
 func probeEnrolledToken(ctx context.Context, cfg ClaudeAuthEnrollmentConfig, digest domain.Digest) error {
 	read, err := ReadSetupToken(ctx, cfg.Runtime, cfg.ExporterImage, cfg.Volume, cfg.Authorize)
 	if err != nil {
@@ -341,11 +258,6 @@ func probeEnrolledToken(ctx context.Context, cfg ClaudeAuthEnrollmentConfig, dig
 	return classifyEnrollmentProbe(out, read.Token)
 }
 
-// credentialVolumeAuthor creates one credential volume and seeds its token
-// through the controlled rootfs-copy handshake the prompt volume uses: a
-// networkless exporter-image container waits for a ready sentinel, copies
-// the staged file onto the volume, and sets root-owned modes. The token
-// never enters a command, environment, or label.
 type credentialVolumeAuthor struct {
 	backend *Backend
 	cfg     ClaudeAuthEnrollmentConfig
@@ -366,10 +278,6 @@ func newCredentialVolumeAuthor(cfg ClaudeAuthEnrollmentConfig, owner Label) *cre
 	}
 }
 
-// create makes the volume after proving no volume of that name exists. It
-// reports whether it created one, so a failure deletes only what this
-// command made. The volume carries no handoff labels: it outlives this
-// command, and run-scoped recovery must never mistake it for a leftover.
 func (a *credentialVolumeAuthor) create(ctx context.Context) (bool, error) {
 	if err := a.refuseExisting(ctx); err != nil {
 		return false, err
@@ -384,7 +292,6 @@ func (a *credentialVolumeAuthor) create(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// refuseExisting fails when a volume of the configured name exists.
 func (a *credentialVolumeAuthor) refuseExisting(ctx context.Context) error {
 	volumes, err := a.cfg.Runtime.ListVolumes(ctx)
 	if err != nil {
@@ -454,7 +361,6 @@ func (a *credentialVolumeAuthor) runSeeder(
 				err := b.rt.CopyIntoContainer(copyCtx, spec.Name, copy.source, copy.target)
 				cancel()
 				if err != nil {
-					// The runtime's error names paths, never file contents.
 					return failw(CheckControlPlaneIsolation, err, "copy credential input: %v", err)
 				}
 			}
@@ -463,10 +369,6 @@ func (a *credentialVolumeAuthor) runSeeder(
 	})
 }
 
-// buildCredentialSeederSpec is the seeder for a setup-token volume: it
-// removes an empty lost+found (the manifest admits only the token), waits a
-// bounded time for the host's ready sentinel, copies the staged token, and
-// leaves it root-owned 0400 under a root-owned 0755 volume root.
 func buildCredentialSeederSpec(cfg Config, runID, name, volume string, owner Label) ContainerSpec {
 	root := shellQuote(claudeCredentialVolumeTarget)
 	token := shellQuote(claudeCredentialVolumeTarget + "/token")

@@ -8,16 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
-// InspectCredentialVolumeManifest observes an existing credential volume
-// through the same networkless, read-only exporter proof and manifest parser
-// used immediately before a handoff writer starts. It never returns credential
-// bytes or a content digest.
-//
-// authorize durably records the observer container's name in the caller's
-// runtime authority before any container is created, so a preflight killed
-// after creation but before the in-process reap leaves nothing the authority's
-// cleanup and stale recovery cannot enumerate. It is nil-tolerant for callers
-// with no such authority; the production preflight always passes the rig binder.
 func InspectCredentialVolumeManifest(
 	ctx context.Context,
 	runtime Runtime,
@@ -29,9 +19,6 @@ func InspectCredentialVolumeManifest(
 	return err
 }
 
-// observeCredentialVolume is InspectCredentialVolumeManifest's observation,
-// also returning the hex SHA-256 the exporter proof binds over the volume's
-// complete tree.
 func observeCredentialVolume(
 	ctx context.Context,
 	runtime Runtime,
@@ -44,15 +31,10 @@ func observeCredentialVolume(
 	return proof.tree, err
 }
 
-// preflightCredentialContainerName is the preflight credential observer's
-// container: one per inspection, named by a slice of its fresh ownership label.
 func preflightCredentialContainerName(ownerSlice string) string {
 	return wardname.BareName(wardname.PreflightCredentialPrefix, ownerSlice)
 }
 
-// observeCredentialVolumeProof runs one credential observer over the volume
-// and returns its parsed proof, with the token a token-read observer read;
-// observer selects the script (observeCredentialProof).
 func observeCredentialVolumeProof(
 	ctx context.Context,
 	runtime Runtime,

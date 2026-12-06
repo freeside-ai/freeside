@@ -7,13 +7,6 @@ import (
 	"slices"
 )
 
-// RecoverCodexReviewResources reconciles only review journals whose derived
-// runtime namespace belongs to resources. The caller must hold the stale rig
-// and database locks for the whole call. Journal ownership and fingerprints
-// remain the authority for teardown; the rig list only restricts its scope.
-// No launch configuration, credentials, source reader or workflow is composed.
-// Interrupted outcomes are retained through ordinary review recovery, so cleanup
-// cannot turn a lost invocation into either a successful result or a fresh run.
 func RecoverCodexReviewResources(
 	ctx context.Context, rt Runtime, journal CodexReviewJournal,
 	exportRoot string, resources RuntimeResourceNames,
@@ -32,8 +25,6 @@ func RecoverCodexReviewResources(
 		}
 		return nil
 	}
-	// Recovery uses only the teardown defaults. Construct no Backend or launch
-	// lifecycle: those require image, provider and credential configuration.
 	cfg := (Config{ExportRoot: exportRoot}).withDefaults()
 	lifecycle := &CodexReviewLifecycle{
 		runtimeOps: newRuntimeOps(rt, cfg), cfg: newCodexReviewLifecycleConfig(cfg),
@@ -70,9 +61,6 @@ func RecoverCodexReviewResources(
 			recoveryErrors = append(recoveryErrors, fmt.Errorf("recover rig review %q: %w", id, err))
 		}
 	}
-	// A crash during workspace preparation can precede the launch intent.
-	// Recover only such bindings, never a workspace belonging to an excluded
-	// intent or one whose authenticated teardown has just failed.
 	workspaceIDs, err := journal.ListCodexReviewWorkspaceIDs(ctx)
 	if err != nil {
 		return errors.Join(append(recoveryErrors, err)...)

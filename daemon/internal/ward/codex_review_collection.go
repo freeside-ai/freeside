@@ -19,36 +19,17 @@ const (
 	maxCodexReviewEventsBytes = 8 << 20
 )
 
-// CodexReviewCollection is the bounded raw terminal account exported from the
-// stopped review container. ReviewSource parses it only after ward has
-// authenticated the exact started container.
 type CodexReviewCollection struct {
-	ExitStatus int
-	Result     []byte
-	Events     []byte
-	// ConfigurationDigest is the digest the authenticated journal binding
-	// recorded at launch, empty for a binding written before the record
-	// existed. It is not part of the retained collection.
+	ExitStatus          int
+	Result              []byte
+	Events              []byte
 	ConfigurationDigest domain.Digest
 }
 
-// retained is the raw account an outcome keeps. It copies exactly the three
-// fields collection_evidence hashes, so the launch digest never changes a
-// persisted outcome's evidence.
 func (c CodexReviewCollection) retained() CodexReviewRetainedCollection {
 	return CodexReviewRetainedCollection{ExitStatus: c.ExitStatus, Result: c.Result, Events: c.Events}
 }
 
-// CodexReviewRetainedCollection is the raw collection an outcome retains so its
-// completion_evidence can be resolved after the fact. collection_evidence hashes
-// exactly these three fields, so keeping them lets verifyCompletionEvidence
-// recompute the digest instead of trusting a stored hash that resolves to
-// nothing (the #1182 defect). The bytes carry the reviewer's raw JSONL
-// transcript and structured result verbatim; both may hold invalid UTF-8
-// (decodeCodexReview already tolerates it), so they are []byte, not string: a
-// string round-trip through json.Marshal would replace those bytes and break the
-// digest. The row pays base64 for that fidelity. The retained collection is
-// present on an outcome exactly when CollectionEvidence is set.
 type CodexReviewRetainedCollection struct {
 	ExitStatus int    `json:"exit_status"`
 	Result     []byte `json:"result"`
@@ -68,10 +49,6 @@ func (b *CodexReviewLifecycle) InspectCodexReview(
 	return report.State, nil
 }
 
-// CollectCodexReview reads a stopped review's output. When the review failed
-// (a nonzero exit, or a missing or invalid status) and its boot log reports a
-// memory-limit kill, it returns the collection with a *MemoryLimitError, so
-// the failure is named rather than read as an ordinary review failure.
 func (b *CodexReviewLifecycle) CollectCodexReview(
 	ctx context.Context, cfg CodexReviewConfig, runID string,
 ) (CodexReviewCollection, error) {
@@ -85,8 +62,6 @@ func (b *CodexReviewLifecycle) CollectCodexReview(
 	collection, err := b.readCodexReviewOutput(ctx, report, runID)
 	collection.ConfigurationDigest = binding.ConfigurationDigest
 	if err != nil && !errors.Is(err, ErrCodexReviewOutputInvalid) {
-		// An operational failure says nothing about how the review ended;
-		// the collection is retried rather than recorded.
 		return collection, err
 	}
 	failure := err
@@ -199,8 +174,6 @@ func (b *CodexReviewLifecycle) authenticateCodexReviewContainerWithImage(
 		return CodexReviewLaunchIntent{}, CodexReviewJournalBinding{}, InspectReport{},
 			codexReviewOperationalf("load Codex review launch intent: %v", err)
 	}
-	// A rewritten intent must not redirect observation or collection at a
-	// container the run id does not derive.
 	if intent.validateIdentity(runID) != nil {
 		return CodexReviewLaunchIntent{}, CodexReviewJournalBinding{}, InspectReport{},
 			failf(CheckControlPlaneIsolation, "Codex review launch intent is invalid")
@@ -253,17 +226,12 @@ func stripCodexReviewRuntimePath(environment []string) ([]string, bool) {
 	return append(launcherEnvironment[:pathIndex], launcherEnvironment[pathIndex+1:]...), true
 }
 
-// CleanupCodexReview reaps the authenticated terminal topology only after the
-// source has durably stored its collected account.
 func (b *CodexReviewLifecycle) CleanupCodexReview(
 	ctx context.Context, cfg CodexReviewConfig, runID string,
 ) error {
 	return b.cleanupCodexReview(ctx, b.reviewProvider(), cfg, runID, false)
 }
 
-// AbortCodexReview closes a started review whose daemon-owned CONNECT proxy
-// was lost. The review is disposable and read-only; its durable source
-// outcome records the transient loss before this destructive path runs.
 func (b *CodexReviewLifecycle) AbortCodexReview(
 	ctx context.Context, cfg CodexReviewConfig, runID string,
 ) error {
@@ -283,10 +251,6 @@ func (b *CodexReviewLifecycle) cleanupCodexReview(
 		}
 		return codexReviewOperationalf("load Codex review launch intent: %v", err)
 	}
-	// Re-derive every teardown target from the run id before trusting the
-	// stored rows: a rewritten intent or binding must not be able to redirect
-	// deletion at a sibling invocation's resources or fake convergence by
-	// naming resources that never existed.
 	names, namesErr := intent.validatedResourceNames(runID)
 	if namesErr != nil {
 		return failf(CheckControlPlaneIsolation, "Codex review launch intent is invalid")
@@ -352,11 +316,6 @@ func (b *CodexReviewLifecycle) cleanupCodexReview(
 			binding.WorkspaceVolume, intent.ShadowVolume, intent.SnapshotVolume, intent.InputsVolume),
 	)
 	if err != nil {
-		// The leaser's authenticated refusals are contradictions, not runtime
-		// I/O: a foreign or unprovable owner, or a lease still transferred
-		// after the container was verified absent, means the durable topology
-		// no longer proves ours, and a transient wrapper would retry it
-		// silently forever instead of failing loudly.
 		if errors.Is(err, ErrCodexReviewVolumeLeaseForeignOwner) ||
 			errors.Is(err, ErrCodexReviewVolumeLeaseTransferred) {
 			return failw(CheckControlPlaneIsolation, err,
@@ -377,8 +336,6 @@ func (b *CodexReviewLifecycle) cleanupCodexReview(
 	if err := b.deleteCodexReviewVolume(ctx, intent.ShadowVolume, claims[intent.ShadowVolume], owner); err != nil {
 		return err
 	}
-	// The credential snapshot volume is ward-owned and part of the terminal
-	// lease.
 	if err := b.deleteCodexReviewVolume(ctx, intent.SnapshotVolume, claims[intent.SnapshotVolume], owner); err != nil {
 		return err
 	}
@@ -420,11 +377,6 @@ func (b *CodexReviewLifecycle) cleanupCodexReview(
 		return codexReviewJournalCheckf(
 			CheckControlPlaneIsolation, "close Codex review launch intent: %v", err)
 	}
-	// The source stored this review's outcome before cleanup, and that
-	// outcome fences any relaunch of runID, so no later path creates under
-	// these names. Every cleanup or recovery path authorizes them again
-	// before it acts. Pre-launch recovery is deliberately not a release
-	// point: its launch continues under the same names.
 	releaseAfterClose(ctx, b.rt, b.cfg.ReleaseRuntime, b.cfg.TeardownTimeout, b.cfg.Logger, runID,
 		concatRuntimeResourceNames(
 			codexReviewRuntimeResourceNames(runID, names), reviewRuntimeResourceNamesFor(provider, runID)))
@@ -439,10 +391,6 @@ func codexReviewOperationalCheckf(check Check, format string, args ...any) error
 	return fmt.Errorf("%w: %w", ErrCodexReviewOperational, failf(check, format, args...))
 }
 
-// codexReviewOperational marks a runtime step's ConformanceFailure
-// operational: the same error text codexReviewOperationalCheckf builds,
-// with the failure's cause kept in Err. It is the Codex roles'
-// helperRole.wrapRuntimeFailure.
 func codexReviewOperational(err error) error {
 	return fmt.Errorf("%w: %w", ErrCodexReviewOperational, err)
 }

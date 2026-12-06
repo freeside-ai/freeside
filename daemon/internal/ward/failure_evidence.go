@@ -18,15 +18,12 @@ import (
 )
 
 const (
-	// Diagnostics are bounded independently of a potentially damaged source tree.
 	MaxFailureTranscriptBytes = 4 << 20
 	failureDescriptorBytes    = 1 << 20
 	failureDescriptorProof    = "/freeside-failure-descriptor.json"
 	failureTranscriptProof    = "/freeside-failure-transcript.txt"
 )
 
-// FailureEvidence is diagnostic output only. It confers no workspace or
-// publication authority. The body may contain untrusted provider text.
 type FailureEvidence struct {
 	Body        []byte
 	Digest      string
@@ -38,8 +35,6 @@ func writerOutcomeObserverCommand(workspace string, hs HandoffSpec) string {
 		" > " + shellQuote(writerOutcomeProofPath) + "; "
 	if source := hs.Agent.FailureTranscript; source != nil {
 		root := path.Join(workspace, export.EvidenceWorkspaceDir)
-		// The writer is gone and the volume is read-only. Check every component
-		// before reading; cap copies inside the observer, then check again on host.
 		script += "if [ \"$(cut -d ' ' -f 2 " + shellQuote(writerOutcomeProofPath) + ")\" != 0 ] && " +
 			"[ -d " + shellQuote(root) + " ] && [ ! -L " + shellQuote(root) + " ]; then "
 		for _, file := range []struct {
@@ -89,8 +84,6 @@ func readFailureTranscript(archive io.ReadSeeker, expected export.EvidenceSource
 		return nil, false, err
 	}
 	body, found, err := extractArchiveRegularFile(archive, failureTranscriptProof, MaxFailureTranscriptBytes)
-	// stderr can interrupt stream-json. Preserve valid UTF-8 as plain text,
-	// never assert that a failed CLI produced valid JSONL.
 	if err != nil && !errors.Is(err, errArchiveRegularFileInvalid) {
 		return nil, false, err
 	}
@@ -113,8 +106,6 @@ func (b *Backend) captureFailureEvidence(ctx context.Context, hs HandoffSpec, st
 	if hs.Agent.FailureTranscript == nil || b.cfg.Journal == nil {
 		return nil
 	}
-	// Neither teardown nor terminal close may erase the only source while a
-	// host write or journal amendment is incomplete.
 	st.preserveForRecovery, st.leaveJournalOpen = true, true
 	if err := b.cfg.Journal.MarkWriterFailed(ctx, hs.RunID, status); err != nil {
 		return err
@@ -143,7 +134,7 @@ func (b *Backend) captureFailureEvidence(ctx context.Context, hs HandoffSpec, st
 			if !errors.Is(err, ErrOutputScanRefused) {
 				return errors.New("failure transcript scan could not complete (details withheld)")
 			}
-			valid = false // Scanner details may contain matched credentials.
+			valid = false
 		}
 		if valid {
 			file, err := b.failureEvidencePath(hs.RunID, st.ownershipLabel.Value)
@@ -214,7 +205,6 @@ func (b *Backend) failedRecoveryResult(ctx context.Context, hs HandoffSpec, rec 
 	if contentaddr.Sum(body) != rec.FailureEvidenceDigest || !utf8.Valid(body) {
 		return nil, errors.New("retained failure transcript failed integrity verification")
 	}
-	// Re-scan only these bytes, not other runs' private diagnostics.
 	dir, err := os.MkdirTemp(b.cfg.ExportRoot, "failure-rescan-")
 	if err != nil {
 		return nil, err

@@ -28,20 +28,10 @@ import (
 )
 
 const (
-	// CodexHomeTarget is writable per invocation on the fresh container rootfs.
-	// auth.json and AGENTS.md are symlinks into the read-only snapshot volume,
-	// so CODEX_HOME stays writable while the credential bytes stay immutable.
-	CodexHomeTarget = "/var/lib/freeside/codex-home"
-	// CodexContainerHomeTarget is a clean per-invocation HOME, distinct from
-	// CODEX_HOME so cross-agent skill discovery cannot reach operator state.
-	CodexContainerHomeTarget = "/var/lib/freeside/home"
-	CodexAuthFileTarget      = CodexHomeTarget + "/auth.json"
-	CodexInstructionTarget   = CodexHomeTarget + "/AGENTS.md"
-	// codexReviewSnapshotTarget is where the review container reads the two
-	// admitted snapshots read-only. It is a named volume, not a host bind:
-	// Apple container 1.1.0 rejects single-file bind sources (#591), and volumes
-	// are ward's one live-proven read-only delivery transport. The two entries
-	// carry fixed basenames on the volume regardless of their host source names.
+	CodexHomeTarget                   = "/var/lib/freeside/codex-home"
+	CodexContainerHomeTarget          = "/var/lib/freeside/home"
+	CodexAuthFileTarget               = CodexHomeTarget + "/auth.json"
+	CodexInstructionTarget            = CodexHomeTarget + "/AGENTS.md"
 	codexReviewSnapshotTarget         = "/var/lib/freeside/codex-snapshot"
 	codexReviewSnapshotAuthName       = "auth.json"
 	codexReviewSnapshotInstrName      = "AGENTS.md"
@@ -59,52 +49,25 @@ const (
 	codexReviewStatusPath             = codexReviewOutputDir + "/status"
 	codexReviewSchemaPath             = codexReviewOutputDir + "/schema.json"
 
-	// Bumped to v3: the workspace-local .agents shadow mount became
-	// conditional on the observed candidate tree. Apple container cannot
-	// create a missing nested mountpoint under the read-only workspace, so a
-	// candidate without .agents mounts no shadow there, and the chosen
-	// topology is bound to the observation that justified it. A v2 binding
-	// (#591's move to the read-only snapshot volume) no longer validates.
 	codexReviewTopologyVersion = "codex_review_read_only_v3"
 	maxCodexAuthSnapshotBytes  = 1 << 20
-	// The prompt is a dedicated sh -c positional argument, not part of the
-	// shell program. Keep it below Linux's 128-KiB MAX_ARG_STRLEN with room for
-	// the terminating NUL and runtime implementation margins.
-	maxCodexReviewPromptBytes = 120 << 10
-	emptyCodexShadowDigest    = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	maxCodexReviewPromptBytes  = 120 << 10
+	emptyCodexShadowDigest     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
-	// codexWorkspaceAgentsKey is the workspace observer's proof line reporting
-	// what the candidate tree holds at <workspace>/.agents. The shadow-mount
-	// topology is derived from this observed value, never from a host-side
-	// guess: "dir" keeps the empty shadow mounted over the repository-local
-	// entry, "absent" omits only that workspace-local mount (the read-only
-	// immutable workspace cannot grow one later), and any other entry kind
-	// fails closed before a container is created.
 	codexWorkspaceAgentsKey    = "workspace_agents"
 	codexWorkspaceAgentsDir    = "dir"
 	codexWorkspaceAgentsAbsent = "absent"
 )
 
-// ErrInvalidCodexReviewSpec is the typed admission refusal for a Codex review
-// topology request. It is distinct from a conformance failure: invalid input
-// launches nothing, while conformance means a generated or realized topology
-// diverged from the admitted one.
 var ErrInvalidCodexReviewSpec = errors.New("invalid codex review spec")
 
-// Recovery must distinguish an exact-owner lease it can safely adopt from an
-// attachment window atomically transferred into the review container. A
-// foreign holder is never an adoption candidate.
 var (
 	ErrCodexReviewVolumeLeaseTransferred  = errors.New("codex review volume lease transferred")
 	ErrCodexReviewVolumeLeaseForeignOwner = errors.New("codex review volume lease held by foreign owner")
 )
 
-// ErrCodexReviewContinuityRefused reports an attempt to put resume or
-// continuity state on the fresh-context review path.
 var ErrCodexReviewContinuityRefused = errors.New("codex review continuity is refused")
 
-// CodexReviewBoundary is the requested process-entry shape. The non-fresh
-// values are representable only so admission can reject them explicitly.
 type CodexReviewBoundary string
 
 const (
@@ -113,8 +76,6 @@ const (
 	CodexReviewContinuity CodexReviewBoundary = "continuity"
 )
 
-// AllCodexReviewBoundaries is the single registration point for recognized
-// review entry requests, including the two shapes admission refuses.
 var AllCodexReviewBoundaries = []CodexReviewBoundary{
 	CodexReviewFreshStart, CodexReviewResume, CodexReviewContinuity,
 }
@@ -128,21 +89,15 @@ func (b CodexReviewBoundary) valid() bool {
 	}
 }
 
-// CodexAuthMode selects the one provider endpoint and auth.json shape the
-// review may receive. The zero value is invalid by design.
 type CodexAuthMode string
 
 const (
 	CodexAuthSubscription CodexAuthMode = "subscription"
 	CodexAuthAPIKey       CodexAuthMode = "api_key"
-	// CodexAuthSetupToken is the Claude setup-token strategy (#865): a single
-	// static OAuth token with no host-side refresh and no access-token expiry.
-	// The type keeps its Codex-era name until the de-Codexing rename (#874).
-	CodexAuthSetupToken CodexAuthMode = "setup_token"
-	CodexAuthCLIHeld    CodexAuthMode = "cli_held"
+	CodexAuthSetupToken   CodexAuthMode = "setup_token"
+	CodexAuthCLIHeld      CodexAuthMode = "cli_held"
 )
 
-// AllCodexAuthModes is the single registration point for review auth modes.
 var AllCodexAuthModes = []CodexAuthMode{
 	CodexAuthSubscription, CodexAuthAPIKey, CodexAuthSetupToken, CodexAuthCLIHeld,
 }
@@ -170,84 +125,46 @@ func (m CodexAuthMode) providerEndpoints() []string {
 	return nil
 }
 
-// CodexReviewConfig is the trusted, deployment-scoped half of one review
-// topology. InputRoot owns the two single-file snapshots; ProviderEndpoints
-// must be exactly the endpoint AuthMode selects, never the refresh host;
-// ObserverImage is the pinned, credential-free image that proves the .agents
-// shadow empty and the candidate workspace's exact head and tree.
 type CodexReviewConfig struct {
-	InputRoot         string
-	WorkspaceTarget   string
-	ProviderEndpoints []string
-	ProxyURL          string
-	// ApprovedImage is the deployment-owned pin for the Codex CLI that
-	// receives review credentials. Caller intent may name it, never select it.
-	ApprovedImage            string
-	ObserverImage            string
-	Model                    string
-	ReasoningEffort          string
-	AccessTokenLifetimeFloor time.Duration
-	// AccessTokenRefreshThreshold is the proactive host-side refresh point. It
-	// must exceed AccessTokenLifetimeFloor so a transient refresh failure never
-	// hands a marginal token to the reviewer.
+	InputRoot                   string
+	WorkspaceTarget             string
+	ProviderEndpoints           []string
+	ProxyURL                    string
+	ApprovedImage               string
+	ObserverImage               string
+	Model                       string
+	ReasoningEffort             string
+	AccessTokenLifetimeFloor    time.Duration
 	AccessTokenRefreshThreshold time.Duration
 	AuthStoreLeaser             AuthStoreLeaser
 	AuthRefresher               CodexAuthRefresher
 	AuthState                   CodexAuthState
 	Now                         func() time.Time
 	Journal                     CodexReviewJournal
-	// VolumeLifecycleLeaser holds exclusive attachment authority for the
-	// workspace and .agents shadow through an atomic transfer into Start.
-	VolumeLifecycleLeaser CodexReviewVolumeLifecycleLeaser
-	CLIHeldHome           CLIHeldHomeGate
+	VolumeLifecycleLeaser       CodexReviewVolumeLifecycleLeaser
+	CLIHeldHome                 CLIHeldHomeGate
 }
 
-// CodexReviewVolumeLifecycleLeaser is the deployment/runtime seam that owns
-// exclusive attachment authority for both review volumes. Acquire must refuse
-// conflicting attachment requests until Start atomically transfers the lease
-// into the target review container or Release ends it. A ward-local mutex is
-// insufficient because it cannot constrain a runtime attachment.
 type CodexReviewVolumeLifecycleLeaser interface {
 	AcquireCodexReviewVolumeLease(
 		ctx context.Context, holder string, volumes []string,
 	) (CodexReviewVolumeLifecycleLease, error)
-	// RecoverCodexReviewVolumeLease atomically adopts an unattached lease only
-	// when it is free or held by this exact durable owner. If the exact review
-	// container already attaches both volumes, it returns
-	// ErrCodexReviewVolumeLeaseTransferred together with authenticated
-	// attachment evidence; another holder returns
-	// ErrCodexReviewVolumeLeaseForeignOwner. Once the coordinator itself
-	// observes that the attachment's target container no longer exists,
-	// the window is over: a later call from the exact durable owner adopts the
-	// lease back as held, which is how ward retries after reaping a pre-handoff
-	// attachment it could not adopt.
 	RecoverCodexReviewVolumeLease(
 		ctx context.Context, holder string, volumes []string,
 	) (CodexReviewVolumeLifecycleLease, CodexReviewVolumeLeaseTransfer, error)
 }
 
-// CodexReviewVolumeLeaseTransfer is deployment-owned evidence that the exact
-// review container immutably attaches the lifecycle window's two volumes.
 type CodexReviewVolumeLeaseTransfer struct {
 	Holder    string
 	Volumes   []string
 	Container string
 }
 
-// CodexReviewVolumeLifecycleLease is one held exclusive attachment window.
-// Start transfers it atomically into the review container, preventing an
-// unleased write between final observation and start. After Start succeeds,
-// the runtime carries that immutable attachment invariant for #427's
-// post-start collection and cleanup lifecycle.
 type CodexReviewVolumeLifecycleLease interface {
 	StartCodexReviewContainer(ctx context.Context, container string) error
 	ReleaseCodexReviewVolumeLease(ctx context.Context) error
 }
 
-// CodexReviewShadowObservation is opaque evidence produced only after ward
-// validates a runtime-owned shadow volume and a networkless, read-only
-// observer's proof that the volume is empty. Callers cannot construct it by
-// copying identity or digest strings into a request.
 type CodexReviewShadowObservation struct {
 	volume              string
 	fingerprint         string
@@ -256,9 +173,6 @@ type CodexReviewShadowObservation struct {
 	observerFingerprint string
 }
 
-// CodexReviewWorkspaceObservation is opaque evidence from a pinned,
-// networkless observer that the owned candidate volume held one exact,
-// detached, clean commit and tree through a read-only mount.
 type CodexReviewWorkspaceObservation struct {
 	volume              string
 	fingerprint         string
@@ -290,8 +204,6 @@ func (o CodexReviewWorkspaceObservation) verifyFresh(fresh CodexReviewWorkspaceO
 	return nil
 }
 
-// CodexReviewNetworkObservation is opaque current-state evidence for the
-// owned host-only network and daemon proxy binding used by one review.
 type CodexReviewNetworkObservation struct {
 	name           string
 	fingerprint    string
@@ -356,11 +268,6 @@ func (o CodexReviewSnapshotObservation) verifyFresh(fresh CodexReviewSnapshotObs
 	return nil
 }
 
-// CodexReviewInputsObservation is opaque evidence from a pinned, networkless,
-// read-only observer that the ward-owned input volume holds exactly the
-// admitted operator files: digest is the listing digest verifyInputProof
-// accepted for them (inputListingDigest). It exists only for a review that
-// carries input files.
 type CodexReviewInputsObservation struct {
 	volume              string
 	fingerprint         string
@@ -387,9 +294,6 @@ func (o CodexReviewInputsObservation) verifyFresh(fresh CodexReviewInputsObserva
 	return nil
 }
 
-// CodexReviewSpec is the caller-owned request for one fresh review container.
-// It carries paths only to daemon-prepared, single-file snapshots under
-// Config.InputRoot; BuildCodexReviewAgentSpec re-opens and validates them.
 type CodexReviewSpec struct {
 	BaseSHA              string
 	RunID                string
@@ -409,32 +313,16 @@ type CodexReviewSpec struct {
 	InstructionFile      string
 	InstructionBinding   exec.ReviewInstructionBinding
 
-	// ConfigurationDigest is the trust-profile configuration digest the
-	// review is approved under. The binding journals it so collection can
-	// refuse a result produced under a configuration the daemon no longer runs.
 	ConfigurationDigest domain.Digest
 
-	// AgentsShadow is the runtime-backed observation of one empty volume,
-	// mounted read-only at HOME/.agents, at every in-container ancestor of
-	// the workspace, and over the workspace's own .agents exactly when the
-	// observed candidate tree carries that directory. Its evidence never
-	// authorizes cleanup.
 	AgentsShadow CodexReviewShadowObservation
 
 	Snapshot CodexReviewSnapshotObservation
 
-	// Inputs are the operator files the reviewer reads at
-	// InputFilesTarget/<name>, empty for a review without them. InputVolume
-	// is the observation of the ward-owned volume that holds exactly them,
-	// mounted read-only; it is the zero value when Inputs is empty.
 	Inputs      []InputFile
 	InputVolume CodexReviewInputsObservation
 }
 
-// CodexReviewJournalBinding is the non-secret topology evidence a review
-// source persists before launch. VerifyCodexReviewAllowlist adds the mandatory
-// pre-start observation beside the initial observation. The binding carries no
-// prompt or credential bytes.
 type CodexReviewJournalBinding struct {
 	TopologyVersion                         string                         `json:"topology_version"`
 	RunID                                   string                         `json:"run_id"`
@@ -496,10 +384,6 @@ type CodexReviewJournalBinding struct {
 	ReviewContainerFingerprint              string                         `json:"review_container_fingerprint"`
 	ReviewOwnershipToken                    string                         `json:"review_ownership_token"`
 
-	// The input fields are all set for a review that delivers operator files
-	// and all empty otherwise, which is the shape every binding written before
-	// review inputs existed has. InputsDigest is the observed listing digest
-	// of exactly the launch's files.
 	InputsVolume                      string `json:"inputs_volume,omitempty"`
 	InputsTarget                      string `json:"inputs_target,omitempty"`
 	InputsFingerprint                 string `json:"inputs_fingerprint,omitempty"`
@@ -522,10 +406,6 @@ func (b CodexReviewJournalBinding) reviewHome() *ReviewHome {
 	return &ReviewHome{EnrollmentID: b.HomeEnrollmentID, Generation: b.HomeGeneration, Volume: b.HomeVolume}
 }
 
-// BuildCodexReviewShadowObserverSpec returns the exact networkless helper
-// topology whose proof can establish that the .agents shadow is empty. It is
-// a topology constructor for conformance tests; CodexReviewLifecycle.CodexReview owns the
-// safe runtime lifecycle.
 func BuildCodexReviewShadowObserverSpec(
 	cfg CodexReviewConfig,
 	runID, volume string,
@@ -558,9 +438,6 @@ func BuildCodexReviewShadowObserverSpec(
 	}, nil
 }
 
-// ObserveCodexReviewShadow validates runtime observations and the exported
-// proof from BuildCodexReviewShadowObserverSpec. Success returns the only
-// value BuildCodexReviewAgentSpec accepts as empty-shadow evidence.
 func ObserveCodexReviewShadow(
 	cfg CodexReviewConfig,
 	runID, volume string,
@@ -657,10 +534,6 @@ func buildReviewSnapshotObserverSpec(
 	}, nil
 }
 
-// ObserveCodexReviewSnapshot validates the runtime-owned snapshot volume, the
-// networkless read-only observer, and its nonce-bound proof. The returned value
-// is the only snapshot evidence the review topology accepts. Its digests are
-// tied to the admitted bodies inside BuildCodexReviewAgentSpec.
 func ObserveCodexReviewSnapshot(
 	cfg CodexReviewConfig,
 	runID, volume string,
@@ -865,9 +738,6 @@ func instructionOnlySnapshotSeederScript(cfg Config, volumeTarget, instructionNa
 		"cp " + stageInstr + " " + volInstr + "; sync"
 }
 
-// BuildCodexReviewWorkspaceObserverSpec returns the pinned, networkless,
-// read-only observer used to bind the review to one candidate commit and tree.
-// CodexReviewLifecycle.CodexReview is the safe runtime lifecycle that executes it.
 func BuildCodexReviewWorkspaceObserverSpec(
 	cfg CodexReviewConfig,
 	runID, volume string,
@@ -904,11 +774,6 @@ func buildReviewWorkspaceObserverSpec(
 		WorkspaceTarget: cfg.WorkspaceTarget,
 		BaseProofPath:   codexWorkspaceProofPath,
 	}
-	// The shared base-observer script, extended with the review-only .agents
-	// probe: the shadow-mount topology depends on what the candidate tree
-	// holds at <workspace>/.agents, and that fact must come from the same
-	// pinned, networkless, read-only observation that proves HEAD and tree,
-	// not from a host-side stat of a mutable checkout.
 	strips := provider.stripsRepositoryConfig()
 	script := observerScriptWith(observerCfg, ownershipLabel.Value, strips) + "; " +
 		codexWorkspaceAgentsProbeScript(cfg.WorkspaceTarget, codexWorkspaceProofPath)
@@ -929,9 +794,6 @@ func buildReviewWorkspaceObserverSpec(
 	}, nil
 }
 
-// ObserveCodexReviewWorkspace validates the runtime-owned candidate volume,
-// the observer container, and its nonce-bound proof. The returned value is
-// the only workspace evidence accepted by the review topology.
 func ObserveCodexReviewWorkspace(
 	cfg CodexReviewConfig,
 	runID, volume, expectedHead string,
@@ -1024,8 +886,6 @@ func codexReviewObserverFingerprint(creationFingerprint string, ownershipLabel L
 	return ownershipLabel.Value + ":" + creationFingerprint
 }
 
-// ObserveCodexReviewNetwork converts a current runtime inspection into the
-// opaque host-only network evidence admitted by the review topology.
 func ObserveCodexReviewNetwork(
 	cfg CodexReviewConfig,
 	runID string,
@@ -1064,10 +924,6 @@ func ObserveCodexReviewNetwork(
 	}, nil
 }
 
-// BuildCodexReviewAgentSpec admits the two prepared files, constructs the
-// complete minimal container spec, independently re-verifies it, and returns
-// a prepared shape. It does not authorize start; CodexReviewLifecycle.CodexReview supplies
-// ownership, live reconstruction, durable binding, and the runtime start.
 func BuildCodexReviewAgentSpec(
 	cfg CodexReviewConfig,
 	req CodexReviewSpec,
@@ -1075,10 +931,6 @@ func BuildCodexReviewAgentSpec(
 	return buildReviewAgentSpec(codexReviewProvider{}, cfg, req)
 }
 
-// buildReviewAgentSpec is the provider-neutral spec assembler. The review
-// command and topology-version tag are read from the provider so the neutral
-// core builds the same audited topology for any provider; every other decision
-// is vendor-independent. The Codex path passes codexReviewProvider{}.
 func buildReviewAgentSpec(
 	provider reviewProvider,
 	cfg CodexReviewConfig,
@@ -1143,8 +995,6 @@ func buildReviewAgentSpec(
 			Type: MountVolume, Source: req.AgentsShadow.volume, Target: target, ReadOnly: true,
 		})
 	}
-	// The input mount goes last, so a review without inputs keeps its
-	// earlier mount list and indexes.
 	if len(req.Inputs) > 0 {
 		mounts = append(mounts, Mount{
 			Type: MountVolume, Source: req.InputVolume.volume, Target: InputFilesTarget, ReadOnly: true,
@@ -1241,9 +1091,6 @@ func buildReviewAgentSpec(
 	return spec, binding, nil
 }
 
-// validateShape checks the decoded binding's structural posture only. It is
-// deliberately not an authorization gate: CodexReview reloads the durable
-// record and reconstructs every runtime observation before start.
 func (b CodexReviewJournalBinding) validateShape(provider reviewProvider) error {
 	return b.validate(provider, true)
 }
@@ -1367,10 +1214,6 @@ func (b CodexReviewJournalBinding) validateCredentialPosture(provider reviewProv
 	return errors.New("codex review provider names no credential delivery")
 }
 
-// validateInputs holds the input fields to all or none. A binding that has
-// them names this run's input volume, read-only at InputFilesTarget, with a
-// listing digest and observer evidence, and a distinct pre-start observer
-// once that observation is required.
 func (b CodexReviewJournalBinding) validateInputs(requirePreStartObservation bool) error {
 	if b.InputsVolume == "" {
 		if b.InputsTarget != "" || b.InputsFingerprint != "" || b.InputsDigest != "" ||
@@ -1582,10 +1425,6 @@ func codexReviewUIDMatches(stat *syscall.Stat_t, euid int) bool {
 	return stat != nil && euid >= 0 && uint64(stat.Uid) == uint64(euid)
 }
 
-// codexAuthTokens models every member Codex writes under tokens, so the
-// strict decoder refuses anything else and a rotation re-encodes the store
-// without dropping a member. Codex 0.167 added the two optional pointers;
-// omitempty keeps an older store from gaining them on re-encode.
 type codexAuthTokens struct {
 	IDToken         string                    `json:"id_token"`
 	AccessToken     string                    `json:"access_token"`
@@ -1595,9 +1434,6 @@ type codexAuthTokens struct {
 	LoginOwnerID    *string                   `json:"login_owner_id,omitempty"`
 }
 
-// codexAuthOAuthProvenance names the authority Codex refreshes the tokens
-// against. Freeside refreshes only against its own fixed endpoint and client,
-// so inspectCodexHostAuth accepts a provenance only when it names them.
 type codexAuthOAuthProvenance struct {
 	Issuer   string `json:"issuer"`
 	ClientID string `json:"client_id"`
@@ -1622,10 +1458,6 @@ func inspectCodexAuthSnapshot(mode CodexAuthMode, body []byte) (*time.Time, erro
 	return expires, nil
 }
 
-// InspectCodexAuthReadiness validates the configured host credential through
-// the same access-only snapshot derivation, lifetime floor, and proactive
-// refresh gate used by review. It returns the canonical host-store path and
-// expiry; credential bytes and token values never leave this function.
 func InspectCodexAuthReadiness(
 	inputRoot, snapshotPath string,
 	mode CodexAuthMode,
@@ -1722,9 +1554,6 @@ func inspectCodexHostAuth(
 		}
 		return auth, nil, nil
 	case CodexAuthSetupToken:
-		// The setup-token credential is a Claude concern with its own strategy
-		// (claudeReviewProvider.inspectAgentAuthSnapshot); it is never a Codex
-		// host-auth.json shape, so this Codex parser rejects it fail-closed.
 		return codexAuthFile{}, nil, errors.New("setup-token auth is not a Codex host-auth mode")
 	case CodexAuthCLIHeld:
 		return codexAuthFile{}, nil, errors.New("CLI-held auth is not a Codex host-auth mode")
@@ -1732,11 +1561,6 @@ func inspectCodexHostAuth(
 	return codexAuthFile{}, nil, errors.New("unsupported auth mode")
 }
 
-// checkCodexAuthOAuthProvenance refuses a provenance that names another
-// authority than the one codexAuthHTTPRefresher posts to. Codex sends the
-// refresh token to the recorded issuer and client; Freeside would send it to
-// its fixed endpoint instead, so a store issued elsewhere is refused rather
-// than followed or ignored. An absent provenance is a pre-0.167 store.
 func checkCodexAuthOAuthProvenance(provenance *codexAuthOAuthProvenance) error {
 	if provenance == nil {
 		return nil
@@ -1776,9 +1600,6 @@ func codexAuthTokensExpose(tokens *codexAuthTokens, secret string) bool {
 			strings.Contains(tokens.OAuthProvenance.ClientID, secret))
 }
 
-// codexReviewAgentAuthSnapshot derives the container-facing credential from
-// the host store. The host retains the rotating refresh token; the reviewer
-// receives byte-identical input only when it is already access-token-only.
 func codexReviewAgentAuthSnapshot(
 	mode CodexAuthMode, body []byte,
 ) ([]byte, *time.Time, error) {
@@ -1827,32 +1648,6 @@ func jwtExpiry(token string) (time.Time, error) {
 
 func codexReviewCommand(workspaceTarget, model, reasoningEffort, prompt, baseSHA, headSHA string) []string {
 	schema := reviewFindingsJSONSchema
-	// CODEX_HOME lives on the fresh, writable container rootfs; auth.json and
-	// AGENTS.md are symlinks into the read-only snapshot volume, so the credential
-	// bytes stay immutable while CODEX_HOME itself remains writable for the CLI's
-	// own scratch state. Apple container rejects single-file binds (#591), so the
-	// two files arrive on one seeded volume and are linked into place here.
-	//
-	// The setup prologue runs under `set -e` so it fails closed: if a derived or
-	// updated review image already ships either fixed CODEX_HOME path, the `ln -s`
-	// hits "File exists" and aborts the container before `codex exec` runs, rather
-	// than silently leaving codex to read the image-provided credential or
-	// instruction. `set +e` is relaxed only immediately before `codex exec`, so a
-	// nonzero codex exit is still captured into review_status and the status file.
-	//
-	// --disable apps and web_search="disabled" close two paths that run on the
-	// provider's side, where neither the read-only sandbox nor the egress
-	// allowlist reaches. Both are on by default and survive
-	// --ignore-user-config: connected apps fetch the ChatGPT account's
-	// connectors (a GitHub connector with write tools, acting as the account's
-	// user) through chatgpt.com, and the web tool fetches arbitrary URLs. A
-	// review reads untrusted content, so either would let an injected
-	// instruction act or send data outside the run. --disable refuses a feature
-	// name the CLI doesn't know, where -c features.<name> accepts it silently,
-	// so a renamed apps feature refuses the review instead of reopening the
-	// path. web_search refuses an unknown value but not a renamed key; the
-	// per-bump re-proof guards that (#2196,
-	// devlog/2026-10-22-1700-review-connector-paths.md).
 	command := "set -e; mkdir -p " + shellQuote(CodexHomeTarget) + "; " +
 		"ln -s " + shellQuote(codexReviewSnapshotAuthSource) + " " + shellQuote(CodexAuthFileTarget) + "; " +
 		"ln -s " + shellQuote(codexReviewSnapshotInstrSource) + " " + shellQuote(CodexInstructionTarget) + "; " +
@@ -1882,17 +1677,11 @@ type codexReviewResourceNames struct {
 	snapshotVolume    string
 	snapshotSeeder    string
 	snapshotObserver  string
-	// input resources exist only for a review that delivers operator files;
-	// validatedResourceNames blanks them for an intent that has none, and
-	// every generation before review inputs leaves them empty.
-	inputsVolume   string
-	inputsSeeder   string
-	inputsObserver string
+	inputsVolume      string
+	inputsSeeder      string
+	inputsObserver    string
 }
 
-// codexReviewNames is the single registration point for runtime resources
-// owned by one review invocation. It preserves the complete admitted run ID,
-// so names remain collision-resistant without truncation or a hash alias.
 func codexReviewNames(runID string) codexReviewResourceNames {
 	name := func(role string) string { return wardname.Name(wardname.ReviewPrefix, runID, role) }
 	return codexReviewResourceNames{
@@ -1911,31 +1700,20 @@ func codexReviewNames(runID string) codexReviewResourceNames {
 	}
 }
 
-// reviewNames returns the runtime resource names for one review invocation
-// under a specific provider: the shared per-run names plus the provider's
-// review-container suffix. codexReviewNames supplies the Codex default so
-// provider-independent callers stay unchanged.
 func reviewNames(provider reviewProvider, runID string) codexReviewResourceNames {
 	names := codexReviewNames(runID)
 	names.reviewContainer = reviewContainerName(provider, runID)
 	return names
 }
 
-// reviewContainerName is the provider-specific review-container name: the shared
-// per-run prefix plus the provider's suffix (Codex: "-codex").
 func reviewContainerName(provider reviewProvider, runID string) string {
 	return wardname.ReviewPrefix + runID + provider.reviewContainerSuffix()
 }
 
-// CodexReviewRuntimeResourceNamesFor returns the complete current runtime
-// namespace one review invocation may create, including workspace preparation.
 func CodexReviewRuntimeResourceNamesFor(runID string) RuntimeResourceNames {
 	return codexReviewRuntimeResourceNames(runID, codexReviewNames(runID))
 }
 
-// reviewRuntimeResourceNamesFor is the provider-aware runtime namespace one
-// review invocation may create: the shared workspace-preparation and topology
-// resources plus the provider's review-container name.
 func reviewRuntimeResourceNamesFor(provider reviewProvider, runID string) RuntimeResourceNames {
 	return codexReviewRuntimeResourceNames(runID, reviewNames(provider, runID))
 }
@@ -2014,14 +1792,6 @@ func verifyCodexReviewShadowObserverAllowlist(rep InspectReport, spec ContainerS
 	return nil
 }
 
-// codexAgentsShadowTargets derives the empty-shadow mount set from the
-// observed workspace .agents entry. The ambient locations (the reviewer's
-// home and every in-container ancestor of the workspace) sit on the
-// container's writable rootfs and are always shadowed. The workspace's own
-// .agents lies inside the read-only candidate mount, where the runtime can
-// mount over an existing directory but cannot create a missing mountpoint,
-// so it is shadowed exactly when the attested tree carries the directory;
-// the immutable read-only workspace cannot grow one after observation.
 func codexAgentsShadowTargets(workspaceTarget, workspaceAgents string) []string {
 	seen := map[string]struct{}{path.Join(CodexContainerHomeTarget, ".agents"): {}}
 	if workspaceAgents == codexWorkspaceAgentsDir {
@@ -2041,11 +1811,6 @@ func codexAgentsShadowTargets(workspaceTarget, workspaceAgents string) []string 
 	return targets
 }
 
-// codexWorkspaceAgentsProbeScript classifies the workspace's own .agents
-// entry for the observer proof: "dir" for a real directory, "absent" for no
-// entry, "other" for a symlink or any non-directory kind. The symlink test
-// comes first because -d follows links; "other" is deliberately emitted
-// rather than suppressed so the host refuses it instead of defaulting.
 func codexWorkspaceAgentsProbeScript(workspaceTarget, proofPath string) string {
 	agents := shellQuote(path.Join(path.Clean(workspaceTarget), ".agents"))
 	proof := shellQuote(proofPath)
@@ -2055,9 +1820,6 @@ func codexWorkspaceAgentsProbeScript(workspaceTarget, proofPath string) string {
 		"printf '" + codexWorkspaceAgentsKey + "=%s\\n' \"$a\" >> " + proof + "; sync"
 }
 
-// codexReviewProofWorkspaceAgents extracts the observed workspace .agents
-// entry from the proof. Anything but the two launchable values fails closed:
-// a symlink or non-directory .agents never reaches a review container.
 func codexReviewProofWorkspaceAgents(proof []byte) (string, error) {
 	if len(proof) == 0 || len(proof) > maxBaseProofBytes {
 		return "", failf(CheckObservedBaseIdentity, "Codex review workspace proof has an invalid size")
@@ -2091,12 +1853,6 @@ func codexReviewWorkspaceOverlapsControlPath(provider reviewProvider, workspaceT
 			return true
 		}
 	}
-	// The provider's writable HOME and config-home are the vendor-varying control
-	// dirs the read-only workspace mount must never shadow (Codex: /var/lib/
-	// freeside/home and /codex-home; Claude: /claude-review-home and
-	// /claude-review-config). Protecting a home dir subsumes the credential and
-	// instruction files under it, so the check stays byte-for-byte for Codex while
-	// protecting Claude's actual targets instead of Codex's.
 	protected := []string{
 		"/bin", "/dev", "/etc", "/lib", "/lib64", "/proc", "/run", "/sbin", "/sys", "/usr",
 		provider.homeTarget(),
@@ -2200,10 +1956,6 @@ func validateCodexReviewAgentSpec(
 	return validateReviewAgentSpec(codexReviewProvider{}, cfg, req, spec, binding)
 }
 
-// validateReviewAgentSpec independently re-derives the admitted topology and
-// rejects any divergence. The review command and topology-version tag are read
-// from the provider to match buildReviewAgentSpec; every other check is
-// vendor-independent. The Codex path passes codexReviewProvider{}.
 func validateReviewAgentSpec(
 	provider reviewProvider,
 	cfg CodexReviewConfig,
@@ -2232,9 +1984,6 @@ func validateReviewAgentSpec(
 	wantAuthDigest := reviewAuthDigest(provider, authBody)
 	instructionSum := sha256.Sum256(instructionBody)
 	wantInstructionDigest := contentaddr.Format(instructionSum[:])
-	// Re-tie the snapshot observation's per-file digests to the bytes admission
-	// re-read, so a snapshot volume seeded with different content cannot pass the
-	// final pre-start reconstruction.
 	if req.Snapshot.authDigest != wantAuthDigest || req.Snapshot.instructionDigest != wantInstructionDigest {
 		return failf(CheckCredentialSeparation, "Codex review snapshot volume diverged from the admitted bytes")
 	}
@@ -2343,9 +2092,6 @@ func validateReviewAgentSpec(
 	return nil
 }
 
-// reviewInputsBindingMatches ties a prepared binding's input fields to the
-// request's observation: none for a review without inputs, otherwise exactly
-// the observed volume, its listing digest, and its observer.
 func reviewInputsBindingMatches(binding CodexReviewJournalBinding, req CodexReviewSpec) bool {
 	if len(req.Inputs) == 0 {
 		return binding.InputsVolume == ""
@@ -2383,9 +2129,6 @@ func sameOptionalTime(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
-// verifyCodexReviewAllowlistShape compares already-collected values. It is a
-// shape sanity check used inside CodexReviewLifecycle.CodexReview, not a safe launch gate
-// for callers holding decoded observations.
 func verifyCodexReviewAllowlistShape(
 	provider reviewProvider,
 	cfg CodexReviewConfig,
