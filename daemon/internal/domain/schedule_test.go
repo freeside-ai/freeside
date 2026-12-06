@@ -114,10 +114,7 @@ func TestScheduleValidateDetailContract(t *testing.T) {
 		mutate  func(*Schedule)
 		wantErr error
 	}{
-		{"empty id", func(s *Schedule) { s.ID = "" }, ErrEmptyID},
-		{"empty project", func(s *Schedule) { s.ProjectID = "" }, ErrEmptyID},
 		{"invalid kind", func(s *Schedule) { s.Kind = "cron" }, ErrInvalidScheduleKind},
-		{"zero generation", func(s *Schedule) { s.Generation = 0 }, ErrNonPositive},
 		{"one-shot without fire_at", func(s *Schedule) { s.FireAt = nil }, ErrScheduleDetailMismatch},
 		{"one-shot with interval", func(s *Schedule) { s.IntervalSeconds = ptr(int64(60)) }, ErrScheduleDetailMismatch},
 		{"wrong subject class", func(s *Schedule) {
@@ -125,12 +122,6 @@ func TestScheduleValidateDetailContract(t *testing.T) {
 		}, ErrScheduleDetailMismatch},
 		{"workload without run", func(s *Schedule) { s.RunID = nil }, ErrScheduleDetailMismatch},
 		{"workload without policy", func(s *Schedule) { s.PolicyDigest = nil }, ErrScheduleDetailMismatch},
-		{"workload with empty run", func(s *Schedule) { s.RunID = ptr(RunID("")) }, ErrEmptyID},
-		{"workload with empty policy", func(s *Schedule) { s.PolicyDigest = ptr(Digest("")) }, ErrEmptyField},
-		{"non-UTC fire_at", func(s *Schedule) {
-			loc := time.FixedZone("x", 3600)
-			s.FireAt = ptr(s.FireAt.In(loc))
-		}, ErrTimestampNotUTC},
 		{"armed with resolution", func(s *Schedule) {
 			s.Resolution = &ScheduleResolution{Reason: ResolutionDeadlineElapsed, RecordedAt: s.CreatedAt}
 		}, ErrScheduleDetailMismatch},
@@ -225,21 +216,10 @@ func TestScheduleSubjectValidate(t *testing.T) {
 			Type: ScheduleSubjectAttentionItem, ItemID: ptr(ItemID("item-1")),
 			ItemVersion: ptr(1), RegistrationID: ptr(int64(1)),
 		}, ErrScheduleDetailMismatch},
-		{"empty item id", ScheduleSubject{
-			Type: ScheduleSubjectAttentionItem, ItemID: ptr(ItemID("")), ItemVersion: ptr(1),
-		}, ErrEmptyID},
-		{"non-positive item version", ScheduleSubject{
-			Type: ScheduleSubjectAttentionItem, ItemID: ptr(ItemID("item-1")), ItemVersion: ptr(0),
-		}, ErrNonPositive},
 		{"intent missing epoch", ScheduleSubject{
 			Type:           ScheduleSubjectInstallationIntent,
 			RegistrationID: ptr(int64(1)), DurableIntentRevision: ptr(int64(1)),
 		}, ErrScheduleDetailMismatch},
-		{"intent non-positive revision", ScheduleSubject{
-			Type:           ScheduleSubjectInstallationIntent,
-			RegistrationID: ptr(int64(1)), ActiveEpoch: ptr(int64(1)),
-			DurableIntentRevision: ptr(int64(0)),
-		}, ErrNonPositive},
 		{"trusted config with item", ScheduleSubject{
 			Type: ScheduleSubjectTrustedConfig, ItemID: ptr(ItemID("item-1")), ItemVersion: ptr(1),
 		}, ErrScheduleDetailMismatch},

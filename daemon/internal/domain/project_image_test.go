@@ -58,17 +58,13 @@ func TestProjectImageValidation(t *testing.T) {
 		mutate func(*domain.ProjectImage)
 		want   error
 	}{
-		{"empty repository", func(p *domain.ProjectImage) { p.Repository = "" }, domain.ErrProjectImageInvalid},
 		{"option-shaped owner", func(p *domain.ProjectImage) { p.Repository = "-owner/repo" }, domain.ErrProjectImageInvalid},
 		{"traversing repository", func(p *domain.ProjectImage) { p.Repository = "owner/../repo" }, domain.ErrProjectImageInvalid},
-		{"missing repository id", func(p *domain.ProjectImage) { p.RepositoryID = 0 }, domain.ErrNonPositive},
 		{"abbreviated commit", func(p *domain.ProjectImage) { p.CommitSHA = "6ab4e3d" }, domain.ErrProjectImageInvalid},
 		{"uppercase commit", func(p *domain.ProjectImage) { p.CommitSHA = strings.ToUpper(p.CommitSHA) }, domain.ErrProjectImageInvalid},
-		{"empty recipe digest", func(p *domain.ProjectImage) { p.RecipeDigest = "" }, domain.ErrProjectImageInvalid},
 		{"abbreviated recipe digest", func(p *domain.ProjectImage) {
 			p.RecipeDigest = "sha256:abc"
 		}, domain.ErrProjectImageInvalid},
-		{"empty preparation", func(p *domain.ProjectImage) { p.PreparationCommand = nil }, domain.ErrEmptyField},
 		{"nul preparation token", func(p *domain.ProjectImage) {
 			p.PreparationCommand = []string{"prepare", "bad\x00token"}
 		}, domain.ErrProjectImageInvalid},

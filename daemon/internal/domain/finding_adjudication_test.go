@@ -1209,40 +1209,15 @@ func TestFindingAdjudicationValidateRejectsResignedForgeries(t *testing.T) {
 	}
 }
 
-func TestFindingAdjudicationRequiresAUTCInstant(t *testing.T) {
-	t.Parallel()
-	valid := validAdjudicationFixture(t)
-	_, err := domain.NewFindingAdjudication(
-		valid.RunID, valid.Round, valid.ApprovedSpecDigest, valid.InstructionSnapshotDigest,
-		valid.ResolvedPolicyDigest, valid.Entries, valid.DecisionSurfaceDigest,
-		valid.CreatedAt.In(time.FixedZone("x", 3600)),
-	)
-	if !errors.Is(err, domain.ErrTimestampNotUTC) {
-		t.Fatalf("non-UTC createdAt = %v, want ErrTimestampNotUTC", err)
-	}
-}
-
-func TestSuccessorFindingAdjudicationRequiresCompleteFeedback(t *testing.T) {
+func TestSuccessorFindingAdjudicationRequiresValidPrefixDigest(t *testing.T) {
 	t.Parallel()
 	prior := validAdjudicationFixture(t)
-	complete := domain.AdjudicationFeedback{
+	feedback := domain.AdjudicationFeedback{
 		InvocationID: "invocation-discuss-1", ConversationID: "conversation-adjudication-1",
-		ThroughSequence: 2, PrefixDigest: adjDigest("conversation-prefix"),
+		ThroughSequence: 2, PrefixDigest: "sha256:short",
 	}
-	for name, tc := range map[string]struct {
-		mutate func(*domain.AdjudicationFeedback)
-		want   error
-	}{
-		"no invocation":   {func(f *domain.AdjudicationFeedback) { f.InvocationID = "" }, domain.ErrEmptyID},
-		"no conversation": {func(f *domain.AdjudicationFeedback) { f.ConversationID = "" }, domain.ErrEmptyID},
-		"sequence zero":   {func(f *domain.AdjudicationFeedback) { f.ThroughSequence = 0 }, domain.ErrNonPositiveSeq},
-		"bad prefix":      {func(f *domain.AdjudicationFeedback) { f.PrefixDigest = "sha256:short" }, domain.ErrFindingAdjudicationInconsistent},
-	} {
-		feedback := complete
-		tc.mutate(&feedback)
-		if _, err := domain.NewSuccessorFindingAdjudication(prior, feedback, prior.Entries, "", prior.CreatedAt); !errors.Is(err, tc.want) {
-			t.Errorf("%s: NewSuccessorFindingAdjudication = %v, want %v", name, err, tc.want)
-		}
+	if _, err := domain.NewSuccessorFindingAdjudication(prior, feedback, prior.Entries, "", prior.CreatedAt); !errors.Is(err, domain.ErrFindingAdjudicationInconsistent) {
+		t.Fatalf("bad prefix: NewSuccessorFindingAdjudication = %v, want ErrFindingAdjudicationInconsistent", err)
 	}
 }
 

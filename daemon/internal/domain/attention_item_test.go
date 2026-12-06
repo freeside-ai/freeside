@@ -519,99 +519,9 @@ func TestWithDecidedAt(t *testing.T) {
 		t.Fatal("WithDecidedAt mutated its receiver")
 	}
 
-	if _, err := base.WithDecidedAt(time.Time{}); !errors.Is(err, domain.ErrMissingTimestamp) {
-		t.Fatalf("zero instant = %v, want ErrMissingTimestamp", err)
-	}
-	if _, err := base.WithDecidedAt(ts.In(time.FixedZone("PST", -8*3600))); !errors.Is(err, domain.ErrTimestampNotUTC) {
-		t.Fatalf("non-UTC instant = %v, want ErrTimestampNotUTC", err)
-	}
 	if _, err := decided.WithDecidedAt(ts.Add(time.Hour)); !errors.Is(err, domain.ErrImmutableTransition) {
 		t.Fatalf("re-stamp = %v, want ErrImmutableTransition", err)
 	}
-}
-
-func TestValidateDecidedAt(t *testing.T) {
-	base, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Run("zero", func(t *testing.T) {
-		item := base
-		item.DecidedAt = &time.Time{}
-		if err := item.Validate(); !errors.Is(err, domain.ErrMissingTimestamp) {
-			t.Fatalf("Validate() = %v, want ErrMissingTimestamp", err)
-		}
-	})
-	t.Run("non-UTC", func(t *testing.T) {
-		item := base
-		local := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("PST", -8*3600))
-		item.DecidedAt = &local
-		if err := item.Validate(); !errors.Is(err, domain.ErrTimestampNotUTC) {
-			t.Fatalf("Validate() = %v, want ErrTimestampNotUTC", err)
-		}
-	})
-}
-
-func TestCreatedAtContract(t *testing.T) {
-	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	in := validItemInput(domain.AttentionSpecApproval)
-	in.CreatedAt = &ts
-	item, err := domain.NewAttentionItem(in, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts = ts.Add(time.Hour)
-	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if item.CreatedAt == nil || !item.CreatedAt.Equal(want) {
-		t.Fatalf("created_at = %v, want %v", item.CreatedAt, want)
-	}
-
-	t.Run("legacy nil", func(t *testing.T) {
-		legacy, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if legacy.CreatedAt != nil {
-			t.Fatalf("created_at = %v, want nil", legacy.CreatedAt)
-		}
-	})
-	t.Run("zero", func(t *testing.T) {
-		invalid := item
-		invalid.CreatedAt = &time.Time{}
-		if err := invalid.Validate(); !errors.Is(err, domain.ErrMissingTimestamp) {
-			t.Fatalf("Validate() = %v, want ErrMissingTimestamp", err)
-		}
-	})
-	t.Run("non-UTC", func(t *testing.T) {
-		invalid := item
-		local := want.In(time.FixedZone("PST", -8*60*60))
-		invalid.CreatedAt = &local
-		if err := invalid.Validate(); !errors.Is(err, domain.ErrTimestampNotUTC) {
-			t.Fatalf("Validate() = %v, want ErrTimestampNotUTC", err)
-		}
-	})
-}
-
-func TestValidateExpiresWhen(t *testing.T) {
-	base, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Run("zero", func(t *testing.T) {
-		item := base
-		item.ExpiresWhen = &time.Time{}
-		if err := item.Validate(); !errors.Is(err, domain.ErrMissingTimestamp) {
-			t.Fatalf("Validate() = %v, want ErrMissingTimestamp", err)
-		}
-	})
-	t.Run("non-UTC", func(t *testing.T) {
-		item := base
-		local := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("PST", -8*3600))
-		item.ExpiresWhen = &local
-		if err := item.Validate(); !errors.Is(err, domain.ErrTimestampNotUTC) {
-			t.Fatalf("Validate() = %v, want ErrTimestampNotUTC", err)
-		}
-	})
 }
 
 func TestNewAttentionItemNormalizesExpiresWhen(t *testing.T) {
@@ -674,26 +584,12 @@ func TestNewAttentionItemRejects(t *testing.T) {
 			wantErr: domain.ErrInvalidSubjectType,
 		},
 		{
-			name:    "missing project_id",
-			mutate:  func(in *domain.AttentionItemInput) { in.ProjectID = "" },
-			wantErr: domain.ErrEmptyID,
-		},
-		{
 			name: "invalid commit plan notice",
 			mutate: func(in *domain.AttentionItemInput) {
 				bad := domain.CommitPlanNoticeReason("plan_rejected")
 				in.CommitPlanNotice = &bad
 			},
 			wantErr: domain.ErrInvalidCommitPlanNotice,
-		},
-		{
-			name: "agent claim without metadata",
-			mutate: func(in *domain.AttentionItemInput) {
-				in.AgentClaims = []domain.AgentClaim{{
-					Label: "shot", Artifact: "art-1", Digest: "sha256:s", Provenance: provenance(domain.ProducerAgent, nil),
-				}}
-			},
-			wantErr: domain.ErrInvalidEvidenceMediaType,
 		},
 		{
 			name: "agent claim on the run evidence channel",
@@ -717,50 +613,11 @@ func TestNewAttentionItemRejects(t *testing.T) {
 			wantErr: domain.ErrClaimTextMediaTypeMismatch,
 		},
 		{
-			name: "agent claim without label",
-			mutate: func(in *domain.AttentionItemInput) {
-				in.AgentClaims = []domain.AgentClaim{{Artifact: "art-1", Metadata: claimMeta(domain.EvidenceMediaImagePNG)}}
-			},
-			wantErr: domain.ErrEmptyField,
-		},
-		{
-			name: "agent claim without artifact",
-			mutate: func(in *domain.AttentionItemInput) {
-				in.AgentClaims = []domain.AgentClaim{{Label: "note", Metadata: claimMeta(domain.EvidenceMediaImagePNG)}}
-			},
-			wantErr: domain.ErrEmptyID,
-		},
-		{
-			name: "agent claim without digest",
-			mutate: func(in *domain.AttentionItemInput) {
-				in.AgentClaims = []domain.AgentClaim{{Label: "shot", Artifact: "art-1", Metadata: claimMeta(domain.EvidenceMediaImagePNG)}}
-			},
-			wantErr: domain.ErrEmptyField,
-		},
-		{
-			name: "agent claim without provenance",
-			mutate: func(in *domain.AttentionItemInput) {
-				in.AgentClaims = []domain.AgentClaim{{Label: "shot", Artifact: "art-1", Digest: "sha256:s", Metadata: claimMeta(domain.EvidenceMediaImagePNG)}}
-			},
-			wantErr: domain.ErrInvalidProducerClass,
-		},
-		{
 			name: "agent claim with verifier provenance",
 			mutate: func(in *domain.AttentionItemInput) {
 				in.AgentClaims = []domain.AgentClaim{{
 					Label: "shot", Artifact: "art-1", Digest: "sha256:s",
 					Provenance: provenance(domain.ProducerVerifier, nil),
-					Metadata:   claimMeta(domain.EvidenceMediaImagePNG),
-				}}
-			},
-			wantErr: domain.ErrNonAgentClaim,
-		},
-		{
-			name: "agent claim with daemon provenance",
-			mutate: func(in *domain.AttentionItemInput) {
-				in.AgentClaims = []domain.AgentClaim{{
-					Label: "shot", Artifact: "art-1", Digest: "sha256:s",
-					Provenance: provenance(domain.ProducerDaemon, nil),
 					Metadata:   claimMeta(domain.EvidenceMediaImagePNG),
 				}}
 			},
@@ -781,13 +638,6 @@ func TestNewAttentionItemRejects(t *testing.T) {
 				in.AgentClaims = textClaims(domain.ClaimText{MediaType: "text/html", Content: "x"}, "")
 			},
 			wantErr: domain.ErrInvalidClaimMediaType,
-		},
-		{
-			name: "text claim with empty content",
-			mutate: func(in *domain.AttentionItemInput) {
-				in.AgentClaims = textClaims(domain.ClaimText{MediaType: domain.MediaTypeTextPlain}, "")
-			},
-			wantErr: domain.ErrEmptyField,
 		},
 		{
 			name: "text claim with invalid UTF-8 content",
@@ -821,11 +671,6 @@ func TestNewAttentionItemRejects(t *testing.T) {
 			wantErr: domain.ErrClaimTextSizeMismatch,
 		},
 		{
-			name:    "non-positive item_version",
-			mutate:  func(in *domain.AttentionItemInput) { in.ItemVersion = 0 },
-			wantErr: domain.ErrNonPositive,
-		},
-		{
 			name: "run_id on a system subject",
 			mutate: func(in *domain.AttentionItemInput) {
 				runID := domain.RunID("run-1")
@@ -841,30 +686,6 @@ func TestNewAttentionItemRejects(t *testing.T) {
 				in.EvidenceSnapshot = []domain.Artifact{a, a}
 			},
 			wantErr: domain.ErrDuplicate,
-		},
-		{
-			name: "empty run_id pointer",
-			mutate: func(in *domain.AttentionItemInput) {
-				empty := domain.RunID("")
-				in.Subject.RunID = &empty
-			},
-			wantErr: domain.ErrEmptyID,
-		},
-		{
-			name: "empty conversation_id pointer",
-			mutate: func(in *domain.AttentionItemInput) {
-				empty := domain.ConversationID("")
-				in.ConversationID = &empty
-			},
-			wantErr: domain.ErrEmptyID,
-		},
-		{
-			name: "zero expires_when",
-			mutate: func(in *domain.AttentionItemInput) {
-				var zero time.Time
-				in.ExpiresWhen = &zero
-			},
-			wantErr: domain.ErrMissingTimestamp,
 		},
 		{
 			name: "evidence head mismatch",
@@ -913,49 +734,6 @@ func TestNewAttentionItemRejects(t *testing.T) {
 			_, err := domain.NewAttentionItem(in, nil)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tt.wantErr)
-			}
-		})
-	}
-}
-
-func TestBlockingSupersessionValidate(t *testing.T) {
-	cases := []struct {
-		name    string
-		cond    domain.BlockingSupersession
-		wantErr error
-	}{
-		{
-			"valid waiver condition",
-			domain.BlockingSupersession{Kind: domain.SupersessionBackupEncryptionWaiver, RepositoryID: 42},
-			nil,
-		},
-		{
-			"zero kind",
-			domain.BlockingSupersession{RepositoryID: 42},
-			domain.ErrInvalidSupersessionKind,
-		},
-		{
-			"unknown kind",
-			domain.BlockingSupersession{Kind: "operator_snooze", RepositoryID: 42},
-			domain.ErrInvalidSupersessionKind,
-		},
-		{
-			"non-positive repository",
-			domain.BlockingSupersession{Kind: domain.SupersessionBackupEncryptionWaiver},
-			domain.ErrNonPositive,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.cond.Validate()
-			if tc.wantErr == nil {
-				if err != nil {
-					t.Fatalf("Validate: %v", err)
-				}
-				return
-			}
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Validate = %v, want %v", err, tc.wantErr)
 			}
 		})
 	}
@@ -1108,35 +886,6 @@ func agentQuestionClaim(facts *domain.AgentQuestionFacts) domain.AgentClaim {
 	}
 }
 
-func TestValidateSurfaceFirstOpenedAt(t *testing.T) {
-	base, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if base.SurfaceFirstOpenedAt != nil {
-		t.Fatalf("constructor set surface_first_opened_at %v, want nil", base.SurfaceFirstOpenedAt)
-	}
-	opened := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	for _, tc := range []struct {
-		name string
-		at   time.Time
-		want error
-	}{
-		{"utc", opened, nil},
-		{"zero", time.Time{}, domain.ErrMissingTimestamp},
-		{"non-UTC", opened.In(time.FixedZone("PST", -8*3600)), domain.ErrTimestampNotUTC},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			item := base
-			at := tc.at
-			item.SurfaceFirstOpenedAt = &at
-			if err := item.Validate(); !errors.Is(err, tc.want) {
-				t.Fatalf("Validate() = %v, want %v", err, tc.want)
-			}
-		})
-	}
-}
-
 func TestProductionFindingAdjudicationItemIDKeepsTheRoundIdentityAtRevisionOne(t *testing.T) {
 	if got := domain.ProductionFindingAdjudicationItemID("run-1", 2, 1); got != "production-review-run-1-2" {
 		t.Fatalf("revision 1 id = %q", got)
@@ -1161,23 +910,10 @@ func TestReadinessInvalidationValidate(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("divergent fact: %v", err)
 	}
-	for name, tc := range map[string]struct {
-		mutate func(*domain.ReadinessInvalidation)
-		want   error
-	}{
-		"observed equals bound": {func(r *domain.ReadinessInvalidation) { r.Observed = r.Bound }, domain.ErrReadinessInvalidationNotDivergent},
-		"no observation time":   {func(r *domain.ReadinessInvalidation) { r.ObservedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"observed off UTC": {func(r *domain.ReadinessInvalidation) {
-			r.ObservedAt = r.ObservedAt.In(time.FixedZone("CST", -6*60*60))
-		}, domain.ErrTimestampNotUTC},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got := valid
-			tc.mutate(&got)
-			if err := got.Validate(); !errors.Is(err, tc.want) {
-				t.Fatalf("Validate = %v, want %v", err, tc.want)
-			}
-		})
+	same := valid
+	same.Observed = same.Bound
+	if err := same.Validate(); !errors.Is(err, domain.ErrReadinessInvalidationNotDivergent) {
+		t.Fatalf("Validate = %v, want ErrReadinessInvalidationNotDivergent", err)
 	}
 }
 

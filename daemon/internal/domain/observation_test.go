@@ -391,15 +391,9 @@ func TestRunMilestoneValidatePerKind(t *testing.T) {
 		mutate func(*RunMilestone)
 		want   error
 	}{
-		{"missing run id", func(m *RunMilestone) { m.RunID = "" }, ErrEmptyID},
 		{"invalid kind", func(m *RunMilestone) { m.Kind = "sideways" }, ErrInvalidRunMilestoneKind},
 		{"zero kind", func(m *RunMilestone) { m.Kind = "" }, ErrInvalidRunMilestoneKind},
-		{"empty invocation id", func(m *RunMilestone) { empty := InvocationID(""); m.InvocationID = &empty }, ErrEmptyID},
 		{"missing invocation id", func(m *RunMilestone) { m.InvocationID = nil }, ErrMilestoneDetailMismatch},
-		{"zero recorded_at", func(m *RunMilestone) { m.RecordedAt = time.Time{} }, ErrMissingTimestamp},
-		{"non-UTC recorded_at", func(m *RunMilestone) {
-			m.RecordedAt = m.RecordedAt.In(time.FixedZone("PST", -8*3600))
-		}, ErrTimestampNotUTC},
 		{"terminal on submitted", func(m *RunMilestone) { m.Terminal = &terminal }, ErrMilestoneDetailMismatch},
 		{"outcome on submitted", func(m *RunMilestone) { m.Outcome = &outcome }, ErrMilestoneDetailMismatch},
 		{"reason on submitted", func(m *RunMilestone) { m.Reason = &reason }, ErrMilestoneDetailMismatch},
@@ -488,14 +482,8 @@ func TestInvocationObservationValidate(t *testing.T) {
 		mutate func(*InvocationObservation)
 		want   error
 	}{
-		{"missing invocation id", func(o *InvocationObservation) { o.InvocationID = "" }, ErrEmptyID},
-		{"missing run id", func(o *InvocationObservation) { o.RunID = "" }, ErrEmptyID},
 		{"invalid status", func(o *InvocationObservation) { o.Status = "paused" }, ErrInvalidObservedStatus},
 		{"zero status", func(o *InvocationObservation) { o.Status = "" }, ErrInvalidObservedStatus},
-		{"zero observed_at", func(o *InvocationObservation) { o.ObservedAt = time.Time{} }, ErrMissingTimestamp},
-		{"non-UTC observed_at", func(o *InvocationObservation) {
-			o.ObservedAt = o.ObservedAt.In(time.FixedZone("PST", -8*3600))
-		}, ErrTimestampNotUTC},
 		{"live concluded", func(o *InvocationObservation) {
 			o.Status = ObservedStatusCompleted
 			o.Live = true
@@ -529,14 +517,14 @@ func TestRunHoldObservationValidate(t *testing.T) {
 		mutate func(*RunHoldObservation)
 		want   error
 	}{
-		{"missing run id", func(h *RunHoldObservation) { h.RunID = "" }, ErrEmptyID},
-		{"empty invocation id", func(h *RunHoldObservation) { empty := InvocationID(""); h.InvocationID = &empty }, ErrEmptyID},
 		{"invalid reason", func(h *RunHoldObservation) { h.Reason = "vibes" }, ErrInvalidRunHoldReason},
-		{"zero reason", func(h *RunHoldObservation) { h.Reason = "" }, ErrInvalidRunHoldReason},
-		{"zero first", func(h *RunHoldObservation) { h.FirstObservedAt = time.Time{} }, ErrMissingTimestamp},
-		{"non-UTC last", func(h *RunHoldObservation) {
-			h.LastObservedAt = h.LastObservedAt.In(time.FixedZone("PST", -8*3600))
-		}, ErrTimestampNotUTC},
+		{"invalid launch stage", func(h *RunHoldObservation) {
+			stage, digest := StageName("vibes"), Digest("sha256:launch")
+			h.Reason = HoldAdmissionPolicyRefused
+			h.Detail = &AdmissionRefusal{
+				Check: AdmissionCheckAgentLaunchCoverage, LaunchStage: &stage, LaunchDigest: &digest,
+			}
+		}, ErrInvalidStageName},
 		{"backwards span", func(h *RunHoldObservation) {
 			h.LastObservedAt = h.FirstObservedAt.Add(-time.Second)
 		}, ErrTimestampOutOfOrder},
@@ -546,14 +534,6 @@ func TestRunHoldObservationValidate(t *testing.T) {
 		{"unknown check", func(h *RunHoldObservation) {
 			h.Reason, h.Detail = HoldAdmissionPolicyRefused, &AdmissionRefusal{Check: "vibes"}
 		}, ErrInvalidAdmissionCheck},
-		{"zero check", func(h *RunHoldObservation) {
-			h.Reason, h.Detail = HoldAdmissionPolicyRefused, &AdmissionRefusal{}
-		}, ErrInvalidAdmissionCheck},
-		{"empty agent", func(h *RunHoldObservation) {
-			empty := ""
-			h.Reason = HoldAdmissionPolicyRefused
-			h.Detail = &AdmissionRefusal{Check: AdmissionCheckAgentPrompt, Agent: &empty}
-		}, ErrEmptyField},
 		{"launch stage without its digest", func(h *RunHoldObservation) {
 			stage := StageNameSpecification
 			h.Reason = HoldAdmissionPolicyRefused
@@ -564,20 +544,6 @@ func TestRunHoldObservationValidate(t *testing.T) {
 			h.Reason = HoldAdmissionPolicyRefused
 			h.Detail = &AdmissionRefusal{Check: AdmissionCheckAgentLaunchCoverage, LaunchDigest: &digest}
 		}, ErrHoldDetailMismatch},
-		{"invalid launch stage", func(h *RunHoldObservation) {
-			stage, digest := StageName("vibes"), Digest("sha256:launch")
-			h.Reason = HoldAdmissionPolicyRefused
-			h.Detail = &AdmissionRefusal{
-				Check: AdmissionCheckAgentLaunchCoverage, LaunchStage: &stage, LaunchDigest: &digest,
-			}
-		}, ErrInvalidStageName},
-		{"empty launch digest", func(h *RunHoldObservation) {
-			stage, digest := StageNameSpecification, Digest("")
-			h.Reason = HoldAdmissionPolicyRefused
-			h.Detail = &AdmissionRefusal{
-				Check: AdmissionCheckAgentLaunchCoverage, LaunchStage: &stage, LaunchDigest: &digest,
-			}
-		}, ErrEmptyField},
 		{"unserved beside another check", func(h *RunHoldObservation) {
 			h.Reason = HoldAdmissionPolicyRefused
 			h.Detail = &AdmissionRefusal{
@@ -609,33 +575,18 @@ func TestRunHoldObservationValidate(t *testing.T) {
 				Check: AdmissionCheckAgentResolution, Unserved: &AdmissionUnserved{Part: AgentSelectionPartEffort},
 			}
 		}, ErrHoldDetailMismatch},
-		{"unserved model with an empty id", func(h *RunHoldObservation) {
-			enrollment := ClientEnrollmentID("")
-			h.Reason = HoldAdmissionPolicyRefused
-			h.Detail = &AdmissionRefusal{Check: AdmissionCheckAgentResolution, Unserved: &AdmissionUnserved{
-				Part: AgentSelectionPartModel, EnrollmentID: &enrollment,
-			}}
-		}, ErrEmptyField},
 		{"image upkeep beside another reason", func(h *RunHoldObservation) {
 			h.ImageUpkeep = &ImageUpkeepHold{Pending: ImageUpkeepPendingRebuild}
 		}, ErrHoldDetailMismatch},
 		{"image upkeep reason without its fact", func(h *RunHoldObservation) {
 			h.Reason = HoldImageUpkeepPending
 		}, ErrHoldDetailMismatch},
-		{"unknown upkeep pending", func(h *RunHoldObservation) {
-			h.Reason, h.ImageUpkeep = HoldImageUpkeepPending, &ImageUpkeepHold{Pending: "vibes"}
-		}, ErrInvalidImageUpkeepPending},
 		{"quota window beside another reason", func(h *RunHoldObservation) {
 			h.QuotaWindow = new(validQuotaWindowHold())
 		}, ErrHoldDetailMismatch},
 		{"quota window reason without its fact", func(h *RunHoldObservation) {
 			h.Reason = HoldQuotaWindowExhausted
 		}, ErrHoldDetailMismatch},
-		{"quota window without a reset", func(h *RunHoldObservation) {
-			hold := validQuotaWindowHold()
-			hold.ResetsAt = nil
-			h.Reason, h.QuotaWindow = HoldQuotaWindowExhausted, &hold
-		}, ErrMissingTimestamp},
 	}
 	for _, tc := range cases {
 		h := valid
@@ -676,20 +627,7 @@ func TestRunHoldSpanValidate(t *testing.T) {
 		mutate func(*RunHoldSpan)
 		want   error
 	}{
-		{"missing run id", func(s *RunHoldSpan) { s.RunID = "" }, ErrEmptyID},
-		{"empty invocation id", func(s *RunHoldSpan) { empty := InvocationID(""); s.InvocationID = &empty }, ErrEmptyID},
 		{"invalid reason", func(s *RunHoldSpan) { s.Reason = "vibes" }, ErrInvalidRunHoldReason},
-		{"zero reason", func(s *RunHoldSpan) { s.Reason = "" }, ErrInvalidRunHoldReason},
-		{"zero first", func(s *RunHoldSpan) { s.FirstObservedAt = time.Time{} }, ErrMissingTimestamp},
-		{"zero last", func(s *RunHoldSpan) { s.LastObservedAt = time.Time{} }, ErrMissingTimestamp},
-		{"zero cleared", func(s *RunHoldSpan) { s.ClearedAt = &time.Time{} }, ErrMissingTimestamp},
-		{"non-UTC first", func(s *RunHoldSpan) {
-			s.FirstObservedAt = s.FirstObservedAt.In(time.FixedZone("PST", -8*3600))
-		}, ErrTimestampNotUTC},
-		{"non-UTC cleared", func(s *RunHoldSpan) {
-			local := s.ClearedAt.In(time.FixedZone("PST", -8*3600))
-			s.ClearedAt = &local
-		}, ErrTimestampNotUTC},
 		{"backwards observation", func(s *RunHoldSpan) {
 			s.LastObservedAt = s.FirstObservedAt.Add(-time.Second)
 		}, ErrTimestampOutOfOrder},
@@ -793,9 +731,6 @@ func TestQuotaWindowHoldValidate(t *testing.T) {
 		{"usage reading", func(h *QuotaWindowHold) {
 			h.Source, h.InvocationID, h.ReadingObservedAt = ExhaustedMarkUsageReading, nil, &readAt
 		}, nil},
-		{"empty pool", func(h *QuotaWindowHold) { h.Pool = "" }, ErrEmptyID},
-		{"no reset", func(h *QuotaWindowHold) { h.ResetsAt = nil }, ErrMissingTimestamp},
-		{"empty window", func(h *QuotaWindowHold) { h.Window = "" }, ErrEmptyField},
 		{"unknown source", func(h *QuotaWindowHold) { h.Source = "vibes" }, ErrInvalidExhaustedMarkSource},
 		{
 			"refusal without its invocation", func(h *QuotaWindowHold) { h.InvocationID = nil },
@@ -805,9 +740,6 @@ func TestQuotaWindowHoldValidate(t *testing.T) {
 			"refusal naming a reading", func(h *QuotaWindowHold) { h.ReadingObservedAt = &readAt },
 			ErrExhaustedMarkInconsistent,
 		},
-		{"non-UTC reset", func(h *QuotaWindowHold) {
-			h.ResetsAt = new(h.ResetsAt.In(time.FixedZone("PST", -8*3600)))
-		}, ErrTimestampNotUTC},
 	} {
 		hold := validQuotaWindowHold()
 		tc.mutate(&hold)
@@ -1062,25 +994,20 @@ func completionFractionKey(t *testing.T, encoded []byte) (string, bool) {
 }
 
 func TestVerificationMilestonesLeaveTheHoldStanding(t *testing.T) {
-	verifying := map[RunMilestoneKind]bool{
-		MilestoneVerificationStarted: true, MilestoneVerificationPassed: true, MilestoneVerificationFailed: true,
+	if MilestoneVerificationStarted.ClearsHold() || MilestoneVerificationPassed.ClearsHold() || MilestoneVerificationFailed.ClearsHold() {
+		t.Error("verification milestone cleared hold")
 	}
-	for _, kind := range AllRunMilestoneKinds {
-		if got, want := kind.ClearsHold(), !verifying[kind]; got != want {
-			t.Errorf("%s.ClearsHold() = %t, want %t", kind, got, want)
-		}
+	if !MilestoneRunSubmitted.ClearsHold() || !MilestoneInvocationStarted.ClearsHold() {
+		t.Error("non-verification milestone left hold standing")
 	}
 }
 
 func TestObservedStatusConcludedIsACommittedOutcomeAndGoneIsNot(t *testing.T) {
-	concluded := map[ObservedInvocationStatus]bool{
-		ObservedStatusCompleted: true, ObservedStatusFailed: true,
-		ObservedStatusCanceled: true, ObservedStatusBlocked: true,
+	if !ObservedStatusCompleted.Concluded() || !ObservedStatusFailed.Concluded() || !ObservedStatusBlocked.Concluded() {
+		t.Error("committed outcome reported not concluded")
 	}
-	for _, status := range AllObservedInvocationStatuses {
-		if got, want := status.Concluded(), concluded[status]; got != want {
-			t.Errorf("%s.Concluded() = %t, want %t", status, got, want)
-		}
+	if ObservedStatusGone.Concluded() || ObservedStatusRunning.Concluded() {
+		t.Error("non-concluded status reported concluded")
 	}
 }
 

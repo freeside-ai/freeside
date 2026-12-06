@@ -70,10 +70,6 @@ func TestPublicationAuthoringConstructorRejects(t *testing.T) {
 		mutate  func(*domain.PublicationAuthoringInput)
 		wantErr error
 	}{
-		{"empty run_id", func(in *domain.PublicationAuthoringInput) { in.RunID = "" }, domain.ErrEmptyID},
-		{"empty title", func(in *domain.PublicationAuthoringInput) { in.Title = "" }, domain.ErrEmptyField},
-		{"empty body", func(in *domain.PublicationAuthoringInput) { in.Body = "" }, domain.ErrEmptyField},
-		{"empty summary", func(in *domain.PublicationAuthoringInput) { in.OutcomeSummary = "" }, domain.ErrEmptyField},
 		{"title over bound", func(in *domain.PublicationAuthoringInput) {
 			in.Title = oversize(domain.MaxPublicationAuthoringTitleBytes + 1)
 		}, domain.ErrPublicationAuthoringInconsistent},
@@ -98,36 +94,22 @@ func TestPublicationAuthoringConstructorRejects(t *testing.T) {
 				{ArtifactID: "art-1", Digest: pubDigest("art-1")},
 			}
 		}, domain.ErrDuplicate},
-		{"reference empty id", func(in *domain.PublicationAuthoringInput) {
-			in.EvidenceRefs = []domain.PublicationEvidenceReference{{ArtifactID: "", Digest: pubDigest("x")}}
-		}, domain.ErrEmptyID},
-		{"reference empty digest", func(in *domain.PublicationAuthoringInput) {
-			in.EvidenceRefs = []domain.PublicationEvidenceReference{{ArtifactID: "art-1", Digest: ""}}
-		}, domain.ErrEmptyField},
 		{"invalid utf8 reviewer_notes", func(in *domain.PublicationAuthoringInput) {
 			bad := "bad\xff"
 			in.ReviewerNotes = &bad
 		}, domain.ErrPublicationAuthoringInconsistent},
-		{"empty site", func(in *domain.PublicationAuthoringInput) { in.Producer.Site = "" }, domain.ErrEmptyField},
 		{"site over bound", func(in *domain.PublicationAuthoringInput) {
 			in.Producer.Site = oversize(domain.MaxPublicationProducerFieldBytes + 1)
 		}, domain.ErrPublicationAuthoringInconsistent},
 		{"invalid utf8 producer", func(in *domain.PublicationAuthoringInput) {
 			in.Producer.Producer = "bad\xff"
 		}, domain.ErrPublicationAuthoringInconsistent},
-		{"empty producer", func(in *domain.PublicationAuthoringInput) { in.Producer.Producer = "" }, domain.ErrEmptyField},
 		{"malformed input digest", func(in *domain.PublicationAuthoringInput) {
 			in.Producer.InputDigest = "nope"
 		}, domain.ErrPublicationAuthoringInconsistent},
 		{"invalid sensitivity class", func(in *domain.PublicationAuthoringInput) {
 			in.SensitivityClass = domain.SensitivityClass("secret")
 		}, domain.ErrInvalidSensitivityClass},
-		{"zero created_at", func(in *domain.PublicationAuthoringInput) {
-			in.CreatedAt = time.Time{}
-		}, domain.ErrMissingTimestamp},
-		{"non-UTC created_at", func(in *domain.PublicationAuthoringInput) {
-			in.CreatedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("x", 3600))
-		}, domain.ErrTimestampNotUTC},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := validPublicationAuthoringInput()

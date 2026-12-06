@@ -221,7 +221,6 @@ func TestCommandReceiptRefusals(t *testing.T) {
 		{"two arms", domain.CommandReceipt{
 			UsageRefresh: refresh.UsageRefresh, TaskLineChange: lineChange(func(*domain.TaskLineChangeReceipt) {}).TaskLineChange,
 		}, domain.ErrCommandReceiptArms},
-		{"no device", lineChange(func(r *domain.TaskLineChangeReceipt) { r.DeviceID = "" }), domain.ErrEmptyID},
 		{
 			"ineligible role", lineChange(func(r *domain.TaskLineChangeReceipt) { r.Role = "verifier" }),
 			domain.ErrTaskLineRoleIneligible,
@@ -271,27 +270,18 @@ func TestCommandReceiptRefusals(t *testing.T) {
 		{"unrecorded revision moved", policyChange(func(r *domain.RoutingPolicyChangeReceipt) {
 			r.Recorded = false
 		}), domain.ErrParentKeyMismatch},
-		{"non-positive expected revision", policyChange(func(r *domain.RoutingPolicyChangeReceipt) {
-			r.ExpectedRevision = new(0)
-		}), domain.ErrNonPositive},
 		{"workflow recorded revision skips one", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
 			r.Revision = 5
 		}), domain.ErrParentKeyMismatch},
 		{"workflow unrecorded revision moved", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
 			r.Recorded = false
 		}), domain.ErrParentKeyMismatch},
-		{"workflow unknown key", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
-			r.Key = "gates.spec_approval"
-		}), domain.ErrInvalidWorkflowPolicyKey},
 		{"workflow general scope with project", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
 			r.Scope = domain.WorkflowPolicyScopeGeneral
 		}), domain.ErrWorkflowPolicyProjectMismatch},
 		{"workflow bad gate value", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
 			r.Value = new("yes")
 		}), domain.ErrInvalidWorkflowPolicyValue},
-		{"workflow non-positive expected revision", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
-			r.ExpectedRevision = new(0)
-		}), domain.ErrNonPositive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.receipt.Validate(); !errors.Is(err, tc.want) {

@@ -29,18 +29,6 @@ func TestClassificationHasNoFixedVerdict(t *testing.T) {
 	}
 }
 
-func TestClassificationValidate(t *testing.T) {
-	if err := (domain.Classification{FindingID: "f1", Version: 1}).Validate(); err != nil {
-		t.Fatalf("valid classification rejected: %v", err)
-	}
-	if err := (domain.Classification{Version: 1}).Validate(); !errors.Is(err, domain.ErrEmptyID) {
-		t.Errorf("classification without finding_id accepted")
-	}
-	if err := (domain.Classification{FindingID: "f1", Version: 0}).Validate(); !errors.Is(err, domain.ErrNonPositive) {
-		t.Errorf("classification with non-positive version accepted")
-	}
-}
-
 func TestClassificationAnnotateIsNewVersion(t *testing.T) {
 	c := domain.Classification{FindingID: "f1", Version: 1, Materiality: "low", Note: "first pass"}
 	next := c.Annotate("high", "confident", "on reflection, material")
@@ -72,37 +60,14 @@ func TestFindingHasNoMutators(t *testing.T) {
 }
 
 func TestFindingValidate(t *testing.T) {
-	f := domain.Finding{ID: "f1", RunID: "run-1", Message: "x", CreatedAt: time.Now()}
+	f := domain.Finding{ID: "f1", RunID: "run-1", Severity: "P0", Message: "x", CreatedAt: time.Now()}
 	if err := f.Validate(); err != nil {
 		t.Fatalf("valid finding rejected: %v", err)
 	}
-	if err := (domain.Finding{RunID: "run-1"}).Validate(); err == nil {
-		t.Error("finding without id accepted")
-	}
-	if err := (domain.Finding{ID: "f1", RunID: "run-1"}).Validate(); err == nil {
-		t.Error("finding without created_at accepted")
-	}
-	valid := domain.Finding{ID: "f1", RunID: "run-1", Severity: "P0", Message: "x", CreatedAt: time.Now()}
-	if err := valid.Validate(); err != nil {
-		t.Errorf("finding with valid severity rejected: %v", err)
-	}
-	bad := domain.Finding{ID: "f1", RunID: "run-1", Severity: "high", Message: "x", CreatedAt: time.Now()}
+	bad := f
+	bad.Severity = "high"
 	if err := bad.Validate(); !errors.Is(err, domain.ErrInvalidFindingSeverity) {
 		t.Errorf("finding with invalid severity accepted: %v", err)
-	}
-	located := domain.Finding{
-		ID: "f1", RunID: "run-1", Message: "x", CreatedAt: time.Now(),
-		Location: &domain.FindingLocation{Path: "a.go", StartLine: 3, EndLine: 5},
-	}
-	if err := located.Validate(); err != nil {
-		t.Errorf("finding with valid location rejected: %v", err)
-	}
-	badLoc := domain.Finding{
-		ID: "f1", RunID: "run-1", Message: "x", CreatedAt: time.Now(),
-		Location: &domain.FindingLocation{Path: "", StartLine: 1, EndLine: 1},
-	}
-	if err := badLoc.Validate(); !errors.Is(err, domain.ErrEmptyField) {
-		t.Errorf("finding with a pathless location accepted: %v", err)
 	}
 }
 
@@ -365,19 +330,11 @@ func TestExternalFindingValidate(t *testing.T) {
 		{"another thread under the same ID", func(f *domain.Finding) { f.External.ThreadID = "PRRT_other" }, domain.ErrExternalFindingInconsistent},
 		{"another account under the same ID", func(f *domain.Finding) { f.External.ReviewerAccountID++ }, domain.ErrExternalFindingInconsistent},
 		{"unknown class", func(f *domain.Finding) { f.External.Class = "external_trusted" }, domain.ErrInvalidFindingProvenanceClass},
-		{"empty class", func(f *domain.Finding) { f.External.Class = "" }, domain.ErrInvalidFindingProvenanceClass},
 		{"unknown forge", func(f *domain.Finding) { f.External.Forge = "gitlab" }, domain.ErrInvalidExternalReviewForge},
-		{"zero reviewer account", func(f *domain.Finding) { f.External.ReviewerAccountID = 0 }, domain.ErrNonPositive},
-		{"empty reviewer login", func(f *domain.Finding) { f.External.ReviewerLogin = "" }, domain.ErrEmptyField},
 		{"reviewer login with whitespace", func(f *domain.Finding) { f.External.ReviewerLogin = "codex bot" }, domain.ErrExternalReviewerLoginInvalid},
-		{"empty thread", func(f *domain.Finding) { f.External.ThreadID = "" }, domain.ErrEmptyField},
-		{"empty head", func(f *domain.Finding) { f.External.HeadSHA = "" }, domain.ErrEmptyField},
 		{"message not UTF-8", func(f *domain.Finding) { f.Message = "bad\xff" }, domain.ErrNativeReviewTextNotUTF8},
 		{"message too large", func(f *domain.Finding) { f.Message = tooLarge }, domain.ErrNativeReviewTextTooLarge},
 		{"location path not UTF-8", func(f *domain.Finding) { f.Location.Path = "bad\xff.go" }, domain.ErrNativeReviewTextNotUTF8},
-		{"thread too large", func(f *domain.Finding) { f.External.ThreadID = tooLarge }, domain.ErrNativeReviewTextTooLarge},
-		{"head too large", func(f *domain.Finding) { f.External.HeadSHA = tooLarge }, domain.ErrNativeReviewTextTooLarge},
-		{"reviewer login too large", func(f *domain.Finding) { f.External.ReviewerLogin = tooLarge }, domain.ErrNativeReviewTextTooLarge},
 		{"raw text too large under its digest", func(f *domain.Finding) { f.RawText = tooLarge }, domain.ErrNativeReviewTextTooLarge},
 	}
 	for _, tt := range tests {

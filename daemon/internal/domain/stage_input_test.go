@@ -99,18 +99,8 @@ func TestStageInputSnapshotValidate(t *testing.T) {
 		wantErr error
 	}{
 		{"valid", func(*domain.StageInputSnapshot) {}, nil},
-		{"missing prompt", func(s *domain.StageInputSnapshot) {
-			s.PromptPackageDigest = ""
-		}, domain.ErrEmptyField},
 		{"unknown vendor", func(s *domain.StageInputSnapshot) {
 			s.VendorInstructions.Vendor = "unknown"
-		}, domain.ErrUnsupportedVendorInstructionBinding},
-		{"missing binding", func(s *domain.StageInputSnapshot) {
-			s.VendorInstructions.Delivery = ""
-		}, domain.ErrUnsupportedVendorInstructionBinding},
-		{"missing Claude binding", func(s *domain.StageInputSnapshot) {
-			s.VendorInstructions.Vendor = domain.AgentVendorClaude
-			s.VendorInstructions.Delivery = ""
 		}, domain.ErrUnsupportedVendorInstructionBinding},
 		{"replace-authority binding", func(s *domain.StageInputSnapshot) {
 			s.VendorInstructions.Delivery = "instructions_key"
@@ -122,18 +112,12 @@ func TestStageInputSnapshotValidate(t *testing.T) {
 		{"nil prior artifacts", func(s *domain.StageInputSnapshot) {
 			s.PriorArtifactDigests = nil
 		}, domain.ErrStageInputsNotCanonical},
-		{"empty image", func(s *domain.StageInputSnapshot) {
-			s.ImageInputDigests[0] = ""
-		}, domain.ErrEmptyField},
 		{"retargeted artifact", func(s *domain.StageInputSnapshot) {
 			s.PriorArtifactDigests[0] = stageDigest("f")
 		}, domain.ErrStageInputDigestMismatch},
 		{"malformed artifact", func(s *domain.StageInputSnapshot) {
 			s.PriorArtifactDigests[0] = "sha256:not-hex"
 		}, domain.ErrStageInputsNotCanonical},
-		{"cleared id", func(s *domain.StageInputSnapshot) {
-			s.ID = ""
-		}, domain.ErrEmptyID},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

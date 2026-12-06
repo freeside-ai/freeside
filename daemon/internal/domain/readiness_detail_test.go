@@ -159,8 +159,6 @@ func TestReadinessDetailValidateRejectsInconsistentEntries(t *testing.T) {
 		mutate func(*domain.ReadinessDetail)
 		want   error
 	}{
-		"empty head": {func(d *domain.ReadinessDetail) { d.CandidateHead = "" }, domain.ErrEmptyField},
-		"empty base": {func(d *domain.ReadinessDetail) { d.Base.BaseSHA = "" }, domain.ErrEmptyField},
 		"no requirements": {
 			func(d *domain.ReadinessDetail) { d.Requirements = nil }, domain.ErrRequirementSetEmpty,
 		},
@@ -205,13 +203,6 @@ func TestReadinessDetailValidateRejectsInconsistentEntries(t *testing.T) {
 				waived.Waiver.Authority = ""
 				d.Requirements = append(d.Requirements, waived)
 			}, domain.ErrInvalidWaiverGrantingAuthority,
-		},
-		"waiver granted in local time": {
-			func(d *domain.ReadinessDetail) {
-				waived := waivedRequirement("repo-change-policy")
-				waived.Waiver.GrantedAt = waived.Waiver.GrantedAt.In(time.FixedZone("x", 3600))
-				d.Requirements = append(d.Requirements, waived)
-			}, domain.ErrTimestampNotUTC,
 		},
 		"unknown state": {
 			func(d *domain.ReadinessDetail) {

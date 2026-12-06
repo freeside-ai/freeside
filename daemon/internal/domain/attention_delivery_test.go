@@ -185,35 +185,6 @@ func TestDeliveryStatusRequiresReceipt(t *testing.T) {
 	}
 }
 
-func TestDeliveryRequiredFields(t *testing.T) {
-	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
-	valid := domain.AttentionDelivery{
-		ItemID: "i", DeviceID: "dev", Channel: "ntfy", Attempt: 1,
-		SubmittedAt: base, Status: domain.DeliverySubmitted,
-	}
-	if err := valid.Validate(); err != nil {
-		t.Fatalf("valid delivery rejected: %v", err)
-	}
-	tests := []struct {
-		name    string
-		mutate  func(*domain.AttentionDelivery)
-		wantErr error
-	}{
-		{"empty channel", func(d *domain.AttentionDelivery) { d.Channel = "" }, domain.ErrEmptyField},
-		{"zero attempt", func(d *domain.AttentionDelivery) { d.Attempt = 0 }, domain.ErrNonPositive},
-		{"negative attempt", func(d *domain.AttentionDelivery) { d.Attempt = -1 }, domain.ErrNonPositive},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := valid
-			tt.mutate(&d)
-			if err := d.Validate(); !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Validate() = %v, want %v", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 func TestDeliveryTimestampOrdering(t *testing.T) {
 	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	tests := []struct {

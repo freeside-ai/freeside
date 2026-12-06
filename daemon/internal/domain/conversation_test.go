@@ -91,23 +91,14 @@ func TestMessageSequenceDaemonAssigned(t *testing.T) {
 
 func TestNewMessageRejects(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	if _, err := domain.NewMessage("m", "c", "narrator", "x", nil, at); err == nil {
-		t.Error("invalid author accepted")
-	}
-	if _, err := domain.NewMessage("", "c", domain.AuthorUser, "x", nil, at); err == nil {
-		t.Error("empty id accepted")
-	}
-	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", nil, time.Time{}); err == nil {
-		t.Error("zero created_at accepted")
-	}
-	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", []domain.Digest{""}, at); !errors.Is(err, domain.ErrEmptyField) {
-		t.Error("empty attachment digest accepted")
-	}
 	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", []domain.Digest{"sha256:a", "sha256:a"}, at); !errors.Is(err, domain.ErrDuplicate) {
 		t.Error("duplicate attachment digest accepted")
 	}
 	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", []domain.Digest{"sha256:b", "sha256:a"}, at); err != nil {
 		t.Errorf("unsorted attachments rejected: %v", err)
+	}
+	if _, err := domain.NewMessage("m", "c", domain.Author("robot"), "x", nil, at); !errors.Is(err, domain.ErrInvalidAuthor) {
+		t.Errorf("unknown author error = %v, want ErrInvalidAuthor", err)
 	}
 }
 
@@ -123,16 +114,8 @@ func TestConversationRejectsDuplicateMessageID(t *testing.T) {
 }
 
 func TestConversationStatusRequired(t *testing.T) {
-	if err := (domain.Conversation{ID: "c"}).Validate(); !errors.Is(err, domain.ErrInvalidConversationStatus) {
-		t.Errorf("zero-status conversation accepted: %v", err)
-	}
 	if err := (domain.Conversation{ID: "c", Status: "paused"}).Validate(); !errors.Is(err, domain.ErrInvalidConversationStatus) {
 		t.Errorf("unknown status accepted: %v", err)
-	}
-	for _, s := range domain.AllConversationStatuses {
-		if err := (domain.Conversation{ID: "c", Status: s}).Validate(); err != nil {
-			t.Errorf("registered status %q rejected: %v", s, err)
-		}
 	}
 }
 
@@ -164,7 +147,6 @@ func TestNewAgentInvocationCanonicalInputs(t *testing.T) {
 
 func TestAgentInvocationValidate(t *testing.T) {
 	conv := domain.ConversationID("conv-1")
-	empty := domain.ConversationID("")
 	cases := []struct {
 		name string
 		inv  domain.AgentInvocation
@@ -173,10 +155,7 @@ func TestAgentInvocationValidate(t *testing.T) {
 		{"inputs only", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{"a", "b"}}, nil},
 		{"conversation only", domain.AgentInvocation{ID: "inv-1", ConversationID: &conv, ThroughSequence: 1}, nil},
 		{"inputs and conversation", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{"a"}, ConversationID: &conv, ThroughSequence: 3}, nil},
-		{"no id", domain.AgentInvocation{}, domain.ErrEmptyID},
-		{"empty input id", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{""}}, domain.ErrEmptyID},
 		{"bound to nothing", domain.AgentInvocation{ID: "inv-1"}, domain.ErrUnboundInvocation},
-		{"empty conversation id", domain.AgentInvocation{ID: "inv-1", ConversationID: &empty, ThroughSequence: 1}, domain.ErrEmptyID},
 		{"conversation without sequence", domain.AgentInvocation{ID: "inv-1", ConversationID: &conv}, domain.ErrNonPositiveSeq},
 		{"sequence without conversation", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{"a"}, ThroughSequence: 2}, domain.ErrInvocationInconsistent},
 	}

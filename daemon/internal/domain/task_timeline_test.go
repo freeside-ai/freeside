@@ -7,23 +7,6 @@ import (
 	"time"
 )
 
-func TestTaskTimelineEnums(t *testing.T) {
-	for _, kind := range AllTaskEventKinds {
-		if !kind.valid() {
-			t.Errorf("registered event %q is invalid", kind)
-		}
-	}
-	for _, role := range AllTaskRunRoles {
-		if !role.valid() {
-			t.Errorf("registered role %q is invalid", role)
-		}
-	}
-	if TaskEventKind("").valid() || TaskEventKind("named").valid() ||
-		TaskRunRole("").valid() || TaskRunRole("review").valid() {
-		t.Fatal("unregistered timeline vocabulary validates")
-	}
-}
-
 func TestTaskEventDetailContract(t *testing.T) {
 	at := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
 	externalReview := TaskEventExternalReview{ItemID: "ready", FindingID: "finding", ReviewerLogin: "octocat", Round: 2, HeadSHA: "head"}

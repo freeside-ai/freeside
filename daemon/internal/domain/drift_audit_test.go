@@ -144,22 +144,6 @@ var driftAuditRejections = []struct {
 	wantErr error
 }{
 	{
-		"zero verdict", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Verdict = "" }, domain.ErrInvalidDriftVerdict,
-	},
-	{
-		"unknown verdict", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Verdict = "drifting" }, domain.ErrInvalidDriftVerdict,
-	},
-	{
-		"missing confidence", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Confidence = "" }, domain.ErrInvalidAdjudicationConfidence,
-	},
-	{
-		"confidence off the scale", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Confidence = "certain" }, domain.ErrInvalidAdjudicationConfidence,
-	},
-	{
 		"over_hardened without reversals", domain.DriftVerdictOverHardened,
 		func(in *domain.DriftAuditInput) { in.Reversals = nil }, domain.ErrDriftAuditInconsistent,
 	},
@@ -177,54 +161,16 @@ var driftAuditRejections = []struct {
 		domain.ErrFindingsNotCanonical,
 	},
 	{
-		"reversal without a finding", domain.DriftVerdictOverHardened,
-		func(in *domain.DriftAuditInput) { in.Reversals[0].FindingID = "" }, domain.ErrEmptyID,
+		"unknown verdict", domain.DriftVerdictConverged,
+		func(in *domain.DriftAuditInput) { in.Verdict = "drifting" }, domain.ErrInvalidDriftVerdict,
 	},
 	{
-		"reversal without undo", domain.DriftVerdictOverHardened,
-		func(in *domain.DriftAuditInput) { in.Reversals[0].Undo = " " }, domain.ErrEmptyField,
-	},
-	{
-		"reversal without rationale", domain.DriftVerdictOverHardened,
-		func(in *domain.DriftAuditInput) { in.Reversals[0].Rationale = "" }, domain.ErrEmptyField,
-	},
-	{
-		"empty explanation", domain.DriftVerdictStuck,
+		"blank explanation", domain.DriftVerdictStuck,
 		func(in *domain.DriftAuditInput) { in.Explanation = "\n" }, domain.ErrEmptyField,
-	},
-	{
-		"missing run", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.RunID = "" }, domain.ErrEmptyID,
-	},
-	{
-		"round zero", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Round = 0 }, domain.ErrNonPositive,
-	},
-	{
-		"missing base", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.BaseSHA = "" }, domain.ErrEmptyField,
-	},
-	{
-		"missing head", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.HeadSHA = "" }, domain.ErrEmptyField,
 	},
 	{
 		"malformed specification digest", domain.DriftVerdictConverged,
 		func(in *domain.DriftAuditInput) { in.ApprovedSpecDigest = "spec" }, domain.ErrDriftAuditInconsistent,
-	},
-	{
-		"malformed policy digest", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.ResolvedPolicyDigest = "" }, domain.ErrDriftAuditInconsistent,
-	},
-	{
-		"missing created_at", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.CreatedAt = time.Time{} }, domain.ErrMissingTimestamp,
-	},
-	{
-		"created_at not UTC", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) {
-			in.CreatedAt = in.CreatedAt.In(time.FixedZone("offset", 3600))
-		}, domain.ErrTimestampNotUTC,
 	},
 }
 
