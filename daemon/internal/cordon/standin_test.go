@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
 // fakeWindow is a stand-in whose log is in memory.
@@ -220,5 +222,67 @@ func TestStandInLogKeepsHalfALineBack(t *testing.T) {
 	}
 	if lines, err := readStandInLog(path); err != nil || !slices.Equal(lines, []string{standInClick}) {
 		t.Fatalf("read %q, %v", lines, err)
+	}
+}
+
+func TestStandInColorLeavesEveryMissingCaptureColorOutside(t *testing.T) {
+	t.Parallel()
+	for _, near := range []rgb{standInColor, {200, 60, 220}, {255, 40, 200}} {
+		if !near.matches(standInColor) {
+			t.Errorf("%v, a wide-gamut display's capture of the stand-in, doesn't match", near)
+		}
+	}
+	for _, missing := range []rgb{{0, 0, 0}, {255, 255, 255}, {128, 128, 128}, {160, 160, 160}, {96, 96, 96}} {
+		if missing.matches(standInColor) {
+			t.Errorf("%v, what a missing capture could show, matches the stand-in", missing)
+		}
+	}
+}
+
+func standInProgram(t *testing.T, script string) string {
+	t.Helper()
+	program := filepath.Join(t.TempDir(), "freesided")
+	execfixture.Write(t, program, []byte("#!/bin/sh\n"+script), 0o700)
+	return program
+}
+
+func TestSystemWindowStartsTheStandInVerbOnAPipedStdin(t *testing.T) {
+	t.Parallel()
+	program := standInProgram(t, `if [ -p /dev/stdin ]; then stdin=pipe; else stdin=other; fi
+printf '%s\n' "$1 $2" "$stdin" > "$3"
+echo "window 7 10 20"
+exec cat > /dev/null
+`)
+	log := filepath.Join(t.TempDir(), "stand-in.log")
+	w, err := systemWindow{}.start(program, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.stop()
+	if w.window != 7 || w.x != 10 || w.y != 20 || w.pid == 0 {
+		t.Errorf("window %+v, want id 7 at 10,20", w)
+	}
+	events, err := w.events()
+	if want := []string{strings.Join(standInVerb, " "), "pipe"}; err != nil || !slices.Equal(events, want) {
+		t.Errorf("the stand-in saw %q, %v; want %q", events, err, want)
+	}
+}
+
+func TestSystemWindowRefusesAStandInWithoutAWindow(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, script string
+		wants        []string
+	}{
+		{"window zero", "echo 'window 0 10 20'\nexec cat > /dev/null\n", []string{"want its id and center"}},
+		{"no line", "echo 'no display to show on' >&2\n", []string{"the window didn't show", ": no display to show on"}},
+	}
+	for _, c := range cases {
+		_, err := systemWindow{}.start(standInProgram(t, c.script), filepath.Join(t.TempDir(), "stand-in.log"))
+		for _, want := range c.wants {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: start = %v, want %q", c.name, err, want)
+			}
+		}
 	}
 }
