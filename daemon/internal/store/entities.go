@@ -116,7 +116,7 @@ func (tx *ReadTx) scanRunSnapshot(ctx context.Context, sc scanner) (domain.Run, 
 	if err != nil {
 		return domain.Run{}, Snapshot{}, err
 	}
-	if (!tx.beforeTasks && run.TaskID == "") || run.TaskID != taskID || run.ID != domain.RunID(id) || run.ProjectID != domain.ProjectID(projectID) ||
+	if run.TaskID == "" || run.TaskID != taskID || run.ID != domain.RunID(id) || run.ProjectID != domain.ProjectID(projectID) ||
 		run.PolicyDigest != domain.Digest(policyDigest) ||
 		!optionalStringEqual(campaignID, string(run.CampaignID)) ||
 		!optionalIntEqual(attempt, run.AttemptNumber) ||
@@ -128,10 +128,8 @@ func (tx *ReadTx) scanRunSnapshot(ctx context.Context, sc scanner) (domain.Run, 
 	if err := tx.authenticateRunProductionLineage(ctx, run); err != nil {
 		return domain.Run{}, Snapshot{}, err
 	}
-	if !tx.beforeTasks {
-		if err := tx.gateRunTask(ctx, run); err != nil {
-			return domain.Run{}, Snapshot{}, err
-		}
+	if err := tx.gateRunTask(ctx, run); err != nil {
+		return domain.Run{}, Snapshot{}, err
 	}
 	return run, snap, nil
 }
@@ -145,9 +143,6 @@ func (tx *ReadTx) GetRunSnapshot(ctx context.Context, id domain.RunID) (Snapshot
 	query := `SELECT id, project_id, task_id, policy_digest, campaign_id, attempt_number, attempt_reason,
                 parent_run_id, entity_version, as_of_revision, body
          FROM runs WHERE id = ?`
-	if tx.beforeTasks {
-		query = strings.Replace(query, "task_id", "'' AS task_id", 1)
-	}
 	run, snapshot, err := tx.scanRunSnapshot(ctx, tx.tx.QueryRowContext(ctx, query, id))
 	if err != nil {
 		return Snapshotted[domain.Run]{}, fmt.Errorf("get run %q: %w", id, notFoundOr(err))

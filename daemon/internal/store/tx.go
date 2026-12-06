@@ -16,7 +16,6 @@ type ServerState struct {
 }
 
 type ReadTx struct {
-	beforeTasks                         bool
 	tx                                  *sql.Tx
 	initialAttemptAuthorities           map[initialAttemptAuthorityKey]bool
 	publicationSuccessorReads           map[string]domain.PublicationSuccessor
