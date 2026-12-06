@@ -113,8 +113,11 @@ func TestEvaluateReadinessPreservesCleanAndDegraded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if clean.Class != domain.ReadinessReadyClean || clean.EvaluationSetDigest == "" {
+	if clean.Class != domain.ReadinessReadyClean {
 		t.Fatalf("clean = %+v", clean)
+	}
+	if want := domain.Digest("sha256:3b428792bbfadf4bd94249e307666eae54443a0135e654f1693d60eeead86d5c"); clean.EvaluationSetDigest != want {
+		t.Fatalf("clean EvaluationSetDigest = %s, want %s", clean.EvaluationSetDigest, want)
 	}
 	optionalFailed, err := domain.NewNonPassingCheckState(optional, domain.AdvisoryFailed, nil)
 	if err != nil {
