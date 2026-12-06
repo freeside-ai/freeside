@@ -944,3 +944,98 @@ func TestGetWorkflowAuditReadsItsRowAndReportsAMissingIDAsNotFound(t *testing.T)
 		t.Fatalf("read: %v", err)
 	}
 }
+
+func TestRecordTrustProfileRefusesAForgedProfileOnEitherWritePath(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	forged := trustProfileFixture(t)
+	forged.AllowSelfHostedCI = !forged.AllowSelfHostedCI
+	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for name, record := range map[string]func(*store.InternalTx) error{
+		"active": func(tx *store.InternalTx) error {
+			return tx.RecordTrustProfile(ctx, forged, t0)
+		},
+		"inactive": func(tx *store.InternalTx) error {
+			return tx.RecordInactiveTrustProfile(ctx, forged, t0)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := openStore(t, store.Options{})
+			err := s.WriteInternal(ctx, record)
+			if !errors.Is(err, domain.ErrProfileDigestMismatch) {
+				t.Fatalf("record forged profile: error = %v, want ErrProfileDigestMismatch", err)
+			}
+			err = s.Read(ctx, func(tx *store.ReadTx) error {
+				listed, err := tx.ListTrustProfiles(ctx, forged.Repo)
+				if err != nil {
+					return err
+				}
+				if len(listed) != 0 {
+					t.Errorf("forged write left %d profile rows, want none", len(listed))
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("list profiles: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkflowAuditReviewForProfileRefusesADigestNamingNoRetainedAudit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	const repo = "freeside-ai/candidate-repo"
+	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
+		`{"version":"freeside-workflow-audit/v2","repo":"` + repo + `","workflows":[]}`,
+	))
+	if err != nil {
+		t.Fatalf("evidence: %v", err)
+	}
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, err := tx.RecordWorkflowAudit(ctx, domain.WorkflowAudit{
+			Repo: repo, AuditedCommitSHA: "commit-a",
+			AuditedAt:           time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC),
+			WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
+			EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("record audit: %v", err)
+	}
+	proposed := trustProfileFixture(t)
+	if proposed.Repo != repo || proposed.WorkflowAuditDigest == evidence.Digest() {
+		t.Fatalf("fixture must name %s and an unrecorded audit digest", repo)
+	}
+	err = s.Read(ctx, func(tx *store.ReadTx) error {
+		_, err := tx.WorkflowAuditReviewForProfile(ctx, proposed)
+		return err
+	})
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("review of a digest naming no audit = %v, want ErrNotFound", err)
+	}
+}
+
+func TestRequireReviewConfigurationApprovedRefusesDriftInALaterRepository(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	effective := domain.Digest("sha256:review-effective")
+	t0 := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordTrustProfile(ctx, trustProfileForRepo(t, "example/alpha", 1, effective), t0); err != nil {
+			return err
+		}
+		return tx.RecordTrustProfile(ctx, trustProfileForRepo(t, "example/zeta", 2, "sha256:review-drifted"), t0)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Read(ctx, func(tx *store.ReadTx) error {
+		return tx.RequireReviewConfigurationApproved(ctx, effective)
+	})
+	if !errors.Is(err, domain.ErrReviewConfigurationUnapproved) {
+		t.Fatalf("drift in the later repository = %v, want ErrReviewConfigurationUnapproved", err)
+	}
+}

@@ -209,3 +209,37 @@ func TestDuplicateSearchReadTrustsNoCopiedColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestDuplicateSearchReadRefusesARowFiledUnderAnotherFinding(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "store.db")
+	st := storetest.Open(t, path, store.Options{})
+	fx := seedFiling(t, ctx, st, "project-1")
+	search := duplicateRecord(t, fx, fx.findings[3].ID, domain.FollowUpSourceDeferredDisposition)
+	if err := putDuplicateSearch(ctx, st, search); err != nil {
+		t.Fatal(err)
+	}
+	moved := fx.findings[2].ID
+	st = tamperStore(t, path, st, `UPDATE duplicate_searches SET finding_id = ?
+		WHERE adjudication_digest = ? AND finding_id = ?`,
+		string(moved), string(search.AdjudicationDigest), string(search.FindingID))
+	if _, err := getDuplicateSearch(ctx, st, search.AdjudicationDigest, moved); !errors.Is(err, store.ErrRowInconsistent) {
+		t.Fatalf("read under another finding's key = %v, want ErrRowInconsistent", err)
+	}
+}
+
+func TestDuplicateSearchUnderARevisedAdjudicationIsNotFound(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
+	fx := seedFiling(t, ctx, st, "project-1")
+	finding := fx.findings[3].ID
+	if err := putDuplicateSearch(ctx, st, duplicateRecord(t, fx, finding, domain.FollowUpSourceDeferredDisposition)); err != nil {
+		t.Fatal(err)
+	}
+	revised := domain.Digest(contentaddr.Sum([]byte("revised adjudication")))
+	if _, err := getDuplicateSearch(ctx, st, revised, finding); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("search under a revised adjudication = %v, want ErrNotFound", err)
+	}
+}
