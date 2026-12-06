@@ -1672,3 +1672,16 @@ func TestLaunchCommandAppendsStderrWhenTheAgentFails(t *testing.T) {
 		t.Errorf("transcript = %q, want stdout then stderr %q", transcript, want)
 	}
 }
+
+func TestRunIDForIsAStableWardRunID(t *testing.T) {
+	t.Parallel()
+	wardRunID := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	for _, id := range []domain.InvocationID{"inv-1", "Inv/../X Y", domain.InvocationID(strings.Repeat("z", 300))} {
+		if got := RunIDFor(id); !wardRunID.MatchString(got) || got != RunIDFor(id) {
+			t.Errorf("RunIDFor(%q) = %q, want one stable ward run id", id, got)
+		}
+	}
+	if RunIDFor("inv-1") == RunIDFor("inv-2") {
+		t.Error("two invocations share a run id")
+	}
+}
