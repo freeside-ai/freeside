@@ -40,4 +40,13 @@
 // would name a group the daemon never created. Callers that drive a process
 // through StdoutPipe and Start/Wait call Bind and Reap around their own
 // sequence instead of Run. ErrQuiescenceUnproven never releases task WIP.
+//
+// KillGroup treats ESRCH from killing the process group as
+// os.ErrProcessDone, and inspects EPERM through groupOnlyZombies. On
+// darwin, signaling a zombie-only process group returns EPERM, so
+// groupOnlyZombies checks the group's member states before KillGroup maps
+// EPERM to os.ErrProcessDone. Off darwin, groupOnlyZombies never reports a
+// group done: Linux keeps a zombie in its process group and the group kill
+// succeeds, so EPERM from KillGroup there means a member the daemon cannot
+// signal, never a zombie-only group, and stays an error.
 package procbound
