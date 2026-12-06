@@ -12,12 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// MaxSpecRevisionCommentBytes bounds one durable revision comment and one
-// claimed response. The same limit applies at the request_changes boundary.
 const MaxSpecRevisionCommentBytes = 8 << 10
 
-// MaxSpecRevisionComments bounds both the durable comments and the agent's
-// claimed addressals on one revised specification.
 const MaxSpecRevisionComments = 64
 
 var (
@@ -26,8 +22,6 @@ var (
 	diagnosticCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
 )
 
-// DisplayName is one daemon-authored human-readable label. Source makes an
-// identifier fallback explicit instead of presenting it as a chosen name.
 type DisplayName struct {
 	Text   string            `json:"text"`
 	Source DisplayNameSource `json:"source"`
@@ -40,8 +34,6 @@ func (n DisplayName) Validate() error {
 	return nil
 }
 
-// DisplayNames carries the scanning labels for an item's project and work
-// unit. Both are always present when the aggregate is populated.
 type DisplayNames struct {
 	Project DisplayName `json:"project"`
 	Task    DisplayName `json:"task"`
@@ -57,8 +49,6 @@ func (n DisplayNames) Validate() error {
 	return nil
 }
 
-// CostSoFar is the billable-cost aggregate for a diminishing-returns card.
-// Complete is false when at least one invocation lacked an observation.
 type CostSoFar struct {
 	Currency    string `json:"currency"`
 	Amount      string `json:"amount"`
@@ -75,40 +65,19 @@ func (c CostSoFar) Validate() error {
 	return nil
 }
 
-// ExecutionFailureFacts identifies the failed terminal outcome, its cause,
-// and the stage and invocation that produced it.
 type ExecutionFailureFacts struct {
-	Outcome ExecutionOutcomeStatus `json:"outcome"`
-	// Cause mirrors ExecutionOutcome.Cause: present exactly when Outcome is
-	// failed, where unknown means nothing classified the failure. omitempty
-	// keeps a canceled or lost item's stored body byte-identical to the rows
-	// written before causes existed.
+	Outcome          ExecutionOutcomeStatus    `json:"outcome"`
 	Cause            FailureCause              `json:"cause,omitempty"`
 	Stage            StageName                 `json:"stage"`
 	InvocationID     InvocationID              `json:"invocation_id"`
 	OfferedManifests []CapabilityManifestOffer `json:"offered_manifests,omitempty"`
-	// Admitted is what ran the failed invocation, read from its execution
-	// admission when the item was raised, so an alternate-agent retry (#869)
-	// can name the profile that failed. omitempty keeps an item raised before
-	// it existed byte-identical to its stored body.
-	Admitted *InvocationAdmissionFacts `json:"admitted,omitempty"`
-	// HandoffCheck is the outcome's handoff check, copied from it: the ward
-	// check that refused the run and its screened evidence.
-	CheckFailure *HandoffCheckFailure `json:"handoff_check,omitempty"`
-	// ExportRejection is the first few gauntlet findings of an
-	// export_rejected failure, projected from the invocation's export
-	// rejection record by NewExportRejectionFacts. The record is written
-	// best-effort, so a card whose record failed to write has none.
-	ExportRejection *ExportRejectionFacts `json:"export_rejection,omitempty"`
-	// RetryOutlook says whether a same-agent retry could escape the failure,
-	// as DecideRetryOutlook derives it. Every item raised since it existed
-	// carries it; an older item has none and is byte-identical to its stored
-	// body.
-	RetryOutlook RetryOutlook `json:"retry_outlook,omitempty"`
+	Admitted         *InvocationAdmissionFacts `json:"admitted,omitempty"`
+	CheckFailure     *HandoffCheckFailure      `json:"handoff_check,omitempty"`
+	ExportRejection  *ExportRejectionFacts     `json:"export_rejection,omitempty"`
+	RetryOutlook     RetryOutlook              `json:"retry_outlook,omitempty"`
 }
 
 func (f ExecutionFailureFacts) Validate() error {
-	// A blocked terminal is a question for the human, never a failure card.
 	if !f.Outcome.valid() || f.Outcome == ExecutionOutcomeBlocked || !f.Stage.valid() || f.InvocationID == "" {
 		return fmt.Errorf("execution failure outcome %q stage %q invocation %q: %w",
 			f.Outcome, f.Stage, f.InvocationID, ErrCardFactInconsistent)
@@ -164,22 +133,13 @@ func (f ExecutionFailureFacts) Validate() error {
 	return nil
 }
 
-// RetryOutlook says whether retrying a failed attempt on the same agent could
-// succeed. It is derived from the recorded failure by DecideRetryOutlook,
-// never stored as a property of a cause.
 type RetryOutlook string
 
 const (
-	// RetryOutlookWouldRepeat: the failure follows from what the run produced,
-	// its configuration, or a run binding that a retry of this stage keeps, so
-	// a retry of the same work would fail the same way.
 	RetryOutlookWouldRepeat RetryOutlook = "would_repeat"
-	// RetryOutlookMaySucceed: nothing recorded shows the failure would recur.
-	RetryOutlookMaySucceed RetryOutlook = "may_succeed"
+	RetryOutlookMaySucceed  RetryOutlook = "may_succeed"
 )
 
-// AllRetryOutlooks lists every valid RetryOutlook; it is the single
-// registration point.
 var AllRetryOutlooks = []RetryOutlook{RetryOutlookWouldRepeat, RetryOutlookMaySucceed}
 
 func (o RetryOutlook) valid() bool {
@@ -191,17 +151,6 @@ func (o RetryOutlook) valid() bool {
 	}
 }
 
-// DecideRetryOutlook derives whether a same-agent retry could escape a
-// failure from the stage, outcome, cause, and handoff check. A handoff check
-// that refused the content itself (ward's content-evidence mark) would refuse
-// a retry identically, whatever the outcome or stage. A failure whose cause
-// lies in what the run produced or in its configuration would repeat. A run
-// whose recorded base left its branch repeats on a retry that keeps the run
-// (such as a specification retry), but may succeed on an implementation retry,
-// which starts a new run at the branch tip. A transient, quota, credential, or
-// capacity cause, an unknown one, and a loss or cancellation with no content
-// evidence may succeed: either the condition can clear, or nothing shows it
-// won't.
 func DecideRetryOutlook(
 	stage StageName, outcome ExecutionOutcomeStatus, cause FailureCause, check *HandoffCheckFailure,
 ) RetryOutlook {
@@ -228,31 +177,18 @@ func DecideRetryOutlook(
 	return RetryOutlookMaySucceed
 }
 
-// MaxExportRejectionFacts is how many gauntlet findings an execution-failure
-// card carries; ExportRejectionFacts.Total counts the rest.
 const MaxExportRejectionFacts = 5
 
-// ExportRejectionFacts is the client-visible projection of an
-// ExportRejection: the first findings' kinds and screened paths, and the
-// total the gauntlet reported.
 type ExportRejectionFacts struct {
 	Findings []ExportRejectionFindingFacts `json:"findings"`
 	Total    int                           `json:"total"`
 }
 
-// ExportRejectionFindingFacts is one finding's kind and the path it names.
-// Path is screened (ScreenedName) and bounded; it is absent for a finding
-// that names no representable path, such as an invalid path entry, whose
-// raw name bytes stay daemon-internal.
 type ExportRejectionFindingFacts struct {
 	Kind string `json:"kind"`
 	Path string `json:"path,omitempty"`
 }
 
-// NewExportRejectionFacts projects a rejection record for a card. The engine
-// that raises the card and the store gate that authenticates it both call it,
-// so the two can't disagree. The record keeps its findings in the order the
-// gauntlet reported them, fatal ones first.
 func NewExportRejectionFacts(r ExportRejection) ExportRejectionFacts {
 	shown := r.Findings[:min(len(r.Findings), MaxExportRejectionFacts)]
 	findings := make([]ExportRejectionFindingFacts, 0, len(shown))
@@ -266,9 +202,6 @@ func NewExportRejectionFacts(r ExportRejection) ExportRejectionFacts {
 	return ExportRejectionFacts{Findings: findings, Total: r.TotalFindings}
 }
 
-// screenedFindingPath bounds an agent-chosen path to the evidence cap and
-// screens it. Screening follows the cut so a cut can't expose part of a
-// credential-shaped name.
 func screenedFindingPath(path string) string {
 	path = strings.ToValidUTF8(path, "\uFFFD")
 	if matchesCredentialRule(path) {
@@ -294,10 +227,6 @@ func (f ExportRejectionFacts) Validate() error {
 	return nil
 }
 
-// InterpretationFailureFacts identifies an invocation that completed and
-// exported, and why the engine could not carry its output forward. It stands
-// in for ExecutionFailureFacts on such an item, since the export, not an
-// outcome, is that invocation's terminal record.
 type InterpretationFailureFacts struct {
 	Cause        InterpretationFailureCause `json:"cause"`
 	Stage        StageName                  `json:"stage"`
@@ -312,31 +241,15 @@ func (f InterpretationFailureFacts) Validate() error {
 	return nil
 }
 
-// AgentQuestionFacts identifies the stage and invocation that stopped to ask,
-// the blocker kind on the implementation side, and the decisions the human
-// is asked to make. Kind is set exactly when Stage is implementation: the
-// specifier's needs_decision output has no blocker taxonomy.
 type AgentQuestionFacts struct {
-	ScopeConflict *ScopeConflictFacts `json:"scope_conflict"`
-	Stage         StageName           `json:"stage"`
-	InvocationID  InvocationID        `json:"invocation_id"`
-	Kind          *BlockedKind        `json:"kind"`
-	Decisions     []Decision          `json:"decisions"`
-	// PreviousAnswers are the owner's earlier answers to decisions that
-	// match these, from earlier specification questions on the same
-	// project and source (#3443), at most one per decision. They are a
-	// default the owner confirms on the card, never an answer: the answer
-	// command and ComputeDigest ignore them. omitempty keeps a question
-	// without them at its stored bytes, and an app that predates the field
-	// decodes it.
-	PreviousAnswers []PreviousAnswer `json:"previous_answers,omitempty"`
+	ScopeConflict   *ScopeConflictFacts `json:"scope_conflict"`
+	Stage           StageName           `json:"stage"`
+	InvocationID    InvocationID        `json:"invocation_id"`
+	Kind            *BlockedKind        `json:"kind"`
+	Decisions       []Decision          `json:"decisions"`
+	PreviousAnswers []PreviousAnswer    `json:"previous_answers,omitempty"`
 }
 
-// PreviousAnswer is an earlier answer carried onto one decision of a
-// re-asked specification question. Exactly one of OptionLabel and Note is
-// set: the exact label of the option the owner chose, which the decision
-// still offers, or the text the owner typed when they answered in the note.
-// ItemID is the earlier question item the answer came from.
 type PreviousAnswer struct {
 	DecisionIndex int     `json:"decision_index"`
 	OptionLabel   *string `json:"option_label"`
@@ -375,9 +288,6 @@ func (f AgentQuestionFacts) Validate() error {
 	return f.validatePreviousAnswers()
 }
 
-// validatePreviousAnswers allows previous answers on a specification
-// question only, one per decision, each naming an option that decision
-// offers or carrying a non-blank note within the answer message's bound.
 func (f AgentQuestionFacts) validatePreviousAnswers() error {
 	if len(f.PreviousAnswers) == 0 {
 		return nil
@@ -404,8 +314,6 @@ func (f AgentQuestionFacts) validatePreviousAnswers() error {
 					position, index, ErrCardFactInconsistent)
 			}
 		case strings.TrimSpace(*previous.Note) == "" || len(*previous.Note) > MaxQuestionAnswerNoteBytes:
-			// The card offers the note again as the answer's note, so it
-			// keeps the bound an answer's note has.
 			return fmt.Errorf("agent question previous_answers[%d] note is blank or over %d bytes: %w",
 				position, MaxQuestionAnswerNoteBytes, ErrCardFactInconsistent)
 		}
@@ -432,8 +340,6 @@ func cloneAgentQuestionFacts(in *AgentQuestionFacts) *AgentQuestionFacts {
 	return &out
 }
 
-// PublishBlockFacts carries exactly one of the normal hold vocabulary or the
-// definitive trust-rule vocabulary used by publication failures.
 type PublishBlockFacts struct {
 	HoldReason *RunHoldReason `json:"hold_reason"`
 	TrustRule  *TrustRule     `json:"trust_rule"`
@@ -452,8 +358,6 @@ func (f PublishBlockFacts) Validate() error {
 	return nil
 }
 
-// DiffStats is the daemon-derived prospective change summary bound to a base
-// and head.
 type DiffStats struct {
 	FilesChanged int    `json:"files_changed"`
 	Additions    int    `json:"additions"`
@@ -471,8 +375,6 @@ func (s DiffStats) Validate() error {
 	return nil
 }
 
-// BlockedWait identifies what a blocked item awaited and when the wait began.
-// It is retired with AttentionBlocked and stays for closed items.
 type BlockedWait struct {
 	Kind        BlockedWaitKind `json:"kind"`
 	Since       time.Time       `json:"since"`
@@ -502,8 +404,6 @@ func (w BlockedWait) Validate() error {
 	return nil
 }
 
-// HealthDiagnostic is a daemon finding code and its current operational
-// impact.
 type HealthDiagnostic struct {
 	Code    string             `json:"code"`
 	Impairs ImpairedCapability `json:"impairs"`
@@ -516,12 +416,6 @@ func (d HealthDiagnostic) Validate() error {
 	return nil
 }
 
-// ReviewDisputeBinding binds the whole round in FindingIDs and its immutable
-// completion evidence. Findings lists the rows the card shows. A card the
-// per-finding path raises lists every adjudicated finding of the round, and a
-// row with SettledRoute may go unanswered; a card written before that path
-// listed only the findings a person must answer. The store requires prior
-// adjudication entries for every finding the rows omit.
 type ReviewDisputeBinding struct {
 	RunID              RunID             `json:"run_id"`
 	Round              int               `json:"round"`
@@ -530,18 +424,6 @@ type ReviewDisputeBinding struct {
 	Findings           []DisputedFinding `json:"findings,omitempty"`
 }
 
-// DisputedFinding carries the authenticated finding and the routes the person
-// can execute. External identity is attribution, never routing authority.
-// Adjudication is the adjudicator's view of the finding, also never routing
-// authority; it is nil when the round has no model-authored adjudication for
-// the finding, and on a row stored before it existed (#2059).
-//
-// SettledRoute is the route the adjudication already settled for a finding
-// that needs no person (SettledDisputeRouteIn). A person may leave the row
-// unanswered, which keeps that route, or answer it with an offered route,
-// which overrides it. A nil value means the row must be answered: a finding
-// that waits for a person, a fallback card's row, or a row stored before the
-// field existed. It may name a route the row does not offer.
 type DisputedFinding struct {
 	FindingID     FindingID                    `json:"finding_id"`
 	Message       string                       `json:"message"`
@@ -553,11 +435,6 @@ type DisputedFinding struct {
 	SettledRoute  *AdjudicationRoute           `json:"settled_route"`
 }
 
-// DisputedFindingAdjudication is the adjudicator's proposal for one disputed
-// finding, shown so the person does not decide blind. Lean is the route the
-// model proposed, nil when it proposed none (the `unknown` park). It may name
-// a route the person is not offered, and nothing executes it: the person's
-// choice still comes only from OfferedRoutes.
 type DisputedFindingAdjudication struct {
 	Lean           *AdjudicationRoute     `json:"lean"`
 	Confidence     AdjudicationConfidence `json:"confidence"`
@@ -570,8 +447,6 @@ type DisputedFindingExternal struct {
 	ThreadID      string `json:"thread_id"`
 }
 
-// SpecDiff is the daemon-computed line diff from the last reviewed
-// specification to the revised body.
 type SpecDiff struct {
 	LinesAdded   int    `json:"lines_added"`
 	LinesRemoved int    `json:"lines_removed"`
@@ -588,13 +463,7 @@ func (d SpecDiff) Validate() error {
 	return nil
 }
 
-// DeriveSpecDiff returns the bounded, deterministic line diff used by both
-// the specification producer and the store trust boundary. Keeping one pure
-// derivation prevents a caller-supplied rendering or count from being
-// presented as daemon-authenticated revision history.
 func DeriveSpecDiff(before, after string) SpecDiff {
-	// CRLF is a line separator, not part of the line content rendered in the
-	// unified diff. The specification bodies and their digests remain unchanged.
 	before = strings.ReplaceAll(before, "\r\n", "\n")
 	after = strings.ReplaceAll(after, "\r\n", "\n")
 	if before == after {
@@ -730,10 +599,6 @@ type specLineAnchor struct {
 	after  int
 }
 
-// orderedSpecLineAnchors is the bounded large-input path. It pairs matching
-// line occurrences in order, then keeps their longest increasing subsequence.
-// This preserves repeated unchanged runs as well as unique lines without
-// allocating the quadratic LCS matrix.
 func orderedSpecLineAnchors(before, after []string) []specLineAnchor {
 	afterPositions := make(map[string][]int, len(after))
 	for index, line := range after {
@@ -825,7 +690,6 @@ func formatSpecLineDiff(ops []specLineDiffOp) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// SpecRevisionComment is one daemon-authenticated request_changes comment.
 type SpecRevisionComment struct {
 	CommentID      string     `json:"comment_id"`
 	ArtifactID     ArtifactID `json:"artifact_id"`
@@ -848,8 +712,6 @@ func (c SpecRevisionComment) validate(revisionIteration int) error {
 	return nil
 }
 
-// SpecAddressalClaim maps one comment id to the specifier's claimed response.
-// It is an agent claim, not proof that the revision addressed the comment.
 type SpecAddressalClaim struct {
 	CommentID string `json:"comment_id"`
 	Response  string `json:"response"`
@@ -865,9 +727,6 @@ func (a SpecAddressalClaim) validate() error {
 	return nil
 }
 
-// SpecRevisionFacts carries the daemon-derived history needed to review a
-// superseding specification. ClaimedAddressals is a typed projection of the
-// digest-bound Addressals agent claim.
 type SpecRevisionFacts struct {
 	Iteration           int                   `json:"iteration"`
 	PriorItemID         ItemID                `json:"prior_item_id"`
@@ -989,8 +848,6 @@ func (b ReviewDisputeBinding) Validate() error {
 			return ErrCardFactInconsistent
 		}
 	}
-	// A card is raised because some finding waits for a person, so rows that
-	// are all settled describe no decision.
 	if len(b.Findings) > 0 && !mustAnswer {
 		return ErrCardFactInconsistent
 	}

@@ -5,41 +5,22 @@ import (
 	"slices"
 )
 
-// CordonedLaunchHold is the typed fact beside a cordoned_launch_cap hold: each
-// host the waiting launch was considered for, with what closes it, and how
-// many older tasks' cordoned launches wait ahead (plan §5.7 Placement). A
-// reason to wait that a later unit adds becomes a condition on a host here,
-// not a hold reason of its own. Hosts are named by id only; a client reads
-// their names from the host list.
 type CordonedLaunchHold struct {
 	Hosts []CordonedLaunchHost `json:"hosts"`
 	Ahead int                  `json:"ahead"`
 }
 
-// CordonedLaunchHost is one host a waiting cordoned launch was considered
-// for. Conditions lists what closes the host to the launch, in
-// AllExecutionHostConditions order, and is empty for a host that is open but
-// has older launches ahead. CordonedCount is the host's running count and
-// limit, present exactly when its cordoned count is full.
 type CordonedLaunchHost struct {
 	HostID        ExecutionHostID          `json:"host_id"`
 	Conditions    []ExecutionHostCondition `json:"conditions"`
 	CordonedCount *CordonedLaunchCount     `json:"cordoned_count"`
 }
 
-// CordonedLaunchCount is how many cordoned launches a host runs and how many
-// it may: the host's CordonedCount. A limit of 0 means no cap is set, so the
-// host takes none; only a hold recorded before #2166 retired the instance cap
-// carries one.
 type CordonedLaunchCount struct {
 	Running int `json:"running"`
 	Limit   int `json:"limit"`
 }
 
-// Validate reports whether the fact describes a wait: at least one host,
-// listed once each in id order; each host's conditions a list, possibly
-// empty, of known conditions in canonical order; a count exactly beside cordoned_count_full, and one that is full; no
-// negative number; and either an older launch ahead or every host closed.
 func (h CordonedLaunchHold) Validate() error {
 	if len(h.Hosts) == 0 {
 		return fmt.Errorf("cordoned launch hold names no host: %w", ErrInvalidCordonedLaunchHold)
@@ -102,8 +83,6 @@ func (h CordonedLaunchHost) validate() error {
 	return nil
 }
 
-// CordonedLaunchCapError is an ErrCordonedLaunchCap refusal with the fact the
-// run's cordoned_launch_cap hold records.
 type CordonedLaunchCapError struct {
 	Hold CordonedLaunchHold
 }
@@ -113,5 +92,4 @@ func (e *CordonedLaunchCapError) Error() string {
 		ErrCordonedLaunchCap, len(e.Hold.Hosts), e.Hold.Ahead)
 }
 
-// Is matches ErrCordonedLaunchCap.
 func (e *CordonedLaunchCapError) Is(target error) bool { return target == ErrCordonedLaunchCap }

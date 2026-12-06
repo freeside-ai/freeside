@@ -16,8 +16,6 @@ const (
 	PublicationContinuationItemPrefix    = "successor-reevaluation-review-"
 )
 
-// PublicationReevaluationRequest is shared by Signet's acceptance boundary and
-// the store's continuation authenticator; its existing wire shape is unchanged.
 type PublicationReevaluationRequest struct {
 	RunID              RunID  `json:"run_id"`
 	ItemID             ItemID `json:"item_id"`
@@ -45,10 +43,7 @@ const (
 	PublicationReevaluationPublished       PublicationReevaluationOutcome = "published"
 	PublicationReevaluationBlocked         PublicationReevaluationOutcome = "blocked"
 	PublicationReevaluationReviewEscalated PublicationReevaluationOutcome = "review_escalated"
-	// PublicationReevaluationReentered ends a rerun of a base_advanced block
-	// by sealing a successor re-entry at the newer base (issue #2111). The
-	// re-entry's own cycle then publishes or blocks under its own items.
-	PublicationReevaluationReentered PublicationReevaluationOutcome = "reentered"
+	PublicationReevaluationReentered       PublicationReevaluationOutcome = "reentered"
 )
 
 var AllPublicationReevaluationOutcomes = []PublicationReevaluationOutcome{
@@ -75,8 +70,6 @@ func (c PublicationReevaluationCompletion) Validate() error {
 	return nil
 }
 
-// PublicationContinuationIntent freezes the source task and findings answered
-// by one accepted approve command. It never replaces the rechecked task.
 type PublicationContinuationIntent struct {
 	Version            string               `json:"version"`
 	Successor          PublicationSuccessor `json:"successor"`

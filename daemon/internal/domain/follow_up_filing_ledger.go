@@ -6,40 +6,10 @@ import (
 	"time"
 )
 
-// The follow-up filing ledger (plan §5.17): the creation intent that fences a
-// filing's create and its recovery, one record per create attempt, and the
-// immutable row that binds a filed issue to the proposal instance it came
-// from. An issue is identified the way the daemon identifies issues
-// everywhere else: the canonical repository id plus the issue number.
-//
-// The intent's methods are the §5.17 recovery rule as pure transitions. Each
-// returns the next intent or refuses with a sentinel; the store persists the
-// change a transition makes and never decides the rule itself. Every write is
-// a transition from specific states, so a repeat of a write already made is
-// refused like any other: recovery reads the intent and continues from its
-// state instead of replaying a step.
-
-// FollowUpFilingPreDispatchSet is the set of candidate issues an intent saw
-// before its first dispatch (plan §5.17). An issue in it existed before the
-// intent created anything, so the intent never adopts it. An empty set is a
-// recorded observation of no candidates and is distinct from a set not yet
-// recorded, which is a nil pointer on the intent.
-//
-// The set belongs to one GitHub App: it lists the issues that App's bot
-// account had authored, and every create of the intent is sent as that
-// account. Recovery tells the intent's own issue from a foreign one by
-// authorship, so a candidate search under any other identity proves nothing
-// about this intent (issue #1777).
 type FollowUpFilingPreDispatchSet struct {
-	// IssueNumbers is strictly ascending and never nil, so one set has one
-	// encoding.
-	IssueNumbers []int `json:"issue_numbers"`
-	// BotUserID is the numeric user ID of the App bot account the set was
-	// listed under. It is nil only on a set recorded before the identity was
-	// (migration 0093). Such an intent can prove no authorship: it starts no
-	// attempt, and its caller adopts nothing for it.
-	BotUserID  *int64    `json:"bot_user_id"`
-	RecordedAt time.Time `json:"recorded_at"`
+	IssueNumbers []int     `json:"issue_numbers"`
+	BotUserID    *int64    `json:"bot_user_id"`
+	RecordedAt   time.Time `json:"recorded_at"`
 }
 
 func (s FollowUpFilingPreDispatchSet) validate() error {
@@ -61,9 +31,6 @@ func (s FollowUpFilingPreDispatchSet) validate() error {
 	return validateFilingLedgerTime("pre-dispatch recorded_at", s.RecordedAt)
 }
 
-// FollowUpFilingAttemptResponse is the response one create attempt recorded.
-// IssueNumber is the issue a success response named, and nil for every other
-// class.
 type FollowUpFilingAttemptResponse struct {
 	Class       FollowUpFilingResponseClass `json:"class"`
 	IssueNumber *int                        `json:"issue_number"`
@@ -83,12 +50,7 @@ func (r FollowUpFilingAttemptResponse) validate() error {
 	return validateFilingLedgerTime("response recorded_at", r.RecordedAt)
 }
 
-// FollowUpFilingAttempt is one create attempt. The record's existence is the
-// dispatch-started marker §5.17 requires before the create request is sent.
-// Response is nil until one is recorded, and an attempt with no recorded
-// response reads as unproven.
 type FollowUpFilingAttempt struct {
-	// Ordinal counts the intent's attempts from 1.
 	Ordinal           int                            `json:"ordinal"`
 	DispatchStartedAt time.Time                      `json:"dispatch_started_at"`
 	Response          *FollowUpFilingAttemptResponse `json:"response"`
@@ -107,7 +69,6 @@ func (a FollowUpFilingAttempt) validate() error {
 	return a.Response.validate()
 }
 
-// class is the response class the attempt reads as.
 func (a FollowUpFilingAttempt) class() FollowUpFilingResponseClass {
 	if a.Response == nil {
 		return FollowUpFilingResponseUnproven
@@ -115,8 +76,6 @@ func (a FollowUpFilingAttempt) class() FollowUpFilingResponseClass {
 	return a.Response.Class
 }
 
-// FollowUpFilingTerminal is an intent's one terminal outcome. Reason is set
-// exactly when the outcome is refused.
 type FollowUpFilingTerminal struct {
 	Outcome    FollowUpFilingOutcome        `json:"outcome"`
 	Reason     *FollowUpFilingRefusalReason `json:"reason"`
@@ -136,25 +95,15 @@ func (t FollowUpFilingTerminal) validate() error {
 	return validateFilingLedgerTime("outcome resolved_at", t.ResolvedAt)
 }
 
-// FollowUpFilingIntent is the durable creation intent for one proposal
-// instance, with its attempts (plan §5.17). There is at most one per
-// instance, ever, and at most one outstanding per repository. It is
-// outstanding until Terminal is set, and a terminal outcome is permanent.
 type FollowUpFilingIntent struct {
-	InstanceID ProposalInstanceID `json:"instance_id"`
-	// RepositoryID is the repository the filing targets. The store derives it
-	// from the proposal's current target; no caller supplies it.
-	RepositoryID int64     `json:"repository_id"`
-	OpenedAt     time.Time `json:"opened_at"`
-	// PreDispatch is nil until the set is recorded.
-	PreDispatch *FollowUpFilingPreDispatchSet `json:"pre_dispatch"`
-	// Attempts is in ordinal order and never nil.
-	Attempts []FollowUpFilingAttempt `json:"attempts"`
-	Terminal *FollowUpFilingTerminal `json:"terminal"`
+	InstanceID   ProposalInstanceID            `json:"instance_id"`
+	RepositoryID int64                         `json:"repository_id"`
+	OpenedAt     time.Time                     `json:"opened_at"`
+	PreDispatch  *FollowUpFilingPreDispatchSet `json:"pre_dispatch"`
+	Attempts     []FollowUpFilingAttempt       `json:"attempts"`
+	Terminal     *FollowUpFilingTerminal       `json:"terminal"`
 }
 
-// NewFollowUpFilingIntent opens an intent with no pre-dispatch set, attempt,
-// or outcome.
 func NewFollowUpFilingIntent(
 	instanceID ProposalInstanceID, repositoryID int64, openedAt time.Time,
 ) (FollowUpFilingIntent, error) {
@@ -168,10 +117,6 @@ func NewFollowUpFilingIntent(
 	return intent, nil
 }
 
-// Validate reports whether the intent is a state the transitions below can
-// reach. It is the reconstruction backstop: a rebuilt intent whose rows were
-// changed outside the store (an attempt added without evidence, an outcome
-// its attempts do not support) fails here instead of being read as history.
 func (i FollowUpFilingIntent) Validate() error {
 	if i.InstanceID == "" {
 		return fmt.Errorf("follow-up filing intent instance_id: %w", ErrEmptyID)
@@ -202,8 +147,6 @@ func (i FollowUpFilingIntent) Validate() error {
 			return fmt.Errorf("follow-up filing attempt ordinal %d at position %d: %w",
 				attempt.Ordinal, index+1, ErrFollowUpFilingLedgerInconsistent)
 		}
-		// Only a transient rejection is evidence for a further create, so
-		// every attempt but the last must have recorded one.
 		if index < len(i.Attempts)-1 && attempt.class() != FollowUpFilingResponseTransientRejection {
 			return fmt.Errorf("follow-up filing attempt %d follows a %s attempt: %w",
 				attempt.Ordinal+1, attempt.class(), ErrFollowUpFilingLedgerInconsistent)
@@ -211,8 +154,6 @@ func (i FollowUpFilingIntent) Validate() error {
 		if attempt.class() != FollowUpFilingResponseSuccess {
 			continue
 		}
-		// A success response is recorded only in the step that ledgers its
-		// issue, and that issue was created after the pre-dispatch set.
 		if i.Terminal == nil || i.Terminal.Outcome != FollowUpFilingLedgered {
 			return fmt.Errorf("follow-up filing success response without a ledgered outcome: %w",
 				ErrFollowUpFilingLedgerInconsistent)
@@ -235,14 +176,8 @@ func (i FollowUpFilingIntent) Validate() error {
 	return nil
 }
 
-// Outstanding reports whether the intent still holds its repository.
 func (i FollowUpFilingIntent) Outstanding() bool { return i.Terminal == nil }
 
-// MayHaveCreated reports whether a create under this intent may have
-// committed: its issue is ledgered, its outcome is ambiguous, or an attempt
-// was dispatched and not recorded as rejected. An ambiguous create can commit
-// after its outcome is recorded and leave an issue the ledger does not name,
-// which is why intake asks this and not only whether a ledger row exists.
 func (i FollowUpFilingIntent) MayHaveCreated() bool {
 	if i.Terminal != nil && i.Terminal.Outcome != FollowUpFilingRefused {
 		return true
@@ -252,10 +187,6 @@ func (i FollowUpFilingIntent) MayHaveCreated() bool {
 	})
 }
 
-// RecordPreDispatch records the candidate issues seen before the first
-// dispatch, and botUserID, the App bot account they were listed under. The
-// set is written once, before any attempt, so the identity that listed it is
-// the one every create of the intent is held to.
 func (i FollowUpFilingIntent) RecordPreDispatch(
 	issueNumbers []int, botUserID int64, at time.Time,
 ) (FollowUpFilingIntent, error) {
@@ -265,8 +196,6 @@ func (i FollowUpFilingIntent) RecordPreDispatch(
 	if i.PreDispatch != nil || len(i.Attempts) > 0 {
 		return FollowUpFilingIntent{}, ErrFollowUpFilingPreDispatchFixed
 	}
-	// A fresh non-nil slice: the canonical encoding of no candidates is [],
-	// and the copy detaches the intent from the caller's backing array.
 	numbers := append([]int{}, issueNumbers...)
 	slices.Sort(numbers)
 	next := i
@@ -276,16 +205,6 @@ func (i FollowUpFilingIntent) RecordPreDispatch(
 	return next.validated()
 }
 
-// StartAttempt appends the dispatch-started marker for a create. §5.17 allows
-// a create only with evidence that no earlier one for this instance
-// committed: no attempt was dispatched, or the last attempt recorded a
-// transient rejection. A definite rejection is evidence too, but it ends the
-// intent as refused instead of allowing another create.
-//
-// The set must also name the identity it was listed under: a create sent
-// with none recorded could never be told from another App's issue. Whether
-// that identity is still the repository's is live state, and the caller's to
-// compare before it calls.
 func (i FollowUpFilingIntent) StartAttempt(at time.Time) (FollowUpFilingIntent, error) {
 	if i.Terminal != nil {
 		return FollowUpFilingIntent{}, ErrFollowUpFilingIntentResolved
@@ -306,9 +225,6 @@ func (i FollowUpFilingIntent) StartAttempt(at time.Time) (FollowUpFilingIntent, 
 	return next.validated()
 }
 
-// RecordResponse records a rejection or an unproven response on the
-// dispatched attempt. A success response is recorded by LedgerSuccess, in the
-// step that ledgers its issue.
 func (i FollowUpFilingIntent) RecordResponse(
 	class FollowUpFilingResponseClass, at time.Time,
 ) (FollowUpFilingIntent, error) {
@@ -323,8 +239,6 @@ func (i FollowUpFilingIntent) RecordResponse(
 	return responded.validated()
 }
 
-// LedgerSuccess records a success response naming issueNumber on the
-// dispatched attempt and ends the intent as ledgered.
 func (i FollowUpFilingIntent) LedgerSuccess(issueNumber int, at time.Time) (FollowUpFilingIntent, error) {
 	responded, err := i.respond(FollowUpFilingAttemptResponse{
 		Class: FollowUpFilingResponseSuccess, IssueNumber: &issueNumber, RecordedAt: at.UTC(),
@@ -332,7 +246,6 @@ func (i FollowUpFilingIntent) LedgerSuccess(issueNumber int, at time.Time) (Foll
 	if err != nil {
 		return FollowUpFilingIntent{}, err
 	}
-	// The issue a create made cannot be one seen before the first dispatch.
 	if i.sawBeforeDispatch(issueNumber) {
 		return FollowUpFilingIntent{}, fmt.Errorf("success response names pre-dispatch issue %d: %w",
 			issueNumber, ErrFollowUpFilingLedgerInconsistent)
@@ -340,13 +253,6 @@ func (i FollowUpFilingIntent) LedgerSuccess(issueNumber int, at time.Time) (Foll
 	return responded.resolve(FollowUpFilingTerminal{Outcome: FollowUpFilingLedgered, ResolvedAt: at.UTC()})
 }
 
-// Adopt ends the intent as ledgered by adopting a discovered candidate.
-// It checks the §5.17 conditions an intent can see: the intent has a
-// dispatched attempt, because before its first dispatch it has created
-// nothing and any candidate is foreign; the issue is outside the pre-dispatch
-// set; and the repository holds no ambiguous outcome, because a stray issue
-// from that create would pass as this intent's candidate. Candidate
-// validation (repository, App authorship, the intent window) is the caller's.
 func (i FollowUpFilingIntent) Adopt(
 	issueNumber int, repositoryAmbiguous bool, at time.Time,
 ) (FollowUpFilingIntent, error) {
@@ -370,23 +276,14 @@ func (i FollowUpFilingIntent) Adopt(
 	return i.resolve(FollowUpFilingTerminal{Outcome: FollowUpFilingLedgered, ResolvedAt: at.UTC()})
 }
 
-// Refuse ends the intent as refused. The reason must match the last attempt,
-// and no reason is available while that attempt is unproven.
 func (i FollowUpFilingIntent) Refuse(reason FollowUpFilingRefusalReason, at time.Time) (FollowUpFilingIntent, error) {
 	return i.resolve(FollowUpFilingTerminal{Outcome: FollowUpFilingRefused, Reason: &reason, ResolvedAt: at.UTC()})
 }
 
-// RecordAmbiguous ends the intent as ambiguous: what its create did cannot be
-// settled. It needs a dispatched attempt, because an intent that dispatched
-// nothing has nothing to be ambiguous about.
 func (i FollowUpFilingIntent) RecordAmbiguous(at time.Time) (FollowUpFilingIntent, error) {
 	return i.resolve(FollowUpFilingTerminal{Outcome: FollowUpFilingAmbiguous, ResolvedAt: at.UTC()})
 }
 
-// respond records response on the dispatched attempt, which must be the last
-// one and must not have a response yet. The result is not validated as a
-// whole: a success response is valid only with the ledgered outcome its
-// caller sets next.
 func (i FollowUpFilingIntent) respond(response FollowUpFilingAttemptResponse) (FollowUpFilingIntent, error) {
 	if i.Terminal != nil {
 		return FollowUpFilingIntent{}, ErrFollowUpFilingIntentResolved
@@ -404,7 +301,6 @@ func (i FollowUpFilingIntent) respond(response FollowUpFilingAttemptResponse) (F
 	return next, nil
 }
 
-// resolve sets the intent's one terminal outcome.
 func (i FollowUpFilingIntent) resolve(terminal FollowUpFilingTerminal) (FollowUpFilingIntent, error) {
 	if i.Terminal != nil {
 		return FollowUpFilingIntent{}, ErrFollowUpFilingIntentResolved
@@ -420,10 +316,6 @@ func (i FollowUpFilingIntent) resolve(terminal FollowUpFilingTerminal) (FollowUp
 	return next.validated()
 }
 
-// outcomeSupported reports whether the intent's attempts support a terminal
-// outcome. It assumes terminal passed validate. The switches dispatch
-// behaviour and so omit default; the trailing returns guard an unregistered
-// member.
 func (i FollowUpFilingIntent) outcomeSupported(terminal FollowUpFilingTerminal) bool {
 	last := i.lastAttempt()
 	switch terminal.Outcome {
@@ -460,25 +352,15 @@ func (i FollowUpFilingIntent) validated() (FollowUpFilingIntent, error) {
 	return i, nil
 }
 
-// rejectedBeforeCreation reports whether a response class is a recorded
-// rejection, the only responses that show a create committed nothing.
 func rejectedBeforeCreation(class FollowUpFilingResponseClass) bool {
 	return class == FollowUpFilingResponseTransientRejection || class == FollowUpFilingResponseDefiniteRejection
 }
 
-// FollowUpFilingOrigin is the Freeside origin of a filed issue: the project
-// and run its proposal's subject resolves to.
 type FollowUpFilingOrigin struct {
 	ProjectID ProjectID `json:"project_id"`
 	RunID     RunID     `json:"run_id"`
 }
 
-// FiledFollowUpIssue is the immutable ledger row for one filed issue (plan
-// §5.17): it binds the issue, by repository id and issue number, to the
-// proposal instance that filed it and to that instance's origin. It is the
-// lineage intake proof reads. The row is a claim until the store rebuilds it:
-// no field here is trusted on a read without being re-derived or checked
-// against the intent.
 type FiledFollowUpIssue struct {
 	InstanceID   ProposalInstanceID   `json:"instance_id"`
 	RepositoryID int64                `json:"repository_id"`
@@ -487,7 +369,6 @@ type FiledFollowUpIssue struct {
 	LedgeredAt   time.Time            `json:"ledgered_at"`
 }
 
-// Validate reports whether the row is well-formed.
 func (f FiledFollowUpIssue) Validate() error {
 	if f.InstanceID == "" {
 		return fmt.Errorf("filed follow-up issue instance_id: %w", ErrEmptyID)
@@ -504,10 +385,6 @@ func (f FiledFollowUpIssue) Validate() error {
 	return validateFilingLedgerTime("filed issue ledgered_at", f.LedgeredAt)
 }
 
-// BackedBy reports whether intent is the ledgered intent this row came from.
-// The row's issue must be the one a recorded success response named or, when
-// the intent ledgered by adoption, an issue outside the pre-dispatch set.
-// intent must have passed Validate.
 func (f FiledFollowUpIssue) BackedBy(intent FollowUpFilingIntent) error {
 	if intent.InstanceID != f.InstanceID || intent.RepositoryID != f.RepositoryID {
 		return fmt.Errorf("filed follow-up issue %d names another intent: %w",

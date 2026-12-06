@@ -17,14 +17,9 @@ const (
 	evaluationSetEncodingVersion         = "freeside.evaluation-set/v2"
 	productionRequirementSetVersion      = "freeside.production-requirement-set/v1"
 
-	// CurrentVerificationFloorRegistryGeneration is the first registered
-	// verification algebra. Later generations may tighten floors and waiver
-	// eligibility, never reinterpret an older generation as current.
 	CurrentVerificationFloorRegistryGeneration uint64 = 1
 )
 
-// RequirementKind records whether an applicable check is required for
-// readiness or advisory only. The zero value is invalid.
 type RequirementKind string
 
 const (
@@ -43,8 +38,6 @@ func (k RequirementKind) valid() bool {
 	}
 }
 
-// AdvisoryOutcome is a non-passing applicable result. Passed is deliberately
-// absent because a pass is represented only by a CheckProof.
 type AdvisoryOutcome string
 
 const (
@@ -63,8 +56,6 @@ func (o AdvisoryOutcome) valid() bool {
 	}
 }
 
-// ReadinessVerdictClass is the aggregate verification result. There is no
-// boolean projection: consumers must preserve clean versus degraded readiness.
 type ReadinessVerdictClass string
 
 const (
@@ -86,8 +77,6 @@ func (c ReadinessVerdictClass) valid() bool {
 	}
 }
 
-// WaiverGrantingAuthority is the closed set that can accept degraded
-// readiness. Resolved policy and agent inference are intentionally absent.
 type WaiverGrantingAuthority string
 
 const (
@@ -108,9 +97,6 @@ func (a WaiverGrantingAuthority) valid() bool {
 	}
 }
 
-// VerificationCheckClass names a registered requirement class. Waivability
-// is a closed dispatch below, so adding a class must make an explicit safety
-// decision instead of inheriting a permissive default.
 type VerificationCheckClass string
 
 const (
@@ -132,7 +118,6 @@ func (c VerificationCheckClass) valid() bool {
 	}
 }
 
-// WaiverEligible reports whether this check class has a waiver representation.
 func (c VerificationCheckClass) WaiverEligible() bool {
 	switch c {
 	case CheckClassCleanVerification, CheckClassIndependentReview:
@@ -143,10 +128,6 @@ func (c VerificationCheckClass) WaiverEligible() bool {
 	return false
 }
 
-// RequirementDefinition is one daemon-owned requirement in a trusted
-// requirement set. The store's registration gate compares a persisted or
-// decoded resolution's policy-bearing fields against the definition its set
-// and key name, so requiredness and applicability are never caller-asserted.
 type RequirementDefinition struct {
 	Key           RequirementKey
 	Class         VerificationCheckClass
@@ -155,8 +136,6 @@ type RequirementDefinition struct {
 	BaseDependent bool
 }
 
-// ProductionRequirementDefinitions is the compiled §6 production requirement
-// set. Order is part of the contract: consumers may address members by index.
 func ProductionRequirementDefinitions() []RequirementDefinition {
 	return []RequirementDefinition{
 		{
@@ -170,10 +149,6 @@ func ProductionRequirementDefinitions() []RequirementDefinition {
 	}
 }
 
-// ProductionRequirementSetDigest derives the production set's identity for a
-// floor/registry generation. The one derivation is shared by the engine's
-// resolution construction and the store's registration gate, so the two can
-// never drift apart.
 func ProductionRequirementSetDigest(generation uint64) (Digest, error) {
 	type requirementDefinition struct {
 		Key           RequirementKey         `json:"key"`
@@ -200,7 +175,6 @@ func ProductionRequirementSetDigest(generation uint64) (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// WaiverLifecycleStatus is one append-only waiver event state.
 type WaiverLifecycleStatus string
 
 const (
@@ -222,8 +196,6 @@ func (s WaiverLifecycleStatus) valid() bool {
 	}
 }
 
-// RequirementResolution is the shared binding for both applicability
-// branches. Digest authenticates every fact that could change requiredness.
 type RequirementResolution struct {
 	Digest                  Digest                 `json:"digest"`
 	RequirementKey          RequirementKey         `json:"requirement_key"`
@@ -318,14 +290,6 @@ func (r RequirementResolution) Validate() error {
 	return nil
 }
 
-// CheckProof proves one applicable requirement passed. Base is required
-// exactly when the resolution declares that its evidence depends on base.
-//
-// MergeSHA is set when the evidence was gathered on the prospective merge of
-// CandidateHead into Base (a base-advance re-entry) instead of on the head's
-// own tree. It is omitted when empty, here and in the digest body, against the
-// explicit-null convention: every proof stored before the field existed must
-// keep its bytes and its digest.
 type CheckProof struct {
 	Digest                      Digest        `json:"digest"`
 	RequirementResolutionDigest Digest        `json:"requirement_resolution_digest"`
@@ -339,9 +303,6 @@ func NewCheckProof(resolution RequirementResolution, candidateHead string, base 
 	return newCheckProof(resolution, candidateHead, base, "", recipe)
 }
 
-// NewProspectiveMergeCheckProof proves a base-dependent requirement passed on
-// the prospective merge of the head into base. The merge's base must be the
-// proof's base, so one proof cannot name a merge into some other commit.
 func NewProspectiveMergeCheckProof(resolution RequirementResolution, merge ProspectiveMergeIdentity, base BaseRevision, recipe Digest) (CheckProof, error) {
 	if err := merge.Validate(); err != nil {
 		return CheckProof{}, err
@@ -418,9 +379,6 @@ func (p CheckProof) validateFor(r RequirementResolution) error {
 	return nil
 }
 
-// WaiverLifecycleEvent is one immutable event in a waiver's append-only
-// lifecycle. EventDigest chains the previous event, preserving historical
-// applicability without making a mutable ready bit authoritative.
 type WaiverLifecycleEvent struct {
 	WaiverID       WaiverID              `json:"waiver_id"`
 	Sequence       uint64                `json:"sequence"`
@@ -486,9 +444,6 @@ func (e WaiverLifecycleEvent) Validate() error {
 	return nil
 }
 
-// ValidatedDegradedWaiver is a grant bound to a required resolution and the
-// exact active lifecycle frontier. It can enter a CheckState only through the
-// package constructor below.
 type ValidatedDegradedWaiver struct {
 	ID                          WaiverID                `json:"id"`
 	RequirementResolutionDigest Digest                  `json:"requirement_resolution_digest"`
@@ -549,14 +504,10 @@ func (w ValidatedDegradedWaiver) validateFor(r RequirementResolution, lifecycle 
 	return nil
 }
 
-// ValidateDegradedWaiver re-runs the complete grant gate at a reconstruction
-// boundary, including the current lifecycle frontier supplied by the store.
 func ValidateDegradedWaiver(r RequirementResolution, lifecycle WaiverLifecycleEvent, waiver ValidatedDegradedWaiver) error {
 	return waiver.validateFor(r, lifecycle)
 }
 
-// CheckFailure hides the waiver slot. Code outside domain can observe it but
-// cannot attach a waiver to an optional or non-waivable requirement directly.
 type CheckFailure struct {
 	outcome AdvisoryOutcome
 	waiver  *ValidatedDegradedWaiver
@@ -584,14 +535,11 @@ func (f *CheckFailure) UnmarshalJSON(body []byte) error {
 	return nil
 }
 
-// ApplicableCheckState is exactly one passed proof or one honest failure.
 type ApplicableCheckState struct {
 	Proof   *CheckProof   `json:"proof,omitempty"`
 	Failure *CheckFailure `json:"failure,omitempty"`
 }
 
-// CheckState is the applicability sum. The resolution is repeated in both
-// branches so one proof cannot occupy another requirement's state.
 type CheckState struct {
 	Resolution    RequirementResolution `json:"resolution"`
 	NotApplicable bool                  `json:"not_applicable,omitempty"`
@@ -656,28 +604,22 @@ func (s CheckState) Validate() error {
 	return nil
 }
 
-// ReadinessBlockReason identifies one requirement that prevents readiness.
 type ReadinessBlockReason struct {
 	RequirementResolutionDigest Digest          `json:"requirement_resolution_digest"`
 	Outcome                     AdvisoryOutcome `json:"outcome"`
 	AbsentRecord                bool            `json:"absent_record"`
 }
 
-// AdvisoryOutcomeRecord preserves an optional non-clean result in a degraded verdict.
 type AdvisoryOutcomeRecord struct {
 	RequirementResolutionDigest Digest          `json:"requirement_resolution_digest"`
 	Outcome                     AdvisoryOutcome `json:"outcome"`
 }
 
-// ReadinessSummary preserves the readiness class and evaluation-set identity
-// downstream without duplicating the verdict's evidence payload. It is valid
-// only for ready verdicts; a blocked verdict cannot describe a ready item.
 type ReadinessSummary struct {
 	Class               ReadinessVerdictClass `json:"class"`
 	EvaluationSetDigest Digest                `json:"evaluation_set_digest"`
 }
 
-// Validate reports whether the summary identifies a complete ready verdict.
 func (s ReadinessSummary) Validate() error {
 	if !s.Class.valid() {
 		return fmt.Errorf("readiness summary class %q: %w", s.Class, ErrInvalidReadinessVerdictClass)
@@ -689,9 +631,6 @@ func (s ReadinessSummary) Validate() error {
 	return nil
 }
 
-// ReadinessRequirementState is one requirement's outcome as the ready card
-// shows it: the applicable proof/failure sum flattened to a closed vocabulary.
-// The zero value is invalid.
 type ReadinessRequirementState string
 
 const (
@@ -716,16 +655,10 @@ func (s ReadinessRequirementState) valid() bool {
 	}
 }
 
-// nonPassing reports whether the state is an applicable non-pass, the only
-// states a waiver can attach to or that can degrade or block a verdict.
 func (s ReadinessRequirementState) nonPassing() bool {
 	return s == ReadinessRequirementFailed || s == ReadinessRequirementNotRun
 }
 
-// ReadinessWaiver names the waiver that lets a required failure stay ready:
-// its identity, the dimension it covers, the authority that granted it (plan
-// §6), and when. It is the card-facing projection of ValidatedDegradedWaiver
-// without the digests that bind the grant to the store.
 type ReadinessWaiver struct {
 	ID        WaiverID                `json:"id"`
 	Dimension string                  `json:"dimension"`
@@ -733,7 +666,6 @@ type ReadinessWaiver struct {
 	GrantedAt time.Time               `json:"granted_at"`
 }
 
-// Validate reports whether the waiver names a complete grant.
 func (w ReadinessWaiver) Validate() error {
 	if w.ID == "" {
 		return fmt.Errorf("readiness waiver id: %w", ErrEmptyID)
@@ -750,9 +682,6 @@ func (w ReadinessWaiver) Validate() error {
 	return nil
 }
 
-// ReadinessRequirement is one evaluated requirement as the ready card lists
-// it. ProofRecipeDigest is present exactly when the state is passed; Waiver
-// is present only on a required, waiver-eligible non-pass.
 type ReadinessRequirement struct {
 	RequirementKey    RequirementKey            `json:"requirement_key"`
 	CheckClass        VerificationCheckClass    `json:"check_class"`
@@ -762,8 +691,6 @@ type ReadinessRequirement struct {
 	Waiver            *ReadinessWaiver          `json:"waiver"`
 }
 
-// Validate reports whether the entry is internally consistent: a proof only
-// on a pass, a waiver only where the verification algebra admits one.
 func (r ReadinessRequirement) Validate() error {
 	switch {
 	case r.RequirementKey == "":
@@ -792,42 +719,20 @@ func (r ReadinessRequirement) Validate() error {
 	return nil
 }
 
-// ReadinessBoundBase is the base the evaluation's proofs were bound to.
 type ReadinessBoundBase struct {
 	BaseRef string `json:"base_ref"`
 	BaseSHA string `json:"base_sha"`
 }
 
-// ReadinessDetail is the card-facing projection of the §6 evaluation behind a
-// ready item's verdict (issue #982): the evaluation-set identity, the exact
-// candidate head and base the proofs bind, the target tip the handoff check
-// resolved and the verified merge into it when that tip had moved (#1735), and
-// every requirement of the evaluated set with its state, proof recipe, or
-// waiver. It is built by NewReadinessDetail from the same inputs and output as
-// the verdict, fixed at creation, and carries facts only; the client derives
-// no reason from the verdict class. Blocked is representable here (a required
-// non-pass without a waiver) so goldens can pin the shape, but AttentionItem
-// rejects it because ReadinessSummary admits only the ready classes.
-//
-// HandoffTip and HandoffMerge omit instead of rendering null, against the
-// golden convention, for the reason CheckProof.MergeSHA does: every ready item
-// stored before #1735 lacks both keys, and the store compares a stored
-// detail's bytes with its re-encoding. An empty tip is such a legacy detail
-// and names no tip.
 type ReadinessDetail struct {
-	EvaluationSetDigest Digest             `json:"evaluation_set_digest"`
-	CandidateHead       string             `json:"candidate_head"`
-	Base                ReadinessBoundBase `json:"base"`
-	// HandoffTip is the target tip the handoff check resolved. It equals
-	// Base.BaseSHA when the tip had not moved past the evidence base.
-	HandoffTip string `json:"handoff_tip,omitempty"`
-	// HandoffMerge is the verified merge of CandidateHead into HandoffTip,
-	// present exactly when HandoffTip differs from Base.BaseSHA.
-	HandoffMerge *ProspectiveMergeIdentity `json:"handoff_merge,omitempty"`
-	Requirements []ReadinessRequirement    `json:"requirements"`
+	EvaluationSetDigest Digest                    `json:"evaluation_set_digest"`
+	CandidateHead       string                    `json:"candidate_head"`
+	Base                ReadinessBoundBase        `json:"base"`
+	HandoffTip          string                    `json:"handoff_tip,omitempty"`
+	HandoffMerge        *ProspectiveMergeIdentity `json:"handoff_merge,omitempty"`
+	Requirements        []ReadinessRequirement    `json:"requirements"`
 }
 
-// Validate reports whether the detail is a complete, key-ordered projection.
 func (d ReadinessDetail) Validate() error {
 	if d.EvaluationSetDigest == "" || d.CandidateHead == "" ||
 		d.Base.BaseRef == "" || d.Base.BaseSHA == "" {
@@ -851,8 +756,6 @@ func (d ReadinessDetail) Validate() error {
 	return nil
 }
 
-// validateHandoff checks the tip and merge against each other and the binding.
-// An empty tip with no merge is a detail stored before #1735 and stays valid.
 func (d ReadinessDetail) validateHandoff() error {
 	if d.HandoffTip == "" {
 		if d.HandoffMerge != nil {
@@ -881,9 +784,6 @@ func (d ReadinessDetail) validateHandoff() error {
 	return nil
 }
 
-// Class derives the verdict class the entries imply, by the same rule
-// EvaluateReadiness applies: a required non-pass without a waiver blocks, any
-// waiver or optional non-pass degrades, everything else is clean.
 func (d ReadinessDetail) Class() ReadinessVerdictClass {
 	class := ReadinessReadyClean
 	for _, requirement := range d.Requirements {
@@ -898,13 +798,6 @@ func (d ReadinessDetail) Class() ReadinessVerdictClass {
 	return class
 }
 
-// NewReadinessDetail projects the evaluation that produced a ready verdict.
-// It takes the verdict's own target and recorded states, never recomputes
-// the evaluation-set digest, and fails unless the class its entries imply is
-// the verdict's, so an item can never carry two disagreeing verdicts.
-// handoffTip is the target tip the handoff check resolved and is required;
-// handoffMerge is the verified merge of the candidate head into it, empty
-// when the tip had not moved past the target's base.
 func NewReadinessDetail(target EvaluationTarget, verdict ReadinessVerdict, recorded []CheckState, handoffTip, handoffMerge string) (ReadinessDetail, error) {
 	if err := verdict.Validate(); err != nil {
 		return ReadinessDetail{}, err
@@ -973,8 +866,6 @@ func projectReadinessRequirement(state CheckState) ReadinessRequirement {
 	return requirement
 }
 
-// ReadinessVerdict carries one of the three aggregate classes without a
-// flattened boolean. EvaluationSetDigest is present for both ready classes.
 type ReadinessVerdict struct {
 	Class               ReadinessVerdictClass   `json:"class"`
 	EvaluationSetDigest Digest                  `json:"evaluation_set_digest,omitempty"`
@@ -1040,24 +931,8 @@ type evaluationEntry struct {
 	State      *CheckState           `json:"state"`
 }
 
-// DegradedWaiverGate re-authenticates a waiver at evaluation time. Its owner
-// supplies the current lifecycle frontier and grant authority, so a decoded or
-// cached CheckState cannot retain a previously valid waiver after either
-// changes.
 type DegradedWaiverGate func(RequirementResolution, ValidatedDegradedWaiver) error
 
-// EvaluationTarget names the one candidate an evaluation covers. Every
-// passed proof must bind exactly this head, and every base-dependent proof
-// exactly this base, so individually valid evidence gathered against another
-// candidate can never combine into readiness for this one.
-//
-// MergeSHA is set when the target is a base-advance re-entry's prospective
-// merge of the head into the base. Base-dependent proofs must then name the
-// same merge, and a proof that names a merge never covers a target without
-// one: evidence from the merged tree and evidence from the head's own tree
-// are different evidence. A proof that does not depend on base carries no
-// merge and still covers the head. Omitted when empty, so an evaluation set
-// recorded before the field existed keeps its digest.
 type EvaluationTarget struct {
 	CandidateHead string        `json:"candidate_head"`
 	Base          *BaseRevision `json:"base"`
@@ -1080,9 +955,6 @@ func (t EvaluationTarget) covers(resolution RequirementResolution, proof CheckPr
 	return nil
 }
 
-// EvaluateReadiness evaluates the target from the complete current resolution
-// set. An empty set is rejected rather than trivially clean, and a missing
-// state is explicitly committed as required NotRun and blocks.
 func EvaluateReadiness(target EvaluationTarget, resolutions []RequirementResolution, recorded []CheckState, gate DegradedWaiverGate) (ReadinessVerdict, error) {
 	if target.CandidateHead == "" {
 		return ReadinessVerdict{}, fmt.Errorf("evaluation target head: %w", ErrEmptyField)

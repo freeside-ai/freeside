@@ -13,16 +13,10 @@ import (
 )
 
 const (
-	// CapabilityManifestEncodingVersion tags the manifest's canonical encoding.
 	CapabilityManifestEncodingVersion = 1
-	// CapabilityManifestPolicyKey names the resolved-policy manifest set.
-	CapabilityManifestPolicyKey = "execution.capability_manifests"
+	CapabilityManifestPolicyKey       = "execution.capability_manifests"
 )
 
-// CapabilityManifest is one predefined, content-addressed execution
-// environment the operator may select for a retry. This first contract carries
-// only the egress profile because that is the only dimension the runtime can
-// re-gate at admission today.
 type CapabilityManifest struct {
 	EncodingVersion int           `json:"encoding_version"`
 	Name            string        `json:"name"`
@@ -44,8 +38,6 @@ func (m CapabilityManifest) canonical() canonicalCapabilityManifest {
 	}
 }
 
-// NewCapabilityManifest builds a validated manifest and computes its content
-// address from the explicit-version canonical encoding.
 func NewCapabilityManifest(name string, egress EgressProfile) (CapabilityManifest, error) {
 	m := CapabilityManifest{
 		EncodingVersion: CapabilityManifestEncodingVersion,
@@ -63,7 +55,6 @@ func NewCapabilityManifest(name string, egress EgressProfile) (CapabilityManifes
 	return m, nil
 }
 
-// ComputeDigest hashes the canonical encoding without the digest field.
 func (m CapabilityManifest) ComputeDigest() (Digest, error) {
 	body, err := json.Marshal(m.canonical())
 	if err != nil {
@@ -72,8 +63,6 @@ func (m CapabilityManifest) ComputeDigest() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate reports whether the manifest is well-formed and authentically
-// content-addressed.
 func (m CapabilityManifest) Validate() error {
 	if m.EncodingVersion != CapabilityManifestEncodingVersion {
 		return fmt.Errorf("capability manifest encoding_version %d: %w",
@@ -109,7 +98,6 @@ func printableASCII(value string) bool {
 	return true
 }
 
-// Encode emits the validated canonical persisted form.
 func (m CapabilityManifest) Encode() ([]byte, error) {
 	if err := m.Validate(); err != nil {
 		return nil, err
@@ -121,7 +109,6 @@ func (m CapabilityManifest) Encode() ([]byte, error) {
 	return body, nil
 }
 
-// DecodeCapabilityManifest strictly decodes and revalidates one manifest.
 func DecodeCapabilityManifest(body []byte) (CapabilityManifest, error) {
 	var manifest CapabilityManifest
 	if err := strictjson.Decode(
@@ -135,23 +122,18 @@ func DecodeCapabilityManifest(body []byte) (CapabilityManifest, error) {
 	return manifest, nil
 }
 
-// CapabilityManifestOffer is the non-authoritative card projection of a
-// policy manifest. The accepted digest is re-derived from policy before use.
 type CapabilityManifestOffer struct {
 	Name          string        `json:"name"`
 	EgressProfile EgressProfile `json:"egress_profile"`
 	Digest        Digest        `json:"digest"`
 }
 
-// Offer returns the manifest's card projection.
 func (m CapabilityManifest) Offer() CapabilityManifestOffer {
 	return CapabilityManifestOffer{
 		Name: m.Name, EgressProfile: m.EgressProfile, Digest: m.Digest,
 	}
 }
 
-// Validate reports whether an offer is structurally usable. Authenticity is
-// established by matching it to a re-derived policy manifest.
 func (o CapabilityManifestOffer) Validate() error {
 	if o.Name == "" || o.Name != strings.TrimSpace(o.Name) ||
 		!o.EgressProfile.valid() || !contentaddr.Valid(string(o.Digest)) {
@@ -161,8 +143,6 @@ func (o CapabilityManifestOffer) Validate() error {
 	return nil
 }
 
-// CapabilityManifestsFromPolicy strictly reconstructs the canonical manifest
-// set from resolved policy. One malformed member rejects the whole set.
 func CapabilityManifestsFromPolicy(policy ResolvedPolicy) ([]CapabilityManifest, error) {
 	var (
 		value string

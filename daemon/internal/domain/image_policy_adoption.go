@@ -12,28 +12,13 @@ import (
 )
 
 var (
-	// ErrImagePolicyAdoptionInvalid marks a malformed adoption record.
-	ErrImagePolicyAdoptionInvalid = errors.New("image policy adoption is invalid")
-	// ErrImagePolicyAdoptionInconsistent marks an adoption record whose ID is
-	// not the content address of its facts.
+	ErrImagePolicyAdoptionInvalid      = errors.New("image policy adoption is invalid")
 	ErrImagePolicyAdoptionInconsistent = errors.New("image policy adoption id does not match its content")
-	// ErrImagePolicyAdoptionUnbacked marks an adoption card the current
-	// project and refusal record do not back.
-	ErrImagePolicyAdoptionUnbacked = errors.New("image policy adoption card is not backed by its refusal record")
+	ErrImagePolicyAdoptionUnbacked     = errors.New("image policy adoption card is not backed by its refusal record")
 )
 
-// imagePolicyAdoptionEncodingVersion addresses an adoption record. It must
-// never change once a record is stored: every stored ID validates against
-// this preimage.
 const imagePolicyAdoptionEncodingVersion = "freeside.image-policy-adoption/v1"
 
-// ImagePolicyAdoption is the immutable record of one approved adoption card:
-// the recipe digest or registry hosts the daemon's own policy adopts for one
-// repository (plan §5.7, Project-image upkeep; plan revision 101). Its ID is
-// the content address of every fact but RecordedAt, so a repeated write for
-// the same card converges on the first record. Repository is the name the
-// project carried when the adoption was recorded; RepositoryID is the
-// identity. RegistryAuthorities is strictly ascending and never nil.
 type ImagePolicyAdoption struct {
 	ID                  Digest             `json:"id"`
 	RepositoryID        int64              `json:"repository_id"`
@@ -46,8 +31,6 @@ type ImagePolicyAdoption struct {
 	RecordedAt          time.Time          `json:"recorded_at"`
 }
 
-// canonicalImagePolicyAdoption is the preimage the ID addresses. Its field
-// order and names are part of the v1 encoding.
 type canonicalImagePolicyAdoption struct {
 	Version             string             `json:"version"`
 	RepositoryID        int64              `json:"repository_id"`
@@ -59,10 +42,6 @@ type canonicalImagePolicyAdoption struct {
 	RegistryAuthorities []string           `json:"registry_authorities"`
 }
 
-// NewImagePolicyAdoption builds the adoption record for an approved card.
-// The caller has gated the card (GateImagePolicyAdoption) and checked its
-// approve decision; this binds the record's facts to the card's parameters
-// and the project's repository so the two cannot diverge.
 func NewImagePolicyAdoption(
 	card ProposalInstance, project Project, recordedAt time.Time,
 ) (ImagePolicyAdoption, error) {
@@ -97,8 +76,6 @@ func NewImagePolicyAdoption(
 	return adoption, nil
 }
 
-// ComputeID returns the versioned content address of every fact but
-// RecordedAt.
 func (a ImagePolicyAdoption) ComputeID() (Digest, error) {
 	body, err := json.Marshal(canonicalImagePolicyAdoption{
 		Version:      imagePolicyAdoptionEncodingVersion,
@@ -112,8 +89,6 @@ func (a ImagePolicyAdoption) ComputeID() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Parameters returns the card parameters the record adopts, for comparing a
-// stored record against its card.
 func (a ImagePolicyAdoption) Parameters() ImagePolicyAdoptionParameters {
 	return ImagePolicyAdoptionParameters{
 		ProjectID: a.ProjectID, RefusalRecordID: a.RefusalRecordID,
@@ -121,9 +96,6 @@ func (a ImagePolicyAdoption) Parameters() ImagePolicyAdoptionParameters {
 	}
 }
 
-// Validate checks the record's shape and that its ID addresses its facts.
-// The adopted facts follow the card parameters' rules: at least one of a
-// recipe digest or a host, and the hosts canonical.
 func (a ImagePolicyAdoption) Validate() error {
 	if a.RepositoryID <= 0 {
 		return fmt.Errorf("image policy adoption repository_id %d: %w", a.RepositoryID, ErrNonPositive)
@@ -157,12 +129,6 @@ func (a ImagePolicyAdoption) Validate() error {
 	return nil
 }
 
-// GateImagePolicyAdoption re-gates an adoption card against the current
-// project it names and the refusal record it answers: the refusal is
-// policy-class and belongs to the project's repository, and each proposed
-// fact has a refused clause behind it. The refusal keeps clause names and
-// free-text detail only, so the match is by clause; the exact digest and
-// hosts are the producer's re-derivation from the tree at the refusal's tip.
 func GateImagePolicyAdoption(proposal EffectProposal, project Project, refusal ImageUpkeepRefusal) error {
 	if proposal.Kind != EffectImagePolicyAdoption || proposal.AdoptionProposal == nil {
 		return ErrEffectProposalInconsistent
@@ -200,8 +166,6 @@ func GateImagePolicyAdoption(proposal EffectProposal, project Project, refusal I
 	return nil
 }
 
-// refusalNames reports whether any of the refusal's findings names one of
-// the clauses.
 func refusalNames(refusal ImageUpkeepRefusal, clauses ...RebuildRefusal) bool {
 	return slices.ContainsFunc(refusal.Findings, func(finding ImageUpkeepClauseFinding) bool {
 		return slices.Contains(clauses, finding.Clause)

@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// AdmissionKind names the admission record an invocation's facts are read
-// from: an execution admission for a stage attempt the daemon ran, or a
-// review admission for a review the review source ran.
 type AdmissionKind string
 
 const (
@@ -17,7 +14,6 @@ const (
 	AdmissionKindReview    AdmissionKind = "review"
 )
 
-// AllAdmissionKinds lists every valid AdmissionKind.
 var AllAdmissionKinds = []AdmissionKind{AdmissionKindExecution, AdmissionKindReview}
 
 func (k AdmissionKind) valid() bool {
@@ -29,68 +25,36 @@ func (k AdmissionKind) valid() bool {
 	}
 }
 
-// IndependenceEntry is a judging role's lineage relation to one writing role
-// (plan §7), the shape the inference ledger records for a judgment call.
 type IndependenceEntry struct {
 	WritingRole RoleName        `json:"writing_role"`
 	Lineage     LineageRelation `json:"lineage"`
 }
 
-// InvocationAdmissionFacts is what ran one invocation, as its admission
-// recorded it (plan §5.4, §7): the wire record the run timeline and the
-// execution_failure card carry so a client can show the harness, model,
-// effort, cost owner, lineage, credential mode, egress, and isolation of each
-// attempt. Every value is read from the admission record. A field the record
-// does not carry is null, never filled from the current tree, identity,
-// enrollment, image, or client configuration: a legacy execution admission
-// has no agent binding, a binding admitted before #979 has no harness,
-// lineage group, or cost owner, and a review admission never records the
-// credential mode, egress profile, operating mode, or isolation class.
-//
-// ExecutionHostID is the one exception to that rule: an execution admission
-// recorded before hosts existed reads as the daemon's host
-// (ExecutionAdmission.Host), because every launch then ran there. A review
-// admission records no host, so its facts carry null.
-//
-// Role is the ward role the invocation ran as when its recording names one,
-// and null otherwise. Independence is set exactly on a review admission's
-// facts, one entry per writing role.
 type InvocationAdmissionFacts struct {
-	InvocationID    InvocationID          `json:"invocation_id"`
-	Kind            AdmissionKind         `json:"kind"`
-	Role            *RoleName             `json:"role"`
-	AdmittedAt      time.Time             `json:"admitted_at"`
-	AgentDigest     *Digest               `json:"agent_digest"`
-	SelectionSource *AgentSelectionSource `json:"selection_source"`
-	Harness         *HarnessClientKind    `json:"harness"`
-	Model           *string               `json:"model"`
-	RequestedEffort *EffortLevel          `json:"requested_effort"`
-	NativeEffort    *string               `json:"native_effort"`
-	// EnrollmentID, SelectionModelID, SelectionEffort, and SelectionDigest
-	// are the selection admission resolved (issue #2596). They are null
-	// together on a binding admitted before it, enrollment included, so a
-	// client reads them as one tuple.
-	EnrollmentID     *ClientEnrollmentID `json:"enrollment_id"`
-	SelectionModelID *string             `json:"selection_model_id"`
-	SelectionEffort  *string             `json:"selection_effort"`
-	SelectionDigest  *Digest             `json:"selection_digest"`
-	CostOwner        *string             `json:"cost_owner"`
-	LineageGroup     *string             `json:"lineage_group"`
-	CredentialMode   *CredentialMode     `json:"credential_mode"`
-	EgressProfile    *EgressProfile      `json:"egress_profile"`
-	OperatingMode    *OperatingMode      `json:"operating_mode"`
-	// IsolationClass is the admitting backend's name, the class freesided
-	// doctor reports.
-	IsolationClass *string `json:"isolation_class"`
-	// ExecutionHostID is the host an execution admission's launch ran on.
-	// It is null on a review's facts and on facts snapshotted onto a card
-	// before hosts existed.
-	ExecutionHostID *ExecutionHostID    `json:"execution_host_id"`
-	Independence    []IndependenceEntry `json:"independence"`
+	InvocationID     InvocationID          `json:"invocation_id"`
+	Kind             AdmissionKind         `json:"kind"`
+	Role             *RoleName             `json:"role"`
+	AdmittedAt       time.Time             `json:"admitted_at"`
+	AgentDigest      *Digest               `json:"agent_digest"`
+	SelectionSource  *AgentSelectionSource `json:"selection_source"`
+	Harness          *HarnessClientKind    `json:"harness"`
+	Model            *string               `json:"model"`
+	RequestedEffort  *EffortLevel          `json:"requested_effort"`
+	NativeEffort     *string               `json:"native_effort"`
+	EnrollmentID     *ClientEnrollmentID   `json:"enrollment_id"`
+	SelectionModelID *string               `json:"selection_model_id"`
+	SelectionEffort  *string               `json:"selection_effort"`
+	SelectionDigest  *Digest               `json:"selection_digest"`
+	CostOwner        *string               `json:"cost_owner"`
+	LineageGroup     *string               `json:"lineage_group"`
+	CredentialMode   *CredentialMode       `json:"credential_mode"`
+	EgressProfile    *EgressProfile        `json:"egress_profile"`
+	OperatingMode    *OperatingMode        `json:"operating_mode"`
+	IsolationClass   *string               `json:"isolation_class"`
+	ExecutionHostID  *ExecutionHostID      `json:"execution_host_id"`
+	Independence     []IndependenceEntry   `json:"independence"`
 }
 
-// AdmittedFactsOfExecution reads an execution admission's facts. role is the
-// ward role the attempt ran as, or empty when its recording names none.
 func AdmittedFactsOfExecution(a ExecutionAdmission, role RoleName) InvocationAdmissionFacts {
 	facts := InvocationAdmissionFacts{
 		InvocationID: a.InvocationID, Kind: AdmissionKindExecution,
@@ -105,10 +69,6 @@ func AdmittedFactsOfExecution(a ExecutionAdmission, role RoleName) InvocationAdm
 	return facts
 }
 
-// AdmittedFactsOfReview reads a review admission's facts. writerLineage maps
-// each writing role to the lineage group its admission recorded; a role with
-// no entry or an empty one compares as unknown. The review's own lineage group
-// is the snapshot's, which every review admission has recorded.
 func AdmittedFactsOfReview(a ReviewAdmission, writerLineage map[RoleName]string) InvocationAdmissionFacts {
 	facts := InvocationAdmissionFacts{
 		InvocationID: a.InvocationID, Kind: AdmissionKindReview,
@@ -142,8 +102,6 @@ func (f *InvocationAdmissionFacts) withBinding(b AdmissionAgentBinding) {
 	}
 }
 
-// recorded is a pointer to a recorded value, or nil for the empty value a
-// record carries when it holds none.
 func recorded[T comparable](value T) *T {
 	var zero T
 	if value == zero {
@@ -152,8 +110,6 @@ func recorded[T comparable](value T) *T {
 	return &value
 }
 
-// cloneAdmissionFacts detaches facts from the caller's pointers, so a record
-// that holds them never shares a value the caller later edits.
 func cloneAdmissionFacts(facts *InvocationAdmissionFacts) *InvocationAdmissionFacts {
 	if facts == nil {
 		return nil
@@ -181,16 +137,10 @@ func cloneAdmissionFacts(facts *InvocationAdmissionFacts) *InvocationAdmissionFa
 	return &cloned
 }
 
-// CompareAdmissionFacts orders facts by admission instant, then invocation id.
 func CompareAdmissionFacts(a, b InvocationAdmissionFacts) int {
 	return cmp.Or(a.AdmittedAt.Compare(b.AdmittedAt), cmp.Compare(a.InvocationID, b.InvocationID))
 }
 
-// Validate reports whether the facts are ones an admission record could
-// carry: identified, of a known kind, with every present enum valid, and
-// independence exactly on a review's facts. A host appears only on an
-// execution's facts, and may be null there, because a card stored before
-// hosts existed holds a snapshot without one.
 func (f InvocationAdmissionFacts) Validate() error {
 	fail := func(field string, value any) error {
 		return fmt.Errorf("invocation %q admission facts %s %v: %w",
