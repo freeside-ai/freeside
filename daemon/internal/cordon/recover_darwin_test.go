@@ -123,7 +123,7 @@ func killDaemonMidLaunch(t *testing.T, cfg Config, id string) (supervisor, agent
 		t.Fatal(err)
 	}
 	var said bytes.Buffer
-	daemon := exec.Command(self, daemonStandInArg, cfgPath, id) //nolint:gosec,noctx // G204: this test binary; ended by SIGKILL below
+	daemon := exec.Command(self, daemonStandInArg, cfgPath, id) //nolint:gosec // G204: this test binary; ended by SIGKILL below
 	daemon.Stdout, daemon.Stderr = &said, &said
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)

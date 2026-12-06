@@ -98,7 +98,7 @@ func recordedRequests(t *testing.T, dir string) []inference.Request {
 		if err := json.Unmarshal(body, &request.Fields); err != nil {
 			t.Fatal(err)
 		}
-		rawArgs, err := os.ReadFile(strings.TrimSuffix(stdin, ".stdin") + ".args") // #nosec G304 -- the test's own record.
+		rawArgs, err := os.ReadFile(strings.TrimSuffix(stdin, ".stdin") + ".args")
 		if err != nil {
 			t.Fatal(err)
 		}

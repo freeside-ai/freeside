@@ -49,7 +49,7 @@ func proxiedClient(t *testing.T, proxy *Proxy, tlsConfig *tls.Config) *http.Clie
 
 func get(t *testing.T, client *http.Client, target string) (int, string) {
 	t.Helper()
-	resp, err := client.Get(target) //nolint:noctx // test request against a local server
+	resp, err := client.Get(target)
 	if err != nil {
 		t.Fatalf("GET %s: %v", target, err)
 	}
@@ -64,7 +64,7 @@ func get(t *testing.T, client *http.Client, target string) (int, string) {
 func connectStatus(t *testing.T, proxy *Proxy, authority string) (net.Conn, *http.Response) {
 	t.Helper()
 	proxyURL, _ := url.Parse(proxy.URL())
-	conn, err := net.Dial("tcp", proxyURL.Host) //nolint:noctx // test dial to a local listener
+	conn, err := net.Dial("tcp", proxyURL.Host)
 	if err != nil {
 		t.Fatalf("dial proxy: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestRefusesNonPublicDestinations(t *testing.T) {
 
 func TestDialsIPv4Only(t *testing.T) {
 	t.Parallel()
-	listener, err := net.Listen("tcp6", "[::1]:0") //nolint:noctx // test listener
+	listener, err := net.Listen("tcp6", "[::1]:0")
 	if err != nil {
 		t.Skipf("no IPv6 loopback on this host: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestDialsIPv4Only(t *testing.T) {
 func TestRejectsRequestsThatAreNotProxyRequests(t *testing.T) {
 	t.Parallel()
 	proxy := startLoopback(t, nil)
-	resp, err := http.Get(proxy.URL() + "/") //nolint:noctx // test request against a local server
+	resp, err := http.Get(proxy.URL() + "/")
 	if err != nil {
 		t.Fatalf("GET: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestDropsClientsOutsideTheBuildNetwork(t *testing.T) {
 	t.Cleanup(func() { _ = proxy.Close() })
 
 	proxyURL, _ := url.Parse(proxy.URL())
-	conn, err := net.Dial("tcp", proxyURL.Host) //nolint:noctx // test dial to a local listener
+	conn, err := net.Dial("tcp", proxyURL.Host)
 	if err != nil {
 		t.Fatalf("dial proxy: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestDropsClientsThatDidNotAddressTheGateway(t *testing.T) {
 	t.Cleanup(func() { _ = proxy.Close() })
 
 	proxyURL, _ := url.Parse(proxy.URL())
-	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", proxyURL.Port())) //nolint:noctx // test dial to a local listener
+	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", proxyURL.Port()))
 	if err != nil {
 		t.Fatalf("dial proxy: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestDropsClientsThatDidNotAddressTheGateway(t *testing.T) {
 
 func TestCloseSeversOpenTunnels(t *testing.T) {
 	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test listener
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestTransportNeverChainsToAnEnvironmentProxy(t *testing.T) {
 
 func TestConnectForwardsBytesSentWithTheRequest(t *testing.T) {
 	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test listener
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestConnectForwardsBytesSentWithTheRequest(t *testing.T) {
 	}()
 
 	proxyURL, _ := url.Parse(startLoopback(t, nil).URL())
-	conn, err := net.Dial("tcp", proxyURL.Host) //nolint:noctx // test dial to a local listener
+	conn, err := net.Dial("tcp", proxyURL.Host)
 	if err != nil {
 		t.Fatalf("dial proxy: %v", err)
 	}

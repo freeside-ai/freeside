@@ -8,5 +8,5 @@ func physicalMemoryBytes() (uint64, error) {
 	if err := unix.Sysinfo(&info); err != nil {
 		return 0, err
 	}
-	return uint64(info.Totalram) * uint64(info.Unit), nil //nolint:unconvert // Totalram is uint32 on 32-bit Linux
+	return uint64(info.Totalram) * uint64(info.Unit), nil
 }

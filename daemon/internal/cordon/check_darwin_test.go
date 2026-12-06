@@ -153,7 +153,7 @@ func TestHostCheckOutlivesItsDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	var said bytes.Buffer
-	daemon := exec.Command(f.cfg.AgentCLI, daemonStandInArg, cfgPath, id, "check") //nolint:gosec,noctx // G204: this test binary; ended by SIGKILL below
+	daemon := exec.Command(f.cfg.AgentCLI, daemonStandInArg, cfgPath, id, "check") //nolint:gosec // G204: this test binary; ended by SIGKILL below
 	daemon.Stdout, daemon.Stderr = &said, &said
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
