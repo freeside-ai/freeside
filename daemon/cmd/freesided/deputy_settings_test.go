@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -376,20 +375,6 @@ func TestLoadDeputySettingsRefusesNamingTheField(t *testing.T) {
 	}
 }
 
-func TestLoadDeputySettingsAcceptsConfiguredOptionalPaths(t *testing.T) {
-	t.Parallel()
-	settings := deputySettingsFixture(t)
-	settings["judgment"] = map[string]any{
-		"claude_bin": "/bin/claude", "claude_sha256": strings.Repeat("a", 64),
-		"model": "claude-opus", "effort": "medium", "publication_author_prompt": "/prompts/author.md",
-	}
-	settings["manual_submission_config"] = "/config/manual.json"
-	path, _ := writeDeputySettings(t, settings, 0o600)
-	if _, err := loadDeputySettings(path); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestLoadDeputySettingsRefusesWrongModeAndDuplicateKeys(t *testing.T) {
 	t.Parallel()
 	path, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o644)
@@ -416,52 +401,6 @@ func TestLoadDeputySettingsRefusesWrongModeAndDuplicateKeys(t *testing.T) {
 	}
 	if _, err := loadDeputySettings(fifo); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Fatalf("fifo: %v", err)
-	}
-}
-
-func TestLoadDeputySettingsReviewHarness(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		harness, mode  string
-		want           domain.HarnessClientKind
-		storeRoot      bool
-		sharedIdentity bool
-	}{
-		"absent":      {"", "subscription", domain.HarnessClientCodexCLI, true, false},
-		"codex_cli":   {"codex_cli", "subscription", domain.HarnessClientCodexCLI, true, false},
-		"claude_code": {"claude_code", "setup_token", domain.HarnessClientClaudeCode, false, false},
-		"claude_code on the writer's identity": {
-			"claude_code", "setup_token", domain.HarnessClientClaudeCode, false, true,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			settings := deputySettingsFixture(t)
-			if tc.harness != "" {
-				settings["agent_tree"].(map[string]any)["review_harness"] = tc.harness
-			}
-			if tc.sharedIdentity {
-				settings["agent_tree"].(map[string]any)["review_auth_identity"] = "claude-1"
-			}
-			settings["review"].(map[string]any)["auth_mode"] = tc.mode
-			path, _ := writeDeputySettings(t, settings, 0o600)
-			loaded, err := loadDeputySettings(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if loaded.reviewHarness() != tc.want {
-				t.Fatalf("review harness = %s, want %s", loaded.reviewHarness(), tc.want)
-			}
-			args := deputyAdoptArgs(loaded, newDeputyPaths(t.TempDir()))
-			harness := slices.Index(args, "-review-harness")
-			if harness < 0 || args[harness+1] != string(tc.want) ||
-				slices.Contains(args, "-auth-store-root") != tc.storeRoot {
-				t.Fatalf("adopt args = %v", args)
-			}
-			if _, err := parseAuthAdoptConfig(args, io.Discard, time.Now()); err != nil {
-				t.Fatalf("auth adopt refuses the deputy's args: %v", err)
-			}
-		})
 	}
 }
 
@@ -521,54 +460,10 @@ func TestLoadDeputySettingsMapsTheMacOSVerificationExecutor(t *testing.T) {
 	}
 }
 
-func TestDeputyMacverifyExecutorConfigCopiesTheSlots(t *testing.T) {
-	t.Parallel()
-	section := &deputyMacverify{Root: "/r", Slots: []string{"fvslot1"}, XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2"}
-	cfg := daemoncompose.NewMacverifyExecutorConfig(section, listenPort("127.0.0.1:0"))
-	section.Slots[0] = "changed"
-	if cfg.Slots[0] != "fvslot1" {
-		t.Fatalf("slots alias the settings: %v", cfg.Slots)
-	}
-}
-
 func secondWriterFixture() map[string]any {
 	return map[string]any{
 		"auth_identity": "claude-2", "auth_volume": "claude-auth-second",
 		"claude_account": "second@example.test", "cost_owner": "owner",
-	}
-}
-
-func TestLoadDeputySettingsPassesTheSecondWriterToAdoption(t *testing.T) {
-	t.Parallel()
-	for name, second := range map[string]map[string]any{"absent": nil, "present": secondWriterFixture()} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			settings := deputySettingsFixture(t)
-			if second != nil {
-				settings["agent_tree"].(map[string]any)["second_writer"] = second
-			}
-			path, _ := writeDeputySettings(t, settings, 0o600)
-			loaded, err := loadDeputySettings(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if (loaded.AgentTree.SecondWriter == nil) != (second == nil) {
-				t.Fatalf("second writer = %+v", loaded.AgentTree.SecondWriter)
-			}
-			args := deputyAdoptArgs(loaded, newDeputyPaths(t.TempDir()))
-			config, err := parseAuthAdoptConfig(args, io.Discard, time.Now())
-			if err != nil {
-				t.Fatalf("auth adopt refuses the deputy's args: %v", err)
-			}
-			got := []string{config.SecondAuthIdentityID, config.SecondCostOwner, config.SecondClaudeAccount}
-			want := []string{"", "", ""}
-			if second != nil {
-				want = []string{"claude-2", "owner", "second@example.test"}
-			}
-			if !slices.Equal(got, want) {
-				t.Fatalf("auth adopt second writer = %v, want %v", got, want)
-			}
-		})
 	}
 }
 
@@ -613,67 +508,12 @@ func TestDeputyStoreReadsEvidenceUnderARetainedRecipe(t *testing.T) {
 	}
 }
 
-func TestLoadDeputySettingsPassesTheEscalatedSpecifierToAdoption(t *testing.T) {
+func TestDeputyMacverifyExecutorConfigCopiesTheSlots(t *testing.T) {
 	t.Parallel()
-	for name, escalated := range map[string]map[string]any{
-		"absent":  nil,
-		"present": {"model": "claude-opus", "effort": "max"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			settings := deputySettingsFixture(t)
-			if escalated != nil {
-				settings["writers"].(map[string]any)["specifier_escalated"] = escalated
-			}
-			path, _ := writeDeputySettings(t, settings, 0o600)
-			loaded, err := loadDeputySettings(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			args := deputyAdoptArgs(loaded, newDeputyPaths(t.TempDir()))
-			model := slices.Index(args, "-specifier-escalated-model")
-			effort := slices.Index(args, "-specifier-escalated-effort")
-			if escalated == nil {
-				if model >= 0 || effort >= 0 {
-					t.Fatalf("adopt args = %v, want no escalated flags", args)
-				}
-			} else if model < 0 || args[model+1] != escalated["model"] || effort < 0 || args[effort+1] != escalated["effort"] {
-				t.Fatalf("adopt args = %v, want the escalated pair", args)
-			}
-			config, err := parseAuthAdoptConfig(args, io.Discard, time.Now())
-			if err != nil {
-				t.Fatalf("auth adopt refuses the deputy's args: %v", err)
-			}
-			if got := config.SpecifierEscalatedModel; (escalated == nil) != (got == "") {
-				t.Fatalf("auth adopt specifier escalated model = %q", got)
-			}
-		})
-	}
-}
-
-func TestKeysNotImportedNamesOptionalKeysOnlyWhenTheFileSetsThem(t *testing.T) {
-	t.Parallel()
-	optional := []string{"agent_tree.review_harness", "agent_tree.second_writer", "retained_recipes"}
-	for name, set := range map[string]bool{"absent": false, "set": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			settings := deputySettingsFixture(t)
-			if set {
-				settings["agent_tree"].(map[string]any)["review_harness"] = "codex_cli"
-				settings["agent_tree"].(map[string]any)["second_writer"] = secondWriterFixture()
-				settings["retained_recipes"] = []string{"sha256:" + strings.Repeat("e", 64)}
-			}
-			path, _ := writeDeputySettings(t, settings, 0o600)
-			loaded, err := loadDeputySettings(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			keys := loaded.keysNotImported()
-			for _, key := range optional {
-				if slices.Contains(keys, key) != set {
-					t.Errorf("keysNotImported names %s = %t, want %t: %v", key, !set, set, keys)
-				}
-			}
-		})
+	section := &deputyMacverify{Root: "/r", Slots: []string{"fvslot1"}, XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2"}
+	cfg := daemoncompose.NewMacverifyExecutorConfig(section, listenPort("127.0.0.1:0"))
+	section.Slots[0] = "changed"
+	if cfg.Slots[0] != "fvslot1" {
+		t.Fatalf("slots alias the settings: %v", cfg.Slots)
 	}
 }

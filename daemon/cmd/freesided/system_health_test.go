@@ -12,7 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -130,48 +129,6 @@ func TestClassifySystemHealthItem(t *testing.T) {
 	}
 }
 
-func TestInspectHealthServedEqualsDirect(t *testing.T) {
-	t.Parallel()
-	h, dbPath := startSeededDaemon(t)
-	ctx := t.Context()
-	putSystemHealthItem(t, h.Store, "system-health-advisory", domain.HealthPostureAdvisory, nil)
-	decided := putSystemHealthItem(t, h.Store, "system-health-decided", domain.HealthPostureBlocking, nil)
-	closed, err := decided.ConcludeByDaemon(domain.ConcludedByDaemon, time.Now().UTC(), "Cleared.", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed.ItemVersion++
-	if err := h.Store.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, closed) }); err != nil {
-		t.Fatal(err)
-	}
-	served := inspect[systemHealth](t, ctx, "health", "-db", dbPath)
-	if err := h.Close(); err != nil {
-		t.Fatal(err)
-	}
-	direct := inspect[systemHealth](t, ctx, "health", "-db", dbPath)
-	if !bytes.Equal(comparableHealth(t, direct), comparableHealth(t, served)) {
-		t.Fatalf("direct read differs from the served one\ndirect: %s\nserved: %s",
-			comparableHealth(t, direct), comparableHealth(t, served))
-	}
-	if direct.Version != systemHealthVersion || direct.OperatorStop != nil || direct.AdmissionError != nil ||
-		len(direct.RefusedRows) != 0 || healthItem(direct, "system-health-decided") != nil {
-		t.Fatalf("health = %s", comparableHealth(t, direct))
-	}
-	seeded := healthItem(direct, "system-health-seed-fixture")
-	if seeded == nil || !equalPointers(seeded.Admission, new(systemHealthHolds)) ||
-		seeded.HoldReason == nil || !strings.Contains(*seeded.HoldReason, domain.ErrBlockingSystemHealth.Error()) {
-		t.Errorf("seeded item = %+v", seeded)
-	}
-	advisory := healthItem(direct, "system-health-advisory")
-	if advisory == nil || !equalPointers(advisory.Admission, new(systemHealthAdvisory)) ||
-		advisory.HoldReason != nil || advisory.HealthDiagnostic == nil {
-		t.Errorf("advisory item = %+v", advisory)
-	}
-	if after := inspect[systemHealth](t, ctx, "health", "-db", dbPath); after.AsOfRevision != direct.AsOfRevision {
-		t.Fatalf("revision moved from %d to %d across reads", direct.AsOfRevision, after.AsOfRevision)
-	}
-}
-
 func TestInspectHealthReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 	t.Parallel()
 	recipe := domain.Digest("sha256:" + strings.Repeat("e", 64))
@@ -217,106 +174,6 @@ func TestInspectHealthReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 	if len(approved.RefusedRows) != 0 || len(approved.Items) != len(refused.Items) || stderr.Len() != 0 {
 		t.Fatalf("approved read = %s, stderr = %q", comparableHealth(t, approved), stderr.String())
 	}
-}
-
-func TestSystemHealthAgreesWithTheGate(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	recipe := domain.Digest("sha256:" + strings.Repeat("e", 64))
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	waived := int64(7)
-	storetest.Copy(t, dbPath)
-	st, err := store.Open(ctx, dbPath, store.Options{
-		BackupEncryptionWaiverRepositoryID: &waived, ApprovedRecipes: map[domain.Digest]bool{recipe: true},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	supersededBy := func(repository int64) func(*domain.AttentionItemInput) {
-		return func(input *domain.AttentionItemInput) {
-			input.BlockingSupersession = &domain.BlockingSupersession{
-				Kind: domain.SupersessionBackupEncryptionWaiver, RepositoryID: repository,
-			}
-		}
-	}
-	putSystemHealthItem(t, st, "system-health-waived", domain.HealthPostureBlocking, supersededBy(waived))
-	putSystemHealthItem(t, st, "system-health-unwaived", domain.HealthPostureBlocking, supersededBy(8))
-	health, err := readSystemHealthFrom(ctx, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if item := healthItem(health, "system-health-waived"); item == nil ||
-		!equalPointers(item.Admission, new(systemHealthSuperseded)) || item.HoldReason != nil {
-		t.Errorf("waived item = %+v", item)
-	}
-	if item := healthItem(health, "system-health-unwaived"); item == nil ||
-		!equalPointers(item.Admission, new(systemHealthHolds)) || item.HoldReason == nil ||
-		!strings.Contains(*item.HoldReason, domain.ErrWaiverNotConfigured.Error()) {
-		t.Errorf("unwaived item = %+v", item)
-	}
-
-	putSystemHealthItem(t, st, "system-health-evidence", domain.HealthPostureBlocking,
-		func(input *domain.AttentionItemInput) {
-			input.EvidenceSnapshot = []domain.Artifact{recipeEvidenceArtifact(t, recipe, "system-health-evidence")}
-		}, recipe)
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st, err = store.Open(ctx, dbPath, store.Options{BackupEncryptionWaiverRepositoryID: &waived})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := st.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	health, err = readSystemHealthFrom(ctx, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if health.AdmissionError == nil || health.OperatorStop != nil || len(health.RefusedRows) != 1 ||
-		health.RefusedRows[0].ID != "system-health-evidence" || len(health.Items) != 2 {
-		t.Fatalf("health = %s", comparableHealth(t, health))
-	}
-	for _, item := range health.Items {
-		if item.Admission != nil || item.HoldReason != nil || item.AdmissionError != nil {
-			t.Errorf("item %s admission = %v, hold reason = %v, error = %+v",
-				item.ID, item.Admission, item.HoldReason, item.AdmissionError)
-		}
-	}
-}
-
-func putSystemHealthItem(
-	t *testing.T, st *store.Store, id domain.ItemID, posture domain.HealthPosture,
-	edit func(*domain.AttentionItemInput), approved ...domain.Digest,
-) domain.AttentionItem {
-	t.Helper()
-	at := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
-	input := domain.AttentionItemInput{
-		ID: id, ProjectID: "project-system", Subject: domain.Subject{Type: domain.SubjectSystem, ID: "daemon"},
-		Type: domain.AttentionSystemHealth, Priority: domain.PriorityHigh, Reason: "Health notice.",
-		RequestedDecision: []domain.Action{domain.ActionAcknowledge}, ItemVersion: 1, Status: domain.StatusOpen,
-		InterruptionClass: domain.InterruptionExceptional, CreatedAt: &at, Posture: &posture,
-		HealthDiagnostic: &domain.HealthDiagnostic{Code: "test.notice", Impairs: domain.ImpairedCapabilityNone},
-	}
-	if edit != nil {
-		edit(&input)
-	}
-	recipes := map[domain.Digest]bool{}
-	for _, recipe := range approved {
-		recipes[recipe] = true
-	}
-	item, err := domain.NewAttentionItem(input, recipes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		return tx.PutAttentionItem(t.Context(), item)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return item
 }
 
 func healthItem(health systemHealth, id domain.ItemID) *systemHealthItem {

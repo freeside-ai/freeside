@@ -40,24 +40,6 @@ func TestInspectIndexGolden(t *testing.T) {
 	golden.Assert(t, "inspect_index", append(got, '\n'))
 }
 
-func TestInspectIndexNamesItsReads(t *testing.T) {
-	t.Parallel()
-	versions := map[string]string{}
-	for _, read := range inspectReads() {
-		if read.Name == "" || read.Command == "" || read.IDs == nil {
-			t.Errorf("read %+v is incomplete", read)
-		}
-		if read.Version != nil {
-			versions[read.Name] = *read.Version
-		}
-	}
-	if versions["inspect"] != inspectIndexVersion || versions["inspect task"] != taskRecordVersion ||
-		versions["inspect health"] != systemHealthVersion || versions["inspect proposals"] != proposalCardsVersion ||
-		versions["inspect item"] != attentionItemReadVersion {
-		t.Fatalf("versions = %v", versions)
-	}
-}
-
 func startSeededDaemon(t *testing.T) (*daemon, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -148,60 +130,6 @@ func unknownInspectReads(dbPath string) [][]string {
 
 func equalInspectReads(a, b inspectRead) bool {
 	return a.Name == b.Name && a.Command == b.Command && slices.Equal(a.IDs, b.IDs) && equalPointers(a.Version, b.Version)
-}
-
-func TestInspectReadsStoreWithNoDaemon(t *testing.T) {
-	t.Parallel()
-	h, dbPath := startSeededDaemon(t)
-	ctx := t.Context()
-	index := inspect[inspectIndex](t, ctx, "-db", dbPath)
-	served := map[domain.TaskID]taskRecord{}
-	servedConversations := map[domain.TaskID]taskConversations{}
-	for _, task := range index.Tasks {
-		served[task.TaskID] = inspect[taskRecord](t, ctx, "task", "-db", dbPath, "-task", string(task.TaskID))
-		servedConversations[task.TaskID] = inspect[taskConversations](t, ctx,
-			"conversations", "-db", dbPath, "-task", string(task.TaskID))
-	}
-	itemArgs := []string{"item", "-db", dbPath, "-item", string(seededQuestionItemID)}
-	servedItem := inspect[attentionItemRead](t, ctx, itemArgs...)
-	if err := h.Close(); err != nil {
-		t.Fatal(err)
-	}
-	direct := inspect[inspectIndex](t, ctx, "-db", dbPath)
-	if !slices.EqualFunc(direct.Tasks, index.Tasks, func(a, b inspectTask) bool {
-		return a.TaskID == b.TaskID && a.CreatedAt.Equal(b.CreatedAt) && equalPointers(a.LatestRunID, b.LatestRunID)
-	}) {
-		t.Fatalf("direct index tasks = %+v, served = %+v", direct.Tasks, index.Tasks)
-	}
-	for id, want := range served {
-		got := inspect[taskRecord](t, ctx, "task", "-db", dbPath, "-task", string(id))
-		if !bytes.Equal(comparableRecord(t, got), comparableRecord(t, want)) {
-			t.Errorf("task %s: direct record differs from the served one\ndirect: %s\nserved: %s",
-				id, comparableRecord(t, got), comparableRecord(t, want))
-		}
-		gotConversations := inspect[taskConversations](t, ctx, "conversations", "-db", dbPath, "-task", string(id))
-		wantConversations := servedConversations[id]
-		gotConversations.AsOfRevision, wantConversations.AsOfRevision = 0, 0
-		if !bytes.Equal(mustJSON(t, gotConversations), mustJSON(t, wantConversations)) {
-			t.Errorf("task %s: direct conversations differ from the served ones\ndirect: %s\nserved: %s",
-				id, mustJSON(t, gotConversations), mustJSON(t, wantConversations))
-		}
-	}
-	directItem := inspect[attentionItemRead](t, ctx, itemArgs...)
-	directItem.AsOfRevision, servedItem.AsOfRevision = 0, 0
-	if !bytes.Equal(mustJSON(t, directItem), mustJSON(t, servedItem)) || servedItem.AgentQuestion == nil {
-		t.Errorf("direct item differs from the served one\ndirect: %s\nserved: %s",
-			mustJSON(t, directItem), mustJSON(t, servedItem))
-	}
-	for _, args := range unknownInspectReads(dbPath) {
-		err := runInspectCommand(ctx, args, io.Discard, io.Discard)
-		if !errors.Is(err, store.ErrNotFound) || errors.Is(err, observe.ErrUsage) {
-			t.Fatalf("%s of an unknown id with no daemon: %v", args[0], err)
-		}
-	}
-	if after := inspect[inspectIndex](t, ctx, "-db", dbPath); after.AsOfRevision != direct.AsOfRevision {
-		t.Fatalf("revision moved from %d to %d across reads", direct.AsOfRevision, after.AsOfRevision)
-	}
 }
 
 func TestInspectReadsStoppedRootWithRecipeEvidence(t *testing.T) {

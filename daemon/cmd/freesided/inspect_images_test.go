@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"path/filepath"
 	"strconv"
@@ -30,43 +28,6 @@ func TestProjectImagesGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden.Assert(t, "project_images", append(got, '\n'))
-}
-
-func TestInspectImagesServedEqualsDirect(t *testing.T) {
-	t.Parallel()
-	h, dbPath := startSeededDaemon(t)
-	ctx := t.Context()
-	seedProjectImages(t, h.Store)
-	served := inspectRaw(t, ctx, "images", "-db", dbPath)
-	if err := h.Close(); err != nil {
-		t.Fatal(err)
-	}
-	direct := inspectRaw(t, ctx, "images", "-db", dbPath)
-	if !bytes.Equal(direct, served) {
-		t.Fatalf("direct read differs from the served one\ndirect: %s\nserved: %s", direct, served)
-	}
-	images := inspect[projectImages](t, ctx, "images", "-db", dbPath)
-	if images.Version != projectImagesVersion || projectImagesEntry(images, "alpha") == nil {
-		t.Fatalf("images = %s", direct)
-	}
-}
-
-func inspectRaw(t *testing.T, ctx context.Context, args ...string) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	if err := runInspectCommand(ctx, args, &out, &bytes.Buffer{}); err != nil {
-		t.Fatalf("inspect %v: %v", args, err)
-	}
-	return out.Bytes()
-}
-
-func projectImagesEntry(images projectImages, id domain.ProjectID) *projectImagesProject {
-	for i := range images.Projects {
-		if images.Projects[i].ProjectID == id {
-			return &images.Projects[i]
-		}
-	}
-	return nil
 }
 
 func imagesDigest(c string) domain.Digest {

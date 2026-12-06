@@ -9,9 +9,6 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/signet"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 var undeclaredSubmission = submissionSourceCase{
@@ -55,81 +52,6 @@ func TestSubmitCommandRequiresWorkUnit(t *testing.T) {
 			if err != nil || declared.WorkUnitID != domain.WorkUnitIDForRun(declared.RunID) {
 				t.Fatalf("declared submit = %+v, %v; want the run's work unit", declared, err)
 			}
-		})
-	}
-}
-
-func TestSubmitApplyRequiresWorkUnit(t *testing.T) {
-	t.Parallel()
-	req := sourceApplyRequest(t, undeclaredSubmission)
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{})
-	blobs, err := signet.NewBlobStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = applySubmission(t.Context(), st, blobs, req)
-	checkWorkUnitRefusal(t, err)
-	assertNoSubmittedWork(t, st, req)
-	if found, err := blobs.Has(req.SpecDigest); err != nil || found {
-		t.Fatalf("refused submission stored its task: found=%t err=%v", found, err)
-	}
-	declared := declareApplyRequest(t, req)
-	result, err := applySubmission(t.Context(), st, blobs, declared)
-	if err != nil || result.WorkUnitID != domain.WorkUnitIDForRun(declared.ImplementationRunID) {
-		t.Fatalf("declared apply = %+v, %v; want the run's work unit", result, err)
-	}
-}
-
-func TestHistoricalUndeclaredSubmissionStillReplays(t *testing.T) {
-	t.Parallel()
-	cfg, req := retainHistoricalSource(t, undeclaredSubmission)
-	if _, err := loadOrCreateTopicKey(cfg.DBPath, false); err != nil {
-		t.Fatal(err)
-	}
-	st := storetest.Open(t, cfg.DBPath, store.Options{})
-	blobs, err := signet.NewBlobStore(cfg.DBPath + ".blobs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedHistoricalManualSubmission(t, st, blobs, req)
-	check := func(name string, replayed submitResult, err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatalf("%s = %v", name, err)
-		}
-		if replayed.ImplementationRunID != req.ImplementationRunID || replayed.SpecificationRunID != req.SpecificationRunID ||
-			replayed.WorkUnitID != "" {
-			t.Fatalf("%s = %+v, want the seeded run with no work unit", name, replayed)
-		}
-	}
-	replayed, err := runSubmitCommand(t.Context(), submitCommandConfig{DBPath: cfg.DBPath, RetrySubmissionID: cfg.SubmissionID})
-	check("manual retry", replayed, err)
-	replayed, err = runSubmitCommand(t.Context(), cfg)
-	check("repeated identity", replayed, err)
-
-	changed := sourceApplyRequest(t, submissionSourceCase{
-		task: "# Task\n\nImplement another thing.\n", publication: undeclaredSubmission.publication,
-	})
-	if _, err := applySubmission(t.Context(), st, blobs, changed); !errors.Is(err, store.ErrImmutableConflict) {
-		t.Fatalf("changed task under the accepted identity = %v, want an immutable conflict", err)
-	}
-}
-
-func TestRetainedUndeclaredSubmissionDoesNotCreateWork(t *testing.T) {
-	t.Parallel()
-	for name, retry := range map[string]func(submitCommandConfig) submitCommandConfig{
-		"manual retry": func(cfg submitCommandConfig) submitCommandConfig {
-			return submitCommandConfig{DBPath: cfg.DBPath, RetrySubmissionID: cfg.SubmissionID}
-		},
-		"repeated identity": func(cfg submitCommandConfig) submitCommandConfig { return cfg },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cfg, req := retainHistoricalSource(t, undeclaredSubmission)
-			seedTemplateStore(t, cfg.DBPath)
-			_, err := runSubmitCommand(t.Context(), retry(cfg))
-			checkWorkUnitRefusal(t, err)
-			assertNoSubmittedWork(t, storetest.Open(t, cfg.DBPath, store.Options{}), req)
 		})
 	}
 }

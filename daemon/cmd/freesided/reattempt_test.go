@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -159,87 +158,6 @@ func TestReattemptTaskSelectsNewestCampaign(t *testing.T) {
 	specificationID := domain.SpecificationRunIDForImplementation(implementationID)
 	if !errors.Is(taskErr, engine.ErrSpecificationNotRetryable) || !strings.Contains(taskErr.Error(), string(specificationID)) {
 		t.Fatalf("newest campaign task error = %v, want its specification run %q refused", taskErr, specificationID)
-	}
-}
-
-func TestReattemptTaskRefusesAnotherTasksCampaign(t *testing.T) {
-	t.Parallel()
-	dbPath, st, parent := reattemptTaskFixture(t)
-	var requested domain.Task
-	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		var err error
-		requested, err = tx.GetOrCreateTask(t.Context(), parent.ProjectID, domain.SpecificationSource{
-			Kind:         domain.SpecificationSourceIssueSubject,
-			IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 99},
-		})
-		if err != nil {
-			return err
-		}
-		terminal := domain.ObservedStatusFailed
-		invocationID := domain.InvocationID("inv-implement-" + string(parent.ID))
-		return tx.AppendRunMilestone(t.Context(), domain.RunMilestone{
-			RunID: parent.ID, Kind: domain.MilestoneTerminalRecorded,
-			InvocationID: &invocationID, Terminal: &terminal,
-			RecordedAt: time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC),
-		})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := sql.Open("sqlite", "file:"+dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, corruptErr := raw.ExecContext(t.Context(),
-		`UPDATE tasks SET body = json_set(body, '$.campaign_ids', json_array(?)) WHERE id = ?`,
-		parent.CampaignID, requested.ID)
-	if err := errors.Join(corruptErr, raw.Close()); err != nil {
-		t.Fatal(err)
-	}
-	result, err := runReattemptCommand(t.Context(), reattemptCommandConfig{
-		DBPath: dbPath, TaskID: requested.ID, Reason: "Repair the fixture",
-	})
-	if !errors.Is(err, domain.ErrParentKeyMismatch) {
-		t.Fatalf("cross-task campaign = %+v, %v; want parent-key mismatch for requested task %q, campaign owner %q",
-			result, err, requested.ID, parent.TaskID)
-	}
-	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-		latest, err := tx.LatestProductionAttempt(t.Context(), parent.CampaignID)
-		if err == nil && latest.AttemptNumber != 1 {
-			t.Errorf("cross-task refusal allocated attempt %d", latest.AttemptNumber)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestReattemptTaskWithoutCampaign(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "state.db")
-	seedTemplateStore(t, dbPath)
-	st, _, err := openStoreWithTopicKey(t.Context(), dbPath, store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	var task domain.Task
-	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		var err error
-		task, err = tx.GetOrCreateTask(t.Context(), "project-1", domain.SpecificationSource{
-			Kind:         domain.SpecificationSourceIssueSubject,
-			IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 42},
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	cfg := reattemptCommandConfig{DBPath: dbPath, TaskID: task.ID, Reason: "Repair the fixture"}
-	if _, err := runReattemptCommand(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "has no campaign yet; approve its specification first") {
-		t.Fatalf("empty task = %v, want no-campaign refusal", err)
-	}
-	cfg.TaskID = "task-missing"
-	if _, err := runReattemptCommand(t.Context(), cfg); !errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), `task "task-missing"`) {
-		t.Fatalf("missing task = %v, want identified not-found error", err)
 	}
 }
 

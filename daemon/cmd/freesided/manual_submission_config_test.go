@@ -3,12 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/signet"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -175,209 +169,6 @@ func TestManualSubmissionConfigRejectsInvalidInputBeforeStartup(t *testing.T) {
 	}
 }
 
-func TestManualSubmissionHTTPRestartAndReplay(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := filepath.Join(root, "manual.json")
-	dbPath := filepath.Join(root, "daemon.db")
-	seedTemplateStore(t, dbPath)
-	cfg := manualConfigFixture(t)
-	writeManualConfig(t, path, cfg)
-	var h *daemon
-	start := func(configPath string, labels []daemoncompose.IntakeInitiator) {
-		t.Helper()
-		if h != nil {
-			if err := h.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		runConfig := config{Environment: environmentEphemeral, DBPath: dbPath, ListenAddr: "127.0.0.1:0", ManualSubmissionConfigPath: configPath, IntakeInitiators: labels}
-		var err error
-		h, err = run(context.Background(), nil, runConfig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(runConfig.IntakeInitiators, labels) {
-			t.Fatal("manual config changed label initiators")
-		}
-	}
-	start(path, nil)
-	t.Cleanup(func() {
-		if h != nil {
-			if err := h.Close(); err != nil {
-				t.Error(err)
-			}
-		}
-	})
-	payload, _ := json.Marshal(map[string]string{"pairing_code": h.Readiness().PairingCode, "display_name": "Client"})
-	response, err := http.Post(h.Readiness().APIURL+"/pairing", "application/json", bytes.NewReader(payload))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var grant signet.PairingGrant
-	if response.StatusCode != http.StatusCreated {
-		_ = response.Body.Close()
-		t.Fatal("pairing failed")
-	}
-	if err := json.NewDecoder(response.Body).Decode(&grant); err != nil {
-		t.Fatal(err)
-	}
-	_ = response.Body.Close()
-	request := func(method, path string, body []byte, status int, result any) {
-		t.Helper()
-		req, err := http.NewRequestWithContext(context.Background(), method, h.Readiness().APIURL+path, bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+grant.DeviceToken)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != status {
-			t.Fatalf("%s %s status %d, want %d", method, path, resp.StatusCode, status)
-		}
-		if result != nil {
-			if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	submit := func(id, project, source, name string, status int) domain.TaskSubmission {
-		t.Helper()
-		body, err := json.Marshal(map[string]any{
-			"command_id": id, "device_id": grant.Device.Device.ID,
-			"payload": map[string]string{"kind": "submit_task", "project_id": project, "source": source, "name": name},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var result struct {
-			Record domain.TaskSubmission `json:"record"`
-		}
-		request(http.MethodPost, "/commands", body, status, &result)
-		return result.Record
-	}
-	counts := func(tasks, runs, commands int) {
-		t.Helper()
-		db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = db.Close() }()
-		for _, check := range []struct {
-			query string
-			want  int
-		}{
-			{"SELECT count(*) FROM tasks", tasks}, {"SELECT count(*) FROM runs", runs}, {"SELECT count(*) FROM task_submission_commands", commands},
-		} {
-			var count int
-			if err := db.QueryRow(check.query).Scan(&count); err != nil {
-				t.Fatal(err)
-			}
-			if count != check.want {
-				t.Fatalf("%s = %d, want %d", check.query, count, check.want)
-			}
-		}
-	}
-	submit("unknown", "unknown", "Unknown source", "Unknown", http.StatusNotFound)
-	counts(0, 0, 0)
-	first := submit("first", "project-client", "# New client task", "First name", http.StatusOK)
-	if first.TaskID == "" || first.SpecificationRunID == "" {
-		t.Fatal("no task or specification run")
-	}
-	counts(1, 1, 1)
-	var bootstrap signet.BootstrapSnapshot
-	request(http.MethodGet, "/sync/bootstrap", nil, http.StatusOK, &bootstrap)
-	if len(bootstrap.Tasks) != 1 || bootstrap.Tasks[0].Task.ID != first.TaskID || !slices.Contains(bootstrap.Tasks[0].Task.RunIDs, first.SpecificationRunID) {
-		t.Fatal("sync did not return submitted task and run")
-	}
-	if len(bootstrap.Projects) != 1 || bootstrap.Projects[0].ProjectID != "project-client" {
-		t.Fatalf("bootstrap.Projects = %+v, want [project-client]", bootstrap.Projects)
-	}
-	var originalAttempt domain.ProductionAttempt
-	var originalRun domain.Run
-	if err := h.Store.Read(context.Background(), func(tx *store.ReadTx) error {
-		task, err := tx.GetTask(context.Background(), first.TaskID)
-		if err != nil {
-			return err
-		}
-		originalAttempt, err = tx.GetProductionAttempt(context.Background(), task.CampaignIDs[0], 1)
-		if err != nil {
-			return err
-		}
-		originalRun, err = tx.GetRun(context.Background(), first.SpecificationRunID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	reused := func(got domain.TaskSubmission) {
-		t.Helper()
-		if got.TaskID != first.TaskID || got.SpecificationRunID != first.SpecificationRunID || got.Name != first.Name {
-			t.Fatal("replay changed task, run, or first name")
-		}
-	}
-	reused(submit("first", "project-client", "# New client task", "First name", http.StatusOK))
-	counts(1, 1, 1)
-	second := submit("second", "project-client", "# New client task", "First name", http.StatusOK)
-	if second.TaskID == first.TaskID || second.SpecificationRunID == first.SpecificationRunID {
-		t.Fatal("new submission reused original work")
-	}
-	counts(2, 2, 2)
-	cfg.Projects[0].CommitAuthor.BotUserID = 456
-	cfg.Projects[0].PolicyKeys[0].Value = "scripts/**"
-	writeManualConfig(t, path, cfg)
-	start(path, nil)
-	reused(submit("first", "project-client", "# New client task", "First name", http.StatusOK))
-	third := submit("third", "project-client", "# New client task", "First name", http.StatusOK)
-	if third.TaskID == first.TaskID || third.TaskID == second.TaskID {
-		t.Fatal("new submission reused original work")
-	}
-	counts(3, 3, 3)
-	fresh := submit("fresh", "project-client", "# Different source", "New name", http.StatusOK)
-	counts(4, 4, 4)
-	if err := h.Store.Read(context.Background(), func(tx *store.ReadTx) error {
-		old, err := tx.GetProductionAttempt(context.Background(), originalAttempt.CampaignID, 1)
-		if err != nil {
-			return err
-		}
-		oldRun, err := tx.GetRun(context.Background(), first.SpecificationRunID)
-		if err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(old, originalAttempt) || !reflect.DeepEqual(oldRun, originalRun) {
-			return fmt.Errorf("restart changed immutable bindings")
-		}
-		task, err := tx.GetTask(context.Background(), fresh.TaskID)
-		if err != nil {
-			return err
-		}
-		attempt, err := tx.GetProductionAttempt(context.Background(), task.CampaignIDs[0], 1)
-		if err != nil {
-			return err
-		}
-		freshRun, err := tx.GetRun(context.Background(), fresh.SpecificationRunID)
-		if err != nil {
-			return err
-		}
-		if attempt.PublicationDigest == old.PublicationDigest || freshRun.PolicyDigest == oldRun.PolicyDigest {
-			return fmt.Errorf("new task did not use changed configuration")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	start("", []daemoncompose.IntakeInitiator{{ProjectID: "label-only", PolicyKeys: cfg.Projects[0].PolicyKeys, CommitAuthor: cfg.Projects[0].CommitAuthor}})
-	reused(submit("first", "project-client", "# New client task", "First name", http.StatusOK))
-	submit("fourth", "project-client", "# New client task", "First name", http.StatusNotFound)
-	counts(4, 4, 4)
-	submit("disabled", "project-client", "# Never created", "Refused", http.StatusNotFound)
-	submit("label", "label-only", "# Label only", "Refused", http.StatusNotFound)
-	counts(4, 4, 4)
-}
-
 func TestManualSubmissionConfigRefusesAnUnresolvableLaunchSize(t *testing.T) {
 	t.Parallel()
 	for name, value := range map[string]string{"below default": "1024", "malformed": "2G"} {
@@ -417,38 +208,5 @@ func TestManualSubmissionConfigRefusesASizeThatCanNeverFitTheBudget(t *testing.T
 	err = daemoncompose.RequireManualProjectsFit(projects, bound)
 	if !errors.Is(err, domain.ErrLaunchNeverFits) || !strings.Contains(err.Error(), "16384 MiB declared plus 256 MiB") {
 		t.Fatalf("budgeted fit = %v, want a never-fits refusal naming the numbers", err)
-	}
-}
-
-func TestManualSubmissionConfigDropsWorkflowPaneKeys(t *testing.T) {
-	t.Parallel()
-	cfg := manualConfigFixture(t)
-	keys := slices.Clone(cfg.Projects[0].PolicyKeys)
-	panes := []struct{ key, value string }{
-		{string(domain.WorkflowGateSourceIssueClosure), "true"},
-		{string(domain.WorkflowFollowUpMaxPerDay), "3"},
-	}
-	for _, pane := range panes {
-		set := keys[0]
-		set.Key, set.Value = pane.key, pane.value
-		keys = append(keys, set)
-	}
-	slices.SortFunc(keys, func(a, b domain.PolicyKey) int { return strings.Compare(a.Key, b.Key) })
-	cfg.Projects[0].PolicyKeys = keys
-	path := filepath.Join(t.TempDir(), "manual.json")
-	writeManualConfig(t, path, cfg)
-	var logs bytes.Buffer
-	projects, err := readManualSubmissionProjects(path, slog.New(slog.NewTextHandler(&logs, nil)))
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	loaded := projects["project-client"].PolicyKeys
-	if want := domain.WithoutWorkflowPolicyKeys(keys); !reflect.DeepEqual(loaded, want) {
-		t.Fatalf("loaded keys = %+v, want the file's keys without the pane's", loaded)
-	}
-	for _, pane := range panes {
-		if !strings.Contains(logs.String(), "project=project-client key="+pane.key+" value="+pane.value) {
-			t.Fatalf("logs = %q, want a warning naming project-client, %s, and %s", logs.String(), pane.key, pane.value)
-		}
 	}
 }

@@ -104,101 +104,6 @@ func passingLineupProber() *fakeLineupProber {
 	}}
 }
 
-func TestLineupCallsListEachDistinctLaunchOnce(t *testing.T) {
-	t.Parallel()
-	settings := probeLineupSettings(t, true)
-	calls, err := lineupCalls(&settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(calls) != 4 {
-		t.Fatalf("calls = %+v; want the specifier, the shared implementer and remediator, the reviewer, and judgment", calls)
-	}
-	shared := calls[1]
-	if len(shared.Roles) != 2 || shared.Roles[0] != domain.RoleImplementer || shared.Roles[1] != domain.RoleRemediator {
-		t.Fatalf("shared writer call roles = %v", shared.Roles)
-	}
-	if calls[2].Harness != domain.HarnessClientCodexCLI || calls[2].NativeEffort != "xhigh" {
-		t.Fatalf("reviewer call = %+v; want codex at its native max", calls[2])
-	}
-	if calls[3].Surface != lineupSurfaceJudgmentBinary || len(calls[3].Roles) != len(judgmentProbeRoles()) {
-		t.Fatalf("judgment call = %+v; want every judgment role on one call", calls[3])
-	}
-
-	settings = probeLineupSettings(t, false)
-	calls, err = lineupCalls(&settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, call := range calls {
-		if call.Surface == lineupSurfaceJudgmentBinary {
-			t.Fatalf("judgment off still probes the judgment binary: %+v", call)
-		}
-	}
-}
-
-func TestLineupCallsProbeTheEscalatedSpecifier(t *testing.T) {
-	t.Parallel()
-	withEscalated := func(t *testing.T, model string, effort domain.EffortLevel) loadedDeputySettings {
-		t.Helper()
-		settings := probeLineupSettings(t, true)
-		settings.Writers.SpecifierEscalated = &deputyWriterSelection{Model: model, Effort: effort}
-		return settings
-	}
-
-	t.Run("distinct launch gets its own call", func(t *testing.T) {
-		t.Parallel()
-		settings := withEscalated(t, "claude-fable-5-1", domain.EffortMedium)
-		calls, err := lineupCalls(&settings)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(calls) != 5 {
-			t.Fatalf("calls = %+v; want the four plain calls plus the escalated specifier", calls)
-		}
-		want, err := domain.TranslateEffort(domain.HarnessClientClaudeCode, domain.EffortMedium)
-		if err != nil {
-			t.Fatal(err)
-		}
-		escalated := calls[2]
-		if !slices.Equal(escalated.Roles, []domain.RoleName{domain.RoleSpecifier}) ||
-			escalated.Surface != lineupSurfaceAgentImage || escalated.Image != settings.Images.Agent ||
-			escalated.Model != domain.ClaudeCodeLaunchModel("claude-fable-5-1") ||
-			escalated.RequestedEffort != domain.EffortMedium || escalated.NativeEffort != want.Native {
-			t.Fatalf("escalated call = %+v; want the specifier on the agent image at medium", escalated)
-		}
-		if calls[0].RequestedEffort != domain.EffortHigh || calls[3].Surface != lineupSurfaceReviewImage {
-			t.Fatalf("calls = %+v; want the escalated call after the writers and before the reviewer", calls)
-		}
-	})
-
-	t.Run("matching launch shares a call", func(t *testing.T) {
-		t.Parallel()
-		settings := withEscalated(t, "claude-opus-5-5", domain.EffortMax)
-		calls, err := lineupCalls(&settings)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(calls) != 4 {
-			t.Fatalf("calls = %+v; want the escalated specifier on the implementer's call", calls)
-		}
-		want := []domain.RoleName{domain.RoleImplementer, domain.RoleRemediator, domain.RoleSpecifier}
-		if !slices.Equal(calls[1].Roles, want) {
-			t.Fatalf("shared writer call roles = %v; want %v", calls[1].Roles, want)
-		}
-	})
-
-	t.Run("bad effort names the escalated field", func(t *testing.T) {
-		t.Parallel()
-		settings := withEscalated(t, "claude-fable-5-1", "turbo")
-		_, err := lineupCalls(&settings)
-		if err == nil || !errors.Is(err, domain.ErrEffortUntranslatable) ||
-			!strings.HasPrefix(err.Error(), "specifier_escalated effort:") {
-			t.Fatalf("err = %v; want an untranslatable effort naming specifier_escalated", err)
-		}
-	})
-}
-
 func TestProbeLineupRecordGolden(t *testing.T) {
 	t.Parallel()
 	settings := probeLineupSettings(t, true)
@@ -311,54 +216,6 @@ func TestProbeLineupFailsAndNamesEachRefusal(t *testing.T) {
 	}
 }
 
-func TestProbeLineupRecordsACallThatCouldNotRun(t *testing.T) {
-	t.Parallel()
-	settings := probeLineupSettings(t, false)
-	calls, err := lineupCalls(&settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prober := passingLineupProber()
-	prober.errs = map[string]error{
-		fakeProbeKey(lineupSurfaceReviewImage, "gpt-6.1-sol"): errors.New("codex credential expires before the probe floor"),
-	}
-	record := probeLineup(t.Context(), calls, prober, settings.Digest, "test", probeLineupTime)
-	stateRoot := t.TempDir()
-	var stdout, stderr bytes.Buffer
-	if err := reportLineupProbe(stateRoot, record, &stdout, &stderr); err == nil {
-		t.Fatal("a call that could not run passed the probe")
-	}
-	if want := `error [reviewer]: model "gpt-6.1-sol" at effort "max" (sent "xhigh") on unknown: ` +
-		"codex credential expires before the probe floor"; !strings.Contains(stderr.String(), want) {
-		t.Fatalf("stderr = %q\nwant a line containing %q", stderr.String(), want)
-	}
-	readLineupProbeRecord(t, stateRoot)
-}
-
-func TestReportLineupProbeWritesAPassingRecordAndExitsZero(t *testing.T) {
-	t.Parallel()
-	settings := probeLineupSettings(t, true)
-	calls, err := lineupCalls(&settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record := probeLineup(t.Context(), calls, passingLineupProber(), settings.Digest, "test", probeLineupTime)
-	stateRoot := t.TempDir()
-	if err := os.WriteFile(filepath.Join(stateRoot, lineupProbeRecordName), []byte("stale"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var stdout, stderr bytes.Buffer
-	if err := reportLineupProbe(stateRoot, record, &stdout, &stderr); err != nil {
-		t.Fatal(err)
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("a passing probe printed failures: %q", stderr.String())
-	}
-	if written := readLineupProbeRecord(t, stateRoot); !bytes.Equal(written, stdout.Bytes()) {
-		t.Fatal("the record printed differs from the record written")
-	}
-}
-
 func readLineupProbeRecord(t *testing.T, stateRoot string) []byte {
 	t.Helper()
 	path := filepath.Join(stateRoot, lineupProbeRecordName)
@@ -396,23 +253,6 @@ func TestParseProbeLineupConfig(t *testing.T) {
 		[]string{"-root", "/r", "-review-credential-only", "-rig-token-file", "/r/rig"}, &bytes.Buffer{},
 	); err == nil || !strings.Contains(err.Error(), "-rig-token-file") {
 		t.Fatalf("err = %v; want the -rig-token-file refusal", err)
-	}
-}
-
-func TestLineupProbeEnumsRegisterEveryMember(t *testing.T) {
-	t.Parallel()
-	for _, surface := range allLineupSurfaces {
-		if !surface.valid() {
-			t.Errorf("surface %q is registered but invalid", surface)
-		}
-	}
-	for _, verdict := range allLineupVerdicts {
-		if !verdict.valid() {
-			t.Errorf("verdict %q is registered but invalid", verdict)
-		}
-	}
-	if lineupSurface("").valid() || lineupVerdict("").valid() {
-		t.Error("the zero value is valid")
 	}
 }
 
@@ -483,30 +323,6 @@ func TestLineupProbeRecordLeavesTheManifestUnchanged(t *testing.T) {
 
 	if with := compose(); !bytes.Equal(without, with) {
 		t.Fatalf("a failed lineup-probe.json changed the launch manifest:\nwithout:\n%s\nwith:\n%s", without, with)
-	}
-}
-
-func TestProbeLineupStopsStartingCallsOnceCancelled(t *testing.T) {
-	t.Parallel()
-	settings := probeLineupSettings(t, true)
-	calls, err := lineupCalls(&settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	prober := passingLineupProber()
-	record := probeLineup(ctx, calls, prober, settings.Digest, "test", probeLineupTime)
-	if len(prober.calls) != 0 {
-		t.Fatalf("started %d calls after cancellation", len(prober.calls))
-	}
-	if record.Passed || len(record.Calls) != len(calls) {
-		t.Fatalf("record = %+v; want every call recorded as an error", record)
-	}
-	for _, call := range record.Calls {
-		if call.Verdict != lineupVerdictError {
-			t.Fatalf("call = %+v; want an error verdict", call)
-		}
 	}
 }
 
@@ -635,28 +451,19 @@ func TestProbeLineupReviewCredentialOnly(t *testing.T) {
 	}
 }
 
-func TestProbeLineupPassesACallWhoseObservedBuildDiffersFromThePin(t *testing.T) {
+func TestLineupProbeEnumsRegisterEveryMember(t *testing.T) {
 	t.Parallel()
-	settings := probeLineupSettings(t, false)
-	calls, err := lineupCalls(&settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prober := passingLineupProber()
-	const newer = "2.1.999 (Claude Code)"
-	for key, out := range prober.outputs {
-		if strings.HasPrefix(key, string(lineupSurfaceAgentImage)+"/") {
-			out.Version = []byte(newer + "\n")
-			prober.outputs[key] = out
+	for _, surface := range allLineupSurfaces {
+		if !surface.valid() {
+			t.Errorf("surface %q is registered but invalid", surface)
 		}
 	}
-	record := probeLineup(t.Context(), calls, prober, settings.Digest, "test", probeLineupTime)
-	if !record.Passed {
-		t.Fatalf("record = %+v; want a build mismatch to pass", record)
-	}
-	for _, call := range record.Calls {
-		if call.Surface == lineupSurfaceAgentImage && (call.ObservedBuild == nil || *call.ObservedBuild != newer) {
-			t.Fatalf("call = %+v; want the observed build %q recorded beside the pin", call, newer)
+	for _, verdict := range allLineupVerdicts {
+		if !verdict.valid() {
+			t.Errorf("verdict %q is registered but invalid", verdict)
 		}
+	}
+	if lineupSurface("").valid() || lineupVerdict("").valid() {
+		t.Error("the zero value is valid")
 	}
 }

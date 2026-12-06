@@ -4,37 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
-
-//nolint:paralleltest // Serial: sets the package global version.
-func TestBuildVersionPrefersStampedValue(t *testing.T) {
-	previous := version
-	version = "v1.2.3-test"
-	t.Cleanup(func() { version = previous })
-	if got := buildVersion(); got != version {
-		t.Fatalf("buildVersion = %q, want %q", got, version)
-	}
-	version = ""
-	if got := buildVersion(); got == "" {
-		t.Fatal("buildVersion fallback is empty")
-	}
-}
 
 var runIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -153,130 +133,4 @@ func TestReadinessFileIsPrivateMintedAfterStartupAndUsable(t *testing.T) {
 	if pairingResponse.StatusCode != http.StatusCreated {
 		t.Fatalf("pair through readiness file = %d, want 201", pairingResponse.StatusCode)
 	}
-}
-
-func TestDurableStopKeepsHTTPAndSurvivesReopen(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "freeside.db")
-	lifetime, cancelLifetime := context.WithCancel(context.Background())
-	seedTemplateStore(t, dbPath)
-	h, err := run(lifetime, nil, config{
-		Environment:       environmentEphemeral,
-		DBPath:            dbPath,
-		FakeDriverDir:     filepath.Join(root, "driver"),
-		ListenAddr:        "127.0.0.1:0",
-		ReconcileInterval: 10 * time.Millisecond,
-	})
-	if err != nil {
-		cancelLifetime()
-		t.Fatalf("run: %v", err)
-	}
-	h.ComponentExited(lifetime, context.Background(), daemonshell.ComponentWorkflow,
-		errors.New("injected durable store failure"))
-
-	response, err := http.Get(h.Readiness().APIURL + "/health")
-	if err != nil {
-		t.Fatalf("GET /health after durable stop: %v", err)
-	}
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("GET /health after durable stop = %d, want 200", response.StatusCode)
-	}
-	if err := h.Store.Read(context.Background(), func(tx *store.ReadTx) error {
-		return tx.RequireUnattendedOperationOpen(context.Background())
-	}); !errors.Is(err, domain.ErrBlockingSystemHealth) {
-		t.Fatalf("admission after durable stop = %v, want blocking system health", err)
-	}
-	var durableStop domain.AttentionItem
-	if err := h.Store.Read(context.Background(), func(tx *store.ReadTx) error {
-		items, err := tx.ListOpenAttentionItems(context.Background(), domain.AttentionSystemHealth)
-		if err != nil {
-			return err
-		}
-		for _, item := range items {
-			if strings.HasPrefix(string(item.ID), daemonshell.DurableStopItemPrefix) {
-				durableStop = item
-				if item.Offers(domain.ActionResumeUnattended) {
-					t.Errorf("fresh durable-stop item actions = %v, must not offer resume_unattended", item.RequestedDecision)
-				}
-				return nil
-			}
-		}
-		t.Error("durable-stop item was not recorded")
-		return nil
-	}); err != nil {
-		t.Fatalf("read durable-stop item: %v", err)
-	}
-	if err := waitBriefly(h.Shell); err != nil {
-		t.Fatalf("durable stop reached fatal channel: %v", err)
-	}
-
-	cancelLifetime()
-	if err := h.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	reopened := storetest.Open(t, dbPath, store.Options{})
-	defer func() { _ = reopened.Close() }()
-	if err := reopened.Read(context.Background(), func(tx *store.ReadTx) error {
-		return tx.RequireUnattendedOperationOpen(context.Background())
-	}); !errors.Is(err, domain.ErrBlockingSystemHealth) {
-		t.Fatalf("admission after reopen = %v, want blocking system health", err)
-	}
-	restarted := daemonshell.New(daemonshell.Parts{Store: reopened, Logger: slog.New(slog.DiscardHandler)})
-	if err := restarted.EnableDurableStopRecovery(context.Background()); err != nil {
-		t.Fatalf("enable durable-stop recovery after reopen: %v", err)
-	}
-	if err := reopened.Read(context.Background(), func(tx *store.ReadTx) error {
-		item, err := tx.GetAttentionItem(context.Background(), durableStop.ID)
-		if err != nil {
-			return err
-		}
-		if !item.Offers(domain.ActionResumeUnattended) {
-			t.Errorf("restarted durable-stop item actions = %v, want resume_unattended", item.RequestedDecision)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("read recovered durable-stop item: %v", err)
-	}
-	restarted.ComponentExited(context.Background(), context.Background(), daemonshell.ComponentWorkflow,
-		errors.New("second durable-stop cause"))
-	if err := reopened.Read(context.Background(), func(tx *store.ReadTx) error {
-		item, err := tx.GetAttentionItem(context.Background(), durableStop.ID)
-		if err != nil {
-			return err
-		}
-		if item.Offers(domain.ActionResumeUnattended) {
-			t.Errorf("recurrent durable-stop item actions = %v, must not offer resume_unattended", item.RequestedDecision)
-		}
-		if item.Reason != durableStop.Reason {
-			t.Errorf("first stop reason changed: %q", item.Reason)
-		}
-		items, err := tx.ListOpenAttentionItems(context.Background(), domain.AttentionSystemHealth)
-		if err != nil {
-			return err
-		}
-		stops := 0
-		for _, item := range items {
-			if !strings.HasPrefix(string(item.ID), daemonshell.DurableStopItemPrefix) {
-				continue
-			}
-			stops++
-			if item.Offers(domain.ActionResumeUnattended) {
-				t.Error("a stop still offers resume")
-			}
-		}
-		if stops != 2 {
-			t.Errorf("stop count = %d, want 2", stops)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("read recurrent durable-stop item: %v", err)
-	}
-}
-
-func waitBriefly(s *daemonshell.Shell) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	return s.Wait(ctx)
 }

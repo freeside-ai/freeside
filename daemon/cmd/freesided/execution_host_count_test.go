@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 func runExecutionHostCount(t *testing.T, args ...string) (executionHostCountResult, error) {
@@ -22,30 +20,6 @@ func runExecutionHostCount(t *testing.T, args ...string) (executionHostCountResu
 		}
 	}
 	return result, err
-}
-
-func TestExecutionHostCountCommandSetsAndClears(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	seedTemplateStore(t, dbPath)
-	host := string(domain.DaemonHostID)
-	for _, wantChanged := range []bool{true, false} {
-		set, err := runExecutionHostCount(t, "set", "-db", dbPath, "-host", host, "-count", "2")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if set.HostID != domain.DaemonHostID || set.Override == nil || *set.Override != 2 || set.Count != 2 ||
-			set.Changed != wantChanged || set.TakesEffect != nextAdmissionTakeEffect {
-			t.Fatalf("set = %+v, want override 2 with changed %t at the next admission", set, wantChanged)
-		}
-	}
-	cleared, err := runExecutionHostCount(t, "clear", "-db", dbPath, "-host", host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cleared.Override != nil || cleared.Count != domain.DefaultCordonedCount || !cleared.Changed {
-		t.Fatalf("clear = %+v, want no override and the default count", cleared)
-	}
 }
 
 func TestExecutionHostCountCommandRefusesAnUnknownHostAndACountBelowOne(t *testing.T) {

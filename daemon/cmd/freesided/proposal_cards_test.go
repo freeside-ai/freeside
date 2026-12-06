@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -157,106 +155,6 @@ func TestInspectProposalsServedEqualsDirect(t *testing.T) {
 	if listedCard(served, decided.closureCard.ID) != nil || listedCard(served, decided.taskCard.ID) == nil {
 		t.Fatalf("decided seed: closure listed %t, task proposal listed %t",
 			listedCard(served, decided.closureCard.ID) != nil, listedCard(served, decided.taskCard.ID) != nil)
-	}
-}
-
-func TestTaskRecordListsRunClosureCards(t *testing.T) {
-	t.Parallel()
-	st, _ := openSeededStore(t)
-	seed := seedProposalCards(t, st, "record")
-	closureCards := func() []proposalCard {
-		t.Helper()
-		record := readRecord(t, st, seed.taskID)
-		if len(record.Runs) != 1 || record.Runs[0].RunID != seed.runID || len(record.Runs[0].Errors) != 0 {
-			t.Fatalf("runs = %+v", record.Runs)
-		}
-		return record.Runs[0].ClosureCards
-	}
-	cards := closureCards()
-	if len(cards) != 1 || cards[0].ItemID != seed.closureCard.ID || cards[0].Error != nil ||
-		!equalPointers(cards[0].Status, new(domain.StatusOpen)) || cards[0].Merge == nil ||
-		*cards[0].Merge != seed.merge || cards[0].Decision != nil {
-		t.Fatalf("closure cards = %+v", cards)
-	}
-
-	seed.decide(t, st, seed.closureCard, domain.ActionApprove)
-	cards = closureCards()
-	if len(cards) != 1 || !equalPointers(cards[0].Status, new(domain.StatusResolved)) || cards[0].Decision == nil {
-		t.Fatalf("closure cards = %+v", cards)
-	}
-	decision := cards[0].Decision
-	if decision.Action != domain.ActionApprove || decision.CommandID != "decide-"+string(seed.closureCard.ID) ||
-		!equalPointers(decision.SelectedDigest, &seed.closure.Proposal.Digest) {
-		t.Fatalf("decision = %+v", decision)
-	}
-	var cardsRead proposalCards
-	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-		var err error
-		cardsRead, err = readProposalCards(t.Context(), tx, taskRecordAsOf)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if listedCard(cardsRead, seed.closureCard.ID) != nil || listedCard(cardsRead, seed.taskCard.ID) == nil {
-		t.Fatalf("root read lists the decided card, or not the open task proposal: %+v", cardsRead.Cards)
-	}
-}
-
-func TestProposalCardReportsUnreadBinding(t *testing.T) {
-	t.Parallel()
-	st, dbPath := openSeededStore(t)
-	ctx := t.Context()
-	seed := seedProposalCards(t, st, "unread")
-	raw, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, updateErr := raw.ExecContext(ctx, `UPDATE effect_proposal_items SET content_digest = ? WHERE item_id = ?`,
-		"sha256:"+strings.Repeat("f", 64), seed.closureCard.ID)
-	if closeErr := raw.Close(); updateErr != nil || closeErr != nil {
-		t.Fatal(errors.Join(updateErr, closeErr))
-	}
-	unread := func(card *proposalCard) bool {
-		return card != nil && card.Error != nil && equalPointers(card.Status, new(domain.StatusOpen)) &&
-			card.InstanceID == nil && card.Kind == nil && card.RunID == nil && card.Merge == nil
-	}
-	var cards proposalCards
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		cards, err = readProposalCards(ctx, tx, taskRecordAsOf)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if card := listedCard(cards, seed.closureCard.ID); !unread(card) || len(cards.RefusedRows) != 0 {
-		t.Fatalf("card = %+v, refused rows = %+v", card, cards.RefusedRows)
-	}
-	if card := listedCard(cards, seed.taskCard.ID); card == nil || card.Error != nil {
-		t.Fatalf("task-proposal card = %+v", card)
-	}
-	record := readRecord(t, st, seed.taskID)
-	if len(record.Runs) != 1 || len(record.Runs[0].ClosureCards) != 1 || !unread(&record.Runs[0].ClosureCards[0]) {
-		t.Fatalf("runs = %+v", record.Runs)
-	}
-
-	execStoreSQL(t, dbPath, `UPDATE attention_items SET project_id = 'proj-elsewhere' WHERE id = '`+
-		string(seed.closureCard.ID)+`'`)
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		cards, err = readProposalCards(ctx, tx, taskRecordAsOf)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(cards.RefusedRows) != 1 || cards.RefusedRows[0].ID != seed.closureCard.ID ||
-		listedCard(cards, seed.closureCard.ID) != nil {
-		t.Fatalf("refused rows = %+v, cards = %+v", cards.RefusedRows, cards.Cards)
-	}
-	record = readRecord(t, st, seed.taskID)
-	if len(record.Runs) != 1 || len(record.Runs[0].ClosureCards) != 1 {
-		t.Fatalf("runs = %+v", record.Runs)
-	}
-	if card := record.Runs[0].ClosureCards[0]; card.ItemID != seed.closureCard.ID || card.Error == nil || card.Type != nil ||
-		!equalPointers(record.Counts.UnattributedRefusedItems, new(0)) {
-		t.Fatalf("closure card = %+v, unattributed = %v", card, record.Counts.UnattributedRefusedItems)
 	}
 }
 

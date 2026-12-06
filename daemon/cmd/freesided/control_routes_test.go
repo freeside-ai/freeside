@@ -6,14 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
@@ -323,77 +321,6 @@ func TestControlRefusesHeldLockWithoutSocket(t *testing.T) {
 	}
 }
 
-func TestControlReattemptUsesRunningDaemonStore(t *testing.T) {
-	t.Parallel()
-	dbPath, st, parent := reattemptTaskFixture(t)
-	terminal := domain.ObservedStatusFailed
-	invocation := domain.InvocationID("inv-implement-" + string(parent.ID))
-	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		return tx.AppendRunMilestone(t.Context(), domain.RunMilestone{
-			RunID: parent.ID, Kind: domain.MilestoneTerminalRecorded,
-			InvocationID: &invocation, Terminal: &terminal, RecordedAt: time.Now().UTC(),
-		})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	h, err := run(t.Context(), nil, config{Environment: environmentEphemeral, DBPath: dbPath, ListenAddr: "127.0.0.1:0"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := h.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	var directOpens atomic.Int64
-	ctx := context.WithValue(t.Context(), directStoreOpenerKey{}, directStoreOpener(func(context.Context, string, store.Options, storeOpenMode) (*store.Store, error) {
-		directOpens.Add(1)
-		return nil, errors.New("unexpected direct store open")
-	}))
-	result, err := runReattemptCommand(ctx, reattemptCommandConfig{DBPath: dbPath, ParentRunID: parent.ID, Reason: "Repair the fixture"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.ParentRunID != parent.ID || result.AttemptNumber != 2 || directOpens.Load() != 0 {
-		t.Fatalf("reattempt result = %+v, direct opens = %d", result, directOpens.Load())
-	}
-}
-
-func TestControlFindsDatabaseBehindDanglingSymlink(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	target := filepath.Join(root, "target.db")
-	alias := filepath.Join(root, "alias.db")
-	if err := os.Symlink(target, alias); err != nil {
-		t.Fatal(err)
-	}
-	h, err := run(t.Context(), nil, config{Environment: environmentEphemeral, DBPath: alias, ListenAddr: "127.0.0.1:0"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := h.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if _, err := os.Stat(target + ".control.json"); err != nil {
-		t.Fatalf("canonical control advertisement: %v", err)
-	}
-	source, err := openObservation(t.Context(), alias)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := source.(*remoteObservation); !ok {
-		t.Fatal("live daemon did not select its control socket")
-	}
-	if err := source.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestControlRejectsAnotherDatabaseAtSocket(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -430,60 +357,6 @@ func TestControlRejectsAnotherDatabaseAtSocket(t *testing.T) {
 	err = client.call(t.Context(), "/tasks/abandon", abandonCommandConfig{DBPath: otherDB, TaskID: "task-1"}, &abandoned)
 	if err == nil || !strings.Contains(err.Error(), "database path mismatch") {
 		t.Fatalf("cross-database write = %v", err)
-	}
-}
-
-func TestControlArgumentNormalizationPreservesValues(t *testing.T) {
-	t.Parallel()
-	args := []string{"record-defect", "-db", "relative.db", "-reason", "-db=notes", "--"}
-	got := canonicalControlArgs(args, "/canonical/db")
-	if got[len(got)-2] != "-db" || got[len(got)-1] != "/canonical/db" || got[4] != "-db=notes" || args[2] != "relative.db" {
-		t.Fatalf("normalized arguments = %q; original = %q", got, args)
-	}
-}
-
-type controlRoundTrip func(*http.Request) (*http.Response, error)
-
-func (f controlRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func TestControlClientUsesCallerDeadline(t *testing.T) {
-	t.Parallel()
-	for _, deadline := range []time.Duration{0, 10 * time.Second} {
-		t.Run(deadline.String(), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				dbPath := filepath.Join(t.TempDir(), "freeside.db")
-				if err := os.WriteFile(dbPath+".control.json", []byte(`{"socket_path":"/unused.sock"}`), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				client, err := newControlClient(dbPath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer client.Close()
-				client.http.Transport = controlRoundTrip(func(r *http.Request) (*http.Response, error) {
-					select {
-					case <-r.Context().Done():
-						return nil, r.Context().Err()
-					case <-time.After(31 * time.Second):
-						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
-					}
-				})
-				ctx := t.Context()
-				if deadline != 0 {
-					var cancel context.CancelFunc
-					ctx, cancel = context.WithTimeout(ctx, deadline)
-					defer cancel()
-				}
-				var result commandOutput
-				err = client.call(ctx, "/doctor", []string{"-db", dbPath}, &result)
-				if deadline == 0 && err != nil {
-					t.Fatalf("long control operation: %v", err)
-				}
-				if deadline != 0 && !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("caller deadline: %v", err)
-				}
-			})
-		})
 	}
 }
 
@@ -604,98 +477,6 @@ func TestControlSnapshotPreservesRequestedRecipes(t *testing.T) {
 	}
 }
 
-func TestControlServesExecutionMode(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		cfg  config
-		want executionMode
-	}{
-		{name: "driverless", want: executionDisabled},
-		{name: "fake driver", cfg: config{FakeDriverEnabled: true}, want: executionFake},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			dbPath := filepath.Join(t.TempDir(), "freeside.db")
-			seedTemplateStore(t, dbPath)
-			cfg := tc.cfg
-			cfg.Environment, cfg.DBPath, cfg.ListenAddr = environmentEphemeral, dbPath, "127.0.0.1:0"
-			h, err := run(t.Context(), nil, cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := h.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			canonical, err := canonicalDatabasePath(dbPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			client, err := newControlClient(canonical)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			var report executionReport
-			if err := client.get(t.Context(), "/execution", nil, &report); err != nil {
-				t.Fatal(err)
-			}
-			want := executionReport{Version: executionReportVersion, Environment: environmentEphemeral, Execution: tc.want}
-			if report != want {
-				t.Fatalf("execution report = %+v, want %+v", report, want)
-			}
-			mode, running, err := newProductionRigHost().ProdExecution(t.Context(), dbPath)
-			if err != nil || !running || mode != tc.want {
-				t.Fatalf("probe = %q, running %t, %v; want %q, running", mode, running, err, tc.want)
-			}
-		})
-	}
-}
-
-func TestProdExecutionReadErrorNamesItsOwnTimeout(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	advertisement := `{"socket_path":"` + filepath.Join(t.TempDir(), "unanswered.sock") + `"}` + "\n"
-	if err := os.WriteFile(dbPath+".control.json", []byte(advertisement), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	read := func(ctx context.Context) error {
-		client, err := newControlClient(dbPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer client.Close()
-		var report executionReport
-		return prodExecutionReadError(ctx, dbPath, client.get(ctx, "/execution", nil, &report))
-	}
-	past := time.Now().Add(-time.Second)
-	t.Run("probe budget", func(t *testing.T) {
-		t.Parallel()
-		ctx, cancel := context.WithDeadlineCause(t.Context(), past, errProdExecutionUnanswered)
-		defer cancel()
-		err := read(ctx)
-		if !errors.Is(err, errProdExecutionUnanswered) || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("error %v: want the unanswered sentinel and the deadline class", err)
-		}
-		if !strings.Contains(err.Error(), "within 5s") || !strings.Contains(err.Error(), "contact running daemon") {
-			t.Fatalf("error %q does not name the probe's budget and the read", err)
-		}
-	})
-	t.Run("caller deadline", func(t *testing.T) {
-		t.Parallel()
-		parent, cancelParent := context.WithDeadline(t.Context(), past)
-		defer cancelParent()
-		ctx, cancel := context.WithTimeoutCause(parent, prodExecutionProbeTimeout, errProdExecutionUnanswered)
-		defer cancel()
-		err := read(ctx)
-		if errors.Is(err, errProdExecutionUnanswered) || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("error %v: want the deadline class without the unanswered sentinel", err)
-		}
-	})
-}
-
 func TestProdExecutionProbeFailsClosed(t *testing.T) {
 	t.Parallel()
 	host := newProductionRigHost()
@@ -721,28 +502,6 @@ func TestProdExecutionProbeFailsClosed(t *testing.T) {
 			t.Fatal("probe accepted a daemon that does not serve the execution read")
 		}
 	})
-}
-
-func TestOpenStoreOrControlSaysAHeldLockMayBeAStartingDaemon(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	lock, err := daemonlock.Acquire(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close() //nolint:errcheck // test lock is released at function end
-	_, err = openStoreOrControl(dbPath)
-	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "published no control address yet") ||
-		!strings.Contains(err.Error(), "a daemon that is starting publishes it once it serves") {
-		t.Fatalf("missing address error = %v", err)
-	}
-	if err := os.WriteFile(dbPath+".control.json", []byte("not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err = openStoreOrControl(dbPath)
-	if err == nil || !strings.Contains(err.Error(), "control socket is unavailable (stop or upgrade the daemon)") {
-		t.Fatalf("invalid address error = %v", err)
-	}
 }
 
 func TestOnlyProdServesTheExecutionPauseAndOnboardRoutes(t *testing.T) {

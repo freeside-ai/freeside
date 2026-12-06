@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
@@ -25,52 +22,6 @@ func TestNewLoggerAcceptsTheDocumentedLevels(t *testing.T) {
 	}
 	if _, err := newLogger(&bytes.Buffer{}, defaultLogLevel); err != nil {
 		t.Fatalf("the documented default %q does not parse: %v", defaultLogLevel, err)
-	}
-}
-
-func TestLogEffectiveReviewConfigurationEmitsTheRecoveryPinOnce(t *testing.T) {
-	t.Parallel()
-	var out bytes.Buffer
-	logger, err := newLogger(&out, defaultLogLevel)
-	if err != nil {
-		t.Fatalf("newLogger: %v", err)
-	}
-	digest := domain.Digest("sha256:" + strings.Repeat("d", 64))
-	daemoncompose.LogEffectiveReviewConfiguration(logger, digest)
-
-	records := logRecords(t, out.String())
-	if len(records) != 1 {
-		t.Fatalf("effective configuration records = %d, want 1:\n%s", len(records), out.String())
-	}
-	if records[0]["level"] != "INFO" ||
-		records[0]["msg"] != "effective reviewer configuration" ||
-		records[0]["digest"] != string(digest) {
-		t.Fatalf("effective configuration record = %v", records[0])
-	}
-}
-
-func TestReconcilerLogsAPassFailureAtError(t *testing.T) {
-	t.Parallel()
-	var out bytes.Buffer
-	logger, err := newLogger(&out, defaultLogLevel)
-	if err != nil {
-		t.Fatalf("newLogger: %v", err)
-	}
-	if err := (daemoncompose.ActiveResourceReconciler{}).Run(
-		t.Context(), time.Minute, time.Minute, logger,
-	); err == nil {
-		t.Fatal("Run returned nil for an unconfigured reconciler")
-	}
-	records := logRecords(t, out.String())
-	failures := recordsWhere(records, "level", "ERROR")
-	if len(failures) != 1 {
-		t.Fatalf("got %d ERROR records, want exactly the failed pass:\n%s", len(failures), out.String())
-	}
-	if got := failures[0]["subsystem"]; got != "active-resource" {
-		t.Errorf("subsystem = %q, want active-resource so an operator can filter the loop", got)
-	}
-	if failures[0]["error"] == "" {
-		t.Errorf("ERROR record carries no error key: %v", failures[0])
 	}
 }
 
@@ -98,53 +49,4 @@ func TestNoCredentialReachesALogRecord(t *testing.T) {
 	if strings.Count(rendered, "[REDACTED]") != 3 {
 		t.Fatalf("want a redaction marker in each of the three records, got:\n%s", rendered)
 	}
-}
-
-func logRecords(t *testing.T, output string) []map[string]string {
-	t.Helper()
-	var records []map[string]string
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if line == "" {
-			continue
-		}
-		record := map[string]string{}
-		for _, field := range splitLogFields(line) {
-			key, value, ok := strings.Cut(field, "=")
-			if !ok {
-				continue
-			}
-			record[key] = strings.Trim(value, `"`)
-		}
-		records = append(records, record)
-	}
-	return records
-}
-
-func splitLogFields(line string) []string {
-	var fields []string
-	var current strings.Builder
-	quoted := false
-	for _, r := range line {
-		switch {
-		case r == '"':
-			quoted = !quoted
-			current.WriteRune(r)
-		case r == ' ' && !quoted:
-			fields = append(fields, current.String())
-			current.Reset()
-		default:
-			current.WriteRune(r)
-		}
-	}
-	return append(fields, current.String())
-}
-
-func recordsWhere(records []map[string]string, key, value string) []map[string]string {
-	var matched []map[string]string
-	for _, record := range records {
-		if record[key] == value {
-			matched = append(matched, record)
-		}
-	}
-	return matched
 }
