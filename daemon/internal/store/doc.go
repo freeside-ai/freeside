@@ -83,9 +83,6 @@
 // A Codex review's opaque record is vocabulary-free: ward owns and validates
 // its JSON body, and the store owns the immutable bytes and transitions.
 //
-// Before migration 0118 (command receipts) or 0151 (operator messages) the
-// table doesn't exist, so the command_id uniqueness check skips it.
-//
 // decodeComprehensionRows lives in comprehension.go because the
 // advisory-segregation guard lets only that file name the observation-only
 // comprehension reader.

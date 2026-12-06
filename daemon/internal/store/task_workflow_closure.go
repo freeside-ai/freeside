@@ -196,9 +196,6 @@ func (tx *WriteTx) CloseTaskWorkflow(ctx context.Context, taskID domain.TaskID, 
 }
 
 func (tx *ReadTx) RequireRunWorkflowOpen(ctx context.Context, runID domain.RunID) error {
-	if exists, err := tx.tableExists(ctx, "task_workflow_closures"); err != nil || !exists {
-		return err
-	}
 	closures, err := tx.ListTaskWorkflowClosures(ctx)
 	if err != nil || len(closures) == 0 {
 		return err
@@ -332,9 +329,6 @@ func (tx *ReadTx) AttentionItemWorkflowEpisode(ctx context.Context, item domain.
 }
 
 func (tx *ReadTx) RequireItemWorkflowOpen(ctx context.Context, item domain.AttentionItem) error {
-	if exists, err := tx.tableExists(ctx, "task_workflow_closures"); err != nil || !exists {
-		return err
-	}
 	closures, err := tx.ListTaskWorkflowClosures(ctx)
 	if err != nil || len(closures) == 0 {
 		return err
@@ -354,9 +348,6 @@ func (tx *ReadTx) RequireItemWorkflowOpen(ctx context.Context, item domain.Atten
 func (tx *WriteTx) captureClosedWorkflowMembership(ctx context.Context) error {
 	if tx.workflowMembershipCaptured {
 		return nil
-	}
-	if exists, err := tx.tableExists(ctx, "task_workflow_closures"); err != nil || !exists {
-		return err
 	}
 	var err error
 	tx.workflowClosures, err = tx.ListTaskWorkflowClosures(ctx)

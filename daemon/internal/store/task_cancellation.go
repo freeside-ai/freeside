@@ -238,9 +238,6 @@ func (tx *ReadTx) currentTaskCancellation(ctx context.Context, taskID domain.Tas
 		if errors.Is(notFoundOr(err), ErrNotFound) {
 			return nil, nil
 		}
-		if exists, checkErr := tx.tableExists(ctx, "task_cancellations"); checkErr == nil && !exists {
-			return nil, nil
-		}
 		return nil, err
 	}
 	c, err := tx.GetTaskCancellation(ctx, id)
@@ -311,11 +308,6 @@ func (tx *WriteTx) AcknowledgeTaskCancellation(ctx context.Context, ack domain.T
 }
 
 func (tx *WriteTx) rejectStopCommandID(ctx context.Context, id string) error {
-	if exists, err := tx.tableExists(ctx, "task_stop_commands"); err != nil {
-		return err
-	} else if !exists {
-		return nil
-	}
 	if body, err := tx.existingBody(ctx, `SELECT body FROM task_stop_commands WHERE command_id = ?`, id); err != nil {
 		return err
 	} else if body != nil {
