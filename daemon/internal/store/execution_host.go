@@ -12,21 +12,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Execution hosts (migration 0150) are the machines that run this daemon's
-// cordoned launches (plan §5.7, issue #2162). The record is ordinary state:
-// every write builds the host it leaves and runs domain.ExecutionHost.Validate
-// before it touches a row, and every read decodes through Validate, so a bad
-// row fails the read. A client reads the hosts (GET /execution-hosts), so the
-// writes live on WriteTx and move the server revision. Every Write moves it,
-// so a caller that observes a condition should open a Write only when the
-// state it read differs from what it observed; the changed result of each
-// set or clear only reports what the Write did.
-
 const selectExecutionHostSQL = `
 SELECT id, name, run_account_name, run_account_daemon_owner, reach_address, reach_host_key, cordoned_count_override
 FROM execution_hosts`
 
-// ExecutionHost returns the host with the given id, or ErrNotFound.
 func (tx *ReadTx) ExecutionHost(ctx context.Context, id domain.ExecutionHostID) (domain.ExecutionHost, error) {
 	host, err := tx.scanExecutionHost(ctx, tx.tx.QueryRowContext(ctx, selectExecutionHostSQL+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -38,7 +27,6 @@ func (tx *ReadTx) ExecutionHost(ctx context.Context, id domain.ExecutionHostID) 
 	return host, nil
 }
 
-// ListExecutionHosts returns every host, ordered by id.
 func (tx *ReadTx) ListExecutionHosts(ctx context.Context) ([]domain.ExecutionHost, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT id FROM execution_hosts ORDER BY id`)
 	if err != nil {
@@ -100,9 +88,6 @@ func (tx *ReadTx) scanExecutionHost(ctx context.Context, row *sql.Row) (domain.E
 	return host, nil
 }
 
-// executionHostConditions returns the host's condition rows in
-// AllExecutionHostConditions order. An unknown condition sorts first, and
-// Validate refuses it.
 func (tx *ReadTx) executionHostConditions(
 	ctx context.Context, id domain.ExecutionHostID,
 ) ([]domain.HostObservedCondition, error) {
@@ -142,9 +127,6 @@ func sortExecutionHostConditions(conditions []domain.HostObservedCondition) {
 	})
 }
 
-// AddExecutionHost stores a new host with any conditions it carries. It
-// refuses a host Validate refuses, and a host whose id or name is taken
-// (domain.ErrExecutionHostExists).
 func (tx *WriteTx) AddExecutionHost(ctx context.Context, host domain.ExecutionHost) error {
 	if err := host.Validate(); err != nil {
 		return fmt.Errorf("add execution host: %w", err)
@@ -177,18 +159,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	return nil
 }
 
-// ErrExecutionHostHoldsLaunch refuses removing a host that holds a launch:
-// one admitted onto it, queued or dispatched, and with no recorded export
-// or outcome.
-// Its run may still be alive on the host, and only that host's launcher can
-// recover it.
 var ErrExecutionHostHoldsLaunch = errors.New("execution host holds a launch")
 
-// RemoveExecutionHost deletes the host and its conditions. It refuses the
-// daemon's host (domain.ErrDaemonHostRemoval), a host that holds a launch
-// (ErrExecutionHostHoldsLaunch), and a host that doesn't exist
-// (ErrNotFound). The host's conformance records stay as history; a host
-// named again gets a fresh id, so it never reads them as its own.
 func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionHostID) error {
 	if id == domain.DaemonHostID {
 		return fmt.Errorf("remove execution host %q: %w", id, domain.ErrDaemonHostRemoval)
@@ -226,11 +198,6 @@ func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionH
 	return nil
 }
 
-// hostLaunchCandidatesSQL finds the admissions whose host column names the
-// host and whose dispatch is queued or under way. A pending one counts: a
-// running daemon still holds the host's gate and would dispatch it there.
-// A quarantined one never dispatches. The column only finds candidates;
-// the stored body decides.
 const hostLaunchCandidatesSQL = `
 SELECT admission.invocation_id
 FROM execution_admissions AS admission
@@ -239,9 +206,6 @@ JOIN outbox AS dispatch
 WHERE admission.execution_host_id = ?
   AND dispatch.status IN ('pending', 'dispatching', 'dispatched')`
 
-// ExecutionHostLaunches returns the admission record of each launch the host
-// holds, ordered by invocation id: an admission whose stored body names the
-// host, queued or dispatched, with no export or outcome recorded.
 func (tx *ReadTx) ExecutionHostLaunches(
 	ctx context.Context, id domain.ExecutionHostID,
 ) ([]domain.ExecutionAdmission, error) {
@@ -272,10 +236,6 @@ func (tx *ReadTx) ExecutionHostLaunches(
 	return held, nil
 }
 
-// SetExecutionHostCondition records that the host is in the condition since
-// the given time and reports whether that changed anything. A host already in
-// the condition keeps its earlier since. It refuses a host that doesn't exist
-// (ErrNotFound) and a condition or time the record refuses.
 func (tx *WriteTx) SetExecutionHostCondition(
 	ctx context.Context, id domain.ExecutionHostID, condition domain.ExecutionHostCondition, since time.Time,
 ) (bool, error) {
@@ -298,9 +258,6 @@ func (tx *WriteTx) SetExecutionHostCondition(
 	return true, nil
 }
 
-// ClearExecutionHostCondition records that the host is no longer in the
-// condition and reports whether it was. It refuses a host that doesn't exist
-// (ErrNotFound) and an unknown condition.
 func (tx *WriteTx) ClearExecutionHostCondition(
 	ctx context.Context, id domain.ExecutionHostID, condition domain.ExecutionHostCondition,
 ) (bool, error) {
@@ -322,10 +279,6 @@ func (tx *WriteTx) ClearExecutionHostCondition(
 	return removed > 0, nil
 }
 
-// SetExecutionHostCordonedCountOverride sets the operator's override of the
-// host's cordoned count, or clears it when override is nil, and reports
-// whether that changed anything. It refuses a host that doesn't exist
-// (ErrNotFound) and an override below 1.
 func (tx *WriteTx) SetExecutionHostCordonedCountOverride(
 	ctx context.Context, id domain.ExecutionHostID, override *int,
 ) (bool, error) {

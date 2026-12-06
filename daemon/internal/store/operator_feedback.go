@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// OperatorFeedbackIntent reconstructs the command, input and retry lineage.
-// Engine-specific publication task and blob checks remain at dispatch; this
-// shared boundary also protects Signet's acceptance of a retry command.
 func (tx *ReadTx) OperatorFeedbackIntent(
 	ctx context.Context, id domain.InvocationID,
 ) (domain.OperatorFeedbackInvocationIntent, error) {
@@ -145,9 +142,6 @@ func (tx *ReadTx) feedbackFailure(
 	return nil
 }
 
-// FeedbackPublicationParent follows answer and retry ancestry to the accepted
-// return command and its immutable published candidate. A pre-publication
-// question has no such ancestor and returns found=false.
 func (tx *ReadTx) FeedbackPublicationParent(
 	ctx context.Context, invocation domain.InvocationID,
 ) (domain.OperatorFeedbackInvocationIntent, domain.ReadyItemPRBinding, bool, error) {
@@ -170,9 +164,6 @@ func (tx *ReadTx) FeedbackPublicationParent(
 	return domain.OperatorFeedbackInvocationIntent{}, domain.ReadyItemPRBinding{}, false, nil
 }
 
-// OperatorFeedbackRetryParent is the command-acceptance gate for the narrow
-// post-publication retry route. It does not manufacture retry authority for
-// generic failed stages or for a terminal export interpreted as a failure.
 func (tx *ReadTx) OperatorFeedbackRetryParent(
 	ctx context.Context, item domain.AttentionItem,
 ) (domain.OperatorFeedbackInvocationIntent, error) {

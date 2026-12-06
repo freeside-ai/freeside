@@ -9,15 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Comprehension telemetry persistence (plan §8, §9; issue #924). Capability
-// contracts and derived action surfaces are written through WriteTx; events and
-// defects are written through the internal (non-synchronized) path, so
-// recording one never advances the sync revision. The observation-only reads
-// live on the dedicated ComprehensionReadTx (Store.ReadComprehension), which the
-// ordinary policy-bearing transaction handles cannot reach, keeping the rows out
-// of policy evaluation by construction (the §5.13 discipline, mirroring usage
-// observations).
-
 const (
 	upsertDeviceCapabilityContractSQL = `
 INSERT INTO device_capability_contracts (device_id, digest, body, registered_at)
@@ -67,9 +58,6 @@ JOIN attention_items ai ON ai.id = c.item_id
 ORDER BY c.command_id`
 )
 
-// PutDeviceCapabilityContract records the actions a device's app build can
-// present (plan §5.14). It is an upsert: a device that re-registers with a
-// different action set replaces its row. registeredAt is store-stamped.
 func (tx *WriteTx) PutDeviceCapabilityContract(
 	ctx context.Context, contract domain.ClientCapabilityContract, registeredAt time.Time,
 ) error {
@@ -84,9 +72,6 @@ func (tx *WriteTx) PutDeviceCapabilityContract(
 	return nil
 }
 
-// GetDeviceCapabilityContract returns a device's current capability contract,
-// or a wrapped ErrNotFound when the device has registered none. The decoded
-// body re-validates and its digest must equal the extracted column.
 func (tx *ReadTx) GetDeviceCapabilityContract(
 	ctx context.Context, deviceID domain.DeviceID,
 ) (domain.ClientCapabilityContract, error) {
@@ -109,10 +94,6 @@ func (tx *ReadTx) GetDeviceCapabilityContract(
 	return contract, nil
 }
 
-// PutDecisionActionSurface records a derived action surface, or returns the
-// existing row when one already exists for its content-address digest. The
-// surface is immutable, so an insert conflict is a byte-identical replay; a
-// divergent stored body under the same digest fails closed.
 func (tx *WriteTx) PutDecisionActionSurface(
 	ctx context.Context, surface domain.DecisionActionSurface, derivedAt time.Time,
 ) (domain.DecisionActionSurface, error) {
@@ -137,8 +118,6 @@ func (tx *WriteTx) PutDecisionActionSurface(
 	return tx.GetDecisionActionSurface(ctx, surface.Digest)
 }
 
-// GetDecisionActionSurface returns the derived action surface with the given
-// content-address digest, or a wrapped ErrNotFound.
 func (tx *ReadTx) GetDecisionActionSurface(
 	ctx context.Context, digest domain.Digest,
 ) (domain.DecisionActionSurface, error) {
@@ -160,11 +139,6 @@ func (tx *ReadTx) GetDecisionActionSurface(
 	return surface, nil
 }
 
-// RecordComprehensionEvent appends one event on the internal (non-synchronized)
-// path, or returns the recorded row unchanged when the (device_id, event_id)
-// idempotency key already exists. It follows the delivery-receipt discipline:
-// it records the fact and has no version precondition. The item and device
-// foreign keys are a backstop; the ingestion boundary gates them first.
 func (tx *InternalTx) RecordComprehensionEvent(
 	ctx context.Context, event domain.ComprehensionEvent,
 ) (domain.ComprehensionEvent, error) {
@@ -206,9 +180,6 @@ func (tx *InternalTx) RecordComprehensionEvent(
 	return stored, nil
 }
 
-// RecordComprehensionDefect appends one operator-recorded defect on the
-// internal path. It is idempotent on its (item_id, claim_digest, recorded_at)
-// key.
 func (tx *InternalTx) RecordComprehensionDefect(
 	ctx context.Context, defect domain.ComprehensionDefect,
 ) error {
@@ -223,10 +194,6 @@ func (tx *InternalTx) RecordComprehensionDefect(
 	return nil
 }
 
-// DecidedCommand is one accepted command joined to its item's type, decided_at,
-// and subject run, the input the §9 measures compute over. DecidedAt is the
-// zero time when the item is not decided; SubjectRunID is empty when the item
-// carries no run subject.
 type DecidedCommand struct {
 	Command      domain.Command
 	ItemType     domain.AttentionType
@@ -234,15 +201,10 @@ type DecidedCommand struct {
 	SubjectRunID domain.RunID
 }
 
-// ComprehensionReadTx is the dedicated observation-only read surface. It does
-// not embed ReadTx, so admission and policy callers cannot reach these rows
-// through their ordinary transaction handle.
 type ComprehensionReadTx struct {
 	tx *sql.Tx
 }
 
-// ReadComprehension runs fn against the observation-only comprehension surface,
-// mirroring ReadUsage. Ordinary Read callbacks cannot access these rows.
 func (s *Store) ReadComprehension(ctx context.Context, fn func(*ComprehensionReadTx) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -258,8 +220,6 @@ func (s *Store) ReadComprehension(ctx context.Context, fn func(*ComprehensionRea
 	return nil
 }
 
-// ListComprehensionEvents lists every recorded event, ordered by item then
-// occurrence, for the §9 measures.
 func (tx *ComprehensionReadTx) ListComprehensionEvents(ctx context.Context) ([]domain.ComprehensionEvent, error) {
 	events, err := queryAll(ctx, tx.tx, func(row scanner) (domain.ComprehensionEvent, error) {
 		var body []byte
@@ -274,7 +234,6 @@ func (tx *ComprehensionReadTx) ListComprehensionEvents(ctx context.Context) ([]d
 	return events, nil
 }
 
-// ListDecisionActionSurfaces lists every derived action surface.
 func (tx *ComprehensionReadTx) ListDecisionActionSurfaces(ctx context.Context) ([]domain.DecisionActionSurface, error) {
 	surfaces, err := queryAll(ctx, tx.tx, func(row scanner) (domain.DecisionActionSurface, error) {
 		var body []byte
@@ -289,7 +248,6 @@ func (tx *ComprehensionReadTx) ListDecisionActionSurfaces(ctx context.Context) (
 	return surfaces, nil
 }
 
-// ListComprehensionDefects lists every operator-recorded defect.
 func (tx *ComprehensionReadTx) ListComprehensionDefects(ctx context.Context) ([]domain.ComprehensionDefect, error) {
 	defects, err := queryAll(ctx, tx.tx, func(row scanner) (domain.ComprehensionDefect, error) {
 		var itemID, claimDigest, recordedAt, reason string
@@ -315,9 +273,6 @@ func (tx *ComprehensionReadTx) ListComprehensionDefects(ctx context.Context) ([]
 	return defects, nil
 }
 
-// ListDecidedCommands lists every accepted command joined to its item's type,
-// decided_at, and subject run, for the §9 open-to-decision, reversal, and
-// override measures.
 func (tx *ComprehensionReadTx) ListDecidedCommands(ctx context.Context) ([]DecidedCommand, error) {
 	decided, err := queryAll(ctx, tx.tx, func(s scanner) (DecidedCommand, error) {
 		var (
@@ -353,10 +308,6 @@ func (tx *ComprehensionReadTx) ListDecidedCommands(ctx context.Context) ([]Decid
 	return decided, nil
 }
 
-// decodeComprehensionRows reads every comprehension event and defect for the
-// stored-row check (stored_rows.go) and discards them. It lives here because
-// the advisory-segregation guard lets only this file name the
-// observation-only reader.
 func decodeComprehensionRows(ctx context.Context, s *Store) error {
 	return s.ReadComprehension(ctx, func(tx *ComprehensionReadTx) error {
 		if err := discard(tx.ListComprehensionEvents(ctx)); err != nil {

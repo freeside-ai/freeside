@@ -9,39 +9,29 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// DaemonPolicyRecommendationProvenance binds a deterministic rule and its
-// canonical input.
 type DaemonPolicyRecommendationProvenance struct {
 	RuleDigest  Digest `json:"rule_digest"`
 	InputDigest Digest `json:"input_digest"`
 }
 
-// AgentJudgmentRecommendationProvenance binds a declared judgment invocation
-// to its immutable output artifact.
 type AgentJudgmentRecommendationProvenance struct {
 	JudgmentSite   JudgmentSite `json:"judgment_site"`
 	InvocationID   InvocationID `json:"invocation_id"`
 	ArtifactDigest Digest       `json:"artifact_digest"`
 }
 
-// ProjectPolicyRecommendationProvenance binds an applied policy key to the
-// run's resolved policy and the daemon-authored application record.
 type ProjectPolicyRecommendationProvenance struct {
 	PolicyKey            string `json:"policy_key"`
 	ResolvedPolicyDigest Digest `json:"resolved_policy_digest"`
 	ApplicationDigest    Digest `json:"application_digest"`
 }
 
-// RecommendationProvenance is a closed source-specific union. Exactly one
-// variant must be present and it must match Recommendation.Source.
 type RecommendationProvenance struct {
 	DaemonPolicy  *DaemonPolicyRecommendationProvenance  `json:"daemon_policy"`
 	AgentJudgment *AgentJudgmentRecommendationProvenance `json:"agent_judgment"`
 	ProjectPolicy *ProjectPolicyRecommendationProvenance `json:"project_policy"`
 }
 
-// Validate reports whether exactly the source-matching provenance variant is
-// present and every identity field is usable.
 func (p RecommendationProvenance) Validate(source RecommendationSource) error {
 	variants := 0
 	if p.DaemonPolicy != nil {
@@ -95,8 +85,6 @@ func (p RecommendationProvenance) Validate(source RecommendationSource) error {
 	return nil
 }
 
-// Recommendation is the optional daemon-derived lead for one item. It never
-// widens or reorders RequestedDecision.
 type Recommendation struct {
 	Action     Action                   `json:"action"`
 	Reason     string                   `json:"reason"`
@@ -105,9 +93,6 @@ type Recommendation struct {
 	Confidence *AdjudicationConfidence  `json:"confidence"`
 }
 
-// Validate reports whether the source, provenance, and projected payload are
-// structurally sound. Item-specific action and artifact containment are checked
-// by AttentionItem.Validate.
 func (r Recommendation) Validate() error {
 	if !r.Action.valid() {
 		return fmt.Errorf("recommendation action %q: %w", r.Action, ErrInvalidAction)
@@ -127,9 +112,6 @@ func (r Recommendation) Validate() error {
 	return nil
 }
 
-// RecommendationSourceRecord is the immutable daemon-written source record
-// from which an item's recommendation is derived. Digest content-addresses
-// every other field.
 type RecommendationSourceRecord struct {
 	ItemID                ItemID                   `json:"item_id"`
 	Source                RecommendationSource     `json:"source"`
@@ -151,8 +133,6 @@ type recommendationSourceRecordPreimage struct {
 	DecisionSurfaceDigest Digest                   `json:"decision_surface_digest"`
 }
 
-// NewRecommendationSourceRecord detaches the record, computes its content
-// address, and validates the completed immutable value.
 func NewRecommendationSourceRecord(record RecommendationSourceRecord) (RecommendationSourceRecord, error) {
 	record.Provenance = cloneRecommendationProvenance(record.Provenance)
 	record.Confidence = clonePtr(record.Confidence)
@@ -168,7 +148,6 @@ func NewRecommendationSourceRecord(record RecommendationSourceRecord) (Recommend
 	return record, nil
 }
 
-// ComputeDigest returns the content address of every record field except Digest.
 func (r RecommendationSourceRecord) ComputeDigest() (Digest, error) {
 	body, err := json.Marshal(recommendationSourceRecordPreimage{
 		ItemID: r.ItemID, Source: r.Source, Provenance: r.Provenance,
@@ -181,8 +160,6 @@ func (r RecommendationSourceRecord) ComputeDigest() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate reports whether the source record is structurally sound and its
-// digest matches its canonical content.
 func (r RecommendationSourceRecord) Validate() error {
 	if r.ItemID == "" {
 		return fmt.Errorf("recommendation source item_id: %w", ErrEmptyID)
@@ -217,18 +194,12 @@ func cloneRecommendationProvenance(p RecommendationProvenance) RecommendationPro
 	}
 }
 
-// RecommendationProjection is the canonical payload rederived from an
-// authenticated source-and-item pair.
 type RecommendationProjection struct {
 	Action     Action
 	Reason     string
 	Confidence *AdjudicationConfidence
 }
 
-// AgentJudgmentRecommendation is the authenticated source result returned by
-// RecommendationAuthority. RunID and Round bind it back to the item's typed
-// adjudication projection. DecisionSurfaceDigest is the artifact's commitment
-// copied verbatim by the authority.
 type AgentJudgmentRecommendation struct {
 	RunID                 RunID
 	Round                 int
@@ -236,12 +207,6 @@ type AgentJudgmentRecommendation struct {
 	Projection            RecommendationProjection
 }
 
-// FindingAdjudicatorRecommendationReason names the concrete outcome of
-// accepting the adjudicator's per-finding routes (#1551), one sentence per
-// finding in artifact order. The engine writes it into the source record and
-// the store re-derives it from the same artifact entries, so it must stay a
-// pure function of them. The detailed rationales and confidences remain in the
-// bound adjudication artifact.
 func FindingAdjudicatorRecommendationReason(entries []FindingAdjudicationEntry) string {
 	outcome := AcceptFindingAdjudication(entries)
 	sentences := make([]string, 0, len(entries))
@@ -265,28 +230,16 @@ func FindingAdjudicatorRecommendationReason(entries []FindingAdjudicationEntry) 
 	return strings.Join(sentences, " ")
 }
 
-// DaemonPolicyRule re-evaluates one registered deterministic rule against the
-// current item and surface. The returned input digest authenticates exactly
-// what the source record committed to.
 type DaemonPolicyRule interface {
 	EvaluateRecommendation(AttentionItem, DecisionSurface) (RecommendationProjection, Digest, bool, error)
 }
 
-// RecommendationAuthority resolves current authoritative state without
-// letting the item or source record choose it. ResolveAgentJudgment returns
-// the artifact's decision-surface commitment with the authenticated result.
-// Production has no daemon-policy rule registry entries in this unit; tests
-// and future producers supply them through this seam.
 type RecommendationAuthority interface {
 	ResolveAgentJudgment(JudgmentSite, InvocationID, Digest) (AgentJudgmentRecommendation, error)
 	DaemonPolicyRule(Digest) (DaemonPolicyRule, bool)
 	CurrentResolvedPolicyDigest(RunID) (Digest, error)
 }
 
-// DeriveRecommendation implements the unique-or-none rule. An authenticated
-// agent judgment must commit to the current decision surface. Invalid, stale,
-// or payload-substituted records produce absence; infrastructure errors from
-// an authority resolver are returned to the persistence boundary.
 func DeriveRecommendation(
 	item AttentionItem,
 	surface DecisionSurface,
@@ -402,8 +355,6 @@ type projectPolicyApplicationPreimage struct {
 	Reason                string `json:"reason"`
 }
 
-// ComputeProjectPolicyRecommendationApplicationDigest authenticates the
-// daemon-authored application record specified by plan §4.
 func ComputeProjectPolicyRecommendationApplicationDigest(
 	policyKey string, resolvedPolicyDigest, decisionSurfaceDigest Digest, action Action, reason string,
 ) (Digest, error) {

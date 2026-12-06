@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ErrAdmittedImageUnrecorded is returned (wrapped) when a pointer advance
-// names an image the trusted builder did not record for that repository.
 var ErrAdmittedImageUnrecorded = errors.New("admitted image is not a recorded project image for the repository")
 
 const (
@@ -28,13 +26,6 @@ SELECT repository_id, harness, image_id, image_ref, advanced_at, body
 FROM admitted_image_pointers WHERE repository_id = ? AND harness = ?`
 )
 
-// AdvanceAdmittedImagePointer points one repository's agent base at a project
-// image, creating or replacing the pointer. Only the trusted builder's output
-// may be pointed at: the image's write-once project_images row must exist in
-// this transaction and name the pointer's repository and image reference, or
-// the advance fails with ErrAdmittedImageUnrecorded. Like project images, the
-// pointer is daemon-internal, so this belongs on InternalTx and does not bump
-// the server revision.
 func (tx *InternalTx) AdvanceAdmittedImagePointer(
 	ctx context.Context, pointer domain.AdmittedImagePointer,
 ) error {
@@ -62,12 +53,6 @@ func (tx *InternalTx) AdvanceAdmittedImagePointer(
 	return nil
 }
 
-// GetAdmittedImagePointer reconstructs one repository's pointer for an agent
-// base together with the image record it names, reporting absence rather
-// than erroring. A decoded pointer is never trusted from its row alone: the
-// image row is re-read and must exist and agree, or the read fails closed
-// with errRowInconsistent. The caller still decides admissibility from the
-// returned record.
 func (tx *ReadTx) GetAdmittedImagePointer(
 	ctx context.Context, repositoryID int64, harness domain.HarnessClientKind,
 ) (domain.AdmittedImagePointer, domain.ProjectImage, bool, error) {

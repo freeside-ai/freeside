@@ -8,20 +8,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// RunPostCandidate names one follow-up filing or issue comment proposal
-// instance whose subject is a run's work unit. It is a candidate only: the
-// columns are copied keys, so a caller reads the instance and its ledger
-// through the gated reads before showing anything about it.
 type RunPostCandidate struct {
 	InstanceID domain.ProposalInstanceID
 	Kind       domain.EffectKind
 }
 
-// RunPostCandidates lists the follow-up filing and issue comment proposal
-// instances whose subject is handle, in instance order. It reads the
-// instance table directly rather than through cards, so a proposal that
-// never had a card is listed too. It grants nothing; the run outcome list
-// (issue #3149) is its only reader.
 func (tx *ReadTx) RunPostCandidates(
 	ctx context.Context, handle domain.OpaqueSubjectHandle,
 ) ([]RunPostCandidate, error) {
@@ -50,11 +41,6 @@ ORDER BY instance_id`, handle, domain.EffectFollowUpFiling, domain.EffectIssueCo
 	return candidates, nil
 }
 
-// IssueCommentPolicyApproved reports whether an issue comment instance has a
-// policy approval row, which stands in for its card when gates.issue_comment
-// is off. It checks presence only and grants nothing: the run outcome list
-// reads it to show an approved comment as waiting for its dispatcher, which
-// re-gates the approval through ApprovedIssueComment before it posts.
 func (tx *ReadTx) IssueCommentPolicyApproved(ctx context.Context, instanceID domain.ProposalInstanceID) (bool, error) {
 	n, err := tx.countIssueCommentPolicyApprovals(ctx, instanceID)
 	if err != nil {
@@ -63,14 +49,6 @@ func (tx *ReadTx) IssueCommentPolicyApproved(ctx context.Context, instanceID dom
 	return n > 0, nil
 }
 
-// FollowUpFilingWaitingForFiler reports whether a follow-up filing instance
-// with no intent is waiting for the follow-up filer rather than withdrawn:
-// either it carries a policy approval row, or it has no card and no decision
-// under a run whose pinned policy turns gates.follow_up_filing off and whose
-// source is still current (waiting for the filer's first issues-workflow
-// recheck). A pending filing whose source went stale returns false so the run
-// outcome list shows it withdrawn. It grants nothing: the filer re-gates
-// through ApprovedFollowUpFiling and RecordPolicyFollowUpFilingApproval.
 func (tx *ReadTx) FollowUpFilingWaitingForFiler(ctx context.Context, instanceID domain.ProposalInstanceID) (bool, error) {
 	policies, err := tx.countFollowUpFilingPolicyApprovals(ctx, instanceID)
 	if err != nil {

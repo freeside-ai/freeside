@@ -27,8 +27,6 @@ func (s TaskCancellationState) valid() bool {
 	}
 }
 
-// StopTaskRequest is the complete decoded command. The observed version is the
-// public task projection version, currently the pre-write server revision.
 type StopTaskRequest struct {
 	CommandID             string    `json:"command_id"`
 	DeviceID              DeviceID  `json:"device_id"`
@@ -53,9 +51,6 @@ type TaskCancellationRun struct {
 	CampaignID *CampaignID `json:"campaign_id"`
 }
 
-// TaskCancellationTarget includes every owned run, including reserved work and
-// older children. EpisodeOrdinal is zero for a task with no recorded start.
-// The fence also forbids descendants; this list is not a newest-run selector.
 type TaskCancellationTarget struct {
 	TaskID         TaskID                `json:"task_id"`
 	ProjectID      ProjectID             `json:"project_id"`
@@ -83,8 +78,6 @@ func (t TaskCancellationTarget) Validate() error {
 	return nil
 }
 
-// Digest pins the ordered authoritative membership, independent of mutable
-// run status and task display fields.
 func (t TaskCancellationTarget) Digest(syncEpoch string) Digest {
 	fields := []string{"task-cancellation-target-v1", syncEpoch, string(t.TaskID), string(t.ProjectID), fmt.Sprint(t.EpisodeOrdinal), fmt.Sprint(len(t.Runs))}
 	for _, run := range t.Runs {
@@ -101,10 +94,6 @@ func (t TaskCancellationTarget) Digest(syncEpoch string) Digest {
 	return Digest(contentaddr.Sum([]byte(canonical.String())))
 }
 
-// TaskCancellationAcknowledgement is daemon-only evidence, never a client
-// input. Confirmed asserts all owned executions are quiescent and launches are
-// fenced. The runtime producer must reconcile ownership after restart before
-// making that assertion. A failed acknowledgement leaves the fence in force.
 type TaskCancellationAcknowledgement struct {
 	ID             string                `json:"id"`
 	RequestID      string                `json:"request_id"`
@@ -186,8 +175,6 @@ func cancellationTime(t time.Time) error {
 	return nil
 }
 
-// StopTaskReceipt freezes the cancellation snapshot seen at command acceptance.
-// Sync carries subsequent acknowledgements; replay never rewrites this receipt.
 type StopTaskReceipt struct {
 	StopTaskRequest
 	Cancellation TaskCancellation `json:"cancellation"`
@@ -200,13 +187,6 @@ func (r StopTaskReceipt) Validate() error {
 	if err := r.Cancellation.Validate(); err != nil {
 		return err
 	}
-	// The client's ExpectedEntityVersion is any revision it could have observed
-	// (1..the accepting revision minus 1), not exactly one below the fence: a
-	// live task's revision advances between the client's read and the Stop. The
-	// version-below-accepting-revision invariant is re-gated in the store against
-	// the persisted as_of_revision, which this decoded type does not carry, so it
-	// cannot be checked here. A shared fence's receipt may even carry a version
-	// above FenceRevision. See devlog 2026-09-21 task-stop-live-revision.
 	if r.TaskID != r.Cancellation.Target.TaskID || r.ProjectID != r.Cancellation.Target.ProjectID || r.ExpectedSyncEpoch != r.Cancellation.SyncEpoch {
 		return ErrParentKeyMismatch
 	}

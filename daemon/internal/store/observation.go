@@ -12,16 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Run observation rows (migration 0024) are the operator-facing projection
-// of run progress: written beside the workflow facts, never read by them.
-// They are synchronized facts now that the runs list and timeline expose
-// them, so every write lives on WriteTx and advances the server revision.
-// The read surface re-validates every row and fails closed, so a row the
-// current vocabulary cannot express is an error, never a silently weaker
-// observation (issues #394 and #657; the reconstruction-gate convention).
-// Ending a hold also records it in the hold history (migration 0145,
-// run_hold_span.go).
-
 const (
 	appendRunMilestoneSQL = `INSERT INTO run_milestones
 		(run_id, kind, invocation_id, terminal, outcome, reason, recorded_at)
@@ -99,14 +89,6 @@ const (
 		WHERE run_id = ? AND reason = ?`
 )
 
-// AppendRunMilestone appends one milestone, first observation wins: a replay
-// or crash-retry that re-observes the same (run, kind, invocation) converges
-// on the already-recorded instant instead of duplicating or erroring. A
-// milestone that actually inserts and whose kind ClearsHold is forward
-// progress and clears the run's current hold, which the hold history records
-// as cleared at the milestone's recorded instant; a converged replay clears
-// nothing, because no progress happened now and a standing hold must not
-// blink out under replays.
 func (tx *WriteTx) AppendRunMilestone(ctx context.Context, m domain.RunMilestone) error {
 	if err := m.Validate(); err != nil {
 		return fmt.Errorf("append run milestone: %w", err)
@@ -146,21 +128,6 @@ func (tx *WriteTx) AppendRunMilestone(ctx context.Context, m domain.RunMilestone
 	return nil
 }
 
-// RecordInvocationObservation records the daemon's latest observation of one
-// invocation, last write wins — including the run binding — with one
-// exception: re-observing an unchanged concluded observation keeps its first
-// instant. A concluded status never decays in domain.DeriveInvocationLiveness,
-// so refreshing its time would only move RunObservation.LastObservedAt and
-// with it the task's last activity, making a finished task read as active.
-// The incoming value derives from the durable run and attempt records the
-// engine just joined; the stored row is projection. Trusting the stored row
-// enough to refuse the write would let a forged or corrupt projection row
-// fail the reconcile pass that carries this write, which is exactly the
-// authority the trust boundary denies it: a divergent stored binding is
-// repaired by overwrite, never believed (the refute pass demonstrated the
-// wedge). So the stored row is only compared with: a changed run, status, or
-// live bit, an unparsable stored instant, or a stored instant after the
-// incoming one (a stepped-back clock) all fall through to the overwrite.
 func (tx *WriteTx) RecordInvocationObservation(
 	ctx context.Context, o domain.InvocationObservation,
 ) error {
@@ -193,18 +160,6 @@ func (tx *WriteTx) RecordInvocationObservation(
 	return nil
 }
 
-// RecordRunHold records the run's current hold. The (reason, invocation)
-// pair identifies the cause: re-observing the same cause advances only
-// LastObservedAt and keeps the recorded first instant, while a changed cause
-// replaces the row and restarts the span, recording the replaced hold in the
-// history as cleared at the new hold's first instant. The detail is not part
-// of the cause: each write overwrites it with the latest. The stored row is
-// projection, so
-// it is only ever merged with, never trusted: a row the current vocabulary
-// cannot express, an unparsable stored instant, or a stored span the
-// incoming observation cannot extend (a stepped-back clock) all fall through
-// to a plain overwrite instead of failing the workflow pass that carries
-// this write.
 func (tx *WriteTx) RecordRunHold(ctx context.Context, h domain.RunHoldObservation) error {
 	if err := h.Validate(); err != nil {
 		return fmt.Errorf("record run hold: %w", err)
@@ -219,8 +174,6 @@ func (tx *WriteTx) RecordRunHold(ctx context.Context, h domain.RunHoldObservatio
 	case stored.reason == string(h.Reason) &&
 		stored.invocation.Valid == (h.InvocationID != nil) &&
 		(!stored.invocation.Valid || stored.invocation.String == string(*h.InvocationID)):
-		// The same cause continues the hold, so no span ends, even when the
-		// stored first instant can't be kept and only the start moves.
 		if firstAt, parseErr := parseTime(stored.first); parseErr == nil &&
 			!h.LastObservedAt.Before(firstAt) {
 			h.FirstObservedAt = firstAt
@@ -312,14 +265,10 @@ func (tx *WriteTx) RecordRunHold(ctx context.Context, h domain.RunHoldObservatio
 	return nil
 }
 
-// ClearRunHold removes the run's current hold observation, if any, and
-// records it in the hold history as cleared now, by the store's clock.
 func (tx *WriteTx) ClearRunHold(ctx context.Context, runID domain.RunID) error {
 	return tx.clearRunHoldAt(ctx, runID, time.Now().UTC())
 }
 
-// clearRunHoldAt is ClearRunHold with the instant the hold ended, which a
-// milestone supplies as its own recorded instant.
 func (tx *WriteTx) clearRunHoldAt(ctx context.Context, runID domain.RunID, clearedAt time.Time) error {
 	if runID == "" {
 		return fmt.Errorf("clear run hold: %w", domain.ErrEmptyID)
@@ -333,13 +282,6 @@ func (tx *WriteTx) clearRunHoldAt(ctx context.Context, runID domain.RunID, clear
 	return nil
 }
 
-// ClearRunHoldCause removes the run's hold observation only while it still
-// names the given cause. A lane that ends one cause must not erase a hold
-// another cause is keeping (nor restart a live hold's span by deleting and
-// re-recording it), so the cause is a delete predicate, and a row naming a
-// different cause is left exactly as it stands. A matching row is read only
-// to copy it into the hold history, cleared now by the store's clock; the
-// delete doesn't depend on that read.
 func (tx *WriteTx) ClearRunHoldCause(
 	ctx context.Context, runID domain.RunID, reason domain.RunHoldReason,
 ) error {
@@ -360,10 +302,6 @@ func (tx *WriteTx) ClearRunHoldCause(
 	return nil
 }
 
-// ListRunMilestones reconstructs the run's milestone timeline in append
-// order. Every row re-validates; a milestone the current vocabulary cannot
-// express fails the read closed instead of reconstructing as a thinner
-// timeline.
 func (tx *ReadTx) ListRunMilestones(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.RunMilestone, error) {
@@ -419,8 +357,6 @@ func (tx *ReadTx) ListRunMilestones(
 	return milestones, nil
 }
 
-// ListInvocationObservations reconstructs the run's last invocation
-// observations, re-validated, in invocation order.
 func (tx *ReadTx) ListInvocationObservations(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.InvocationObservation, error) {
@@ -470,17 +406,8 @@ func scanInvocationObservation(row scanner) (domain.InvocationObservation, error
 	return o, nil
 }
 
-// retiredAttendedMarkCheck is the admission check plan revision 97 removed
-// with the attended first run. A hold recorded under it before the upgrade
-// stays in run_hold_observations until the run's next hold, clear, or
-// milestone, so GetRunHold reads it back with no detail, the shape the 0103
-// contract gives a hold whose check it cannot name, rather than failing
-// every run listing that includes the run.
 const retiredAttendedMarkCheck = "agent_attended_mark"
 
-// GetRunHold reconstructs the run's current hold, with presence reported
-// separately because "not held" is the ordinary state, not an error (the
-// LatestUnattendedOperationTransition shape).
 func (tx *ReadTx) GetRunHold(
 	ctx context.Context, runID domain.RunID,
 ) (domain.RunHoldObservation, bool, error) {
@@ -560,8 +487,6 @@ func (tx *ReadTx) GetRunHold(
 				fmt.Errorf("get run hold %s: unserved enrollment without its part: %w", runID, domain.ErrHoldDetailMismatch)
 		}
 	case agent.Valid || stage.Valid || launchDigest.Valid || unservedPart.Valid || unservedEnrollment.Valid:
-		// A detail column without its check is not a detail the contract
-		// can express; dropping it would hide the inconsistency.
 		return domain.RunHoldObservation{}, false,
 			fmt.Errorf("get run hold %s: detail without a check: %w", runID, domain.ErrHoldDetailMismatch)
 	}
@@ -581,8 +506,6 @@ func (tx *ReadTx) GetRunHold(
 			h.ImageUpkeep.MaintenanceTaskID = &id
 		}
 	case refusal.Valid || item.Valid || task.Valid:
-		// An upkeep reference without its pending kind is not a fact the
-		// contract can express.
 		return domain.RunHoldObservation{}, false,
 			fmt.Errorf("get run hold %s: upkeep reference without a pending kind: %w",
 				runID, domain.ErrHoldDetailMismatch)
@@ -603,7 +526,6 @@ func (tx *ReadTx) GetRunHold(
 	}
 	h.MachineCapacity = capacity
 	if cordonedLaunch.Valid {
-		// Validate on the whole hold checks the decoded fact and its reason.
 		h.CordonedLaunch = new(domain.CordonedLaunchHold)
 		if err := json.Unmarshal([]byte(cordonedLaunch.String), h.CordonedLaunch); err != nil {
 			return domain.RunHoldObservation{}, false,
@@ -620,9 +542,6 @@ func (tx *ReadTx) GetRunHold(
 	return h, true, nil
 }
 
-// readQuotaWindowHold rebuilds a quota window detail from its columns. The
-// pool is the presence key: any other column without it is not a detail the
-// contract can express. Validate on the whole hold checks the rest.
 func readQuotaWindowHold(
 	pool, window, source, invocation, readingAt, resetsAt, setAt, alternates sql.NullString,
 ) (*domain.QuotaWindowHold, error) {
@@ -667,8 +586,6 @@ func readQuotaWindowHold(
 		hold.SetAt = at
 	}
 	if alternates.Valid {
-		// Validate on the whole hold checks the decoded offers; an empty or
-		// unsorted list fails there as a corrupt row.
 		if err := json.Unmarshal([]byte(alternates.String), &hold.AlternateAgents); err != nil {
 			return nil, fmt.Errorf("quota_alternate_agents: %w", errRowInconsistent)
 		}
@@ -676,9 +593,6 @@ func readQuotaWindowHold(
 	return hold, nil
 }
 
-// readMachineCapacityHold rebuilds a machine capacity detail from its
-// columns, which are all present or all absent. Validate on the whole hold
-// checks the numbers against each other and the reason.
 func readMachineCapacityHold(reservation, reserved, budget, ahead sql.NullInt64) (*domain.MachineCapacityHold, error) {
 	columns := []sql.NullInt64{reservation, reserved, budget, ahead}
 	present := 0
@@ -699,11 +613,6 @@ func readMachineCapacityHold(reservation, reserved, budget, ahead sql.NullInt64)
 	return nil, fmt.Errorf("machine capacity columns partly present: %w", domain.ErrHoldDetailMismatch)
 }
 
-// ObserveRun composes the run's observation aggregate: the milestone
-// timeline, the current hold, and the last invocation observations. This is
-// the store read surface an operator client consumes (issue #394); it
-// re-validates everything it returns and holds no authority over the
-// workflow.
 func (tx *ReadTx) ObserveRun(
 	ctx context.Context, runID domain.RunID,
 ) (domain.RunObservation, error) {

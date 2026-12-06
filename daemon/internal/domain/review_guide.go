@@ -6,18 +6,8 @@ import (
 	"unicode/utf8"
 )
 
-// ReviewGuideClaimLabel labels the agent claim a review guide is parsed from
-// (plan §7). It lives here, not only in export, because
-// AttentionItem.Validate has to find that claim and domain does not import
-// export; export.ReviewGuideEvidenceLabel carries the same string, and an
-// export test pins the two together.
 const ReviewGuideClaimLabel = "freeside.review-guide"
 
-// Review guide caps. They bound what the agent can put on a ready card, so
-// the item blob stays small enough to resend on every list and bootstrap
-// read (plan §9). String caps count Unicode code points, as the schema's
-// maxLength does; MaxReviewExcerptTextBytes counts UTF-8 bytes, because it
-// bounds the daemon-read file text rather than agent prose.
 const (
 	MaxReviewGuideStops          = 12
 	MaxReviewStopExcerpts        = 4
@@ -32,8 +22,6 @@ const (
 	MaxReviewGuideNotesRunes     = 2000
 )
 
-// ReviewAttention names what a review stop asks the reviewer to weigh. The
-// zero value is invalid.
 type ReviewAttention string
 
 const (
@@ -44,7 +32,6 @@ const (
 	ReviewAttentionAccessibility ReviewAttention = "accessibility"
 )
 
-// AllReviewAttentions is the single registration point for review attentions.
 var AllReviewAttentions = []ReviewAttention{
 	ReviewAttentionTradeoff,
 	ReviewAttentionContract,
@@ -63,8 +50,6 @@ func (a ReviewAttention) valid() bool {
 	}
 }
 
-// ReviewExcerptSide names the commit an excerpt reads: head is the imported
-// commit, base its bound base. The zero value is invalid.
 type ReviewExcerptSide string
 
 const (
@@ -72,7 +57,6 @@ const (
 	ReviewExcerptSideBase ReviewExcerptSide = "base"
 )
 
-// AllReviewExcerptSides is the single registration point for excerpt sides.
 var AllReviewExcerptSides = []ReviewExcerptSide{
 	ReviewExcerptSideHead,
 	ReviewExcerptSideBase,
@@ -87,24 +71,15 @@ func (s ReviewExcerptSide) valid() bool {
 	}
 }
 
-// ReviewExcerptUnresolved says why the daemon could not read an excerpt's
-// text. The zero value is invalid.
 type ReviewExcerptUnresolved string
 
 const (
-	// ReviewExcerptPathMissing: no file at the path on the excerpt's side.
-	ReviewExcerptPathMissing ReviewExcerptUnresolved = "path_missing"
-	// ReviewExcerptRangeOutOfFile: the line range runs past the file's end.
+	ReviewExcerptPathMissing    ReviewExcerptUnresolved = "path_missing"
 	ReviewExcerptRangeOutOfFile ReviewExcerptUnresolved = "range_out_of_file"
-	// ReviewExcerptBinary: the file is not text.
-	ReviewExcerptBinary ReviewExcerptUnresolved = "binary"
-	// ReviewExcerptTooLarge: the range's text exceeds
-	// MaxReviewExcerptTextBytes.
-	ReviewExcerptTooLarge ReviewExcerptUnresolved = "too_large"
+	ReviewExcerptBinary         ReviewExcerptUnresolved = "binary"
+	ReviewExcerptTooLarge       ReviewExcerptUnresolved = "too_large"
 )
 
-// AllReviewExcerptUnresolved is the single registration point for unresolved
-// excerpt reasons.
 var AllReviewExcerptUnresolved = []ReviewExcerptUnresolved{
 	ReviewExcerptPathMissing,
 	ReviewExcerptRangeOutOfFile,
@@ -122,17 +97,6 @@ func (r ReviewExcerptUnresolved) valid() bool {
 	}
 }
 
-// ReviewGuide is a ready_for_final_review item's reading order for its pull
-// request (plan §7). The stops, captions, questions, and notes are the
-// agent's claim, parsed from the agent_claims entry ClaimDigest names; each
-// excerpt's Text is a daemon fact read from HeadSHA or its bound base. The
-// agent-written file is this shape without HeadSHA, ClaimDigest, and each
-// excerpt's Text and UnresolvedReason (api/openapi.yaml, ReviewGuide).
-//
-// Validate checks the guide's own shape. AttentionItem.Validate checks its
-// binding to the item: the type, HeadSHA against PRHeadSHA, and the claim.
-// Questions is never nil on the wire, so an empty list has one encoding
-// ([]); the sync projection normalizes it with the stops' Excerpts.
 type ReviewGuide struct {
 	HeadSHA     string       `json:"head_sha"`
 	ClaimDigest Digest       `json:"claim_digest"`
@@ -141,7 +105,6 @@ type ReviewGuide struct {
 	Notes       *string      `json:"notes"`
 }
 
-// ReviewStop is one stop in a review guide, in reading order.
 type ReviewStop struct {
 	Title     string          `json:"title"`
 	Summary   string          `json:"summary"`
@@ -149,9 +112,6 @@ type ReviewStop struct {
 	Excerpts  []ReviewExcerpt `json:"excerpts"`
 }
 
-// ReviewExcerpt is a 1-based, inclusive line range a stop points at. Exactly
-// one of Text and UnresolvedReason is set: Text when the daemon read the
-// range, UnresolvedReason when it could not.
 type ReviewExcerpt struct {
 	Path             string                   `json:"path"`
 	Side             ReviewExcerptSide        `json:"side"`
@@ -162,7 +122,6 @@ type ReviewExcerpt struct {
 	UnresolvedReason *ReviewExcerptUnresolved `json:"unresolved_reason"`
 }
 
-// Validate reports whether the guide's shape is within the contract's caps.
 func (g ReviewGuide) Validate() error {
 	if g.HeadSHA == "" {
 		return fmt.Errorf("review guide head_sha: %w", ErrInvalidReviewGuide)
@@ -196,7 +155,6 @@ func (g ReviewGuide) Validate() error {
 	return nil
 }
 
-// Validate reports whether the stop's shape is within the contract's caps.
 func (s ReviewStop) Validate() error {
 	if err := checkReviewGuideText("title", s.Title, MaxReviewStopTitleRunes); err != nil {
 		return err
@@ -218,8 +176,6 @@ func (s ReviewStop) Validate() error {
 	return nil
 }
 
-// Validate reports whether the excerpt's range, caption, and resolution are
-// well-formed.
 func (e ReviewExcerpt) Validate() error {
 	if n := utf8.RuneCountInString(e.Path); n > MaxReviewExcerptPathRunes {
 		return fmt.Errorf("path is %d characters, limit %d: %w", n, MaxReviewExcerptPathRunes, ErrInvalidReviewGuide)
@@ -246,7 +202,6 @@ func (e ReviewExcerpt) Validate() error {
 	case e.Text != nil && e.UnresolvedReason != nil:
 		return fmt.Errorf("excerpt has both text and unresolved_reason: %w", ErrInvalidReviewGuide)
 	case e.Text != nil:
-		// An empty range text is legal: the range may cover empty lines.
 		if !utf8.ValidString(*e.Text) {
 			return fmt.Errorf("excerpt text is not UTF-8: %w", ErrInvalidReviewGuide)
 		}
@@ -262,15 +217,6 @@ func (e ReviewExcerpt) Validate() error {
 	return nil
 }
 
-// validateReviewGuide binds a present guide to its item: only a
-// ready_for_final_review item carries one, the guide was written against the
-// item's head, and ClaimDigest names exactly one agent claim, the reserved
-// application/json claim the guide was parsed from. That claim keeps no
-// inline text (only the reserved summary claim does) and is head-bound to the
-// same head, so the guide's provenance stays on the claim. The guide carries
-// the claim's prose inline on the item, which clients cache on disk, so the
-// claim may not be high-sensitivity, as AgentClaim.Validate requires of
-// inline claim text.
 func (i AttentionItem) validateReviewGuide() error {
 	g := i.ReviewGuide
 	if i.Type != AttentionReadyForFinalReview {
@@ -314,7 +260,6 @@ func (i AttentionItem) validateReviewGuide() error {
 	return nil
 }
 
-// checkReviewGuideText rejects an empty string or one over limit code points.
 func checkReviewGuideText(field, value string, limit int) error {
 	if value == "" {
 		return fmt.Errorf("%s: %w", field, ErrInvalidReviewGuide)
@@ -325,8 +270,6 @@ func checkReviewGuideText(field, value string, limit int) error {
 	return nil
 }
 
-// cloneReviewGuide deep-copies a guide so an item never aliases its caller's
-// slices or pointers.
 func cloneReviewGuide(in *ReviewGuide) *ReviewGuide {
 	if in == nil {
 		return nil
@@ -348,35 +291,20 @@ func cloneReviewGuide(in *ReviewGuide) *ReviewGuide {
 	return &out
 }
 
-// ReviewGuideCap names a review guide size cap. The importer trims an
-// agent-written guide that breaks one down to the cap rather than failing
-// the run, and records each trim in a ReviewGuideNotice. The zero value is
-// invalid.
 type ReviewGuideCap string
 
 const (
-	// ReviewGuideCapStops: more than MaxReviewGuideStops stops; the first
-	// ones are kept.
-	ReviewGuideCapStops ReviewGuideCap = "stops"
-	// ReviewGuideCapStopExcerpts: a stop with more than
-	// MaxReviewStopExcerpts excerpts; its first ones are kept.
+	ReviewGuideCapStops        ReviewGuideCap = "stops"
 	ReviewGuideCapStopExcerpts ReviewGuideCap = "stop_excerpts"
-	// ReviewGuideCapQuestions: more than MaxReviewGuideQuestions questions;
-	// the first ones are kept.
-	ReviewGuideCapQuestions ReviewGuideCap = "questions"
-	// ReviewGuideCapExcerptLines: an excerpt range over
-	// MaxReviewExcerptLines lines; its first lines are kept.
+	ReviewGuideCapQuestions    ReviewGuideCap = "questions"
 	ReviewGuideCapExcerptLines ReviewGuideCap = "excerpt_lines"
-	// The text caps: a string over its code-point cap is cut to fit, ending
-	// in an ellipsis.
-	ReviewGuideCapTitle    ReviewGuideCap = "title"
-	ReviewGuideCapSummary  ReviewGuideCap = "summary"
-	ReviewGuideCapCaption  ReviewGuideCap = "caption"
-	ReviewGuideCapQuestion ReviewGuideCap = "question"
-	ReviewGuideCapNotes    ReviewGuideCap = "notes"
+	ReviewGuideCapTitle        ReviewGuideCap = "title"
+	ReviewGuideCapSummary      ReviewGuideCap = "summary"
+	ReviewGuideCapCaption      ReviewGuideCap = "caption"
+	ReviewGuideCapQuestion     ReviewGuideCap = "question"
+	ReviewGuideCapNotes        ReviewGuideCap = "notes"
 )
 
-// AllReviewGuideCaps is the single registration point for review guide caps.
 var AllReviewGuideCaps = []ReviewGuideCap{
 	ReviewGuideCapStops,
 	ReviewGuideCapStopExcerpts,
@@ -400,9 +328,6 @@ func (c ReviewGuideCap) valid() bool {
 	}
 }
 
-// reviewGuideTrimPlace says which indexes a trim of this cap carries: the
-// stop, excerpt, or question the cap applied to. A count cap over the whole
-// guide carries none.
 type reviewGuideTrimPlace struct{ stop, excerpt, question bool }
 
 func (c ReviewGuideCap) place() reviewGuideTrimPlace {
@@ -419,18 +344,12 @@ func (c ReviewGuideCap) place() reviewGuideTrimPlace {
 	return reviewGuideTrimPlace{}
 }
 
-// ReviewGuideOmission says why a ready item carries no guide although its
-// invocation wrote one. The zero value is invalid.
 type ReviewGuideOmission string
 
 const (
-	// ReviewGuideOmissionFileTooLarge: the file was over the importer's read
-	// bound, so it could not be decoded at all.
 	ReviewGuideOmissionFileTooLarge ReviewGuideOmission = "file_too_large"
 )
 
-// AllReviewGuideOmissions is the single registration point for review guide
-// omission reasons.
 var AllReviewGuideOmissions = []ReviewGuideOmission{
 	ReviewGuideOmissionFileTooLarge,
 }
@@ -444,22 +363,11 @@ func (o ReviewGuideOmission) valid() bool {
 	}
 }
 
-// ReviewGuideNotice records why a ready item's guide is shorter than its
-// agent wrote it, or missing (api/openapi.yaml ReviewGuideNotice). Exactly
-// one of Omission and Trims is set: Omission when the guide was left out,
-// a non-empty Trims when it was cut to its caps. The importer derives it;
-// it is never agent- or client-supplied. Trims is never nil on the wire, so
-// an omission has one encoding ([]); the sync projection normalizes it.
 type ReviewGuideNotice struct {
 	Omission *ReviewGuideOmission `json:"omission"`
 	Trims    []ReviewGuideTrim    `json:"trims"`
 }
 
-// ReviewGuideTrim is one cap the importer trimmed the guide to. Stop,
-// Excerpt, and Question are 0-based indexes into the stored guide, set
-// exactly when the cap applies at that place (ReviewGuideCap.place). Found
-// is what the agent wrote (a count, a span in lines, or a length in code
-// points) and Limit what was kept.
 type ReviewGuideTrim struct {
 	Cap      ReviewGuideCap `json:"cap"`
 	Stop     *int           `json:"stop"`
@@ -469,8 +377,6 @@ type ReviewGuideTrim struct {
 	Found    int            `json:"found"`
 }
 
-// Validate reports whether the notice is well-formed on its own.
-// AttentionItem.Validate checks it against the item's guide.
 func (n ReviewGuideNotice) Validate() error {
 	switch {
 	case n.Omission != nil && len(n.Trims) > 0:
@@ -491,8 +397,6 @@ func (n ReviewGuideNotice) Validate() error {
 	return nil
 }
 
-// Validate reports whether the trim names a cap, the places it needs, and a
-// size over a positive limit.
 func (t ReviewGuideTrim) Validate() error {
 	if !t.Cap.valid() {
 		return fmt.Errorf("cap %q: %w", t.Cap, ErrInvalidReviewGuide)
@@ -522,10 +426,6 @@ func (t ReviewGuideTrim) Validate() error {
 	return nil
 }
 
-// validateReviewGuideNotice binds a present notice to its item: only a
-// ready_for_final_review item carries one, an omission stands beside no
-// guide, and trims stand beside the guide they shortened, each naming a
-// place that guide has.
 func (i AttentionItem) validateReviewGuideNotice() error {
 	n := i.ReviewGuideNotice
 	if i.Type != AttentionReadyForFinalReview {
@@ -548,7 +448,6 @@ func (i AttentionItem) validateReviewGuideNotice() error {
 	return nil
 }
 
-// hasPlace reports whether every index the trim carries names an entry of g.
 func (g *ReviewGuide) hasPlace(t ReviewGuideTrim) bool {
 	if t.Question != nil && *t.Question >= len(g.Questions) {
 		return false
@@ -562,8 +461,6 @@ func (g *ReviewGuide) hasPlace(t ReviewGuideTrim) bool {
 	return t.Excerpt == nil || *t.Excerpt < len(g.Stops[*t.Stop].Excerpts)
 }
 
-// cloneReviewGuideNotice deep-copies a notice so an item never aliases its
-// caller's slices or pointers.
 func cloneReviewGuideNotice(in *ReviewGuideNotice) *ReviewGuideNotice {
 	if in == nil {
 		return nil

@@ -8,26 +8,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// StoredRowReport is the outcome of DecodeStoredRows. It names each kind of
-// row that failed to decode and counts the rest; it never carries a row's
-// content or the underlying error, whose text can quote stored values, so it
-// is safe to print from a check run on a copy of a credential-bearing
-// database.
 type StoredRowReport struct {
-	// Failed lists the kinds whose walk returned an error, in registry order.
-	Failed []string
-	// Walked counts the kinds the walk visited, failed ones included.
-	Walked int
-	// NotWalked counts the tables the walk deliberately skips.
+	Failed    []string
+	Walked    int
 	NotWalked int
 }
 
-// DecodeStoredRows reads every stored row through the store's own reads,
-// which run each row's reconstruction gates under this store's options, and
-// reports which kinds of row failed. A failed kind does not stop the walk, so
-// one bad kind never hides another, and a read that panics fails its kind.
-// The only error it returns is the context's: a failed read is a finding, not
-// an error.
 func (s *Store) DecodeStoredRows(ctx context.Context) (StoredRowReport, error) {
 	report := StoredRowReport{NotWalked: len(notWalkedTables)}
 	for _, kind := range storedRowKinds {
@@ -45,9 +31,6 @@ func (s *Store) DecodeStoredRows(ctx context.Context) (StoredRowReport, error) {
 	return report, nil
 }
 
-// run walks the kind, turning a panic in a read into the kind's failure: a
-// read that panics on a stored row would panic the daemon too, and the check
-// must still clean up and report rather than crash.
 func (kind storedRowKind) run(ctx context.Context, s *Store) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -57,19 +40,12 @@ func (kind storedRowKind) run(ctx context.Context, s *Store) (err error) {
 	return kind.walk(ctx, s)
 }
 
-// storedRowKind is one kind of stored row: the tables its walk covers and the
-// walk itself. A child table a parent read already decodes is listed under the
-// parent's kind.
 type storedRowKind struct {
 	name   string
 	tables []string
 	walk   func(context.Context, *Store) error
 }
 
-// notWalkedTables names each table the walk skips and why. Every table in a
-// migrated schema is either covered by a storedRowKind or listed here;
-// TestStoredRowKindsCoverEveryTable fails otherwise, so a new table must pick
-// one.
 var notWalkedTables = map[string]string{
 	"schema_migrations":               "the migration ledger, which Open validates before any read",
 	"legacy_candidate_authorizations": "retired authorizations kept for audit; no read decodes them",
@@ -77,15 +53,11 @@ var notWalkedTables = map[string]string{
 	"local_backup_restore_marker":     "marks a backup file and is read only from a backup, never the live database",
 }
 
-// rowKey holds one row's key columns, scanned by a shape such as "sn": each
-// 's' fills the next string and each 'n' the next integer.
 type rowKey struct {
 	s [3]string
 	n [3]int64
 }
 
-// storedKeys runs query and scans each row by shape. It collects every key
-// before returning, so a visit never runs a read while this cursor is open.
 func (tx *ReadTx) storedKeys(ctx context.Context, query, shape string) ([]rowKey, error) {
 	rows, err := tx.tx.QueryContext(ctx, query)
 	if err != nil {
@@ -117,14 +89,12 @@ func (tx *ReadTx) storedKeys(ctx context.Context, query, shape string) ([]rowKey
 	return keys, rows.Err()
 }
 
-// inRead runs fn in one read transaction.
 func inRead(fn func(context.Context, *ReadTx) error) func(context.Context, *Store) error {
 	return func(ctx context.Context, s *Store) error {
 		return s.Read(ctx, func(tx *ReadTx) error { return fn(ctx, tx) })
 	}
 }
 
-// eachKey visits every key query returns, in one read transaction.
 func eachKey(query, shape string, visit func(context.Context, *ReadTx, rowKey) error) func(context.Context, *Store) error {
 	return inRead(func(ctx context.Context, tx *ReadTx) error {
 		keys, err := tx.storedKeys(ctx, query, shape)
@@ -140,7 +110,6 @@ func eachKey(query, shape string, visit func(context.Context, *ReadTx, rowKey) e
 	})
 }
 
-// discard drops a read's values and keeps its error.
 func discard[T any](_ T, err error) error { return err }
 
 func discard2[T, U any](_ T, _ U, err error) error { return err }
@@ -148,7 +117,6 @@ func discard2[T, U any](_ T, _ U, err error) error { return err }
 func discard3[T, U, V any](_ T, _ U, _ V, err error) error { return err }
 
 var storedRowKinds = []storedRowKind{
-	// Server and operator state.
 	{"server state", []string{"server_state"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(tx.ServerState(ctx))
 	})},
@@ -180,7 +148,6 @@ var storedRowKinds = []storedRowKind{
 			return discard(tx.GetManualSubmission(ctx, k.s[0]))
 		})},
 
-	// Devices, pairing, and client enrollment.
 	{"device", []string{"devices"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		devices, err := tx.ListDevices(ctx)
 		if err != nil {
@@ -232,7 +199,6 @@ var storedRowKinds = []storedRowKind{
 	})},
 	{"comprehension", []string{"comprehension_events", "comprehension_defects"}, decodeComprehensionRows},
 
-	// Provider credentials and usage.
 	{"auth identity", []string{"auth_identities"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		identities, err := tx.ListAuthIdentities(ctx)
 		if err != nil {
@@ -286,7 +252,6 @@ var storedRowKinds = []storedRowKind{
 			return discard2(tx.InstallationMintHold(ctx, k.n[0]))
 		})},
 
-	// Conformance, trust, and recipes.
 	{"adapter conformance", []string{"adapter_conformance_records"}, eachKey(`SELECT DISTINCT adapter_digest FROM adapter_conformance_records`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard2(tx.LatestAdapterConformance(ctx, domain.Digest(k.s[0])))
@@ -352,7 +317,6 @@ var storedRowKinds = []storedRowKind{
 			return discard(tx.getWaiverLifecycleEvent(ctx, domain.WaiverID(k.s[0]), uint64(k.n[0])))
 		})},
 
-	// Project images.
 	{"project image", []string{"project_images"}, eachKey(`SELECT id FROM project_images`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GetProjectImage(ctx, domain.Digest(k.s[0])))
@@ -377,7 +341,6 @@ var storedRowKinds = []storedRowKind{
 		return discard(tx.imagePolicyAdoptions(ctx))
 	})},
 
-	// Repository observations.
 	{"repository tip observation", []string{"repository_tip_observations"}, eachKey(`SELECT repository_id FROM repository_tip_observations`, "n",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard2(tx.GetRepositoryTipObservation(ctx, k.n[0]))
@@ -399,7 +362,6 @@ var storedRowKinds = []storedRowKind{
 			return discard(tx.GetIntakeOccurrence(ctx, k.n[0], int(k.n[1]), k.s[0], int(k.n[2])))
 		})},
 
-	// Schedules.
 	{"schedule", []string{"schedules"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		schedules, err := tx.ListSchedules(ctx)
 		if err != nil {
@@ -422,7 +384,6 @@ var storedRowKinds = []storedRowKind{
 			return discard(tx.GetScheduleOccurrence(ctx, domain.ScheduleID(k.s[0]), k.n[0], time.Unix(0, k.n[1]).UTC()))
 		})},
 
-	// Tasks.
 	{"task", []string{"tasks", "task_lifecycle_facts"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		tasks, err := tx.ListTasks(ctx)
 		if err != nil {
@@ -491,7 +452,6 @@ var storedRowKinds = []storedRowKind{
 			return discard(tx.GetAlternateAgentRetry(ctx, domain.Digest(k.s[0])))
 		})},
 
-	// Runs, conversations, and artifacts.
 	{"run", []string{"runs"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		runs, err := tx.ListRuns(ctx)
 		if err != nil {
@@ -557,7 +517,6 @@ var storedRowKinds = []storedRowKind{
 			return discard(tx.GetWorkUnitRebaseProof(ctx, domain.WorkUnitID(k.s[0]), k.s[1]))
 		})},
 
-	// Invocations and execution.
 	{"agent invocation", []string{"agent_invocations"}, eachKey(`SELECT id FROM agent_invocations`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GetAgentInvocation(ctx, domain.InvocationID(k.s[0])))
@@ -646,7 +605,6 @@ var storedRowKinds = []storedRowKind{
 			return discard(tx.GetPublicationAuthoring(ctx, domain.Digest(k.s[0])))
 		})},
 
-	// Review.
 	{"review admission", []string{"review_admissions"}, eachKey(`SELECT invocation_id FROM review_admissions`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GetReviewAdmission(ctx, domain.InvocationID(k.s[0])))
@@ -750,14 +708,11 @@ var storedRowKinds = []storedRowKind{
 		return nil
 	})},
 
-	// Attention.
 	{"attention item", []string{"attention_items", "attention_item_pr_references", "review_dispute_rows"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		rows, err := tx.ListAttentionItemRows(ctx)
 		if err != nil {
 			return err
 		}
-		// The list reports a refused row in place; the direct read decodes
-		// each row again, so a refusal surfaces either way.
 		for _, row := range rows {
 			if row.Err != nil {
 				return row.Err
@@ -814,7 +769,6 @@ var storedRowKinds = []storedRowKind{
 			return discard(tx.GetHeldItemPRBinding(ctx, domain.ItemID(k.s[0])))
 		})},
 
-	// Effect proposals.
 	{"effect proposal", []string{"effect_proposal_instances"}, eachKey(`SELECT instance_id FROM effect_proposal_instances`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GetProposalInstance(ctx, domain.ProposalInstanceID(k.s[0])))
@@ -863,8 +817,6 @@ var storedRowKinds = []storedRowKind{
 	{"project readiness", []string{"project_readiness"}, walkProjectReadiness},
 }
 
-// walkProjectReadiness decodes every readiness row by its key, mapping
-// revisions 0 and 0 back to file settings.
 func walkProjectReadiness(ctx context.Context, s *Store) error {
 	return eachKey(`SELECT project_id, instance_revision, project_revision FROM project_readiness`, "snn",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
@@ -876,9 +828,6 @@ func walkProjectReadiness(ctx context.Context, s *Store) error {
 		})(ctx, s)
 }
 
-// walkFollowUpFiling reads each intent, which reconstructs its attempts, and
-// then each filed issue by its own key: an intent's reconstruction only
-// counts its filed issues, so a filed issue's body is decoded only here.
 func walkFollowUpFiling(ctx context.Context, s *Store) error {
 	intents := eachKey(`SELECT instance_id FROM follow_up_filing_intents`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
@@ -894,8 +843,6 @@ func walkFollowUpFiling(ctx context.Context, s *Store) error {
 	return filed(ctx, s)
 }
 
-// walkIssueComments reads each intent, which reconstructs its attempts, and
-// then each posted comment by its own key, as walkFollowUpFiling does.
 func walkIssueComments(ctx context.Context, s *Store) error {
 	intents := eachKey(`SELECT instance_id FROM issue_comment_intents`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {

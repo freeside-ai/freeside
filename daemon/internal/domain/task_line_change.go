@@ -8,23 +8,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// TaskLineChangeEncoding tags the canonical serialization
-// TaskLineChange.ComputeID digests. A change to the encoding changes every
-// record's identity, and a line's SetBy cites a change by that identity, so a
-// stored record keeps the encoding it was written under.
 type TaskLineChangeEncoding string
 
 const (
-	// TaskLineChangeEncodingV1 names the agent; records written before #2597
-	// hold it.
 	TaskLineChangeEncodingV1 TaskLineChangeEncoding = "freeside.task_line_change/v1"
-	// TaskLineChangeEncodingV2 holds the selection; every change written
-	// since does, clears included.
 	TaskLineChangeEncodingV2 TaskLineChangeEncoding = "freeside.task_line_change/v2"
 )
 
-// AllTaskLineChangeEncodings lists every valid TaskLineChangeEncoding; it is
-// the single registration point.
 var AllTaskLineChangeEncodings = []TaskLineChangeEncoding{TaskLineChangeEncodingV1, TaskLineChangeEncodingV2}
 
 func (e TaskLineChangeEncoding) valid() bool {
@@ -36,37 +26,18 @@ func (e TaskLineChangeEncoding) valid() bool {
 	}
 }
 
-// TaskLineChange is an operator's recorded change to a task's line for one
-// role (plan §5.4, Admitted Agents): the record a cli_line_change or
-// client_line_change line cites as its SetBy. Unlike a submission record, it
-// stores the choice and the version it replaced, so admission can hold the
-// line to both. A row in task_lines alone proves nothing, because its id is
-// an unkeyed hash of its own columns.
-//
-// Its JSON form depends on the encoding (MarshalJSON), as TaskLine's does: a
-// v1 record keeps the body it was stored under.
 type TaskLineChange struct {
-	// ID is the content address of every other field.
-	ID       Digest
-	Encoding TaskLineChangeEncoding
-	TaskID   TaskID
-	Role     RoleName
-	// Agent is a v1 record's agent, empty when Cleared.
-	Agent string
-	// Selection is a v2 record's enrollment, model, and effort, nil when
-	// Cleared.
-	Selection *TaskLineSelection
-	// Cleared takes the role back to the lineup.
-	Cleared bool
-	// ReplacesID is the line version this change supersedes: nil only when
-	// the role had no line.
+	ID         Digest
+	Encoding   TaskLineChangeEncoding
+	TaskID     TaskID
+	Role       RoleName
+	Agent      string
+	Selection  *TaskLineSelection
+	Cleared    bool
 	ReplacesID *Digest
 	RecordedAt time.Time
 }
 
-// NewTaskLineChange builds a validated v2 change in canonical byte-form: a
-// nil selection clears the role, the replaced id is detached, the instant is
-// normalized to UTC, and the ID is computed last from the bound facts.
 func NewTaskLineChange(
 	taskID TaskID, role RoleName, selection *TaskLineSelection, replaces *Digest, recordedAt time.Time,
 ) (TaskLineChange, error) {
@@ -86,8 +57,6 @@ func NewTaskLineChange(
 	return change, nil
 }
 
-// canonicalTaskLineChangeV1 is the v1 serialization ComputeID digests: every
-// bound fact and nothing derived (ID is this value).
 type canonicalTaskLineChangeV1 struct {
 	Version    TaskLineChangeEncoding `json:"version"`
 	TaskID     TaskID                 `json:"task_id"`
@@ -98,8 +67,6 @@ type canonicalTaskLineChangeV1 struct {
 	RecordedAt time.Time              `json:"recorded_at"`
 }
 
-// canonicalTaskLineChangeV2 is the v2 serialization: the selection in place
-// of the agent, null on a clear.
 type canonicalTaskLineChangeV2 struct {
 	Version    TaskLineChangeEncoding `json:"version"`
 	TaskID     TaskID                 `json:"task_id"`
@@ -110,8 +77,6 @@ type canonicalTaskLineChangeV2 struct {
 	RecordedAt time.Time              `json:"recorded_at"`
 }
 
-// ComputeID returns the content address of the change: a sha256 over the
-// canonical serialization of the encoding the record declares.
 func (c TaskLineChange) ComputeID() (Digest, error) {
 	var canonical any
 	switch c.Encoding {
@@ -135,8 +100,6 @@ func (c TaskLineChange) ComputeID() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Replaces reports whether the change supersedes exactly the given version;
-// nil means none.
 func (c TaskLineChange) Replaces(predecessor *Digest) bool {
 	if c.ReplacesID == nil || predecessor == nil {
 		return c.ReplacesID == nil && predecessor == nil
@@ -144,10 +107,6 @@ func (c TaskLineChange) Replaces(predecessor *Digest) bool {
 	return *c.ReplacesID == *predecessor
 }
 
-// Backs reports whether this is the change that set the line: the line names
-// this record, and they agree on the task, role, agent or selection or clear,
-// the version replaced, and the instant. A change writes a line of its own
-// generation, so a v1 record never backs a v2 line or the reverse.
 func (c TaskLineChange) Backs(line TaskLine) bool {
 	sameEncoding := (c.Encoding == TaskLineChangeEncodingV1) == (line.Encoding == TaskLineEncodingV1)
 	sameSelection := (c.Selection == nil) == (line.Selection == nil) &&
@@ -157,10 +116,6 @@ func (c TaskLineChange) Backs(line TaskLine) bool {
 		c.Cleared == line.Cleared && c.Replaces(line.PredecessorID) && c.RecordedAt.Equal(line.SetAt)
 }
 
-// Validate reports whether the change is well-formed and its identity
-// authentic. The store re-runs it on every decode. Like
-// ValidateTaskLineChoices, it never repeats a refused role or agent, which
-// is request text.
 func (c TaskLineChange) Validate() error {
 	if c.TaskID == "" {
 		return fmt.Errorf("task line change task_id: %w", ErrEmptyID)
@@ -193,8 +148,6 @@ func (c TaskLineChange) Validate() error {
 	if c.RecordedAt.IsZero() {
 		return fmt.Errorf("task line change %s recorded_at: %w", c.Role, ErrMissingTimestamp)
 	}
-	// recorded_at is part of the canonical encoding the id addresses, so one
-	// instant must have one byte form.
 	if c.RecordedAt.Location() != time.UTC {
 		return fmt.Errorf("task line change %s recorded_at: %w", c.Role, ErrTimestampNotUTC)
 	}
@@ -208,8 +161,6 @@ func (c TaskLineChange) Validate() error {
 	return nil
 }
 
-// taskLineChangeV1JSON is a v1 record's stored body, unchanged since before
-// v2.
 type taskLineChangeV1JSON struct {
 	ID         Digest    `json:"id"`
 	TaskID     TaskID    `json:"task_id"`
@@ -220,8 +171,6 @@ type taskLineChangeV1JSON struct {
 	RecordedAt time.Time `json:"recorded_at"`
 }
 
-// taskLineChangeV2JSON is a v2 record's stored body: it names its encoding,
-// which a v1 body never carries, and the selection in place of the agent.
 type taskLineChangeV2JSON struct {
 	ID         Digest                 `json:"id"`
 	Encoding   TaskLineChangeEncoding `json:"encoding"`
@@ -233,7 +182,6 @@ type taskLineChangeV2JSON struct {
 	RecordedAt time.Time              `json:"recorded_at"`
 }
 
-// MarshalJSON writes the body of the record's encoding.
 func (c TaskLineChange) MarshalJSON() ([]byte, error) {
 	switch c.Encoding {
 	case TaskLineChangeEncodingV1:
@@ -250,8 +198,6 @@ func (c TaskLineChange) MarshalJSON() ([]byte, error) {
 	return nil, fmt.Errorf("task line change %s encoding %q: %w", c.ID, c.Encoding, ErrInvalidTaskLineEncoding)
 }
 
-// UnmarshalJSON reads either body: one with no encoding is v1. It decodes
-// only; the caller validates.
 func (c *TaskLineChange) UnmarshalJSON(data []byte) error {
 	var probe struct {
 		Encoding *TaskLineChangeEncoding `json:"encoding"`

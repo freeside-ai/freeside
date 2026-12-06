@@ -9,14 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Task triages (migration 0122; plan §5.13, Specifier Triage) are one row per
-// task, written once and never updated. The record is Tier B state: it
-// decodes with plain validation and a bad row fails loudly. Admission's
-// anchor of a triage-sourced task line is the Tier A gate that reads it.
-
-// RecordTaskTriage stores the task's triage record. A task holds one: a
-// second record for the task is refused with domain.ErrDuplicate, because a
-// later attempt reads the recorded outcome and never triages again.
 func (tx *WriteTx) RecordTaskTriage(ctx context.Context, record domain.TaskTriage) error {
 	if err := record.Validate(); err != nil {
 		return fmt.Errorf("record task triage %q: %w", record.TaskID, err)
@@ -42,7 +34,6 @@ func (tx *WriteTx) RecordTaskTriage(ctx context.Context, record domain.TaskTriag
 	return nil
 }
 
-// GetTaskTriage returns the task's triage record and whether it has one.
 func (tx *ReadTx) GetTaskTriage(ctx context.Context, taskID domain.TaskID) (domain.TaskTriage, bool, error) {
 	var (
 		outcome, recordedAt string
@@ -76,17 +67,6 @@ func (tx *ReadTx) GetTaskTriage(ctx context.Context, taskID domain.TaskID) (doma
 	return record, true, nil
 }
 
-// RecordSpecifierTriage stores the task's triage record and, when the record
-// escalates, the specifier's triage line selecting counterpart, in the caller's
-// transaction (plan §5.13, Specifier Triage). The line is set at the record's
-// instant and must be the specifier's first version: triage runs only for a
-// specifier with no line, so a role that gained one since the engine read
-// fails the whole write rather than stacking a triage version on an
-// operator's choice. A record that does not escalate takes no counterpart
-// and writes no line.
-//
-// Every outcome advances the task's own version, so sync serves the task and
-// its timeline afresh. It returns the line, or nil when none was written.
 func (tx *WriteTx) RecordSpecifierTriage(
 	ctx context.Context, record domain.TaskTriage, counterpart *domain.TaskLineSelection,
 ) (*domain.TaskLine, error) {

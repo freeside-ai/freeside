@@ -19,15 +19,13 @@ ON CONFLICT (id) DO UPDATE SET
     max_parallel_executions = excluded.max_parallel_executions,
     recorded_at             = excluded.recorded_at,
     body                    = excluded.body`
-	getUsagePoolSQL     = `SELECT body FROM usage_pools WHERE id = ?`
-	listUsagePoolIDsSQL = `SELECT id FROM usage_pools ORDER BY id`
-	// The records that end an admission no ward launch stands behind.
+	getUsagePoolSQL      = `SELECT body FROM usage_pools WHERE id = ?`
+	listUsagePoolIDsSQL  = `SELECT id FROM usage_pools ORDER BY id`
 	reviewSlotSettledSQL = `
 SELECT EXISTS (SELECT 1 FROM review_records WHERE invocation_id = ?1)
     OR EXISTS (SELECT 1 FROM review_failures WHERE invocation_id = ?1)
     OR EXISTS (SELECT 1 FROM shadow_review_records WHERE invocation_id = ?1)
     OR EXISTS (SELECT 1 FROM review_slot_releases WHERE invocation_id = ?1)`
-	// The select makes the release a no-op for an invocation never admitted.
 	releaseReviewSlotSQL = `
 INSERT INTO review_slot_releases (invocation_id, released_at)
 SELECT invocation_id, ? FROM review_admissions WHERE invocation_id = ?
@@ -40,14 +38,11 @@ FROM handoff_journal_records
 WHERE outcome IS NULL AND COALESCE(lease_holder, read_hold_holder) IS NOT NULL`
 )
 
-// usagePoolRecord is the stored body: the declaration plus the instant that
-// orders its revisions.
 type usagePoolRecord struct {
 	Pool       domain.UsagePool `json:"pool"`
 	RecordedAt time.Time        `json:"recorded_at"`
 }
 
-// Validate reports whether a stored body is a complete revision.
 func (r usagePoolRecord) Validate() error {
 	if r.RecordedAt.IsZero() {
 		return fmt.Errorf("usage pool %q recorded_at: %w", r.Pool.ID, domain.ErrMissingTimestamp)
@@ -55,12 +50,6 @@ func (r usagePoolRecord) Validate() error {
 	return r.Pool.Validate()
 }
 
-// RecordUsagePool persists a pool declaration, guarded by the domain
-// transition rule. A running daemon reads the current revision at every
-// admission, so a new limit applies to the next launch without a restart.
-//
-// Clients sync the pool through the bootstrap's usage_pools (plan §5.14), so
-// it is written only in a revision-bumping transaction.
 func (tx *WriteTx) RecordUsagePool(ctx context.Context, pool domain.UsagePool, recordedAt time.Time) error {
 	if recordedAt.IsZero() {
 		return fmt.Errorf("record usage pool %q: zero recorded_at", pool.ID)
@@ -78,8 +67,6 @@ func (tx *WriteTx) RecordUsagePool(ctx context.Context, pool domain.UsagePool, r
 		if err := domain.ValidateUsagePoolTransition(stored, pool); err != nil {
 			return fmt.Errorf("record usage pool %q: %w", pool.ID, mapTransition(err))
 		}
-		// As for an identity revision: a delayed older limit must not reinstate
-		// a superseded one, and a shared instant carries no ordering evidence.
 		if recordedAt.Before(storedAt) || (recordedAt.Equal(storedAt) && stored != pool) {
 			return fmt.Errorf("record usage pool %q: revision stamped %s, stored revision is %s: %w",
 				pool.ID, formatTime(recordedAt), formatTime(storedAt), ErrStaleWrite)
@@ -94,11 +81,6 @@ func (tx *WriteTx) RecordUsagePool(ctx context.Context, pool domain.UsagePool, r
 	return nil
 }
 
-// settleIdentityUsagePool keeps the pool an identity counts against recorded,
-// and never lets a step raise anyone's concurrency. A new identity's pool
-// starts at one launch and one call per site. An identity characterized into
-// a pool brings the limits of the pool it leaves, and the pool takes the lower
-// of each pair. previous is nil for a new identity.
 func (tx *WriteTx) settleIdentityUsagePool(
 	ctx context.Context, previous *domain.AuthIdentity, identity domain.AuthIdentity, recordedAt time.Time,
 ) error {
@@ -109,8 +91,6 @@ func (tx *WriteTx) settleIdentityUsagePool(
 		if from == target {
 			return nil
 		}
-		// UsagePool is set once, so the pool left behind is the derived pool
-		// of this identity alone.
 		if err := tx.deletePoolUsageObservation(ctx, from); err != nil {
 			return err
 		}
@@ -139,10 +119,6 @@ func (tx *WriteTx) settleIdentityUsagePool(
 	return tx.RecordUsagePool(ctx, current, recordedAt)
 }
 
-// GetUsagePool reconstructs one pool declaration from its body. The extracted
-// columns aren't cross-checked against it: the pool is Tier B state whose
-// limit gates concurrency and grants no authority, and nothing reads the
-// columns (AGENTS.md, Assurance Tiers).
 func (tx *ReadTx) GetUsagePool(ctx context.Context, id domain.UsagePoolID) (domain.UsagePool, error) {
 	pool, _, err := tx.getUsagePoolRecord(ctx, id)
 	return pool, err
@@ -163,8 +139,6 @@ func (tx *ReadTx) getUsagePoolRecord(
 	return record.Pool, record.RecordedAt, nil
 }
 
-// ListUsagePools reconstructs every pool declaration in id order; one
-// invalid row fails the whole listing.
 func (tx *ReadTx) ListUsagePools(ctx context.Context) ([]domain.UsagePool, error) {
 	ids, err := queryIDs[domain.UsagePoolID](ctx, tx, listUsagePoolIDsSQL)
 	if err != nil {
@@ -181,9 +155,6 @@ func (tx *ReadTx) ListUsagePools(ctx context.Context) ([]domain.UsagePool, error
 	return pools, nil
 }
 
-// ActiveUsagePoolSlotCount derives a pool's current occupancy from the
-// write-once execution and review records. There is no counter to leak across
-// a crash.
 func (tx *ReadTx) ActiveUsagePoolSlotCount(ctx context.Context, id domain.UsagePoolID) (int, error) {
 	if _, err := tx.GetUsagePool(ctx, id); err != nil {
 		return 0, fmt.Errorf("count active launches on usage pool %q: %w", id, err)
@@ -191,15 +162,6 @@ func (tx *ReadTx) ActiveUsagePoolSlotCount(ctx context.Context, id domain.UsageP
 	return tx.activeUsagePoolSlots(ctx, id, "")
 }
 
-// RequireUsagePoolCapacity is the transactional scheduling gate. The store
-// begins writes with SQLite's immediate lock, so this derived count and the
-// admission insert serialize as one decision across concurrent callers. A
-// durable pre-start reservation or driver-accepted handoff counts, closing the
-// cross-daemon interval between admission and Start. A synchronous driver
-// refusal releases that reservation, so an input-materialization refusal does
-// not consume a slot. A replay excludes its own invocation so the write-once
-// convergence contract remains intact. Provider-free clean verification
-// carries no identity and is outside this limit by definition.
 func (tx *ReadTx) RequireUsagePoolCapacity(ctx context.Context, admission domain.ExecutionAdmission) error {
 	if admission.AuthIdentityID == nil {
 		return nil
@@ -207,8 +169,6 @@ func (tx *ReadTx) RequireUsagePoolCapacity(ctx context.Context, admission domain
 	return tx.requireUsagePoolSlot(ctx, *admission.AuthIdentityID, admission.InvocationID)
 }
 
-// RequireReviewUsagePoolCapacity is the same gate for a review admission, whose
-// reviewer draws on its identity's pool like any other ward role.
 func (tx *ReadTx) RequireReviewUsagePoolCapacity(ctx context.Context, admission domain.ReviewAdmission) error {
 	return tx.requireUsagePoolSlot(ctx, admission.AuthIdentityID, admission.InvocationID)
 }
@@ -236,10 +196,6 @@ func (tx *ReadTx) requireUsagePoolSlot(
 	return nil
 }
 
-// activeUsagePoolSlots counts the launches holding a slot on one pool. Each
-// admission is attributed through its authenticated identity to that
-// identity's current effective pool, so an identity characterized into a shared
-// pool brings its running launches with it.
 func (tx *ReadTx) activeUsagePoolSlots(
 	ctx context.Context, id domain.UsagePoolID, exclude domain.InvocationID,
 ) (int, error) {
@@ -270,14 +226,6 @@ func (tx *ReadTx) activeUsagePoolSlots(
 	return count, nil
 }
 
-// executionSlotHolders returns the identity of every execution admission
-// holding a slot. An admission holds one from its durable pre-start reservation
-// or driver-accepted handoff until both its terminal record exists (either
-// mutually exclusive export or outcome row) and no open handoff journal record
-// stands behind it. The journal closes only after every runtime object is
-// proved absent, and a cancelled launch can record its outcome first; a launch
-// with no journal record (a fake backend, a cancellation before the handoff
-// opened one) released on its terminal record alone.
 func (tx *ReadTx) executionSlotHolders(
 	ctx context.Context, exclude domain.InvocationID,
 ) ([]domain.AuthIdentityID, error) {
@@ -287,8 +235,6 @@ func (tx *ReadTx) executionSlotHolders(
 	}
 	var holders []domain.AuthIdentityID
 	for _, id := range held {
-		// The body is the authority for who holds the slot; its reconstruction
-		// fails the gate closed on an indexed identity that disagrees (#731).
 		admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
 		if err != nil {
 			return nil, err
@@ -300,8 +246,6 @@ func (tx *ReadTx) executionSlotHolders(
 	return holders, nil
 }
 
-// executionSlotsHeld returns every execution admission holding a slot under
-// executionSlotHolders' rule, without reading whose identity holds it.
 func (tx *ReadTx) executionSlotsHeld(
 	ctx context.Context, exclude domain.InvocationID,
 ) ([]domain.InvocationID, error) {
@@ -341,8 +285,6 @@ func (tx *ReadTx) executionTerminal(ctx context.Context, id domain.InvocationID)
 	return false, nil
 }
 
-// reviewSlotHolders returns the identity of every review admission holding a
-// slot.
 func (tx *ReadTx) reviewSlotHolders(
 	ctx context.Context, exclude domain.InvocationID,
 ) ([]domain.AuthIdentityID, error) {
@@ -369,15 +311,6 @@ func (tx *ReadTx) reviewSlotHolders(
 	return holders, nil
 }
 
-// reviewSlotHeld applies the release rule to one review admission. For a
-// launch the ward journalled, only the ward's proof ends the slot: a cancelled
-// review records its outcome before its containers stop, so the outcome alone
-// proves nothing, and the ready marker or a closed intent behind an outcome
-// proves every container absent. An admission with no running launch has
-// nothing to prove absent, but it can launch again: a closed intent with no
-// outcome is a launch that failed before it started, and Inspect relaunches its
-// recorded request without passing the pool gate. It ends with its record, its
-// release, or its run.
 func (tx *ReadTx) reviewSlotHeld(ctx context.Context, id domain.InvocationID) (bool, error) {
 	ended, launched, err := tx.reviewLaunchState(ctx, id)
 	if err != nil {
@@ -403,11 +336,6 @@ func (tx *ReadTx) reviewSlotHeld(ctx context.Context, id domain.InvocationID) (b
 	return tx.reviewRunCanLaunch(ctx, admission.RunID)
 }
 
-// reviewLaunchState reads the ward's journal for a review. ended is the proof
-// that no container of the launch remains and that the review will not launch
-// again; launched reports an intent that has not yet reached that proof. A
-// closed intent with no outcome is neither. A row is authenticated before it
-// decides anything, so a rewritten one reads as an error, never as a release.
 func (tx *ReadTx) reviewLaunchState(ctx context.Context, id domain.InvocationID) (ended, launched bool, err error) {
 	intent, err := tx.GetCodexReviewIntent(ctx, string(id))
 	opened := err == nil
@@ -419,9 +347,6 @@ func (tx *ReadTx) reviewLaunchState(ctx context.Context, id domain.InvocationID)
 	case !errors.Is(err, ErrNotFound):
 		return false, false, err
 	}
-	// Finished reviews are most of the table and every gate reads it, so this
-	// branch leaves their large outcome bodies unread: behind an authenticated
-	// closed intent no outcome state changes the answer, only whether one exists.
 	if opened && intent.State == "closed" {
 		var recorded bool
 		if err := tx.tx.QueryRowContext(ctx, reviewOutcomeExistsSQL, id).Scan(&recorded); err != nil {
@@ -444,9 +369,6 @@ func (tx *ReadTx) reviewLaunchState(ctx context.Context, id domain.InvocationID)
 	return false, opened, nil
 }
 
-// verifyReviewIntent checks a journal intent against its digest, and against
-// the key and state in its body: the digest alone would pass a finished
-// review's row copied onto a live one.
 func verifyReviewIntent(record CodexReviewOpaqueRecord) error {
 	var body struct {
 		RunID string `json:"run_id"`
@@ -460,8 +382,6 @@ func verifyReviewIntent(record CodexReviewOpaqueRecord) error {
 	return nil
 }
 
-// verifyReviewOutcome is verifyReviewIntent for a journal outcome, whose state
-// is a column the digest covers and whose body carries the invocation.
 func verifyReviewOutcome(record CodexReviewOpaqueRecord) error {
 	var body struct {
 		InvocationID string `json:"invocation_id"`
@@ -473,14 +393,11 @@ func verifyReviewOutcome(record CodexReviewOpaqueRecord) error {
 	return nil
 }
 
-// reviewRunCanLaunch reports whether the run may still launch an admitted
-// review: neither a cancelled task nor a closed workflow will.
 func (tx *ReadTx) reviewRunCanLaunch(ctx context.Context, runID domain.RunID) (bool, error) {
 	run, err := tx.GetRun(ctx, runID)
 	if err != nil {
 		return false, err
 	}
-	// Launching passes the task gate, which a run without a task never does.
 	if run.TaskID == "" {
 		return false, nil
 	}
@@ -499,8 +416,6 @@ func (tx *ReadTx) reviewRunCanLaunch(ctx context.Context, runID domain.RunID) (b
 	return true, nil
 }
 
-// ReviewSlotReleased reports whether a review was given up for good: its
-// admission stands, but no later pass may launch it past the pool gate.
 func (tx *ReadTx) ReviewSlotReleased(ctx context.Context, id domain.InvocationID) (bool, error) {
 	var released bool
 	if err := tx.tx.QueryRowContext(ctx, reviewSlotReleasedSQL, id).Scan(&released); err != nil {
@@ -509,10 +424,6 @@ func (tx *ReadTx) ReviewSlotReleased(ctx context.Context, id domain.InvocationID
 	return released, nil
 }
 
-// ReleaseReviewSlot ends the slot of a review admission that will never launch,
-// such as a shadow review abandoned before its request. It does not outrank the
-// ward: a launched review still holds its slot until the ward's proof. Releasing
-// an invocation never admitted does nothing.
 func (tx *InternalTx) ReleaseReviewSlot(ctx context.Context, id domain.InvocationID, at time.Time) error {
 	if _, err := tx.tx.ExecContext(ctx, releaseReviewSlotSQL, formatTime(at), id); err != nil {
 		return fmt.Errorf("release review slot %q: %w", id, err)

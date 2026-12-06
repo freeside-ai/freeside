@@ -11,22 +11,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Attention item rows for `freesided ready-share` (issue #3406): each item's
-// type, task, class, and creation time, so the report can tell which items a
-// task raised before its first ready card. The report is advisory (Tier C)
-// and grants nothing, so the read projects only those fields rather than
-// decoding a domain.AttentionItem, whose integrity checks would fail the whole
-// read on one bad row; a row it can't decode is skipped and listed.
-
 const listReadyShareRowsSQL = `
 SELECT id, item_type, COALESCE(subject_task_id, ''), body
 FROM attention_items
 WHERE (? = '' OR project_id = ?)
 ORDER BY id`
 
-// ReadyShareRow is one attention item. An empty TaskID means the item names
-// no task. Type and Class are the stored strings, so a value this build
-// doesn't know is still counted.
 type ReadyShareRow struct {
 	ItemID    domain.ItemID
 	TaskID    domain.TaskID
@@ -35,17 +25,11 @@ type ReadyShareRow struct {
 	CreatedAt time.Time
 }
 
-// ReadyShareRows holds every decodable attention item and the rows that
-// couldn't be decoded.
 type ReadyShareRows struct {
 	Items   []ReadyShareRow
 	Skipped []SkippedCauseRow
 }
 
-// ReadReadyShareRows reads every attention item in one read-only transaction,
-// limited to project's items when project is non-empty. A query or scan error
-// fails the read; a row with an empty type, a body that isn't valid JSON, no
-// created_at, or an empty interruption_class is skipped and listed.
 func (s *Store) ReadReadyShareRows(ctx context.Context, project domain.ProjectID) (ReadyShareRows, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {

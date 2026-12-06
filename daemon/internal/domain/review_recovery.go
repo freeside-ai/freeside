@@ -5,10 +5,6 @@ import (
 	"time"
 )
 
-// ReviewRecoveryBinding identifies exactly one persisted contradiction row.
-// It is rendered on the AttentionItem so the operator decision binds the
-// failure that was displayed, then revalidated against that immutable failure
-// before a recovery transition is accepted.
 type ReviewRecoveryBinding struct {
 	RunID         RunID        `json:"run_id"`
 	InvocationID  InvocationID `json:"invocation_id"`
@@ -18,8 +14,6 @@ type ReviewRecoveryBinding struct {
 	FailureDigest Digest       `json:"failure_digest"`
 }
 
-// Validate reports whether the binding names every coordinate of one failed
-// review invocation.
 func (b ReviewRecoveryBinding) Validate() error {
 	if b.RunID == "" || b.InvocationID == "" {
 		return fmt.Errorf("review recovery identity: %w", ErrEmptyID)
@@ -33,8 +27,6 @@ func (b ReviewRecoveryBinding) Validate() error {
 	return nil
 }
 
-// Matches reports whether the binding identifies failure and its canonical
-// persisted body digest exactly.
 func (b ReviewRecoveryBinding) Matches(failure ReviewFailure, digest Digest) bool {
 	return b.RunID == failure.RunID &&
 		b.InvocationID == failure.InvocationID &&
@@ -44,11 +36,6 @@ func (b ReviewRecoveryBinding) Matches(failure ReviewFailure, digest Digest) boo
 		b.FailureDigest == digest
 }
 
-// ReviewRecoveryTransition is one appended operator authorization to advance
-// past one persisted contradiction. The original failure remains immutable;
-// digest binding makes the transition single-use for that exact row. CommandID
-// is mandatory because reconstruction re-derives authority from the accepted
-// signet command rather than trusting the decoded transition.
 type ReviewRecoveryTransition struct {
 	RunID         RunID        `json:"run_id"`
 	InvocationID  InvocationID `json:"invocation_id"`
@@ -61,8 +48,6 @@ type ReviewRecoveryTransition struct {
 	OccurredAt    time.Time    `json:"occurred_at"`
 }
 
-// Binding returns the exact contradiction coordinate this transition
-// authorizes recovering.
 func (t ReviewRecoveryTransition) Binding() ReviewRecoveryBinding {
 	return ReviewRecoveryBinding{
 		RunID: t.RunID, InvocationID: t.InvocationID, Round: t.Round,
@@ -70,10 +55,8 @@ func (t ReviewRecoveryTransition) Binding() ReviewRecoveryBinding {
 	}
 }
 
-// AuthorizingAction returns the sole action that can authorize this recovery.
 func (ReviewRecoveryTransition) AuthorizingAction() Action { return ActionRecoverReview }
 
-// Validate reports whether the transition is structurally sound.
 func (t ReviewRecoveryTransition) Validate() error {
 	if err := t.Binding().Validate(); err != nil {
 		return err

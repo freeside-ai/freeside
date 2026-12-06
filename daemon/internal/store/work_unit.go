@@ -10,15 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Work-unit capture rows (migration 0026, plan §5.18): the explicit
-// declarations and first-party observations the 1B.2 frontier projection
-// derives from. The write methods live on InternalTx because the rows are
-// not synchronized client state (the projection is 1B.2's surface), but
-// unlike the 0024 observation projection they are authority for later
-// derivation, so writes are write-once or append-on-material-change and
-// reads run the full reconstruction gate, failing closed on anything the
-// current vocabulary cannot express.
-
 const (
 	insertWorkUnitDeclarationSQL = `INSERT INTO work_unit_declarations
 		(unit_id, run_id, project_id, body, declared_at)
@@ -78,10 +69,6 @@ const (
 		FROM work_unit_rebase_proofs WHERE unit_id = ? ORDER BY rowid`
 )
 
-// RecordWorkUnitDeclaration records one unit's declaration, write-once: a
-// byte-identical replay converges, a differing re-declaration is
-// ErrImmutableConflict (a changed declaration is a different unit, never an
-// update).
 func (tx *InternalTx) RecordWorkUnitDeclaration(ctx context.Context, d domain.WorkUnitDeclaration) error {
 	body, err := encode(d)
 	if err != nil {
@@ -95,9 +82,6 @@ func (tx *InternalTx) RecordWorkUnitDeclaration(ctx context.Context, d domain.Wo
 	return nil
 }
 
-// scanWorkUnitDeclaration reconstructs one declaration row (see the scanner
-// doc for the shared gate sequence). Errors are returned unwrapped; callers
-// add the entity/key context.
 func (tx *ReadTx) scanWorkUnitDeclaration(sc scanner) (domain.WorkUnitDeclaration, error) {
 	var (
 		unitID, runID, projectID, declaredAt string
@@ -117,15 +101,9 @@ func (tx *ReadTx) scanWorkUnitDeclaration(sc scanner) (domain.WorkUnitDeclaratio
 	return d, nil
 }
 
-// ErrDeclarationUnsupported is the declaration re-gate's fail-closed
-// verdict: the stored declaration disagrees with the run and resolved
-// policy it claims to describe.
 var ErrDeclarationUnsupported = errors.New(
 	"stored work-unit declaration is not supported by its run and resolved policy")
 
-// GetWorkUnitDeclarationByRun returns the declaration captured with the
-// given run, or ErrNotFound for an undeclared run (which is legitimate:
-// capture records explicit declarations only).
 func (tx *ReadTx) GetWorkUnitDeclarationByRun(ctx context.Context, runID domain.RunID) (domain.WorkUnitDeclaration, error) {
 	d, err := tx.scanWorkUnitDeclaration(tx.tx.QueryRowContext(ctx, getWorkUnitDeclarationByRunSQL, runID))
 	if err != nil {
@@ -137,7 +115,6 @@ func (tx *ReadTx) GetWorkUnitDeclarationByRun(ctx context.Context, runID domain.
 	return d, nil
 }
 
-// GetWorkUnitDeclaration returns one unit's declaration by its id.
 func (tx *ReadTx) GetWorkUnitDeclaration(ctx context.Context, unitID domain.WorkUnitID) (domain.WorkUnitDeclaration, error) {
 	d, err := tx.scanWorkUnitDeclaration(tx.tx.QueryRowContext(ctx, getWorkUnitDeclarationSQL, unitID))
 	if err != nil {
@@ -149,15 +126,6 @@ func (tx *ReadTx) GetWorkUnitDeclaration(ctx context.Context, unitID domain.Work
 	return d, nil
 }
 
-// regateWorkUnitDeclaration re-derives the declaration's run-bound
-// coordinates from the records it claims to describe (the store's
-// reconstruction-gate convention): the project must be the run's, and the
-// declared path scope must be exactly what the stored resolved policy's
-// paths key derives — the same single definition intake used — so the
-// scope the 1B.2 projection will reason over can never drift from the
-// boundary the runner enforced. Fails closed on a missing run or policy:
-// the foreign key and the intake transaction make that state unreachable
-// by writes.
 func (tx *ReadTx) regateWorkUnitDeclaration(ctx context.Context, d domain.WorkUnitDeclaration) error {
 	run, err := tx.GetRun(ctx, d.RunID)
 	if errors.Is(err, ErrNotFound) {
@@ -182,9 +150,6 @@ func (tx *ReadTx) regateWorkUnitDeclaration(ctx context.Context, d domain.WorkUn
 	return nil
 }
 
-// RecordWorkUnitPRBinding records the unit's exact PR binding, write-once from
-// first-party publication facts; the publication workflow's convergent
-// passes replay it byte-identically.
 func (tx *InternalTx) RecordWorkUnitPRBinding(ctx context.Context, b domain.WorkUnitPRBinding) error {
 	body, err := encode(b)
 	if err != nil {
@@ -198,7 +163,6 @@ func (tx *InternalTx) RecordWorkUnitPRBinding(ctx context.Context, b domain.Work
 	return nil
 }
 
-// scanWorkUnitPRBinding reconstructs one binding row.
 func (tx *ReadTx) scanWorkUnitPRBinding(sc scanner) (domain.WorkUnitPRBinding, error) {
 	var (
 		unitID, recordedAt     string
@@ -219,8 +183,6 @@ func (tx *ReadTx) scanWorkUnitPRBinding(sc scanner) (domain.WorkUnitPRBinding, e
 	return b, nil
 }
 
-// GetWorkUnitPRBinding returns the unit's recorded PR binding, or
-// ErrNotFound before publication records one.
 func (tx *ReadTx) GetWorkUnitPRBinding(ctx context.Context, unitID domain.WorkUnitID) (domain.WorkUnitPRBinding, error) {
 	b, err := tx.scanWorkUnitPRBinding(tx.tx.QueryRowContext(ctx, getWorkUnitPRBindingSQL, unitID))
 	if err != nil {
@@ -229,11 +191,6 @@ func (tx *ReadTx) GetWorkUnitPRBinding(ctx context.Context, unitID domain.WorkUn
 	return b, nil
 }
 
-// AppendPullMergeFact appends one merge-state observation unless it repeats
-// the latest recorded fact in everything but its instant (the domain's
-// material-change rule), reporting whether a row was appended. The latest
-// row is re-read inside this transaction, so concurrent capture passes
-// serialize on SQLite's write lock rather than racing the comparison.
 func (tx *InternalTx) AppendPullMergeFact(ctx context.Context, f domain.PullMergeFact) (bool, error) {
 	body, err := encode(f)
 	if err != nil {
@@ -256,7 +213,6 @@ func (tx *InternalTx) AppendPullMergeFact(ctx context.Context, f domain.PullMerg
 	return true, nil
 }
 
-// scanPullMergeFact reconstructs one merge-fact row.
 func (tx *ReadTx) scanPullMergeFact(sc scanner) (domain.PullMergeFact, error) {
 	var (
 		repositoryID, prNumber int64
@@ -277,8 +233,6 @@ func (tx *ReadTx) scanPullMergeFact(sc scanner) (domain.PullMergeFact, error) {
 	return f, nil
 }
 
-// LatestPullMergeFact returns the newest recorded merge state for one pull
-// request, or ErrNotFound before any observation.
 func (tx *ReadTx) LatestPullMergeFact(ctx context.Context, repositoryID int64, prNumber int) (domain.PullMergeFact, error) {
 	f, err := tx.scanPullMergeFact(tx.tx.QueryRowContext(ctx, latestPullMergeFactSQL, repositoryID, prNumber))
 	if err != nil {
@@ -287,8 +241,6 @@ func (tx *ReadTx) LatestPullMergeFact(ctx context.Context, repositoryID int64, p
 	return f, nil
 }
 
-// ListPullMergeFacts returns one pull request's recorded state timeline in
-// append order.
 func (tx *ReadTx) ListPullMergeFacts(ctx context.Context, repositoryID int64, prNumber int) ([]domain.PullMergeFact, error) {
 	rows, err := tx.tx.QueryContext(ctx, listPullMergeFactsSQL, repositoryID, prNumber)
 	if err != nil {
@@ -309,8 +261,6 @@ func (tx *ReadTx) ListPullMergeFacts(ctx context.Context, repositoryID int64, pr
 	return facts, nil
 }
 
-// AppendIssueStateFact appends one issue-state observation under the same
-// material-change rule as AppendPullMergeFact.
 func (tx *InternalTx) AppendIssueStateFact(ctx context.Context, f domain.IssueStateFact) (bool, error) {
 	body, err := encode(f)
 	if err != nil {
@@ -333,7 +283,6 @@ func (tx *InternalTx) AppendIssueStateFact(ctx context.Context, f domain.IssueSt
 	return true, nil
 }
 
-// scanIssueStateFact reconstructs one issue-fact row.
 func (tx *ReadTx) scanIssueStateFact(sc scanner) (domain.IssueStateFact, error) {
 	var (
 		repositoryID, issueNumber int64
@@ -354,8 +303,6 @@ func (tx *ReadTx) scanIssueStateFact(sc scanner) (domain.IssueStateFact, error) 
 	return f, nil
 }
 
-// LatestIssueStateFact returns the newest recorded state for one issue, or
-// ErrNotFound before any observation.
 func (tx *ReadTx) LatestIssueStateFact(ctx context.Context, repositoryID int64, issueNumber int) (domain.IssueStateFact, error) {
 	f, err := tx.scanIssueStateFact(tx.tx.QueryRowContext(ctx, latestIssueStateFactSQL, repositoryID, issueNumber))
 	if err != nil {
@@ -364,8 +311,6 @@ func (tx *ReadTx) LatestIssueStateFact(ctx context.Context, repositoryID int64, 
 	return f, nil
 }
 
-// ListIssueStateFacts returns one issue's recorded state timeline in append
-// order.
 func (tx *ReadTx) ListIssueStateFacts(ctx context.Context, repositoryID int64, issueNumber int) ([]domain.IssueStateFact, error) {
 	rows, err := tx.tx.QueryContext(ctx, listIssueStateFactsSQL, repositoryID, issueNumber)
 	if err != nil {
@@ -386,10 +331,6 @@ func (tx *ReadTx) ListIssueStateFacts(ctx context.Context, repositoryID int64, i
 	return facts, nil
 }
 
-// RecordWorkUnitCompletion records the unit-done fact, write-once: the domain
-// evaluator derives the completion's instant from the satisfying
-// observations, so a replay of the same facts converges byte-identically
-// while any disagreeing completion claim is a conflict.
 func (tx *InternalTx) RecordWorkUnitCompletion(ctx context.Context, c domain.WorkUnitCompletion) error {
 	declaration, err := tx.GetWorkUnitDeclaration(ctx, c.UnitID)
 	if err == nil {
@@ -411,15 +352,11 @@ func (tx *InternalTx) RecordWorkUnitCompletion(ctx context.Context, c domain.Wor
 	return nil
 }
 
-// scanWorkUnitCompletion reconstructs one completion row.
 func (tx *ReadTx) scanWorkUnitCompletion(sc scanner) (domain.WorkUnitCompletion, error) {
 	_, c, err := tx.scanIdentifiedWorkUnitCompletion(sc)
 	return c, err
 }
 
-// scanIdentifiedWorkUnitCompletion reconstructs one completion row and
-// returns its unit id even when the reconstruction fails, so a caller that
-// isolates a damaged row can still name it.
 func (tx *ReadTx) scanIdentifiedWorkUnitCompletion(
 	sc scanner,
 ) (domain.WorkUnitID, domain.WorkUnitCompletion, error) {
@@ -441,17 +378,6 @@ func (tx *ReadTx) scanIdentifiedWorkUnitCompletion(
 	return domain.WorkUnitID(unitID), c, nil
 }
 
-// IsRowVerdict reports whether err is one of the store's own fail-closed
-// verdicts about a single row rather than an infrastructure failure. A
-// verdict means the row is not derivable from the store's evidence, which is
-// the answer a re-gate exists to give, so a caller that isolates rows may log
-// and skip it. Anything else is a database, context, or transaction failure
-// that must still propagate: without that split a transient error reads as a
-// refused row, and a caller silently treats a healthy row as absent.
-//
-// It is exported because the isolation has to be applied by the callers that
-// walk rows one at a time, notably the start-up completion reconcile, and
-// they cannot re-derive this list without drifting from it.
 func IsRowVerdict(err error) bool {
 	if err == nil {
 		return false
@@ -461,22 +387,9 @@ func IsRowVerdict(err error) bool {
 		errors.Is(err, domain.ErrParentKeyMismatch)
 }
 
-// ErrCompletionUnsupported is the completion re-gate's fail-closed verdict:
-// the stored done bit is not derivable from the store's own evidence. It is
-// exported so a read boundary can tell this verdict (and ErrNotFound) from
-// an infrastructure failure and fail closed on exactly the former.
 var ErrCompletionUnsupported = errors.New(
 	"stored completion is not supported by the recorded declaration, binding, and facts")
 
-// GetWorkUnitCompletion returns the unit's completion record, or
-// ErrNotFound while the unit is incomplete. The stored row is a done bit,
-// and a decoded trust bit is never trusted (the store's reconstruction-gate
-// convention): the read re-runs the trusted evaluator over the stored
-// declaration, binding, and fact timelines, and fails closed unless some
-// recorded observation derives exactly the stored completion. Evaluating
-// against the timelines rather than only the latest facts keeps a
-// legitimately recorded completion readable after later observations (an
-// issue reopened post-merge) move the latest state past the satisfying one.
 func (tx *ReadTx) GetWorkUnitCompletion(ctx context.Context, unitID domain.WorkUnitID) (domain.WorkUnitCompletion, error) {
 	c, err := tx.scanWorkUnitCompletion(tx.tx.QueryRowContext(ctx, getWorkUnitCompletionSQL, unitID))
 	if err != nil {
@@ -492,16 +405,6 @@ func (tx *ReadTx) GetWorkUnitCompletion(ctx context.Context, unitID domain.WorkU
 	return c, nil
 }
 
-// ListWorkUnitCompletions returns every recorded completion the store's own
-// evidence supports, in recorded order, plus the unit ids of rows the
-// re-gate refused. Each row passes the same fail-closed re-derivation
-// GetWorkUnitCompletion applies; an unsupported row is reported by id rather
-// than failing the whole list, so a start-up sweep can log and skip it
-// without trusting it. That isolation covers every fail-closed verdict the
-// re-derivation can reach, not only a missing row: the start-up reconcile
-// runs this list before the daemon is built, so a single damaged completion,
-// declaration, or binding must not keep the daemon from starting. Only an
-// infrastructure failure fails the whole list.
 func (tx *ReadTx) ListWorkUnitCompletions(ctx context.Context) ([]domain.WorkUnitCompletion, []domain.WorkUnitID, error) {
 	rows, err := tx.tx.QueryContext(ctx, listWorkUnitCompletionsSQL)
 	if err != nil {
@@ -541,10 +444,6 @@ func (tx *ReadTx) ListWorkUnitCompletions(ctx context.Context) ([]domain.WorkUni
 	return supported, unsupported, nil
 }
 
-// completionSupported re-derives the completion from stored inputs. A
-// missing declaration or binding is unsupported, not an error: the foreign
-// keys make that state unreachable by writes, so reaching it is exactly the
-// corruption the re-gate exists to refuse.
 func (tx *ReadTx) completionSupported(ctx context.Context, c domain.WorkUnitCompletion) (bool, error) {
 	declaration, err := tx.GetWorkUnitDeclaration(ctx, c.UnitID)
 	if IsRowVerdict(err) {
@@ -590,11 +489,6 @@ func (tx *ReadTx) completionSupported(ctx context.Context, c domain.WorkUnitComp
 	return false, nil
 }
 
-// RecordWorkUnitRebaseProof records the verdict on one head someone else
-// pushed to the unit's pull request (issue #2129), write-once per unit and
-// head: a byte-identical replay converges and any other verdict on the same
-// head is ErrImmutableConflict, so a refusal can never later turn into a
-// proof. The proof's pull request must be the unit's bound one.
 func (tx *InternalTx) RecordWorkUnitRebaseProof(ctx context.Context, p domain.WorkUnitRebaseProof) error {
 	binding, err := tx.GetWorkUnitPRBinding(ctx, p.UnitID)
 	if err != nil {
@@ -617,8 +511,6 @@ func (tx *InternalTx) RecordWorkUnitRebaseProof(ctx context.Context, p domain.Wo
 	return nil
 }
 
-// scanWorkUnitRebaseProof reconstructs one proof row. A body that no longer
-// decodes or disagrees with its key columns is a row verdict.
 func (tx *ReadTx) scanWorkUnitRebaseProof(sc scanner) (domain.WorkUnitRebaseProof, error) {
 	var (
 		unitID, provenHead, recordedAt string
@@ -638,9 +530,6 @@ func (tx *ReadTx) scanWorkUnitRebaseProof(sc scanner) (domain.WorkUnitRebaseProo
 	return p, nil
 }
 
-// GetWorkUnitRebaseProof returns the verdict on one head, or ErrNotFound
-// before one is recorded. The row is returned as stored: whether a proven row
-// still moves the unit's head is EffectiveWorkUnitPRBinding's decision.
 func (tx *ReadTx) GetWorkUnitRebaseProof(
 	ctx context.Context, unitID domain.WorkUnitID, headSHA string,
 ) (domain.WorkUnitRebaseProof, error) {
@@ -652,7 +541,6 @@ func (tx *ReadTx) GetWorkUnitRebaseProof(
 	return p, nil
 }
 
-// ListWorkUnitRebaseProofs returns the unit's verdicts in recorded order.
 func (tx *ReadTx) ListWorkUnitRebaseProofs(
 	ctx context.Context, unitID domain.WorkUnitID,
 ) ([]domain.WorkUnitRebaseProof, error) {

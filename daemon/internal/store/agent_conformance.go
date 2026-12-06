@@ -10,18 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Adapter conformance (plan §5.4 admission step 3, issue #894): the
-// append-only log of what each adapter build's stage contract suite proved,
-// on the backend_conformance pattern — the newest row per adapter digest is
-// the current declaration, id order decides supersession, and the record
-// must arrive unpersisted (generation zero). Dormant until the #867 cutover
-// admits agents; the suite runner and admission gate land there, against
-// this proven boundary.
-
-// ErrAdapterGenerationSupplied is returned when an adapter conformance
-// record arrives carrying a nonzero generation: the generation is this
-// store's append identity, and accepting a caller-supplied one would let a
-// writer forge where its proof sits in the supersession order.
 var ErrAdapterGenerationSupplied = errors.New(
 	"adapter conformance generation is store-assigned; a record must arrive with generation zero")
 
@@ -30,18 +18,11 @@ const (
 INSERT INTO adapter_conformance_records
     (adapter_digest, outcome, proved_capabilities, proved_at)
 VALUES (?, ?, ?, ?)`
-	// Newest row per adapter digest by id (insertion order), never by the
-	// RFC3339Nano proved_at column: trailing zeros are trimmed, so
-	// sub-second instants misorder lexicographically.
 	latestAdapterConformanceSQL = `
 SELECT id, outcome, proved_capabilities, proved_at
 FROM adapter_conformance_records WHERE adapter_digest = ? ORDER BY id DESC LIMIT 1`
 )
 
-// RecordAdapterConformance appends one completed pass's record and returns
-// the store-assigned proof generation. Append-only by design: the log is the
-// audit trail of every completed pass, and a repeated outcome is a real
-// recorded pass, not a conflict.
 func (tx *InternalTx) RecordAdapterConformance(
 	ctx context.Context, record domain.AdapterConformance,
 ) (uint64, error) {
@@ -73,12 +54,6 @@ func (tx *InternalTx) RecordAdapterConformance(
 	return uint64(generation), nil
 }
 
-// LatestAdapterConformance reconstructs an adapter build's current
-// declaration: the newest appended record, with presence reported separately
-// because an empty log is the legitimate "never proved anything" state. The
-// decoded record re-runs domain validation, so a tampered row claiming an
-// unregistered capability fails closed instead of reconstructing as a wider
-// declaration.
 func (tx *ReadTx) LatestAdapterConformance(
 	ctx context.Context, adapterDigest domain.Digest,
 ) (domain.AdapterConformance, bool, error) {

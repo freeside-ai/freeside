@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ErrCancellationBinding means a prepared Stop or runtime acknowledgement no
-// longer names the current task target. It never clears an existing fence.
 var ErrCancellationBinding = errors.New("task cancellation binding changed")
 
 func (tx *ReadTx) cancellationTarget(ctx context.Context, task domain.Task) (domain.TaskCancellationTarget, error) {
@@ -37,9 +35,6 @@ func (tx *ReadTx) cancellationTarget(ctx context.Context, task domain.Task) (dom
 	return target, target.Validate()
 }
 
-// StopTask persists a new receipt and converges on the current target's fence.
-// Call only through Store.Write. The caller must authenticate and recheck the
-// active device before replay too. No engine or provider effect occurs here.
 func (tx *WriteTx) StopTask(ctx context.Context, request domain.StopTaskRequest, now time.Time) (domain.StopTaskReceipt, Snapshot, error) {
 	var empty domain.StopTaskReceipt
 	if err := request.Validate(); err != nil {
@@ -76,11 +71,6 @@ func (tx *WriteTx) StopTask(ctx context.Context, request domain.StopTaskRequest,
 	if err != nil {
 		return empty, Snapshot{}, err
 	}
-	// A new Stop is accepted whenever the client saw a revision that exists:
-	// unrelated revision movement (constant while an agent runs) no longer
-	// rejects it. StopTaskRequest.Validate already requires ExpectedEntityVersion
-	// >= 1; a value above the current revision can't have been observed, so it
-	// still fails closed. See devlog 2026-09-21 task-stop-live-revision.
 	if state.SyncEpoch != request.ExpectedSyncEpoch || request.ExpectedEntityVersion > state.Revision {
 		return empty, Snapshot{}, ErrCancellationBinding
 	}
@@ -141,36 +131,22 @@ func (tx *ReadTx) GetStopTaskReceipt(ctx context.Context, commandID string) (dom
 	if err != nil {
 		return r, snap, err
 	}
-	// Reconstruct the exact acknowledgement snapshot as of receipt acceptance;
-	// a changed current state cannot alter the replayed record.
 	atAcceptance, err := tx.cancellationAtRevision(ctx, c.RequestID, snap.AsOfRevision)
 	if err != nil {
 		return r, snap, err
 	}
 	want, _ := encode(atAcceptance)
 	got, _ := encode(r.Cancellation)
-	// Re-gate the persisted revision against current server state. AsOfRevision is
-	// the accepting write's revision; the global revision is monotonic and is not
-	// reset by an epoch change (see NewEpoch), so a coherent receipt's revision is
-	// at or below the current one. A future value is single-column corruption:
-	// fail closed here rather than replay a fabricated future revision that no
-	// revision progress can reach, stranding the pending Stop.
 	state, err := tx.ServerState(ctx)
 	if err != nil {
 		return r, snap, err
 	}
-	// The receipt records the client's ExpectedEntityVersion unchanged, and the
-	// accepting write's revision is strictly greater than any revision the client
-	// could have seen, so the recorded version is always below AsOfRevision.
-	// Receipts written under the old "exactly one behind" rule still satisfy this.
 	if r.CommandID != commandID || r.Cancellation.RequestID != requestID || snap.AsOfRevision < c.FenceRevision || snap.AsOfRevision > state.Revision || r.ExpectedEntityVersion >= snap.AsOfRevision || got != want {
 		return r, snap, errRowInconsistent
 	}
 	return r, snap, nil
 }
 
-// GetTaskCancellation re-gates a durable request and its acknowledgement log.
-// Historical targets stay readable when later work changes membership.
 func (tx *ReadTx) GetTaskCancellation(ctx context.Context, requestID string) (domain.TaskCancellation, error) {
 	return tx.cancellationAtRevision(ctx, requestID, 1<<63-1)
 }
@@ -262,7 +238,6 @@ func (tx *ReadTx) currentTaskCancellation(ctx context.Context, taskID domain.Tas
 		if errors.Is(notFoundOr(err), ErrNotFound) {
 			return nil, nil
 		}
-		// Task backfills execute before this additive migration.
 		if exists, checkErr := tx.tableExists(ctx, "task_cancellations"); checkErr == nil && !exists {
 			return nil, nil
 		}
@@ -272,9 +247,6 @@ func (tx *ReadTx) currentTaskCancellation(ctx context.Context, taskID domain.Tas
 	return &c, err
 }
 
-// AcknowledgeTaskCancellation accepts only a bound daemon result. The bool is
-// false for an exact replay, allowing callers to roll back a no-op Write and
-// preserve the revision. No production caller exists until runtime enforcement.
 func (tx *WriteTx) AcknowledgeTaskCancellation(ctx context.Context, ack domain.TaskCancellationAcknowledgement) (bool, error) {
 	if err := ack.Validate(); err != nil {
 		return false, err
@@ -320,16 +292,11 @@ func (tx *WriteTx) AcknowledgeTaskCancellation(ctx context.Context, ack domain.T
 	if err := c.Validate(); err != nil {
 		return false, err
 	}
-	// The current target was rechecked above under this same write lock. Release
-	// only its still-held episode, before inserting confirmation so TaskWIP still
-	// reports the held slot. No start and completed episodes append no fact.
 	if ack.State == domain.TaskCancellationConfirmed && domain.TaskWIP(task) {
 		if _, err := tx.AbandonTask(ctx, task.ID, ack.RecordedAt); err != nil {
 			return false, err
 		}
 	}
-	// A confirmed stop proved every container of the task's runs absent,
-	// verification rooms included (plan §5.4), so their memory frees with it.
 	if ack.State == domain.TaskCancellationConfirmed {
 		if _, err := tx.tx.ExecContext(ctx, releaseTaskVerificationReservationsSQL,
 			formatTime(ack.RecordedAt), task.ID); err != nil {
@@ -364,9 +331,6 @@ func cancellationCampaign(id domain.CampaignID) *domain.CampaignID {
 	return &id
 }
 
-// Read only the membership authority here: GetRun re-gates its task and would
-// recursively reconstruct this cancellation. The full run gate still applies
-// when capturing a new target and whenever consumers load executions.
 func (tx *ReadTx) cancellationRun(ctx context.Context, id domain.RunID) (domain.Run, error) {
 	var body []byte
 	var taskID domain.TaskID

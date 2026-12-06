@@ -7,18 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Credential-integrity marks (plan §5.4 admission rule 4, issue #1624).
-// Daemon-internal like the generations they name: never synchronized, written
-// on InternalTx, append-only.
-//
-// Trust posture: no record carries a marked or unmarked bit. A boundary that
-// decides whether work may start asks RequireGenerationUnmarked in its own
-// transaction, which reads these rows, so a decoded or caller-supplied
-// "unmarked" claim has nowhere to live. A mark row is never read back on its
-// own authority either: the generation it names must reconstruct, and every
-// column is cross-checked against the validated body. A row that fails any of
-// that is an error, never an absent mark.
-
 const (
 	insertGenerationIntegrityMarkSQL = `
 INSERT INTO generation_integrity_marks
@@ -31,16 +19,6 @@ FROM generation_integrity_marks
 WHERE enrollment_id = ? AND ordinal = ? ORDER BY finding`
 )
 
-// RecordGenerationIntegrityMark records that the credential-integrity probe
-// found one generation's stored credential damaged, and returns the mark the
-// store holds. The generation must exist and reconstruct (ErrNotFound when
-// it does not).
-//
-// Recording is first-observation-wins, not write-once: a repeat of the same
-// finding for the same generation keeps the first row and returns it, even
-// though the repeat carries a later ObservedAt. The scheduled probe records
-// on every pass, and putImmutable would report each later pass as
-// ErrImmutableConflict.
 func (tx *InternalTx) RecordGenerationIntegrityMark(
 	ctx context.Context, mark domain.GenerationIntegrityMark,
 ) (domain.GenerationIntegrityMark, error) {
@@ -71,11 +49,6 @@ func (tx *InternalTx) RecordGenerationIntegrityMark(
 	return fail(errRowInconsistent)
 }
 
-// GenerationIntegrityMarks reconstructs every mark on one generation, in
-// finding order. The generation must itself reconstruct under its enrollment
-// (ErrNotFound when it does not exist), so marks are never reported for a
-// generation the store cannot read back. A generation with no marks returns
-// an empty list.
 func (tx *ReadTx) GenerationIntegrityMarks(
 	ctx context.Context, id domain.ClientEnrollmentID, ordinal int,
 ) ([]domain.GenerationIntegrityMark, error) {
@@ -105,16 +78,6 @@ func (tx *ReadTx) GenerationIntegrityMarks(
 	return marks, nil
 }
 
-// RequireGenerationUnmarked is the credential-integrity half of §5.4
-// admission rule 4: it refuses with a *domain.GenerationIntegrityMarkedError
-// when the generation carries a mark, naming the first in finding order.
-// Unreadable mark state is its own error and never passes as unmarked.
-//
-// Like RequireBackendConformant it is a precondition on what starts next,
-// not part of a recorded admission's meaning: role resolution and the
-// admitting transaction call it, and reconstruction (scanExecutionAdmission)
-// deliberately does not. A mark that lands after an admission was recorded
-// must stop the next admission, not make recorded history unreadable.
 func (tx *ReadTx) RequireGenerationUnmarked(
 	ctx context.Context, id domain.ClientEnrollmentID, ordinal int,
 ) error {
@@ -128,10 +91,6 @@ func (tx *ReadTx) RequireGenerationUnmarked(
 	return nil
 }
 
-// scanGenerationIntegrityMark is the single reconstruction path for mark
-// rows: scan, decode and validate the body, cross-check every extracted
-// column against it, and require the row to name the generation it was read
-// for.
 func scanGenerationIntegrityMark(
 	row scanner, generation domain.EnrollmentGeneration,
 ) (domain.GenerationIntegrityMark, error) {

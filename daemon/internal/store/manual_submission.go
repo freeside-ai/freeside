@@ -37,8 +37,6 @@ func (tx *ReadTx) GetManualSubmission(ctx context.Context, identity string) (dom
 	return s, nil
 }
 
-// AcceptManualSubmission atomically binds the request and its task. Callers
-// create the specification run and command result in this same transaction.
 func (tx *WriteTx) AcceptManualSubmission(ctx context.Context, s domain.ManualSubmission) (domain.Task, error) {
 	if err := s.Validate(); err != nil {
 		return domain.Task{}, err

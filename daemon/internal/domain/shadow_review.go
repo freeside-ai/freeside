@@ -8,17 +8,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// ShadowReviewSource names a review source admitted only for shadow evidence.
-// The zero value "" is invalid by design. This vocabulary is deliberately
-// separate from ReviewMode: a shadow pass is recorded, but never routed, never
-// satisfies the review requirement, and never advances review rounds (plan
-// §5.3, §7).
 type ShadowReviewSource string
 
-// ShadowReviewClaudeLocal is the fresh-context local Claude shadow reviewer.
 const ShadowReviewClaudeLocal ShadowReviewSource = "claude_local"
 
-// AllShadowReviewSources is the single registration point for shadow sources.
 var AllShadowReviewSources = []ShadowReviewSource{ShadowReviewClaudeLocal}
 
 func (s ShadowReviewSource) valid() bool {
@@ -30,18 +23,6 @@ func (s ShadowReviewSource) valid() bool {
 	}
 }
 
-// ValidateShadowReviewFinding re-applies the registered source's normalized
-// output schema at persistence boundaries. Finding.Validate stays permissive
-// enough for native review observations; a shadow result must preserve the
-// stricter review-source contract that produced its classifier evidence. The
-// location shape is part of that contract, but it is already enforced by
-// Finding.Validate above (via FindingLocation.Validate), which admits the #855
-// whole-file location (0,0) under the shared ward normalization and rejects a
-// partial, non-positive, or inverted range. Re-narrowing the location here to a
-// concrete line range would discard exactly the candidate-deleted-file finding
-// the shared schema now emits (the Claude shadow source shares that
-// normalization), so the shadow-specific cases add only the required-ness the
-// permissive path omits: a severity, a present location, and an explanation.
 func ValidateShadowReviewFinding(source ShadowReviewSource, finding Finding) error {
 	if !source.valid() {
 		return fmt.Errorf("shadow review finding source %q: %w", source, ErrInvalidShadowReviewSource)
@@ -67,29 +48,20 @@ func ValidateShadowReviewFinding(source ShadowReviewSource, finding Finding) err
 	return fmt.Errorf("shadow review finding source %q: %w", source, ErrInvalidShadowReviewSource)
 }
 
-// ShadowReviewRecord is the immutable result of one review pass that shadows a
-// routed review round. Its distinct type and persistence surface make it
-// structurally ineligible for routed-review readiness, round derivation,
-// adjudication, and remediation.
-//
-// It says who reviewed as ReviewRecord does, through Admission.
 type ShadowReviewRecord struct {
-	InvocationID  InvocationID       `json:"invocation_id"`
-	RunID         RunID              `json:"run_id"`
-	ShadowedRound int                `json:"shadowed_round"`
-	Source        ShadowReviewSource `json:"source"`
-	// Admission is the invocation's admission snapshot: the shadow reviewer
-	// agent, its identity, and its lineage group. Required; it stays a
-	// pointer so a record encodes to the bytes it was stored with.
-	Admission           *ReviewAdmission `json:"admission,omitempty"`
-	ConfigurationDigest Digest           `json:"configuration_digest"`
-	InstructionDigest   Digest           `json:"instruction_digest"`
-	BaseSHA             string           `json:"base_sha"`
-	HeadSHA             string           `json:"head_sha"`
-	CompletedAt         time.Time        `json:"completed_at"`
-	CompletionEvidence  Digest           `json:"completion_evidence"`
-	Outcome             ReviewOutcome    `json:"outcome"`
-	FindingIDs          []FindingID      `json:"finding_ids"`
+	InvocationID        InvocationID       `json:"invocation_id"`
+	RunID               RunID              `json:"run_id"`
+	ShadowedRound       int                `json:"shadowed_round"`
+	Source              ShadowReviewSource `json:"source"`
+	Admission           *ReviewAdmission   `json:"admission,omitempty"`
+	ConfigurationDigest Digest             `json:"configuration_digest"`
+	InstructionDigest   Digest             `json:"instruction_digest"`
+	BaseSHA             string             `json:"base_sha"`
+	HeadSHA             string             `json:"head_sha"`
+	CompletedAt         time.Time          `json:"completed_at"`
+	CompletionEvidence  Digest             `json:"completion_evidence"`
+	Outcome             ReviewOutcome      `json:"outcome"`
+	FindingIDs          []FindingID        `json:"finding_ids"`
 }
 
 func (r ShadowReviewRecord) attribution() reviewAttribution {
@@ -98,18 +70,12 @@ func (r ShadowReviewRecord) attribution() reviewAttribution {
 	}
 }
 
-// Provider is the provider label the record shows: the admitted agent's
-// lineage group.
 func (r ShadowReviewRecord) Provider() string { return r.attribution().providerLabel() }
 
-// ModelConfiguration is the model configuration the record shows: the
-// admitted agent's model and effort.
 func (r ShadowReviewRecord) ModelConfiguration() string {
 	return r.attribution().modelConfigurationLabel()
 }
 
-// Validate reports whether a shadow review record is source-bound,
-// attributable, exact-base/head bound, completed, and internally consistent.
 func (r ShadowReviewRecord) Validate() error {
 	switch {
 	case r.InvocationID == "":
@@ -162,8 +128,6 @@ func (r ShadowReviewRecord) Validate() error {
 	return nil
 }
 
-// NewShadowReviewRecord constructs a detached record with canonical finding
-// IDs and a UTC completion time.
 func NewShadowReviewRecord(record ShadowReviewRecord) (ShadowReviewRecord, error) {
 	record.CompletedAt = record.CompletedAt.UTC()
 	record.Admission = detachedReviewAdmission(record.Admission)
@@ -179,8 +143,6 @@ func NewShadowReviewRecord(record ShadowReviewRecord) (ShadowReviewRecord, error
 	return record, nil
 }
 
-// ClassifierAccuracyAssessment records the adjudicated result of one sampled
-// classifier annotation. The zero value "" is invalid by design.
 type ClassifierAccuracyAssessment string
 
 const (
@@ -189,8 +151,6 @@ const (
 	ClassifierAssessmentIndeterminate ClassifierAccuracyAssessment = "indeterminate"
 )
 
-// AllClassifierAccuracyAssessments is the single registration point for
-// classifier-accuracy assessment outcomes.
 var AllClassifierAccuracyAssessments = []ClassifierAccuracyAssessment{
 	ClassifierAssessmentAccurate,
 	ClassifierAssessmentInaccurate,
@@ -208,10 +168,6 @@ func (a ClassifierAccuracyAssessment) valid() bool {
 	}
 }
 
-// ClassifierAccuracySample is one immutable adjudicated sample of a versioned
-// classification over a finding from a named shadow result. The four identity
-// fields are stable relational join keys; the store re-runs every join on
-// reconstruction rather than trusting the decoded row.
 type ClassifierAccuracySample struct {
 	RunID                 RunID                        `json:"run_id"`
 	FindingID             FindingID                    `json:"finding_id"`
@@ -221,8 +177,6 @@ type ClassifierAccuracySample struct {
 	RecordedAt            time.Time                    `json:"recorded_at"`
 }
 
-// Validate reports whether the sample carries complete stable join keys, a
-// declared assessment, and a stable UTC timestamp.
 func (s ClassifierAccuracySample) Validate() error {
 	switch {
 	case s.RunID == "" || s.FindingID == "" || s.ShadowInvocationID == "":

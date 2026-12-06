@@ -22,45 +22,26 @@ const (
 	reviewDiminishingFinishReasonPrefix    = "Review ended by finish_now.\nAuthority: "
 )
 
-// ReviewConvergencePolicy is the daemon-internal resolved policy consumed by
-// the convergence controller. It is not a sync or persistence contract.
 type ReviewConvergencePolicy struct {
-	Digest                        domain.Digest
-	ContinueWhile                 string
-	LowValueStreakBeforeAttention int
-	HardRoundLimit                int
-	// DriftGrowthStreakBeforeAttention is the growth_without_blockers streak
-	// length. Zero means the key is unset and the growth rule is off, so a
-	// policy that predates the key resolves exactly as it did before.
+	Digest                           domain.Digest
+	ContinueWhile                    string
+	LowValueStreakBeforeAttention    int
+	HardRoundLimit                   int
 	DriftGrowthStreakBeforeAttention int
-	// DriftAuditAfter is the first round that runs a drift audit. Zero means
-	// the key is unset and the audit is off.
-	DriftAuditAfter int
-	// DriftAuditRoute is how an over_hardened verdict routes. It resolves to
-	// the recorded default when the key is unset, and means nothing while the
-	// audit is off.
-	DriftAuditRoute domain.DriftAuditRoute
-	// AdjudicationConfidenceThreshold is the confidence a drift verdict needs
-	// to route automatically: the adjudication threshold, which is never below
-	// medium. It resolves exactly as the engine resolves it for adjudication,
-	// so an unset or unknown value is the recorded default.
-	AdjudicationConfidenceThreshold domain.DispatchThreshold
+	DriftAuditAfter                  int
+	DriftAuditRoute                  domain.DriftAuditRoute
+	AdjudicationConfidenceThreshold  domain.DispatchThreshold
 }
 
-// ReviewConvergenceState is the trusted decision-time input to the pure
-// diminishing-yield evaluator.
 type ReviewConvergenceState struct {
 	History          domain.ReviewYieldHistory
 	Records          []domain.ReviewRecord
 	Dispositions     []domain.ReviewDispositionRecord
 	Findings         map[domain.FindingID]domain.Finding
 	MaterialFindings map[int]map[domain.FindingID]struct{}
-	// Supersessions holds the run's reversal records whose reversing round is
-	// before the current round. The recurrence rule reads each finding's
-	// effective latest disposition through them.
-	Supersessions []domain.FindingDispositionSupersession
-	Policy        ReviewConvergencePolicy
-	Decisions     []ReviewDiminishingDecision
+	Supersessions    []domain.FindingDispositionSupersession
+	Policy           ReviewConvergencePolicy
+	Decisions        []ReviewDiminishingDecision
 }
 
 func (tx *ReadTx) ReviewConvergencePolicy(
@@ -132,10 +113,6 @@ func (tx *ReadTx) ReviewConvergencePolicy(
 	return policy, nil
 }
 
-// ReviewDiminishingBinding is the canonical daemon-authored payload embedded
-// in an item's immutable Reason. The command binds the item version; this
-// payload lets reconstruction re-prove the exact policy and adjudication the
-// rendered decision described without adding a shared contract field.
 type ReviewDiminishingBinding struct {
 	ItemID                        domain.ItemID                 `json:"item_id"`
 	RunID                         domain.RunID                  `json:"run_id"`
@@ -200,14 +177,10 @@ func ReviewDiminishingReason(binding ReviewDiminishingBinding) (string, error) {
 	return summary + reviewDiminishingReasonBindingPrefix + string(body), nil
 }
 
-// ReviewDiminishingItemID returns the sole command-bearing item identity for a
-// run and review round.
 func ReviewDiminishingItemID(runID domain.RunID, round int) domain.ItemID {
 	return domain.ItemID(fmt.Sprintf("production-review-diminishing-%s-%d", runID, round))
 }
 
-// ReviewDiminishingRequestedActions returns only decisions whose promised
-// review work fits within the resolved hard-round limit.
 func ReviewDiminishingRequestedActions(round, hardRoundLimit int) []domain.Action {
 	actions := []domain.Action{domain.ActionFinishNow}
 	if round < hardRoundLimit {
@@ -234,28 +207,9 @@ func reviewDiminishingBinding(reason string) (ReviewDiminishingBinding, error) {
 	return binding, nil
 }
 
-// ErrReviewDiminishingSimplificationUnproven refuses card facts that say
-// continue_under_policy will run the audit's simplification round when the
-// route gate does not re-derive that from stored records (plan §7 Review
-// Drift).
 var ErrReviewDiminishingSimplificationUnproven = errors.New(
 	"review diminishing facts promise a simplification round the route gate does not prove")
 
-// gateReviewDiminishingItem re-proves an item's review-diminishing card facts
-// against the records they copy, so a client never trusts the copy: the cause
-// must be the one the item's own Reason binds, that binding must name this
-// item's run, round, and head, and drift facts must be the stored DriftAudit
-// they name, for the bound run and round. A promised simplification round must
-// be one the route gate re-derives: the reversal list is valid and a review
-// round remains. The gate cannot see whether the batch routed a fix, so a
-// false promise always passes; the engine withholds the promise then.
-//
-// It reads the item's Reason, the audit, and for a promised simplification the
-// route gate, which reads only records older than the bound round and never
-// this item. Every reconstruction tier runs it.
-//
-// An item without the facts passes: items stored before the field existed, and
-// review-escalation items whose Reason carries no binding, have none.
 func (tx *ReadTx) gateReviewDiminishingItem(ctx context.Context, item domain.AttentionItem) error {
 	facts := item.ReviewDiminishing
 	if facts == nil {
@@ -265,9 +219,6 @@ func (tx *ReadTx) gateReviewDiminishingItem(ctx context.Context, item domain.Att
 	if err != nil {
 		return fmt.Errorf("reason binding: %w", err)
 	}
-	// The binding must be this item's own: the item the bound round mints, on
-	// the bound run and head. Otherwise a card could show another run's cause
-	// or audit while every comparison below still held.
 	ownSubject := item.Subject.Type == domain.SubjectRun &&
 		item.Subject.ID == domain.SubjectID(binding.RunID) && item.Subject.RunID != nil &&
 		*item.Subject.RunID == binding.RunID
@@ -286,8 +237,6 @@ func (tx *ReadTx) gateReviewDiminishingItem(ctx context.Context, item domain.Att
 	}
 	audit, err := tx.GetDriftAudit(ctx, drift.AuditDigest)
 	if err != nil {
-		// A missing audit is a broken binding, not a missing item: a caller
-		// reads ErrNotFound from an item load as "no such item".
 		if errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("drift audit: %s: %w", err.Error(), domain.ErrParentKeyMismatch)
 		}
@@ -431,16 +380,11 @@ func (tx *ReadTx) reviewDiminishingDecisionUncached(
 		return ReviewDiminishingDecision{}, err
 	}
 	if binding.Cause == domain.ReviewDiminishingDriftAudit {
-		// A drift stop is the audit's, not the convergence rule's: the audit
-		// runs only on a round no deterministic cause stopped, and its verdict
-		// must be one that can park. Parking is always allowed for those two
-		// verdicts; only routing has to be proven, by the route gate.
 		if stop {
 			return ReviewDiminishingDecision{}, domain.ErrParentKeyMismatch
 		}
 		audit, err := tx.GetDriftAuditForRound(ctx, binding.RunID, binding.Round)
 		if err != nil {
-			// A missing audit is a broken binding, not a missing item.
 			return ReviewDiminishingDecision{}, supersessionBindingFailure("drift audit", err)
 		}
 		if audit.Verdict != domain.DriftVerdictStuck && audit.Verdict != domain.DriftVerdictOverHardened {
@@ -486,10 +430,6 @@ func (tx *ReadTx) reviewDiminishingDecisionUncached(
 	return ReviewDiminishingDecision{Item: item, Command: &command, Binding: binding}, nil
 }
 
-// authenticateReviewDiminishingSummary accepts the legacy claim-free shape or
-// the one summary selected from the preceding remediation invocation's
-// immutable claim set. Re-reading that set prevents a coherently rewritten
-// item from inventing summary provenance at reconstruction time.
 func (tx *ReadTx) authenticateReviewDiminishingSummary(
 	ctx context.Context, item domain.AttentionItem, binding ReviewDiminishingBinding,
 ) error {
@@ -535,8 +475,6 @@ func (tx *ReadTx) authenticateReviewDiminishingSummary(
 	return nil
 }
 
-// ListReviewDiminishingDecisions returns the authenticated decision history in
-// review-round order. Open items are included with a nil command.
 func (tx *ReadTx) ListReviewDiminishingDecisions(
 	ctx context.Context, runID domain.RunID,
 ) ([]ReviewDiminishingDecision, error) {
@@ -586,9 +524,6 @@ func (tx *ReadTx) reviewDiminishingDecisionsBefore(
 	return decisions, nil
 }
 
-// ReviewConvergenceStateAtDecision reconstructs the trusted convergence input
-// through current while excluding dispositions written by current's later
-// action.
 func (tx *ReadTx) ReviewConvergenceStateAtDecision(
 	ctx context.Context, current domain.ReviewRecord,
 ) (ReviewConvergenceState, error) {
@@ -667,8 +602,6 @@ func (tx *ReadTx) reviewConvergenceStateAtDecision(
 		}
 		material := map[domain.FindingID]struct{}{}
 		for _, entry := range adjudication.Entries {
-			// An alternative-route command can choose only decline or dispute,
-			// so it cannot manufacture or remove a remediation route.
 			if entry.Route == domain.RouteRemediate {
 				material[entry.FindingID] = struct{}{}
 			}
@@ -678,17 +611,6 @@ func (tx *ReadTx) reviewConvergenceStateAtDecision(
 	return state, nil
 }
 
-// EvaluateReviewConvergence applies the resolved diminishing-yield policy to a
-// trusted decision-time state. Growth without blockers is checked last, so a
-// round one of the earlier causes also stops keeps that cause, and every
-// decision stored under one re-evaluates to the same cause.
-//
-// Dispositions are read as each finding's effective latest disposition as of
-// the round before current (plan §7 Review Drift). A fix a drift audit reversed
-// reads as declined, so its re-emission is a known decline and never
-// fixed_recurrence. A record whose reversing round is current or later is not
-// applied: it is written after current is evaluated, and applying it on a
-// rebuild would change a cause an item already stored.
 func EvaluateReviewConvergence(
 	state ReviewConvergenceState, current domain.ReviewRecord,
 ) (domain.ReviewDiminishingCause, bool, error) {
@@ -768,8 +690,6 @@ func EvaluateReviewConvergence(
 				newCount++
 				_, routedMaterial := material[findingID]
 				disposition, dispositioned := dispositions[findingID]
-				// Historical rounds without reconstructable adjudication or
-				// disposition evidence conservatively keep review running.
 				if routedMaterial ||
 					(material == nil && (!dispositioned || disposition == domain.ReviewDispositionFixed)) {
 					newMaterial[record.Round] = true
@@ -853,13 +773,6 @@ func EvaluateReviewConvergence(
 	return "", false, nil
 }
 
-// reviewRoundGrewWithoutBlockers reports whether the recorded round at index
-// is a growth round (plan §7 Growth without blockers): it has findings, none
-// critical or high, and its cumulative net size is strictly greater than the
-// previous recorded round's. The run's first recorded round has no predecessor
-// and never counts. A round is unverifiable, and so not a growth round, when
-// either round has no metrics or the two cumulative pairs start from different
-// bases; their nets then measure different comparisons.
 func reviewRoundGrewWithoutBlockers(state ReviewConvergenceState, index int) (bool, error) {
 	if index == 0 {
 		return false, nil
@@ -879,8 +792,6 @@ func reviewRoundGrewWithoutBlockers(state ReviewConvergenceState, index int) (bo
 			continue
 		case domain.FindingSeverityP0, domain.FindingSeverityP1:
 		}
-		// Critical, high, or unset: plan §7 treats a missing severity as high,
-		// and credibility filters nothing today, so every such finding counts.
 		return false, nil
 	}
 	net := func(stats domain.DiffStats) int { return stats.Additions - stats.Deletions }
@@ -955,9 +866,6 @@ func (tx *ReadTx) validateReviewDiminishingDeferredDisposition(
 	return nil
 }
 
-// FinishReviewDiminishing writes the complete displayed batch as deferred in
-// one transaction. Its command is re-derived here; callers cannot supply an
-// authority bit or a partial finding set.
 func (tx *WriteTx) FinishReviewDiminishing(
 	ctx context.Context, itemID domain.ItemID,
 ) error {

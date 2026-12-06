@@ -11,15 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Run hold spans (migration 0145, issue #3235) are the history of a run's
-// holds. A closed span is written only when a hold ends: RecordRunHold
-// replacing it with another cause, or ClearRunHold, ClearRunHoldCause, and
-// ClearUpdateDrainHolds deleting it (AppendRunMilestone clears through
-// ClearRunHold). The current
-// hold stays in run_hold_observations alone, and the reads return it as the
-// open span, so a hold is recorded once whenever it ends, including one that
-// was open before the table existed.
-
 const (
 	selectEndingRunHoldsSQL = `SELECT run_id, reason, invocation_id,
 			first_observed_at, last_observed_at
@@ -44,21 +35,12 @@ const (
 		FROM run_hold_observations ORDER BY run_id`
 )
 
-// endedRunHold is the cause and instants of a current hold row that is
-// ending, as stored. It is read only to copy it into the history.
 type endedRunHold struct {
 	runID               domain.RunID
 	reason, first, last string
 	invocation          sql.NullString
 }
 
-// recordRunHoldSpan writes the span of an ending hold, cleared at clearedAt.
-// A clear time before the hold's last observation is raised to it, so a span
-// never reads backwards. The stored current row is display state: when it
-// can't make a valid span (an instant that doesn't parse, a reason the
-// vocabulary no longer has), no span is written and the caller's clear or
-// replacement goes ahead, as RecordRunHold's merge does. A database error on
-// the insert still fails the transaction.
 func (tx *WriteTx) recordRunHoldSpan(
 	ctx context.Context, ended endedRunHold, clearedAt time.Time,
 ) error {
@@ -93,9 +75,6 @@ func (tx *WriteTx) recordRunHoldSpan(
 	return nil
 }
 
-// recordEndedRunHolds reads the current hold rows that query selects, the
-// rows the caller is about to delete, and writes each one's span cleared at
-// clearedAt.
 func (tx *WriteTx) recordEndedRunHolds(
 	ctx context.Context, clearedAt time.Time, query string, args ...any,
 ) error {
@@ -115,9 +94,6 @@ func (tx *WriteTx) recordEndedRunHolds(
 	return nil
 }
 
-// ListRunHoldSpans returns the run's holds in the order they happened: its
-// closed spans, then its current hold, if any, as an open span. Every row
-// re-validates, and a row that doesn't fails the read.
 func (tx *ReadTx) ListRunHoldSpans(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.RunHoldSpan, error) {
@@ -146,13 +122,6 @@ func (tx *ReadTx) ListRunHoldSpans(
 	return append(closed, open...), nil
 }
 
-// ListRunHoldSpansBetween returns every run's holds that overlap [from, to):
-// a span that started before to and is still open or was cleared after from.
-// They are ordered by first observation, then run, then the order they were
-// recorded, with each run's current hold after its closed spans. The filter
-// and sort run on parsed instants, because stored RFC3339Nano text doesn't
-// sort within a second. Every row re-validates, and a row that doesn't fails
-// the read.
 func (tx *ReadTx) ListRunHoldSpansBetween(
 	ctx context.Context, from, to time.Time,
 ) ([]domain.RunHoldSpan, error) {

@@ -26,8 +26,6 @@ func reviewBodyAuthority(body string) string {
 	return reviewBodyDigest(body) + body
 }
 
-// PutReviewRecord atomically persists one completed pass and its immutable raw
-// findings. Replays converge only when the complete byte-form agrees.
 func (tx *WriteTx) PutReviewRecord(
 	ctx context.Context, record domain.ReviewRecord, findings []domain.Finding,
 ) error {
@@ -102,7 +100,6 @@ func (tx *WriteTx) PutReviewRecord(
 	return nil
 }
 
-// GetReviewRecord reconstructs and cross-checks one completed pass.
 func (tx *ReadTx) GetReviewRecord(
 	ctx context.Context, id domain.InvocationID,
 ) (domain.ReviewRecord, error) {
@@ -179,11 +176,6 @@ func (tx *ReadTx) GetReviewRecord(
 	return record, nil
 }
 
-// ListReviewRecords returns one run's completed review history in round order.
-// The query first enumerates the complete table, and GetReviewRecord then
-// reconstructs and cross-checks every row before the run filter is applied.
-// A corrupted copied run key therefore cannot move a row out of all keyed
-// reads and make a published history look complete by omission.
 func (tx *ReadTx) ListReviewRecords(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ReviewRecord, error) {
@@ -225,7 +217,6 @@ func (tx *ReadTx) ListReviewRecords(
 	return records, nil
 }
 
-// LatestReviewRecord returns the highest recorded round for one run.
 func (tx *ReadTx) LatestReviewRecord(
 	ctx context.Context, runID domain.RunID,
 ) (domain.ReviewRecord, error) {
@@ -245,9 +236,6 @@ INSERT INTO finding_dispositions
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (finding_id, round) DO NOTHING`
 
-// validateFindingDispositionBinding re-runs the authoritative joins instead
-// of trusting the disposition row's copied keys: the finding must belong to
-// the run and the exact review round must list that finding.
 func (tx *ReadTx) validateFindingDispositionBindingWithDiminishing(
 	ctx context.Context, disposition domain.ReviewDispositionRecord,
 	allowDiminishing bool,
@@ -259,8 +247,6 @@ func (tx *ReadTx) validateFindingDispositionBindingWithDiminishing(
 	return tx.validateFindingDispositionAuthority(ctx, disposition, adjudication, allowDiminishing)
 }
 
-// The caller has already authenticated the disposition's scope. Keeping that
-// result local avoids a second scope check without sharing decoded artifacts.
 func (tx *ReadTx) validateFindingDispositionAuthority(
 	ctx context.Context, disposition domain.ReviewDispositionRecord,
 	adjudication domain.FindingAdjudication, allowDiminishing bool,
@@ -279,10 +265,6 @@ func (tx *ReadTx) validateFindingDispositionAuthority(
 	return nil
 }
 
-// validateFindingDispositionScope authenticates the row coordinates without
-// following diminishing-command authority. Decision-time reads use it before
-// excluding rows outside the same-run prior causal slice, which avoids both
-// copied-key filtering and a recursive command re-gate.
 func (tx *ReadTx) validateFindingDispositionScope(
 	ctx context.Context, disposition domain.ReviewDispositionRecord,
 ) (domain.FindingAdjudication, error) {
@@ -327,8 +309,6 @@ func (tx *ReadTx) validateFindingDispositionScope(
 	return adjudication, nil
 }
 
-// PutFindingDisposition persists one immutable per-finding round outcome.
-// Replays converge only when the canonical bytes agree.
 func (tx *WriteTx) PutFindingDisposition(
 	ctx context.Context, disposition domain.ReviewDispositionRecord,
 ) error {
@@ -348,9 +328,6 @@ func (tx *WriteTx) putFindingDisposition(
 		return fmt.Errorf("put finding disposition %q round %d binding: %w",
 			disposition.FindingID, disposition.Round, err)
 	}
-	// A replay must validate the already-persisted row before putImmutable's
-	// byte comparison. Otherwise corruption limited to a copied lookup column
-	// could be hidden by an unchanged canonical body.
 	if _, err := tx.GetFindingDisposition(ctx, disposition.FindingID, disposition.Round); err != nil &&
 		!errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("put finding disposition %q round %d existing row: %w",
@@ -376,8 +353,6 @@ func (tx *WriteTx) putFindingDisposition(
 	return nil
 }
 
-// GetFindingDisposition reconstructs one disposition and re-runs its finding
-// and review-round bindings. Copied columns and decoded body must agree.
 func (tx *ReadTx) GetFindingDisposition(
 	ctx context.Context, findingID domain.FindingID, round int,
 ) (domain.ReviewDispositionRecord, error) {
@@ -395,8 +370,6 @@ func (tx *ReadTx) GetFindingDisposition(
 		"get finding disposition %q round %d: %w", findingID, round, ErrNotFound)
 }
 
-// ListFindingDispositions returns one run's disposition history in review
-// round then finding-id order. An inconsistent row fails the whole list.
 func (tx *ReadTx) ListFindingDispositions(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ReviewDispositionRecord, error) {
@@ -413,11 +386,6 @@ func (tx *ReadTx) ListFindingDispositions(
 	return out, nil
 }
 
-// loadFindingDispositions reconstructs the complete table before any lookup
-// or run filter is applied. A copied key is untrusted too: selecting by it
-// first would let corruption move an immutable record out of every keyed read.
-// Every call reads all rows and checks their digest, decode, and copied columns.
-// Cross-row checks may reuse a success in the same snapshot or read-only call.
 func (tx *ReadTx) loadFindingDispositions(
 	ctx context.Context,
 ) ([]domain.ReviewDispositionRecord, error) {
@@ -500,8 +468,6 @@ func (tx *ReadTx) loadFindingDispositionsAtDecision(
 			continue
 		}
 		if !marks.bindings[key] {
-			// A prior decision-time load may have checked only scope. Read a
-			// fresh artifact for binding; its own cross-row checks can reuse marks.
 			if adjudication.Digest == "" && disposition.Disposition != domain.ReviewDispositionFixed {
 				adjudication, err = tx.GetFindingAdjudication(ctx, disposition.AdjudicationDigest)
 				if err != nil {
@@ -518,7 +484,6 @@ func (tx *ReadTx) loadFindingDispositionsAtDecision(
 	return out, nil
 }
 
-// LatestReviewFailure returns the highest failed round for one run.
 func (tx *ReadTx) LatestReviewFailure(
 	ctx context.Context, runID domain.RunID,
 ) (domain.ReviewFailure, error) {
@@ -531,9 +496,6 @@ func (tx *ReadTx) LatestReviewFailure(
 	return tx.GetReviewFailure(ctx, domain.InvocationID(id))
 }
 
-// ListReviewFailures returns one run's immutable failed routed-review
-// invocations in round order. It enumerates the complete table before
-// filtering, so a forged copied run key cannot hide a row from completeness.
 func (tx *ReadTx) ListReviewFailures(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ReviewFailure, error) {
@@ -647,12 +609,6 @@ func (tx *ReadTx) GetReviewFailure(
 	return failure, nil
 }
 
-// review_retries is a mutable current-state aggregate, not an immutable
-// account: a same-invocation transient retry legitimately overwrites its own
-// deadline as attempts accumulate in one round, so it upserts on run_id rather
-// than going through putImmutable. The row is daemon-internal pacing state (no
-// wire exposure), a delay claim the engine re-derives and re-binds; it is
-// never a trust bit a reader may act on directly.
 const putReviewRetrySQL = `
 INSERT INTO review_retries
     (run_id, invocation_id, round, base_sha, head_sha, observed_at, body_digest, body)
@@ -666,9 +622,6 @@ ON CONFLICT (run_id) DO UPDATE SET
     body_digest   = excluded.body_digest,
     body          = excluded.body`
 
-// PutReviewRetry records or advances the pending same-invocation retry for one
-// run. Repeated same-round transients push the deadline out, matching the
-// in-memory reviewRetryAfter semantics exactly.
 func (tx *WriteTx) PutReviewRetry(ctx context.Context, retry domain.ReviewRetry) error {
 	if err := retry.Validate(); err != nil {
 		return fmt.Errorf("put review retry %q: %w", retry.RunID, err)
@@ -688,8 +641,6 @@ func (tx *WriteTx) PutReviewRetry(ctx context.Context, retry domain.ReviewRetry)
 	return nil
 }
 
-// GetReviewRetry reconstructs and cross-checks the pending retry for one run,
-// returning ErrNotFound when none is live.
 func (tx *ReadTx) GetReviewRetry(ctx context.Context, runID domain.RunID) (domain.ReviewRetry, error) {
 	var idRunID, invocationID, baseSHA, headSHA, observedAt, bodyDigest string
 	var round int
@@ -722,9 +673,6 @@ func (tx *ReadTx) GetReviewRetry(ctx context.Context, runID domain.RunID) (domai
 	return retry, nil
 }
 
-// DeleteReviewRetry clears the pending retry for one run. It is idempotent:
-// deleting an absent row is not an error, so a superseding outcome may clear
-// unconditionally.
 func (tx *WriteTx) DeleteReviewRetry(ctx context.Context, runID domain.RunID) error {
 	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM review_retries WHERE run_id = ?`, runID); err != nil {
 		return fmt.Errorf("delete review retry %q: %w", runID, err)

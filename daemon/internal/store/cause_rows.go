@@ -11,15 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Cause rows for `freesided cause-counts` (issue #3238): the stored typed
-// causes, read as raw strings so a value this build doesn't know is still
-// counted. The counts are advisory (Tier C) and grant nothing, so a row that
-// can't be decoded is skipped and reported, never a reason to fail the read.
-// Every query filters by project when one is given: through the row's run, or
-// on attention_items.project_id. Hold rows (issue #3239) are read here too,
-// with their own lenient decode: ListRunHoldSpansBetween fails the read on a
-// bad row and can't filter by project.
-
 const (
 	listFailureCauseRowsSQL = `
 SELECT o.invocation_id, o.cause, a.run_id, o.recorded_at
@@ -28,8 +19,6 @@ JOIN execution_admissions a ON a.invocation_id = o.invocation_id
 JOIN runs r ON r.id = a.run_id
 WHERE o.status = 'failed' AND (? = '' OR r.project_id = ?)
 ORDER BY o.invocation_id`
-	// run_milestones.run_id has no foreign key, so the join is outer: without
-	// a project filter a milestone whose run row is missing still counts.
 	listTerminalRowsSQL = `
 SELECT CAST(m.id AS TEXT), COALESCE(m.terminal, ''), m.run_id, m.recorded_at
 FROM run_milestones m
@@ -53,8 +42,6 @@ SELECT id, subject_run_id, body
 FROM attention_items
 WHERE (? = '' OR project_id = ?)
 ORDER BY id`
-	// Neither hold table has a foreign key to runs, so both joins are outer,
-	// as the milestone joins are.
 	listClosedHoldRowsSQL = `
 SELECT CAST(s.id AS TEXT), s.reason, s.run_id, s.first_observed_at, s.cleared_at
 FROM run_hold_spans s
@@ -67,15 +54,10 @@ FROM run_hold_observations h
 LEFT JOIN runs r ON r.id = h.run_id
 WHERE (? = '' OR r.project_id = ?)
 ORDER BY h.run_id`
-	// holdHistoryMigration is the migration that created run_hold_spans
-	// (0145_run_hold_spans.sql). Holds that ended before it was applied left
-	// no record, so its applied_at is when the hold history begins.
 	holdHistoryMigration        = 145
 	selectHoldsRecordedSinceSQL = `SELECT applied_at FROM schema_migrations WHERE version = ?`
 )
 
-// CauseRow is one stored cause. Key identifies the row in its table, and an
-// empty RunID means the row names no run.
 type CauseRow struct {
 	Key   string
 	Value string
@@ -83,9 +65,6 @@ type CauseRow struct {
 	At    time.Time
 }
 
-// HoldRow is one hold: a cleared hold from run_hold_spans, keyed by its id,
-// or a run's current hold from run_hold_observations, keyed by its run, with
-// a nil End. Start is when its cause was first observed.
 type HoldRow struct {
 	Key    string
 	Reason string
@@ -94,43 +73,23 @@ type HoldRow struct {
 	End    *time.Time
 }
 
-// SkippedCauseRow is a row ReadCauseRows couldn't decode: an unparseable
-// time, an empty value, an attention body that isn't valid JSON, or a hold
-// that ends before it starts. ReadReadyShareRows lists its skipped attention
-// items in the same shape.
 type SkippedCauseRow struct {
 	Table string
 	Key   string
 	Error string
 }
 
-// CauseRows holds every stored cause, one slice per source, and the rows that
-// couldn't be decoded. Skipped rows are listed whatever their time, since an
-// unparseable time can't be placed in a period.
 type CauseRows struct {
-	// FailureCauses are failed execution outcomes' causes.
-	FailureCauses []CauseRow
-	// Terminals are terminal_recorded milestones' terminals.
-	Terminals []CauseRow
-	// PublicationBlocks are publication_blocked milestones' reasons.
-	PublicationBlocks []CauseRow
-	// ReviewFailures are review failures' classes.
-	ReviewFailures []CauseRow
-	// AttentionConclusions are attention items' conclusion causes. An item
-	// with no conclusion is open, or closed before conclusions existed, and
-	// isn't listed.
+	FailureCauses        []CauseRow
+	Terminals            []CauseRow
+	PublicationBlocks    []CauseRow
+	ReviewFailures       []CauseRow
 	AttentionConclusions []CauseRow
-	// Holds are the cleared holds, then the current ones.
-	Holds []HoldRow
-	// HoldsRecordedSince is when the hold history began: the time migration
-	// 0145 was applied.
-	HoldsRecordedSince time.Time
-	Skipped            []SkippedCauseRow
+	Holds                []HoldRow
+	HoldsRecordedSince   time.Time
+	Skipped              []SkippedCauseRow
 }
 
-// ReadCauseRows reads every stored cause in one read-only transaction,
-// limited to project's rows when project is non-empty. A query or scan error
-// fails the read; a row that can't be decoded is skipped and listed.
 func (s *Store) ReadCauseRows(ctx context.Context, project domain.ProjectID) (CauseRows, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -204,15 +163,10 @@ func (s *Store) ReadCauseRows(ctx context.Context, project domain.ProjectID) (Ca
 	return rows, nil
 }
 
-// HoldsRecordedSince is when the hold history began: the time migration 0145
-// created run_hold_spans. Holds that ended before it left no record.
 func (tx *ReadTx) HoldsRecordedSince(ctx context.Context) (time.Time, error) {
 	return holdsRecordedSince(ctx, tx.tx)
 }
 
-// holdsRecordedSince reads migration 0145's applied_at. The store migrates
-// before it opens, so the row is always there; a missing or bad one fails
-// the read rather than guessing the history.
 func holdsRecordedSince(ctx context.Context, tx *sql.Tx) (time.Time, error) {
 	var appliedAt string
 	if err := tx.QueryRowContext(ctx, selectHoldsRecordedSinceSQL, holdHistoryMigration).Scan(&appliedAt); err != nil {
@@ -258,10 +212,6 @@ func scanRawAttentionConclusion(row scanner) (rawAttentionConclusion, error) {
 	return r, err
 }
 
-// decode projects the conclusion out of a stored item body. It decodes only
-// the fields it counts, not a domain.AttentionItem, so an item this build
-// can't validate, or a cause it doesn't know, is still counted. concluded is
-// false for an item with no conclusion.
 func (r rawAttentionConclusion) decode() (row CauseRow, concluded bool, err error) {
 	var body struct {
 		Conclusion *struct {

@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// PutReviewRequest is immutable, including the original request timestamp.
-// Callers resuming an invocation must reuse the first record.
 func (tx *WriteTx) PutReviewRequest(ctx context.Context, r domain.ReviewRequestRecord) error {
 	if err := r.Validate(); err != nil {
 		return err
@@ -55,8 +53,6 @@ func (tx *ReadTx) GetReviewRequest(ctx context.Context, id domain.InvocationID) 
 	return r, nil
 }
 
-// ListReviewRequests authenticates copied keys before filtering, as the
-// terminal review readers do, so a corrupt run key cannot hide history.
 func (tx *ReadTx) ListReviewRequests(ctx context.Context, runID domain.RunID) ([]domain.ReviewRequestRecord, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT invocation_id FROM review_requests ORDER BY run_id, round`)
 	if err != nil {

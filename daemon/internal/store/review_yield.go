@@ -8,16 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// DeriveReviewYieldHistory reconstructs the immutable per-round yield digest
-// from validated review rows. Keeping the pure derivation at the persistence
-// boundary lets both the engine and command-authority re-gates use one
-// definition instead of trusting a caller-supplied history.
-//
-// records is the run's review history in round order. diffMetrics is keyed by
-// round; a round without an entry carries no metrics. driftVerdicts is keyed by
-// round too. A round shows its verdict only when records also holds a later
-// round, so the last record's verdict is dropped, not refused: a history
-// through round N is the same whether or not round N's audit has been written.
 func DeriveReviewYieldHistory(
 	records []domain.ReviewRecord,
 	dispositions []domain.ReviewDispositionRecord,
@@ -88,8 +78,6 @@ func DeriveReviewYieldHistory(
 			}
 			fingerprint, err := finding.Fingerprint()
 			if errors.Is(err, domain.ErrUnfingerprintableFinding) {
-				// Recurrence needs positive cross-round identity. A finding that
-				// cannot supply one remains new for convergence purposes.
 				round.NewFindings++
 				continue
 			}
@@ -128,16 +116,12 @@ func DeriveReviewYieldHistory(
 	})
 }
 
-// ReviewYieldHistory reconstructs the current run history from validated rows.
 func (tx *ReadTx) ReviewYieldHistory(
 	ctx context.Context, runID domain.RunID,
 ) (domain.ReviewYieldHistory, error) {
 	return tx.reviewYieldHistory(ctx, runID, 0, false)
 }
 
-// ReviewYieldHistoryAtDecision reconstructs what a diminishing-review item
-// displayed when it was created: review records through round are included,
-// while that round's later action-generated dispositions are not.
 func (tx *ReadTx) ReviewYieldHistoryAtDecision(
 	ctx context.Context, runID domain.RunID, round int,
 ) (domain.ReviewYieldHistory, error) {

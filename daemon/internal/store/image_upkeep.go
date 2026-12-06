@@ -35,15 +35,6 @@ SELECT repository_id, branch, tip_sha, observed_at, upkeep_tip_sha, body
 FROM repository_tip_observations WHERE repository_id = ?`
 )
 
-// RecordImageUpkeepRefusal writes one immutable upkeep refusal and returns
-// the stored record. The ID addresses every fact but RecordedAt, so a rerun
-// that refuses the same way at the same tip converges on the first row and
-// gets back its original RecordedAt; putImmutable's byte-identical replay
-// rule would instead turn every rerun into a conflict. A different refusal
-// cannot share an ID, so an existing row that decodes to other facts is a
-// corrupt row and fails closed. Like project images, the record is
-// daemon-internal, so this belongs on InternalTx and does not bump the
-// server revision.
 func (tx *InternalTx) RecordImageUpkeepRefusal(
 	ctx context.Context, refusal domain.ImageUpkeepRefusal,
 ) (domain.ImageUpkeepRefusal, error) {
@@ -64,9 +55,6 @@ func (tx *InternalTx) RecordImageUpkeepRefusal(
 	return stored, nil
 }
 
-// GetImageUpkeepRefusal reconstructs one upkeep refusal record. Decoding
-// recomputes the content address, and the indexed columns must agree with
-// the body, so neither can be altered alone.
 func (tx *ReadTx) GetImageUpkeepRefusal(
 	ctx context.Context, id domain.Digest,
 ) (domain.ImageUpkeepRefusal, error) {
@@ -83,8 +71,6 @@ func (tx *ReadTx) GetImageUpkeepRefusal(
 	return refusal, nil
 }
 
-// ListImageUpkeepRefusals returns one repository's upkeep refusals in the
-// order they were first recorded.
 func (tx *ReadTx) ListImageUpkeepRefusals(
 	ctx context.Context, repositoryID int64,
 ) ([]domain.ImageUpkeepRefusal, error) {
@@ -132,10 +118,6 @@ func scanImageUpkeepRefusal(row scanner) (domain.ImageUpkeepRefusal, error) {
 	return refusal, nil
 }
 
-// RecordRepositoryTipObservation records the latest default-branch tip read
-// for one repository, replacing the previous observation. It is
-// daemon-internal and does not bump the server revision, so it is a Record,
-// not a Put: Put names a synchronized write.
 func (tx *InternalTx) RecordRepositoryTipObservation(
 	ctx context.Context, observation domain.RepositoryTipObservation,
 ) error {
@@ -152,8 +134,6 @@ func (tx *InternalTx) RecordRepositoryTipObservation(
 	return nil
 }
 
-// GetRepositoryTipObservation reconstructs one repository's latest tip
-// observation, reporting absence rather than erroring.
 func (tx *ReadTx) GetRepositoryTipObservation(
 	ctx context.Context, repositoryID int64,
 ) (domain.RepositoryTipObservation, bool, error) {

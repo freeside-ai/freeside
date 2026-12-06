@@ -41,10 +41,6 @@ type agentQuestionProductionTerminal struct {
 	Summary      string              `json:"summary,omitempty"`
 }
 
-// gateAgentQuestionItem authenticates an agent_question presentation against
-// the durable terminal that created it. The item body and its Question claim
-// must not be able to authorize another invocation by agreeing only with each
-// other.
 func (tx *ReadTx) gateAgentQuestionItem(ctx context.Context, item domain.AttentionItem) error {
 	if item.Type == domain.AttentionReadyForFinalReview && item.Subject.RunID != nil {
 		expected, err := tx.ScopeDecisionForCandidate(ctx, *item.Subject.RunID, item.PRHeadSHA)

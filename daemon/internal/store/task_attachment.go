@@ -7,18 +7,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Task attachments (migration 0124; plan §5.15) are the files a submission
-// carried, in submitted order. They are written once, in the transaction that
-// creates the task, and never change. They are operator input, not evidence,
-// so they live beside the task rather than among the artifacts.
-
 const taskAttachmentColumns = `task_id, position, digest, name, media_type, claimed_media_type, size_bytes`
 
-// PutTaskAttachments records a task's attachments in the given order. The
-// whole list is validated before any row is written, and a task that already
-// has attachments is refused with ErrImmutableConflict: the list is part of
-// the submission that created the task, and a replayed submission returns its
-// recorded result before reaching here. An empty list writes nothing.
 func (tx *WriteTx) PutTaskAttachments(ctx context.Context, taskID domain.TaskID, list []domain.TaskAttachment) error {
 	if len(list) == 0 {
 		return nil
@@ -44,10 +34,6 @@ func (tx *WriteTx) PutTaskAttachments(ctx context.Context, taskID domain.TaskID,
 	return nil
 }
 
-// TaskAttachments returns the task's attachments in submitted order, none for
-// a task without any. It re-validates the whole list, and the positions must
-// run from 0 without a gap, so an edited or missing row fails the read loudly
-// rather than serving a list the submission never carried.
 func (tx *ReadTx) TaskAttachments(ctx context.Context, taskID domain.TaskID) ([]domain.TaskAttachment, error) {
 	type row struct {
 		position   int

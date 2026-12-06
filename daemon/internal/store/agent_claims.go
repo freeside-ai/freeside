@@ -7,27 +7,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// agentClaimsRecord is the persisted shape of an invocation's agent claims: the
-// claim set plus the invocation it belongs to. The embedded InvocationID is the
-// authentication key the readback cross-checks against the row's primary key, so
-// a body-only tamper that rebinds the claims to a different invocation fails
-// closed like every other reconstruction boundary (entities.go).
-//
-// It is package-private: a persistence format, not one of the contract shapes
-// the goldens pin. Claims marshal through domain.AgentClaim's wire shape, which
-// carries no publish_eligible field, so no decoded trust bit exists to honor.
 type agentClaimsRecord struct {
 	InvocationID domain.InvocationID `json:"invocation_id"`
 	Claims       []domain.AgentClaim `json:"claims"`
 }
 
-// Validate is the encode/decode gate: it demands an invocation key, a non-empty
-// claim set, and a well-formed claim at every position. AgentClaim.Validate
-// pins the agent producer class and the text/digest binding, so a tampered
-// producer_class or an unbound text claim is refused on read (the fail-closed
-// reconstruction contract). An empty set is invalid: the driver early-returns
-// before writing one (#381), so a persisted empty record has no writer and no
-// consumer, and rejecting it keeps the tamper surface closed.
 func (r agentClaimsRecord) Validate() error {
 	if r.InvocationID == "" {
 		return fmt.Errorf("agent claims invocation_id: %w", domain.ErrEmptyID)
@@ -48,11 +32,6 @@ INSERT INTO agent_claims (invocation_id, entity_version, as_of_revision, body)
 VALUES (?, 1, ?, ?)
 ON CONFLICT (invocation_id) DO NOTHING`
 
-// PutAgentClaims records an invocation's claim set write-once: a byte-identical
-// replay converges on the existing row, and any differing set (label, digest,
-// membership, text, order) surfaces as ErrImmutableConflict, since a claim
-// set's canonical encoding is order-sensitive by identity (#381). The
-// invocation_id foreign key requires the invocation row to exist first.
 func (tx *WriteTx) PutAgentClaims(ctx context.Context, id domain.InvocationID, claims []domain.AgentClaim) error {
 	body, err := encode(agentClaimsRecord{InvocationID: id, Claims: claims})
 	if err != nil {
@@ -66,10 +45,6 @@ func (tx *WriteTx) PutAgentClaims(ctx context.Context, id domain.InvocationID, c
 	return nil
 }
 
-// GetAgentClaims reconstructs an invocation's claim set. decode re-validates the
-// body (agentClaimsRecord.Validate is the fail-closed reconstruction gate), and
-// the record's invocation_id is cross-checked against the queried key so a row
-// whose body disagrees with its primary key is refused as inconsistent.
 func (tx *ReadTx) GetAgentClaims(ctx context.Context, id domain.InvocationID) ([]domain.AgentClaim, error) {
 	var body []byte
 	err := tx.tx.QueryRowContext(ctx,

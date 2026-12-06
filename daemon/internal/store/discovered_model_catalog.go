@@ -7,12 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Discovered model catalogs (migration 0127, issue #2594): what each Claude
-// enrollment's pinned CLI last reported it can run. Observation that grants
-// nothing (Tier B). It is written on WriteTx because the bootstrap's agent
-// catalog carries it (#2598), so a new record moves the sync revision and a
-// client refetches; a bad row fails the read loudly.
-
 const (
 	putDiscoveredModelCatalogSQL = `
 INSERT INTO discovered_model_catalogs (enrollment_id, harness_build, observed_at, body)
@@ -29,8 +23,6 @@ SELECT body
 FROM discovered_model_catalogs ORDER BY enrollment_id`
 )
 
-// RecordDiscoveredModelCatalog stores an enrollment's catalog, replacing any
-// earlier one. The enrollment must exist: ErrNotFound otherwise.
 func (tx *WriteTx) RecordDiscoveredModelCatalog(ctx context.Context, catalog domain.DiscoveredModelCatalog) error {
 	fail := func(err error) error {
 		return fmt.Errorf("record discovered model catalog %q: %w", catalog.EnrollmentID, err)
@@ -49,8 +41,6 @@ func (tx *WriteTx) RecordDiscoveredModelCatalog(ctx context.Context, catalog dom
 	return nil
 }
 
-// GetDiscoveredModelCatalog reads an enrollment's catalog: ErrNotFound when
-// none was ever recorded.
 func (tx *ReadTx) GetDiscoveredModelCatalog(
 	ctx context.Context, id domain.ClientEnrollmentID,
 ) (domain.DiscoveredModelCatalog, error) {
@@ -61,8 +51,6 @@ func (tx *ReadTx) GetDiscoveredModelCatalog(
 	return catalog, nil
 }
 
-// ListDiscoveredModelCatalogs reads every catalog in enrollment id order; one
-// bad row fails the whole listing.
 func (tx *ReadTx) ListDiscoveredModelCatalogs(ctx context.Context) ([]domain.DiscoveredModelCatalog, error) {
 	catalogs, err := queryAll(ctx, tx.tx, scanDiscoveredModelCatalog, listDiscoveredModelCatalogsSQL)
 	if err != nil {
@@ -71,8 +59,6 @@ func (tx *ReadTx) ListDiscoveredModelCatalogs(ctx context.Context) ([]domain.Dis
 	return catalogs, nil
 }
 
-// scanDiscoveredModelCatalog decodes one row's body with plain validation; the
-// copied columns serve the key and queries only.
 func scanDiscoveredModelCatalog(row scanner) (domain.DiscoveredModelCatalog, error) {
 	var body []byte
 	if err := row.Scan(&body); err != nil {

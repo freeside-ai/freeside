@@ -10,11 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// PutReviewAdmission records the snapshot a review invocation was admitted
-// under. The row is immutable: a caller resuming an invocation reads the
-// first snapshot and never writes another, so a second, different snapshot
-// for one invocation is a conflict, not an update. A snapshot that cites a
-// task line is held to a recorded reviewer line of its run's task.
 func (tx *WriteTx) PutReviewAdmission(ctx context.Context, a domain.ReviewAdmission) error {
 	if err := a.Validate(); err != nil {
 		return err
@@ -37,11 +32,6 @@ func (tx *WriteTx) PutReviewAdmission(ctx context.Context, a domain.ReviewAdmiss
 		[]any{a.InvocationID}, reviewBodyAuthority(body))
 }
 
-// GetReviewAdmission returns the snapshot an invocation was admitted under,
-// or ErrNotFound for an invocation requested before admission was recorded.
-// The decoded body is the authority: the copied columns and the body digest
-// are checked against it, so a row edited in place does not read back, and a
-// cited task line is re-gated as at write.
 func (tx *ReadTx) GetReviewAdmission(ctx context.Context, id domain.InvocationID) (domain.ReviewAdmission, error) {
 	var runID, role, agent, admitted, digest string
 	var body []byte
@@ -68,12 +58,6 @@ func (tx *ReadTx) GetReviewAdmission(ctx context.Context, id domain.InvocationID
 	return a, nil
 }
 
-// ListRunReviewAdmissions returns every review snapshot recorded for a run,
-// routed and shadow, in admission order (ties by invocation). Each row is
-// read back through GetReviewAdmission, so a listed snapshot passes the same
-// body, column, and task-line checks as a keyed read. The order is taken
-// from the decoded times: the admitted_at column trims trailing zeros, so it
-// does not sort lexically in time order.
 func (tx *ReadTx) ListRunReviewAdmissions(ctx context.Context, runID domain.RunID) ([]domain.ReviewAdmission, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT invocation_id FROM review_admissions
 		WHERE run_id = ?`, runID)
@@ -106,9 +90,6 @@ func (tx *ReadTx) ListRunReviewAdmissions(ctx context.Context, runID domain.RunI
 	return admissions, nil
 }
 
-// gateReviewTaskLine holds a snapshot's cited task line to a recorded line of
-// its run's task, as an execution admission's is, and to the role the
-// snapshot admits: a writer's line chose no reviewer.
 func (tx *ReadTx) gateReviewTaskLine(ctx context.Context, a domain.ReviewAdmission) error {
 	line, err := tx.gateTaskLineSelection(ctx, a.InvocationID, a.RunID, a.AgentBinding)
 	if err != nil {

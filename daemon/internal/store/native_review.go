@@ -23,12 +23,6 @@ const (
 		ORDER BY id`
 )
 
-// AppendNativeReviewObservation appends one native review observation under the
-// same material-change rule as AppendPullMergeFact: a re-poll of unchanged
-// native state coalesces (returns false, no row), a material change appends.
-// The identity is (repository_id, pr_number, provider, kind, native_id), so
-// each native review or reaction has its own convergent timeline and duplicate
-// observations no-op under retries.
 func (tx *InternalTx) AppendNativeReviewObservation(ctx context.Context, o domain.NativeReviewObservation) (bool, error) {
 	body, err := encode(o)
 	if err != nil {
@@ -55,10 +49,6 @@ func (tx *InternalTx) AppendNativeReviewObservation(ctx context.Context, o domai
 	return true, nil
 }
 
-// scanNativeReviewObservation reconstructs one native review observation row,
-// cross-checking the decoded body against the stamped key columns. decode
-// re-runs Validate (the trust re-gate over third-party review content), so a
-// tampered or malformed row fails closed here.
 func (tx *ReadTx) scanNativeReviewObservation(sc scanner) (domain.NativeReviewObservation, error) {
 	var (
 		repositoryID, nativeID int64
@@ -82,8 +72,6 @@ func (tx *ReadTx) scanNativeReviewObservation(sc scanner) (domain.NativeReviewOb
 	return o, nil
 }
 
-// LatestNativeReviewObservation returns the newest recorded observation for one
-// native review identity, or ErrNotFound before any observation.
 func (tx *ReadTx) LatestNativeReviewObservation(
 	ctx context.Context, repositoryID int64, prNumber int,
 	provider domain.NativeReviewProvider, kind domain.NativeReviewKind, nativeID int64,
@@ -97,8 +85,6 @@ func (tx *ReadTx) LatestNativeReviewObservation(
 	return o, nil
 }
 
-// ListNativeReviewObservations returns one pull request's native review
-// timeline across every provider, kind, and identity in append order.
 func (tx *ReadTx) ListNativeReviewObservations(
 	ctx context.Context, repositoryID int64, prNumber int,
 ) ([]domain.NativeReviewObservation, error) {

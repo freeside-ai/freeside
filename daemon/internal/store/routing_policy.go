@@ -15,10 +15,6 @@ INSERT INTO routing_policies (revision, source, set_by, set_at, lineup_revision,
 VALUES (?, ?, ?, ?, ?, ?, ?)`
 )
 
-// AppendRoutingPolicy records the next routing policy revision. The store
-// assigns the revision here, so a change can only supersede the last one. It
-// is on WriteTx because the policy is client-visible state from #1719 on, and
-// such a change must ride a revision bump.
 func (tx *WriteTx) AppendRoutingPolicy(
 	ctx context.Context, in domain.RoutingPolicyInput, setAt time.Time,
 ) (domain.RoutingPolicy, error) {
@@ -46,8 +42,6 @@ func (tx *WriteTx) AppendRoutingPolicy(
 	return policy, nil
 }
 
-// CurrentRoutingPolicy reconstructs the newest revision. ErrNotFound means
-// none was ever set, so nothing routes and admission keeps the lineup.
 func (tx *ReadTx) CurrentRoutingPolicy(ctx context.Context) (domain.RoutingPolicy, error) {
 	policy, err := scanRoutingPolicy(tx.tx.QueryRowContext(ctx,
 		`SELECT body FROM routing_policies ORDER BY revision DESC LIMIT 1`))
@@ -57,8 +51,6 @@ func (tx *ReadTx) CurrentRoutingPolicy(ctx context.Context) (domain.RoutingPolic
 	return policy, nil
 }
 
-// RoutingPolicyRevisions reconstructs every revision in order; one
-// row that fails its decode fails the whole listing. None set is an empty listing.
 func (tx *ReadTx) RoutingPolicyRevisions(ctx context.Context) ([]domain.RoutingPolicy, error) {
 	policies, err := queryAll(ctx, tx.tx, scanRoutingPolicy,
 		`SELECT body FROM routing_policies ORDER BY revision`)
@@ -71,10 +63,6 @@ func (tx *ReadTx) RoutingPolicyRevisions(ctx context.Context) ([]domain.RoutingP
 	return policies, nil
 }
 
-// scanRoutingPolicy decodes one row's body, which Validate checks on decode.
-// The row is ordinary state (Tier B): admission reads a revision's body, never
-// its columns, so the columns, which order and number the revisions, are not
-// compared with it.
 func scanRoutingPolicy(row scanner) (domain.RoutingPolicy, error) {
 	var body []byte
 	if err := row.Scan(&body); err != nil {

@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// GetOrCreateTask registers an intake key and a random identity in this write
-// transaction. The source determines deduplication; it never determines the ID.
 func (tx *WriteTx) GetOrCreateTask(ctx context.Context, projectID domain.ProjectID, source domain.SpecificationSource) (domain.Task, error) {
 	key, err := tx.taskIntakeKey(ctx, source)
 	if err != nil {
@@ -81,12 +79,6 @@ func (tx *ReadTx) GetTask(ctx context.Context, id domain.TaskID) (domain.Task, e
 	return snapshot.Value, err
 }
 
-// GetTaskByIntakeKey returns the task registered under a project-scoped intake
-// key, or a wrapped ErrNotFound when none is. It is the client task-submission
-// path's idempotency guard: the same source in one project fetches the same
-// task, so a second submission records the existing task and starts no second
-// run. The key is derived by the caller (for a submitted source, "source:"
-// plus the source digest) to match taskIntakeKey.
 func (tx *ReadTx) GetTaskByIntakeKey(ctx context.Context, projectID domain.ProjectID, key string) (domain.Task, error) {
 	var id domain.TaskID
 	if err := tx.tx.QueryRowContext(ctx,
@@ -135,9 +127,6 @@ func (tx *ReadTx) GetTaskSnapshot(ctx context.Context, id domain.TaskID) (Snapsh
 	} else if strings.HasPrefix(key, "submission:") {
 		return Snapshotted[domain.Task]{}, errRowInconsistent
 	}
-	// Lifecycle facts live in their own table, not the body. Load them and
-	// re-validate the assembled task: a bad log fails closed at reconstruction
-	// (the trust-boundary rule in entities.go; issue #1318 D1).
 	facts, err := tx.taskLifecycleFacts(ctx, id)
 	if err != nil {
 		return Snapshotted[domain.Task]{}, err
@@ -157,10 +146,6 @@ func (tx *ReadTx) taskLifecycleFacts(ctx context.Context, id domain.TaskID) ([]d
 	rows, err := tx.tx.QueryContext(ctx, `SELECT ordinal, kind, run_id, campaign_id, binding_unit_id, source_id, recorded_at
 		FROM task_lifecycle_facts WHERE task_id = ? ORDER BY ordinal`, id)
 	if err != nil {
-		// The table is introduced in migration 0072; a task read during an
-		// earlier migration's data step (backfillTasks calls GetTask) predates
-		// it and therefore has no facts. Fall back only when the table is
-		// genuinely absent, never to mask a real query failure.
 		if exists, existsErr := tx.tableExists(ctx, "task_lifecycle_facts"); existsErr == nil && !exists {
 			return nil, nil
 		}
@@ -206,11 +191,8 @@ func (tx *ReadTx) taskLifecycleFacts(ctx context.Context, id domain.TaskID) ([]d
 				continue
 			}
 			resultIndex := slices.Index(ids, facts[i].RunID)
-			facts[i].EpisodeOrdinal = -1 // A result predating every start is history.
+			facts[i].EpisodeOrdinal = -1
 			for _, start := range facts[:i] {
-				// Migration 0072 collapsed the current campaign into one episode,
-				// using its newest launched run as the synthetic start. Its paired
-				// completion can therefore come from an earlier run in that campaign.
 				migrationPair := start.SourceID == "migration:start" && facts[i].SourceID == "migration:complete"
 				if start.Kind == domain.TaskLifecycleStarted && (migrationPair || slices.Index(ids, start.RunID) <= resultIndex) {
 					facts[i].EpisodeOrdinal = start.Ordinal
@@ -221,24 +203,6 @@ func (tx *ReadTx) taskLifecycleFacts(ctx context.Context, id domain.TaskID) ([]d
 	return facts, nil
 }
 
-// regateTaskLifecycleFacts corroborates each decoded fact against the
-// authoritative tables before the WIP derivation trusts it: a current-campaign
-// completion or an abandonment releases a WIP admission slot, so a tampered or
-// corrupt lifecycle row is a decoded trust bit that must fail closed at
-// reconstruction (the trust-boundary rule in entities.go; issue #1318 D1).
-// Three corroborations, each failing closed on mismatch:
-//   - Every fact's run must be one of the task's own runs.
-//   - A fact's campaign (which drives WIP currency: the newest start's campaign
-//     and a completion's currency, issue #1318 D4/G2) must equal that run's
-//     persisted campaign, so a tampered fact cannot fabricate currency.
-//   - A completion's binding must resolve, through work_unit_declarations, to a
-//     recorded completion of the fact's own run (unit_id = "workunit-"+run); a
-//     mere globally-existing completion of some other run or task is rejected.
-//
-// An abandonment carries no campaign and no binding, so only its run membership
-// is checked. Legitimate facts always corroborate: RecordTaskStart and
-// RecordTaskCompletion write only for the task's own run with that run's
-// campaign, and a completion row is written with or before its fact.
 func (tx *ReadTx) regateTaskLifecycleFacts(ctx context.Context, id domain.TaskID, facts []domain.TaskLifecycleFact) error {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT tr.run_id, r.campaign_id
 		FROM task_runs tr JOIN runs r ON r.id = tr.run_id WHERE tr.task_id = ?`, id)
@@ -263,13 +227,6 @@ func (tx *ReadTx) regateTaskLifecycleFacts(ctx context.Context, id domain.TaskID
 		if !ok {
 			return errRowInconsistent
 		}
-		// A started or completed fact's campaign drives WIP currency (the newest
-		// start's campaign and a completion's currency), so it must match the run's
-		// persisted campaign exactly, including nullability: clearing the campaign
-		// to NULL would otherwise let two facts on different campaigns compare equal
-		// as both-nil and release the slot (issue #1318 G3/H3). An abandonment
-		// carries no campaign and releases unconditionally, so only its run
-		// membership is checked.
 		switch f.Kind {
 		case domain.TaskLifecycleStarted, domain.TaskLifecycleCompleted:
 			runHasCampaign := runCampaign.Valid && runCampaign.String != ""
@@ -300,21 +257,13 @@ func (tx *ReadTx) regateTaskLifecycleFacts(ctx context.Context, id domain.TaskID
 	return nil
 }
 
-// RecordTaskLifecycleFact appends one fact to the task's lifecycle log,
-// idempotent on (task, source id) so a replayed event mints no twin and
-// preserves recorded order (issue #1318 D1). The store assigns the next
-// ordinal; the caller supplies the kind, producing run, optional campaign and
-// binding, source id, and recorded time. It fails closed on a bad fact or an
-// unknown task (the task_id foreign key).
 func (tx *WriteTx) RecordTaskLifecycleFact(ctx context.Context, taskID domain.TaskID, fact domain.TaskLifecycleFact) error {
 	check := fact
-	check.Ordinal = 1 // the store assigns the real, contiguous ordinal below.
+	check.Ordinal = 1
 	if err := check.Validate(); err != nil {
 		return fmt.Errorf("record task lifecycle fact: %w", err)
 	}
 	if fact.Kind == domain.TaskLifecycleStarted {
-		// Admitting an already-reserved run can change episode membership
-		// without PutRun. Check the final transaction against the old closure.
 		if err := tx.captureClosedWorkflowMembership(ctx); err != nil {
 			return err
 		}
@@ -334,9 +283,8 @@ func (tx *WriteTx) RecordTaskLifecycleFact(ctx context.Context, taskID domain.Ta
 		return err
 	}
 	if inserted == 0 {
-		return nil // idempotent replay: the source id is already recorded.
+		return nil
 	}
-	// Advance the task row so its sync snapshot re-emits the changed WIP state.
 	if _, err := tx.tx.ExecContext(ctx, `UPDATE tasks SET entity_version = entity_version + 1, as_of_revision = ? WHERE id = ?`, tx.asOfRevision, taskID); err != nil {
 		return fmt.Errorf("advance task after lifecycle fact: %w", err)
 	}
@@ -349,20 +297,10 @@ var (
 	ErrTaskWIPCapExhausted    = errors.New("task WIP cap exhausted")
 )
 
-// RecordTaskStart records an initial workflow start or ordinary continuation.
-// It cannot reopen a terminal episode or clear any cancellation fence.
-// A task that already holds its WIP slot records nothing: a spec run and
-// its implementation run in one campaign share one start, and a retry or
-// return on a still-WIP task records nothing. The source id is the run, so
-// replay and a re-recorded submission converge. The campaign is the run's, so
-// a later completion's currency is decidable from the log.
 func (tx *WriteTx) RecordTaskStart(ctx context.Context, runID domain.RunID, recordedAt time.Time) error {
 	return tx.recordTaskStart(ctx, runID, recordedAt, false, 0)
 }
 
-// AdmitTaskStart is reserved for explicit admission callers. The validated
-// configured cap, count and new start share the caller's write transaction.
-// Ordinary milestones must use RecordTaskStart instead.
 func (tx *WriteTx) AdmitTaskStart(ctx context.Context, runID domain.RunID, recordedAt time.Time, wipCap int) error {
 	if wipCap < 1 {
 		return ErrTaskAdmissionRequired
@@ -370,19 +308,6 @@ func (tx *WriteTx) AdmitTaskStart(ctx context.Context, runID domain.RunID, recor
 	return tx.recordTaskStart(ctx, runID, recordedAt, true, wipCap)
 }
 
-// RecordTaskStartAfterRelease records a fresh start for a run whose own newest
-// start label intake released (ReleaseTaskStart) before the run launched
-// (#1770): label intake releases an admitted start whose proposal was never
-// decided, and the card can still be started later. RecordTaskStart refuses
-// such a task and AdmitTaskStart refuses a second admission of the run, so
-// this is the only way that run takes a slot again. The caller vouches that
-// the run never launched. An operator abandonment of that start (from
-// `freesided abandon` or a confirmed cancellation) never restarts, whether it
-// stands alone or follows a release, even before its workflow closure commits
-// (#2696). A closed workflow episode, a cancellation fence, or any other
-// lifecycle state still refuses. A task that holds its slot records nothing,
-// so replay converges. The source id names the release it follows, so it
-// never collides with the run's first start or an earlier restart.
 func (tx *WriteTx) RecordTaskStartAfterRelease(ctx context.Context, runID domain.RunID, recordedAt time.Time) error {
 	run, err := tx.GetRun(ctx, runID)
 	if err != nil {
@@ -472,8 +397,6 @@ func (tx *WriteTx) recordTaskStart(ctx context.Context, runID domain.RunID, reco
 		if others >= wipCap {
 			return ErrTaskWIPCapExhausted
 		}
-		// An already-submitted run cannot acquire a fresh episode through a
-		// repeated admission. Its source key would silently reuse an old start.
 		for _, fact := range task.LifecycleFacts {
 			if fact.Kind == domain.TaskLifecycleStarted && fact.RunID == runID {
 				return ErrTaskAdmissionRequired
@@ -491,7 +414,6 @@ func (tx *WriteTx) recordTaskStart(ctx context.Context, runID domain.RunID, reco
 	})
 }
 
-// CountProjectWIPTasks counts held slots, excluding the task being admitted.
 func (tx *ReadTx) CountProjectWIPTasks(ctx context.Context, projectID domain.ProjectID, exclude domain.TaskID) (int, error) {
 	tasks, err := tx.ListTasks(ctx)
 	if err != nil {
@@ -507,10 +429,6 @@ func (tx *ReadTx) CountProjectWIPTasks(ctx context.Context, projectID domain.Pro
 	return count, nil
 }
 
-// RecordTaskCompletion records a work-unit completion as a task lifecycle fact
-// bound to the completed unit and its run's campaign (issue #1318 D3). The
-// completion is always recorded, even against a superseded campaign; whether it
-// releases the WIP slot is derived (D4). Idempotent on the completed unit.
 func (tx *WriteTx) RecordTaskCompletion(ctx context.Context, runID domain.RunID, unitID domain.WorkUnitID, recordedAt time.Time) error {
 	if err := tx.RequireRunWorkflowOpen(ctx, runID); err != nil {
 		return err
@@ -534,24 +452,10 @@ func (tx *WriteTx) RecordTaskCompletion(ctx context.Context, runID domain.RunID,
 	})
 }
 
-// AbandonTask records an explicit abandonment for the task's current work
-// episode, releasing its WIP slot (issue #1318 D6). The source id is derived
-// from the newest recorded start, so a repeat abandonment of the same episode
-// records nothing while an authorized restart can be abandoned again. A task
-// with no recorded start holds no slot and records nothing. It reports whether
-// the task was WIP before this call (i.e. whether a held slot was released).
-// Only this fact binds a workflow closure, and it bars a restart of the start
-// it abandons.
 func (tx *WriteTx) AbandonTask(ctx context.Context, taskID domain.TaskID, recordedAt time.Time) (bool, error) {
 	return tx.endTaskStart(ctx, taskID, recordedAt, abandonSourceID)
 }
 
-// ReleaseTaskStart records label intake's release of a start nobody decided
-// (#1770). Like AbandonTask it records an abandoned fact that ends the slot,
-// with the same return contract, but under its own source id, so the card
-// stays startable through RecordTaskStartAfterRelease and a workflow closure
-// never binds to it (#2696). The fact kind is shared so WIP, display, and
-// history read a release as the abandonment it is.
 func (tx *WriteTx) ReleaseTaskStart(ctx context.Context, taskID domain.TaskID, recordedAt time.Time) (bool, error) {
 	return tx.endTaskStart(ctx, taskID, recordedAt, releaseSourceID)
 }
@@ -576,25 +480,14 @@ func (tx *WriteTx) endTaskStart(ctx context.Context, taskID domain.TaskID, recor
 	return held, nil
 }
 
-// abandonSourceID ties an abandonment to the work episode its start opened, so
-// an abandon records one idempotent fact per episode: repeating it is a no-op,
-// while an authorized restart opens a new episode that can be abandoned again.
-// The `freesided abandon` command (#1318 D6) and confirmed cancellation are
-// the callers today; a future no-artifact spec-run stop can reuse this sink
-// once that path exists.
 func abandonSourceID(start domain.TaskLifecycleFact) string {
 	return "abandon:" + start.SourceID
 }
 
-// releaseSourceID ties a label-intake release to the start it ends, one per
-// start, and keeps it distinct from an operator abandonment of that start.
 func releaseSourceID(start domain.TaskLifecycleFact) string {
 	return "release:" + start.SourceID
 }
 
-// tableExists reports whether a table is present in the current schema. It
-// lets a live reader used inside an earlier migration's data step tolerate a
-// table that a later migration introduces.
 func (tx *ReadTx) tableExists(ctx context.Context, name string) (bool, error) {
 	var found string
 	err := tx.tx.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&found)
@@ -649,10 +542,6 @@ func (tx *ReadTx) ListTasks(ctx context.Context) ([]Snapshotted[domain.Task], er
 	return out, nil
 }
 
-// AssignTask binds a new run before persistence and preserves a stored binding
-// on replay. Production creators provide their intake source; source-less
-// legacy/demo constructors receive an orphan identity. Neither path changes
-// the content-addressed run or campaign IDs.
 func (tx *WriteTx) AssignTask(ctx context.Context, run *domain.Run, source *domain.SpecificationSource) error {
 	if run.TaskID == "" {
 		err := tx.tx.QueryRowContext(ctx, `SELECT task_id FROM runs WHERE id = ?`, run.ID).Scan(&run.TaskID)
@@ -717,8 +606,6 @@ func (tx *WriteTx) recordTaskRun(ctx context.Context, run domain.Run) error {
 }
 
 func (tx *WriteTx) updateTask(ctx context.Context, task domain.Task) error {
-	// Lifecycle facts are persisted in task_lifecycle_facts, never the body;
-	// strip them so the body carries a single source of truth (issue #1318 D1).
 	task.LifecycleFacts = nil
 	task.Cancellation = nil
 	body, err := encode(task)
@@ -729,13 +616,6 @@ func (tx *WriteTx) updateTask(ctx context.Context, task domain.Task) error {
 	return err
 }
 
-// SetTaskName applies the task-name source order: operator, then issue, then
-// specification, then agent, then identifier. An operator or issue name is
-// permanent. An issue name replaces a specification, agent, or identifier
-// name whenever it lands, so every task for one issue ends with one name;
-// otherwise an approved specification name is permanent and approval can
-// replace an identifier or agent name. The engine limits agent refinement to
-// the task's first accepted specification.
 func (tx *WriteTx) SetTaskName(ctx context.Context, id domain.TaskID, name domain.DisplayName) error {
 	task, err := tx.GetTask(ctx, id)
 	if err != nil {
@@ -755,19 +635,12 @@ func (tx *WriteTx) SetTaskName(ctx context.Context, id domain.TaskID, name domai
 	if err := tx.updateTask(ctx, task); err != nil {
 		return err
 	}
-	// Attention snapshots project the current task name. Advance their own
-	// versions atomically so a delayed read cannot restore the previous name.
 	_, err = tx.tx.ExecContext(ctx, `UPDATE attention_items
 		SET entity_version = entity_version + 1, as_of_revision = ?
 		WHERE subject_task_id = ?`, tx.asOfRevision, id)
 	return err
 }
 
-// SetTaskSubmittedIssue records the issue a submitted task's text named. It
-// refuses a task whose source is not a work_item_artifact. The first record
-// stands: a later submission of the same text, even after the project's
-// repository was renamed, leaves it as it is, since the field is descriptive
-// and never worth refusing a submission over.
 func (tx *WriteTx) SetTaskSubmittedIssue(ctx context.Context, id domain.TaskID, issue domain.IssueSubjectRef) error {
 	task, err := tx.GetTask(ctx, id)
 	if err != nil || task.SubmittedIssue != nil {

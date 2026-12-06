@@ -81,8 +81,6 @@ func (tx *ReadTx) gateScopeConflictQuestion(ctx context.Context, item domain.Att
 	return nil
 }
 
-// ScopeConflictCommand reconstructs the one concluding command against the
-// authenticated question. Non-concluding commands cannot stand in for consent.
 func (tx *ReadTx) ScopeConflictCommand(ctx context.Context, item domain.AttentionItem) (domain.Command, error) {
 	if item.AgentQuestion == nil || item.AgentQuestion.ScopeConflict == nil || item.Status != domain.StatusResolved || item.DecidedAt == nil {
 		return domain.Command{}, domain.ErrParentKeyMismatch
@@ -108,23 +106,17 @@ func (tx *ReadTx) ScopeConflictCommand(ctx context.Context, item domain.Attentio
 	return matched[0], nil
 }
 
-// ScopeDecisionForCandidate authenticates any scope claim on this run's exact
-// candidate, including omission of a required decision by a publisher caller.
 func (tx *ReadTx) ScopeDecisionForCandidate(ctx context.Context, runID domain.RunID, head string) (*domain.ScopeDecisionFacts, error) {
 	if runID == "" {
 		return nil, nil
 	}
 	run, err := tx.GetRun(ctx, runID)
-	// Legacy and development cards may name no persisted run. They cannot
-	// acquire a scope decision: the caller still compares the absent fact.
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	// Stages and attempts are durable workflow order. Stop at this candidate
-	// so later attempts cannot rewrite historical cards.
 	var exports []domain.ExecutionExport
 	target := -1
 	for _, stage := range run.Stages {

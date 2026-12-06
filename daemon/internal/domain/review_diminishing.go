@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// ParseReviewDiminishingCause resolves a stored cause value. The enum
-// predicate is unexported, so the store's Reason binding validates through
-// this.
 func ParseReviewDiminishingCause(value string) (ReviewDiminishingCause, error) {
 	cause := ReviewDiminishingCause(value)
 	if !cause.valid() {
@@ -20,28 +17,11 @@ func ParseReviewDiminishingCause(value string) (ReviewDiminishingCause, error) {
 	return cause, nil
 }
 
-// ReviewDiminishingFacts is the typed card payload of a
-// review_diminishing_returns item (plan §7 Review Drift): why the review loop
-// stopped and, when a drift audit stopped it, what the audit said. The same
-// cause is bound in the item's Reason; the store re-checks that the two agree.
-//
-// DriftAudit is present exactly when Cause is drift_audit and renders an
-// explicit null otherwise.
 type ReviewDiminishingFacts struct {
 	Cause      ReviewDiminishingCause `json:"cause"`
 	DriftAudit *DriftAuditFacts       `json:"drift_audit"`
 }
 
-// DriftAuditFacts projects the stored DriftAudit that parked the run onto the
-// card. AuditDigest names that artifact; the store re-checks every other
-// field against it, so a client never has to trust the copy. All three
-// verdicts are representable: which of them can park is the route gate's
-// decision, not this shape's.
-//
-// SimplificationOnContinue says whether continue_under_policy will run the
-// simplification round the audit proposed. It is true only when the reversal
-// list passed the route gate, which only an over_hardened verdict can.
-// Reversals is never nil, so an empty list has one encoding ([]).
 type DriftAuditFacts struct {
 	AuditDigest              Digest                 `json:"audit_digest"`
 	Verdict                  DriftVerdict           `json:"verdict"`
@@ -51,9 +31,6 @@ type DriftAuditFacts struct {
 	SimplificationOnContinue bool                   `json:"simplification_on_continue"`
 }
 
-// Validate checks the facts' own consistency. Whether the cause matches the
-// item's Reason and the drift facts match the stored audit is the store's
-// re-check.
 func (f ReviewDiminishingFacts) Validate() error {
 	if !f.Cause.valid() {
 		return fmt.Errorf("review diminishing cause %q: %w", f.Cause, ErrInvalidReviewDiminishingCause)
@@ -68,9 +45,6 @@ func (f ReviewDiminishingFacts) Validate() error {
 	return nil
 }
 
-// Validate applies the stored artifact's own rules to its projection: the
-// reversal list's cardinality is part of the verdict, and the list is strictly
-// ascending by finding id.
 func (f DriftAuditFacts) Validate() error {
 	if !contentaddr.Valid(string(f.AuditDigest)) {
 		return fmt.Errorf("drift facts audit_digest %q: %w", f.AuditDigest, ErrCardFactInconsistent)
@@ -90,8 +64,6 @@ func (f DriftAuditFacts) Validate() error {
 	if f.Reversals == nil {
 		return fmt.Errorf("drift facts reversals absent: %w", ErrCardFactInconsistent)
 	}
-	// The switch dispatches on the verdict, so it omits default; Verdict is
-	// already known valid.
 	switch f.Verdict {
 	case DriftVerdictOverHardened:
 		if len(f.Reversals) == 0 {

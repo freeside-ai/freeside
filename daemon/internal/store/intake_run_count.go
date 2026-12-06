@@ -7,14 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// CountActiveProjectRuns counts runs using milestone-only terminality. It is a
-// store-local primitive and cannot authenticate accepted signet commands. The
-// production intake caller therefore uses its own resolution-aware count; this
-// helper remains valid only where publication reevaluation is unreachable.
-//
-// It is deliberately distinct from RequireUsagePoolCapacity, which limits one
-// usage pool's concurrent launches; the #659 non-goal forbids reusing that
-// inference-parallelism limit as a run cap.
 func (tx *ReadTx) CountActiveProjectRuns(ctx context.Context, projectID domain.ProjectID) (int, error) {
 	if projectID == "" {
 		return 0, fmt.Errorf("count active project runs: %w", domain.ErrEmptyID)
@@ -36,9 +28,6 @@ func (tx *ReadTx) CountActiveProjectRuns(ctx context.Context, projectID domain.P
 	return active, nil
 }
 
-// projectRunIDs reads every run id for one project. It fully drains and closes
-// the result set before returning, so the caller can issue the per-run
-// observation queries on the same transaction.
 func (tx *ReadTx) projectRunIDs(ctx context.Context, projectID domain.ProjectID) ([]domain.RunID, error) {
 	return queryAll(ctx, tx.tx, func(row scanner) (domain.RunID, error) {
 		var id string

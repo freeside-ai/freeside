@@ -12,14 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ErrEnrollmentNotOnPool is returned when a usage record names an enrollment
-// whose identity meters a different pool. The provider's answer under that
-// credential describes another allowance.
 var ErrEnrollmentNotOnPool = errors.New("enrollment is not on the usage pool")
 
-// ErrReadingGenerationReplaced is returned when a new window reading names a
-// generation other than the collector's current one. A later generation has
-// replaced what it was taken under, so collection discards it.
 var ErrReadingGenerationReplaced = errors.New(
 	"window reading is not stamped with the collector's current enrollment generation")
 
@@ -44,14 +38,11 @@ FROM pool_usage_observations WHERE pool = ?`
 	clientEnrollmentRecordedAtSQL    = `SELECT recorded_at FROM client_enrollments WHERE id = ?`
 )
 
-// poolUsageObservationRecord is the stored body: the record plus the instant
-// that orders its revisions.
 type poolUsageObservationRecord struct {
 	Observation domain.PoolUsageObservation `json:"observation"`
 	RecordedAt  time.Time                   `json:"recorded_at"`
 }
 
-// Validate reports whether a stored body is a complete revision.
 func (r poolUsageObservationRecord) Validate() error {
 	if r.RecordedAt.IsZero() {
 		return fmt.Errorf("pool usage observation %q recorded_at: %w", r.Observation.Pool, domain.ErrMissingTimestamp)
@@ -59,18 +50,6 @@ func (r poolUsageObservationRecord) Validate() error {
 	return r.Observation.Validate()
 }
 
-// RecordPoolUsageObservation persists a pool's whole record, replacing any
-// earlier revision: a caller that means to keep what the record holds reads,
-// changes, and writes it in one transaction. Every named enrollment must be on
-// the pool, and a refusal mark an allowed reading has cleared is dropped. A
-// reading the stored record already holds is carried: it keeps naming its
-// generation, so a failed refresh or a partial update can rewrite the record
-// after a later generation. Any other reading is new. It needs a succeeded
-// attempt and the collector's current generation, and must be observed after
-// the one it replaces.
-//
-// Clients sync the record (plan §5.14), so it is written only in a
-// revision-bumping transaction.
 func (tx *WriteTx) RecordPoolUsageObservation(
 	ctx context.Context, observation domain.PoolUsageObservation, recordedAt time.Time,
 ) error {
@@ -86,8 +65,6 @@ func (tx *WriteTx) RecordPoolUsageObservation(
 	stored, _, err := tx.getPoolUsageObservationRecord(ctx, observation.Pool)
 	switch {
 	case err == nil:
-		// As for a pool revision: a delayed older record must not reinstate a
-		// superseded one, and a shared instant carries no ordering evidence.
 		if recordedAt.Before(stored.RecordedAt) ||
 			(recordedAt.Equal(stored.RecordedAt) && !reflect.DeepEqual(stored.Observation, observation)) {
 			return fail(fmt.Errorf("revision stamped %s, stored revision is %s: %w",
@@ -103,8 +80,6 @@ func (tx *WriteTx) RecordPoolUsageObservation(
 	return tx.writePoolUsageObservation(ctx, record)
 }
 
-// writePoolUsageObservation upserts a record that passed its caller's ordering
-// gate, holding every enrollment it names to the pool.
 func (tx *WriteTx) writePoolUsageObservation(ctx context.Context, record poolUsageObservationRecord) error {
 	observation := record.Observation
 	fail := func(err error) error {
@@ -128,10 +103,6 @@ func (tx *WriteTx) writePoolUsageObservation(ctx context.Context, record poolUsa
 	return nil
 }
 
-// requireNewReadingsCurrent checks each reading the stored record doesn't
-// already hold, which domain validation can't tell from a kept one: a failed
-// attempt can't produce a reading, a replaced generation's reading is
-// discarded, and a reading observed earlier must not undo a later one.
 func (tx *ReadTx) requireNewReadingsCurrent(
 	ctx context.Context, observation domain.PoolUsageObservation, carried []domain.WindowReading,
 ) error {
@@ -164,14 +135,6 @@ func (tx *ReadTx) requireNewReadingsCurrent(
 	return nil
 }
 
-// RecordWindowRefusalMark records that a provider refusal marked a window
-// exhausted. A pool with no record yet gets one, with its default collector
-// and no readings. The read and the write share one transaction, so the
-// revision ordering of RecordPoolUsageObservation has nothing to protect here:
-// a late or same-instant caller must not lose a provider refusal, and the
-// record keeps the later instant. The mark's own order decides which mark a
-// window holds (PoolUsageObservation.WithRefusalMark). Like any record write,
-// it raises the revision.
 func (tx *WriteTx) RecordWindowRefusalMark(
 	ctx context.Context, pool domain.UsagePoolID, mark domain.RefusalMark, recordedAt time.Time,
 ) error {
@@ -202,11 +165,6 @@ func (tx *WriteTx) RecordWindowRefusalMark(
 	return tx.writePoolUsageObservation(ctx, record)
 }
 
-// deletePoolUsageObservation removes a pool's record. A derived pool loses its
-// one identity when that identity is characterized into a shared pool: no
-// enrollment can meet the record's gate again, and a record that fails it
-// would fail every listing. Readings return with the next collection and a
-// refusal with the next provider refusal, on the pool that identity now meters.
 func (tx *WriteTx) deletePoolUsageObservation(ctx context.Context, pool domain.UsagePoolID) error {
 	if _, err := tx.tx.ExecContext(ctx, deletePoolUsageObservationSQL, pool); err != nil {
 		return fmt.Errorf("delete pool usage observation %q: %w", pool, err)
@@ -214,8 +172,6 @@ func (tx *WriteTx) deletePoolUsageObservation(ctx context.Context, pool domain.U
 	return nil
 }
 
-// DefaultPoolCollector returns the pool's first enrollment: the earliest
-// recorded, ties by id. ErrNotFound means the pool has no enrollment.
 func (tx *ReadTx) DefaultPoolCollector(
 	ctx context.Context, pool domain.UsagePoolID,
 ) (domain.ClientEnrollmentID, error) {
@@ -259,12 +215,6 @@ func (tx *ReadTx) DefaultPoolCollector(
 	return first, nil
 }
 
-// GetPoolUsageObservation reconstructs one pool's record, cross-checking the
-// extracted columns against the decoded body and re-running the provenance
-// gates: every enrollment is on the pool, and every reading names a generation
-// the collector really has. A reading may predate a later generation, so the
-// read doesn't require the current one. A body naming what doesn't exist is an
-// inconsistent row, never ErrNotFound: that would read as a pool with no record.
 func (tx *ReadTx) GetPoolUsageObservation(
 	ctx context.Context, pool domain.UsagePoolID,
 ) (domain.PoolUsageObservation, error) {
@@ -272,8 +222,6 @@ func (tx *ReadTx) GetPoolUsageObservation(
 	return snapshotted.Value, err
 }
 
-// GetPoolUsageObservationSnapshot is GetPoolUsageObservation with the row's
-// sync metadata: the revision that last wrote the record and its version.
 func (tx *ReadTx) GetPoolUsageObservationSnapshot(
 	ctx context.Context, pool domain.UsagePoolID,
 ) (Snapshotted[domain.PoolUsageObservation], error) {
@@ -295,8 +243,6 @@ func (tx *ReadTx) GetPoolUsageObservationSnapshot(
 	return Snapshotted[domain.PoolUsageObservation]{Value: observation, Snapshot: snapshot}, nil
 }
 
-// getPoolUsageObservationRecord reads one row without the enrollment gate: a
-// write gates the record it writes, not the one it replaces.
 func (tx *ReadTx) getPoolUsageObservationRecord(
 	ctx context.Context, pool domain.UsagePoolID,
 ) (poolUsageObservationRecord, Snapshot, error) {
@@ -323,7 +269,6 @@ func (tx *ReadTx) getPoolUsageObservationRecord(
 		attemptMatches = status.Valid && status.String == string(attempt.Status) &&
 			optionalTimeColumnEqual(attemptAt, &attempt.At)
 	}
-	// Every write stamps both from 1, so a zero is a row no writer produced.
 	if observation.Pool != pool || string(observation.Collector) != collector || !attemptMatches ||
 		!timeColumnEqual(recordedAt, record.RecordedAt) || snapshot.AsOfRevision < 1 || snapshot.EntityVersion < 1 {
 		return poolUsageObservationRecord{}, Snapshot{}, fmt.Errorf("get pool usage observation %q: %w", pool, errRowInconsistent)
@@ -331,8 +276,6 @@ func (tx *ReadTx) getPoolUsageObservationRecord(
 	return record, snapshot, nil
 }
 
-// ListPoolUsageObservations reconstructs every record in pool id order; one
-// that fails its gates fails the whole listing.
 func (tx *ReadTx) ListPoolUsageObservations(ctx context.Context) ([]domain.PoolUsageObservation, error) {
 	snapshots, err := tx.ListPoolUsageObservationSnapshots(ctx)
 	if err != nil {
@@ -345,8 +288,6 @@ func (tx *ReadTx) ListPoolUsageObservations(ctx context.Context) ([]domain.PoolU
 	return observations, nil
 }
 
-// ListPoolUsageObservationSnapshots is ListPoolUsageObservations with each
-// row's sync metadata.
 func (tx *ReadTx) ListPoolUsageObservationSnapshots(
 	ctx context.Context,
 ) ([]Snapshotted[domain.PoolUsageObservation], error) {
@@ -365,18 +306,12 @@ func (tx *ReadTx) ListPoolUsageObservationSnapshots(
 	return snapshots, nil
 }
 
-// RequireEnrollmentOnPool reports whether an enrollment's identity meters the
-// pool: ErrNotFound when the enrollment doesn't exist, ErrEnrollmentNotOnPool
-// when its identity meters another. A collector must pass it before a
-// reassignment names it.
 func (tx *ReadTx) RequireEnrollmentOnPool(
 	ctx context.Context, pool domain.UsagePoolID, id domain.ClientEnrollmentID,
 ) error {
 	return tx.requireEnrollmentsOnPool(ctx, domain.PoolUsageObservation{Pool: pool, Collector: id})
 }
 
-// requireEnrollmentsOnPool holds the collector and every availability answer
-// to the identities' current pool.
 func (tx *ReadTx) requireEnrollmentsOnPool(ctx context.Context, observation domain.PoolUsageObservation) error {
 	named := []domain.ClientEnrollmentID{observation.Collector}
 	for _, availability := range observation.Enrollments {
@@ -399,9 +334,6 @@ func (tx *ReadTx) requireEnrollmentsOnPool(ctx context.Context, observation doma
 	return nil
 }
 
-// decodePoolUsageObservationRows reads every pool usage observation for the
-// stored-row check (stored_rows.go) and discards them. It lives here because
-// the pool usage guard lets only allowlisted files name the record's readers.
 func decodePoolUsageObservationRows(ctx context.Context, s *Store) error {
 	return s.Read(ctx, func(tx *ReadTx) error {
 		return discard(tx.ListPoolUsageObservationSnapshots(ctx))

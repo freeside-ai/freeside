@@ -7,12 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// PutAttentionItemView records the first opening of an item's decision
-// surface. The row is insert-only: when a view for the same (item, digest)
-// already exists the call keeps it and its time, so the earliest committed
-// open wins. It lives on WriteTx because the inbox on every device reads it
-// through sync, so its write must ride the revision bump; the row carries that
-// revision as its as_of_revision.
 func (tx *WriteTx) PutAttentionItemView(ctx context.Context, view domain.AttentionItemView) error {
 	if err := view.Validate(); err != nil {
 		return fmt.Errorf("put attention item view: %w", err)
@@ -27,10 +21,6 @@ ON CONFLICT (item_id, decision_surface_digest) DO NOTHING`,
 	return nil
 }
 
-// GetAttentionItemView returns the view recorded for an item's decision
-// surface and the revision that wrote it, or ErrNotFound when no device has
-// opened that surface. A row that fails Validate is returned as an error; the
-// caller treats the view as a display hint and decides how to degrade.
 func (tx *ReadTx) GetAttentionItemView(
 	ctx context.Context, itemID domain.ItemID, digest domain.Digest,
 ) (domain.AttentionItemView, int64, error) {

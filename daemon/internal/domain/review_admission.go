@@ -7,38 +7,16 @@ import (
 	"time"
 )
 
-// ReviewAdmission is the admission snapshot of one routed or shadow review
-// invocation (plan §5.4 admission step 5, §7): which agent the daemon
-// admitted to review, under which identity, and from which lineup. The daemon
-// writes it once, before it asks the review source for the review, and every
-// later pass over the invocation reuses it; a restart, a retry, or a lineup
-// change never replaces it.
-//
-// It is a record of a past selection. Nothing resolves it against the
-// current lineup, and a review record that carries one is attributed to this
-// agent however the tree has moved since.
 type ReviewAdmission struct {
-	InvocationID InvocationID `json:"invocation_id"`
-	RunID        RunID        `json:"run_id"`
-	// Role is reviewer for a routed review and shadow_reviewer for a shadow
-	// one.
-	Role           RoleName       `json:"role"`
-	AuthIdentityID AuthIdentityID `json:"auth_identity_id"`
-	// LineageGroup is the lineage group of the selection's model
-	// (LineageGroupOf). It is the provider label a review record shows.
-	// Empty means the model's lineage is unknown, which is recorded as
-	// unknown, never refused.
-	LineageGroup string `json:"lineage_group"`
-	// AgentBinding is the binding an execution admission records, unchanged.
-	// Its launch digest is recorded but its coverage is not enforced for the
-	// review roles, and its egress is the allowlist the review source's proxy
-	// admits.
-	AgentBinding AdmissionAgentBinding `json:"agent_binding"`
-	AdmittedAt   time.Time             `json:"admitted_at"`
+	InvocationID   InvocationID          `json:"invocation_id"`
+	RunID          RunID                 `json:"run_id"`
+	Role           RoleName              `json:"role"`
+	AuthIdentityID AuthIdentityID        `json:"auth_identity_id"`
+	LineageGroup   string                `json:"lineage_group"`
+	AgentBinding   AdmissionAgentBinding `json:"agent_binding"`
+	AdmittedAt     time.Time             `json:"admitted_at"`
 }
 
-// NewReviewAdmission constructs a detached snapshot with a canonical egress
-// allowlist and a UTC admission time.
 func NewReviewAdmission(admission ReviewAdmission) (ReviewAdmission, error) {
 	admission.AdmittedAt = admission.AdmittedAt.UTC()
 	admission.AgentBinding = *canonicalAgentBinding(&admission.AgentBinding)
@@ -48,9 +26,6 @@ func NewReviewAdmission(admission ReviewAdmission) (ReviewAdmission, error) {
 	return admission, nil
 }
 
-// Validate reports whether the snapshot is identified, names a review role,
-// and carries a binding a review launch could have run: chosen by the lineup
-// or a task line, and passing both a model and an effort.
 func (a ReviewAdmission) Validate() error {
 	switch {
 	case a.InvocationID == "":
@@ -70,13 +45,8 @@ func (a ReviewAdmission) Validate() error {
 		return fmt.Errorf("review admission %s: %w", a.InvocationID, err)
 	}
 	switch {
-	// Every review launch passes a model and an effort, and the model
-	// configuration a review record shows is built from both.
 	case a.AgentBinding.RouteModelID == "" || a.AgentBinding.NativeEffort == "":
 		return fmt.Errorf("review admission %s model and effort: %w", a.InvocationID, ErrEmptyField)
-	// The lineup or the task's reviewer line selects a review agent. No card
-	// does: nothing writes an alternate-agent card for a review (#869). An
-	// absent source predates the field, which no review snapshot does.
 	case a.AgentBinding.SelectionSource != AgentSelectionSourceLineup &&
 		a.AgentBinding.SelectionSource != AgentSelectionSourceTaskLine:
 		return fmt.Errorf("review admission %s selection_source %q: %w",
@@ -85,29 +55,18 @@ func (a ReviewAdmission) Validate() error {
 	return nil
 }
 
-// Equal reports whether two snapshots are the same admission. The engine
-// holds a snapshot a review source returns against the one it stored with
-// this. It compares the encoded forms, so a field added to the snapshot or
-// its binding is covered without a change here.
 func (a ReviewAdmission) Equal(b ReviewAdmission) bool {
 	left, leftErr := json.Marshal(a)
 	right, rightErr := json.Marshal(b)
 	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
 }
 
-// ModelConfiguration is the model configuration a review record shows: the
-// model and the effort the review launch passed, as the harness names them.
 func (a ReviewAdmission) ModelConfiguration() string {
 	return a.AgentBinding.RouteModelID + "/" + a.AgentBinding.NativeEffort
 }
 
-// ReviewProviderUnknown is the provider label of a review whose agent's offer
-// names no lineage group. Unknown lineage is recorded as unknown, never
-// refused (plan §5.4), and a record's provider label is never empty.
 const ReviewProviderUnknown = "unknown"
 
-// ProviderLabel is the provider a review record shows: the lineage group of
-// the offer the admitted agent ran.
 func (a ReviewAdmission) ProviderLabel() string {
 	if a.LineageGroup == "" {
 		return ReviewProviderUnknown
@@ -115,9 +74,6 @@ func (a ReviewAdmission) ProviderLabel() string {
 	return a.LineageGroup
 }
 
-// reviewAttribution is how a review record says who reviewed: the
-// invocation's admission snapshot, bound to the record's invocation, run, and
-// role. A record without one is refused wherever it is written or read.
 type reviewAttribution struct {
 	admission    *ReviewAdmission
 	invocationID InvocationID
@@ -151,8 +107,6 @@ func (a reviewAttribution) modelConfigurationLabel() string {
 	return a.admission.ModelConfiguration()
 }
 
-// detachedReviewAdmission returns a canonical copy a record owns, so a
-// caller's later edit to its snapshot never reaches the record.
 func detachedReviewAdmission(admission *ReviewAdmission) *ReviewAdmission {
 	if admission == nil {
 		return nil
@@ -163,25 +117,6 @@ func detachedReviewAdmission(admission *ReviewAdmission) *ReviewAdmission {
 	return &detached
 }
 
-// ValidateReviewAdmissionDerivations re-runs the closure joins a review
-// snapshot rests on, as ValidateAdmissionSelectionDerivations does for an
-// execution admission: the binding against the selection, its adapter, the
-// enrollment's route, the launch for the role's stage, and the enrollment,
-// generation, and identity records, plus the admitted identity against the
-// enrollment and the lineage group against LineageGroupOf. Only the resolver
-// calls it, before a snapshot is stored, so it reads only bindings admitted
-// under a selection. The resolver runs it before it returns a snapshot, so a resolver
-// bug cannot store one this check would refuse.
-//
-// Two joins of the execution check are left out, and each is a recorded gap,
-// not a relaxation of that check:
-//   - Launch capabilities. The review launch forbids auxiliary inference and
-//     no review adapter declares that control, so coverage (§5.4 step 3) is
-//     not enforced for the review roles until an adapter proves it (#1980).
-//   - Egress against the route's authorities. An API-key review credential
-//     reaches an authority its enrollment's route does not name until that
-//     credential is admitted as an enrollment (#1677). The snapshot records
-//     the allowlist the review proxy admits either way.
 func ValidateReviewAdmissionDerivations(
 	a ReviewAdmission, selection AgentSelection, adapter AdapterFragment,
 	route RouteFragment, launch LaunchSpec,

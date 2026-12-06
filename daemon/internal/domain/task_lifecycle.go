@@ -1,6 +1,5 @@
 package domain
 
-// TaskLifecycle is a display projection, independent of run lifecycle and WIP.
 type TaskLifecycle string
 
 const (
