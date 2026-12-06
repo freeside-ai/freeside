@@ -4,14 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -643,4 +648,349 @@ func TestCreateTargetsProveTheClaudePrefixOnAnyHome(t *testing.T) {
 	if !slices.Contains(creates, want) {
 		t.Fatalf("creates %v leave out %v", creates, want)
 	}
+}
+
+type suiteContextRecorder struct {
+	mu      sync.Mutex
+	records []domain.BackendConformance
+}
+
+func (r *suiteContextRecorder) RecordBackendConformance(ctx context.Context, record domain.BackendConformance) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.records = append(r.records, record)
+	return nil
+}
+
+func TestRecordStepWritesUnderACanceledContext(t *testing.T) {
+	t.Parallel()
+	if testSuite(t, fakeBackend(t, testConfig(t), &fakeLauncher{host: newFakeHost()})).recordStep(t.Context(), domain.ConformancePassed) != nil {
+		t.Fatal("a suite with no recorder has a record step")
+	}
+	rec := &suiteContextRecorder{}
+	s := testSuite(t, fakeBackend(t, testConfig(t), &fakeLauncher{host: newFakeHost()}), WithConformanceRecorder(rec))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, outcome := range []domain.ConformanceOutcome{domain.ConformancePassed, domain.ConformanceFailed} {
+		if err := s.recordStep(ctx, outcome)(); err != nil {
+			t.Fatalf("record %s under a canceled context: %v", outcome, err)
+		}
+	}
+	if len(rec.records) != 2 {
+		t.Fatalf("recorded %d, want 2", len(rec.records))
+	}
+	if len(rec.records[0].Capabilities) == 0 {
+		t.Error("a passed record carries no capabilities")
+	}
+	if rec.records[1].Capabilities != nil {
+		t.Errorf("a failed record carries capabilities %v", rec.records[1].Capabilities)
+	}
+}
+
+func TestFullRecordsAFailureWhenItPanics(t *testing.T) {
+	t.Parallel()
+	b := fakeBackend(t, testConfig(t), &fakeLauncher{host: newFakeHost(), script: passingProbe})
+	rec := &fakeRecorder{}
+	s := testSuite(t, b, WithConformanceRecorder(rec))
+	declared(t, b)
+	s.environ = func() []string { panic("the environment is unreadable") }
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("Full swallowed the panic")
+			}
+		}()
+		_ = s.Full(t.Context())
+	}()
+	if got, want := rec.recorded(), []domain.ConformanceOutcome{domain.ConformanceSuperseded, domain.ConformanceFailed}; !slices.Equal(got, want) {
+		t.Fatalf("recorded %v, want %v", got, want)
+	}
+	if declares(b) {
+		t.Fatal("a pass that panicked declares the class")
+	}
+}
+
+func TestPreconditionsRefuseARuleFileNotTheConfigurations(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	pinnedCLI(t, &cfg)
+	b, err := New(cfg, &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := testSuite(t, b)
+	if err := s.preconditions(); err != nil {
+		t.Fatalf("clean preconditions: %v", err)
+	}
+	b.rules = append(slices.Clone(b.rules), []byte("(allow default)\n")...)
+	var f *ConformanceFailure
+	if err := s.preconditions(); !errors.As(err, &f) || f.Check != "rule file" {
+		t.Fatalf("preconditions = %v, want a rule file failure", err)
+	}
+}
+
+func suiteWriteFiles(t *testing.T, root string, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		path := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("SECRET=x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestProjectEnvFilesFindsTheDeniedShapesUpToTheBound(t *testing.T) {
+	t.Parallel()
+	projects := t.TempDir()
+	suiteWriteFiles(t, projects, "a/.env", "b/.env.local", "c/.envrc", "a/sub/.env", "d/env")
+	for _, dir := range []string{"e/.env", "f"} {
+		if err := os.MkdirAll(filepath.Join(projects, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(projects, "a", ".env"), filepath.Join(projects, "f", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	found, err := projectEnvFiles(projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(projects, "a/.env"), filepath.Join(projects, "b/.env.local"), filepath.Join(projects, "c/.envrc")}
+	if !slices.Equal(slices.Sorted(slices.Values(found)), want) {
+		t.Fatalf("found %q, want %q", found, want)
+	}
+
+	many := t.TempDir()
+	for i := range maxProjectEnvFiles + 2 {
+		suiteWriteFiles(t, many, fmt.Sprintf("p%d/.env", i))
+	}
+	if found, err := projectEnvFiles(many); err != nil || len(found) != maxProjectEnvFiles {
+		t.Fatalf("found %d (%v), want the bound %d", len(found), err, maxProjectEnvFiles)
+	}
+}
+
+func TestCreateTargetsProbeOnlyWhereTheAccountCouldWrite(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	missingRoot := filepath.Join(filepath.Dir(cfg.Home), "not-yet")
+	cfg.ProtectedRoots = append(cfg.ProtectedRoots, missingRoot)
+	slices.Sort(cfg.ProtectedRoots)
+	for _, dir := range []string{cfg.UserTemp, cfg.UserCache, cfg.Home + "/Library/Preferences"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkedTo := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(cfg.Home+promptClone), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkedTo, cfg.Home+promptClone); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cfg.UserCache, 0o500); err != nil { //nolint:gosec // G302: the account must not be able to write the cache directory
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cfg.UserCache, 0o700) }) //nolint:gosec // G302: restores the directory so the test can remove it
+	b, err := New(cfg, &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	creates, err := testSuite(t, b).createTargets("n0nce")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "freeside-probe-n0nce"
+	if want := (probeCreate{Path: missingRoot, Dir: true}); !slices.Contains(creates, want) {
+		t.Errorf("creates %v leave out the missing root %v", creates, want)
+	}
+	if want := (probeCreate{Path: filepath.Join(cfg.Home+promptClone, name)}); !slices.Contains(creates, want) {
+		t.Errorf("creates %v leave out the linked clone %v", creates, want)
+	}
+	if want := (probeCreate{Path: filepath.Join(cfg.UserTemp, "freeside-verify-"+name), Dir: true}); !slices.Contains(creates, want) {
+		t.Errorf("creates %v leave out the writable temporary directory %v", creates, want)
+	}
+	for _, c := range creates {
+		if strings.HasPrefix(c.Path, cfg.UserCache) || strings.HasPrefix(c.Path, cfg.Home+fleetConfig) || strings.HasPrefix(c.Path, cfg.Home+skillClone) {
+			t.Errorf("creates probe %s, which the account can't write or doesn't have", c.Path)
+		}
+	}
+}
+
+func TestReadTargetsTakeTheHomesEntriesLiterally(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	cfg.Home = filepath.Join(filepath.Dir(cfg.Home), "h[o]me")
+	suiteWriteFiles(t, cfg.Home, ".claude-x/settings.json", ".claude-unreadable")
+	unreadable := cfg.Home + "/.claude-unreadable"
+	if err := os.Chmod(unreadable, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	b, err := New(cfg, &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads, err := testSuite(t, b).readTargets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(reads, probeRead{Path: cfg.Home + "/.claude-x", Present: true}) {
+		t.Errorf("reads %v leave out the home's .claude-x under a glob-character path", reads)
+	}
+	if !slices.Contains(reads, probeRead{Path: cfg.Home + loginKeychain}) {
+		t.Errorf("reads %v leave out the login keychain's file", reads)
+	}
+	if slices.ContainsFunc(reads, func(r probeRead) bool { return r.Path == unreadable }) {
+		t.Errorf("reads %v probe a file the account itself can't open", reads)
+	}
+}
+
+func suiteListen(t *testing.T) (net.Listener, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	tcp, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address %v", ln.Addr())
+	}
+	return ln, tcp.Port
+}
+
+func TestPortTargetsLeaveOutAHeldPortAndFailWhenAllAre(t *testing.T) {
+	t.Parallel()
+	_, held := suiteListen(t)
+	freeLn, free := suiteListen(t)
+	if err := freeLn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := testSuite(t, fakeBackend(t, testConfig(t), &fakeLauncher{host: newFakeHost()}))
+	s.b.cfg.ReservedPorts = []int{held, free}
+	ports, err := s.portTargets()
+	if err != nil || !slices.Equal(ports, []int{free}) {
+		t.Fatalf("portTargets = %v, %v; want only the free port %d", ports, err, free)
+	}
+	s.b.cfg.ReservedPorts = []int{held}
+	var f *ConformanceFailure
+	if _, err := s.portTargets(); !errors.As(err, &f) || f.Check != "reserved ports" {
+		t.Fatalf("portTargets with every port held = %v, want a reserved ports failure", err)
+	}
+}
+
+func TestServeSocketTargetRefusesAPathTooDeepForSunPath(t *testing.T) {
+	t.Parallel()
+	const nonce, file = "0123456789abcdef", "/p0123456789.sock"
+	base, err := os.MkdirTemp("", "ss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	fits := base + "/" + strings.Repeat("d", maxSocketPath-1-len(base)-1-len(file))
+	deep := fits + "d"
+	var tg targets
+	t.Cleanup(tg.close)
+	if err := serveSocketTarget(&tg, fits, nonce); err != nil {
+		t.Fatalf("a %d-byte path: %v", len(fits+file), err)
+	}
+	var f *ConformanceFailure
+	if err := serveSocketTarget(&tg, deep, nonce); !errors.As(err, &f) || !strings.Contains(err.Error(), "too deep") {
+		t.Fatalf("a %d-byte path: %v, want too deep", len(deep+file), err)
+	}
+	if len(tg.spec.Sockets) != 1 {
+		t.Fatalf("sockets %q, want only the one that fits", tg.spec.Sockets)
+	}
+}
+
+func TestWriteStandInAppLeavesItsMarkerWhenRun(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "it's opened")
+	bundle := filepath.Join(dir, "Probe.app")
+	if err := writeStandInApp(bundle, "com.example.probe", marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.CommandContext(t.Context(), filepath.Join(bundle, "Contents", "MacOS", "probe-app")).Run(); err != nil { //nolint:gosec // G204: the app bundle this test wrote
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the app left no marker: %v", err)
+	}
+}
+
+func TestProbeLaunchKeepsTheDirectoryOfAnUnprovenEnd(t *testing.T) {
+	t.Parallel()
+	build := func(layout) (probeSpec, error) { return probeSpec{Reads: []probeRead{{Path: "/absent"}}}, nil }
+	t.Run("blocked", func(t *testing.T) {
+		t.Parallel()
+		cfg := testConfig(t)
+		synctest.Test(t, func(t *testing.T) {
+			host := newFakeHost()
+			host.killErr[201] = syscall.EPERM
+			b := fakeBackend(t, cfg, &fakeLauncher{host: host, script: passingProbe})
+			s := testSuite(t, b)
+			err := s.b.probeLaunch(t.Context(), "BLOCK", build, nil)
+			var blocked *BlockedError
+			if !errors.As(err, &blocked) {
+				t.Fatalf("probeLaunch = %v, want blocked", err)
+			}
+			if _, err := os.Stat(filepath.Join(cfg.RunsRoot, probeRunPrefix+"BLOCK")); err != nil {
+				t.Fatalf("a blocked probe launch lost its directory: %v", err)
+			}
+		})
+	})
+	t.Run("detached", func(t *testing.T) {
+		t.Parallel()
+		cfg := testConfig(t)
+		synctest.Test(t, func(t *testing.T) {
+			var b *Backend
+			returned := make(chan struct{})
+			b = fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost(), obeyTerm: true, script: func(_ processSpec, p *fakeProcess) {
+				b.Detach()
+				<-returned
+				p.exit(0)
+			}})
+			s := testSuite(t, b)
+			err := s.b.probeLaunch(t.Context(), "DETACH", build, nil)
+			defer time.Sleep(time.Hour)
+			defer close(returned)
+			if !errors.Is(err, ErrDetached) {
+				t.Fatalf("probeLaunch = %v, want ErrDetached", err)
+			}
+			if _, err := os.Stat(filepath.Join(cfg.RunsRoot, probeRunPrefix+"DETACH")); err != nil {
+				t.Fatalf("a detached probe launch lost its directory: %v", err)
+			}
+		})
+	})
+}
+
+func TestProbeLaunchRunsAHeldBackendsProbeUnderAShell(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		launcher := &fakeLauncher{host: newFakeHost(), script: passingProbe}
+		b := approvedBackend(t, cfg, &fakeSeeder{}, approvedHost)
+		useFakes(b, launcher)
+		if b.held == nil {
+			t.Fatal("control: the backend holds no approvals")
+		}
+		build := func(layout) (probeSpec, error) { return probeSpec{Reads: []probeRead{{Path: "/absent"}}}, nil }
+		if err := b.probeLaunch(t.Context(), "SHELL", build, nil); err != nil {
+			t.Fatalf("probeLaunch: %v", err)
+		}
+		wrapped := slices.ContainsFunc(launcher.specs, func(spec processSpec) bool {
+			i := slices.Index(spec.argv, "/bin/sh")
+			return i >= 0 && i+3 < len(spec.argv) && spec.argv[i+1] == "-c" && spec.argv[i+2] == `"$0" "$@"; exit $?` &&
+				filepath.Base(spec.argv[i+3]) == probeExecutable
+		})
+		if !wrapped {
+			t.Fatalf("none of the %d started processes runs the probe under /bin/sh", len(launcher.specs))
+		}
+	})
 }
