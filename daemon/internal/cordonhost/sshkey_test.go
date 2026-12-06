@@ -182,3 +182,56 @@ func TestEnsureDaemonKey(t *testing.T) {
 		t.Fatal("EnsureDaemonKey used a key directory others can list")
 	}
 }
+
+func TestOpenSSHToolsRunByAbsolutePathWithOnlyPathAndHome(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{SSH, SSHKeygen, SSHKeyscan} {
+		if !filepath.IsAbs(tool) {
+			t.Errorf("%s is not an absolute path", tool)
+		}
+	}
+	home := t.TempDir()
+	out, err := runTool(t.Context(), "/usr/bin/env", home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Fields(string(out)), []string{"PATH=/usr/bin:/bin", "HOME=" + home}; !slices.Equal(got, want) {
+		t.Fatalf("a tool's environment = %q, want %q", got, want)
+	}
+	if _, err := runTool(t.Context(), "env", home); err == nil {
+		t.Fatal("runTool ran a program PATH resolves")
+	}
+}
+
+func TestMakeDaemonKeyKeepsTheKeyAlreadyInPlace(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat(SSHKeygen); err != nil {
+		t.Skipf("no %s: %v", SSHKeygen, err)
+	}
+	dir := t.TempDir()
+	key := filepath.Join(dir, DaemonKeyName)
+	if err := os.WriteFile(key, []byte("the first caller's key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeDaemonKey(t.Context(), SSHKeygen, dir, key); err != nil {
+		t.Fatalf("a caller that lost the race: %v", err)
+	}
+	if got, err := os.ReadFile(key); err != nil || string(got) != "the first caller's key" { //nolint:gosec // G304: the test's own key file
+		t.Fatalf("the first caller's key was replaced: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("the key directory holds %v, %v", entries, err)
+	}
+}
+
+func TestCheckPrivateRefusesAFileAnotherAccountOwns(t *testing.T) {
+	t.Parallel()
+	const rootOnly = "/etc/master.passwd"
+	info, err := os.Lstat(rootOnly)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || os.Geteuid() == 0 {
+		t.Skipf("no root-owned 0600 file at %s to refuse: %v", rootOnly, err)
+	}
+	if err := checkPrivate(rootOnly, false); err == nil {
+		t.Fatal("checkPrivate accepted a file another account owns")
+	}
+}
