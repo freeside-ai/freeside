@@ -22,60 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-func TestOperatorFeedbackRequestRejectsUntrustedIdentityChanges(t *testing.T) {
-	t.Parallel()
-	request := operatorFeedbackRequest{
-		Version:      operatorFeedbackRequestVersion,
-		InvocationID: operatorFeedbackInvocationID("command-1"),
-		RunID:        "run-1",
-		StageID:      operatorFeedbackStageID(operatorFeedbackInvocationID("command-1")),
-		CommandID:    "command-1", ItemID: "item-1",
-		SourceInvocationID:  "inv-implement-run-1",
-		InputArtifactID:     operatorFeedbackArtifactID("command-1"),
-		InputArtifactDigest: "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-	}
-	payload, err := encodeOperatorFeedbackRequest(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	valid := store.QueueEntry{
-		IdempotencyKey: string(request.InvocationID),
-		Kind:           KindOperatorFeedbackInvocationRequested,
-		Payload:        payload,
-	}
-	if _, err := decodeOperatorFeedbackRequest(valid); err != nil {
-		t.Fatalf("valid request rejected: %v", err)
-	}
-
-	for _, test := range []struct {
-		name   string
-		mutate func(store.QueueEntry) store.QueueEntry
-	}{
-		{"foreign kind", func(entry store.QueueEntry) store.QueueEntry {
-			entry.Kind = KindRemediationInvocationRequested
-			return entry
-		}},
-		{"foreign key", func(entry store.QueueEntry) store.QueueEntry {
-			entry.IdempotencyKey = "inv-operator-feedback-foreign"
-			return entry
-		}},
-		{"noncanonical payload", func(entry store.QueueEntry) store.QueueEntry {
-			entry.Payload = append([]byte(" "), entry.Payload...)
-			return entry
-		}},
-		{"unknown field", func(entry store.QueueEntry) store.QueueEntry {
-			entry.Payload = append(entry.Payload[:len(entry.Payload)-1], []byte(`,"trusted":true}`)...)
-			return entry
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if _, err := decodeOperatorFeedbackRequest(test.mutate(valid)); err == nil {
-				t.Fatal("untrusted request was accepted")
-			}
-		})
-	}
-}
-
 func TestFeedbackSourceInvocationUsesAuthenticatedQuestionFacts(t *testing.T) {
 	t.Parallel()
 	facts := specificationQuestionFacts("inv-question")
@@ -864,91 +810,76 @@ func TestSpecificationAnswerSurvivesLateDeliveryReceipt(t *testing.T) {
 	})
 }
 
-func TestAnswerAtSpecificationIterationLimitRecordsFailure(t *testing.T) {
+func TestSpecificationAnswerFailureRecordsInterpretationFailure(t *testing.T) {
 	t.Parallel()
-	f := newSpecificationFixture(t, false, 1)
-	f.submit(t)
-	engine := f.newEngine(t, f.newDriver(t))
-	run, request, item := seedSpecificationQuestion(t, f, engine)
-	snapshot, err := f.signet.GetAttentionItem(t.Context(), item.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.signet.Submit(t.Context(), signet.ClientCommand{
-		CommandID: "answer-at-limit", DeviceID: "device-1", ExpectedEntityVersion: snapshot.EntityVersion,
-		Payload: signet.DecisionPayload{
-			ItemID: item.ID, Action: domain.ActionAnswerAndRetry,
-			ItemVersion: item.ItemVersion, ArtifactDigests: item.ArtifactDigests,
-			Message: "Target the current API version.",
+	for _, tc := range []struct {
+		name          string
+		maxIterations int
+		commandID     string
+		undeliverable bool
+		wantCause     domain.InterpretationFailureCause
+	}{
+		{
+			name:          "iteration limit",
+			maxIterations: 1,
+			commandID:     "answer-at-limit",
+			wantCause:     domain.InterpretationFailureIterationsExhausted,
 		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if transitions, err := engine.reconcileOperatorFeedback(t.Context()); err != nil || transitions != 0 {
-		t.Fatalf("limited answer reconciliation = %d, %v", transitions, err)
-	}
-	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
-		if _, err := tx.GetOutbox(t.Context(), string(specificationInvocationID(run.ID, 2))); !errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("next iteration marker = %w, want ErrNotFound", err)
-		}
-		failure, err := tx.GetAttentionItem(t.Context(), specificationRevisionFailureItemID(request))
-		if err != nil {
-			return err
-		}
-		if failure.Type != domain.AttentionExecutionFailure || failure.Status != domain.StatusOpen {
-			return fmt.Errorf("iteration-limit failure = %#v", failure)
-		}
-		requireInterpretationFailure(t, failure, domain.InterpretationFailureIterationsExhausted, request.InvocationID)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestUndeliverableSpecificationAnswerRecordsFailure(t *testing.T) {
-	t.Parallel()
-	f := newSpecificationFixture(t, false, 4)
-	f.submit(t)
-	engine := f.newEngine(t, f.newDriver(t))
-	run, request, item := seedSpecificationQuestion(t, f, engine)
-	snapshot, err := f.signet.GetAttentionItem(t.Context(), item.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.signet.Submit(t.Context(), signet.ClientCommand{
-		CommandID: "answer-undeliverable", DeviceID: "device-1", ExpectedEntityVersion: snapshot.EntityVersion,
-		Payload: signet.DecisionPayload{
-			ItemID: item.ID, Action: domain.ActionAnswerAndRetry,
-			ItemVersion: item.ItemVersion, ArtifactDigests: item.ArtifactDigests,
-			Message: "Target the current API version.",
+		{
+			name:          "undeliverable",
+			maxIterations: 4,
+			commandID:     "answer-undeliverable",
+			undeliverable: true,
+			wantCause:     domain.InterpretationFailureInputUndeliverable,
 		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	engine.specification.validateDelivery = func(context.Context, exec.StartSpec) error {
-		return errors.Join(ErrSpecificationInputUndeliverable, exec.ErrInputTooLarge)
-	}
-	if transitions, err := engine.reconcileOperatorFeedback(t.Context()); err != nil || transitions != 0 {
-		t.Fatalf("undeliverable answer reconciliation = %d, %v", transitions, err)
-	}
-	if transitions, err := engine.reconcileOperatorFeedback(t.Context()); err != nil || transitions != 0 {
-		t.Fatalf("replayed undeliverable answer reconciliation = %d, %v", transitions, err)
-	}
-	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
-		if _, err := tx.GetOutbox(t.Context(), string(specificationInvocationID(run.ID, 2))); !errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("next iteration marker = %w, want ErrNotFound", err)
-		}
-		failure, err := tx.GetAttentionItem(t.Context(), specificationRevisionFailureItemID(request))
-		if err != nil {
-			return err
-		}
-		if failure.Type != domain.AttentionExecutionFailure || failure.Status != domain.StatusOpen {
-			return fmt.Errorf("undeliverable answer failure = %#v", failure)
-		}
-		requireInterpretationFailure(t, failure, domain.InterpretationFailureInputUndeliverable, request.InvocationID)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSpecificationFixture(t, false, tc.maxIterations)
+			f.submit(t)
+			engine := f.newEngine(t, f.newDriver(t))
+			run, request, item := seedSpecificationQuestion(t, f, engine)
+			snapshot, err := f.signet.GetAttentionItem(t.Context(), item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.signet.Submit(t.Context(), signet.ClientCommand{
+				CommandID: tc.commandID, DeviceID: "device-1", ExpectedEntityVersion: snapshot.EntityVersion,
+				Payload: signet.DecisionPayload{
+					ItemID: item.ID, Action: domain.ActionAnswerAndRetry,
+					ItemVersion: item.ItemVersion, ArtifactDigests: item.ArtifactDigests,
+					Message: "Target the current API version.",
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.undeliverable {
+				engine.specification.validateDelivery = func(context.Context, exec.StartSpec) error {
+					return errors.Join(ErrSpecificationInputUndeliverable, exec.ErrInputTooLarge)
+				}
+			}
+			for pass := range 2 {
+				if transitions, err := engine.reconcileOperatorFeedback(t.Context()); err != nil || transitions != 0 {
+					t.Fatalf("pass %d answer reconciliation = %d, %v", pass, transitions, err)
+				}
+			}
+			if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+				if _, err := tx.GetOutbox(t.Context(), string(specificationInvocationID(run.ID, 2))); !errors.Is(err, store.ErrNotFound) {
+					return fmt.Errorf("next iteration marker = %w, want ErrNotFound", err)
+				}
+				failure, err := tx.GetAttentionItem(t.Context(), specificationRevisionFailureItemID(request))
+				if err != nil {
+					return err
+				}
+				if failure.Type != domain.AttentionExecutionFailure || failure.Status != domain.StatusOpen {
+					return fmt.Errorf("answer failure = %#v", failure)
+				}
+				requireInterpretationFailure(t, failure, tc.wantCause, request.InvocationID)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

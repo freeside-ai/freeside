@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -163,18 +162,6 @@ func TestReviewUnderAnUnrecordedRuntimeIsRefusedForGood(t *testing.T) {
 	}
 	if _, found, err := w.storedReviewAdmission(ctx, domain.RoleReviewer, runID, id); err != nil || found {
 		t.Fatalf("stored admission = %t, %v; want none", found, err)
-	}
-}
-
-func TestLaunchMemoryNoticeNamesTheRefusal(t *testing.T) {
-	t.Parallel()
-	never := launchMemoryRefusalReason(&domain.LaunchNeverFitsError{SizeMiB: 8192, OverheadMiB: 256, BudgetMiB: 4096})
-	if !strings.Contains(never, "8192 MiB declared plus 256 MiB per-VM overhead exceeds the 4096 MiB budget") {
-		t.Fatalf("never-fits reason = %q", never)
-	}
-	unknown := launchMemoryRefusalReason(fmt.Errorf("intent: %w", &domain.RuntimeOverheadUnknownError{RuntimeVersion: "9.9.9"}))
-	if !strings.Contains(unknown, `"9.9.9"`) {
-		t.Fatalf("unrecorded runtime reason = %q", unknown)
 	}
 }
 

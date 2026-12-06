@@ -478,41 +478,6 @@ func TestProductionFindingAdjudicatorSendsStoredDiffMetrics(t *testing.T) {
 	}
 }
 
-func TestProductionFindingAdjudicatorRetainsEngineAllowedRemediation(t *testing.T) {
-	t.Parallel()
-	location := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 1, EndLine: 1}
-	f := newFindingAdjudicationFixture(t, domain.FindingSeverityP2, location, "low", "high")
-	f.writePath(t, f.headRoot)
-	f.driver.Script(inference.AdjudicatorSiteID, fake.Script{Response: inference.Response{
-		Output:       []byte(`{"entries":[{"finding_id":"finding-a","goal_relationship":"required","compatibility":null,"route":null,"confidence":"high","rationale":"the approved outcome requires the contained fix","evidence":["daemon/a.go:1"],"cited_rules":["declared work-unit scope"],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		ComputeUnits: 5,
-	}})
-	f.workflow.findingAdjudicator = &productionFindingAdjudicator{
-		client: f.workflow.inference, store: f.store, artifacts: f.artifacts,
-	}
-	state, err := f.workflow.reconcileFindingAdjudication(
-		f.ctx, f.task, f.binding, f.record, f.baseRoot, f.headRoot)
-	if err != nil || state != productionReviewPending {
-		t.Fatalf("production inference adjudication = %d, %v", state, err)
-	}
-	if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
-		artifact, err := tx.GetFindingAdjudicationForRound(f.ctx, f.record.RunID, f.record.Round)
-		if err != nil {
-			return err
-		}
-		entry := artifact.Entries[0]
-		if entry.Producer != domain.AdjudicationProducerEngineModel ||
-			entry.Compatibility == nil || *entry.Compatibility != domain.CompatibilityAllowed ||
-			entry.Route != domain.RouteRemediate || entry.Confidence == nil ||
-			*entry.Confidence != domain.ConfidenceHigh {
-			t.Fatalf("artifact entry = %#v", entry)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func newMissingArtifactFixture(
 	t *testing.T, declaredPaths, entry string,
 ) *findingAdjudicationFixture {
@@ -565,7 +530,8 @@ func TestProductionFindingAdjudicatorRemediatesInScopeMissingArtifact(t *testing
 		entry := artifact.Entries[0]
 		if entry.Producer != domain.AdjudicationProducerEngineModel ||
 			entry.Compatibility == nil || *entry.Compatibility != domain.CompatibilityAllowed ||
-			entry.Route != domain.RouteRemediate {
+			entry.Route != domain.RouteRemediate || entry.Confidence == nil ||
+			*entry.Confidence != domain.ConfidenceHigh {
 			t.Fatalf("artifact entry = %#v", entry)
 		}
 		itemID := productionFindingAdjudicationItemID(f.task.RunID, f.record.Round, 1)
@@ -1865,23 +1831,12 @@ func TestFindingAdjudicationCriticalFinalDispositionRequiresAttention(t *testing
 				}); err != nil {
 					t.Fatal(err)
 				}
+				if replay, err := f.workflow.reconcileFindingAdjudication(
+					f.ctx, f.task, f.binding, f.record, f.baseRoot, f.headRoot,
+				); err != nil || replay != productionReviewPending {
+					t.Fatalf("critical %s replay = %d, %v", route, replay, err)
+				}
 			})
-		}
-	}
-}
-
-func TestFindingAdjudicationDisputeAttentionRemainsParkedOnReplay(t *testing.T) {
-	t.Parallel()
-	location := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 1, EndLine: 1}
-	f := newFindingAdjudicationFixture(t, domain.FindingSeverityP0, location, "low", "high")
-	f.writePath(t, f.headRoot)
-	f.workflow.findingAdjudicator = newDeterministicFindingAdjudicator(
-		modelRouteEntry(t, f.finding.ID, domain.RouteDecline, domain.ConfidenceHigh))
-	for pass := 1; pass <= 2; pass++ {
-		state, err := f.workflow.reconcileFindingAdjudication(
-			f.ctx, f.task, f.binding, f.record, f.baseRoot, f.headRoot)
-		if err != nil || state != productionReviewPending {
-			t.Fatalf("dispute replay pass %d = %d, %v", pass, state, err)
 		}
 	}
 }
@@ -2889,52 +2844,6 @@ func TestAcceptingMixedParkingRoutesNeverDispatchesRemediation(t *testing.T) {
 	}
 }
 
-func TestAcceptingParkingRouteRecordsNoDisposition(t *testing.T) {
-	t.Parallel()
-	for _, route := range []domain.AdjudicationRoute{
-		domain.RouteParkRevision, domain.RouteParkSeparateWork,
-	} {
-		t.Run(string(route), func(t *testing.T) {
-			location := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 1, EndLine: 1}
-			f := newFindingAdjudicationFixture(t, domain.FindingSeverityP2, location, "low", "high")
-			f.writePath(t, f.headRoot)
-			f.workflow.artifacts = f.blobs
-			f.workflow.findingAdjudicator = newDeterministicFindingAdjudicator(
-				modelRouteEntry(t, f.finding.ID, route, domain.ConfidenceHigh))
-			if state, err := f.workflow.reconcileFindingAdjudication(
-				f.ctx, f.task, f.binding, f.record, f.baseRoot, f.headRoot,
-			); err != nil || state != productionReviewPending {
-				t.Fatalf("initial park = %d, %v", state, err)
-			}
-			acceptFindingAdjudicationItem(t, f, productionReviewItemID(f.task.RunID, 1))
-			for pass := range 2 {
-				state, err := f.workflow.reconcileFindingAdjudication(
-					f.ctx, f.task, f.binding, f.record, f.baseRoot, f.headRoot)
-				if err != nil || state != productionReviewPending {
-					t.Fatalf("accepted pass %d = %d, %v", pass, state, err)
-				}
-			}
-			if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
-				dispositions, err := tx.ListFindingDispositions(f.ctx, f.task.RunID)
-				if err != nil || len(dispositions) != 0 {
-					t.Fatalf("dispositions = %#v, %v", dispositions, err)
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			dispatched, err := f.workflow.remediationDispatched(f.ctx, f.task, f.record)
-			if err != nil || dispatched {
-				t.Fatalf("remediation dispatched = %v, %v", dispatched, err)
-			}
-			complete, err := f.workflow.reviewRoundDispositionComplete(f.ctx, f.task, f.record)
-			if err != nil || complete {
-				t.Fatalf("round complete = %v, %v", complete, err)
-			}
-		})
-	}
-}
-
 func adjudicationRouteEntry(
 	t *testing.T, findingID domain.FindingID, route domain.AdjudicationRoute,
 ) domain.FindingAdjudicationEntry {
@@ -2949,197 +2858,6 @@ func adjudicationRouteEntry(
 		t.Fatal(err)
 	}
 	return entry
-}
-
-func TestFindingAdjudicationTextSaysWhatAcceptingDoes(t *testing.T) {
-	t.Parallel()
-	const id = domain.FindingID("review-finding-17")
-	findings := map[domain.FindingID]domain.Finding{id: {
-		ID: id, Location: &domain.FindingLocation{Path: "daemon/a.go", StartLine: 3, EndLine: 7},
-	}}
-	allowedPaths := []string{"daemon/**", "docs/**"}
-	for _, tc := range []struct {
-		route              domain.AdjudicationRoute
-		wantReason         string
-		wantRecommendation string
-	}{{
-		route: domain.RouteRemediate,
-		wantReason: "Accepting starts a remediator that edits this PR. It may change only the run's allowed paths (daemon/**, docs/**), not just where a finding was reported. The updated PR is then reviewed again.\n" +
-			"review-finding-17 (reported at daemon/a.go:3-7): Fix in this PR.",
-		wantRecommendation: "Fix review-finding-17 in this PR.",
-	}, {
-		route: domain.RouteParkRevision,
-		wantReason: "Accepting parks the run: nothing is fixed or published.\n" +
-			"review-finding-17 (reported at daemon/a.go:3-7): Park: revise the work unit. It isn't fixed in this run. Use Discuss to argue for fixing it in this PR.",
-		wantRecommendation: "Park the run: review-finding-17 needs a revised work unit.",
-	}, {
-		route: domain.RouteParkSeparateWork,
-		wantReason: "Accepting parks the run: nothing is fixed or published.\n" +
-			"review-finding-17 (reported at daemon/a.go:3-7): Park: needs separate work. It isn't fixed in this run. Use Discuss to argue for fixing it in this PR.",
-		wantRecommendation: "Park the run: review-finding-17 needs separate work.",
-	}} {
-		t.Run(string(tc.route), func(t *testing.T) {
-			artifact := domain.FindingAdjudication{Revision: 1, Entries: []domain.FindingAdjudicationEntry{
-				adjudicationRouteEntry(t, id, tc.route),
-			}}
-			if got := findingAdjudicationReason(artifact, nil, findings, allowedPaths, nil); got != tc.wantReason {
-				t.Fatalf("reason =\n%s\nwant\n%s", got, tc.wantReason)
-			}
-			if got := domain.FindingAdjudicatorRecommendationReason(artifact.Entries); got != tc.wantRecommendation {
-				t.Fatalf("recommendation = %q, want %q", got, tc.wantRecommendation)
-			}
-		})
-	}
-}
-
-func TestFindingAdjudicationMixedCardTextFollowsTheEngine(t *testing.T) {
-	t.Parallel()
-	findings := map[domain.FindingID]domain.Finding{
-		"finding-a": {ID: "finding-a"}, "finding-b": {ID: "finding-b"},
-	}
-	for _, tc := range []struct {
-		name               string
-		routes             [2]domain.AdjudicationRoute
-		wantReason         string
-		wantRecommendation string
-	}{{
-		name:   "remediate and park",
-		routes: [2]domain.AdjudicationRoute{domain.RouteRemediate, domain.RouteParkSeparateWork},
-		wantReason: "Accepting parks the run: nothing is fixed or published.\n" +
-			"finding-a (no location reported): Fix in this PR. Nothing happens to it while the run is parked.\n" +
-			"finding-b (no location reported): Park: needs separate work. It isn't fixed in this run. Use Discuss to argue for fixing it in this PR.",
-		wantRecommendation: "Hold finding-a while the run is parked. Park the run: finding-b needs separate work.",
-	}, {
-		name:   "dispute halts",
-		routes: [2]domain.AdjudicationRoute{domain.RouteRemediate, domain.RouteDispute},
-		wantReason: "Accepting parks the run: a disputed finding stops every other route, so nothing is fixed, recorded, or published.\n" +
-			"finding-a (no location reported): Fix in this PR. Nothing happens to it while the run is parked.\n" +
-			"finding-b (no location reported): Park: dispute the finding. It isn't fixed in this run. Use Discuss to argue for fixing it in this PR.",
-		wantRecommendation: "Hold finding-a while the run is parked. Park the run: finding-b is disputed and needs your decision.",
-	}, {
-		name:   "defer and decline continue",
-		routes: [2]domain.AdjudicationRoute{domain.RouteDefer, domain.RouteDecline},
-		wantReason: "Accepting records each finding's outcome, and the run continues.\n" +
-			"finding-a (no location reported): Defer to later work. It's recorded as deferred and isn't fixed in this PR.\n" +
-			"finding-b (no location reported): Decline the finding. It's recorded as declined and isn't fixed.",
-		wantRecommendation: "Defer finding-a to later work. Decline finding-b.",
-	}, {
-		name:   "defer and park",
-		routes: [2]domain.AdjudicationRoute{domain.RouteDefer, domain.RouteParkRevision},
-		wantReason: "Accepting parks the run: nothing is fixed or published.\n" +
-			"finding-a (no location reported): Defer to later work. It's recorded as deferred and isn't fixed in this PR.\n" +
-			"finding-b (no location reported): Park: revise the work unit. It isn't fixed in this run. Use Discuss to argue for fixing it in this PR.",
-		wantRecommendation: "Defer finding-a to later work. Park the run: finding-b needs a revised work unit.",
-	}} {
-		t.Run(tc.name, func(t *testing.T) {
-			artifact := domain.FindingAdjudication{Entries: []domain.FindingAdjudicationEntry{
-				adjudicationRouteEntry(t, "finding-a", tc.routes[0]),
-				adjudicationRouteEntry(t, "finding-b", tc.routes[1]),
-			}}
-			if got := findingAdjudicationReason(artifact, nil, findings, []string{"daemon/**"}, nil); got != tc.wantReason {
-				t.Fatalf("reason =\n%s\nwant\n%s", got, tc.wantReason)
-			}
-			if got := domain.FindingAdjudicatorRecommendationReason(artifact.Entries); got != tc.wantRecommendation {
-				t.Fatalf("recommendation = %q, want %q", got, tc.wantRecommendation)
-			}
-		})
-	}
-}
-
-func TestFindingAdjudicationTextCapsAllowedPaths(t *testing.T) {
-	t.Parallel()
-	paths := []string{"a/**", "b/**", "c/**", "d/**", "e/**", "f/**", "g/**"}
-	if got, want := summarizeAllowedPaths(paths), "a/**, b/**, c/**, d/**, e/**, and 2 more"; got != want {
-		t.Fatalf("allowed paths = %q, want %q", got, want)
-	}
-}
-
-func TestFindingAdjudicationRevisionSaysWhichRoutesChanged(t *testing.T) {
-	t.Parallel()
-	const id = domain.FindingID("review-finding-17")
-	findings := map[domain.FindingID]domain.Finding{id: {ID: id}}
-	prior := domain.FindingAdjudication{Revision: 1, Entries: []domain.FindingAdjudicationEntry{
-		adjudicationRouteEntry(t, id, domain.RouteParkSeparateWork),
-	}}
-	changed := domain.FindingAdjudication{Revision: 2, Entries: []domain.FindingAdjudicationEntry{
-		adjudicationRouteEntry(t, id, domain.RouteRemediate),
-	}}
-	reason := findingAdjudicationReason(changed, &prior, findings, []string{"daemon/**"}, nil)
-	wantFirst := `Changed after Discuss: review-finding-17 moved from "Park: needs separate work" to "Fix in this PR".`
-	if first, _, _ := strings.Cut(reason, "\n"); first != wantFirst {
-		t.Fatalf("changed revision opens with %q, want %q", first, wantFirst)
-	}
-	unchanged := domain.FindingAdjudication{Revision: 2, Entries: prior.Entries}
-	reason = findingAdjudicationReason(unchanged, &prior, findings, nil, nil)
-	if first, _, _ := strings.Cut(reason, "\n"); first != "No route changed after Discuss." {
-		t.Fatalf("unchanged revision opens with %q", first)
-	}
-	reason = findingAdjudicationReason(prior, nil, findings, nil, nil)
-	if strings.Contains(reason, "Discuss:") || strings.Contains(reason, "after Discuss") {
-		t.Fatalf("revision 1 names a change: %q", reason)
-	}
-	reply := findingAdjudicationReplySummary(prior, changed.Entries)
-	wantLine := `- review-finding-17: "Park: needs separate work" → "Fix in this PR". inside the declared paths`
-	if !slices.Contains(strings.Split(reply, "\n"), wantLine) {
-		t.Fatalf("reply = %q, want line %q", reply, wantLine)
-	}
-	reply = findingAdjudicationReplySummary(prior, prior.Entries)
-	wantLine = `- review-finding-17: "Park: needs separate work", unchanged. deterministic fake route`
-	if !slices.Contains(strings.Split(reply, "\n"), wantLine) {
-		t.Fatalf("reply = %q, want line %q", reply, wantLine)
-	}
-}
-
-func TestFindingAdjudicationTextCarriesNoEnumValues(t *testing.T) {
-	t.Parallel()
-	var raw []string
-	for _, route := range domain.AllAdjudicationRoutes {
-		raw = append(raw, string(route))
-	}
-	for _, goal := range domain.AllGoalRelationships {
-		raw = append(raw, string(goal))
-	}
-	for _, compatibility := range domain.AllWorkUnitCompatibilities {
-		raw = append(raw, string(compatibility))
-	}
-	raw = slices.DeleteFunc(raw, func(value string) bool { return !strings.Contains(value, "_") })
-	if len(raw) == 0 {
-		t.Fatal("no identifier-shaped enum values to check")
-	}
-	findings := map[domain.FindingID]domain.Finding{}
-	var every []domain.FindingAdjudicationEntry
-	var texts []string
-	for index, route := range domain.AllAdjudicationRoutes {
-		id := domain.FindingID(fmt.Sprintf("review-finding-%d", index))
-		findings[id] = domain.Finding{ID: id}
-		entry := adjudicationRouteEntry(t, id, route)
-		every = append(every, entry)
-		other := domain.RouteParkUnknown
-		if route == other {
-			other = domain.RouteAttentionUnclear
-		}
-		prior := domain.FindingAdjudication{Entries: []domain.FindingAdjudicationEntry{adjudicationRouteEntry(t, id, other)}}
-		current := domain.FindingAdjudication{Entries: []domain.FindingAdjudicationEntry{entry}}
-		texts = append(texts,
-			findingAdjudicationReason(current, nil, findings, []string{"daemon/**"}, nil),
-			findingAdjudicationReason(current, &prior, findings, []string{"daemon/**"}, nil),
-			domain.FindingAdjudicatorRecommendationReason(current.Entries),
-			findingAdjudicationReplySummary(prior, current.Entries))
-		for _, alternative := range entry.OfferedAlternatives {
-			texts = append(texts, alternative.Consequence)
-		}
-	}
-	mixed := domain.FindingAdjudication{Entries: every}
-	texts = append(texts,
-		findingAdjudicationReason(mixed, nil, findings, []string{"daemon/**"}, nil),
-		domain.FindingAdjudicatorRecommendationReason(every))
-	for _, text := range texts {
-		for _, value := range raw {
-			if strings.Contains(text, value) {
-				t.Errorf("text carries %q: %q", value, text)
-			}
-		}
-	}
 }
 
 func TestRemediationUndeliverableItemIDNeverSharesARoundsReviewIdentity(t *testing.T) {

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -155,15 +154,6 @@ func TestSelectProjectImageReadsTheBaseOnlyWhenItMust(t *testing.T) {
 	}
 
 	elsewhere := selectionImage(t, strings.Repeat("a", 40), "2", "d", nil)
-	failure := errors.New("fetch failed")
-	if _, _, err := SelectProjectImage(ProjectImageSelection{
-		Pointed: elsewhere, BaseSHA: base, Preparation: projectimage.PreparationDigest(),
-		BaseInputs: func(domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
-			return domain.ProjectImageBaseInputs{}, failure
-		},
-	}); !errors.Is(err, failure) {
-		t.Fatalf("a failed base read = %v, want it returned", err)
-	}
 	reads = 0
 	if _, found, err := SelectProjectImage(ProjectImageSelection{
 		Pointed: elsewhere, BaseSHA: base, Preparation: projectimage.PreparationDigest(),

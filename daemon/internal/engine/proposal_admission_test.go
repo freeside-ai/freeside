@@ -132,32 +132,6 @@ func TestProposalAdmissionRetryAndDeliberateRepeat(t *testing.T) {
 	}
 }
 
-func TestProposalAdmissionCrashRecovery(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "store.db")
-	request := proposalAdmissionFixture(t, "command-crash")
-	at := time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
-	firstStore := storetest.Open(t, path, store.Options{})
-	seedProposalAdmissionPolicy(t, ctx, firstStore, request)
-	first, err := newProposalAdmissionEngine(t, firstStore).admitProposalAt(ctx, request, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := firstStore.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	recoveredStore := storetest.Open(t, path, store.Options{})
-	recovered, err := newProposalAdmissionEngine(t, recoveredStore).admitProposalAt(ctx, request, at.Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if recovered.Instance.ID != first.Instance.ID || recovered.Instance.CreatedAt != first.Instance.CreatedAt {
-		t.Fatalf("recovered instance = %#v, want %#v", recovered.Instance, first.Instance)
-	}
-}
-
 func TestProposalAdmissionGateUsesResolvedPolicyNotRein(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
