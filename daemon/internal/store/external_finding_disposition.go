@@ -134,13 +134,13 @@ func (tx *ReadTx) loadExternalFindingDispositions(
 	ctx context.Context,
 ) ([]domain.ExternalFindingDisposition, error) {
 	type rawDisposition struct {
-		findingID, runID, class, reason, remediationInvocationID, bodyDigest string
-		createdAt                                                            string
-		round                                                                int
-		body                                                                 []byte
+		findingID, runID, class, reason, remediationInvocationID string
+		createdAt                                                string
+		round                                                    int
+		body                                                     []byte
 	}
 	rows, err := tx.tx.QueryContext(ctx, `SELECT finding_id, run_id, round, disposition,
-        reason, remediation_invocation_id, created_at, body_digest, body FROM external_finding_dispositions
+        reason, remediation_invocation_id, created_at, body FROM external_finding_dispositions
         ORDER BY run_id, round, finding_id`)
 	if err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ func (tx *ReadTx) loadExternalFindingDispositions(
 		var item rawDisposition
 		if err := rows.Scan(&item.findingID, &item.runID, &item.round, &item.class,
 			&item.reason, &item.remediationInvocationID, &item.createdAt,
-			&item.bodyDigest, &item.body); err != nil {
+			&item.body); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("row %d: %w", len(raw)+1, err)
 		}
@@ -162,12 +162,9 @@ func (tx *ReadTx) loadExternalFindingDispositions(
 
 	out := make([]domain.ExternalFindingDisposition, 0, len(raw))
 	for index, item := range raw {
-		if item.bodyDigest != reviewBodyDigest(string(item.body)) {
-			return nil, fmt.Errorf("row %d: %w", index+1, errRowInconsistent)
-		}
 		disposition, err := decode[domain.ExternalFindingDisposition](item.body)
 		if err != nil {
-			return nil, fmt.Errorf("row %d: %w", index+1, err)
+			return nil, fmt.Errorf("row %d: %w: %w", index+1, errRowInconsistent, err)
 		}
 		if string(disposition.FindingID) != item.findingID || string(disposition.RunID) != item.runID ||
 			disposition.Round != item.round || string(disposition.Disposition) != item.class ||

@@ -92,59 +92,28 @@ func TestReviewAdmissionIsWrittenOnce(t *testing.T) {
 func TestReviewAdmissionRowTamper(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	shadowBody := func(t *testing.T) string {
-		t.Helper()
-		shadow := storedReviewAdmission(t, domain.RoleShadowReviewer)
-		body, err := encode(shadow)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return body
-	}
-	for name, query := range map[string]func(*testing.T) (string, []any){
-		"run":  func(*testing.T) (string, []any) { return "UPDATE review_admissions SET run_id='run-2'", nil },
-		"role": func(*testing.T) (string, []any) { return "UPDATE review_admissions SET role='shadow_reviewer'", nil },
-		"agent": func(*testing.T) (string, []any) {
-			return "UPDATE review_admissions SET agent_digest='sha256:other'", nil
-		},
-		"time": func(*testing.T) (string, []any) { return "UPDATE review_admissions SET admitted_at='other'", nil },
-		"body": func(t *testing.T) (string, []any) {
-			return "UPDATE review_admissions SET body=?", []any{shadowBody(t)}
-		},
-		"invalid body": func(*testing.T) (string, []any) { return "UPDATE review_admissions SET body='{}'", nil },
-		"key":          func(*testing.T) (string, []any) { return "UPDATE review_admissions SET invocation_id='review-2'", nil },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			st := openTemplateStoreAt(t, t.TempDir()+"/admissions.db", Options{})
-			admission := storedReviewAdmission(t, domain.RoleReviewer)
-			if err := st.Write(ctx, func(tx *WriteTx) error {
-				for _, id := range []domain.RunID{"run-1", "run-2"} {
-					if err := tx.PutRun(ctx, domain.Run{
-						ID: id, ProjectID: "project", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
-					}); err != nil {
-						return err
-					}
-				}
-				return tx.PutReviewAdmission(ctx, admission)
-			}); err != nil {
-				t.Fatal(err)
-			}
-			statement, args := query(t)
-			if _, err := st.db.ExecContext(ctx, statement, args...); err != nil {
-				t.Fatal(err)
-			}
-			id := admission.InvocationID
-			if name == "key" {
-				id = "review-2"
-			}
-			if err := st.Read(ctx, func(tx *ReadTx) error {
-				_, err := tx.GetReviewAdmission(ctx, id)
-				return err
-			}); err == nil || errors.Is(err, ErrNotFound) {
-				t.Fatalf("tampered row read back: %v", err)
-			}
+	st := openTemplateStoreAt(t, t.TempDir()+"/admissions.db", Options{})
+	admission := storedReviewAdmission(t, domain.RoleReviewer)
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		return tx.PutRun(ctx, domain.Run{
+			ID: "run-1", ProjectID: "project", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
 		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		return tx.PutReviewAdmission(ctx, admission)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, "UPDATE review_admissions SET body='{}'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.GetReviewAdmission(ctx, admission.InvocationID)
+		return err
+	}); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("tampered row read back: %v", err)
 	}
 }
 
@@ -300,12 +269,5 @@ func TestListRunReviewAdmissions(t *testing.T) {
 	}
 	if len(got) != 2 || !got[0].Equal(shadow) || !got[1].Equal(routed) {
 		t.Fatalf("run-1 admissions = %+v, want the shadow then the routed snapshot", got)
-	}
-	if _, err := st.db.ExecContext(ctx,
-		`UPDATE review_admissions SET run_id = 'run-2' WHERE invocation_id = ?`, routed.InvocationID); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := list("run-2"); !errors.Is(err, errRowInconsistent) {
-		t.Fatalf("run-2 admissions after a moved row = %+v, %v; want %v", got, err, errRowInconsistent)
 	}
 }

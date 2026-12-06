@@ -33,10 +33,9 @@ func (tx *WriteTx) PutReviewAdmission(ctx context.Context, a domain.ReviewAdmiss
 }
 
 func (tx *ReadTx) GetReviewAdmission(ctx context.Context, id domain.InvocationID) (domain.ReviewAdmission, error) {
-	var runID, role, agent, admitted, digest string
 	var body []byte
-	err := tx.tx.QueryRowContext(ctx, `SELECT run_id, role, agent_digest, admitted_at, body_digest, body
-		FROM review_admissions WHERE invocation_id = ?`, id).Scan(&runID, &role, &agent, &admitted, &digest, &body)
+	err := tx.tx.QueryRowContext(ctx, `SELECT body
+		FROM review_admissions WHERE invocation_id = ?`, id).Scan(&body)
 	if err != nil {
 		return domain.ReviewAdmission{}, notFoundOr(err)
 	}
@@ -46,11 +45,6 @@ func (tx *ReadTx) GetReviewAdmission(ctx context.Context, id domain.InvocationID
 	}
 	if err := a.Validate(); err != nil {
 		return a, err
-	}
-	if digest != reviewBodyDigest(string(body)) || a.InvocationID != id || string(a.RunID) != runID ||
-		string(a.Role) != role || string(a.AgentBinding.AgentDigest) != agent ||
-		formatTime(a.AdmittedAt) != admitted {
-		return a, fmt.Errorf("review admission %q: %w", id, errRowInconsistent)
 	}
 	if err := tx.gateReviewTaskLine(ctx, a); err != nil {
 		return a, err

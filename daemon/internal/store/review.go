@@ -642,29 +642,14 @@ func (tx *WriteTx) PutReviewRetry(ctx context.Context, retry domain.ReviewRetry)
 }
 
 func (tx *ReadTx) GetReviewRetry(ctx context.Context, runID domain.RunID) (domain.ReviewRetry, error) {
-	var idRunID, invocationID, baseSHA, headSHA, observedAt, bodyDigest string
-	var round int
 	var body []byte
-	err := tx.tx.QueryRowContext(ctx, `SELECT run_id, invocation_id, round, base_sha, head_sha,
-		observed_at, body_digest, body FROM review_retries WHERE run_id = ?`, runID).Scan(
-		&idRunID, &invocationID, &round, &baseSHA, &headSHA, &observedAt, &bodyDigest, &body)
+	err := tx.tx.QueryRowContext(ctx, `SELECT body FROM review_retries WHERE run_id = ?`, runID).Scan(&body)
 	if err != nil {
 		return domain.ReviewRetry{}, fmt.Errorf("get review retry %q: %w", runID, notFoundOr(err))
 	}
-	if bodyDigest != reviewBodyDigest(string(body)) {
-		return domain.ReviewRetry{}, fmt.Errorf("get review retry %q: %w", runID, errRowInconsistent)
-	}
 	retry, err := decode[domain.ReviewRetry](body)
 	if err != nil {
-		return domain.ReviewRetry{}, fmt.Errorf("get review retry %q: %w", runID, err)
-	}
-	if err := retry.Validate(); err != nil {
-		return domain.ReviewRetry{}, fmt.Errorf("get review retry %q: %w", runID, err)
-	}
-	if retry.RunID != domain.RunID(idRunID) || retry.InvocationID != domain.InvocationID(invocationID) ||
-		retry.Round != round || retry.BaseSHA != baseSHA || retry.HeadSHA != headSHA ||
-		formatTime(retry.ObservedAt) != observedAt {
-		return domain.ReviewRetry{}, fmt.Errorf("get review retry %q: %w", runID, errRowInconsistent)
+		return domain.ReviewRetry{}, fmt.Errorf("get review retry %q: %w: %w", runID, errRowInconsistent, err)
 	}
 	if err := tx.ensureInvocationNotShadowRecorded(ctx, retry.InvocationID); err != nil {
 		return domain.ReviewRetry{}, fmt.Errorf(

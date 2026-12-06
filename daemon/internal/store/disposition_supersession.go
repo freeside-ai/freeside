@@ -164,49 +164,18 @@ func (tx *WriteTx) PutFindingDispositionSupersession(
 	return nil
 }
 
-type dispositionSupersessionRow struct {
-	findingID       string
-	supersededRound int
-	runID           string
-	reversingRound  int
-	bodyDigest      string
-	body            []byte
-}
-
-const selectDispositionSupersessionColumns = `finding_id, superseded_round, run_id, reversing_round,
-	body_digest, body`
-
-func scanDispositionSupersessionRow(sc scanner) (dispositionSupersessionRow, error) {
-	var row dispositionSupersessionRow
-	err := sc.Scan(&row.findingID, &row.supersededRound, &row.runID, &row.reversingRound,
-		&row.bodyDigest, &row.body)
-	return row, err
-}
-
-func decodeDispositionSupersessionRow(
-	row dispositionSupersessionRow,
-) (domain.FindingDispositionSupersession, error) {
-	if row.bodyDigest != reviewBodyDigest(string(row.body)) {
-		return domain.FindingDispositionSupersession{}, errRowInconsistent
-	}
-	supersession, err := decode[domain.FindingDispositionSupersession](row.body)
-	if err != nil {
-		return domain.FindingDispositionSupersession{}, err
-	}
-	if string(supersession.FindingID) != row.findingID ||
-		supersession.SupersededRound != row.supersededRound ||
-		string(supersession.RunID) != row.runID || supersession.ReversingRound != row.reversingRound {
-		return domain.FindingDispositionSupersession{}, errRowInconsistent
-	}
-	return supersession, nil
+func scanDispositionSupersessionBody(sc scanner) ([]byte, error) {
+	var body []byte
+	err := sc.Scan(&body)
+	return body, err
 }
 
 func (tx *ReadTx) reconstructDispositionSupersession(
-	ctx context.Context, row dispositionSupersessionRow,
+	ctx context.Context, body []byte,
 ) (domain.FindingDispositionSupersession, error) {
-	supersession, err := decodeDispositionSupersessionRow(row)
+	supersession, err := decode[domain.FindingDispositionSupersession](body)
 	if err != nil {
-		return domain.FindingDispositionSupersession{}, err
+		return domain.FindingDispositionSupersession{}, fmt.Errorf("%w: %w", errRowInconsistent, err)
 	}
 	if err := tx.validateDispositionSupersession(ctx, supersession); err != nil {
 		return domain.FindingDispositionSupersession{}, err
@@ -217,14 +186,14 @@ func (tx *ReadTx) reconstructDispositionSupersession(
 func (tx *ReadTx) GetFindingDispositionSupersession(
 	ctx context.Context, findingID domain.FindingID, supersededRound int,
 ) (domain.FindingDispositionSupersession, error) {
-	row, err := scanDispositionSupersessionRow(tx.tx.QueryRowContext(ctx,
-		`SELECT `+selectDispositionSupersessionColumns+` FROM finding_disposition_supersessions
+	body, err := scanDispositionSupersessionBody(tx.tx.QueryRowContext(ctx,
+		`SELECT body FROM finding_disposition_supersessions
 			WHERE finding_id = ? AND superseded_round = ?`, findingID, supersededRound))
 	if err != nil {
 		return domain.FindingDispositionSupersession{}, fmt.Errorf(
 			"get disposition supersession %q round %d: %w", findingID, supersededRound, notFoundOr(err))
 	}
-	supersession, err := tx.reconstructDispositionSupersession(ctx, row)
+	supersession, err := tx.reconstructDispositionSupersession(ctx, body)
 	if err != nil {
 		return domain.FindingDispositionSupersession{}, fmt.Errorf(
 			"get disposition supersession %q round %d: %w", findingID, supersededRound, err)
@@ -235,13 +204,13 @@ func (tx *ReadTx) GetFindingDispositionSupersession(
 func (tx *ReadTx) ListFindingDispositionSupersessions(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.FindingDispositionSupersession, error) {
-	raw, err := tx.dispositionSupersessionRows(ctx)
+	raw, err := tx.dispositionSupersessionBodies(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list disposition supersessions %q: %w", runID, err)
 	}
 	out := make([]domain.FindingDispositionSupersession, 0, len(raw))
-	for i, row := range raw {
-		supersession, err := tx.reconstructDispositionSupersession(ctx, row)
+	for i, body := range raw {
+		supersession, err := tx.reconstructDispositionSupersession(ctx, body)
 		if err != nil {
 			return nil, fmt.Errorf("list disposition supersessions %q row %d: %w", runID, i+1, err)
 		}
@@ -252,21 +221,21 @@ func (tx *ReadTx) ListFindingDispositionSupersessions(
 	return out, nil
 }
 
-func (tx *ReadTx) dispositionSupersessionRows(ctx context.Context) ([]dispositionSupersessionRow, error) {
+func (tx *ReadTx) dispositionSupersessionBodies(ctx context.Context) ([][]byte, error) {
 	rows, err := tx.tx.QueryContext(ctx,
-		`SELECT `+selectDispositionSupersessionColumns+` FROM finding_disposition_supersessions
+		`SELECT body FROM finding_disposition_supersessions
 			ORDER BY run_id, reversing_round, finding_id, superseded_round`)
 	if err != nil {
 		return nil, err
 	}
-	var raw []dispositionSupersessionRow
+	var raw [][]byte
 	for rows.Next() {
-		row, err := scanDispositionSupersessionRow(rows)
+		body, err := scanDispositionSupersessionBody(rows)
 		if err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("row %d: %w", len(raw)+1, err)
 		}
-		raw = append(raw, row)
+		raw = append(raw, body)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
@@ -280,19 +249,19 @@ func (tx *ReadTx) loadDispositionSupersessionsAtDecision(
 	boundaryRound int,
 	dispositions []domain.ReviewDispositionRecord,
 ) ([]domain.FindingDispositionSupersession, error) {
-	raw, err := tx.dispositionSupersessionRows(ctx)
+	raw, err := tx.dispositionSupersessionBodies(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("disposition supersessions %q before round %d: %w", runID, boundaryRound, err)
 	}
 	var out []domain.FindingDispositionSupersession
-	for i, row := range raw {
+	for i, body := range raw {
 		fail := func(err error) error {
 			return fmt.Errorf("disposition supersessions %q before round %d row %d: %w",
 				runID, boundaryRound, i+1, err)
 		}
-		supersession, err := decodeDispositionSupersessionRow(row)
+		supersession, err := decode[domain.FindingDispositionSupersession](body)
 		if err != nil {
-			return nil, fail(err)
+			return nil, fail(fmt.Errorf("%w: %w", errRowInconsistent, err))
 		}
 		if supersession.RunID != runID || supersession.ReversingRound >= boundaryRound {
 			continue

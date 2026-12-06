@@ -215,32 +215,15 @@ func (tx *WriteTx) PutShadowReviewRecord(
 func (tx *ReadTx) GetShadowReviewRecord(
 	ctx context.Context, id domain.InvocationID,
 ) (domain.ShadowReviewRecord, error) {
-	var (
-		runID, source, provider, baseSHA, headSHA string
-		outcome, completedAt, bodyDigest          string
-		shadowedRound                             int
-		body                                      []byte
-	)
-	err := tx.tx.QueryRowContext(ctx, `SELECT run_id, shadowed_round, source, provider,
-		base_sha, head_sha, outcome, completed_at, body_digest, body
-		FROM shadow_review_records WHERE invocation_id = ?`, id).Scan(
-		&runID, &shadowedRound, &source, &provider, &baseSHA, &headSHA,
-		&outcome, &completedAt, &bodyDigest, &body)
+	var body []byte
+	err := tx.tx.QueryRowContext(ctx, `SELECT body
+		FROM shadow_review_records WHERE invocation_id = ?`, id).Scan(&body)
 	if err != nil {
 		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q: %w", id, notFoundOr(err))
 	}
-	if bodyDigest != reviewBodyDigest(string(body)) {
-		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q: %w", id, errRowInconsistent)
-	}
 	record, err := decode[domain.ShadowReviewRecord](body)
 	if err != nil {
-		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q: %w", id, err)
-	}
-	if record.InvocationID != id || record.RunID != domain.RunID(runID) ||
-		record.ShadowedRound != shadowedRound || string(record.Source) != source ||
-		record.Provider() != provider || record.BaseSHA != baseSHA || record.HeadSHA != headSHA ||
-		string(record.Outcome) != outcome || formatTime(record.CompletedAt) != completedAt {
-		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q: %w", id, errRowInconsistent)
+		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q: %w: %w", id, errRowInconsistent, err)
 	}
 	if err := tx.validateShadowReviewRecordBinding(ctx, record); err != nil {
 		return domain.ShadowReviewRecord{}, fmt.Errorf(
@@ -250,31 +233,7 @@ func (tx *ReadTx) GetShadowReviewRecord(
 		return domain.ShadowReviewRecord{}, fmt.Errorf(
 			"get shadow review record %q routed invocation binding: %w", id, err)
 	}
-	rows, err := tx.tx.QueryContext(ctx, `SELECT finding_id FROM shadow_review_record_findings
-		WHERE invocation_id = ? ORDER BY ordinal`, id)
-	if err != nil {
-		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q findings: %w", id, err)
-	}
-	ids := make([]domain.FindingID, 0, len(record.FindingIDs))
-	for rows.Next() {
-		var findingID string
-		if err := rows.Scan(&findingID); err != nil {
-			_ = rows.Close()
-			return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q findings: %w", id, err)
-		}
-		ids = append(ids, domain.FindingID(findingID))
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q findings: %w", id, err)
-	}
-	if err := rows.Close(); err != nil {
-		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q findings: %w", id, err)
-	}
-	if !slices.Equal(ids, record.FindingIDs) {
-		return domain.ShadowReviewRecord{}, fmt.Errorf("get shadow review record %q findings: %w", id, errRowInconsistent)
-	}
-	for _, findingID := range ids {
+	for _, findingID := range record.FindingIDs {
 		if err := tx.ensureFindingShadowParent(ctx, findingID, record.InvocationID); err != nil {
 			return domain.ShadowReviewRecord{}, fmt.Errorf(
 				"get shadow review record %q finding %q parent: %w", id, findingID, err)
@@ -337,23 +296,10 @@ func (tx *ReadTx) ListShadowReviewRecords(
 	return records, nil
 }
 
-type classifierAccuracySampleRow struct {
-	runID, findingID, shadowInvocationID string
-	assessment, recordedAt, bodyDigest   string
-	classificationVersion                int
-	body                                 []byte
-}
-
-const selectClassifierAccuracySampleColumns = `run_id, finding_id,
-    classification_version, shadow_invocation_id, assessment, recorded_at,
-    body_digest, body`
-
-func scanClassifierAccuracySampleRow(sc scanner) (classifierAccuracySampleRow, error) {
-	var row classifierAccuracySampleRow
-	err := sc.Scan(&row.runID, &row.findingID, &row.classificationVersion,
-		&row.shadowInvocationID, &row.assessment, &row.recordedAt,
-		&row.bodyDigest, &row.body)
-	return row, err
+func scanClassifierAccuracySampleBody(sc scanner) ([]byte, error) {
+	var body []byte
+	err := sc.Scan(&body)
+	return body, err
 }
 
 func (tx *ReadTx) validateClassifierAccuracySampleBinding(
@@ -384,20 +330,11 @@ func (tx *ReadTx) validateClassifierAccuracySampleBinding(
 }
 
 func (tx *ReadTx) reconstructClassifierAccuracySample(
-	ctx context.Context, row classifierAccuracySampleRow,
+	ctx context.Context, body []byte,
 ) (domain.ClassifierAccuracySample, error) {
-	if row.bodyDigest != reviewBodyDigest(string(row.body)) {
-		return domain.ClassifierAccuracySample{}, errRowInconsistent
-	}
-	sample, err := decode[domain.ClassifierAccuracySample](row.body)
+	sample, err := decode[domain.ClassifierAccuracySample](body)
 	if err != nil {
-		return domain.ClassifierAccuracySample{}, err
-	}
-	if string(sample.RunID) != row.runID || string(sample.FindingID) != row.findingID ||
-		sample.ClassificationVersion != row.classificationVersion ||
-		string(sample.ShadowInvocationID) != row.shadowInvocationID ||
-		string(sample.Assessment) != row.assessment || formatTime(sample.RecordedAt) != row.recordedAt {
-		return domain.ClassifierAccuracySample{}, errRowInconsistent
+		return domain.ClassifierAccuracySample{}, fmt.Errorf("%w: %w", errRowInconsistent, err)
 	}
 	if err := tx.validateClassifierAccuracySampleBinding(ctx, sample); err != nil {
 		return domain.ClassifierAccuracySample{}, err
@@ -409,14 +346,14 @@ func (tx *ReadTx) getClassifierAccuracySample(
 	ctx context.Context, shadowInvocationID domain.InvocationID,
 	findingID domain.FindingID, classificationVersion int,
 ) (domain.ClassifierAccuracySample, error) {
-	row, err := scanClassifierAccuracySampleRow(tx.tx.QueryRowContext(ctx,
-		`SELECT `+selectClassifierAccuracySampleColumns+` FROM classifier_accuracy_samples
+	body, err := scanClassifierAccuracySampleBody(tx.tx.QueryRowContext(ctx,
+		`SELECT body FROM classifier_accuracy_samples
 		 WHERE shadow_invocation_id = ? AND finding_id = ? AND classification_version = ?`,
 		shadowInvocationID, findingID, classificationVersion))
 	if err != nil {
 		return domain.ClassifierAccuracySample{}, notFoundOr(err)
 	}
-	return tx.reconstructClassifierAccuracySample(ctx, row)
+	return tx.reconstructClassifierAccuracySample(ctx, body)
 }
 
 const putClassifierAccuracySampleSQL = `
@@ -466,20 +403,20 @@ func (tx *WriteTx) PutClassifierAccuracySample(
 func (tx *ReadTx) ListClassifierAccuracySamples(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ClassifierAccuracySample, error) {
-	rows, err := tx.tx.QueryContext(ctx, `SELECT `+selectClassifierAccuracySampleColumns+`
+	rows, err := tx.tx.QueryContext(ctx, `SELECT body
 		FROM classifier_accuracy_samples
 		ORDER BY run_id, recorded_at, shadow_invocation_id, finding_id, classification_version`)
 	if err != nil {
 		return nil, fmt.Errorf("list classifier accuracy samples %q: %w", runID, err)
 	}
-	var stored []classifierAccuracySampleRow
+	var stored [][]byte
 	for rows.Next() {
-		row, err := scanClassifierAccuracySampleRow(rows)
+		body, err := scanClassifierAccuracySampleBody(rows)
 		if err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("list classifier accuracy samples %q row %d: %w", runID, len(stored)+1, err)
 		}
-		stored = append(stored, row)
+		stored = append(stored, body)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -489,8 +426,8 @@ func (tx *ReadTx) ListClassifierAccuracySamples(
 		return nil, fmt.Errorf("list classifier accuracy samples %q: %w", runID, err)
 	}
 	samples := make([]domain.ClassifierAccuracySample, 0, len(stored))
-	for _, row := range stored {
-		sample, err := tx.reconstructClassifierAccuracySample(ctx, row)
+	for _, body := range stored {
+		sample, err := tx.reconstructClassifierAccuracySample(ctx, body)
 		if err != nil {
 			return nil, fmt.Errorf("list classifier accuracy samples %q: %w", runID, err)
 		}

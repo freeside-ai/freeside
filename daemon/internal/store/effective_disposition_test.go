@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func effectiveDispositions(
@@ -108,41 +106,6 @@ func TestEffectiveDispositionFollowsALaterStoredRow(t *testing.T) {
 		if len(got) != 1 || got[0].Stored.Round != 3 ||
 			got[0].Effective != domain.ReviewDispositionFixed || got[0].Supersession != nil {
 			t.Fatalf("through round %d = %#v, want the later fixed row", throughRound, got)
-		}
-	}
-}
-
-func TestEffectiveDispositionsFailClosedOnATamperedRecord(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	runID := domain.RunID("run-effective-tamper")
-	path := filepath.Join(t.TempDir(), "store.db")
-	fx := seedSupersession(t, path, runID, domain.ActionContinueUnderPolicy)
-	if err := putSupersession(fx.st, fx.record); err != nil {
-		t.Fatalf("put: %v", err)
-	}
-	if err := fx.st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := raw.Exec(`UPDATE finding_disposition_supersessions SET run_id = ?`,
-		supersessionOtherRun); err != nil {
-		t.Fatalf("tamper: %v", err)
-	}
-	if err := raw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened := storetest.Open(t, path, store.Options{})
-	defer func() { _ = reopened.Close() }()
-	for _, id := range []domain.RunID{runID, supersessionOtherRun} {
-		if err := reopened.Read(ctx, func(tx *store.ReadTx) error {
-			_, err := tx.EffectiveFindingDispositions(ctx, id, 2)
-			return err
-		}); !errors.Is(err, store.ErrRowInconsistent) {
-			t.Fatalf("%s over a tampered record = %v, want ErrRowInconsistent", id, err)
 		}
 	}
 }

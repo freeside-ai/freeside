@@ -417,9 +417,6 @@ SET body = ?, body_digest = ?, content_digest = ? WHERE run_id = ? AND round = 2
 		tamper         func(*testing.T, *sql.DB)
 		keyedReadsMiss bool
 	}{
-		{name: "body changed under its digest", want: store.ErrRowInconsistent, tamper: exec(
-			`UPDATE drift_audits SET body = json_set(body, '$.explanation', 'edited')
-WHERE run_id = ? AND round = 2`)},
 		{
 			name: "content changed under the artifact digest", want: domain.ErrDriftAuditDigestMismatch,
 			tamper: func(t *testing.T, db *sql.DB) {

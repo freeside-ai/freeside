@@ -502,24 +502,10 @@ func TestDispositionSupersessionReadsFailClosed(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name            string
-		want            error
-		tamper          func(*testing.T, *sql.DB, domain.FindingDispositionSupersession)
-		keyedReadMisses bool
-		successor       bool
+		name   string
+		want   error
+		tamper func(*testing.T, *sql.DB, domain.FindingDispositionSupersession)
 	}{
-		{name: "body changed under its digest", want: store.ErrRowInconsistent, tamper: exec(
-			`UPDATE finding_disposition_supersessions
-SET body = json_set(body, '$.created_at', '2026-10-01T17:00:00Z')`)},
-		{name: "copied run key moved", want: store.ErrRowInconsistent, tamper: exec(
-			`UPDATE finding_disposition_supersessions SET run_id = '` + string(supersessionOtherRun) + `'`)},
-		{name: "copied reversing round moved", want: store.ErrRowInconsistent, successor: true, tamper: exec(
-			`UPDATE finding_disposition_supersessions SET reversing_round = 3`)},
-		{
-			name: "copied disposition key moved", want: store.ErrRowInconsistent,
-			keyedReadMisses: true, successor: true,
-			tamper: exec(`UPDATE finding_disposition_supersessions SET finding_id = 'other-fixed'`),
-		},
 		{
 			name: "coherent record naming another remediation", want: domain.ErrParentKeyMismatch,
 			tamper: rewrite(func(r *domain.FindingDispositionSupersession) {
@@ -562,9 +548,6 @@ SET body = json_set(body, '$.created_at', '2026-10-01T17:00:00Z')`)},
 			if err := putSupersession(fx.st, fx.record); err != nil {
 				t.Fatalf("put: %v", err)
 			}
-			if tc.successor {
-				putSupersessionSuccessor(t, fx.st, runID)
-			}
 			if err := fx.st.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -590,15 +573,11 @@ SET body = json_set(body, '$.created_at', '2026-10-01T17:00:00Z')`)},
 				_, err := tx.GetFindingDispositionSupersession(ctx, "finding-a", 1)
 				return err
 			})
-			if tc.keyedReadMisses {
-				if !errors.Is(err, store.ErrNotFound) {
-					t.Fatalf("keyed read of a moved row = %v, want ErrNotFound", err)
-				}
-			} else if !errors.Is(err, tc.want) || errors.Is(err, store.ErrNotFound) {
+			if !errors.Is(err, tc.want) || errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("keyed read over a tampered row = %v, want %v and not ErrNotFound", err, tc.want)
 			}
 			err = putSupersession(reopened, fx.record)
-			if err == nil || (!tc.successor && !errors.Is(err, tc.want)) {
+			if err == nil || !errors.Is(err, tc.want) {
 				t.Fatalf("replay over a tampered row = %v, want %v", err, tc.want)
 			}
 		})
