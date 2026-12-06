@@ -34,7 +34,7 @@ import (
 // the launcher and never enters AgentSpec.Env.
 const (
 	credentialMountTarget = "/var/lib/freeside/claude-token" //nolint:gosec // G101: mount path, not credential bytes
-	credentialTokenPath   = credentialMountTarget + "/token" //nolint:gosec // G101: fixed path, not credential bytes
+	credentialTokenPath   = credentialMountTarget + "/token"
 	instructionBundlePath = "/root/.claude/CLAUDE.md"
 	// workspaceDir is where the gate mounts the workspace volume; the agent
 	// runs with it as the working directory.

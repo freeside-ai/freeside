@@ -427,7 +427,7 @@ func startSupervisorExec(spec supervisorSpec) (supervisorProcess, error) {
 			_ = spec.secret.Close()
 		}
 	}()
-	cmd := exec.Command(spec.argv[0], spec.argv[1:]...) //nolint:gosec,noctx // G204: the daemon's own executable; no context, since nothing may end it with the daemon
+	cmd := exec.Command(spec.argv[0], spec.argv[1:]...) //nolint:gosec // G204: the daemon's own executable; no context, since nothing may end it with the daemon
 	cmd.Dir = "/"
 	cmd.Env = []string{}
 	cmd.Stderr = spec.stderr

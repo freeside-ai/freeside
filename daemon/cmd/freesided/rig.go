@@ -560,7 +560,7 @@ func runRigResource(args []string, stdout, stderr io.Writer) error {
 	if flags.NArg() != 0 || *tokenFile == "" || *name == "" {
 		return fmt.Errorf("%w: -token-file and -name are required", errRigUsage)
 	}
-	body, err := os.ReadFile(*tokenFile) // #nosec G304 -- operator-supplied private acquisition file.
+	body, err := os.ReadFile(*tokenFile)
 	if err != nil {
 		return fmt.Errorf("read rig token file: %w", err)
 	}

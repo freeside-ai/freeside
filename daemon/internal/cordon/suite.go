@@ -1236,7 +1236,7 @@ func reportedSoFar(spec probeSpec, transcript string) (probeFound, error) {
 	var found probeFound
 	report, err := os.ReadFile(transcript) //nolint:gosec // G304: the launch's own transcript
 	if err != nil {
-		return found, nil //nolint:nilerr // A report that can't be read says no check failed.
+		return found, nil
 	}
 	for line := range strings.Lines(string(report)) {
 		line, whole := strings.CutSuffix(line, "\n")

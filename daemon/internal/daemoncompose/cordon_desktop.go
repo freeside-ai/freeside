@@ -165,7 +165,7 @@ func (d *hostDesktop) inUse(ctx context.Context) (bool, error) {
 		started, err := d.started(startedCtx, runID)
 		cancel()
 		if started || err != nil {
-			return true, nil //nolint:nilerr // a host that can't say may have the run
+			return true, nil
 		}
 	}
 	// Read after the runs, since a declaration is what ends a run that may
