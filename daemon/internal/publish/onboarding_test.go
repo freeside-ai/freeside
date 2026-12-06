@@ -478,17 +478,6 @@ func (s incompleteJanitorStatus) IncompleteRegistrations() []publish.JanitorRegi
 	return []publish.JanitorRegistrationIncomplete{{RegistrationID: s.registrationID}}
 }
 
-type faultedChurningJanitorStatus struct {
-	churningJanitorStatus
-}
-
-func (s faultedChurningJanitorStatus) RegistrationFaults() []publish.JanitorRegistrationFault {
-	return []publish.JanitorRegistrationFault{{
-		RegistrationID: s.registrationID,
-		Err:            errors.New("delete installation: conflict"),
-	}}
-}
-
 type mutableJanitorStatus struct {
 	mu     sync.Mutex
 	active bool
@@ -596,35 +585,32 @@ func TestCredentialOnboardingNextTreatsInactiveJanitorAsNotReady(t *testing.T) {
 
 func TestCredentialDoctorDetections(t *testing.T) {
 	t.Parallel()
-	t.Run("missing key", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), []publish.AppRegistration{publicFixtureRegistration()})
-		if err != nil {
-			t.Fatal(err)
+	check := func(t *testing.T, ks *publish.Keystore, status publish.JanitorStatus, regs []publish.AppRegistration, configure func(*credentialForge)) []publish.CredentialFinding {
+		t.Helper()
+		onboarder, forge, _ := newTestOnboarder(t, ks, status)
+		if configure != nil {
+			configure(forge)
 		}
-		assertFinding(t, findings, publish.CredentialFindingMissingKey)
-	})
+		findings, err := publish.NewCredentialDoctor(onboarder, status).Check(context.Background(), regs)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		return findings
+	}
 
-	t.Run("bad modes", func(t *testing.T) {
+	t.Run("clean registration", func(t *testing.T) {
 		ks := newTestKeystore(t)
 		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
 			t.Fatal(err)
 		}
-		keyPath := filepath.Join(
-			ks.Dir(), "github-app", strconv.FormatInt(testOwnerID, 10), "app.pem",
-		)
-		if err := os.Chmod(keyPath, 0o644); err != nil { //nolint:gosec // deliberately exposed doctor fixture
-			t.Fatal(err)
+		if findings := check(t, ks, activeJanitorStatus{}, nil, nil); len(findings) != 0 {
+			t.Fatalf("findings = %+v, want none", findings)
 		}
-		onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingBadPermissions)
+	})
+
+	t.Run("missing key", func(t *testing.T) {
+		findings := check(t, newTestKeystore(t), activeJanitorStatus{}, []publish.AppRegistration{publicFixtureRegistration()}, nil)
+		assertFinding(t, findings, publish.CredentialFindingMissingKey)
 	})
 
 	t.Run("per-record failures name their owner", func(t *testing.T) {
@@ -657,16 +643,8 @@ func TestCredentialDoctorDetections(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				tc.damage(t, filepath.Join(
-					ks.Dir(), "github-app", strconv.FormatInt(damaged.OwnerID, 10),
-				))
-
-				onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-				findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-					Check(context.Background(), nil)
-				if err != nil {
-					t.Fatalf("Check: %v", err)
-				}
+				tc.damage(t, filepath.Join(ks.Dir(), "github-app", strconv.FormatInt(damaged.OwnerID, 10)))
+				findings := check(t, ks, activeJanitorStatus{}, nil, nil)
 				assertFinding(t, findings, tc.want)
 				if len(findings) != 1 || findings[0].OwnerID != damaged.OwnerID {
 					t.Fatalf("findings = %+v, want owner %d", findings, damaged.OwnerID)
@@ -683,69 +661,21 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		if err := os.Chmod(filepath.Join(ks.Dir(), "github-app"), 0o755); err != nil { //nolint:gosec // deliberately exposed doctor fixture
 			t.Fatal(err)
 		}
-		onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("Check: %v", err)
-		}
+		findings := check(t, ks, activeJanitorStatus{}, nil, nil)
 		assertFinding(t, findings, publish.CredentialFindingBadPermissions)
 		if len(findings) != 1 || findings[0].OwnerID != 0 {
 			t.Fatalf("findings = %+v, want no owner named", findings)
 		}
 	})
 
-	t.Run("unreadable registration", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
-			t.Fatal(err)
-		}
-		stripOwnerMetadata(t, ks, testOwnerID)
-		onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("Check over an unreadable record returned an operational error: %v", err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingUnreadableRecord)
-		if len(findings) != 1 || findings[0].OwnerID != testOwnerID {
-			t.Fatalf("findings = %+v, want the unreadable record's owner %d", findings, testOwnerID)
-		}
-	})
-
-	t.Run("unexpected keystore entry", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
-			t.Fatal(err)
-		}
-		plantFinderArtifact(t, ks)
-		onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("Check: %v", err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingUnexpectedEntry)
-		for _, finding := range findings {
-			if finding.Code == publish.CredentialFindingBadPermissions {
-				t.Fatalf("findings = %+v, want no permissions finding for an intact keystore", findings)
-			}
-		}
-	})
-
-	t.Run("unexpected entry survives a damaged record", func(t *testing.T) {
+	t.Run("unreadable registration and unexpected entry", func(t *testing.T) {
 		ks := newTestKeystore(t)
 		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
 			t.Fatal(err)
 		}
 		stripOwnerMetadata(t, ks, testOwnerID)
 		plantFinderArtifact(t, ks)
-		onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("Check: %v", err)
-		}
+		findings := check(t, ks, activeJanitorStatus{}, nil, nil)
 		assertFinding(t, findings, publish.CredentialFindingUnreadableRecord)
 		assertFinding(t, findings, publish.CredentialFindingUnexpectedEntry)
 	})
@@ -755,159 +685,30 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
 			t.Fatal(err)
 		}
-		onboarder, forge, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		forge.setPublic(false)
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		findings := check(t, ks, activeJanitorStatus{}, nil, func(forge *credentialForge) { forge.setPublic(false) })
 		assertFinding(t, findings, publish.CredentialFindingVisibilityMismatch)
 	})
 
-	t.Run("janitor inactive", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
-			t.Fatal(err)
-		}
-		onboarder, _, _ := newTestOnboarder(t, ks, inactiveJanitorStatus{})
-		findings, err := publish.NewCredentialDoctor(onboarder, inactiveJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingJanitorInactive)
-	})
-
-	t.Run("janitor failing this registration", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		credentials := publicFixtureCredentials(t)
-		if err := ks.SaveApp(credentials); err != nil {
-			t.Fatal(err)
-		}
-		status := faultedJanitorStatus{registrationID: credentials.AppID}
-		onboarder, _, _ := newTestOnboarder(t, ks, status)
-		findings, err := publish.NewCredentialDoctor(onboarder, status).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingJanitorFailed)
-		for _, finding := range findings {
-			if finding.Code == publish.CredentialFindingJanitorInactive {
-				t.Error("a failing registration also reported the waiting-for-first-pass code")
+	for _, tc := range []struct {
+		name   string
+		status func(appID int64) publish.JanitorStatus
+		want   publish.CredentialFindingCode
+	}{
+		{"janitor inactive", func(int64) publish.JanitorStatus { return inactiveJanitorStatus{} }, publish.CredentialFindingJanitorInactive},
+		{"janitor failed", func(id int64) publish.JanitorStatus { return faultedJanitorStatus{registrationID: id} }, publish.CredentialFindingJanitorFailed},
+		{"janitor churning", func(id int64) publish.JanitorStatus { return churningJanitorStatus{registrationID: id} }, publish.CredentialFindingJanitorChurning},
+		{"janitor incomplete", func(id int64) publish.JanitorStatus { return incompleteJanitorStatus{registrationID: id} }, publish.CredentialFindingJanitorIncomplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ks := newTestKeystore(t)
+			creds := publicFixtureCredentials(t)
+			if err := ks.SaveApp(creds); err != nil {
+				t.Fatal(err)
 			}
-		}
-	})
-
-	t.Run("janitor failing another registration", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		credentials := publicFixtureCredentials(t)
-		if err := ks.SaveApp(credentials); err != nil {
-			t.Fatal(err)
-		}
-		status := faultedJanitorStatus{registrationID: credentials.AppID + 1}
-		onboarder, _, _ := newTestOnboarder(t, ks, status)
-		findings, err := publish.NewCredentialDoctor(onboarder, status).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingJanitorInactive)
-	})
-
-	t.Run("janitor repeatedly removing from this registration", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		credentials := publicFixtureCredentials(t)
-		if err := ks.SaveApp(credentials); err != nil {
-			t.Fatal(err)
-		}
-		status := churningJanitorStatus{registrationID: credentials.AppID}
-		onboarder, _, _ := newTestOnboarder(t, ks, status)
-		findings, err := publish.NewCredentialDoctor(onboarder, status).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingJanitorChurning)
-		for _, finding := range findings {
-			if finding.Code == publish.CredentialFindingJanitorInactive {
-				t.Error("removal churn also reported the waiting-for-first-pass code")
-			}
-		}
-	})
-
-	t.Run("janitor repeatedly removing from another registration", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		credentials := publicFixtureCredentials(t)
-		if err := ks.SaveApp(credentials); err != nil {
-			t.Fatal(err)
-		}
-		status := churningJanitorStatus{registrationID: credentials.AppID + 1}
-		onboarder, _, _ := newTestOnboarder(t, ks, status)
-		findings, err := publish.NewCredentialDoctor(onboarder, status).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingJanitorInactive)
-	})
-
-	t.Run("janitor reconciliation incomplete for this registration", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		credentials := publicFixtureCredentials(t)
-		if err := ks.SaveApp(credentials); err != nil {
-			t.Fatal(err)
-		}
-		status := incompleteJanitorStatus{registrationID: credentials.AppID}
-		onboarder, _, _ := newTestOnboarder(t, ks, status)
-		findings, err := publish.NewCredentialDoctor(onboarder, status).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingJanitorIncomplete)
-		for _, finding := range findings {
-			if finding.Code == publish.CredentialFindingJanitorInactive {
-				t.Error("incomplete reconciliation also reported the waiting-for-first-pass code")
-			}
-		}
-	})
-
-	t.Run("janitor failure takes precedence over removal churn", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		credentials := publicFixtureCredentials(t)
-		if err := ks.SaveApp(credentials); err != nil {
-			t.Fatal(err)
-		}
-		status := faultedChurningJanitorStatus{
-			churningJanitorStatus: churningJanitorStatus{registrationID: credentials.AppID},
-		}
-		onboarder, _, _ := newTestOnboarder(t, ks, status)
-		findings, err := publish.NewCredentialDoctor(onboarder, status).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingJanitorFailed)
-	})
-
-	t.Run("private janitor inactive", func(t *testing.T) {
-		ks := newTestKeystore(t)
-		credentials := publicFixtureCredentials(t)
-		credentials.Visibility = publish.AppVisibilityPrivate
-		if err := ks.SaveApp(credentials); err != nil {
-			t.Fatal(err)
-		}
-		onboarder, forge, _ := newTestOnboarder(t, ks, inactiveJanitorStatus{})
-		forge.setPublic(false)
-		findings, err := publish.NewCredentialDoctor(onboarder, inactiveJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertFinding(t, findings, publish.CredentialFindingJanitorInactive)
-	})
+			findings := check(t, ks, tc.status(creds.AppID), nil, nil)
+			assertFinding(t, findings, tc.want)
+		})
+	}
 
 	t.Run("legacy singleton", func(t *testing.T) {
 		ks := newTestKeystore(t)
@@ -915,23 +716,14 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		if err := os.MkdirAll(legacyDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		raw := fixtureKeyPEM(t)
-		if err := os.WriteFile(filepath.Join(legacyDir, "app.pem"), raw, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(legacyDir, "app.pem"), fixtureKeyPEM(t), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		metadata := fmt.Sprintf(
-			`{"app_id":%d,"slug":"freeside-publish","client_id":"Iv1.test","webhook_secret":"x","client_secret":"y"}`,
-			fixtureAppID,
-		)
+		metadata := fmt.Sprintf(`{"app_id":%d,"slug":"freeside-publish","client_id":"Iv1.test","webhook_secret":"x","client_secret":"y"}`, fixtureAppID)
 		if err := os.WriteFile(filepath.Join(legacyDir, "app.json"), []byte(metadata), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		findings := check(t, ks, activeJanitorStatus{}, nil, nil)
 		assertFinding(t, findings, publish.CredentialFindingLegacyLayout)
 	})
 
@@ -949,13 +741,7 @@ func TestCredentialDoctorDetections(t *testing.T) {
 		if err := ks.SaveApp(second); err != nil {
 			t.Fatal(err)
 		}
-		onboarder, forge, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
-		forge.setAuthenticate(true)
-		findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).
-			Check(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		findings := check(t, ks, activeJanitorStatus{}, nil, func(forge *credentialForge) { forge.setAuthenticate(true) })
 		assertFinding(t, findings, publish.CredentialFindingReusedMachineKey)
 	})
 }

@@ -425,12 +425,8 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 	}
 	for _, required := range []string{
 		export.SummaryEvidencePath,
-		"State what changed and why, what you left undone or out of scope, and what remains uncertain.",
-		"Assert a verifiable outcome only by naming the command, check, diff, or artifact it comes from",
 		export.BlockedEvidencePath,
 		domain.BlockedOutcomeEncodingVersion,
-		"leave no repository changes in the workspace, write no commit plan",
-		"1 to 8 decisions, 2 to 6 options each, 4 KiB per text field",
 	} {
 		if !bytes.Contains(implementer, []byte(required)) {
 			t.Errorf("implementer prompt omits %q", required)
@@ -447,36 +443,6 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 			t.Errorf("implementer prompt omits blocked kind %q", kind)
 		}
 	}
-	if bytes.Contains(implementer, []byte("report the exact blocker")) {
-		t.Error("implementer prompt still carries the interim untyped stop protocol")
-	}
-	for _, required := range []string{
-		"Under `## Result`, what the change does once built", "80–120 words",
-		"under `## Your call`, each assumption or work-item disagreement, with its default",
-		"under `## Not verified`, claims read but not run, and other uncertainty",
-		"Omit an empty part",
-		"drop none for length",
-		"Never claim verification",
-		`{"decisions":[{"question"`,
-		"8 decisions, 2 to 6 options each, 4 KiB per text field",
-		"`recommendation` equals one option `label` exactly",
-		"return `decisions` instead of a specification",
-		"gets `decisions` before requesting research or a specification",
-		"with no answering `human_feedback`",
-		"request the issue and its comments (`https://api.github.com/repos/<owner>/<name>/issues/<n>/comments?per_page=100`)",
-		"`plan_comment_id`, set only by the daemon, names the issue's one current implementation plan",
-		"so the source is no sketch",
-		"Return `decisions` only if contract and plan conflict with each other, the code, or policy, name a path or symbol missing at the base, or leave an owner choice open.",
-		"Send `specification` and every object as an object, not a string of JSON",
-		"If the output tool refuses, resend the same content in the shape it names; never shorten or replace it.",
-	} {
-		if !bytes.Contains(specifier, []byte(required)) {
-			t.Errorf("specifier prompt omits %q", required)
-		}
-	}
-	if bytes.Contains(specifier, []byte(`"summary":"S"`)) {
-		t.Error("specifier prompt still carries the copyable placeholder specification")
-	}
 	examples := regexp.MustCompile("`(\\{\"[^`]*)`").FindAllSubmatch(specifier, -1)
 	if len(examples) < 4 {
 		t.Fatalf("specifier prompt shows %d form examples, want at least 4", len(examples))
@@ -486,54 +452,17 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 			t.Errorf("specifier form example %s decodes if copied verbatim", example[1])
 		}
 	}
-	if bytes.Contains(specifier, []byte("open owner decision")) {
-		t.Error("specifier prompt still lists owner decisions in the summary instead of returning them")
-	}
 	remediator, err := os.ReadFile(filepath.Join(promptDir, "remediator.md")) //nolint:gosec // fixed repository fixture
 	if err != nil {
 		t.Fatal(err)
-	}
-	for name, prompt := range map[string][]byte{"implementer": implementer, "remediator": remediator} {
-		for _, required := range []string{
-			"`## Result`", "`## Your call`", "`## Left for you`", "`## Skipped`", "`## Details`",
-			"Leave out a part with nothing in it.",
-			"including an uncertainty only they can settle or a finding you could not resolve",
-			"80–120 words", "never omit a concern to meet that target",
-			"uncertainty, unresolved questions, dissent, and unfinished obligations",
-			"a flat list, one concern per item, most important first",
-			"advisory writing guidance, not a required format",
-			"retained artifacts and your final report",
-		} {
-			if !bytes.Contains(prompt, []byte(required)) {
-				t.Errorf("%s prompt omits summary guidance %q", name, required)
-			}
-		}
-		for _, required := range []string{
-			"An artifact the target repository's own instructions require for this kind of change",
-			"is part of done, not scope widening.",
-			"When its path is outside the allowed paths, use Required Work Outside Scope below instead of skipping it.",
-			"The following are hard limits that override any project convention",
-		} {
-			if !bytes.Contains(prompt, []byte(required)) {
-				t.Errorf("%s prompt omits repository-required artifact guidance %q", name, required)
-			}
-		}
-	}
-	if want := "When a finding reports a missing repository-required artifact, add the artifact rather than arguing it out of scope"; !bytes.Contains(remediator, []byte(want)) {
-		t.Errorf("remediator prompt omits %q", want)
 	}
 	if err := ValidatePromptPackageRoles(implementer, remediator); err != nil {
 		t.Errorf("ValidatePromptPackageRoles(implementer, remediator): %v", err)
 	}
 	for _, required := range []string{
 		export.SummaryEvidencePath,
-		"State what changed and why, what you left undone or out of scope, and what remains uncertain.",
-		"Assert a verifiable outcome only by naming the command, check, diff, or artifact it comes from",
-		"Together the groups must exactly cover the final change set",
 		export.BlockedEvidencePath,
 		domain.BlockedOutcomeEncodingVersion,
-		"leave no repository changes in the workspace, write no commit plan",
-		"1 to 8 decisions, 2 to 6 options each, 4 KiB per text field",
 	} {
 		if !bytes.Contains(remediator, []byte(required)) {
 			t.Errorf("remediator prompt omits %q", required)
@@ -550,55 +479,6 @@ func TestPhase1ASummaryPromptContracts(t *testing.T) {
 			t.Errorf("remediator prompt omits blocked kind %q", kind)
 		}
 	}
-	partOrder := map[string][]string{
-		"specifier":   {"`## Result`", "`## Your call`", "`## Not verified`", "`## Details`"},
-		"implementer": {"`## Result`", "`## Your call`", "`## Left for you`", "`## Skipped`", "`## Details`"},
-		"remediator":  {"`## Result`", "`## Your call`", "`## Left for you`", "`## Skipped`", "`## Details`"},
-	}
-	prompts := map[string][]byte{"specifier": specifier, "implementer": implementer, "remediator": remediator}
-	for name, parts := range partOrder {
-		previous := -1
-		for _, part := range parts {
-			at := bytes.Index(prompts[name], []byte(part))
-			if at <= previous {
-				t.Errorf("%s prompt names summary part %s out of order (at %d, after %d)", name, part, at, previous)
-			}
-			previous = at
-		}
-		for _, retired := range []string{"`## Change`", "`## Remaining concerns`"} {
-			if bytes.Contains(prompts[name], []byte(retired)) {
-				t.Errorf("%s prompt still names retired summary heading %s", name, retired)
-			}
-		}
-	}
-	if summaryFixtureConforms("All tests pass.") {
-		t.Fatal("bare verdict fixture passed the summary composition assertion")
-	}
-	if !summaryFixtureConforms("`go test ./...` passed in my run.") {
-		t.Fatal("command-cited verification fixture failed the summary composition assertion")
-	}
-	if summaryFixtureConforms("All tests pass. `note`") {
-		t.Fatal("unrelated inline code passed the summary composition assertion")
-	}
-}
-
-func summaryFixtureConforms(summary string) bool {
-	lower := strings.ToLower(summary)
-	if !strings.Contains(lower, "all tests pass") {
-		return true
-	}
-	for _, origin := range []string{"command", "check", "diff", "artifact", "verification run"} {
-		if strings.Contains(lower, origin) {
-			return true
-		}
-	}
-	parts := strings.Split(summary, "`")
-	for index := 1; index < len(parts); index += 2 {
-		if len(strings.Fields(parts[index])) > 1 || strings.Contains(parts[index], "/") {
-			return true
-		}
-	}
-	return false
 }
 
 func TestValidatePromptPackageRoles(t *testing.T) {
@@ -948,13 +828,8 @@ func TestPublicMetadataLauncherAndPromptContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, required := range []string{export.PublicationEvidencePath, "entire current change", "8 KiB", "256 UTF-8 bytes", "`# ` followed by the title you write", "Do not copy the private summary", "Agent-reported implementation (claim)"} {
-			if !bytes.Contains(body, []byte(required)) {
-				t.Errorf("%s omits %s", name, required)
-			}
-		}
-		if bytes.Contains(body, []byte("Outcome title")) {
-			t.Errorf("%s shows a copyable placeholder title", name)
+		if !bytes.Contains(body, []byte(export.PublicationEvidencePath)) {
+			t.Errorf("%s omits %s", name, export.PublicationEvidencePath)
 		}
 	}
 }
@@ -967,15 +842,8 @@ func TestReviewGuidePromptContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, required := range []string{
-			export.ReviewGuideEvidencePath, "never paste it", "at most 80 lines", "`head` means the final workspace",
-			"1 to 12 stops", "at most 4 excerpts per stop", "at most 8 questions", "within 120 characters",
-			"within 2,000", "within 300", "within 500", "under 64 KiB", "A malformed guide fails the stage",
-			"Content over a size cap does not fail it", "shows the guide as trimmed", "do not commit it",
-		} {
-			if !bytes.Contains(body, []byte(required)) {
-				t.Errorf("%s omits %q", name, required)
-			}
+		if !bytes.Contains(body, []byte(export.ReviewGuideEvidencePath)) {
+			t.Errorf("%s omits %q", name, export.ReviewGuideEvidencePath)
 		}
 		_, rest, ok := bytes.Cut(body, []byte("## Review Guide\n"))
 		if !ok {

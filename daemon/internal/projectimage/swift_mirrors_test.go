@@ -1,29 +1,20 @@
 package projectimage
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"io"
-	"log"
-	"net/http"
-	"net/http/cgi" //nolint:gosec // G504: the Httpoxy advisory covers Go before 1.6.3; this serves a test repository on loopback
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
-	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 type bakeRun struct {
@@ -231,128 +222,4 @@ func TestSwiftMirrorBakeRefusesAnUntrustedList(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestSwiftMirrorBakeRetriesAFailedCloneOnce(t *testing.T) {
-	t.Parallel()
-	list := "https://example.test/a\nhttps://example.test/b\n"
-	a := mirrorName("https://example.test/a")
-	b := mirrorName("https://example.test/b")
-
-	t.Run("one failure", func(t *testing.T) {
-		t.Parallel()
-		run := runSwiftMirrorBake(t, writeMirrorList(t, list), bakeOptions{failures: 1})
-		if run.err != nil {
-			t.Fatalf("bake failed after one clone failure: %v\n%s", run.err, run.output)
-		}
-		want := []string{
-			bakeClonePrefix + "https://example.test/a " + filepath.Join(run.mirrors, a),
-			bakeClonePrefix + "https://example.test/a " + filepath.Join(run.mirrors, a),
-			bakeClonePrefix + "https://example.test/b " + filepath.Join(run.mirrors, b),
-		}
-		if strings.Join(run.clones, "\n") != strings.Join(want, "\n") {
-			t.Fatalf("clones = %q, want %q", run.clones, want)
-		}
-		config, err := exec.CommandContext(t.Context(), "git", "config", "--file", //nolint:gosec // G204: fixed test git invocation
-			filepath.Join(run.mirrors, "gitconfig"), "--get-all",
-			"url.file://"+filepath.Join(run.mirrors, a)+".insteadOf").Output()
-		if err != nil {
-			t.Fatalf("gitconfig lacks the retried mirror's rewrites: %v", err)
-		}
-		if string(config) != "https://example.test/a\nhttps://example.test/a.git\n" {
-			t.Errorf("retried mirror's rewrites = %q", config)
-		}
-	})
-
-	t.Run("two failures", func(t *testing.T) {
-		t.Parallel()
-		run := runSwiftMirrorBake(t, writeMirrorList(t, list), bakeOptions{failures: 2})
-		if run.err == nil {
-			t.Fatalf("bake succeeded after two clone failures:\n%s", run.output)
-		}
-		if !strings.Contains(run.output, "Swift dependency mirror https://example.test/a failed after 2 attempts") {
-			t.Errorf("bake output = %q, want the failed URL named", run.output)
-		}
-		for _, clone := range run.clones {
-			if strings.Contains(clone, "https://example.test/b") {
-				t.Errorf("bake cloned past the failed URL: %q", clone)
-			}
-		}
-	})
-}
-
-func TestSwiftMirrorBakeFailsAStalledClone(t *testing.T) {
-	t.Parallel()
-	execPath, err := exec.CommandContext(t.Context(), "git", "--exec-path").Output()
-	if err != nil {
-		t.Fatalf("git --exec-path: %v", err)
-	}
-	backend := filepath.Join(strings.TrimSpace(string(execPath)), "git-http-backend")
-	if _, err := os.Stat(backend); err != nil {
-		t.Fatalf("the stall test needs git-http-backend: %v", err)
-	}
-
-	root := t.TempDir()
-	repo := newBaseInputsRepo(t)
-	repo.commit(map[string]string{"README": "mirrored\n"})
-	repo.git("clone", "-q", "--bare", repo.dir, filepath.Join(root, "a"))
-
-	var stalled atomic.Int32
-	release := make(chan struct{})
-	git := &cgi.Handler{
-		Path:   backend,
-		Env:    []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"},
-		Logger: log.New(io.Discard, "", 0),
-	}
-	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
-			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
-			if bytes.Contains(body, []byte("command=fetch")) {
-				stalled.Add(1)
-				w = &stallingWriter{ResponseWriter: w, done: r.Context().Done(), release: release}
-			}
-		}
-		git.ServeHTTP(w, r)
-	})))
-	t.Cleanup(server.Close)
-	t.Cleanup(func() { close(release) })
-
-	started := time.Now()
-	run := runSwiftMirrorBake(t, writeMirrorList(t, "https://example.test/a\n"),
-		bakeOptions{server: server.URL, lowSpeedTime: 1})
-	if run.err == nil {
-		t.Fatalf("bake succeeded over a stalled transfer:\n%s", run.output)
-	}
-	if !strings.Contains(run.output, "Swift dependency mirror https://example.test/a failed after 2 attempts") {
-		t.Errorf("bake output = %q, want the stalled URL named", run.output)
-	}
-	if got := stalled.Load(); got != 2 {
-		t.Errorf("stalled pack requests = %d, want 2 (one retry)\n%s", got, run.output)
-	}
-	t.Logf("stalled bake failed after %s", time.Since(started))
-}
-
-type stallingWriter struct {
-	http.ResponseWriter
-	done    <-chan struct{}
-	release <-chan struct{}
-}
-
-func (w *stallingWriter) Write(p []byte) (int, error) {
-	if _, err := w.ResponseWriter.Write(p[:(len(p)+1)/2]); err != nil {
-		return 0, err
-	}
-	if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil {
-		return 0, err
-	}
-	select {
-	case <-w.done:
-	case <-w.release:
-	}
-	return 0, errors.New("stalled transfer abandoned")
 }

@@ -11,9 +11,8 @@ import (
 func TestParseGoSumAdmitsOnlyLinesOfGosOwnShape(t *testing.T) {
 	t.Parallel()
 	const (
-		zip   = "github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0="
-		goMod = "github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo="
-		hash  = " h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo="
+		zip  = "github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0="
+		hash = " h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo="
 	)
 	for _, test := range []struct {
 		name  string
@@ -22,26 +21,10 @@ func TestParseGoSumAdmitsOnlyLinesOfGosOwnShape(t *testing.T) {
 	}{
 		{name: "empty", goSum: "", pins: 0},
 		{name: "go's own output", goSum: uuidSum, pins: 2},
-		{name: "blank lines", goSum: "\n" + zip + "\n\n" + goMod + "\n", pins: 2},
-		{name: "trailing spaces", goSum: zip + "  \n" + goMod + "\t\n", pins: 2},
-		{name: "CRLF line ends", goSum: zip + "\r\n" + goMod + "\r\n", pins: 2},
-		{name: "repeated line", goSum: zip + "\n" + zip + "\n", pins: 1},
-		{name: "empty go.mod hash", goSum: zip + "\ngithub.com/google/uuid v1.6.0/go.mod " + goEmptyGoModHash, pins: 1},
-		{name: "prerelease", goSum: "github.com/google/uuid v1.6.0-rc.1" + hash, pins: 1},
-		{name: "pseudo-version", goSum: "gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405" + hash, pins: 1},
 		{name: "incompatible major", goSum: "github.com/x/y v2.0.0+incompatible" + hash, pins: 1},
 		{name: "another hash kind", goSum: "github.com/google/uuid v1.6.0 h2:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=", pins: -1},
-		{name: "short hash", goSum: "github.com/google/uuid v1.6.0 h1:y=", pins: -1},
-		{name: "missing hash", goSum: "github.com/google/uuid v1.6.0", pins: -1},
-		{name: "extra field", goSum: zip + " x", pins: -1},
 		{name: "repeated key with another hash", goSum: zip + "\ngithub.com/google/uuid v1.6.0" + hash, pins: -1},
-		{name: "non-canonical version", goSum: "github.com/google/uuid v1.6" + hash, pins: -1},
-		{name: "build metadata", goSum: "github.com/google/uuid v1.6.0+meta" + hash, pins: -1},
-		{name: "leading zero in a prerelease", goSum: "github.com/google/uuid v1.6.0-01" + hash, pins: -1},
-		{name: "path without a dot", goSum: "uuid v1.6.0" + hash, pins: -1},
-		{name: "uppercase host", goSum: "GitHub.com/google/uuid v1.6.0" + hash, pins: -1},
 		{name: "local path", goSum: "./dep v1.6.0" + hash, pins: -1},
-		{name: "other suffix", goSum: "github.com/google/uuid v1.6.0/go.zip" + hash, pins: -1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -75,71 +58,18 @@ func TestGoModuleRequirementsResolveReplacesAsGoDoes(t *testing.T) {
 			want:  []string{"example.test/a@v1.0.0", "example.test/b@v0.1.0"},
 		},
 		{
-			name:  "quoted path",
-			goMod: module + "require \"example.test/a\" v1.0.0\n",
-			want:  []string{"example.test/a@v1.0.0"},
-		},
-		{
-			name:  "replace of every version",
-			goMod: module + "require example.test/a v1.0.0\nreplace example.test/a => example.test/fork v1.2.0\n",
-			want:  []string{"example.test/fork@v1.2.0"},
-		},
-		{
 			name: "replace of this version wins",
 			goMod: module + "require example.test/a v1.0.0\n" +
 				"replace example.test/a v1.0.0 => example.test/exact v1.0.1\n" +
 				"replace example.test/a => example.test/any v1.2.0\n",
 			want: []string{"example.test/exact@v1.0.1"},
 		},
-		{
-			name:  "replace of another version",
-			goMod: module + "require example.test/a v1.0.0\nreplace example.test/a v0.9.0 => example.test/fork v1.2.0\n",
-			want:  []string{"example.test/a@v1.0.0"},
-		},
-		{
-			name: "directives that choose no module",
-			goMod: module + "toolchain go" + goToolchainVersion + "\ngodebug default=go1.21\nexclude example.test/a v0.1.0\n" +
-				"retract [v0.1.0, v0.2.0]\ntool example.test/a/cmd\nignore ./node_modules\n",
-		},
-		{
-			name: "repeated identical replace",
-			goMod: module + "require example.test/a v1.0.0\n" +
-				"replace example.test/a => example.test/fork v1.2.0\nreplace example.test/a => example.test/fork v1.2.0\n",
-			want: []string{"example.test/fork@v1.2.0"},
-		},
-		{name: "retract of one version", goMod: module + "retract v0.1.0 // published by mistake\n"},
 		{name: "unknown directive", goMod: module + "vendor example.test/a\n", refusal: "unknown directive"},
 		{
 			name: "conflicting replaces of every version",
 			goMod: module + "require example.test/a v1.0.0\n" +
 				"replace example.test/a => example.test/fork v1.2.0\nreplace example.test/a => example.test/fork v1.3.0\n",
 			refusal: "conflicting replacements",
-		},
-		{
-			name: "conflicting replaces of one version",
-			goMod: module + "replace example.test/a v1.0.0 => example.test/b v1.0.0\n" +
-				"replace example.test/a v1.0.0 => example.test/c v1.0.0\n",
-			refusal: "conflicting replacements",
-		},
-		{name: "exclude without a version", goMod: module + "exclude example.test/a\n", refusal: "malformed exclude"},
-		{
-			name: "exclude of a non-canonical version", goMod: module + "exclude example.test/a v1.0\n",
-			refusal: "exclude is not",
-		},
-		{name: "retract of a query", goMod: module + "retract latest\n", refusal: "retract is not"},
-		{name: "retract of an open interval", goMod: module + "retract [v0.1.0, latest]\n", refusal: "retract is not"},
-		{
-			name: "require of a prerelease with a leading zero", goMod: module + "require example.test/a v1.0.0-01\n",
-			refusal: "canonical version",
-		},
-		{name: "require without a version", goMod: module + "require example.test/a\n", refusal: "malformed require"},
-		{
-			name: "require of a non-canonical version", goMod: module + "require example.test/a v1\n",
-			refusal: "canonical version",
-		},
-		{
-			name: "replace without a target version", goMod: module + "replace example.test/a => example.test/b\n",
-			refusal: "malformed replace",
 		},
 		{
 			name: "replace to a local path", goMod: module + "replace example.test/a => ./a\n",

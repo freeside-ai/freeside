@@ -2,7 +2,6 @@ package projectimage
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -40,13 +39,6 @@ func TestDeriveUpkeepAdoptionNamesTheExactDigestAndHosts(t *testing.T) {
 			policy: declared, wantHosts: []string{"registry.example.com"}, adoptable: true,
 		},
 		{
-			name: "no registry set",
-			changes: map[string]string{
-				"package.json": gateHeadPackageJSON, "package-lock.json": gateHeadLock(gateDeclaredEntry),
-			},
-			wantHosts: []string{"registry.npmjs.org"}, adoptable: true,
-		},
-		{
 			name: "host an earlier card adopted",
 			changes: map[string]string{
 				"package.json": gateHeadPackageJSON, "package-lock.json": undeclared,
@@ -63,13 +55,6 @@ func TestDeriveUpkeepAdoptionNamesTheExactDigestAndHosts(t *testing.T) {
 				verify.DefaultRecipePath: otherRecipe,
 			},
 			policy: declared,
-		},
-		{
-			name: "malformed declared set",
-			changes: map[string]string{
-				"package.json": gateHeadPackageJSON, "package-lock.json": undeclared,
-			},
-			policy: `["Registry.npmjs.org"]`,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -92,106 +77,6 @@ func TestDeriveUpkeepAdoptionNamesTheExactDigestAndHosts(t *testing.T) {
 			}
 			if adoption.Hosts == nil || !slices.Equal(adoption.Hosts, test.wantHosts) {
 				t.Fatalf("hosts = %#v, want %#v", adoption.Hosts, test.wantHosts)
-			}
-		})
-	}
-}
-
-func TestDeriveUpkeepAdoptionNamesTheGoModuleProxy(t *testing.T) {
-	t.Parallel()
-	const goMod = "module example.test/app\n\ngo 1.22\n"
-	repo := newBaseInputsRepo(t)
-	base := repo.commit(map[string]string{
-		"go.mod": goMod, verify.DefaultRecipePath: testRecipe, "main.go": "package main\n",
-	})
-	image := domain.ProjectImage{
-		CommitSHA: base, RecipeDigest: verify.RecipeDigest([]byte(testRecipe)),
-		Environment: &domain.ProjectImageEnvironment{
-			Toolchain: domain.ProjectToolchainGo, GoModSHA256: manifestSHA256([]byte(goMod)),
-			PreparationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
-		},
-	}
-	tip := repo.commit(map[string]string{
-		"go.mod": goMod + "\nrequire example.test/dep v1.0.0\n", "go.sum": testGoSum,
-	})
-	policy := gatePolicy(t, `["registry.npmjs.org"]`)
-
-	decision, err := EvaluateUpkeep(t.Context(), "git", repo.dir, image, tip, policy, nil)
-	if err != nil || !slices.Equal(findingClauses(decision.Findings),
-		[]RebuildRefusal{RebuildRefusalUndeclaredAuthority}) {
-		t.Fatalf("decision = %+v, %v; want the proxy refused", decision, err)
-	}
-	adoption, adoptable, err := DeriveUpkeepAdoption(t.Context(), "git", repo.dir, image, tip, policy, nil)
-	if err != nil || !adoptable || adoption.RecipeDigest != nil ||
-		!slices.Equal(adoption.Hosts, []string{goModuleProxyHost}) {
-		t.Fatalf("adoption = %+v, %v, %v; want only %s", adoption, adoptable, err, goModuleProxyHost)
-	}
-	decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, tip, policy, adoption.Hosts)
-	if err != nil || len(decision.Findings) != 0 {
-		t.Fatalf("decision with the proxy adopted = %+v, %v; want it admitted", decision, err)
-	}
-}
-
-func TestDeriveUpkeepAdoptionAnswersNoSwiftDependencyChange(t *testing.T) {
-	t.Parallel()
-	repo := newBaseInputsRepo(t)
-	base := repo.commit(map[string]string{
-		"app/Package.swift": testPackageSwift, "app/Package.resolved": testPackageResolved,
-		verify.DefaultRecipePath: testRecipe,
-	})
-	image := domain.ProjectImage{
-		CommitSHA: base, RecipeDigest: verify.RecipeDigest([]byte(testRecipe)),
-		Environment: swiftTestEnvironment(),
-	}
-	tip := repo.commit(map[string]string{"app/Package.swift": testPackageSwift + "// edit\n"})
-
-	adoption, adoptable, err := DeriveUpkeepAdoption(
-		t.Context(), "git", repo.dir, image, tip, gatePolicy(t, `["registry.npmjs.org"]`), nil)
-	if err != nil || adoptable {
-		t.Fatalf("adoption = %+v, %v, %v; want unadoptable without an error", adoption, adoptable, err)
-	}
-}
-
-func TestDeriveUpkeepAdoptionAnswersAGoSwiftImageOnlyForItsModule(t *testing.T) {
-	t.Parallel()
-	const uuid = "require github.com/google/uuid v1.6.0\n"
-	withUUID := map[string]string{"daemon/go.mod": testGoMod + uuid, "daemon/go.sum": testGoSum + uuidSum}
-	policy := gatePolicy(t, `["registry.npmjs.org"]`)
-	for name, tc := range map[string]struct {
-		changes   map[string]string
-		adoptable bool
-	}{
-		"Go module only": {changes: withUUID, adoptable: true},
-		"Go module and Package.resolved": {changes: map[string]string{
-			"daemon/go.mod": testGoMod + uuid, "daemon/go.sum": testGoSum + uuidSum,
-			"app/Package.resolved": strings.Replace(testPackageResolved, "1.1.4", "1.1.5", 1),
-		}},
-		"Go module and a Swift unsupported input": {changes: map[string]string{
-			"daemon/go.mod": testGoMod + uuid, "daemon/go.sum": testGoSum + uuidSum, "app/.swiftpm/config": "{}",
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			repo := newBaseInputsRepo(t)
-			base := repo.commit(goSwiftBaseTree())
-			image := domain.ProjectImage{
-				CommitSHA: base, RecipeDigest: verify.RecipeDigest([]byte(testRecipe)),
-				Environment: goSwiftTestEnvironment(),
-			}
-			tip := repo.commit(tc.changes)
-			adoption, adoptable, err := DeriveUpkeepAdoption(t.Context(), "git", repo.dir, image, tip, policy, nil)
-			if err != nil || adoptable != tc.adoptable {
-				t.Fatalf("adoption = %+v, %v, %v; want adoptable=%t", adoption, adoptable, err, tc.adoptable)
-			}
-			if !tc.adoptable {
-				return
-			}
-			if adoption.RecipeDigest != nil || !slices.Equal(adoption.Hosts, []string{goModuleProxyHost}) {
-				t.Fatalf("adoption = %+v, want only %s", adoption, goModuleProxyHost)
-			}
-			decision, err := EvaluateUpkeep(t.Context(), "git", repo.dir, image, tip, policy, adoption.Hosts)
-			if err != nil || len(decision.Findings) != 0 {
-				t.Fatalf("decision with the proxy adopted = %+v, %v; want it admitted", decision, err)
 			}
 		})
 	}

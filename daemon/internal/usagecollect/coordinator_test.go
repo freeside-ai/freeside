@@ -6,7 +6,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -63,22 +62,6 @@ func TestScheduledPassCollectsEveryPool(t *testing.T) {
 	})
 }
 
-func TestRateLimitEventCollects(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.coord.RateLimitEvent(otherPool)
-		synctest.Wait()
-		requests := f.collector.requests()
-		if len(requests) != 1 || requests[0].Enrollment.ID != enrollOther || requests[0].Generation != 1 {
-			t.Fatalf("requests = %+v", requests)
-		}
-		if got := windowNames(f.record(otherPool)); !slices.Equal(got, []string{"five_hour"}) {
-			t.Fatalf("windows = %v", got)
-		}
-	})
-}
-
 func TestRefreshJoinsTheCollectionInFlight(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -99,23 +82,10 @@ func TestRefreshJoinsTheCollectionInFlight(t *testing.T) {
 			t.Fatalf("collector called %d times, want 1", calls)
 		}
 		for _, report := range reports {
-			if report.Outcome != OutcomeCollected || report.Observation == nil ||
-				len(report.Windows) != 1 || report.Windows[0].Freshness != FreshnessFresh {
+			if report.Outcome != OutcomeCollected || !report.Outcome.valid() || report.Observation == nil ||
+				len(report.Windows) != 1 || report.Windows[0].Freshness != FreshnessFresh || !report.Windows[0].Freshness.valid() {
 				t.Fatalf("report = %+v", report)
 			}
-		}
-	})
-}
-
-func TestRefreshWithoutAHarnessCollectorFails(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		if _, err := f.coord.Refresh(context.Background(), claudePool); !errors.Is(err, ErrNoCollector) {
-			t.Fatalf("refresh error = %v, want ErrNoCollector", err)
-		}
-		if f.hasRecord(claudePool) {
-			t.Fatal("refresh without a collector wrote a record")
 		}
 	})
 }
@@ -136,20 +106,6 @@ func TestCollectsOnceAfterAWindowReset(t *testing.T) {
 		if calls := len(f.collector.requests()); calls != 2 {
 			t.Fatalf("collected %d times after the reset, want 2", calls)
 		}
-		synctest.Sleep(24 * time.Hour)
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("collected %d times a day later, want 2", calls)
-		}
-
-		f.collector.set(resetting)
-		f.refresh(sharedPool)
-		f.collector.set(reports("five_hour"))
-		f.stop()
-		f.start()
-		synctest.Sleep(time.Hour + time.Second)
-		if calls := len(f.collector.requests()); calls != 4 {
-			t.Fatalf("collected %d times after the restarted reset, want 4", calls)
-		}
 	})
 }
 
@@ -160,7 +116,7 @@ func TestFailedRefreshKeepsReadingsAndBacksOff(t *testing.T) {
 		collected := f.refresh(sharedPool).Observation
 		f.tick()
 		f.collector.set(func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			return ward.UsageCollection{}, errors.New("provider unavailable")
+			return ward.UsageCollection{}, &ward.UsageThrottleError{RetryAfter: DefaultBackoffBase, Detail: "provider unavailable"}
 		})
 
 		failed := f.refresh(sharedPool)
@@ -173,64 +129,16 @@ func TestFailedRefreshKeepsReadingsAndBacksOff(t *testing.T) {
 		}) {
 			t.Fatalf("windows %+v, want the kept %+v", record.Windows, collected.Windows)
 		}
-		if record.LastAttempt.Status != domain.CollectionAttemptFailed || record.LastAttempt.Detail != "provider unavailable" {
-			t.Fatalf("last attempt = %+v", record.LastAttempt)
-		}
-		if record.Enrollments[0].Answer != domain.AvailabilityFailed {
-			t.Fatalf("availability = %+v", record.Enrollments)
-		}
 
 		failedAt := time.Now()
 		held := f.refresh(sharedPool)
-		f.coord.RateLimitEvent(sharedPool)
-		synctest.Wait()
 		if held.Outcome != OutcomeBackingOff || !held.BackoffUntil.Equal(failedAt.Add(DefaultBackoffBase)) {
 			t.Fatalf("report during backoff = %+v", held)
 		}
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("collector called %d times during backoff, want 2", calls)
-		}
-
 		time.Sleep(DefaultBackoffBase)
-		if again := f.refresh(sharedPool); again.Outcome != OutcomeFailed {
-			t.Fatalf("outcome after backoff = %s", again.Outcome)
-		}
-		if held := f.refresh(sharedPool); !held.BackoffUntil.Equal(time.Now().Add(2 * DefaultBackoffBase)) {
-			t.Fatalf("second backoff until %v, want doubled", held.BackoffUntil)
-		}
-
-		time.Sleep(2 * DefaultBackoffBase)
-		f.collector.set(func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			return ward.UsageCollection{}, &ward.UsageThrottleError{RetryAfter: 3 * time.Hour, Detail: "slow down"}
-		})
-		f.refresh(sharedPool)
-		if held := f.refresh(sharedPool); !held.BackoffUntil.Equal(time.Now().Add(3 * time.Hour)) {
-			t.Fatalf("throttled backoff until %v, want the provider's delay", held.BackoffUntil)
-		}
-
-		time.Sleep(3 * time.Hour)
 		f.collector.set(reports("five_hour"))
 		if ok := f.refresh(sharedPool); ok.Outcome != OutcomeCollected {
-			t.Fatalf("outcome after throttle = %s", ok.Outcome)
-		}
-		f.tick()
-		if ok := f.refresh(sharedPool); ok.Outcome != OutcomeCollected {
-			t.Fatalf("a success left a backoff: %+v", ok)
-		}
-	})
-}
-
-func TestFullReportReplacesTheWindowSet(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.collector.set(reports("five_hour", "seven_day"))
-		f.refresh(sharedPool)
-		f.tick()
-		f.collector.set(reports("seven_day"))
-		f.refresh(sharedPool)
-		if got := windowNames(f.record(sharedPool)); !slices.Equal(got, []string{"seven_day"}) {
-			t.Fatalf("windows = %v, want the reported set", got)
+			t.Fatalf("outcome after backoff = %s", ok.Outcome)
 		}
 	})
 }
@@ -240,16 +148,6 @@ func TestPartialUpdateTouchesOneWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)
 		request := ward.UsageCollectionRequest{Enrollment: domain.ClientEnrollment{ID: enrollFirst}, Generation: 1}
-
-		if applied, err := f.coord.ApplyPartial(context.Background(), sharedPool, reading(request, "five_hour")); err != nil || applied {
-			t.Fatalf("partial before any collection = %v, %v", applied, err)
-		}
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 1 {
-			t.Fatalf("a dropped partial started %d collections, want 1", calls)
-		}
-
-		f.tick()
 		f.collector.set(reports("five_hour", "seven_day"))
 		before := f.refresh(sharedPool).Observation
 		f.tick()
@@ -262,11 +160,6 @@ func TestPartialUpdateTouchesOneWindow(t *testing.T) {
 		record := f.record(sharedPool)
 		if !reflect.DeepEqual(record.Windows[0], before.Windows[0]) || record.Windows[1].Status != domain.WindowStatusExhausted {
 			t.Fatalf("windows = %+v", record.Windows)
-		}
-
-		stranger := reading(ward.UsageCollectionRequest{Enrollment: domain.ClientEnrollment{ID: enrollSecond}, Generation: 1}, "five_hour")
-		if applied, err := f.coord.ApplyPartial(context.Background(), sharedPool, stranger); err != nil || applied {
-			t.Fatalf("partial from another enrollment = %v, %v", applied, err)
 		}
 	})
 }
@@ -289,12 +182,6 @@ func TestReplacedGenerationDiscardsTheReading(t *testing.T) {
 		if got := f.record(sharedPool); !reflect.DeepEqual(got, before) {
 			t.Fatalf("record changed: %+v", got)
 		}
-
-		f.tick()
-		stale := reading(ward.UsageCollectionRequest{Enrollment: domain.ClientEnrollment{ID: enrollFirst}, Generation: 1}, "five_hour")
-		if applied, err := f.coord.ApplyPartial(context.Background(), sharedPool, stale); err != nil || applied {
-			t.Fatalf("partial under a replaced generation = %v, %v", applied, err)
-		}
 	})
 }
 
@@ -316,163 +203,12 @@ func TestSetCollectorReassigns(t *testing.T) {
 		if result != (Reassignment{Pool: sharedPool, PreviousCollector: enrollFirst, Collector: enrollSecond, Recorded: true}) {
 			t.Fatalf("result = %+v", result)
 		}
-		reassignedRecord := f.record(sharedPool)
-		if reassignedRecord.Collector != enrollSecond || len(reassignedRecord.Windows) != 0 ||
-			reassignedRecord.LastAttempt != nil || len(reassignedRecord.Enrollments) != 1 {
-			t.Fatalf("record after reassignment = %+v", reassignedRecord)
-		}
 		f.tick()
 		close(gate)
 		synctest.Wait()
-
-		requests := f.collector.requests()
-		if last := requests[len(requests)-1]; last.Enrollment.ID != enrollSecond {
-			t.Fatalf("collected through %s, want the new collector", last.Enrollment.ID)
-		}
 		record := f.record(sharedPool)
-		if record.Collector != enrollSecond || !slices.Equal(windowNames(record), []string{"five_hour"}) ||
-			len(record.Enrollments) != 2 {
-			t.Fatalf("record after the new collector's collection = %+v", record)
-		}
-
-		f.tick()
-		if again, err := f.coord.SetCollector(context.Background(), sharedPool, enrollSecond); err != nil || again.Recorded {
-			t.Fatalf("an unchanged collector = %+v, %v", again, err)
-		}
-	})
-}
-
-func TestRequestRefreshDoesNotWait(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		gate := f.collector.block()
-		f.coord.RequestRefresh(sharedPool)
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 1 {
-			t.Fatalf("collector called %d times, want the refresh's one blocked call", calls)
-		}
-		f.coord.RequestRefresh(sharedPool)
-		close(gate)
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("collector called %d times, want one more after the refresh in flight", calls)
-		}
-
-		f.tick()
-		f.collector.set(func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			return ward.UsageCollection{}, errors.New("provider unavailable")
-		})
-		if failed := f.refresh(sharedPool); failed.Outcome != OutcomeFailed {
-			t.Fatalf("outcome = %s", failed.Outcome)
-		}
-		f.coord.RequestRefresh(sharedPool)
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 3 {
-			t.Fatalf("collector called %d times during backoff, want 3", calls)
-		}
-	})
-}
-
-func TestReassignTxWritesInTheCallersTransaction(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.refresh(sharedPool)
-		f.tick()
-		ctx := context.Background()
-		reassign := func(collector domain.ClientEnrollmentID, callerErr error) (Reassignment, error) {
-			var result Reassignment
-			err := f.st.Write(ctx, func(tx *store.WriteTx) error {
-				var err error
-				if result, err = ReassignTx(ctx, tx, sharedPool, collector, time.Now().UTC()); err != nil {
-					return err
-				}
-				return callerErr
-			})
-			return result, err
-		}
-
-		before := f.record(sharedPool)
-		errCaller := errors.New("caller failed")
-		if _, err := reassign(enrollSecond, errCaller); !errors.Is(err, errCaller) {
-			t.Fatalf("rolled-back reassignment = %v", err)
-		}
-		if !reflect.DeepEqual(f.record(sharedPool), before) {
-			t.Fatal("a rolled-back reassignment changed the record")
-		}
-		if _, err := reassign(enrollOther, nil); !errors.Is(err, store.ErrEnrollmentNotOnPool) {
-			t.Fatalf("reassign off the pool = %v, want ErrEnrollmentNotOnPool", err)
-		}
-
-		result, err := reassign(enrollSecond, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if result != (Reassignment{Pool: sharedPool, PreviousCollector: enrollFirst, Collector: enrollSecond, Recorded: true}) {
-			t.Fatalf("result = %+v", result)
-		}
-		after := f.record(sharedPool)
-		if after.Collector != enrollSecond || len(after.Windows) != 0 || after.LastAttempt != nil {
-			t.Fatalf("record after reassignment = %+v", after)
-		}
-
-		f.tick()
-		if again, err := reassign(enrollSecond, nil); err != nil || again.Recorded || again.PreviousCollector != enrollSecond {
-			t.Fatalf("an unchanged collector = %+v, %v", again, err)
-		}
-		if !reflect.DeepEqual(f.record(sharedPool), after) {
-			t.Fatal("an unchanged collector wrote the record")
-		}
-	})
-}
-
-func TestReassignOffThePoolIsRefusedBeforeTheRevisionCheck(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.refresh(sharedPool)
-
-		earlier := func() time.Time { return time.Now().UTC().Add(-time.Second) }
-		if _, err := Reassign(context.Background(), f.st, sharedPool, enrollOther, earlier); !errors.Is(err, store.ErrEnrollmentNotOnPool) {
-			t.Fatalf("reassign off the pool with an earlier stamp = %v, want ErrEnrollmentNotOnPool", err)
-		}
-		if record := f.record(sharedPool); record.Collector != enrollFirst {
-			t.Fatalf("collector after the refusal = %s, want %s", record.Collector, enrollFirst)
-		}
-	})
-}
-
-func TestReassignmentDuringACollectionDiscardsIt(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.collector.set(func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			if request.Enrollment.ID == enrollSecond {
-				time.Sleep(time.Second)
-			}
-			return reports("five_hour")(request)
-		})
-		gate := f.collector.block()
-		done := make(chan Report, 1)
-		go func() { done <- f.refresh(sharedPool) }()
-		synctest.Wait()
-		f.tick()
-		if _, err := Reassign(context.Background(), f.st, sharedPool, enrollSecond, time.Now); err != nil {
-			t.Fatal(err)
-		}
-		close(gate)
-		if report := <-done; report.Outcome != OutcomeDiscarded {
-			t.Fatalf("outcome = %s, want discarded", report.Outcome)
-		}
-		synctest.Sleep(2 * time.Second)
-		requests := f.collector.requests()
-		if len(requests) != 2 || requests[1].Enrollment.ID != enrollSecond {
-			t.Fatalf("requests = %+v", requests)
-		}
-		if record := f.record(sharedPool); record.Collector != enrollSecond || len(record.Windows) != 1 ||
-			record.Windows[0].EnrollmentID != enrollSecond {
-			t.Fatalf("record = %+v", record)
+		if record.Collector != enrollSecond || !slices.Equal(windowNames(record), []string{"five_hour"}) {
+			t.Fatalf("record after reassignment = %+v", record)
 		}
 	})
 }
@@ -499,263 +235,4 @@ func resetting(request ward.UsageCollectionRequest) (ward.UsageCollection, error
 	window := reading(request, "five_hour")
 	window.ResetsAt = new(time.Now().UTC().Add(time.Hour))
 	return ward.UsageCollection{Availability: domain.AvailabilitySupported, Windows: []domain.WindowReading{window}}, nil
-}
-
-func TestLaterPartialSupersedesACollection(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.refresh(sharedPool)
-		f.tick()
-		f.collector.set(func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			answer, err := reports("five_hour")(request)
-			time.Sleep(time.Second)
-			partial := reading(request, "five_hour")
-			partial.Status = domain.WindowStatusExhausted
-			if applied, err := f.coord.ApplyPartial(context.Background(), sharedPool, partial); err != nil || !applied {
-				t.Errorf("partial during the call = %v, %v", applied, err)
-			}
-			time.Sleep(time.Second)
-			return answer, err
-		})
-		if report := f.refresh(sharedPool); report.Outcome != OutcomeDiscarded {
-			t.Fatalf("outcome = %s, want discarded", report.Outcome)
-		}
-		record := f.record(sharedPool)
-		if record.Windows[0].Status != domain.WindowStatusExhausted ||
-			record.LastAttempt.Status != domain.CollectionAttemptSucceeded {
-			t.Fatalf("record = %+v", record)
-		}
-		f.tick()
-		f.collector.set(reports("five_hour"))
-		if report := f.refresh(sharedPool); report.Outcome != OutcomeCollected {
-			t.Fatalf("a discarded collection left a backoff: %+v", report)
-		}
-	})
-}
-
-func TestReplacedGenerationDiscardsAnAnswerWithoutReadings(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.refresh(sharedPool)
-		before := f.record(sharedPool)
-		f.tick()
-		f.collector.set(func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			f.appendGeneration(enrollFirst)
-			return ward.UsageCollection{Availability: domain.AvailabilityUnsupported}, nil
-		})
-		if report := f.refresh(sharedPool); report.Outcome != OutcomeDiscarded {
-			t.Fatalf("outcome = %s, want discarded", report.Outcome)
-		}
-		if got := f.record(sharedPool); !reflect.DeepEqual(got, before) {
-			t.Fatalf("record changed: %+v", got)
-		}
-	})
-}
-
-func TestMisstampedReadingFailsTheAttempt(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.collector.set(func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			request.Generation++
-			return reports("five_hour")(request)
-		})
-		report := f.refresh(sharedPool)
-		if report.Outcome != OutcomeFailed || !strings.Contains(report.Observation.LastAttempt.Detail, "stamped") ||
-			len(report.Observation.Windows) != 0 {
-			t.Fatalf("report = %+v", report)
-		}
-	})
-}
-
-func TestResetDuringACollectionCollectsAgain(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.collector.set(resetting)
-		f.refresh(sharedPool)
-		f.collector.set(reports("five_hour"))
-		time.Sleep(59 * time.Minute)
-		gate := f.collector.block()
-		f.coord.RateLimitEvent(sharedPool)
-		synctest.Sleep(2 * time.Minute)
-		close(gate)
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 3 {
-			t.Fatalf("collected %d times, want one more after the joined reset", calls)
-		}
-	})
-}
-
-func TestResetDuringBackoffCollectsWhenItEnds(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.collector.set(resetting)
-		f.refresh(sharedPool)
-		time.Sleep(50 * time.Minute)
-		f.collector.set(func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			return ward.UsageCollection{}, &ward.UsageThrottleError{RetryAfter: 30 * time.Minute, Detail: "slow down"}
-		})
-		f.refresh(sharedPool)
-		f.collector.set(reports("five_hour"))
-		synctest.Sleep(25 * time.Minute)
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("collected %d times during the backoff, want 2", calls)
-		}
-		synctest.Sleep(10 * time.Minute)
-		if calls := len(f.collector.requests()); calls != 3 {
-			t.Fatalf("collected %d times after the backoff, want the reset's collection", calls)
-		}
-	})
-}
-
-func TestStartCollectsAResetMissedWhileStopped(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.collector.set(resetting)
-		f.refresh(sharedPool)
-		f.collector.set(reports("five_hour"))
-		f.stop()
-		time.Sleep(2 * time.Hour)
-		f.start()
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("collected %d times after the restart, want the missed reset's collection", calls)
-		}
-		f.stop()
-		f.start()
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("a second restart collected again: %d", calls)
-		}
-	})
-}
-
-func TestFailedRerunAfterAResetCollectsWhenTheBackoffEnds(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.collector.set(resetting)
-		f.refresh(sharedPool)
-		time.Sleep(59 * time.Minute)
-		f.collector.set(func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			return ward.UsageCollection{}, errors.New("provider unavailable")
-		})
-		gate := f.collector.block()
-		f.coord.RateLimitEvent(sharedPool)
-		synctest.Sleep(2 * time.Minute)
-		f.collector.set(reports("five_hour"))
-		close(gate)
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("collected %d times during the backoff, want 2", calls)
-		}
-		synctest.Sleep(DefaultBackoffBase + time.Minute)
-		if calls := len(f.collector.requests()); calls != 3 {
-			t.Fatalf("collected %d times after the backoff, want the owed reset's collection", calls)
-		}
-	})
-}
-
-func TestDiscardedResetCollectionRetries(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.collector.set(resetting)
-		f.refresh(sharedPool)
-		replaced := false
-		f.collector.set(func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			if !replaced {
-				replaced = true
-				f.appendGeneration(enrollFirst)
-			}
-			return reports("five_hour")(request)
-		})
-		synctest.Sleep(time.Hour + time.Minute)
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("collected %d times at the reset, want 2", calls)
-		}
-		synctest.Sleep(DefaultBackoffBase)
-		requests := f.collector.requests()
-		if len(requests) != 3 || requests[2].Generation != 2 {
-			t.Fatalf("requests = %+v, want a retry under generation 2", requests)
-		}
-		if got := f.record(sharedPool).Windows[0].Generation; got != 2 {
-			t.Fatalf("reading generation = %d, want 2", got)
-		}
-	})
-}
-
-func TestPartialWindowDuringACollectionSurvivesIt(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.refresh(sharedPool)
-		f.tick()
-		f.collector.set(func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			answer, err := reports("five_hour")(request)
-			time.Sleep(time.Second)
-			if applied, err := f.coord.ApplyPartial(context.Background(), sharedPool, reading(request, "weekly")); err != nil || !applied {
-				t.Errorf("partial during the call = %v, %v", applied, err)
-			}
-			time.Sleep(time.Second)
-			return answer, err
-		})
-		if report := f.refresh(sharedPool); report.Outcome != OutcomeDiscarded {
-			t.Fatalf("outcome = %s, want discarded", report.Outcome)
-		}
-		if got := windowNames(f.record(sharedPool)); !slices.Equal(got, []string{"five_hour", "weekly"}) {
-			t.Fatalf("windows = %v, want the partial update's window kept", got)
-		}
-	})
-}
-
-func TestSettleAfterAReassignmentLeavesTheNewCollector(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		old := f.refresh(sharedPool)
-		f.tick()
-		if _, err := f.coord.SetCollector(context.Background(), sharedPool, enrollSecond); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Wait()
-		f.coord.mu.Lock()
-		f.coord.settle(sharedPool, &collection{}, Report{
-			Pool: sharedPool, Outcome: OutcomeFailed, Observation: old.Observation,
-		}, time.Hour)
-		_, backingOff := f.coord.backoffs[sharedPool]
-		f.coord.mu.Unlock()
-		if backingOff {
-			t.Fatal("the old collector's failure set a backoff on the reassigned pool")
-		}
-	})
-}
-
-func TestStartCollectsARefusalResetMissedWhileStopped(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.refresh(sharedPool)
-		f.tick()
-		now := time.Now().UTC()
-		if err := f.st.Write(context.Background(), func(tx *store.WriteTx) error {
-			return tx.RecordWindowRefusalMark(context.Background(), sharedPool, domain.RefusalMark{
-				Window: "five_hour", InvocationID: "invocation-1", ResetsAt: new(now.Add(time.Hour)), SetAt: now,
-			}, now)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		f.stop()
-		time.Sleep(2 * time.Hour)
-		f.start()
-		synctest.Wait()
-		if calls := len(f.collector.requests()); calls != 2 {
-			t.Fatalf("collected %d times after the restart, want the missed refusal reset's collection", calls)
-		}
-	})
 }

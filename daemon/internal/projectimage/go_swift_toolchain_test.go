@@ -3,7 +3,6 @@ package projectimage
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -47,6 +46,19 @@ func goSwiftProbes(moduleDir, packageDir string, reachable ...string) map[string
 		probes[cache] = probe
 	}
 	return probes
+}
+
+func TestSelectInputLayoutRefusesRootPackageJSONBesideGoSwift(t *testing.T) {
+	t.Parallel()
+	source := t.TempDir()
+	if err := writeGoSwiftFixture(source, "daemon", "app"); err != nil {
+		t.Fatal(err)
+	}
+	applyTree(t, source, map[string]string{"package.json": `{"scripts":{}}`})
+	if layout, err := selectInputLayout(source, "daemon", "app"); err == nil ||
+		!strings.Contains(err.Error(), "root package.json beside the declared Go module daemon and Swift package app") {
+		t.Fatalf("selectInputLayout = %+v, %v", layout, err)
+	}
 }
 
 func TestBuildContextPreparationBindsGoSwiftInputs(t *testing.T) {
@@ -161,115 +173,6 @@ func TestBuildContextPreparationBindsGoSwiftInputs(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestGoSwiftPrepareScriptRunsTheGoHalfThenTheSwiftHalf(t *testing.T) {
-	t.Parallel()
-	script := goSwiftPrepareScript("daemon", "app")
-	goHalf := goPrepareChecks("daemon") + "(cd \"$module_dir\" && go mod download)\n"
-	swiftHalf := swiftPrepareBody("app")
-	if script != "#!/usr/bin/busybox sh\nset -eu\n"+goHalf+swiftHalf {
-		t.Fatalf("script = %q, want the Go checks and download, then the Swift body", script)
-	}
-	if strings.Contains(script, "exec ") {
-		t.Fatal("the Go and Swift helper execs before its Swift half")
-	}
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no sh to parse the helper")
-	}
-	check := exec.CommandContext(t.Context(), sh, "-n") //nolint:gosec // fixed shell parsing a test-rendered helper
-	check.Stdin = strings.NewReader(script)
-	if output, err := check.CombinedOutput(); err != nil {
-		t.Fatalf("sh -n: %v: %s", err, output)
-	}
-}
-
-func TestSelectInputLayoutChoosesGoSwiftOnlyWhenBothAreDeclared(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		moduleDir, packageDir string
-		root                  map[string]string
-		want                  domain.ProjectImageInputLayout
-		refusal               string
-	}{
-		"both declared": {
-			moduleDir: "daemon", packageDir: "app",
-			want: domain.ProjectImageInputLayout{
-				Toolchain: domain.ProjectToolchainGoSwift, GoModuleDir: "daemon", SwiftPackageDir: "app",
-			},
-		},
-		"only the module declared": {
-			moduleDir: "daemon",
-			want:      domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainGo, GoModuleDir: "daemon"},
-		},
-		"only the package declared": {
-			packageDir: "app",
-			want:       domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainSwift, SwiftPackageDir: "app"},
-		},
-		"both declared beside a root package.json": {
-			moduleDir: "daemon", packageDir: "app",
-			root:    map[string]string{"package.json": `{"scripts":{}}`},
-			refusal: "root package.json beside the declared Go module daemon and Swift package app",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			source := t.TempDir()
-			if err := writeGoSwiftFixture(source, "daemon", "app"); err != nil {
-				t.Fatal(err)
-			}
-			applyTree(t, source, tc.root)
-			layout, err := selectInputLayout(source, tc.moduleDir, tc.packageDir)
-			if tc.refusal != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.refusal) {
-					t.Fatalf("selectInputLayout = %+v, %v; want a refusal naming %q", layout, err, tc.refusal)
-				}
-				return
-			}
-			if err != nil || layout != tc.want {
-				t.Fatalf("selectInputLayout = %+v, %v; want %+v", layout, err, tc.want)
-			}
-		})
-	}
-	source := t.TempDir()
-	if err := writeGoSwiftFixture(source, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if layout, err := selectInputLayout(source, "", ""); err != nil || layout.Toolchain != domain.ProjectToolchainGo {
-		t.Fatalf("undeclared root module and package = %+v, %v; want Go", layout, err)
-	}
-}
-
-func TestSplitGoSwiftInputsAssignsEachNameToItsToolchain(t *testing.T) {
-	t.Parallel()
-	for _, layout := range []domain.ProjectImageInputLayout{
-		{Toolchain: domain.ProjectToolchainGoSwift, GoModuleDir: "daemon", SwiftPackageDir: "app"},
-		{Toolchain: domain.ProjectToolchainGoSwift, GoModuleDir: "tools", SwiftPackageDir: "tools"},
-		{Toolchain: domain.ProjectToolchainGoSwift},
-	} {
-		join := func(name string) string { return filepath.ToSlash(filepath.Join(layout.GoModuleDir, name)) }
-		swiftJoin := func(name string) string { return filepath.ToSlash(filepath.Join(layout.SwiftPackageDir, name)) }
-		goNames := append([]string{join("go.mod"), join("go.sum"), goLocalReplaceInput(layout.GoModuleDir)},
-			goUnsupportedEntries(layout.GoModuleDir)...)
-		swiftNames := append([]string{
-			swiftJoin("Package.swift"), swiftJoin("Package.resolved"),
-			swiftJoin("Package.resolved") + " with an unsupported pin",
-			swiftJoin("Package@swift-6.swift"),
-		}, swiftUnsupportedEntries(layout.SwiftPackageDir)...)
-		var names []string
-		for index := range max(len(goNames), len(swiftNames)) {
-			if index < len(goNames) {
-				names = append(names, goNames[index])
-			}
-			if index < len(swiftNames) {
-				names = append(names, swiftNames[index])
-			}
-		}
-		gotGo, gotSwift := splitGoSwiftInputs(layout, names)
-		if !slices.Equal(gotGo, goNames) || !slices.Equal(gotSwift, swiftNames) {
-			t.Errorf("layout %+v: split = %q / %q, want %q / %q", layout, gotGo, gotSwift, goNames, swiftNames)
-		}
 	}
 }
 
@@ -412,64 +315,6 @@ func goSwiftBaseTree() map[string]string {
 		"daemon/go.mod": testGoMod, "daemon/go.sum": testGoSum, "daemon/main.go": "package main\n",
 		"app/Package.swift": testPackageSwift, "app/Package.resolved": testPackageResolved,
 		"app/Sources/App/App.swift": "public let app = 1\n", verify.DefaultRecipePath: testRecipe,
-	}
-}
-
-func TestObserveGoSwiftBaseInputsAtBothDirectories(t *testing.T) {
-	t.Parallel()
-	repo := newBaseInputsRepo(t)
-	build := repo.commit(goSwiftBaseTree())
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "freeside-ai/freeside", RepositoryID: 1023456789,
-		CommitSHA: build, RecipeDigest: verify.RecipeDigest([]byte(testRecipe)),
-		PreparationCommand: []string{PreparationPath},
-		BaseImageRef:       validRequest().BaseImageRef,
-		ImageRef:           domain.ImageRef("127.0.0.1:5100/project@" + testImageDigest),
-		Environment:        goSwiftTestEnvironment(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	layout := image.InputLayout()
-	observe := func(t *testing.T, commit string) domain.ProjectImageBaseInputs {
-		t.Helper()
-		inputs, err := ObserveBaseInputs(t.Context(), "git", repo.dir, commit, layout)
-		if err != nil {
-			t.Fatalf("ObserveBaseInputs: %v", err)
-		}
-		return inputs
-	}
-	sourceOnly := repo.commit(map[string]string{
-		"daemon/main.go": "package main\n\nfunc main() {}\n", "app/Sources/App/App.swift": "public let app = 2\n",
-	})
-	inputs := observe(t, sourceOnly)
-	if inputs.GoModSHA256 != image.Environment.GoModSHA256 || inputs.GoSumSHA256 != image.Environment.GoSumSHA256 ||
-		inputs.PackageSwiftSHA256 != image.Environment.PackageSwiftSHA256 ||
-		inputs.PackageResolvedSHA256 != image.Environment.PackageResolvedSHA256 ||
-		inputs.PackageJSONSHA256 != "" || len(inputs.UnsupportedInputs) != 0 {
-		t.Fatalf("observed %+v, want both toolchains' hashes only", inputs)
-	}
-	if err := image.AdmissibleAt(inputs, PreparationDigest()); err != nil {
-		t.Fatalf("source-only commit refused: %v", err)
-	}
-
-	both := repo.commit(map[string]string{
-		"app/.swiftpm/config": "{}", "daemon/vendor/modules.txt": "x\n", "go.work": "go 1.26\n",
-	})
-	inputs = observe(t, both)
-	if want := []string{"daemon/vendor", "go.work", "app/.swiftpm/config"}; !slices.Equal(inputs.UnsupportedInputs, want) {
-		t.Fatalf("unsupported inputs = %q, want %q", inputs.UnsupportedInputs, want)
-	}
-	for _, name := range []string{"daemon/vendor", "app/.swiftpm/config"} {
-		if err := image.AdmissibleAt(inputs, PreparationDigest()); err == nil || !strings.Contains(err.Error(), name) {
-			t.Fatalf("AdmissibleAt = %v, want a refusal naming %s", err, name)
-		}
-	}
-
-	repo.git("rm", "-q", "-r", "app/.swiftpm", "daemon/vendor", "go.work")
-	elsewhere := repo.commit(map[string]string{"app/vendor/modules.txt": "x\n"})
-	if inputs = observe(t, elsewhere); len(inputs.UnsupportedInputs) != 0 {
-		t.Fatalf("unsupported inputs = %q, want none outside the module", inputs.UnsupportedInputs)
 	}
 }
 

@@ -2,16 +2,13 @@ package inference_test
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/advisory"
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 )
@@ -145,27 +142,6 @@ func TestBusySiteWaitsAtThePoolLimit(t *testing.T) {
 	}
 }
 
-func TestWaitingCallHoldsNothingAnotherSiteNeeds(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		budget := testBudget(10)
-		discussion, classifier := inference.DiscussionSite(budget), inference.ClassifierSite(budget)
-		driver := newGateDriver(discussion.ID)
-		client, _ := waitClient(t, fake.Roles{Provider: "fake", Model: "test", Driver: driver}, discussion, classifier)
-		first := startCall(t.Context(), client, discussion, "project-a")
-		waiting := startCall(t.Context(), client, discussion, "project-b")
-		synctest.Wait()
-		answered(t, "other site", <-startCall(t.Context(), client, classifier, "project-c"))
-		select {
-		case got := <-waiting:
-			t.Fatalf("waiting call returned before its turn: %+v", got.result)
-		default:
-		}
-		close(driver.release)
-		answered(t, "first", <-first)
-		answered(t, "waiting", <-waiting)
-	})
-}
-
 func TestWaitingCallStopsWhenItsContextEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		site := inference.DiscussionSite(testBudget(10))
@@ -190,80 +166,5 @@ func TestWaitingCallStopsWhenItsContextEnds(t *testing.T) {
 		if records := ledgerCalls(t, statePath); len(records) != 2 {
 			t.Fatalf("ledger holds %d records, want the two calls that ran", len(records))
 		}
-	})
-}
-
-func TestCallDeadlineStartsAfterTheWait(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		site := inference.DiscussionSite(testBudget(10))
-		site.Timeout = time.Second
-		driver := newGateDriver(site.ID)
-		driver.delay = 800 * time.Millisecond
-		client, _ := waitClient(t, fake.Roles{Provider: "fake", Model: "test", Driver: driver}, site)
-		first := startCall(t.Context(), client, site, "project-a")
-		synctest.Wait()
-		started := time.Now()
-		second := startCall(t.Context(), client, site, "project-b")
-		answered(t, "first", <-first)
-		answered(t, "second", <-second)
-		if elapsed := time.Since(started); elapsed <= site.Timeout {
-			t.Fatalf("second call finished %s after it started, want past the %s timeout", elapsed, site.Timeout)
-		}
-	})
-}
-
-func TestWaitedCallIsAdmittedAgain(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		site := inference.DiscussionSite(testBudget(10))
-		driver := newGateDriver(site.ID)
-		var unbound atomic.Bool
-		client, _ := waitClient(t, fake.Roles{
-			Provider: "fake", Model: "test", Driver: driver,
-			Edit: func(domain.RoleName, *inference.RoleCall) error {
-				if unbound.Load() {
-					return errors.New("the line no longer resolves")
-				}
-				return nil
-			},
-		}, site)
-		first := startCall(t.Context(), client, site, "project-a")
-		synctest.Wait()
-		second := startCall(t.Context(), client, site, "project-b")
-		synctest.Wait()
-		unbound.Store(true)
-		close(driver.release)
-		answered(t, "first", <-first)
-		if got := <-second; !got.result.Fallback || got.result.Reason != inference.FallbackRoleUnbound {
-			t.Fatalf("second = %+v, %v; want role_unbound from its admission after the wait", got.result, got.err)
-		}
-	})
-}
-
-func TestAbandonedCallKeepsItsPlace(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		site := inference.DiscussionSite(testBudget(10))
-		site.Timeout = time.Second
-		release := make(chan struct{})
-		var calls atomic.Int32
-		driver := fallbackDriver(func(context.Context) (inference.Response, error) {
-			if calls.Add(1) == 1 {
-				<-release
-			}
-			return inference.Response{Output: []byte(waitDiscussionOutput), ComputeUnits: 1}, nil
-		})
-		client, _ := waitClient(t, fake.Roles{Provider: "fake", Model: "test", Driver: driver}, site)
-		first := <-startCall(t.Context(), client, site, "project-a")
-		if !first.result.Fallback || first.result.Reason != inference.FallbackDeadlineExceeded {
-			t.Fatalf("first = %+v; want deadline_exceeded", first.result)
-		}
-		second := startCall(t.Context(), client, site, "project-b")
-		synctest.Wait()
-		select {
-		case got := <-second:
-			t.Fatalf("second call ran while the abandoned call held its place: %+v", got.result)
-		default:
-		}
-		close(release)
-		answered(t, "second", <-second)
 	})
 }

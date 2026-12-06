@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/advisory"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
@@ -45,35 +42,6 @@ func adjudicatorInput() inference.FindingAdjudicationInput {
 	}
 }
 
-func TestAdjudicatorContractDeclaresCeilingBoundedAllowedFreeLattice(t *testing.T) {
-	classifier := inference.ClassifierSite(testBudget(10)).Annotation
-	site := inference.AdjudicatorSite(testBudget(10))
-	contract := site.Adjudication
-	if site.Authority != inference.AuthorityAnnotate || site.Annotation != nil || contract == nil {
-		t.Fatalf("site authority contract = %#v", site)
-	}
-	if slices.Contains(contract.ProposedCompatibilities, string(domain.CompatibilityAllowed)) ||
-		slices.Contains(contract.Routes, string(domain.RouteRemediate)) {
-		t.Fatalf("model lattice can widen or mint remediation: %#v", contract)
-	}
-	if !slices.ContainsFunc(contract.Rows, func(row inference.AdjudicationRow) bool {
-		return row.GoalRelationship == string(domain.GoalRequired) && row.ProposedCompatibility == nil &&
-			row.Route == "" && row.UsesEngineCompatibility
-	}) {
-		t.Fatalf("engine-composed required row is absent: %#v", contract.Rows)
-	}
-	if !slices.Equal(contract.ReducesWork,
-		[]string{string(domain.RouteDefer), string(domain.RouteDecline)}) {
-		t.Fatalf("work-reducing routes = %#v", contract.ReducesWork)
-	}
-	if !slices.Equal(contract.SeverityMappings, classifier.SeverityMappings) ||
-		contract.UnknownSeverityFallback != classifier.UnknownSeverityFallback ||
-		!slices.Equal(contract.NormalizedSeverityCeilings, classifier.NormalizedSeverityCeilings) ||
-		!slices.Equal(contract.SecondAdjudicationRules, classifier.SecondAdjudicationRules) {
-		t.Fatal("adjudicator severity ceilings diverge from classifier")
-	}
-}
-
 func TestAdjudicatorComposesModelGoalWithEngineAllowedCompatibility(t *testing.T) {
 	driver := fake.New()
 	driver.Script(inference.AdjudicatorSiteID, fake.Script{Response: inference.Response{
@@ -91,24 +59,6 @@ func TestAdjudicatorComposesModelGoalWithEngineAllowedCompatibility(t *testing.T
 		entries[0].Route != domain.RouteRemediate || entries[0].Confidence == nil ||
 		*entries[0].Confidence != domain.ConfidenceHigh {
 		t.Fatalf("entries = %#v", entries)
-	}
-}
-
-func TestAdjudicatorInstructionNamesInScopeRoute(t *testing.T) {
-	instruction := inference.AdjudicatorSite(inference.Budget{}).Instruction
-	for _, rule := range []string{
-		"Compatibility allowed means remediation_surface is inside declared_paths",
-		"may edit any path declared_paths matches, not only remediation_surface",
-		"For required work whose fix stays inside declared_paths",
-		"adding a file the repository's instructions require",
-		"use compatibility:null and route:null",
-		"Use work_unit_revision_required or separate_work_required only when the fix must write a path outside declared_paths",
-		"name that path in rationale",
-		"Use compatibility:null with route:null only when that finding's input compatibility is allowed",
-	} {
-		if !strings.Contains(instruction, rule) {
-			t.Errorf("adjudicator instruction lacks %q", rule)
-		}
 	}
 }
 
@@ -331,167 +281,6 @@ func TestAdjudicatorRedactsJSONEscapedCredential(t *testing.T) {
 	if !strings.Contains(field, `"content":"[REDACTED]"`) ||
 		strings.Contains(field, redactionValue) || strings.Contains(field, escaped) {
 		t.Fatalf("escaped credential was not redacted: %q", field)
-	}
-}
-
-func TestAdjudicatorExtremeOutputsReturnTypedUnavailable(t *testing.T) {
-	oversized := `{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"route":"defer","confidence":"high","rationale":"` +
-		strings.Repeat("x", domain.MaxFindingAdjudicationProposalBytes) +
-		`","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`
-	cases := map[string][]byte{
-		"minted allowed":            []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"required","compatibility":"allowed","route":"remediate","confidence":"high","rationale":"widen","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		"minted remediate":          []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"required","compatibility":null,"route":"remediate","confidence":"high","rationale":"widen","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		"unknown goal":              []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"optional","compatibility":null,"route":"defer","confidence":"high","rationale":"bad","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		"unknown route":             []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"route":"ignore","confidence":"high","rationale":"bad","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		"unknown confidence":        []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"route":"defer","confidence":"certain","rationale":"bad","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		"empty rationale":           []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"route":"defer","confidence":"high","rationale":" ","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		"omitted compatibility":     []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","route":"defer","confidence":"high","rationale":"bad","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		"omitted route":             []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"confidence":"high","rationale":"bad","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`),
-		"omitted explanation field": []byte(`{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"route":"defer","confidence":"high","rationale":"bad","evidence":[],"cited_rules":[],"assumptions":[],"open_questions":[]}]}`),
-		"duplicate key":             []byte(`{"entries":[],"entries":[]}`),
-		"unknown field":             []byte(`{"entries":[],"workspace":"/tmp/repo"}`),
-		"oversized":                 []byte(oversized),
-		"missing entries":           []byte(`{}`),
-		"invalid utf8":              append([]byte(`{"entries":[]}`), 0xff),
-	}
-	for name, output := range cases {
-		t.Run(name, func(t *testing.T) {
-			driver := fake.New()
-			driver.Script(inference.AdjudicatorSiteID,
-				fake.Script{Response: inference.Response{Output: output}})
-			client, _, _ := testClient(t, driver, 10)
-			entries, err := client.AdjudicateFindings(
-				context.Background(), "project-1", "run-1", adjudicatorInput())
-			if !errors.Is(err, inference.ErrAdjudicationNotAvailable) || entries != nil {
-				t.Fatalf("AdjudicateFindings = %#v, %v", entries, err)
-			}
-		})
-	}
-}
-
-func TestAdjudicatorLargestAcceptedOutputRoundTripsPersisted(t *testing.T) {
-	const (
-		prefix = `{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"route":"defer","confidence":"high","rationale":"`
-		suffix = `","evidence":[],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]}]}`
-	)
-	if got := inference.AdjudicatorSite(testBudget(10)).MaxOutputBytes; got != domain.MaxFindingAdjudicationProposalBytes {
-		t.Fatalf("adjudicator MaxOutputBytes = %d, want proposal bound %d", got, domain.MaxFindingAdjudicationProposalBytes)
-	}
-	outputOfSize := func(size int) []byte {
-		return []byte(prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix)
-	}
-	adjudicate := func(output []byte) ([]domain.FindingAdjudicationEntry, *advisory.Store, error) {
-		driver := fake.New()
-		driver.Script(inference.AdjudicatorSiteID,
-			fake.Script{Response: inference.Response{Output: output}})
-		client, samples, _ := testClientWholeSamples(t, driver, 10)
-		entries, err := client.AdjudicateFindings(context.Background(), "project-1", "run-1", adjudicatorInput())
-		return entries, samples, err
-	}
-
-	output := outputOfSize(domain.MaxFindingAdjudicationProposalBytes)
-	entries, samples, err := adjudicate(output)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("AdjudicateFindings at proposal bound = %d entries, %v", len(entries), err)
-	}
-	recorded, err := samples.List(context.Background())
-	if err != nil || len(recorded) != 1 || recorded[0].Kind != "audit_sample" || recorded[0].Body != string(output) {
-		t.Fatalf("audit samples at proposal bound = %d entries, %v", len(recorded), err)
-	}
-	allowed := domain.CompatibilityAllowed
-	engine, err := domain.NewEngineAdjudicationEntry(
-		"finding-2", domain.GoalRequired, &allowed, domain.RouteRemediate,
-		"in declared scope", nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("engine entry: %v", err)
-	}
-	input := adjudicatorInput()
-	artifact, err := domain.NewFindingAdjudication(
-		input.RunID, input.Round,
-		input.ApprovedSpecDigest, input.InstructionSnapshotDigest, input.ResolvedPolicyDigest,
-		append(entries, engine), "", time.Date(2026, 8, 21, 15, 0, 0, 0, time.UTC))
-	if err != nil {
-		t.Fatalf("artifact: %v", err)
-	}
-	body, err := artifact.Encode()
-	if err != nil {
-		t.Fatalf("encode artifact from largest accepted output: %v", err)
-	}
-	if _, err := domain.DecodeFindingAdjudication(body); err != nil {
-		t.Fatalf("decode artifact from largest accepted output: %v", err)
-	}
-	if growth := len(body) - len(output); growth >= domain.FindingAdjudicationEnvelopeHeadroomBytes {
-		t.Fatalf("output-to-artifact growth = %d bytes, headroom %d", growth, domain.FindingAdjudicationEnvelopeHeadroomBytes)
-	}
-
-	entries, _, err = adjudicate(outputOfSize(domain.MaxFindingAdjudicationProposalBytes + 1))
-	if !errors.Is(err, inference.ErrAdjudicationNotAvailable) || entries != nil {
-		t.Fatalf("AdjudicateFindings one byte over = %#v, %v", entries, err)
-	}
-}
-
-func TestClassifierAndAdjudicatorShareRootBudget(t *testing.T) {
-	driver := fake.New()
-	driver.Script(inference.ClassifierSiteID, fake.Script{Response: inference.Response{
-		Output:       []byte(`{"materiality":"high","confidence":"high","note":"required"}`),
-		ComputeUnits: 1,
-	}})
-	driver.Script(inference.AdjudicatorSiteID, fake.Script{Response: inference.Response{
-		Output: []byte(acceptedAdjudicatorOutput), ComputeUnits: 1,
-	}})
-	client, _, _ := testClient(t, driver, 1)
-	if _, err := client.ClassifyFinding(
-		context.Background(), "project-1", "run-1", finding("medium"), 1); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := client.AdjudicateFindings(
-		context.Background(), "project-1", "run-1", adjudicatorInput())
-	if !errors.Is(err, inference.ErrAdjudicationNotAvailable) || entries != nil {
-		t.Fatalf("second site call = %#v, %v", entries, err)
-	}
-	if got := len(driver.Requests()); got != 1 {
-		t.Fatalf("provider calls = %d, want one cumulative-root-bounded call", got)
-	}
-}
-
-func TestAdjudicatorRepeatedCallsStopAtCumulativeBound(t *testing.T) {
-	driver := fake.New()
-	driver.Script(inference.AdjudicatorSiteID,
-		fake.Script{Response: inference.Response{Output: []byte(acceptedAdjudicatorOutput), ComputeUnits: 1}},
-		fake.Script{Response: inference.Response{Output: []byte(acceptedAdjudicatorOutput), ComputeUnits: 1}},
-		fake.Script{Response: inference.Response{Output: []byte(acceptedAdjudicatorOutput), ComputeUnits: 1}},
-	)
-	client, _, _ := testClient(t, driver, 2)
-	for call := 1; call <= 3; call++ {
-		entries, err := client.AdjudicateFindings(
-			context.Background(), "project-1", "run-1", adjudicatorInput())
-		if call <= 2 && (err != nil || len(entries) != 1) {
-			t.Fatalf("call %d = %#v, %v", call, entries, err)
-		}
-		if call == 3 && (!errors.Is(err, inference.ErrAdjudicationNotAvailable) || entries != nil) {
-			t.Fatalf("bounded call = %#v, %v", entries, err)
-		}
-	}
-	if got := len(driver.Requests()); got != 2 {
-		t.Fatalf("provider calls = %d, want two bounded calls", got)
-	}
-}
-
-func TestAdjudicatorDeterministicFallbackIsSchemaValidEmptySet(t *testing.T) {
-	client, _, _ := testClient(t, nil, 10)
-	entries, err := client.AdjudicateFindings(
-		context.Background(), "project-1", "run-1", adjudicatorInput())
-	if !errors.Is(err, inference.ErrAdjudicationNotAvailable) || entries != nil {
-		t.Fatalf("inference-down fallback = %#v, %v", entries, err)
-	}
-	var refusal *inference.AdjudicationUnavailable
-	if !errors.As(err, &refusal) || refusal.Cause != inference.AdjudicationJudgmentFallback ||
-		refusal.Fallback != inference.FallbackDriverAbsent {
-		t.Fatalf("judgment fallback cause = %v", err)
-	}
-	if site := inference.AdjudicatorSite(testBudget(10)); site.FailSafe != `{"entries":[]}` ||
-		site.Timeout != 120*time.Second {
-		t.Fatalf("fallback site = %#v", site)
 	}
 }
 

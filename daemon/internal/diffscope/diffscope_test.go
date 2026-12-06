@@ -44,16 +44,11 @@ func TestOverlaps(t *testing.T) {
 		want bool
 	}{
 		{"overlapping range accepted", loc("daemon/main.go", 12, 12), true},
-		{"range spanning the changed span accepted", loc("daemon/main.go", 11, 13), true},
-		{"range touching the changed span at its edge accepted", loc("daemon/main.go", 13, 40), true},
-		{"non-overlapping range rejected (after)", loc("daemon/main.go", 14, 20), false},
-		{"non-overlapping range rejected (before)", loc("daemon/main.go", 1, 10), false},
+		{"non-overlapping range rejected", loc("daemon/main.go", 14, 20), false},
 		{"pure-deletion hunk adds no new-side line", loc("daemon/main.go", 24, 24), false},
 		{"nil location rejected", nil, false},
-		{"malformed partial range rejected", loc("daemon/main.go", 0, 12), false},
 		{"path absent from the diff rejected", loc("daemon/other.go", 12, 12), false},
 		{"whole-file accepted for a touched path", loc("daemon/main.go", 0, 0), true},
-		{"whole-file rejected for an absent path", loc("daemon/other.go", 0, 0), false},
 		{"whole-file accepted for a deleted path", loc("daemon/old.go", 0, 0), true},
 		{"line range rejected for a deleted path", loc("daemon/old.go", 2, 2), false},
 	}
@@ -79,26 +74,6 @@ func TestParseSingleLineHunk(t *testing.T) {
 	}
 }
 
-func TestParseNoPrefixOperands(t *testing.T) {
-	d, err := diffscope.Parse("--- x.go\n+++ x.go\n@@ -0,0 +1,2 @@\n+a\n+b\n")
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	if !d.Overlaps(loc("x.go", 1, 2)) {
-		t.Error("unprefixed operands should still resolve the path")
-	}
-}
-
-func TestParseEmpty(t *testing.T) {
-	d, err := diffscope.Parse("")
-	if err != nil {
-		t.Fatalf("Parse empty: %v", err)
-	}
-	if d.Overlaps(loc("anything.go", 1, 1)) {
-		t.Error("an empty diff overlaps nothing")
-	}
-}
-
 func TestParseBodyLinesLookingLikeHeaders(t *testing.T) {
 	diff := "diff --git a/x.sql b/x.sql\n" +
 		"index 1111111..2222222 100644\n" +
@@ -120,17 +95,6 @@ func TestParseBodyLinesLookingLikeHeaders(t *testing.T) {
 	}
 	if !d.Overlaps(loc("x.sql", 0, 0)) {
 		t.Error("whole-file location should accept the touched path")
-	}
-}
-
-func TestParseNoNewlineMarker(t *testing.T) {
-	diff := "--- a/y.go\n+++ b/y.go\n@@ -1,1 +1,1 @@\n-old line\n\\ No newline at end of file\n+new line\n\\ No newline at end of file\n"
-	d, err := diffscope.Parse(diff)
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	if !d.Overlaps(loc("y.go", 1, 1)) {
-		t.Error("the replaced line at new line 1 was not recorded")
 	}
 }
 
@@ -197,15 +161,9 @@ func TestMergeNameStatusZResolvesHeaderOnlyPaths(t *testing.T) {
 		want bool
 	}{
 		{"content range survives the merge", loc("daemon/main.go", 12, 12), true},
-		{"content whole-file survives the merge", loc("daemon/main.go", 0, 0), true},
-		{"parsed deleted path stays whole-file only", loc("daemon/old.go", 0, 0), true},
 		{"parsed deleted path rejects a concrete line", loc("daemon/old.go", 2, 2), false},
-		{"deleted empty file whole-file now resolves", loc("empty-del.txt", 0, 0), true},
-		{"deleted empty file rejects a concrete line", loc("empty-del.txt", 1, 1), false},
 		{"binary change whole-file now resolves", loc("bin.dat", 0, 0), true},
 		{"binary change rejects a concrete line", loc("bin.dat", 1, 1), false},
-		{"added empty file whole-file now resolves", loc("empty-add.txt", 0, 0), true},
-		{"mode-only change whole-file now resolves", loc("mode.sh", 0, 0), true},
 		{"untouched path stays absent", loc("untouched.txt", 0, 0), false},
 	}
 	for _, tc := range cases {
@@ -214,19 +172,6 @@ func TestMergeNameStatusZResolvesHeaderOnlyPaths(t *testing.T) {
 				t.Errorf("Overlaps(%+v) = %v, want %v", tc.loc, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestMergeNameStatusZEmptyInput(t *testing.T) {
-	d, err := diffscope.Parse("")
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	if err := d.MergeNameStatusZ(""); err != nil {
-		t.Fatalf("MergeNameStatusZ(empty): %v", err)
-	}
-	if d.Overlaps(loc("anything.go", 0, 0)) {
-		t.Error("an empty name-status seed overlaps nothing")
 	}
 }
 

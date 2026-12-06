@@ -3,7 +3,9 @@ package fake_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -167,6 +169,20 @@ func fakeOutcome(t *testing.T, outcome contract.Outcome) fake.Outcome {
 	}
 	t.Fatalf("unknown contract outcome %q", outcome)
 	return ""
+}
+
+func reviewRequest(head string) exec.ReviewRequest {
+	_, instructions, _ := exec.ComposeCodexReviewInstructions(exec.ReviewHostInstructionInput{}, nil)
+	return exec.ReviewRequest{
+		RunID: "run-1", Round: 1, Repo: "owner/repo", RepositoryID: 42,
+		BaseRef: "main", BaseSHA: "base-sha", HeadSHA: head,
+		Workspace: "/candidate", Verification: exec.ReviewVerificationEvidence{
+			Outcome:                domain.VerificationPassed,
+			RecipeDigest:           domain.Digest("sha256:" + strings.Repeat("c", 64)),
+			EvidenceSnapshotDigest: domain.Digest("sha256:" + strings.Repeat("d", 64)),
+		}, Instructions: instructions, RequestedAt: time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC),
+		Admission: fake.ReviewAdmission(domain.RoleReviewer, "run-1", "review-run-1-1"),
+	}
 }
 
 func TestStageDriverContract(t *testing.T) {

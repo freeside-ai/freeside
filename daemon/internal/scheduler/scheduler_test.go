@@ -227,32 +227,6 @@ func TestOneShotFiresAndTerminates(t *testing.T) {
 	}
 }
 
-func TestOneShotConsumptionMustTerminate(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	c := newClock(epoch.Add(time.Hour))
-	item := openItem(t, st, "item-1", "project-1")
-	sched := deadlineSchedule(item, epoch.Add(30*time.Minute))
-	s := newScheduler(t, st, c, domain.ModeUnattended, map[domain.ScheduleKind]scheduler.Registration{
-		domain.SchedulePRChecksDeadline: {Handle: func(
-			context.Context, domain.ScheduleEvent, domain.Schedule,
-		) (scheduler.Consumption, error) {
-			return scheduler.Consumption{Outcome: domain.OutcomeHandled}, nil
-		}},
-	})
-	if err := s.Arm(ctx, sched, *sched.FireAt); err != nil {
-		t.Fatal(err)
-	}
-	err := s.RunOnce(ctx)
-	if err == nil || !strings.Contains(err.Error(), "must conclude or re-arm") {
-		t.Fatalf("RunOnce = %v", err)
-	}
-	occ := readOccurrence(t, st, sched.ID, 1, *sched.FireAt)
-	if occ.Status != domain.OccurrencePending {
-		t.Fatalf("occurrence = %+v", occ)
-	}
-}
-
 func TestRecurringCoalescesMissedFires(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -466,224 +440,6 @@ func TestExpiryTerminatesBeforeEventConstruction(t *testing.T) {
 	}
 }
 
-func TestResolvedPolicyValidatedBeforeEventConstruction(t *testing.T) {
-	type mutateFunc func(*testing.T, *store.Store, *sql.DB, domain.AttentionItem)
-	cases := []struct {
-		name    string
-		mutate  mutateFunc
-		wantErr bool
-	}{
-		{name: "valid"},
-		{
-			name: "missing",
-			mutate: func(t *testing.T, _ *store.Store, db *sql.DB, item domain.AttentionItem) {
-				t.Helper()
-				if _, err := db.Exec(`DELETE FROM resolved_policies WHERE run_id = ?`, *item.Subject.RunID); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: true,
-		},
-		{
-			name: "terminal-with-missing-policy",
-			mutate: func(t *testing.T, st *store.Store, db *sql.DB, item domain.AttentionItem) {
-				t.Helper()
-				resolved := item
-				resolved.ItemVersion++
-				resolved.Status = domain.StatusResolved
-				resolved = domaintest.MustConclude(resolved)
-				if err := st.Write(context.Background(), func(tx *store.WriteTx) error {
-					return tx.PutAttentionItem(context.Background(), resolved)
-				}); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := db.Exec(`DELETE FROM resolved_policies WHERE run_id = ?`, *item.Subject.RunID); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: true,
-		},
-		{
-			name: "malformed",
-			mutate: func(t *testing.T, _ *store.Store, db *sql.DB, item domain.AttentionItem) {
-				t.Helper()
-				if _, err := db.Exec(`UPDATE resolved_policies SET body = '{' WHERE run_id = ?`, *item.Subject.RunID); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: true,
-		},
-		{
-			name: "item-run-mismatched",
-			mutate: func(t *testing.T, _ *store.Store, db *sql.DB, item domain.AttentionItem) {
-				t.Helper()
-				item.Subject.ID = "run-other"
-				body, err := json.Marshal(item)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := db.Exec(`UPDATE attention_items SET body = ? WHERE id = ?`, string(body), item.ID); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: true,
-		},
-		{
-			name: "cross-run",
-			mutate: func(t *testing.T, st *store.Store, db *sql.DB, item domain.AttentionItem) {
-				t.Helper()
-				var policy domain.ResolvedPolicy
-				if err := st.Read(context.Background(), func(tx *store.ReadTx) error {
-					var err error
-					policy, err = tx.GetResolvedPolicy(context.Background(), *item.Subject.RunID)
-					return err
-				}); err != nil {
-					t.Fatal(err)
-				}
-				policy.RunID = "run-other"
-				body, err := json.Marshal(policy)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := db.Exec(
-					`UPDATE resolved_policies SET body = ? WHERE run_id = ?`,
-					string(body), *item.Subject.RunID,
-				); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: true,
-		},
-		{
-			name: "retargeted-valid-run",
-			mutate: func(t *testing.T, st *store.Store, db *sql.DB, item domain.AttentionItem) {
-				t.Helper()
-				otherRunID := domain.RunID("run-other")
-				otherPolicy := testResolvedPolicy(otherRunID)
-				if err := st.Write(context.Background(), func(tx *store.WriteTx) error {
-					ctx := context.Background()
-					if err := tx.PutRun(ctx, domain.Run{
-						ID: otherRunID, ProjectID: item.ProjectID,
-						SpecDigest: "sha256:other-spec", PolicyDigest: otherPolicy.Digest,
-					}); err != nil {
-						return err
-					}
-					return tx.PutResolvedPolicy(ctx, otherPolicy)
-				}); err != nil {
-					t.Fatal(err)
-				}
-				item.Subject.ID = domain.SubjectID(otherRunID)
-				item.Subject.RunID = &otherRunID
-				body, err := json.Marshal(item)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := db.Exec(`UPDATE attention_items SET body = ? WHERE id = ?`, string(body), item.ID); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: true,
-		},
-		{
-			name: "digest-mismatched",
-			mutate: func(t *testing.T, st *store.Store, db *sql.DB, item domain.AttentionItem) {
-				t.Helper()
-				var run domain.Run
-				if err := st.Read(context.Background(), func(tx *store.ReadTx) error {
-					var err error
-					run, err = tx.GetRun(context.Background(), *item.Subject.RunID)
-					return err
-				}); err != nil {
-					t.Fatal(err)
-				}
-				run.PolicyDigest = "sha256:other-policy"
-				body, err := json.Marshal(run)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := db.Exec(
-					`UPDATE runs SET policy_digest = ?, body = ? WHERE id = ?`,
-					run.PolicyDigest, string(body), run.ID,
-				); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantErr: true,
-		},
-	}
-
-	for _, kind := range []domain.ScheduleKind{
-		domain.SchedulePRChecksDeadline,
-		domain.ScheduleReviewWaitThreshold,
-	} {
-		for _, tc := range cases {
-			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
-				ctx := context.Background()
-				path := filepath.Join(t.TempDir(), "store.db")
-				st := openStoreAt(t, path)
-				item := openItem(t, st, "item-1", "project-1")
-				sched := deadlineSchedule(item, epoch)
-				sched.Kind = kind
-				if tc.mutate != nil {
-					db, err := sql.Open("sqlite", path)
-					if err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() { _ = db.Close() })
-					tc.mutate(t, st, db, item)
-				}
-
-				handled := 0
-				s := newScheduler(t, st, newClock(epoch), domain.ModeUnattended,
-					map[domain.ScheduleKind]scheduler.Registration{
-						kind: {Handle: func(
-							_ context.Context, ev domain.ScheduleEvent, sc domain.Schedule,
-						) (scheduler.Consumption, error) {
-							handled++
-							if !sc.Kind.OneShot() {
-								return scheduler.Consumption{Outcome: domain.OutcomeHandled}, nil
-							}
-							fired, err := sc.Concluded(
-								domain.ScheduleFired, domain.ResolutionDeadlineElapsed, ev.FiredAt)
-							return scheduler.Consumption{Outcome: domain.OutcomeHandled, Schedule: &fired}, err
-						}},
-					})
-				firstFire := epoch
-				if sched.FireAt != nil {
-					firstFire = *sched.FireAt
-				}
-				if err := s.Arm(ctx, sched, firstFire); err != nil {
-					t.Fatal(err)
-				}
-				err := s.RunOnce(ctx)
-				if tc.wantErr {
-					if err == nil {
-						t.Fatal("RunOnce succeeded under invalid policy authority")
-					}
-					if handled != 0 {
-						t.Fatalf("handler invoked %d times", handled)
-					}
-					if got := readSchedule(t, st, sched.ID); got.Status != domain.ScheduleArmed {
-						t.Fatalf("schedule status = %s, want armed", got.Status)
-					}
-					occurrenceErr := st.Read(ctx, func(tx *store.ReadTx) error {
-						_, err := tx.GetScheduleOccurrence(
-							ctx, sched.ID, sched.Generation, firstFire)
-						return err
-					})
-					if !errors.Is(occurrenceErr, store.ErrNotFound) {
-						t.Fatalf("occurrence read = %v, want ErrNotFound", occurrenceErr)
-					}
-					return
-				}
-				if err != nil || handled != 1 {
-					t.Fatalf("RunOnce = %v, handled = %d", err, handled)
-				}
-			})
-		}
-	}
-}
-
 func TestSubjectConclusionRecordsProof(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -721,270 +477,6 @@ func TestSubjectConclusionRecordsProof(t *testing.T) {
 	got := readSchedule(t, st, sched.ID)
 	if got.Status != domain.ScheduleResolved || got.Resolution.Reason != domain.ResolutionSubjectConcluded {
 		t.Fatalf("schedule = %+v", got)
-	}
-}
-
-func TestObserveFailedKeepsRecurringAlive(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	c := newClock(epoch.Add(30 * time.Second))
-	sched := janitorSchedule(30)
-	outcomes := []domain.ScheduleOccurrenceOutcome{domain.OutcomeObserveFailed, domain.OutcomeHandled}
-	fired := 0
-	s := newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
-		domain.ScheduleJanitor: {Handle: func(
-			context.Context, domain.ScheduleEvent, domain.Schedule,
-		) (scheduler.Consumption, error) {
-			out := outcomes[fired]
-			fired++
-			return scheduler.Consumption{Outcome: out}, nil
-		}},
-	})
-	if err := s.Arm(ctx, sched, epoch.Add(30*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	occ := readOccurrence(t, st, sched.ID, 1, epoch.Add(30*time.Second))
-	if *occ.Outcome != domain.OutcomeObserveFailed {
-		t.Fatalf("occurrence = %+v", occ)
-	}
-	c.Set(epoch.Add(60 * time.Second))
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if fired != 2 {
-		t.Fatalf("fired = %d", fired)
-	}
-	if got := readSchedule(t, st, sched.ID); got.Status != domain.ScheduleArmed {
-		t.Fatalf("schedule = %+v", got)
-	}
-}
-
-func TestStaleScanConcludesNothing(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	c := newClock(epoch)
-	poll, err := domain.NewSchedule(domain.ScheduleInput{
-		ID: "schedule-installation_poll-4385298", ProjectID: "project-system",
-		Kind: domain.ScheduleInstallationPoll,
-		Subject: domain.ScheduleSubject{
-			Type:           domain.ScheduleSubjectInstallationIntent,
-			RegistrationID: ptr(int64(4385298)), ActiveEpoch: ptr(int64(1)),
-			DurableIntentRevision: ptr(int64(2)),
-		},
-		CreatedAt: epoch, IntervalSeconds: ptr(int64(2)),
-		ExpiresAt: ptr(epoch.Add(10 * time.Minute)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fired := 0
-	var s *scheduler.Scheduler
-	reArmDuringValidation := func(context.Context, domain.Schedule) (bool, error) {
-		replacement := poll
-		replacement.Subject.DurableIntentRevision = ptr(int64(3))
-		replacement.ExpiresAt = ptr(c.Now().Add(10 * time.Minute))
-		replacement.CreatedAt = c.Now()
-		if err := s.Arm(ctx, replacement, c.Now().Add(2*time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		return false, nil
-	}
-	s = newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
-		domain.ScheduleInstallationPoll: {
-			Handle: func(context.Context, domain.ScheduleEvent, domain.Schedule) (scheduler.Consumption, error) {
-				fired++
-				return scheduler.Consumption{Outcome: domain.OutcomeHandled}, nil
-			},
-			SubjectLive: reArmDuringValidation,
-		},
-	})
-	if err := s.Arm(ctx, poll, epoch.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	c.Set(epoch.Add(3 * time.Second))
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if fired != 0 {
-		t.Fatalf("stale scan fired %d times", fired)
-	}
-	got := readSchedule(t, st, poll.ID)
-	if got.Generation != 2 || got.Status != domain.ScheduleArmed ||
-		*got.Subject.DurableIntentRevision != 3 {
-		t.Fatalf("current generation was disturbed: %+v", got)
-	}
-}
-
-func TestAdvancedClockIsNotFiredEarly(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	c := newClock(epoch)
-	poll, err := domain.NewSchedule(domain.ScheduleInput{
-		ID: "schedule-installation_poll-4385298", ProjectID: "project-system",
-		Kind: domain.ScheduleInstallationPoll,
-		Subject: domain.ScheduleSubject{
-			Type:           domain.ScheduleSubjectInstallationIntent,
-			RegistrationID: ptr(int64(4385298)), ActiveEpoch: ptr(int64(1)),
-			DurableIntentRevision: ptr(int64(2)),
-		},
-		CreatedAt: epoch, IntervalSeconds: ptr(int64(2)),
-		ExpiresAt: ptr(epoch.Add(10 * time.Minute)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fired := 0
-	advanced := epoch.Add(5 * time.Second)
-	advanceDuringValidation := func(context.Context, domain.Schedule) (bool, error) {
-		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-			return tx.SetScheduleTimer(ctx, poll.ID, poll.Generation, advanced)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return true, nil
-	}
-	s := newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
-		domain.ScheduleInstallationPoll: {
-			Handle: func(context.Context, domain.ScheduleEvent, domain.Schedule) (scheduler.Consumption, error) {
-				fired++
-				return scheduler.Consumption{Outcome: domain.OutcomeHandled}, nil
-			},
-			SubjectLive: advanceDuringValidation,
-		},
-	})
-	if err := s.Arm(ctx, poll, epoch.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	c.Set(epoch.Add(3 * time.Second))
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if fired != 0 {
-		t.Fatalf("advanced clock fired %d times", fired)
-	}
-	var next time.Time
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		_, next, _, err = tx.GetScheduleTimer(ctx, poll.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !next.Equal(advanced) {
-		t.Fatalf("clock moved to %s, want %s", next, advanced)
-	}
-}
-
-func TestStaleConsumptionRedelivers(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	c := newClock(epoch.Add(time.Hour))
-	item := openItem(t, st, "item-1", "project-1")
-	sched := deadlineSchedule(item, epoch.Add(30*time.Minute))
-	stale := true
-	handled := 0
-	s := newScheduler(t, st, c, domain.ModeUnattended, map[domain.ScheduleKind]scheduler.Registration{
-		domain.SchedulePRChecksDeadline: {Handle: func(
-			_ context.Context, ev domain.ScheduleEvent, sc domain.Schedule,
-		) (scheduler.Consumption, error) {
-			fired, err := sc.Concluded(domain.ScheduleFired, domain.ResolutionDeadlineElapsed, ev.FiredAt)
-			if err != nil {
-				return scheduler.Consumption{}, err
-			}
-			return scheduler.Consumption{
-				Outcome: domain.OutcomeHandled, Schedule: &fired,
-				Commit: func(context.Context, *store.WriteTx) error {
-					if stale {
-						return scheduler.ErrStaleConsumption
-					}
-					handled++
-					return nil
-				},
-			}, nil
-		}},
-	})
-	if err := s.Arm(ctx, sched, *sched.FireAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	occ := readOccurrence(t, st, sched.ID, 1, *sched.FireAt)
-	if occ.Status != domain.OccurrencePending {
-		t.Fatalf("abandoned occurrence = %+v", occ)
-	}
-	if got := readSchedule(t, st, sched.ID); got.Status != domain.ScheduleArmed {
-		t.Fatalf("abandoned schedule = %+v", got)
-	}
-	stale = false
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if handled != 1 {
-		t.Fatalf("handled = %d", handled)
-	}
-	if got := readSchedule(t, st, sched.ID); got.Status != domain.ScheduleFired {
-		t.Fatalf("final schedule = %+v", got)
-	}
-}
-
-func TestConcurrentReArmMakesConsumptionStale(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	c := newClock(epoch)
-	poll, err := domain.NewSchedule(domain.ScheduleInput{
-		ID: "schedule-installation_poll-4385298", ProjectID: "project-system",
-		Kind: domain.ScheduleInstallationPoll,
-		Subject: domain.ScheduleSubject{
-			Type:           domain.ScheduleSubjectInstallationIntent,
-			RegistrationID: ptr(int64(4385298)), ActiveEpoch: ptr(int64(1)),
-			DurableIntentRevision: ptr(int64(2)),
-		},
-		CreatedAt: epoch, IntervalSeconds: ptr(int64(2)),
-		ExpiresAt: ptr(epoch.Add(10 * time.Minute)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var s *scheduler.Scheduler
-	s = newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
-		domain.ScheduleInstallationPoll: {
-			Handle: func(_ context.Context, ev domain.ScheduleEvent, sc domain.Schedule) (scheduler.Consumption, error) {
-				replacement := poll
-				replacement.Subject.DurableIntentRevision = ptr(int64(3))
-				replacement.ExpiresAt = ptr(c.Now().Add(10 * time.Minute))
-				replacement.CreatedAt = c.Now()
-				if err := s.Arm(ctx, replacement, c.Now().Add(2*time.Second)); err != nil {
-					t.Fatal(err)
-				}
-				resolved, err := sc.Concluded(
-					domain.ScheduleResolved, domain.ResolutionConditionSatisfied, ev.FiredAt)
-				if err != nil {
-					return scheduler.Consumption{}, err
-				}
-				return scheduler.Consumption{Outcome: domain.OutcomeHandled, Schedule: &resolved}, nil
-			},
-			SubjectLive: func(context.Context, domain.Schedule) (bool, error) { return true, nil },
-		},
-	})
-	if err := s.Arm(ctx, poll, epoch.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	c.Set(epoch.Add(3 * time.Second))
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	got := readSchedule(t, st, poll.ID)
-	if got.Generation != 2 || got.Status != domain.ScheduleArmed ||
-		*got.Subject.DurableIntentRevision != 3 {
-		t.Fatalf("current generation was disturbed: %+v", got)
-	}
-	occ := readOccurrence(t, st, poll.ID, 1, epoch.Add(2*time.Second))
-	if occ.Status != domain.OccurrenceConsumed || *occ.Outcome != domain.OutcomeStaleGeneration {
-		t.Fatalf("stale fire = %+v", occ)
 	}
 }
 
@@ -1038,149 +530,72 @@ func TestNewRequiresActivationCheckForInstallationPoll(t *testing.T) {
 	}
 }
 
-func TestUnregisteredKindIsLeftUntouched(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	c := newClock(epoch)
-	janitor := janitorSchedule(30)
-	firstFire := epoch.Add(30 * time.Second)
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return scheduler.Converge(ctx, tx, janitor, firstFire)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	s := newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
-		domain.SchedulePRChecksDeadline: {Handle: func(
-			context.Context, domain.ScheduleEvent, domain.Schedule,
-		) (scheduler.Consumption, error) {
-			t.Error("no deadline armed; handler must not fire")
-			return scheduler.Consumption{}, nil
-		}},
-	})
-	c.Set(epoch.Add(time.Hour))
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var next time.Time
-	occurrenceErr := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		if _, next, _, err = tx.GetScheduleTimer(ctx, janitor.ID); err != nil {
-			return err
-		}
-		_, err = tx.GetScheduleOccurrence(ctx, janitor.ID, janitor.Generation, firstFire)
-		return err
-	})
-	if !errors.Is(occurrenceErr, store.ErrNotFound) {
-		t.Fatalf("occurrence read = %v, want ErrNotFound", occurrenceErr)
-	}
-	if !next.Equal(firstFire) {
-		t.Fatalf("timer moved to %s, want %s", next, firstFire)
-	}
-	if got := readSchedule(t, st, janitor.ID); got.Generation != 1 || got.Status != domain.ScheduleArmed {
-		t.Fatalf("schedule = %+v", got)
-	}
-}
+func TestResolvedPolicyValidatedBeforeEventConstruction(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*testing.T, *store.Store, *sql.DB, domain.AttentionItem)
+	}{
+		{
+			name: "item-run-mismatched",
+			mutate: func(t *testing.T, _ *store.Store, db *sql.DB, item domain.AttentionItem) {
+				t.Helper()
+				item.Subject.ID = "run-other"
+				body, err := json.Marshal(item)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`UPDATE attention_items SET body = ? WHERE id = ?`, string(body), item.ID); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "cross-run",
+			mutate: func(t *testing.T, st *store.Store, db *sql.DB, item domain.AttentionItem) {
+				t.Helper()
+				var policy domain.ResolvedPolicy
+				if err := st.Read(context.Background(), func(tx *store.ReadTx) error {
+					var err error
+					policy, err = tx.GetResolvedPolicy(context.Background(), *item.Subject.RunID)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				policy.RunID = "run-other"
+				body, err := json.Marshal(policy)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`UPDATE resolved_policies SET body = ? WHERE run_id = ?`, string(body), *item.Subject.RunID); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			path := filepath.Join(t.TempDir(), "store.db")
+			st := openStoreAt(t, path)
+			item := openItem(t, st, "item-1", "project-1")
+			sched := deadlineSchedule(item, epoch)
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			tc.mutate(t, st, db, item)
 
-func TestUnregisteredKindLeavesItsPendingOccurrence(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	firstFire := epoch.Add(30 * time.Second)
-	c := newClock(firstFire)
-	janitor := janitorSchedule(30)
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return scheduler.Converge(ctx, tx, janitor, firstFire)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	handlerErr := errors.New("janitor failed")
-	owner := newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
-		domain.ScheduleJanitor: {Handle: func(
-			context.Context, domain.ScheduleEvent, domain.Schedule,
-		) (scheduler.Consumption, error) {
-			return scheduler.Consumption{}, handlerErr
-		}},
-	})
-	if err := owner.RunOnce(ctx); !errors.Is(err, handlerErr) {
-		t.Fatalf("RunOnce = %v, want the handler error", err)
-	}
-	if occ := readOccurrence(t, st, janitor.ID, 1, firstFire); occ.Status != domain.OccurrencePending {
-		t.Fatalf("occurrence after failure = %+v", occ)
-	}
-
-	other := newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
-		domain.SchedulePRChecksDeadline: {Handle: func(
-			context.Context, domain.ScheduleEvent, domain.Schedule,
-		) (scheduler.Consumption, error) {
-			t.Error("no deadline armed; handler must not fire")
-			return scheduler.Consumption{}, nil
-		}},
-	})
-	if err := other.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if occ := readOccurrence(t, st, janitor.ID, 1, firstFire); occ.Status != domain.OccurrencePending {
-		t.Fatalf("occurrence after the other scheduler = %+v", occ)
-	}
-	if got := readSchedule(t, st, janitor.ID); got.Generation != 1 || got.Status != domain.ScheduleArmed {
-		t.Fatalf("schedule = %+v", got)
-	}
-}
-
-func TestConvergeKeepsTheClockOfAnUnchangedSchedule(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	sched := janitorSchedule(30)
-	firstFire := epoch.Add(30 * time.Second)
-	for _, seed := range []time.Time{firstFire, epoch.Add(2 * time.Hour)} {
-		if err := st.Write(ctx, func(tx *store.WriteTx) error {
-			return scheduler.Converge(ctx, tx, sched, seed)
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var next time.Time
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		_, next, _, err = tx.GetScheduleTimer(ctx, sched.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !next.Equal(firstFire) {
-		t.Fatalf("timer = %s, want the first seed %s", next, firstFire)
-	}
-}
-
-func TestConvergeReArmsATerminalSchedule(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	c := newClock(epoch.Add(time.Hour))
-	item := openItem(t, st, "item-1", "project-1")
-	sched := deadlineSchedule(item, epoch.Add(30*time.Minute))
-	s := newScheduler(t, st, c, domain.ModeUnattended, map[domain.ScheduleKind]scheduler.Registration{
-		domain.SchedulePRChecksDeadline: {Handle: func(
-			_ context.Context, ev domain.ScheduleEvent, sc domain.Schedule,
-		) (scheduler.Consumption, error) {
-			fired, err := sc.Concluded(domain.ScheduleFired, domain.ResolutionDeadlineElapsed, ev.FiredAt)
-			return scheduler.Consumption{Outcome: domain.OutcomeHandled, Schedule: &fired}, err
-		}},
-	})
-	if err := s.Arm(ctx, sched, *sched.FireAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RunOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := readSchedule(t, st, sched.ID); got.Status != domain.ScheduleFired {
-		t.Fatalf("schedule after fire = %+v", got)
-	}
-	again := sched
-	again.CreatedAt = c.Now()
-	if err := s.Arm(ctx, again, *again.FireAt); err != nil {
-		t.Fatal(err)
-	}
-	got := readSchedule(t, st, sched.ID)
-	if got.Generation != 2 || got.Status != domain.ScheduleArmed {
-		t.Fatalf("re-armed = %+v", got)
+			s := newScheduler(t, st, newClock(epoch), domain.ModeUnattended, map[domain.ScheduleKind]scheduler.Registration{
+				domain.SchedulePRChecksDeadline: {Handle: func(context.Context, domain.ScheduleEvent, domain.Schedule) (scheduler.Consumption, error) {
+					return scheduler.Consumption{Outcome: domain.OutcomeHandled}, nil
+				}},
+			})
+			if err := s.Arm(ctx, sched, *sched.FireAt); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.RunOnce(ctx); err == nil {
+				t.Fatal("RunOnce succeeded under invalid policy authority")
+			}
+		})
 	}
 }

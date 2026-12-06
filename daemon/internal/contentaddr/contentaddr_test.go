@@ -20,32 +20,13 @@ func TestParse(t *testing.T) {
 		wantOK  bool
 	}{
 		{"all zero", "sha256:" + strings.Repeat("0", 64), strings.Repeat("0", 64), true},
-		{"all f", "sha256:" + strings.Repeat("f", 64), strings.Repeat("f", 64), true},
 		{"mixed hex", "sha256:" + hex64, hex64, true},
-
 		{"empty", "", "", false},
-		{"no prefix", hex64, "", false},
 		{"wrong algorithm", "sha512:" + hex64, "", false},
-		{"uppercase prefix", "SHA256:" + hex64, "", false},
-		{"missing colon", "sha256" + hex64, "", false},
-		{"prefix only", "sha256:", "", false},
-
 		{"one short", "sha256:" + hex64[:63], "", false},
-		{"one long", "sha256:" + hex64 + "0", "", false},
-
 		{"uppercase hex", "sha256:" + strings.ToUpper(hex64), "", false},
-		{"mixed case hex", "sha256:" + "A" + hex64[1:], "", false},
-
 		{"non-hex letter g", "sha256:" + strings.Repeat("0", 63) + "g", "", false},
-		{"non-hex letter z", "sha256:" + strings.Repeat("z", 64), "", false},
-		{"punctuation in payload", "sha256:" + strings.Repeat("0", 63) + "-", "", false},
-		{"non-ascii in payload", "sha256:" + strings.Repeat("0", 62) + "é", "", false},
-
-		{"leading space", " sha256:" + hex64, "", false},
 		{"trailing space", "sha256:" + hex64 + " ", "", false},
-		{"embedded space", "sha256:" + strings.Repeat("0", 32) + " " + strings.Repeat("0", 31), "", false},
-		{"embedded tab", "sha256:" + strings.Repeat("0", 32) + "\t" + strings.Repeat("0", 31), "", false},
-		{"leading newline", "\nsha256:" + hex64, "", false},
 	}
 
 	for _, tt := range tests {

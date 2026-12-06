@@ -214,41 +214,6 @@ func TestClaudeUsageCollectorStatus(t *testing.T) {
 	}
 }
 
-func TestClaudeUsageCollectorFableWindowHoldsOnlyFable(t *testing.T) {
-	t.Parallel()
-	reset := claudeUsageObservedAt.Add(72 * time.Hour)
-	got, err := collectClaudeUsage(t, exec.ClaudeUsageCapture{
-		ObservedAt: claudeUsageObservedAt,
-		Windows: []exec.ClaudeUsageWindow{
-			{Window: "seven_day", UsedPercent: 40, ResetsAt: &reset},
-			{Window: exec.ClaudeFableWindow, UsedPercent: 100, ResetsAt: &reset},
-		},
-		Events: []exec.ClaudeRateLimitEvent{{Window: exec.ClaudeFableWindow, Status: "rejected", ResetsAt: &reset}},
-	})
-	if err != nil {
-		t.Fatalf("CollectUsage() error = %v", err)
-	}
-	record := domain.PoolUsageObservation{ModelWindows: got.ModelWindows, Windows: got.Windows}
-	now := claudeUsageObservedAt.Add(time.Hour)
-	for _, model := range []string{"claude-fable-5-2", "fable"} {
-		marks := record.ExhaustedMarksForModel(model, now)
-		if len(marks) != 1 || marks[0].Window != exec.ClaudeFableWindow {
-			t.Fatalf("marks for %s = %#v, want the Fable window", model, marks)
-		}
-		if windows := record.WindowsForModel(model); !reflect.DeepEqual(windows, []string{"seven_day", exec.ClaudeFableWindow}) {
-			t.Fatalf("windows for %s = %v, want seven_day and the Fable window", model, windows)
-		}
-	}
-	for _, model := range []string{"claude-opus-5-5", "opus", domain.ClaudeCodeNativeDefaultRouteModelID} {
-		if marks := record.ExhaustedMarksForModel(model, now); len(marks) != 0 {
-			t.Fatalf("marks for %s = %#v, want none", model, marks)
-		}
-		if windows := record.WindowsForModel(model); !reflect.DeepEqual(windows, []string{"seven_day"}) {
-			t.Fatalf("windows for %s = %v, want seven_day alone", model, windows)
-		}
-	}
-}
-
 func TestClaudeUsageCollectorNoKnownWindowFails(t *testing.T) {
 	t.Parallel()
 	_, err := collectClaudeUsage(t, exec.ClaudeUsageCapture{

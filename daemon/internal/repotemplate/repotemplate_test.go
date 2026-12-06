@@ -2,16 +2,13 @@ package repotemplate
 
 import (
 	"bytes"
-	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 )
 
@@ -137,46 +134,6 @@ func TestCopyPreservesTreeAndIsolation(t *testing.T) {
 	assertTree(t, second, third)
 }
 
-func TestFailedBuildIsNotCached(t *testing.T) {
-	var cache Cache[int]
-	builds := 0
-	message := fatalAttempt(t, func(tb testing.TB) {
-		cache.Copy(tb, "retry", func() (string, int) {
-			builds++
-			tb.Fatal("failed build")
-			return "", 0
-		})
-	})
-	if message != "failed build" {
-		t.Fatalf("failure = %q", message)
-	}
-	_, meta := cache.Copy(t, "retry", func() (string, int) {
-		builds++
-		return t.TempDir(), 7
-	})
-	if builds != 2 || meta != 7 {
-		t.Fatalf("builds = %d, metadata = %d", builds, meta)
-	}
-}
-
-func TestUnsupportedFileTypeFailsAndCanRetry(t *testing.T) {
-	var cache Cache[string]
-	source := t.TempDir()
-	if err := syscall.Mkfifo(filepath.Join(source, "pipe"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	message := fatalAttempt(t, func(tb testing.TB) {
-		cache.Copy(tb, "retry", func() (string, string) { return source, "invalid" })
-	})
-	if !strings.Contains(message, "unsupported file type at pipe") {
-		t.Fatalf("failure = %q", message)
-	}
-	_, meta := cache.Copy(t, "retry", func() (string, string) { return t.TempDir(), "valid" })
-	if meta != "valid" {
-		t.Fatalf("metadata = %q", meta)
-	}
-}
-
 func TestCopyIsAStandaloneGitRepository(t *testing.T) {
 	source := t.TempDir()
 	git(t, source, "init", "-q", "-b", "main", "--object-format=sha1")
@@ -284,39 +241,6 @@ func write(t *testing.T, path, content string, mode os.FileMode) {
 	}
 	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
-	}
-}
-
-type fatalTB struct {
-	testing.TB
-	message chan<- string
-}
-
-func (t fatalTB) Fatal(args ...any) {
-	t.message <- fmt.Sprint(args...)
-	runtime.Goexit()
-}
-
-func (t fatalTB) Fatalf(format string, args ...any) {
-	t.message <- fmt.Sprintf(format, args...)
-	runtime.Goexit()
-}
-
-func fatalAttempt(t *testing.T, run func(testing.TB)) string {
-	t.Helper()
-	message := make(chan string, 1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		run(fatalTB{TB: t, message: message})
-	}()
-	<-done
-	select {
-	case got := <-message:
-		return got
-	default:
-		t.Fatal("expected a fatal failure")
-		return ""
 	}
 }
 

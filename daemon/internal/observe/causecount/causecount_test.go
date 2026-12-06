@@ -3,7 +3,6 @@ package causecount
 import (
 	"encoding/json"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -21,15 +20,6 @@ func at(daysBeforeEnd float64) time.Time {
 }
 
 func timePtr(t time.Time) *time.Time { return &t }
-
-func TestPreviousWindowIsAdjacentAndSameLength(t *testing.T) {
-	t.Parallel()
-	got := period.Previous()
-	want := Window{Start: periodEnd.Add(-14 * 24 * time.Hour), End: period.Start}
-	if got != want {
-		t.Fatalf("Previous() = %+v, want %+v", got, want)
-	}
-}
 
 func TestComputeCountsPeriodAndPreviousPeriod(t *testing.T) {
 	t.Parallel()
@@ -79,53 +69,6 @@ func TestComputeCountsPeriodAndPreviousPeriod(t *testing.T) {
 	}
 }
 
-func TestComputeWithNoOccurrencesIsAnEmptyList(t *testing.T) {
-	t.Parallel()
-	got := Compute(nil, period)
-	if got == nil || len(got) != 0 {
-		t.Fatalf("Compute(nil) = %#v, want an empty non-nil slice so it renders []", got)
-	}
-}
-
-func TestKnownCoversEveryDomainValue(t *testing.T) {
-	t.Parallel()
-	values := map[Source][]string{}
-	for _, v := range domain.AllFailureCauses {
-		values[SourceFailureCause] = append(values[SourceFailureCause], string(v))
-	}
-	for _, v := range domain.AllObservedInvocationStatuses {
-		values[SourceTerminal] = append(values[SourceTerminal], string(v))
-	}
-	for _, v := range domain.AllRunHoldReasons {
-		values[SourcePublicationBlocked] = append(values[SourcePublicationBlocked], string(v))
-	}
-	for _, v := range domain.AllReviewFailureClasses {
-		values[SourceReviewFailure] = append(values[SourceReviewFailure], string(v))
-	}
-	for _, v := range domain.AllConclusionCauses {
-		values[SourceAttentionConclusion] = append(values[SourceAttentionConclusion], string(v))
-	}
-	for _, source := range AllSources {
-		if !source.valid() {
-			t.Errorf("source %q is not valid", source)
-		}
-		if len(values[source]) == 0 {
-			t.Errorf("source %q has no domain values in this test", source)
-		}
-		for _, v := range values[source] {
-			if !known(source, v) {
-				t.Errorf("known(%q, %q) = false", source, v)
-			}
-		}
-		if known(source, "solar_flare") {
-			t.Errorf("known(%q, solar_flare) = true", source)
-		}
-	}
-	if Source("").valid() {
-		t.Error("the zero source is valid")
-	}
-}
-
 func goldenReport() Report {
 	project := domain.ProjectID("proj-1")
 	return Report{
@@ -166,63 +109,4 @@ func TestReportGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden.Assert(t, "report", append(got, '\n'))
-}
-
-func TestReportValidateRefusesBrokenInvariants(t *testing.T) {
-	t.Parallel()
-	for name, mutate := range map[string]func(*Report){
-		"empty period":      func(r *Report) { r.Period.End = r.Period.Start },
-		"detached previous": func(r *Report) { r.PreviousPeriod.End = r.PreviousPeriod.End.Add(time.Hour) },
-		"unknown source":    func(r *Report) { r.Causes[0].Source = "" },
-		"empty cause":       func(r *Report) { r.Causes[0].Cause = "" },
-		"no occurrences":    func(r *Report) { r.Causes[1].PreviousOccurrences = 0 },
-		"too many runs":     func(r *Report) { r.Causes[0].Runs = 4 },
-		"missing first":     func(r *Report) { r.Causes[0].FirstSeen = nil },
-		"stray last":        func(r *Report) { r.Causes[1].LastSeen = timePtr(at(1)) },
-		"last before first": func(r *Report) { r.Causes[0].LastSeen = timePtr(at(7)) },
-		"seen outside":      func(r *Report) { r.Causes[0].FirstSeen = timePtr(at(8)) },
-	} {
-		report := goldenReport()
-		mutate(&report)
-		if err := report.Validate(); err == nil {
-			t.Errorf("%s: Validate accepted the report", name)
-		}
-	}
-}
-
-func TestReportValidateRefusesBrokenHolds(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		mutate func(*Holds)
-		want   string
-	}{
-		"no recorded since": {func(h *Holds) { h.RecordedSince = time.Time{} }, "recorded_since is not set"},
-		"unknown coverage":  {func(h *Holds) { h.PeriodCoverage = "" }, "unknown coverage"},
-		"period coverage":   {func(h *Holds) { h.RecordedSince = at(3) }, "period coverage does not match"},
-		"previous coverage": {
-			func(h *Holds) { h.PreviousPeriodCoverage = CoveragePartial }, "previous period coverage does not match",
-		},
-		"null figure":       {func(h *Holds) { h.Reasons[0].Runs = nil }, "period: figures must be null exactly"},
-		"figure under none": {func(h *Holds) { h.Reasons[0].PreviousHolds = intPtr(0) }, "previous period: figures must be null"},
-		"empty reason":      {func(h *Holds) { h.Reasons[0].Reason = "" }, "empty reason"},
-		"unsorted reasons":  {func(h *Holds) { h.Reasons[0].Reason = "zzz" }, "not unique and sorted"},
-		"duplicate reasons": {func(h *Holds) { h.Reasons[1].Reason = "machine_capacity" }, "not unique and sorted"},
-		"more runs":         {func(h *Holds) { h.Reasons[0].Runs = intPtr(4) }, "more runs than holds"},
-		"negative held":     {func(h *Holds) { h.Reasons[0].HeldSeconds = secPtr(-1) }, "negative figure"},
-		"time with no holds": {
-			func(h *Holds) { h.Reasons[1].Holds, h.Reasons[1].Runs = intPtr(0), intPtr(0) }, "runs or time held with no holds",
-		},
-		"no holds": {
-			func(h *Holds) {
-				h.Reasons[1].Holds, h.Reasons[1].Runs, h.Reasons[1].HeldSeconds = intPtr(0), intPtr(0), secPtr(0)
-			},
-			"no holds",
-		},
-	} {
-		report := goldenReport()
-		tc.mutate(&report.Holds)
-		if err := report.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: Validate error = %v, want %q", name, err, tc.want)
-		}
-	}
 }

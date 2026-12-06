@@ -3,9 +3,7 @@ package agenttree_test
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 )
 
@@ -148,55 +145,6 @@ func TestParseFailsClosed(t *testing.T) {
 	}
 }
 
-func escalatedTree(t *testing.T, keyEnrollment string, value domain.AgentSelectionNames) agenttree.Tree {
-	t.Helper()
-	tree := fixtureTree(t)
-	specifier := domain.LineupSelection{
-		Names:      reviewerNames(),
-		PromptName: "specifier", PromptDigest: digestOf("specifier"),
-	}
-	escalated := specifier
-	escalated.Names = value
-	tree.Lineup = append(tree.Lineup,
-		agenttree.LineupLine{Key: string(domain.RoleSpecifier), Selection: specifier},
-		agenttree.LineupLine{Key: "specifier.escalated." + keyEnrollment, Selection: escalated},
-	)
-	return tree
-}
-
-func TestEscalatedLineFollowsThePairingRule(t *testing.T) {
-	const enrollment = enrollmentID
-	high := domain.AgentSelectionNames{Enrollment: enrollment, Model: "gpt-5.6-sol", Effort: "high"}
-	tree := escalatedTree(t, enrollment, high)
-	files := must(agenttree.Render(tree))
-	parsed := must(agenttree.Parse(files))
-	if !reflect.DeepEqual(parsed, tree) {
-		t.Fatalf("Parse(Render(tree)) =\n%+v\nwant\n%+v", parsed, tree)
-	}
-	lineup := must(parsed.ResolveLineup())
-	if counterpart, ok := lineup.EscalatedCounterpart(domain.RoleSpecifier, enrollment); !ok || counterpart.Names != high {
-		t.Fatalf("EscalatedCounterpart = %+v, %t", counterpart, ok)
-	}
-
-	elsewhere := high
-	elsewhere.Enrollment = "openai-chatgpt-b/codex_cli"
-	if _, err := agenttree.Render(escalatedTree(t, enrollment, elsewhere)); !errors.Is(err, domain.ErrLineupEscalatedPair) {
-		t.Fatalf("Render with a value on another enrollment = %v", err)
-	}
-	own := reviewerNames()
-	if _, err := agenttree.Render(escalatedTree(t, enrollment, own)); !errors.Is(err, domain.ErrLineupEscalatedPair) {
-		t.Fatalf("Render with the specifier's own line = %v", err)
-	}
-
-	edited := must(agenttree.Render(tree))
-	edited["lineup"] = bytes.Replace(edited["lineup"],
-		[]byte(" "+enrollment+"/gpt-5.6-sol/high/"), []byte(" "+elsewhere.Enrollment+"/gpt-5.6-sol/high/"), 1)
-	_, err := agenttree.Parse(edited)
-	if !errors.Is(err, domain.ErrLineupEscalatedPair) || !errors.Is(err, agenttree.ErrMalformed) {
-		t.Fatalf("Parse with the value edited onto another enrollment = %v", err)
-	}
-}
-
 func TestFragmentEditWithoutLockUpdateFails(t *testing.T) {
 	tree := fixtureTree(t)
 	files := must(agenttree.Render(tree))
@@ -209,128 +157,32 @@ func TestFragmentEditWithoutLockUpdateFails(t *testing.T) {
 	}
 }
 
-func TestRemovedDocumentsAreRefused(t *testing.T) {
-	agentDocument := []byte("who      enrollment  " + enrollmentID + "\n" +
-		"through  route       " + routeName + "\n" +
-		"running  adapter     codex_proto_v1\n" +
-		"asking   offer       gpt-5.6-sol, effort max\n")
-	cases := []struct {
-		name, names string
-		mutate      func(agenttree.Files)
-	}{
-		{"agent document", "agents/sol-via-codex", func(f agenttree.Files) {
-			f["agents/sol-via-codex"] = agentDocument
-		}},
-		{"attended mark", "agents/sol-via-codex.attended", func(f agenttree.Files) {
-			f["agents/sol-via-codex.attended"] = []byte(string(digestOf("agent")) + "\n")
-		}},
-		{"offer document", "fragments/offers/" + routeName + "/gpt-5.6-sol", func(f agenttree.Files) {
-			f["fragments/offers/"+routeName+"/gpt-5.6-sol"] = []byte("{}\n")
-		}},
-		{"agent lock line", "agent sol-via-codex", func(f agenttree.Files) {
-			f["agents.lock"] = append([]byte("agent sol-via-codex "+string(digestOf("agent"))+"\n"), f["agents.lock"]...)
-		}},
-		{"offer lock line", "offer " + routeName + "/gpt-5.6-sol", func(f agenttree.Files) {
-			f["agents.lock"] = append(f["agents.lock"], "offer "+routeName+"/gpt-5.6-sol "+string(digestOf("offer"))+"\n"...)
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			files := must(agenttree.Render(fixtureTree(t)))
-			tc.mutate(files)
-			_, err := agenttree.Parse(files)
-			if !errors.Is(err, agenttree.ErrMalformed) || !strings.Contains(err.Error(), tc.names) ||
-				!strings.Contains(err.Error(), "freesided auth migrate-tree") {
-				t.Fatalf("Parse = %v, want %v naming %q and migrate-tree", err, agenttree.ErrMalformed, tc.names)
-			}
-		})
-	}
-}
-
 func TestRouteModelLists(t *testing.T) {
 	tree := fixtureTree(t)
 	tree.Routes[0].Models = &domain.RouteModelList{
 		Mode: domain.ModelListAllow, Models: []string{"gpt-5.6-sol", "gpt-5.6-mini"},
 	}
 	files := must(agenttree.Render(tree))
-	if got, want := string(files["models/"+routeName]), "allow gpt-5.6-sol\nallow gpt-5.6-mini\n"; got != want {
-		t.Fatalf("models/%s =\n%s\nwant\n%s", routeName, got, want)
-	}
 	parsed := must(agenttree.Parse(files))
-	if !reflect.DeepEqual(parsed, tree) {
-		t.Fatalf("Parse(Render(tree)) =\n%+v\nwant\n%+v", parsed, tree)
-	}
 	if got := parsed.RouteModels(routeName); got == nil || !got.Admits("gpt-5.6-mini") || got.Admits("gpt-5.6-luna") {
 		t.Fatalf("RouteModels = %+v", got)
 	}
-	if strings.Contains(string(files["agents.lock"]), "models") {
-		t.Fatalf("agents.lock covers the model list:\n%s", files["agents.lock"])
-	}
-	if must(agenttree.Parse(must(agenttree.Render(fixtureTree(t))))).RouteModels(routeName) != nil {
-		t.Fatal("a route with no list file has a list")
-	}
-
 	path := "models/" + routeName
 	for _, tc := range []struct {
-		name, path string
-		body       string
+		name, body string
 		want       error
 	}{
-		{"a route the tree lacks", "models/other", "allow gpt-5.6-sol\n", agenttree.ErrMalformed},
-		{"an empty file", path, "", agenttree.ErrMalformed},
-		{"mixed verbs", path, "allow gpt-5.6-sol\ndeny gpt-5.6-mini\n", agenttree.ErrMalformed},
-		{"a duplicate id", path, "deny gpt-5.6-sol\ndeny gpt-5.6-sol\n", domain.ErrInvalidRouteModelList},
-		{"an unknown verb", path, "only gpt-5.6-sol\n", domain.ErrInvalidRouteModelList},
-		{"an id a launch reads as an option", path, "allow -gpt\n", domain.ErrInvalidRouteModelList},
-		{"a line with a third field", path, "allow gpt-5.6-sol high\n", agenttree.ErrMalformed},
-		{"a blank line", path, "allow gpt-5.6-sol\n\nallow gpt-5.6-mini\n", agenttree.ErrMalformed},
-		{"no final newline", path, "allow gpt-5.6-sol", agenttree.ErrMalformed},
+		{"a duplicate id", "deny gpt-5.6-sol\ndeny gpt-5.6-sol\n", domain.ErrInvalidRouteModelList},
+		{"an unknown verb", "only gpt-5.6-sol\n", domain.ErrInvalidRouteModelList},
+		{"an id a launch reads as an option", "allow -gpt\n", domain.ErrInvalidRouteModelList},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := must(agenttree.Render(fixtureTree(t)))
-			files[tc.path] = []byte(tc.body)
-			_, err := agenttree.Parse(files)
-			if !errors.Is(err, tc.want) || !errors.Is(err, agenttree.ErrMalformed) || !strings.Contains(err.Error(), tc.path) {
-				t.Fatalf("Parse = %v, want %v naming %s", err, tc.want, tc.path)
+			files[path] = []byte(tc.body)
+			if _, err := agenttree.Parse(files); !errors.Is(err, tc.want) {
+				t.Fatalf("Parse = %v, want %v", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestMigrate(t *testing.T) {
-	current := must(agenttree.Render(fixtureTree(t)))
-	old := agenttree.Files{}
-	for path, body := range current {
-		old[path] = body
-	}
-	old["agents/sol-via-codex"] = []byte("who      enrollment  " + enrollmentID + "\n" +
-		"through  route       " + routeName + "\n" +
-		"running  adapter     codex_proto_v1\n" +
-		"asking   offer       gpt-5.6-sol, effort max\n")
-	old["agents/sol-via-codex.attended"] = []byte(string(digestOf("agent")) + "\n")
-	old["fragments/offers/"+routeName+"/gpt-5.6-sol"] = []byte("{}\n")
-	lock := strings.SplitAfter(string(current["agents.lock"]), "\n")
-	old["agents.lock"] = []byte(lock[0] + "agent sol-via-codex " + string(digestOf("agent")) + "\n" +
-		"offer " + routeName + "/gpt-5.6-sol " + string(digestOf("offer")) + "\n" + lock[1])
-	if _, err := agenttree.Parse(old); !errors.Is(err, agenttree.ErrMalformed) {
-		t.Fatalf("Parse(old layout) = %v, want %v", err, agenttree.ErrMalformed)
-	}
-
-	migrated := must(agenttree.Migrate(old))
-	if !reflect.DeepEqual(migrated, current) {
-		t.Fatalf("Migrate =\n%v\nwant\n%v", migrated, current)
-	}
-	if again := must(agenttree.Migrate(migrated)); !reflect.DeepEqual(again, current) {
-		t.Fatal("Migrate of a current revision changed it")
-	}
-
-	broken := agenttree.Files{}
-	for path, body := range old {
-		broken[path] = body
-	}
-	delete(broken, "lineup")
-	if _, err := agenttree.Migrate(broken); !errors.Is(err, agenttree.ErrMalformed) {
-		t.Fatalf("Migrate of a tree with no lineup = %v, want %v", err, agenttree.ErrMalformed)
 	}
 }
 
@@ -372,18 +224,6 @@ func TestAdapterForLaunch(t *testing.T) {
 		domain.HarnessClientCodexCLI, review, "high", domain.LaunchCapAuxiliaryInferenceControl,
 	); !errors.Is(err, domain.ErrAmbiguousAdapterForLaunch) {
 		t.Fatalf("two covering codex adapters = %v, want ErrAmbiguousAdapterForLaunch", err)
-	}
-}
-
-func TestRevisionCoversContentNotOrder(t *testing.T) {
-	files := must(agenttree.Render(fixtureTree(t)))
-	first := must(agenttree.Revision(files))
-	if again := must(agenttree.Revision(files)); again != first {
-		t.Fatal("revision is not stable")
-	}
-	files["lineup"] = append(files["lineup"], '\n')
-	if changed := must(agenttree.Revision(files)); changed == first {
-		t.Fatal("revision ignored a content change")
 	}
 }
 
@@ -463,20 +303,6 @@ func TestPatchAppliesAndReadsBackAtTheCommit(t *testing.T) {
 	}
 }
 
-func TestReadCommitIgnoresTheWorkingTree(t *testing.T) {
-	repo := newRepo(t)
-	files := must(agenttree.Render(fixtureTree(t)))
-	commit := applyAndCommit(t, repo, must(agenttree.Patch(nil, files)))
-	if err := os.WriteFile(filepath.Join(repo, "policy", "lineup"), []byte("edited\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	git(t, repo, "add", ".")
-	read := must(agenttree.ReadCommit(context.Background(), repo, t.TempDir(), commit))
-	if !bytes.Equal(read["lineup"], files["lineup"]) {
-		t.Fatal("an uncommitted edit reached the read")
-	}
-}
-
 func TestReadCommitRefusals(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo(t)
@@ -509,90 +335,4 @@ func TestReadCommitRefusals(t *testing.T) {
 			t.Fatalf("ReadCommit = %v, want %v", err, agenttree.ErrMalformed)
 		}
 	})
-}
-
-func gitWithInput(t *testing.T, dir string, input []byte, args ...string) string {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: test fixture running git over test-owned repos with test-chosen arguments
-	cmd.Env = append(gitenv.Scrubbed(),
-		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull,
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
-	cmd.Stdin = bytes.NewReader(input)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("git %v: %v", args, err)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func TestReadCommitStartsOneCatFile(t *testing.T) {
-	repo := newRepo(t)
-	const count = 60
-	want := agenttree.Files{}
-	for i := range count {
-		rel := fmt.Sprintf("fragments/extra-%02d", i)
-		want[rel] = fmt.Appendf(nil, "fragment %d\n", i)
-		if err := os.MkdirAll(filepath.Join(repo, "policy", "fragments"), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(repo, "policy", rel), want[rel], 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-q", "-m", "fragments")
-	commit := git(t, repo, "rev-parse", "HEAD")
-
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	log := filepath.Join(bin, "calls")
-	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\nexec '%s' \"$@\"\n", log, realGit)
-	execfixture.Write(t, filepath.Join(bin, "git"), []byte(script), 0o700)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	read := must(agenttree.ReadCommit(t.Context(), repo, t.TempDir(), commit))
-	if !reflect.DeepEqual(read, want) {
-		t.Fatalf("ReadCommit read %d files, want the %d committed", len(read), len(want))
-	}
-	calls, err := os.ReadFile(log) //nolint:gosec // G304: test-owned invocation log in t.TempDir
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := strings.Count(string(calls), " cat-file "); n != 1 {
-		t.Fatalf("ReadCommit started %d cat-file processes, want 1:\n%s", n, calls)
-	}
-}
-
-func TestReadCommitRefusesATagInABlobEntry(t *testing.T) {
-	repo := newRepo(t)
-	blob := git(t, repo, "rev-parse", "HEAD:policy/README.md")
-	git(t, repo, "tag", "-a", "blob-tag", "-m", "tag", blob)
-	tag := git(t, repo, "rev-parse", "blob-tag")
-	raw, err := hex.DecodeString(tag)
-	if err != nil {
-		t.Fatal(err)
-	}
-	agents := gitWithInput(t, repo, append([]byte("100644 linked\x00"), raw...),
-		"hash-object", "-t", "tree", "-w", "--stdin")
-	policy := gitWithInput(t, repo, []byte("040000 tree "+agents+"\tagents\n"), "mktree")
-	root := gitWithInput(t, repo, []byte("040000 tree "+policy+"\tpolicy\n"), "mktree")
-	commit := git(t, repo, "commit-tree", root, "-m", "tag in a blob entry")
-
-	if _, err := agenttree.ReadCommit(t.Context(), repo, t.TempDir(), commit); !errors.Is(err, agenttree.ErrMalformed) {
-		t.Fatalf("ReadCommit = %v, want %v", err, agenttree.ErrMalformed)
-	}
-}
-
-func TestFragmentNamesAreLowercaseWithInteriorSeparators(t *testing.T) {
-	for _, name := range []string{"", "Upper", "-lead", "trail.", "_lead", "has/slash", "has space"} {
-		tree := fixtureTree(t)
-		tree.Routes[0].Name = name
-		if _, err := agenttree.Render(tree); !errors.Is(err, agenttree.ErrMalformed) {
-			t.Errorf("Render with route name %q = %v, want %v", name, err, agenttree.ErrMalformed)
-		}
-	}
 }

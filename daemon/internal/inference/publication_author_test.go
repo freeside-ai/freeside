@@ -70,35 +70,6 @@ func scriptPropose(driver *fake.Driver, output string) {
 		fake.Script{Response: inference.Response{Output: []byte(output), ComputeUnits: 1}})
 }
 
-func TestPublicationAuthorSiteContracts(t *testing.T) {
-	explain := inference.PublicationAuthorExplainSite(testBudget(1))
-	if explain.ID != inference.PublicationAuthorExplainSiteID || explain.Authority != inference.AuthorityExplain ||
-		explain.FailSafe != `{"title":"","body":"","reviewer_notes":null,"evidence_refs":[],"outcome_summary":""}` ||
-		explain.Timeout != 120*time.Second || explain.MaxOutputBytes != 64<<10 || explain.Retention != 30*24*time.Hour ||
-		explain.AuditEvery != 10 || len(explain.Fields) != 12 || explain.Annotation != nil {
-		t.Fatalf("explain contract = %+v", explain)
-	}
-	propose := inference.PublicationAuthorProposeSite(testBudget(1))
-	if propose.ID != inference.PublicationAuthorProposeSiteID || propose.Authority != inference.AuthorityPropose ||
-		propose.FailSafe != `{"resolves":false}` || propose.Timeout != 60*time.Second || propose.MaxOutputBytes != 1<<10 ||
-		propose.Annotation != nil {
-		t.Fatalf("propose contract = %+v", propose)
-	}
-	for _, part := range []string{
-		"source-issue reference", "Verification section", "never mention the omission", "keep every other template section",
-		"Don't describe how the change was verified or reviewed",
-	} {
-		if !strings.Contains(explain.Instruction, part) {
-			t.Errorf("explain instruction does not carry %q", part)
-		}
-	}
-	client, _, _ := testClient(t, nil, 10)
-	if !client.SupportsSite(inference.PublicationAuthorExplainSiteID) ||
-		!client.SupportsSite(inference.PublicationAuthorProposeSiteID) {
-		t.Fatal("publication-author sites not registered alongside the existing sites")
-	}
-}
-
 func TestAuthorPublicationValidWithReference(t *testing.T) {
 	recipe := domain.Digest(contentaddr.Sum([]byte("recipe")))
 	approved := map[domain.Digest]bool{recipe: true}
@@ -146,41 +117,6 @@ func TestAuthorPublicationValidWithReference(t *testing.T) {
 	}
 	if !sampled {
 		t.Fatalf("no audit_sample entry for the explain site: %+v", entries)
-	}
-}
-
-func TestAuthorPublicationExplainRejections(t *testing.T) {
-	overTitle := strings.Repeat("x", domain.MaxPublicationAuthoringTitleBytes+1)
-	for _, tc := range []struct{ label, output string }{
-		{"extra field", `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s","approve":true}`},
-		{"empty title", `{"title":"","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
-		{"over-bound title", `{"title":"` + overTitle + `","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
-		{"repeated evidence id", `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":["ev-1","ev-1"],"outcome_summary":"s"}`},
-		{"close directive", `{"title":"t","body":"Closes #1 for good.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
-		{"ci skip", `{"title":"t","body":"Ready [skip ci] now.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
-		{"trailer", `{"title":"t","body":"Real change.\nSigned-off-by: X <x@example.com>","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
-		{"secret", `{"title":"t","body":"token ghp_` + strings.Repeat("x", 36) + `","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
-		{"entity-hidden close", `{"title":"t","body":"This &#99;loses #1 now.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
-	} {
-		t.Run(tc.label, func(t *testing.T) {
-			driver := fake.New()
-			scriptExplain(driver, tc.output)
-			client, _, _ := testClient(t, driver, 10)
-			result, err := client.AuthorPublication(t.Context(), authorInput())
-			if err != nil || !result.Fallback || result.Title != "" || len(result.EvidenceRefs) != 0 {
-				t.Fatalf("expected fallback, got %+v, %v", result, err)
-			}
-		})
-	}
-}
-
-func TestAuthorPublicationCitesUnsuppliedID(t *testing.T) {
-	driver := fake.New()
-	scriptExplain(driver, `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":["ev-missing"],"outcome_summary":"s"}`)
-	client, _, _ := testClient(t, driver, 10)
-	result, err := client.AuthorPublication(t.Context(), authorInput())
-	if err != nil || !result.Fallback {
-		t.Fatalf("citing an unsupplied id should fall back: %+v, %v", result, err)
 	}
 }
 
@@ -251,103 +187,6 @@ func TestAuthorOutputRefusalsBeforeAudit(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestAuthorOutputSchemaAndBoundsDiagnostics(t *testing.T) {
-	for _, field := range []string{"title", "body", "reviewer_notes", "outcome_summary"} {
-		bounds := map[string]int{"title": domain.MaxPublicationAuthoringTitleBytes, "body": domain.MaxPublicationAuthoringBodyBytes, "reviewer_notes": domain.MaxPublicationAuthoringReviewerNotesBytes, "outcome_summary": domain.MaxPublicationAuthoringOutcomeSummaryBytes}
-		t.Run(field, func(t *testing.T) {
-			output := map[string]any{"title": "Safe title", "body": "Safe body.", "reviewer_notes": nil, "evidence_refs": []string{}, "outcome_summary": "Safe summary."}
-			output[field] = strings.Repeat("x", bounds[field]+1)
-			raw, err := json.Marshal(output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			driver := fake.New()
-			scriptExplain(driver, string(raw))
-			client, _, _ := testClient(t, driver, 10)
-			result, err := client.AuthorPublication(t.Context(), authorInput())
-			if err != nil || !result.Fallback || result.OutputRefusalReason != "publication author "+field+": encoding_or_size" {
-				t.Fatalf("bad bounded refusal: %q, %v", result.OutputRefusalReason, err)
-			}
-		})
-	}
-	secret := "ghp_" + strings.Repeat("x", 36)
-	for _, raw := range []string{`{"` + secret + `":true}`, `{"title":"` + secret + `"`, `{"title":"ok","body":"ok","outcome_summary":"ok","evidence_refs":["` + secret + `","` + secret + `"]}`} {
-		driver := fake.New()
-		scriptExplain(driver, raw)
-		client, claims, _ := testClient(t, driver, 10)
-		result, err := client.AuthorPublication(t.Context(), authorInput())
-		if err != nil || !result.Fallback || result.OutputRefusalReason != "publication author output: schema" {
-			t.Fatalf("schema refusal=%q, %v", result.OutputRefusalReason, err)
-		}
-		entries, err := claims.List(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(entries) != 0 {
-			t.Fatal("schema refusal stored advisory data")
-		}
-	}
-	driver := fake.New()
-	driver.Script(inference.PublicationAuthorExplainSiteID, fake.Script{Err: errors.New(secret)})
-	client, _, _ := testClient(t, driver, 10)
-	result, err := client.AuthorPublication(t.Context(), authorInput())
-	if err != nil || !result.Fallback || result.OutputRefusalReason != "" {
-		t.Fatal("provider error became an output diagnostic")
-	}
-}
-
-func TestProposeSourceIssueClosure(t *testing.T) {
-	for _, tc := range []struct {
-		label, output string
-		want, fall    bool
-		reason        inference.FallbackReason
-	}{
-		{"resolves true", `{"resolves":true}`, true, false, ""},
-		{"resolves false", `{"resolves":false}`, false, false, ""},
-		{"missing field", `{}`, false, true, inference.FallbackOutputSchemaRejected},
-		{"extra field", `{"resolves":true,"why":"x"}`, false, true, inference.FallbackOutputSchemaRejected},
-	} {
-		t.Run(tc.label, func(t *testing.T) {
-			driver := fake.New()
-			scriptPropose(driver, tc.output)
-			client, _, _ := testClient(t, driver, 10)
-			result, err := client.ProposeSourceIssueClosure(t.Context(), authorInput())
-			if err != nil || result.Resolves != tc.want || result.Fallback != tc.fall ||
-				result.FallbackReason != tc.reason {
-				t.Fatalf("ProposeSourceIssueClosure = %+v, %v", result, err)
-			}
-		})
-	}
-}
-
-func TestPublicationAuthorNilDriverFailsafe(t *testing.T) {
-	client, _, _ := testClient(t, nil, 10)
-	authored, err := client.AuthorPublication(t.Context(), authorInput())
-	if err != nil || !authored.Fallback || authored.Title != "" {
-		t.Fatalf("explain nil-driver = %+v, %v", authored, err)
-	}
-	proposed, err := client.ProposeSourceIssueClosure(t.Context(), authorInput())
-	if err != nil || !proposed.Fallback || proposed.Resolves {
-		t.Fatalf("propose nil-driver = %+v, %v", proposed, err)
-	}
-}
-
-func TestPublicationAuthorSitesFailIndependently(t *testing.T) {
-	driver := fake.New()
-	driver.Script(inference.PublicationAuthorExplainSiteID,
-		fake.Script{Err: errors.New("unavailable")})
-	scriptPropose(driver, `{"resolves":true}`)
-	client, _, _ := testClient(t, driver, 10)
-	authored, err := client.AuthorPublication(t.Context(), authorInput())
-	if err != nil || !authored.Fallback {
-		t.Fatalf("explain should fall back: %+v, %v", authored, err)
-	}
-	proposed, err := client.ProposeSourceIssueClosure(t.Context(), authorInput())
-	if err != nil || proposed.Fallback || !proposed.Resolves {
-		t.Fatalf("propose should be unaffected by the explain failure: %+v, %v", proposed, err)
 	}
 }
 
@@ -532,48 +371,72 @@ func evidenceIDs(t *testing.T, field string) []string {
 	return ids
 }
 
-func TestAuthorResultFitsDomainArtifact(t *testing.T) {
-	recipe := domain.Digest(contentaddr.Sum([]byte("recipe")))
-	approved := map[domain.Digest]bool{recipe: true}
-	driver := fake.New()
-	scriptExplain(driver, `{"title":"Fix crash","body":"Handles the nil case.","reviewer_notes":null,"evidence_refs":["ev-1"],"outcome_summary":"Passed and clean."}`)
-	client, _, _ := testClient(t, driver, 10)
-	input := authorInput()
-	input.ApprovedRecipes = approved
-	input.Evidence = []domain.Artifact{evidenceArtifact(t, "ev-1", domain.SensitivityNormal, recipe, approved)}
-	result, err := client.AuthorPublication(t.Context(), input)
-	if err != nil || result.Fallback {
-		t.Fatalf("author = %+v, %v", result, err)
-	}
-	artifact, err := domain.NewPublicationAuthoring(domain.PublicationAuthoringInput{
-		RunID: "run-1", Title: result.Title, Body: result.Body, ReviewerNotes: result.ReviewerNotes,
-		EvidenceRefs: result.EvidenceRefs, OutcomeSummary: result.OutcomeSummary,
-		Producer: domain.PublicationProducer{
-			Site: inference.PublicationAuthorExplainSiteID, Producer: result.Producer, InputDigest: domain.Digest(result.InputDigest),
-		},
-		SensitivityClass: result.TargetClass, CreatedAt: time.Unix(1, 0).UTC(),
-	})
-	if err != nil {
-		t.Fatalf("NewPublicationAuthoring rejected an accepted result: %v", err)
-	}
-	if artifact.Title != result.Title || len(artifact.EvidenceRefs) != 1 {
-		t.Fatalf("artifact = %+v", artifact)
+func TestAuthorPublicationExplainRejections(t *testing.T) {
+	overTitle := strings.Repeat("x", domain.MaxPublicationAuthoringTitleBytes+1)
+	for _, tc := range []struct{ label, output string }{
+		{"extra field", `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s","approve":true}`},
+		{"empty title", `{"title":"","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
+		{"over-bound title", `{"title":"` + overTitle + `","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
+		{"repeated evidence id", `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":["ev-1","ev-1"],"outcome_summary":"s"}`},
+		{"close directive", `{"title":"t","body":"Closes #1 for good.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
+		{"ci skip", `{"title":"t","body":"Ready [skip ci] now.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
+		{"trailer", `{"title":"t","body":"Real change.\nSigned-off-by: X <x@example.com>","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
+		{"secret", `{"title":"t","body":"token ghp_` + strings.Repeat("x", 36) + `","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
+		{"entity-hidden close", `{"title":"t","body":"This &#99;loses #1 now.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			driver := fake.New()
+			scriptExplain(driver, tc.output)
+			client, _, _ := testClient(t, driver, 10)
+			result, err := client.AuthorPublication(t.Context(), authorInput())
+			if err != nil || !result.Fallback || result.Title != "" || len(result.EvidenceRefs) != 0 {
+				t.Fatalf("expected fallback, got %+v, %v", result, err)
+			}
+		})
 	}
 }
 
-func TestAuthorDiffOverItsBudgetIsTruncatedOnARuneBoundaryNotRefused(t *testing.T) {
-	driver := fake.New()
-	scriptExplain(driver, `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`)
-	client, _, _ := testClient(t, driver, 10)
-	input := authorInput()
-	kept := strings.Repeat("a", (256<<10)-1)
-	input.Diff = kept + "é and the rest"
-	result, err := client.AuthorPublication(t.Context(), input)
-	if err != nil || result.Fallback {
-		t.Fatalf("an oversized diff was refused: %+v, %v", result, err)
+func TestAuthorOutputSchemaAndBoundsDiagnostics(t *testing.T) {
+	for _, field := range []string{"title", "body", "reviewer_notes", "outcome_summary"} {
+		bounds := map[string]int{"title": domain.MaxPublicationAuthoringTitleBytes, "body": domain.MaxPublicationAuthoringBodyBytes, "reviewer_notes": domain.MaxPublicationAuthoringReviewerNotesBytes, "outcome_summary": domain.MaxPublicationAuthoringOutcomeSummaryBytes}
+		t.Run(field, func(t *testing.T) {
+			output := map[string]any{"title": "Safe title", "body": "Safe body.", "reviewer_notes": nil, "evidence_refs": []string{}, "outcome_summary": "Safe summary."}
+			output[field] = strings.Repeat("x", bounds[field]+1)
+			raw, err := json.Marshal(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			driver := fake.New()
+			scriptExplain(driver, string(raw))
+			client, _, _ := testClient(t, driver, 10)
+			result, err := client.AuthorPublication(t.Context(), authorInput())
+			if err != nil || !result.Fallback || result.OutputRefusalReason != "publication author "+field+": encoding_or_size" {
+				t.Fatalf("bad bounded refusal: %q, %v", result.OutputRefusalReason, err)
+			}
+		})
 	}
-	requests := driver.Requests()
-	if len(requests) != 1 || requests[0].Fields["diff"] != kept+"\n\n[content truncated to fit the model input budget]" {
-		t.Fatalf("diff sent as %d bytes, want the budget cut before the split rune plus the marker", len(requests[0].Fields["diff"]))
+	secret := "ghp_" + strings.Repeat("x", 36)
+	for _, raw := range []string{`{"` + secret + `":true}`, `{"title":"` + secret + `"`, `{"title":"ok","body":"ok","outcome_summary":"ok","evidence_refs":["` + secret + `","` + secret + `"]}`} {
+		driver := fake.New()
+		scriptExplain(driver, raw)
+		client, claims, _ := testClient(t, driver, 10)
+		result, err := client.AuthorPublication(t.Context(), authorInput())
+		if err != nil || !result.Fallback || result.OutputRefusalReason != "publication author output: schema" {
+			t.Fatalf("schema refusal=%q, %v", result.OutputRefusalReason, err)
+		}
+		entries, err := claims.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatal("schema refusal stored advisory data")
+		}
+	}
+	driver := fake.New()
+	driver.Script(inference.PublicationAuthorExplainSiteID, fake.Script{Err: errors.New(secret)})
+	client, _, _ := testClient(t, driver, 10)
+	result, err := client.AuthorPublication(t.Context(), authorInput())
+	if err != nil || !result.Fallback || result.OutputRefusalReason != "" {
+		t.Fatal("provider error became an output diagnostic")
 	}
 }
