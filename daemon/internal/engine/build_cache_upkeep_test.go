@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
@@ -36,7 +37,9 @@ type cacheRoom struct {
 	// under is the reservation each command's context carried.
 	under []domain.InvocationID
 	// idle leaves the cache directory empty.
-	idle bool
+	idle   bool
+	stall  bool
+	recipe string
 }
 
 // cacheRoomRun is one command and what it found.
@@ -46,7 +49,12 @@ type cacheRoomRun struct {
 	tree, cacheBefore []string
 }
 
-func (r *cacheRoom) ReadRecipe(context.Context) ([]byte, error) { return []byte(cacheRecipe), nil }
+func (r *cacheRoom) ReadRecipe(context.Context) ([]byte, error) {
+	if r.recipe != "" {
+		return []byte(r.recipe), nil
+	}
+	return []byte(cacheRecipe), nil
+}
 
 func (r *cacheRoom) Run(context.Context, string, []string) (verify.StepResult, error) {
 	return verify.StepResult{}, errors.New("a build runs every command with a cache directory")
@@ -65,6 +73,10 @@ func (r *cacheRoom) RunWithBuildCache(
 		argv: strings.Join(argv, " "), workspace: workdir, cache: cacheDir,
 		tree: filesUnder(r.t, workdir), cacheBefore: filesUnder(r.t, cacheDir),
 	})
+	if r.stall {
+		<-ctx.Done()
+		return verify.StepResult{}, ctx.Err()
+	}
 	if r.idle {
 		return verify.StepResult{}, nil
 	}
@@ -459,5 +471,120 @@ func TestImageUpkeepTellsTheTipsItServes(t *testing.T) {
 	}
 	if len(served) != 1 {
 		t.Fatalf("told %q, want nothing of a refused tip", served)
+	}
+}
+
+func TestBuildCacheUpkeepStagesUnderTheSweptScratchPrefix(t *testing.T) {
+	t.Parallel()
+	f := newCacheBuildFixture(t)
+	if err := f.build.Build(t.Context(), f.tip); err != nil {
+		t.Fatal(err)
+	}
+	if staged := filepath.Base(filepath.Dir(f.room.runs[0].workspace)); !strings.HasPrefix(staged, verify.ScratchPrefix) {
+		t.Fatalf("a build staged in %q, want a name the start sweep matches (%q)", staged, verify.ScratchPrefix)
+	}
+}
+
+func TestBuildCacheUpkeepBoundsEachCommand(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		timeout, want time.Duration
+	}{
+		"its own bound":        {timeout: time.Minute, want: time.Minute},
+		"the verifier default": {want: verify.DefaultCommandTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newCacheBuildFixture(t)
+				f.build.CommandTimeout = test.timeout
+				f.room.stall = true
+				start := time.Now()
+				if err := f.build.Build(t.Context(), f.tip); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("build = %v, want the command's deadline", err)
+				}
+				if elapsed := time.Since(start); elapsed != test.want {
+					t.Fatalf("the command ran %s, want %s", elapsed, test.want)
+				}
+			})
+		})
+	}
+}
+
+func TestBuildCacheUpkeepNeverCachesAnImageWithNoEnvironment(t *testing.T) {
+	t.Parallel()
+	f := newCacheBuildFixture(t)
+	f.tip = f.repo.commit(map[string]string{"src/index.js": "export const bare = true;\n"})
+	f.seed(upkeepImage(t, f.tip, func(input *domain.ProjectImageInput) {
+		input.Environment = nil
+		input.RecipeDigest = f.image.RecipeDigest
+		input.ImageRef = domain.ImageRef("ghcr.io/owner/project@sha256:" + strings.Repeat("f", 64))
+	}))
+	if err := f.build.Build(t.Context(), f.tip); err != nil || len(f.room.runs) != 0 {
+		t.Fatalf("build = %v after %d runs, want nothing to do", err, len(f.room.runs))
+	}
+}
+
+func TestBuildCacheUpkeepSkipsARefusedProjectForOneThatApproves(t *testing.T) {
+	t.Parallel()
+	f := newCacheBuildFixture(t)
+	f.build.ApprovedRecipes = nil
+	f.build.Projects = []domain.ProjectID{"refused", "approving"}
+	f.build.ProjectAuthority = func(_ context.Context, _ *store.ReadTx, id domain.ProjectID) (ProjectAuthority, error) {
+		if id == "refused" {
+			return ProjectAuthority{}, ErrProjectSettingsRefused
+		}
+		return ProjectAuthority{RepositoryID: 42, ApprovedRecipe: f.image.RecipeDigest}, nil
+	}
+	if err := f.build.Build(t.Context(), f.tip); err != nil || len(f.stored()) != 1 {
+		t.Fatalf("build = %v with %d caches, want the approving project's recipe to build one", err, len(f.stored()))
+	}
+}
+
+func TestBuildCacheUpkeepReservesTheVerificationSize(t *testing.T) {
+	t.Parallel()
+	f := newCacheBuildFixture(t)
+	f.upkeep.Policy.Keys = []domain.PolicyKey{{Key: ward.PolicyVerificationMemoryMiB, Value: "3072"}}
+	f.build.Memory = &DaemonMemory{
+		Store: f.st, Bound: ward.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: ward.RuntimeNone},
+	}
+	f.room.fail = func([]string) (verify.StepResult, error) {
+		return verify.StepResult{}, ward.ErrVerificationAbsenceUnproven
+	}
+	if err := f.build.Build(t.Context(), f.tip); !errors.Is(err, ward.ErrVerificationAbsenceUnproven) {
+		t.Fatalf("build = %v, want the unproven absence", err)
+	}
+	sizes, err := ward.ResolveLaunchSizes(f.upkeep.Policy.Keys, ward.LaunchBound{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open := openBuilds(t, f.build.Memory); len(open) != 1 || open[0].MemoryMiB != sizes.Verification.MemoryMiB {
+		t.Fatalf("open reservations = %+v, want one of the verification size %d MiB", open, sizes.Verification.MemoryMiB)
+	}
+}
+
+func TestBuildCacheUpkeepBuildsUnderAnAdoptedRecipe(t *testing.T) {
+	t.Parallel()
+	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
+	tip := h.advanceTip(map[string]string{verify.DefaultRecipePath: adoptionOtherRecipe})
+	card, _ := h.onlyCard()
+	h.decide(card, domain.ActionApprove)
+	if err := h.upkeep.RunAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	room := &cacheRoom{t: t, recipe: adoptionOtherRecipe}
+	h.upkeep.NewRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+		return room, nil
+	}
+	caches, err := buildcache.Open(filepath.Join(t.TempDir(), "build-caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := &BuildCacheUpkeep{Image: h.upkeep, Caches: caches, ScratchDir: t.TempDir()}
+	if err := build.Build(t.Context(), tip); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := caches.List(42); err != nil || len(stored) != 1 {
+		t.Fatalf("stored = %d, %v; want one cache under the adopted recipe", len(stored), err)
 	}
 }

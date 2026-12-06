@@ -32,14 +32,19 @@ type agentBaseBuilder struct {
 	requests []projectimage.AgentBaseRequest
 	tags     map[string]string
 	fail     error
+	stall    bool
 }
 
 func (b *agentBaseBuilder) BuildAgentBase(
-	_ context.Context, request projectimage.AgentBaseRequest,
+	ctx context.Context, request projectimage.AgentBaseRequest,
 ) (projectimage.AgentBase, error) {
 	b.requests = append(b.requests, request)
 	if b.fail != nil {
 		return projectimage.AgentBase{}, b.fail
+	}
+	if b.stall {
+		<-ctx.Done()
+		return projectimage.AgentBase{}, errors.Join(ctx.Err(), fmt.Errorf("probe killed: %w", projectimage.ErrProofFailed))
 	}
 	tag := projectimage.AgentBaseLocalTag(upkeepBaseRef)
 	_, digest, _ := strings.Cut(string(upkeepBaseRef), "@")
@@ -247,6 +252,16 @@ func TestAgentBaseUpkeepBuildsNothingItMayNotBuild(t *testing.T) {
 				return &domain.AgentBaseSettings{RepositoryID: 7, Repository: "owner/fork"}, nil
 			}
 		}, fault: "not the repository this daemon serves"},
+		"setting names the served id under another slug": {edit: func(h *upkeepHarness) {
+			h.upkeep.AgentBase.Source = func(context.Context) (*domain.AgentBaseSettings, error) {
+				return &domain.AgentBaseSettings{RepositoryID: 42, Repository: "owner/fork"}, nil
+			}
+		}, fault: "not the repository this daemon serves"},
+		"setting names the served slug under another id": {edit: func(h *upkeepHarness) {
+			h.upkeep.AgentBase.Source = func(context.Context) (*domain.AgentBaseSettings, error) {
+				return &domain.AgentBaseSettings{RepositoryID: 7, Repository: "owner/repo"}, nil
+			}
+		}, fault: "not the repository this daemon serves"},
 		"tip pins another release": {edit: func(h *upkeepHarness) {
 			h.upkeep.AgentBase.HarnessBuild = "claude-code 2.1.318"
 		}, fault: "waits for a daemon update"},
@@ -432,5 +447,161 @@ func TestAgentBaseUpkeepRemembersAFailedBuild(t *testing.T) {
 	}
 	if base, found := h.agentBase(); !found || base.SourceCommit != tip {
 		t.Fatalf("admitted base = %+v found=%v, want the one built at %s", base, found, tip)
+	}
+}
+
+func (h *upkeepHarness) admitStoredBase(input domain.AdmittedAgentBaseInput) {
+	h.t.Helper()
+	stored, err := domain.NewAdmittedAgentBase(input)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.st.WriteInternal(h.t.Context(), func(tx *store.InternalTx) error {
+		recorded, err := tx.RecordAdmittedAgentBase(h.t.Context(), stored)
+		if err != nil {
+			return err
+		}
+		return tx.AdvanceAdmittedAgentBasePointer(h.t.Context(), domain.AdmittedAgentBasePointer{
+			Harness: imageUpkeepHarness, BaseID: recorded.ID, AdvancedAt: recorded.AdmittedAt,
+		})
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestAgentBaseUpkeepReadsTheSettingOnEveryPass(t *testing.T) {
+	t.Parallel()
+	h, bases, _ := agentBaseHarness(t)
+	unset := true
+	h.upkeep.AgentBase.Source = func(context.Context) (*domain.AgentBaseSettings, error) {
+		if unset {
+			return nil, nil
+		}
+		return &domain.AgentBaseSettings{RepositoryID: 42, Repository: "owner/repo"}, nil
+	}
+	if err := h.upkeep.RunAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(bases.requests) != 0 {
+		t.Fatalf("base builds = %d while the setting is unset, want none", len(bases.requests))
+	}
+	unset = false
+	h.observeTip(h.repo.commit(map[string]string{"src/index.js": "export const a = 2;\n"}))
+	if err := h.upkeep.RunAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(bases.requests) != 1 {
+		t.Fatalf("base builds = %d after the setting was set, want one at the next pass", len(bases.requests))
+	}
+}
+
+func TestAgentBaseUpkeepAppliesABaseOnlyFromTheSettingsRepository(t *testing.T) {
+	t.Parallel()
+	h, bases, _ := agentBaseHarness(t)
+	tip := h.repo.commit(map[string]string{
+		domain.AgentBaseSourceDir + "/Containerfile": upkeepContainerfile("2.1.320", "newer"),
+	})
+	h.observeTip(tip)
+	h.admitStoredBase(domain.AdmittedAgentBaseInput{
+		Harness: imageUpkeepHarness, ImageRef: upkeepBaseRef, HarnessBuild: upkeepHarnessBuild,
+		SourceRepoID: 7, SourceRepository: "owner/fork", SourceCommit: tip,
+		SourceTreeSHA: strings.Repeat("4", 40), AdmittedAt: h.upkeep.Now().UTC(),
+	})
+	seeded := h.pointer()
+	if err := h.upkeep.RunAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(bases.requests) != 0 || len(h.builder.requests) != 0 {
+		t.Fatalf("base builds %d, project builds %d; want none", len(bases.requests), len(h.builder.requests))
+	}
+	if h.pointer().BaseImageRef != seeded.BaseImageRef {
+		t.Fatalf("the image moved onto %s, a base built from another repository", h.pointer().BaseImageRef)
+	}
+}
+
+func TestAgentBaseUpkeepRebuildsABaseWhoseTagNamesAnotherImage(t *testing.T) {
+	t.Parallel()
+	h, bases, _ := agentBaseHarness(t)
+	if err := h.upkeep.RunAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	bases.tags[projectimage.AgentBaseLocalTag(upkeepBaseRef)] = "sha256:" + strings.Repeat("9", 64)
+	if err := h.upkeep.RunAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(bases.requests) != 2 {
+		t.Fatalf("base builds = %d, want the base rebuilt once its tag names another image", len(bases.requests))
+	}
+}
+
+func TestAgentBaseUpkeepRemembersOnlyAFaultTheSourceCaused(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fail     error
+		builds   int
+		hasFault bool
+	}{
+		"source refused":  {fail: fmt.Errorf("bad source: %w", projectimage.ErrAgentBaseSource), builds: 1, hasFault: true},
+		"install failed":  {fail: fmt.Errorf("npm failed: %w", projectimage.ErrInstallFailed), builds: 1, hasFault: true},
+		"memory is short": {fail: fmt.Errorf("held: %w", domain.ErrMachineCapacity), builds: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, bases, _ := agentBaseHarness(t)
+			bases.fail = tc.fail
+			for range 2 {
+				if err := h.upkeep.RunAll(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(bases.requests) != tc.builds {
+				t.Fatalf("base builds = %d, want %d", len(bases.requests), tc.builds)
+			}
+			if len(h.faults) != 2 || (h.faults[1] != "") != tc.hasFault {
+				t.Fatalf("health = %q, want a fault %v", h.faults, tc.hasFault)
+			}
+		})
+	}
+}
+
+func TestAgentBaseUpkeepRetriesABuildThatOutlivedItsBound(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h, bases, _ := agentBaseHarness(t)
+		bases.stall = true
+		for range 2 {
+			if err := h.upkeep.RunAll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(bases.requests) != 2 {
+			t.Fatalf("base builds = %d, want one per pass", len(bases.requests))
+		}
+		if len(h.faults) != 2 || !strings.Contains(h.faults[1], "did not finish within 1h0m0s") {
+			t.Fatalf("health = %q, want the bound's fault on each pass", h.faults)
+		}
+	})
+}
+
+func TestAgentBaseUpkeepHoldsABuildWithoutAFaultWhileDraining(t *testing.T) {
+	t.Parallel()
+	h, bases, _ := agentBaseHarness(t)
+	h.upkeep.Running = NewRunningWork()
+	now := drainEpoch
+	drain := newDrain(h.st, drainOldBuild, &now)
+	if _, err := drain.Request(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.upkeep.RunAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(bases.requests) != 0 {
+		t.Fatalf("base builds = %d under a drain, want none", len(bases.requests))
+	}
+	if _, found := h.agentBase(); found {
+		t.Fatal("a base was admitted under a drain")
+	}
+	if len(h.faults) != 1 || h.faults[0] != "" {
+		t.Fatalf("health = %q, want no fault under a drain", h.faults)
 	}
 }

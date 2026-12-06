@@ -151,3 +151,16 @@ func TestSubmitAgentBaseBumpTaskRefusesAnUnrecordedOccurrence(t *testing.T) {
 	}
 	requireNoBumpSubmission(t, unconfiguredStore, events[0])
 }
+
+func TestSubmitAgentBaseBumpTaskNeedsAWorkingWriterImage(t *testing.T) {
+	t.Parallel()
+	nominal := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	service, st := newGatedImageRepairHarness(
+		t, notReadyGate(domain.ProjectReadinessWriterImage), []domain.ProjectID{repairTestProject})
+	events := recordBumpOccurrences(t, st, nominal)
+
+	if _, err := service.SubmitAgentBaseBumpTask(t.Context(), repairTestProject, events[0]); !errors.Is(err, domain.ErrProjectNotReady) {
+		t.Fatalf("bump while only writer_image failed = %v, want ErrProjectNotReady", err)
+	}
+	requireNoBumpSubmission(t, st, events[0])
+}

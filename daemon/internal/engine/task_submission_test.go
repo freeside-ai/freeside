@@ -541,6 +541,16 @@ func TestSubmitTaskRejectsInvalidOperatorName(t *testing.T) {
 	})
 }
 
+func TestSubmitTaskRefusalNeverEchoesTheOperatorName(t *testing.T) {
+	t.Parallel()
+	service, _, _ := newSubmitTaskHarness(t)
+	secret := "ghp_" + strings.Repeat("A", 36)
+	_, err := service.Submit(context.Background(), submitCmd("cmd-1", "project-1", "Work.", secret))
+	if !errors.Is(err, signet.ErrInvalidSubmitTaskPayload) || strings.Contains(err.Error(), secret) {
+		t.Fatalf("error = %v, want ErrInvalidSubmitTaskPayload without the name", err)
+	}
+}
+
 func TestSubmitTaskUnconfiguredProjectRefusedBeforeWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -558,6 +568,24 @@ func TestSubmitTaskUnconfiguredProjectRefusedBeforeWrite(t *testing.T) {
 		}
 		if _, err := tx.GetArtifact(ctx, domain.ArtifactID("artifact-specification-"+contentaddr.Hex(string(digest)))); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("source artifact error = %v, want ErrNotFound", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSubmitTaskRefusesAPolicyWithNoPathBoundaryBeforeWrite(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, s, holder := newSubmitTaskHarness(t)
+	holder.set("project-1", submissionInitiator("**"))
+	if _, err := service.Submit(ctx, submitCmd("cmd-1", "project-1", "Work anywhere.", "")); !errors.Is(err, domain.ErrPathBoundaryMismatch) {
+		t.Fatalf("unbounded paths = %v, want ErrPathBoundaryMismatch", err)
+	}
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		if _, err := tx.GetTaskSubmission(ctx, "cmd-1"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("refused submission recorded: %v", err)
 		}
 		return nil
 	}); err != nil {
