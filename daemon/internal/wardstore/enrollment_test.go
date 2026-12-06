@@ -332,6 +332,100 @@ func TestClaudeEnrollmentBeginRetriesAFailedBootstrap(t *testing.T) {
 	}
 }
 
+func TestClaudeEnrollmentBeginRefusesAChangedEnrollmentUnderItsID(t *testing.T) {
+	ctx := context.Background()
+	_, adapters := openEnrollmentStore(t)
+	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
+	lease, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapters.Leaser.Release(ctx, identity.ID, "holder-1", lease.Fence, enrollmentTestAt); err != nil {
+		t.Fatal(err)
+	}
+	changed := bootstrap
+	changed.Enrollment.SupportsReadOnlyAuthSnapshot = false
+	later := enrollmentTestAt.Add(time.Minute)
+	if _, err := adapters.Claude.Begin(ctx, identity, changed, "holder-2", later, later.Add(time.Minute)); !errors.Is(err, ward.ErrEnrollmentExists) {
+		t.Fatalf("a changed enrollment under a recorded id = %v, want ErrEnrollmentExists", err)
+	}
+}
+
+func TestClaudeEnrollmentBeginRecordsNothingWhenTheLeaseIsHeld(t *testing.T) {
+	ctx := context.Background()
+	st, adapters := openEnrollmentStore(t)
+	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RecordAuthIdentity(ctx, identity, enrollmentTestAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapters.Leaser.Acquire(ctx, identity.ID, "mutator", enrollmentTestAt, enrollmentTestAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute)); err == nil {
+		t.Fatal("Begin took the lease another holder holds")
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		_, err := tx.GetClientEnrollment(ctx, bootstrap.Enrollment.ID)
+		return err
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("enrollment after a refused Begin = %v, want ErrNotFound", err)
+	}
+}
+
+func TestClaudeEnrollmentDaemonInternalWritesLeaveTheRevision(t *testing.T) {
+	ctx := context.Background()
+	r := newProbeRig(t)
+	revision := func() int64 {
+		t.Helper()
+		state, err := r.st.ServerState(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Revision
+	}
+	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
+	lease, err := r.adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := revision()
+	if _, err := r.adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
+		EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "claude-main-auth",
+		StoreManifestDigest: bootstrap.Binding.StoreManifestDigest, LeaseFence: lease.Fence,
+		AccountBinding: identity.AccountBinding, RecordedAt: enrollmentTestAt,
+	}, enrollmentTestAt); err != nil {
+		t.Fatal(err)
+	}
+	if got := revision(); got != before {
+		t.Errorf("revision after AppendGeneration = %d, want %d", got, before)
+	}
+
+	id := r.enrollAntigravity("agy-main", "agy-main-home")
+	before = revision()
+	at := r.clock.Add(time.Hour)
+	reSignIn, enrollment, _, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", at, at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+		EnrollmentID: id, AuthStoreVolume: "agy-main-home", LeaseFence: reSignIn.Fence,
+		AccountBinding: enrollment.AccountBinding, RecordedAt: at,
+	}, nil, at); err != nil {
+		t.Fatalf("append a sign-in with no approval: %v", err)
+	}
+	if got := revision(); got != before {
+		t.Errorf("revision after a re-sign-in = %d, want %d", got, before)
+	}
+	if err := r.st.Read(ctx, func(tx *store.ReadTx) error {
+		_, err := tx.AntigravityCallApproved(ctx, id, domain.AntigravityCallReview)
+		return err
+	}); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+		t.Errorf("approval after a sign-in with no kinds = %v, want ErrAntigravityCallNotApproved", err)
+	}
+}
+
 func TestClaudeEnrollmentBeginEnforcesIdentityBindings(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
