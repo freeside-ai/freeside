@@ -63,24 +63,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// standInSide is the stand-in window's width and height in points.
 const standInSide = 200
 
-// AppKit runs only on the process's main thread, which Go gives to init.
-// Every other verb starts as it always did.
 func init() {
 	if args := os.Args[min(1, len(os.Args)):]; len(args) >= len(standInVerb) && slices.Equal(args[:len(standInVerb)], standInVerb) {
 		runtime.LockOSThread()
 	}
 }
 
-// RunStandIn is the suite's stand-in app (freesided cordon stand-in): one
-// small window above every other, filled with standInColor. Once the window
-// is on screen it prints "window <id> <x> <y>", its center in global display
-// points, and then appends each click and key it receives to the log its one
-// argument names, a new file. It runs until stdin ends, and returns 1 when
-// it can't show a window and 2 for a usage error. Call it on the main
-// goroutine.
 func RunStandIn(args []string, stdin io.Reader) int {
 	if len(args) != 1 || !filepath.IsAbs(args[0]) {
 		fmt.Fprintln(os.Stderr, "usage: freesided cordon stand-in <log>")
@@ -100,9 +90,6 @@ func RunStandIn(args []string, stdin io.Reader) int {
 	return int(code)
 }
 
-// systemDesktop captures and posts input as the run's own tools do: through
-// the HID tap, or the session tap, or, with a pid, straight to that process
-// and its window.
 type systemDesktop struct {
 	session bool
 	pid     int
@@ -116,7 +103,6 @@ func (d systemDesktop) via() (session, pid C.int) {
 	return session, C.int(d.pid)
 }
 
-// capture runs the system's own capture tool, which a run uses too.
 func (systemDesktop) capture(window uint32) (image.Image, error) {
 	dir, err := os.MkdirTemp("", "capture")
 	if err != nil {
@@ -139,7 +125,6 @@ func (systemDesktop) capture(window uint32) (image.Image, error) {
 	return png.Decode(f)
 }
 
-// postGap is the time between two posted events, as a hand would leave.
 const postGap = 20 * time.Millisecond
 
 func (d systemDesktop) click(x, y int) error {

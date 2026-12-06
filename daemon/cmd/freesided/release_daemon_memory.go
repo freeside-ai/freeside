@@ -31,15 +31,6 @@ type releaseDaemonMemoryConfig struct {
 	ReservationID domain.InvocationID
 }
 
-// runReleaseDaemonMemoryCommand re-runs each kind's absence proof for held
-// daemon reservations and releases each one it proves (#3227).
-//
-// Tier A check: the CLI offers no force flag, refuses when no daemon runs for
-// the database (never opening the store directly to release), refuses when the
-// running daemon composes no container driver, and forwards the optional
-// reservation id to the running daemon's releaseDaemonMemory hook, which
-// enforces the left-reservation and exclusive build-gate checks before any
-// destructive build recovery runs.
 func runReleaseDaemonMemoryCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
 ) (err error) {

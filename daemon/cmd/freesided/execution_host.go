@@ -31,18 +31,10 @@ func runExecutionHostMain(args []string) {
 
 const executionHostRoute = "/execution-hosts"
 
-// executionHostKeyscan is the ssh-keyscan add runs; tests replace it.
 var executionHostKeyscan = cordonhost.SSHKeyscan
 
-// keyscanHome is the HOME ssh-keyscan runs with. It reads no account file,
-// and an empty directory gives it none to read.
 const keyscanHome = "/var/empty"
 
-// runExecutionHostCommand names, lists, and removes the hosts other than
-// the daemon's own that run cordoned launches (#3625), and prints the
-// daemon's SSH public key for the operator to install on each one. The
-// daemon composes each named host's forward at its start, so a host named
-// or removed while it runs takes effect at its next start.
 func runExecutionHostCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("a subcommand is required: add, list, remove, or public-key")
@@ -61,20 +53,11 @@ func runExecutionHostCommand(ctx context.Context, args []string, stdout, stderr 
 	return fmt.Errorf("unknown subcommand %q: want add, list, remove, or public-key", verb)
 }
 
-// executionHostAddResult reports the host add recorded and the fingerprint
-// of the key it pinned, for the operator to compare with the host's own
-// (`ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub` on it).
 type executionHostAddResult struct {
 	Host               domain.ExecutionHost `json:"host"`
 	HostKeyFingerprint string               `json:"host_key_fingerprint"`
 }
 
-// runExecutionHostAdd scans the host's ed25519 key and records the host
-// with that key pinned, under a fresh id, as unreachable until the daemon's
-// forward first reaches its launcher. The scan is trust on first use: a
-// -host-key-fingerprint the operator read on the host turns it into a
-// check, and a mismatch records nothing. A fresh id means a host removed
-// and named again never reads the old one's conformance records as its own.
 func runExecutionHostAdd(ctx context.Context, args, rest []string, stdout, stderr io.Writer) (err error) {
 	var dbPath, name, address, account, fingerprint string
 	flags := flag.NewFlagSet("freesided execution-host add", flag.ContinueOnError)
@@ -149,8 +132,6 @@ func runExecutionHostAdd(ctx context.Context, args, rest []string, stdout, stder
 	return nil
 }
 
-// newExecutionHostID mints a host id: short, because it names the forward's
-// socket and a Unix socket's path is limited, and a valid HostKeyAlias.
 func newExecutionHostID() (domain.ExecutionHostID, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -159,9 +140,6 @@ func newExecutionHostID() (domain.ExecutionHostID, error) {
 	return domain.ExecutionHostID("h" + hex.EncodeToString(b[:])), nil
 }
 
-// runExecutionHostList prints every execution host, the daemon's own
-// included. A record holds no secret: the pinned key is the host's public
-// key.
 func runExecutionHostList(ctx context.Context, args, rest []string, stdout, stderr io.Writer) (err error) {
 	var dbPath string
 	flags := flag.NewFlagSet("freesided execution-host list", flag.ContinueOnError)
@@ -198,9 +176,6 @@ func runExecutionHostList(ctx context.Context, args, rest []string, stdout, stde
 	return nil
 }
 
-// runExecutionHostRemove removes the named host. The store refuses the
-// daemon's own host and a host that holds a launch, whose run only that
-// host's launcher can recover.
 func runExecutionHostRemove(ctx context.Context, args, rest []string, stdout, stderr io.Writer) (err error) {
 	var dbPath, name string
 	flags := flag.NewFlagSet("freesided execution-host remove", flag.ContinueOnError)
@@ -248,10 +223,6 @@ func runExecutionHostRemove(ctx context.Context, args, rest []string, stdout, st
 	return nil
 }
 
-// runExecutionHostPublicKey prints the daemon's SSH public key, making the
-// key under the daemon's state directory first if it has none. It reads no
-// database and runs in this process, as the daemon's account: the private
-// key stays in the state directory and never crosses the control socket.
 func runExecutionHostPublicKey(ctx context.Context, rest []string, stdout, stderr io.Writer) error {
 	var stateDir string
 	flags := flag.NewFlagSet("freesided execution-host public-key", flag.ContinueOnError)
@@ -273,8 +244,6 @@ func runExecutionHostPublicKey(ctx context.Context, rest []string, stdout, stder
 	if _, err := fmt.Fprintln(stdout, public); err != nil {
 		return err
 	}
-	// The line alone goes to stdout, so it can be piped; where it goes is
-	// the fleet repository's to install.
 	_, err = fmt.Fprintln(stderr, "install this line in each named host's root-owned /etc/ssh/authorized_keys/<account>")
 	return err
 }

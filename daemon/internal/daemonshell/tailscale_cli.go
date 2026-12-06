@@ -10,30 +10,11 @@ import (
 	"syscall"
 )
 
-// tailscaleCLIPaths are the only places the daemon looks for the Tailscale
-// CLI, which it runs only when tailscaled's socket gives no answer, as with
-// the Tailscale app. In order: the app's bundle (App Store or standalone),
-// then the CLI that Tailscale's own installer links into /usr/local/bin. Both
-// are installed by root. Homebrew's /opt/homebrew/bin/tailscale is
-// deliberately absent, as is any PATH lookup: a cordoned run on the daemon's
-// host runs as the owner's account and can replace a file there, and the
-// daemon would then start the replacement unconfined. A Homebrew tailscaled
-// answers on the socket instead
-// (devlog/2026-12-03-1212-daemon-tailscale-cli.md).
 var tailscaleCLIPaths = []string{
 	"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
 	"/usr/local/bin/tailscale",
 }
 
-// chooseTailscaleCLI is the gate on which Tailscale CLI the daemon starts.
-// It returns the link-free path of the first candidate whose file, after
-// following links, is a regular executable owned by root whose mode lets only
-// root write it, and whose link's directory and file's directory are owned by
-// root with the same mode rule. It reads owner and mode bits, not ACLs, and
-// checks no other ancestor directory. Callers start the returned path, never
-// the candidate, so a link swapped after the check isn't followed. When no
-// candidate passes, the error names each candidate with its refusal. It never
-// consults PATH.
 func chooseTailscaleCLI(candidates []string) (string, error) {
 	refusals := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
@@ -91,9 +72,6 @@ func rootOnlyWritable(info fs.FileInfo) error {
 	return rootOnlyWritableMode(stat.Uid, info.Mode())
 }
 
-// rootOnlyWritableMode is the ownership and mode half of rootOnlyWritable,
-// apart so a test can reach the group- and other-writable cases, which a
-// non-root test can't create on a root-owned file.
 func rootOnlyWritableMode(uid uint32, mode fs.FileMode) error {
 	if uid != 0 {
 		return fmt.Errorf("is owned by uid %d, not root", uid)

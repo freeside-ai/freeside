@@ -5,15 +5,8 @@ import (
 	"sync"
 )
 
-// awakeHolder keeps the host from idle sleep while any launch or recovery
-// is in flight: the first hold takes a power assertion and the last
-// release lets it go. A host that sleeps mid-run stalls the run, so a
-// failure to take the assertion is logged rather than refusing the work,
-// which would strand a recovery for want of it.
 type awakeHolder struct {
-	logger *slog.Logger
-	// prevent takes the assertion; nil means preventIdleSleep. Only this
-	// package's tests replace it.
+	logger  *slog.Logger
 	prevent func() (func() error, error)
 
 	mu      sync.Mutex

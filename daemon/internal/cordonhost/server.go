@@ -19,13 +19,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// recordTimeout bounds the wait for a client to answer a record. The
-// launcher's suite writes a record under its proof guard, so a client that
-// stopped reading must not hold that guard for good.
 const recordTimeout = 2 * time.Minute
 
-// served is what a Server serves for one class: a *cordon.Backend and the
-// *cordon.Suite attached to it.
 type served interface {
 	Class() domain.RunnerBackendClass
 	Launch(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
@@ -52,73 +47,32 @@ type backendAndSuite struct {
 	*cordon.Suite
 }
 
-// ServerConfig is a launcher's configuration.
 type ServerConfig struct {
-	// Build is the launcher's build; a client of any other is refused.
-	Build string
-	// Classes are the classes the launcher launches, the cordoned one first.
-	// Every backend shares one runs root.
-	Classes []ServedClass
-	Account Account
-	// SeedRoot is where seeds are staged: a directory only the launcher
-	// writes, under a protected root, on the runs root's file system so a
-	// staged seed renames into its launch.
+	Build    string
+	Classes  []ServedClass
+	Account  Account
 	SeedRoot string
 	Logger   *slog.Logger
 }
 
-// ServedClass is one class a launcher launches. Backend has no forge
-// seeder: every launch brings its seed. Suite is attached to it and records
-// through ConnectionRecorder.
 type ServedClass struct {
 	Backend *cordon.Backend
 	Suite   *cordon.Suite
 }
 
-// Server serves one backend and its suite for each class it launches, to
-// clients on the same host. A launch, a check, a suite's pass, and a probe
-// run on their class's backend. What a client asks about a run that already
-// started reads the run's records alone, so it goes to the cordoned backend.
-//
-// Tier A: it receives a launch's token and hands it to the backend alone,
-// reports a run's end only once the backend proved it, and streams an
-// export only once the backend's Export, which refuses a run with no end
-// record, wrote it. A client that disconnects leaves its launch or check
-// running; only a cancel frame cancels it. An operator's message goes to
-// the backend alone, and its text is never logged.
 type Server struct {
-	build string
-	// launcher is the name every hello gives this process (Hello.Launcher).
-	launcher string
-	// backends is ordered as the hello lists its classes; backend is its
-	// first, the cordoned one.
-	backends []served
-	backend  served
-	account  Account
-	seedRoot string
-	logger   *slog.Logger
-	awake    *awakeHolder
-	// readPressure reads the host's memory pressure level for the hello.
-	// Only this package's tests replace it.
+	build        string
+	launcher     string
+	backends     []served
+	backend      served
+	account      Account
+	seedRoot     string
+	logger       *slog.Logger
+	awake        *awakeHolder
 	readPressure func() (cordon.MemoryPressure, error)
-	// exporting holds each run whose export or recovery is under way, so
-	// a client that reconnects after a dropped connection waits for the
-	// operation the drop left running rather than racing it: a recovery
-	// removes an export directory with no record, which is what an export
-	// still writing looks like.
-	exporting runLocks
-	// desktop is taken, by sending to it, while a pass, a launch, or a check
-	// of a class that needs desktop control runs. The daemon keeps the two
-	// apart as well, but a connection that drops ends its knowledge of both: a
-	// pass may go on until this process reads the drop, and a launch or a
-	// check goes on past it. A run this launcher only recovered doesn't take
-	// it: the daemon skips the passes for a run its own store lists, and on a
-	// host declared lost, whose runs' attempts it ended while they may be
-	// alive.
-	desktop chan struct{}
-	// onFrame, when set, sees each frame's kind as the server reads it.
-	// Only this package's tests set it.
-	onFrame func(kind)
+	exporting    runLocks
+	desktop      chan struct{}
+	onFrame      func(kind)
 
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
@@ -127,8 +81,6 @@ type Server struct {
 	wg     sync.WaitGroup
 }
 
-// NewServer checks cfg and prepares its seed root, removing what an
-// earlier launcher staged and never used.
 func NewServer(cfg ServerConfig) (*Server, error) {
 	if cfg.Build == "" || cfg.Logger == nil {
 		return nil, errors.New("cordonhost: a server needs a build and a logger")
@@ -163,7 +115,6 @@ func newServer(build string, backends []served, account Account, seedRoot string
 		return nil, fmt.Errorf("cordonhost: seed root: %w", err)
 	}
 	for _, e := range entries {
-		// Only what this server names: a run id.
 		if cordon.ValidRunID(e.Name()) {
 			if err := os.RemoveAll(filepath.Join(seedRoot, e.Name())); err != nil {
 				return nil, fmt.Errorf("cordonhost: remove a stale seed: %w", err)
@@ -178,7 +129,6 @@ func newServer(build string, backends []served, account Account, seedRoot string
 	}, nil
 }
 
-// Serve accepts connections on ln until Close.
 func (s *Server) Serve(ln net.Listener) error {
 	s.mu.Lock()
 	if s.closed {
@@ -210,10 +160,6 @@ func (s *Server) Serve(ln net.Listener) error {
 	}
 }
 
-// Close stops serving: every backend detaches, so every waiting launch and
-// recovery returns at once and signals nothing, and every connection
-// closes. The runs keep running under their supervisors, for the next
-// launcher to recover.
 func (s *Server) Close() {
 	s.mu.Lock()
 	s.closed = true
@@ -241,8 +187,6 @@ func (s *Server) track(c net.Conn) bool {
 	if s.closed {
 		return false
 	}
-	// Added under the lock, so Close, which sets closed under it, waits
-	// for every connection track admitted.
 	s.wg.Add(1)
 	s.conns[c] = struct{}{}
 	return true
@@ -255,12 +199,9 @@ func (s *Server) untrack(c net.Conn) {
 	_ = c.Close()
 }
 
-// connection is one client's operation.
 type connection struct {
-	conn    net.Conn
-	writeMu sync.Mutex
-	// acks carries the client's answers to records; gone closes when the
-	// client is gone.
+	conn     net.Conn
+	writeMu  sync.Mutex
 	acks     chan recordedBody
 	gone     chan struct{}
 	goneOnce sync.Once
@@ -272,9 +213,6 @@ func (c *connection) write(f frame) error {
 	return writeFrame(c.conn, f)
 }
 
-// reply writes the operation's reply and, when it names one, the export
-// directory's stream after it, under the write lock, so no record frame
-// lands between them.
 func (c *connection) reply(reply *replyBody, stream string) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
@@ -291,11 +229,6 @@ func (c *connection) leave() { c.goneOnce.Do(func() { close(c.gone) }) }
 
 type connKey struct{}
 
-// ConnectionRecorder is the recorder a launcher's suite records through:
-// each record crosses to the client whose operation wrote it, over that
-// operation's connection, and fails when the client refuses it, is gone,
-// or doesn't answer within recordTimeout. A record that fails leaves the
-// launcher's class undeclared, as a local recorder's failure does.
 func ConnectionRecorder() cordon.ConformanceRecorder { return connectionRecorder{} }
 
 type connectionRecorder struct{}
@@ -343,8 +276,6 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 	if hello.Hello.Build != s.build {
 		s.logger.Warn("cordon host: refused a client of another build", "client", boundText(hello.Hello.Build), "launcher", s.build)
-		// The build alone: it's what lets the daemon name this launcher's
-		// build, and nothing else of this host's state is another build's.
 		_ = c.write(frame{Kind: kindHello, Hello: &helloBody{Build: s.build}})
 		return
 	}
@@ -360,13 +291,11 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 	s.saw(req.Kind)
 	if req.Kind == kindRecover || req.Kind == kindExport {
-		// Held through the export's stream, as through a launch.
 		release := s.awake.hold()
 		defer release()
 	}
 	reply, stream := s.handle(c, req)
 	if err := c.reply(reply, stream); err != nil {
-		// A stream cut here ends short at the client, which refuses it.
 		s.logger.Info("cordon host: the client left before the reply ended", "kind", req.Kind, "error", err)
 	}
 }
@@ -400,10 +329,6 @@ func (s *Server) hello() *helloBody {
 	return h
 }
 
-// handle runs one request and returns its reply and, for a reply that
-// carries an export, the directory to stream after it. Every operation but
-// one that starts a run, a launch or a check, ends when its client leaves;
-// a run keeps running and only a cancel frame cancels it.
 func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), connKey{}, c))
 	defer cancel()
@@ -421,7 +346,6 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
 		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
 		kindLeftovers, kindMessage, kindReadTranscript, kindReply:
-		// No seed follows these.
 	}
 	if refusal != nil {
 		return refusal, ""
@@ -480,10 +404,6 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	return refuse(fmt.Errorf("%w: a %s frame is not a request", ErrProtocol, req.Kind)), ""
 }
 
-// message hands an operator's message to the cordoned backend, which keeps
-// every class's inbox: they share one runs root. The backend checks the
-// command ID only for being there, so the daemon's bound is checked here.
-// The client leaving cancels ctx, which leaves a waiting message waiting.
 func (s *Server) message(ctx context.Context, m *messageBody) error {
 	if len(m.CommandID) > domain.MaxOperatorMessageCommandIDBytes {
 		return fmt.Errorf("%w: a command id of %d bytes", ErrProtocol, len(m.CommandID))
@@ -491,9 +411,6 @@ func (s *Server) message(ctx context.Context, m *messageBody) error {
 	return s.backend.SendMessage(ctx, m.RunID, m.Ordinal, m.CommandID, m.Text)
 }
 
-// readTranscript reads a byte range of a running writer's transcript for
-// the daemon's live view. The bytes cross unscanned: the daemon scans them
-// before any leave it.
 func (s *Server) readTranscript(ctx context.Context, req *transcriptReadBody) *replyBody {
 	if err := liveTranscriptRead(req.RunID, req.Offset, req.MaxBytes); err != nil {
 		return refuse(err)
@@ -505,8 +422,6 @@ func (s *Server) readTranscript(ctx context.Context, req *transcriptReadBody) *r
 	return &replyBody{LiveTranscript: &liveTranscriptBody{Bytes: data}}
 }
 
-// serving returns the backend that launches class, or the refusal of a
-// class the launcher doesn't hold.
 func (s *Server) serving(class domain.RunnerBackendClass) (served, error) {
 	for _, b := range s.backends {
 		if b.Class() == class {
@@ -524,9 +439,6 @@ func (s *Server) prove(class domain.RunnerBackendClass, pass func(served) error)
 	return refuse(pass(b))
 }
 
-// full runs b's pass, refusing it while it would use the host's desktop and
-// another uses it: a launch may hold that for as long as its run takes. A
-// pass that may use it holds it, where the launcher can't read its approvals.
 func (s *Server) full(ctx context.Context, b served) error {
 	facts, err := b.HostFacts()
 	if err != nil || facts.PassUsesDesktop(b.Class()) {
@@ -540,10 +452,6 @@ func (s *Server) full(ctx context.Context, b served) error {
 	return b.Full(ctx)
 }
 
-// takeDesktop waits for the host's desktop for a launch or a check that needs
-// it, and returns what gives it back. It ends once the client cancels or
-// leaves: a client that has left may already have been told by another
-// connection that its run never started.
 func (s *Server) takeDesktop(ctx context.Context, class domain.RunnerBackendClass) (release func(), err error) {
 	if !class.NeedsDesktopControl() {
 		return func() {}, nil
@@ -570,10 +478,6 @@ func (s *Server) takeDesktop(ctx context.Context, class domain.RunnerBackendClas
 	}
 }
 
-// read takes the client's frames while its operation runs: a launch's or
-// a check's cancel, and the answers to records. A client that leaves, or
-// breaks the protocol, ends every operation but one that starts a run,
-// which keeps running.
 func (s *Server) read(c *connection, cancel context.CancelFunc, starts bool) {
 	defer c.leave()
 	for {
@@ -608,18 +512,12 @@ func (s *Server) read(c *connection, cancel context.CancelFunc, starts bool) {
 	}
 }
 
-// leftovers reports what is left on the host: what the backend finds, and
-// each run whose seed is staged, since such a launch may not have claimed its
-// directory yet.
 func (s *Server) leftovers(ctx context.Context) *replyBody {
 	left, err := s.backend.Leftovers(ctx)
 	if err != nil {
-		// The report still names what was read, so the daemon can cancel it.
 		s.logger.Warn("cordon host: read what is left on the host", "error", err)
 		left.Complete = false
 	}
-	// Read after the backend's, so a launch that arrived meanwhile is in one
-	// of the two.
 	entries, err := os.ReadDir(s.seedRoot)
 	if err != nil {
 		return refuse(fmt.Errorf("cordonhost: seed root: %w", err))
@@ -633,10 +531,6 @@ func (s *Server) leftovers(ctx context.Context) *replyBody {
 	return &replyBody{Leftovers: &leftoversBody{Complete: left.Complete, Runs: left.Runs, Marked: left.Marked, Running: left.Running}}
 }
 
-// receiveLaunch takes a launch's token and stages its seed, which follows
-// the frame. The token's bytes in the frame are cleared once wrapped. A
-// refusal before the seed is read leaves it unread; the connection closes
-// after the reply.
 func (s *Server) receiveLaunch(r io.Reader, req *launchBody) (string, ward.SetupToken, *replyBody) {
 	token, err := ward.NewSetupToken(req.Token)
 	clear(req.Token)
@@ -650,8 +544,6 @@ func (s *Server) receiveLaunch(r io.Reader, req *launchBody) (string, ward.Setup
 	return staged, token, nil
 }
 
-// receiveCheck refuses a class the launcher doesn't serve and an output bound
-// the reply can't carry, before the seed is read, and stages the check's seed.
 func (s *Server) receiveCheck(r io.Reader, req *checkBody) (string, *replyBody) {
 	if _, err := s.serving(requestClass(req.RunnerClass)); err != nil {
 		return "", refuse(err)
@@ -662,17 +554,12 @@ func (s *Server) receiveCheck(r io.Reader, req *checkBody) (string, *replyBody) 
 	return s.stageSeed(r, req.RunID)
 }
 
-// stageSeed reads the seed that follows a request into the seed root,
-// under runID. A refusal before the seed is read leaves it unread; the
-// connection closes after the reply.
 func (s *Server) stageSeed(r io.Reader, runID string) (string, *replyBody) {
 	if !cordon.ValidRunID(runID) {
 		return "", refuse(fmt.Errorf("cordonhost: run id %q is not one plain path component", runID))
 	}
 	staged := filepath.Join(s.seedRoot, runID)
 	if err := os.Mkdir(staged, 0o700); err != nil {
-		// Another connection stages this run, or a stale seed survived:
-		// either way it is not this connection's to remove.
 		return "", refuse(fmt.Errorf("cordonhost: stage %s's seed: %w", runID, err))
 	}
 	if err := readTree(r, filepath.Join(staged, "tree"), seedRules); err != nil {
@@ -714,9 +601,6 @@ func (s *Server) launch(ctx context.Context, req *launchBody, staged string, tok
 	return &replyBody{End: failedEnd(endBody{EndedBy: res.EndedBy, ExitCode: res.ExitCode}, res.TranscriptPath, res.StderrPath)}
 }
 
-// check runs a check on its class's backend, seeded from its staged seed, with
-// the host's desktop held while one that needs it runs. The command's argv is
-// never logged.
 func (s *Server) check(ctx context.Context, req *checkBody, staged string) *replyBody {
 	release := s.awake.hold()
 	defer release()
@@ -746,11 +630,6 @@ func (s *Server) check(ctx context.Context, req *checkBody, staged string) *repl
 	return &replyBody{CheckEnd: checkEndOf(res)}
 }
 
-// recoverCheck finds how a check ended on the backend. It never exports:
-// the backend's RecoverCheck has no export to run. A check this launcher has
-// received and whose run directory doesn't exist yet, because it is waiting
-// for the desktop or on its probe, may still start after its client has left,
-// so it is an end that isn't proven, never a run that doesn't exist.
 func (s *Server) recoverCheck(ctx context.Context, req *recoverCheckBody) *replyBody {
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return refuse(err)
@@ -790,9 +669,6 @@ func (s *Server) recover(ctx context.Context, body *exportRequestBody) (*replyBo
 	}
 	s.logger.Info("cordon host: recovered", "run", req.RunID, "outcome", res.Outcome)
 	if res.Outcome == cordon.RecoveryExported {
-		// Only a clean exit exports. A cancellation requested after the
-		// export reads in the backend's end as canceled, but the export
-		// stands, and a client holding its receipt reports it the same way.
 		end := &endBody{Outcome: res.Outcome, EndedBy: cordon.EndedByExited}
 		return &replyBody{End: end, Export: &exportReplyBody{BaseSHA: res.Export.BaseSHA}}, res.Export.Dir
 	}
@@ -800,14 +676,6 @@ func (s *Server) recover(ctx context.Context, body *exportRequestBody) (*replyBo
 	return &replyBody{End: failedEnd(end, res.TranscriptPath, res.StderrPath)}, ""
 }
 
-// export runs the backend's Export, which refuses a run with no end record
-// before it reads anything. A run already exported, or whose export a
-// dropped connection interrupted, is answered by Recover, which
-// authenticates the first and redoes the second; the run has an end
-// record, so Recover doesn't wait. The run's lock covers the export's
-// writing, not the stream that follows the reply: once the record exists,
-// another Export or Recover only reads the export, and a release that
-// removes it mid-stream cuts the stream, which the client asks for again.
 func (s *Server) export(ctx context.Context, body *exportRequestBody) (*replyBody, string) {
 	req := body.request()
 	unlock, err := s.exporting.lock(ctx, req.RunID)
@@ -841,13 +709,11 @@ func (b *exportRequestBody) request() cordon.ExportRequest {
 	return cordon.ExportRequest{RunID: b.RunID, Transcript: b.Transcript, Sources: b.Sources}
 }
 
-// runLocks holds run IDs one at a time.
 type runLocks struct {
 	mu   sync.Mutex
 	held map[string]chan struct{}
 }
 
-// lock waits until runID is free and holds it, or returns ctx's error.
 func (l *runLocks) lock(ctx context.Context, runID string) (func(), error) {
 	for {
 		l.mu.Lock()
@@ -872,8 +738,6 @@ func (l *runLocks) lock(ctx context.Context, runID string) (func(), error) {
 	}
 }
 
-// failedEnd adds a failed end's transcript and stderr, the two files the
-// daemon's gate reads only for a nonzero exit or a stall.
 func failedEnd(end endBody, transcriptPath, stderrPath string) *endBody {
 	failed := end.EndedBy == cordon.EndedByStalled || (end.EndedBy == cordon.EndedByExited && end.ExitCode != 0)
 	if failed && end.Outcome != cordon.RecoveryCanceled && end.Outcome != cordon.RecoveryLost {
@@ -882,10 +746,6 @@ func failedEnd(end endBody, transcriptPath, stderrPath string) *endBody {
 	return &end
 }
 
-// readFailureBody reads a regular file of at most
-// ward.MaxFailureTranscriptBytes; one that is absent, larger, or not a
-// regular file sends nothing, which the daemon reads as an unavailable
-// transcript, as it reads a local one.
 func readFailureBody(path string) *failureBody {
 	if path == "" {
 		return nil
@@ -913,9 +773,6 @@ func refuse(err error) *replyBody {
 	return &replyBody{Error: encodeError(err)}
 }
 
-// stagedSeed seeds one launch from the seed its connection staged: it
-// renames the staged tree into place, once, and only for that launch's
-// base.
 type stagedSeed struct {
 	tree                         string
 	repository, baseRef, baseSHA string
@@ -928,8 +785,6 @@ func (s *stagedSeed) FetchBaseWorktree(_ context.Context, repository, baseRef, b
 	return os.Rename(s.tree, dir)
 }
 
-// NoForgeSeeder is a launcher backend's own seeder: a host holds no forge
-// credential, so it refuses, and every launch seeds from its connection.
 type NoForgeSeeder struct{}
 
 func (NoForgeSeeder) FetchBaseWorktree(context.Context, string, string, string, string) error {

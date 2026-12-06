@@ -7,21 +7,6 @@ import (
 	"net"
 )
 
-// Holds lists the runs the launcher at socket has that are or may yet be
-// alive, for a check on the host itself before its build is replaced (plan
-// §5.7, Host states). An empty list with no error says the launcher holds no
-// launch. A run that ended isn't listed, whether or not the daemon has read
-// its end, since its end and export outlive the launcher. Nor is a device
-// something left behind, which isn't a launch, or one of the suite's probes.
-//
-// build must be the launcher's: a check asks the launcher it's about, so it
-// runs from the build installed beside it. The list says nothing of what the
-// launcher takes next, so it settles only while the daemon is on another
-// build and sends it nothing.
-//
-// Tier A: the fleet replaces a host's build on an empty list, and a path that
-// skips a live run here lets that happen under it. A report that isn't
-// complete and names no run is an error, never an empty list.
 func Holds(ctx context.Context, socket, build string) ([]string, error) {
 	runs, err := askHolds(ctx, socket, build)
 	if err != nil && ctx.Err() != nil {

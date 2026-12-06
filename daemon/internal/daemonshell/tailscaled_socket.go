@@ -16,31 +16,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// tailscaledSocket is where tailscaled serves its local API on macOS when it
-// runs as a root system daemon, as Homebrew's and Tailscale's open-source
-// tailscaled do (`tailscaled install-system-daemon`). The Tailscale app
-// serves no socket here; tailscaleCLIPaths covers it.
 const tailscaledSocket = "/var/run/tailscaled.socket"
 
-// tailscaledStatusURL asks for this node's status without its peers, which
-// the daemon doesn't need and a large tailnet would make long.
 const tailscaledStatusURL = "http://local-tailscaled.sock/localapi/v0/status?peers=false"
 
-// tailscaledStatusLimit bounds the answer; without peers it is a few KiB.
 const tailscaledStatusLimit = 1 << 20
 
-// readTailscaledIPs is the gate on asking tailscaled for this host's
-// Tailscale addresses over its local API socket. It sends the request only
-// when two checks pass for wantUID, root in production: the kernel's
-// credentials for the connected peer, which name whoever created the
-// listening socket, and the owner of the socket file. A process on the
-// daemon's own account, such as a cordoned run on a shared account, can't
-// create a listener as root itself, but launchd creates a user agent's
-// listening socket as root and gives the file to the agent's account, so
-// the file's owner refuses such a socket that the peer check alone would
-// pass. Neither check reads the socket's directory: macOS's /var/run is
-// root-owned and writable only by root and group daemon, which is what keeps
-// a run from putting a socket at that path at all. It starts no program.
 func readTailscaledIPs(ctx context.Context, socket string, wantUID uint32) ([]netip.Addr, error) {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", socket)
@@ -102,8 +83,6 @@ func readTailscaledIPs(ctx context.Context, socket string, wantUID uint32) ([]ne
 	return parseTailscaleIPs(strings.Join(status.Self.TailscaleIPs, "\n"))
 }
 
-// socketOwnedBy refuses a path that isn't a socket owned by uid, without
-// following a link.
 func socketOwnedBy(socket string, uid uint32) error {
 	info, err := os.Lstat(socket)
 	if err != nil {

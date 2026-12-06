@@ -5,14 +5,6 @@ import (
 	"strings"
 )
 
-// checkProbeReport passes only a report that proves every check of spec:
-// the probe exited 0, printed "ok <check>" exactly once for each expected
-// check, printed exactly one "detached <pid> <start>" line when the spec
-// asked for one and exactly one "pixel <red> <green> <blue>" line when it
-// asked for a capture, and printed nothing else but indented "  (…)" detail
-// lines. Anything else fails closed as a ConformanceFailure naming the
-// failed check, or "probe report" for a defect no check owns. It returns
-// what the suite judges after the launch ends.
 func checkProbeReport(spec probeSpec, output []byte, exitCode int) (probeFound, error) {
 	const report = "probe report"
 	expected := spec.checks()
@@ -70,16 +62,11 @@ func checkProbeReport(spec probeSpec, output []byte, exitCode int) (probeFound, 
 	return found, nil
 }
 
-// probeFound is what a passing report leaves for the suite to judge.
 type probeFound struct {
-	// detached is the process the probe left behind, nil unless asked for.
 	detached *probeStandIn
-	// pixel is the captured window's center, nil unless asked for.
-	pixel *rgb
+	pixel    *rgb
 }
 
-// checkDetached is the run-end proof's check: the probe's detached process
-// is gone once the launch ends.
 const checkDetached = "detached process ended"
 
 func parseDetached(rest string) (probeStandIn, bool) {

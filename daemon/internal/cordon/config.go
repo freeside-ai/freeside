@@ -11,66 +11,23 @@ import (
 	"time"
 )
 
-// ErrInvalidConfig refuses a configuration a launch can't be held to.
 var ErrInvalidConfig = errors.New("cordon: invalid configuration")
 
-// Config is the normalized configuration every launch runs under. Every
-// field enters the backend's ConfigurationDigest, so a proof bound to one
-// configuration says nothing about another.
-//
-// Every path is absolute, clean, and already resolved (filepath.EvalSymlinks
-// of its deepest existing ancestor leaves it unchanged), because Seatbelt
-// matches resolved paths: a rule on /tmp never matches, since the kernel
-// sees /private/tmp (#3463, Method).
 type Config struct {
-	// RunsRoot is where each launch's directory lives. It must sit inside a
-	// protected root, so a launch can't read or write any launch's control
-	// directory, its own included.
-	RunsRoot string
-	// Home is the owner's home directory, the base of the fixed secret
-	// denials and the launch's HOME. It must be the account's own home,
-	// because cfprefsd writes the global preferences there for the launch.
-	Home string
-	// OwnerClaudeConfig is the owner's own Claude configuration directory,
-	// denied to the launch, which runs with a Freeside-owned one. The rule
-	// file also denies every home entry whose name starts with .claude,
-	// whether or not it is this directory, so this matters for a directory
-	// outside the home.
+	RunsRoot          string
+	Home              string
 	OwnerClaudeConfig string
-	// Projects is the directory holding the owner's other projects, whose
-	// .env files are denied.
-	Projects string
-	// ProtectedRoots are denied to the launch for listing, contents, and
-	// writes, and for connecting to a Unix socket under them: the daemon's
-	// root, every other configured instance root, and any other directory
-	// the daemon or verification trusts. Metadata stays readable, because
-	// freesided resolves its default root with lstat. Sorted and unique.
-	ProtectedRoots []string
-	// UserTemp and UserCache are the owner's per-user temporary and cache
-	// directories (confstr's DARWIN_USER_TEMP_DIR and DARWIN_USER_CACHE_DIR),
-	// under which each verification job has its own freeside-verify-
-	// directory the launch can't write.
-	UserTemp  string
-	UserCache string
-	// ReservedPorts are the ports verification jobs reserve, which the
-	// launch can't bind. Sorted and unique.
-	ReservedPorts []int
-	// AgentCLI is the absolute path of the pinned agent CLI.
-	AgentCLI string
-	// AgentCLISHA256 pins the agent CLI's exact build: its SHA-256, in
-	// lowercase hex. A proof binds it, and the pre-job probe refuses a CLI
-	// that no longer hashes to it.
-	AgentCLISHA256 string
-	// Path is the launch's PATH: absolute directories, in search order.
-	Path []string
-	// StallLimit ends a launch whose output has been silent this long.
-	StallLimit time.Duration
-	// EndGrace is how long a launch being ended has between SIGTERM and
-	// SIGKILL.
-	EndGrace time.Duration
-	// EndProofTimeout bounds the run-end proof. A proof that doesn't finish
-	// in time leaves the launch blocked.
-	EndProofTimeout time.Duration
+	Projects          string
+	ProtectedRoots    []string
+	UserTemp          string
+	UserCache         string
+	ReservedPorts     []int
+	AgentCLI          string
+	AgentCLISHA256    string
+	Path              []string
+	StallLimit        time.Duration
+	EndGrace          time.Duration
+	EndProofTimeout   time.Duration
 }
 
 func (c Config) validate() error {
@@ -102,8 +59,6 @@ func (c Config) validate() error {
 			return fmt.Errorf("%w: protected roots must be sorted and unique, %q after %q",
 				ErrInvalidConfig, root, c.ProtectedRoots[i-1])
 		}
-		// The run root's allow follows the root denials, so a protected
-		// root inside a launch's directory would be reopened to it.
 		if within(root, c.RunsRoot) {
 			return fmt.Errorf("%w: protected root %q is inside RunsRoot", ErrInvalidConfig, root)
 		}
@@ -143,8 +98,6 @@ func (c Config) validate() error {
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// clone copies the configuration's reference fields, so a caller can't
-// change a backend's configuration after New validated it.
 func (c Config) clone() Config {
 	c.ProtectedRoots = slices.Clone(c.ProtectedRoots)
 	c.ReservedPorts = slices.Clone(c.ReservedPorts)
@@ -152,10 +105,6 @@ func (c Config) clone() Config {
 	return c
 }
 
-// resolvedPath refuses a path Seatbelt would never match: one that isn't
-// absolute and clean, or that passes through a symlink. A path that doesn't
-// exist yet is checked through its deepest existing ancestor, so a
-// configured instance root that isn't created yet is still accepted.
 func resolvedPath(path string) error {
 	if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return fmt.Errorf("%q must be a clean absolute path", path)
@@ -186,7 +135,6 @@ func resolvedPath(path string) error {
 	return nil
 }
 
-// within reports whether path is root or lies under it.
 func within(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }

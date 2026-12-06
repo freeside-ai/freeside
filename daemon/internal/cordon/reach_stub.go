@@ -4,7 +4,6 @@ package cordon
 
 import "errors"
 
-// The routes exist only on macOS with cgo.
 var errReachUnsupported = errors.New("the approvals' routes need macOS and cgo")
 
 type systemReach struct{}

@@ -12,9 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// processes reads the account's live processes from the kernel. A zombie
-// holds nothing of its device, so it isn't listed; a process still exiting
-// is.
 func (systemSimulator) processes() ([]simProcess, error) {
 	kinfo, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
@@ -37,8 +34,6 @@ func (systemSimulator) processes() ([]simProcess, error) {
 			if err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EIO) {
 				return nil, fmt.Errorf("read process %d's arguments: %w", p.pid, err)
 			}
-			// The kernel answers EINVAL for a process that is exiting or gone.
-			// It stays listed with no device, which holds until it isn't.
 			p.device = simulatorDevice(args)
 		}
 		procs = append(procs, p)
@@ -46,7 +41,6 @@ func (systemSimulator) processes() ([]simProcess, error) {
 	return procs, nil
 }
 
-// zombieState is darwin's SZOMB, from <sys/proc.h>.
 const zombieState = 5
 
 func processArgs(pid int) ([]string, error) {
@@ -57,9 +51,6 @@ func processArgs(pid int) ([]string, error) {
 	return parseProcessArgs(buf)
 }
 
-// parseProcessArgs reads KERN_PROCARGS2: the argument count, the
-// executable's path and its NUL padding, then the arguments, each ended by
-// a NUL. The environment follows and is left alone.
 func parseProcessArgs(buf []byte) ([]string, error) {
 	if len(buf) < 4 {
 		return nil, errors.New("the argument area is too short")
@@ -82,13 +73,8 @@ func parseProcessArgs(buf []byte) ([]string, error) {
 	return args, nil
 }
 
-// deviceData matches the device directory in a launchd_sim's arguments,
-// which name its bootstrap file under the device's data directory, whatever
-// set the device is in.
 var deviceData = regexp.MustCompile(`/([0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})/data/`)
 
-// simulatorDevice is the one device a launchd_sim's arguments name, or
-// empty when they name none or more than one.
 func simulatorDevice(args []string) string {
 	var device string
 	for _, arg := range args {

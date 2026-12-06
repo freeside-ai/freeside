@@ -4,8 +4,6 @@ package cordon
 
 import "errors"
 
-// The probe's sandbox and bootstrap queries exist only on macOS with cgo.
-// Off it every check fails, and no launch runs there to probe anyway.
 var errProbeUnsupported = errors.New("the cordon probe needs macOS and cgo")
 
 const (

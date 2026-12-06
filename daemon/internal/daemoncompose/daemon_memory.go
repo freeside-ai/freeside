@@ -16,27 +16,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// A proof pass runs the agent and a helper beside it, each at the
-// conformance size, so it reserves two VMs of that size.
 var proofPassSize = ward.DefaultLaunchSize(ward.LaunchConformance)
 
 const proofPassVMs = 2
 
-// recoverDaemonReservations clears the daemon waits an earlier process left
-// and releases each daemon reservation it left open once that work's
-// containers are proved gone (plan §5.4). It runs at start, before any site
-// reserves. An image build is recovered by stopping the builder and deleting
-// what its label marks: the recovery waits for the builder VM's turn without
-// a bound, then runs its runtime commands under projectimage.RecoverBuild's
-// bound, so a runtime that never answers keeps the build's reservation held
-// with a daemon_memory_held item and the start goes on. The rest are swept
-// as a later pass sweeps them (sweepLeftReservations). With a rebuild composed, every verification
-// reservation left open is marked as one a lane build may have run under, so
-// its release proves that build's containers gone too. It returns the rebuild
-// used for build recovery (the composed rebuild when one exists, or the
-// recovery-only rebuild built here) so the operator release shares the same
-// build gate and recovery hook without making a nil composed rebuild non-nil
-// elsewhere.
 func recoverDaemonReservations(
 	ctx context.Context, memory *engine.DaemonMemory, rebuild *engine.ProjectImageRebuild,
 	containerPath string,
@@ -53,7 +36,6 @@ func recoverDaemonReservations(
 			return nil, err
 		}
 	} else {
-		// No rebuild is composed, but an earlier process's may have built.
 		rebuild = &engine.ProjectImageRebuild{
 			Memory: memory,
 			RecoverBuild: func(ctx context.Context, id domain.InvocationID) error {
@@ -61,9 +43,6 @@ func recoverDaemonReservations(
 			},
 		}
 	}
-	// Recovering a left build waits for the builder VM's turn, which another
-	// daemon's or a deputy's build on this host can hold for up to its
-	// one-hour bound, so the wait is logged rather than a silent start.
 	logger := memory.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -79,19 +58,11 @@ func recoverDaemonReservations(
 	return rebuild, nil
 }
 
-// leftReservationProof is the outcome of proving one non-build daemon
-// reservation's containers absent.
 type leftReservationProof struct {
-	// running reports that a loopback registry still runs, which is not a
-	// failure and neither releases the reservation nor raises an alert.
 	running bool
-	// err is the proof failure when containers could not be proved gone.
-	err error
+	err     error
 }
 
-// proveLeftNonBuildReservation runs the per-kind absence proof shared by
-// sweepLeftReservations and releaseDaemonMemory for non-build daemon
-// reservations (image_registry, proof_pass, probe).
 func proveLeftNonBuildReservation(
 	ctx context.Context, containerPath string, reservation domain.LaunchReservation,
 ) (leftReservationProof, bool) {
@@ -111,15 +82,6 @@ func proveLeftNonBuildReservation(
 	return leftReservationProof{}, false
 }
 
-// sweepLeftReservations releases each reservation of kinds left open
-// (engine.DaemonMemory.ListLeft) whose containers it proves hold no memory.
-// A registry's reservation holds while the registry runs, because a later
-// build reuses it. A proof pass or probe holds while a container with its
-// label still runs; ward's own recovery and teardown own those containers,
-// so one still running keeps its reservation, logged, and raises a
-// daemon_memory_held item until a later sweep or operator release proves it.
-// Only work no process holds is swept, so a sweep is safe beside live
-// passes.
 func sweepLeftReservations(
 	ctx context.Context, memory *engine.DaemonMemory, containerPath string, kinds ...domain.LaunchReservationKind,
 ) error {
@@ -142,8 +104,6 @@ func sweepLeftReservations(
 	return nil
 }
 
-// proveHoldsNoMemory proves no container carrying reservation's label still
-// runs.
 func proveHoldsNoMemory(ctx context.Context, containerPath string, reservation domain.InvocationID) error {
 	holding, err := projectimage.ContainersHoldingMemory(ctx, containerPath, reservation)
 	if err == nil && len(holding) > 0 {
@@ -152,10 +112,6 @@ func proveHoldsNoMemory(ctx context.Context, containerPath string, reservation d
 	return err
 }
 
-// daemonWorkRunner runs a piece of the daemon's own container work, a ward
-// proof pass or a probe, as a restart blocker and under a memory reservation
-// (plan §5.4), and releases the reservation once no container with its label
-// still runs.
 type daemonWorkRunner struct {
 	store         *store.Store
 	running       *engine.RunningWork
@@ -163,8 +119,6 @@ type daemonWorkRunner struct {
 	containerPath string
 }
 
-// run begins blocker, refused while an update drain or an execution pause is in force, and runs
-// fn under work's reservation (reserved).
 func (d daemonWorkRunner) run(
 	ctx context.Context, blocker domain.RestartBlockerKind, work engine.DaemonWork, wait bool,
 	fn func(context.Context) error,
@@ -177,12 +131,6 @@ func (d daemonWorkRunner) run(
 	return d.reserved(ctx, work, wait, fn)
 }
 
-// reserved sweeps what earlier work of work's kind left, reserves work,
-// waiting in the memory order when wait is set and refused at once otherwise
-// (engine.DaemonMemory.Wait names who must not wait), and runs fn under the
-// reservation's context, which labels the containers it starts. The caller
-// has begun the work's restart blocker. A runner with no memory reserves
-// nothing and runs fn as it is.
 func (d daemonWorkRunner) reserved(
 	ctx context.Context, work engine.DaemonWork, wait bool, fn func(context.Context) error,
 ) (err error) {
@@ -198,9 +146,6 @@ func (d daemonWorkRunner) reserved(
 		return err
 	}
 	defer func() {
-		// The proof runs uncanceled to completion, so its failure is
-		// conclusive; pass the same uncanceled context to Release, which
-		// reads a canceled context as a proof cut short.
 		releaseCtx := context.WithoutCancel(ctx)
 		var proof error
 		if reservation.Held() {
@@ -213,16 +158,10 @@ func (d daemonWorkRunner) reserved(
 	return fn(reservation.Context(ctx))
 }
 
-// reservationRefusedForGood reports whether err is a reservation the budget
-// refuses until the operator acts: work larger than the whole budget, or a
-// container runtime with no recorded per-VM overhead.
 func reservationRefusedForGood(err error) bool {
 	return errors.Is(err, domain.ErrLaunchNeverFits) || errors.Is(err, domain.ErrRuntimeOverheadUnknown)
 }
 
-// registryHoldsNoMemory reports whether the registry a reservation names no
-// longer runs. One that still runs is no failure: its reservation holds for
-// the builds that reuse it.
 func registryHoldsNoMemory(ctx context.Context, containerPath string, id domain.InvocationID) (bool, error) {
 	port, err := strconv.Atoi(strings.TrimPrefix(string(id), "image-registry-"))
 	if err != nil || projectimage.RegistryReservationID(port) != id {
@@ -231,10 +170,6 @@ func registryHoldsNoMemory(ctx context.Context, containerPath string, id domain.
 	return projectimage.RegistryHoldsNoMemory(ctx, containerPath, port)
 }
 
-// registryMemory reserves a loopback registry's memory for the builds the
-// daemon runs. A build holds its own reservation when it starts a registry,
-// so it never waits for this one: a refusal fails the build, and the next
-// pass builds again.
 type registryMemory struct{ memory *engine.DaemonMemory }
 
 func (r registryMemory) Reserve(ctx context.Context, port int) error {

@@ -44,11 +44,6 @@ type imageInspect struct {
 	} `json:"configuration"`
 }
 
-// rootImageUser reports whether an OCI config user field keeps the
-// runtime-default root user: unset, or an exact root user with an optional
-// exact root group. Apple container's inspect report exposes no user field,
-// so the runtime probe cannot observe a changed launch user; the digest-bound
-// config is the only enforcement point (docs/plan.md §5.7).
 func rootImageUser(user string) bool {
 	name, group, hasGroup := strings.Cut(user, ":")
 	if name != "" && name != "root" && name != "0" {
@@ -61,11 +56,8 @@ func rootImageUser(user string) bool {
 }
 
 type appleBackend struct {
-	containerPath string
-	runner        commandRunner
-	// registryLockDir holds the host file leases builds take: one per
-	// loopback registry port and the builder VM's turn. Empty means the
-	// owner's cache directory (leaseDir).
+	containerPath    string
+	runner           commandRunner
 	registryLockDir  string
 	inspectAllowlist func(context.Context, string) (ward.InspectReport, error)
 	inspectNetwork   func(context.Context, string) (ward.NetworkReport, error)
@@ -77,8 +69,6 @@ type appleBackend struct {
 	manageBuilder    bool
 }
 
-// InspectImageDigest resolves one image through the production Apple runtime
-// inspection path without building, pulling, or changing image state.
 func InspectImageDigest(ctx context.Context, containerPath, ref string) (string, error) {
 	path, err := resolveExecutable(containerPath, "container")
 	if err != nil {
@@ -160,10 +150,6 @@ func (a appleBackend) RemoveImage(ctx context.Context, ref string) error {
 }
 
 func (a appleBackend) Build(ctx context.Context, spec buildSpec) (err error) {
-	// RUN steps always egress through a proxy, never vmnet guest NAT, which a
-	// host VPN can break (internal/buildproxy). An operator-supplied proxy
-	// wins; otherwise the build gets a managed one that lives only as long
-	// as this call.
 	proxyURL := spec.BuildProxy
 	if proxyURL == "" {
 		proxy, startErr := a.startBuildProxy(ctx)
@@ -196,10 +182,6 @@ func (a appleBackend) Build(ctx context.Context, spec buildSpec) (err error) {
 		)
 	}
 	args = append(args, "--tag", spec.LocalRef, spec.ContextDir)
-	// Every build holds the builder's turn for its `container build`, so a
-	// managed build's stop never ends it. A build that waits for the turn
-	// says so in its step's output, since an operator's build has no TurnBusy
-	// of its own and would otherwise wait silently.
 	turnCtx := WithTurnBusy(ctx, announceTurnWait(turnBusy(ctx), spec.Output))
 	releaseTurn, turnErr := a.acquireBuilderTurn(turnCtx)
 	if turnErr != nil {
@@ -210,11 +192,6 @@ func (a appleBackend) Build(ctx context.Context, spec buildSpec) (err error) {
 			err = errors.Join(err, fmt.Errorf("release the image builder turn: %w", releaseErr))
 		}
 	}()
-	// A daemon build runs in the builder VM, started here at a declared size
-	// and stopped once the build returns, so no VM outlives the build and its
-	// probes boot theirs only after the builder's is gone. The stop is
-	// deferred after the turn's release, so it runs first and is proved
-	// before the turn is let go.
 	if a.manageBuilder {
 		if err := a.startBuilder(ctx); err != nil {
 			return err
@@ -229,9 +206,6 @@ func (a appleBackend) Build(ctx context.Context, spec buildSpec) (err error) {
 	if err == nil {
 		return nil
 	}
-	// npm prints its error last, so the output's retained tail holds it. The
-	// npm lines lead the error so the evidence a caller keeps shows them; the
-	// rest of the output would only repeat them.
 	if lines, ok := installFailure(output.bytes); ok {
 		return fmt.Errorf("%w:\n%s\ncontainer build: %w", ErrInstallFailed, lines, err)
 	}
@@ -339,8 +313,6 @@ func (a appleBackend) CheckProvenance(ctx context.Context, ref string, want prov
 	if modes[PreparationPath] != 0o700 {
 		return fmt.Errorf("embedded project-image provenance files have invalid modes")
 	}
-	// Every toolchain the layout includes must be present in full: a mixed
-	// image missing one toolchain's archive, launcher, or seed fails here.
 	for _, toolchain := range toolchains {
 		for _, pinned := range toolchain.archives {
 			archive, archiveFound := files[pinned.path]
@@ -357,9 +329,6 @@ func (a appleBackend) CheckProvenance(ctx context.Context, ref string, want prov
 				return fmt.Errorf("embedded %s launcher %s does not match the builder input", toolchain.name, launcher)
 			}
 		}
-		// The recorded environment claims these exact seed bytes. Prove the
-		// claim against the image, not only against the context the build was
-		// given.
 		for path, wantHash := range toolchain.seeds {
 			seed, found := files[path]
 			if !found || manifestSHA256(seed) != wantHash {
@@ -379,8 +348,6 @@ func (a appleBackend) CheckAllowlist(ctx context.Context, ref string) (err error
 	if err != nil {
 		return err
 	}
-	// Cleanup runs after the check has its result, so a cleanup failure is a
-	// fault, never part of a failed proof.
 	defer func() {
 		removeErr := os.Remove(cidPath)
 		if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
@@ -459,10 +426,6 @@ func validateImageAllowlist(
 	}
 }
 
-// proofSize bounds every proof container at the verification room's default
-// size, the floor every room serves: policy may raise a room's size and never
-// lower it, so a recipe proven here fits any room. Without it Apple container
-// runs the proof at its own default of 1 GiB.
 var proofSize = ward.DefaultLaunchSize(ward.LaunchVerification)
 
 func (a appleBackend) Run(ctx context.Context, spec runSpec) (result runResult, err error) {
@@ -486,8 +449,6 @@ func (a appleBackend) Run(ctx context.Context, spec runSpec) (result runResult, 
 		args = append(args, "--tmpfs", spec.MaskedCache)
 	}
 	if spec.Workspace != "" {
-		// Match ProjectImageRoom's preparation and recipe environment so the
-		// publication proof does not accept a different execution context.
 		args = append(args,
 			"--volume", spec.Workspace+":/workspace",
 			"--workdir", "/workspace",
@@ -606,10 +567,6 @@ func (a appleBackend) Publish(
 		if probe == nil {
 			probe = probeRegistry
 		}
-		// This invocation verifies but does not create a retained service,
-		// so its id and token stay out of the variables cleanup deletes
-		// from, and a failed or canceled readiness wait leaves the registry
-		// and its memory reservation for every recorded reference (#3816).
 		_, retainedToken, retained, lookupErr := a.findRetainedRegistry(
 			ctx, spec.LocalRegistryPort,
 		)
@@ -618,7 +575,6 @@ func (a appleBackend) Publish(
 		}
 		probeErr := probe(ctx, registryURL)
 		if retained {
-			// Keep the owner label for the build record.
 			registryOwner = retainedToken
 			reusedRegistry = true
 			if probeErr != nil {
@@ -633,8 +589,6 @@ func (a appleBackend) Publish(
 				}
 			}
 		} else if err := a.releaseRegistry(ctx, spec.LocalRegistryPort); err != nil {
-			// The listing found no registry for the port, which proves one an
-			// earlier build started gone.
 			return publication{}, err
 		} else if probeErr == nil {
 			return publication{}, fmt.Errorf(
@@ -659,8 +613,6 @@ func (a appleBackend) Publish(
 				return publication{}, err
 			}
 			defer os.Remove(cidPath) //nolint:errcheck // private one-shot runtime identity
-			// The registry outlives this build, so it runs under its own
-			// reservation (reserveRegistry), not the build's.
 			output, runErr := a.runner.Run(registryContext(ctx, spec.LocalRegistryPort), commandSpec{
 				Path: a.containerPath,
 				Args: slices.Concat([]string{
@@ -668,9 +620,6 @@ func (a appleBackend) Publish(
 					"--label", ownershipLabel + "=" + token,
 					"--label", registryPortLabel + "=" +
 						strconv.Itoa(spec.LocalRegistryPort),
-					// Manifest deletion must be enabled at creation so a later
-					// build reusing this retained registry can remove the
-					// residue of its own failed publication (#352).
 					"--env", "REGISTRY_STORAGE_DELETE_ENABLED=true",
 					"--publish", registry + ":5000",
 				}, ward.SizeArgs(RegistrySize), []string{registryImage}),
@@ -716,11 +665,6 @@ func (a appleBackend) Publish(
 			string(digestRef), seededLocally,
 			manifestPushAttempted && reusedRegistry && spec.LocalRegistryPort != 0)
 	}
-	// Registered before the tag defer so LIFO order discards residue while
-	// the same-port lease is still held: the lease is what keeps the
-	// recorded-reference guard's answer valid against a concurrent build.
-	// The transfer flag, not the error, gates the discard so a panic after
-	// a residue exists still removes it.
 	defer func() {
 		if discardTransferred {
 			return
@@ -746,19 +690,6 @@ func (a appleBackend) Publish(
 			published = publication{}
 		}
 	}()
-	// The one-shot tag this push creates stays behind in a retained registry
-	// after a successful build: registry:2 cannot delete a tag without
-	// deleting its manifest, and on success that manifest is the durably
-	// recorded artifact. That bounded retention (one tag per successful
-	// publication) is an accepted decision (#352). A failed build's manifest
-	// deletion removes its tags with the manifest, except when the
-	// recorded-reference guard retains the manifest: its tag link then stays
-	// too, an accepted corner recorded in the decision note.
-	//
-	// Armed before the attempt: a push whose connection dies after the
-	// registry commits the manifest still reports failure, so an attempted
-	// push must count as potentially committed. The 404 disposition makes
-	// deleting a never-committed manifest a no-op.
 	manifestPushAttempted = true
 	output, runErr = a.runner.Run(ctx, commandSpec{
 		Path: a.containerPath, Args: []string{"image", "push", "--scheme", scheme, tagRef},
@@ -795,14 +726,9 @@ func (a appleBackend) Publish(
 			}
 			return a.releaseRegistry(cleanupCtx, port)
 		}
-		// Transfer cleanup ownership to the returned publication lease. The
-		// builder retains it only after its recorder succeeds.
 		registryContainer = ""
 		registryToken = ""
 	}
-	// Both residue flags are true here, so the transferred discard covers
-	// the builder's post-publication failures (validate, allowlist, record)
-	// until the recorder disarms it.
 	published.discard = discardResidue
 	discardTransferred = true
 	if spec.LocalRegistryPort != 0 {
@@ -816,12 +742,6 @@ func (a appleBackend) Publish(
 	return published, nil
 }
 
-// discardPublicationResidue removes what a failed publication left behind:
-// the locally seeded exact-digest image and, for a reused loopback registry
-// this invocation does not own (an owned registry is deleted whole by its
-// cleanup), the pushed manifest. The recorded-reference guard fails toward
-// retention: a rebuild that reproduces an already-recorded digest must not
-// destroy the prior row's durable artifact (#352).
 func (a appleBackend) discardPublicationResidue(
 	ctx context.Context,
 	spec publishSpec,
@@ -859,9 +779,6 @@ func (a appleBackend) discardPublicationResidue(
 	return errors.Join(errs...)
 }
 
-// leaseDir is the directory of the host file leases builds take, created
-// if absent. Every daemon, deputy, and onboard build of one host user
-// resolves the same one, so a lease holds across them.
 func (a appleBackend) leaseDir() (string, error) {
 	lockDir := a.registryLockDir
 	if lockDir == "" {
@@ -886,14 +803,8 @@ func acquireLocalRegistryLease(
 		"local registry port "+strconv.Itoa(port), waitForLease)
 }
 
-// waitForLease is the busy answer of a lease whose holder lets go soon, a
-// registry port's: wait for it without telling the caller.
 func waitForLease() (func(), error) { return func() {}, nil }
 
-// acquireHostLease takes the exclusive file lease at path, which names what
-// it guards. While another holds it, busy decides: an error gives up at
-// once, and a resume waits, polling, until the lease is free or ctx ends,
-// then is called. The returned func releases the lease.
 func acquireHostLease(ctx context.Context, path, what string, busy TurnBusy) (func() error, error) {
 	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // fixed name under the owner-private cache directory
 	if err != nil {
@@ -1056,9 +967,6 @@ func (a appleBackend) deleteOwnedContainer(ctx context.Context, id, token string
 		Path: a.containerPath, Args: []string{"delete", "--force", report.ID},
 	})
 	if err != nil {
-		// `container run --rm` removes a successful process asynchronously.
-		// It can disappear after the ownership inspection but before this
-		// defensive delete; exact-ID absence is the intended end state.
 		if containerDeletionAbsent(output, report.ID) {
 			return nil
 		}
@@ -1067,13 +975,6 @@ func (a appleBackend) deleteOwnedContainer(ctx context.Context, id, token string
 	return nil
 }
 
-// recoverOwnedContainer deletes any container carrying this invocation's
-// one-shot ownership token after the runtime-generated identity file was
-// lost: the token is the only remaining binding to an instance an
-// interrupted create may have left behind. Apple container's list output
-// omits labels, so ownership is read per candidate from its inspection
-// (the findRetainedRegistry pattern), and deletion still re-gates through
-// deleteOwnedContainer's own inspection.
 func (a appleBackend) recoverOwnedContainer(ctx context.Context, token string) error {
 	output, runErr := a.runner.Run(ctx, commandSpec{
 		Path: a.containerPath, Args: []string{"list", "--all", "--format", "json"},
@@ -1111,8 +1012,6 @@ type retainedRegistry struct {
 	state string
 }
 
-// inspectRetainedRegistry finds and re-inspects the single Freeside-labelled
-// loopback registry container on port without starting it or reserving memory.
 func (a appleBackend) inspectRetainedRegistry(
 	ctx context.Context,
 	port int,
@@ -1186,9 +1085,6 @@ func (a appleBackend) findRetainedRegistry(
 	if err != nil || !found {
 		return "", "", false, err
 	}
-	// A registry found running holds its memory already; reserving it again
-	// is a no-op when its reservation is open, and counts one an earlier
-	// binary started unreserved. A stopped one is reserved before its start.
 	if err := a.reserveRegistry(ctx, port); err != nil {
 		return "", "", false, err
 	}
@@ -1220,10 +1116,6 @@ func (a appleBackend) findRetainedRegistry(
 	return reg.id, reg.token, true, nil
 }
 
-// readOCIEvidence is the only Apple-specific step of evidence reading: it
-// exports ref with `container image save` to a temporary archive and hands
-// that archive to the package function readOCIEvidence, which decodes and
-// verifies it without regard to which runtime produced it.
 func (a appleBackend) readOCIEvidence(
 	ctx context.Context,
 	ref string,
@@ -1253,22 +1145,15 @@ func (a appleBackend) readOCIEvidence(
 }
 
 const (
-	maxNodeArchiveBytes = 64 << 20
-	maxGoArchiveBytes   = 128 << 20
-	maxLintArchiveBytes = 64 << 20
-	maxToolArchiveBytes = 64 << 20
-	maxDebArchiveBytes  = 4 << 20
-	// The Swift archive is just under 1 GiB; it is held to the OCI layer
-	// limit that already bounds the layer carrying it.
+	maxNodeArchiveBytes  = 64 << 20
+	maxGoArchiveBytes    = 128 << 20
+	maxLintArchiveBytes  = 64 << 20
+	maxToolArchiveBytes  = 64 << 20
+	maxDebArchiveBytes   = 4 << 20
 	maxSwiftArchiveBytes = maxOCILayerBytes
 	maxBusyboxBytes      = 8 << 20
 )
 
-// toolchainEvidence is what a project image carries for one toolchain beyond
-// the shared provenance: its labels, its pinned archives, its launcher bytes
-// at each launcher path, and its baked dependency seeds with the hashes the
-// record claims. The preparation helper is the image's, not a toolchain's
-// (prepareScriptFor).
 type toolchainEvidence struct {
 	name      string
 	labels    map[string]string
@@ -1285,8 +1170,6 @@ type pinnedArchive struct {
 	maxBytes int64
 }
 
-// expectedToolchainEvidence lists the evidence of each toolchain the layout
-// includes, in Members order.
 func expectedToolchainEvidence(want provenanceSpec) []toolchainEvidence {
 	var evidence []toolchainEvidence
 	for _, member := range want.Layout.Toolchain.Members() {
@@ -1384,7 +1267,6 @@ func expectedMemberEvidence(want provenanceSpec, member domain.ProjectToolchain)
 			},
 		}
 	case domain.ProjectToolchainGoSwift:
-		// Members never yields a composite.
 	}
 	return toolchainEvidence{}
 }
@@ -1469,12 +1351,6 @@ func probeRegistry(ctx context.Context, url string) error {
 	return nil
 }
 
-// deleteRegistryManifest removes a failed publication's manifest, and with
-// it any tags, from a loopback registry. Deletion support is a creation-time
-// registry property: a retained registry created before the builder enabled
-// it answers 405, which is accepted retention rather than an error, so one
-// legacy registry cannot poison every later failure path on its port (#352).
-// 404 means the residue is already gone.
 func deleteRegistryManifest(ctx context.Context, url string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 	if err != nil {

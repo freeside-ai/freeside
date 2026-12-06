@@ -13,44 +13,20 @@ import (
 	"syscall"
 )
 
-// A tree crosses the connection as a tar in chunks: each a 4-byte
-// big-endian length and that many bytes, the stream ended by a zero
-// length. Two trees cross. The seed is a launch's base, the checkout the
-// daemon's own seeder made (its exact base, .git included), streamed after
-// the launch frame; the launcher holds no forge credential, so this is the
-// only source a launch on a host has. The export is a clean run's export
-// directory, streamed after the reply that names it; the client receives
-// it as untrusted input (receipt.go).
-
 const (
-	// streamChunk is the size a writer writes in.
-	streamChunk = 1 << 16
-	// maxExportBytes, maxExportEntries, and maxExportStreamBytes are the
-	// ward's daemon-side receipt bounds, ward.Config's MaxExportBytes,
-	// MaxExportEntries, and MaxArchiveBytes defaults, so an export from a
-	// host is held to what an export from the ward is.
+	streamChunk          = 1 << 16
 	maxExportBytes       = 2 << 30
 	maxExportEntries     = 10_000
 	maxExportStreamBytes = 4 << 30
 )
 
-// treeRules are what a tree stream may carry.
 type treeRules struct {
-	// what names the tree in errors.
-	what string
-	// refused is what a refusal for what the stream holds matches; a
-	// stream cut short is ErrProtocol alone.
-	refused error
-	// maxStreamBytes bounds the stream's bytes, and maxBytes, apart, the
-	// file bytes extracted from it, which a sparse entry would make the
-	// larger.
+	what           string
+	refused        error
 	maxStreamBytes int64
 	maxBytes       int64
 	maxEntries     int
-	// links accepts symbolic links and keeps a file's executable bit.
-	// Without it a tree holds only directories and regular files, each
-	// file created 0600.
-	links bool
+	links          bool
 }
 
 var (
@@ -63,7 +39,6 @@ var (
 	}
 )
 
-// chunkWriter frames what is written to it as stream chunks.
 type chunkWriter struct{ w io.Writer }
 
 func (c chunkWriter) Write(p []byte) (int, error) {
@@ -84,14 +59,11 @@ func (c chunkWriter) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-// end writes the zero length that ends the stream.
 func (c chunkWriter) end() error {
 	_, err := c.w.Write(make([]byte, 4))
 	return err
 }
 
-// chunkReader reads a stream's bytes, refusing more than its rules'
-// maxStreamBytes, until the zero length, after which it reports io.EOF.
 type chunkReader struct {
 	r     io.Reader
 	rules treeRules
@@ -133,18 +105,11 @@ func (c *chunkReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// drain reads to the stream's end, so the next frame starts where it
-// should; a tar reader stops at its own end marker, which may come before
-// the client's padding and the zero length.
 func (c *chunkReader) drain() error {
 	_, err := io.Copy(io.Discard, c)
 	return err
 }
 
-// writeTree streams dir, the daemon's seed or the launcher's export:
-// directories, regular files with their executable bit, and symbolic
-// links. Any other entry refuses the stream. The reader's rules decide
-// what of it is accepted.
 func writeTree(w io.Writer, dir string) error {
 	cw := chunkWriter{w: w}
 	tw := tar.NewWriter(cw)
@@ -206,12 +171,6 @@ func writeTree(w io.Writer, dir string) error {
 	return cw.end()
 }
 
-// readTree extracts a stream into dir, which must not exist, through an
-// os.Root over it, so no entry lands outside dir however the stream names
-// it or links. It accepts what writeTree writes, within rules, and nothing
-// else: local names, directories, regular files of mode 0600 or 0700, and,
-// where rules allow them, symbolic links, which it creates and never
-// follows. A refusal leaves what was extracted for the caller to remove.
 func readTree(r io.Reader, dir string, rules treeRules) error {
 	cr := &chunkReader{r: r, rules: rules}
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -229,8 +188,6 @@ func readTree(r io.Reader, dir string, rules treeRules) error {
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		// The chunk reader's errors carry their own class; any other is
-		// the tar's, and so what the stream holds.
 		if errors.Is(err, ErrProtocol) {
 			return fmt.Errorf("the %s: %w", rules.what, err)
 		}
@@ -251,11 +208,6 @@ func readTree(r io.Reader, dir string, rules treeRules) error {
 	return cr.drain()
 }
 
-// extractFailure classes an entry's extraction failure. The chunk
-// reader's carry their own class, and the host's I/O failures stay
-// unclassed so the stream is asked for again. Any other, such as an entry
-// that already exists, a parent that doesn't, or a file the tar ends
-// inside, is what the stream holds.
 func extractFailure(err error, rules treeRules) error {
 	switch {
 	case errors.Is(err, ErrProtocol):
@@ -271,8 +223,6 @@ func extract(root *os.Root, tr *tar.Reader, hdr *tar.Header, rules treeRules) er
 	if !filepath.IsLocal(name) || strings.Contains(hdr.Name, `\`) {
 		return fmt.Errorf("%w: the %s names an entry %q", rules.refused, rules.what, hdr.Name)
 	}
-	// writeTree never writes a sparse file, whose holes would extract as
-	// bytes the stream never carried.
 	for key := range hdr.PAXRecords {
 		if strings.HasPrefix(key, "GNU.sparse.") {
 			return fmt.Errorf("%w: %s entry %q is sparse", rules.refused, rules.what, hdr.Name)

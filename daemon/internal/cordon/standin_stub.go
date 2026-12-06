@@ -9,7 +9,6 @@ import (
 	"os"
 )
 
-// RunStandIn shows no window off macOS with cgo, where no launch runs.
 func RunStandIn([]string, io.Reader) int {
 	fmt.Fprintln(os.Stderr, "freesided cordon stand-in:", errProbeUnsupported)
 	return 1

@@ -23,9 +23,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// cordonLauncher is what cordonGate uses of *cordon.Backend, so a test can
-// fake it, and what a host launcher's client offers in the backend's place,
-// so an operation added here can't be left off the protocol.
 type cordonLauncher interface {
 	Launch(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
 	Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
@@ -43,53 +40,21 @@ type cordonLauncher interface {
 	Leftovers(context.Context) (cordon.Leftovers, error)
 }
 
-// cordonGate is the stage driver's cordon port over the composed backend.
-// It hands each launch the setup token of the enrollment generation the
-// launch's own admission bound, never a current or configured one, and
-// requires the class's recorded proof under unattended operation.
-//
-// It also owns the shutdown rule the backend states: once Detach begins,
-// no context cancellation reaches a Launch, because a canceled Launch
-// cancels its run for good, and a daemon that exits leaves its runs to
-// their supervisors for the next daemon to recover.
-//
-// Tier A: it reads the credential a cordoned writer runs with. What it
-// re-checks: the admission names a class the gate's host launches and binds
-// an enrollment generation, and the token read refuses any other generation.
 type cordonGate struct {
-	backend cordonLauncher
-	// host is the host backend runs every launch on.
-	host domain.ExecutionHostID
-	// probe proves the launch's class on its host before a job: the
-	// runner's pre-job pass, which reruns the class's full suite when its
-	// configuration there changed and then runs its probe.
-	probe func(context.Context, domain.RunnerBackendClass) error
-	// settle brings the launch's host's proof condition in line with its
-	// newest record, after a launch of the class that required proof
-	// failed: the probe the launch runs again may have withdrawn the
-	// declaration.
-	settle func(context.Context, domain.RunnerBackendClass, error) error
-	// deviceHold shows what holds a run's end on host, or that nothing does
-	// (simulator_hold.go).
+	backend    cordonLauncher
+	host       domain.ExecutionHostID
+	probe      func(context.Context, domain.RunnerBackendClass) error
+	settle     func(context.Context, domain.RunnerBackendClass, error) error
 	deviceHold func(ctx context.Context, runID string, hold *cordon.DeviceHold) error
-	// desktop is host's, which a desktop-control launch and a pass use one
-	// at a time.
-	desktop *hostDesktop
-	// facts reads the host's newest hello's, nil before one that had them.
-	// It is nil for the daemon's host, which sends no hello.
-	facts func() *cordon.HostFacts
-	// lost reports whether the operator declared host lost.
-	lost func(context.Context) (bool, error)
-	// admission reads the attempt's durable admission.
-	admission func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
-	// readToken is wardstore.CredentialReader.Read.
+	desktop    *hostDesktop
+	facts      func() *cordon.HostFacts
+	lost       func(context.Context) (bool, error)
+	admission  func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
 	readToken  func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
 	unattended bool
-	// scanRoot holds the private scratch directory a failure transcript is
-	// scanned in before the driver keeps it.
-	scanRoot  string
-	logger    *slog.Logger
-	detaching atomic.Bool
+	scanRoot   string
+	logger     *slog.Logger
+	detaching  atomic.Bool
 }
 
 var (
@@ -98,24 +63,15 @@ var (
 	_ cordonLauncher   = (*cordonhost.Client)(nil)
 )
 
-// cordonGateConfig is what every host's gate shares: the store it reads
-// each admission from, the token read, the operating mode, the scan root,
-// and the logger.
 type cordonGateConfig struct {
-	store *store.Store
-	// readToken is wardstore.CredentialReader.Read.
-	readToken  func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
-	unattended bool
-	scanRoot   string
-	logger     *slog.Logger
-	// hostsChanged, when set, is told of each change a named host's
-	// observer makes to its conditions.
+	store        *store.Store
+	readToken    func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
+	unattended   bool
+	scanRoot     string
+	logger       *slog.Logger
 	hostsChanged func()
 }
 
-// newCordonGate is the port over launcher, which runs every launch on
-// host: the daemon's own backend, or a named host's launcher client. The
-// probe and the proof condition are that host's, from proofs.
 func newCordonGate(
 	launcher cordonLauncher, host domain.ExecutionHostID, proofs *cordonProofs, cfg cordonGateConfig,
 ) *cordonGate {
@@ -143,10 +99,6 @@ func newCordonGate(
 	}
 }
 
-// cordonDriverLifetime is the stage driver's lifetime under a cordon: it
-// ends when ctx does, but only once detach has returned, so the driver
-// cancels no session while a cordoned Launch could still take the
-// cancellation as its run's.
 func cordonDriverLifetime(ctx context.Context, detach func()) context.Context {
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	context.AfterFunc(ctx, func() {
@@ -156,37 +108,20 @@ func cordonDriverLifetime(ctx context.Context, detach func()) context.Context {
 	return lifetime
 }
 
-// Detach stops every waiting Launch and Recover with ErrCordonDetached,
-// leaving their runs alive, and refuses every later one.
 func (g *cordonGate) Detach() {
 	g.detaching.Store(true)
 	g.backend.Detach()
 }
 
-// Close detaches, so a session group that closes the gate before the
-// driver detaches before the driver cancels any session.
 func (g *cordonGate) Close(context.Context) error {
 	g.Detach()
 	return nil
 }
 
-// PreJob runs the suite's probe when the attempt requires the class's
-// proof, so a class whose proof doesn't stand holds the attempt instead of
-// failing it. The launch runs it again under RequireProof, which closes
-// the gap between the two.
-//
-// Where proof isn't required, an attempt is still refused while a pass uses
-// the host's desktop, if its class's own pass would: passes run in every
-// operating mode. A desktop-control attempt would share the desktop, and a
-// cordoned one's approvals aren't covered until a pass has ended. And an attempt the host's newest facts would have its launcher refuse
-// is refused here, where it waits, since the launcher's refusal fails it. A
-// host that has reported none can't be shown to grant desktop control.
 func (g *cordonGate) PreJob(ctx context.Context, id domain.InvocationID) error {
 	if err := g.refuseLost(ctx); err != nil {
 		return err
 	}
-	// The driver's lock is held here, and an attempt of a lost host needs it
-	// to end.
 	_, err := untilHostLost(ctx, g, func() (struct{}, error) { return struct{}{}, g.preJob(ctx, id) })
 	return err
 }
@@ -216,10 +151,6 @@ func (g *cordonGate) preJob(ctx context.Context, id domain.InvocationID) error {
 	return nil
 }
 
-// requiresProof reports whether a launch must run under the class's
-// recorded proof: when the daemon runs unattended now, or the admission
-// was granted unattended. Either alone requires it, so a mode change
-// between admission and launch never drops the proof.
 func (g *cordonGate) requiresProof(admission domain.ExecutionAdmission) bool {
 	return g.unattended || admission.OperatingMode == domain.ModeUnattended
 }
@@ -228,23 +159,16 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 	if g.detaching.Load() {
 		return stage.CordonEnd{}, stage.ErrCordonDetached
 	}
-	// Before the token is read. A declaration that comes later ends the wait
-	// below, and lost can't clear while the host holds this launch.
 	if err := g.refuseLost(ctx); err != nil {
 		return stage.CordonEnd{}, err
 	}
 	class, token, requireProof, err := g.launchCredential(ctx, launch.InvocationID)
 	if err != nil {
-		// A shutdown that began during the read ends it with nothing
-		// started; detached leaves the intent for recovery instead of the
-		// canceled outcome a canceled read would record.
 		if g.detaching.Load() {
 			return stage.CordonEnd{}, fmt.Errorf("%w: %w", stage.ErrCordonDetached, err)
 		}
 		return stage.CordonEnd{}, err
 	}
-	// The launch's context is canceled with ctx only until Detach begins,
-	// and when its host is declared lost: the attempt ends lost either way.
 	launchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() {
@@ -253,14 +177,10 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		}
 	})
 	defer stop()
-	// The wait for the desktop ends with ctx, and when the wait for the
-	// launch is given up. Nothing has started by then.
 	waitCtx, giveUp := context.WithCancel(ctx)
 	defer giveUp()
 	res, err := untilHostLost(ctx, g, func() (cordon.LaunchResult, error) {
 		if class.NeedsDesktopControl() {
-			// A launch given up on keeps passes off the desktop until it
-			// returns, since until then it may still reach the host.
 			done, err := g.takeDesktop(waitCtx)
 			if err != nil {
 				return cordon.LaunchResult{}, err
@@ -276,11 +196,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 			Prompt: launch.Prompt, Args: launch.Args, Token: token, RequireProof: requireProof,
 		})
 		ended(err)
-		// Settled before the desktop is let go: settling a desktop class
-		// waits out a pass of it, which could begin as soon as that is.
 		if err != nil && requireProof {
-			// The launch's own error is what the driver acts on; a
-			// condition left unsettled is repaired by the host's next pass.
 			if settleErr := g.settle(ctx, class, err); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed launch", "error", settleErr)
 			}
@@ -293,10 +209,6 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 	return g.end(ctx, res.EndedBy, res.ExitCode, res.TranscriptPath, res.StderrPath)
 }
 
-// takeDesktop waits for the gate's desktop for a launch, which holds it until
-// the returned function is called. A pass that began since PreJob keeps the
-// launch here, with nothing started, until the pass ends, and the host may be
-// declared lost meanwhile.
 func (g *cordonGate) takeDesktop(ctx context.Context) (done func(), err error) {
 	done, err = g.desktop.launch(ctx)
 	if err != nil {
@@ -312,9 +224,6 @@ func (g *cordonGate) takeDesktop(ctx context.Context) (done func(), err error) {
 	return done, nil
 }
 
-// launchCredential reads the attempt's admission, and from it the class the
-// backend launches, the setup token of the generation it bound, and whether
-// the launch requires the class's proof.
 func (g *cordonGate) launchCredential(
 	ctx context.Context, id domain.InvocationID,
 ) (domain.RunnerBackendClass, ward.SetupToken, bool, error) {
@@ -322,8 +231,6 @@ func (g *cordonGate) launchCredential(
 	if err != nil {
 		return "", ward.SetupToken{}, false, fmt.Errorf("read the admission of %s: %w", id, err)
 	}
-	// Before the token is read, as the backend refuses a class it has no
-	// rules for.
 	class := domain.RunnerBackendClass(admission.Backend)
 	if !launchable(class, g.host) {
 		return "", ward.SetupToken{}, false, fmt.Errorf(
@@ -341,9 +248,6 @@ func (g *cordonGate) launchCredential(
 	return class, token, g.requiresProof(admission), nil
 }
 
-// launchable reports whether host's cordon launches class. An uncordoned
-// class runs only on a named host: the daemon's own account holds the owner's
-// devices and desktop, and the daemon.
 func launchable(class domain.RunnerBackendClass, host domain.ExecutionHostID) bool {
 	switch class {
 	case domain.BackendCordonedHostProcess:
@@ -366,8 +270,6 @@ func (g *cordonGate) Export(ctx context.Context, req stage.CordonExportRequest) 
 	return cordonExportResult(res), nil
 }
 
-// Started is bounded, since the stage driver asks it under its lock and a
-// named host may never answer.
 func (g *cordonGate) Started(ctx context.Context, runID string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, hostHelloTimeout)
 	defer cancel()
@@ -389,8 +291,6 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 		return stage.CordonRecovery{}, err
 	}
 	res, err := untilHostLost(ctx, g, func() (cordon.RecoveryResult, error) {
-		// Recovery doesn't read the run's class, so it watches every run on
-		// a host that may have launched a Simulator one.
 		ended := func(error) {}
 		if g.host != domain.DaemonHostID {
 			ended = g.watchDeviceHold(ctx, req.RunID)
@@ -427,19 +327,10 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 	return stage.CordonRecovery{}, fmt.Errorf("cordon recovery reported outcome %q", res.Outcome)
 }
 
-// SendMessage reaches the backend whether or not the gate is detaching: a
-// message changes nothing about how the run ends, and the run outlives the
-// daemon.
 func (g *cordonGate) SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error {
 	return cordonPortError(g.backend.SendMessage(ctx, runID, ordinal, commandID, text))
 }
 
-// ReadLiveTranscript reads a byte range of a running writer's transcript
-// for the stage driver's live view, which scans it before any byte leaves
-// the daemon. A lost host is sent nothing. The read is bounded, as Started
-// is, since a client's view waits on it and a named host may never answer.
-// Like SendMessage, it reaches the backend while the gate detaches: it
-// changes nothing about how the run ends.
 func (g *cordonGate) ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
 	if err := g.refuseLost(ctx); err != nil {
 		return nil, err
@@ -450,8 +341,6 @@ func (g *cordonGate) ReadLiveTranscript(ctx context.Context, runID string, offse
 	return data, cordonPortError(err)
 }
 
-// AuthenticateReleasedExport refuses for good, as ward's journal refusal
-// does, an export directory that isn't the one the cordon recorded.
 func (g *cordonGate) AuthenticateReleasedExport(ctx context.Context, runID, dir string) error {
 	err := g.backend.AuthenticateReleasedExport(ctx, runID, dir)
 	if errors.Is(err, cordon.ErrExportUnauthenticated) {
@@ -460,11 +349,6 @@ func (g *cordonGate) AuthenticateReleasedExport(ctx context.Context, runID, dir 
 	return err
 }
 
-// ReleaseFinished logs a failed release; the directory stays, the safe
-// direction, and the next terminal pass releases it again.
-//
-// A lost host's runs stay: what is left of each there is what its report
-// names when it returns, and lost clears only once nothing is.
 func (g *cordonGate) ReleaseFinished(ctx context.Context, runIDs []string) {
 	if err := g.refuseLost(ctx); err != nil {
 		return
@@ -474,7 +358,6 @@ func (g *cordonGate) ReleaseFinished(ctx context.Context, runIDs []string) {
 	}
 }
 
-// end maps a launch's end, reading a failed run's diagnostic transcript.
 func (g *cordonGate) end(
 	ctx context.Context, endedBy cordon.EndedBy, exitCode int, transcriptPath, stderrPath string,
 ) (stage.CordonEnd, error) {
@@ -505,10 +388,6 @@ func (g *cordonGate) end(
 	return out, nil
 }
 
-// failureEvidence is a failed run's transcript with its stderr appended,
-// as the warded launcher appends a failed CLI's stderr. Like ward's capture,
-// a transcript that is absent, too large, not UTF-8, or refused by the
-// credential scan is unavailable rather than kept.
 func (g *cordonGate) failureEvidence(ctx context.Context, transcriptPath, stderrPath string) (*ward.FailureEvidence, error) {
 	unavailable := &ward.FailureEvidence{Unavailable: true}
 	transcript, ok, err := readBounded(transcriptPath)
@@ -539,8 +418,6 @@ func (g *cordonGate) failureEvidence(ctx context.Context, transcriptPath, stderr
 	return &ward.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)}, nil
 }
 
-// readBounded reads a regular file of at most MaxFailureTranscriptBytes,
-// reporting false for one that is absent or larger.
 func readBounded(path string) ([]byte, bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -564,9 +441,6 @@ func readBounded(path string) ([]byte, bool, error) {
 	return body, len(body) <= ward.MaxFailureTranscriptBytes, nil
 }
 
-// scanRefuses runs the export credential scan over body alone. A scan that
-// can't finish is an error whose details are withheld, since they may
-// carry matched text.
 func (g *cordonGate) scanRefuses(ctx context.Context, body []byte) (bool, error) {
 	if err := os.MkdirAll(g.scanRoot, 0o700); err != nil {
 		return false, fmt.Errorf("create the cordon's scan root: %w", err)
@@ -602,10 +476,6 @@ func cordonExportResult(res cordon.ExportResult) stage.CordonExport {
 	}
 }
 
-// cordonPortError maps the backend's errors to the stage port's. An export
-// refusal that would repeat on every try becomes a CordonExportRefusal
-// whose reason is a fixed sentence, or the scan's, which names a rule and
-// an item, never the matched text.
 func cordonPortError(err error) error {
 	var scan *cordon.ScanRefusalError
 	switch {
@@ -633,14 +503,10 @@ func cordonPortError(err error) error {
 		return &stage.CordonExportRefusal{Reason: "the writer replaced its worktree", Err: err}
 	case errors.Is(err, export.ErrLinkedFile):
 		return &stage.CordonExportRefusal{Reason: "the worktree holds a hard-linked file", Err: err}
-	// ErrCanceled also matches ErrNotExportable, so it is mapped first: a
-	// canceled run ends canceled, not refused.
 	case errors.Is(err, cordon.ErrCanceled):
 		return fmt.Errorf("%w: %w", stage.ErrCordonCanceled, err)
 	case errors.Is(err, cordon.ErrNotExportable):
 		return &stage.CordonExportRefusal{Reason: "the writer did not exit cleanly", Err: err}
-	// A host's export that the receipt refused for what it holds comes the
-	// same on every ask; one cut short stays retryable.
 	case errors.Is(err, cordonhost.ErrExportRefused):
 		return &stage.CordonExportRefusal{Reason: "the export its host returned failed the receipt's checks", Err: err}
 	}

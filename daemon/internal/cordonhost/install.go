@@ -10,31 +10,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// maxSocketPath is sockaddr_un's sun_path on macOS, which holds the path
-// and its NUL.
 const maxSocketPath = 104
 
-// Install is where a launcher runs from: its executable, its LaunchAgent
-// plist, its socket, and the protected roots of its configuration.
 type Install struct {
 	Binary, Plist, Socket string
 	ProtectedRoots        []string
 }
 
-// CheckInstall refuses to serve from an install the run account could
-// change, or from a socket a run could reach (docs/plan.md §5.7):
-//
-//   - The launcher must not run as root.
-//   - Its binary and plist, and every directory above each, both as named
-//     and with links resolved, must be owned by root and not writable by
-//     the account: otherwise the account, and so any run, could replace
-//     the program that holds the token at its next start.
-//   - Its socket's directory, with links resolved, must lie within a
-//     protected root, which the rule file denies a run, Unix socket
-//     connects included, and its path must fit a socket address.
-//
-// Each refusal names the path. Tier A: it is the gate between a writable
-// install and a launcher that serves.
 func CheckInstall(in Install) error {
 	return checkInstall(in, installSystem{
 		euid: os.Geteuid(),
@@ -54,8 +36,6 @@ func CheckInstall(in Install) error {
 	})
 }
 
-// installSystem is what the check reads of the host, so a test can say
-// what it would find.
 type installSystem struct {
 	euid     int
 	owner    func(path string) (int, error)
@@ -75,9 +55,6 @@ func checkInstall(in Install, sys installSystem) error {
 	return checkSocket(in, sys)
 }
 
-// checkRootOwned checks path and its ancestors as named, then as
-// resolved, so neither a link the account owns nor a directory it can
-// write sits on the way to the file.
 func checkRootOwned(path string, sys installSystem) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return fmt.Errorf("cordonhost: %q is not a clean absolute path", path)

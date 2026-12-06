@@ -10,14 +10,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 )
 
-// DaemonMemoryRelease is the operator release's report for held daemon
-// reservations.
 type DaemonMemoryRelease struct {
 	Reservations []DaemonMemoryReservation `json:"reservations"`
 }
 
-// DaemonMemoryReservation is one releasable daemon reservation the operator
-// release checked: released, or held with the reason.
 type DaemonMemoryReservation struct {
 	ReservationID domain.InvocationID          `json:"reservation_id"`
 	Kind          domain.LaunchReservationKind `json:"kind"`
@@ -26,19 +22,6 @@ type DaemonMemoryReservation struct {
 	Reason        string                       `json:"reason,omitempty"`
 }
 
-// releaseDaemonMemory re-runs each kind's own absence proof for open daemon
-// reservations eligible for operator release (every left daemon reservation
-// plus every open image_registry reservation), releases each one that passes,
-// and reports the rest as held.
-//
-// Tier A check: it reads memory.ListReleasable first and, when reservationID
-// is set, refuses any id not in that list (a live build's, proof pass's, or
-// probe's reservation, a run's reservation, or a released or unknown id)
-// before any proof runs. Build reservations then re-check membership against
-// memory.ListLeft under rebuild.RecoverLeftBuild's exclusive build gate before
-// calling projectimage.RecoverBuild. Registry reservations prove and release
-// under rebuild.WithExclusiveBuildGate so no build can hold or restart the
-// registry concurrently.
 func releaseDaemonMemory(
 	ctx context.Context, memory *engine.DaemonMemory, rebuild *engine.ProjectImageRebuild,
 	containerPath string, reservationID domain.InvocationID,

@@ -19,49 +19,27 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ExecutionHostsConfig is how the daemon reaches its named execution hosts
-// (plan §5.7 Execution Hosts).
 type ExecutionHostsConfig struct {
-	// LauncherSocket is the host launcher's socket on every named host,
-	// where the fleet repository installs it. Empty composes no named host:
-	// each one stays unreachable and the daemon's own host carries on.
 	LauncherSocket string
-	// Build is the daemon's build. A launcher on any other is refused at
-	// its hello, before anything else crosses.
-	Build string
+	Build          string
 }
 
 const (
-	// executionHostsDir holds, under the state directory, the daemon's SSH
-	// key (ssh/) and each named host's known_hosts and scratch (<id>/).
-	executionHostsDir = "execution-hosts"
-	daemonKeyDir      = "ssh"
-	// forwardSocketsDir holds each forward's local socket, <id>.sock. It is
-	// a short name of its own because a Unix socket's path is limited to
-	// 104 bytes.
-	forwardSocketsDir = "hosts"
-	// hostObserveInterval is how often a host's hello is read between the
-	// forward's own state changes.
+	executionHostsDir   = "execution-hosts"
+	daemonKeyDir        = "ssh"
+	forwardSocketsDir   = "hosts"
 	hostObserveInterval = 30 * time.Second
 	hostHelloTimeout    = 10 * time.Second
 )
 
-// daemonKeyPath is the daemon's SSH private key under stateDir.
 func daemonKeyPath(stateDir string) string {
 	return filepath.Join(stateDir, executionHostsDir, daemonKeyDir, cordonhost.DaemonKeyName)
 }
 
-// DaemonPublicKey makes the daemon's SSH key under stateDir if it has none
-// and returns its public half, the line the operator installs in each named
-// host's /etc/ssh/authorized_keys/<account>.
 func DaemonPublicKey(ctx context.Context, stateDir string) (string, error) {
 	return cordonhost.EnsureDaemonKey(ctx, cordonhost.SSHKeygen, filepath.Dir(daemonKeyPath(stateDir)))
 }
 
-// daemonSecrets are the daemon's files and socket directories that reach
-// named hosts, for the cordon suite to prove out of a launch's reach. It
-// creates the socket directory, so the probe never depends on a live
-// forward; the key is proved absent until a host is named.
 func daemonSecrets(stateDir string) (cordon.DaemonSecrets, error) {
 	sockets := filepath.Join(stateDir, forwardSocketsDir)
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
@@ -70,10 +48,6 @@ func daemonSecrets(stateDir string) (cordon.DaemonSecrets, error) {
 	return cordon.DaemonSecrets{Files: []string{daemonKeyPath(stateDir)}, SocketDirs: []string{sockets}}, nil
 }
 
-// namedHosts are the composed named hosts: each one's gate, which the
-// stage driver routes its starts to, and the forward and observer that
-// keep it reachable. Close detaches every gate, then stops every forward
-// and observer and waits for them.
 type namedHosts struct {
 	gates     map[domain.ExecutionHostID]*cordonGate
 	observers map[domain.ExecutionHostID]*hostObserver
@@ -81,15 +55,6 @@ type namedHosts struct {
 	wg        sync.WaitGroup
 }
 
-// hostConfiguration is the configuration digest class, cordoned or
-// uncordoned, runs under on host, as the host's newest hello named it. It is
-// empty for a host that isn't a composed named one, the daemon's own among
-// them, for one that has sent no hello, and for a class its launcher doesn't
-// serve, and an empty digest places and starts nothing. The daemon's host
-// reads its cordoned digest from its own backend.
-//
-// Tier A: it is the configuration admission binds a writer on a named host to
-// and the one its start is checked against (engine.HostConfiguration).
 func (n *namedHosts) hostConfiguration(
 	host domain.ExecutionHostID, class domain.RunnerBackendClass,
 ) domain.Digest {
@@ -103,7 +68,6 @@ func (n *namedHosts) hostConfiguration(
 	return observer.configurationDigest(class)
 }
 
-// ids are the hosts a gate is composed for, in id order.
 func (n *namedHosts) ids() []domain.ExecutionHostID {
 	if n == nil {
 		return nil
@@ -111,7 +75,6 @@ func (n *namedHosts) ids() []domain.ExecutionHostID {
 	return slices.Sorted(maps.Keys(n.gates))
 }
 
-// Close detaches the gates and stops the forwards and observers.
 func (n *namedHosts) Close(context.Context) error {
 	if n == nil {
 		return nil
@@ -124,22 +87,6 @@ func (n *namedHosts) Close(context.Context) error {
 	return nil
 }
 
-// composeNamedHosts composes every named host the store records: a forward
-// from a local socket under the state directory to the host's launcher
-// socket, a launcher client over that socket, and a gate over the client
-// whose proofs are the host's. Each host's forward and observer start on
-// ctx; the observer joins the host's suite to proofs after its first good
-// hello, so startup never waits on the network. Each host is set under
-// memory_pressure before its observer starts, so it takes no new launch until
-// this run's first hello carries a normal level.
-//
-// A host that can't be composed (no launcher socket configured, a path too
-// long, a key the daemon can't make) is logged, set unreachable, since an
-// earlier start may have cleared that, and left out; the daemon's own host
-// carries on. Only the store's read fails it.
-//
-// Tier A: it builds the forward that carries a launch's token to a host,
-// pinned to the host's recorded key, and the gate that sends it.
 func composeNamedHosts(
 	ctx context.Context, cfg ClaudeDriverConfig, proofs *cordonProofs, seeder cordon.Seeder,
 	gates cordonGateConfig, exportRoot string, logger *slog.Logger,
@@ -178,8 +125,6 @@ func composeNamedHosts(
 	if cfg.ExecutionHosts.Build == "" {
 		return nil, errors.New("compose the execution hosts: the daemon's build is required")
 	}
-	// The forward reads the private file; the public half is the
-	// operator's to install (freesided execution-host public-key).
 	if _, err := DaemonPublicKey(ctx, cfg.StateDir); err != nil {
 		for _, host := range named {
 			refuse(host, err)
@@ -215,7 +160,6 @@ func composeNamedHosts(
 	return n, nil
 }
 
-// namedHost is one composed host before it runs.
 type namedHost struct {
 	gate     *cordonGate
 	forward  *cordonhost.Forward
@@ -235,8 +179,6 @@ func composeNamedHost(
 		return namedHost{}, fmt.Errorf("host directory: %w", err)
 	}
 	knownHosts := filepath.Join(dir, "known_hosts")
-	// Written from the record on every start, so the pinned key is the only
-	// one ssh accepts, whatever an earlier start left.
 	if err := cordonhost.WriteKnownHosts(knownHosts, string(host.ID), host.Reach.HostKey); err != nil {
 		return namedHost{}, err
 	}
@@ -279,9 +221,6 @@ func composeNamedHost(
 	return namedHost{gate: gate, forward: forward, observer: observer}, nil
 }
 
-// cordonGates are every composed host's gate. Close detaches them all and
-// then stops the named hosts' forwards and the daemon host's pressure watcher,
-// so no session the driver cancels afterwards reaches a launch.
 type cordonGates struct {
 	gates    []*cordonGate
 	named    *namedHosts
@@ -295,8 +234,6 @@ func (c cordonGates) detach() {
 	}
 }
 
-// Close detaches every gate and stops the named hosts, the pressure watcher,
-// and the notices of the hosts' trouble.
 func (c cordonGates) Close(ctx context.Context) error {
 	c.detach()
 	err := c.named.Close(ctx)
@@ -305,73 +242,29 @@ func (c cordonGates) Close(ctx context.Context) error {
 	return err
 }
 
-// hostConditionStore is the part of the store a host observer uses.
 type hostConditionStore interface {
 	Read(context.Context, func(*store.ReadTx) error) error
 	Write(context.Context, func(*store.WriteTx) error) error
 }
 
-// hostObserver keeps a named host's reach and pressure conditions in line
-// with its launcher's hello, read after each forward state change and every
-// hostObserveInterval:
-//
-//   - A hello with host facts clears unreachable, sets or clears
-//     no_desktop_session and no_desktop_control from the facts, the second
-//     being set unless the host holds both approvals and the console, and sets
-//     or clears memory_pressure from the level: one that isn't normal, or
-//     none, sets it.
-//   - A hello the two builds refuse sets other_build and clears unreachable,
-//     since the launcher answered. It isn't a reach: nothing is joined, and
-//     a lost host stays lost. Any hello that isn't refused clears
-//     other_build, since it names the daemon's build.
-//   - A hello that fails otherwise, the forward being down, sets unreachable
-//     and leaves other_build as it was, since only a hello tells. One with its
-//     facts unreadable (which refuses every launch) sets unreachable too.
-//   - Until the host is reached, no_desktop_session, no_desktop_control, and
-//     memory_pressure stay as they were: unreachable or other_build closes
-//     the host meanwhile, and the hello that clears it records the others in
-//     the same write.
-//   - A hello with host facts from a host declared lost has the observer read
-//     what is left there, which is what clears lost (settleLost).
-//
-// It reads the host before it writes and opens a Write only on a change,
-// because every Write moves the server revision. After the first good
-// hello, and each one after, it calls join for each class that hello names,
-// in the hello's order, the cordoned class first, with a reader of the newest
-// hello's configuration digest for the class and the launcher process that
-// answered. join decides whether the class needs a pass. When
-// no_desktop_control clears, it calls desktopRegained before those joins, so
-// the host's desktop classes are proved without waiting for the doctor.
 type hostObserver struct {
-	host   domain.ExecutionHostID
-	hello  func(context.Context) (cordonhost.Hello, error)
-	left   hostLeftovers
-	store  hostConditionStore
-	now    func() time.Time
-	logger *slog.Logger
-	// desktopRegained forgets what the host's desktop classes were proved
-	// under. It may wait out a pass, so only the joins' goroutine calls it.
+	host            domain.ExecutionHostID
+	hello           func(context.Context) (cordonhost.Hello, error)
+	left            hostLeftovers
+	store           hostConditionStore
+	now             func() time.Time
+	logger          *slog.Logger
 	desktopRegained func()
 	join            hostJoin
-	// changed is told of each change to the host's conditions.
-	changed func()
-	newest  atomic.Pointer[cordonhost.Hello]
-	// launcherBuild is the build the launcher's newest refused hello named,
-	// empty when it named none. It's nil before one, and after a hello of the
-	// daemon's build. It's kept only here, since every hello tells it again.
-	launcherBuild atomic.Pointer[string]
-	// regained is set when no_desktop_control clears, for the next joins.
-	regained atomic.Bool
-	wake     chan struct{}
-	// leftSaid is the last thing settleLost logged, so it repeats nothing.
-	leftSaid string
-	// leftEmpty is when the first of a lost host's unbroken empty reports was
-	// asked for, zero before one.
-	leftEmpty time.Time
+	changed         func()
+	newest          atomic.Pointer[cordonhost.Hello]
+	launcherBuild   atomic.Pointer[string]
+	regained        atomic.Bool
+	wake            chan struct{}
+	leftSaid        string
+	leftEmpty       time.Time
 }
 
-// hostJoin joins a class to its host's proofs: the class, a reader of its
-// configuration digest there, and the launcher process that answered.
 type hostJoin func(context.Context, domain.RunnerBackendClass, func() domain.Digest, string)
 
 func newHostObserver(
@@ -384,8 +277,6 @@ func newHostObserver(
 	}
 }
 
-// forwardChanged is the forward's state callback: either change is read
-// at once.
 func (o *hostObserver) forwardChanged(bool) {
 	select {
 	case o.wake <- struct{}{}:
@@ -393,8 +284,6 @@ func (o *hostObserver) forwardChanged(bool) {
 	}
 }
 
-// configurationDigest is the one the newest hello names for class, empty
-// before a hello and for a class it doesn't name.
 func (o *hostObserver) configurationDigest(class domain.RunnerBackendClass) domain.Digest {
 	if hello := o.newest.Load(); hello != nil {
 		return hello.ConfigurationDigest(class)
@@ -402,9 +291,6 @@ func (o *hostObserver) configurationDigest(class domain.RunnerBackendClass) doma
 	return ""
 }
 
-// otherBuild is the build the host's launcher named when the daemon's refused
-// it, empty when it named none, and whether one has been heard from since the
-// daemon started.
 func (n *namedHosts) otherBuild(id domain.ExecutionHostID) (string, bool) {
 	if n == nil {
 		return "", false
@@ -417,7 +303,6 @@ func (n *namedHosts) otherBuild(id domain.ExecutionHostID) (string, bool) {
 	return "", false
 }
 
-// facts are the newest hello's, or nil.
 func (o *hostObserver) facts() *cordon.HostFacts {
 	if hello := o.newest.Load(); hello != nil {
 		return hello.Facts
@@ -425,12 +310,6 @@ func (o *hostObserver) facts() *cordon.HostFacts {
 	return nil
 }
 
-// joinClasses first has the classes that need it proved again if the host
-// regained desktop control, then joins each class the newest hello names, one
-// after another, but a desktop class only while that hello has desktop control:
-// without it the pass would only record its refusal, at every hello.
-// A later pass of one class may overlap another's; each names its stand-ins
-// with a nonce of its own.
 func (o *hostObserver) joinClasses(ctx context.Context) {
 	if o.regained.Swap(false) {
 		o.desktopRegained()
@@ -446,8 +325,6 @@ func (o *hostObserver) joinClasses(ctx context.Context) {
 }
 
 func (o *hostObserver) run(ctx context.Context) {
-	// The joins run apart from the hellos, since a pass takes minutes, and
-	// one at a time. A hello that arrives during one is joined after it.
 	joins := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -484,11 +361,6 @@ func (o *hostObserver) run(ctx context.Context) {
 	}
 }
 
-// observe reads the host's hello and records what it says, reporting
-// whether the host was reached with readable facts. A hello cut short by
-// ctx's end, or refused because shutdown detached the client before it
-// canceled ctx, records nothing, so a shutdown never marks a host
-// unreachable.
 func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	helloCtx, cancel := context.WithTimeout(ctx, hostHelloTimeout)
 	hello, err := o.hello(helloCtx)
@@ -507,8 +379,6 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	}
 	newBuild := false
 	if otherBuild {
-		// Kept before the condition is written, so the notice it raises can
-		// name the build.
 		var launcher string
 		var mismatch *cordonhost.BuildMismatchError
 		if errors.As(err, &mismatch) {
@@ -558,8 +428,6 @@ type hostConditionWant struct {
 	in        bool
 }
 
-// applyHostConditions brings the host's conditions to want, opening a
-// Write only when the host as read differs, and returns what it changed.
 func applyHostConditions(
 	ctx context.Context, st hostConditionStore, id domain.ExecutionHostID, now time.Time, want []hostConditionWant,
 ) ([]hostConditionWant, error) {

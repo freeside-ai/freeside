@@ -1,32 +1,15 @@
 package cordon
 
-// turnEnds watches a streamed launch's stdout for the end of each turn: a
-// line whose top-level "type" member is the string "result", the record
-// the CLI writes once a turn's reply is done. It reads the stream as it
-// passes and keeps no line, so a line of any length is seen whole. The CLI
-// doesn't put "type" first in a result record, so the scan follows the
-// line's JSON structure instead of matching a prefix.
-//
-// What it reports decides only when the supervisor closes the agent's
-// input (inputFeed). A line the agent forges, or a result that arrives
-// early, can close the input early and do nothing else: the run still ends
-// by its exit status, and the bytes reach the transcript unchanged.
 type turnEnds struct {
 	ended func()
 
-	depth    int
-	inString bool
-	escaped  bool
-	// member is where the scan stands in the line's top-level object.
-	member memberPhase
-	// capture collects a top-level key, or the value of the "type" key,
-	// while it is a string; overflow marks one longer than any word it
-	// compares with, or one holding an escape.
-	capture  bool
-	captured []byte
-	overflow bool
-	// typeKey is whether the member being read is "type", and result
-	// whether this line's "type" was "result".
+	depth           int
+	inString        bool
+	escaped         bool
+	member          memberPhase
+	capture         bool
+	captured        []byte
+	overflow        bool
 	typeKey, result bool
 	stringIsKey     bool
 }
@@ -41,15 +24,12 @@ const (
 	memberAfterValue
 )
 
-// maxCaptured bounds a captured key or value: the words it compares with
-// are "type" and "result".
 const maxCaptured = len("result")
 
 func newTurnEnds(ended func()) *turnEnds {
 	return &turnEnds{ended: ended, captured: make([]byte, 0, maxCaptured)}
 }
 
-// Write never fails, so the stream it watches is never cut short.
 func (t *turnEnds) Write(p []byte) (int, error) {
 	for _, c := range p {
 		t.next(c)
@@ -59,8 +39,6 @@ func (t *turnEnds) Write(p []byte) (int, error) {
 
 func (t *turnEnds) next(c byte) {
 	if c == '\n' {
-		// A JSON string can't hold a raw newline, so a newline ends the
-		// record whatever the scan's state.
 		if t.result {
 			t.ended()
 		}
@@ -101,7 +79,6 @@ func (t *turnEnds) next(c byte) {
 		}
 	case ' ', '\t', '\r':
 	default:
-		// A number, true, false, or null.
 		if t.depth == 1 && t.member == memberValue {
 			t.member = memberAfterValue
 		}

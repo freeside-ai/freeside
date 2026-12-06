@@ -2,9 +2,6 @@ package daemonshell
 
 import "net"
 
-// unixPeerUID reads the uid the kernel records for the other end of conn.
-// It mirrors cmd/freesided's pairing peer check, which package main keeps
-// to itself.
 func unixPeerUID(conn *net.UnixConn) (uint32, error) {
 	raw, err := conn.SyscallConn()
 	if err != nil {

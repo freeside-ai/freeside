@@ -6,7 +6,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ReadMemoryPressure reads this host's memory pressure level.
 func ReadMemoryPressure() (MemoryPressure, error) {
 	level, err := unix.SysctlUint32("kern.memorystatus_vm_pressure_level")
 	if err != nil {

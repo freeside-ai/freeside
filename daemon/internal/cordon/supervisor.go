@@ -19,46 +19,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 )
 
-// A launch's supervisor is `freesided cordon supervise <runs-root>
-// <run-id>`: a process the daemon starts from its own executable, outside
-// the rule file and in a session of its own, that runs one launch to its
-// end. It is the canary's and the agent's parent, so it is the one process
-// that learns the agent's exit status; it feeds the agent's streamed input
-// (inbox.go), copies its output to the launch's files, watches the stall
-// limit, runs the run-end proof, and writes the end record. None of that runs through the daemon, so the
-// launch outlives it. The rule file denies a launch signaling a process
-// that isn't a member and reaching ctl/, so the agent can neither kill its
-// supervisor nor forge its records.
-
-// superviseVerb is the supervisor's argv after the executable.
 var superviseVerb = []string{"cordon", "supervise"}
 
-// The supervisor's exit statuses. Only its parent learns them, so the end
-// record, not the status, is how a launch ended; a status says only why a
-// supervisor wrote none.
 const (
-	// supervisorDone: the end record is written, or recovery had claimed
-	// the run, so the supervisor started nothing.
-	supervisorDone = 0
-	// supervisorFailed: it failed with nothing of the launch left alive.
-	supervisorFailed = 1
-	// supervisorUsage: its arguments are wrong; it read nothing.
-	supervisorUsage = 2
-	// supervisorUnproven: it could not start a canary the proof finds, or
-	// could not query the host, so it started no program.
+	supervisorDone     = 0
+	supervisorFailed   = 1
+	supervisorUsage    = 2
 	supervisorUnproven = 3
-	// supervisorBlocked + i: the proof failed after the launch ended by
-	// AllEndedBy[i].
-	supervisorBlocked = 16
+	supervisorBlocked  = 16
 )
 
-// RunSupervisor is the supervise verb's entry point: args are the runs root
-// and the run ID, and every path it reads or writes follows from them
-// (layoutFor). It returns the process's exit status.
 func RunSupervisor(args []string) int {
-	// Before anything opens a file: a writer's token arrives on tokenFD,
-	// which exec left open across exec, and nothing but the agent may hold
-	// it.
 	secret := inheritedSecret()
 	if len(args) != 2 || !filepath.IsAbs(args[0]) || !plainRunID(args[1]) {
 		if secret != nil {
@@ -67,7 +38,6 @@ func RunSupervisor(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: freesided cordon supervise <runs-root> <run-id>")
 		return supervisorUsage
 	}
-	// SIGTERM is how RequestCancellation reaches the supervisor.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	s := superviseEnv{l: layoutFor(args[0], args[1]), runID: args[1], start: startExec, secret: secret, simulator: newSimulatorHost}
@@ -90,9 +60,6 @@ func RunSupervisor(args []string) int {
 	return s.supervise(ctx, os.Stderr)
 }
 
-// inheritedSecret returns tokenFD when it is open as a pipe, marked
-// close-on-exec so the canary never inherits it, and nil otherwise. It runs
-// first, before anything this process opens could take descriptor 3.
 func inheritedSecret() *os.File {
 	var st unix.Stat_t
 	if err := unix.Fstat(tokenFD, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFIFO {
@@ -102,11 +69,6 @@ func inheritedSecret() *os.File {
 	return os.NewFile(tokenFD, "token")
 }
 
-// superviseEnv is what a supervisor runs with: its run, the host's
-// processes, the process starter, its own identity for the claim, the
-// token's pipe when the daemon handed one, and the Simulator under an
-// environment. Tests run the body in process
-// with their own.
 type superviseEnv struct {
 	l      layout
 	runID  string
@@ -118,8 +80,6 @@ type superviseEnv struct {
 	simulator func(env []string) simulatorHost
 }
 
-// supervise runs the launch and writes why it failed, if it did, to
-// stderr. It owns s.secret and closes it.
 func (s superviseEnv) supervise(ctx context.Context, stderr io.Writer) int {
 	defer func() {
 		if s.secret != nil {
@@ -133,8 +93,6 @@ func (s superviseEnv) supervise(ctx context.Context, stderr io.Writer) int {
 	return status
 }
 
-// run runs the launch. said is the supervisor's stderr, for what fails
-// without changing how the launch ends.
 func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	var req supervisorRequest
 	if err := readRecord(s.l.request, &req); err != nil {
@@ -143,10 +101,6 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	if err := req.check(s.runID); err != nil {
 		return supervisorFailed, err
 	}
-	// Only a writer gets the prompt and the token's pipe, and only a check
-	// sends both its streams to the transcript. The pipe the supervisor
-	// holds must be the one the kind takes, checked before the claim, so a
-	// check handed a pipe starts nothing.
 	var writer, oneStream bool
 	switch req.Kind {
 	case kindWriter:
@@ -166,7 +120,6 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		return supervisorFailed, err
 	}
 	if !won {
-		// Recovery owns the run: it found no claim and ended it lost.
 		return supervisorDone, nil
 	}
 	lim := limits{stall: time.Duration(req.StallLimit), endGrace: time.Duration(req.EndGrace), endProof: time.Duration(req.EndProofTimeout)}
@@ -187,9 +140,6 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		return failedStatus(err), err
 	}
 	defer c.close()
-	// The claim is written, so a cancellation from here on is in the
-	// marker, in ctx, or both (RequestCancellation writes the marker before
-	// it reads the claim).
 	canceled, err := cancellationRequested(s.l, s.runID)
 	if err != nil {
 		return s.failWithoutProgram(ctx, target, lim, err)
@@ -203,8 +153,6 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	}
 	var devices *deviceEnd
 	if req.Simulator != nil {
-		// Recorded before the program starts, so whoever ends the run knows
-		// which devices it can't have created.
 		base, err := s.recordBaseline(ctx, *req.Simulator)
 		if err != nil {
 			return s.failWithoutProgram(ctx, target, lim, err)
@@ -228,17 +176,11 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		spec.stdin = input.reader
 	}
 	activity := newActivity()
-	// A check's stderr shares its stdout's pipe, so the transcript keeps
-	// the order the command wrote in; ctl/stderr stays, empty, so a run's
-	// files don't depend on its kind.
 	spec.stdout, spec.stderr, spec.mergeStderr = activity.to(transcript), activity.to(stderr), oneStream
 	if input != nil {
-		// The turn-end watch sees every byte, whatever becomes of the
-		// transcript's writes, which never fail (activityStream).
 		spec.stdout = io.MultiWriter(input.turnEnds, spec.stdout)
 	}
 	agent, err := s.start(spec)
-	// The program holds the pipe now, or nothing does.
 	if s.secret != nil {
 		_ = s.secret.Close()
 		s.secret = nil
@@ -255,12 +197,9 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 			_, _ = fmt.Fprintf(said, "cordon supervise %s: the agent's input: %v\n", s.runID, err)
 		}
 	}
-	// The CLI's exit doesn't end its children (#3463), so every ending
-	// runs the proof, and runs it even though ctx may be canceled.
 	if err := endLaunch(context.WithoutCancel(ctx), s.host, target, lim.endProof); err != nil {
 		return blockedStatus(endedBy), &BlockedError{RunID: s.runID, EndedBy: endedBy, Err: err}
 	}
-	// Every writer is dead, so the output reaches EOF at once.
 	agent.closeIO(lim.endGrace)
 	if waitErr != nil {
 		return supervisorFailed, fmt.Errorf("cordon: wait for the agent: %w", waitErr)
@@ -273,13 +212,9 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	}
 	end.EndedBy, end.ExitCode = endedBy, exitCode
 	if devices != nil {
-		// Before the step's first command, so a recovery that finds this
-		// process dead in it still records this end.
 		if err := writeHeld(s.l, end); err != nil {
 			return supervisorFailed, err
 		}
-		// A cancellation ends no hold: it is in the marker, which outranks
-		// a writer's end once it is recorded.
 		if err := devices.await(context.WithoutCancel(ctx)); err != nil {
 			return supervisorFailed, err
 		}
@@ -290,8 +225,6 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	return supervisorDone, nil
 }
 
-// recordBaseline takes the run's device baseline and records it, synced,
-// in its own directory.
 func (s *superviseEnv) recordBaseline(ctx context.Context, req simulatorRequest) (simBaseline, error) {
 	base, err := takeBaseline(ctx, s.simulator(req.Env), s.runID)
 	if err != nil {
@@ -306,8 +239,6 @@ func (s *superviseEnv) recordBaseline(ctx context.Context, req simulatorRequest)
 	return base, writeRecordUpTo(s.l.baseline, base, maxSimulatorRecordBytes)
 }
 
-// makeSyncedDir creates dir if it is missing and syncs its parent, so a
-// record synced into it is found after a crash.
 func makeSyncedDir(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("cordon: create %s: %w", dir, err)
@@ -318,9 +249,6 @@ func makeSyncedDir(dir string) error {
 	return nil
 }
 
-// endWithoutProgram runs the proof for a launch whose program never
-// started, so only the canary is a member, and writes end when it is set.
-// A failed proof returns a *BlockedError.
 func (s *superviseEnv) endWithoutProgram(ctx context.Context, target proofTarget, lim limits, endedBy EndedBy, end *endRecord) error {
 	if err := endLaunch(context.WithoutCancel(ctx), s.host, target, lim.endProof); err != nil {
 		return &BlockedError{RunID: s.runID, EndedBy: endedBy, Err: err}
@@ -331,16 +259,11 @@ func (s *superviseEnv) endWithoutProgram(ctx context.Context, target proofTarget
 	return writeEndRecord(s.l, *end)
 }
 
-// failWithoutProgram ends a launch that failed with err before its program
-// ran, with no end record. A proof that fails then blocks the launch, as
-// any unproven end does, so its error decides the status.
 func (s *superviseEnv) failWithoutProgram(ctx context.Context, target proofTarget, lim limits, err error) (int, error) {
 	err = errors.Join(err, s.endWithoutProgram(ctx, target, lim, EndedByExited, nil))
 	return failedStatus(err), err
 }
 
-// failedStatus is the exit status for err, which ended a launch with no end
-// record.
 func failedStatus(err error) int {
 	var blocked *BlockedError
 	switch {
@@ -362,16 +285,11 @@ func blockedStatus(endedBy EndedBy) int {
 	return supervisorBlocked + len(AllEndedBy)
 }
 
-// canary is a launch's positive control, running until the proof kills it.
 type canary struct {
 	p     process
 	input io.Closer
 }
 
-// startCanary starts spec, which must be the canary under the launch's
-// rule file, sets target.canary, and returns once it reads as a member. A
-// canary that never reads as one means the proof can't find this launch's
-// processes, so nothing else may start.
 func startCanary(start func(processSpec) (process, error), host hostProcesses, target *proofTarget, spec processSpec, timeout time.Duration) (*canary, error) {
 	hold, input := io.Pipe()
 	spec.stdin = hold
@@ -389,8 +307,6 @@ func startCanary(start func(processSpec) (process, error), host hostProcesses, t
 	return c, nil
 }
 
-// close is a backstop: the proof has already killed the canary, unless it
-// failed before it got that far.
 func (c *canary) close() {
 	_ = c.p.signalGroup(syscall.SIGKILL)
 	_ = c.input.Close()
@@ -398,28 +314,17 @@ func (c *canary) close() {
 	c.p.closeIO(0)
 }
 
-// supervisorSpec is how the daemon starts a supervisor.
 type supervisorSpec struct {
-	argv []string
-	// stderr is the supervisor's ctl/supervisor.stderr, and secret the
-	// token's pipe for tokenFD, or nil. The starter owns and closes both.
+	argv           []string
 	stderr, secret *os.File
 }
 
-// supervisorProcess is a started supervisor. Tests substitute their own
-// (Backend.startSupervisor).
 type supervisorProcess interface {
-	// wait blocks until the supervisor exits and returns its exit status,
-	// -1 when a signal ended it.
 	wait() int
 }
 
 type execSupervisor struct{ cmd *exec.Cmd }
 
-// startSupervisorExec starts the supervisor in a session of its own, so the
-// daemon's process group, which launchd ends with the daemon's job, doesn't
-// hold it, with no environment from the daemon, stdin and stdout on
-// /dev/null, and nothing that kills it when the daemon exits.
 func startSupervisorExec(spec supervisorSpec) (supervisorProcess, error) {
 	defer func() {
 		_ = spec.stderr.Close()
@@ -446,9 +351,6 @@ func (s execSupervisor) wait() int {
 	return s.cmd.ProcessState.ExitCode()
 }
 
-// supervise writes req, completed with the canary and the configuration's
-// limits, as l's supervisor request, starts the supervisor with secret on
-// tokenFD when it is set, and waits for the launch's end (awaitSupervisor).
 func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest, secret []byte) (LaunchResult, error) {
 	req.Version = requestVersion
 	req.Canary = supervisedProcess{Argv: confinedArgv(b.cfg, l, canaryProgram), Dir: l.runRoot, Env: launchEnv(b.cfg, l)}
@@ -478,9 +380,6 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 		return LaunchResult{}, err
 	}
 	if err != nil {
-		// The supervisor exited though the cancellation couldn't be
-		// requested. Whether it proved the run's end still decides what may
-		// be removed and recorded.
 		if _, endErr := readRecordedEnd(l, req.RunID); errors.Is(endErr, ErrNoEndRecord) {
 			err = errors.Join(err, supervisorError(l, req.RunID, status))
 		}
@@ -488,10 +387,6 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 	}
 	read := readEndRecord
 	if req.Kind != kindWriter {
-		// The marker outranks a clean exit so that a canceled run is never
-		// exported, and only a writer's is. A check canceled while its device
-		// step holds its end keeps the end its command had, and a probe
-		// canceled during the run-end proof keeps its whole report.
 		read = readRecordedEnd
 	}
 	end, err := read(l, req.RunID)
@@ -504,18 +399,8 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 	return LaunchResult{ExitCode: end.ExitCode, EndedBy: end.EndedBy, TranscriptPath: l.transcript, StderrPath: l.stderr}, nil
 }
 
-// supervisorPollInterval paces recovery's checks that an adopted
-// supervisor, which isn't its child, is still alive.
 const supervisorPollInterval = 100 * time.Millisecond
 
-// awaitSupervisor waits until the run's supervisor has exited: exited
-// delivers its status when this process is its parent, and gone, polled
-// otherwise, reports it gone with status -1. Canceling ctx requests the
-// run's cancellation and keeps waiting when cancelRun is set, retrying a
-// request that failed, since returning would leave the run alive, and
-// returning the failure once the supervisor exits if no request took; it
-// returns ctx's error otherwise. Detach returns ErrDetached at once. Only a
-// requested cancellation signals anything.
 func (b *Backend) awaitSupervisor(ctx context.Context, runID string, exited <-chan int, gone func() (bool, error), cancelRun bool) (int, error) {
 	var tick <-chan time.Time
 	if gone != nil {
@@ -558,8 +443,6 @@ func (b *Backend) awaitSupervisor(ctx context.Context, runID string, exited <-ch
 	}
 }
 
-// supervisorError says why a supervisor that exited with status wrote no
-// end record, adding the last line of its stderr.
 func supervisorError(l layout, runID string, status int) error {
 	said := lastLine(l.supervisorStderr)
 	switch {
@@ -577,11 +460,8 @@ func supervisorError(l layout, runID string, status int) error {
 	}
 }
 
-// maxSaid bounds what supervisorError reads of the supervisor's stderr.
 const maxSaid = 4 << 10
 
-// lastLine returns the last non-empty line of the end of the file at path,
-// or a note that there is none.
 func lastLine(path string) string {
 	f, err := os.Open(path) //nolint:gosec // G304: the supervisor's stderr in the launch's own control directory
 	if err != nil {
