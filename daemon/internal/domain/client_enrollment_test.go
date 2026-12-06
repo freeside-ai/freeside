@@ -411,3 +411,14 @@ func TestEnrollmentGenerationValidateLeavesExpiryAndDigestToTheBinding(t *testin
 		t.Fatalf("generation with neither expiry nor digest: %v", err)
 	}
 }
+
+func TestZeroAuthMethodRecordsNeitherExpiryNorDigest(t *testing.T) {
+	t.Parallel()
+	var zero domain.AuthMethod
+	if zero.ExpiryObservable() {
+		t.Error("zero method reports an observable expiry")
+	}
+	if zero.StoreDigested() {
+		t.Error("zero method reports a digested store")
+	}
+}

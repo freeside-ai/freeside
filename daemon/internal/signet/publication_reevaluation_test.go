@@ -536,3 +536,21 @@ func TestReevaluatedBlockedItemIDGivesEachAttemptItsOwnItem(t *testing.T) {
 		}
 	}
 }
+
+const reevaluationRequestMembers = `"run_id":"run-a","item_id":"item-a","item_version":1,"command_id":"cmd-a",` +
+	`"pr_head_sha":"cafebabe","trust_profile_digest":"sha256:profile","review_round":1`
+
+func TestDecodePublicationReevaluationRequestRefusesUnknownAndDuplicateMembers(t *testing.T) {
+	t.Parallel()
+	if _, err := signet.DecodePublicationReevaluationRequest([]byte(`{` + reevaluationRequestMembers + `}`)); err != nil {
+		t.Fatalf("well-formed request refused: %v", err)
+	}
+	for name, payload := range map[string]string{
+		"unknown member":   `{` + reevaluationRequestMembers + `,"approved":true}`,
+		"duplicate member": `{` + reevaluationRequestMembers + `,"run_id":"run-b"}`,
+	} {
+		if _, err := signet.DecodePublicationReevaluationRequest([]byte(payload)); !errors.Is(err, domain.ErrParentKeyMismatch) {
+			t.Errorf("%s: error = %v, want ErrParentKeyMismatch", name, err)
+		}
+	}
+}

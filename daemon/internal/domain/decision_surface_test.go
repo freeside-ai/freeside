@@ -3,6 +3,7 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -456,5 +457,40 @@ func TestDecisionSurfaceTransitionTreatsALegacyNullSetAsEmpty(t *testing.T) {
 	legacy.PresentedArtifactDigests, legacy.RequestedDecision = nil, nil
 	if err := domain.ValidateDecisionSurfaceTransition(legacy, current); err != nil {
 		t.Fatalf("legacy null sets against empty ones = %v, want accepted", err)
+	}
+}
+
+func TestNewDecisionSurfaceRefusesAnInvalidAction(t *testing.T) {
+	item := surfaceItem(t)
+	item.RequestedDecision = append(slices.Clone(item.RequestedDecision), domain.Action("bogus"))
+	if _, err := domain.NewDecisionSurface(item); !errors.Is(err, domain.ErrInvalidAction) {
+		t.Fatalf("NewDecisionSurface with an invalid action: %v, want ErrInvalidAction", err)
+	}
+}
+
+func TestNewDecisionSurfaceCopiesStructuralFieldsWithCanonicalActions(t *testing.T) {
+	item := surfaceItem(t)
+	item.RequestedDecision = []domain.Action{
+		domain.ActionStop, domain.ActionDiscuss, domain.ActionApprove, domain.ActionDiscuss,
+	}
+	surface := mustSurface(t, item)
+	want := []domain.Action{domain.ActionApprove, domain.ActionDiscuss, domain.ActionStop}
+	slices.Sort(want)
+	if !slices.Equal(surface.RequestedDecision, want) {
+		t.Errorf("RequestedDecision = %v, want sorted and deduplicated %v", surface.RequestedDecision, want)
+	}
+	if !reflect.DeepEqual(surface.Subject, item.Subject) || surface.PRHeadSHA != item.PRHeadSHA {
+		t.Errorf("surface subject %+v head %q, want the item's %+v %q",
+			surface.Subject, surface.PRHeadSHA, item.Subject, item.PRHeadSHA)
+	}
+}
+
+func TestDecisionSurfaceDoesNotMatchAnotherItem(t *testing.T) {
+	item := surfaceItem(t)
+	surface := mustSurface(t, item)
+	other := item
+	other.ID = "item-other"
+	if surface.Matches(other) {
+		t.Fatal("a surface matched an item with another id")
 	}
 }

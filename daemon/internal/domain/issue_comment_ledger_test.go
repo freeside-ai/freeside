@@ -363,3 +363,25 @@ func TestPostedIssueCommentBackedByOnlyItsOwnIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueCommentIntentValidateRefusesAnAttemptAfterANonTransientAttempt(t *testing.T) {
+	t.Parallel()
+	transient := commentResponse(domain.FollowUpFilingResponseTransientRejection)
+	base := commentIntentAfter(t, commentPreDispatch(7), commentAttempt, transient, commentAttempt)
+	for _, class := range []domain.FollowUpFilingResponseClass{
+		domain.FollowUpFilingResponseDefiniteRejection,
+		domain.FollowUpFilingResponseUnproven,
+	} {
+		t.Run(string(class), func(t *testing.T) {
+			t.Parallel()
+			intent := base
+			intent.Attempts = append([]domain.IssueCommentAttempt{}, base.Attempts...)
+			first := *intent.Attempts[0].Response
+			first.Class = class
+			intent.Attempts[0].Response = &first
+			if err := intent.Validate(); !errors.Is(err, domain.ErrIssueCommentLedgerInconsistent) {
+				t.Fatalf("Validate = %v, want ErrIssueCommentLedgerInconsistent", err)
+			}
+		})
+	}
+}

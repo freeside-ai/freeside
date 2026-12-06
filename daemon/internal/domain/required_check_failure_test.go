@@ -108,3 +108,45 @@ func TestScreenCheckFailureExcerptRedactsAMatchTheCutExposes(t *testing.T) {
 		t.Fatalf("excerpt %q, want the tail with the exposed key redacted", got[:min(len(got), 40)])
 	}
 }
+
+func TestDecodeRequiredCheckFailureRefusesACanonicalRecordNamingACredential(t *testing.T) {
+	t.Parallel()
+	leaking := requiredCheckFailure()
+	leaking.Jobs[0].Name = "ghp_" + strings.Repeat("a", 36)
+	body, err := json.Marshal(leaking)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.DecodeRequiredCheckFailure(body); err == nil {
+		t.Fatal("a stored record naming a credential decoded")
+	}
+}
+
+func TestScreenCheckFailureExcerptCutsOnARuneBoundary(t *testing.T) {
+	t.Parallel()
+	got := domain.ScreenCheckFailureExcerpt([]byte(strings.Repeat("é", domain.MaxCheckFailureExcerptBytes) + "a"))
+	if !utf8.ValidString(got) || len(got) > domain.MaxCheckFailureExcerptBytes || !strings.HasSuffix(got, "éa") {
+		t.Fatalf("excerpt of %d bytes, valid UTF-8 %t, want the tail cut on a rune boundary", len(got), utf8.ValidString(got))
+	}
+}
+
+func TestValidateCheckFailureExcerptRefusesWhatScreeningNeverProduces(t *testing.T) {
+	t.Parallel()
+	for name, excerpt := range map[string]string{
+		"empty":         "",
+		"over the cap":  strings.Repeat("a", domain.MaxCheckFailureExcerptBytes+1),
+		"invalid UTF-8": "bad \xff byte",
+	} {
+		if domain.ValidateCheckFailureExcerpt(excerpt) == nil {
+			t.Errorf("%s excerpt accepted", name)
+		}
+	}
+}
+
+func TestScreenCheckFailureExcerptBecomesTheTokenWhenAMatchSurvivesScreening(t *testing.T) {
+	t.Parallel()
+	log := "before AKIA" + strings.Repeat("Q", 16) + "ya29." + strings.Repeat("r", 20) + " after\n"
+	if got := domain.ScreenCheckFailureExcerpt([]byte(log)); got != "[redacted]" {
+		t.Fatalf("excerpt %q, want the bare token", got)
+	}
+}
