@@ -130,3 +130,18 @@ cd2b1bf81f1cfd1b8eaaf1a63b86b530d3cf8bc2
 
 # Strip comments from the domain and store packages (#4078)
 0b31190461fa159afaee9d3632b3ca50ec9f22e2
+
+# Strip comments from the publish package (#4076)
+abbee495004749dd0ba9daef72948de89e39c623
+
+# Strip comments from the engine's publication decisions (#4076)
+8f800b9e0b29bc4908bfe12c6bc885c8cdce0684
+
+# Strip comments from handoff, verification, and decoding (#4076)
+59b955a7d260e566b5b5ffef2a251279de59a5a6
+
+# Strip comments from approvals and client authority (#4076)
+2f7e876b2d4c8fa478fae495d979d0c7dc1b7fa9
+
+# Strip comments from tokens, credentials, and backups (#4076)
+3152cc711418f915495308be7fa582399d329722
