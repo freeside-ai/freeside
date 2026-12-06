@@ -15,15 +15,6 @@ INSERT INTO external_finding_dispositions
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (finding_id, round) DO NOTHING`
 
-// validateExternalFindingDispositionBinding re-runs every authoritative join
-// instead of trusting the record's copied keys or anything stored with the
-// finding: the round is the first round of an external_review cycle of the
-// run, reviewed on that cycle's base and head; the cycle admits the finding
-// (an external finding of the run on the cycle's head, whose reviewer the
-// profile the authority names lists); and the outcome carries its authority. For
-// fixed that is a later review record of the run on the same base and another
-// head. For declined or deferred it is an adjudication of the same round
-// whose entry for the finding authorizes that outcome.
 func (tx *ReadTx) validateExternalFindingDispositionBinding(
 	ctx context.Context, disposition domain.ExternalFindingDisposition,
 ) error {
@@ -70,11 +61,6 @@ func (tx *ReadTx) validateExternalFindingDispositionBinding(
 	return adjudication.AuthorizesFinalDisposition(disposition.FindingID, disposition.Disposition)
 }
 
-// PutExternalFindingDisposition persists the immutable outcome for one
-// admitted external finding (plan §5.19, §7). It is the only write door for
-// that record, and the only disposition an external finding can have:
-// PutFindingDisposition refuses one, because no review record lists it.
-// Replays converge only when the canonical bytes agree.
 func (tx *WriteTx) PutExternalFindingDisposition(
 	ctx context.Context, disposition domain.ExternalFindingDisposition,
 ) error {
@@ -86,9 +72,6 @@ func (tx *WriteTx) PutExternalFindingDisposition(
 		return fmt.Errorf("put external finding disposition %q round %d binding: %w",
 			disposition.FindingID, disposition.Round, err)
 	}
-	// A replay must validate the already-persisted row before putImmutable's
-	// byte comparison. Otherwise corruption limited to a copied lookup column
-	// could be hidden by an unchanged canonical body.
 	if _, err := tx.GetExternalFindingDisposition(ctx, disposition.FindingID, disposition.Round); err != nil &&
 		!errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("put external finding disposition %q round %d existing row: %w",
@@ -114,8 +97,6 @@ func (tx *WriteTx) PutExternalFindingDisposition(
 	return nil
 }
 
-// GetExternalFindingDisposition reconstructs one disposition and re-runs its
-// whole binding. Copied columns and decoded body must agree.
 func (tx *ReadTx) GetExternalFindingDisposition(
 	ctx context.Context, findingID domain.FindingID, round int,
 ) (domain.ExternalFindingDisposition, error) {
@@ -133,9 +114,6 @@ func (tx *ReadTx) GetExternalFindingDisposition(
 		"get external finding disposition %q round %d: %w", findingID, round, ErrNotFound)
 }
 
-// ListExternalFindingDispositions returns one run's external finding
-// dispositions in round then finding-id order. An inconsistent row fails the
-// whole list.
 func (tx *ReadTx) ListExternalFindingDispositions(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ExternalFindingDisposition, error) {
@@ -152,10 +130,6 @@ func (tx *ReadTx) ListExternalFindingDispositions(
 	return out, nil
 }
 
-// loadExternalFindingDispositions reconstructs the complete table before any
-// lookup or run filter is applied. A copied key is untrusted too: selecting
-// by it first would let corruption move an immutable record out of every
-// keyed read.
 func (tx *ReadTx) loadExternalFindingDispositions(
 	ctx context.Context,
 ) ([]domain.ExternalFindingDisposition, error) {

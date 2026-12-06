@@ -443,3 +443,18 @@ func TestPresentedArtifactDigestsEqualsTheItemBindingSet(t *testing.T) {
 		t.Fatalf("presented set %v, binding set %v", got, item.ArtifactDigests)
 	}
 }
+
+func TestDecisionSurfaceTransitionTreatsALegacyNullSetAsEmpty(t *testing.T) {
+	current := mustSurface(t, surfaceItem(t))
+	current.PresentedArtifactDigests, current.RequestedDecision = []domain.Digest{}, []domain.Action{}
+	digest, err := current.ComputeDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.Digest = digest
+	legacy := current
+	legacy.PresentedArtifactDigests, legacy.RequestedDecision = nil, nil
+	if err := domain.ValidateDecisionSurfaceTransition(legacy, current); err != nil {
+		t.Fatalf("legacy null sets against empty ones = %v, want accepted", err)
+	}
+}

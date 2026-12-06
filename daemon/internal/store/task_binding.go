@@ -34,10 +34,6 @@ func (tx *ReadTx) gateRunTask(ctx context.Context, run domain.Run) error {
 	return nil
 }
 
-// campaignTask checks the task coordinates of the existing specification and
-// retry parent without re-entering approval reconstruction, which reads items
-// that in turn authenticate their subject's task. The full production policy
-// gate still runs separately for PutRun and GetRun.
 func (tx *ReadTx) campaignTask(ctx context.Context, run domain.Run) (domain.TaskID, domain.Digest, error) {
 	if run.CampaignID == "" {
 		return "", "", nil
@@ -73,11 +69,6 @@ func (tx *ReadTx) campaignTask(ctx context.Context, run domain.Run) (domain.Task
 		}
 		expected = taskID
 	}
-	// A revision campaign's runs share the task of the blocked run they revise
-	// but not its campaign (#1083 D2), so the same-campaign check above cannot
-	// derive the task from it. Derive it from the revised run directly instead,
-	// binding both the new specification and implementation runs to the task the
-	// blocked run carried.
 	if attempt.RevisesRunID != nil {
 		var projectID domain.ProjectID
 		var taskID domain.TaskID
@@ -123,8 +114,6 @@ func (tx *ReadTx) subjectTask(ctx context.Context, projectID domain.ProjectID, s
 	if runID == "" {
 		return nil, nil
 	}
-	// This join checks task identity without re-entering production approval
-	// reconstruction: that path itself reads run-scoped attention items.
 	var body []byte
 	var storedProject domain.ProjectID
 	var storedTask domain.TaskID

@@ -298,3 +298,13 @@ func TestEffectiveRegistrySetAddsAdoptedHosts(t *testing.T) {
 		t.Fatalf("invalid adopted host = %v, want ErrRegistrySetInvalid", err)
 	}
 }
+
+func TestDeclaredRegistrySetRefusesAPolicyThatDeclaresNone(t *testing.T) {
+	if _, err := domain.DeclaredRegistrySet(egressPolicy(t, nil)); !errors.Is(err, domain.ErrRegistrySetInvalid) {
+		t.Fatalf("undeclared = %v, want ErrRegistrySetInvalid", err)
+	}
+	set, err := domain.DeclaredRegistrySet(egressPolicy(t, map[string]string{domain.RegistrySetPolicyKey: initialRegistryPolicyValue}))
+	if err != nil || strings.Join(set.Hosts, ",") != strings.Join(initialRegistryHosts, ",") {
+		t.Fatalf("declared = %#v, %v; want the declared hosts", set, err)
+	}
+}

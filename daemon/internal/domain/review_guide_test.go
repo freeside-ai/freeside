@@ -486,3 +486,13 @@ func TestAttentionItemRejectsReviewGuideNoticeOutsideReadyItem(t *testing.T) {
 		t.Fatal("no non-ready type accepted the base input; the test checked nothing")
 	}
 }
+
+func TestReviewExcerptAcceptsEmptyTextForARangeOfEmptyLines(t *testing.T) {
+	guide := reviewGuideFixture("head")
+	empty := ""
+	guide.Stops[0].Excerpts[0].Text = &empty
+	guide.Stops[0].Excerpts[0].UnresolvedReason = nil
+	if err := guide.Validate(); err != nil {
+		t.Fatalf("excerpt with empty text = %v, want it accepted", err)
+	}
+}

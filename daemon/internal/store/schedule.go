@@ -10,13 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Durable scheduler persistence (plan §5.16, issue #442), split by
-// visibility. The schedules aggregate is synchronized state: Put lives on
-// WriteTx and every update rides a revision bump. The timer clock and the
-// occurrence ledger are daemon-internal bookkeeping on InternalTx (the 0014
-// rule), so a recurring fire does not invalidate client caches; migration
-// 0025 records the split's rationale.
-
 const putScheduleSQL = `
 INSERT INTO schedules
     (id, project_id, kind, status, generation, run_id, policy_digest,
@@ -34,9 +27,6 @@ ON CONFLICT (id) DO UPDATE SET
     as_of_revision = excluded.as_of_revision,
     body           = excluded.body`
 
-// PutSchedule upserts one schedule aggregate, enforcing the domain's
-// transition rules against the stored row (identity fixed, terminal
-// generations frozen, re-arms advancing the generation by exactly one).
 func (tx *WriteTx) PutSchedule(ctx context.Context, schedule domain.Schedule) error {
 	body, err := encode(schedule)
 	if err != nil {
@@ -74,9 +64,6 @@ func (tx *WriteTx) PutSchedule(ctx context.Context, schedule domain.Schedule) er
 	return nil
 }
 
-// scanScheduleSnapshot reconstructs one schedules row (see the scanner doc
-// for the shared gate sequence). Errors are returned unwrapped; callers add
-// the entity/key context.
 func (tx *ReadTx) scanScheduleSnapshot(sc scanner) (domain.Schedule, Snapshot, error) {
 	var (
 		id         string
@@ -119,13 +106,11 @@ SELECT id, project_id, kind, status, generation, run_id, policy_digest,
        fire_at, entity_version, as_of_revision, body
 FROM schedules WHERE id = ?`
 
-// GetSchedule returns one schedule aggregate.
 func (tx *ReadTx) GetSchedule(ctx context.Context, id domain.ScheduleID) (domain.Schedule, error) {
 	schedule, _, err := tx.GetScheduleSnapshot(ctx, id)
 	return schedule, err
 }
 
-// GetScheduleSnapshot additionally returns the store-stamped sync metadata.
 func (tx *ReadTx) GetScheduleSnapshot(ctx context.Context, id domain.ScheduleID) (domain.Schedule, Snapshot, error) {
 	schedule, snap, err := tx.scanScheduleSnapshot(tx.tx.QueryRowContext(ctx, getScheduleSQL, id))
 	if err != nil {
@@ -139,8 +124,6 @@ SELECT id, project_id, kind, status, generation, run_id, policy_digest,
        fire_at, entity_version, as_of_revision, body
 FROM schedules ORDER BY id`
 
-// ListSchedules enumerates every persisted schedule (List semantics in
-// list.go).
 func (tx *ReadTx) ListSchedules(ctx context.Context) ([]Snapshotted[domain.Schedule], error) {
 	schedules, err := listSnapshotted(ctx, tx, listSchedulesSQL, (*ReadTx).scanScheduleSnapshot)
 	if err != nil {
@@ -149,9 +132,6 @@ func (tx *ReadTx) ListSchedules(ctx context.Context) ([]Snapshotted[domain.Sched
 	return schedules, nil
 }
 
-// DueSchedule pairs an armed schedule with the nominal instant that made it
-// due: the one-shot deadline itself, or the recurring timer's next nominal
-// fire.
 type DueSchedule struct {
 	Schedule      domain.Schedule
 	NominalFireAt time.Time
@@ -169,11 +149,6 @@ SELECT s.id, s.project_id, s.kind, s.status, s.generation,
 FROM schedules s JOIN schedule_timers t ON t.schedule_id = s.id
 WHERE s.status = 'armed' AND t.next_nominal_fire_at <= ? ORDER BY s.id`
 
-// ListDueSchedules returns every armed schedule whose nominal fire instant
-// is at or before now: one-shot deadlines by their extracted fire_at,
-// recurring schedules by their timer row. A timer row whose generation does
-// not match the aggregate is skipped: it is a stale clock a re-arm is about
-// to replace, not a due fire.
 func (tx *ReadTx) ListDueSchedules(ctx context.Context, now time.Time) ([]DueSchedule, error) {
 	due, err := queryAll(ctx, tx.tx, func(s scanner) (DueSchedule, error) {
 		schedule, _, err := tx.scanScheduleSnapshot(s)
@@ -219,17 +194,12 @@ func (tx *ReadTx) ListDueSchedules(ctx context.Context, now time.Time) ([]DueSch
 	return due, nil
 }
 
-// joinedRow forwards Scan to the joined rows, appending the join's trailing
-// destinations, so the shared reconstruction sequence owns the schedule
-// columns' order and types for the joined read too. A future column-type
-// change surfaces as a sql.Rows.Scan error, never a panic.
 type joinedRow struct {
 	rows  scanner
 	extra []any
 }
 
 func (r joinedRow) Scan(dest ...any) error {
-	// append onto dest is safe: it is the callee's own variadic slice.
 	return r.rows.Scan(append(dest, r.extra...)...)
 }
 
@@ -240,8 +210,6 @@ ON CONFLICT (schedule_id) DO UPDATE SET
     generation           = excluded.generation,
     next_nominal_fire_at = excluded.next_nominal_fire_at`
 
-// SetScheduleTimer records a recurring schedule's next nominal fire
-// instant, replacing any previous clock (including an older generation's).
 func (tx *InternalTx) SetScheduleTimer(
 	ctx context.Context, id domain.ScheduleID, generation int64, next time.Time,
 ) error {
@@ -258,8 +226,6 @@ func (tx *InternalTx) SetScheduleTimer(
 	return nil
 }
 
-// DeleteScheduleTimer removes a schedule's clock; deleting a missing row is
-// not an error (a terminated one-shot never had one).
 func (tx *InternalTx) DeleteScheduleTimer(ctx context.Context, id domain.ScheduleID) error {
 	if id == "" {
 		return errors.New("delete schedule timer: empty schedule id")
@@ -271,7 +237,6 @@ func (tx *InternalTx) DeleteScheduleTimer(ctx context.Context, id domain.Schedul
 	return nil
 }
 
-// GetScheduleTimer reads a schedule's clock; ok reports whether one exists.
 func (tx *ReadTx) GetScheduleTimer(
 	ctx context.Context, id domain.ScheduleID,
 ) (generation int64, next time.Time, ok bool, err error) {
@@ -297,10 +262,6 @@ INSERT INTO schedule_occurrences
 VALUES (?, ?, ?, 'pending', ?, ?, ?)
 ON CONFLICT (schedule_id, generation, nominal_fire_at) DO NOTHING`
 
-// CreatePendingScheduleOccurrence commits one pending occurrence under its
-// identity (§5.16). A duplicate identity inserts nothing and reports
-// created false: a crash-retried fire converges on the original pending
-// row, which stays the durably redeliverable carrier.
 func (tx *InternalTx) CreatePendingScheduleOccurrence(
 	ctx context.Context, occ domain.ScheduleOccurrence,
 ) (bool, error) {
@@ -329,8 +290,6 @@ func (tx *InternalTx) CreatePendingScheduleOccurrence(
 	return inserted > 0, nil
 }
 
-// scanOccurrence reconstructs one occurrence row and re-validates it: the
-// deserialization backstop for rows that bypassed the domain constructor.
 func scanOccurrence(sc scanner) (domain.ScheduleOccurrence, error) {
 	var (
 		scheduleID  string
@@ -392,9 +351,6 @@ const listPendingOccurrencesSQL = `
 SELECT ` + occurrenceColumns + `
 FROM schedule_occurrences WHERE status = 'pending' ORDER BY id`
 
-// ListPendingScheduleOccurrences returns every pending occurrence in
-// creation order: the redelivery scan after a restart or a failed
-// consumption (§5.16).
 func (tx *ReadTx) ListPendingScheduleOccurrences(ctx context.Context) ([]domain.ScheduleOccurrence, error) {
 	out, err := queryAll(ctx, tx.tx, scanOccurrence, listPendingOccurrencesSQL)
 	if err != nil {
@@ -407,7 +363,6 @@ const getOccurrenceSQL = `
 SELECT ` + occurrenceColumns + `
 FROM schedule_occurrences WHERE schedule_id = ? AND generation = ? AND nominal_fire_at = ?`
 
-// GetScheduleOccurrence returns one occurrence by its identity.
 func (tx *ReadTx) GetScheduleOccurrence(
 	ctx context.Context, id domain.ScheduleID, generation int64, nominalFireAt time.Time,
 ) (domain.ScheduleOccurrence, error) {
@@ -423,12 +378,6 @@ const consumeOccurrenceSQL = `
 UPDATE schedule_occurrences SET status = 'consumed', consumed_at = ?, outcome = ?
 WHERE schedule_id = ? AND generation = ? AND nominal_fire_at = ? AND status = 'pending'`
 
-// ConsumeScheduleOccurrence flips one pending occurrence to consumed with
-// its outcome, guarded on pending status so it cannot land twice. It
-// reports whether this call consumed the row; the caller commits it in the
-// same transaction as the handler's durable outcome, which is what makes
-// consumption-and-outcome atomic (§5.16) — a rolled-back transaction
-// leaves the row pending for redelivery.
 func (tx *InternalTx) ConsumeScheduleOccurrence(
 	ctx context.Context,
 	id domain.ScheduleID, generation int64, nominalFireAt time.Time,
@@ -444,9 +393,6 @@ func (tx *InternalTx) ConsumeScheduleOccurrence(
 		CreatedAt:  consumedUTC,
 		ConsumedAt: &consumedUTC, Outcome: &outcome,
 	}
-	// Validate the write-shape (outcome membership, UTC, identity) before
-	// touching the row; CreatedAt above only satisfies the shape check and
-	// is not written.
 	if err := occ.Validate(); err != nil {
 		return false, fmt.Errorf("consume schedule occurrence %q: %w", id, err)
 	}

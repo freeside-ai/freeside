@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// PublicationContinuationIntent reauthenticates the accepted decision and its
-// immutable source records on every read, including after dispatch.
 func (tx *ReadTx) PublicationContinuationIntent(ctx context.Context, runID domain.RunID, commandID string) (domain.PublicationContinuationIntent, QueueEntry, error) {
 	key := (domain.PublicationContinuationIntent{Successor: domain.PublicationSuccessor{RunID: runID, CommandID: commandID}}).Key()
 	entry, err := tx.GetOutbox(ctx, key)

@@ -221,3 +221,16 @@ func TestValidateTaskAttachments(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateTaskAttachmentsLeavesCaseAndNormalizationCollisionsToDelivery(t *testing.T) {
+	t.Parallel()
+	list := []domain.TaskAttachment{
+		attachment("Notes.txt", domain.TaskAttachmentMediaOctetStream, 1),
+		attachment("notes.txt", domain.TaskAttachmentMediaOctetStream, 1),
+		attachment("café.txt", domain.TaskAttachmentMediaOctetStream, 1),
+		attachment("café.txt", domain.TaskAttachmentMediaOctetStream, 1),
+	}
+	if err := domain.ValidateTaskAttachments(list); err != nil {
+		t.Fatalf("names differing only in case or normalization: %v", err)
+	}
+}

@@ -7,16 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Migration 0118 adds client_command_receipts: one row per accepted operator
-// command, keyed by command_id, holding the receipt arm's JSON under its kind
-// and the revision of the transaction that accepted it.
-
-// RecordCommandReceipt records an accepted operator command's receipt in the
-// transaction that applies its effect, and returns the receipt's sync
-// metadata. It is client-visible, so it runs only inside Write. A command_id
-// is unique across kinds: one already recorded as a decision, a submission, a
-// Stop, or another receipt is ErrImmutableConflict. The caller replays a
-// recorded receipt through GetCommandReceipt before applying anything.
 func (tx *WriteTx) RecordCommandReceipt(ctx context.Context, receipt domain.CommandReceipt) (Snapshot, error) {
 	if err := receipt.Validate(); err != nil {
 		return Snapshot{}, fmt.Errorf("record command receipt: %w", err)
@@ -36,11 +26,6 @@ func (tx *WriteTx) RecordCommandReceipt(ctx context.Context, receipt domain.Comm
 	return Snapshot{EntityVersion: 1, AsOfRevision: tx.asOfRevision}, nil
 }
 
-// RequireCommandIDFree refuses a command_id any command kind already recorded
-// (a decision, a submission, a Stop, a receipt, or an operator message) with
-// ErrImmutableConflict.
-// An operator command runs it before applying its effect, so a reused id is
-// refused before anything else can answer for it.
 func (tx *WriteTx) RequireCommandIDFree(ctx context.Context, commandID string) error {
 	if err := tx.rejectRecordedCommandID(ctx, commandID); err != nil {
 		return err
@@ -58,8 +43,6 @@ func (tx *WriteTx) RequireCommandIDFree(ctx context.Context, commandID string) e
 	return tx.rejectStopCommandID(ctx, commandID)
 }
 
-// GetCommandReceipt reads a recorded receipt, re-validating it and holding its
-// key, kind, and revision to the row: ErrNotFound when none is recorded.
 func (tx *ReadTx) GetCommandReceipt(ctx context.Context, commandID string) (domain.CommandReceipt, Snapshot, error) {
 	var (
 		kind domain.CommandKind
@@ -82,8 +65,6 @@ func (tx *ReadTx) GetCommandReceipt(ctx context.Context, commandID string) (doma
 	if err != nil {
 		return domain.CommandReceipt{}, Snapshot{}, err
 	}
-	// The accepting revision is one the store has reached; a row ahead of the
-	// server revision did not come from this store's history.
 	if snap.AsOfRevision > state.Revision {
 		return domain.CommandReceipt{}, Snapshot{}, fmt.Errorf("command receipt %q revision %d ahead of %d: %w",
 			commandID, snap.AsOfRevision, state.Revision, errRowInconsistent)
@@ -91,11 +72,6 @@ func (tx *ReadTx) GetCommandReceipt(ctx context.Context, commandID string) (doma
 	return receipt, snap, nil
 }
 
-// rejectRecordedCommandID refuses a command_id that already holds a receipt
-// or an operator message, so the decision, submission, and Stop writers keep
-// command_id unique across every kind. Before migration 0118 (receipts) or
-// 0151 (operator messages) a table does not exist and nothing can collide
-// with it.
 func (tx *WriteTx) rejectRecordedCommandID(ctx context.Context, commandID string) error {
 	if exists, err := tx.tableExists(ctx, "client_command_receipts"); err != nil {
 		return err

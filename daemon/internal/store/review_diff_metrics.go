@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// reviewRoundDiffMetricsRecord is the stored body of one review round's diff
-// metrics. The round keys live in the body so reconstruction can cross-check
-// the copied lookup columns instead of trusting them.
 type reviewRoundDiffMetricsRecord struct {
 	RunID   domain.RunID                  `json:"run_id"`
 	Round   int                           `json:"round"`
@@ -33,11 +30,6 @@ INSERT INTO review_round_diff_metrics (run_id, round, body_digest, body)
 VALUES (?, ?, ?, ?)
 ON CONFLICT (run_id, round) DO NOTHING`
 
-// checkReviewRoundDiffMetrics is the single definition of what a round's
-// metrics must name (plan §7 Review Drift). The cumulative pair runs from the
-// round's bound base to its candidate head. The round pair starts at the
-// previous recorded round's candidate head, or at the bound base when the run
-// has no earlier round. previous is nil for that first round.
 func checkReviewRoundDiffMetrics(
 	metrics domain.ReviewRoundDiffMetrics, record domain.ReviewRecord, previous *domain.ReviewRecord,
 ) error {
@@ -53,10 +45,6 @@ func checkReviewRoundDiffMetrics(
 	return nil
 }
 
-// validateReviewRoundDiffMetricsBinding re-reads the review records the
-// metrics describe instead of trusting the commits the row names: the round
-// must exist, and both pairs must name that round's and its predecessor's
-// recorded commits.
 func (tx *ReadTx) validateReviewRoundDiffMetricsBinding(
 	ctx context.Context, record reviewRoundDiffMetricsRecord,
 ) error {
@@ -83,17 +71,6 @@ func (tx *ReadTx) validateReviewRoundDiffMetricsBinding(
 	return checkReviewRoundDiffMetrics(record.Metrics, review, previous)
 }
 
-// PutReviewRoundDiffMetrics records one review round's diff metrics. A
-// byte-identical replay converges; different metrics for the same round are an
-// immutable conflict.
-//
-// Rows are written when the round is recorded and never backfilled. An item's
-// stored yield history must equal the history re-derived from these rows, so
-// metrics that appear after an item snapshotted the round would stop that item
-// from loading. A round that already has a successor, recorded or failed, is
-// therefore refused here. The caller owns the remaining ordering: write the
-// row in the transaction that records the round, before any item reads its
-// history.
 func (tx *WriteTx) PutReviewRoundDiffMetrics(
 	ctx context.Context, runID domain.RunID, round int, metrics domain.ReviewRoundDiffMetrics,
 ) error {
@@ -105,12 +82,8 @@ func (tx *WriteTx) PutReviewRoundDiffMetrics(
 	if err := tx.validateReviewRoundDiffMetricsBinding(ctx, record); err != nil {
 		return fmt.Errorf("put review round diff metrics %q round %d binding: %w", runID, round, err)
 	}
-	// Reconstruct an existing row before the replay comparison, so corruption
-	// in a copied lookup column cannot hide behind an unchanged body.
 	if _, err := tx.GetReviewRoundDiffMetrics(ctx, runID, round); errors.Is(err, ErrNotFound) {
 		var successors int
-		// Failed rounds share the run's round numbers, so a later failure
-		// proves the run moved past this round as a later record does.
 		if err := tx.tx.QueryRowContext(ctx, `SELECT
 			(SELECT COUNT(*) FROM review_records WHERE run_id = ? AND round > ?) +
 			(SELECT COUNT(*) FROM review_failures WHERE run_id = ? AND round > ?)`,
@@ -146,10 +119,6 @@ func scanReviewRoundDiffMetricsRow(sc scanner) (reviewRoundDiffMetricsRow, error
 	return row, err
 }
 
-// reconstructReviewRoundDiffMetrics is the one rebuild path for every read. It
-// re-runs the body integrity digest, the validation backstop, the agreement of
-// the copied keys with the decoded body, and the binding to the review
-// records. No copied column and no stored commit name is trusted.
 func (tx *ReadTx) reconstructReviewRoundDiffMetrics(
 	ctx context.Context, row reviewRoundDiffMetricsRow,
 ) (reviewRoundDiffMetricsRecord, error) {
@@ -169,8 +138,6 @@ func (tx *ReadTx) reconstructReviewRoundDiffMetrics(
 	return record, nil
 }
 
-// GetReviewRoundDiffMetrics reconstructs one round's metrics. ErrNotFound
-// means nothing was recorded for the round.
 func (tx *ReadTx) GetReviewRoundDiffMetrics(
 	ctx context.Context, runID domain.RunID, round int,
 ) (domain.ReviewRoundDiffMetrics, error) {
@@ -189,11 +156,6 @@ func (tx *ReadTx) GetReviewRoundDiffMetrics(
 	return record.Metrics, nil
 }
 
-// ListReviewRoundDiffMetrics returns one run's recorded metrics keyed by
-// round. It enumerates the whole table and reconstructs every row before the
-// run filter, so a corrupted copied run key cannot move a row out of all keyed
-// reads and make a recorded round look like a gap (the review-record list
-// pattern).
 func (tx *ReadTx) ListReviewRoundDiffMetrics(
 	ctx context.Context, runID domain.RunID,
 ) (map[int]domain.ReviewRoundDiffMetrics, error) {

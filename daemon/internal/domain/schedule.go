@@ -5,51 +5,18 @@ import (
 	"time"
 )
 
-// The durable scheduler's vocabulary (plan §5.16, issue #442): every durable
-// deferred check — PR watches, deadlines, subject-bound polls — is a
-// Schedule of a closed kind, fired as occurrences whose identity is
-// (schedule_id, generation, nominal_fire_at). The domain owns the closed
-// unions, the aggregate's validation, and the trusted event constructor; the
-// scheduler component owns fire-time validation and transactional
-// consumption, and the store persists the aggregate (synced) beside its
-// internal timer and occurrence bookkeeping. Firing never extends or
-// preserves authority: an event carries identity and expectations only,
-// never credentials, tokens, or an authority grant.
-
-// ScheduleKind names one member of the closed union of durable schedule
-// kinds. 1B implements only the kinds with 1B consumers; adding a member is
-// a kind:contract change. The zero value "" is invalid by design.
 type ScheduleKind string
 
 const (
-	// SchedulePRChecksDeadline: one-shot deadline armed at publication; fires
-	// when the ready_for_final_review item is still open at the deadline.
-	SchedulePRChecksDeadline ScheduleKind = "pr_checks_deadline"
-	// ScheduleReviewWaitThreshold: one-shot deadline armed at publication;
-	// fires when no concluding decision arrived within the review-wait
-	// threshold.
+	SchedulePRChecksDeadline    ScheduleKind = "pr_checks_deadline"
 	ScheduleReviewWaitThreshold ScheduleKind = "review_wait_threshold"
-	// ScheduleInstallationPoll: recurring poll bound to a pending
-	// installation-or-expansion intent (§5.5, §10), expiring with the
-	// envelope. Its handler observes readiness only; promotion stays an
-	// operator-driven onboarding act.
-	ScheduleInstallationPoll ScheduleKind = "installation_poll"
-	// ScheduleDoctor: the permanent trusted-config doctor job (§10). Not
-	// proposable, no expiry.
-	ScheduleDoctor ScheduleKind = "doctor"
-	// ScheduleJanitor: the permanent trusted-config installation-janitor job
-	// (§5.5, §10). Not proposable, no expiry.
-	ScheduleJanitor ScheduleKind = "janitor"
-	// ScheduleImageUpkeep: the permanent trusted-config project-image upkeep
-	// job (§5.7 Project-image upkeep, §5.16). Not proposable, no expiry.
-	ScheduleImageUpkeep ScheduleKind = "image_upkeep"
-	// ScheduleAgentBaseBump: the permanent trusted-config job that opens the
-	// task moving the agent base's pinned vendor CLI to its newest release
-	// (§5.7 Agent-base upkeep). Not proposable, no expiry.
-	ScheduleAgentBaseBump ScheduleKind = "agent_base_bump"
+	ScheduleInstallationPoll    ScheduleKind = "installation_poll"
+	ScheduleDoctor              ScheduleKind = "doctor"
+	ScheduleJanitor             ScheduleKind = "janitor"
+	ScheduleImageUpkeep         ScheduleKind = "image_upkeep"
+	ScheduleAgentBaseBump       ScheduleKind = "agent_base_bump"
 )
 
-// AllScheduleKinds is the single registration point for schedule kinds.
 var AllScheduleKinds = []ScheduleKind{
 	SchedulePRChecksDeadline,
 	ScheduleReviewWaitThreshold,
@@ -71,10 +38,6 @@ func (k ScheduleKind) valid() bool {
 	}
 }
 
-// TrustedConfigJob reports whether the kind is a permanent trusted-config
-// job (doctor, janitor, image upkeep): armed from daemon configuration, never proposable,
-// no expiry, running in every operating mode (§5.16). Dispatch without
-// default so the exhaustive linter forces a new kind to classify itself.
 func (k ScheduleKind) TrustedConfigJob() bool {
 	switch k {
 	case ScheduleDoctor, ScheduleJanitor, ScheduleImageUpkeep, ScheduleAgentBaseBump:
@@ -83,12 +46,9 @@ func (k ScheduleKind) TrustedConfigJob() bool {
 		ScheduleInstallationPoll:
 		return false
 	}
-	return false // invalid zero value
+	return false
 }
 
-// OneShot reports whether the kind is a one-shot deadline (fires at most
-// once per generation and then terminates fired-and-handled or explicitly
-// resolved) as opposed to a recurring watch, poll, or job.
 func (k ScheduleKind) OneShot() bool {
 	switch k {
 	case SchedulePRChecksDeadline, ScheduleReviewWaitThreshold:
@@ -97,19 +57,9 @@ func (k ScheduleKind) OneShot() bool {
 		ScheduleDoctor, ScheduleJanitor, ScheduleImageUpkeep, ScheduleAgentBaseBump:
 		return false
 	}
-	return false // invalid zero value
+	return false
 }
 
-// EligibleIn reports the kind's operating-mode eligibility (§5.16, §5.7):
-// permanent trusted-config jobs run in every operating mode, so the doctor
-// and janitor keep their §10 obligations in attended_dev; workload kinds
-// require the operating mode their consumer demands. Every 1B workload
-// consumer admits both modes today — the watches are read-only observation
-// over durable subjects that exist in either mode, and onboarding is
-// operator-attended by nature — so the dispatch, not the values, is the
-// contract; a consumer that narrows a kind's modes changes this switch and
-// the golden eligibility matrix together. An invalid mode is eligible for
-// nothing.
 func (k ScheduleKind) EligibleIn(mode OperatingMode) bool {
 	if !mode.valid() {
 		return false
@@ -121,11 +71,9 @@ func (k ScheduleKind) EligibleIn(mode OperatingMode) bool {
 		ScheduleInstallationPoll:
 		return true
 	}
-	return false // invalid zero value
+	return false
 }
 
-// subjectType is the subject class the kind binds to. Dispatch without
-// default so a new kind must declare its subject contract.
 func (k ScheduleKind) subjectType() ScheduleSubjectType {
 	switch k {
 	case SchedulePRChecksDeadline, ScheduleReviewWaitThreshold:
@@ -135,27 +83,18 @@ func (k ScheduleKind) subjectType() ScheduleSubjectType {
 	case ScheduleDoctor, ScheduleJanitor, ScheduleImageUpkeep, ScheduleAgentBaseBump:
 		return ScheduleSubjectTrustedConfig
 	}
-	return "" // invalid zero value
+	return ""
 }
 
-// ScheduleStatus is a schedule's lifecycle state. The zero value "" is
-// invalid by design.
 type ScheduleStatus string
 
 const (
-	// ScheduleArmed: live; the scheduler fires it when due.
-	ScheduleArmed ScheduleStatus = "armed"
-	// ScheduleFired: a one-shot deadline terminated fired-and-handled.
-	ScheduleFired ScheduleStatus = "fired"
-	// ScheduleResolved: explicitly resolved before or instead of firing —
-	// the awaited condition was satisfied, or the subject concluded.
+	ScheduleArmed    ScheduleStatus = "armed"
+	ScheduleFired    ScheduleStatus = "fired"
 	ScheduleResolved ScheduleStatus = "resolved"
-	// ScheduleExpired: the schedule's validity window ended.
-	ScheduleExpired ScheduleStatus = "expired"
+	ScheduleExpired  ScheduleStatus = "expired"
 )
 
-// AllScheduleStatuses is the single registration point for schedule
-// statuses.
 var AllScheduleStatuses = []ScheduleStatus{
 	ScheduleArmed, ScheduleFired, ScheduleResolved, ScheduleExpired,
 }
@@ -169,8 +108,6 @@ func (s ScheduleStatus) valid() bool {
 	}
 }
 
-// Terminal reports whether the status ends the schedule's current
-// generation; only a re-arm (a new generation) leaves it.
 func (s ScheduleStatus) Terminal() bool {
 	switch s {
 	case ScheduleFired, ScheduleResolved, ScheduleExpired:
@@ -178,32 +115,18 @@ func (s ScheduleStatus) Terminal() bool {
 	case ScheduleArmed:
 		return false
 	}
-	return false // invalid zero value
+	return false
 }
 
-// ScheduleResolutionReason is the closed vocabulary of terminal causes. It
-// is deliberately a code, never free text. The zero value "" is invalid by
-// design.
 type ScheduleResolutionReason string
 
 const (
-	// ResolutionDeadlineElapsed: a one-shot deadline fired with its awaited
-	// transition still outstanding, and the handler recorded that outcome.
-	ResolutionDeadlineElapsed ScheduleResolutionReason = "deadline_elapsed"
-	// ResolutionConditionSatisfied: the awaited condition arrived (an
-	// installation grant observed ready, or a ready item's required check
-	// concluded) before expiry.
+	ResolutionDeadlineElapsed    ScheduleResolutionReason = "deadline_elapsed"
 	ResolutionConditionSatisfied ScheduleResolutionReason = "condition_satisfied"
-	// ResolutionSubjectConcluded: the subject the schedule watched is no
-	// longer live (the item was decided, dismissed, or superseded); the
-	// recorded proof that the condition no longer applies.
-	ResolutionSubjectConcluded ScheduleResolutionReason = "subject_concluded"
-	// ResolutionIntentExpired: the bounded intent's validity window ended.
-	ResolutionIntentExpired ScheduleResolutionReason = "intent_expired"
+	ResolutionSubjectConcluded   ScheduleResolutionReason = "subject_concluded"
+	ResolutionIntentExpired      ScheduleResolutionReason = "intent_expired"
 )
 
-// AllScheduleResolutionReasons is the single registration point for
-// resolution reasons.
 var AllScheduleResolutionReasons = []ScheduleResolutionReason{
 	ResolutionDeadlineElapsed,
 	ResolutionConditionSatisfied,
@@ -221,10 +144,6 @@ func (r ScheduleResolutionReason) valid() bool {
 	}
 }
 
-// allowedFor reports whether the reason can conclude a schedule with the
-// given terminal status: fired carries exactly deadline_elapsed, resolved
-// carries a satisfaction or subject-conclusion proof, expired carries
-// exactly intent_expired.
 func (r ScheduleResolutionReason) allowedFor(status ScheduleStatus) bool {
 	switch status {
 	case ScheduleFired:
@@ -236,31 +155,22 @@ func (r ScheduleResolutionReason) allowedFor(status ScheduleStatus) bool {
 	case ScheduleArmed:
 		return false
 	}
-	return false // invalid zero value
+	return false
 }
 
-// ScheduleResolution records how and when a schedule's generation
-// terminated; present exactly on terminal schedules.
 type ScheduleResolution struct {
-	Reason ScheduleResolutionReason `json:"reason"`
-	// RecordedAt is the UTC instant the terminating transaction observed.
-	RecordedAt time.Time `json:"recorded_at"`
+	Reason     ScheduleResolutionReason `json:"reason"`
+	RecordedAt time.Time                `json:"recorded_at"`
 }
 
-// ScheduleSubjectType is the class of durable subject a schedule is bound
-// to. The zero value "" is invalid by design.
 type ScheduleSubjectType string
 
 const (
 	ScheduleSubjectAttentionItem      ScheduleSubjectType = "attention_item"
 	ScheduleSubjectInstallationIntent ScheduleSubjectType = "installation_intent"
-	// ScheduleSubjectTrustedConfig: the daemon's own trusted configuration;
-	// permanent jobs have no narrower subject whose existence could lapse.
-	ScheduleSubjectTrustedConfig ScheduleSubjectType = "trusted_config"
+	ScheduleSubjectTrustedConfig      ScheduleSubjectType = "trusted_config"
 )
 
-// AllScheduleSubjectTypes is the single registration point for schedule
-// subject types.
 var AllScheduleSubjectTypes = []ScheduleSubjectType{
 	ScheduleSubjectAttentionItem,
 	ScheduleSubjectInstallationIntent,
@@ -277,29 +187,15 @@ func (t ScheduleSubjectType) valid() bool {
 	}
 }
 
-// ScheduleSubject binds a schedule to its durable subject and carries the
-// expected subject version the consuming handler rechecks (§5.16). Fields
-// are type-scoped (Validate enforces presence and absence), so a subject
-// can never carry vocabulary its type does not declare.
 type ScheduleSubject struct {
-	Type ScheduleSubjectType `json:"type"`
-	// ItemID and ItemVersion bind an attention_item subject: the item and
-	// the version expected at the last validation. Nil renders explicit null
-	// for other subject types (pointer-for-optional).
-	ItemID      *ItemID `json:"item_id"`
-	ItemVersion *int    `json:"item_version"`
-	// RegistrationID, ActiveEpoch, and DurableIntentRevision bind an
-	// installation_intent subject to the exact pending envelope (§5.9
-	// activation state): a superseded epoch or revision is a stale binding.
-	RegistrationID        *int64 `json:"registration_id"`
-	ActiveEpoch           *int64 `json:"active_epoch"`
-	DurableIntentRevision *int64 `json:"durable_intent_revision"`
+	Type                  ScheduleSubjectType `json:"type"`
+	ItemID                *ItemID             `json:"item_id"`
+	ItemVersion           *int                `json:"item_version"`
+	RegistrationID        *int64              `json:"registration_id"`
+	ActiveEpoch           *int64              `json:"active_epoch"`
+	DurableIntentRevision *int64              `json:"durable_intent_revision"`
 }
 
-// Validate reports whether the subject is structurally sound, including the
-// type-scoped field contract. Type dispatch omits default so a new subject
-// type must declare its fields; the trailing return rejects the invalid
-// zero value.
 func (s ScheduleSubject) Validate() error {
 	requireDetail := func(name string, present, want bool) error {
 		if present == want {
@@ -357,48 +253,22 @@ func (s ScheduleSubject) Validate() error {
 	return fmt.Errorf("schedule subject type %q: %w", s.Type, ErrInvalidScheduleSubjectType)
 }
 
-// Schedule is one durable deferred check (§5.16): the synced aggregate
-// carrying the binding, cadence or deadline, expiry, and terminal
-// resolution. The rolling next-nominal-fire instant for recurring kinds and
-// the occurrence ledger are the store's internal bookkeeping, deliberately
-// not part of this shape: the client-visible fact is what is scheduled and
-// how it ended, not the tick clock.
 type Schedule struct {
-	ID        ScheduleID      `json:"id"`
-	ProjectID ProjectID       `json:"project_id"`
-	Kind      ScheduleKind    `json:"kind"`
-	Subject   ScheduleSubject `json:"subject"`
-	// RunID and PolicyDigest are the independent fire-time authority binding
-	// for attention-item workload kinds. They are fixed for the schedule's
-	// lifetime and absent for installation intent and trusted-config jobs.
-	RunID        *RunID  `json:"run_id"`
-	PolicyDigest *Digest `json:"policy_digest"`
-	// Generation increments on every re-arm; occurrence identity and event
-	// staleness checks bind to it.
-	Generation int64 `json:"generation"`
-	// CreatedAt is the UTC instant the current generation was armed.
-	CreatedAt time.Time `json:"created_at"`
-	// FireAt is the one-shot deadline's nominal fire instant, immutable
-	// within a generation; present exactly for one-shot kinds
-	// (pointer-for-optional).
-	FireAt *time.Time `json:"fire_at"`
-	// IntervalSeconds is the recurring cadence; present exactly for
-	// recurring kinds, positive.
-	IntervalSeconds *int64 `json:"interval_seconds"`
-	// ExpiresAt bounds the schedule's validity: required for
-	// installation_poll (the envelope's expiry), and forbidden for one-shot
-	// deadlines and permanent trusted-config jobs.
-	ExpiresAt *time.Time     `json:"expires_at"`
-	Status    ScheduleStatus `json:"status"`
-	// Resolution is present exactly when Status is terminal.
-	Resolution *ScheduleResolution `json:"resolution"`
+	ID              ScheduleID          `json:"id"`
+	ProjectID       ProjectID           `json:"project_id"`
+	Kind            ScheduleKind        `json:"kind"`
+	Subject         ScheduleSubject     `json:"subject"`
+	RunID           *RunID              `json:"run_id"`
+	PolicyDigest    *Digest             `json:"policy_digest"`
+	Generation      int64               `json:"generation"`
+	CreatedAt       time.Time           `json:"created_at"`
+	FireAt          *time.Time          `json:"fire_at"`
+	IntervalSeconds *int64              `json:"interval_seconds"`
+	ExpiresAt       *time.Time          `json:"expires_at"`
+	Status          ScheduleStatus      `json:"status"`
+	Resolution      *ScheduleResolution `json:"resolution"`
 }
 
-// ScheduleInput carries the caller-supplied fields of a new Schedule. It
-// deliberately omits Generation, Status, and Resolution: a schedule is
-// always created armed at generation one, so no input path can mint a
-// pre-terminated or generation-skipped row; re-arming and concluding go
-// through ReArmed and Concluded on an existing value.
 type ScheduleInput struct {
 	ID              ScheduleID
 	ProjectID       ProjectID
@@ -412,9 +282,6 @@ type ScheduleInput struct {
 	ExpiresAt       *time.Time
 }
 
-// NewSchedule builds a validated, armed, generation-one Schedule,
-// normalizing every instant to UTC and detaching the returned value from
-// caller-owned pointers.
 func NewSchedule(in ScheduleInput) (Schedule, error) {
 	s := Schedule{
 		ID:              in.ID,
@@ -436,10 +303,6 @@ func NewSchedule(in ScheduleInput) (Schedule, error) {
 	return s, nil
 }
 
-// Concluded returns a terminal copy of the schedule: the recorded end of
-// its current generation. One-shot deadlines always terminate through here
-// (fired-and-handled or explicitly resolved), and a recurring schedule's
-// watch ends through here with its recorded proof.
 func (s Schedule) Concluded(
 	status ScheduleStatus, reason ScheduleResolutionReason, recordedAt time.Time,
 ) (Schedule, error) {
@@ -455,11 +318,6 @@ func (s Schedule) Concluded(
 	return out, nil
 }
 
-// ReArmed returns the next generation of the schedule: armed, resolution
-// cleared, with a corrected subject binding and (for one-shot kinds) a new
-// nominal fire instant. This is the §5.16 stale-event path: the handler
-// recomputes and re-arms under a new generation instead of silently
-// discarding.
 func (s Schedule) ReArmed(
 	subject ScheduleSubject, fireAt *time.Time, armedAt time.Time,
 ) (Schedule, error) {
@@ -476,10 +334,6 @@ func (s Schedule) ReArmed(
 	return out, nil
 }
 
-// Validate reports whether the schedule is structurally sound, including
-// the kind-scoped detail contract. Kind dispatch omits default so a new
-// kind must declare its shape; the trailing return rejects the invalid zero
-// kind.
 func (s Schedule) Validate() error {
 	if s.ID == "" {
 		return fmt.Errorf("schedule id: %w", ErrEmptyID)
@@ -604,11 +458,6 @@ func (s Schedule) Validate() error {
 	return nil
 }
 
-// ValidateScheduleTransition reports whether an update from old to new is a
-// legal aggregate transition: identity and binding class never change; a
-// same-generation update only concludes an armed generation (or replays the
-// identical value); a re-arm advances the generation by exactly one and is
-// armed. Everything else is stale or immutable-violating.
 func ValidateScheduleTransition(old, new Schedule) error {
 	if old.ID != new.ID || old.Kind != new.Kind || old.ProjectID != new.ProjectID ||
 		old.Subject.Type != new.Subject.Type || !ptrEqual(old.RunID, new.RunID) ||
@@ -618,7 +467,7 @@ func ValidateScheduleTransition(old, new Schedule) error {
 	switch new.Generation {
 	case old.Generation:
 		if schedulesEqual(old, new) {
-			return nil // idempotent replay
+			return nil
 		}
 		if old.Status.Terminal() {
 			return fmt.Errorf("schedule %s generation %d is terminal: %w",
@@ -716,17 +565,11 @@ func cloneUTC(t *time.Time) *time.Time {
 	return &u
 }
 
-// ScheduleFireGap records that missed fires coalesced into the occurrence
-// carrying it: how many nominal occurrences were skipped and the earliest
-// skipped instant (§5.16 "missed fires coalesce to the latest nominal
-// occurrence with a recorded gap").
 type ScheduleFireGap struct {
-	MissedOccurrences int64 `json:"missed_occurrences"`
-	// EarliestMissedAt is the earliest skipped nominal fire instant, UTC.
-	EarliestMissedAt time.Time `json:"earliest_missed_at"`
+	MissedOccurrences int64     `json:"missed_occurrences"`
+	EarliestMissedAt  time.Time `json:"earliest_missed_at"`
 }
 
-// Validate reports whether the gap is structurally sound.
 func (g ScheduleFireGap) Validate() error {
 	if g.MissedOccurrences < 1 {
 		return fmt.Errorf("schedule fire gap missed_occurrences %d: %w",
@@ -741,8 +584,6 @@ func (g ScheduleFireGap) Validate() error {
 	return nil
 }
 
-// ScheduleOccurrenceStatus is an occurrence's delivery state. The zero
-// value "" is invalid by design.
 type ScheduleOccurrenceStatus string
 
 const (
@@ -750,8 +591,6 @@ const (
 	OccurrenceConsumed ScheduleOccurrenceStatus = "consumed"
 )
 
-// AllScheduleOccurrenceStatuses is the single registration point for
-// occurrence statuses.
 var AllScheduleOccurrenceStatuses = []ScheduleOccurrenceStatus{
 	OccurrencePending, OccurrenceConsumed,
 }
@@ -765,33 +604,17 @@ func (s ScheduleOccurrenceStatus) valid() bool {
 	}
 }
 
-// ScheduleOccurrenceOutcome is the closed vocabulary of consumption
-// outcomes. The zero value "" is invalid by design.
 type ScheduleOccurrenceOutcome string
 
 const (
-	// OutcomeHandled: the handler ran and its outcome committed with this
-	// consumption.
-	OutcomeHandled ScheduleOccurrenceOutcome = "handled"
-	// OutcomeConditionNoLongerApplies: the handler recomputed and recorded
-	// proof that the awaited condition no longer applies.
+	OutcomeHandled                  ScheduleOccurrenceOutcome = "handled"
 	OutcomeConditionNoLongerApplies ScheduleOccurrenceOutcome = "condition_no_longer_applies"
-	// OutcomeReArmed: the event was stale; the handler re-armed the schedule
-	// under a new generation with a corrected binding.
-	OutcomeReArmed ScheduleOccurrenceOutcome = "re_armed"
-	// OutcomeCoalesced: a later nominal occurrence superseded this pending
-	// one; the successor carries the recorded gap.
-	OutcomeCoalesced ScheduleOccurrenceOutcome = "coalesced"
-	// OutcomeStaleGeneration: the schedule re-armed under a new generation
-	// while this occurrence was pending; it can no longer be consumed.
-	OutcomeStaleGeneration ScheduleOccurrenceOutcome = "stale_generation"
-	// OutcomeObserveFailed: the handler's external observation failed
-	// transiently; a recurring schedule retries at its next nominal fire.
-	OutcomeObserveFailed ScheduleOccurrenceOutcome = "observe_failed"
+	OutcomeReArmed                  ScheduleOccurrenceOutcome = "re_armed"
+	OutcomeCoalesced                ScheduleOccurrenceOutcome = "coalesced"
+	OutcomeStaleGeneration          ScheduleOccurrenceOutcome = "stale_generation"
+	OutcomeObserveFailed            ScheduleOccurrenceOutcome = "observe_failed"
 )
 
-// AllScheduleOccurrenceOutcomes is the single registration point for
-// occurrence outcomes.
 var AllScheduleOccurrenceOutcomes = []ScheduleOccurrenceOutcome{
 	OutcomeHandled,
 	OutcomeConditionNoLongerApplies,
@@ -811,26 +634,17 @@ func (o ScheduleOccurrenceOutcome) valid() bool {
 	}
 }
 
-// ScheduleOccurrence is one fired (or firing) instance of a schedule.
-// Identity is (schedule_id, generation, nominal_fire_at); a pending
-// occurrence is durably redeliverable until its consumption and outcome
-// commit in one transaction (§5.16). Occurrences are daemon-internal
-// bookkeeping (the 0014 rule), never synchronized client state.
 type ScheduleOccurrence struct {
-	ScheduleID    ScheduleID `json:"schedule_id"`
-	Generation    int64      `json:"generation"`
-	NominalFireAt time.Time  `json:"nominal_fire_at"`
-	// Gap records coalesced missed fires; nil when none were missed.
-	Gap    *ScheduleFireGap         `json:"gap"`
-	Status ScheduleOccurrenceStatus `json:"status"`
-	// CreatedAt is the UTC instant the occurrence committed as pending.
-	CreatedAt time.Time `json:"created_at"`
-	// ConsumedAt and Outcome are present exactly when consumed.
-	ConsumedAt *time.Time                 `json:"consumed_at"`
-	Outcome    *ScheduleOccurrenceOutcome `json:"outcome"`
+	ScheduleID    ScheduleID                 `json:"schedule_id"`
+	Generation    int64                      `json:"generation"`
+	NominalFireAt time.Time                  `json:"nominal_fire_at"`
+	Gap           *ScheduleFireGap           `json:"gap"`
+	Status        ScheduleOccurrenceStatus   `json:"status"`
+	CreatedAt     time.Time                  `json:"created_at"`
+	ConsumedAt    *time.Time                 `json:"consumed_at"`
+	Outcome       *ScheduleOccurrenceOutcome `json:"outcome"`
 }
 
-// Validate reports whether the occurrence is structurally sound.
 func (o ScheduleOccurrence) Validate() error {
 	if o.ScheduleID == "" {
 		return fmt.Errorf("schedule occurrence schedule_id: %w", ErrEmptyID)
@@ -877,29 +691,17 @@ func (o ScheduleOccurrence) Validate() error {
 	return nil
 }
 
-// ScheduleEvent is the trusted fired-occurrence event handed to a consuming
-// handler. It is constructed only by NewScheduleEvent after fire-time
-// validation (§5.16) and carries the expected schedule generation and
-// subject binding for the handler's own recheck — identity and
-// expectations only, never authority: firing never extends or preserves
-// authority, so no credential, token, or grant is representable here.
 type ScheduleEvent struct {
-	ScheduleID    ScheduleID      `json:"schedule_id"`
-	ProjectID     ProjectID       `json:"project_id"`
-	Kind          ScheduleKind    `json:"kind"`
-	Generation    int64           `json:"generation"`
-	Subject       ScheduleSubject `json:"subject"`
-	NominalFireAt time.Time       `json:"nominal_fire_at"`
-	FiredAt       time.Time       `json:"fired_at"`
-	// Gap carries the coalesced-miss record from the occurrence, nil when no
-	// fires were missed.
-	Gap *ScheduleFireGap `json:"gap"`
+	ScheduleID    ScheduleID       `json:"schedule_id"`
+	ProjectID     ProjectID        `json:"project_id"`
+	Kind          ScheduleKind     `json:"kind"`
+	Generation    int64            `json:"generation"`
+	Subject       ScheduleSubject  `json:"subject"`
+	NominalFireAt time.Time        `json:"nominal_fire_at"`
+	FiredAt       time.Time        `json:"fired_at"`
+	Gap           *ScheduleFireGap `json:"gap"`
 }
 
-// NewScheduleEvent builds a validated event from an armed schedule and its
-// pending occurrence. It is the single trusted constructor: the scheduler
-// calls it after fire-time validation, and a handler receives no event that
-// did not pass here.
 func NewScheduleEvent(s Schedule, o ScheduleOccurrence, firedAt time.Time) (ScheduleEvent, error) {
 	if err := s.Validate(); err != nil {
 		return ScheduleEvent{}, err
@@ -935,7 +737,6 @@ func NewScheduleEvent(s Schedule, o ScheduleOccurrence, firedAt time.Time) (Sche
 	return ev, nil
 }
 
-// Validate reports whether the event is structurally sound.
 func (e ScheduleEvent) Validate() error {
 	if e.ScheduleID == "" {
 		return fmt.Errorf("schedule event schedule_id: %w", ErrEmptyID)

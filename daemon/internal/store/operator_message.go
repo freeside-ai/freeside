@@ -9,20 +9,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Operator messages (migration 0151) are the messages an operator sent to a
-// running cordoned writer, each recorded before the daemon offers it to the
-// run and settled once (#3632). The row is the command's only record: a
-// send_writer_message command holds no receipt, and a replay of its
-// command_id reads the row. The rows are ordinary state (Tier B): each read
-// re-runs domain.OperatorMessage.Validate, and a bad row fails the read.
-
 const operatorMessageColumns = `command_id, sender, run_id, invocation_id, ordinal, text, recorded_at,
 state, settled_at, refusal`
 
-// RecordOperatorMessage records request as its invocation's next message,
-// not yet settled, and returns the record. A command_id any command kind
-// already holds, this one included, is ErrImmutableConflict: the caller
-// replays a recorded message through GetOperatorMessage first.
 func (tx *WriteTx) RecordOperatorMessage(
 	ctx context.Context, request domain.OperatorMessageRequest, now time.Time,
 ) (domain.OperatorMessage, error) {
@@ -51,10 +40,6 @@ func (tx *WriteTx) RecordOperatorMessage(
 	return m, nil
 }
 
-// SettleOperatorMessage settles a recorded message as delivered (refusal
-// nil) or refused, and returns the settled record. A message already
-// settled is domain.ErrOperatorMessageSettled, and none recorded is
-// ErrNotFound.
 func (tx *InternalTx) SettleOperatorMessage(
 	ctx context.Context, commandID string, refusal *domain.OperatorMessageRefusal, now time.Time,
 ) (domain.OperatorMessage, error) {
@@ -78,8 +63,6 @@ func (tx *InternalTx) SettleOperatorMessage(
 	return settled, nil
 }
 
-// GetOperatorMessage reads the message recorded under commandID:
-// ErrNotFound when none is.
 func (tx *ReadTx) GetOperatorMessage(ctx context.Context, commandID string) (domain.OperatorMessage, error) {
 	m, err := scanOperatorMessage(tx.tx.QueryRowContext(ctx,
 		`SELECT `+operatorMessageColumns+` FROM operator_messages WHERE command_id = ?`, commandID))
@@ -89,14 +72,11 @@ func (tx *ReadTx) GetOperatorMessage(ctx context.Context, commandID string) (dom
 	return m, nil
 }
 
-// OperatorMessages lists an invocation's messages in ordinal order.
 func (tx *ReadTx) OperatorMessages(ctx context.Context, id domain.InvocationID) ([]domain.OperatorMessage, error) {
 	return tx.listOperatorMessages(ctx,
 		`SELECT `+operatorMessageColumns+` FROM operator_messages WHERE invocation_id = ? ORDER BY ordinal`, id)
 }
 
-// UnsettledOperatorMessages lists every message still recorded, by
-// invocation and then ordinal.
 func (tx *ReadTx) UnsettledOperatorMessages(ctx context.Context) ([]domain.OperatorMessage, error) {
 	return tx.listOperatorMessages(ctx,
 		`SELECT `+operatorMessageColumns+` FROM operator_messages WHERE state = ? ORDER BY invocation_id, ordinal`,

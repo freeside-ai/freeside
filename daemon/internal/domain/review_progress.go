@@ -5,8 +5,6 @@ import (
 	"time"
 )
 
-// ReviewRequestRecord preserves the first request instant and exact candidate
-// binding across retries and restarts. It is a fact, not launch authority.
 type ReviewRequestRecord struct {
 	InvocationID InvocationID `json:"invocation_id"`
 	RunID        RunID        `json:"run_id"`
@@ -101,9 +99,6 @@ func (k ReviewContentKind) valid() bool {
 	}
 }
 
-// ReviewSubjectKind names the role of the invocation whose export produced a
-// reviewed head. It is derived from that invocation's dispatch intent kind,
-// never from its identifier.
 type ReviewSubjectKind string
 
 const (

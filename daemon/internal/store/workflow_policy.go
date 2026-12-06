@@ -12,10 +12,6 @@ const insertWorkflowPolicyRevisionSQL = `
 INSERT INTO workflow_policy_revisions (revision, scope, project_id, key, set_by, set_at, body)
 VALUES (?, ?, ?, ?, ?, ?, ?)`
 
-// AppendWorkflowPolicyRevision records the next workflow policy revision. The
-// store assigns the revision here, numbering every layer's changes in one
-// sequence. It is on WriteTx because the layers are client-visible state, and
-// such a change must ride a revision bump.
 func (tx *WriteTx) AppendWorkflowPolicyRevision(
 	ctx context.Context, in domain.WorkflowPolicyInput, setAt time.Time,
 ) (domain.WorkflowPolicyRevision, error) {
@@ -43,9 +39,6 @@ func (tx *WriteTx) AppendWorkflowPolicyRevision(
 	return revision, nil
 }
 
-// WorkflowPolicyLayers folds every revision into the current value of each
-// layer. None set is empty layers at revision 0, where every key resolves to
-// its default. A row that fails its decode fails the read: a bad row is a bug.
 func (tx *ReadTx) WorkflowPolicyLayers(ctx context.Context) (domain.WorkflowPolicyLayers, error) {
 	revisions, err := queryAll(ctx, tx.tx, scanWorkflowPolicyRevision,
 		`SELECT body FROM workflow_policy_revisions ORDER BY revision`)
@@ -59,9 +52,6 @@ func (tx *ReadTx) WorkflowPolicyLayers(ctx context.Context) (domain.WorkflowPoli
 	return layers, nil
 }
 
-// scanWorkflowPolicyRevision decodes one row's body, which Validate checks on
-// decode. The row is ordinary state (Tier B): its columns are not compared
-// with the body.
 func scanWorkflowPolicyRevision(row scanner) (domain.WorkflowPolicyRevision, error) {
 	var body []byte
 	if err := row.Scan(&body); err != nil {

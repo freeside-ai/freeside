@@ -21,10 +21,6 @@ SELECT run_id, invocation_id, round, base_sha, head_sha, failure_digest,
 FROM review_recovery_transitions WHERE run_id = ? ORDER BY id DESC LIMIT 1`
 )
 
-// ReviewFailureBodyDigest returns the exact persisted body digest after the
-// failure row has reconstructed successfully. Returning the stored digest,
-// rather than re-encoding the domain value, preserves byte-level binding: even
-// a semantically equivalent rewrite needs a distinct operator decision.
 func (tx *ReadTx) ReviewFailureBodyDigest(
 	ctx context.Context, id domain.InvocationID,
 ) (domain.Digest, error) {
@@ -42,10 +38,6 @@ func (tx *ReadTx) ReviewFailureBodyDigest(
 	return domain.Digest(digest), nil
 }
 
-// RecordReviewRecoveryTransition appends one command-backed authorization for
-// one contradiction. Rows are never updated. The unique binding prevents a
-// second command from recording another effective recovery for the same
-// failure, while command replay is handled before this method by signet.
 func (tx *InternalTx) RecordReviewRecoveryTransition(
 	ctx context.Context, transition domain.ReviewRecoveryTransition,
 ) error {
@@ -64,9 +56,6 @@ func (tx *InternalTx) RecordReviewRecoveryTransition(
 	return nil
 }
 
-// requireReviewRecoveryCommand re-derives the transition's complete authority:
-// the accepted command action, the immutable binding on its carrier item, and
-// the contradiction row plus canonical body digest must all agree.
 func (tx *ReadTx) requireReviewRecoveryCommand(
 	ctx context.Context, transition domain.ReviewRecoveryTransition,
 ) error {
@@ -103,10 +92,6 @@ func (tx *ReadTx) requireReviewRecoveryCommand(
 	return nil
 }
 
-// LatestReviewRecoveryTransition reconstructs the newest recovery for a run.
-// Presence is separate because no decision is the normal unrecovered state.
-// Both structural validation and the command/failure re-gate run on read, so
-// a tampered or unbacked row cannot authorize advancing the review round.
 func (tx *ReadTx) LatestReviewRecoveryTransition(
 	ctx context.Context, runID domain.RunID,
 ) (domain.ReviewRecoveryTransition, bool, error) {

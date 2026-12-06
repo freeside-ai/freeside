@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// runBillableCost is the render-only billable projection of one run's usage
-// rows. Unknown units make completeUnits false and are never added to
-// usdMicros.
 type runBillableCost struct {
 	usdMicros     int64
 	invocationIDs []domain.InvocationID
@@ -23,10 +20,6 @@ type runBillableCost struct {
 	completeUnits bool
 }
 
-// projectRunBillableCost aggregates the usage rows through the transaction's
-// own connection. The store opens one connection (Open sets
-// SetMaxOpenConns(1)), so an aggregate a Read callback needs must run inside
-// that same transaction rather than through a nested ReadUsage.
 func (tx *ReadTx) projectRunBillableCost(
 	ctx context.Context, runID domain.RunID,
 ) (runBillableCost, error) {
@@ -67,14 +60,6 @@ func (tx *ReadTx) projectRunBillableCost(
 	return projection, nil
 }
 
-// BillableCostSoFar returns the run's render-only spend figure, or nil while
-// no billable observation exists. It and InvocationUsage are the aggregates
-// the ordinary read transaction exposes over usage rows: the rows themselves
-// stay behind UsageReadTx, so admission and policy callers still cannot reach
-// them. The figure is complete only when every admitted invocation
-// (runAdmittedInvocations) has a billable observation and every observed
-// unit is usd_micros; an admitted invocation with no observation, or an
-// unknown unit, marks the amount a lower bound.
 func (tx *ReadTx) BillableCostSoFar(
 	ctx context.Context, runID domain.RunID,
 ) (*domain.CostSoFar, error) {
@@ -106,10 +91,6 @@ func (tx *ReadTx) BillableCostSoFar(
 	}, nil
 }
 
-// InvocationUsage returns the run's render-only per-invocation usage: each
-// admitted invocation's coverage and token totals
-// (domain.ProjectInvocationUsage). It reads the rows through the
-// transaction's own connection, as projectRunBillableCost does.
 func (tx *ReadTx) InvocationUsage(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.InvocationUsage, error) {
@@ -124,10 +105,6 @@ func (tx *ReadTx) InvocationUsage(
 	return domain.ProjectInvocationUsage(admitted, observations)
 }
 
-// runAdmittedInvocations is every invocation the run admitted that can
-// report usage, sorted and without repeats: its execution admissions, review
-// records, and review failures. Verification holds no execution admission,
-// so it is not among them.
 func (tx *ReadTx) runAdmittedInvocations(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.InvocationID, error) {
@@ -187,17 +164,6 @@ const (
 		ORDER BY invocation_id, source, kind, metric, sequence`
 )
 
-// AppendUsageObservations attributes and appends measurements for one stored
-// admission: the invocation's execution admission, or its review admission
-// when it has none. A missing admission, or an execution admission without an
-// agent binding, records nothing because it cannot supply the required agent,
-// launch, treatment, and pricing identity.
-//
-// It lives on WriteTx because these rows feed the run's billable_cost_so_far
-// (#1134): an append can change a client-visible figure, and the revision is
-// the only signal a client has that the figure moved (#1145). It returns the
-// rows it inserted, so a caller with nothing else to commit can roll a replay
-// back instead of raising the revision for no change.
 func (tx *WriteTx) AppendUsageObservations(
 	ctx context.Context,
 	invocationID domain.InvocationID,
@@ -267,10 +233,6 @@ func (tx *WriteTx) AppendUsageObservations(
 	return inserted, nil
 }
 
-// usageAttribution reads the immutable admission an invocation's usage is
-// attributed to. A review is admitted into review_admissions rather than
-// execution_admissions, so the execution admission is read first and the
-// review admission only when there is none.
 func (tx *InternalTx) usageAttribution(
 	ctx context.Context, invocationID domain.InvocationID,
 ) (domain.RunID, domain.AdmissionAgentBinding, bool, error) {
@@ -316,14 +278,10 @@ func (tx *InternalTx) requireMatchingUsageObservation(
 	return nil
 }
 
-// UsageReadTx is the dedicated observation-only read surface. It intentionally
-// does not embed ReadTx, so admission and policy callers cannot reach usage
-// rows through their ordinary transaction handle.
 type UsageReadTx struct {
 	tx *sql.Tx
 }
 
-// ListRunUsageObservations lists the append-only observations for one run.
 func (tx *UsageReadTx) ListRunUsageObservations(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.UsageObservation, error) {
@@ -334,8 +292,6 @@ func (tx *UsageReadTx) ListRunUsageObservations(
 	return observations, nil
 }
 
-// ListUsageObservationsByTreatment lists all observations in primary-key
-// order for the treatment comparison projection.
 func (tx *UsageReadTx) ListUsageObservationsByTreatment(
 	ctx context.Context,
 ) ([]domain.UsageObservation, error) {
@@ -370,12 +326,6 @@ func scanUsageObservation(row scanner) (domain.UsageObservation, error) {
 	return observation, nil
 }
 
-// unpricedRevision is what an observation records for a binding admitted
-// under a selection, which carries no pricing revision because no offer
-// prices it. The column is NOT NULL and non-empty (migrations 0061 and
-// 0102), and rebuilding the table to relax that is out of scope for #2734,
-// so the literal stands for the absence; usage grouping reads it as one
-// revision like any other, and nothing prices by it.
 const unpricedRevision = "none"
 
 func observationPricingRevision(binding domain.AdmissionAgentBinding) string {
@@ -385,10 +335,6 @@ func observationPricingRevision(binding domain.AdmissionAgentBinding) string {
 	return binding.PricingRevision
 }
 
-// decodeUsageObservationRows reads every run's usage observations for the
-// stored-row check (stored_rows.go) and discards them. It lives here because
-// the advisory-segregation guard lets only this file name the
-// observation-only reader.
 func decodeUsageObservationRows(ctx context.Context, s *Store) error {
 	var runs []rowKey
 	if err := s.Read(ctx, func(tx *ReadTx) error {

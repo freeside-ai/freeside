@@ -42,11 +42,6 @@ const (
 
 const readyPublicationIntentKind = "publish.publication"
 
-// putAttentionItemPRReference anchors the item's pull request coordinates the
-// first time a version carries them: at creation for a ready item, and for a
-// publish_blocked item either at creation or on the one later version that
-// attaches them. putImmutable makes the anchor write-once, so a later version
-// naming another pull request is an immutable conflict.
 func (tx *WriteTx) putAttentionItemPRReference(
 	ctx context.Context, item domain.AttentionItem,
 ) error {
@@ -104,9 +99,6 @@ func decodeReadyPublicationOutcome(payload []byte) (readyPublicationOutcome, err
 	return publicationrecord.DecodeOutcome(payload)
 }
 
-// RecordReadyItemPRBinding records the exact pull request behind a ready item.
-// The publication workflow replays the same value modulo its stamped instant;
-// a different resource for the same item is an immutable conflict.
 func (tx *InternalTx) RecordReadyItemPRBinding(ctx context.Context, binding domain.ReadyItemPRBinding) error {
 	if err := tx.validateReadyItemPRBinding(ctx, binding); err != nil {
 		return fmt.Errorf("put ready item pr binding %s: %w", binding.ItemID, err)
@@ -128,9 +120,6 @@ func (tx *InternalTx) RecordReadyItemPRBinding(ctx context.Context, binding doma
 	return nil
 }
 
-// GetReadyItemPRBinding reconstructs the ready resource and re-anchors it to
-// the item and run records it claims to describe. Stored coordinates are data,
-// never authority to retarget a ready item.
 func (tx *ReadTx) GetReadyItemPRBinding(ctx context.Context, itemID domain.ItemID) (domain.ReadyItemPRBinding, error) {
 	tx.readyItemPRBindingReads++
 	ctx, err := publicationReadContext(ctx, "ready/"+string(itemID))
@@ -168,10 +157,6 @@ func (tx *ReadTx) GetReadyItemPRBinding(ctx context.Context, itemID domain.ItemI
 	return binding, nil
 }
 
-// RecordHeldItemPRBinding records the exact pull request behind a
-// publish_blocked item whose run already published. A replay of the same
-// value converges modulo its stamped instant; a different resource for the
-// same item is an immutable conflict.
 func (tx *InternalTx) RecordHeldItemPRBinding(ctx context.Context, binding domain.HeldItemPRBinding) error {
 	if err := tx.validateHeldItemPRBinding(ctx, binding); err != nil {
 		return fmt.Errorf("put held item pr binding %s: %w", binding.ItemID, err)
@@ -193,10 +178,6 @@ func (tx *InternalTx) RecordHeldItemPRBinding(ctx context.Context, binding domai
 	return nil
 }
 
-// GetHeldItemPRBinding reconstructs the held resource and re-anchors it to the
-// item, run, and publication records it claims to describe. Stored
-// coordinates are data, never authority to point reconciliation at another
-// pull request.
 func (tx *ReadTx) GetHeldItemPRBinding(ctx context.Context, itemID domain.ItemID) (domain.HeldItemPRBinding, error) {
 	ctx, err := publicationReadContext(ctx, "held/"+string(itemID))
 	if err != nil {
@@ -228,9 +209,6 @@ func (tx *ReadTx) GetHeldItemPRBinding(ctx context.Context, itemID domain.ItemID
 		return domain.HeldItemPRBinding{}, fmt.Errorf("get held item pr binding %s: %w", itemID, errRowInconsistent)
 	}
 	if err := tx.validateHeldItemPRBinding(ctx, binding); err != nil {
-		// The row exists, so a record its proof needs that is missing makes
-		// the binding corrupt. Reporting that as ErrNotFound would let a
-		// caller read a corrupt binding as an absent one.
 		if errors.Is(err, ErrNotFound) {
 			return domain.HeldItemPRBinding{}, fmt.Errorf(
 				"get held item pr binding %s: %w: %s", itemID, errRowInconsistent, err.Error())
@@ -240,10 +218,6 @@ func (tx *ReadTx) GetHeldItemPRBinding(ctx context.Context, itemID domain.ItemID
 	return binding, nil
 }
 
-// validateHeldItemPRBinding authenticates a held binding on write and on
-// every read. The item must be a publish_blocked item of the binding's run
-// and head that carries the binding's pull request, and the run's publication
-// records must prove those coordinates exactly as they prove a ready binding.
 func (tx *ReadTx) validateHeldItemPRBinding(
 	ctx context.Context, binding domain.HeldItemPRBinding,
 ) error {
@@ -251,9 +225,6 @@ func (tx *ReadTx) validateHeldItemPRBinding(
 	if err != nil {
 		return fmt.Errorf("item: %w", err)
 	}
-	// The record tier above skips the anchor gate, so compare the body's
-	// reference to the store-owned anchor here: the binding must describe the
-	// pull request the item is anchored to, not one a synced body names.
 	anchored, err := tx.getAttentionItemPRReference(ctx, item.ID)
 	if err != nil {
 		return fmt.Errorf("item pr reference: %w", err)
@@ -275,27 +246,12 @@ func (tx *ReadTx) validateReadyItemPRBinding(
 	return tx.validateReadyItemPRBindingAgainst(ctx, item, binding)
 }
 
-// validateReadyItemPRBindingAgainst authenticates a binding against an item
-// the caller already reconstructed. The 0062 data migration needs this split:
-// it runs before 0063 added readiness_detail, so the head-schema item read
-// above cannot execute there, while its own scan projects the column as NULL.
 func (tx *ReadTx) validateReadyItemPRBindingAgainst(
 	ctx context.Context, item domain.AttentionItem, binding domain.ReadyItemPRBinding,
 ) error {
 	return tx.validateItemPRBindingAgainst(ctx, item, binding, domain.AttentionReadyForFinalReview)
 }
 
-// validateItemPRBindingAgainst is the publication proof a ready binding and a
-// held binding share: the item is of itemType on the binding's run and head,
-// and the producing admission, producing export, dispatched publication
-// intent, and recorded outcome (or, for an in-place re-entry, its authority)
-// all agree with the binding's coordinates.
-//
-// A successor cycle's ready item has one derivable identity, so a ready
-// binding must name it. A held binding has no such check: one publication can
-// have several hold items (a rerun of trust evaluation holds under its own
-// item ID on the same publication invocation), so the item's run, head, and
-// anchored pull request tie a hold to its cycle instead.
 func (tx *ReadTx) validateItemPRBindingAgainst(
 	ctx context.Context, item domain.AttentionItem, binding domain.ReadyItemPRBinding,
 	itemType domain.AttentionType,
@@ -379,10 +335,6 @@ func (tx *ReadTx) validateItemPRBindingAgainst(
 		return errRowInconsistent
 	}
 	if intent.Successor == nil && strings.HasPrefix(string(binding.PublicationInvocationID), reentryPublicationPrefix) {
-		// A first publication under a re-entry invocation is a handoff
-		// conflict's whose run never published: it opened the pull request,
-		// so it has no target, but its authority still decides which item it
-		// may make ready.
 		successor, err := tx.GetPublicationSuccessor(ctx, binding.RunID, binding.PublicationInvocationID)
 		if err != nil || !successor.MakesFirstPublication() || (ready && successor.ReadyItemID() != item.ID) {
 			return errors.Join(err, domain.ErrParentKeyMismatch)
@@ -401,14 +353,6 @@ func (tx *ReadTx) validateItemPRBindingAgainst(
 	return nil
 }
 
-// reenteredInPlace reports whether the binding claims a re-entry authority as
-// its publication and that cycle published nothing: it re-earned readiness on
-// the head already on the pull request. The claim is only a route to the
-// authority's gate. With no such authenticated record the binding is refused,
-// and every other binding still needs its own producing export and
-// publication outcome. That includes a re-entered cycle whose remediation
-// pushed a new head: it has a publication intent, so the ordinary successor
-// gate proves it.
 func (tx *ReadTx) reenteredInPlace(ctx context.Context, binding domain.ReadyItemPRBinding) (bool, error) {
 	if !strings.HasPrefix(string(binding.PublicationInvocationID), reentryPublicationPrefix) {
 		return false, nil
@@ -420,12 +364,6 @@ func (tx *ReadTx) reenteredInPlace(ctx context.Context, binding domain.ReadyItem
 	return false, err
 }
 
-// validateReenteredItemPRBinding proves an in-place re-entered cycle's
-// binding by its authority instead of an export and outcome it never had: the
-// cycle pushed nothing, so its head is the one the authority re-entered for
-// and every resource coordinate is its predecessor's. The authority's gate
-// authenticated that predecessor binding, so by induction those coordinates
-// are the last actually published ancestor's.
 func (tx *ReadTx) validateReenteredItemPRBinding(
 	ctx context.Context, item domain.AttentionItem, binding domain.ReadyItemPRBinding, ready bool,
 ) error {

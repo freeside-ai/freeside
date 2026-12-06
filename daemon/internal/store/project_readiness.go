@@ -21,8 +21,6 @@ SELECT body FROM project_readiness
 WHERE project_id = ? AND instance_revision = ? AND project_revision = ?`
 )
 
-// projectReadinessKey is the row key for a record's settings: revisions 0
-// and 0 stand for a daemon composed from a settings file.
 func projectReadinessKey(settings *domain.SettingsRevisions) (int, int) {
 	if settings == nil {
 		return 0, 0
@@ -30,9 +28,6 @@ func projectReadinessKey(settings *domain.SettingsRevisions) (int, int) {
 	return settings.Instance, settings.Project
 }
 
-// RecordProjectReadiness records a project's readiness under the settings
-// revisions it was evaluated for, replacing the row for that key. It is on
-// InternalTx because the record is daemon-internal and never synchronized.
 func (tx *InternalTx) RecordProjectReadiness(ctx context.Context, readiness domain.ProjectReadiness) error {
 	body, err := encode(readiness)
 	if err != nil {
@@ -46,10 +41,6 @@ func (tx *InternalTx) RecordProjectReadiness(ctx context.Context, readiness doma
 	return nil
 }
 
-// ProjectReadiness reads the project's readiness record for the settings
-// revisions given, nil for a daemon composed from a settings file. A missing
-// row wraps ErrNotFound. The row is decoded with plain validation; it is an
-// observation, never a grant, and the readiness gate decides what it means.
 func (tx *ReadTx) ProjectReadiness(
 	ctx context.Context, projectID domain.ProjectID, settings *domain.SettingsRevisions,
 ) (domain.ProjectReadiness, error) {

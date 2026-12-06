@@ -9,20 +9,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// ReviewRecord is the immutable authority record for one completed review
-// pass (plan §7). Readiness consumes its exact base, head, configuration, and
-// instruction binding; a native forge review is deliberately not representable
-// as a satisfying record.
-//
-// A record says who reviewed through Admission, which every record carries
-// (reviewAttribution). Read it through Provider and ModelConfiguration.
 type ReviewRecord struct {
-	InvocationID InvocationID `json:"invocation_id"`
-	RunID        RunID        `json:"run_id"`
-	Round        int          `json:"round"`
-	// Admission is the invocation's admission snapshot: the reviewer agent,
-	// its identity, and its lineage group. Required; it stays a pointer so a
-	// record encodes to the bytes it was stored with.
+	InvocationID        InvocationID     `json:"invocation_id"`
+	RunID               RunID            `json:"run_id"`
+	Round               int              `json:"round"`
 	Admission           *ReviewAdmission `json:"admission,omitempty"`
 	ConfigurationDigest Digest           `json:"configuration_digest"`
 	InstructionDigest   Digest           `json:"instruction_digest"`
@@ -40,20 +30,10 @@ func (r ReviewRecord) attribution() reviewAttribution {
 	}
 }
 
-// Provider is the provider label the record shows: the admitted agent's
-// lineage group.
 func (r ReviewRecord) Provider() string { return r.attribution().providerLabel() }
 
-// ModelConfiguration is the model configuration the record shows: the
-// admitted agent's model and effort.
 func (r ReviewRecord) ModelConfiguration() string { return r.attribution().modelConfigurationLabel() }
 
-// SharesSegment reports whether two review records belong to one convergence
-// segment: the same review configuration and the same reviewer agent. The
-// configuration digest does not cover the reviewer, so a routing change on an
-// unchanged configuration would otherwise count a new reviewer's first pass as
-// the prior reviewer's next round. Both records must be valid, so each
-// carries an admission.
 func (r ReviewRecord) SharesSegment(other ReviewRecord) bool {
 	if r.ConfigurationDigest != other.ConfigurationDigest {
 		return false
@@ -61,9 +41,6 @@ func (r ReviewRecord) SharesSegment(other ReviewRecord) bool {
 	return r.Admission.AgentBinding.AgentDigest == other.Admission.AgentBinding.AgentDigest
 }
 
-// ReviewDispositionRecord is the immutable per-round outcome for one raw
-// review finding (plan §7). A later round writes another record; it never
-// rewrites the finding or an earlier disposition.
 type ReviewDispositionRecord struct {
 	FindingID               FindingID         `json:"finding_id"`
 	RunID                   RunID             `json:"run_id"`
@@ -75,9 +52,6 @@ type ReviewDispositionRecord struct {
 	CreatedAt               time.Time         `json:"created_at"`
 }
 
-// Validate reports whether the disposition is identified, round-bound,
-// explained, and stamped with a stable UTC time. Store reconstruction binds
-// it to the named finding and the review pass that produced that finding.
 func (r ReviewDispositionRecord) Validate() error {
 	switch {
 	case r.FindingID == "" || r.RunID == "":
@@ -107,33 +81,17 @@ func (r ReviewDispositionRecord) Validate() error {
 	return nil
 }
 
-// DispositionSupersessionCommand identifies the human continue_under_policy
-// decision that ordered a reversal: the attention item, the item version the
-// command was issued against, and the command.
 type DispositionSupersessionCommand struct {
 	ItemID      ItemID `json:"item_id"`
 	ItemVersion int    `json:"item_version"`
 	CommandID   string `json:"command_id"`
 }
 
-// DispositionSupersessionAuthority is who ordered a reversal. Command is
-// present exactly for a human_command and renders an explicit null otherwise:
-// the automatic route carries no stored reference, because its gate re-derives
-// it from the audit, the run's policy, and the stored dispositions.
 type DispositionSupersessionAuthority struct {
 	Kind    DispositionSupersessionAuthorityKind `json:"kind"`
 	Command *DispositionSupersessionCommand      `json:"command"`
 }
 
-// FindingDispositionSupersession is the immutable record that a drift
-// audit's reversal undid a fix (plan §7 Review Drift). It never rewrites the
-// fixed disposition it names; the finding's effective latest disposition
-// reads as declined from ReversingRound on.
-//
-// RemediationInvocationID is copied from the superseded disposition and binds
-// the reversal to the change that made the fix. The record is a claim: store
-// reconstruction re-proves the disposition, the audit, and the authority
-// against current state before any caller acts on it.
 type FindingDispositionSupersession struct {
 	RunID                   RunID                            `json:"run_id"`
 	ReversingRound          int                              `json:"reversing_round"`
@@ -145,9 +103,6 @@ type FindingDispositionSupersession struct {
 	CreatedAt               time.Time                        `json:"created_at"`
 }
 
-// Validate reports whether the supersession is identified, orders its two
-// rounds, names a well-formed audit digest, and carries the authority shape
-// its kind requires.
 func (s FindingDispositionSupersession) Validate() error {
 	switch {
 	case s.RunID == "" || s.FindingID == "" || s.RemediationInvocationID == "":
@@ -182,8 +137,6 @@ func (s FindingDispositionSupersession) Validate() error {
 		}
 		identifiers = append(identifiers, string(command.ItemID), command.CommandID)
 	}
-	// Marshaling rewrites invalid UTF-8 to U+FFFD, so two records differing
-	// only in such bytes would share a stored body.
 	for _, identifier := range identifiers {
 		if !utf8.ValidString(identifier) {
 			return fmt.Errorf("disposition supersession identifier %q: %w",
@@ -193,8 +146,6 @@ func (s FindingDispositionSupersession) Validate() error {
 	return nil
 }
 
-// Validate reports whether a review record is identified, attributable,
-// exact-base/head bound, completed, and internally consistent.
 func (r ReviewRecord) Validate() error {
 	switch {
 	case r.InvocationID == "":
@@ -245,7 +196,6 @@ func (r ReviewRecord) Validate() error {
 	return nil
 }
 
-// NewReviewRecord constructs a detached record with canonical finding IDs.
 func NewReviewRecord(record ReviewRecord) (ReviewRecord, error) {
 	record.CompletedAt = record.CompletedAt.UTC()
 	record.Admission = detachedReviewAdmission(record.Admission)
@@ -261,9 +211,6 @@ func NewReviewRecord(record ReviewRecord) (ReviewRecord, error) {
 	return record, nil
 }
 
-// ReviewFailure is the durable routing account for a pass that produced no
-// ReviewRecord. A contradiction is still recorded before the engine returns
-// it loudly, so restart and audit do not lose the failed invocation.
 type ReviewFailure struct {
 	InvocationID InvocationID       `json:"invocation_id"`
 	RunID        RunID              `json:"run_id"`
@@ -293,20 +240,6 @@ func (f ReviewFailure) Validate() error {
 	return nil
 }
 
-// ReviewRetry is the durable, mutable current-state of a pending
-// same-invocation transient retry (plan §7; issue #498). A transient
-// request/inspect/poll/verification failure does not terminalize the
-// invocation, so its retry deadline lives only in process memory; this row
-// records it durably so a daemon restart during the backoff reconstructs the
-// remaining delay instead of retrying immediately. At most one is live per
-// run, keyed by RunID; a new round or invocation overwrites it, and any
-// superseding outcome clears it.
-//
-// The row is a delay claim, never authority. The deadline is derived, never
-// stored: ObservedAt + delay(Round). The engine re-derives it and re-binds to
-// the current candidate at the gate, so a decoded row can postpone a retry but
-// can never authorize skipping backoff, changing the invocation, or advancing
-// the round.
 type ReviewRetry struct {
 	RunID        RunID        `json:"run_id"`
 	InvocationID InvocationID `json:"invocation_id"`

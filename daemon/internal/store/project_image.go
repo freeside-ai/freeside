@@ -37,9 +37,6 @@ SELECT id, repository, repository_id, commit_sha, recipe_digest, base_image_ref,
 FROM project_images WHERE repository_id = ? ORDER BY rowid`
 )
 
-// RecordProjectImage writes one immutable build result. Project images are
-// daemon-internal runtime artifacts rather than synchronized client state, so
-// this belongs on InternalTx and does not bump the server revision.
 func (tx *InternalTx) RecordProjectImage(ctx context.Context, image domain.ProjectImage) error {
 	body, err := encode(image)
 	if err != nil {
@@ -58,9 +55,6 @@ func (tx *InternalTx) RecordProjectImage(ctx context.Context, image domain.Proje
 	return nil
 }
 
-// ProjectImageRefRecorded reports whether any repository has durably claimed
-// an image reference. Failure cleanup uses this global ownership check before
-// deleting content-addressed image state shared across repository builds.
 func (tx *ReadTx) ProjectImageRefRecorded(
 	ctx context.Context, imageRef domain.ImageRef,
 ) (bool, error) {
@@ -75,17 +69,12 @@ func (tx *ReadTx) ProjectImageRefRecorded(
 	return recorded, nil
 }
 
-// ProjectImageRefsOnRegistry returns the recorded project-image references
-// whose registry is exactly registry (for example "127.0.0.1:5216"), in
-// insertion order. It reads the image_ref column only and decodes no body.
 func (tx *ReadTx) ProjectImageRefsOnRegistry(
 	ctx context.Context, registry string,
 ) ([]domain.ImageRef, error) {
 	return tx.imageRefsOnRegistry(ctx, projectImageRefsOnRegistrySQL, "project image", registry)
 }
 
-// imageRefsOnRegistry runs a registry-prefix query using exact substr matching
-// rather than LIKE, so metacharacters in registry never broaden the match.
 func (tx *ReadTx) imageRefsOnRegistry(
 	ctx context.Context, query, kind, registry string,
 ) ([]domain.ImageRef, error) {
@@ -104,11 +93,6 @@ func (tx *ReadTx) imageRefsOnRegistry(
 	return refs, nil
 }
 
-// GetProjectImageByRef reconstructs the immutable project-image record that
-// produced one image reference, reporting absence rather than erroring. The
-// reference is globally unique (RecordProjectImage keys on image_ref), so this
-// binds a configured agent image back to the provenance production publication
-// already treats as authority, without knowing which repository built it.
 func (tx *ReadTx) GetProjectImageByRef(
 	ctx context.Context, imageRef domain.ImageRef,
 ) (domain.ProjectImage, bool, error) {
@@ -129,7 +113,6 @@ func (tx *ReadTx) GetProjectImageByRef(
 	return image, true, nil
 }
 
-// GetProjectImage reconstructs one immutable project-image result.
 func (tx *ReadTx) GetProjectImage(ctx context.Context, id domain.Digest) (domain.ProjectImage, error) {
 	image, err := scanProjectImage(tx.tx.QueryRowContext(ctx, getProjectImageSQL, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -144,7 +127,6 @@ func (tx *ReadTx) GetProjectImage(ctx context.Context, id domain.Digest) (domain
 	return image, nil
 }
 
-// ListProjectImages returns one repository's build results in insertion order.
 func (tx *ReadTx) ListProjectImages(ctx context.Context, repositoryID int64) ([]domain.ProjectImage, error) {
 	rows, err := tx.tx.QueryContext(ctx, listProjectImagesSQL, repositoryID)
 	if err != nil {
@@ -168,9 +150,6 @@ func (tx *ReadTx) ListProjectImages(ctx context.Context, repositoryID int64) ([]
 	return images, nil
 }
 
-// projectImageEnvironmentDigest is the environment_digest column value for one
-// record: NULL for a record without an environment, its content address
-// otherwise.
 func projectImageEnvironmentDigest(image domain.ProjectImage) (sql.NullString, error) {
 	if image.Environment == nil {
 		return sql.NullString{}, nil
@@ -198,8 +177,6 @@ func scanProjectImage(row scanner) (domain.ProjectImage, error) {
 	if err != nil {
 		return domain.ProjectImage{}, err
 	}
-	// The column is NULL exactly when the body has no environment, so a row
-	// cannot gain or lose compatibility evidence through either one alone.
 	wantEnvironmentDigest, err := projectImageEnvironmentDigest(image)
 	if err != nil {
 		return domain.ProjectImage{}, err

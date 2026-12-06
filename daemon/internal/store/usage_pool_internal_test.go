@@ -542,3 +542,51 @@ func TestRunHoldRoundTripsItsUsagePool(t *testing.T) {
 		t.Fatalf("pool beside another reason = %v, want %v", err, domain.ErrHoldDetailMismatch)
 	}
 }
+
+func TestReviewSlotReleasesWhenTheRunsWorkflowCloses(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, admission := reviewSlotFixture(t)
+	active := func() int {
+		t.Helper()
+		var got int
+		if err := st.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			got, err = tx.ActiveUsagePoolSlotCount(ctx, "identity:auth-1")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	var taskID domain.TaskID
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		if err := openAndCloseReviewIntent(ctx, tx, admission.InvocationID); err != nil {
+			return err
+		}
+		run, err := tx.GetRun(ctx, admission.RunID)
+		if err != nil {
+			return err
+		}
+		taskID = run.TaskID
+		if err := tx.RecordTaskStart(ctx, admission.RunID, slotAt); err != nil {
+			return err
+		}
+		_, err = tx.AbandonTask(ctx, taskID, slotAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := active(); got != 1 {
+		t.Fatalf("abandoned, workflow open: active = %d, want 1", got)
+	}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		_, _, err := tx.CloseTaskWorkflow(ctx, taskID, 1, slotAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := active(); got != 0 {
+		t.Fatalf("workflow closed: active = %d, want 0", got)
+	}
+}

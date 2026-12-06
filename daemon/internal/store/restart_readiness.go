@@ -9,23 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// RestartReadiness reports whether it is safe to restart the daemon at now:
-// the update drain in force and a count of each kind of running work the
-// store records (issue #3103). It writes nothing.
-//
-// The store records three of the blocker kinds. Verification jobs, image
-// builds, probes, proof passes, and publications exist only in the running
-// process, so the caller passes their counts in running (#3104), and they are
-// added to the kinds the store counts.
-//
-//   - execution_launch: an execution admission holding its slot, by the
-//     rule pool admission applies (executionSlotsHeld).
-//   - review_launch: a review admission holding its slot (reviewSlotHeld).
-//   - credential_lease: a live auth-store mutation lease whose holder is not
-//     a launch already counted. A handoff lease names its invocation as
-//     holder, so it isn't counted twice; a Codex auth refresh names its own
-//     holder, so it is counted beside its launch. Counting too much only
-//     delays readiness.
 func (tx *ReadTx) RestartReadiness(
 	ctx context.Context, now time.Time, running map[domain.RestartBlockerKind]int,
 ) (domain.RestartReadiness, error) {
@@ -73,18 +56,11 @@ func (tx *ReadTx) RestartReadiness(
 	return readiness, nil
 }
 
-// ReviewLaunchesHeld counts the review admissions holding a slot, by the
-// rule RestartReadiness counts review_launch. While a drain is in force the
-// publication lane keeps passing only while this is above zero: a held slot
-// ends only when a pass inspects its review (#3104).
 func (tx *ReadTx) ReviewLaunchesHeld(ctx context.Context) (int, error) {
 	held, err := tx.reviewSlotsHeld(ctx)
 	return len(held), err
 }
 
-// reviewSlotsHeld returns every review admission holding a slot under
-// reviewSlotHeld's rule, as reviewSlotHolders iterates them but without
-// reading whose identity holds each.
 func (tx *ReadTx) reviewSlotsHeld(ctx context.Context) ([]domain.InvocationID, error) {
 	ids, err := queryIDs[domain.InvocationID](ctx, tx, `SELECT invocation_id FROM review_admissions`)
 	if err != nil {
@@ -103,8 +79,6 @@ func (tx *ReadTx) reviewSlotsHeld(ctx context.Context) ([]domain.InvocationID, e
 	return held, nil
 }
 
-// liveMutationLeases returns the auth-store mutation lease of every identity
-// that declares one, when it is held at now.
 func (tx *ReadTx) liveMutationLeases(ctx context.Context, now time.Time) ([]domain.AuthStoreMutationLease, error) {
 	identities, err := tx.ListAuthIdentities(ctx)
 	if err != nil {

@@ -9,16 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The control plane and its enrolled hosts (migration 0159) are the records
-// the movable control plane builds on (plan §5.9, issue #265). They are
-// ordinary state: every write validates the record it leaves, and every read
-// decodes through Validate, so a bad row fails the read. No client reads
-// them, so the writes live on InternalTx and leave the server revision alone.
-// The store keeps no epoch and no remote head; domain.ControlPlane.Seat takes
-// a head the caller has just observed.
-
-// ControlPlane returns the installation's one control-plane record, which
-// migration 0159 seeds standalone.
 func (tx *ReadTx) ControlPlane(ctx context.Context) (domain.ControlPlane, error) {
 	var plane domain.ControlPlane
 	if err := tx.tx.QueryRowContext(ctx,
@@ -32,8 +22,6 @@ func (tx *ReadTx) ControlPlane(ctx context.Context) (domain.ControlPlane, error)
 	return plane, nil
 }
 
-// SetControlPlaneMode stores the control plane's mode, keeping its id. It
-// refuses a mode Validate refuses.
 func (tx *InternalTx) SetControlPlaneMode(ctx context.Context, mode domain.ControlPlaneMode) error {
 	plane, err := tx.ControlPlane(ctx)
 	if err != nil {
@@ -51,7 +39,6 @@ func (tx *InternalTx) SetControlPlaneMode(ctx context.Context, mode domain.Contr
 
 const selectEnrolledHostSQL = `SELECT id, public_key, enrolled_at FROM enrolled_hosts`
 
-// EnrolledHost returns the enrolled host with the given id, or ErrNotFound.
 func (tx *ReadTx) EnrolledHost(ctx context.Context, id domain.EnrolledHostID) (domain.EnrolledHost, error) {
 	host, err := scanEnrolledHost(tx.tx.QueryRowContext(ctx, selectEnrolledHostSQL+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -63,7 +50,6 @@ func (tx *ReadTx) EnrolledHost(ctx context.Context, id domain.EnrolledHostID) (d
 	return host, nil
 }
 
-// ListEnrolledHosts returns every enrolled host, ordered by id.
 func (tx *ReadTx) ListEnrolledHosts(ctx context.Context) ([]domain.EnrolledHost, error) {
 	rows, err := tx.tx.QueryContext(ctx, selectEnrolledHostSQL+` ORDER BY id`)
 	if err != nil {
@@ -103,9 +89,6 @@ func scanEnrolledHost(row interface{ Scan(...any) error }) (domain.EnrolledHost,
 	return host, nil
 }
 
-// AddEnrolledHost stores a new enrolled host. It refuses a host Validate
-// refuses, and a host whose id or public key is taken
-// (domain.ErrEnrolledHostExists).
 func (tx *InternalTx) AddEnrolledHost(ctx context.Context, host domain.EnrolledHost) error {
 	if err := host.Validate(); err != nil {
 		return fmt.Errorf("add enrolled host: %w", err)

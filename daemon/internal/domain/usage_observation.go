@@ -10,30 +10,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// Usage observations are append-only, numbers-only telemetry. They describe
-// what a route reported after an invocation; they never authorize admission,
-// quota, or budget decisions. Each row is a cumulative snapshot for its
-// (invocation, source, kind, metric) at Sequence. Projections use the greatest
-// sequence and keep absence distinct from an observed zero quantity.
-
-// UsageSource names the route that reported a measurement. The zero value is
-// invalid by design.
 type UsageSource string
 
 const (
 	UsageSourceAdapterTranscript UsageSource = "adapter_transcript"
 	UsageSourceReviewSource      UsageSource = "review_source"
-	// UsageSourcePartialTranscript is the sum of per-message usage read from
-	// a transcript that has no terminal result, because the invocation was
-	// killed or lost before it ended. It is a lower bound: a message still
-	// streaming when the transcript stops is missing, and it carries
-	// reported_usage tokens only, since assistant messages report no cost.
-	// The source value, not the metric name, marks it partial
-	// (devlog/2026-11-20-1017-partial-usage-source.md).
 	UsageSourcePartialTranscript UsageSource = "partial_transcript"
 )
 
-// AllUsageSources is the single registration point for usage sources.
 var AllUsageSources = []UsageSource{
 	UsageSourceAdapterTranscript,
 	UsageSourceReviewSource,
@@ -49,7 +33,6 @@ func (s UsageSource) valid() bool {
 	}
 }
 
-// partial reports whether the source measures only part of an invocation.
 func (s UsageSource) partial() bool {
 	switch s {
 	case UsageSourceAdapterTranscript, UsageSourceReviewSource:
@@ -60,8 +43,6 @@ func (s UsageSource) partial() bool {
 	return false
 }
 
-// UsageMeasurementKind preserves plan §8's deliberately distinct resource
-// measures. The zero value is invalid by design.
 type UsageMeasurementKind string
 
 const (
@@ -70,8 +51,6 @@ const (
 	UsageMeasurementQuotaConsumption UsageMeasurementKind = "quota_consumption"
 )
 
-// AllUsageMeasurementKinds is the single registration point for measurement
-// kinds.
 var AllUsageMeasurementKinds = []UsageMeasurementKind{
 	UsageMeasurementBillableCost,
 	UsageMeasurementReportedUsage,
@@ -88,7 +67,6 @@ func (k UsageMeasurementKind) valid() bool {
 	}
 }
 
-// UsageObservation is one attributed, cumulative usage snapshot.
 type UsageObservation struct {
 	InvocationID    string               `json:"invocation_id"`
 	RunID           string               `json:"run_id"`
@@ -105,7 +83,6 @@ type UsageObservation struct {
 	ObservedAt      time.Time            `json:"observed_at"`
 }
 
-// Validate reports whether the observation is well-formed.
 func (o UsageObservation) Validate() error {
 	for field, id := range map[string]string{
 		"invocation_id": o.InvocationID,
@@ -166,7 +143,6 @@ func validUsageToken(value string) bool {
 	return true
 }
 
-// UsageTotal is the sum of the latest observations for one measurement.
 type UsageTotal struct {
 	Kind     UsageMeasurementKind `json:"kind"`
 	Metric   string               `json:"metric"`
@@ -174,7 +150,6 @@ type UsageTotal struct {
 	Quantity int64                `json:"quantity"`
 }
 
-// Validate reports whether the total is well-formed.
 func (t UsageTotal) Validate() error {
 	if !t.Kind.valid() {
 		return fmt.Errorf("usage total kind %q: %w", t.Kind, ErrInvalidUsageMeasurementKind)
@@ -191,7 +166,6 @@ func (t UsageTotal) Validate() error {
 	return nil
 }
 
-// UsageTreatmentGroup is the comparison projection for one treatment.
 type UsageTreatmentGroup struct {
 	TreatmentDigest  Digest       `json:"treatment_digest"`
 	Invocations      int          `json:"invocations"`
@@ -199,7 +173,6 @@ type UsageTreatmentGroup struct {
 	Totals           []UsageTotal `json:"totals"`
 }
 
-// Validate reports whether the treatment group is well-formed and canonical.
 func (g UsageTreatmentGroup) Validate() error {
 	if !contentaddr.Valid(string(g.TreatmentDigest)) {
 		return fmt.Errorf("usage treatment group treatment_digest %q: %w", g.TreatmentDigest, ErrInvalidDigest)
@@ -242,15 +215,11 @@ type usageTotalKey struct {
 	Unit   string
 }
 
-// ProjectRunUsage returns per-run totals from the latest snapshot for each
-// invocation, source, kind, and metric. Empty input returns nil so a caller can
-// render telemetry absence as null instead of zero.
 func ProjectRunUsage(rows []UsageObservation) ([]UsageTotal, error) {
 	latest := latestUsageObservations(rows)
 	return sumUsage(latest)
 }
 
-// ProjectUsageComparison groups the latest observations by treatment digest.
 func ProjectUsageComparison(rows []UsageObservation) ([]UsageTreatmentGroup, error) {
 	byTreatment := make(map[Digest][]UsageObservation)
 	for _, row := range rows {
@@ -343,23 +312,14 @@ func usageTotalLess(left, right UsageTotal) bool {
 	return left.Unit < right.Unit
 }
 
-// UsageCoverage is how much of one admitted invocation's token use its
-// observations cover. It is derived at read time from the run's admissions
-// and observations and never stored. The zero value is invalid by design.
 type UsageCoverage string
 
 const (
-	// UsageCoverageComplete is an invocation with an observation from a
-	// terminal source: its route reported the whole invocation.
 	UsageCoverageComplete UsageCoverage = "complete"
-	// UsageCoveragePartial is an invocation whose only observations are
-	// partial: it ended early and its tokens are a lower bound.
-	UsageCoveragePartial UsageCoverage = "partial"
-	// UsageCoverageMissing is an admitted invocation with no observation.
-	UsageCoverageMissing UsageCoverage = "missing"
+	UsageCoveragePartial  UsageCoverage = "partial"
+	UsageCoverageMissing  UsageCoverage = "missing"
 )
 
-// AllUsageCoverages is the single registration point for usage coverages.
 var AllUsageCoverages = []UsageCoverage{
 	UsageCoverageComplete,
 	UsageCoveragePartial,
@@ -375,17 +335,12 @@ func (c UsageCoverage) valid() bool {
 	}
 }
 
-// InvocationUsage is one invocation's usage coverage and the totals of its
-// latest reported_usage observations. Tokens is empty, never nil, for a
-// missing invocation, and holds only the metrics the route reported, so an
-// unobserved metric is absent rather than zero.
 type InvocationUsage struct {
 	InvocationID InvocationID  `json:"invocation_id"`
 	Coverage     UsageCoverage `json:"coverage"`
 	Tokens       []UsageTotal  `json:"tokens"`
 }
 
-// Validate reports whether the entry is well-formed and canonical.
 func (u InvocationUsage) Validate() error {
 	if u.InvocationID == "" {
 		return fmt.Errorf("invocation usage invocation_id: %w", ErrEmptyID)
@@ -410,13 +365,6 @@ func (u InvocationUsage) Validate() error {
 	return nil
 }
 
-// ProjectInvocationUsage returns one entry per invocation, sorted by id: each
-// admitted invocation, and any invocation with an observation, so observed
-// usage is never hidden by a narrower admitted list. An invocation with any
-// terminal-source observation is complete, and its totals come from those
-// sources alone, so a partial reading never adds to a complete one. One with
-// only partial observations is partial; one with none is missing. Totals use
-// the latest-sequence rule ProjectRunUsage applies.
 func ProjectInvocationUsage(admitted []InvocationID, rows []UsageObservation) ([]InvocationUsage, error) {
 	byInvocation := make(map[InvocationID][]UsageObservation)
 	for _, id := range admitted {

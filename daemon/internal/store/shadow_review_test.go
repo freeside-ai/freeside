@@ -592,3 +592,37 @@ func TestShadowAndRoutedReviewRejectDualLinkedFinding(t *testing.T) {
 		})
 	}
 }
+
+func TestShadowReviewRefusesAnExternalFindingAsQuarantined(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	at := time.Date(2026, 8, 24, 1, 30, 0, 0, time.UTC)
+	st := openStore(t, store.Options{})
+	run := domain.Run{
+		ID: "run-shadow-external", ProjectID: "project-1",
+		SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+	}
+	finding := domain.Finding{
+		ID: "finding-shadow-external", RunID: run.ID,
+		Source: string(domain.ShadowReviewClaudeLocal), Severity: domain.FindingSeverityP2,
+		Location: &domain.FindingLocation{Path: "daemon/main.go", StartLine: 4, EndLine: 4},
+		Message:  "unchecked error", RawText: "unchecked error", CreatedAt: at,
+		External: &domain.ExternalFindingProvenance{},
+	}
+	routed := routedCandidate(t, run.ID, "routed-external-1", 1, nil, at)
+	shadow := shadowRecord(t, run.ID, "shadow-external-1", 1, []domain.FindingID{finding.ID}, at)
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(ctx, run); err != nil {
+			return err
+		}
+		return tx.PutReviewRecord(ctx, routed, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := st.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.PutShadowReviewRecord(ctx, shadow, []domain.Finding{finding})
+	})
+	if !errors.Is(err, domain.ErrExternalFindingQuarantined) {
+		t.Fatalf("shadow write with an external finding = %v, want ErrExternalFindingQuarantined", err)
+	}
+}

@@ -13,15 +13,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// ErrTaskWorkflowClosed forbids advancement, not observation or resource
-// release. It never means the provider stopped or an external effect rolled back.
 var ErrTaskWorkflowClosed = errors.New("task workflow episode is closed")
 
 const abandonedWorkflowReason = "Operator abandoned this workflow episode."
 
-// TaskWorkflowClosure identifies the exact admitted start closed by the
-// operator. Runs are captured from authoritative membership, not supplied by
-// the caller. A later admission never clears this record.
 type TaskWorkflowClosure struct {
 	TaskID       domain.TaskID  `json:"task_id"`
 	StartOrdinal int            `json:"start_ordinal"`
@@ -32,10 +27,6 @@ type TaskWorkflowClosure struct {
 	Reason       string         `json:"reason"`
 }
 
-// TaskWorkflowEpisode returns the start owning a run in authoritative
-// task-run order. Campaign identity alone cannot distinguish reattempts.
-// It uses the structural run binding, avoiding the approval readers that
-// themselves ask whether a workflow is closed.
 func (tx *ReadTx) TaskWorkflowEpisode(ctx context.Context, runID domain.RunID) (domain.TaskID, *domain.TaskLifecycleFact, error) {
 	var taskID domain.TaskID
 	var body []byte
@@ -73,9 +64,6 @@ func (tx *ReadTx) TaskWorkflowEpisode(ctx context.Context, runID domain.RunID) (
 		if startIndex < 0 {
 			return "", nil, errRowInconsistent
 		}
-		// Migration 0072 represented an existing campaign with its newest
-		// launched run. Earlier runs in that campaign belong to that same
-		// synthetic episode, not to an unowned pre-start interval.
 		migratedCampaign := fact.SourceID == "migration:start" &&
 			fact.CampaignID != nil && run.CampaignID == *fact.CampaignID
 		if startIndex <= index || migratedCampaign {
@@ -104,8 +92,6 @@ func (tx *ReadTx) abandonedWorkflowStart(ctx context.Context, taskID domain.Task
 	return domain.TaskLifecycleFact{}, fmt.Errorf("task %q episode %d has no bound abandonment: %w", taskID, ordinal, domain.ErrParentKeyMismatch)
 }
 
-// GetTaskWorkflowClosure rechecks the closure's episode and captured membership
-// on every read. Missing closure is ErrNotFound; malformed authority fails loud.
 func (tx *ReadTx) GetTaskWorkflowClosure(ctx context.Context, taskID domain.TaskID, ordinal int) (TaskWorkflowClosure, error) {
 	var runID domain.RunID
 	var revision int64
@@ -164,9 +150,6 @@ func (tx *ReadTx) workflowEpisodeRuns(ctx context.Context, taskID domain.TaskID,
 	return result, nil
 }
 
-// CloseTaskWorkflow commits closure only for an already-abandoned, explicitly
-// selected episode. Slot release belongs in a preceding committed transaction.
-// A repair can therefore never abandon whichever episode happens to be newest.
 func (tx *WriteTx) CloseTaskWorkflow(ctx context.Context, taskID domain.TaskID, ordinal int, now time.Time) (TaskWorkflowClosure, bool, error) {
 	existing, err := tx.GetTaskWorkflowClosure(ctx, taskID, ordinal)
 	if err == nil {
@@ -191,8 +174,6 @@ func (tx *WriteTx) CloseTaskWorkflow(ctx context.Context, taskID domain.TaskID, 
 		if item.Subject.Type != domain.SubjectTask {
 			continue
 		}
-		// Resolving ownership refuses an item that records no producing run,
-		// so closure never strands one it cannot attribute.
 		if _, _, err := tx.AttentionItemWorkflowEpisode(ctx, item); err != nil {
 			return TaskWorkflowClosure{}, false, err
 		}
@@ -214,15 +195,10 @@ func (tx *WriteTx) CloseTaskWorkflow(ctx context.Context, taskID domain.TaskID, 
 	return closure, true, err
 }
 
-// RequireRunWorkflowOpen gates advancement while allowing callers to record
-// authenticated late results through their separate observation paths.
 func (tx *ReadTx) RequireRunWorkflowOpen(ctx context.Context, runID domain.RunID) error {
-	// Earlier migration data steps may use current readers.
 	if exists, err := tx.tableExists(ctx, "task_workflow_closures"); err != nil || !exists {
 		return err
 	}
-	// Authenticate every row before filtering. A rewritten copied task/start
-	// key must not hide a closure and turn a corrupt row into permission.
 	closures, err := tx.ListTaskWorkflowClosures(ctx)
 	if err != nil || len(closures) == 0 {
 		return err
@@ -245,9 +221,6 @@ type taskAttentionWorkflowOrigin struct {
 	RunID  domain.RunID  `json:"run_id"`
 }
 
-// PutTaskAttentionItem preserves a task-subject notice's actual producing run
-// without changing its public subject. Callers must carry the original run,
-// including after a delayed observation or a new episode's admission.
 func (tx *WriteTx) PutTaskAttentionItem(ctx context.Context, item domain.AttentionItem, runID domain.RunID) error {
 	taskID, _, err := tx.TaskWorkflowEpisode(ctx, runID)
 	if err != nil {
@@ -319,8 +292,6 @@ func (tx *ReadTx) taskAttentionWorkflowRun(ctx context.Context, item domain.Atte
 	return runID, nil
 }
 
-// AttentionItemWorkflowEpisode resolves ownership from the stored subject or
-// proposal binding. A displayed project or a mention of a task grants none.
 func (tx *ReadTx) AttentionItemWorkflowEpisode(ctx context.Context, item domain.AttentionItem) (domain.TaskID, int, error) {
 	var runID domain.RunID
 	switch {
@@ -333,7 +304,6 @@ func (tx *ReadTx) AttentionItemWorkflowEpisode(ctx context.Context, item domain.
 		if err != nil {
 			return "", 0, err
 		}
-		// An adoption card has no run and so no workflow episode.
 		if subject.declaration != nil {
 			runID = subject.declaration.RunID
 		}
@@ -345,9 +315,6 @@ func (tx *ReadTx) AttentionItemWorkflowEpisode(ctx context.Context, item domain.
 		var err error
 		runID, err = tx.taskAttentionWorkflowRun(ctx, item)
 		if errors.Is(err, ErrNotFound) {
-			// Every task-subject item records its producing run when it is
-			// created (PutTaskAttentionItem). One without that origin is a
-			// row from before origins existed, and its owner is never guessed.
 			return "", 0, fmt.Errorf("task item %q records no producing run: %w", item.ID, domain.ErrParentKeyMismatch)
 		}
 		if err != nil {
@@ -368,9 +335,6 @@ func (tx *ReadTx) RequireItemWorkflowOpen(ctx context.Context, item domain.Atten
 	if exists, err := tx.tableExists(ctx, "task_workflow_closures"); err != nil || !exists {
 		return err
 	}
-	// Before the first closure there is no new authority to enforce. This
-	// also permits a proposal's existing two-step creation/binding protocol;
-	// BindProposalItem checks the completed authoritative binding.
 	closures, err := tx.ListTaskWorkflowClosures(ctx)
 	if err != nil || len(closures) == 0 {
 		return err
@@ -400,9 +364,6 @@ func (tx *WriteTx) captureClosedWorkflowMembership(ctx context.Context) error {
 	return err
 }
 
-// A fresh run and its explicit cap-checked admission share one transaction.
-// Validate at commit so that order can stay atomic, while an ordinary new run
-// cannot silently extend a closed episode and invalidate its captured members.
 func (tx *WriteTx) validateClosedWorkflowMembership(ctx context.Context) error {
 	for _, closure := range tx.workflowClosures {
 		ids, err := tx.workflowEpisodeRuns(ctx, closure.TaskID, closure.StartOrdinal)
@@ -416,8 +377,6 @@ func (tx *WriteTx) validateClosedWorkflowMembership(ctx context.Context) error {
 	return nil
 }
 
-// RequireProposalWorkflowOpen uses the proposal's authenticated target, not
-// its display subject, to fence approval and effect dispatch.
 func (tx *ReadTx) RequireProposalWorkflowOpen(ctx context.Context, id domain.ProposalInstanceID) error {
 	instance, err := tx.GetProposalInstance(ctx, id)
 	if err != nil {
@@ -427,7 +386,6 @@ func (tx *ReadTx) RequireProposalWorkflowOpen(ctx context.Context, id domain.Pro
 	if err != nil {
 		return err
 	}
-	// An adoption card has no run, so no run workflow fences it.
 	if subject.declaration == nil {
 		return nil
 	}

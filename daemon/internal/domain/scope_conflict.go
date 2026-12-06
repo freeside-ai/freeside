@@ -20,8 +20,6 @@ const (
 	MaxScopeConflictPathBytes    = 1 << 10
 )
 
-// ScopeConflict accompanies a completed candidate whose required work extends
-// beyond its approved paths. It grants no permission to change those paths.
 type ScopeConflict struct {
 	Version  string   `json:"version"`
 	Paths    []string `json:"paths"`
@@ -75,8 +73,6 @@ func EncodeScopeConflict(c ScopeConflict) ([]byte, error) {
 	return body, nil
 }
 
-// ScopeConflictFacts binds the untouched paths to the immutable run policy and
-// imported candidate. The reason for the conflict remains an agent claim.
 type ScopeConflictFacts struct {
 	Paths         []string `json:"paths"`
 	DeclaredPaths []string `json:"declared_paths"`
@@ -96,7 +92,6 @@ func (f ScopeConflictFacts) Validate() error {
 		}
 	}
 	for _, p := range f.Paths {
-		// The importer uses this same matcher; domain cannot import importer.
 		if pathfold.MatchAny(f.DeclaredPaths, p, false) {
 			return ErrCardFactInconsistent
 		}
@@ -114,8 +109,6 @@ func cloneScopeConflictFacts(in *ScopeConflictFacts) *ScopeConflictFacts {
 	return &out
 }
 
-// ScopeDecisionFacts records the accepted narrower scope, without claiming the
-// omitted obligation is satisfied. It is reconstructed from an accepted command.
 type ScopeDecisionFacts struct {
 	Paths         []string  `json:"paths"`
 	DeclaredPaths []string  `json:"declared_paths"`

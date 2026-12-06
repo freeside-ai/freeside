@@ -330,3 +330,19 @@ func TestTaskLineProvenanceWireRendersTheStoredMarkForm(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskEventTaskLineRendersTheWireProvenance(t *testing.T) {
+	t.Parallel()
+	mark := domain.TaskLinePassedOverMark{
+		Agent: "claude-a", Pool: "claude-max-a", Window: "five_hour",
+		Source: domain.ExhaustedMarkUsageReading, MarkedAt: time.Date(2026, 8, 12, 3, 0, 0, 0, time.UTC),
+	}
+	event := domain.TaskEventTaskLine{Provenance: &domain.TaskLineProvenance{PassedOver: &mark}}
+	body, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"passed_over":{"agent":"claude-a","enrollment":null,`) {
+		t.Fatalf("task line event = %s, want the wire form of the passed-over mark", body)
+	}
+}

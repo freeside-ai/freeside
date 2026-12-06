@@ -319,3 +319,24 @@ func TestRunClocksOfFinishedEndsAreDistinct(t *testing.T) {
 		t.Fatal("the run's end and the interval's end share a pointer")
 	}
 }
+
+func TestRunClocksOfHoldDoesNotReduceActiveTime(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
+	invocation := domain.InvocationID("inv-1")
+	reason := domain.HoldVerificationFindings
+	milestones := []domain.RunMilestone{
+		{RunID: "run-1", Kind: domain.MilestoneInvocationStarted, InvocationID: &invocation, RecordedAt: t0},
+		{RunID: "run-1", Kind: domain.MilestonePublicationBlocked, InvocationID: &invocation, Reason: &reason, RecordedAt: t0.Add(10 * time.Second)},
+		{RunID: "run-1", Kind: domain.MilestoneExecutionExportRecorded, InvocationID: &invocation, RecordedAt: t0.Add(30 * time.Second)},
+	}
+	for _, m := range milestones {
+		if err := m.Validate(); err != nil {
+			t.Fatalf("fixture milestone %s: %v", m.Kind, err)
+		}
+	}
+	got := domain.RunClocksOf(milestones, false, t0.Add(60*time.Second))
+	if got == nil || got.ActiveSeconds != 30 {
+		t.Fatalf("clocks = %+v, want 30 active seconds through the hold", got)
+	}
+}

@@ -25,11 +25,6 @@ SELECT run_id, invocation_id, round, base_sha, head_sha, failure_digest,
 FROM review_configuration_recovery_transitions WHERE run_id = ? ORDER BY id DESC LIMIT 1`
 )
 
-// RecordReviewConfigurationRecoveryTransition appends one command-backed
-// authorization for one parked configuration failure. Rows are never updated.
-// The unique binding prevents a second command from recording another
-// effective recovery for the same failure, while command replay is handled
-// before this method by signet.
 func (tx *InternalTx) RecordReviewConfigurationRecoveryTransition(
 	ctx context.Context, transition domain.ReviewConfigurationRecoveryTransition,
 ) error {
@@ -50,16 +45,6 @@ func (tx *InternalTx) RecordReviewConfigurationRecoveryTransition(
 	return nil
 }
 
-// requireReviewConfigurationRecoveryCommand re-derives the transition's
-// complete authority: the accepted command action, the immutable binding on
-// its carrier item, the parked configuration row plus canonical body digest,
-// and the explicit profile supersession must all agree. The supersession is
-// re-gated from the stored profiles, never from the decoded transition: the
-// superseding revision must be the repository's latest and differ from the
-// superseded revision only in its review configuration digest. The daemon's
-// currently effective configuration digest is engine knowledge, so that final
-// equality is enforced by the engine on every read of this transition, not
-// here.
 func (tx *ReadTx) requireReviewConfigurationRecoveryCommand(
 	ctx context.Context, transition domain.ReviewConfigurationRecoveryTransition,
 ) error {
@@ -128,15 +113,6 @@ func (tx *ReadTx) requireReviewConfigurationRecoveryCommand(
 	return nil
 }
 
-// reviewConfigRecoveryEnvironmental reports whether a read re-gate failure
-// is an operational error (a driver failure, a cancelled context, a dead
-// connection or transaction) that must propagate for retry. Everything else
-// the decode, validation, and re-gate of persisted state can produce is a
-// determinate integrity or policy rejection, so classification defaults to
-// ineffective rather than enumerating rejection sentinels: a misclassified
-// operational error costs one parked tick and is re-read on the next
-// reconcile pass, while the inverse misclassification error-loops the lane
-// on a tampered row.
 func reviewConfigRecoveryEnvironmental(err error) bool {
 	var driverErr *sqlite.Error
 	return errors.As(err, &driverErr) ||
@@ -151,14 +127,6 @@ func ineffectiveReviewConfigRecovery(runID domain.RunID, err error) error {
 		runID, domain.ErrReviewConfigRecoveryIneffective, err)
 }
 
-// LatestReviewConfigurationRecoveryTransition reconstructs the newest
-// configuration recovery for a run. Presence is separate because no decision
-// is the normal unrecovered state. Both structural validation and the
-// command/failure/profile re-gate run on read, so a tampered or unbacked row,
-// or one whose adopted profile is no longer the repository's latest, cannot
-// authorize resuming the parked review; every such determinate rejection is
-// additionally wrapped with domain.ErrReviewConfigRecoveryIneffective, while
-// environmental read failures propagate unwrapped for retry.
 func (tx *ReadTx) LatestReviewConfigurationRecoveryTransition(
 	ctx context.Context, runID domain.RunID,
 ) (domain.ReviewConfigurationRecoveryTransition, bool, error) {
@@ -217,13 +185,6 @@ func (tx *ReadTx) LatestReviewConfigurationRecoveryTransition(
 	return transition, true, nil
 }
 
-// HasReviewConfigurationRecoveryTransition reports whether any adoption row
-// exists for exactly this failure coordinate. It is deliberately
-// authority-free: presence only distinguishes an operator's adopt conclusion
-// from a decline on an already-concluded item, so the engine can keep an
-// adopted run parked instead of terminalizing it while the adoption is not
-// (or not yet) effective. Every consumer that advances a run still goes
-// through LatestReviewConfigurationRecoveryTransition's full re-gate.
 func (tx *ReadTx) HasReviewConfigurationRecoveryTransition(
 	ctx context.Context, runID domain.RunID, invocationID domain.InvocationID, failureDigest domain.Digest,
 ) (bool, error) {

@@ -16,10 +16,6 @@ INSERT INTO attention_recommendation_sources (
 ) VALUES (?, ?, ?, ?, ?)
 ON CONFLICT (digest) DO NOTHING`
 
-// PutRecommendationSource persists one immutable daemon-written source record.
-// The deferred item foreign key lets a producer insert a record immediately
-// before PutAttentionItem in the same transaction, so creation can derive the
-// recommendation from the complete persisted set.
 func (tx *WriteTx) PutRecommendationSource(
 	ctx context.Context, record domain.RecommendationSourceRecord,
 ) error {
@@ -46,9 +42,6 @@ type recommendationSourceRow struct {
 	body                  []byte
 }
 
-// ListRecommendationSources enumerates and re-gates every source row before
-// filtering to itemID. Enumerating the table prevents a forged copied item_id
-// column from hiding a corrupt record from every keyed read.
 func (tx *ReadTx) ListRecommendationSources(
 	ctx context.Context, itemID domain.ItemID,
 ) ([]domain.RecommendationSourceRecord, error) {
@@ -98,9 +91,6 @@ func (tx *ReadTx) deriveRecommendation(
 	return domain.DeriveRecommendation(item, surface, records, recommendationAuthority{ctx: ctx, tx: tx})
 }
 
-// gateRecommendation suppresses only a recommendation whose stored projection
-// no longer equals the current derivation. The containing item and action set
-// remain readable.
 func (tx *ReadTx) gateRecommendation(ctx context.Context, item *domain.AttentionItem) {
 	surface, err := tx.DecisionSurface(ctx, item.ID)
 	if err != nil {

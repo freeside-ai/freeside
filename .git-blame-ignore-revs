@@ -127,3 +127,6 @@ cebe26d2bccdd6882afb63d7b37cbc0099c4c94a
 
 # Strip comments from domain admitted_image to readiness (#4077)
 cd2b1bf81f1cfd1b8eaaf1a63b86b530d3cf8bc2
+
+# Strip comments from the domain and store packages (#4078)
+0b31190461fa159afaee9d3632b3ca50ec9f22e2

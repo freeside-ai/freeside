@@ -8,41 +8,28 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// TaskEventKind names a recorded daemon fact, never inferred task history.
-// The zero value is invalid.
 type TaskEventKind string
 
 const (
-	TaskEventCreated               TaskEventKind = "task_created"
-	TaskEventStarted               TaskEventKind = "task_started"
-	TaskEventCompleted             TaskEventKind = "task_completed"
-	TaskEventAbandoned             TaskEventKind = "task_abandoned"
-	TaskEventStopRequested         TaskEventKind = "stop_requested"
-	TaskEventStopped               TaskEventKind = "task_stopped"
-	TaskEventStopFailed            TaskEventKind = "stop_failed"
-	TaskEventRunMilestone          TaskEventKind = "run_milestone"
-	TaskEventReviewRequested       TaskEventKind = "review_requested"
-	TaskEventReviewCompleted       TaskEventKind = "review_completed"
-	TaskEventReviewFailed          TaskEventKind = "review_failed"
-	TaskEventVerificationRecorded  TaskEventKind = "verification_recorded"
-	TaskEventCampaignAllocated     TaskEventKind = "campaign_allocated"
-	TaskEventSpecificationApproved TaskEventKind = "specification_approved"
-	TaskEventPROpened              TaskEventKind = "pr_opened"
-	TaskEventPRMerged              TaskEventKind = "pr_merged"
-	// TaskEventExternalReviewReentered marks an admitted external review
-	// sending a published run back to review: the ready card it withdrew and
-	// the finding that started the cycle.
+	TaskEventCreated                 TaskEventKind = "task_created"
+	TaskEventStarted                 TaskEventKind = "task_started"
+	TaskEventCompleted               TaskEventKind = "task_completed"
+	TaskEventAbandoned               TaskEventKind = "task_abandoned"
+	TaskEventStopRequested           TaskEventKind = "stop_requested"
+	TaskEventStopped                 TaskEventKind = "task_stopped"
+	TaskEventStopFailed              TaskEventKind = "stop_failed"
+	TaskEventRunMilestone            TaskEventKind = "run_milestone"
+	TaskEventReviewRequested         TaskEventKind = "review_requested"
+	TaskEventReviewCompleted         TaskEventKind = "review_completed"
+	TaskEventReviewFailed            TaskEventKind = "review_failed"
+	TaskEventVerificationRecorded    TaskEventKind = "verification_recorded"
+	TaskEventCampaignAllocated       TaskEventKind = "campaign_allocated"
+	TaskEventSpecificationApproved   TaskEventKind = "specification_approved"
+	TaskEventPROpened                TaskEventKind = "pr_opened"
+	TaskEventPRMerged                TaskEventKind = "pr_merged"
 	TaskEventExternalReviewReentered TaskEventKind = "external_review_reentered"
-	// TaskEventTaskLineSet marks one task line version: who set it, the
-	// agent it took, the agent it superseded, and, for a router line, the
-	// selection's provenance. A switch is the event whose detail names both
-	// the agent left and the agent taken.
-	TaskEventTaskLineSet TaskEventKind = "task_line_set"
-	// TaskEventSpecifierTriaged marks a task's one triage record: the tier
-	// the triager chose, or the failure or skip that stood in for an
-	// answer, and whether the task escalated (plan §5.13, Specifier
-	// Triage). It is an observation; the record's reason is advisory.
-	TaskEventSpecifierTriaged TaskEventKind = "specifier_triaged"
+	TaskEventTaskLineSet             TaskEventKind = "task_line_set"
+	TaskEventSpecifierTriaged        TaskEventKind = "specifier_triaged"
 )
 
 var AllTaskEventKinds = []TaskEventKind{
@@ -68,8 +55,6 @@ func (k TaskEventKind) valid() bool {
 	}
 }
 
-// TaskRunRole describes a run's binding in its production attempt.
-// Legacy runs without a campaign have no role; the zero value is invalid.
 type TaskRunRole string
 
 const (
@@ -88,8 +73,6 @@ func (r TaskRunRole) valid() bool {
 	}
 }
 
-// TaskEventReview pins a historical review to the invocation and candidate
-// actually reviewed. The event kind distinguishes request, result, and failure.
 type TaskEventReview struct {
 	InvocationID InvocationID        `json:"invocation_id"`
 	Round        int                 `json:"round"`
@@ -99,8 +82,6 @@ type TaskEventReview struct {
 	Failure      *ReviewFailureClass `json:"failure"`
 }
 
-// TaskEventVerification references a recorded readiness decision, not the
-// current readiness of its candidate. Its checklist remains on that decision.
 type TaskEventVerification struct {
 	ItemID  ItemID                `json:"item_id"`
 	Class   ReadinessVerdictClass `json:"class"`
@@ -108,10 +89,6 @@ type TaskEventVerification struct {
 	BaseSHA string                `json:"base_sha"`
 }
 
-// TaskEventExternalReview names what an external review re-entry recorded:
-// the ready card it superseded, the admitted finding that started the cycle,
-// that finding's reviewer login and published head, and the review round the
-// cycle opens. The login is the forge's, never an account or device ID.
 type TaskEventExternalReview struct {
 	ItemID        ItemID    `json:"item_id"`
 	FindingID     FindingID `json:"finding_id"`
@@ -120,13 +97,6 @@ type TaskEventExternalReview struct {
 	HeadSHA       string    `json:"head_sha"`
 }
 
-// TaskEventTaskLine names one task line version as the timeline shows it,
-// in the line's own encoding: Selection for a v2 line, Agent for a v1 line,
-// and neither on a cleared version. SupersededAgent and SupersededSelection
-// are the same pair for the version this one supersedes, both nil for
-// version 1 and after a cleared version. Provenance is the router's
-// citation, nil for an operator line; its passed-over mark names the agent a
-// first admission passed over.
 type TaskEventTaskLine struct {
 	LineID              Digest              `json:"line_id"`
 	Role                RoleName            `json:"role"`
@@ -139,8 +109,6 @@ type TaskEventTaskLine struct {
 	Provenance          *TaskLineProvenance `json:"provenance"`
 }
 
-// MarshalJSON writes the provenance as the client wire carries it
-// (TaskLineProvenance.Wire): the timeline is a projection, never stored.
 func (l TaskEventTaskLine) MarshalJSON() ([]byte, error) {
 	type plain TaskEventTaskLine
 	return json.Marshal(struct {
@@ -157,8 +125,6 @@ func (l TaskEventTaskLine) validate() error {
 		return ErrTaskEventDetailMismatch
 	}
 	if l.Agent == nil && l.Selection == nil {
-		// A cleared version, which only a line change writes and never as
-		// the first of its chain.
 		if !l.Source.IsLineChange() || l.Version == 1 {
 			return ErrTaskEventDetailMismatch
 		}
@@ -174,9 +140,6 @@ func (l TaskEventTaskLine) validate() error {
 	return nil
 }
 
-// TaskEventTriage is a task's triage record as the timeline shows it. Tier is
-// set exactly when the triager answered; Reason is the triager's or the
-// failure's, advisory and for display only.
 type TaskEventTriage struct {
 	Outcome   TriageOutcome `json:"outcome"`
 	Tier      *TriageTier   `json:"tier"`
@@ -191,14 +154,6 @@ func (t TaskEventTriage) validate() error {
 	return nil
 }
 
-// TaskEvent is a kind-scoped fact with explicit-null details. Campaign
-// allocation names its specification run; approval also names the bound
-// implementation run. PR events name their run, including legacy runs, and
-// an external review re-entry names its run and pull request. A task line
-// event is task-scoped and names no run. Every event that names a pull
-// request carries it twice: PRNumber, for clients built before the
-// reference existed, and PRReference, whose repository lets a client link
-// it; the two always name the same number.
 type TaskEvent struct {
 	Milestone          *RunMilestone            `json:"milestone"`
 	Review             *TaskEventReview         `json:"review"`
@@ -235,8 +190,6 @@ func (e TaskEvent) Validate() error {
 		(e.MergeCommitSHA != nil && *e.MergeCommitSHA == "") || (e.PRNumber != nil && *e.PRNumber < 1) {
 		return fmt.Errorf("task event detail: %w", ErrTaskEventDetailMismatch)
 	}
-	// The reference rides with the number on every kind, so the per-kind
-	// checks below need only govern PRNumber.
 	if (e.PRReference != nil) != (e.PRNumber != nil) {
 		return fmt.Errorf("task event pr_reference: %w", ErrTaskEventDetailMismatch)
 	}
@@ -328,8 +281,6 @@ func (e TaskEvent) Validate() error {
 	return ErrInvalidTaskEventKind
 }
 
-// validLineEncoding reports whether a line's wire pair holds at most one of
-// a v1 agent name and a v2 selection, each well-formed.
 func validLineEncoding(agent *string, selection *TaskLineSelection) bool {
 	switch {
 	case agent != nil && selection != nil:

@@ -10,19 +10,11 @@ import (
 )
 
 const (
-	stageInputEncodingVersion            = "freeside.stage.inputs/v1"
-	boundVendorStageInputEncodingVersion = "freeside.stage.inputs/v3"
-	// MaxVendorInstructionBytes is the admission and ward ceiling for one
-	// vendor-native host instruction file.
-	MaxVendorInstructionBytes int64 = 1 << 20
+	stageInputEncodingVersion                  = "freeside.stage.inputs/v1"
+	boundVendorStageInputEncodingVersion       = "freeside.stage.inputs/v3"
+	MaxVendorInstructionBytes            int64 = 1 << 20
 )
 
-// VendorInstructionSnapshot binds one vendor-native instruction input and its
-// conformed delivery mechanism. A nil Digest is explicit absence: admission
-// looked at the configured host path and found no file. That differs from a nil
-// *VendorInstructionSnapshot, which is a historical stage-input record that
-// made no vendor-instruction claim. Delivery is always explicit: a zero
-// Delivery is refused, so the implicit-binding v2 encoding is gone.
 type VendorInstructionSnapshot struct {
 	Vendor   AgentVendor               `json:"vendor"`
 	Delivery VendorInstructionDelivery `json:"delivery,omitempty"`
@@ -41,10 +33,6 @@ func (s VendorInstructionSnapshot) validate() error {
 	return nil
 }
 
-// ValidateVendorInstructionBinding rejects any vendor/delivery pair that has
-// not been conformed. Both current vendors preserve append authority through a
-// delivered file; no replace-authority configuration silently falls back to
-// that binding.
 func ValidateVendorInstructionBinding(
 	vendor AgentVendor, delivery VendorInstructionDelivery,
 ) error {
@@ -67,18 +55,6 @@ func (s VendorInstructionSnapshot) clone() VendorInstructionSnapshot {
 	return s
 }
 
-// StageInputSnapshot is the immutable content identity of one stage's inputs.
-// The roles stay distinct in the digest so the same bytes used as a prompt and
-// as a prior artifact do not become interchangeable. Collection order is
-// preserved because it is presentation order to the agent, not a set.
-//
-// ID is computed by NewStageInputSnapshot and rechecked by Validate. The
-// content bytes live in the artifact store; this record is the admitted map
-// from roles to content addresses that restart recovery replays.
-//
-// Attachments are optional. An empty list is absent from the record and from
-// every canonical encoding, so snapshots admitted before attachments existed
-// keep their bytes and IDs, and nil is the one canonical empty form.
 type StageInputSnapshot struct {
 	ID                   Digest                     `json:"id"`
 	InputDigest          Digest                     `json:"input_digest"`
@@ -92,8 +68,6 @@ type StageInputSnapshot struct {
 	Attachments          []StageInputAttachment     `json:"attachments,omitempty"`
 }
 
-// StageInputSnapshotInput carries the caller-supplied fields. It has no ID:
-// the snapshot identity is derived from these bindings, never asserted.
 type StageInputSnapshotInput struct {
 	InputDigest          Digest
 	SpecificationDigest  Digest
@@ -106,12 +80,6 @@ type StageInputSnapshotInput struct {
 	Attachments          []StageInputAttachment
 }
 
-// StageInputAttachment is one named file a stage carries to its agent: the
-// content address, the relative-path name the agent is shown, the daemon's
-// media type, and the byte size. It has no claimed media type: the client's
-// display hint stays on the task and never reaches an agent. The whole entry
-// enters the snapshot's identity, because the name and type are part of what
-// the agent receives.
 type StageInputAttachment struct {
 	Digest    Digest                  `json:"digest"`
 	Name      TaskAttachmentName      `json:"name"`
@@ -119,9 +87,6 @@ type StageInputAttachment struct {
 	SizeBytes int64                   `json:"size_bytes"`
 }
 
-// Validate applies the task-attachment rules to one entry: a sha256 digest, a
-// valid name, a media type from the closed set, and a size within the
-// per-image or per-file limit the media type selects.
 func (a StageInputAttachment) Validate() error {
 	if !contentaddr.Valid(string(a.Digest)) {
 		return fmt.Errorf("digest: %w", ErrInvalidTaskAttachmentDigest)
@@ -135,8 +100,6 @@ func (a StageInputAttachment) Validate() error {
 	return validateTaskAttachmentSize(a.MediaType, a.SizeBytes)
 }
 
-// validateStageInputAttachments holds a snapshot's list to the same count,
-// budget, and name-coexistence rules ValidateTaskAttachments holds a task's.
 func validateStageInputAttachments(list []StageInputAttachment) error {
 	err := validateAttachmentList(len(list), func(i int) (TaskAttachmentName, int64, error) {
 		return list[i].Name, list[i].SizeBytes, list[i].Validate()
@@ -148,17 +111,15 @@ func validateStageInputAttachments(list []StageInputAttachment) error {
 }
 
 type canonicalStageInputSnapshot struct {
-	Version              string   `json:"version"`
-	InputDigest          Digest   `json:"input_digest"`
-	SpecificationDigest  Digest   `json:"specification_digest"`
-	PromptPackageDigest  Digest   `json:"prompt_package_digest"`
-	PolicyDigest         Digest   `json:"policy_digest"`
-	ConversationDigest   *Digest  `json:"conversation_digest,omitempty"`
-	PriorArtifactDigests []Digest `json:"prior_artifact_digests"`
-	ImageInputDigests    []Digest `json:"image_input_digests"`
-	// Attachments is omitted when empty so pre-attachment snapshots keep
-	// their IDs; see StageInputSnapshot.
-	Attachments []StageInputAttachment `json:"attachments,omitempty"`
+	Version              string                 `json:"version"`
+	InputDigest          Digest                 `json:"input_digest"`
+	SpecificationDigest  Digest                 `json:"specification_digest"`
+	PromptPackageDigest  Digest                 `json:"prompt_package_digest"`
+	PolicyDigest         Digest                 `json:"policy_digest"`
+	ConversationDigest   *Digest                `json:"conversation_digest,omitempty"`
+	PriorArtifactDigests []Digest               `json:"prior_artifact_digests"`
+	ImageInputDigests    []Digest               `json:"image_input_digests"`
+	Attachments          []StageInputAttachment `json:"attachments,omitempty"`
 }
 
 type canonicalBoundVendorStageInputSnapshot struct {
@@ -174,10 +135,6 @@ type canonicalBoundVendorStageInputSnapshot struct {
 	Attachments          []StageInputAttachment    `json:"attachments,omitempty"`
 }
 
-// NewStageInputSnapshot builds the canonical, detached snapshot admitted for a
-// stage. Empty digest collections become non-nil arrays and an empty
-// attachment list becomes nil, so one semantic input set has one serialized
-// form and therefore one identity.
 func NewStageInputSnapshot(in StageInputSnapshotInput) (StageInputSnapshot, error) {
 	s := StageInputSnapshot{
 		InputDigest:          in.InputDigest,
@@ -203,9 +160,6 @@ func NewStageInputSnapshot(in StageInputSnapshotInput) (StageInputSnapshot, erro
 	return s, nil
 }
 
-// ComputeID returns the sha256 content address of the versioned role-to-digest
-// map. It does not hash the referenced bytes again; each referenced digest is
-// verified against its bytes when the snapshot is materialized.
 func (s StageInputSnapshot) ComputeID() (Digest, error) {
 	var canonical any
 	if s.VendorInstructions == nil {
@@ -241,7 +195,6 @@ func (s StageInputSnapshot) ComputeID() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate is the reconstruction boundary for an admitted input snapshot.
 func (s StageInputSnapshot) Validate() error {
 	required := []struct {
 		name   string

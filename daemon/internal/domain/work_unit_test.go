@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -400,5 +401,27 @@ func TestCaptureFactMaterialChange(t *testing.T) {
 	laterIssue.ClosedByCommitSHA = "0ther5ha"
 	if !laterIssue.MaterialChangeFrom(issue) {
 		t.Fatal("a closing-commit change must be material")
+	}
+}
+
+func TestCanonicalDeclaredPathsSortsAndDeduplicates(t *testing.T) {
+	policy := domain.ResolvedPolicy{Keys: []domain.PolicyKey{{Key: "paths", Value: " devlog/, daemon/,,daemon/ "}}}
+	if got := domain.CanonicalDeclaredPaths(policy); strings.Join(got, ",") != "daemon/,devlog/" {
+		t.Fatalf("CanonicalDeclaredPaths() = %q, want [daemon/ devlog/]", got)
+	}
+	if got := domain.CanonicalDeclaredPaths(domain.ResolvedPolicy{}); got != nil {
+		t.Fatalf("CanonicalDeclaredPaths() without a paths key = %q, want nil", got)
+	}
+}
+
+func TestNewWorkUnitDeclarationStoresEmptyCollectionsAsNil(t *testing.T) {
+	decl, err := domain.NewWorkUnitDeclaration(domain.WorkUnitDeclarationInput{
+		CompletionCriterion: domain.CompletionBoundPRMerged, DependsOnIssues: []int{}, DeclaredPaths: []string{},
+	}, "run-1", "project-1", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decl.DependsOnIssues != nil || decl.DeclaredPaths != nil {
+		t.Fatalf("declaration = %+v, want nil collections so a stored replay compares equal", decl)
 	}
 }

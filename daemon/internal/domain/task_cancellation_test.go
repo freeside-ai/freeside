@@ -77,3 +77,12 @@ func TestStopTaskReceiptVersionBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskCancellationTargetDigestPinsRunOrder(t *testing.T) {
+	target := domain.TaskCancellationTarget{TaskID: "task-1", ProjectID: "project-1", Runs: []domain.TaskCancellationRun{{RunID: "run-1"}, {RunID: "run-2"}}}
+	reordered := target
+	reordered.Runs = []domain.TaskCancellationRun{{RunID: "run-2"}, {RunID: "run-1"}}
+	if target.Digest("epoch-1") == reordered.Digest("epoch-1") {
+		t.Fatal("reordered runs kept the target digest")
+	}
+}

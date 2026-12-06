@@ -2,10 +2,6 @@ package store
 
 import "database/sql"
 
-// reviewValidationState retains only successful cross-row checks, never decoded
-// values. Store.Read owns marks for its snapshot; a disposition load in a write
-// transaction installs them only until that read-only call returns. Counts track
-// checks actually executed, so tests can bound work without timing assertions.
 type reviewValidationState struct {
 	marks                                               *reviewValidationMarks
 	scopeChecks, adjudicationChecks, reviewRecordChecks int

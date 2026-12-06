@@ -190,3 +190,10 @@ func TestRequiredCheckRegistrations(t *testing.T) {
 		}
 	}
 }
+
+func TestScreenRequiredCheckJobNameScreensAgainAfterTheCut(t *testing.T) {
+	name := strings.Repeat("j", domain.MaxRequiredCheckJobNameBytes-21) + " AKIAABCDEFGHIJKLMNOPQRST"
+	if got := domain.ScreenRequiredCheckJobName(name); got != "[redacted]" {
+		t.Fatalf("ScreenRequiredCheckJobName() = %q, want the cut prefix's key redacted", got)
+	}
+}

@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ProjectDisplayName derives the presentation label for one project: its bound
-// repository name with source name, or its id with source identifier when no
-// binding exists. Other store failures stay loud.
 func (tx *ReadTx) ProjectDisplayName(
 	ctx context.Context,
 	projectID domain.ProjectID,
@@ -31,9 +28,6 @@ func (tx *ReadTx) ProjectDisplayName(
 	return name, nil
 }
 
-// DisplayNamesFor derives the presentation labels shared by run projections
-// and attention-item producers. Missing naming records fall back to stable
-// identifiers, while other store failures stay loud.
 func (tx *ReadTx) DisplayNamesFor(
 	ctx context.Context,
 	projectID domain.ProjectID,

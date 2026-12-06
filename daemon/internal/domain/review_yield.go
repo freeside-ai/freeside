@@ -5,21 +5,11 @@ import (
 	"slices"
 )
 
-// ReviewRoundDiffMetrics is one review round's diff shape as two named pairs
-// (plan §7 Review Drift). Cumulative compares the round's bound base with its
-// candidate head. Round compares the previous round's candidate head with this
-// round's; the first round has no predecessor, so there it compares the bound
-// base with the head and equals Cumulative. The metrics are engine facts,
-// never model output.
 type ReviewRoundDiffMetrics struct {
 	Cumulative DiffStats `json:"cumulative"`
 	Round      DiffStats `json:"round"`
 }
 
-// Validate reports whether both pairs are well formed and describe one
-// candidate head. Two pairs that compare the same commits are the first-round
-// shape and must agree. Whether the named commits are the round's real base
-// and heads is the store's re-check against the review records.
 func (m ReviewRoundDiffMetrics) Validate() error {
 	if err := m.Cumulative.Validate(); err != nil {
 		return fmt.Errorf("review round diff metrics cumulative: %w: %w",
@@ -40,22 +30,6 @@ func (m ReviewRoundDiffMetrics) Validate() error {
 	return nil
 }
 
-// ReviewYieldRound summarizes one persisted routed-review pass. Finding
-// identity is evaluated against prior rounds in the same segment (one reviewer
-// under one review configuration; see ReviewRecord.SharesSegment), while
-// dispositions remain attributed to the round that produced the finding.
-//
-// DiffMetrics is absent when nothing was recorded for the round; that is how a
-// gap shows. It is omitted rather than rendered as an explicit null because the
-// store compares each stored history with its re-encoding byte for byte, so a
-// null would stop every item stored before the field existed from loading.
-//
-// DriftVerdict is the round's drift-audit verdict (plan §7 Review Drift),
-// omitted for the same reason. A round shows it only when an audit was
-// recorded for the round and the history also holds a later round, so the last
-// round of a history never carries one. A history through round N therefore
-// never depends on round N's audit, which is written after round N's review
-// record and after an item may have snapshotted the history.
 type ReviewYieldRound struct {
 	Round             int                     `json:"round"`
 	FindingsIngested  int                     `json:"findings_ingested"`
@@ -69,17 +43,11 @@ type ReviewYieldRound struct {
 	DriftVerdict      *DriftVerdict           `json:"drift_verdict,omitempty"`
 }
 
-// ReviewYieldHistory is the immutable review-yield digest carried by
-// ready_for_final_review and review_diminishing_returns items. TerminalOutcome
-// deliberately duplicates the final round so consumers can read the terminal
-// result without inferring it.
 type ReviewYieldHistory struct {
 	Rounds          []ReviewYieldRound `json:"rounds"`
 	TerminalOutcome ReviewOutcome      `json:"terminal_outcome"`
 }
 
-// cloneReviewYieldRounds detaches the rounds and each round's metrics and
-// verdict from the caller's backing storage.
 func cloneReviewYieldRounds(rounds []ReviewYieldRound) []ReviewYieldRound {
 	cloned := slices.Clone(rounds)
 	for index := range cloned {
@@ -95,7 +63,6 @@ func cloneReviewYieldRounds(rounds []ReviewYieldRound) []ReviewYieldRound {
 	return cloned
 }
 
-// NewReviewYieldHistory constructs a detached, validated yield history.
 func NewReviewYieldHistory(history ReviewYieldHistory) (ReviewYieldHistory, error) {
 	history.Rounds = cloneReviewYieldRounds(history.Rounds)
 	if err := history.Validate(); err != nil {
@@ -104,8 +71,6 @@ func NewReviewYieldHistory(history ReviewYieldHistory) (ReviewYieldHistory, erro
 	return history, nil
 }
 
-// Validate reports whether the digest describes an ordered, internally
-// possible routed-review history.
 func (h ReviewYieldHistory) Validate() error {
 	if len(h.Rounds) == 0 {
 		return fmt.Errorf("review yield rounds: %w", ErrReviewYieldHistoryInconsistent)

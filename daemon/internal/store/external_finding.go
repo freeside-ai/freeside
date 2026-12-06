@@ -10,13 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// PutExternalFinding persists a finding left on a published pull request by a
-// reviewer outside Freeside (plan §5.19). It is the only write door for that
-// record: PutFinding refuses one, so it can never be written as part of a
-// review record or a shadow review record, and this door refuses an ID that
-// either already links. Storing a finding grants nothing; nothing stored says
-// its reviewer is admitted. A replayed write converges on byte-identical
-// content.
 func (tx *WriteTx) PutExternalFinding(ctx context.Context, finding domain.Finding) error {
 	if finding.External == nil {
 		return fmt.Errorf("put external finding %q: no external provenance: %w",
@@ -31,17 +24,6 @@ func (tx *WriteTx) PutExternalFinding(ctx context.Context, finding domain.Findin
 	return tx.putFinding(ctx, finding)
 }
 
-// GetAdmittedExternalFinding is the one finding read that grants authority:
-// it returns an external finding only while the trust profile active for the
-// run's repository admits its reviewer to drive a round. The stored finding
-// carries no admission to trust, so the check runs against current state on
-// every read and fails closed with ErrExternalReviewNotAdmitted when the
-// repository has no active profile, the reviewer is not listed, or the forge,
-// account ID, or login differs from the listed entry. It answers who may
-// drive a round, not whether this finding may: it does not compare the
-// finding's head with the published one, which the re-entry gate does.
-// GetFinding stays ungated: reading a finding as history never depends on the
-// allowlist.
 func (tx *ReadTx) GetAdmittedExternalFinding(ctx context.Context, id domain.FindingID) (domain.Finding, error) {
 	finding, err := tx.GetFinding(ctx, id)
 	if err != nil {
@@ -73,10 +55,6 @@ func (tx *ReadTx) GetAdmittedExternalFinding(ctx context.Context, id domain.Find
 	return finding, nil
 }
 
-// externalFindingAdmittedBy re-runs the allowlist check for one external
-// finding against one validated profile. The profile must be for the bound
-// repository by its immutable ID, not only its name, so a profile recorded
-// for an earlier repository of the same owner/name admits nobody.
 func externalFindingAdmittedBy(
 	finding domain.Finding, profile domain.AutomationTrustProfile, binding domain.ReadyItemPRBinding,
 ) error {
@@ -96,12 +74,6 @@ func externalFindingAdmittedBy(
 	return nil
 }
 
-// ListExternalFindings returns the external findings stored for one run,
-// earliest first by the forge's timestamp and then by ID. Like GetFinding it
-// is a history read and grants nothing: each finding still has to pass
-// GetAdmittedExternalFinding before it may drive a round. Every finding row
-// of the run is reconstructed and validated before the filter, so a damaged
-// row fails the read instead of dropping out of it.
 func (tx *ReadTx) ListExternalFindings(ctx context.Context, runID domain.RunID) ([]domain.Finding, error) {
 	rows, err := tx.tx.QueryContext(ctx,
 		`SELECT id, body FROM findings WHERE run_id = ? ORDER BY id`, runID)
@@ -140,12 +112,6 @@ func (tx *ReadTx) ListExternalFindings(ctx context.Context, runID domain.RunID) 
 	return out, nil
 }
 
-// ExternalReviewCycleFindings returns the external findings one
-// external_review or hand_back cycle answers: the run's external findings on the cycle's
-// head whose reviewer the profile the authority names admits, earliest first.
-// The authority is read through its gate, and the named profile is used, not
-// the active one, so the set reads the same after the owner edits the
-// allowlist. The finding the authority names is always in it.
 func (tx *ReadTx) ExternalReviewCycleFindings(
 	ctx context.Context, runID domain.RunID, publication domain.InvocationID,
 ) ([]domain.Finding, error) {
@@ -179,11 +145,6 @@ func (tx *ReadTx) ExternalReviewCycleFindings(
 	return out, nil
 }
 
-// externalReviewCycleAdmission is what decides whether an external finding
-// belongs to one external_review or hand_back cycle: the authority, already
-// read through its gate, the published binding at or before the ready item it
-// superseded, and the trust profile it names. An external_review cycle's
-// predecessor is itself published; a hand_back cycle's may have no binding.
 type externalReviewCycleAdmission struct {
 	authority domain.PublicationSuccessor
 	ready     domain.ReadyItemPRBinding
@@ -208,10 +169,6 @@ func (tx *ReadTx) externalReviewCycleAdmission(
 	return externalReviewCycleAdmission{authority: authority, ready: ready, profile: profile}, nil
 }
 
-// admits reports whether the cycle answers the finding: an external finding
-// of the cycle's run, on the cycle's head, whose reviewer the named profile
-// admits. The named profile is used, not the active one, so the answer reads
-// the same after the owner edits the allowlist.
 func (a externalReviewCycleAdmission) admits(finding domain.Finding) error {
 	if finding.External == nil {
 		return domain.ErrExternalFindingInconsistent
@@ -222,14 +179,6 @@ func (a externalReviewCycleAdmission) admits(finding domain.Finding) error {
 	return externalFindingAdmittedBy(finding, a.profile, a.ready)
 }
 
-// externalReviewAuthorityForRound picks, from a run's linked successors, the
-// external_review or hand_back one whose cycle starts at the given round, and false when
-// there is none. Two for one round are refused: nothing says which of them
-// names the findings the round answers.
-//
-// The round is the one the authority names. A cycle whose first review
-// attempt fails reviews one round later and so has no first round here
-// (#1781).
 func externalReviewAuthorityForRound(
 	chain []domain.PublicationSuccessor, round int,
 ) (domain.PublicationSuccessor, bool, error) {
@@ -249,27 +198,6 @@ func externalReviewAuthorityForRound(
 	return authority, found, nil
 }
 
-// externalReviewCycleForRound returns the external_review or hand_back
-// authority whose cycle starts at the given review record's round, read
-// through its gate, and false when the run has none. A cycle that does start
-// there must have reviewed what its authority names: a record on another base
-// or head fails with ErrParentKeyMismatch, because everything bound to "the
-// cycle's first round" would otherwise rest on a review of some other commit.
-//
-// The authority must be on the run's one authenticated successor chain. Its
-// own gate is not enough: it admits any superseded ready item, including one
-// a feedback return already superseded, and only sealing checks that the item
-// is the run's current one. So the whole chain is read through
-// PublicationSuccessorChain, which gates every sealed row and refuses a
-// branch or an orphan.
-//
-// A read that is already reconstructing a successor or ready item cannot do
-// that. A remediation successor's gate reads the adjudication of this round,
-// and that read reaches here: gating the chain again would re-enter the
-// successor being authenticated and fail its read as a cycle. Inside such a
-// read the sealed rows are linked and only the authority is gated. The read
-// that started the reconstruction decides what it trusts, and the chain walk
-// is the one every current-successor read starts from.
 func (tx *ReadTx) externalReviewCycleForRound(
 	ctx context.Context, record domain.ReviewRecord,
 ) (domain.PublicationSuccessor, bool, error) {

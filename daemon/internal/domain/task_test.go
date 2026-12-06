@@ -169,3 +169,22 @@ func TestTaskSubjectValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskIssueReadsTheIntakeSubjectElseTheSubmittedIssue(t *testing.T) {
+	subject := domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 42, IssueNumber: 7}
+	submitted := domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 42, IssueNumber: 8}
+	intake := domain.Task{Source: &domain.SpecificationSource{Kind: domain.SpecificationSourceIssueSubject, IssueSubject: &subject}}
+	submit := domain.Task{
+		Source:         &domain.SpecificationSource{Kind: domain.SpecificationSourceWorkItemArtifact, WorkItemArtifactID: "source-1"},
+		SubmittedIssue: &submitted,
+	}
+	if got := intake.Issue(); got == nil || *got != subject {
+		t.Fatalf("intake Issue() = %v, want %v", got, subject)
+	}
+	if got := submit.Issue(); got == nil || *got != submitted {
+		t.Fatalf("submitted Issue() = %v, want %v", got, submitted)
+	}
+	if got := (domain.Task{}).Issue(); got != nil {
+		t.Fatalf("Issue() without either = %v, want nil", got)
+	}
+}

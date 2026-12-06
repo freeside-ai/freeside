@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// CodexReviewOpaqueRecord is deliberately vocabulary-free: ward owns and
-// validates the JSON body, while store owns immutable bytes and transitions.
 type CodexReviewOpaqueRecord struct {
 	Key        string
 	State      string

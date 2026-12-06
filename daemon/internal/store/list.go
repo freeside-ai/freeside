@@ -9,38 +9,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Snapshotted pairs one reconstructed entity with its store-stamped §5.14
-// sync metadata: the element type of the collection reads below. The single
-// Gets return the pair as two values; a list element forces a pairing type.
 type Snapshotted[T any] struct {
 	Value    T
 	Snapshot Snapshot
 }
-
-// The List methods enumerate every persisted row of one synchronized
-// aggregate for the §5.14 /sync/bootstrap snapshot: called (with ServerState)
-// inside one Store.Read callback, every collection is read at the same SQLite
-// snapshot. Shared semantics:
-//
-//   - Order is deterministic: ascending primary key under SQLite's default
-//     BINARY collation (byte order) — id for runs, conversations, and
-//     attention items; (item_id, device_id, channel, attempt) for
-//     deliveries — never insertion or row order.
-//   - Every row reconstructs through the same scan function its single Get
-//     uses (see scanner), so the trust-boundary gates are identical; one
-//     forged or corrupt row fails the whole list closed rather than being
-//     skipped, since a bootstrap must never silently omit state.
-//   - Results are materialized: collections are local-daemon scale, so
-//     whole-table slices beat an iterator's ceremony. Pagination is the sync
-//     surface's concern (#66), not the store's. An empty collection is an
-//     empty, non-nil slice, so a direct JSON projection emits [] not null.
 
 const listRunsSQL = `
 SELECT id, project_id, task_id, policy_digest, campaign_id, attempt_number, attempt_reason,
        parent_run_id, entity_version, as_of_revision, body
 FROM runs ORDER BY id`
 
-// ListRuns enumerates every persisted run (List semantics above).
 func (tx *ReadTx) ListRuns(ctx context.Context) ([]Snapshotted[domain.Run], error) {
 	runs, err := listSnapshotted(ctx, tx, listRunsSQL,
 		func(tx *ReadTx, sc scanner) (domain.Run, Snapshot, error) {
@@ -56,8 +34,6 @@ const listConversationsSQL = `
 SELECT id, entity_version, as_of_revision, body
 FROM conversations ORDER BY id`
 
-// ListConversations enumerates every persisted conversation (List semantics
-// above).
 func (tx *ReadTx) ListConversations(ctx context.Context) ([]Snapshotted[domain.Conversation], error) {
 	conversations, err := listSnapshotted(ctx, tx, listConversationsSQL, (*ReadTx).scanConversationSnapshot)
 	if err != nil {
@@ -70,9 +46,6 @@ const listAttentionItemsSQL = `
 SELECT id, project_id, conversation_id, item_type, status, health_posture, subject_run_id, subject_task_id, readiness_summary, readiness_detail, yield_history, entity_version, as_of_revision, body
 FROM attention_items ORDER BY id`
 
-// ListAttentionItems enumerates every persisted attention item (List
-// semantics above), re-running the evidence gate on each row like
-// GetAttentionItemSnapshot.
 func (tx *ReadTx) ListAttentionItems(ctx context.Context) ([]Snapshotted[domain.AttentionItem], error) {
 	items, err := listSnapshotted(ctx, tx, listAttentionItemsSQL,
 		func(tx *ReadTx, sc scanner) (domain.AttentionItem, Snapshot, error) {
@@ -84,31 +57,15 @@ func (tx *ReadTx) ListAttentionItems(ctx context.Context) ([]Snapshotted[domain.
 	return items, nil
 }
 
-// AttentionItemRow is one attention_items row as a diagnostic read returns
-// it: either the reconstructed item or the error that refused the row.
-//
-// A refused row's ID and subject columns are the row's own extracted
-// columns. Reconstruction may have failed before or at the check that binds
-// them to the canonical body, so they are not trusted state: a caller may
-// use them only to say which row failed and to route the failure to a task
-// or run, never as facts about the item.
 type AttentionItemRow struct {
 	ID            domain.ItemID
 	SubjectTaskID *domain.TaskID
 	SubjectRunID  *domain.RunID
-	// Item is set exactly when Err is nil.
-	Item     *domain.AttentionItem
-	Snapshot Snapshot
-	Err      error
+	Item          *domain.AttentionItem
+	Snapshot      Snapshot
+	Err           error
 }
 
-// ListAttentionItemRows enumerates every persisted attention item in
-// ListAttentionItems' order, reconstructing each row through the same gates,
-// but reports a refused row in place instead of failing the list. It is for
-// diagnostic records that must show what they can read; the sync bootstrap
-// keeps ListAttentionItems, which never omits state. The returned error is
-// the query's own failure; any error while reconstructing a row, a database
-// error inside one of its gates included, is that row's Err.
 func (tx *ReadTx) ListAttentionItemRows(ctx context.Context) ([]AttentionItemRow, error) {
 	out, err := queryAll(ctx, tx.tx, func(s scanner) (AttentionItemRow, error) {
 		columns, err := scanAttentionItemColumns(s)
@@ -144,8 +101,6 @@ const listAttentionDeliveriesSQL = `
 SELECT item_id, device_id, channel, attempt, entity_version, as_of_revision, body
 FROM attention_deliveries ORDER BY item_id, device_id, channel, attempt`
 
-// ListAttentionDeliveries enumerates every persisted attention delivery (List
-// semantics above).
 func (tx *ReadTx) ListAttentionDeliveries(ctx context.Context) ([]Snapshotted[domain.AttentionDelivery], error) {
 	deliveries, err := listSnapshotted(ctx, tx, listAttentionDeliveriesSQL, (*ReadTx).scanAttentionDeliverySnapshot)
 	if err != nil {
@@ -154,9 +109,6 @@ func (tx *ReadTx) ListAttentionDeliveries(ctx context.Context) ([]Snapshotted[do
 	return deliveries, nil
 }
 
-// ListCommandsForItem returns every immutable accepted command for one item
-// in command-id order. Each row reconstructs through GetCommand, including its
-// extracted-column and backup-binding gates.
 func (tx *ReadTx) ListCommandsForItem(ctx context.Context, itemID domain.ItemID) ([]domain.Command, error) {
 	if itemID == "" {
 		return nil, fmt.Errorf("list commands for item: %w", domain.ErrEmptyID)
@@ -181,18 +133,12 @@ func (tx *ReadTx) ListCommandsForItem(ctx context.Context, itemID domain.ItemID)
 	return commands, nil
 }
 
-// scanCommandID reads the bare command id the command-list queries select;
-// each id then reconstructs through GetCommand.
 func scanCommandID(s scanner) (string, error) {
 	var id string
 	err := s.Scan(&id)
 	return id, err
 }
 
-// ListCommandsForActions returns every immutable accepted command whose
-// action is in actions, in command-id order. It reconstructs each selected row
-// through GetCommand, so the extracted columns and backup binding remain part
-// of the read authority. Unrelated command and attention rows are not read.
 func (tx *ReadTx) ListCommandsForActions(
 	ctx context.Context, actions ...domain.Action,
 ) ([]domain.Command, error) {
@@ -230,9 +176,6 @@ ORDER BY command_id`, actionSet)
 	return commands, nil
 }
 
-// listSnapshotted runs one constant list query and reconstructs each row
-// through the entity's shared scan function (passed as a method expression,
-// so the List cannot skip a gate the Get runs).
 func listSnapshotted[T any](ctx context.Context, tx *ReadTx, query string, scan func(*ReadTx, scanner) (T, Snapshot, error)) ([]Snapshotted[T], error) {
 	out, err := queryAll(ctx, tx.tx, func(s scanner) (Snapshotted[T], error) {
 		value, snap, err := scan(tx, s)
@@ -241,9 +184,6 @@ func listSnapshotted[T any](ctx context.Context, tx *ReadTx, query string, scan 
 	if err != nil {
 		return nil, err
 	}
-	// Empty enumerations are empty, never nil: the results feed a wire
-	// projection, where a nil slice marshals as JSON null while the sync
-	// schemas require arrays.
 	if out == nil {
 		return []Snapshotted[T]{}, nil
 	}

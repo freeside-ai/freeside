@@ -110,9 +110,6 @@ func (tx *ReadTx) ensureFindingShadowParent(
 	return nil
 }
 
-// validateShadowReviewRecordBinding re-loads the routed authority for the
-// claimed run and round, then proves both reviewers saw the same candidate.
-// The shadow worker's copied round and SHAs are observations, never authority.
 func (tx *ReadTx) validateShadowReviewRecordBinding(
 	ctx context.Context, record domain.ShadowReviewRecord,
 ) error {
@@ -127,10 +124,6 @@ func (tx *ReadTx) validateShadowReviewRecordBinding(
 	return nil
 }
 
-// PutShadowReviewRecord atomically persists one observation-only shadow pass
-// and its immutable raw findings. The separate table is the routing boundary:
-// review_records and review_record_findings remain the sole evidence surfaces
-// for readiness, round derivation, adjudication, and remediation.
 func (tx *WriteTx) PutShadowReviewRecord(
 	ctx context.Context, record domain.ShadowReviewRecord, findings []domain.Finding,
 ) error {
@@ -154,9 +147,6 @@ func (tx *WriteTx) PutShadowReviewRecord(
 	}
 	findingsByID := make(map[domain.FindingID]domain.Finding, len(findings))
 	for _, finding := range findings {
-		// Named before the source check below, which would refuse an external
-		// finding only incidentally: plan §5.19 quarantines it from every
-		// review record, shadow ones included.
 		if finding.External != nil {
 			return fmt.Errorf("put shadow review record %q finding %q: %w",
 				record.InvocationID, finding.ID, domain.ErrExternalFindingQuarantined)
@@ -193,9 +183,6 @@ func (tx *WriteTx) PutShadowReviewRecord(
 			return err
 		}
 	}
-	// A replay must reconstruct the existing row before byte comparison, so a
-	// copied-column or source-binding corruption cannot hide behind an unchanged
-	// canonical body.
 	if _, err := tx.GetShadowReviewRecord(ctx, record.InvocationID); err != nil &&
 		!errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("put shadow review record %q existing row: %w", record.InvocationID, err)
@@ -225,9 +212,6 @@ func (tx *WriteTx) PutShadowReviewRecord(
 	return nil
 }
 
-// GetShadowReviewRecord reconstructs one shadow pass and re-derives its shadow
-// distinction from the registered source value in the canonical body. It also
-// cross-checks every copied column, ordinal finding join, and finding source.
 func (tx *ReadTx) GetShadowReviewRecord(
 	ctx context.Context, id domain.InvocationID,
 ) (domain.ShadowReviewRecord, error) {
@@ -316,9 +300,6 @@ func (tx *ReadTx) GetShadowReviewRecord(
 	return record, nil
 }
 
-// ListShadowReviewRecords returns one run's complete shadow-review history.
-// It reconstructs the entire table before filtering, so a corrupted copied run
-// key cannot hide a row from all keyed reads.
 func (tx *ReadTx) ListShadowReviewRecords(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ShadowReviewRecord, error) {
@@ -445,8 +426,6 @@ INSERT INTO classifier_accuracy_samples
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (shadow_invocation_id, finding_id, classification_version) DO NOTHING`
 
-// PutClassifierAccuracySample persists one immutable adjudicated sample after
-// re-gating its run, shadow result, shadow finding, and classification joins.
 func (tx *WriteTx) PutClassifierAccuracySample(
 	ctx context.Context, sample domain.ClassifierAccuracySample,
 ) error {
@@ -484,8 +463,6 @@ func (tx *WriteTx) PutClassifierAccuracySample(
 	return nil
 }
 
-// ListClassifierAccuracySamples returns one run's sampled classifier history.
-// Every row is reconstructed and re-bound before the run filter is applied.
 func (tx *ReadTx) ListClassifierAccuracySamples(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ClassifierAccuracySample, error) {

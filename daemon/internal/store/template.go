@@ -11,18 +11,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// TemplateDatabase returns a database file migrated to head without a sync
-// epoch. It supports test fixtures; production callers should use Open.
-// Each copy seeds its own epoch when Open first opens it.
 func TemplateDatabase(ctx context.Context) ([]byte, error) {
 	return templateDatabase(ctx, migrations.FS)
 }
 
-// TemplateDatabaseAt is TemplateDatabase at an older schema version, for
-// fixtures that stand in for a database an older build left. Version must
-// be between the migration baseline and head: no history below the
-// baseline exists to build from. The database records the baseline's own
-// row, as one created after the squash does.
 func TemplateDatabaseAt(ctx context.Context, version int) ([]byte, error) {
 	prefix, err := migrationsThrough(version)
 	if err != nil {
@@ -46,7 +38,6 @@ func templateDatabase(ctx context.Context, fsys fs.FS) ([]byte, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	// Closing the last connection checkpoints the WAL into the database file.
 	if err := db.Close(); err != nil {
 		return nil, fmt.Errorf("close template database: %w", err)
 	}
@@ -58,10 +49,6 @@ func templateDatabase(ctx context.Context, fsys fs.FS) ([]byte, error) {
 	return root.ReadFile("store.db")
 }
 
-// migrationsThrough returns the embedded migrations from the baseline up to
-// and including version, with the squashed history the baseline needs.
-// loadMigrationHistory has pinned the versions as contiguous from the
-// baseline, so the first version-baseline+1 files are exactly that history.
 func migrationsThrough(version int) (fs.FS, error) {
 	history, err := loadMigrationHistory(migrations.FS)
 	if err != nil {
