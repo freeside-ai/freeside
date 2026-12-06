@@ -28,26 +28,22 @@ type TaskWorkflowClosure struct {
 }
 
 func (tx *ReadTx) TaskWorkflowEpisode(ctx context.Context, runID domain.RunID) (domain.TaskID, *domain.TaskLifecycleFact, error) {
-	var taskID domain.TaskID
 	var body []byte
-	if err := tx.tx.QueryRowContext(ctx, `SELECT task_id, body FROM runs WHERE id = ?`, runID).Scan(&taskID, &body); err != nil {
+	if err := tx.tx.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, runID).Scan(&body); err != nil {
 		return "", nil, notFoundOr(err)
 	}
 	run, err := decode[domain.Run](body)
 	if err != nil {
 		return "", nil, err
 	}
-	if run.ID != runID || run.TaskID != taskID {
-		return "", nil, errRowInconsistent
-	}
 	if err := tx.gateRunTask(ctx, run); err != nil {
 		return "", nil, err
 	}
-	task, err := tx.GetTask(ctx, taskID)
+	task, err := tx.GetTask(ctx, run.TaskID)
 	if err != nil {
 		return "", nil, err
 	}
-	ids, err := tx.TaskRunIDs(ctx, taskID)
+	ids, err := tx.TaskRunIDs(ctx, run.TaskID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -71,7 +67,7 @@ func (tx *ReadTx) TaskWorkflowEpisode(ctx context.Context, runID domain.RunID) (
 			episode = &start
 		}
 	}
-	return taskID, episode, nil
+	return run.TaskID, episode, nil
 }
 
 func (tx *ReadTx) abandonedWorkflowStart(ctx context.Context, taskID domain.TaskID, ordinal int) (domain.TaskLifecycleFact, error) {
@@ -93,12 +89,10 @@ func (tx *ReadTx) abandonedWorkflowStart(ctx context.Context, taskID domain.Task
 }
 
 func (tx *ReadTx) GetTaskWorkflowClosure(ctx context.Context, taskID domain.TaskID, ordinal int) (TaskWorkflowClosure, error) {
-	var runID domain.RunID
-	var revision int64
 	var body []byte
-	err := tx.tx.QueryRowContext(ctx, `SELECT start_run_id, revision, body
+	err := tx.tx.QueryRowContext(ctx, `SELECT body
 		FROM task_workflow_closures WHERE task_id = ? AND start_ordinal = ?`, taskID, ordinal).
-		Scan(&runID, &revision, &body)
+		Scan(&body)
 	if err != nil {
 		return TaskWorkflowClosure{}, notFoundOr(err)
 	}
@@ -107,8 +101,7 @@ func (tx *ReadTx) GetTaskWorkflowClosure(ctx context.Context, taskID domain.Task
 		return TaskWorkflowClosure{}, err
 	}
 	if closure.TaskID != taskID || closure.StartOrdinal != ordinal ||
-		closure.StartRunID != runID || closure.Revision != revision || revision < 1 ||
-		closure.ClosedAt.IsZero() || len(closure.RunIDs) == 0 ||
+		closure.Revision < 1 || closure.ClosedAt.IsZero() || len(closure.RunIDs) == 0 ||
 		closure.Reason != abandonedWorkflowReason {
 		return TaskWorkflowClosure{}, errRowInconsistent
 	}
@@ -116,7 +109,7 @@ func (tx *ReadTx) GetTaskWorkflowClosure(ctx context.Context, taskID domain.Task
 	if err != nil {
 		return TaskWorkflowClosure{}, err
 	}
-	if start.RunID != runID {
+	if start.RunID != closure.StartRunID {
 		return TaskWorkflowClosure{}, errRowInconsistent
 	}
 	ids, err := tx.workflowEpisodeRuns(ctx, taskID, ordinal)
@@ -260,11 +253,9 @@ func (tx *WriteTx) bindTaskAttentionWorkflow(ctx context.Context, item domain.At
 }
 
 func (tx *ReadTx) taskAttentionWorkflowRun(ctx context.Context, item domain.AttentionItem) (domain.RunID, error) {
-	var taskID domain.TaskID
-	var runID domain.RunID
 	var body []byte
-	err := tx.tx.QueryRowContext(ctx, `SELECT task_id, run_id, body
-		FROM task_attention_workflow_origins WHERE item_id = ?`, item.ID).Scan(&taskID, &runID, &body)
+	err := tx.tx.QueryRowContext(ctx, `SELECT body
+		FROM task_attention_workflow_origins WHERE item_id = ?`, item.ID).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -275,18 +266,17 @@ func (tx *ReadTx) taskAttentionWorkflowRun(ctx context.Context, item domain.Atte
 	if err := strictjson.Decode(body, &origin, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {
 		return "", err
 	}
-	if origin.ItemID != item.ID || origin.TaskID != taskID || origin.RunID != runID ||
-		item.Subject.TaskID == nil || *item.Subject.TaskID != taskID {
+	if origin.ItemID != item.ID || item.Subject.TaskID == nil || *item.Subject.TaskID != origin.TaskID {
 		return "", errRowInconsistent
 	}
-	owner, _, err := tx.TaskWorkflowEpisode(ctx, runID)
+	owner, _, err := tx.TaskWorkflowEpisode(ctx, origin.RunID)
 	if err != nil {
 		return "", err
 	}
-	if owner != taskID {
+	if owner != origin.TaskID {
 		return "", errRowInconsistent
 	}
-	return runID, nil
+	return origin.RunID, nil
 }
 
 func (tx *ReadTx) AttentionItemWorkflowEpisode(ctx context.Context, item domain.AttentionItem) (domain.TaskID, int, error) {

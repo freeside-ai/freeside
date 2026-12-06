@@ -155,12 +155,7 @@ func TestGetCommandReceiptRefusesAnInconsistentRow(t *testing.T) {
 			"invalid body", `UPDATE client_command_receipts SET body = ?`,
 			[]any{`{"command_id":"cmd-refresh","device_id":"","pool":"pool-a","requested_at":"2026-01-02T03:04:05Z"}`},
 		},
-		{
-			"foreign command_id", `UPDATE client_command_receipts SET body = ?`,
-			[]any{`{"command_id":"cmd-other","device_id":"device-1","pool":"pool-a","requested_at":"2026-01-02T03:04:05Z"}`},
-		},
 		{"unknown kind", `UPDATE client_command_receipts SET kind = 'stop_task'`, nil},
-		{"revision ahead", `UPDATE client_command_receipts SET as_of_revision = as_of_revision + 100`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

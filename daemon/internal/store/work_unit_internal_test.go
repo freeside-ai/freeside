@@ -43,25 +43,6 @@ func TestWorkUnitReadsFailClosedOnTamper(t *testing.T) {
 		return s
 	}
 
-	t.Run("declaration body disagrees with its key columns", func(t *testing.T) {
-		s := seed(t)
-		body := `{"id":"workunit-run-1","run_id":"run-1","project_id":"proj-OTHER",` +
-			`"completion_criterion":"bound_pr_merged","contract_serialized":false,` +
-			`"declared_at":"2026-01-02T03:04:05Z"}`
-		if _, err := s.db.ExecContext(ctx,
-			`INSERT INTO work_unit_declarations (unit_id, run_id, project_id, body, declared_at)
-			 VALUES ('workunit-run-1', 'run-1', 'proj-1', ?, ?)`, body, at); err != nil {
-			t.Fatalf("seed tampered declaration: %v", err)
-		}
-		err := s.Read(ctx, func(tx *ReadTx) error {
-			_, err := tx.GetWorkUnitDeclarationByRun(ctx, "run-1")
-			return err
-		})
-		if !errors.Is(err, errRowInconsistent) {
-			t.Errorf("GetWorkUnitDeclarationByRun = %v, want %v", err, errRowInconsistent)
-		}
-	})
-
 	t.Run("declaration body outside the current vocabulary", func(t *testing.T) {
 		s := seed(t)
 		body := `{"id":"workunit-run-1","run_id":"run-1","project_id":"proj-1",` +

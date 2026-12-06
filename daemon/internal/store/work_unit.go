@@ -17,9 +17,9 @@ const (
 		ON CONFLICT DO NOTHING`
 	selectWorkUnitDeclarationBodySQL = `SELECT body
 		FROM work_unit_declarations WHERE unit_id = ?`
-	getWorkUnitDeclarationByRunSQL = `SELECT unit_id, run_id, project_id, body, declared_at
+	getWorkUnitDeclarationByRunSQL = `SELECT body
 		FROM work_unit_declarations WHERE run_id = ?`
-	getWorkUnitDeclarationSQL = `SELECT unit_id, run_id, project_id, body, declared_at
+	getWorkUnitDeclarationSQL = `SELECT body
 		FROM work_unit_declarations WHERE unit_id = ?`
 	insertWorkUnitPRBindingSQL = `INSERT INTO work_unit_pr_bindings
 		(unit_id, repository_id, pr_number, body, recorded_at)
@@ -41,10 +41,10 @@ const (
 	insertIssueStateFactSQL = `INSERT INTO issue_state_facts
 		(repository_id, issue_number, body, observed_at)
 		VALUES (?, ?, ?, ?)`
-	latestIssueStateFactSQL = `SELECT repository_id, issue_number, body, observed_at
+	latestIssueStateFactSQL = `SELECT body
 		FROM issue_state_facts WHERE repository_id = ? AND issue_number = ?
 		ORDER BY id DESC LIMIT 1`
-	listIssueStateFactsSQL = `SELECT repository_id, issue_number, body, observed_at
+	listIssueStateFactsSQL = `SELECT body
 		FROM issue_state_facts WHERE repository_id = ? AND issue_number = ?
 		ORDER BY id`
 	insertWorkUnitCompletionSQL = `INSERT INTO work_unit_completions
@@ -53,9 +53,9 @@ const (
 		ON CONFLICT DO NOTHING`
 	selectWorkUnitCompletionBodySQL = `SELECT body
 		FROM work_unit_completions WHERE unit_id = ?`
-	getWorkUnitCompletionSQL = `SELECT unit_id, body, recorded_at
+	getWorkUnitCompletionSQL = `SELECT unit_id, body
 		FROM work_unit_completions WHERE unit_id = ?`
-	listWorkUnitCompletionsSQL = `SELECT unit_id, body, recorded_at
+	listWorkUnitCompletionsSQL = `SELECT unit_id, body
 		FROM work_unit_completions ORDER BY recorded_at, unit_id`
 	insertWorkUnitRebaseProofSQL = `INSERT INTO work_unit_rebase_proofs
 		(unit_id, proven_head_sha, body, recorded_at)
@@ -83,22 +83,11 @@ func (tx *InternalTx) RecordWorkUnitDeclaration(ctx context.Context, d domain.Wo
 }
 
 func (tx *ReadTx) scanWorkUnitDeclaration(sc scanner) (domain.WorkUnitDeclaration, error) {
-	var (
-		unitID, runID, projectID, declaredAt string
-		body                                 []byte
-	)
-	if err := sc.Scan(&unitID, &runID, &projectID, &body, &declaredAt); err != nil {
+	var body []byte
+	if err := sc.Scan(&body); err != nil {
 		return domain.WorkUnitDeclaration{}, err
 	}
-	d, err := decode[domain.WorkUnitDeclaration](body)
-	if err != nil {
-		return domain.WorkUnitDeclaration{}, err
-	}
-	if d.ID != domain.WorkUnitID(unitID) || d.RunID != domain.RunID(runID) ||
-		d.ProjectID != domain.ProjectID(projectID) || formatTime(d.DeclaredAt) != declaredAt {
-		return domain.WorkUnitDeclaration{}, errRowInconsistent
-	}
-	return d, nil
+	return decode[domain.WorkUnitDeclaration](body)
 }
 
 var ErrDeclarationUnsupported = errors.New(
@@ -284,23 +273,11 @@ func (tx *InternalTx) AppendIssueStateFact(ctx context.Context, f domain.IssueSt
 }
 
 func (tx *ReadTx) scanIssueStateFact(sc scanner) (domain.IssueStateFact, error) {
-	var (
-		repositoryID, issueNumber int64
-		observedAt                string
-		body                      []byte
-	)
-	if err := sc.Scan(&repositoryID, &issueNumber, &body, &observedAt); err != nil {
+	var body []byte
+	if err := sc.Scan(&body); err != nil {
 		return domain.IssueStateFact{}, err
 	}
-	f, err := decode[domain.IssueStateFact](body)
-	if err != nil {
-		return domain.IssueStateFact{}, err
-	}
-	if f.RepositoryID != repositoryID || int64(f.IssueNumber) != issueNumber ||
-		formatTime(f.ObservedAt) != observedAt {
-		return domain.IssueStateFact{}, errRowInconsistent
-	}
-	return f, nil
+	return decode[domain.IssueStateFact](body)
 }
 
 func (tx *ReadTx) LatestIssueStateFact(ctx context.Context, repositoryID int64, issueNumber int) (domain.IssueStateFact, error) {
@@ -361,19 +338,16 @@ func (tx *ReadTx) scanIdentifiedWorkUnitCompletion(
 	sc scanner,
 ) (domain.WorkUnitID, domain.WorkUnitCompletion, error) {
 	var (
-		unitID, recordedAt string
-		body               []byte
+		unitID string
+		body   []byte
 	)
-	if err := sc.Scan(&unitID, &body, &recordedAt); err != nil {
+	if err := sc.Scan(&unitID, &body); err != nil {
 		return "", domain.WorkUnitCompletion{}, err
 	}
 	c, err := decode[domain.WorkUnitCompletion](body)
 	if err != nil {
 		return domain.WorkUnitID(unitID), domain.WorkUnitCompletion{},
 			fmt.Errorf("%w: %w", errRowInconsistent, err)
-	}
-	if c.UnitID != domain.WorkUnitID(unitID) || formatTime(c.RecordedAt) != recordedAt {
-		return domain.WorkUnitID(unitID), domain.WorkUnitCompletion{}, errRowInconsistent
 	}
 	return domain.WorkUnitID(unitID), c, nil
 }

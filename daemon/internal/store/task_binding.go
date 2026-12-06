@@ -51,42 +51,38 @@ func (tx *ReadTx) campaignTask(ctx context.Context, run domain.Run) (domain.Task
 		if parentID == "" || parentID == run.ID {
 			continue
 		}
-		var projectID domain.ProjectID
-		var taskID domain.TaskID
 		var body []byte
-		if err := tx.tx.QueryRowContext(ctx, `SELECT project_id, task_id, body FROM runs WHERE id = ?`, parentID).Scan(&projectID, &taskID, &body); err != nil {
+		if err := tx.tx.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, parentID).Scan(&body); err != nil {
 			return "", "", notFoundOr(err)
 		}
 		parent, err := decode[domain.Run](body)
 		if err != nil {
 			return "", "", err
 		}
-		if parent.ID != parentID || parent.ProjectID != projectID || parent.TaskID != taskID || taskID == "" {
+		if parent.TaskID == "" {
 			return "", "", errRowInconsistent
 		}
-		if projectID != run.ProjectID || parent.CampaignID != run.CampaignID || (expected != "" && expected != taskID) {
+		if parent.ProjectID != run.ProjectID || parent.CampaignID != run.CampaignID || (expected != "" && expected != parent.TaskID) {
 			return "", "", domain.ErrParentKeyMismatch
 		}
-		expected = taskID
+		expected = parent.TaskID
 	}
 	if attempt.RevisesRunID != nil {
-		var projectID domain.ProjectID
-		var taskID domain.TaskID
 		var body []byte
-		if err := tx.tx.QueryRowContext(ctx, `SELECT project_id, task_id, body FROM runs WHERE id = ?`, *attempt.RevisesRunID).Scan(&projectID, &taskID, &body); err != nil {
+		if err := tx.tx.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, *attempt.RevisesRunID).Scan(&body); err != nil {
 			return "", "", notFoundOr(err)
 		}
 		revised, err := decode[domain.Run](body)
 		if err != nil {
 			return "", "", err
 		}
-		if revised.ID != *attempt.RevisesRunID || revised.ProjectID != projectID || revised.TaskID != taskID || taskID == "" {
+		if revised.TaskID == "" {
 			return "", "", errRowInconsistent
 		}
-		if projectID != run.ProjectID || (expected != "" && expected != taskID) {
+		if revised.ProjectID != run.ProjectID || (expected != "" && expected != revised.TaskID) {
 			return "", "", domain.ErrParentKeyMismatch
 		}
-		expected = taskID
+		expected = revised.TaskID
 	}
 	return expected, attempt.SourceDigest, nil
 }
@@ -115,16 +111,14 @@ func (tx *ReadTx) subjectTask(ctx context.Context, projectID domain.ProjectID, s
 		return nil, nil
 	}
 	var body []byte
-	var storedProject domain.ProjectID
-	var storedTask domain.TaskID
-	if err := tx.tx.QueryRowContext(ctx, `SELECT project_id, task_id, body FROM runs WHERE id = ?`, runID).Scan(&storedProject, &storedTask, &body); err != nil {
+	if err := tx.tx.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, runID).Scan(&body); err != nil {
 		return nil, notFoundOr(err)
 	}
 	run, err := decode[domain.Run](body)
 	if err != nil {
 		return nil, err
 	}
-	if run.ID != runID || run.ProjectID != storedProject || run.TaskID != storedTask || run.TaskID == "" {
+	if run.TaskID == "" {
 		return nil, errRowInconsistent
 	}
 	if run.ProjectID != projectID {

@@ -24,7 +24,6 @@ func TestGetAgentClaimsRejectsTamperedRow(t *testing.T) {
 
 	const agentProvenance = `{"producer_class":"agent","producer_invocation_id":"inv-1","head_binding":"head_bound","source_head_sha":"cafebabe","verification_recipe_digest":null,"sensitivity_class":"normal"}`
 	const verifierProvenance = `{"producer_class":"verifier","producer_invocation_id":"inv-1","head_binding":"head_bound","source_head_sha":"cafebabe","verification_recipe_digest":null,"sensitivity_class":"normal"}`
-	const claimMetadata = `{"media_type":"image/png","size_bytes":1,"created_at":"2026-01-02T03:04:05Z","source":"claim","availability":"available"}`
 
 	cases := []struct {
 		name    string
@@ -35,11 +34,6 @@ func TestGetAgentClaimsRejectsTamperedRow(t *testing.T) {
 			"laundered producer class",
 			`{"invocation_id":"inv-1","claims":[{"label":"screenshot","artifact_id":"art-2","digest":"sha256:img","provenance":` + verifierProvenance + `,"text":null}]}`,
 			domain.ErrNonAgentClaim,
-		},
-		{
-			"body invocation_id disagrees with row key",
-			`{"invocation_id":"inv-2","claims":[{"label":"screenshot","artifact_id":"art-2","digest":"sha256:img","provenance":` + agentProvenance + `,"text":null,"metadata":` + claimMetadata + `}]}`,
-			errRowInconsistent,
 		},
 		{
 			"text claim digest unbound from content",

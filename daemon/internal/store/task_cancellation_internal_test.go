@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -10,17 +11,26 @@ import (
 
 func TestTaskCancellationReconstructionRejectsCorruption(t *testing.T) {
 	t.Parallel()
-	for _, query := range []string{
-		`UPDATE task_cancellations SET body=json_set(body,'$.state','confirmed')`,
-		`UPDATE task_cancellations SET body=json_set(body,'$.target.project_id','foreign')`,
-		`UPDATE task_cancellations SET target_digest='sha256:forged'`,
-		`UPDATE task_stop_commands SET body=json_set(body,'$.task_id','foreign')`,
-		`UPDATE task_stop_commands SET as_of_revision=0`,
-		`UPDATE task_stop_commands SET body=json_set(body,'$.expected_entity_version', as_of_revision)`,
-		`UPDATE task_cancellation_acknowledgements SET body=json_set(body,'$.request_id','foreign')`,
-		`UPDATE task_cancellation_acknowledgements SET body=json_set(body,'$.target_digest','sha256:forged')`,
+	readCancellation := func(ctx context.Context, tx *ReadTx, requestID string) error {
+		_, err := tx.GetTaskCancellation(ctx, requestID)
+		return err
+	}
+	readReceipt := func(ctx context.Context, tx *ReadTx, _ string) error {
+		_, _, err := tx.GetStopTaskReceipt(ctx, "stop")
+		return err
+	}
+	for _, tc := range []struct {
+		query string
+		read  func(context.Context, *ReadTx, string) error
+	}{
+		{query: `UPDATE task_cancellations SET body=json_set(body,'$.state','confirmed')`, read: readCancellation},
+		{query: `UPDATE task_cancellations SET body=json_set(body,'$.target.project_id','foreign')`, read: readCancellation},
+		{query: `UPDATE task_cancellations SET target_digest='sha256:forged'`, read: readCancellation},
+		{query: `UPDATE task_stop_commands SET body=json_set(body,'$.task_id','foreign')`, read: readReceipt},
+		{query: `UPDATE task_cancellation_acknowledgements SET body=json_set(body,'$.request_id','foreign')`, read: readCancellation},
+		{query: `UPDATE task_cancellation_acknowledgements SET body=json_set(body,'$.target_digest','sha256:forged')`, read: readCancellation},
 	} {
-		t.Run(query, func(t *testing.T) {
+		t.Run(tc.query, func(t *testing.T) {
 			s := openTestStore(t)
 			ctx := t.Context()
 			var task domain.Task
@@ -47,44 +57,13 @@ func TestTaskCancellationReconstructionRejectsCorruption(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.db.ExecContext(ctx, query); err != nil {
+			if _, err := s.db.ExecContext(ctx, tc.query); err != nil {
 				t.Fatal(err)
 			}
-			err := s.Read(ctx, func(tx *ReadTx) error { _, _, err := tx.GetStopTaskReceipt(ctx, "stop"); return err })
+			err := s.Read(ctx, func(tx *ReadTx) error { return tc.read(ctx, tx, c.RequestID) })
 			if !errors.Is(err, ErrRowInconsistent) {
 				t.Fatalf("corrupt row accepted: %v", err)
 			}
 		})
-	}
-}
-
-func TestTaskCancellationReconstructionRejectsFutureRevision(t *testing.T) {
-	t.Parallel()
-	s := openTestStore(t)
-	ctx := t.Context()
-	var task domain.Task
-	if err := s.Write(ctx, func(tx *WriteTx) error {
-		var err error
-		task, err = tx.getOrCreateTask(ctx, "project", "test", nil, time.Now().UTC())
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	state, _ := s.ServerState(ctx)
-	if err := s.Write(ctx, func(tx *WriteTx) error {
-		_, _, err := tx.StopTask(ctx, domain.StopTaskRequest{CommandID: "stop", DeviceID: "device", TaskID: task.ID, ProjectID: task.ProjectID, ExpectedSyncEpoch: state.SyncEpoch, ExpectedEntityVersion: state.Revision}, time.Now().UTC())
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Read(ctx, func(tx *ReadTx) error { _, _, err := tx.GetStopTaskReceipt(ctx, "stop"); return err }); err != nil {
-		t.Fatalf("clean receipt rejected: %v", err)
-	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE task_stop_commands SET as_of_revision=as_of_revision+1000`); err != nil {
-		t.Fatal(err)
-	}
-	err := s.Read(ctx, func(tx *ReadTx) error { _, _, err := tx.GetStopTaskReceipt(ctx, "stop"); return err })
-	if !errors.Is(err, ErrRowInconsistent) {
-		t.Fatalf("future receipt revision accepted: %v", err)
 	}
 }

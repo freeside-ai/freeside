@@ -18,7 +18,7 @@ ON CONFLICT (device_id) DO UPDATE SET
     body          = excluded.body,
     registered_at = excluded.registered_at`
 	selectDeviceCapabilityContractSQL = `
-SELECT digest, body FROM device_capability_contracts WHERE device_id = ?`
+SELECT body FROM device_capability_contracts WHERE device_id = ?`
 	insertDecisionActionSurfaceSQL = `
 INSERT INTO decision_action_surfaces
     (digest, device_id, item_id, item_decision_surface_digest,
@@ -75,9 +75,8 @@ func (tx *WriteTx) PutDeviceCapabilityContract(
 func (tx *ReadTx) GetDeviceCapabilityContract(
 	ctx context.Context, deviceID domain.DeviceID,
 ) (domain.ClientCapabilityContract, error) {
-	var digest string
 	var body []byte
-	err := tx.tx.QueryRowContext(ctx, selectDeviceCapabilityContractSQL, deviceID).Scan(&digest, &body)
+	err := tx.tx.QueryRowContext(ctx, selectDeviceCapabilityContractSQL, deviceID).Scan(&body)
 	if err != nil {
 		return domain.ClientCapabilityContract{}, fmt.Errorf(
 			"get device capability contract %q: %w", deviceID, notFoundOr(err))
@@ -86,10 +85,6 @@ func (tx *ReadTx) GetDeviceCapabilityContract(
 	if err != nil {
 		return domain.ClientCapabilityContract{}, fmt.Errorf(
 			"get device capability contract %q: %w", deviceID, err)
-	}
-	if contract.DeviceID != deviceID || string(contract.Digest) != digest {
-		return domain.ClientCapabilityContract{}, fmt.Errorf(
-			"get device capability contract %q: %w", deviceID, errRowInconsistent)
 	}
 	return contract, nil
 }
@@ -132,10 +127,6 @@ func (tx *ReadTx) GetDecisionActionSurface(
 		return domain.DecisionActionSurface{}, fmt.Errorf(
 			"get decision action surface %q: %w", digest, err)
 	}
-	if surface.Digest != digest {
-		return domain.DecisionActionSurface{}, fmt.Errorf(
-			"get decision action surface %q: %w", digest, errRowInconsistent)
-	}
 	return surface, nil
 }
 
@@ -172,10 +163,6 @@ func (tx *InternalTx) RecordComprehensionEvent(
 	if err != nil {
 		return domain.ComprehensionEvent{}, fmt.Errorf(
 			"record comprehension event %q/%q: %w", event.DeviceID, event.EventID, err)
-	}
-	if stored.DeviceID != event.DeviceID || stored.EventID != event.EventID {
-		return domain.ComprehensionEvent{}, fmt.Errorf(
-			"record comprehension event %q/%q: %w", event.DeviceID, event.EventID, errRowInconsistent)
 	}
 	return stored, nil
 }
