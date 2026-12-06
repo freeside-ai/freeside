@@ -586,7 +586,7 @@ func TestHandoffRejectsNetworkReplacementBeforeWriterStart(t *testing.T) {
 	_, err := fx.run(t)
 	wantCheckFailure(t, err, CheckAgentEgress)
 	names := namesFor(testHandoffSpec().RunID)
-	if slices.Contains(fx.rt.calls, "start "+names.Agent) {
+	if fx.rt.callIndex("start-container "+names.Agent) >= 0 {
 		t.Fatal("writer started after the provider network was replaced")
 	}
 	fx.assertReaped(t)
