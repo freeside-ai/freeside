@@ -532,3 +532,87 @@ func TestCheckFailureAuthorityNeverBindsAnInPlaceReentry(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckFailureInPlaceHeldBindingRoundTripsAndRejectsForgeries(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedCheckFailure(t, checkFailureOptions{})
+	if err := f.record(t, f.authority); err != nil {
+		t.Fatal(err)
+	}
+	reference := &domain.PRReference{Repo: f.binding.Repo, Number: f.binding.PRNumber}
+	hold := putHeldItem(t, f.st, f.run, f.authority.BlockedItemID(), f.authority.Reentry.HeadSHA, reference)
+	binding := domain.HeldItemPRBinding(f.binding)
+	binding.ItemID, binding.PublicationInvocationID = hold.ID, f.authority.PublicationID()
+	binding.HeadSHA, binding.RecordedAt = f.authority.Reentry.HeadSHA, reentryAt.Add(time.Hour)
+
+	for name, mutate := range map[string]func(*domain.HeldItemPRBinding){
+		"repository id":        func(b *domain.HeldItemPRBinding) { b.RepositoryID = 515151 },
+		"base ref":             func(b *domain.HeldItemPRBinding) { b.BaseRef = "release" },
+		"producing invocation": func(b *domain.HeldItemPRBinding) { b.ProducingInvocationID = "inv-ready-foreign" },
+		"publication identity": func(b *domain.HeldItemPRBinding) {
+			b.PublicationIdentity = domain.Digest("sha256:" + strings.Repeat("b", 64))
+		},
+		"authority that does not exist": func(b *domain.HeldItemPRBinding) {
+			b.PublicationInvocationID = domain.InvocationID(reentryPublicationPrefix + strings.Repeat("0", 64))
+		},
+	} {
+		forged := binding
+		mutate(&forged)
+		if err := recordHeldBinding(f.st, forged); !errors.Is(err, domain.ErrParentKeyMismatch) {
+			t.Fatalf("check_failure held binding with forged %s: %v, want ErrParentKeyMismatch", name, err)
+		}
+	}
+
+	t.Run("head the authority did not re-enter for", func(t *testing.T) {
+		forgedHold := putHeldItem(t, f.st, f.run, f.authority.BlockedItemID()+"-head", reentryBase3, reference)
+		forged := binding
+		forged.ItemID, forged.HeadSHA = forgedHold.ID, reentryBase3
+		if err := recordHeldBinding(f.st, forged); !errors.Is(err, domain.ErrParentKeyMismatch) {
+			t.Fatalf("check_failure held binding with forged head: %v, want ErrParentKeyMismatch", err)
+		}
+	})
+
+	t.Run("pull request coordinates", func(t *testing.T) {
+		for name, ref := range map[string]domain.PRReference{
+			"pr number": {Repo: f.binding.Repo, Number: f.binding.PRNumber + 1},
+			"repo":      {Repo: "other/repo", Number: f.binding.PRNumber},
+		} {
+			forgedHold := putHeldItem(t, f.st, f.run, f.authority.BlockedItemID()+"-"+domain.ItemID(name), f.authority.Reentry.HeadSHA, &ref)
+			forged := binding
+			forged.ItemID, forged.Repo, forged.PRNumber = forgedHold.ID, ref.Repo, ref.Number
+			if err := recordHeldBinding(f.st, forged); !errors.Is(err, domain.ErrParentKeyMismatch) {
+				t.Fatalf("check_failure held binding with forged %s: %v, want ErrParentKeyMismatch", name, err)
+			}
+		}
+	})
+
+	if err := recordHeldBinding(f.st, binding); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHeldBinding(f.st, hold.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != binding {
+		t.Fatalf("binding = %#v, want %#v", got, binding)
+	}
+	if err := f.st.Read(ctx, func(tx *ReadTx) error {
+		item, _, err := tx.GetAttentionItemSnapshot(ctx, hold.ID)
+		if err != nil {
+			return err
+		}
+		if item.ID != hold.ID || item.PRHeadSHA != binding.HeadSHA || item.PRReference == nil || *item.PRReference != *reference {
+			t.Fatalf("snapshot item = %#v, want id %s head %s ref %#v", item, hold.ID, binding.HeadSHA, *reference)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	readyItem, readyBinding := f.reenteredItemAndBinding(t, f.authority, f.binding)
+	f.putItem(t, readyItem)
+	if err := f.recordBinding(readyBinding); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("in-place ready binding under check_failure = %v, want ErrParentKeyMismatch", err)
+	}
+}

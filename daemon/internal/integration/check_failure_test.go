@@ -260,3 +260,90 @@ func TestCheckFailureRefusesAnotherHeadsRecord(t *testing.T) {
 		t.Fatal("the trigger's own record started no cycle after the refusals")
 	}
 }
+
+func TestCheckFailureBlockedInPlaceHandoffStopsTheCycleOnItsPullRequest(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	first := p.publishReady(t)
+	failure := p.failRequiredCheck(t, first, domain.CheckFailureCode, "--- FAIL: TestHandle\nFAIL\n")
+	tip := p.advanceBase(t, "package.json", `{"name":"fixture","private":true,"dependencies":{"upstream":"^1.0.0"}}`+"\n")
+	p.audit.AuditedCommitSHA = tip
+	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+	if !p.startCheckFailure(t, first.ID, failure) {
+		t.Fatal("a code failure started no cycle")
+	}
+	p.scriptCleanReview(2, p.baseSHA, first.PRHeadSHA)
+	result, err := p.reconcileLanes()
+	if err != nil || result.BlockedItemsCreated != 1 || result.ReadyItemsCreated != 0 {
+		t.Fatalf("blocked in-place handoff = %#v, %v", result, err)
+	}
+	stop := p.reentryStopItem(t)
+	if !strings.Contains(stop.Reason, domain.PublicationBlockHandoffVerification) ||
+		!stop.Offers(domain.ActionOpenPR) || !stop.Offers(domain.ActionStop) {
+		t.Fatalf("stop item = %#v, want the handoff block on the cycle's pull request", stop)
+	}
+	if _, err := p.attention.GetAttentionItem(p.ctx, domain.ProductionBlockedItemID(p.runID)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("run's own blocked item = %v, want none", err)
+	}
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		pending, err := tx.ListPendingOutbox(p.ctx, engine.KindProductionPublicationRequested)
+		if err != nil {
+			return err
+		}
+		if len(pending) != 0 {
+			t.Errorf("stopped cycle left %d publication tasks pending", len(pending))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := p.reconcileLanes()
+	if err != nil || second.BlockedItemsCreated != 0 || second.ReadyItemsCreated != 0 {
+		t.Fatalf("reconcile after stop = %#v, %v", second, err)
+	}
+}
+
+func TestCheckFailureUndeliverableRemediationInputStopsTheCycleOnItsPullRequest(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarnessWithFiles(t, "", nil, nil, map[string]string{
+		"OVERSIZED.txt": strings.Repeat("a", int(exec.ProductionMaxInputBytes)) + "\n",
+	})
+	first := p.publishReady(t)
+	failure := p.failRequiredCheck(t, first, domain.CheckFailureCode, "--- FAIL: TestHandle\nFAIL\n")
+	if !p.startCheckFailure(t, first.ID, failure) {
+		t.Fatal("a code failure started no cycle")
+	}
+	p.scriptCleanReview(2, p.baseSHA, first.PRHeadSHA)
+	result, err := p.reconcileLanes()
+	if err != nil || result.BlockedItemsCreated != 1 || result.ReadyItemsCreated != 0 {
+		t.Fatalf("undeliverable remediation input = %#v, %v", result, err)
+	}
+	stop := p.reentryStopItem(t)
+	if !strings.Contains(stop.Reason, failedCheckJob) ||
+		!strings.Contains(stop.Reason, "too large to deliver to a remediator") ||
+		!stop.Offers(domain.ActionOpenPR) || !stop.Offers(domain.ActionStop) {
+		t.Fatalf("stop item = %#v, want the undeliverable input stop on the cycle's pull request", stop)
+	}
+	if _, err := p.attention.GetAttentionItem(p.ctx, domain.ProductionBlockedItemID(p.runID)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("run's own blocked item = %v, want none", err)
+	}
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		if _, err := tx.GetOutbox(p.ctx, string(domain.RemediationInvocationID(p.runID, 2))); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("undeliverable input started a remediation: %v", err)
+		}
+		pending, err := tx.ListPendingOutbox(p.ctx, engine.KindProductionPublicationRequested)
+		if err != nil {
+			return err
+		}
+		if len(pending) != 0 {
+			t.Errorf("stopped cycle left %d publication tasks pending", len(pending))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := p.reconcileLanes()
+	if err != nil || second.BlockedItemsCreated != 0 || second.ReadyItemsCreated != 0 {
+		t.Fatalf("reconcile after stop = %#v, %v", second, err)
+	}
+}
