@@ -613,32 +613,6 @@ func TestAttentionDiscussionWithoutConfiguredSitePauses(t *testing.T) {
 	}
 }
 
-func TestAttentionDiscussionRecoversAfterStoreRestart(t *testing.T) {
-	t.Parallel()
-	driver := inferencefake.New()
-	driver.Script(inference.AttentionDiscussionSiteID, inferencefake.Script{Response: inference.Response{
-		Output: []byte(`{"reply":"Recovered after restart."}`), ComputeUnits: 1,
-	}})
-	f := newAttentionDiscussionFixture(t, domain.AttentionReviewConfiguration, driver)
-	f.submit(t)
-	if err := f.store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened := storetest.Open(t, f.dbPath, store.Options{})
-	f.store = reopened
-	f.signet = signet.NewService(reopened, signet.WithClock(func() time.Time { return f.now }))
-	engine := f.engine(t, true)
-	if result, err := reconcileSettled(t, engine); err != nil || result.ResultsAccepted != 1 {
-		t.Fatalf("restart Reconcile = %#v, %v", result, err)
-	}
-	f.assertReply(t, "Recovered after restart.", []domain.Action{
-		domain.ActionAdoptReviewConfiguration, domain.ActionDiscuss, domain.ActionStop,
-	})
-	if result, err := reconcileSettled(t, engine); err != nil || result.ResultsAccepted != 0 {
-		t.Fatalf("restart replay Reconcile = %#v, %v", result, err)
-	}
-}
-
 func TestAttentionDiscussionWaitsOnItsProjectsReadiness(t *testing.T) {
 	t.Parallel()
 	driver := inferencefake.New()

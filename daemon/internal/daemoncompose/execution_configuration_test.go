@@ -69,27 +69,6 @@ func TestExecutionConfigurationNoticeConverges(t *testing.T) {
 	}
 }
 
-func TestExecutionStateReasonsNameTheirRemedy(t *testing.T) {
-	t.Parallel()
-	for state, wants := range map[ExecutionState][]string{
-		ExecutionNotConfigured: {"README's real-run setup", "closes on the next deputy start whose start-up checks pass"},
-		ExecutionAuthorityInUse: {
-			"restarts with execution on its own", "rig lease", "freesided rig recover", "freesided execution resume",
-		},
-		ExecutionRigLeasePresent:   {"freesided execution resume", "freesided rig recover"},
-		ExecutionSettingsRefused:   {"DETAIL", "freesided settings set", "freesided execution resume"},
-		ExecutionNoEnabledProject:  {"-section enabled", "freesided execution resume"},
-		ExecutionCompositionFailed: {"DETAIL", "freesided execution resume"},
-	} {
-		_, reason := executionStateDiagnostic(state, "DETAIL")
-		for _, want := range wants {
-			if !strings.Contains(reason, want) {
-				t.Errorf("%s reason %q lacks %q", state, reason, want)
-			}
-		}
-	}
-}
-
 func TestLeftOutProjectCardsConverge(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

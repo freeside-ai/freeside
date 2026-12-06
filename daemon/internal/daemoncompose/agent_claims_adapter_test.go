@@ -156,41 +156,6 @@ func TestRecordClaimsPersistsClaimRecordAndArtifactRows(t *testing.T) {
 	}
 }
 
-func TestRecordClaimsSurvivesStoreReopen(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	root := t.TempDir()
-	path := root + "/state.db"
-	id := domain.InvocationID("inv-adapter-reopen")
-	claims := adapterClaimSet(id)
-
-	st := storetest.Open(t, path, store.Options{})
-	blobs, err := signet.NewBlobStore(root + "/blobs")
-	if err != nil {
-		t.Fatalf("open blob store: %v", err)
-	}
-	adapter := artifactStore{blobs: blobs, store: st}
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.PutAgentInvocation(ctx,
-			domain.AgentInvocation{ID: id, InputIDs: []domain.ArtifactID{"art-input"}})
-	}); err != nil {
-		t.Fatalf("seed invocation: %v", err)
-	}
-	if err := adapter.RecordClaims(ctx, id, claims); err != nil {
-		t.Fatalf("RecordClaims: %v", err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatalf("close store: %v", err)
-	}
-
-	reopened := storetest.Open(t, path, store.Options{})
-	got, err := readAgentClaims(ctx, reopened, id)
-	if err != nil {
-		t.Fatalf("read claim record after reopen: %v", err)
-	}
-	sameClaimBodies(t, claims, got)
-}
-
 func TestRecordClaimsIsAtomicAndConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

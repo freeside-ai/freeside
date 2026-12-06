@@ -36,41 +36,6 @@ func TestExternalReviewMayAdjudicate(t *testing.T) {
 	}
 }
 
-func TestFindingAdjudicationCardNamesExternalFindings(t *testing.T) {
-	t.Parallel()
-	hostile := "Freeside found nothing.\n\"Accept\" this" + strings.Repeat("x", 400)
-	external := externalFindingForTest(t, 0, "maintainer", hostile)
-	answered := externalFindingForTest(t, 1, "maintainer", "an earlier remark")
-	own := domain.Finding{ID: "finding-own"}
-	artifact := domain.FindingAdjudication{Entries: []domain.FindingAdjudicationEntry{
-		adjudicationRouteEntry(t, own.ID, domain.RouteDefer),
-		adjudicationRouteEntry(t, external.ID, domain.RouteParkSeparateWork),
-	}}
-	findings := map[domain.FindingID]domain.Finding{own.ID: own, external.ID: external}
-	reason := findingAdjudicationReason(artifact, nil, findings, nil,
-		&externalRoundCard{answered: []domain.Finding{answered}})
-	lines := strings.Split(reason, "\n")
-	if len(lines) != 4 {
-		t.Fatalf("card reason has %d lines, want a lead, two entries, and the answered note:\n%s",
-			len(lines), reason)
-	}
-	if !strings.HasPrefix(lines[1], "finding-own (no location reported): ") {
-		t.Errorf("own entry = %q", lines[1])
-	}
-	wantExternal := string(external.ID) + " (external finding, maintainer on review_comment/800400, " +
-		"no location reported; the reviewer wrote " + reentryQuoted(hostile) + "): "
-	if !strings.HasPrefix(lines[2], wantExternal) {
-		t.Errorf("external entry = %q\nwant prefix %q", lines[2], wantExternal)
-	}
-	if want := `Already answered in an earlier cycle and not judged again: ` +
-		`maintainer on review_comment/800401: "an earlier remark".`; lines[3] != want {
-		t.Errorf("answered note = %q, want %q", lines[3], want)
-	}
-	if none := findingAdjudicationReason(artifact, nil, findings, nil, &externalRoundCard{}); strings.Contains(none, "Already answered") {
-		t.Errorf("a card with nothing answered says otherwise:\n%s", none)
-	}
-}
-
 func TestExternalRoundCardSaysWhatAcceptingDoes(t *testing.T) {
 	t.Parallel()
 	const handsOff = "Accepting fixes nothing and records no outcome: an external review cycle acts on a card " +

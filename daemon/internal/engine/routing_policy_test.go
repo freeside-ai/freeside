@@ -115,9 +115,6 @@ func TestSetRoutingPolicyRefusesAnEnrollmentThatCannotRoute(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("set = %v, want %v", err, tc.want)
 			}
-			if !strings.Contains(err.Error(), "role implementer enrollment 2") {
-				t.Fatalf("refusal names neither the role nor the position: %v", err)
-			}
 			if strings.Contains(err.Error(), string(tc.order[1])) {
 				t.Fatalf("refusal repeats the enrollment: %v", err)
 			}

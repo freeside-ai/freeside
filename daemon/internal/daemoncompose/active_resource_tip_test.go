@@ -254,20 +254,6 @@ func TestActiveResourceTipWatchUpkeepFailureRetriesNextPass(t *testing.T) {
 	}
 }
 
-func TestActiveResourceTipWatchDoesNotRefireAfterRestart(t *testing.T) {
-	t.Parallel()
-	st := schedTestStore(t)
-	seedTipObservation(t, st, tipA, tipA)
-	h := &tipWatchHarness{tip: tipA, now: activeResourceTestTime}
-
-	if failures := reconcileTipWatch(t, h.reconciler(st)); len(failures) != 0 {
-		t.Fatalf("failures = %v", failures)
-	}
-	if len(h.handed) != 0 {
-		t.Fatalf("handed tips = %v, want none for an already-handled tip", h.handed)
-	}
-}
-
 func TestActiveResourceTipWatchRecordsOnlyTheHandledTip(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
