@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -1622,6 +1623,65 @@ func TestLocalRegistryLeaseSerializesSamePort(t *testing.T) {
 	}
 }
 
+func TestLeaseDirIsOneDirectoryInTheUsersCache(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(cacheDir, "freeside", "project-image-registry-locks")
+	var dirs []string
+	for range 2 {
+		dir, err := (appleBackend{}).leaseDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, dir)
+	}
+	if dirs[0] != want || dirs[1] != want {
+		t.Fatalf("lease dirs = %q, want both %q", dirs, want)
+	}
+	info, err := os.Stat(want)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("lease dir = %v, %v; want an owner-only directory", info, err)
+	}
+}
+
+func TestAcquireHostLeaseGivesUpWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		lockDir := t.TempDir()
+		release, err := acquireLocalRegistryLease(t.Context(), lockDir, 5102)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = release() }()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			second, err := acquireLocalRegistryLease(ctx, lockDir, 5102)
+			if err == nil {
+				_ = second()
+			}
+			done <- err
+		}()
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("a wait for a held lease whose context ended = %v, want %v", err, context.Canceled)
+			}
+		default:
+			t.Fatal("a wait for a held lease kept waiting after its context ended")
+		}
+	})
+}
+
 func TestApplePublishReusesRetainedLocalRegistry(t *testing.T) {
 	t.Parallel()
 	const port = 5101
@@ -2066,6 +2126,66 @@ func TestApplePublishDeletesReusedRegistryManifestOnAmbiguousPushFailure(t *test
 		return slices.Equal(spec.Args, []string{"image", "delete", digestRef})
 	}) {
 		t.Fatal("push failure deleted a digest image it never seeded")
+	}
+}
+
+func TestApplePublishDiscardsResidueUnderTheLeaseWhenAPushPanics(t *testing.T) {
+	t.Parallel()
+	const port = 5105
+	const id = "runtime-registry-id"
+	retained := registryContainer(id, "retained-token", port)
+	var listed containerInspect
+	listed.ID = id
+	listed.Configuration.ID = id
+	listed.Status.State = "running"
+	runner := &recordingRunner{run: func(spec commandSpec) (commandOutput, error) {
+		switch {
+		case slices.Equal(spec.Args, []string{"list", "--all", "--format", "json"}):
+			return containerInspectOutput(listed), nil
+		case slices.Equal(spec.Args, []string{"inspect", id}):
+			return containerInspectOutput(retained), nil
+		case len(spec.Args) >= 2 && spec.Args[0] == "image" && spec.Args[1] == "push":
+			panic("push panicked")
+		case len(spec.Args) == 3 && spec.Args[0] == "image" && spec.Args[1] == "inspect":
+			return inspectOutputFor(spec.Args[2], testImageDigest), nil
+		default:
+			return commandOutput{}, nil
+		}
+	}}
+	lockDir := t.TempDir()
+	var manifestDeletes []string
+	var leaseHeldAtDelete bool
+	backend := appleBackend{
+		containerPath: "container", runner: runner, registryLockDir: lockDir,
+		probeRegistry: func(context.Context, string) error { return nil },
+		deleteManifest: func(ctx context.Context, url string) error {
+			manifestDeletes = append(manifestDeletes, url)
+			release, err := acquireHostLease(ctx, filepath.Join(lockDir, fmt.Sprintf("%d.lock", port)), "local registry port",
+				func() (func(), error) { return nil, errors.New("lease busy") })
+			leaseHeldAtDelete = err != nil
+			if err == nil {
+				_ = release()
+			}
+			return nil
+		},
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("Publish returned past a panicking push")
+			}
+		}()
+		_, _ = backend.Publish(t.Context(), publishSpec{
+			LocalRef: "project:local", Digest: testImageDigest,
+			ImageName: "project", RefTag: "v1", LocalRegistryPort: port,
+		})
+	}()
+	wantURL := fmt.Sprintf("http://127.0.0.1:%d/v2/project/manifests/%s", port, testImageDigest)
+	if !slices.Equal(manifestDeletes, []string{wantURL}) {
+		t.Fatalf("manifest deletes after a panic = %v, want exactly %q", manifestDeletes, wantURL)
+	}
+	if !leaseHeldAtDelete {
+		t.Fatal("the residue was discarded after the port lease was released")
 	}
 }
 

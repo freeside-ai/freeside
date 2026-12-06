@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -102,6 +105,72 @@ func (r *stuckBuilderRunner) Run(ctx context.Context, spec commandSpec) (command
 		r.builder.state = "running"
 	}
 	return output, err
+}
+
+func TestAppleBuildStopsTheBuilderWhenItsStartFails(t *testing.T) {
+	t.Parallel()
+	runner := &recordingRunner{}
+	spec := testBuildSpec()
+	spec.BuildProxy = "http://192.168.64.1:53536"
+	backend := appleBackend{
+		containerPath: "container", runner: builderVMHalfStartRunner{runner}, registryLockDir: t.TempDir(), manageBuilder: true,
+	}
+	if err := backend.Build(t.Context(), spec); err == nil {
+		t.Fatal("Build succeeded past a failed builder start")
+	}
+	if runner.builder.state != "stopped" || !slices.ContainsFunc(runner.builder.calls, func(args []string) bool {
+		return slices.Equal(args, []string{"builder", "stop"})
+	}) {
+		t.Fatalf("builder %q after a failed start, calls %q; want it stopped", runner.builder.state, runner.builder.calls)
+	}
+	if len(runner.specs) != 0 {
+		t.Fatalf("a build whose builder failed to start ran %q", runner.specs)
+	}
+}
+
+type builderVMHalfStartRunner struct{ *recordingRunner }
+
+func (r builderVMHalfStartRunner) Run(ctx context.Context, spec commandSpec) (commandOutput, error) {
+	output, err := r.recordingRunner.Run(ctx, spec)
+	if len(spec.Args) >= 2 && spec.Args[0] == "builder" && spec.Args[1] == "start" {
+		return commandOutput{bytes: []byte("start timed out")}, errors.New("exit status 1")
+	}
+	return output, err
+}
+
+func TestAppleRegistryStartsUnderItsOwnReservation(t *testing.T) {
+	t.Parallel()
+	const port = 5104
+	var started []string
+	runner := &managedRunner{next: func(ctx context.Context, spec commandSpec) (commandOutput, error) {
+		switch {
+		case slices.Equal(spec.Args, []string{"list", "--all", "--format", "json"}):
+			return commandOutput{bytes: []byte("[]")}, nil
+		case slices.Equal(spec.Args, []string{"image", "inspect", registryImage}):
+			return inspectOutputFor(registryImage, registryImageDigest), nil
+		case len(spec.Args) >= 2 && spec.Args[0] == "image" && spec.Args[1] == "push":
+			return commandOutput{bytes: []byte("push failed")}, errors.New("exit status 1")
+		case spec.Args[0] == "run" && slices.Contains(spec.Args, "--detach"):
+			id, _ := ward.LaunchReservationFrom(ctx)
+			started = append(started, string(id))
+		}
+		return commandOutput{}, nil
+	}}
+	backend := appleBackend{
+		containerPath: "container", runner: runner, registryLockDir: t.TempDir(), registryMemory: &fakeRegistryMemory{},
+		probeRegistry: func(context.Context, string) error { return errors.New("registry is not running") },
+		waitRegistry:  func(context.Context, string) error { return nil },
+	}
+	ctx := ward.WithLaunchReservation(t.Context(), "build-under-way")
+	if _, err := backend.Publish(ctx, publishSpec{
+		LocalRef: "project:local", Digest: testImageDigest,
+		ImageName: "project", RefTag: "v1", LocalRegistryPort: port,
+	}); err == nil {
+		t.Fatal("Publish succeeded past a failed push")
+	}
+	if want := []string{string(RegistryReservationID(port))}; !slices.Equal(started, want) {
+		t.Fatalf("registry started under %q, want %q", started, want)
+	}
 }
 
 // TestAppleProbesCarryTheirReservation: a probe and the allowlist container
@@ -641,4 +710,72 @@ func containsRun(args, want []string) bool {
 		}
 	}
 	return false
+}
+
+func TestRegistryHoldsNoMemoryOnlyWhenNoRegistryRuns(t *testing.T) {
+	t.Parallel()
+	const port = 5106
+	registry := func(id, state string) containerInspect {
+		report := registryContainer(id, "owner", port)
+		report.Status.State = state
+		return report
+	}
+	for name, tc := range map[string]struct {
+		reports []containerInspect
+		want    bool
+	}{
+		"none":                        {nil, true},
+		"stopped":                     {[]containerInspect{registry("registry-a", "stopped")}, true},
+		"running":                     {[]containerInspect{registry("registry-a", "running")}, false},
+		"another port's running only": {[]containerInspect{registryContainer("registry-b", "owner", port+1)}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := RegistryHoldsNoMemory(t.Context(), builderVMFakeContainer(t, tc.reports), port)
+			if err != nil || got != tc.want {
+				t.Fatalf("RegistryHoldsNoMemory = %t, %v; want %t", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestContainersHoldingMemoryListsOnlyUnstoppedContainers(t *testing.T) {
+	t.Parallel()
+	labeled := func(id, reservation, state string) containerInspect {
+		report := tidyContainer(id, "")
+		report.Configuration.Labels[ward.ReservationLabel] = reservation
+		report.Status.State = state
+		return report
+	}
+	container := builderVMFakeContainer(t, []containerInspect{
+		labeled("probe-running", "image-build-9", "running"),
+		labeled("probe-stopped", "image-build-9", "stopped"),
+		labeled("probe-other", "image-build-8", "running"),
+	})
+	got, err := ContainersHoldingMemory(t.Context(), container, "image-build-9")
+	if err != nil || !slices.Equal(got, []string{"probe-running"}) {
+		t.Fatalf("ContainersHoldingMemory = %q, %v; want only the running container of the reservation", got, err)
+	}
+}
+
+func builderVMFakeContainer(t *testing.T, reports []containerInspect) string {
+	t.Helper()
+	dir := t.TempDir()
+	listed := make([]containerInspect, 0, len(reports))
+	for _, report := range reports {
+		listed = append(listed, tidyContainer(report.ID, ""))
+		if err := os.WriteFile(filepath.Join(dir, "inspect-"+report.ID+".json"), containerInspectOutput(report).bytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body, err := json.Marshal(listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "list.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "container")
+	execfixture.Write(t, script, []byte("#!/bin/sh\ncd '"+dir+"' || exit 2\ncase \"$1\" in\nlist) cat list.json ;;\ninspect) cat \"inspect-$2.json\" ;;\n*) exit 2 ;;\nesac\n"), 0o700)
+	return script
 }
