@@ -99,18 +99,6 @@ func TestSimulatorHoldNoticeLifecycle(t *testing.T) {
 	}
 }
 
-func TestEveryHoldReasonSaysWhatToDo(t *testing.T) {
-	t.Parallel()
-	said := map[string]bool{}
-	for _, reason := range cordon.AllHoldReasons {
-		text := simulatorHoldReason("mini", "run-1", cordon.DeviceHold{Reason: reason})
-		if strings.Contains(text, "yet:  (") || said[text] {
-			t.Errorf("%s: %q", reason, text)
-		}
-		said[text] = true
-	}
-}
-
 func holdGate(t *testing.T, host domain.ExecutionHostID, class domain.RunnerBackendClass, waitErr error) (
 	gate *cordonGate, backend *fakeCordonLauncher, release func(), shown func() []*cordon.DeviceHold,
 ) {

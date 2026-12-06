@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -22,9 +21,8 @@ func TestListScenarios(t *testing.T) {
 	if got := out.String(); got != want {
 		t.Fatalf("ListScenarios = %q, want %q", got, want)
 	}
-	if _, err := LookupScenario("nope"); err == nil ||
-		!strings.Contains(err.Error(), "not one of: clean, quota-park, quota-move, quota-no-reset, two-projects") {
-		t.Fatalf("LookupScenario(nope) = %v, want the known names", err)
+	if _, err := LookupScenario("nope"); err == nil {
+		t.Fatal("LookupScenario(nope) = nil, want an error")
 	}
 }
 

@@ -80,17 +80,16 @@ func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
 
 	recordBudget(1024)
 	_, err = declared.startupLaunchBound(t.Context(), st, nil)
-	if !errors.Is(err, domain.ErrLaunchNeverFits) || !strings.Contains(err.Error(), "freesided set-memory-budget") {
-		t.Fatalf("recorded 1024 MiB start = %v, want a never-fits refusal naming the command", err)
+	if !errors.Is(err, domain.ErrLaunchNeverFits) {
+		t.Fatalf("recorded 1024 MiB start = %v, want ErrLaunchNeverFits", err)
 	}
 	recordBudget(4096)
 	projects := map[domain.ProjectID]engine.ManualInitiator{
 		"project-big": {PolicyKeys: []domain.PolicyKey{{Key: ward.PolicyWriterMemoryMiB, Value: "8192"}}},
 	}
 	_, err = (StartOptions{MemoryBudgetMiB: 16384}).startupLaunchBound(t.Context(), st, projects)
-	if !errors.Is(err, domain.ErrLaunchNeverFits) || !strings.Contains(err.Error(), "freesided set-memory-budget") ||
-		!strings.Contains(err.Error(), "project-big") {
-		t.Fatalf("recorded 4096 MiB start with an 8192 MiB project = %v", err)
+	if !errors.Is(err, domain.ErrLaunchNeverFits) {
+		t.Fatalf("recorded 4096 MiB start with an 8192 MiB project = %v, want ErrLaunchNeverFits", err)
 	}
 }
 

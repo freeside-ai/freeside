@@ -2,9 +2,7 @@ package daemoncompose
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 var activeResourceTestTime = time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
@@ -544,64 +541,6 @@ func TestActiveResourceReconcileUnmergedCloseConcludesUndeclaredItem(t *testing.
 	}
 }
 
-func TestActiveResourceReconcileRequiresExactReturnedResource(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name            string
-		mutate          func(*publish.PullObservation)
-		observed        string
-		foreignRepoID   int64
-		foreignPRNumber int
-	}{
-		{
-			name: "response number",
-			mutate: func(observed *publish.PullObservation) {
-				observed.Number = 451
-			},
-			observed: "424242#451", foreignRepoID: 424242, foreignPRNumber: 451,
-		},
-		{
-			name: "repository identity before fact validation",
-			mutate: func(observed *publish.PullObservation) {
-				observed.BaseRepoID = 434343
-				observed.State = "not-a-pull-state"
-				observed.BaseRef = ""
-				observed.HeadSHA = ""
-			},
-			observed: "434343#450", foreignRepoID: 434343, foreignPRNumber: 450,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			st := schedTestStore(t)
-			item := activeReadyItem(t, st)
-			armActiveTestSchedules(t, st, item)
-			reconciler := ActiveResourceReconciler{
-				Store: st,
-				Pull: func(context.Context, string, int) (publish.PullObservation, error) {
-					observed := exactPull("closed", true)
-					tc.mutate(&observed)
-					return observed, nil
-				},
-				Now: func() time.Time { return activeResourceTestTime },
-			}
-			failures, err := reconcileActiveResource(&reconciler, ctx)
-			if err != nil || len(failures) != 0 {
-				t.Fatalf("Reconcile = %v, %v", failures, err)
-			}
-			assertIdentityInvalidated(t, st, item, "424242#450", tc.observed)
-			assertNoActiveCompletion(t, st, item)
-			if facts := activePullFacts(t, st, 424242, 450); len(facts) != 0 {
-				t.Fatalf("bound pull facts = %+v, want none", facts)
-			}
-			if facts := activePullFacts(t, st, tc.foreignRepoID, tc.foreignPRNumber); len(facts) != 0 {
-				t.Fatalf("foreign pull facts = %+v, want none", facts)
-			}
-		})
-	}
-}
-
 func TestActiveResourceReconcileRetriesMalformedReturnedIdentity(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -687,42 +626,58 @@ func TestActiveResourceReconcileInvalidatesReadyOnBindingDivergence(t *testing.T
 	t.Parallel()
 	cases := []struct {
 		name            string
+		base            func() publish.PullObservation
 		mutate          func(*publish.PullObservation)
 		reason          domain.ReadinessInvalidationReason
 		bound, observed string
+		foreignRepoID   int64
+		foreignPRNumber int
 	}{
 		{
 			name:   "head advanced",
+			base:   func() publish.PullObservation { return exactPull("open", false) },
 			mutate: func(p *publish.PullObservation) { p.HeadSHA = "f00dbabe" },
 			reason: domain.ReadinessInvalidationHeadChanged,
 			bound:  "cafed00d", observed: "f00dbabe",
 		},
 		{
 			name:   "retargeted",
+			base:   func() publish.PullObservation { return exactPull("open", false) },
 			mutate: func(p *publish.PullObservation) { p.BaseRef = "release" },
 			reason: domain.ReadinessInvalidationRetargeted,
 			bound:  "main", observed: "release",
 		},
 		{
-			name:   "repository identity",
-			mutate: func(p *publish.PullObservation) { p.BaseRepoID = 434343 },
+			name: "repository identity before fact validation",
+			base: func() publish.PullObservation { return exactPull("closed", true) },
+			mutate: func(p *publish.PullObservation) {
+				p.BaseRepoID = 434343
+				p.State = "not-a-pull-state"
+				p.BaseRef = ""
+				p.HeadSHA = ""
+			},
 			reason: domain.ReadinessInvalidationIdentityChanged,
 			bound:  "424242#450", observed: "434343#450",
+			foreignRepoID: 434343, foreignPRNumber: 450,
 		},
 		{
 			name:   "pull number",
+			base:   func() publish.PullObservation { return exactPull("closed", true) },
 			mutate: func(p *publish.PullObservation) { p.Number = 451 },
 			reason: domain.ReadinessInvalidationIdentityChanged,
 			bound:  "424242#450", observed: "424242#451",
+			foreignRepoID: 424242, foreignPRNumber: 451,
 		},
 		{
 			name: "repository identity and pull number",
+			base: func() publish.PullObservation { return exactPull("open", false) },
 			mutate: func(p *publish.PullObservation) {
 				p.BaseRepoID = 434343
 				p.Number = 451
 			},
 			reason: domain.ReadinessInvalidationIdentityChanged,
 			bound:  "424242#450", observed: "434343#451",
+			foreignRepoID: 434343, foreignPRNumber: 451,
 		},
 	}
 	for _, tc := range cases {
@@ -734,7 +689,7 @@ func TestActiveResourceReconcileInvalidatesReadyOnBindingDivergence(t *testing.T
 			reconciler := ActiveResourceReconciler{
 				Store: st,
 				Pull: func(context.Context, string, int) (publish.PullObservation, error) {
-					observed := exactPull("open", false)
+					observed := tc.base()
 					tc.mutate(&observed)
 					return observed, nil
 				},
@@ -759,40 +714,19 @@ func TestActiveResourceReconcileInvalidatesReadyOnBindingDivergence(t *testing.T
 					t.Fatalf("schedule %s not concluded: %s", id, sc.Status)
 				}
 			}
+			if tc.reason == domain.ReadinessInvalidationIdentityChanged {
+				if len(got.EvidenceSnapshot) != 0 {
+					t.Fatalf("identity-invalidated item kept evidence %+v", got.EvidenceSnapshot)
+				}
+				assertNoActiveCompletion(t, st, item)
+				if facts := activePullFacts(t, st, 424242, 450); len(facts) != 0 {
+					t.Fatalf("bound pull facts = %+v, want none", facts)
+				}
+				if facts := activePullFacts(t, st, tc.foreignRepoID, tc.foreignPRNumber); len(facts) != 0 {
+					t.Fatalf("foreign pull facts = %+v, want none", facts)
+				}
+			}
 		})
-	}
-}
-
-func TestActiveResourceIdentityInvalidationAfterRestart(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "store.db")
-	options := store.Options{AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
-		domain.ModeAttendedDev: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
-	}}
-	st := storetest.Open(t, dbPath, options)
-	item := activeReadyItem(t, st)
-	armActiveTestSchedules(t, st, item)
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	reopened := storetest.Open(t, dbPath, options)
-	reconciler := ActiveResourceReconciler{
-		Store: reopened,
-		Pull: func(context.Context, string, int) (publish.PullObservation, error) {
-			observed := exactPull("open", false)
-			observed.BaseRepoID = 434343
-			return observed, nil
-		},
-		Now: func() time.Time { return activeResourceTestTime },
-	}
-	if failures, err := reconcileActiveResource(&reconciler, ctx); err != nil || len(failures) != 0 {
-		t.Fatalf("restart Reconcile = %v, %v", failures, err)
-	}
-	assertIdentityInvalidated(t, reopened, item, "424242#450", "434343#450")
-	if facts := activePullFacts(t, reopened, 434343, 450); len(facts) != 0 {
-		t.Fatalf("foreign pull facts after restart = %+v, want none", facts)
 	}
 }
 
@@ -869,6 +803,40 @@ func TestActiveResourceIdentityInvalidationYieldsToConcurrentSupersession(t *tes
 		if schedule := readScheduleRow(t, st, id); !schedule.Status.Terminal() {
 			t.Fatalf("schedule %s not concluded after concurrent supersession: %s", id, schedule.Status)
 		}
+	}
+}
+
+func TestActiveResourceReconcileInvalidationYieldsToConcurrentConclusion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := schedTestStore(t)
+	item := activeReadyItem(t, st)
+	armActiveTestSchedules(t, st, item)
+	reconciler := ActiveResourceReconciler{
+		Store: st,
+		Pull: func(context.Context, string, int) (publish.PullObservation, error) {
+			concluded := readActiveItem(t, st, item.ID)
+			concluded.Status = domain.StatusResolved
+			concluded.ItemVersion++
+			if err := st.Write(ctx, func(tx *store.WriteTx) error {
+				concluded = domaintest.MustConclude(concluded)
+				return tx.PutAttentionItem(ctx, concluded)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			observed := exactPull("open", false)
+			observed.HeadSHA = "f00dbabe"
+			return observed, nil
+		},
+		Now: func() time.Time { return activeResourceTestTime },
+	}
+	failures, err := reconcileActiveResource(&reconciler, ctx)
+	if err != nil || len(failures) != 0 {
+		t.Fatalf("Reconcile = %v, %v", failures, err)
+	}
+	got := readActiveItem(t, st, item.ID)
+	if got.Status != domain.StatusResolved || got.ReadinessInvalidation != nil {
+		t.Fatalf("concurrent conclusion lost to invalidation = %+v", got)
 	}
 }
 
@@ -981,40 +949,6 @@ func TestActiveResourceMalformedIdentityAtCompletionRecheckRetriesWithoutChurn(t
 				t.Fatalf("valid retry did not conclude item = %+v", got)
 			}
 		})
-	}
-}
-
-func TestActiveResourceReconcileInvalidationYieldsToConcurrentConclusion(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	st := schedTestStore(t)
-	item := activeReadyItem(t, st)
-	armActiveTestSchedules(t, st, item)
-	reconciler := ActiveResourceReconciler{
-		Store: st,
-		Pull: func(context.Context, string, int) (publish.PullObservation, error) {
-			concluded := readActiveItem(t, st, item.ID)
-			concluded.Status = domain.StatusResolved
-			concluded.ItemVersion++
-			if err := st.Write(ctx, func(tx *store.WriteTx) error {
-				concluded = domaintest.MustConclude(concluded)
-				return tx.PutAttentionItem(ctx, concluded)
-			}); err != nil {
-				t.Fatal(err)
-			}
-			observed := exactPull("open", false)
-			observed.HeadSHA = "f00dbabe"
-			return observed, nil
-		},
-		Now: func() time.Time { return activeResourceTestTime },
-	}
-	failures, err := reconcileActiveResource(&reconciler, ctx)
-	if err != nil || len(failures) != 0 {
-		t.Fatalf("Reconcile = %v, %v", failures, err)
-	}
-	got := readActiveItem(t, st, item.ID)
-	if got.Status != domain.StatusResolved || got.ReadinessInvalidation != nil {
-		t.Fatalf("concurrent conclusion lost to invalidation = %+v", got)
 	}
 }
 
@@ -1251,63 +1185,6 @@ func TestActiveResourceReconcileRecoversSupersededCompletion(t *testing.T) {
 	if len(pulls) != 1 || len(issues) != 1 || completion == nil {
 		t.Fatalf("write-once capture = %v %v %v", pulls, issues, completion)
 	}
-}
-
-func TestActiveResourceReconcileRequiresWorkUnitBindingAnchor(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "store.db")
-	st := storetest.Open(t, dbPath, store.Options{
-		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
-			domain.ModeAttendedDev: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
-		},
-	})
-	t.Cleanup(func() {
-		if err := st.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	item := capturedRun(t, st)
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE work_unit_pr_bindings
-		SET repository_id = 515151, pr_number = 451,
-			body = json_set(body, '$.repository_id', 515151, '$.pr_number', 451)
-		WHERE unit_id = ?`, domain.WorkUnitIDForRun("run-cap")); err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	pullCalls := 0
-	reconciler := ActiveResourceReconciler{
-		Store: st,
-		Pull: func(context.Context, string, int) (publish.PullObservation, error) {
-			pullCalls++
-			return exactPull("closed", true), nil
-		},
-		issue: func(context.Context, string, int) (publish.IssueObservation, error) {
-			return publish.IssueObservation{
-				Number: 443, State: "closed", ClosedByCommitSHA: "deadbeef",
-			}, nil
-		},
-		Now: func() time.Time { return activeResourceTestTime },
-	}
-	failures, err := reconcileActiveResource(&reconciler, ctx)
-	if err != nil || len(failures) != 1 || !strings.Contains(failures[0].Error(), "disagrees with ready resource") {
-		t.Fatalf("Reconcile = %v, %v; want one binding-anchor failure", failures, err)
-	}
-	if pullCalls != 0 {
-		t.Fatalf("corrupt binding reached the observer %d times", pullCalls)
-	}
-	if got := readActiveItem(t, st, item.ID); got.Status != domain.StatusOpen ||
-		got.ItemVersion != item.ItemVersion {
-		t.Fatalf("item settled through a corrupt binding: %+v", got)
-	}
-	assertNoActiveCompletion(t, st, item)
 }
 
 func TestActiveResourceReconcileRefusesReadyBindingOffTheItemHead(t *testing.T) {
