@@ -37,29 +37,10 @@ func (s *Service) currentProposal(
 	return instance, proposal, err
 }
 
-// UnattendedInitiatorDeviceID attributes a decision the daemon makes on its own
-// initiative (label-initiator auto_start, #659), rather than an operator device.
-// It is a reserved, non-operator attribution: commands under it are created
-// directly through the store's item/binding/offered-action gates, never the
-// device-gated operator Submit path, so no active device is implied.
 const UnattendedInitiatorDeviceID = domain.DeviceID("daemon-label-intake")
 
-// unattendedInitiatorDisplayName is the decider a conclusion names for an
-// UnattendedInitiatorDeviceID decision (#2097).
 const unattendedInitiatorDisplayName = "Label intake"
 
-// StartTaskProposalUnattended records a daemon-attributed start decision on an
-// open task_proposal, through the same decision ledger an operator start uses
-// (GQ2): it creates a reserved-device start command and applies it, resolving
-// the item and recording the effect_proposal_decisions row. It reports whether
-// it recorded the start: an item that is no longer open -- an operator declined
-// or a departure superseded it between the caller's gate and this call, or a
-// prior pass already decided it -- records no second decision and returns
-// started=false, so the caller launches only a start this call actually made. A
-// decided-start item is relaunched for convergence by the reconciler's
-// already-decided path, not here. It does not launch the run; the caller (the
-// label-intake loop) executes SubmitSpecificationRun after the decision is
-// durable, exactly as it does for an operator-decided start.
 func (s *Service) StartTaskProposalUnattended(
 	ctx context.Context, itemID domain.ItemID, commandID string,
 ) (started bool, err error) {
@@ -76,11 +57,6 @@ func (s *Service) StartTaskProposalUnattended(
 				itemID, item.Type, domain.ErrParentKeyMismatch)
 		}
 		if item.Status != domain.StatusOpen {
-			// Already decided (a prior auto_start replay, an operator start or
-			// decline, or a departure supersession). Record no second decision and
-			// report started=false: the caller must not launch a proposal this call
-			// did not start, so an explicit decline can never become a run. A genuine
-			// decided-start is relaunched by the reconciler's already-decided path.
 			return nil
 		}
 		command, err := domain.NewCommand(domain.CommandInput{
@@ -103,10 +79,6 @@ func (s *Service) StartTaskProposalUnattended(
 	return started, err
 }
 
-// applyStartProposal records the decision on the item's current proposal and
-// concludes the item. An approved image-policy adoption card also records its
-// adoption in the same transaction. It returns the proposal's kind, which the
-// caller needs to tell which effect the decision started.
 func (s *Service) applyStartProposal(
 	ctx context.Context,
 	tx *store.WriteTx,
@@ -186,11 +158,6 @@ func (s *Service) applyStartProposalWithChanges(
 	if err != nil {
 		return err
 	}
-	// A task proposal revises through start_with_changes and carries no merge; a
-	// closure proposal revises through approve_with_changes, keeps the item's
-	// prospective merge, and rebuilds the revised body in the store (which owns
-	// the closable-source determination). The digest-change and re-gate checks
-	// are shared below.
 	var revised domain.EffectProposal
 	var merge *domain.ProspectiveMerge
 	switch prior.Kind {
@@ -227,8 +194,6 @@ func (s *Service) applyStartProposalWithChanges(
 	if err != nil {
 		return err
 	}
-	// The revision is the operator's decision, so the replacement records the
-	// command; the item it replaces names the replacement instead.
 	decision, err := commandDecision(ctx, tx, command)
 	if err != nil {
 		return err
@@ -263,8 +228,6 @@ func (s *Service) applyStartProposalWithChanges(
 	return recordProposalTaskLines(ctx, tx, command, lines, now)
 }
 
-// Lines share the decision's transaction and instant. A later start without
-// lines leaves any earlier choices on a reused task in place.
 func recordProposalTaskLines(ctx context.Context, tx *store.WriteTx, command domain.Command, lines []domain.TaskLineChoice, now time.Time) error {
 	if len(lines) == 0 {
 		return nil
@@ -284,10 +247,6 @@ func recordProposalTaskLines(ctx context.Context, tx *store.WriteTx, command dom
 	return nil
 }
 
-// The command row has no line payload. Compare all versions this command
-// wrote, including choices that a later start on the same task superseded,
-// with the retry's canonical choices. A start before #2597 wrote v1 lines,
-// which no retry's selections match, so such a retry is a conflict.
 func replayProposalTaskLines(
 	ctx context.Context, tx *store.WriteTx, command domain.Command, lines []domain.TaskLineChoice,
 ) error {
@@ -315,10 +274,6 @@ func replayProposalTaskLines(
 	return nil
 }
 
-// reviseTaskProposal decodes the bounded task-proposal delta from the command,
-// re-resolves the fixed subject, re-gates its scope against the current
-// declaration, and constructs the revised proposal. The opaque subject handle
-// stays bound to the reviewed proposal, never taken from the client.
 func (s *Service) reviseTaskProposal(
 	ctx context.Context,
 	tx *store.WriteTx,
@@ -357,11 +312,6 @@ func (s *Service) reviseTaskProposal(
 	return revised, nil
 }
 
-// proposalReplacementItem builds the resolved replacement item a revise decision
-// leaves behind. A task revision produces a task_proposal item with no merge; a
-// closure revision produces an effect_proposal item carrying the same
-// prospective merge and candidate head as the item it replaces (approve with
-// changes flips only resolves, never the merge).
 func proposalReplacementItem(
 	priorItem domain.AttentionItem,
 	instance domain.ProposalInstance,

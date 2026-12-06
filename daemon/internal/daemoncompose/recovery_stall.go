@@ -17,28 +17,11 @@ func stageRecoveryStalledPrefix(id domain.InvocationID) string {
 	return StageRecoveryStalledItemPrefix + string(id) + "-"
 }
 
-// IsStageRecoveryNotice reports whether itemID is a stalled-recovery notice
-// filed for exactly this invocation. The remainder after the prefix is the
-// filing revision alone, so invocation "inv-a" never matches the notice of
-// "inv-a-b".
 func IsStageRecoveryNotice(itemID string, id domain.InvocationID) bool {
 	revision, ok := strings.CutPrefix(itemID, stageRecoveryStalledPrefix(id))
 	return ok && revision != "" && strings.Trim(revision, "0123456789") == ""
 }
 
-// StageRecoveryNotice returns the stage driver's RecoveryStall hook (#3428,
-// #3654): it files one advisory stage_recovery_stalled health notice when
-// recovery of a released export has kept failing retryably or when a
-// preterminal intent's current-policy re-check has been held retryably, and
-// resolves it when that deferral or hold ends. The run reads as running
-// throughout; without the notice the operator would hear of a stalled export
-// only from the execution-failure card when the grace abandons it, and of a
-// held re-check never, since it is never abandoned. The notice holds nothing
-// and changes neither recovery nor the hold.
-//
-// Like InvocationStallNotice, the subject is the system, not the run, so a
-// self-resolving advisory notice never ends a supervised run; the reason
-// names the invocation instead.
 func StageRecoveryNotice(
 	st *store.Store, now func() time.Time,
 ) func(context.Context, stage.RecoveryStall) error {
@@ -66,9 +49,6 @@ func StageRecoveryNotice(
 	}
 }
 
-// StageRecoveryStalledItem builds the advisory stage_recovery_stalled notice
-// for either a stalled export recovery or a held current-policy re-check
-// (report.CurrentCheck).
 func StageRecoveryStalledItem(
 	ctx context.Context, tx *store.WriteTx, report stage.RecoveryStall, createdAt time.Time,
 ) (domain.AttentionItem, error) {

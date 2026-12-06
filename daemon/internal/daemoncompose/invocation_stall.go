@@ -17,24 +17,11 @@ func invocationStalledPrefix(id domain.InvocationID) string {
 	return InvocationStalledItemPrefix + string(id) + "-"
 }
 
-// IsInvocationStallNotice reports whether itemID is a stall notice filed for
-// exactly this invocation. The remainder after the prefix is the filing
-// revision alone, so invocation "inv-a" never matches the notice of "inv-a-b".
 func IsInvocationStallNotice(itemID string, id domain.InvocationID) bool {
 	revision, ok := strings.CutPrefix(itemID, invocationStalledPrefix(id))
 	return ok && revision != "" && strings.Trim(revision, "0123456789") == ""
 }
 
-// InvocationStallNotice returns the stage driver's Stall hook: it files one
-// advisory invocation_stalled health notice when ward reports a running
-// writer stalled, and resolves it when ward reports recovery or the end of
-// the writer wait (plan §5.12). The notice holds nothing and never touches
-// the writer's hard budget; ward calls this off its wait path.
-//
-// The subject is the system, not the run: an open run-subject item with a
-// requested decision reads as attention_required to run supervision, and a
-// self-resolving advisory notice must not end a supervised run. The reason
-// names the invocation instead.
 func InvocationStallNotice(
 	st *store.Store, interval time.Duration, now func() time.Time,
 ) func(context.Context, domain.InvocationID, bool) error {
@@ -126,8 +113,6 @@ func ResolveInvocationStallNotices(
 	return nil
 }
 
-// StallInterval resolves a zero flag to ward's default, so the notice names
-// the interval ward actually applies.
 func StallInterval(configured time.Duration) time.Duration {
 	if configured == 0 {
 		return ward.DefaultStallInterval
@@ -135,14 +120,6 @@ func StallInterval(configured time.Duration) time.Duration {
 	return configured
 }
 
-// concludeInvocationStallNotices resolves every open stall notice at
-// startup. No writer wait survives a daemon restart, and neither does a
-// stage recovery's deferral clock, so any open writer-stall or
-// stage-recovery notice is stale. A Simulator hold may have ended while the
-// daemon was down; recovery files a fresh notice for one that hasn't. A
-// held-work notice raised by `freesided
-// raise-item` goes in the same write, so a start costs one revision, not
-// two.
 func concludeInvocationStallNotices(ctx context.Context, st *store.Store) error {
 	return st.Write(ctx, func(tx *store.WriteTx) error {
 		open, err := OpenInvocationStallNotices(ctx, tx, func(itemID string) bool {
@@ -159,17 +136,8 @@ func concludeInvocationStallNotices(ctx context.Context, st *store.Store) error 
 	})
 }
 
-// RaisedHeldWorkItemPrefix must not parse as the engine's own held-work
-// notice ID (work-held-<run>-<unix>): the engine resolves every open notice
-// of that form whose run has no matching hold, and a raised item has none.
-// The daemon resolves these itself at its next start.
 const RaisedHeldWorkItemPrefix = "raised-work-held-"
 
-// isRaisedHeldWorkNotice reports whether an item is a held-work notice this
-// command raised. The daemon resolves these with the stall notices at
-// startup: the engine resolves a real one when its hold clears and its sweep
-// must not own a raised one, so nothing else ever would. The notice offers
-// no action that closes it.
 func isRaisedHeldWorkNotice(itemID string) bool {
 	return strings.HasPrefix(itemID, RaisedHeldWorkItemPrefix)
 }

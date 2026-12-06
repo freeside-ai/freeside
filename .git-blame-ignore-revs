@@ -145,3 +145,6 @@ abbee495004749dd0ba9daef72948de89e39c623
 
 # Strip comments from tokens, credentials, and backups (#4076)
 3152cc711418f915495308be7fa582399d329722
+
+# Strip comments from signet and daemoncompose (#4080)
+e8aece1ca9e72d57bc6a7a6283b693c83e6fb60b

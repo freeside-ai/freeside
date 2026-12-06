@@ -18,6 +18,7 @@ func TestChoiceEncoding(t *testing.T) {
 	}{
 		{"v1 name", domain.TaskLineChoice{Role: domain.RoleImplementer, Agent: "claude-old"}, new("claude-old"), nil},
 		{"v2 selection", domain.TaskLineChoice{Role: domain.RoleImplementer, Selection: &selection}, nil, &selection},
+		{"cleared", domain.TaskLineChoice{Role: domain.RoleImplementer}, nil, nil},
 	} {
 		agent, got := choiceEncoding(tc.choice)
 		if !reflect.DeepEqual(agent, tc.wantAgent) || !reflect.DeepEqual(got, tc.wantSelection) {

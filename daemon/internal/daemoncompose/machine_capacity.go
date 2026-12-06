@@ -13,11 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// startupLaunchBound resolves the bound this start runs under. A budget
-// recorded with freesided set-memory-budget wins over the declared one (the
-// flag, or prod's half of physical memory), and the start logs both when they
-// differ. The start's checks run against the budget that wins, and a refusal
-// names what sets it.
 func (cfg StartOptions) startupLaunchBound(
 	ctx context.Context, st *store.Store, manualProjects map[domain.ProjectID]engine.ManualInitiator,
 ) (ward.LaunchBound, error) {
@@ -52,18 +47,8 @@ func (cfg StartOptions) startupLaunchBound(
 	return bound, err
 }
 
-// launchBound pairs the budget with the container runtime whose per-VM
-// overhead each reservation adds. Only the Claude composition starts VMs;
-// every other composition reserves with no overhead, and carries that
-// runtime even unbudgeted, so a budget recorded while it runs reserves under
-// it. It reads the runtime version only under a budget, so an unbudgeted
-// start runs no container command. A budget too small for a launch at its
-// class's default size could run nothing of that class, so it refuses the
-// start.
 func (cfg StartOptions) launchBound(ctx context.Context) (ward.LaunchBound, error) {
 	if cfg.MemoryBudgetMiB <= 0 {
-		// An unbudgeted Claude composition cannot start (resolveMemoryBudget);
-		// its zero runtime would refuse any launch rather than guess none.
 		if cfg.Claude != nil {
 			return ward.LaunchBound{}, nil
 		}
@@ -90,18 +75,11 @@ func (cfg StartOptions) launchBound(ctx context.Context) (ward.LaunchBound, erro
 	return bound, nil
 }
 
-// daemonWorkFits refuses a budget too small for the daemon's own work at its
-// default sizes, a proof pass or an image build beside its loopback registry,
-// as the start refuses one too
-// small for a default launch: ward would stay unproved, or images unbuilt,
-// for good.
 func daemonWorkFits(bound ward.LaunchBound) error {
 	build, err := engine.BuildReservationSize(nil)
 	if err != nil {
 		return err
 	}
-	// A build that pushes through a loopback registry holds the registry's
-	// reservation beside its own, so the two must fit together.
 	for _, together := range []struct {
 		name string
 		work []engine.DaemonWork
@@ -132,9 +110,6 @@ func daemonWorkFits(bound ward.LaunchBound) error {
 	return nil
 }
 
-// logLaunchBound reports the budget beside the environment tier, so the
-// operator can see what launches wait for. An unrecorded runtime version logs
-// no overhead: its launches raise an item naming the version instead.
 func logLaunchBound(logger *slog.Logger, bound ward.LaunchBound) {
 	if logger == nil || !bound.Budgeted() {
 		return
@@ -148,10 +123,6 @@ func logLaunchBound(logger *slog.Logger, bound ward.LaunchBound) {
 	logger.Info("machine capacity", attrs...)
 }
 
-// policySizeBound is the bound a policy's sizes are checked against before
-// any launch. Under a runtime with no recorded overhead nothing can be
-// checked yet; each launch raises the item naming the version instead of the
-// start refusing.
 func policySizeBound(bound ward.LaunchBound) ward.LaunchBound {
 	if _, ok := ward.VMOverheadMiB(bound.RuntimeVersion); !ok {
 		return ward.LaunchBound{}

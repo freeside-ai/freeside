@@ -952,6 +952,16 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 			check(t, r, []time.Duration{5 * time.Minute, 15 * time.Minute}, 1)
 		})
 	})
+	t.Run("a retry whose image lost its suite proof does not run", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			r := &retries{}
+			follower := compose(t, newFakeWard(), refuseProof(t), r)
+			follower.retryAdapterProof(image)
+			time.Sleep(24 * time.Hour)
+			check(t, r, nil, 0)
+		})
+	})
 	t.Run("another pass's adapter proof overtakes a waiting retry", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1322,6 +1332,42 @@ func TestConformanceFollowerScheduledRetriesARuntimeCommandFailure(t *testing.T)
 	}
 }
 
+func TestConformanceFollowerScheduledRoundKeepsTheStartsImage(t *testing.T) {
+	t.Parallel()
+	a := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
+	b := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("b", 64))
+	ward := newFakeWard(a, b)
+	var proved []domain.ImageRef
+	follower := testFollower(t, ward, func(_ context.Context, image domain.ImageRef) error {
+		proved = append(proved, image)
+		return nil
+	}, newFakeClock().Now, a)
+
+	if err := follower.runScheduled(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(proved, []domain.ImageRef{a}) || !slices.Equal(ward.retiredImages(), []domain.ImageRef{b}) {
+		t.Fatalf("proved %v and retired %v, want the start's image %s kept and re-proved", proved, ward.retiredImages(), a)
+	}
+}
+
+func TestConformanceFollowerScheduledRoundFailsOnAFailedRetirement(t *testing.T) {
+	t.Parallel()
+	a := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
+	b := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("b", 64))
+	ward := newFakeWard(a, b)
+	follower := newConformanceFollower(followerConfig{
+		Ledger: ward, Prove: func(context.Context, domain.ImageRef) error { return nil },
+		Retire: func(context.Context, domain.ImageRef) error { return errors.New("marker write failed") },
+		Start:  a, Now: newFakeClock().Now, Logger: slog.New(slog.DiscardHandler),
+	})
+	t.Cleanup(func() { _ = follower.Close(context.Background()) })
+
+	if err := follower.runScheduled(t.Context()); err == nil || !strings.Contains(err.Error(), "marker write failed") {
+		t.Fatalf("scheduled round = %v, want the failed retirement", err)
+	}
+}
+
 func TestConformanceFollowerRetiresUnusedProofs(t *testing.T) {
 	t.Parallel()
 	a := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
@@ -1603,6 +1649,34 @@ func closeAtCleanup(t *testing.T, memo *baseInputsMemo) *baseInputsMemo {
 	t.Helper()
 	t.Cleanup(func() { _ = memo.Close(context.Background()) })
 	return memo
+}
+
+func TestBaseInputsMemoBoundsEachRepositoryApart(t *testing.T) {
+	t.Parallel()
+	layout := domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}
+	inputs := &countedBaseInputs{manifests: map[string]string{}, reads: map[string]int{}}
+	quiet := strings.Repeat("a", 40)
+	inputs.manifests[quiet] = "2"
+	busy := func(i int) string { return fmt.Sprintf("%040x", i+1) }
+	for i := range baseInputsMemoBases + 1 {
+		inputs.manifests[busy(i)] = "2"
+	}
+	memo := newBaseInputsMemo(inputs.observe, slog.New(slog.DiscardHandler))
+	read := func(repositoryID int64, sha string) {
+		t.Helper()
+		if got, err := memo.read(t.Context(), repositoryID, sha, layout); err != nil || got.CommitSHA != sha {
+			t.Fatalf("read %s in repository %d = (%+v, %v), want its inputs", sha, repositoryID, got, err)
+		}
+	}
+
+	read(selectorRepositoryID, quiet)
+	for i := range baseInputsMemoBases + 1 {
+		read(selectorRepositoryID+1, busy(i))
+	}
+	read(selectorRepositoryID, quiet)
+	if got := inputs.readsOf(quiet); got != 1 {
+		t.Fatalf("quiet repository's base read %d times, want once: a busy repository forgot it", got)
+	}
 }
 
 func TestClaudeImageSelectorFetchesTheBaseOutsideTheSelection(t *testing.T) {

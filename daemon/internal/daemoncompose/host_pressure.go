@@ -11,19 +11,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// hostPressureInterval is how often the daemon reads its own host's memory
-// pressure. A named host's level arrives with its launcher's hello instead
-// (hostObserver).
 const hostPressureInterval = 10 * time.Second
 
-// withholdsLaunches reports whether a reading holds new launches off its
-// host: a level that isn't normal, or no level at all. A reading can only
-// withhold (plan §5.4 Machine Capacity).
 func withholdsLaunches(level *cordon.MemoryPressure) bool {
 	return level == nil || !level.Normal()
 }
 
-// pressureLevel is a reading for the log.
 func pressureLevel(level *cordon.MemoryPressure) string {
 	if level == nil {
 		return "unread"
@@ -31,10 +24,6 @@ func pressureLevel(level *cordon.MemoryPressure) string {
 	return strconv.Itoa(int(*level))
 }
 
-// hostPressureWatcher keeps the daemon host's memory_pressure condition in
-// line with its level, read every hostPressureInterval. A read that fails
-// sets the condition, so placement never relies on a reading older than one
-// interval. It stops and moves no launch.
 type hostPressureWatcher struct {
 	read   func() (cordon.MemoryPressure, error)
 	store  hostConditionStore
@@ -44,9 +33,6 @@ type hostPressureWatcher struct {
 	done   chan struct{}
 }
 
-// startHostPressureWatcher records the host's first reading and starts the
-// loop on ctx, or fails when that reading can't be recorded: the condition an
-// earlier daemon run left would then decide placement.
 func startHostPressureWatcher(
 	ctx context.Context, st hostConditionStore, read func() (cordon.MemoryPressure, error), logger *slog.Logger,
 ) (*hostPressureWatcher, error) {
@@ -65,8 +51,6 @@ func startHostPressureWatcher(
 	return w, nil
 }
 
-// Close stops the loop and waits for it. A nil watcher, which a daemon with
-// no cordon on its own host has, closes nothing.
 func (w *hostPressureWatcher) Close() {
 	if w == nil {
 		return
@@ -90,7 +74,6 @@ func (w *hostPressureWatcher) run(ctx context.Context) {
 	}
 }
 
-// observe reads the level once and records what it says.
 func (w *hostPressureWatcher) observe(ctx context.Context) error {
 	var level *cordon.MemoryPressure
 	read, readErr := w.read()

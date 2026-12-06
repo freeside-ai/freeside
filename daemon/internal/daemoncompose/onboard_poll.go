@@ -8,18 +8,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 )
 
-// PendingReadySource is the janitor's onboarding transition signal
-// (publish.InstallationJanitor and the daemon's janitorSession both
-// provide it).
 type PendingReadySource interface {
 	PendingReady(publish.PendingInstallationEnvelope) (int64, bool)
 }
 
-// InstallPollRegistration wires the installation-poll kind. SubjectLive is
-// the §5.9 activation-state check: the schedule stays live only while the
-// authority document holds the exact pending envelope (epoch and durable
-// intent revision) the schedule was armed against; a promoted or superseded
-// envelope resolves as subject_concluded at the next fire.
 func InstallPollRegistration(
 	authority publish.InstallationAuthoritySource,
 	ready PendingReadySource,
@@ -47,8 +39,6 @@ func InstallPollRegistration(
 				return scheduler.Consumption{}, err
 			}
 			if p == nil {
-				// The envelope moved between fire-time validation and
-				// consumption: record the proof rather than polling nothing.
 				resolved, err := sc.Concluded(
 					domain.ScheduleResolved, domain.ResolutionSubjectConcluded, ev.FiredAt)
 				if err != nil {

@@ -665,3 +665,15 @@ func seedSyncResources(t *testing.T, f fixture) {
 		t.Fatalf("seed sync resources: %v", err)
 	}
 }
+
+func TestDeliveriesOfAMissingItemAreNotFound(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	if _, err := f.service.ListAttentionItemDeliveries(context.Background(), "item-ghost"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deliveries of a missing item = %v, want ErrNotFound rather than an empty history", err)
+	}
+	deliveries, err := f.service.ListAttentionItemDeliveries(context.Background(), f.item.ID)
+	if err != nil || deliveries == nil || len(deliveries) != 0 {
+		t.Fatalf("deliveries of an item never delivered = %v, %v; want an empty history", deliveries, err)
+	}
+}

@@ -248,6 +248,31 @@ func TestIntakeFailsClosedOnReboundRepository(t *testing.T) {
 	}
 }
 
+func TestIntakeAdmitsNoObservationThatIsNotLabeledAndOpen(t *testing.T) {
+	t.Parallel()
+	f := newIntakeFixture(t)
+	init := intakeInitiatorFor(t, domain.InitiatorModeAutoStart, domain.ProvenanceOverride, 5)
+	observed := []publish.LabelIssue{
+		{Number: 7, State: "open", HasLabel: false},
+		{Number: 8, State: "closed", HasLabel: true},
+	}
+	f.reconciler([]IntakeInitiator{init}, observed, nil).reconcile(t.Context(), nil)
+
+	for _, issue := range []int{7, 8} {
+		var found bool
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			_, found, err = tx.LatestIntakeOccurrence(t.Context(), intakeTestRepoID, issue, intakeTestLabel)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if found {
+			t.Fatalf("issue %d allocated an occurrence from an observation that is not labeled and open", issue)
+		}
+	}
+}
+
 func TestIntakeProposalDoesNotOfferStartWithChanges(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)

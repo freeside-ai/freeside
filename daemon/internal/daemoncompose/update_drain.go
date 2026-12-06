@@ -14,10 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ExecutableBuild returns the build this process runs: the sha256 digest of
-// its executable, the form the update drain log records (issue #3103's
-// decision note). An update replaces the executable, so a new build reads a
-// new digest.
 func ExecutableBuild() (domain.Digest, error) {
 	path, err := os.Executable()
 	if err != nil {
@@ -27,7 +23,7 @@ func ExecutableBuild() (domain.Digest, error) {
 	if err != nil {
 		return "", fmt.Errorf("open the daemon executable: %w", err)
 	}
-	defer func() { _ = file.Close() }() // read-only; a close error loses nothing
+	defer func() { _ = file.Close() }()
 	sum := sha256.New()
 	if _, err := io.Copy(sum, file); err != nil {
 		return "", fmt.Errorf("read the daemon executable: %w", err)
@@ -35,12 +31,6 @@ func ExecutableBuild() (domain.Digest, error) {
 	return domain.Digest(contentaddr.Format(sum.Sum(nil))), nil
 }
 
-// liftUpdateDrainAtStart lifts a drain a different build requested. It runs
-// before a start's first launch: just before the start's ward proof when the
-// start runs one (liftThenProve), and otherwise as Start's last stored step,
-// before any loop that can launch work. Lifting an already lifted drain does
-// nothing. A drain this build requested stays in force, and is logged so the
-// operator sees why nothing launches.
 func liftUpdateDrainAtStart(ctx context.Context, drain engine.UpdateDrain, logger *slog.Logger) error {
 	lifted, err := drain.LiftForBuild(ctx)
 	if err != nil {
@@ -65,13 +55,6 @@ func liftUpdateDrainAtStart(ctx context.Context, drain engine.UpdateDrain, logge
 	return nil
 }
 
-// ProbeUnlessDraining returns the credential-integrity probe one doctor pass
-// may run, and the end of its running-probe count. The scheduled doctor and
-// the operator's doctor command both call it. While an update drain or an
-// execution pause is in force it returns a nil probe, so the pass reports the marks earlier
-// passes recorded and starts no observer container; a non-nil probe that
-// observed nothing would read as a pass that found nothing. The caller calls
-// end once the probe has run. A nil logger logs nothing.
 func ProbeUnlessDraining(
 	ctx context.Context, st *store.Store, running *engine.RunningWork, probe CredentialIntegrityProbe,
 	logger *slog.Logger,

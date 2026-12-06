@@ -11,84 +11,43 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The operator commands (refresh_usage, reassign_collector, change_task_line,
-// set_routing_policy, move_parked_task, set_workflow_policy) bind to no entity version: each records a
-// domain.CommandReceipt in the transaction that applies it, and a replay of
-// its command_id returns that receipt. Their effects live in the engine and,
-// for usage, in the collection lifecycle, which import signet, so each reaches
-// signet through an injected hook.
-
-// RefreshUsagePayload mirrors the API's RefreshUsagePayload.
 type RefreshUsagePayload struct {
 	Pool domain.UsagePoolID `json:"pool"`
 }
 
-// ReassignCollectorPayload mirrors the API's ReassignCollectorPayload.
 type ReassignCollectorPayload struct {
 	Pool         domain.UsagePoolID        `json:"pool"`
 	EnrollmentID domain.ClientEnrollmentID `json:"enrollment_id"`
 }
 
-// ChangeTaskLinePayload mirrors the API's ChangeTaskLinePayload; a nil
-// Selection clears the line.
 type ChangeTaskLinePayload struct {
 	TaskID    domain.TaskID             `json:"task_id"`
 	Role      domain.RoleName           `json:"role"`
 	Selection *domain.TaskLineSelection `json:"selection"`
 }
 
-// SetRoutingPolicyPayload mirrors the API's SetRoutingPolicyPayload; a nil
-// ExpectedRevision says the client saw no policy, and a nil
-// DrainFirstAccount names none, clearing any the current policy names.
 type SetRoutingPolicyPayload struct {
 	Roles             []RoutingPolicyRoleInput `json:"roles"`
 	DrainFirstAccount *domain.UsagePoolID      `json:"drain_first_account"`
 	ExpectedRevision  *int                     `json:"expected_revision"`
 }
 
-// RoutingPolicyRoleInput mirrors the API's RoutingPolicyRoleInput: one
-// role's order of enrollment ids. It has no agents key, so the strict
-// decoder refuses a request that orders agent names.
 type RoutingPolicyRoleInput struct {
 	Role        domain.RoleName             `json:"role"`
 	Enrollments []domain.ClientEnrollmentID `json:"enrollments"`
 }
 
-// MoveParkedTaskPayload mirrors the API's MoveParkedTaskPayload: the task
-// parked on an exhausted quota window and the choice of an offered
-// enrollment to move it to.
 type MoveParkedTaskPayload struct {
 	TaskID domain.TaskID         `json:"task_id"`
 	Choice *AlternateAgentChoice `json:"choice"`
 }
 
-// ErrInvalidOperatorCommandPayload rejects a malformed operator command, or
-// one carrying the decision envelope or another kind's payload.
 var ErrInvalidOperatorCommandPayload = errors.New("operator command payload is invalid")
 
-// ErrUsageOperationUnavailable answers refresh_usage and reassign_collector
-// on a service composed without a UsageOperator: the command fails closed
-// inside its transaction and records nothing, and the HTTP surface answers
-// 400 (isCommandRequestError).
 var ErrUsageOperationUnavailable = errors.New("usage operation is not available")
 
-// ErrOperatorSettingUnavailable answers change_task_line,
-// set_routing_policy, move_parked_task, set_workflow_policy, and a
-// retry_with_alternate_agent decision on a service composed without their
-// hook, or whose hook has no committed agent tree to apply against yet. It
-// is returned inside the command's transaction before anything is written,
-// so nothing is recorded, and the HTTP surface answers 400
-// (isCommandRequestError).
 var ErrOperatorSettingUnavailable = errors.New("operator setting is not available")
 
-// UsageOperator runs a pool's refresh or collector reassignment
-// (WithUsageOperator). The collection lifecycle owns what each does; the
-// command records only that it was accepted. Each method runs in the
-// accepting transaction and writes there whatever must commit with the
-// receipt. It returns after, nil when there is nothing more, which signet
-// runs once after that transaction commits and never when it rolls back or
-// the command replays: an effect outside the store, such as starting a
-// collection, must not run for a command that recorded nothing.
 type UsageOperator interface {
 	RefreshUsage(ctx context.Context, tx *store.WriteTx, pool domain.UsagePoolID, now time.Time) (after func(), err error)
 	ReassignCollector(
@@ -96,9 +55,6 @@ type UsageOperator interface {
 	) (after func(), err error)
 }
 
-// TaskLineChange is one line change for the TaskLineChanger: Selection is
-// the client's, checked against the store (validateLineSelection), nil
-// exactly when Clear.
 type TaskLineChange struct {
 	TaskID    domain.TaskID
 	Role      domain.RoleName
@@ -107,20 +63,13 @@ type TaskLineChange struct {
 	Source    domain.TaskLineSource
 }
 
-// TaskLineChangeOutcome is the role's newest line after the change, nil when
-// it never had one. Recorded is false when the role already had the line.
 type TaskLineChangeOutcome struct {
 	Recorded bool
 	Line     *domain.TaskLine
 }
 
-// TaskLineChanger applies a line change in the accepting transaction
-// (engine.ChangeTaskLineTx, bound by WithTaskLineChanger). It refuses a role
-// whose attempt runs with domain.ErrTaskLineRoleRunning and an unknown task
-// with store.ErrNotFound.
 type TaskLineChanger func(ctx context.Context, tx *store.WriteTx, change TaskLineChange, now time.Time) (TaskLineChangeOutcome, error)
 
-// RoutingPolicyChange is one policy change for the RoutingPolicySetter.
 type RoutingPolicyChange struct {
 	Roles             []domain.RoutingPolicyRole
 	DrainFirstAccount *domain.UsagePoolID
@@ -128,35 +77,17 @@ type RoutingPolicyChange struct {
 	SetBy             string
 }
 
-// RoutingPolicyOutcome is the policy current after the change. Recorded is
-// false when it already held the orders and account.
 type RoutingPolicyOutcome struct {
 	Recorded bool
 	Policy   domain.RoutingPolicy
 }
 
-// RoutingPolicySetter applies a policy change in the accepting transaction
-// (engine.SetRoutingPolicyTx against the daemon's agent tree, bound by
-// WithRoutingPolicySetter). The change's orders are the request's enrollment
-// ids in canonical form; the setter refuses one the store does not hold, a
-// disabled one, and one that cannot run its role's lineup model and effort.
 type RoutingPolicySetter func(ctx context.Context, tx *store.WriteTx, change RoutingPolicyChange, now time.Time) (RoutingPolicyOutcome, error)
 
-// ParkedTaskMover moves a parked task in the accepting transaction
-// (engine.AgentSelection.MoveParkedTaskTx, bound by WithParkedTaskMover). It
-// refuses a task with no parked attempt with ErrTaskNotParked, an enrollment
-// the park does not offer now with ErrAlternateAgentNotQualified, and a model
-// or effort the enrollment does not serve with
-// ErrAlternateAgentSelectionUnserved.
 type ParkedTaskMover func(
 	ctx context.Context, tx *store.WriteTx, request domain.ParkedTaskMoveRequest, now time.Time,
 ) (domain.ParkedTaskMoveReceipt, error)
 
-// AlternateAgentRetrier records an accepted retry_with_alternate_agent
-// choice in the decision's transaction
-// (engine.AgentSelection.AcceptAlternateAgentRetryTx, bound by
-// WithAlternateAgentRetrier). It refuses an agent that no longer qualifies
-// with ErrAlternateAgentNotQualified.
 type AlternateAgentRetrier func(
 	ctx context.Context, tx *store.WriteTx, command domain.Command, item domain.AttentionItem, now time.Time,
 ) (domain.AlternateAgentRetry, error)
@@ -181,8 +112,6 @@ func WithRoutingPolicySetter(setter RoutingPolicySetter) Option {
 	return func(s *Service) { s.routingPolicySetter = setter }
 }
 
-// TaskLineChangeRejectionError refuses a line change for a role whose attempt
-// runs, with the current task projection and epoch.
 type TaskLineChangeRejectionError struct {
 	Reason          string       `json:"reason"`
 	ReplacementTask TaskSnapshot `json:"replacement_task"`
@@ -191,17 +120,12 @@ type TaskLineChangeRejectionError struct {
 
 func (*TaskLineChangeRejectionError) Error() string { return "an attempt of the role is running" }
 
-// RoutingPolicyRejectionError refuses a policy change prepared against a
-// revision that is no longer current, with the current policy (nil when none
-// was ever set).
 type RoutingPolicyRejectionError struct {
 	CurrentPolicy *RoutingPolicyWire `json:"current_policy"`
 }
 
 func (*RoutingPolicyRejectionError) Error() string { return "the routing policy changed" }
 
-// operatorArmOnly reports whether the command carries no decision envelope and
-// at most one payload arm; each operator command then validates its own arm.
 func (in ClientCommand) operatorArmOnly() bool {
 	set := 0
 	for _, arm := range []any{
@@ -216,11 +140,6 @@ func (in ClientCommand) operatorArmOnly() bool {
 	return in.ExpectedEntityVersion == 0 && set <= 1
 }
 
-// commitReceipt runs one operator command: the device gate, then replay of a
-// recorded receipt, then the refusal of an id another kind holds, then apply, which performs the effect and returns the
-// receipt to record in the same transaction. same reports whether a recorded
-// receipt answers this request; any other receipt under the command_id is
-// ErrImmutableConflict.
 func (s *Service) commitReceipt(
 	ctx context.Context, in ClientCommand,
 	same func(domain.CommandReceipt) bool,
@@ -292,10 +211,6 @@ func (s *Service) refreshUsage(ctx context.Context, in ClientCommand) (CommandRe
 	return result, err
 }
 
-// runAfterCommit runs a usage operator's after-commit effect once the command
-// committed. A replay never ran the operator, so after is nil; any error
-// means nothing committed. store.Write runs its function once, so after is
-// the one the committed transaction returned.
 func runAfterCommit(err error, after func()) {
 	if err == nil && after != nil {
 		after()
@@ -319,8 +234,6 @@ func (s *Service) reassignCollector(ctx context.Context, in ClientCommand) (Comm
 			if _, err := tx.GetUsagePool(ctx, request.Pool); err != nil {
 				return domain.CommandReceipt{}, err
 			}
-			// Checked before the operator, so a foreign enrollment is refused
-			// with or without one.
 			if err := tx.RequireEnrollmentOnPool(ctx, request.Pool, request.Collector); err != nil {
 				return domain.CommandReceipt{}, err
 			}
@@ -368,8 +281,6 @@ func (s *Service) changeTaskLine(ctx context.Context, in ClientCommand) (Command
 			if s.taskLineChanger == nil {
 				return domain.CommandReceipt{}, ErrOperatorSettingUnavailable
 			}
-			// Checked only for a new command. A replay compares the request
-			// with the stored one above.
 			if p.Selection != nil {
 				if err := validateLineSelection(ctx, &tx.ReadTx, *p.Selection, "selection"); err != nil {
 					return domain.CommandReceipt{}, err
@@ -383,7 +294,6 @@ func (s *Service) changeTaskLine(ctx context.Context, in ClientCommand) (Command
 				return domain.CommandReceipt{}, err
 			}
 			line := outcome.Line
-			// A cleared head is no line: the wire TaskLine names a choice.
 			if line != nil && line.Cleared {
 				line = nil
 			}
@@ -463,8 +373,6 @@ func (s *Service) setRoutingPolicy(ctx context.Context, in ClientCommand) (Comma
 		})
 }
 
-// sameRevision reports whether the client's expected revision names the
-// current policy: nil for none.
 func sameRevision(current *domain.RoutingPolicy, expected *int) bool {
 	if current == nil || expected == nil {
 		return current == nil && expected == nil
@@ -477,9 +385,6 @@ func (s *Service) moveParkedTask(ctx context.Context, in ClientCommand) (Command
 	if !in.operatorArmOnly() || p.TaskID == "" || p.Choice == nil {
 		return CommandResult{}, fmt.Errorf("submit command %q: %w", in.CommandID, ErrInvalidOperatorCommandPayload)
 	}
-	// Whether the park offers the enrollment and its catalog serves the
-	// model and effort is the mover's to derive, in the command's
-	// transaction.
 	choice, err := p.Choice.choice()
 	if err != nil {
 		return CommandResult{}, fmt.Errorf("submit command %q: %w: %w", in.CommandID, ErrInvalidOperatorCommandPayload, err)

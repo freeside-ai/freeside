@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// SetWorkflowPolicyPayload mirrors the API's SetWorkflowPolicyPayload: one
-// layer of one workflow policy key. ProjectID is set exactly for the project
-// scope, a nil Value clears the layer, and a nil ExpectedRevision says the
-// client saw no revision.
 type SetWorkflowPolicyPayload struct {
 	Scope            domain.WorkflowPolicyScope `json:"scope"`
 	ProjectID        *domain.ProjectID          `json:"project_id"`
@@ -22,8 +18,6 @@ type SetWorkflowPolicyPayload struct {
 	ExpectedRevision *int                       `json:"expected_revision"`
 }
 
-// WorkflowPolicyChange is one layer change for the WorkflowPolicySetter. Its
-// shape is valid and a project scope names a project the daemon serves.
 type WorkflowPolicyChange struct {
 	Scope     domain.WorkflowPolicyScope
 	ProjectID *domain.ProjectID
@@ -32,15 +26,11 @@ type WorkflowPolicyChange struct {
 	SetBy     string
 }
 
-// WorkflowPolicyOutcome is the workflow policy revision current after the
-// change. Recorded is false when the layer already held the value.
 type WorkflowPolicyOutcome struct {
 	Recorded bool
 	Revision int
 }
 
-// WorkflowPolicySetter applies a layer change in the accepting transaction
-// (engine.SetWorkflowPolicyTx, bound by WithWorkflowPolicySetter).
 type WorkflowPolicySetter func(
 	ctx context.Context, tx *store.WriteTx, change WorkflowPolicyChange, now time.Time,
 ) (WorkflowPolicyOutcome, error)
@@ -49,19 +39,12 @@ func WithWorkflowPolicySetter(setter WorkflowPolicySetter) Option {
 	return func(s *Service) { s.workflowPolicySetter = setter }
 }
 
-// WorkflowPolicyRejectionError refuses a change prepared against a revision
-// that is no longer current, with the current projection.
 type WorkflowPolicyRejectionError struct {
 	CurrentWorkflowPolicy WorkflowPolicySnapshot `json:"current_workflow_policy"`
 }
 
 func (*WorkflowPolicyRejectionError) Error() string { return "the workflow policy changed" }
 
-// WorkflowPolicySnapshot is the workflow policy layers projected for the
-// client, matching api/openapi.yaml: each exposed key's effective value for
-// the general section and for every project the daemon serves. Revision is
-// the newest workflow policy revision, 0 when none was ever set, and every
-// change advances it.
 type WorkflowPolicySnapshot struct {
 	AsOfRevision int64                       `json:"as_of_revision"`
 	Revision     int                         `json:"revision"`
@@ -69,15 +52,11 @@ type WorkflowPolicySnapshot struct {
 	Projects     []WorkflowPolicyProjectWire `json:"projects"`
 }
 
-// WorkflowPolicyProjectWire is one served project's effective settings.
 type WorkflowPolicyProjectWire struct {
 	ProjectID domain.ProjectID            `json:"project_id"`
 	Settings  []WorkflowPolicySettingWire `json:"settings"`
 }
 
-// WorkflowPolicySettingWire is one key's effective value and the layer it
-// came from. SetBy and SetAt name the revision that set the winning layer,
-// nil for the default.
 type WorkflowPolicySettingWire struct {
 	Key    domain.WorkflowPolicyKey    `json:"key"`
 	Value  string                      `json:"value"`
@@ -95,8 +74,6 @@ func renderWorkflowPolicySetting(setting domain.WorkflowPolicySetting) WorkflowP
 	return wire
 }
 
-// workflowPolicySnapshot projects the layers read in tx at the given server
-// revision.
 func (s *Service) workflowPolicySnapshot(
 	ctx context.Context, tx *store.ReadTx, asOfRevision int64,
 ) (WorkflowPolicySnapshot, error) {
@@ -107,8 +84,6 @@ func (s *Service) workflowPolicySnapshot(
 	return renderWorkflowPolicy(layers, s.servedProjects, asOfRevision), nil
 }
 
-// renderWorkflowPolicy projects layers for the general section and each
-// served project, with the domain's one precedence rule.
 func renderWorkflowPolicy(
 	layers domain.WorkflowPolicyLayers, projects []domain.ProjectID, asOfRevision int64,
 ) WorkflowPolicySnapshot {
@@ -153,9 +128,6 @@ func (s *Service) setWorkflowPolicy(ctx context.Context, in ClientCommand) (Comm
 			if s.workflowPolicySetter == nil {
 				return domain.CommandReceipt{}, ErrOperatorSettingUnavailable
 			}
-			// Checked only for a new command, so a replay still answers after
-			// the daemon stops serving the project. The error never repeats
-			// the id, which is request text.
 			if p.ProjectID != nil && !slices.Contains(s.servedProjects, *p.ProjectID) {
 				return domain.CommandReceipt{}, domain.ErrWorkflowPolicyProjectUnserved
 			}
@@ -183,9 +155,6 @@ func (s *Service) setWorkflowPolicy(ctx context.Context, in ClientCommand) (Comm
 		})
 }
 
-// workflowPolicyChanged builds the 409 for a stale expected revision, with the
-// projection as of the last committed revision: the command's transaction
-// rolls back.
 func (s *Service) workflowPolicyChanged(ctx context.Context, tx *store.WriteTx) error {
 	state, err := tx.ServerState(ctx)
 	if err != nil {

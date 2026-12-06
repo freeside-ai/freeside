@@ -1157,3 +1157,13 @@ func TestSubmitAnswerRoutePolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestNilLoggerKeepsTheDiscardDefault(t *testing.T) {
+	t.Parallel()
+	f := newCorpusFixture(t, signet.WithLogger(nil))
+	f.seedObservationBindingFailureRun(t, "run-damaged")
+	runs, err := f.service.ListRuns(context.Background())
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("ListRuns over a damaged run with a nil logger = %v, %v; want the run excluded silently", runs, err)
+	}
+}

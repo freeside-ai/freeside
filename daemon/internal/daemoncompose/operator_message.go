@@ -12,21 +12,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// messageDriver is the stage driver's message offer, the one method the
-// sender needs.
 type messageDriver interface {
 	SendMessage(ctx context.Context, id domain.InvocationID, ordinal int64, commandID, text string) error
 }
 
-// writerMessageSender adapts the stage driver's SendMessage to the
-// send_writer_message command and the restart settle pass, so signet needs
-// no import of the driver. It only translates the driver's refusals.
-//
-// noRun is the refusal for a run whose directory is gone. On the command
-// path the message was recorded just now and never offered before, so the
-// run had ended (run_ended). On the settle pass an earlier offer may have
-// been taken before the directory went, so nothing says whether it was
-// delivered (delivery_unknown).
 type writerMessageSender struct {
 	driver messageDriver
 	noRun  domain.OperatorMessageRefusal
@@ -43,11 +32,6 @@ func (s writerMessageSender) OfferWriterMessage(
 	return refusal, nil
 }
 
-// messageRefusal maps the driver's answer to a settlement: nil, true for a
-// message the run took; a refusal, true for one the run refused; and
-// false for an error that leaves the delivery unknown. An invocation the
-// driver holds no intent for was never started, and intents outlive their
-// runs, so it is not_started on either path.
 func messageRefusal(err error, noRun domain.OperatorMessageRefusal) (*domain.OperatorMessageRefusal, bool) {
 	var refusal domain.OperatorMessageRefusal
 	switch {
@@ -71,14 +55,6 @@ func messageRefusal(err error, noRun domain.OperatorMessageRefusal) (*domain.Ope
 	return &refusal, true
 }
 
-// settleOperatorMessages offers every message a stopped daemon left
-// recorded once more, under its own ordinal, and settles it with the
-// answer. The cordon settles an ordinal it saw before from its files, so a
-// message the run already took settles delivered and is never written to
-// the writer twice. It runs after the driver's Reconcile and before the
-// command surface serves, so no command races it for a record. An offer
-// that errors, or a settle that fails, leaves that record recorded for the
-// next start and is logged; it never stops startup.
 func settleOperatorMessages(
 	ctx context.Context, st *store.Store, driver messageDriver, now func() time.Time, logger *slog.Logger,
 ) error {

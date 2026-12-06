@@ -3,11 +3,13 @@ package signet
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 func TestAuthenticateSpecificationDiscussionArtifact(t *testing.T) {
@@ -162,5 +164,96 @@ func TestNormalizeAttentionItemRendersEmptyReviewGuideListsWithoutMutation(t *te
 	}
 	if item.ReviewGuide.Questions != nil || item.ReviewGuide.Stops[0].Excerpts != nil {
 		t.Fatalf("input review guide mutated: %+v", item.ReviewGuide)
+	}
+}
+
+func TestSnapshotAheadOfTheServerRevisionIsInvalid(t *testing.T) {
+	t.Parallel()
+	state := store.ServerState{SyncEpoch: "epoch-1", Revision: 4}
+	if err := validateSnapshot(state, store.Snapshot{EntityVersion: 1, AsOfRevision: 4}); err != nil {
+		t.Fatalf("snapshot at the server revision = %v, want valid", err)
+	}
+	if err := validateSnapshot(state, store.Snapshot{EntityVersion: 1, AsOfRevision: 5}); !errors.Is(err, ErrInvalidSyncSnapshot) {
+		t.Fatalf("snapshot past the server revision = %v, want ErrInvalidSyncSnapshot", err)
+	}
+}
+
+func TestInfrastructureErrorIsNotAnIntegrityContradiction(t *testing.T) {
+	t.Parallel()
+	infrastructure := errors.New("database is locked")
+	if err := asRunObservationIntegrityError(infrastructure); errors.Is(err, ErrRunObservationIntegrity) {
+		t.Fatalf("infrastructure error tagged %v, want it returned untagged", err)
+	}
+	contradiction := fmt.Errorf("milestone: %w", domain.ErrParentKeyMismatch)
+	if err := asRunObservationIntegrityError(contradiction); !errors.Is(err, ErrRunObservationIntegrity) {
+		t.Fatalf("parent-key mismatch = %v, want ErrRunObservationIntegrity", err)
+	}
+}
+
+func TestNilBlobStoreServesReferencesAbsentAndInlineTextAvailable(t *testing.T) {
+	t.Parallel()
+	digest := domain.Digest("sha256:" + strings.Repeat("b", 64))
+	item := domain.AttentionItem{
+		EvidenceSnapshot: []domain.Artifact{{Digest: digest, Metadata: domain.EvidenceMetadata{Availability: domain.EvidenceAvailable}}},
+		AgentClaims: []domain.AgentClaim{
+			{Label: "referenced", Digest: digest, Metadata: domain.EvidenceMetadata{Availability: domain.EvidenceAvailable}},
+			{Label: "inline", Digest: digest, Text: &domain.ClaimText{}},
+		},
+	}
+	projected := projectEvidenceAvailability(item, nil)
+	if got := projected.EvidenceSnapshot[0].Metadata.Availability; got != domain.EvidenceBytesAbsent {
+		t.Fatalf("evidence without a blob store = %q, want bytes_absent", got)
+	}
+	if got := projected.AgentClaims[0].Metadata.Availability; got != domain.EvidenceBytesAbsent {
+		t.Fatalf("referenced claim without a blob store = %q, want bytes_absent", got)
+	}
+	if got := projected.AgentClaims[1].Metadata.Availability; got != domain.EvidenceAvailable {
+		t.Fatalf("inline text claim without a blob store = %q, want available", got)
+	}
+	if item.EvidenceSnapshot[0].Metadata.Availability != domain.EvidenceAvailable ||
+		item.AgentClaims[0].Metadata.Availability != domain.EvidenceAvailable {
+		t.Fatalf("input item was mutated: %+v", item)
+	}
+}
+
+func TestEffectProposalArmsWithAMergeOrRevisionFailClosed(t *testing.T) {
+	t.Parallel()
+	repository := domain.FollowUpFilingRepository{Repo: "owner/repo", RepositoryID: 42}
+	project := domain.Project{ID: "proj-1", Repo: repository.Repo, RepositoryID: repository.RepositoryID}
+	merge := &domain.ProspectiveMerge{CandidateHeadSHA: "cafebabe", BaseRef: "main", BaseSHA: "deadbeef"}
+	adoption := domain.EffectProposal{Kind: domain.EffectImagePolicyAdoption, AdoptionProposal: &domain.ImagePolicyAdoptionParameters{RegistryAuthorities: []string{}}}
+	filing := domain.EffectProposal{Kind: domain.EffectFollowUpFiling, FilingProposal: &domain.FollowUpFilingParameters{Repository: repository}}
+	comment := domain.EffectProposal{Kind: domain.EffectIssueComment, CommentProposal: &domain.IssueCommentParameters{Repository: repository}}
+	arms := map[string]func(superseded *domain.EffectProposal, merge *domain.ProspectiveMerge) error{
+		"image_policy_adoption": func(s *domain.EffectProposal, m *domain.ProspectiveMerge) error {
+			_, err := imagePolicyAdoptionFacts(project, adoption, s, m)
+			return err
+		},
+		"follow_up_filing": func(s *domain.EffectProposal, m *domain.ProspectiveMerge) error {
+			_, err := followUpFilingFacts(project, filing, s, m)
+			return err
+		},
+		"issue_comment": func(s *domain.EffectProposal, m *domain.ProspectiveMerge) error {
+			_, err := issueCommentFacts(project, comment, s, m)
+			return err
+		},
+	}
+	for name, facts := range arms {
+		if err := facts(nil, nil); err != nil {
+			t.Fatalf("%s without a merge or revision = %v, want facts", name, err)
+		}
+		if err := facts(nil, merge); !errors.Is(err, ErrInvalidSyncSnapshot) {
+			t.Fatalf("%s with a merge = %v, want ErrInvalidSyncSnapshot", name, err)
+		}
+		if err := facts(&domain.EffectProposal{}, nil); !errors.Is(err, ErrInvalidSyncSnapshot) {
+			t.Fatalf("%s with a revision = %v, want ErrInvalidSyncSnapshot", name, err)
+		}
+	}
+	closure := domain.EffectProposal{Kind: domain.EffectSourceIssueClosure, ClosureProposal: &domain.SourceIssueClosureParameters{}}
+	if _, _, err := sourceIssueClosureFacts(domain.AttentionItem{PRHeadSHA: merge.CandidateHeadSHA}, closure, nil, merge); err != nil {
+		t.Fatalf("closure at the item head = %v, want facts", err)
+	}
+	if _, _, err := sourceIssueClosureFacts(domain.AttentionItem{PRHeadSHA: "0badc0de"}, closure, nil, merge); !errors.Is(err, ErrInvalidSyncSnapshot) {
+		t.Fatalf("closure whose merge names another head = %v, want ErrInvalidSyncSnapshot", err)
 	}
 }

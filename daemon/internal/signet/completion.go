@@ -12,25 +12,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// kindAgentCompletion is the inbox kind of an accepted agent completion. The
-// invocation id is the idempotency key: the inbox dedup is what makes
-// acceptance exactly-once (§5.14 test 5 "exactly one accepted invocation
-// result; the workflow never advances twice").
 const kindAgentCompletion = "agent_completion"
 
-// AgentReply is the content of one completed agent turn as this boundary
-// accepts it: the caller (a test against the permanent fakes today; the Wave
-// 2 engine's acceptance loop later) maps the driver's StageResult onto it.
 type AgentReply struct {
-	Body string
-	// Attachments are digest addresses of blobs already finalized in the
-	// artifact store; acceptance verifies presence before the transaction.
+	Body        string
 	Attachments []domain.Digest
 }
 
-// AuthenticateAgentCompletion reconstructs a recorded completion and the
-// message it atomically appended. A caller may use the completion as durable
-// proof only when both records still agree with the expected reply.
 func AuthenticateAgentCompletion(
 	ctx context.Context, tx *store.ReadTx, invocationID domain.InvocationID, reply AgentReply,
 ) error {
@@ -44,8 +32,6 @@ func AuthenticateAgentCompletion(
 	return nil
 }
 
-// ReconstructAgentCompletion returns the reply only after proving the durable
-// completion record agrees with the exact message it atomically appended.
 func ReconstructAgentCompletion(
 	ctx context.Context, tx *store.ReadTx, invocationID domain.InvocationID,
 ) (AgentReply, error) {
@@ -94,22 +80,14 @@ func ReconstructAgentCompletion(
 	return AgentReply{Body: accepted.Body, Attachments: slices.Clone(accepted.Attachments)}, nil
 }
 
-// errCompletionReplay abandons the Write of an already-accepted completion:
-// nothing was written, so the rollback keeps the duplicate from bumping the
-// revision or advancing the workflow a second time.
 var errCompletionReplay = errors.New("agent completion already accepted")
 
 type acceptOptions struct {
 	preCommitGate func(context.Context, *store.ReadTx) error
 }
 
-// AcceptOption configures one completion acceptance without coupling its
-// caller-specific policy to the Service's construction.
 type AcceptOption func(*acceptOptions) error
 
-// WithPreCommitGate runs gate inside the transaction that accepts a genuinely
-// new completion. The gate receives only the transaction's read surface and
-// runs after inbox dedup but before any other acceptance check or write.
 func WithPreCommitGate(gate func(context.Context, *store.ReadTx) error) AcceptOption {
 	return func(opts *acceptOptions) error {
 		if gate == nil {
@@ -120,14 +98,6 @@ func WithPreCommitGate(gate func(context.Context, *store.ReadTx) error) AcceptOp
 	}
 }
 
-// AcceptAgentCompletion commits one agent completion (plan §5.14 agent
-// completion semantics): blobs are finalized and fsynced before this is
-// called (BlobStore.Put's contract; presence is re-verified here), then one
-// SQLite transaction appends the agent's message, returns the conversation
-// to idle, and writes the replacement item version. A failed or crashed
-// transaction leaves only harmless orphan blobs. A duplicate delivery of the
-// same invocation's completion is a no-op converging on the first accepted
-// result (§5.14 tests 5 and 6).
 func (s *Service) AcceptAgentCompletion(
 	ctx context.Context,
 	invocationID domain.InvocationID,
@@ -157,9 +127,6 @@ func (s *Service) AcceptAgentCompletion(
 	}
 
 	err = s.store.Write(ctx, func(tx *store.WriteTx) error {
-		// The inbox dedup judges first, inside the accepting transaction: a
-		// second delivery rolls back before touching conversation or item, so
-		// the workflow never advances twice on one invocation.
 		_, inserted, err := tx.RecordInbox(ctx, string(invocationID), kindAgentCompletion, payload)
 		if err != nil {
 			return err
@@ -173,12 +140,6 @@ func (s *Service) AcceptAgentCompletion(
 			}
 		}
 
-		// Attachment presence is judged after the dedup, mirroring the
-		// command boundary's command-id-first ordering: a redelivery of an
-		// already-accepted completion must converge as a no-op even when its
-		// payload's attachments are malformed or since gone. Blobs are
-		// immutable and fsynced before delivery (BlobStore.Put), so for a
-		// genuinely new completion this in-transaction check cannot go stale.
 		for _, digest := range reply.Attachments {
 			stored, err := s.hasAttachment(digest)
 			if err != nil {
@@ -201,10 +162,6 @@ func (s *Service) AcceptAgentCompletion(
 			return fmt.Errorf("conversation %q: %w", *invocation.ConversationID, err)
 		}
 
-		// msg-agent-, never a bare msg- prefix: the user namespace derives
-		// from client-chosen command ids, so only the role segment keeps a
-		// crafted command_id from colliding with an agent reply's identity
-		// (see applyDiscuss).
 		message, err := domain.NewMessage(
 			domain.MessageID("msg-agent-"+string(invocationID)), conversation.ID,
 			domain.AuthorAgent, reply.Body, reply.Attachments, s.now().UTC(),
@@ -218,21 +175,13 @@ func (s *Service) AcceptAgentCompletion(
 			return err
 		}
 
-		// The replacement item: a fresh version over the same open item, the
-		// state the user re-decides against now the agent has answered. The
-		// item is found by its conversation binding; the filter-over-list read
-		// matches the sync surface's single-conversation pattern (#66). A
-		// concluded item gets no replacement: the user may have decided
-		// (stop, approve) while the reply was in flight, and a terminal
-		// decision is final — the reply still lands in the thread above, but
-		// the workflow does not advance past it.
 		item, err := itemByConversation(ctx, tx, conversation.ID)
 		if err != nil {
 			return err
 		}
 		if err := tx.RequireItemWorkflowOpen(ctx, item); err != nil {
 			if errors.Is(err, store.ErrTaskWorkflowClosed) {
-				return nil // The authenticated reply is history, even before cleanup.
+				return nil
 			}
 			return err
 		}

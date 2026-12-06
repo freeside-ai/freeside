@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// requestDoctor advances the existing diagnostic job in the accepting command
-// transaction. The scheduler owns execution, redelivery and health convergence;
-// a replayed command never reaches this method and cannot request another pass.
 func (s *Service) requestDoctor(ctx context.Context, tx *store.WriteTx) error {
 	if s.doctorSchedule == "" {
 		return fmt.Errorf("%w: schedule is not configured", ErrDoctorUnavailable)
@@ -34,7 +31,7 @@ func (s *Service) requestDoctor(ctx context.Context, tx *store.WriteTx) error {
 	}
 	now := s.now().UTC()
 	if !next.After(now) {
-		return nil // A due pass already covers this request; never postpone it.
+		return nil
 	}
 	return tx.SetScheduleTimer(ctx, schedule.ID, schedule.Generation, now)
 }

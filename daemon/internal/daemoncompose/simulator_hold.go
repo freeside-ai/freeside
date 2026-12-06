@@ -12,28 +12,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// SimulatorDevicesHeldItemPrefix starts the ID of every notice that a
-// Simulator run's end waits on its host's devices.
 const SimulatorDevicesHeldItemPrefix = "simulator-devices-held-"
 
-// isSimulatorHoldNotice reports whether itemID is a hold notice filed for
-// exactly this run; the rest of the ID is the filing revision alone, as for
-// IsStageRecoveryNotice.
 func isSimulatorHoldNotice(itemID, runID string) bool {
 	revision, ok := strings.CutPrefix(itemID, SimulatorDevicesHeldItemPrefix+runID+"-")
 	return ok && revision != "" && strings.Trim(revision, "0123456789") == ""
 }
 
-// simulatorHoldNotice returns what shows a Simulator run's hold on host: one
-// open advisory simulator_devices_held health notice for as long as hold
-// isn't nil, rewritten in place when what holds the run changes and resolved
-// once nothing does. It opens a Write only to change something, because every
-// Write moves the server revision.
-//
-// As for StageRecoveryNotice, the subject is the system, so an advisory
-// notice that resolves itself never ends a supervised run. The reason names
-// the host, the run, and device identifiers: never a device's name, which
-// the run chose.
 func simulatorHoldNotice(
 	st *store.Store, host domain.ExecutionHostID, now func() time.Time,
 ) func(context.Context, string, *cordon.DeviceHold) error {
@@ -81,8 +66,6 @@ func simulatorHoldNotice(
 	}
 }
 
-// simulatorHoldReason is the notice's text: what holds the run and what an
-// operator can do about it.
 func simulatorHoldReason(host domain.ExecutionHostID, runID string, hold cordon.DeviceHold) string {
 	devices := strings.Join(hold.Devices, ", ")
 	if devices == "" {
@@ -132,26 +115,15 @@ func simulatorHoldItem(
 	}, nil)
 }
 
-// deviceHoldInterval paces the reads of a waiting run's hold, and
-// deviceHoldTimeout bounds the read after a wait that failed.
 const (
 	deviceHoldInterval = 30 * time.Second
 	deviceHoldTimeout  = 10 * time.Second
 )
 
-// watchDeviceHold shows what holds runID's end while a Launch or a Recover
-// waits for it. The caller calls ended with that wait's error. A wait that
-// ended the run resolves the notice. One that failed may have left the run
-// held, as a dropped connection does, so the hold is read once more and the
-// notice follows it: a hold that can't be read keeps its notice, for the
-// next wait on the run or the next start to settle.
 func (g *cordonGate) watchDeviceHold(ctx context.Context, runID string) (ended func(error)) {
-	// A canceled launch still waits for its hold, so ctx's end doesn't end
-	// the watch.
 	ctx = context.WithoutCancel(ctx)
 	watch, stop := context.WithCancel(ctx)
 	var shown *cordon.DeviceHold
-	// Until something is shown, an earlier wait's notice may be open.
 	settled := false
 	show := func(ctx context.Context, hold *cordon.DeviceHold) {
 		if settled && reflect.DeepEqual(hold, shown) {
@@ -164,8 +136,6 @@ func (g *cordonGate) watchDeviceHold(ctx context.Context, runID string) (ended f
 		shown, settled = hold, err == nil
 	}
 	read := func(ctx context.Context) {
-		// A launcher that can't answer now is asked again; the wait it
-		// shares the host with reports the failure.
 		if hold, err := g.backend.DeviceHold(ctx, runID); err == nil {
 			show(ctx, hold)
 		}

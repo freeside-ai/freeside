@@ -10,23 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reconcileWorkUnitCompletionMilestones is the one-time start-up pass that
-// gives a completion recorded before migration 0066 its work_unit_completed
-// milestone (#1134), so a run that finished under an older daemon lists as
-// completed after the upgrade instead of staying "ready" forever. It reads
-// every re-gated completion row, and appends the milestone only for a run
-// whose timeline lacks it and whose publication_ready authority stands; a
-// store already carrying the milestones is a no-op that bumps no sync
-// revision. A row the re-gate refuses, a run whose declaration or timeline
-// cannot be read, or a timeline whose ready authority does not stand is
-// logged and skipped, never mirrored and never fatal: the same per-run
-// tolerance the listing reads apply, so one damaged run cannot keep the
-// daemon from starting. Skipping is reserved for the store's own per-row
-// verdicts (store.IsRowVerdict): an infrastructure failure, whether listing
-// the rows or reading one of them, is fatal, because a cancelled context or
-// a database error is not evidence that a run has no completion and would
-// otherwise leave a healthy run at its publication outcome until the next
-// restart.
 func reconcileWorkUnitCompletionMilestones(ctx context.Context, st *store.Store, logger *slog.Logger) error {
 	var pending []domain.RunMilestone
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {

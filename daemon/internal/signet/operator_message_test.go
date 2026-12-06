@@ -294,3 +294,21 @@ func TestSendWriterMessageRefusesBeforeRecording(t *testing.T) {
 		})
 	}
 }
+
+func TestSendWriterMessageRefusesACommandIDAnotherKindHolds(t *testing.T) {
+	t.Parallel()
+	f := newWriterMessageFixture(t, &fakeWriterSender{})
+	decision := authenticatedRequest(t, f.handler, http.MethodPost, "/commands",
+		commandJSON("cmd-held", "device-1", 1, domain.ActionOpenPR))
+	if decision.Code != http.StatusOK {
+		t.Fatalf("decision = %d %s", decision.Code, decision.Body.String())
+	}
+	before := f.revision(t)
+	code, body := f.post(t, "cmd-held", map[string]any{"run_id": "run-none", "invocation_id": "writer-1", "text": "hi"})
+	if code != http.StatusBadRequest {
+		t.Fatalf("message under a decision's command_id to an unknown run = %d %s, want the conflict's 400 before the run's 404", code, body)
+	}
+	if f.revision(t) != before || len(f.messages(t, "writer-1")) != 0 || len(f.sender.offered()) != 0 {
+		t.Fatal("a message under another kind's command_id was recorded or offered")
+	}
+}

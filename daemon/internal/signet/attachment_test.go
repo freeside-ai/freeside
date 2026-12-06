@@ -145,3 +145,21 @@ func TestHTTPAttachmentUploadTakesUpToThirtyTwoMiBPastTheCommandCap(t *testing.T
 		t.Errorf("32 MiB + 1 upload = %d %s, want 413", rec.Code, rec.Body.String())
 	}
 }
+
+func TestPutStageInputNeverReportsSuccessToACanceledCaller(t *testing.T) {
+	t.Parallel()
+	f := newConversationFixture(t)
+	body := []byte(`{"stage":"input"}`)
+	digest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(body)))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := f.service.PutStageInput(ctx, digest, body); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PutStageInput under a canceled caller = %v, want context.Canceled", err)
+	}
+	if err := f.service.PutStageInput(t.Context(), digest, body); err != nil {
+		t.Fatalf("PutStageInput: %v", err)
+	}
+	if stored, err := f.blobs.Verify(digest); err != nil || !stored {
+		t.Fatalf("stored stage input = %t, %v; want verified bytes", stored, err)
+	}
+}

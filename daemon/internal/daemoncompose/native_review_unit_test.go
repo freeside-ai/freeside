@@ -95,3 +95,56 @@ func TestBoundedNativeText(t *testing.T) {
 		t.Error("boundedNativeText produced invalid UTF-8 after truncation")
 	}
 }
+
+func TestNativeReviewFindingsKeepOneOrderWhateverTheForgeReturns(t *testing.T) {
+	t.Parallel()
+	when := time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC)
+	binding := domain.ReadyItemPRBinding{
+		RunID: "run-1", Repo: "owner/repo", RepositoryID: 424242, PRNumber: 450,
+		BaseRef: "main", HeadSHA: "cafed00d", RecordedAt: when.Add(-time.Minute),
+	}
+	reviewers := map[string]bool{"codex": true}
+	comment := func(id int64, line int) publish.PullReviewComment {
+		return publish.PullReviewComment{
+			ID: id, ReviewID: 900, AuthorLogin: "codex", Path: "daemon/main.go", Line: line,
+			Body: "P2: finding", CreatedAt: when,
+		}
+	}
+	build := func(comments ...publish.PullReviewComment) []domain.Finding {
+		t.Helper()
+		obs := publish.PullReviewObservation{
+			Reviews: []publish.PullReview{{
+				ID: 900, AuthorLogin: "codex", State: "COMMENTED", CommitID: "cafed00d", SubmittedAt: when,
+			}},
+			Comments: comments,
+		}
+		built := buildNativeReviewObservations(obs, binding, reviewers, when)
+		if len(built) != 1 {
+			t.Fatalf("built %d observations, want the one review", len(built))
+		}
+		return built[0].Findings
+	}
+
+	ascending := build(comment(10, 7), comment(20, 9))
+	descending := build(comment(20, 9), comment(10, 7))
+	if len(ascending) != 2 || len(descending) != 2 {
+		t.Fatalf("findings = %d and %d, want 2 each", len(ascending), len(descending))
+	}
+	for i := range ascending {
+		if ascending[i].ID != descending[i].ID {
+			t.Fatalf("finding %d = %s in one order and %s in the other", i, ascending[i].ID, descending[i].ID)
+		}
+	}
+}
+
+func TestNativeReviewBadgeScansOnlyTheBodyPrefix(t *testing.T) {
+	t.Parallel()
+	badge := "![P1 Badge](https://img.shields.io/badge/P1-red?style=flat)"
+	if got := nativeReviewBadge("x" + badge); got != "P1" {
+		t.Fatalf("badge inside the prefix = %q, want P1", got)
+	}
+	late := strings.Repeat("x", nativeReviewBadgePrefixBytes) + badge
+	if got := nativeReviewBadge(late); got != "" {
+		t.Fatalf("badge past the %d-byte prefix = %q, want none", nativeReviewBadgePrefixBytes, got)
+	}
+}

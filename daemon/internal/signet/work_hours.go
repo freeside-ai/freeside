@@ -8,37 +8,19 @@ import (
 	"net/url"
 	"strconv"
 	"time"
-	// The read bounds days in a zone the client names. LoadLocation reads
-	// the host's zone database first; the embedded copy answers on a host
-	// without one, such as a minimal container.
 	_ "time/tzdata"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ErrWorkHoursProjectNotFound refuses a work-hours read limited to a project
-// the daemon doesn't have. It is the read's only not-found: any other
-// missing record is a broken reference and fails the read.
 var ErrWorkHoursProjectNotFound = errors.New("work hours project not found")
 
-// WorkHoursRequest is a work-hours read: the period, and the project to
-// limit it to, or nil for every project.
 type WorkHoursRequest struct {
 	Period    domain.WorkHoursPeriod
 	ProjectID *domain.ProjectID
 }
 
-// WorkHours divides every stored run's time into classes over the days of
-// the request's period (domain.WorkHoursOf), in one read transaction. Its
-// as_of is the service clock read inside the transaction after the runs,
-// as GetRunTimeline reads it, so no milestone the read sees is later than
-// as_of. It writes nothing and decides nothing (issue #3241).
-//
-// Each run is read the way the timelines read it, so a run's hours agree
-// with the clocks its timeline serves. The figures are advisory: a run whose
-// record fails the integrity check is skipped, logged, and counted, and the
-// rest still serve.
 func (s *Service) WorkHours(ctx context.Context, request WorkHoursRequest) (domain.WorkHours, error) {
 	var out domain.WorkHours
 	var excluded []excludedRun
@@ -50,9 +32,6 @@ func (s *Service) WorkHours(ctx context.Context, request WorkHoursRequest) (doma
 	if err != nil {
 		return domain.WorkHours{}, fmt.Errorf("work hours: %w", err)
 	}
-	// Logged after the read transaction closes, never inside it. Unlike
-	// ListRuns, the read doesn't converge the system-health item: that
-	// writes, and this read writes nothing.
 	s.logExcludedRuns(excluded)
 	return out, nil
 }
@@ -120,9 +99,6 @@ func readWorkHours(
 	return hours, excluded, nil
 }
 
-// workHoursRun reads one run with the calls the timelines make
-// (GetRunTimeline, loadedTaskTimeline): the authenticated observation, the
-// projection facts that decide whether it is finished, and its hold spans.
 func workHoursRun(
 	ctx context.Context, tx *store.ReadTx, state store.ServerState, run domain.Run,
 	items []store.Snapshotted[domain.AttentionItem],
@@ -144,8 +120,6 @@ func workHoursRun(
 	}, nil
 }
 
-// getWorkHours serves GET /work-hours. Each query parameter is checked where
-// it enters and grants nothing; a refusal names the parameter.
 func (h httpHandler) getWorkHours(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
 	request, err := parseWorkHoursRequest(r.URL.Query())
 	if err != nil {
@@ -158,8 +132,6 @@ func (h httpHandler) getWorkHours(w http.ResponseWriter, r *http.Request, _ doma
 		return
 	}
 	if err != nil {
-		// Not writeReadError: any other record the read can't find is a
-		// broken reference, never a missing resource, so it is not a 404.
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Message: "internal server error"})
 		return
 	}
@@ -190,8 +162,6 @@ func parseWorkHoursRequest(query url.Values) (WorkHoursRequest, error) {
 	if err != nil {
 		return WorkHoursRequest{}, err
 	}
-	// LoadLocation reads "" as UTC and "Local" as the host's zone; the
-	// reader must name a zone, and the host's never applies.
 	location, err := time.LoadLocation(zone)
 	if zone == "Local" || err != nil {
 		return WorkHoursRequest{}, fmt.Errorf("time_zone %q is not a known IANA time zone", zone)
@@ -209,8 +179,6 @@ func parseWorkHoursRequest(query url.Values) (WorkHoursRequest, error) {
 	return request, nil
 }
 
-// requiredQueryValue returns the one non-empty value of name, refusing it
-// missing, empty, or repeated.
 func requiredQueryValue(query url.Values, name string) (string, error) {
 	values := query[name]
 	switch {

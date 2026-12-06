@@ -15,21 +15,11 @@ import (
 const (
 	executionConfigurationItemPrefix = "system-health-execution-configuration-"
 	leftOutProjectItemPrefix         = "system-health-project-left-out-"
-	// leftOutProjectCode is the diagnostic code of the card an enabled
-	// project this start doesn't serve carries.
-	leftOutProjectCode = "project_left_out"
+	leftOutProjectCode               = "project_left_out"
 )
 
-// ExecutionNotConfiguredCode is the driverless card's diagnostic code.
-// Prelaunch reads it: on a deputy, the next start that passes its start-up
-// checks closes the card.
 const ExecutionNotConfiguredCode = "execution_not_configured"
 
-// The installed daemon remains useful for pairing and state without pretending
-// to execute work. Keep that limitation, and why it holds, visible until a
-// driver runs: a card whose reason no longer matches the state is concluded
-// and the current one raised, so a restart that changes the reason, or the
-// detail a reason names (the section, project, or error), updates the card.
 func convergeExecutionConfiguration(
 	ctx context.Context, st *store.Store, state ExecutionState, detail string, now func() time.Time,
 ) error {
@@ -102,15 +92,6 @@ func convergeExecutionConfiguration(
 	})
 }
 
-// convergeLeftOutProjects keeps one advisory card under each enabled project
-// the running driver doesn't serve, naming the cause and the fix. It is no
-// hold: the readiness gate, which has no evaluator for the project, refuses
-// its new work, and what it had already started is still recovered, verified,
-// and published. A card whose reason no longer matches is concluded and
-// the current one raised. Once execution or every project is turned off, no
-// project is left out and every card is concluded. A start that is
-// driverless for another reason learned nothing about a project's start and
-// changes no card.
 func convergeLeftOutProjects(
 	ctx context.Context, st *store.Store, state ExecutionState, leftOut []LeftOutProject, now func() time.Time,
 ) error {
@@ -205,10 +186,6 @@ func putLeftOutCard(ctx context.Context, tx *store.WriteTx, project domain.Proje
 const executionDriverlessScope = "This daemon provides pairing, stored state, and backups, " +
 	"but does not run agents or simulate work."
 
-// executionStateDiagnostic is the card a driverless state raises: its code
-// and a reason that tells the operator what restarts execution. detail is
-// what the installed daemon's stored states name: the refusal, the failed
-// check, or the composition failure; the other states ignore it.
 func executionStateDiagnostic(state ExecutionState, detail string) (code, reason string) {
 	switch state {
 	case ExecutionConfigured:

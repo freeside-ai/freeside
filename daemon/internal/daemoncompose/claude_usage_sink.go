@@ -75,10 +75,6 @@ func currentHomeVolume(
 	}
 }
 
-// claudeUsageSink is the engine's ClaudeUsageSink in production: it holds a
-// writer turn's capture for the Claude usage collector, and only when the
-// collector kept it, as newer than what it held, starts the pool's
-// collection, so a replayed terminal starts none.
 type claudeUsageSink struct {
 	collector *ward.ClaudeUsageCollector
 	usage     *usagecollect.Coordinator

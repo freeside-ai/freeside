@@ -21,22 +21,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// Scratch root directory names under seed_root, shared by the composition code
-// that creates each root and SweepImageScratch, which removes leftover
-// per-pass directories inside them.
 const (
 	projectImageRebuildScratchDir = "project-image-rebuild"
 	imageUpkeepScratchDir         = "image-upkeep"
 )
 
-// newProjectImageRebuild composes the builder the publication lane rebuilds a
-// project image with (plan §5.7), or nil when the operator supplied no
-// -base-build-ref: the lane then blocks a dependency change it cannot rebuild
-// for.
-//
-// The builder holds no token source. A rebuild reads the candidate from the
-// lane's own checkout and never reaches the forge, so it carries no GitHub
-// authority at all.
 func newProjectImageRebuild(
 	cfg ClaudeDriverConfig, dbPath string, st *store.Store, memory *engine.DaemonMemory,
 ) (*engine.ProjectImageRebuild, error) {
@@ -87,21 +76,14 @@ func newProjectImageRebuild(
 	}, nil
 }
 
-// repositoryUpkeep is one repository's loop entry, the image upkeep that
-// keeps that repository's image current, and the build cache builds that
-// follow it, nil where none are composed (composeBuildCaches).
 type repositoryUpkeep struct {
 	loop   repositoryLoop
 	upkeep *engine.ImageUpkeep
 	caches *engine.BuildCacheUpkeep
 }
 
-// imageUpkeeps are the daemon's image upkeeps, one per served repository, in
-// loop order. Every one shares the lane's ProjectImageRebuild, and with it
-// the build limit and the builder VM turn.
 type imageUpkeeps []repositoryUpkeep
 
-// all lists the upkeeps in loop order.
 func (u imageUpkeeps) all() []*engine.ImageUpkeep {
 	upkeeps := make([]*engine.ImageUpkeep, 0, len(u))
 	for _, served := range u {
@@ -110,10 +92,6 @@ func (u imageUpkeeps) all() []*engine.ImageUpkeep {
 	return upkeeps
 }
 
-// pendingResolution is PendingResolution of the upkeep that serves
-// repositoryID. No upkeep serves a repository the daemon does not, so
-// nothing is pending there, and a base no image serves is refused as it
-// would be without upkeep.
 func (u imageUpkeeps) pendingResolution(ctx context.Context, repositoryID int64) (*domain.ImageUpkeepHold, error) {
 	for _, served := range u {
 		if served.loop.RepositoryID == repositoryID {
@@ -123,10 +101,6 @@ func (u imageUpkeeps) pendingResolution(ctx context.Context, repositoryID int64)
 	return nil, nil
 }
 
-// runScheduled is the doctor schedule's pass over every repository. Each
-// repository's pass runs on its own goroutine and a failed one is logged, so
-// one repository's slow or failed pass never delays another's upkeep; the
-// result joins every failure, or is the context's error once it ends.
 func (u imageUpkeeps) runScheduled(ctx context.Context, logger *slog.Logger) error {
 	failed := make([]error, len(u))
 	var passes sync.WaitGroup
@@ -147,12 +121,6 @@ func (u imageUpkeeps) runScheduled(ctx context.Context, logger *slog.Logger) err
 	return errors.Join(failed...)
 }
 
-// composeImageUpkeeps composes one image-upkeep job (plan §5.7,
-// Project-image upkeep) per served repository. They share
-// rebuild with the publication lane, so all of them take one build gate; a
-// nil rebuild leaves upkeep able to keep a current image and record what it
-// cannot rebuild. Each repository's host-fault item converges under the
-// doctor's lock, as every doctor convergence does.
 func composeImageUpkeeps(
 	st *store.Store,
 	attention *signet.Service,
@@ -184,11 +152,6 @@ func composeImageUpkeeps(
 	return upkeeps, nil
 }
 
-// composeImageUpkeep composes one repository's image upkeep. Its reads and
-// fetches name that repository and its branch, its adoption and repair
-// cards go to that repository's projects, and its host-fault card is filed
-// under loop.cardProject, so one repository's healthy pass never clears
-// another's card.
 func composeImageUpkeep(
 	st *store.Store,
 	attention *signet.Service,
@@ -235,10 +198,6 @@ func composeImageUpkeep(
 		Now:    cfg.Now,
 		Logger: logger.With("subsystem", "image_upkeep", "repository", loop.Repo),
 	}
-	// A maintenance task runs at its refusal's tip only through per-attempt
-	// image selection, which only the unattended composition has. Without it
-	// the task would be admitted at its run's base with hydration, so none is
-	// submitted.
 	if wiring.selectImage != nil {
 		upkeep.SubmitMaintenance = func(ctx context.Context, refusal domain.ImageUpkeepRefusal) error {
 			project, ok := ImageRepairProject(loop.Manual)
@@ -256,11 +215,6 @@ func composeImageUpkeep(
 		}
 	}
 	upkeep.AdoptionPending = upkeep.PendingAdoption
-	// The agent base is one daemon-wide pointer built from the one repository
-	// the agent_base setting names, so every repository's upkeep has a keeper
-	// and the one the setting names keeps it (agentBaseSourceFor). The
-	// daemon's builder builds agent bases too; a test double that cannot
-	// leaves it off.
 	if rebuild != nil {
 		if builder, ok := rebuild.Builder.(engine.AgentBaseBuilder); ok {
 			upkeep.AgentBase = &engine.AgentBaseUpkeep{
@@ -275,18 +229,10 @@ func composeImageUpkeep(
 	return upkeep
 }
 
-// orphanUpkeepCards concludes the image-upkeep host-fault cards filed under
-// a project no served repository's card goes under: the scheduler's system
-// project, where a daemon filed the one card before each repository's card
-// went under a project on it, or a project the daemon no longer serves. No
-// repository's healthy pass would conclude such a card. The first
-// convergence that succeeds concludes them, once per start; its caller holds
-// the doctor's lock.
 type orphanUpkeepCards struct {
 	store     *store.Store
 	attention *signet.Service
 	cfg       ClaudeStartupConfig
-	// keep is every served repository's card project (repositoryLoop.cardProject).
 	keep      []domain.ProjectID
 	concluded bool
 }
@@ -304,10 +250,6 @@ func (c *orphanUpkeepCards) conclude(ctx context.Context) error {
 	return nil
 }
 
-// ImageRepairProject is the project a repository's maintenance task is
-// submitted to: the first of that repository's manual-submission projects in
-// ProjectID order. The store's daemon-origin gate refuses a project on
-// another repository.
 func ImageRepairProject(projects map[domain.ProjectID]engine.ManualInitiator) (domain.ProjectID, bool) {
 	if len(projects) == 0 {
 		return "", false
@@ -315,10 +257,6 @@ func ImageRepairProject(projects map[domain.ProjectID]engine.ManualInitiator) (d
 	return slices.Min(slices.Collect(maps.Keys(projects))), true
 }
 
-// PendingImageRepairTask names the open maintenance task for the image a
-// refusal was measured from, and the refusal that task was opened for, so
-// other writer attempts no image serves hold on it. A cancelled, completed,
-// or abandoned task resolves nothing, so they go back to the ordinary hold.
 func PendingImageRepairTask(
 	ctx context.Context, st *store.Store, refusal domain.ImageUpkeepRefusal,
 ) (domain.Digest, domain.TaskID, bool, error) {
