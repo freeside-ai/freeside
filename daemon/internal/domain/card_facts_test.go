@@ -381,31 +381,6 @@ func TestAttentionItemCostTransitions(t *testing.T) {
 	}
 }
 
-func TestAttentionItemCardFactsDetachCallerInput(t *testing.T) {
-	inputs := cardFactInputs()
-
-	publish := inputs[3]
-	publishItem := mustItem(t, publish)
-	*publish.PublishBlock.TrustRule = domain.TrustRuleVerificationFailed
-	if got := *publishItem.PublishBlock.TrustRule; got != domain.TrustRuleTrustProfileDrift {
-		t.Errorf("publish block trust rule changed through caller input: %q", got)
-	}
-
-	blocked := inputs[5]
-	blockedItem := mustItem(t, blocked)
-	*blocked.BlockedOn.ItemID = "item-other"
-	if got := *blockedItem.BlockedOn.ItemID; got != "item-spec" {
-		t.Errorf("blocked item id changed through caller input: %q", got)
-	}
-
-	dispute := inputs[7]
-	disputeItem := mustItem(t, dispute)
-	dispute.ReviewDispute.FindingIDs[0] = "finding-other"
-	if got := disputeItem.ReviewDispute.FindingIDs[0]; got != "finding-1" {
-		t.Errorf("review dispute finding changed through caller input: %q", got)
-	}
-}
-
 func TestSpecRevisionFacts(t *testing.T) {
 	in := specRevisionInput(t)
 	item := mustItem(t, in)

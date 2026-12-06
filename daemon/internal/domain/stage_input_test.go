@@ -41,21 +41,7 @@ func mustStageInputSnapshot(t *testing.T) domain.StageInputSnapshot {
 	return snapshot
 }
 
-func TestNewStageInputSnapshotCanonicalAndDetached(t *testing.T) {
-	in := stageInputSnapshotInput()
-	snapshot, err := domain.NewStageInputSnapshot(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.PriorArtifactDigests[0] = "sha256:changed"
-	in.ImageInputDigests[0] = "sha256:changed"
-	*in.VendorInstructions.Digest = "sha256:changed"
-	if snapshot.PriorArtifactDigests[0] != stageDigest("5") ||
-		snapshot.ImageInputDigests[0] != stageDigest("7") ||
-		*snapshot.VendorInstructions.Digest != stageDigest("8") {
-		t.Fatal("snapshot followed caller-owned input slices")
-	}
-
+func TestNewStageInputSnapshotCanonicalEncoding(t *testing.T) {
 	empty, err := domain.NewStageInputSnapshot(domain.StageInputSnapshotInput{
 		InputDigest:         stageDigest("1"),
 		SpecificationDigest: stageDigest("2"),

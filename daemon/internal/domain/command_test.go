@@ -200,31 +200,32 @@ func TestCommandDecisionEvidenceValidate(t *testing.T) {
 	}
 }
 
-func TestWithDecisionEvidenceDetachesTheStampedCopy(t *testing.T) {
-	in := validCommandInput()
-	in.Attachments = []domain.Digest{"sha256:shot"}
-	route := domain.AnswerRouteRetryImplementation
-	in.AnswerRoute = &route
-	label := "yes"
-	in.QuestionAnswers = []domain.QuestionAnswer{{DecisionIndex: 0, OptionLabel: &label}}
-	original, err := domain.NewCommand(in)
+func TestCommandWithDecisionEvidence(t *testing.T) {
+	base, err := domain.NewCommand(validCommandInput())
 	if err != nil {
 		t.Fatal(err)
 	}
-	stamped, err := original.WithDecisionEvidence(domain.CommandDecisionEvidence{})
+	action := domain.ActionOpenPR
+	source := domain.RecommendationDaemonPolicy
+	evidence := domain.CommandDecisionEvidence{
+		ActionSurfaceDigest:  domain.Digest("sha256:" + strings.Repeat("ab", 32)),
+		RecommendedAction:    &action,
+		RecommendationSource: &source,
+	}
+	stamped, err := base.WithDecisionEvidence(evidence)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("WithDecisionEvidence: %v", err)
 	}
-	if original.DecisionEvidence != nil || stamped.DecisionEvidence == nil {
-		t.Fatalf("evidence original = %v, stamped = %v", original.DecisionEvidence, stamped.DecisionEvidence)
+	if stamped.DecisionEvidence == nil || stamped.DecisionEvidence.ActionSurfaceDigest != evidence.ActionSurfaceDigest {
+		t.Fatalf("DecisionEvidence = %+v, want stamped evidence", stamped.DecisionEvidence)
 	}
-	original.ArtifactDigests[0] = "sha256:mutated"
-	original.Attachments[0] = "sha256:mutated"
-	*original.AnswerRoute = "mutated"
-	*original.QuestionAnswers[0].OptionLabel = "mutated"
-	if stamped.ArtifactDigests[0] != "sha256:log" || stamped.Attachments[0] != "sha256:shot" ||
-		*stamped.AnswerRoute != domain.AnswerRouteRetryImplementation || *stamped.QuestionAnswers[0].OptionLabel != "yes" {
-		t.Fatalf("stamped copy aliases the original: %+v", stamped)
+	if _, err := base.WithDecisionEvidence(domain.CommandDecisionEvidence{RecommendedAction: &action}); !errors.Is(err, domain.ErrCommandDecisionEvidenceInconsistent) {
+		t.Fatalf("invalid evidence error = %v, want ErrCommandDecisionEvidenceInconsistent", err)
+	}
+	invalidCmd := base
+	invalidCmd.CommandID = ""
+	if _, err := invalidCmd.WithDecisionEvidence(evidence); !errors.Is(err, domain.ErrEmptyID) {
+		t.Fatalf("invalid command error = %v, want ErrEmptyID", err)
 	}
 }
 

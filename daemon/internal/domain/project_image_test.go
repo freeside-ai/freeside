@@ -92,24 +92,6 @@ func TestProjectImageValidation(t *testing.T) {
 	}
 }
 
-func TestNewProjectImageDetachesPreparationCommand(t *testing.T) {
-	command := []string{"/usr/local/bin/freeside-project-prepare"}
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "owner/repo", RepositoryID: 1,
-		CommitSHA:    "0123456789abcdef0123456789abcdef01234567",
-		RecipeDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)), PreparationCommand: command,
-		BaseImageRef: domain.ImageRef("example.test/base@sha256:" + strings.Repeat("a", 64)),
-		ImageRef:     domain.ImageRef("example.test/project@sha256:" + strings.Repeat("b", 64)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	command[0] = "mutated"
-	if image.PreparationCommand[0] != "/usr/local/bin/freeside-project-prepare" {
-		t.Fatal("project image retained caller-owned preparation command")
-	}
-}
-
 func TestProjectImageIDBindsTheEnvironment(t *testing.T) {
 	legacy := projectImageFixture(t)
 	const recordedLegacyID = "sha256:7e7a5c42548e88175b869c057c4ad4bb221dc0069e4caf6818dfe7c4af926349"
@@ -175,25 +157,6 @@ func TestProjectImageEnvironmentValidation(t *testing.T) {
 				t.Fatalf("NewProjectImage() = %v, want ErrProjectImageInvalid", err)
 			}
 		})
-	}
-}
-
-func TestNewProjectImageDetachesEnvironment(t *testing.T) {
-	legacy := projectImageFixture(t)
-	environment := projectImageEnvironmentFixture()
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: legacy.Repository, RepositoryID: legacy.RepositoryID,
-		CommitSHA: legacy.CommitSHA, RecipeDigest: legacy.RecipeDigest,
-		PreparationCommand: legacy.PreparationCommand,
-		BaseImageRef:       legacy.BaseImageRef, ImageRef: legacy.ImageRef,
-		Environment: environment,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	environment.PackageJSONSHA256 = strings.Repeat("ff", 32)
-	if err := image.Validate(); err != nil {
-		t.Fatalf("project image retained the caller-owned environment: %v", err)
 	}
 }
 

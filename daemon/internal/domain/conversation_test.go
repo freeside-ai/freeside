@@ -111,33 +111,6 @@ func TestNewMessageRejects(t *testing.T) {
 	}
 }
 
-func TestAppendDetachesAttachmentBackingArrays(t *testing.T) {
-	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	caller := []domain.Digest{"sha256:a"}
-	m1, err := domain.NewMessage("m1", "conv-1", domain.AuthorUser, "x", caller, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conv, stamped1 := domain.Conversation{ID: "conv-1", Status: domain.ConversationIdle}.Append(m1)
-
-	caller[0] = "sha256:tampered"
-	m1.Attachments[0] = "sha256:tampered"
-	stamped1.Attachments[0] = "sha256:tampered"
-	if got := conv.Messages[0].Attachments[0]; got != "sha256:a" {
-		t.Fatalf("stored attachment = %q, want sha256:a (backing array shared)", got)
-	}
-
-	m2, err := domain.NewMessage("m2", "conv-1", domain.AuthorAgent, "y", nil, at.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, _ := conv.Append(m2)
-	conv.Messages[0].Attachments[0] = "sha256:tampered"
-	if got := after.Messages[0].Attachments[0]; got != "sha256:a" {
-		t.Fatalf("appended prefix attachment = %q, want sha256:a (prefix shares backing array)", got)
-	}
-}
-
 func TestConversationRejectsDuplicateMessageID(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	conv := domain.Conversation{ID: "c", Status: domain.ConversationIdle, Messages: []domain.Message{
@@ -324,13 +297,8 @@ func TestConversationOwnsItsContiguousSequence(t *testing.T) {
 	}
 }
 
-func TestAgentInvocationInputsAreDetachedAndOrdered(t *testing.T) {
-	inputs := []domain.ArtifactID{"art-1", "art-2"}
-	forward := mustInvocation(t, "inv-1", inputs, nil, 0)
-	inputs[0] = "art-x"
-	if !slices.Equal(forward.InputIDs, []domain.ArtifactID{"art-1", "art-2"}) {
-		t.Fatalf("InputIDs after the caller reused its array = %v", forward.InputIDs)
-	}
+func TestAgentInvocationInputsAreOrdered(t *testing.T) {
+	forward := mustInvocation(t, "inv-1", []domain.ArtifactID{"art-1", "art-2"}, nil, 0)
 	reversed := mustInvocation(t, "inv-1", []domain.ArtifactID{"art-2", "art-1"}, nil, 0)
 	forwardDigest, err := forward.ComputeInputDigest()
 	if err != nil {

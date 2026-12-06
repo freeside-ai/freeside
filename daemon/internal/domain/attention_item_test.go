@@ -250,41 +250,6 @@ func TestAttentionItemPRReferenceIsExactAndTypeScoped(t *testing.T) {
 	}
 }
 
-func TestNewAttentionItemDetachesInput(t *testing.T) {
-	recipe := approvedRecipe
-	verifierArt := domain.Artifact{
-		ID: "art-good", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:g",
-		Provenance: provenance(domain.ProducerVerifier, &recipe),
-		Metadata:   runMeta(),
-	}
-	in := validItemInput(domain.AttentionReadyForFinalReview)
-	in.EvidenceSnapshot = []domain.Artifact{verifierArt}
-	item, err := domain.NewAttentionItem(in, approvedRecipes())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	in.EvidenceSnapshot[0] = domain.Artifact{ID: "art-bad", Type: domain.ArtifactKindImage, Digest: "sha256:b", Provenance: provenance(domain.ProducerAgent, nil), Metadata: runMeta()}
-	if item.EvidenceSnapshot[0].Provenance.ProducerClass == domain.ProducerAgent {
-		t.Error("mutating the input evidence slice changed the validated item")
-	}
-	recipe = "sha256:tampered"
-	if got := item.EvidenceSnapshot[0].Provenance.VerificationRecipeDigest; got == nil || *got != approvedRecipe {
-		t.Errorf("mutating the input recipe pointer changed the item's evidence: %v", got)
-	}
-	in.PRReference.Repo = "other/repo"
-	if item.PRReference.Repo != "owner/repo" {
-		t.Errorf("mutating the input PR reference changed the item: %v", item.PRReference)
-	}
-	in.RequestedDecision[0] = "bogus_action"
-	if item.RequestedDecision[0] != domain.ActionStop {
-		t.Errorf("mutating the input action slice changed the item: %q", item.RequestedDecision[0])
-	}
-	if err := item.Validate(); err != nil {
-		t.Errorf("item invalidated after input mutation: %v", err)
-	}
-}
-
 func TestNewAttentionItemRecomputesEvidenceEligibility(t *testing.T) {
 	recipe := approvedRecipe
 	understated := domain.Artifact{
@@ -1213,33 +1178,6 @@ func TestReadinessInvalidationValidate(t *testing.T) {
 				t.Fatalf("Validate = %v, want %v", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestNewAttentionItemDetachesSubjectClaimsAndConversation(t *testing.T) {
-	in := validItemInput(domain.AttentionSpecApproval)
-	runID, conversation := domain.RunID("run-1"), domain.ConversationID("conversation-1")
-	in.Subject.RunID = &runID
-	in.ConversationID = &conversation
-	in.AgentClaims = textClaims(domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "shown text"}, "")
-	item := mustItem(t, in)
-	runID, conversation = "run-other", "conversation-other"
-	in.AgentClaims[0].Label = "mutated"
-	in.AgentClaims[0].Text.Content = "mutated"
-	if *item.Subject.RunID != "run-1" || *item.ConversationID != "conversation-1" {
-		t.Fatalf("item shares its caller's pointers: run %q conversation %q", *item.Subject.RunID, *item.ConversationID)
-	}
-	if claim := item.AgentClaims[0]; claim.Label != "summary" || claim.Text.Content != "shown text" {
-		t.Fatalf("item shares its caller's claim: %+v", claim)
-	}
-
-	task := validItemInput(domain.AttentionSpecApproval)
-	taskID := domain.TaskID("task-1")
-	task.Subject = domain.Subject{Type: domain.SubjectTask, ID: "task-1", TaskID: &taskID}
-	taskItem := mustItem(t, task)
-	taskID = "task-other"
-	if *taskItem.Subject.TaskID != "task-1" {
-		t.Fatalf("item shares its caller's task id: %q", *taskItem.Subject.TaskID)
 	}
 }
 

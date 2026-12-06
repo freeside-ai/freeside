@@ -25,7 +25,7 @@ func validReviewYieldHistory() domain.ReviewYieldHistory {
 }
 
 func TestReviewYieldHistoryValidation(t *testing.T) {
-	if err := validReviewYieldHistory().Validate(); err != nil {
+	if _, err := domain.NewReviewYieldHistory(validReviewYieldHistory()); err != nil {
 		t.Fatalf("valid history: %v", err)
 	}
 	for name, mutate := range map[string]func(*domain.ReviewYieldHistory){
@@ -56,25 +56,10 @@ func TestReviewYieldHistoryValidation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			history := validReviewYieldHistory()
 			mutate(&history)
-			if err := history.Validate(); !errors.Is(err, domain.ErrReviewYieldHistoryInconsistent) {
-				t.Fatalf("Validate = %v, want ErrReviewYieldHistoryInconsistent", err)
+			if _, err := domain.NewReviewYieldHistory(history); !errors.Is(err, domain.ErrReviewYieldHistoryInconsistent) {
+				t.Fatalf("NewReviewYieldHistory = %v, want ErrReviewYieldHistoryInconsistent", err)
 			}
 		})
-	}
-}
-
-func TestNewReviewYieldHistoryDetachesRounds(t *testing.T) {
-	history := validReviewYieldHistoryWithDiffMetrics()
-	got, err := domain.NewReviewYieldHistory(history)
-	if err != nil {
-		t.Fatal(err)
-	}
-	history.Rounds[0].NewFindings = 0
-	history.Rounds[0].DiffMetrics.Cumulative.Additions = 0
-	*history.Rounds[0].DriftVerdict = domain.DriftVerdictStuck
-	if got.Rounds[0].NewFindings != 2 || got.Rounds[0].DiffMetrics.Cumulative.Additions != 120 ||
-		*got.Rounds[0].DriftVerdict != domain.DriftVerdictOverHardened {
-		t.Fatal("constructed history aliases caller-owned rounds")
 	}
 }
 

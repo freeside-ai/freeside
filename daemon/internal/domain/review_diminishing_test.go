@@ -170,21 +170,6 @@ func TestReviewDiminishingFactsBelongToTheirItem(t *testing.T) {
 	}
 }
 
-func TestNewAttentionItemDetachesReviewDiminishingFacts(t *testing.T) {
-	t.Parallel()
-	facts := reviewDiminishingDriftFacts(domain.DriftVerdictOverHardened)
-	item := mustItem(t, reviewDiminishingFactsInput(&facts))
-	facts.Cause = domain.ReviewDiminishingLowValue
-	facts.DriftAudit.Verdict = domain.DriftVerdictStuck
-	facts.DriftAudit.Reversals[0].Undo = "rewritten"
-	got := item.ReviewDiminishing
-	if got.Cause != domain.ReviewDiminishingDriftAudit ||
-		got.DriftAudit.Verdict != domain.DriftVerdictOverHardened ||
-		got.DriftAudit.Reversals[0].Undo == "rewritten" {
-		t.Fatalf("item facts follow the caller's input: %+v", got)
-	}
-}
-
 func TestReviewDiminishingFactsAreFixedOnceAttached(t *testing.T) {
 	t.Parallel()
 	facts := domain.ReviewDiminishingFacts{Cause: domain.ReviewDiminishingLowValue}

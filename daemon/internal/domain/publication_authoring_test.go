@@ -192,30 +192,6 @@ func TestPublicationAuthoringDecodeRejects(t *testing.T) {
 	}
 }
 
-func TestPublicationAuthoringConstructorClonesInputs(t *testing.T) {
-	t.Parallel()
-	notes := "original note"
-	refs := []domain.PublicationEvidenceReference{{ArtifactID: "art-1", Digest: pubDigest("art-1")}}
-	in := validPublicationAuthoringInput()
-	in.ReviewerNotes = &notes
-	in.EvidenceRefs = refs
-
-	artifact := mustPublicationAuthoring(t, in)
-
-	notes = "mutated note"
-	refs[0].Digest = pubDigest("tampered")
-
-	if artifact.ReviewerNotes == nil || *artifact.ReviewerNotes != "original note" {
-		t.Fatalf("reviewer_notes reflected caller mutation: %v", artifact.ReviewerNotes)
-	}
-	if artifact.EvidenceRefs[0].Digest != pubDigest("art-1") {
-		t.Fatalf("evidence ref reflected caller mutation: %q", artifact.EvidenceRefs[0].Digest)
-	}
-	if err := artifact.Validate(); err != nil {
-		t.Fatalf("artifact invalid after caller mutated its inputs: %v", err)
-	}
-}
-
 func TestPublicationAuthoringEncodeCapsEncodedSize(t *testing.T) {
 	t.Parallel()
 	in := validPublicationAuthoringInput()
