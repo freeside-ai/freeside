@@ -241,4 +241,29 @@
 // identifier. xcrun caches its lookup in a file the account can write,
 // which --no-cache skips, and an inherited DEVELOPER_DIR selects another
 // Xcode than the one xcode-select names.
+//
+// # Conformance Suite and Stand-In Facts
+//
+// macOS drops input posted without the approval and reports none of it, so
+// the exit status of the tools that capture and post input shows nothing of
+// what they did (docs/spikes/cordoned-shared-host.md, item 5). A capture
+// is in the display's color space, so a wide-gamut display reads a solid
+// color a little off its sRGB value.
+//
+// AppKit runs only on the process's main thread, and Go runs package init
+// functions on that thread, so locking init's goroutine to its thread keeps
+// the main goroutine there.
+//
+// The Claude CLI reads administrator-managed settings from
+// /Library/Application Support/ClaudeCode/managed-settings.json, and they
+// outrank a launch's own --settings. It writes ~/.claude.json atomically,
+// through a temporary named .claude.json.tmp.* that lives only until it is
+// renamed. Its exit doesn't end the children it started (#3463).
+//
+// launchd keeps com.apple.SecurityServer (securityd) registered on every
+// host, and TLS trust evaluation needs it (#3599). Any process on the
+// account can read another of its processes' environment and arguments.
+// sun_path in macOS's sockaddr_un is 104 bytes, the path and its NUL.
+// launchd's default ThrottleInterval is ten seconds, and a bootstrap or
+// kickstart may only schedule the job before it returns.
 package cordon
