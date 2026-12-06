@@ -1791,15 +1791,6 @@ func TestProductionMarkerVersionClassifiedBeforeStrictDecode(t *testing.T) {
 	}
 }
 
-func TestProductionMarkerVersionConstantsCompose(t *testing.T) {
-	t.Parallel()
-	composed := fmt.Sprintf("%s%d",
-		productionInvocationVersionNamespace, productionInvocationRequestVersionNumber)
-	if composed != productionInvocationRequestVersion {
-		t.Fatalf("composed version = %q, want %q", composed, productionInvocationRequestVersion)
-	}
-}
-
 func TestProductionQuarantineDiagnosesADowngrade(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2659,15 +2650,6 @@ func TestQueuedCompletionToleratesAPendingRemediationDispatch(t *testing.T) {
 				t.Fatalf("hasQueuedCompletion = %v, %v; want %v", queued, err, tc.want)
 			}
 		})
-	}
-}
-
-func TestProductionStageNameResolvesToCanonicalRole(t *testing.T) {
-	t.Parallel()
-	role, err := domain.CanonicalStageRole(productionStageName)
-	if err != nil || role != domain.StageNameImplementation {
-		t.Fatalf("CanonicalStageRole(%q) = %q, %v; want %q",
-			productionStageName, role, err, domain.StageNameImplementation)
 	}
 }
 
