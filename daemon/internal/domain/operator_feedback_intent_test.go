@@ -117,3 +117,37 @@ func TestOperatorFeedbackIntentAuthentication(t *testing.T) {
 		})
 	}
 }
+
+func TestOperatorFeedbackRetryKeepsTheOriginalInput(t *testing.T) {
+	failed := OperatorFeedbackInvocationID("command")
+	retry := OperatorFeedbackInvocationIntent{
+		Version:      OperatorFeedbackRetryIntentVersion,
+		InvocationID: OperatorFeedbackInvocationID("retry"), RunID: "run-1",
+		StageID:   StageID("operator-feedback-" + string(OperatorFeedbackInvocationID("retry"))),
+		CommandID: "command", ItemID: "ready", SourceInvocationID: "inv-implement-run-1",
+		InputArtifactID:     "operator-feedback-command",
+		InputArtifactDigest: Digest("sha256:" + strings.Repeat("a", 64)),
+		Retry: &OperatorFeedbackRetry{
+			CommandID: "retry", ItemID: ExecutionFailureItemID(failed), FailedInvocationID: failed,
+		},
+	}
+	if err := retry.Validate(); err != nil {
+		t.Fatalf("retry intent: %v", err)
+	}
+	for name, change := range map[string]func(*OperatorFeedbackInvocationIntent){
+		"input named for the retry command": func(r *OperatorFeedbackInvocationIntent) {
+			r.InputArtifactID = "operator-feedback-retry"
+		},
+		"invocation named for the original command": func(r *OperatorFeedbackInvocationIntent) {
+			r.InvocationID = failed
+			r.StageID = StageID("operator-feedback-" + string(failed))
+		},
+		"first-request version": func(r *OperatorFeedbackInvocationIntent) { r.Version = OperatorFeedbackInvocationIntentVersion },
+	} {
+		r := retry
+		change(&r)
+		if err := r.Validate(); !errors.Is(err, ErrParentKeyMismatch) {
+			t.Errorf("%s: Validate = %v, want %v", name, err, ErrParentKeyMismatch)
+		}
+	}
+}

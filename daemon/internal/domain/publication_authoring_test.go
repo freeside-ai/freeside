@@ -3,6 +3,8 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +119,17 @@ func TestPublicationAuthoringConstructorRejects(t *testing.T) {
 		{"reference empty digest", func(in *domain.PublicationAuthoringInput) {
 			in.EvidenceRefs = []domain.PublicationEvidenceReference{{ArtifactID: "art-1", Digest: ""}}
 		}, domain.ErrEmptyField},
+		{"invalid utf8 reviewer_notes", func(in *domain.PublicationAuthoringInput) {
+			bad := "bad\xff"
+			in.ReviewerNotes = &bad
+		}, domain.ErrPublicationAuthoringInconsistent},
 		{"empty site", func(in *domain.PublicationAuthoringInput) { in.Producer.Site = "" }, domain.ErrEmptyField},
+		{"site over bound", func(in *domain.PublicationAuthoringInput) {
+			in.Producer.Site = oversize(domain.MaxPublicationProducerFieldBytes + 1)
+		}, domain.ErrPublicationAuthoringInconsistent},
+		{"invalid utf8 producer", func(in *domain.PublicationAuthoringInput) {
+			in.Producer.Producer = "bad\xff"
+		}, domain.ErrPublicationAuthoringInconsistent},
 		{"empty producer", func(in *domain.PublicationAuthoringInput) { in.Producer.Producer = "" }, domain.ErrEmptyField},
 		{"malformed input digest", func(in *domain.PublicationAuthoringInput) {
 			in.Producer.InputDigest = "nope"
@@ -276,5 +288,52 @@ func TestPublicationAuthoringDigestStable(t *testing.T) {
 				t.Fatalf("changing %s did not change the digest", tc.name)
 			}
 		})
+	}
+}
+
+func TestPublicationAuthoringValidateRejectsANilReferenceList(t *testing.T) {
+	t.Parallel()
+	artifact := mustPublicationAuthoring(t, validPublicationAuthoringInput())
+	artifact.EvidenceRefs = nil
+	if err := artifact.Validate(); !errors.Is(err, domain.ErrPublicationAuthoringInconsistent) {
+		t.Fatalf("nil evidence_refs err = %v, want inconsistent", err)
+	}
+}
+
+func TestPublicationAuthoringReferenceDigestKeepsTheReferencedArtifactsSpelling(t *testing.T) {
+	t.Parallel()
+	in := validPublicationAuthoringInput()
+	in.EvidenceRefs = []domain.PublicationEvidenceReference{{ArtifactID: "art-1", Digest: "sha256:log"}}
+	if _, err := domain.NewPublicationAuthoring(in); err != nil {
+		t.Fatalf("NewPublicationAuthoring with a non-canonical reference digest: %v", err)
+	}
+}
+
+func TestDecodePublicationAuthoringRejectsInvalidUTF8ThatWouldDecodeToTheStoredContent(t *testing.T) {
+	t.Parallel()
+	in := validPublicationAuthoringInput()
+	in.Title = "Publish � summary"
+	body, err := mustPublicationAuthoring(t, in).Encode()
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	invalid := strings.Replace(string(body), "�", "\xff", 1)
+	if _, err := domain.DecodePublicationAuthoring([]byte(invalid)); err == nil {
+		t.Fatal("decode with invalid UTF-8: want error")
+	}
+}
+
+func TestDecodePublicationAuthoringReadsTheVersion1Golden(t *testing.T) {
+	t.Parallel()
+	body, err := os.ReadFile(filepath.Join("testdata", "publication_authoring_with_notes.golden"))
+	if err != nil {
+		t.Fatalf("read golden: %v", err)
+	}
+	decoded, err := domain.DecodePublicationAuthoring(body)
+	if err != nil {
+		t.Fatalf("decode version 1 golden: %v", err)
+	}
+	if decoded.EncodingVersion != 1 {
+		t.Fatalf("encoding_version = %d, want 1", decoded.EncodingVersion)
 	}
 }

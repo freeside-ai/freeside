@@ -145,3 +145,41 @@ func TestResolvedPolicyDigest(t *testing.T) {
 		})
 	}
 }
+
+func TestNewResolvedPolicyDetachesFromCallerKeys(t *testing.T) {
+	keys := []domain.PolicyKey{{
+		Key: "rein", Value: "tight",
+		Provenance: domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: "sha256:preset"},
+	}}
+	p, err := domain.NewResolvedPolicy("run-1", keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys[0].Value = "loose"
+	if err := p.Validate(); err != nil || p.Keys[0].Value != "tight" {
+		t.Fatalf("caller mutation reached the policy: value %q, Validate() = %v", p.Keys[0].Value, err)
+	}
+}
+
+func TestResolvedPolicyComputeDigestIgnoresKeyOrder(t *testing.T) {
+	rein := domain.PolicyKey{
+		Key: "rein", Value: "tight",
+		Provenance: domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: "sha256:preset"},
+	}
+	budget := domain.PolicyKey{
+		Key: "budget", Value: "500",
+		Provenance: domain.KeyProvenance{Source: domain.ProvenanceOverride, Digest: "sha256:override"},
+	}
+	canonical, err := domain.NewResolvedPolicy("run-1", []domain.PolicyKey{rein, budget})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsorted := domain.ResolvedPolicy{RunID: "run-1", Keys: []domain.PolicyKey{rein, budget}}
+	got, err := unsorted.ComputeDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != canonical.Digest {
+		t.Fatalf("unsorted ComputeDigest() = %s, want %s", got, canonical.Digest)
+	}
+}

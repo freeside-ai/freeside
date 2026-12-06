@@ -104,6 +104,10 @@ func TestDecideFailureDisposition(t *testing.T) {
 			with(otherPool, otherRoute), domain.FailureDispositionAttention,
 		},
 		{
+			"handoff check with alternates", domain.FailureCauseHandoffCheck,
+			with(otherPool, otherRoute), domain.FailureDispositionAttention,
+		},
+		{
 			"base left branch with alternates", domain.FailureCauseBaseLeftBranch,
 			with(otherPool, otherRoute), domain.FailureDispositionAttention,
 		},

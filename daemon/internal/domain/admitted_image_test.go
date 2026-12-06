@@ -55,3 +55,32 @@ func TestAdmittedImagePointerValidate(t *testing.T) {
 		t.Error("invalid image_ref: Validate = nil")
 	}
 }
+
+func TestAdmittedImagePointerNamesOnlyItsImage(t *testing.T) {
+	t.Parallel()
+	image := domain.ProjectImage{
+		ID:           domain.Digest("sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:     domain.ImageRef("example.test/project@sha256:" + strings.Repeat("cd", 32)),
+		RepositoryID: 1278475858, Repository: "freeasinbird/gh-imgup",
+	}
+	pointer := domain.AdmittedImagePointer{
+		ImageID: image.ID, ImageRef: image.ImageRef, RepositoryID: image.RepositoryID, Repository: image.Repository,
+	}
+	if !pointer.Names(image) {
+		t.Fatal("pointer does not name its own image")
+	}
+	for name, mutate := range map[string]func(*domain.ProjectImage){
+		"other id": func(i *domain.ProjectImage) { i.ID = domain.Digest("sha256:" + strings.Repeat("ef", 32)) },
+		"other image ref": func(i *domain.ProjectImage) {
+			i.ImageRef = "example.test/project@sha256:" + domain.ImageRef(strings.Repeat("ef", 32))
+		},
+		"other repository id": func(i *domain.ProjectImage) { i.RepositoryID++ },
+		"other repository":    func(i *domain.ProjectImage) { i.Repository = "freeasinbird/other" },
+	} {
+		other := image
+		mutate(&other)
+		if pointer.Names(other) {
+			t.Errorf("%s: pointer names an image it does not", name)
+		}
+	}
+}

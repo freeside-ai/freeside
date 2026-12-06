@@ -409,3 +409,24 @@ func TestDriftAuditEncodeRefusesInvalid(t *testing.T) {
 		t.Fatalf("encode = %v, want ErrDriftAuditDigestMismatch", err)
 	}
 }
+
+func TestDecodeDriftAuditRefusesInvalidUTF8EvenWhenTheRewrittenContentIsSigned(t *testing.T) {
+	t.Parallel()
+	input := driftAuditInput(domain.DriftVerdictConverged)
+	input.Explanation = "why�"
+	audit, err := domain.NewDriftAudit(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := audit.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := strings.Replace(string(body), "why�", "why\xff", 1)
+	if raw == string(body) {
+		t.Fatal("fixture body has no replacement character to swap")
+	}
+	if _, err := domain.DecodeDriftAudit([]byte(raw)); err == nil {
+		t.Fatal("invalid UTF-8 body decoded, want refusal")
+	}
+}

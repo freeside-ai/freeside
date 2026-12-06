@@ -83,3 +83,12 @@ func TestHandoffCheckProved(t *testing.T) {
 		t.Fatalf("unchanged check: Moved %v, Proved %v", unchanged.Moved(), unchanged.Proved())
 	}
 }
+
+func TestHandoffCheckValidateAcceptsAZeroWorkflowAuditSoOlderChecksStillDecode(t *testing.T) {
+	t.Parallel()
+	check := movedHandoffCheck()
+	check.WorkflowAuditID = 0
+	if err := check.Validate(); err != nil {
+		t.Fatalf("check sealed before workflow audits: %v", err)
+	}
+}

@@ -124,3 +124,77 @@ func TestCapabilityManifestsFromPolicyDistinguishesAbsenceFromMalformedEmptyValu
 		t.Fatalf("empty manifest set = %#v, %v, want non-nil empty", manifests, err)
 	}
 }
+
+func TestCapabilityManifestEncodeRefusesAManifestThatFailsValidation(t *testing.T) {
+	manifest, err := domain.NewCapabilityManifest("Provider web read", domain.EgressProviderWebRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.EgressProfile = domain.EgressProviderOnly
+	if _, err := manifest.Encode(); !errors.Is(err, domain.ErrCapabilityManifestDigestMismatch) {
+		t.Fatalf("Encode of a tampered manifest error = %v, want digest mismatch", err)
+	}
+}
+
+func TestDecodeCapabilityManifestRefusesUnknownFieldsAndRevalidates(t *testing.T) {
+	manifest, err := domain.NewCapabilityManifest("Provider web read", domain.EgressProviderWebRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := `{"encoding_version":1,"name":"Provider web read","egress_profile":"provider_web_read","digest":"` +
+		string(manifest.Digest) + `","extra":true}`
+	if _, err := domain.DecodeCapabilityManifest([]byte(unknown)); err == nil {
+		t.Fatal("decode with an unknown field succeeded, want refusal")
+	}
+	tampered := manifest
+	tampered.EgressProfile = domain.EgressProviderOnly
+	body, err := json.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.DecodeCapabilityManifest(body); !errors.Is(err, domain.ErrCapabilityManifestDigestMismatch) {
+		t.Fatalf("decode of a tampered manifest error = %v, want digest mismatch", err)
+	}
+}
+
+func TestCapabilityManifestsFromPolicyRejectsTheWholeSetForOneBadMember(t *testing.T) {
+	web, err := domain.NewCapabilityManifest("Provider web read", domain.EgressProviderWebRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean, err := domain.NewCapabilityManifest("No network verification", domain.EgressCleanVerification)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := clean
+	tampered.EgressProfile = domain.EgressProviderOnly
+	mixed, err := json.Marshal([]domain.CapabilityManifest{web, tampered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := json.Marshal([]domain.CapabilityManifest{web})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provenance := domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: "sha256:manifest-policy"}
+	for name, tc := range map[string]struct {
+		value string
+		want  error
+	}{
+		"one tampered member": {string(mixed), domain.ErrCapabilityManifestDigestMismatch},
+		"non-canonical spacing": {
+			"[ " + string(canonical[1:]), domain.ErrCapabilityManifestInvalid,
+		},
+	} {
+		policy, err := domain.NewResolvedPolicy("run-"+domain.RunID(name), []domain.PolicyKey{{
+			Key: domain.CapabilityManifestPolicyKey, Value: tc.value, Provenance: provenance,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifests, err := domain.CapabilityManifestsFromPolicy(policy)
+		if !errors.Is(err, tc.want) || manifests != nil {
+			t.Fatalf("%s: manifests = %#v, error = %v, want nil and %v", name, manifests, err, tc.want)
+		}
+	}
+}

@@ -599,3 +599,46 @@ func TestPoolUsageObservationReadingReset(t *testing.T) {
 		t.Fatalf("ReadingReset for an unread window = %s, want none", got)
 	}
 }
+
+func TestQuotaRefusalNamesAWindowAndAUTCReset(t *testing.T) {
+	t.Parallel()
+	inKolkata := observationAt.In(time.FixedZone("IST", 5*60*60))
+	for name, tc := range map[string]struct {
+		refusal domain.QuotaRefusal
+		want    error
+	}{
+		"no reset":         {domain.QuotaRefusal{Window: "five_hour"}, nil},
+		"UTC reset":        {domain.QuotaRefusal{Window: "five_hour", ResetsAt: &observationAt}, nil},
+		"no window":        {domain.QuotaRefusal{ResetsAt: &observationAt}, domain.ErrEmptyField},
+		"reset not in UTC": {domain.QuotaRefusal{Window: "five_hour", ResetsAt: &inKolkata}, domain.ErrTimestampNotUTC},
+	} {
+		err := tc.refusal.Validate()
+		if (tc.want == nil && err != nil) || (tc.want != nil && !errors.Is(err, tc.want)) {
+			t.Errorf("%s: Validate() = %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
+func TestModelWindowsSortByWindowWithinOneModel(t *testing.T) {
+	t.Parallel()
+	observation := validPoolUsageObservation()
+	observation.ModelWindows = []domain.ModelWindow{
+		{RouteModelID: "model-a", Window: "seven_day_a"},
+		{RouteModelID: "model-a", Window: "seven_day_b"},
+	}
+	if err := observation.Validate(); err != nil {
+		t.Fatalf("windows in order: Validate() = %v", err)
+	}
+	slices.Reverse(observation.ModelWindows)
+	if err := observation.Validate(); !errors.Is(err, domain.ErrKeysNotCanonical) {
+		t.Fatalf("windows out of order: Validate() = %v, want %v", err, domain.ErrKeysNotCanonical)
+	}
+}
+
+func TestExhaustedMarkFromAReadingNamesWhenItWasRead(t *testing.T) {
+	t.Parallel()
+	mark := domain.ExhaustedMark{Window: "five_hour", Source: domain.ExhaustedMarkUsageReading, SetAt: observationAt}
+	if err := mark.Validate(); !errors.Is(err, domain.ErrExhaustedMarkInconsistent) {
+		t.Fatalf("reading mark without reading_observed_at: Validate() = %v, want %v", err, domain.ErrExhaustedMarkInconsistent)
+	}
+}

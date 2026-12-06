@@ -327,3 +327,38 @@ func assertTimePtr(t *testing.T, label string, got, want *time.Time) {
 		t.Errorf("%s = %v, want %v", label, *got, *want)
 	}
 }
+
+func TestWithTimingCountsEachChannelAndAttemptOfADevice(t *testing.T) {
+	item, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	first := domain.AttentionDelivery{
+		ItemID: item.ID, DeviceID: "d", Channel: "ntfy", Attempt: 1, SubmittedAt: base, Status: domain.DeliverySubmitted,
+	}
+	retried, otherChannel := first, first
+	retried.Attempt = 2
+	otherChannel.Channel = "apns"
+	timed, err := item.WithTiming([]domain.AttentionDelivery{first, retried, otherChannel})
+	if err != nil || timed.Timing.DeliveryCount != 3 {
+		t.Fatalf("WithTiming = %+v, %v; want three deliveries counted", timed.Timing, err)
+	}
+}
+
+func TestTimingAggregatesSkipZeroInstantsAndCopyTheirInputs(t *testing.T) {
+	base := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	accepted := base.Add(time.Minute)
+	deliveries := []domain.AttentionDelivery{{
+		ItemID: "i", DeviceID: "d", Channel: "ntfy", Attempt: 1, SubmittedAt: base,
+		ChannelAcceptedAt: &accepted, OpenedAt: &time.Time{}, Status: domain.DeliveryChannelAccepted,
+	}}
+	got := domain.TimingAggregates(deliveries)
+	if got.FirstOpenedAt != nil || got.SubmitToFirstOpen != nil {
+		t.Fatalf("a zero opened instant counted as an open: %+v", got)
+	}
+	accepted = accepted.Add(time.Hour)
+	if got.FirstAcceptedAt == nil || !got.FirstAcceptedAt.Equal(base.Add(time.Minute)) {
+		t.Fatalf("first accepted = %v, moved with the delivery's instant", got.FirstAcceptedAt)
+	}
+}

@@ -1,7 +1,9 @@
 package domain_test
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -343,5 +345,18 @@ func TestValidateAttentionItemReadinessDetailImmutable(t *testing.T) {
 	backfilled.ReadinessDetail = in.ReadinessDetail
 	if err := domain.ValidateAttentionItemTransition(legacy, backfilled); !errors.Is(err, domain.ErrImmutableTransition) {
 		t.Fatalf("backfilling legacy readiness detail = %v, want ErrImmutableTransition", err)
+	}
+}
+
+func TestLegacyReadinessDetailEncodesWithoutHandoffKeys(t *testing.T) {
+	t.Parallel()
+	detail := cleanDetail("sha256:evaluation", "head")
+	detail.HandoffTip = ""
+	body, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "handoff_tip") || strings.Contains(string(body), "handoff_merge") {
+		t.Fatalf("legacy detail encodes handoff keys: %s", body)
 	}
 }

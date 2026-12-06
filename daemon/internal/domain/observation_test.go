@@ -1072,3 +1072,121 @@ func completionFractionKey(t *testing.T, encoded []byte) (string, bool) {
 	}
 	return walk(decoded)
 }
+
+func TestVerificationMilestonesLeaveTheHoldStanding(t *testing.T) {
+	verifying := map[RunMilestoneKind]bool{
+		MilestoneVerificationStarted: true, MilestoneVerificationPassed: true, MilestoneVerificationFailed: true,
+	}
+	for _, kind := range AllRunMilestoneKinds {
+		if got, want := kind.ClearsHold(), !verifying[kind]; got != want {
+			t.Errorf("%s.ClearsHold() = %t, want %t", kind, got, want)
+		}
+	}
+}
+
+func TestObservedStatusConcludedIsACommittedOutcomeAndGoneIsNot(t *testing.T) {
+	concluded := map[ObservedInvocationStatus]bool{
+		ObservedStatusCompleted: true, ObservedStatusFailed: true,
+		ObservedStatusCanceled: true, ObservedStatusBlocked: true,
+	}
+	for _, status := range AllObservedInvocationStatuses {
+		if got, want := status.Concluded(), concluded[status]; got != want {
+			t.Errorf("%s.Concluded() = %t, want %t", status, got, want)
+		}
+	}
+}
+
+func TestStoredPublicationBlockTextsKeepTheirWording(t *testing.T) {
+	for stored, want := range map[string]string{
+		"The target branch moved after admission, and the candidate conflicts with its current tip; Freeside cannot yet remediate at the current tip, so resolve the conflict and start a new run against the current base.":                                     PublicationBlockHandoffConflict,
+		"The target branch moved after admission, and the candidate merged into its current tip did not pass verification; Freeside cannot yet remediate at the current tip, so inspect the verification evidence and start a new run against the current base.": PublicationBlockHandoffVerification,
+		"The target base advanced after admission, and the candidate conflicts with the new base; resolve the conflict and start a new run against the current base.":                                                                                            PublicationBlockBaseAdvancedConflict,
+		"The target base advanced after admission, and the candidate merged into the new base did not pass verification; inspect the verification evidence and start a new run against the current base.":                                                        PublicationBlockBaseAdvancedVerification,
+		"The target base advanced after admission, and the review hard round limit leaves no round to re-review the candidate against the new base; start a new run against the current base.":                                                                   PublicationBlockBaseAdvancedRoundLimit,
+	} {
+		if stored != want {
+			t.Errorf("constant text = %q, want the stored %q", want, stored)
+		}
+	}
+}
+
+func TestQuotaWindowHoldRefusesMalformedAlternateAgents(t *testing.T) {
+	offer := func(enrollment ClientEnrollmentID) AlternateAgentOffer {
+		return AlternateAgentOffer{
+			Enrollment: enrollment, Pool: "pool-b", Harness: HarnessClientClaudeCode,
+			Model: "claude-opus-4-1", Qualification: AlternateAgentDifferentPool,
+		}
+	}
+	hold := validQuotaWindowHold()
+	hold.AlternateAgents = []AlternateAgentOffer{offer("enr-a"), offer("enr-b")}
+	if err := hold.Validate(); err != nil {
+		t.Fatalf("sorted offers: Validate() = %v", err)
+	}
+	hold.AlternateAgents = []AlternateAgentOffer{offer("enr-b"), offer("enr-a")}
+	if err := hold.Validate(); !errors.Is(err, ErrCardFactInconsistent) {
+		t.Errorf("unsorted offers: Validate() = %v, want %v", err, ErrCardFactInconsistent)
+	}
+	hold.AlternateAgents = []AlternateAgentOffer{}
+	if err := hold.Validate(); !errors.Is(err, ErrEmptyField) {
+		t.Errorf("empty non-nil offers: Validate() = %v, want %v", err, ErrEmptyField)
+	}
+}
+
+func TestExecutionOutcomeMilestoneRequiresItsOutcome(t *testing.T) {
+	m := validMilestone(MilestoneExecutionOutcomeRecorded)
+	m.Outcome = nil
+	if err := m.Validate(); !errors.Is(err, ErrMilestoneDetailMismatch) {
+		t.Fatalf("execution_outcome_recorded without outcome: Validate() = %v, want %v", err, ErrMilestoneDetailMismatch)
+	}
+}
+
+func TestConcludedAtCountsEachPublicationAuthority(t *testing.T) {
+	submitted := validMilestone(MilestoneRunSubmitted)
+	for _, kind := range []RunMilestoneKind{MilestonePublicationReady, MilestonePublicationBlocked} {
+		final := validMilestone(kind)
+		final.RecordedAt = submitted.RecordedAt.Add(time.Hour)
+		at, ok := RunObservation{RunID: "run-1", Milestones: []RunMilestone{submitted, final}}.ConcludedAt()
+		if !ok || !at.Equal(final.RecordedAt) {
+			t.Errorf("ConcludedAt with %s = %v, %t, want %v", kind, at, ok, final.RecordedAt)
+		}
+	}
+}
+
+func TestLastObservedAtCountsTheHold(t *testing.T) {
+	submitted := validMilestone(MilestoneRunSubmitted)
+	held := submitted.RecordedAt.Add(time.Hour)
+	observation := RunObservation{
+		RunID: "run-1", Milestones: []RunMilestone{submitted},
+		Hold: &RunHoldObservation{
+			RunID: "run-1", Reason: HoldTrustBlocked,
+			FirstObservedAt: submitted.RecordedAt, LastObservedAt: held,
+		},
+	}
+	if last, ok := observation.LastObservedAt(); !ok || !last.Equal(held) {
+		t.Fatalf("LastObservedAt = %v, %t, want the hold's %v", last, ok, held)
+	}
+}
+
+func TestConcludeRunBlockOutranksReadyInEitherOrder(t *testing.T) {
+	ready := validMilestone(MilestonePublicationReady)
+	blocked := validMilestone(MilestonePublicationBlocked)
+	for name, milestones := range map[string][]RunMilestone{
+		"ready then blocked": {ready, blocked},
+		"blocked then ready": {blocked, ready},
+	} {
+		got := ConcludeRun(RunObservation{RunID: "run-1", Milestones: milestones})
+		if got.Outcome != RunOutcomeBlocked || got.Reason == nil || *got.Reason != *blocked.Reason || !got.Final {
+			t.Errorf("%s: ConcludeRun = %+v, want a final block", name, got)
+		}
+	}
+}
+
+func TestConcludeRunOverABlockedTerminalIsPendingAndNotFinal(t *testing.T) {
+	terminal := validMilestone(MilestoneTerminalRecorded)
+	blocked := ObservedStatusBlocked
+	terminal.Terminal = &blocked
+	got := ConcludeRun(RunObservation{RunID: "run-1", Milestones: []RunMilestone{terminal}})
+	if got.Outcome != RunOutcomePending || got.Final {
+		t.Fatalf("ConcludeRun(blocked terminal) = %+v, want pending and not final", got)
+	}
+}

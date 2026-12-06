@@ -121,6 +121,8 @@ func TestDecodeEffectProposalRejectsUntrustedShapes(t *testing.T) {
 		{"trailing value", append(append([]byte{}, body...), []byte(` {}`)...), strictjson.ErrTrailingData},
 		{"invalid utf8", append([]byte{'"', 0xff, '"'}, body...), strictjson.ErrInvalidUTF8},
 		{"oversized", []byte(`{"padding":"` + strings.Repeat("x", domain.MaxEffectProposalBytes) + `"}`), strictjson.ErrLimitExceeded},
+		{"forged digest", bytes.Replace(body, []byte(validEffectProposal(t).Digest),
+			[]byte("sha256:"+strings.Repeat("0", 64)), 1), domain.ErrEffectProposalDigestMismatch},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,5 +177,40 @@ func TestProposalAdmissionKeyEnumeratesIdentitySpace(t *testing.T) {
 		if _, err := key.String(); err == nil {
 			t.Errorf("invalid key %#v accepted", key)
 		}
+	}
+}
+
+func TestTaskProposalParametersAreBounded(t *testing.T) {
+	policy := proposalPolicy(t)
+	cases := map[string]func(*domain.TaskProposalParameters){
+		"no cost":       func(p *domain.TaskProposalParameters) { p.ExpectedCostUnits = 0 },
+		"cost over cap": func(p *domain.TaskProposalParameters) { p.ExpectedCostUnits = domain.MaxTaskProposalCostUnits + 1 },
+		"no component":  func(p *domain.TaskProposalParameters) { p.Scope.ComponentCount = 0 },
+		"components over": func(p *domain.TaskProposalParameters) {
+			p.Scope.ComponentCount = domain.MaxTaskProposalComponentCount + 1
+		},
+		"no declared path": func(p *domain.TaskProposalParameters) { p.Scope.DeclaredPathCount = 0 },
+		"paths over cap": func(p *domain.TaskProposalParameters) {
+			p.Scope.DeclaredPathCount = domain.MaxTaskProposalPathCount + 1
+		},
+	}
+	for name, mutate := range cases {
+		params := *validEffectProposal(t).TaskProposal
+		mutate(&params)
+		if _, err := domain.NewEffectProposal(domain.EffectTaskProposal, params, policy); !errors.Is(err, domain.ErrProposalParameterTooLarge) {
+			t.Errorf("%s: NewEffectProposal = %v, want ErrProposalParameterTooLarge", name, err)
+		}
+	}
+}
+
+func TestGateTaskProposalScopeBindsOnlyTheDeclaredPathCount(t *testing.T) {
+	declaration := domain.WorkUnitDeclaration{DeclaredPaths: []string{"daemon/a.go", "daemon/b.go", "app/c.swift"}}
+	estimates := domain.TaskProposalScope{ComponentCount: 7, DeclaredPathCount: 3, TouchesControlPlane: true}
+	if err := domain.GateTaskProposalScope(estimates, declaration); err != nil {
+		t.Fatalf("matching path count with unbound estimates: %v", err)
+	}
+	estimates.DeclaredPathCount = 2
+	if err := domain.GateTaskProposalScope(estimates, declaration); !errors.Is(err, domain.ErrEffectProposalInconsistent) {
+		t.Fatalf("path count off the declaration: GateTaskProposalScope = %v, want ErrEffectProposalInconsistent", err)
 	}
 }

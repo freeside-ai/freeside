@@ -540,10 +540,39 @@ func TestComputeTreatmentDigest(t *testing.T) {
 	if digest(rebilled, "gpt-5.6", "max", "xhigh") != base {
 		t.Fatal("commercial-only changes moved the treatment digest")
 	}
+	rerouted := func(change func(*domain.RouteFragment)) domain.RouteFragment {
+		t.Helper()
+		r := route
+		r.InferenceAuthorities = slices.Clone(route.InferenceAuthorities)
+		change(&r)
+		d, err := r.ComputeDigest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Digest = d
+		return r
+	}
+	otherDigest := domain.Digest("sha256:" + strings.Repeat("ab", 32))
+	withDigests := func(adapterDigest, launchDigest domain.Digest) domain.Digest {
+		t.Helper()
+		got, err := domain.ComputeTreatmentDigest(route, adapterDigest, launchDigest, "gpt-5.6", "max", "xhigh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
 	for name, moved := range map[string]domain.Digest{
 		"model":            digest(route, "gpt-5.7", "max", "xhigh"),
 		"requested effort": digest(route, "gpt-5.6", "xhigh", "xhigh"),
 		"effective effort": digest(route, "gpt-5.6", "max", "high"),
+		"adapter":          withDigests(otherDigest, launch.Digest),
+		"launch":           withDigests(adapter.Digest, otherDigest),
+		"service operator": digest(rerouted(func(r *domain.RouteFragment) { r.ServiceOperator = "azure" }), "gpt-5.6", "max", "xhigh"),
+		"protocol":         digest(rerouted(func(r *domain.RouteFragment) { r.Protocol = "responses_api" }), "gpt-5.6", "max", "xhigh"),
+		"authorities": digest(rerouted(func(r *domain.RouteFragment) {
+			r.InferenceAuthorities = append(r.InferenceAuthorities, "api.openai.com")
+		}), "gpt-5.6", "max", "xhigh"),
+		"fallback": digest(rerouted(func(r *domain.RouteFragment) { r.FallbackPolicy = "fail_open" }), "gpt-5.6", "max", "xhigh"),
 	} {
 		if moved == base {
 			t.Fatalf("%s change did not move the treatment digest", name)

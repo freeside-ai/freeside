@@ -3,6 +3,7 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,5 +77,46 @@ func TestDiscoveredModelCatalogValidate(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestDiscoveredModelErrorsNameAModelByIndexNotByItsStrings(t *testing.T) {
+	for name, mutate := range map[string]func([]domain.DiscoveredModel){
+		"duplicate id": func(models []domain.DiscoveredModel) {
+			models[0].ID, models[1].ID = "harness-said-this", "harness-said-this"
+		},
+		"duplicate effort": func(models []domain.DiscoveredModel) {
+			models[0].EffortLevels = []string{"harness-said-this", "harness-said-this"}
+		},
+	} {
+		models := validDiscoveredModelCatalog().Models
+		mutate(models)
+		err := domain.ValidateDiscoveredModels(models)
+		if !errors.Is(err, domain.ErrDuplicate) {
+			t.Fatalf("%s: ValidateDiscoveredModels = %v, want ErrDuplicate", name, err)
+		}
+		if strings.Contains(err.Error(), "harness-said-this") {
+			t.Errorf("%s: error %q quotes a harness-supplied string", name, err)
+		}
+	}
+}
+
+func TestDiscoveredModelCatalogServesRefusalsQuoteNoModelOrEffort(t *testing.T) {
+	catalog := validDiscoveredModelCatalog()
+	for name, tc := range map[string]struct {
+		model, effort string
+		want          error
+	}{
+		"unlisted model":         {"claude-unlisted", "high", domain.ErrDiscoveredModelUnserved},
+		"effort the model lacks": {"opus", "turbo", domain.ErrDiscoveredEffortUnserved},
+		"model without efforts":  {"claude-haiku-4-5-20251001", "low", domain.ErrDiscoveredEffortUnserved},
+	} {
+		err := catalog.Serves(tc.model, tc.effort)
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("%s: Serves = %v, want %v", name, err, tc.want)
+		}
+		if err.Error() != tc.want.Error() {
+			t.Errorf("%s: Serves error %q quotes more than its sentinel %q", name, err, tc.want)
+		}
 	}
 }

@@ -46,6 +46,31 @@ func TestBackupCheckpointValidation(t *testing.T) {
 			domain.ErrEmptyField,
 		},
 		{
+			"missing manifest digest",
+			func(c *domain.BackupCheckpoint) { c.ArtifactManifestDigest = "" },
+			domain.ErrEmptyField,
+		},
+		{"missing creation", func(c *domain.BackupCheckpoint) { c.CreatedAt = time.Time{} }, domain.ErrMissingTimestamp},
+		{"missing completion", func(c *domain.BackupCheckpoint) { c.CompletedAt = time.Time{} }, domain.ErrMissingTimestamp},
+		{
+			"creation outside UTC",
+			func(c *domain.BackupCheckpoint) { c.CreatedAt = c.CreatedAt.In(time.FixedZone("x", 3600)) },
+			domain.ErrTimestampNotUTC,
+		},
+		{
+			"completion outside UTC",
+			func(c *domain.BackupCheckpoint) { c.CompletedAt = c.CompletedAt.In(time.FixedZone("x", 3600)) },
+			domain.ErrTimestampNotUTC,
+		},
+		{
+			"restore test outside UTC",
+			func(c *domain.BackupCheckpoint) {
+				value := c.RestoreTestedAt.In(time.FixedZone("x", 3600))
+				c.RestoreTestedAt = &value
+			},
+			domain.ErrTimestampNotUTC,
+		},
+		{
 			"completion before creation",
 			func(c *domain.BackupCheckpoint) { c.CompletedAt = c.CreatedAt.Add(-time.Second) },
 			domain.ErrTimestampOutOfOrder,

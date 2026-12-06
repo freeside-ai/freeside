@@ -353,3 +353,90 @@ func TestTaskLineChangeRequestSame(t *testing.T) {
 		t.Fatal("a clear matches a change to an agent")
 	}
 }
+
+func TestTaskLineChangeReceiptMatchesAnAgentRequest(t *testing.T) {
+	agentChange := func(edit func(*domain.TaskLineChangeReceipt)) domain.CommandReceipt {
+		receipt := *validReceipts(t)["task_line_change_receipt"].TaskLineChange
+		edit(&receipt)
+		return domain.CommandReceipt{TaskLineChange: &receipt}
+	}
+	renamed := agentChange(func(r *domain.TaskLineChangeReceipt) { r.Agent = new("claude-b") })
+	if err := renamed.Validate(); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Errorf("v1 line naming another agent: Validate = %v, want %v", err, domain.ErrParentKeyMismatch)
+	}
+	selectionLine := receiptSelectionLine(t)
+	translated := agentChange(func(r *domain.TaskLineChangeReceipt) { r.Line = &selectionLine })
+	if err := translated.Validate(); err != nil {
+		t.Errorf("v2 line for an agent request: Validate = %v", err)
+	}
+}
+
+func receiptMoveLine(t *testing.T, setBy domain.Digest, agent string, selection *domain.TaskLineSelection) domain.TaskLine {
+	t.Helper()
+	line, err := domain.NewTaskLine(domain.TaskLineInput{
+		TaskID: "task-1", Role: domain.RoleImplementer, Agent: agent, Selection: selection,
+		Source: domain.TaskLineSourceAlternateAgentMove, SetBy: string(setBy),
+		Provenance: &domain.TaskLineProvenance{
+			PolicyRevision: 1, Tier: domain.TaskLineSelectionPolicyOrder, Pool: "pool-b",
+			RankedBy: []domain.TaskLineRankingReading{},
+		},
+	}, 1, nil, receiptAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
+}
+
+func TestParkedTaskMoveReceiptBindings(t *testing.T) {
+	move := func(fixture func(*testing.T) domain.CommandReceipt, edit func(*domain.ParkedTaskMoveReceipt)) domain.CommandReceipt {
+		receipt := *fixture(t).ParkedTaskMove
+		edit(&receipt)
+		return domain.CommandReceipt{ParkedTaskMove: &receipt}
+	}
+	for _, tc := range []struct {
+		name    string
+		receipt domain.CommandReceipt
+		want    error
+	}{
+		{"neither choice nor agent", move(receiptParkedTaskMove, func(r *domain.ParkedTaskMoveReceipt) { r.Choice = nil }), domain.ErrInvalidAgentName},
+		{"choice beside a selection", move(receiptParkedTaskMove, func(r *domain.ParkedTaskMoveReceipt) {
+			r.Selection = r.Retry.Selection
+		}), domain.ErrInvalidTaskLineSelection},
+		{"line set by another record", move(receiptParkedTaskMove, func(r *domain.ParkedTaskMoveReceipt) {
+			r.Lines = []domain.TaskLine{receiptMoveLine(t, domain.Digest("sha256:"+strings.Repeat("9", 64)), "", r.Retry.Selection)}
+		}), domain.ErrParentKeyMismatch},
+		{"v1 request naming another agent", move(receiptParkedTaskMoveV1, func(r *domain.ParkedTaskMoveReceipt) {
+			r.Agent = "claude-c"
+			r.Lines = []domain.TaskLine{receiptMoveLine(t, r.Retry.ID, "claude-c", nil)}
+		}), domain.ErrParentKeyMismatch},
+		{"v1 line naming another agent", move(receiptParkedTaskMoveV1, func(r *domain.ParkedTaskMoveReceipt) {
+			r.Lines = []domain.TaskLine{receiptMoveLine(t, r.Retry.ID, "claude-c", nil)}
+		}), domain.ErrParentKeyMismatch},
+		{"v1 record on a translated v2 line", move(receiptParkedTaskMoveV1, func(r *domain.ParkedTaskMoveReceipt) {
+			selection := receiptSelection
+			r.Lines = []domain.TaskLine{receiptMoveLine(t, r.Retry.ID, "", &selection)}
+		}), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.receipt.Validate(); !errors.Is(err, tc.want) {
+				t.Fatalf("Validate = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCommandReceiptCommandIDNeedsExactlyOneArm(t *testing.T) {
+	receipts := validReceipts(t)
+	refresh, line := receipts["usage_refresh_receipt"], receipts["task_line_change_receipt"]
+	if got := refresh.CommandID(); got != "cmd-refresh" {
+		t.Errorf("one arm: CommandID = %q, want cmd-refresh", got)
+	}
+	for name, receipt := range map[string]domain.CommandReceipt{
+		"no arm":   {},
+		"two arms": {UsageRefresh: refresh.UsageRefresh, TaskLineChange: line.TaskLineChange},
+	} {
+		if got := receipt.CommandID(); got != "" {
+			t.Errorf("%s: CommandID = %q, want empty", name, got)
+		}
+	}
+}
