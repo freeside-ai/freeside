@@ -62,9 +62,6 @@ func TestEffectProposalGoldenAndRoundTrip(t *testing.T) {
 	}
 }
 
-// The evidence body is what a blob store must hold for the proposal's
-// evidence artifact to verify, so it must hash to the artifact digest and
-// match the size the metadata advertises.
 func TestProposalInstanceEvidenceArtifactBodyNamesDigest(t *testing.T) {
 	instance := domain.ProposalInstance{
 		ID: "proposal-1", ProposalBatchID: "batch-1",

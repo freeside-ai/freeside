@@ -154,9 +154,6 @@ func TestUsageProjectionsRejectQuantityOverflow(t *testing.T) {
 	}
 }
 
-// invocationUsageFixture holds one invocation of each coverage: inv-complete
-// reported a terminal result and also has a partial row its result
-// supersedes, inv-partial ended early, and inv-missing reported nothing.
 func invocationUsageFixture() ([]domain.InvocationID, []domain.UsageObservation) {
 	base := usageObservationFixture()
 	base.InvocationID = "inv-complete"

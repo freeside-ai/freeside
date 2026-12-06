@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// fixtureIdentityInput is the identity fixture; the golden test pins
-// everything derived from it.
 func fixtureIdentityInput() publish.IdentityInput {
 	recipe := domain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	return publish.IdentityInput{
@@ -26,10 +24,6 @@ func fixtureIdentityInput() publish.IdentityInput {
 	}
 }
 
-// TestIdentityGolden pins the derived digest, branch name, and marker
-// for the fixture input (issue #81 acceptance 1). The digest pins the
-// canonical encoding transitively: any change to the encoded field
-// set, order, or version tag changes the digest and fails here.
 func TestIdentityGolden(t *testing.T) {
 	t.Parallel()
 	id, err := publish.DeriveIdentity(fixtureIdentityInput())
@@ -86,8 +80,6 @@ func TestValidateCandidateBodyRejectsDispositionHistoryMarkers(t *testing.T) {
 	}
 }
 
-// TestDeriveIdentityDeterministic: the same candidate always derives
-// the same identity, independent of artifact-digest order.
 func TestDeriveIdentityDeterministic(t *testing.T) {
 	t.Parallel()
 	a, err := publish.DeriveIdentity(fixtureIdentityInput())
@@ -113,9 +105,6 @@ func TestDeriveIdentityDeterministic(t *testing.T) {
 	}
 }
 
-// TestDeriveIdentityDistinguishesEachInput varies every input field
-// independently and asserts each variation derives a distinct identity
-// (issue #81 acceptance 1: different input, different identity).
 func TestDeriveIdentityDistinguishesEachInput(t *testing.T) {
 	t.Parallel()
 	otherRecipe := domain.Digest("sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
@@ -151,7 +140,6 @@ func TestDeriveIdentityDistinguishesEachInput(t *testing.T) {
 	}
 }
 
-// TestDeriveIdentityValidation covers the fail-fast input checks.
 func TestDeriveIdentityValidation(t *testing.T) {
 	t.Parallel()
 	empty := domain.Digest("")
@@ -173,13 +161,6 @@ func TestDeriveIdentityValidation(t *testing.T) {
 	}
 }
 
-// TestZeroIdentityNamesNoBranch: an Identity that DeriveIdentity never
-// produced holds no digest to slice, and BranchName must say so rather
-// than panic. Two exported paths hand one to a caller outside the
-// package — DeriveIdentity returns it alongside its error, and
-// GatedHead.Identity reads it out of an unminted capability — so the
-// crash would be reachable from any consumer that ignored an error or
-// held the zero capability.
 func TestZeroIdentityNamesNoBranch(t *testing.T) {
 	t.Parallel()
 	if got := (publish.Identity{}).BranchName(); got != "" {
@@ -188,16 +169,11 @@ func TestZeroIdentityNamesNoBranch(t *testing.T) {
 	if got := (publish.GatedHead{}).Identity().BranchName(); got != "" {
 		t.Errorf("ungated head branch = %q, want empty", got)
 	}
-	// The empty name is not merely non-panicking: every branch gate must
-	// refuse it, so it cannot become a ref.
 	if err := publish.ValidateBranchName(""); err == nil {
 		t.Error("empty branch name accepted by the branch gate")
 	}
 }
 
-// TestParseMarker covers the round trip and the adversarial input
-// space of a returned PR body: absent, malformed, truncated,
-// wrong-case, and conflicting markers all fail closed.
 func TestParseMarker(t *testing.T) {
 	t.Parallel()
 	id, err := publish.DeriveIdentity(fixtureIdentityInput())

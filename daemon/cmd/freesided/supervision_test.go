@@ -239,7 +239,6 @@ func TestDurableStopKeepsHTTPAndSurvivesReopen(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("read recovered durable-stop item: %v", err)
 	}
-	// ComponentExited returns once the durable stop is recorded.
 	restarted.ComponentExited(context.Background(), context.Background(), daemonshell.ComponentWorkflow,
 		errors.New("second durable-stop cause"))
 	if err := reopened.Read(context.Background(), func(tx *store.ReadTx) error {
@@ -276,8 +275,6 @@ func TestDurableStopKeepsHTTPAndSurvivesReopen(t *testing.T) {
 	}
 }
 
-// waitBriefly returns a component exit the shell has already reported, or
-// nil when none arrives within a short bound.
 func waitBriefly(s *daemonshell.Shell) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

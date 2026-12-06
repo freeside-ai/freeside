@@ -16,9 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// unattendedExportStoreOptions lets a test store record an unattended
-// admission next to the attended ones its engine writes, so a test can drive
-// RecordExecutionExport's unattended arm without an unattended engine.
 func unattendedExportStoreOptions() store.Options {
 	return store.Options{
 		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
@@ -45,9 +42,6 @@ var unattendedExportBase = domain.BaseRevision{
 
 var unattendedExportEpoch = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// seedUnattendedAdmissionTrust records base's repository trust profile and the
-// backend conformance an unattended admission cites, and returns the profile
-// digest.
 func seedUnattendedAdmissionTrust(t *testing.T, st *store.Store, base domain.BaseRevision) domain.Digest {
 	t.Helper()
 	ceiling, ok := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
@@ -88,9 +82,6 @@ func seedUnattendedAdmissionTrust(t *testing.T, st *store.Store, base domain.Bas
 	return profile.ProfileDigest
 }
 
-// recordUnattendedAdmission records an unattended admission of invocationID
-// under run's stageID at base; the run must already hold its attempt, and
-// inputDigest must match the invocation's input binding when it has one.
 func recordUnattendedAdmission(
 	t *testing.T, st *store.Store, run domain.Run, stageID domain.StageID, base domain.BaseRevision,
 	invocationID domain.InvocationID, inputDigest domain.Digest,
@@ -134,9 +125,6 @@ func unattendedExecutionExport(t *testing.T, admission domain.ExecutionAdmission
 	return export
 }
 
-// requireNoPublicationTask fails t when any publication task is pending,
-// whatever run its key names, so an export-only arm can't pass by minting a
-// task under a key the test didn't look up.
 func requireNoPublicationTask(ctx context.Context, t *testing.T, tx *store.ReadTx) error {
 	t.Helper()
 	tasks, err := tx.ListPendingOutbox(ctx, KindProductionPublicationRequested)
@@ -149,14 +137,6 @@ func requireNoPublicationTask(ctx context.Context, t *testing.T, tx *store.ReadT
 	return nil
 }
 
-// TestRecordExecutionExportSpecificationArmMintsNoPublicationTask covers the
-// latent blocker in issue #768 decision 4: an unattended specification run
-// produces an export, but its ownership marker is inv-specify-*, not the
-// inv-implement-* marker loadProductionRequest authenticates. Before this arm,
-// the unattended branch would fail there and the export-record step would retry
-// forever. The arm records the export export-only and mints no
-// KindProductionPublicationRequested task, so the specification commit never
-// reaches the publication lane.
 func TestRecordExecutionExportSpecificationArmMintsNoPublicationTask(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -190,9 +170,6 @@ func TestRecordExecutionExportSpecificationArmMintsNoPublicationTask(t *testing.
 	}
 	admission := recordUnattendedAdmission(t, st, run, stageID, unattendedExportBase, invocationID, "sha256:input", identityID, profileDigest)
 
-	// The specification and attended arms read only the replay's usage (the
-	// production path consumes the rest), so the export-only write needs no
-	// populated replay.
 	if err := RecordExecutionExport(ctx, st, unattendedExecutionExport(t, admission), ProductionReplay{}, nil, nil); err != nil {
 		t.Fatalf("record unattended specification export: %v", err)
 	}
@@ -201,17 +178,12 @@ func TestRecordExecutionExportSpecificationArmMintsNoPublicationTask(t *testing.
 		if _, err := tx.GetExecutionExportRecord(ctx, invocationID); err != nil {
 			return err
 		}
-		// No publication task: the specification commit never enters the lane.
 		return requireNoPublicationTask(ctx, t, tx)
 	}); err != nil {
 		t.Fatalf("verify export-only record: %v", err)
 	}
 }
 
-// enqueueSpecificationDiscussion drives f's attended engine until a discuss
-// command on the specification card has enqueued its discussion marker, and
-// returns the discussion invocation. The marker stays undispatched, so a
-// test can admit the invocation itself.
 func enqueueSpecificationDiscussion(t *testing.T, f specificationFixture) domain.InvocationID {
 	t.Helper()
 	driver := f.newDriver(t)
@@ -262,8 +234,6 @@ func enqueueSpecificationDiscussion(t *testing.T, f specificationFixture) domain
 	return discussionID
 }
 
-// specificationAdmissionBase is the base the fixture's specification
-// invocation was admitted at, which binds the project's repository.
 func specificationAdmissionBase(t *testing.T, st *store.Store) domain.BaseRevision {
 	t.Helper()
 	var admission domain.ExecutionAdmission
@@ -277,8 +247,6 @@ func specificationAdmissionBase(t *testing.T, st *store.Store) domain.BaseRevisi
 	return admission.Base
 }
 
-// discussionInputDigest is the input digest the discussion invocation's
-// durable record binds, which its admission must name.
 func discussionInputDigest(t *testing.T, st *store.Store, invocationID domain.InvocationID) domain.Digest {
 	t.Helper()
 	var digest domain.Digest
@@ -295,8 +263,6 @@ func discussionInputDigest(t *testing.T, st *store.Store, invocationID domain.In
 	return digest
 }
 
-// appendAttempt adds invocationID's attempt to run's stageID and stores the
-// run, as the engine does when it starts an invocation.
 func appendAttempt(
 	t *testing.T, st *store.Store, run domain.Run, stageID domain.StageID, invocationID domain.InvocationID,
 ) domain.Run {
@@ -321,15 +287,6 @@ func appendAttempt(
 	return domain.Run{}
 }
 
-// TestRecordExecutionExportSpecificationDiscussionArmMintsNoPublicationTask
-// covers issue #2991: a discussion on a specification card runs under the
-// specification run, but its ID (specification-discussion-<command>) is not
-// the inv-specify-<run>-<iter> identity the #768 arm recognizes. Before the
-// discussion arm, the unattended branch fell through to loadProductionRequest,
-// which found no production marker for the specification run, and the
-// export-record step retried forever: the reply never posted and the task
-// could not be stopped. The arm authenticates the discussion marker and
-// records the export export-only, minting no publication task.
 func TestRecordExecutionExportSpecificationDiscussionArmMintsNoPublicationTask(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -361,10 +318,6 @@ func TestRecordExecutionExportSpecificationDiscussionArmMintsNoPublicationTask(t
 	}
 }
 
-// TestRecordExecutionExportSpecificationDiscussionRefusesForeignRun pins the
-// discussion arm's gate: a discussion marker admitted under a run that is not
-// its specification run fails authentication, so the export records nothing
-// rather than falling through to another arm.
 func TestRecordExecutionExportSpecificationDiscussionRefusesForeignRun(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

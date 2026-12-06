@@ -55,10 +55,6 @@ func policyKeyMap(keys []domain.PolicyKey) map[string]domain.PolicyKey {
 	return byKey
 }
 
-// TestSubmitResolvesWorkflowPolicyLayersAndReplays covers layer resolution on
-// freesided submit (project over general over default) and replay stability
-// after a later layer change, for both repeated --submission-id and
-// --retry-submission-id.
 func TestSubmitResolvesWorkflowPolicyLayersAndReplays(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -117,8 +113,6 @@ func TestSubmitResolvesWorkflowPolicyLayersAndReplays(t *testing.T) {
 		}
 	}
 
-	// Change a layer after submission; both repeat forms must return the
-	// original result and keep the stored policy unchanged.
 	setSubmitWorkflowPolicy(t, cfg.DBPath, domain.WorkflowPolicyScopeProject, &project, domain.WorkflowGateSourceIssueClosure, new("false"))
 
 	sameID, err := runSubmitCommand(ctx, cfg)
@@ -146,10 +140,6 @@ func TestSubmitResolvesWorkflowPolicyLayersAndReplays(t *testing.T) {
 	}
 }
 
-// TestSubmitFileWorkflowKeyDoesNotOverrideStoreAndWarns checks that a -policy
-// file setting a pane-owned key loses to the store layers (defaulting to
-// preset when unset) and produces a warning naming the key, value, and
-// Workflow pane.
 func TestSubmitFileWorkflowKeyDoesNotOverrideStoreAndWarns(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -220,9 +210,6 @@ func TestSubmitFileWorkflowKeyDoesNotOverrideStoreAndWarns(t *testing.T) {
 	}
 }
 
-// TestSubmitReplaysHistoricalPolicyWithFileWorkflowKey checks that a
-// submission stored before workflow policy layers applied to submit still
-// replays with its original file-set workflow key and override provenance.
 func TestSubmitReplaysHistoricalPolicyWithFileWorkflowKey(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -299,7 +286,6 @@ func TestSubmitReplaysHistoricalPolicyWithFileWorkflowKey(t *testing.T) {
 	}
 	seedHistoricalManualSubmission(t, st, blobs, req)
 
-	// Set conflicting layers after the historical submission was stored.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		if _, err := engine.SetWorkflowPolicyTx(ctx, tx, engine.SetWorkflowPolicyRequest{
 			Scope: domain.WorkflowPolicyScopeProject, ProjectID: &project,

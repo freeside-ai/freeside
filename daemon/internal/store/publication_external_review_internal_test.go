@@ -11,25 +11,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 )
 
-// externalReviewFixture is a published ready item an admitted external
-// reviewer commented on: the clean pass that earned it, the finding, the
-// profile that admits the reviewer, and the authority current state proves.
 type externalReviewFixture struct {
 	reentryFixture
-	finding   domain.Finding
-	admitting domain.AutomationTrustProfile
-	// Profiles recorded for the same repository name that do not admit the
-	// reviewer, each superseded as the active profile by admitting.
+	finding                                          domain.Finding
+	admitting                                        domain.AutomationTrustProfile
 	unlisted, renamed, otherAccount, otherRepository domain.AutomationTrustProfile
 }
 
 type externalReviewOptions struct {
-	// leaveOpen skips superseding the predecessor.
-	leaveOpen bool
-	// priorRound is the round of the review the cycle follows; zero means 1.
+	leaveOpen  bool
 	priorRound int
-	// paths is the run's declared paths; "" declares none.
-	paths string
+	paths      string
 }
 
 func externalFindingWithText(t *testing.T, runID domain.RunID, head, raw string) domain.Finding {
@@ -45,8 +37,6 @@ func externalFindingWithText(t *testing.T, runID domain.RunID, head, raw string)
 	return finding
 }
 
-// supersedeReadyItem withdraws an open ready item with no invalidation fact,
-// as the transaction that seals an external_review authority does.
 func supersedeReadyItem(t *testing.T, st *Store, id domain.ItemID) {
 	t.Helper()
 	ctx := context.Background()
@@ -99,16 +89,11 @@ func seedExternalReview(t *testing.T, opts externalReviewOptions) externalReview
 	return f
 }
 
-// gate runs the authority gate alone, without the seal-time checks
-// RecordPublicationSuccessor adds.
 func (f externalReviewFixture) gate(authority domain.PublicationSuccessor) error {
 	ctx := context.Background()
 	return f.st.Read(ctx, func(tx *ReadTx) error { return tx.validatePublicationSuccessor(ctx, authority) })
 }
 
-// TestExternalReviewAuthorityAccepted: an admitted reviewer's finding on the
-// published head seals a commandless cycle on that same base and head, and
-// the cycle becomes the run's current one without having re-earned anything.
 func TestExternalReviewAuthorityAccepted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -146,7 +131,6 @@ func TestExternalReviewAuthorityAccepted(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The pull request did not move, so the target is the published head.
 	var target publicationrecord.SuccessorTarget
 	if err := f.st.Read(ctx, func(tx *ReadTx) (err error) {
 		target, err = tx.PublicationSuccessorTarget(ctx, f.run.ID, f.authority.PublicationID())
@@ -163,9 +147,6 @@ func TestExternalReviewAuthorityAccepted(t *testing.T) {
 	}
 }
 
-// TestExternalReviewAuthorityRejectsEachMismatch offers a caller-supplied
-// record that disagrees with current state on one fact at a time. Each is
-// refused by the gate itself, so the same record is refused on every read.
 func TestExternalReviewAuthorityRejectsEachMismatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -254,12 +235,6 @@ func TestExternalReviewAuthorityRejectsEachMismatch(t *testing.T) {
 	}
 }
 
-// TestExternalReviewAuthorityRegatesCurrentState: the gate reads the
-// predecessor, the finding and the named profile from the store, at record
-// time and again on every read. The sealed record itself cannot be rewritten
-// to test with: the outbox payload digest refuses that before the gate runs,
-// and GetPublicationSuccessor runs the same gate function the mismatch table
-// above calls directly.
 func TestExternalReviewAuthorityRegatesCurrentState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -270,8 +245,6 @@ func TestExternalReviewAuthorityRegatesCurrentState(t *testing.T) {
 		}
 	})
 	t.Run("predecessor invalidated", func(t *testing.T) {
-		// An invalidated item re-enters through its own origin, which
-		// re-checks the coordinate that moved; this origin assumes none did.
 		f := seedExternalReview(t, externalReviewOptions{leaveOpen: true})
 		invalidateReadyItem(t, f.st, f.item.ID,
 			reentryFact(domain.ReadinessInvalidationBaseAdvanced, reentryBase1, reentryBase2))
@@ -280,7 +253,6 @@ func TestExternalReviewAuthorityRegatesCurrentState(t *testing.T) {
 		}
 	})
 	t.Run("readiness re-entry of an uninvalidated predecessor", func(t *testing.T) {
-		// The new origin does not widen the old one.
 		f := seedExternalReview(t, externalReviewOptions{})
 		readiness := f.authority
 		readiness.Version, readiness.Origin = domain.PublicationReentryVersion, domain.PublicationSuccessorReadinessInvalidation
@@ -332,10 +304,6 @@ func TestExternalReviewAuthorityRegatesCurrentState(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleSurvivesAllowlistEdit follows a cycle to readiness
-// and through the owner removing the reviewer: the sealed cycle and the item
-// it re-earned keep reading under the profile the authority named, a new
-// cycle for the same reviewer is refused, and restoring the entry admits one.
 func TestExternalReviewCycleSurvivesAllowlistEdit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -343,7 +311,6 @@ func TestExternalReviewCycleSurvivesAllowlistEdit(t *testing.T) {
 	if err := f.record(t, f.authority); err != nil {
 		t.Fatal(err)
 	}
-	// The cycle pushes nothing and re-earns readiness in place.
 	item, binding := f.reenteredItemAndBinding(t, f.authority, f.binding)
 	f.putItem(t, item)
 	foreign := binding
@@ -355,7 +322,6 @@ func TestExternalReviewCycleSurvivesAllowlistEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The owner removes the reviewer.
 	removed := activateProfile(t, f.st, f.binding.Repo, f.binding.RepositoryID, reentryAt.Add(time.Hour))
 	if err := f.read(t, f.authority); err != nil {
 		t.Fatalf("sealed authority after the reviewer was removed: %v", err)
@@ -383,7 +349,6 @@ func TestExternalReviewCycleSurvivesAllowlistEdit(t *testing.T) {
 		t.Fatalf("admitted read after the reviewer was removed: %v, want ErrExternalReviewNotAdmitted", err)
 	}
 
-	// The same reviewer comments again on the re-earned item.
 	prior := putReentryReview(t, f.st, f.run.ID, 2, reentryBase1, reentryHead1)
 	again := externalFindingWithText(t, f.run.ID, reentryHead1, "P1: still dropped")
 	putExternalFinding(t, f.st, again)
@@ -397,8 +362,6 @@ func TestExternalReviewCycleSurvivesAllowlistEdit(t *testing.T) {
 	if err := f.record(t, underActive); !errors.Is(err, domain.ErrExternalReviewNotAdmitted) {
 		t.Fatalf("new cycle under the active profile, which lists nobody: %v, want ErrExternalReviewNotAdmitted", err)
 	}
-	// The first item is no longer the run's current ready item, so it cannot
-	// start a second cycle whatever the allowlist says.
 	if err := f.st.WriteInternal(ctx, func(tx *InternalTx) error {
 		return tx.ActivateTrustProfile(ctx, f.binding.Repo, f.admitting.ProfileDigest, reentryAt.Add(2*time.Hour))
 	}); err != nil {
@@ -421,10 +384,6 @@ func TestExternalReviewCycleSurvivesAllowlistEdit(t *testing.T) {
 	}
 }
 
-// TestExternalReviewOneCyclePerFinding: a cycle that re-earns readiness in
-// place leaves its triggering finding on the published head, where the gate
-// alone would admit it again. Sealing refuses a finding any earlier cycle of
-// the run already named.
 func TestExternalReviewOneCyclePerFinding(t *testing.T) {
 	t.Parallel()
 	f := seedExternalReview(t, externalReviewOptions{})
@@ -447,10 +406,6 @@ func TestExternalReviewOneCyclePerFinding(t *testing.T) {
 	}
 }
 
-// TestExternalReviewRefusedOnAForeignHead: the origin admits remediation,
-// which would replace the published head, so it is refused while that head is
-// one someone else pushed, including when a base advance was re-earned on top
-// of it. A base advance over Freeside's own head stays admissible.
 func TestExternalReviewRefusedOnAForeignHead(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -477,8 +432,6 @@ func TestExternalReviewRefusedOnAForeignHead(t *testing.T) {
 			finding := externalFindingWithText(t, r.run.ID, head, "P1: the error return is dropped")
 			putExternalFinding(t, r.st, finding)
 
-			// The same question one level further down: the base advances
-			// under the re-earned item and readiness is re-earned again.
 			prior := putReentryReview(t, r.st, r.run.ID, 2, base, head)
 			invalidateReadyItem(t, r.st, item.ID, reentryFact(domain.ReadinessInvalidationBaseAdvanced, base, reentryBase3))
 			advanced := domain.PublicationSuccessor{
@@ -497,8 +450,6 @@ func TestExternalReviewRefusedOnAForeignHead(t *testing.T) {
 				t.Fatal(err)
 			}
 			prior = putReentryReview(t, r.st, r.run.ID, 3, reentryBase3, head)
-			// The trigger asks the same question from a read, while the item
-			// is still open, so a refusal withdraws nothing.
 			for id, want := range map[domain.ItemID]bool{r.item.ID: false, again.ID: tc.foreign} {
 				var foreign bool
 				if err := r.st.Read(context.Background(), func(tx *ReadTx) (err error) {

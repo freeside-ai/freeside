@@ -104,9 +104,6 @@ func TestGoSwiftProjectImageEnvironmentValidation(t *testing.T) {
 	}
 }
 
-// A mixed record's ID and environment digest cover every field of both
-// toolchains, and neither collides with a single-toolchain record's: the
-// toolchain selects the preimage version.
 func TestGoSwiftProjectImageAddressCoversEveryField(t *testing.T) {
 	image, err := goProjectImage(t, goSwiftProjectImageEnvironmentFixture())
 	if err != nil {
@@ -219,7 +216,6 @@ func TestGoSwiftProjectImageAdmissibleAt(t *testing.T) {
 		})
 	}
 
-	// ChangedManifests names the Go pair before the Swift pair.
 	allChanged := domain.ProjectImageBaseInputs{CommitSHA: otherBase}
 	if got := strings.Join(image.Environment.ChangedManifests(allChanged), ","); got !=
 		"daemon/go.mod,daemon/go.sum,app/Package.swift,app/Package.resolved" {

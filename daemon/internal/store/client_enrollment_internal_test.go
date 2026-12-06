@@ -15,14 +15,10 @@ import (
 const enrollmentManifest = domain.Digest(
 	"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
-// staleManifest is a well-formed digest no generation records: the bytes a
-// stale or fabricated lease binding claims to mutate from.
 const staleManifest = domain.Digest(
 	"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 
 func enrollmentIdentity() domain.AuthIdentity {
-	// The post-adoption shape: account-bound, leased, no interim facts — the
-	// enrollment and its generations carry the store.
 	return domain.AuthIdentity{
 		ID: "auth-1", Provider: "openai", AccountBinding: "acct-1",
 		UsagePool: "pool-1", AuthStoreMutationLease: true,
@@ -72,8 +68,6 @@ func recordEnrollmentFixtures(t *testing.T, s *Store) {
 	}
 }
 
-// TestRecordClientEnrollment pins the account rule at the write boundary and
-// the write-once convergence contract.
 func TestRecordClientEnrollment(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -131,10 +125,6 @@ func TestRecordClientEnrollment(t *testing.T) {
 	t.Run("read re-gates the identity binding", func(t *testing.T) {
 		s := openEnrollmentStore(t)
 		recordEnrollmentFixtures(t, s)
-		// Tamper the identity's account binding coherently (column and body),
-		// bypassing the set-once transition rule: reconstruction must still
-		// refuse the enrollment, because its recorded account no longer
-		// matches its identity's.
 		if _, err := s.db.ExecContext(ctx, `
 UPDATE auth_identities
 SET account_binding = 'acct-stolen',
@@ -170,9 +160,6 @@ WHERE id = 'enroll-1'`); err != nil {
 	})
 }
 
-// TestListIdentitiesAndEnrollments pins the list reads: each row
-// reconstructs through its single-row read, so the re-gate that refuses a
-// tampered enrollment there refuses the listing too.
 func TestListIdentitiesAndEnrollments(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -221,8 +208,6 @@ func TestListIdentitiesAndEnrollments(t *testing.T) {
 	t.Run("an enrollment failing the re-gate fails the listing", func(t *testing.T) {
 		s := openEnrollmentStore(t)
 		recordEnrollmentFixtures(t, s)
-		// The identity loses its binding coherently (column and body): the
-		// enrollment row it still owns must not reconstruct.
 		if _, err := s.db.ExecContext(ctx, `
 UPDATE auth_identities
 SET account_binding = '',
@@ -256,8 +241,6 @@ UPDATE auth_identities SET cost_owner = 'someone-else' WHERE id = 'auth-1'`); er
 	})
 }
 
-// TestAccountBindingUnique pins the §5.4 one-account-one-identity rule: a
-// second identity claiming a bound account is a typed refusal.
 func TestAccountBindingUnique(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -276,9 +259,6 @@ func TestAccountBindingUnique(t *testing.T) {
 	}
 }
 
-// TestAppendEnrollmentGeneration pins the §5.4 fencing: every append happens
-// under the identity's live lease, names its fence, and receives the next
-// contiguous store-assigned ordinal.
 func TestAppendEnrollmentGeneration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -318,9 +298,6 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 		if stamped.Ordinal != 1 {
 			t.Fatalf("bootstrap append stamped ordinal %d", stamped.Ordinal)
 		}
-		// The binding was consumed by its own append: the store moved to
-		// generation 1, so the same fence cannot append a second mutation
-		// computed from the pre-append bytes.
 		err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 			_, err := tx.AppendEnrollmentGeneration(ctx, enrollmentEntry(1), inWindow)
 			return err
@@ -328,8 +305,6 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 		if !errors.Is(err, ErrEnrollmentLeaseBindingStale) {
 			t.Fatalf("append under a consumed binding = %v, want %v", err, ErrEnrollmentLeaseBindingStale)
 		}
-		// Release and re-acquire against the state the next mutation starts
-		// from; the takeover bumps the fence to 2.
 		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 			return tx.ReleaseAuthStoreMutationLease(
 				ctx, "auth-1", "inv-refresh", 1, inWindow.Add(time.Minute))
@@ -476,8 +451,6 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 	t.Run("binding not naming the current generation refuses", func(t *testing.T) {
 		s := openEnrollmentStore(t)
 		recordEnrollmentFixtures(t, s)
-		// Fabricated coordinates: the fence claims to start from generation 3
-		// of a store whose history holds no generation at all.
 		acquire(t, s, &domain.LeaseGenerationBinding{
 			EnrollmentID: "enroll-1", Generation: 3,
 			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
@@ -511,8 +484,6 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("release lease: %v", err)
 		}
-		// The right ordinal with the wrong bytes: the manifest names a store
-		// state generation 1 did not record.
 		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 			_, err := tx.AcquireAuthStoreMutationLeaseBound(
 				ctx, "auth-1", "inv-refresh", &domain.LeaseGenerationBinding{
@@ -553,9 +524,6 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 	})
 }
 
-// recordCLIHeldFixtures records a Google identity and an Antigravity
-// enrollment whose sign-in the CLI holds, under the ids the Codex fixtures
-// use, so the lease helpers apply unchanged.
 func recordCLIHeldFixtures(t *testing.T, s *Store) {
 	t.Helper()
 	ctx := context.Background()
@@ -578,10 +546,6 @@ func recordCLIHeldFixtures(t *testing.T, s *Store) {
 	}
 }
 
-// TestRecordClientEnrollmentOneAntigravityAccount pins the one-account
-// gate: a second Antigravity enrollment refuses under any identity and
-// label, a replay of the first converges, and the gate leaves other clients'
-// enrollments alone.
 func TestRecordClientEnrollmentOneAntigravityAccount(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -649,11 +613,6 @@ func TestRecordClientEnrollmentOneAntigravityAccount(t *testing.T) {
 	}
 }
 
-// TestAppendEnrollmentGenerationDigestByMethod pins the store's digest rule:
-// a CLI-held enrollment appends and reads back generations that record no
-// store manifest digest, and a lease binding whose digest presence
-// disagrees with the enrollment's method refuses the append in both
-// directions, the bootstrap append included.
 func TestAppendEnrollmentGenerationDigestByMethod(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -754,8 +713,6 @@ func TestAppendEnrollmentGenerationDigestByMethod(t *testing.T) {
 	})
 }
 
-// TestBoundLeaseSurvivesRenewal pins that a renewal extends the window
-// without dropping or rewriting the fence's generation binding.
 func TestBoundLeaseSurvivesRenewal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

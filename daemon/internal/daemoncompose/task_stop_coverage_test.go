@@ -41,7 +41,6 @@ func TestUnprovableTaskStopFollowsTheCoverageRecord(t *testing.T) {
 	if reason, err := UnprovableTaskStop(ctx, st, coverage, "task-after-record"); err != nil || !strings.HasPrefix(reason, "runtime coverage: ") {
 		t.Fatalf("epoch that differs from the record's: %q, %v", reason, err)
 	}
-	// A reason ends retries for good, so a failed read must never produce one.
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}

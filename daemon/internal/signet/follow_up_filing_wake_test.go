@@ -9,7 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// wakeCounter is a FollowUpFiler that counts its wakes.
 type wakeCounter struct{ wakes int }
 
 func (w *wakeCounter) Wake() { w.wakes++ }
@@ -24,15 +23,11 @@ func filingDecision(f filingFixture, id string, action domain.Action) signet.Cli
 	}
 }
 
-// TestApprovingAFilingWakesTheFiler pins the approve wake: one wake when a
-// new approve of a follow-up filing commits, and none for its replay.
 func TestApprovingAFilingWakesTheFiler(t *testing.T) {
 	t.Parallel()
 	f := newFilingFixture(t)
 	ctx := context.Background()
 	filer := &wakeCounter{}
-	// The hook is read at each approval, so a filer bound after the service
-	// is built is still the one woken.
 	var bound signet.FollowUpFiler
 	service := signet.NewService(f.store, signet.WithBlobStore(f.blobs),
 		signet.WithClock(func() time.Time { return *f.now }),
@@ -54,9 +49,6 @@ func TestApprovingAFilingWakesTheFiler(t *testing.T) {
 	}
 }
 
-// TestOnlyACommittedFilingApproveWakesTheFiler proves the wake is tied to the
-// filing approval itself: a decline, a refused approve, and a closure approve
-// wake nothing.
 func TestOnlyACommittedFilingApproveWakesTheFiler(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -104,9 +96,6 @@ func TestOnlyACommittedFilingApproveWakesTheFiler(t *testing.T) {
 	})
 }
 
-// TestApprovingAFilingWithoutAFilerIsRecorded proves the wake is optional: no
-// option, a nil func, and a func that returns no filer all leave the approval
-// recorded.
 func TestApprovingAFilingWithoutAFilerIsRecorded(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

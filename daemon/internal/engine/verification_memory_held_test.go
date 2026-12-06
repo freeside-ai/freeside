@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// heldFixture is a releaseFixture whose task has ended with its verification
-// reservation held: no pending task names its run. containersProved is what
-// the fake container-only proof reports.
 type heldFixture struct {
 	*releaseFixture
 	containersProved error
@@ -25,7 +22,6 @@ type heldFixture struct {
 func newHeldFixture(t *testing.T) *heldFixture {
 	t.Helper()
 	hf := &heldFixture{releaseFixture: newReleaseFixture(t, true)}
-	// A pass that reads a pending task takes its lock under workDir.
 	hf.w.workDir = t.TempDir()
 	hf.w.proveVerificationContainersAbsent = func(ctx context.Context, got domain.Run, invocation domain.InvocationID) error {
 		if got.ID != hf.run.ID || invocation != hf.task.verificationInvocationID() || ctx.Err() != nil {
@@ -37,8 +33,6 @@ func newHeldFixture(t *testing.T) *heldFixture {
 	return hf
 }
 
-// pass runs one lane pass; the task has ended, so the pass reads no pending
-// task and the end-of-task proof runs after its loop.
 func (hf *heldFixture) pass(t *testing.T) {
 	t.Helper()
 	if _, err := hf.w.reconcile(t.Context(), true); err != nil {
@@ -59,7 +53,6 @@ func (hf *heldFixture) release(t *testing.T, commandGone bool) VerificationMemor
 	return report
 }
 
-// alerts returns every verification_memory_held item, in any status.
 func (hf *heldFixture) alerts(t *testing.T) []domain.AttentionItem {
 	t.Helper()
 	var found []domain.AttentionItem
@@ -77,8 +70,6 @@ func (hf *heldFixture) alerts(t *testing.T) []domain.AttentionItem {
 	return found
 }
 
-// wantOneAlert wants exactly one alert, in status, whose reason names every
-// part of want.
 func (hf *heldFixture) wantOneAlert(t *testing.T, status domain.ItemStatus, want ...string) {
 	t.Helper()
 	alerts := hf.alerts(t)
@@ -102,11 +93,6 @@ func (hf *heldFixture) wantOneAlert(t *testing.T, status domain.ItemStatus, want
 var unjoinedProof = errors.Join(ward.ErrVerificationAbsenceUnproven,
 	fmt.Errorf("verification inv-verification %w", ward.ErrVerificationCommandUnjoined))
 
-// TestHeldVerificationAfterACrashInterruptedCall: an unjoined command keeps
-// the reservation through the end-of-task proof, which files one alert naming
-// the unjoined command. The release without -command-gone keeps it held; with
-// it, and no owned container left, the release frees it and concludes the
-// alert.
 func TestHeldVerificationAfterACrashInterruptedCall(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
@@ -130,10 +116,6 @@ func TestHeldVerificationAfterACrashInterruptedCall(t *testing.T) {
 	hf.wantOneAlert(t, domain.StatusResolved)
 }
 
-// TestHeldVerificationAfterAPersistentCleanupFailure: a container the runtime
-// will not delete keeps the reservation, and the alert names the container.
-// Once the runtime allows the delete, the release without -command-gone frees
-// it and concludes the alert.
 func TestHeldVerificationAfterAPersistentCleanupFailure(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
@@ -152,8 +134,6 @@ func TestHeldVerificationAfterAPersistentCleanupFailure(t *testing.T) {
 	hf.wantOneAlert(t, domain.StatusResolved)
 }
 
-// TestEndOfTaskProofReleasesAProvedReservation: a reservation held at task end
-// whose proof now passes is released by the next pass, with no alert.
 func TestEndOfTaskProofReleasesAProvedReservation(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
@@ -166,9 +146,6 @@ func TestEndOfTaskProofReleasesAProvedReservation(t *testing.T) {
 	}
 }
 
-// TestEndOfTaskProofRunsOncePerProcess: later passes do not re-prove an
-// invocation already re-proved. A new workflow, as after a restart, re-proves
-// once and files no second alert.
 func TestEndOfTaskProofRunsOncePerProcess(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
@@ -192,9 +169,6 @@ func TestEndOfTaskProofRunsOncePerProcess(t *testing.T) {
 	hf.wantOneAlert(t, domain.StatusOpen)
 }
 
-// TestEndOfTaskProofConcludesAnAlertWhateverReleased: an alert whose
-// reservation something else released, here a confirmed task stop, is
-// concluded by the next pass, including one an earlier process filed.
 func TestEndOfTaskProofConcludesAnAlertWhateverReleased(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
@@ -205,15 +179,11 @@ func TestEndOfTaskProofConcludesAnAlertWhateverReleased(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	hf.w.verificationHeldAlerts = nil // a restart: the alert was filed by an earlier process
+	hf.w.verificationHeldAlerts = nil
 	hf.pass(t)
 	hf.wantOneAlert(t, domain.StatusResolved)
 }
 
-// TestEndOfTaskProofLeavesPendingTasks: the lane does not re-prove a
-// reservation whose run still has a pending task, nor any when a pending task
-// could not be read, though it still concludes an alert whose reservation was
-// released; and the release refuses a task with a pending task.
 func TestEndOfTaskProofLeavesPendingTasks(t *testing.T) {
 	t.Parallel()
 	t.Run("pending-run", func(t *testing.T) {
@@ -230,8 +200,6 @@ func TestEndOfTaskProofLeavesPendingTasks(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// The pass's own handling of the task may fail in this fixture; only
-		// the end-of-task proof's choice is under test.
 		_, _ = hf.w.reconcile(t.Context(), true)
 		if len(hf.asked) != 0 || !hf.held(t) || len(hf.alerts(t)) != 0 {
 			t.Fatalf("a pending run's reservation was re-proved %d times, held = %v, alerts %v",
@@ -279,9 +247,6 @@ func TestEndOfTaskProofLeavesPendingTasks(t *testing.T) {
 	})
 }
 
-// TestWaitingReevaluationHoldsOnlyItsOwnRun: a reevaluation waiting on its
-// unfinished predecessor has a known run, so neither the end-of-task proof nor
-// the operator release of another run waits for it. Its own run still does.
 func TestWaitingReevaluationHoldsOnlyItsOwnRun(t *testing.T) {
 	t.Parallel()
 	const waitingRun domain.RunID = "run-waiting-reevaluation"
@@ -327,8 +292,6 @@ func TestWaitingReevaluationHoldsOnlyItsOwnRun(t *testing.T) {
 	t.Run("end-of-task-proof", func(t *testing.T) {
 		t.Parallel()
 		hf, _ := seed(t)
-		// The pass's own handling of the predecessor may fail in this fixture;
-		// only the end-of-task proof's choice is under test.
 		_, _ = hf.w.reconcile(t.Context(), true)
 		wantOpen(t, hf)
 	})
@@ -346,8 +309,6 @@ func TestWaitingReevaluationHoldsOnlyItsOwnRun(t *testing.T) {
 	})
 }
 
-// TestReleaseWithCommandGoneStillNeedsContainerAbsence: the operator's word
-// that the command is gone never stands in for container absence.
 func TestReleaseWithCommandGoneStillNeedsContainerAbsence(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
@@ -362,8 +323,6 @@ func TestReleaseWithCommandGoneStillNeedsContainerAbsence(t *testing.T) {
 	}
 }
 
-// holdRun holds runID in the lane, as a task goroutine of that run does,
-// until the returned release, which waits for the hold to end.
 func (hf *heldFixture) holdRun(t *testing.T, runID domain.RunID) (release func()) {
 	t.Helper()
 	block := make(chan struct{})
@@ -377,9 +336,6 @@ func (hf *heldFixture) holdRun(t *testing.T, runID domain.RunID) (release func()
 	}
 }
 
-// TestReleaseRefusesOnlyWhileItsRunIsBusy: while the lane runs work of the
-// task's run, the release refuses at once instead of waiting. Work of
-// another run no longer refuses it (#3214).
 func TestReleaseRefusesOnlyWhileItsRunIsBusy(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
@@ -395,9 +351,6 @@ func TestReleaseRefusesOnlyWhileItsRunIsBusy(t *testing.T) {
 	}
 }
 
-// TestEndOfTaskProofWaitsForItsRun: a pass skips the end-of-task proof of a
-// run whose work from an earlier pass still runs, marking nothing proved, and
-// a pass after that work returns runs it.
 func TestEndOfTaskProofWaitsForItsRun(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
@@ -431,9 +384,6 @@ func TestVerificationMemoryHeldInvocation(t *testing.T) {
 	}
 }
 
-// TestEndOfTaskProofSkipsAReservationReleasedSinceTheRead: a pass reads an
-// open reservation, and an operator release frees it before the pass's proof
-// goroutine holds the run. The proof finds it released and proves nothing.
 func TestEndOfTaskProofSkipsAReservationReleasedSinceTheRead(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)

@@ -22,10 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// leftContainerRuntime is a container runtime holding no builder and four
-// containers: probe-left runs under reservation probe-kept; probe-done,
-// stopped, carries probe-gone's label; and the registries for ports 5104 and
-// 5105 are stopped and running.
 const leftContainerRuntime = `#!/bin/sh
 case "$1 $2" in
 "list --all") printf '%s' '[{"id":"probe-left","configuration":{"id":"probe-left"}},{"id":"probe-done","configuration":{"id":"probe-done"}},{"id":"registry-stopped","configuration":{"id":"registry-stopped"}},{"id":"registry-running","configuration":{"id":"registry-running"}}]' ;;
@@ -38,19 +34,12 @@ case "$1 $2" in
 esac
 `
 
-// TestRecoverDaemonReservationsReleasesOnlyWhatItProves: a start clears the
-// waits an earlier process left and releases each reservation whose
-// containers it proves gone: a build whose builder is stopped and whose label
-// marks no container, a registry the listing does not find or finds stopped,
-// and a probe whose only container is stopped, which holds no memory. A proof
-// pass whose container still runs, and a running registry, keep theirs.
 func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 	t.Parallel()
 	runtime := filepath.Join(t.TempDir(), "container")
 	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
-	// The earlier process reserved; this start holds none of its work.
 	earlier := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	for id, kind := range map[domain.InvocationID]domain.LaunchReservationKind{
@@ -100,12 +89,6 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 	}
 }
 
-// TestRecoverDaemonReservationsKeepsABuildItCannotProve: a start whose left
-// build's recovery fails, as one projectimage's bound ends does, still
-// starts. It keeps the build's reservation with one open daemon_memory_held
-// item carrying the proof, and still releases another kind's proved
-// reservation. A later recovery that proves the build gone releases it and
-// concludes the item.
 func TestRecoverDaemonReservationsKeepsABuildItCannotProve(t *testing.T) {
 	t.Parallel()
 	runtime := filepath.Join(t.TempDir(), "container")
@@ -168,7 +151,6 @@ func leftReservationIDs(t *testing.T, memory *engine.DaemonMemory) []domain.Invo
 	return ids
 }
 
-// heldItems lists the daemon_memory_held items filed for reservation id.
 func heldItems(t *testing.T, st *store.Store, id domain.InvocationID) []domain.AttentionItem {
 	t.Helper()
 	var held []domain.AttentionItem
@@ -186,9 +168,6 @@ func heldItems(t *testing.T, st *store.Store, id domain.InvocationID) []domain.A
 	return held
 }
 
-// labelRuntime is a container runtime holding one running container whose
-// reservation label is the contents of the file label beside it, or no
-// container while that file is absent.
 const labelRuntime = `#!/bin/sh
 label="$(dirname "$0")/label"
 case "$1 $2" in
@@ -216,10 +195,6 @@ func passWork(id domain.InvocationID) engine.DaemonWork {
 	return engine.DaemonWork{Kind: domain.ReservationProofPass, ID: id, Size: proofPassSize, VMs: proofPassVMs}
 }
 
-// TestDaemonWorkRunnerWaitsBeforeThePassRuns: a waiting proof pass runs
-// nothing until its memory is granted, so the proof it would replace stands
-// while it waits; once granted it runs under its reservation, counted as a
-// running proof pass, and releases once no container with its label runs.
 func TestDaemonWorkRunnerWaitsBeforeThePassRuns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -261,8 +236,6 @@ func TestDaemonWorkRunnerWaitsBeforeThePassRuns(t *testing.T) {
 	})
 }
 
-// TestDaemonWorkRunnerRefusedAtOnceRunsNothing: a start-time pass refused
-// for memory returns the refusal and runs nothing.
 func TestDaemonWorkRunnerRefusedAtOnceRunsNothing(t *testing.T) {
 	t.Parallel()
 	runner, _ := newWorkRunner(t, proofPassSize.MemoryMiB*proofPassVMs)
@@ -277,9 +250,6 @@ func TestDaemonWorkRunnerRefusedAtOnceRunsNothing(t *testing.T) {
 	}
 }
 
-// TestDaemonWorkRunnerKeepsAReservationWhoseContainerRuns: a pass that left
-// a container running under its label keeps its reservation, and a later
-// sweep releases it once that container is gone.
 func TestDaemonWorkRunnerKeepsAReservationWhoseContainerRuns(t *testing.T) {
 	t.Parallel()
 	runner, label := newWorkRunner(t, 16384)
@@ -307,11 +277,6 @@ func TestDaemonWorkRunnerKeepsAReservationWhoseContainerRuns(t *testing.T) {
 	}
 }
 
-// TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext: work whose
-// caller context is canceled before it returns still runs its absence proof
-// uncanceled to completion, so a container left running keeps the reservation
-// and files one open daemon_memory_held item rather than treating the
-// conclusive proof failure as cut short.
 func TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext(t *testing.T) {
 	t.Parallel()
 	runtime := filepath.Join(t.TempDir(), "container")
@@ -368,11 +333,6 @@ func TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext(t *testing.T) 
 	}
 }
 
-// TestScheduledConformanceSkipsAPassTheBudgetRefusesForGood: a scheduled
-// proof pass whose memory the budget can never grant, after a lowered budget
-// or on a runtime with no recorded overhead, runs nothing and fails no
-// doctor pass, which would stop the daemon; any other failure that leaves
-// no proof standing still fails it.
 func TestScheduledConformanceSkipsAPassTheBudgetRefusesForGood(t *testing.T) {
 	t.Parallel()
 	suiteFailed := errors.New("suite failed")
@@ -392,7 +352,6 @@ func TestScheduledConformanceSkipsAPassTheBudgetRefusesForGood(t *testing.T) {
 				Ledger: ledger,
 				Prove: func(context.Context, domain.ImageRef) error {
 					if tc.want != nil {
-						// A pass that ran withdrew the image's proof first.
 						ledger.publish(image, false)
 					}
 					return fmt.Errorf("reserve memory for the proof pass: %w", tc.cause)
@@ -406,13 +365,6 @@ func TestScheduledConformanceSkipsAPassTheBudgetRefusesForGood(t *testing.T) {
 	}
 }
 
-// TestReleaseDaemonMemoryProvesAndReportsEachKind: the operator release frees
-// a left probe with no running container (concluding its alert), holds a probe
-// with a running container naming it, reaches registries this process reserved
-// through registryMemory.Reserve (holding a running one without raising an
-// alert, releasing a stopped one, and reporting busy while a build holds the
-// gate without releasing it), and refuses live probe, proof pass, and build
-// reservations of this process plus unknown ids before any proof runs.
 func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 	t.Parallel()
 	runtime := filepath.Join(t.TempDir(), "container")
@@ -432,12 +384,9 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Seed an open daemon_memory_held item for probe-gone to verify release concludes it.
 	if err := memory.Recovered("probe-gone").Release(t.Context(), errors.New("earlier proof failed")); err != nil {
 		t.Fatal(err)
 	}
-	// Reserve both a running and a stopped registry on this process's own
-	// DaemonMemory as builds do, leaving both ids in memory's held set.
 	regMem := registryMemory{memory: memory}
 	runningRegID := projectimage.RegistryReservationID(5105)
 	stoppedRegID := projectimage.RegistryReservationID(5104)
@@ -447,8 +396,6 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 	if err := regMem.Reserve(t.Context(), 5104); err != nil {
 		t.Fatal(err)
 	}
-	// ListLeft itself must still exclude held registries, since sweeps and
-	// RecoverLeftBuild rely on it.
 	leftBefore, err := memory.ListLeft(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -485,16 +432,12 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 		},
 	}
 
-	// Refuses live probe, proof pass, and build reservations of this process,
-	// plus an unknown id, before any proof runs.
 	for _, bad := range []domain.InvocationID{"probe-live", "proof-pass-live", "image-build-live", "unknown-id"} {
 		if _, err := releaseDaemonMemory(t.Context(), memory, rebuild, runtime, bad); err == nil {
 			t.Fatalf("releaseDaemonMemory(%q) succeeded, want refusal", bad)
 		}
 	}
 
-	// While a build holds the gate, a registry row reports the builder busy
-	// and stays open (even for a stopped registry whose proof would pass).
 	var busyReport DaemonMemoryRelease
 	if err := rebuild.WithExclusiveBuildGate(func() error {
 		var err error
@@ -542,8 +485,6 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 		t.Fatalf("running registry row = %+v, want held because running", reg)
 	}
 
-	// Explicit -reservation on the running registry reserved by this process
-	// also reports it held because running, rather than refusing it.
 	explicitRunning, err := releaseDaemonMemory(t.Context(), memory, rebuild, runtime, runningRegID)
 	if err != nil {
 		t.Fatal(err)
@@ -553,7 +494,6 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 		t.Fatalf("explicit running registry = %+v, want held because running", explicitRunning.Reservations)
 	}
 
-	// Stopped registry is no longer open; running registry remains open.
 	releasableAfter, err := memory.ListReleasable(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -569,8 +509,6 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 		t.Fatalf("running registry %q was released while running", runningRegID)
 	}
 
-	// Verify alerts: probe-gone's alert is resolved, probe-kept has an open
-	// alert, and neither registry raised an alert.
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		items, err := tx.ListAttentionItems(t.Context())
 		if err != nil {

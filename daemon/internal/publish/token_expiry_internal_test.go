@@ -9,10 +9,6 @@ import (
 
 var expiryNow = time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 
-// TestCheckInstallationTokenExpiry pins the bound itself, independently
-// of any mint path: the arithmetic is stated in terms of the declared
-// lifetime and skew rather than a copied literal, so widening either
-// constant cannot silently pass an unchanged test.
 func TestCheckInstallationTokenExpiry(t *testing.T) {
 	t.Parallel()
 	bound := expiryNow.Add(installationTokenLifetime + installationTokenSkew)
@@ -66,8 +62,6 @@ func TestCheckInstallationTokenExpiry(t *testing.T) {
 			if !got.IsZero() {
 				t.Errorf("rejected expiry returned %v, want the zero time", got)
 			}
-			// A blank value has no distinguishing text to leak, and
-			// strings.Contains matches the empty string everywhere.
 			if strings.TrimSpace(tc.raw) != "" && strings.Contains(err.Error(), tc.raw) {
 				t.Errorf("error carries the rejected value %q: %v", tc.raw, err)
 			}

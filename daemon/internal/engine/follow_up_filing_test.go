@@ -20,10 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// newFollowUpFilingFixture is the adjudication fixture with one located
-// finding the fake adjudicator sends down route, under the given extra policy.
-// The filing and comment gates are on unless policy sets them, so a card is
-// the default path the tests see, as it was before a gate could be off.
 func newFollowUpFilingFixture(
 	t *testing.T, severity domain.FindingSeverity, route domain.AdjudicationRoute, policy map[string]string,
 ) *findingAdjudicationFixture {
@@ -40,15 +36,10 @@ func newFollowUpFilingFixture(
 	f.workflow.findingAdjudicator = newDeterministicFindingAdjudicator(
 		modelRouteEntry(t, f.finding.ID, route, domain.ConfidenceHigh))
 	f.workflow.artifacts = f.blobs
-	// The filing target has no open issues, so every search answers "new"
-	// without a site call.
 	stubOpenIssues(t, f, http.StatusOK)
 	return f
 }
 
-// seedFollowUpFilingSubject records the two rows a filing's authority
-// resolves through: the run's work-unit declaration and, when asked, its
-// project.
 func seedFollowUpFilingSubject(t *testing.T, f *findingAdjudicationFixture, withProject bool) {
 	t.Helper()
 	if err := f.store.Write(f.ctx, func(tx *store.WriteTx) error {
@@ -115,8 +106,6 @@ func reconcileFollowUpFiling(t *testing.T, f *findingAdjudicationFixture, want p
 	}
 }
 
-// replayFollowUpFiling re-enters the route execution for the round's
-// artifact, as a reconcile does for a round that is not yet complete.
 func replayFollowUpFiling(t *testing.T, f *findingAdjudicationFixture, artifact domain.FindingAdjudication) {
 	t.Helper()
 	if _, err := f.workflow.executeFindingAdjudication(
@@ -151,9 +140,6 @@ func assertOneFilingCard(
 	return card
 }
 
-// A deferred disposition yields one filing proposal and one open card, in the
-// transaction that writes the row. A process lost after that commit, a replay
-// of the write, and a decision on the card add no second proposal or card.
 func TestDeferredDispositionProposesOneFollowUpFiling(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, map[string]string{
@@ -194,7 +180,6 @@ func TestDeferredDispositionProposesOneFollowUpFiling(t *testing.T) {
 		t.Fatalf("facts = %#v, %v, want the follow_up_filing arm", facts, err)
 	}
 
-	// A later pass, hours on, finds the instance and recomposes nothing.
 	later := f.workflow.now().Add(time.Hour)
 	f.workflow.now = func() time.Time { return later }
 	replayFollowUpFiling(t, f, state.artifact)
@@ -220,9 +205,6 @@ func TestDeferredDispositionProposesOneFollowUpFiling(t *testing.T) {
 	}
 }
 
-// A separate-work verdict yields its proposal once the operator accepts the
-// route: none while the adjudication item is open, none after a stop, and
-// exactly one across the passes that follow an acceptance.
 func TestAcceptedSeparateWorkVerdictProposesOneFollowUpFiling(t *testing.T) {
 	t.Parallel()
 	for _, action := range []domain.Action{domain.ActionAcceptRecommendedRoute, domain.ActionStop} {
@@ -254,9 +236,6 @@ func TestAcceptedSeparateWorkVerdictProposesOneFollowUpFiling(t *testing.T) {
 	}
 }
 
-// A parked run re-enters route execution on every reconcile. Once its
-// separate-work filing is proposed, or refused and noticed, a pass commits no
-// write, so the revision clients sync against stays where it was.
 func TestSeparateWorkFilingReplayWritesNothing(t *testing.T) {
 	t.Parallel()
 	for _, declared := range []bool{true, false} {
@@ -290,8 +269,6 @@ func TestSeparateWorkFilingReplayWritesNothing(t *testing.T) {
 	}
 }
 
-// A run that can carry no filing still records its disposition. It raises one
-// notice naming the run and the reason class, and a replay raises no second.
 func TestFollowUpFilingRefusalRaisesOneNotice(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -331,8 +308,6 @@ func TestFollowUpFilingRefusalRaisesOneNotice(t *testing.T) {
 	}
 }
 
-// Only a route that concludes "separate work" proposes: a declined finding
-// and a P1 defer held on the dispute path yield nothing.
 func TestFollowUpFilingProposesNothingForOtherConclusions(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -357,8 +332,6 @@ func TestFollowUpFilingProposesNothingForOtherConclusions(t *testing.T) {
 	}
 }
 
-// A diminishing-returns finish defers the round's findings without an
-// adjudicated defer taking effect, so it proposes no filing.
 func TestDiminishingFinishProposesNoFollowUpFiling(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
@@ -401,15 +374,11 @@ func TestDiminishingFinishProposesNoFollowUpFiling(t *testing.T) {
 	}
 }
 
-// A replay that reaches a deferred row after a later round fixed the finding
-// skips it: the source no longer backs a filing, and nothing is raised.
 func TestFollowUpFilingSkipsAStaleSource(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
-	// The first pass runs before the run is declared, so it proposes nothing.
 	reconcileFollowUpFiling(t, f, productionReviewPassed)
 	seedFollowUpFilingSubject(t, f, true)
-	// The round that verifies a fix reviews a new head.
 	later := func(round int, outcome domain.ReviewOutcome, ids ...domain.FindingID) domain.ReviewRecord {
 		t.Helper()
 		record := f.record
@@ -455,9 +424,6 @@ func TestFollowUpFilingSkipsAStaleSource(t *testing.T) {
 	}
 }
 
-// An instance an earlier daemon allocated under the same admission key is
-// left as it is, even though this daemon would compose its text differently:
-// the replay skips the entry instead of meeting an immutable conflict.
 func TestFollowUpFilingReplayKeepsAnInstanceComposedDifferently(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteParkSeparateWork, nil)
@@ -507,8 +473,6 @@ func TestFollowUpFilingReplayKeepsAnInstanceComposedDifferently(t *testing.T) {
 	}
 }
 
-// Each source kind selects the entries its own route concluded, by position
-// in the artifact, and none the operator moved to another route.
 func TestFollowUpFilingEntriesFollowTheEffectiveRoute(t *testing.T) {
 	t.Parallel()
 	var artifact domain.FindingAdjudication
@@ -534,9 +498,6 @@ func TestFollowUpFilingEntriesFollowTheEffectiveRoute(t *testing.T) {
 	}
 }
 
-// Clean finding text is used as written. A field the issue-text screen
-// refuses takes its fixed text and leaves the other field alone, and an
-// over-long field is cut on a rune boundary.
 func TestFollowUpFilingTextScreensEachField(t *testing.T) {
 	t.Parallel()
 	location := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 4, EndLine: 9}
@@ -591,9 +552,6 @@ func TestFollowUpFilingTextScreensEachField(t *testing.T) {
 	}
 }
 
-// seedIssueWorkflowTrust records the fixture repository's trust profile. allow
-// sets whether it accepts the repository's issues workflows; repoID lets a
-// test pin a mismatched repository ID.
 func seedIssueWorkflowTrust(t *testing.T, f *findingAdjudicationFixture, allow bool, repoID int64) {
 	t.Helper()
 	input := domain.AutomationTrustProfileInput{
@@ -625,9 +583,6 @@ func seedIssueWorkflowTrust(t *testing.T, f *findingAdjudicationFixture, allow b
 	}
 }
 
-// With gates.follow_up_filing off and no profile accepting the repository's
-// issues workflows, a filing still takes its card and the run gets one notice
-// naming that. A replayed pass writes nothing more.
 func TestFollowUpFilingWithTheGateOffKeepsItsCardAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -683,10 +638,6 @@ func TestFollowUpFilingWithTheGateOffKeepsItsCardAndSaysWhy(t *testing.T) {
 	}
 }
 
-// With gates.follow_up_filing off and a trust profile accepting the
-// repository's issues workflows, the engine allocates the filing with no card
-// and no notice so the filer can recheck and approve it. With the gate on, the
-// same trust profile still opens the card.
 func TestFollowUpFilingWithAcceptedIssuesWorkflowsFollowsGate(t *testing.T) {
 	t.Parallel()
 	t.Run("gate off allocates without card or notice", func(t *testing.T) {
@@ -717,8 +668,6 @@ func TestFollowUpFilingWithAcceptedIssuesWorkflowsFollowsGate(t *testing.T) {
 			t.Fatalf("instances, cards, notices = %d, %d, %d, want 1, 0, 0",
 				len(state.instances), len(state.cards), len(state.notices))
 		}
-		// Policy approval is the filer's job after rechecking the default branch,
-		// so the engine leaves the instance pending and unapproved.
 		if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
 			_, err := tx.ApprovedFollowUpFiling(f.ctx, state.instances[0].ID)
 			if !errors.Is(err, domain.ErrFollowUpFilingNotApproved) {

@@ -31,16 +31,8 @@ import (
 
 const killTestCommandID = "discuss-kill-recovery"
 
-// killTestDaemonEnv tells a re-executed test binary to run as the daemon.
 const killTestDaemonEnv = "FREESIDE_KILL_TEST_DAEMON"
 
-// processWaitBound is the single wall-clock ceiling for every wait on the
-// spawned kill-test daemon: readiness, the item/result/marker polls, and the
-// HTTP client timeout. It bounds a hang, not a healthy start. A healthy start
-// prints readiness in well under a second and the whole test passes in about
-// 3s; the bound fires only when the real subprocess stops making progress.
-// Sized for a loaded host and a race-instrumented binary: 12x the 5s deadline
-// that tripped under a concurrent build, and twice the old 30s race value.
 const processWaitBound = 60 * time.Second
 
 var killTestInvocationID = domain.InvocationID("inv-" + killTestCommandID)
@@ -54,19 +46,6 @@ type processFixture struct {
 	waitErr error
 }
 
-// TestDaemonRecoversAcrossSIGKILL is #41's real-process recovery matrix. The
-// in-process engine tests prove the same durable states; this fixture proves
-// those states survive abrupt OS process death with the real freesided main,
-// one SQLite store, and one file-backed permanent fake. The daemon is this
-// test binary re-executed with killTestDaemonEnv set, which runs main() with
-// the checkpoint hook installed; building the command took most of the test's
-// time (#2666).
-//
-// It is also the proof that the freesided command starts the notification
-// sender (#1924): every other sender test composes the daemon in process and
-// sets the interval itself. The discuss is submitted once the feedback item's
-// notification has reached the provider, so the recovery matrix runs with a
-// delivery recorded on the item the engine binds its intent to.
 func TestDaemonRecoversAcrossSIGKILL(t *testing.T) {
 	if os.Getenv(killTestDaemonEnv) == "1" {
 		runKillTestDaemon()
@@ -122,8 +101,6 @@ func waitForDurableStop(t *testing.T, root string) {
 	t.Helper()
 	deadline := time.Now().Add(processWaitBound)
 	for time.Now().Before(deadline) {
-		// Read-only: a writable open would contend for the write lock the
-		// recovering daemon holds on every transaction (#1333).
 		st, err := store.OpenReadOnly(context.Background(), filepath.Join(root, "freeside.db"), store.Options{})
 		if err == nil {
 			var found bool
@@ -200,13 +177,6 @@ func seedKillRecoveryReadiness(t *testing.T, path string) {
 	}
 }
 
-// seedKillRecoveryReadinessRecords writes the readiness rows while holding the
-// daemon lock. A live daemon takes SQLite's write lock on every transaction, so
-// a concurrent writable open here starves on busy_timeout (#1333); the daemon
-// lock turns that intermittent SQLITE_BUSY into an immediate
-// daemonlock.ErrAlreadyRunning. Callers seed before starting the daemon, and
-// the open goes through the daemon's own path so a new store gets the ntfy
-// topic key the daemon requires of an existing one.
 func seedKillRecoveryReadinessRecords(
 	path string,
 	resolution domain.RequirementResolution,
@@ -252,9 +222,6 @@ func assertKillRecoveryReadiness(t *testing.T, path string) {
 	}
 }
 
-// runKillTestDaemon runs freesided's main with the daemon flags that follow
-// "--" on the test binary's command line. A SIGINT stop returns from main, so
-// the test passes and the process exits 0, as processFixture.stop expects.
 func runKillTestDaemon() {
 	killTestCheckpoint = markKillTestCheckpoint
 	os.Args = append([]string{"freesided"}, flag.Args()...)
@@ -274,13 +241,10 @@ func startProcessFixture(
 		"-listen", "127.0.0.1:0",
 		"-ntfy-url", ntfyURL,
 		"-reconcile-interval", "5ms",
-		// Far shorter than the command's default, so a notification for each
-		// item this device is owed lands while the test decides on it.
 		"-attention-delivery-interval", "5ms",
 		"-seed-walking-skeleton",
 	}
 	p := &processFixture{
-		// The test re-executes its own binary with a fixed -test.run filter.
 		cmd:  osexec.Command(os.Args[0], args...), //nolint:gosec // G204: fixed arguments and test temp paths
 		done: make(chan struct{}),
 	}
@@ -394,9 +358,6 @@ func pairProcessDevice(t *testing.T, ready daemonshell.Readiness) *processClient
 	}
 }
 
-// turnNotificationsOn sets this device's switch through the route a
-// Devices pane calls: a newly paired device starts off (#2931), and the
-// sender owes it only items created after this call.
 func (c *processClient) turnNotificationsOn(t *testing.T) {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodPut,
@@ -435,12 +396,6 @@ func (c *processClient) waitForItem(t *testing.T, id domain.ItemID) signet.Atten
 	return signet.AttentionItemSnapshot{}
 }
 
-// submit decides on item and converges on a stale entity version. The
-// daemon's notification sender raises an item's entity_version between this
-// client's read and its submit, which is the designed stale-command path: the
-// 409 carries the current item and the client resubmits against it. Only
-// entity_version may have moved. item_version is what the operator decides
-// on, so a replacement that changed it fails the test.
 func (c *processClient) submit(
 	t *testing.T,
 	commandID string,
@@ -533,9 +488,6 @@ func (c *processClient) waitForAcceptedResult(t *testing.T) {
 	t.Fatalf("restarted freesided did not accept the committed result within %s", processWaitBound)
 }
 
-// getJSON issues one poll request bounded by deadline, the enclosing loop's
-// processWaitBound ceiling, so a request that starts late and then stalls
-// cannot extend the wait past that single bound with a fresh client timeout.
 func (c *processClient) getJSON(t *testing.T, deadline time.Time, path string, target any) int {
 	t.Helper()
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -558,8 +510,6 @@ func (c *processClient) getJSON(t *testing.T, deadline time.Time, path string, t
 	return response.StatusCode
 }
 
-// waitForNotification waits until the daemon has published a notification
-// whose tap link names the item.
 func waitForNotification(t *testing.T, sink *ntfySink, id domain.ItemID) {
 	t.Helper()
 	link := "freeside://attention/items/" + string(id) + "?"

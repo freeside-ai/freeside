@@ -164,8 +164,6 @@ func TestFindingDispositionSupersessionValidate(t *testing.T) {
 		[]domain.DispositionSupersessionAuthorityKind{"auto_route", "human_command"}) {
 		t.Fatalf("authority kinds = %v, want the plan §7 pair", domain.AllDispositionSupersessionAuthorityKinds)
 	}
-	// Every registered kind validates with exactly the command reference its
-	// kind requires.
 	for _, kind := range domain.AllDispositionSupersessionAuthorityKinds {
 		record := validDispositionSupersession()
 		record.Authority.Kind = kind

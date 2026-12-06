@@ -26,7 +26,6 @@ func writeSweepFixtureFile(t *testing.T, path string) {
 	}
 }
 
-// runSweepGit runs git in dir and returns its trimmed output.
 func runSweepGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: fixed test git arguments
@@ -57,8 +56,6 @@ func TestSweepImageScratchRemovesOnlyPrefixedDirectories(t *testing.T) {
 	writeSweepFixtureFile(t, filepath.Join(rebuildLeftover, "nested", "file.txt"))
 	writeSweepFixtureFile(t, filepath.Join(upkeepLeftover, "nested", "file.txt"))
 
-	// Unrelated entries, including agent-base scratch in the rebuild root,
-	// stay untouched.
 	keptPaths := []string{
 		filepath.Join(rebuildRoot, "freeside-agent-base-keep", "nested", "file.txt"),
 		filepath.Join(rebuildRoot, "unrelated-dir", "file.txt"),

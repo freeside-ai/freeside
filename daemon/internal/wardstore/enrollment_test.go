@@ -23,8 +23,6 @@ import (
 
 var enrollmentTestAt = time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 
-// fixedCodexRefresher answers every refresh with the same rotated tokens, so
-// two enrollments at one fixed clock write byte-identical stores.
 type fixedCodexRefresher struct{}
 
 func (fixedCodexRefresher) RefreshCodexAuth(context.Context, string) (ward.CodexAuthRefreshTokens, error) {
@@ -127,11 +125,6 @@ func (r codexEnrollmentRig) state(t *testing.T, result ward.CodexAuthEnrollmentR
 	return state
 }
 
-// TestCodexAuthAddMatchesEnrollCodex is the acceptance round trip: `auth add`
-// for codex_cli leaves exactly the state enroll-codex leaves (identity,
-// verified journal, rotated store bytes, recovery item) and adds only the
-// account and cost-owner facts, one enrollment, and generation one bound to
-// the verified store.
 func TestCodexAuthAddMatchesEnrollCodex(t *testing.T) {
 	ctx := context.Background()
 	legacy := newCodexEnrollmentRig(t, "acct-fixture-0001", nil)
@@ -160,13 +153,10 @@ func TestCodexAuthAddMatchesEnrollCodex(t *testing.T) {
 	}
 	gotIdentity := got.identity
 	gotIdentity.AccountBinding, gotIdentity.CostOwner = "", ""
-	// Each rig has its own temporary store root.
 	gotIdentity.Interim.AuthStoreVolume = want.identity.Interim.AuthStoreVolume
 	if gotIdentity != want.identity {
 		t.Fatalf("identity differs beyond account and cost owner:\n%+v\n%+v", want.identity, got.identity)
 	}
-	// The holder and marker are minted per run; everything else is the same
-	// verified operation.
 	wantJournal, gotJournal := want.journal, got.journal
 	gotJournal.Holder, gotJournal.MarkerItemID = wantJournal.Holder, wantJournal.MarkerItemID
 	if wantJournal.Terminal == nil || gotJournal.Terminal == nil ||
@@ -285,9 +275,6 @@ func TestClaudeEnrollmentBeginBindsIdentityEnrollmentAndLease(t *testing.T) {
 	}
 }
 
-// TestClaudeEnrollmentBeginRaisesTheRevision: clients see the identity, its
-// pool, and the enrollment through the bootstrap's usage_pools, so recording
-// an enrollment raises the revision a heartbeat compares (plan §5.14).
 func TestClaudeEnrollmentBeginRaisesTheRevision(t *testing.T) {
 	ctx := context.Background()
 	st, adapters := openEnrollmentStore(t)
@@ -310,9 +297,6 @@ func TestClaudeEnrollmentBeginRaisesTheRevision(t *testing.T) {
 	}
 }
 
-// TestClaudeEnrollmentBeginRetriesAFailedBootstrap proves a bootstrap that
-// never appended a generation leaves an enrollment a retry can reuse, rather
-// than one that strands the client.
 func TestClaudeEnrollmentBeginRetriesAFailedBootstrap(t *testing.T) {
 	ctx := context.Background()
 	_, adapters := openEnrollmentStore(t)
@@ -513,9 +497,6 @@ func TestClaudeEnrollmentBeginEnforcesIdentityBindings(t *testing.T) {
 	}
 }
 
-// TestClaudeEnrollmentBeginBindsAnUnboundInterimIdentity proves a flag-era
-// identity (no account, no cost owner) takes both on its first enrollment
-// and keeps every other stored fact.
 func TestClaudeEnrollmentBeginBindsAnUnboundInterimIdentity(t *testing.T) {
 	ctx := context.Background()
 	st, adapters := openEnrollmentStore(t)
@@ -544,10 +525,6 @@ func TestClaudeEnrollmentBeginBindsAnUnboundInterimIdentity(t *testing.T) {
 	}
 }
 
-// TestClaudeEnrollmentBeginEnablesAnIdentityWhenAsked covers the bootstrap's
-// EnableIdentity: a disabled flag-era identity is enabled in the write that
-// binds it, keeping every other stored fact, and a bootstrap the transaction
-// refuses leaves it disabled and unbound.
 func TestClaudeEnrollmentBeginEnablesAnIdentityWhenAsked(t *testing.T) {
 	ctx := context.Background()
 	stored, _ := claudeEnrollmentFixture("claude-main", "")
@@ -597,10 +574,6 @@ func TestClaudeEnrollmentBeginEnablesAnIdentityWhenAsked(t *testing.T) {
 	}
 }
 
-// TestClaudeEnrollmentBeginRefusesEnablingAnEnrolledIdentity covers the
-// store's gate on EnableIdentity: an identity whose enrollment holds a
-// generation, disabled since, is not enabled by a bootstrap under another
-// enrollment id. The bootstrap refuses and records nothing.
 func TestClaudeEnrollmentBeginRefusesEnablingAnEnrolledIdentity(t *testing.T) {
 	ctx := context.Background()
 	st, adapters := openEnrollmentStore(t)
@@ -698,10 +671,6 @@ func assertNoIdentity(t *testing.T, st *store.Store, id domain.AuthIdentityID) {
 	}
 }
 
-// TestBeginReSignIn runs the re-sign-in port on a real store: it binds the
-// lease to the current generation with no digest, the next append lands
-// under it, and it refuses a method whose store the daemon reads and an
-// identity whose store is being read.
 func TestBeginReSignIn(t *testing.T) {
 	ctx := context.Background()
 	t.Run("binds the current generation and appends the next", func(t *testing.T) {
@@ -751,8 +720,6 @@ func TestBeginReSignIn(t *testing.T) {
 	})
 }
 
-// enrollAntigravity records an Antigravity enrollment whose home lives on
-// volume. Its generation carries no digest: the daemon never reads the home.
 func (r *probeRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
 	r.t.Helper()
 	identity, bootstrap := antigravityEnrollmentFixture(id, volume)
@@ -778,10 +745,6 @@ func antigravityEnrollmentFixture(id domain.AuthIdentityID, volume string) (doma
 	}
 }
 
-// TestAntigravitySignInApproval runs the approval through the Antigravity
-// ports on a real store (#3946): the sign-in's generation and its approval
-// are recorded together or not at all, and a re-sign-in ends the earlier
-// approval when it takes the lease, so one that never appends leaves none.
 func TestAntigravitySignInApproval(t *testing.T) {
 	ctx := context.Background()
 	gate := func(r *probeRig, id domain.ClientEnrollmentID, kind domain.AntigravityCallKind) (int, error) {
@@ -837,7 +800,6 @@ func TestAntigravitySignInApproval(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BeginReSignIn: %v", err)
 		}
-		// Here a failed sign-in would stop, appending nothing.
 		if _, err := gate(r, id, domain.AntigravityCallReview); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
 			t.Fatalf("gate(review) once the re-sign-in began = %v, want ErrAntigravityCallNotApproved", err)
 		}

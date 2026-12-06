@@ -18,10 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestSendTestNoticePublishesToTheDevicesTopicAndRecordsNothing: the test
-// notice reaches the same topic a real notification would, links the app's
-// inbox, and leaves no trace in the store. In particular it records no
-// delivery row, so it moves no item's timing or version.
 func TestSendTestNoticePublishesToTheDevicesTopicAndRecordsNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -48,7 +44,6 @@ func TestSendTestNoticePublishesToTheDevicesTopicAndRecordsNothing(t *testing.T)
 		t.Errorf("store revision moved from %d to %d, want no write", revision, got)
 	}
 
-	// The topic is the one an item's notification goes to.
 	if _, err := f.service.SubmitDelivery(ctx, f.item.ID, f.device.ID); err != nil {
 		t.Fatalf("SubmitDelivery: %v", err)
 	}
@@ -57,8 +52,6 @@ func TestSendTestNoticePublishesToTheDevicesTopicAndRecordsNothing(t *testing.T)
 	}
 }
 
-// TestSendTestNoticeRefusals: an unknown or revoked device, and a service with
-// no channel, publish nothing.
 func TestSendTestNoticeRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -100,9 +93,6 @@ func TestSendTestNoticeRefusals(t *testing.T) {
 	})
 }
 
-// TestSendTestNoticeFailuresNeverNameTheTopic: what the command prints for a
-// failed test is this error, so it carries a status or a failure class and
-// never the topic, the publish URL, or the publisher token.
 func TestSendTestNoticeFailuresNeverNameTheTopic(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -148,10 +138,6 @@ func deviceAuthorizer(tokens map[string]domain.DeviceID) signet.RequestAuthorize
 	}
 }
 
-// TestHTTPDeviceTestNotificationAccepted: an active paired device gets one
-// test notification on its own topic carrying freeside://inbox, with no
-// delivery row written and no revision change, even while its notifications
-// switch is off.
 func TestHTTPDeviceTestNotificationAccepted(t *testing.T) {
 	t.Parallel()
 	f := newDeliveryFixture(t)
@@ -189,9 +175,6 @@ func TestHTTPDeviceTestNotificationAccepted(t *testing.T) {
 	}
 }
 
-// TestHTTPDeviceTestNotificationOutcomes: provider rejection, transport
-// failure, and an unconfigured notifier each return 200 with their typed
-// outcome and detail field.
 func TestHTTPDeviceTestNotificationOutcomes(t *testing.T) {
 	t.Parallel()
 
@@ -264,9 +247,6 @@ func TestHTTPDeviceTestNotificationOutcomes(t *testing.T) {
 	})
 }
 
-// TestHTTPDeviceTestNotificationRefusals: another device's ID earns 404, a
-// device revoked after authentication earns 403, and neither publishes or
-// starts the rate-limit interval.
 func TestHTTPDeviceTestNotificationRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -286,7 +266,6 @@ func TestHTTPDeviceTestNotificationRefusals(t *testing.T) {
 		if n := len(f.ntfy.recorded(t)); n != 0 {
 			t.Fatalf("published %d notifications, want 0", n)
 		}
-		// Own call right after still publishes.
 		own := bearerRequest(t, handler, http.MethodPost,
 			"/devices/"+string(f.device.ID)+"/test-notification", "Bearer dev-1", nil)
 		if own.Code != http.StatusOK || len(f.ntfy.recorded(t)) != 1 {
@@ -315,10 +294,6 @@ func TestHTTPDeviceTestNotificationRefusals(t *testing.T) {
 	})
 }
 
-// TestHTTPDeviceTestNotificationRateLimit: a second call inside 30 seconds
-// returns 429 with Retry-After and publishes nothing; another device and the
-// host SendTestNotice command are unaffected; once the interval passes the
-// next publish succeeds and a rejected publish also starts the interval.
 func TestHTTPDeviceTestNotificationRateLimit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -335,7 +310,6 @@ func TestHTTPDeviceTestNotificationRateLimit(t *testing.T) {
 		t.Fatalf("first = %d published=%d, want 200 and 1", first.Code, len(f.ntfy.recorded(t)))
 	}
 
-	// Inside the 30-second window: 429 with Retry-After, nothing published.
 	*f.now = f.now.Add(10 * time.Second)
 	limited := bearerRequest(t, handler, http.MethodPost,
 		"/devices/"+string(f.device.ID)+"/test-notification", "Bearer dev-1", nil)
@@ -349,14 +323,12 @@ func TestHTTPDeviceTestNotificationRateLimit(t *testing.T) {
 		t.Fatalf("published %d notifications after 429, want 1", n)
 	}
 
-	// Another device is not delayed by the first device's interval.
 	other := bearerRequest(t, handler, http.MethodPost,
 		"/devices/device-2/test-notification", "Bearer dev-2", nil)
 	if other.Code != http.StatusOK || len(f.ntfy.recorded(t)) != 2 {
 		t.Fatalf("other device = %d published=%d, want 200 and 2", other.Code, len(f.ntfy.recorded(t)))
 	}
 
-	// Host command SendTestNotice is not limited.
 	if err := f.service.SendTestNotice(ctx, f.device.ID); err != nil {
 		t.Fatalf("host SendTestNotice during interval: %v", err)
 	}
@@ -364,8 +336,6 @@ func TestHTTPDeviceTestNotificationRateLimit(t *testing.T) {
 		t.Fatalf("published %d notifications after host SendTestNotice, want 3", n)
 	}
 
-	// Once 30s have passed since the first HTTP publish, another publish is
-	// admitted, and even a provider rejection starts a fresh interval.
 	*f.now = f.now.Add(20 * time.Second)
 	f.ntfy.status = http.StatusBadGateway
 	afterWindow := bearerRequest(t, handler, http.MethodPost,
@@ -383,9 +353,6 @@ func TestHTTPDeviceTestNotificationRateLimit(t *testing.T) {
 	}
 }
 
-// TestHTTPDeviceTestNotificationNeverLeaksSecrets: no response body, response
-// header, or daemon log line carries the device's topic, the publish URL, or
-// the ntfy access token in the accepted, rejected, or transport-failure cases.
 func TestHTTPDeviceTestNotificationNeverLeaksSecrets(t *testing.T) {
 	t.Parallel()
 	f := newDeliveryFixture(t)

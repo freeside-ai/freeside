@@ -56,8 +56,6 @@ func TestPublicationSuccessorHandoffConflictValidation(t *testing.T) {
 			t.Errorf("%s: invalid handoff_conflict successor accepted", name)
 		}
 	}
-	// No other version carries the v7 fields, and the v2 shape refuses the
-	// origin.
 	for name, mutate := range map[string]func(*domain.PublicationSuccessor){
 		"cause":             func(s *domain.PublicationSuccessor) { s.HandoffConflictCause = domain.HandoffConflictTextual },
 		"first publication": func(s *domain.PublicationSuccessor) { s.FirstPublication = true },
@@ -81,8 +79,6 @@ func TestPublicationSuccessorHandoffConflictValidation(t *testing.T) {
 	}
 }
 
-// The v7 fields are omitempty, so the record round-trips through the
-// canonical-bytes decoder and every older version keeps its bytes.
 func TestPublicationSuccessorHandoffConflictCanonical(t *testing.T) {
 	successor := handoffConflictSuccessor()
 	body, err := json.Marshal(successor)
@@ -124,9 +120,6 @@ func TestPublicationSuccessorHandoffConflictPredicates(t *testing.T) {
 	}
 }
 
-// A head_changed re-entry adopted a head someone else pushed, so a handoff
-// conflict on it gets no remediation; every other authority's head is one a
-// Freeside invocation produced.
 func TestPublicationSuccessorCarriesForeignHead(t *testing.T) {
 	changed := reentrySuccessor()
 	reentry := *changed.Reentry
@@ -146,9 +139,6 @@ func TestPublicationSuccessorCarriesForeignHead(t *testing.T) {
 	}
 }
 
-// Every remediation of the cycle is at the sealed tip. The first answers the
-// conflict on the prior review's round with no findings; later ones answer
-// the cycle's own review rounds.
 func TestPublicationSuccessorHandoffConflictRemediation(t *testing.T) {
 	successor := handoffConflictSuccessor()
 	first := domain.RemediationInvocationIntent{

@@ -67,8 +67,6 @@ func recordHostConformance(
 	}
 }
 
-// hostRoomForTest is the room an admitted host job runs in; the gate tests
-// never run a command in it.
 type hostRoomForTest struct{}
 
 func (hostRoomForTest) Run(context.Context, string, []string) (verify.StepResult, error) {
@@ -77,8 +75,6 @@ func (hostRoomForTest) Run(context.Context, string, []string) (verify.StepResult
 
 func newHostRoomForTest() (verify.Room, error) { return hostRoomForTest{}, nil }
 
-// verificationTask is a run's verification job for the production writer's
-// export: its verification id is the one the task's producer derives.
 func verificationTask(runID domain.RunID, producer domain.InvocationID) productionPublicationTask {
 	return productionPublicationTask{
 		RunID:                 runID,
@@ -87,9 +83,6 @@ func verificationTask(runID domain.RunID, producer domain.InvocationID) producti
 	}
 }
 
-// TestHostVerificationAdmission is the gate end to end: attended_dev admits
-// whatever the executor declares and records it; unattended needs the
-// declaration, a bound digest, and a current passed record for that digest.
 func TestHostVerificationAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -163,8 +156,6 @@ func TestHostVerificationAdmission(t *testing.T) {
 
 	t.Run("unattended refuses a declaration beyond the class ceiling", func(t *testing.T) {
 		t.Parallel()
-		// A forged declaration carrying a ward proof: the record for the
-		// fake's digest can only ever hold the executor capability.
 		backend := hostVerificationBackend(exec.CapCredentialFreeHostVerification, exec.CapNetworklessExport)
 		e := hostVerificationEngine(t, domain.ModeUnattended, backend)
 		recordHostConformance(t, e, domain.ConformancePassed, backend.ConfigurationDigest(), declared)
@@ -196,8 +187,6 @@ func TestHostVerificationAdmission(t *testing.T) {
 			got.BackendConfigurationDigest != backend.ConfigurationDigest() {
 			t.Errorf("admission = %+v", got)
 		}
-		// A recheck that begins supersedes the pass, and the gate holds the
-		// job out until the recheck concludes.
 		recordHostConformance(t, e, domain.ConformanceSuperseded, backend.ConfigurationDigest(), nil)
 		if _, err := e.admitHostVerification(ctx, task); !errors.Is(err, store.ErrBackendNotConformant) {
 			t.Fatalf("admitHostVerification during a recheck = %v, want ErrBackendNotConformant", err)
@@ -205,11 +194,6 @@ func TestHostVerificationAdmission(t *testing.T) {
 	})
 }
 
-// TestHostVerificationAdmissionRefusesWardInvocations proves the executor
-// serves a run's verification jobs and never a ward role: a task whose
-// verification id names a writer, remediator, or specifier invocation is
-// refused by naming the role, and so is one whose id its producer does not
-// derive. Every producer's own verification job is admitted.
 func TestHostVerificationAdmissionRefusesWardInvocations(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -225,8 +209,6 @@ func TestHostVerificationAdmissionRefusesWardInvocations(t *testing.T) {
 		task := verificationTask(runID, producer)
 		_, err := e.admitHostVerification(ctx, task)
 		if name == "another producer's" {
-			// The producer belongs to another run, so nothing derives a
-			// verification id for it here.
 			if !errors.Is(err, ErrHostVerificationNotAdmissible) {
 				t.Errorf("%s: admitHostVerification = %v, want refused", name, err)
 			}
@@ -255,8 +237,6 @@ func TestHostVerificationAdmissionRefusesWardInvocations(t *testing.T) {
 		}
 	}
 
-	// A trust re-evaluation reruns the same verification under its own
-	// suffixed invocation, still derived from the task.
 	rerun := verificationTask(runID, productionInvocationID(runID))
 	rerun.reevaluation = &productionReevaluation{CommandID: "cmd-rerun"}
 	got, err := e.admitHostVerification(ctx, rerun)
@@ -274,10 +254,6 @@ func TestHostVerificationAdmissionRefusesWardInvocations(t *testing.T) {
 	}
 }
 
-// TestHostVerificationAdmissionDerivesReentryAndHandoffIDs proves the gate
-// admits a re-entry's and a handoff merge check's verification job when its
-// id derives from the task's own sealed successor or publication, and
-// refuses one derived from another run's successor or another publication.
 func TestHostVerificationAdmissionDerivesReentryAndHandoffIDs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -332,7 +308,6 @@ func TestHostVerificationAdmissionDerivesReentryAndHandoffIDs(t *testing.T) {
 		}
 	}
 
-	// A ward role stays refused on a re-entry task too.
 	writer := reentry
 	writer.VerificationID = productionInvocationID("run-reentry")
 	var refusal *HostVerificationRefusal
@@ -342,8 +317,6 @@ func TestHostVerificationAdmissionDerivesReentryAndHandoffIDs(t *testing.T) {
 	}
 }
 
-// TestHostVerificationRoomConstructionRefuses: an admitted job whose room the
-// configured constructor cannot build is refused, never run elsewhere.
 func TestHostVerificationRoomConstructionRefuses(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -362,10 +335,6 @@ func TestHostVerificationRoomConstructionRefuses(t *testing.T) {
 	}
 }
 
-// TestHostVerificationAdmissionNeedsConfiguration pins the gate's
-// composition checks: no backend, no admitter, or a backend of another class
-// is never admitted, and the ward admitter refuses the executor as its
-// backend, so a writer, remediator, or specifier stage cannot land on it.
 func TestHostVerificationAdmissionNeedsConfiguration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -405,8 +374,6 @@ func TestHostVerificationAdmissionNeedsConfiguration(t *testing.T) {
 		t.Errorf("WithAdmission with the executor = %v, want the ward-stage refusal", err)
 	}
 
-	// An operating mode outside the vocabulary refuses instead of skipping
-	// the unattended conformance checks.
 	for _, mode := range []domain.OperatingMode{"", "Unattended"} {
 		e := hostVerificationEngine(t, mode, hostVerificationBackend())
 		if _, err := e.admitHostVerification(ctx, task); !errors.Is(err, domain.ErrInvalidOperatingMode) {
@@ -415,9 +382,6 @@ func TestHostVerificationAdmissionNeedsConfiguration(t *testing.T) {
 	}
 }
 
-// unboundHostBackend declares the executor capability but reports the
-// unbound configuration sentinel, as a backend with no proven configuration
-// identity would.
 type unboundHostBackend struct{ fake.RunnerBackend }
 
 func (unboundHostBackend) ConfigurationDigest() domain.Digest {
@@ -431,15 +395,10 @@ func hostVerificationAdmissionEqual(a, b HostVerificationAdmission) bool {
 		a.OperatingMode == b.OperatingMode && a.AdmittedAt.Equal(b.AdmittedAt)
 }
 
-// TestVerificationRoomsKeepsACanceledGateRetryable: a pass canceled while the
-// gate reads the store, or a gate failure with a transient cause, is not the
-// gate's verdict, so it stays retryable rather than becoming a durable failed
-// verification. A plain gate error on a live pass is a refusal.
 func TestVerificationRoomsKeepsACanceledGateRetryable(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[{"argv":["/usr/bin/true"],"room":"macos_host"}],"capture":"none"}`)
 	gateErr := errors.New("read host conformance: interrupted")
-	// No writer is recorded, so the selection rule keeps the slot executor.
 	w := &productionPublicationWorkflow{store: watchTestStore(t), hostVerificationRoom: func(
 		context.Context, productionPublicationTask,
 	) (verify.Room, HostVerificationAdmission, error) {
@@ -458,8 +417,6 @@ func TestVerificationRoomsKeepsACanceledGateRetryable(t *testing.T) {
 		t.Fatalf("live gate error = %v, want a refusal carrying it", err)
 	}
 
-	// A refusal whose cause is an environmental failure, such as a store
-	// read past its deadline, is not a verdict either.
 	gateErr = &HostVerificationRefusal{Reason: "read conformance", cause: context.DeadlineExceeded}
 	_, err = w.verificationRooms(context.Background(), task, productionBinding{}, hostRoomForTest{}, recipe, nil, "")
 	if errors.As(err, &unavailable) || !productionPublicationRetryableFailure(err) {
@@ -467,10 +424,6 @@ func TestVerificationRoomsKeepsACanceledGateRetryable(t *testing.T) {
 	}
 }
 
-// TestVerificationRoomsAsksHostOnlyWhenAHostCommandRuns: the executor is
-// asked to admit a job only when a macos_host command will run against the
-// change set, so a change no host command's paths cover never waits on, or
-// fails for, an executor it doesn't use.
 func TestVerificationRoomsAsksHostOnlyWhenAHostCommandRuns(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[["/usr/bin/true"],` +

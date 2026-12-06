@@ -7,8 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// reviewDiminishingDriftFacts is a valid drift_audit card payload for the
-// verdict: over_hardened carries the reversal list, the others an empty one.
 func reviewDiminishingDriftFacts(verdict domain.DriftVerdict) domain.ReviewDiminishingFacts {
 	reversals := []domain.DriftReversal{}
 	if verdict == domain.DriftVerdictOverHardened {
@@ -144,9 +142,6 @@ func TestReviewDiminishingFactsValidate(t *testing.T) {
 	}
 }
 
-// TestReviewDiminishingFactsBelongToTheirItem pins the type gate: only a
-// review_diminishing_returns item carries the facts, and the item runs their
-// validation.
 func TestReviewDiminishingFactsBelongToTheirItem(t *testing.T) {
 	t.Parallel()
 	facts := domain.ReviewDiminishingFacts{Cause: domain.ReviewDiminishingLowValue}
@@ -162,8 +157,6 @@ func TestReviewDiminishingFactsBelongToTheirItem(t *testing.T) {
 		}
 		item := mustItem(t, reviewDiminishingFactsInput(nil))
 		item.Type = itemType
-		// A type that needs a binding of its own is refused for that first;
-		// every type this bare item is otherwise valid as must name the gate.
 		bare := item.Validate()
 		item.ReviewDiminishing = &facts
 		err := item.Validate()
@@ -177,8 +170,6 @@ func TestReviewDiminishingFactsBelongToTheirItem(t *testing.T) {
 	}
 }
 
-// TestNewAttentionItemDetachesReviewDiminishingFacts shows a caller cannot
-// rewrite validated facts through the input it still holds.
 func TestNewAttentionItemDetachesReviewDiminishingFacts(t *testing.T) {
 	t.Parallel()
 	facts := reviewDiminishingDriftFacts(domain.DriftVerdictOverHardened)
@@ -194,9 +185,6 @@ func TestNewAttentionItemDetachesReviewDiminishingFacts(t *testing.T) {
 	}
 }
 
-// TestReviewDiminishingFactsAreFixedOnceAttached pins the transition rule
-// shared with the other card facts: a successor version may add the facts to
-// an item that had none, never change them.
 func TestReviewDiminishingFactsAreFixedOnceAttached(t *testing.T) {
 	t.Parallel()
 	facts := domain.ReviewDiminishingFacts{Cause: domain.ReviewDiminishingLowValue}

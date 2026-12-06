@@ -7,10 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/credentialpattern"
 )
 
-// ruleCases are structurally valid but non-live tokens: the rules key on
-// structure, so these exercise every rule without being real credentials.
-// Every rule must appear here (TestEveryRuleHasCases), so a new rule can't
-// land untested.
 var ruleCases = map[string]struct {
 	match   []string
 	noMatch []string
@@ -120,8 +116,6 @@ func TestEveryRuleHasCases(t *testing.T) {
 	}
 }
 
-// TestRuleNames pins each rule's name: the export scan puts it in the refusal
-// an operator reads, so a rename is a visible change, never a side effect.
 func TestRuleNames(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{ //nolint:gosec // G101: rule ids and refusal names, not credentials
@@ -158,9 +152,6 @@ func TestAllReturnsACopy(t *testing.T) {
 	}
 }
 
-// TestMatchCoversEveryRule proves Match applies the whole list: every rule's
-// matching case matches, embedded in other bytes, and every non-matching
-// case of every rule stays clean.
 func TestMatchCoversEveryRule(t *testing.T) {
 	t.Parallel()
 	for id, cases := range ruleCases {

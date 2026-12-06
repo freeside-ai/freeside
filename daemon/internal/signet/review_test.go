@@ -60,8 +60,6 @@ func TestRunReviewTimelineProgressAndBindings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// No admission snapshot is stored, as for a request written
-			// before review admission: the round names no reviewer.
 			if timeline.Review == nil || timeline.Review.Rounds[0].State != domain.ReviewPending ||
 				timeline.Review.Rounds[0].Provider != nil || timeline.Review.Rounds[0].ModelConfiguration != nil {
 				t.Fatalf("pending: %#v", timeline.Review)
@@ -106,7 +104,6 @@ func TestRunReviewTimelineProgressAndBindings(t *testing.T) {
 			case "invocation":
 				record.InvocationID = "other"
 			}
-			// The timeline shows the reviewer the record's snapshot names.
 			record.Admission = fake.SeededReviewAdmission(run.ID, record.InvocationID)
 			record.Admission.AgentBinding.RouteModelID = "codex"
 			f.mustWrite(t, func(tx *store.WriteTx) error { return tx.PutReviewRecord(ctx, record, nil) })
@@ -192,9 +189,6 @@ func TestRunReviewTimelineNamesAdmittedReviewerBeforeResult(t *testing.T) {
 				}
 				golden.Assert(t, "run-timeline-review-running", body)
 			}
-			// The terminal fact keeps the identity the round showed while it
-			// ran: a record shows its embedded snapshot, and a failure keeps
-			// the stored one.
 			f.mustWrite(t, func(tx *store.WriteTx) error {
 				if terminal == "failure" {
 					return tx.PutReviewFailure(ctx, domain.ReviewFailure{InvocationID: request.InvocationID, RunID: run.ID, Round: 1, BaseSHA: request.BaseSHA, HeadSHA: request.HeadSHA, Class: domain.ReviewFailureConfiguration, Reason: "No diff access", ObservedAt: f.at.Add(time.Minute)})
@@ -313,10 +307,6 @@ func TestRunReviewFindingsRereviewAndFailure(t *testing.T) {
 	}
 }
 
-// TestReviewEvidenceFailedRoundWithoutJournalBinding reads a failed round
-// whose source wrote its failure fence before any launch, so the round has
-// no journal binding. The fence carries no evidence to hold to a provider,
-// so the read needs no binding and reports the evidence unavailable.
 func TestReviewEvidenceFailedRoundWithoutJournalBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -374,9 +364,6 @@ func TestReviewEvidenceFailedRoundWithoutJournalBinding(t *testing.T) {
 	}
 }
 
-// reviewSubjectFixture seeds a production run whose implementer exported the
-// head review round 1 judged. Remediation, adjudication and later rounds are
-// layered on by each case.
 type reviewSubjectFixture struct {
 	corpusFixture
 	run        domain.Run
@@ -413,8 +400,6 @@ func newReviewSubjectFixture(t *testing.T) reviewSubjectFixture {
 		},
 	}
 	f.finding = domain.Finding{ID: "finding-note", RunID: runID, Source: "codex_local", Severity: domain.FindingSeverityP2, Message: "Add the decision note", RawText: "Reviewer claim", CreatedAt: f.at}
-	// An admitted round: the timeline's provider is the snapshot's lineage
-	// group and its model configuration the admitted model and effort.
 	f.round1 = domain.ReviewRecord{
 		InvocationID: "review-subject-1", RunID: runID, Round: 1, Admission: fake.SeededReviewAdmission(runID, "review-subject-1"),
 		ConfigurationDigest: subjectDigest("c"), InstructionDigest: subjectDigest("d"),
@@ -454,8 +439,6 @@ func newReviewSubjectFixture(t *testing.T) reviewSubjectFixture {
 	return f
 }
 
-// seedProducer admits one attempt under the run's own spec and policy and
-// records the head it exported.
 func (f reviewSubjectFixture) seedProducer(t *testing.T, stageID domain.StageID, attemptID domain.AttemptID, invocation domain.InvocationID, head string) {
 	t.Helper()
 	identityID := domain.AuthIdentityID("auth-1")
@@ -491,8 +474,6 @@ func (f reviewSubjectFixture) seedProducer(t *testing.T, stageID domain.StageID,
 	})
 }
 
-// adjudicationItem is the round's revision-1 adjudication item, offering the
-// recommended remediate route.
 func (f reviewSubjectFixture) adjudicationItem(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	entry := f.adjudicate.Entries[0]
@@ -526,8 +507,6 @@ func (f reviewSubjectFixture) adjudicationItem(t *testing.T) domain.AttentionIte
 	return item
 }
 
-// decideRemediation accepts the recommended remediate route and dispatches the
-// remediator the way the engine does, bound to review round 1.
 func (f reviewSubjectFixture) decideRemediation(t *testing.T, mutate func(*domain.RemediationInvocationIntent)) {
 	t.Helper()
 	ctx := context.Background()
@@ -654,9 +633,6 @@ func TestRunReviewRemediationNullCases(t *testing.T) {
 	})
 }
 
-// TestRunReviewRemediationLineageFailsClosed pins the re-gate of a decoded
-// remediation intent: dispatch authentication proves only its identity, so a
-// finding or review lineage the round's records do not carry fails the read.
 func TestRunReviewRemediationLineageFailsClosed(t *testing.T) {
 	t.Parallel()
 	t.Run("remediation routes a finding the round did not report", func(t *testing.T) {
@@ -669,9 +645,6 @@ func TestRunReviewRemediationLineageFailsClosed(t *testing.T) {
 		}
 	})
 	t.Run("remediation names a successor the run does not hold", func(t *testing.T) {
-		// An external review cycle's remediation names its authority, which
-		// admits findings outside the record (issue #1767). A successor the
-		// store cannot read admits nothing.
 		f := newReviewSubjectFixture(t)
 		f.decideRemediation(t, func(intent *domain.RemediationInvocationIntent) {
 			intent.SuccessorPublicationID = "publication-missing"
@@ -682,9 +655,6 @@ func TestRunReviewRemediationLineageFailsClosed(t *testing.T) {
 		}
 	})
 	t.Run("remediation names no finding and no check failure authority", func(t *testing.T) {
-		// Only a check_failure or handoff_conflict cycle's first
-		// remediation may name no finding (issues #3598 and #3609); one
-		// with no authority to admit it proves nothing.
 		f := newReviewSubjectFixture(t)
 		f.decideRemediation(t, func(intent *domain.RemediationInvocationIntent) {
 			intent.FindingIDs, intent.AdjudicationDigest = nil, ""
@@ -761,12 +731,6 @@ func TestRunReviewSubjectNullCases(t *testing.T) {
 	})
 }
 
-// TestRunTimelineAdmittedFacts pins the timeline's admitted facts (#979):
-// the writer's facts read from its execution admission with its role from
-// the authenticated dispatch intent, a legacy admission's binding facts null
-// rather than resolved from the current tree, and the reviewer's facts with
-// one independence entry per writing role, unknown when no writer was
-// admitted before it.
 func TestRunTimelineAdmittedFacts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -781,8 +745,6 @@ func TestRunTimelineAdmittedFacts(t *testing.T) {
 	if len(timeline.Admissions) != 2 {
 		t.Fatalf("admissions = %+v, want the implementer's and the reviewer's", timeline.Admissions)
 	}
-	// Admission order: the fake review snapshot predates the fixture's
-	// writer, so independence also shows no writer to compare with yet.
 	reviewer, writer := timeline.Admissions[0], timeline.Admissions[1]
 	if writer.Kind != domain.AdmissionKindExecution || writer.InvocationID != f.run.Stages[0].Attempts[0].InvocationID ||
 		writer.Role == nil || *writer.Role != domain.RoleImplementer {

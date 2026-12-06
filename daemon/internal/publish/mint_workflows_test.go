@@ -16,9 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// newEchoMintServer grants exactly the permissions each mint request names,
-// as GitHub does for an App registration that holds them, and records each
-// request's permissions.
 func newEchoMintServer(t *testing.T, requests *[]map[string]string) *httptest.Server {
 	t.Helper()
 	srv := newMintServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -53,10 +50,6 @@ func stanceTrust(t *testing.T, stance domain.AutomationChangePolicy) memoryTrust
 	return memoryTrustSource{profile: &p, audit: &a}
 }
 
-// TestMintPublicationPermissionsFollowProfileStance: the publication mint
-// requests workflows:write only under an advisory candidate_automation_changes
-// profile (plan §5.5), and the audit records it as requested and granted;
-// under block it never requests it.
 func TestMintPublicationPermissionsFollowProfileStance(t *testing.T) {
 	t.Parallel()
 	for stance, want := range map[domain.AutomationChangePolicy]publish.Permissions{
@@ -103,9 +96,6 @@ func TestMintPublicationPermissionsFollowProfileStance(t *testing.T) {
 	}
 }
 
-// TestMintRefusesAdvisoryGrantWithoutWorkflows: a registration whose owner
-// has not accepted workflows:write grants the narrower set, which the mint
-// refuses under an advisory profile before anything is audited or returned.
 func TestMintRefusesAdvisoryGrantWithoutWorkflows(t *testing.T) {
 	t.Parallel()
 	srv := newMintServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -128,9 +118,6 @@ func TestMintRefusesAdvisoryGrantWithoutWorkflows(t *testing.T) {
 	}
 }
 
-// TestCachedTokenSourceRemintsWhenStanceChanges: the publication token cache
-// keys on the current profile's stance, so a token minted under block is not
-// reused once the profile turns advisory.
 func TestCachedTokenSourceRemintsWhenStanceChanges(t *testing.T) {
 	t.Parallel()
 	var requests []map[string]string

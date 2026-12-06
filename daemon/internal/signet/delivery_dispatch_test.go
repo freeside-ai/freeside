@@ -18,7 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// deliveries returns every recorded delivery row, in the store's order.
 func (f fixture) deliveries(t *testing.T) []domain.AttentionDelivery {
 	t.Helper()
 	var rows []domain.AttentionDelivery
@@ -34,8 +33,6 @@ func (f fixture) deliveries(t *testing.T) []domain.AttentionDelivery {
 	return rows
 }
 
-// newDispatchFixture is the delivery fixture with its device's
-// notifications on since it paired, so the fixture item is owed to it.
 func newDispatchFixture(t *testing.T) deliveryFixture {
 	t.Helper()
 	f := newDeliveryFixture(t)
@@ -43,8 +40,6 @@ func newDispatchFixture(t *testing.T) deliveryFixture {
 	return f
 }
 
-// setNotifications stores a device's notifications switch directly, as the
-// route would leave it.
 func (f fixture) setNotifications(t *testing.T, id domain.DeviceID, enabled bool, at time.Time) {
 	t.Helper()
 	if err := f.store.Write(context.Background(), func(tx *store.WriteTx) error {
@@ -55,7 +50,6 @@ func (f fixture) setNotifications(t *testing.T, id domain.DeviceID, enabled bool
 	}
 }
 
-// pass runs one sender pass and returns what it reported.
 func (f deliveryFixture) pass(t *testing.T, service *signet.Service) []error {
 	t.Helper()
 	var reported []error
@@ -65,10 +59,6 @@ func (f deliveryFixture) pass(t *testing.T, service *signet.Service) []error {
 	return reported
 }
 
-// TestDeliverOwedNotifiesEachDeviceOnce: an open item and an active device
-// produce exactly one accepted notification. A second pass sends nothing, and
-// neither does a daemon restarted over the same store, because the delivery
-// rows are the sender's only memory.
 func TestDeliverOwedNotifiesEachDeviceOnce(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
@@ -97,9 +87,6 @@ func TestDeliverOwedNotifiesEachDeviceOnce(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedWarnsOnceWhenNoDeviceIsActive: an open item with an active
-// device logs nothing; once no device is active, the sender logs the item
-// once, naming it and the pairing command, and not again on the next pass.
 func TestDeliverOwedWarnsOnceWhenNoDeviceIsActive(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
@@ -125,9 +112,6 @@ func TestDeliverOwedWarnsOnceWhenNoDeviceIsActive(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedPublishesTheGenericHint pins what a notification says and
-// where its tap leads: the generic title, the item's type and nothing of its
-// content, and the freeside:// link the iPhone app parses.
 func TestDeliverOwedPublishesTheGenericHint(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
@@ -149,9 +133,6 @@ func TestDeliverOwedPublishesTheGenericHint(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedSkipsWhatIsNotOwed: no notification goes out for an item
-// that is no longer open, to a revoked device, or for an item created before
-// the device paired, and none of those is reported as a failure.
 func TestDeliverOwedSkipsWhatIsNotOwed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -187,8 +168,6 @@ func TestDeliverOwedSkipsWhatIsNotOwed(t *testing.T) {
 
 	t.Run("item created before the device paired", func(t *testing.T) {
 		f := newDispatchFixture(t)
-		// A device that pairs after this item was created was never asked
-		// about it.
 		createdAt := *f.now
 		runID := domain.RunID("run-2")
 		dated, err := domain.NewAttentionItem(domain.AttentionItemInput{
@@ -230,7 +209,6 @@ func TestDeliverOwedSkipsWhatIsNotOwed(t *testing.T) {
 				t.Errorf("row %+v notifies a device of an item older than its pairing", row)
 			}
 		}
-		// The device that was already paired is still told.
 		var told bool
 		for _, row := range f.deliveries(t) {
 			told = told || (row.ItemID == dated.ID && row.DeviceID == f.device.ID)
@@ -241,9 +219,6 @@ func TestDeliverOwedSkipsWhatIsNotOwed(t *testing.T) {
 	})
 }
 
-// TestDeliverOwedHonorsTheNotificationsSwitch: a device is notified only
-// while its switch is on, and only of items created since it was turned on.
-// Turning it off ends the retries of an attempt that already failed.
 func TestDeliverOwedHonorsTheNotificationsSwitch(t *testing.T) {
 	t.Parallel()
 
@@ -293,9 +268,6 @@ func TestDeliverOwedHonorsTheNotificationsSwitch(t *testing.T) {
 	})
 }
 
-// TestDeliverOwedAfterTurningADeviceOn drives the switch through the
-// service another client's Devices pane calls: once turned on, the device is
-// notified of a new item and not of the item already open.
 func TestDeliverOwedAfterTurningADeviceOn(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -344,9 +316,6 @@ func TestDeliverOwedAfterTurningADeviceOn(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedSkipsASnoozedProposal: a proposal the operator snoozed asks
-// for nothing until the snooze ends, so it sends no notification and records
-// no attempt meanwhile.
 func TestDeliverOwedSkipsASnoozedProposal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -377,7 +346,6 @@ func TestDeliverOwedSkipsASnoozedProposal(t *testing.T) {
 		}
 	}
 
-	// Once the snooze ends the proposal is owed like any other open item.
 	*f.now = until.Add(time.Minute)
 	if err := service.DeliverOwed(ctx, func(err error) { reported = append(reported, err) }); err != nil {
 		t.Fatalf("DeliverOwed after the snooze: %v", err)
@@ -391,10 +359,6 @@ func TestDeliverOwedSkipsASnoozedProposal(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedRetriesAFailedSend: a rejected send leaves a submitted row
-// with no acceptance, is reported with the provider's status, and is retried
-// as the next attempt number after 1, 2, 4, 8, then 16 minutes. The sixth
-// failure is the last: nothing more is sent, even once the provider recovers.
 func TestDeliverOwedRetriesAFailedSend(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
@@ -404,7 +368,6 @@ func TestDeliverOwedRetriesAFailedSend(t *testing.T) {
 	for i, wait := range waits {
 		attempt := i + 1
 		if wait > 0 {
-			// One second short of the wait, nothing is sent.
 			*f.now = (*f.now).Add(wait - time.Second)
 			if reported := f.pass(t, f.service); len(reported) != 0 || len(f.deliveries(t)) != attempt-1 {
 				t.Fatalf("before attempt %d was due: reported %v, rows %d", attempt, reported, len(f.deliveries(t)))
@@ -447,8 +410,6 @@ func TestDeliverOwedRetriesAFailedSend(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedStopsRetryingOnceAccepted: a retry the provider accepts ends
-// the attempts for that item and device.
 func TestDeliverOwedStopsRetryingOnceAccepted(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
@@ -472,16 +433,12 @@ func TestDeliverOwedStopsRetryingOnceAccepted(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedOneFailureDoesNotHoldBackAnother: a send that fails for one
-// device is reported and the pass goes on, so the next device is still told.
 func TestDeliverOwedOneFailureDoesNotHoldBackAnother(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
 	f.seedDevice(t, "device-2")
 	f.setNotifications(t, "device-2", true, f.device.PairedAt)
 	f.ntfy.status = http.StatusInternalServerError
-	// onPublish runs under the fake's lock, before it answers: the first
-	// request is rejected and every later one accepted.
 	f.ntfy.onPublish = func() {
 		if len(f.ntfy.requests) > 1 {
 			f.ntfy.status = http.StatusOK
@@ -507,17 +464,11 @@ func TestDeliverOwedOneFailureDoesNotHoldBackAnother(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedStopsMidPassWhenTurnedOff: a pass reads every switch once,
-// then submits its attempts one by one. Devices turned off while the pass's
-// first notification is in flight get no further attempt from that pass.
 func TestDeliverOwedStopsMidPassWhenTurnedOff(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
 	f.seedDevice(t, "device-2")
 	f.setNotifications(t, "device-2", true, f.device.PairedAt)
-	// onPublish runs on the fake's handler goroutine, before it answers the
-	// first publish and after the pass has read both switches on, so it
-	// reports with Errorf rather than through the Fatalf helper.
 	f.ntfy.onPublish = func() {
 		if len(f.ntfy.requests) != 1 {
 			return
@@ -544,10 +495,6 @@ func TestDeliverOwedStopsMidPassWhenTurnedOff(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedEndsWithItsContext: a pass cut short by shutdown returns
-// the context's error and reports no failed send. The clock ends the context
-// on its second read, which is SubmitDelivery's, after the pass has decided
-// the notification is owed.
 func TestDeliverOwedEndsWithItsContext(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
@@ -576,14 +523,9 @@ func TestDeliverOwedEndsWithItsContext(t *testing.T) {
 	}
 }
 
-// TestDeliverOwedReportsNoTopic: what the sender reports is what the daemon
-// logs, so a provider that cannot be reached must be reported without the
-// device's topic or the publish URL (#1924).
 func TestDeliverOwedReportsNoTopic(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
-	// A rejected first send shows the fake the device's topic, and leaves the
-	// pair owed a retry.
 	f.ntfy.status = http.StatusInternalServerError
 	rejected := f.pass(t, f.service)
 	topic := f.ntfy.recorded(t)[0].topic
@@ -604,8 +546,6 @@ func TestDeliverOwedReportsNoTopic(t *testing.T) {
 	}
 }
 
-// TestRunDeliveriesWithoutAChannel: a composition with no usable channel has
-// nothing to send, and says so in a way the caller can tell from a failure.
 func TestRunDeliveriesWithoutAChannel(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -624,11 +564,6 @@ func TestRunDeliveriesWithoutAChannel(t *testing.T) {
 	}
 }
 
-// TestRunDeliveriesTickerCadence pins RunDeliveries's real time.NewTicker
-// cadence: one pass at once, one more per interval, and a nil return when ctx
-// ends. The store holds nothing owed, so a pass reads the clock exactly once
-// and publishes nothing; the bubble's fake clock makes the ticker
-// deterministic (the timer-dependent-tests convention, daemon/README.md).
 func TestRunDeliveriesTickerCadence(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

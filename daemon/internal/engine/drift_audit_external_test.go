@@ -6,10 +6,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestDriftAuditEntriesLeaveOutExternalFindings: the drift audit judges the
-// routes Freeside's own findings took. An external entry names a finding no
-// review record lists, which the store refuses in a reversal, so the input
-// leaves it out and keeps the rest of its round in order.
 func TestDriftAuditEntriesLeaveOutExternalFindings(t *testing.T) {
 	t.Parallel()
 	external := externalFindingForTest(t, 0, "maintainer", "this leaks the handle")

@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// scratchRoom records each workdir it is handed and the mode of the
-// workdir's scratch directory while the command runs, then leaves a
-// read-only directory in the workspace, as candidate code can.
 type scratchRoom struct {
 	workdirs     []string
 	scratchModes []os.FileMode
@@ -37,8 +34,6 @@ func (r *scratchRoom) RunEnv(ctx context.Context, workdir string, argv, _ []stri
 
 var _ EnvRoom = (*scratchRoom)(nil)
 
-// leaveReadOnlyTree makes dir hold a file under a 0555 directory and a
-// 0000 directory, which os.RemoveAll alone can't remove.
 func leaveReadOnlyTree(dir string) error {
 	for _, sub := range []string{"locked", "sealed"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
@@ -54,13 +49,6 @@ func leaveReadOnlyTree(dir string) error {
 	return os.Chmod(filepath.Join(dir, "sealed"), 0)
 }
 
-// TestVerifyStagesOnlyUnderScratchParent pins where verification stages:
-// every workspace, a history command's included, sits in a 0700 scratch
-// directly under ScratchParent, which is empty again once Verify returns,
-// and the temporary directory gets nothing, even when a command leaves a
-// read-only directory in its workspace. A cordoned writer can write
-// the temporary directory, so a workspace there could change between its
-// exact-tree check and the room's copy. Not parallel: it sets TMPDIR.
 func TestVerifyStagesOnlyUnderScratchParent(t *testing.T) {
 	checkout, base := historyBase(t, nil)
 	head := commitChain(t, checkout, base, []candidateCommit{{"Add feature one", map[string]string{"feature.txt": "one\n"}}})[0]
@@ -100,9 +88,6 @@ func TestVerifyStagesOnlyUnderScratchParent(t *testing.T) {
 	}
 }
 
-// TestPrepareScratchParentRemovesOnlyScratch pins the startup sweep: a
-// prefixed directory, read-only contents included, and a prefixed symlink
-// go, the symlink's target is not followed, and an unrelated entry stays.
 func TestPrepareScratchParentRemovesOnlyScratch(t *testing.T) {
 	t.Parallel()
 	parent := filepath.Join(t.TempDir(), "verify-scratch")
@@ -141,8 +126,6 @@ func TestPrepareScratchParentRemovesOnlyScratch(t *testing.T) {
 	}
 }
 
-// TestPrepareScratchParentCreatesPrivateDirectory pins that a missing
-// parent is created 0700.
 func TestPrepareScratchParentCreatesPrivateDirectory(t *testing.T) {
 	t.Parallel()
 	parent := filepath.Join(t.TempDir(), "verify-scratch")
@@ -158,8 +141,6 @@ func TestPrepareScratchParentCreatesPrivateDirectory(t *testing.T) {
 	}
 }
 
-// TestPrepareScratchParentRefusals enumerates the parents the sweep
-// refuses before deleting anything.
 func TestPrepareScratchParentRefusals(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

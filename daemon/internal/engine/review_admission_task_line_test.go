@@ -13,22 +13,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// Reviewer-line selection (plan §5.4, issue #1981): a review for a task whose
-// reviewer line names another agent on the composed harness admits that
-// agent and cites the line, and a line that cannot be honored refuses the
-// review by the line's id instead of running the lineup's reviewer.
-
-// agentTestShadowPrompt is the shadow reviewer's prompt in the review tree.
 var agentTestShadowPrompt = agentbaseline.Prompt{Name: "shadow", Digest: agentTestDigest("1")}
 
-// agentTestReviewerAgent names the reviewer lineup line's selection in a
-// fixture reviewTree built.
 const agentTestReviewerAgent = "claude-review"
 
-// reviewTree gives the fixture a tree with a Claude reviewer and a shadow
-// reviewer on the fixture's identity, and the second selection
-// addSecondAgent seeds. It returns the routed and the shadow reviewer's
-// ReviewRole.
 func (f *agentAdmissionFixture) reviewTree(t *testing.T) (routed, shadow ReviewRole) {
 	t.Helper()
 	f.addSecondAgent(t)
@@ -79,9 +67,6 @@ func (f *agentAdmissionFixture) admitReview(t *testing.T, spec ReviewRole) (doma
 	return f.selection.AdmitReview(context.Background(), f.store, spec, f.run.ID, "review-1", agentTestAt)
 }
 
-// TestReviewerLineSelectsTheReviewAgent is the acceptance fixture: the review
-// runs the agent the reviewer line names, under its identity, model, and
-// effort, and the snapshot cites the line.
 func TestReviewerLineSelectsTheReviewAgent(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -122,9 +107,6 @@ func TestReviewerLineSelectsTheReviewAgent(t *testing.T) {
 	}
 }
 
-// TestLinelessReviewAdmitsTheLineupReviewer: with no reviewer line the
-// snapshot is the lineup's, and a reviewer line never reaches the shadow
-// reviewer.
 func TestLinelessReviewAdmitsTheLineupReviewer(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -153,13 +135,9 @@ func TestLinelessReviewAdmitsTheLineupReviewer(t *testing.T) {
 	}
 }
 
-// TestReviewerLineRefusals: a line that cannot be honored refuses the review,
-// never runs the lineup's reviewer, and names the line by its id, never by
-// the agent text it holds.
 func TestReviewerLineRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	// A model that passes the grammar and reads like a pasted credential.
 	const pasted = "sk-ant-" + "oat01-fixture-not-a-token"
 	cases := []struct {
 		name  string

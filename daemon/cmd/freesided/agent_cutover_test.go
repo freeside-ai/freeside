@@ -25,9 +25,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// flagEraReviewConfig is a daemon configuration as the removed flags set it
-// for the adoption fixture's two identities, with the shadow arm on, and the
-// Codex provider the fixture's reviewer line selects.
 func flagEraReviewConfig() daemoncompose.ClaudeDriverConfig {
 	return daemoncompose.ClaudeDriverConfig{
 		ReviewProvider: mustRoutedReviewProvider(domain.HarnessClientCodexCLI),
@@ -45,10 +42,6 @@ func flagEraReviewConfig() daemoncompose.ClaudeDriverConfig {
 	}
 }
 
-// TestLineupResolvedReviewDigestsEqualTheFlagEraDigests pins both review
-// configuration digests across the cutover: the identity, cost owner, model,
-// and effort the reviewer and shadow reviewer lines resolve produce the
-// digests the removed flags produced, so no operator approval moves.
 func TestLineupResolvedReviewDigestsEqualTheFlagEraDigests(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -98,9 +91,6 @@ func TestLineupResolvedReviewDigestsEqualTheFlagEraDigests(t *testing.T) {
 		[]byte(string(gotReview)+"\n"+string(gotShadow.Runtime)+"\n"+string(gotShadow.Approval)+"\n"))
 }
 
-// TestPreflightResolvesTheAdoptedLineup covers what preflight probes: the
-// writer roles' one credential volume and the review identities, read from
-// the lineup the daemon will start with.
 func TestPreflightResolvesTheAdoptedLineup(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -123,13 +113,11 @@ func TestPreflightResolvesTheAdoptedLineup(t *testing.T) {
 		if err != nil || got != want {
 			t.Fatalf("preflight agents = %+v, %v; want %+v", got, err, want)
 		}
-		// A setup token is not a mode the Codex reviewer accepts (#397).
 		_, err = resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSetupToken, false, now)
 		var mismatch *daemoncompose.ReviewProviderMismatch
 		if !errors.As(err, &mismatch) || !errors.Is(err, engine.ErrAgentNotAdmissible) {
 			t.Fatalf("Codex reviewer under setup_token = %v", err)
 		}
-		// The shadow arm is on but adoption emitted no shadow reviewer line.
 		_, err = resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, true, now)
 		var failure *daemoncompose.RoleAdmissionError
 		if !errors.As(err, &failure) || failure.Role != domain.RoleShadowReviewer {
@@ -138,10 +126,6 @@ func TestPreflightResolvesTheAdoptedLineup(t *testing.T) {
 	})
 }
 
-// TestReviewLaunchSendsTheHarnessNativeEffort adopts both review agents at
-// max: the reviewer's launch gets xhigh, Codex's highest level, and the
-// shadow reviewer's gets max, which Claude Code has. Preflight resolves the
-// same pair, so it approves the digest the daemon will run.
 func TestReviewLaunchSendsTheHarnessNativeEffort(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -171,12 +155,6 @@ func TestReviewLaunchSendsTheHarnessNativeEffort(t *testing.T) {
 	})
 }
 
-// treeWithReviewLinesNamingNoLaunch rewrites an adopted tree's review lines
-// to name what their launch would not pass: the reviewer line asking
-// harness_default, which sends no effort, and the shadow reviewer line on
-// the native-default model id, which names no model. Adoption no longer
-// writes either, but a hand-edited lineup can, so the only thing wrong with
-// the tree is what its lines lack.
 func treeWithReviewLinesNamingNoLaunch(t *testing.T, tree agenttree.Tree) agenttree.Tree {
 	t.Helper()
 	old := tree
@@ -192,10 +170,6 @@ func treeWithReviewLinesNamingNoLaunch(t *testing.T, tree agenttree.Tree) agentt
 	return old
 }
 
-// TestReviewRoleNeedsAModelAndAnEffort runs this build on a tree whose
-// review lines name no model or no effort for the launch to pass. Each
-// review role is refused by name with what its line lacks, at startup, in preflight,
-// and before a review, instead of launching on the harness's own defaults.
 func TestReviewRoleNeedsAModelAndAnEffort(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -217,8 +191,6 @@ func TestReviewRoleNeedsAModelAndAnEffort(t *testing.T) {
 				!strings.Contains(err.Error(), "role "+string(role)) || !strings.Contains(err.Error(), lacks) {
 				t.Fatalf("%s on the edited tree = %v, want it refused because its line %s", role, err, lacks)
 			}
-			// The identity is never compared: the line is refused first, so
-			// the refusal has to name what the line lacks.
 			admit := daemoncompose.ReviewAdmission(st, old, testReviewRole(role, nil), time.Now)
 			if err := admit(ctx, exec.ReviewRequest{}); !errors.Is(err, engine.ErrAgentNotAdmissible) ||
 				!strings.Contains(err.Error(), lacks) {
@@ -237,9 +209,6 @@ func TestReviewRoleNeedsAModelAndAnEffort(t *testing.T) {
 	})
 }
 
-// TestPreflightResolvesAWriterLinesSelection edits a writer line to an effort
-// no Claude ward adapter sends: preflight refuses the role by name, rather
-// than passing a line the daemon's startup check would hold.
 func TestPreflightResolvesAWriterLinesSelection(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -265,12 +234,6 @@ func TestPreflightResolvesAWriterLinesSelection(t *testing.T) {
 	})
 }
 
-// TestReviewRoleRefusesAModelTheLaunchCannotPass hand-authors each review
-// line with a model that is no single argument: a comma, which the review
-// launch's own rule refuses, and a leading dash, which a CLI would read as
-// another option and the lineup's launch-option rule refuses when the role
-// reads its line.
-// Adoption refuses both as flags; a committed line is held to the same rule.
 func TestReviewRoleRefusesAModelTheLaunchCannotPass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -309,12 +272,6 @@ func TestReviewRoleRefusesAModelTheLaunchCannotPass(t *testing.T) {
 	}
 }
 
-// TestReviewSelectionFailsClosed covers the review roles' startup and
-// per-review checks: a lineup with no reviewer line refuses and names the
-// role, an attended daemon resolves no review role, an offer past its
-// not_after no longer refuses (a selection names no offer), and a source
-// composed under an identity refuses its next review once the identity is
-// disabled.
 func TestReviewSelectionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -322,7 +279,6 @@ func TestReviewSelectionFailsClosed(t *testing.T) {
 
 	t.Run("no reviewer line", func(t *testing.T) {
 		f := newAuthAdoptFixture(t)
-		// One identity under both flags adopts no review agent.
 		_, patch, err := f.run(t, f.args("-review-auth-identity", "claude-main", "-review-cost-owner", "operator"))
 		if err != nil {
 			t.Fatalf("auth adopt: %v", err)
@@ -382,9 +338,6 @@ func TestReviewSelectionFailsClosed(t *testing.T) {
 	})
 }
 
-// seedReviewedRun persists a run, which binds it to a task, and records the
-// submit_task command that created that task: the record a task line's
-// set_by names.
 func seedReviewedRun(t *testing.T, st *store.Store, id domain.RunID) domain.Run {
 	t.Helper()
 	ctx := context.Background()
@@ -404,8 +357,6 @@ func seedReviewedRun(t *testing.T, st *store.Store, id domain.RunID) domain.Run 
 	return run
 }
 
-// recordReviewedRunCommand records a submit_task command that created the
-// run's task and carried the lines.
 func recordReviewedRunCommand(
 	ctx context.Context, tx *store.WriteTx, run domain.Run, commandID string, lines ...domain.TaskLineChoice,
 ) error {
@@ -418,8 +369,6 @@ func recordReviewedRunCommand(
 	}, domain.Digest("sha256:"+strings.Repeat("c", 64)))
 }
 
-// submitReviewedRunLine records a line on the run's task as submit_task does:
-// set by a command that carried it, at the task's creation instant.
 func submitReviewedRunLine(
 	t *testing.T, st *store.Store, run domain.Run, role domain.RoleName, selection domain.TaskLineSelection,
 ) domain.TaskLine {
@@ -434,8 +383,6 @@ func submitReviewedRunLine(
 	return setReviewedRunLine(t, st, run, role, selection, commandID, 0)
 }
 
-// setReviewedRunLine records a line on the run's task, set by setBy at the
-// task's creation instant plus skew.
 func setReviewedRunLine(
 	t *testing.T, st *store.Store, run domain.Run, role domain.RoleName, selection domain.TaskLineSelection, setBy string,
 	skew time.Duration,
@@ -458,12 +405,6 @@ func setReviewedRunLine(
 	return line
 }
 
-// TestReviewAdmissionHoldsTheReviewerTaskLine: a task's reviewer line selects
-// the agent its review runs, within the harness the source was composed for
-// (#1981). The recheck accepts the snapshot of the agent the line selects and
-// refuses one naming another identity, model, or effort. A line naming an
-// agent on another harness is refused, and so is one that does not hold
-// against the command that set it. The shadow reviewer takes no task line.
 func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -473,8 +414,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 		t.Fatalf("auth adopt: %v", err)
 	}
 	tree := loadAdoptedPatch(t, patch)
-	// A second selection on the reviewer's enrollment, at another effort,
-	// which a line can select.
 	second := lineupSelection(t, tree, domain.RoleReviewer)
 	for _, effort := range domain.CodexCLISendableEfforts() {
 		if string(effort) != second.Effort && effort != domain.EffortHarnessDefault {
@@ -506,7 +445,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 
 		t.Run("no reviewer line", func(t *testing.T) {
 			run := seedReviewedRun(t, st, "run-lineless")
-			// A line for another role is not the reviewer's.
 			submitReviewedRunLine(t, st, run, domain.RoleImplementer, domain.TaskLineSelection{
 				EnrollmentID: "enroll-other", ModelID: "model-other", Effort: "high",
 			})
@@ -514,9 +452,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 			if err := admit(ctx, req); err != nil {
 				t.Fatalf("review admission with no reviewer line: %v", err)
 			}
-			// The source launches the identity, model, and effort the snapshot
-			// names, so a snapshot naming another than the line selects, or the
-			// other review role, is refused.
 			for name, change := range map[string]func(*domain.ReviewAdmission){
 				"another role":     func(a *domain.ReviewAdmission) { a.Role = domain.RoleShadowReviewer },
 				"another identity": func(a *domain.ReviewAdmission) { a.AuthIdentityID = shadow.Identity.ID },
@@ -575,9 +510,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 					t.Fatalf("the %s source refused the engine's admission: %v", role, err)
 				}
 			}
-			// The reviewer line of this task names an agent on another
-			// harness: the engine refuses the invocation before any snapshot
-			// exists. The shadow reviewer reads no line.
 			submitReviewedRunLine(t, st, run, domain.RoleReviewer, lineupSelection(t, tree, domain.RoleShadowReviewer))
 			var failure *daemoncompose.RoleAdmissionError
 			if _, err := admitter(ctx, domain.RoleReviewer, run.ID, "review-admitted-refused", now); !errors.As(err, &failure) ||
@@ -611,7 +543,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 			if err != nil {
 				t.Fatalf("admit a review whose line selects another agent: %v", err)
 			}
-			// The selection record is what shows the line chose it.
 			if admission.AgentBinding.SelectionSource != domain.AgentSelectionSourceTaskLine ||
 				admission.AgentBinding.SelectionRecordID != line.ID {
 				t.Fatalf("admission = %+v, want the line's agent cited by the line", admission.AgentBinding)
@@ -623,9 +554,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 
 		t.Run("the line names an agent on another harness", func(t *testing.T) {
 			run := seedReviewedRun(t, st, "run-other-agent")
-			// The other agent is a real one that passes every admission step
-			// for its own role: the refusal is the source's harness, not the
-			// agent.
 			if lineupSelection(t, tree, domain.RoleShadowReviewer) == lineupSelection(t, tree, domain.RoleReviewer) {
 				t.Fatal("the fixture's two review roles share an agent")
 			}
@@ -633,7 +561,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 			req := exec.ReviewRequest{RunID: run.ID}
 			refused(t, req, string(line.ID))
 			refused(t, req, "harness client")
-			// The shadow reviewer reads no line, this task's included.
 			if err := admitShadow(ctx, admittedReviewRequest(t, st, tree, domain.RoleShadowReviewer, run.ID)); err != nil {
 				t.Fatalf("shadow review admission beside a refused reviewer line: %v", err)
 			}
@@ -641,9 +568,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 
 		t.Run("the refusal never repeats the line's agent", func(t *testing.T) {
 			run := seedReviewedRun(t, st, "run-pasted-agent")
-			// A credential pasted as the model can pass the selection
-			// grammar. The refusal becomes the review failure's recorded
-			// reason, so it names the line and not the text.
 			const pasted = "0123456789abcdef0123456789abcdef"
 			selection := lineupSelection(t, tree, domain.RoleReviewer)
 			selection.ModelID = pasted
@@ -656,7 +580,6 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 		})
 
 		t.Run("the line does not hold against its command", func(t *testing.T) {
-			// Each line names the composed agent, so only the anchor refuses.
 			unrecorded := seedReviewedRun(t, st, "run-unrecorded")
 			setReviewedRunLine(t, st, unrecorded, domain.RoleReviewer, lineupSelection(t, tree, domain.RoleReviewer), "cmd-never-recorded", 0)
 			refused(t, exec.ReviewRequest{RunID: unrecorded.ID}, "cmd-never-recorded")
@@ -671,17 +594,11 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 		})
 
 		t.Run("the request names no stored run", func(t *testing.T) {
-			// Whether the task has a line cannot be read, so the review is
-			// refused instead of run on the assumption that it has none.
 			refused(t, exec.ReviewRequest{RunID: "run-never-stored"}, "run-never-stored")
 		})
 	})
 }
 
-// TestReviewInvocationIsRefusedBeforeItIsAdmitted admits a review invocation
-// for each review role and then breaks, one at a time, what review admission
-// rests on. Each refusal names the role, and none returns a snapshot the
-// engine could store: a refused invocation is never requested.
 func TestReviewInvocationIsRefusedBeforeItIsAdmitted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -734,7 +651,6 @@ func TestReviewInvocationIsRefusedBeforeItIsAdmitted(t *testing.T) {
 			},
 			want: "role ",
 		},
-		// Only the routed reviewer reads a task line.
 		"the task's line names an agent on another harness": {
 			roles: []domain.RoleName{domain.RoleReviewer},
 			breakIt: func(t *testing.T, f *fixture, role domain.RoleName, _ engine.ReviewRoleAgent) {
@@ -790,10 +706,6 @@ func TestReviewInvocationIsRefusedBeforeItIsAdmitted(t *testing.T) {
 	}
 }
 
-// TestWriterRoleFailureHoldsAdmissionAndRaisesOneItem covers the startup
-// check for the writer roles: a role whose line names another prompt closes
-// the gate, raises one system_health item naming the role, raises no second
-// item on the next start, and the item resolves once the role admits.
 func TestWriterRoleFailureHoldsAdmissionAndRaisesOneItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -835,7 +747,6 @@ func TestWriterRoleFailureHoldsAdmissionAndRaisesOneItem(t *testing.T) {
 			t.Fatalf("gate with every role admitted: %v", err)
 		}
 
-		// The daemon now runs another remediation prompt than the line names.
 		prompts[domain.RoleRemediator] = prompts[domain.RoleImplementer]
 		failure := daemoncompose.CheckWriterRoles(ctx, st, *selection, prompts, now)
 		if failure == nil || failure.Role != domain.RoleRemediator || !errors.Is(failure, engine.ErrAgentNotAdmissible) {
@@ -854,7 +765,6 @@ func TestWriterRoleFailureHoldsAdmissionAndRaisesOneItem(t *testing.T) {
 			!strings.HasPrefix(string(items[0].ID), daemoncompose.AgentSelectionItemPrefix+daemoncompose.RoleCausePrefix+"remediator-") {
 			t.Fatalf("items after a role failure = %+v", items)
 		}
-		// A start that fails before the engine exists reports the same item.
 		if err := daemoncompose.ReportRoleFailure(ctx, st, failure, now); err != nil {
 			t.Fatal(err)
 		}
@@ -917,10 +827,6 @@ func reenrollStartupRole(t *testing.T, st *store.Store, enrollment domain.Client
 	}
 }
 
-// enrollSecondSubscription enrolls a second Claude identity whose one
-// generation copies source's, on its own auth-store volume, and returns the
-// new enrollment. A test moves lineup lines onto it to put roles on a
-// healthy subscription beside a marked one.
 func enrollSecondSubscription(t *testing.T, st *store.Store, source engine.RoleAgent, at time.Time) domain.ClientEnrollment {
 	t.Helper()
 	ctx := t.Context()
@@ -977,8 +883,6 @@ func TestMarkedWriterRoleDoesNotHoldTheLineup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A second subscription runs the implementer and remediator. The
-		// specifier stays on the generation that will be marked.
 		enrollment := enrollSecondSubscription(t, st, source, at)
 		moved := lineupSelection(t, tree, domain.RoleImplementer)
 		for i := range tree.Lineup {
@@ -1105,13 +1009,6 @@ func TestReviewSelectionOnAMarkedGeneration(t *testing.T) {
 	}
 }
 
-// TestRetiredIdentityWorkHoldsAdmissionUntilItIsStopped covers retirement and
-// cancellation. An open task admitted under an identity that is then disabled
-// with no enrollment holds the gate and raises one item naming the identity
-// and the task, and the daemon stops nothing: that state is also an identity
-// nobody adopted yet. The retirement act records one Stop, a rerun records
-// nothing more, and the gate opens and the item resolves once the
-// cancellation is confirmed.
 func TestRetiredIdentityWorkHoldsAdmissionUntilItIsStopped(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1119,7 +1016,6 @@ func TestRetiredIdentityWorkHoldsAdmissionUntilItIsStopped(t *testing.T) {
 	now := time.Now().UTC()
 	gate := daemoncompose.AgentSelectionGate(st, nil)
 
-	// An enabled identity is not retired, whatever it owns.
 	if err := gate(ctx); err != nil {
 		t.Fatalf("gate before retirement: %v", err)
 	}
@@ -1147,7 +1043,6 @@ func TestRetiredIdentityWorkHoldsAdmissionUntilItIsStopped(t *testing.T) {
 		t.Fatalf("items after retirement = %+v", items)
 	}
 
-	// The operator retires the identity: one Stop for the task it owns.
 	stopped, err := stopRetiredTasks(ctx, st, "flag-era-auth", now)
 	if err != nil || len(stopped) != 1 || stopped[0] != taskID {
 		t.Fatalf("stopRetiredTasks = %v, %v", stopped, err)
@@ -1156,12 +1051,10 @@ func TestRetiredIdentityWorkHoldsAdmissionUntilItIsStopped(t *testing.T) {
 	if cancellation == nil || cancellation.State != domain.TaskCancellationRequested {
 		t.Fatalf("cancellation after retirement = %+v", cancellation)
 	}
-	// Requested is not confirmed: the gate holds until teardown is proved.
 	if err := gate(ctx); !errors.Is(err, daemoncompose.ErrRetiredIdentityOwnsWork) {
 		t.Fatalf("gate with an unconfirmed cancellation = %v", err)
 	}
 
-	// A rerun and a restart find the Stop recorded and the item open.
 	if stopped, err := stopRetiredTasks(ctx, st, "flag-era-auth", now.Add(time.Minute)); err != nil || len(stopped) != 1 {
 		t.Fatalf("second stopRetiredTasks = %v, %v", stopped, err)
 	}
@@ -1175,7 +1068,6 @@ func TestRetiredIdentityWorkHoldsAdmissionUntilItIsStopped(t *testing.T) {
 		t.Fatalf("items after a restart = %+v", got)
 	}
 
-	// The cancellation loop confirms teardown.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		_, err := tx.AcknowledgeTaskCancellation(ctx, domain.TaskCancellationAcknowledgement{
 			ID: "ack-retired", RequestID: cancellation.RequestID, TargetDigest: cancellation.TargetDigest,
@@ -1215,15 +1107,10 @@ func agentSelectionItems(t *testing.T, st *store.Store) []domain.AttentionItem {
 	return items
 }
 
-// removedReviewFlags are the four flags whose values the review agents now
-// name. A command line that still passes one is refused, not silently
-// ignored: an operator who kept the flag would otherwise believe it chose
-// the model the review ran on.
 var removedReviewFlags = []string{
 	"-review-model", "-review-reasoning-effort", "-shadow-review-model", "-shadow-review-reasoning-effort",
 }
 
-// The daemon's review flags bind as before and name no model and no effort.
 func TestReviewFlags(t *testing.T) {
 	t.Parallel()
 	args := []string{
@@ -1262,9 +1149,6 @@ func TestReviewFlags(t *testing.T) {
 	}
 }
 
-// Preflight parses its own registration of the review flags, so it is held
-// to the same four removals: the fixture's command line parses, and adding
-// any one of them does not.
 func TestPreflightRefusesTheRemovedReviewFlags(t *testing.T) {
 	t.Parallel()
 	args, _ := preflightFixture(t)
@@ -1280,9 +1164,6 @@ func TestPreflightRefusesTheRemovedReviewFlags(t *testing.T) {
 	}
 }
 
-// admittedReviewRequest is a review request for the run as the engine would
-// send it: it carries the admission snapshot of the agent the role's line
-// resolves, which is the agent a source composed from the same tree runs.
 func admittedReviewRequest(
 	t *testing.T, st *store.Store, tree agenttree.Tree, role domain.RoleName, runID domain.RunID,
 ) exec.ReviewRequest {
@@ -1298,8 +1179,6 @@ func admittedReviewRequest(
 	return exec.ReviewRequest{RunID: runID, Admission: admission}
 }
 
-// testReviewRole is the review spec the daemon composes for a role whose line
-// runs the fixture harness: Codex for the reviewer, Claude for the shadow.
 func testReviewRole(role domain.RoleName, egress []string) engine.ReviewRole {
 	provider := daemoncompose.ShadowReviewProvider()
 	if role == domain.RoleReviewer {
@@ -1308,7 +1187,6 @@ func testReviewRole(role domain.RoleName, egress []string) engine.ReviewRole {
 	return daemoncompose.ReviewRole(role, provider, egress)
 }
 
-// testReviewRoles composes testReviewRole for each role in egress.
 func testReviewRoles(egress map[domain.RoleName][]string) map[domain.RoleName]engine.ReviewRole {
 	roles := make(map[domain.RoleName]engine.ReviewRole, len(egress))
 	for role, endpoints := range egress {
@@ -1317,12 +1195,6 @@ func testReviewRoles(egress map[domain.RoleName][]string) map[domain.RoleName]en
 	return roles
 }
 
-// TestReviewAdmissionRefusesALineOnAnotherHarness covers the per-launch
-// recheck across a harness switch (#397): a review source composed for one
-// harness refuses its next review once the reviewer line names an agent on
-// the other, and a source whose vendor is not the agent adapter's refuses
-// even on the right harness. The restart that recomposes the source for the
-// new line admits it.
 func TestReviewAdmissionRefusesALineOnAnotherHarness(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1373,7 +1245,6 @@ func TestReviewAdmissionRefusesALineOnAnotherHarness(t *testing.T) {
 	})
 }
 
-// lineupSelection is the selection the tree's lineup line for role names.
 func lineupSelection(t *testing.T, tree agenttree.Tree, role domain.RoleName) domain.TaskLineSelection {
 	t.Helper()
 	for _, line := range tree.Lineup {

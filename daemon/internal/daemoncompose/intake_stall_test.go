@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestIntakeServesOtherRepositoryWhileOneStalls: while one repository's label
-// listing hangs on GitHub, the pass still admits another repository's
-// labeled issue (#3215). The stalled initiator comes first, so a pass that
-// visits initiators in turn fails this.
 func TestIntakeServesOtherRepositoryWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)

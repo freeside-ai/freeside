@@ -164,10 +164,6 @@ func checkFailureSuccessor() domain.PublicationSuccessor {
 	}
 }
 
-// A check_failure record (issue #3598) has the v3 shape with no reason plus
-// the failure record's digest, and no field of another origin. It hands its
-// head off in place, as hand_back does, without the hand-back's permission
-// to adopt a foreign head or its external findings.
 func TestPublicationSuccessorCheckFailureValidation(t *testing.T) {
 	valid := checkFailureSuccessor()
 	if err := valid.Validate(); err != nil {
@@ -206,7 +202,6 @@ func TestPublicationSuccessorCheckFailureValidation(t *testing.T) {
 			t.Errorf("%s: invalid check_failure successor accepted", name)
 		}
 	}
-	// No other version carries the failure digest.
 	for _, other := range []domain.PublicationSuccessor{
 		reentrySuccessor(), externalReviewSuccessor(), handoffConflictSuccessor(), handBackSuccessor(),
 	} {
@@ -217,9 +212,6 @@ func TestPublicationSuccessorCheckFailureValidation(t *testing.T) {
 	}
 }
 
-// A check_failure cycle's first remediation answers the failed check on the
-// cycle's own round, head, and base, with no adjudication or findings; later
-// rounds are ordinary.
 func TestPublicationSuccessorCheckFailureRemediation(t *testing.T) {
 	successor := checkFailureSuccessor()
 	first := domain.RemediationInvocationIntent{
@@ -255,8 +247,6 @@ func TestPublicationSuccessorCheckFailureRemediation(t *testing.T) {
 	}
 }
 
-// A hand_back record (issue #3160) has the external_review shape under its own
-// version and origin, and neither pairs with the other's.
 func TestPublicationSuccessorHandBackValidation(t *testing.T) {
 	valid := handBackSuccessor()
 	if err := valid.Validate(); err != nil {
@@ -298,8 +288,6 @@ func TestPublicationSuccessorHandBackValidation(t *testing.T) {
 			t.Errorf("%s: invalid hand_back successor accepted", name)
 		}
 	}
-	// One superseded item admits one commandless successor, whatever its
-	// origin.
 	external := externalReviewSuccessor()
 	if valid.PublicationID() != external.PublicationID() || valid.Key() != external.Key() ||
 		valid.ReadyItemID() != external.ReadyItemID() || valid.TaskKey() != external.TaskKey() {
@@ -307,9 +295,6 @@ func TestPublicationSuccessorHandBackValidation(t *testing.T) {
 	}
 }
 
-// The adopted head is foreign, yet the authority admits remediation on it at
-// the base its prior review used: the authority is the permission to replace
-// it.
 func TestPublicationSuccessorHandBackRemediation(t *testing.T) {
 	successor := handBackSuccessor()
 	request := domain.RemediationInvocationIntent{
@@ -334,9 +319,6 @@ func TestPublicationSuccessorHandBackRemediation(t *testing.T) {
 	}
 }
 
-// An external_review record carries the triggering finding and the admitting
-// profile and nothing an operator command or a readiness invalidation would;
-// the earlier versions carry neither of its two fields.
 func TestPublicationSuccessorExternalReviewValidation(t *testing.T) {
 	if err := externalReviewSuccessor().Validate(); err != nil {
 		t.Fatal(err)
@@ -374,8 +356,6 @@ func TestPublicationSuccessorExternalReviewValidation(t *testing.T) {
 			t.Errorf("readiness re-entry carrying an external review %s accepted", name)
 		}
 	}
-	// One superseded item admits one commandless successor, whatever its
-	// origin: the two origins share every predecessor-keyed identity.
 	external, invalidated := externalReviewSuccessor(), reentrySuccessor()
 	if external.PublicationID() != invalidated.PublicationID() || external.Key() != invalidated.Key() ||
 		external.ReadyItemID() != invalidated.ReadyItemID() || external.BlockedItemID() != invalidated.BlockedItemID() ||
@@ -384,8 +364,6 @@ func TestPublicationSuccessorExternalReviewValidation(t *testing.T) {
 	}
 }
 
-// The head an external reviewer commented on is Freeside's own, so
-// remediation may replace it, under the same one-base rule as a base advance.
 func TestPublicationSuccessorExternalReviewRemediation(t *testing.T) {
 	external := externalReviewSuccessor()
 	request := domain.RemediationInvocationIntent{
@@ -447,7 +425,6 @@ func TestPublicationSuccessorReentryValidation(t *testing.T) {
 			t.Errorf("%s: invalid re-entry successor accepted: %#v", name, invalid)
 		}
 	}
-	// A legacy feedback record may not smuggle re-entry coordinates.
 	legacy := domain.PublicationSuccessor{
 		Version: domain.PublicationSuccessorVersion, RunID: "run-1", CommandID: "return-1",
 		FeedbackInvocationID: "inv-feedback-1", PredecessorItemID: "production-ready-run-1", PriorReviewInvocationID: "review-1", ReviewRound: 2,
@@ -458,8 +435,6 @@ func TestPublicationSuccessorReentryValidation(t *testing.T) {
 	}
 }
 
-// The re-entered cycle's identities depend only on the run and the superseded
-// item, so a later commandless origin joins without changing them (#1622).
 func TestPublicationSuccessorReentryIdentities(t *testing.T) {
 	base := reentrySuccessor()
 	type identities struct {
@@ -498,8 +473,6 @@ func TestPublicationSuccessorReentryIdentities(t *testing.T) {
 	for _, origin := range []domain.PublicationSuccessorOrigin{
 		domain.PublicationSuccessorFeedback, domain.PublicationSuccessorRemediation,
 	} {
-		// The command names the superseded item, the closest a command-keyed
-		// identity can come to the re-entry key.
 		commanded := of(domain.PublicationSuccessor{
 			Version: domain.PublicationContinuationVersion, Origin: origin, RunID: base.RunID,
 			CommandID: string(base.PredecessorItemID), PredecessorItemID: base.PredecessorItemID,
@@ -509,7 +482,6 @@ func TestPublicationSuccessorReentryIdentities(t *testing.T) {
 			t.Fatalf("%s identity collides with re-entry: %#v", origin, commanded)
 		}
 	}
-	// Item IDs are free text; the outbox key takes the publication ID unescaped.
 	hostile := reentrySuccessor()
 	hostile.PredecessorItemID = "item/../with spaces"
 	if id := string(hostile.PublicationID()); len(id) != len("publish-reentry-")+64 || strings.ContainsAny(id, "/ .") {
@@ -526,7 +498,6 @@ func TestPublicationSuccessorReentryRemediation(t *testing.T) {
 	if !advanced.AllowsRemediation(request) {
 		t.Fatal("base_advanced re-entry refused remediation at its review round")
 	}
-	// The authority is for one base and, at its first round, one head.
 	otherBase := request
 	otherBase.BaseSHA = "another-base"
 	otherHead := request
@@ -534,7 +505,6 @@ func TestPublicationSuccessorReentryRemediation(t *testing.T) {
 	if advanced.AllowsRemediation(otherBase) || advanced.AllowsRemediation(otherHead) {
 		t.Fatal("base_advanced re-entry admitted a first-round request for other coordinates")
 	}
-	// A later round reviews the head remediation pushed, on the same base.
 	otherHead.Round, otherBase.Round = advanced.ReviewRound+1, advanced.ReviewRound+1
 	if !advanced.AllowsRemediation(otherHead) || advanced.AllowsRemediation(otherBase) {
 		t.Fatal("later-round remediation is not bound to the re-entry base alone")
@@ -553,11 +523,6 @@ func TestPublicationSuccessorReentryRemediation(t *testing.T) {
 	}
 }
 
-// A record at a retired version fails loudly (issue #3341). Versions 5 and 6
-// re-entered an unpublished head at a newer base; no writer has sealed one
-// since the handoff check replaced that re-entry (567421d46). The bodies are
-// the canonical shapes their goldens pinned, so only the retired version and
-// origin can be what refuses them.
 func TestPublicationSuccessorRetiredVersionsAreRefused(t *testing.T) {
 	for _, body := range []string{
 		`{"version":"freeside.publication-successor/v5","run_id":"run-1","command_id":"","feedback_invocation_id":"","predecessor_item_id":"production-ready-run-1","prior_review_invocation_id":"review-1","review_round":2,"origin":"unpublished_base_advance","reentry":{"reason":"base_advanced","base_sha":"base-2","head_sha":"head-1"}}`,
@@ -569,12 +534,6 @@ func TestPublicationSuccessorRetiredVersionsAreRefused(t *testing.T) {
 	}
 }
 
-// TestHandBackCommentOffersAFixToTheWholeScope pins the one widening of the
-// location rule (issue #3160): only the locationless comment a hand_back
-// authority consumed is offered a fix and granted `allowed` without a
-// location, and only while the run declares a path. An external_review
-// cycle's comment, another finding, and a located finding keep the ordinary
-// rule.
 func TestHandBackCommentOffersAFixToTheWholeScope(t *testing.T) {
 	authority := handBackSuccessor()
 	comment := domain.Finding{ID: authority.ExternalFindingID}

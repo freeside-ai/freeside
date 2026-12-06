@@ -32,8 +32,6 @@ func graphQLIssueClosureResponse(issueNumber int, eventNodeID, closer string) st
 	)
 }
 
-// conditionalRequests counts logged requests that carried
-// If-None-Match.
 func conditionalRequests(gh *fakeGitHub) int {
 	n := 0
 	for _, r := range gh.requestLog() {
@@ -44,11 +42,6 @@ func conditionalRequests(gh *fakeGitHub) int {
 	return n
 }
 
-// TestReconcileRefConditional (issue #81 acceptance 3): the first poll
-// is unconditional and establishes the validator; the second rides
-// If-None-Match, is answered 304, and returns the cached observation
-// unchanged; a moved ref invalidates the validator and is observed
-// fresh.
 func TestReconcileRefConditional(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -90,8 +83,6 @@ func TestReconcileRefConditional(t *testing.T) {
 	}
 }
 
-// TestReconcileRefAbsent: ref absence is an observation, and with no
-// validator the next poll stays unconditional.
 func TestReconcileRefAbsent(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -112,9 +103,6 @@ func TestReconcileRefAbsent(t *testing.T) {
 	}
 }
 
-// TestReconcilePullConditional mirrors the ref cycle for a pull
-// request: unconditional, then 304 without churn, then a fresh
-// observation after the PR changes.
 func TestReconcilePullConditional(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -155,9 +143,6 @@ func TestReconcilePullConditional(t *testing.T) {
 	}
 }
 
-// TestReconcilePullLabels: the observation carries the pull request's label
-// names, a 304 keeps them, and a label change arrives as a new observation
-// (issue #3160).
 func TestReconcilePullLabels(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -259,9 +244,6 @@ func TestEvictResourceCachesForceUnconditionalRefetch(t *testing.T) {
 	})
 }
 
-// TestReconcilePerResourceValidators (issue #81 acceptance 3, the "no
-// global cursor" half): each resource carries its own validator, so
-// one resource changing does not disturb another's 304 cycle.
 func TestReconcilePerResourceValidators(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -275,7 +257,6 @@ func TestReconcilePerResourceValidators(t *testing.T) {
 		}
 	}
 
-	// One resource moves; the other's cached validator must still 304.
 	gh.refs["freeside/publish/aaaa"] = testOtherSHA
 	moved, err := r.ReconcileRef(context.Background(), testRepo, "freeside/publish/aaaa")
 	if err != nil {
@@ -293,10 +274,6 @@ func TestReconcilePerResourceValidators(t *testing.T) {
 	}
 }
 
-// TestReconcilePullSurfacesRetarget: the observation carries every
-// identity-bound coordinate, so an external retarget is visible in the
-// next fresh observation instead of being cached behind a new
-// validator and then confirmed as "unchanged" by every later 304.
 func TestReconcilePullSurfacesRetarget(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -330,8 +307,6 @@ func TestReconcilePullSurfacesRetarget(t *testing.T) {
 	}
 }
 
-// TestReconcileRefRejectsWrongRefName: a ref observation naming a
-// different ref must not be attributed to the requested branch.
 func TestReconcileRefRejectsWrongRefName(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -344,10 +319,6 @@ func TestReconcileRefRejectsWrongRefName(t *testing.T) {
 	}
 }
 
-// TestReconcileRefusesUnsolicited304: a 304 answers the validator we
-// sent; a server answering 304 to an unconditional request must not
-// have the reconciler fabricate a "confirmed" observation out of an
-// empty cache.
 func TestReconcileRefusesUnsolicited304(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -364,7 +335,6 @@ func TestReconcileRefusesUnsolicited304(t *testing.T) {
 	}
 }
 
-// TestReconcileValidation covers fail-fast argument checks.
 func TestReconcileValidation(t *testing.T) {
 	t.Parallel()
 	r := newTestReconciler(t, newFakeGitHub(t))
@@ -379,10 +349,6 @@ func TestReconcileValidation(t *testing.T) {
 	}
 }
 
-// TestReconcilePullMergeState (§5.18 capture, issue #443): a merged PR's
-// observation carries the merged bit, its merge commit, and the observed
-// base-repository identity; an unmerged PR never surfaces GitHub's
-// test-merge commit as a fact.
 func TestReconcilePullMergeState(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -395,7 +361,7 @@ func TestReconcilePullMergeState(t *testing.T) {
 		{
 			Number: 8, State: "open", HeadRef: "feat/y", HeadSHA: testHeadSHA,
 			MergeCommitSHA: testOtherSHA,
-		}, // GitHub's test-merge commit
+		},
 	}
 	r := newTestReconciler(t, gh)
 
@@ -416,9 +382,6 @@ func TestReconcilePullMergeState(t *testing.T) {
 	}
 }
 
-// TestReconcileIssueConditional: the issue observation is conditional like
-// the pull's, and a closed issue's observation carries the closing commit
-// of its latest closed event ("" for a manual close).
 func TestReconcileIssueConditional(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -445,9 +408,9 @@ func TestReconcileIssueConditional(t *testing.T) {
 	gh.mu.Lock()
 	gh.issues[443] = fakeIssue{State: "closed", Events: []fakeIssueEvent{
 		{Event: "labeled"},
-		{Event: "closed"}, // reopened later, no attribution
+		{Event: "closed"},
 		{Event: "reopened"},
-		{Event: "closed", CommitID: &commit}, // the operative closure
+		{Event: "closed", CommitID: &commit},
 	}}
 	gh.issueRevs[443]++
 	gh.mu.Unlock()
@@ -472,9 +435,6 @@ func TestReconcileIssueConditional(t *testing.T) {
 	}
 }
 
-// TestReconcileIssuePRBodyClosureAttribution observes the merge commit of the
-// PR that actually closed an issue through a body keyword, then retains the
-// attributed observation across the issue resource's normal 304 path.
 func TestReconcileIssuePRBodyClosureAttribution(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -505,9 +465,6 @@ func TestReconcileIssuePRBodyClosureAttribution(t *testing.T) {
 	}
 }
 
-// TestReconcileIssueManualClosureIsNotCached proves a definitive manual close
-// cannot pin an empty attribution behind the issue ETag. Each poll retries the
-// full observation unconditionally, while the fact itself remains empty.
 func TestReconcileIssueManualClosureIsNotCached(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -542,9 +499,6 @@ func TestReconcileIssueManualClosureIsNotCached(t *testing.T) {
 	}
 }
 
-// TestReconcileIssueManualClosureRetriesAttribution proves the uncached empty
-// result can adopt a later-attributable closer even when the issue ETag does
-// not change, then resumes the normal attributed 304 path.
 func TestReconcileIssueManualClosureRetriesAttribution(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -581,8 +535,6 @@ func TestReconcileIssueManualClosureRetriesAttribution(t *testing.T) {
 	}
 }
 
-// TestReconcileIssueCommitCloserAttribution covers GraphQL's direct Commit
-// closer variant when REST omitted the commit id for that same closed event.
 func TestReconcileIssueCommitCloserAttribution(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -601,9 +553,6 @@ func TestReconcileIssueCommitCloserAttribution(t *testing.T) {
 	}
 }
 
-// TestReconcileIssueClosureAttributionRejectsUntrustedResponses refutes the
-// new returned-object boundary: ambiguous or malformed closer data must fail
-// the observation instead of becoming an empty or mismatched completion fact.
 func TestReconcileIssueClosureAttributionRejectsUntrustedResponses(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -644,8 +593,6 @@ func TestReconcileIssueClosureAttributionRejectsUntrustedResponses(t *testing.T)
 	}
 }
 
-// TestReconcileIssueEventPagination: the closing-commit walk follows
-// rel="next" pages, so the latest closed event on a later page wins.
 func TestReconcileIssueEventPagination(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -672,9 +619,6 @@ func TestReconcileIssueEventPagination(t *testing.T) {
 	}
 }
 
-// TestReconcileIssueRejectsPullRequest: a bound issue number that is
-// secretly a pull request fails the observation, so one resource cannot
-// impersonate the other.
 func TestReconcileIssueRejectsPullRequest(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)

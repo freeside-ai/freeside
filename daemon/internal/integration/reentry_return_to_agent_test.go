@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestReenteredReadyItemOffersNoReturnToAgent: a re-entered cycle imported
-// nothing, so there is no candidate to hand back. Its ready item does not
-// offer the action, the command is rejected with a typed error before any
-// fetch or replay, and the item keeps the readiness the cycle re-earned.
 func TestReenteredReadyItemOffersNoReturnToAgent(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

@@ -22,15 +22,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// handoffFixture wires a fake runtime to a backend with deterministic
-// waiting: Sleep is a no-op counter, and timeouts are budgeted in whole poll
-// intervals, so no test depends on wall-clock time.
 type handoffFixture struct {
-	rt     *fakeRuntime
-	cfg    Config
-	sleeps *int
-	// scratchRoot is the test-owned host temp dir isolateScratch points
-	// TMPDIR at; empty until then.
+	rt          *fakeRuntime
+	cfg         Config
+	sleeps      *int
 	scratchRoot string
 }
 
@@ -40,7 +35,7 @@ func newHandoffFixture(t *testing.T) *handoffFixture {
 	cfg := testConfig()
 	cfg.ExportRoot = t.TempDir()
 	cfg.PollInterval = 100 * time.Millisecond
-	cfg.WriterStopTimeout = time.Second // 10 poll attempts, with a non-flaky real deadline
+	cfg.WriterStopTimeout = time.Second
 	cfg.ExporterTimeout = time.Second
 	cfg.Sleep = func(context.Context, time.Duration) error {
 		sleeps++
@@ -50,11 +45,6 @@ func newHandoffFixture(t *testing.T) *handoffFixture {
 	return &handoffFixture{rt: newFakeRuntime(t), cfg: cfg, sleeps: &sleeps}
 }
 
-// isolateScratch points TMPDIR at a directory this test owns, so the
-// handoff's os.MkdirTemp("", ...) scratch lands where no other test process
-// writes, and scratchDirs can attribute every match to this handoff. It is
-// opt-in rather than part of newHandoffFixture because t.Setenv panics in a
-// parallel test, and only the tests that inspect scratch need it.
 func (fx *handoffFixture) isolateScratch(t *testing.T) {
 	t.Helper()
 	fx.scratchRoot = t.TempDir()
@@ -88,10 +78,6 @@ func (fx *handoffFixture) run(t *testing.T) (*HandoffResult, error) {
 	return res, err
 }
 
-// seed points the fixture at a real daemon-owned checkout under a real seed
-// root and returns the matching spec. The checkout is a real directory tree
-// because stageSeedSource reads the host, and a fake path cannot exercise the
-// containment and shape rules that are the point of it.
 func (fx *handoffFixture) seed(t *testing.T) HandoffSpec {
 	t.Helper()
 	root := t.TempDir()
@@ -102,7 +88,6 @@ func (fx *handoffFixture) seed(t *testing.T) HandoffSpec {
 	return hs
 }
 
-// runSeeded is run() over a base_checkout seed.
 func (fx *handoffFixture) runSeeded(t *testing.T) (*HandoffResult, error) {
 	t.Helper()
 	hs := fx.seed(t)
@@ -140,10 +125,6 @@ func TestHandoffChecksCanonicalSeedSnapshotBeforeLaunchingAContainer(t *testing.
 	}
 }
 
-// A seed larger than its workspace volume is refused by name on the host,
-// before any container starts. Without it the seeder's copy overflows the
-// volume, the seeder's exit status is ignored, and the observer's categorical
-// proof mismatch is all the operator sees (#2382's live run).
 func TestHandoffRefusesASeedLargerThanTheWorkspaceVolume(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -218,8 +199,6 @@ func TestHandoffRejectsSourceGitConfigBeforeWorkspaceCheck(t *testing.T) {
 	}
 }
 
-// assertReaped proves teardown left nothing: no containers, no volumes
-// (acceptance 5, asserted after success and after every induced failure).
 func (fx *handoffFixture) assertReaped(t *testing.T) {
 	t.Helper()
 	fx.rt.mu.Lock()
@@ -284,9 +263,6 @@ func TestHandoffSuccess(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffScratchCheckIgnoresForeignDirs: a scratch dir another process
-// left in the shared temp dir, named for the same fixture run ID, neither
-// fails this handoff's scratch check nor gets removed by it.
 func TestHandoffScratchCheckIgnoresForeignDirs(t *testing.T) {
 	shared := t.TempDir()
 	t.Setenv("TMPDIR", shared)
@@ -307,10 +283,6 @@ func TestHandoffScratchCheckIgnoresForeignDirs(t *testing.T) {
 	}
 }
 
-// assertOnlyExportSurvives requires the returned output dir to be this run's
-// only scratch left: the archive dir is removed and no other handoff temp
-// dir lingers. Requiring the output dir to appear proves scratchDirs scans
-// ExportRoot.
 func (fx *handoffFixture) assertOnlyExportSurvives(t *testing.T, res *HandoffResult) {
 	t.Helper()
 	got := fx.scratchDirs(t, testHandoffSpec().RunID)
@@ -319,8 +291,6 @@ func (fx *handoffFixture) assertOnlyExportSurvives(t *testing.T, res *HandoffRes
 	}
 }
 
-// The egress observation is read from the run's own proxy: provider_only
-// reports the provider endpoints and no registry set.
 func TestHandoffRecordsProviderOnlyAllowlist(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -361,9 +331,6 @@ func TestHandoffRecordsProviderRegistryAllowlist(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// The writer's proxy is the registry-aware one: a declared registry is
-// admitted, resolved through the configured lookup, and dialed at the address
-// that lookup returned, while an undeclared authority is refused unresolved.
 func TestHandoffProxyResolvesDeclaredRegistries(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -400,8 +367,6 @@ func TestHandoffProxyResolvesDeclaredRegistries(t *testing.T) {
 		}
 		return strings.TrimSpace(status)
 	}
-	// The writer's view: its own spec names the proxy, and the proxy is
-	// already serving when the writer is created.
 	statuses := map[string]string{}
 	fx.rt.onCreateContainer = func(spec ContainerSpec) error {
 		if spec.Name != namesFor(hs.RunID).Agent {
@@ -440,8 +405,6 @@ func TestHandoffProxyResolvesDeclaredRegistries(t *testing.T) {
 	}
 }
 
-// A spec whose profile and registry set disagree is refused before the gate
-// creates any runtime object.
 func TestHandoffRefusesMismatchedRegistrySetBeforeAnyObject(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(*HandoffSpec){
@@ -466,9 +429,6 @@ func TestHandoffRefusesMismatchedRegistrySetBeforeAnyObject(t *testing.T) {
 	}
 }
 
-// The handoff trusts what the proxy reports it enforces, not what it was
-// configured with: any difference from the requested profile's allowlist
-// fails closed before the writer exists.
 func TestHandoffRejectsRealizedAllowlistMismatch(t *testing.T) {
 	t.Parallel()
 	const provider, registry = "provider.example:443", "registry.npmjs.org:443"
@@ -702,11 +662,6 @@ func TestHandoffRootFSArchiveCap(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffOrderObservedState is acceptance 3: the gate acts on observed
-// stopped state, never on scheduling intent. The agent reports running for
-// three polls; nothing writer-terminating or exporter-related may happen
-// before the stopped observation, and the exporter is inspected before it
-// is started (check 4 is pre-execution).
 func TestHandoffOrderObservedState(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -732,8 +687,6 @@ func TestHandoffOrderObservedState(t *testing.T) {
 	inspectExporter := idx("inspect " + names.Exporter)
 	startExporter := idx("start-container " + names.Exporter)
 
-	// Five agent inspects: one stopped pre-start allowlist check, three
-	// running polls, and the final stopped observation.
 	agentInspects := 0
 	lastAgentInspect := -1
 	fx.rt.mu.Lock()
@@ -761,11 +714,6 @@ func TestHandoffOrderObservedState(t *testing.T) {
 	}
 }
 
-// TestHandoffSeedsBeforeTheWriterStarts pins the unit's central ordering
-// claim: the workspace is seeded at the declared base, and the seeder's
-// read-write attachment is proven released, before the writer VM is ever
-// started. The final inequality (seeder absent < agent start) is the
-// acceptance criterion itself, not an implementation detail.
 func TestHandoffSeedsBeforeTheWriterStarts(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -776,8 +724,6 @@ func TestHandoffSeedsBeforeTheWriterStarts(t *testing.T) {
 		t.Fatalf("Handoff = %v, want success", err)
 	}
 
-	// The observation is the deliverable: the base came off the volume, in the
-	// vocabulary domain.ExecutionExport.ObservedBaseSHA expects.
 	if !res.Workspace.Seeded {
 		t.Error("Workspace.Seeded = false, want true")
 	}
@@ -804,15 +750,11 @@ func TestHandoffSeedsBeforeTheWriterStarts(t *testing.T) {
 		{"inspect seeder (pre-execution allowlist)", idx("inspect " + names.Seeder)},
 		{"start seeder", idx("start-container " + names.Seeder)},
 		{"delete seeder", idx("delete-container " + names.Seeder)},
-		// The observer only runs once the seeder's read-write attachment is
-		// provably gone, and it reads through a read-only mount.
 		{"create observer", idx("create-container " + names.Observer)},
 		{"inspect observer (pre-execution allowlist)", idx("inspect " + names.Observer)},
 		{"start observer", idx("start-container " + names.Observer)},
 		{"export observer proof", idx("export " + names.Observer)},
 		{"delete observer", idx("delete-container " + names.Observer)},
-		// The attestation precedes the writer because the base is a pre-writer
-		// fact: the agent may legitimately move HEAD.
 		{"create agent", idx("create-container " + names.Agent)},
 		{"start agent", idx("start-container " + names.Agent)},
 	}
@@ -822,8 +764,6 @@ func TestHandoffSeedsBeforeTheWriterStarts(t *testing.T) {
 		}
 	}
 
-	// Both copies land between the seeder's start and its stop, in order: the
-	// checkout first, the completion sentinel only once it is whole.
 	fx.rt.mu.Lock()
 	var copies []fakeCopy
 	for _, copy := range fx.rt.copies {
@@ -841,8 +781,6 @@ func TestHandoffSeedsBeforeTheWriterStarts(t *testing.T) {
 	if copies[1].targetDir != fx.cfg.SeedReadyDir {
 		t.Errorf("second copy targeted %q, want the sentinel dir %q", copies[1].targetDir, fx.cfg.SeedReadyDir)
 	}
-	// Staging into the workspace mount is the silent-failure case on the
-	// reference runtime, so assert the gate never aims a copy there.
 	for _, c := range copies {
 		if c.targetDir == fx.cfg.WorkspaceTarget ||
 			strings.HasPrefix(c.targetDir, fx.cfg.WorkspaceTarget+"/") {
@@ -855,9 +793,6 @@ func TestHandoffSeedsBeforeTheWriterStarts(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffBlankSeedTouchesNoSeeder proves the blank mode is a real no-op:
-// the conformance suite runs it on every Full pass, so it must not create,
-// start, or copy into anything.
 func TestHandoffBlankSeedTouchesNoSeeder(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -888,15 +823,6 @@ func TestHandoffBlankSeedTouchesNoSeeder(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffSeedingFailsClosed induces every way seeding and its attestation
-// can go wrong and asserts each fails closed under the check that names it,
-// leaving nothing behind.
-//
-// The case that matters most is "copy succeeds but seeds nothing": the
-// reference runtime discards a copy aimed at a mounted volume and still exits
-// 0, so a gate that believed the copy's exit status would run the writer
-// against an empty workspace while reporting the declared base. Here the gate
-// must refuse, and it must refuse on the attestation, not on the copy.
 func TestHandoffSeedingFailsClosed(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -945,9 +871,6 @@ func TestHandoffSeedingFailsClosed(t *testing.T) {
 		{"observer never stops", func(_ *testing.T, fx *handoffFixture, _ *HandoffSpec) {
 			fx.rt.runningInspects[names.Observer] = math.MaxInt - 1
 		}, CheckObservedBaseIdentity},
-		// Only the gate's own delete is subverted; teardown's later delete is
-		// left working, so the assertion is that the absence proof catches a
-		// delete that reported success, not that teardown gives up.
 		{"seeder delete reports success but leaves it listed", func(_ *testing.T, fx *handoffFixture, _ *HandoffSpec) {
 			subverted := false
 			fx.rt.onDeleteContainer = func(id string) (bool, error) {
@@ -986,8 +909,6 @@ func TestHandoffSeedingFailsClosed(t *testing.T) {
 				return setProofValue(p, baseProofReplacementsKey, "present")
 			}
 		}, CheckObservedBaseIdentity},
-		// A proof carrying another run's (or the image's) nonce proves nothing
-		// about this workspace.
 		{"proof replays a foreign nonce", func(_ *testing.T, fx *handoffFixture, _ *HandoffSpec) {
 			fx.rt.observerProof = func(_ string, p []byte) []byte {
 				return setProofValue(p, baseProofNonceKey, strings.Repeat("f", 32))
@@ -1028,7 +949,6 @@ func TestHandoffSeedingFailsClosed(t *testing.T) {
 				t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
 			}
 			wantCheckFailure(t, err, tc.want)
-			// A refused seed must never reach the credential-bearing writer.
 			if i := fx.rt.callIndex("start-container " + names.Agent); i >= 0 {
 				t.Errorf("writer started at %d despite a failed seed", i)
 			}
@@ -1037,7 +957,6 @@ func TestHandoffSeedingFailsClosed(t *testing.T) {
 	}
 }
 
-// runningReport makes one container's pre-start inspection report running.
 func runningReport(id string) func(string, InspectReport) (InspectReport, error) {
 	return func(got string, rep InspectReport) (InspectReport, error) {
 		if got == id && rep.State == StateStopped {
@@ -1047,7 +966,6 @@ func runningReport(id string) func(string, InspectReport) (InspectReport, error)
 	}
 }
 
-// mountRewrite rewrites one container's observed workspace mount.
 func mountRewrite(id string, f func(*Mount)) func(string, InspectReport) (InspectReport, error) {
 	return func(got string, rep InspectReport) (InspectReport, error) {
 		if got == id && len(rep.Mounts) > 0 {
@@ -1078,10 +996,6 @@ func setProofValue(proof []byte, key, value string) []byte {
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
-// TestHandoffRejectsEagerStart is issue #152's induced-failure regression:
-// CreateContainer must leave both payloads inert until their pre-execution
-// inspections pass. A runtime that reports either container running before
-// StartContainer is non-conformant, and the gate must not start that payload.
 func TestHandoffRejectsEagerStart(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -1114,9 +1028,6 @@ func TestHandoffRejectsEagerStart(t *testing.T) {
 	}
 }
 
-// TestHandoffWriterNeverStops is acceptance 2/3 for check 3: a writer that
-// stays running exhausts the observation budget and fails the gate; no
-// exporter is ever created, and teardown still reaps everything.
 func TestHandoffWriterNeverStops(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1131,9 +1042,6 @@ func TestHandoffWriterNeverStops(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffObservationTimeoutBoundsInspect proves the named writer and
-// exporter timeouts are hard ceilings around runtime observation itself, not
-// merely poll-count budgets that a wedged Inspect call can defeat.
 func TestHandoffObservationTimeoutBoundsInspect(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -1174,9 +1082,6 @@ func TestHandoffObservationTimeoutBoundsInspect(t *testing.T) {
 	}
 }
 
-// TestHandoffRuntimeCannotRewriteExpectedSpec treats the Runtime argument as
-// an untrusted call boundary: mutating a received spec may change realized
-// state, but must not rewrite the gate's expected command or mount allowlist.
 func TestHandoffRuntimeCannotRewriteExpectedSpec(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -1220,8 +1125,6 @@ func TestHandoffAgentDeleteFails(t *testing.T) {
 	wantCheckFailure(t, err, CheckWriterTermination)
 }
 
-// TestHandoffAgentStillListed: a successful delete call is not enough; the
-// ID must be absent from the full listing.
 func TestHandoffAgentStillListed(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1233,9 +1136,6 @@ func TestHandoffAgentStillListed(t *testing.T) {
 	wantCheckFailure(t, err, CheckWriterTermination)
 }
 
-// TestHandoffAmbiguousContainerCreateReaped proves an ambiguous agent or
-// exporter create is recovered by inspecting the per-invocation ownership
-// label, then reaped despite the create call reporting failure.
 func TestHandoffAmbiguousContainerCreateReaped(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -1252,10 +1152,6 @@ func TestHandoffAmbiguousContainerCreateReaped(t *testing.T) {
 	}
 }
 
-// TestHandoffAmbiguousContainerCreateReapedAfterCancellation proves
-// ownership recovery happens inside teardown's detached context. The caller
-// is canceled after the runtime inserts the object but before create returns;
-// both agent and exporter must still be discovered by their ownership label.
 func TestHandoffAmbiguousContainerCreateReapedAfterCancellation(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -1274,9 +1170,6 @@ func TestHandoffAmbiguousContainerCreateReapedAfterCancellation(t *testing.T) {
 	}
 }
 
-// TestHandoffAmbiguousVolumeCreateReaped proves a CreateVolume call that
-// makes the workspace and then errors is cleaned up by its unpredictable
-// ownership label, even though no other runtime object was owned.
 func TestHandoffAmbiguousVolumeCreateReaped(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1296,9 +1189,6 @@ func TestHandoffAmbiguousVolumeCreateReaped(t *testing.T) {
 	}
 }
 
-// TestHandoffAmbiguousCreateOwnershipEvidence proves teardown uses
-// inspect when the runtime's list shape omits container labels, while still
-// failing closed if neither runtime view exposes the invocation token.
 func TestHandoffAmbiguousCreateOwnershipEvidence(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -1419,8 +1309,6 @@ func TestHandoffAmbiguousCreateOwnershipEvidence(t *testing.T) {
 			return list, nil
 		}
 
-		// The per-object volume inspect still shows this invocation's token,
-		// so the ambiguously created volume is reaped on that fresh evidence.
 		_, err := fx.run(t)
 		if err == nil {
 			t.Fatal("ambiguous create returned success")
@@ -1467,8 +1355,6 @@ func TestHandoffAmbiguousCreateOwnershipEvidence(t *testing.T) {
 			}
 			return list, nil
 		}
-		// The fallback inspect observes a token-less same-name object: a
-		// colliding foreign volume, spared rather than reaped or failed on.
 		fx.rt.onInspectVolume = func(_ string, v VolumeSummary) (VolumeSummary, error) {
 			v.Labels = runLabels(testHandoffSpec().RunID)
 			v.CreationDate = "foreign-created"
@@ -1490,10 +1376,6 @@ func TestHandoffAmbiguousCreateOwnershipEvidence(t *testing.T) {
 	})
 }
 
-// TestHandoffAmbiguousCreateDuplicateContainerIDFailsTeardown proves a
-// contradictory duplicate identity cannot make list ordering decide whether
-// the invocation token was observed. No candidate is deleted, and the
-// incomplete cleanup is returned as a teardown failure.
 func TestHandoffAmbiguousCreateDuplicateContainerIDFailsTeardown(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1521,9 +1403,6 @@ func TestHandoffAmbiguousCreateDuplicateContainerIDFailsTeardown(t *testing.T) {
 	}
 }
 
-// TestHandoffAmbiguousCreateDuplicateVolumeNameFailsTeardown is the volume
-// sibling: deletion is by name, so a labeled row cannot authorize deletion
-// while a contradictory row presents the same identity.
 func TestHandoffAmbiguousCreateDuplicateVolumeNameFailsTeardown(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1550,9 +1429,6 @@ func TestHandoffAmbiguousCreateDuplicateVolumeNameFailsTeardown(t *testing.T) {
 	}
 }
 
-// TestHandoffUnrelatedDuplicateSummariesDoNotBlockTeardown proves identity
-// contradictions are scoped to the object being classified. A malformed
-// unrelated pair cannot suppress cleanup of the run's owned objects.
 func TestHandoffUnrelatedDuplicateSummariesDoNotBlockTeardown(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1571,8 +1447,6 @@ func TestHandoffUnrelatedDuplicateSummariesDoNotBlockTeardown(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffListContainersError: check 3's absence proof fails closed when
-// the runtime cannot be listed, rather than trusting the delete call.
 func TestHandoffListContainersError(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1588,18 +1462,13 @@ func TestHandoffListContainersError(t *testing.T) {
 	wantCheckFailure(t, err, CheckWriterTermination)
 }
 
-// TestHandoffAgentLingersTeardownReaps: when the agent delete reports
-// success but the container is still listed (a lying runtime, the exact
-// case check 3 catches), the credential-bearing agent must not leak: the
-// liveness flag stays set until absence is proven, so teardown re-attempts
-// to reap it rather than trusting the delete.
 func TestHandoffAgentLingersTeardownReaps(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	names := namesFor(testHandoffSpec().RunID)
 	fx.rt.onDeleteContainer = func(id string) (bool, error) {
 		if id == names.Agent {
-			return true, nil // report success, leave the container
+			return true, nil
 		}
 		return false, nil
 	}
@@ -1619,11 +1488,6 @@ func TestHandoffAgentLingersTeardownReaps(t *testing.T) {
 	}
 }
 
-// TestHandoffWriterReplacedMidRunFailsCheck3: check 3's stopped observation
-// is proof about the one VM the gate started, bound by the creation
-// fingerprint captured at create time. A same-name container observed with a
-// different creation identity mid-wait (a delete-and-recreate while the gate
-// polls) can never satisfy the wait, even when it reports stopped.
 func TestHandoffWriterReplacedMidRunFailsCheck3(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1633,8 +1497,6 @@ func TestHandoffWriterReplacedMidRunFailsCheck3(t *testing.T) {
 		if id != names.Agent {
 			return rep, nil
 		}
-		// The first inspect is the pre-start observation that captures the
-		// real fingerprint; later polls observe the replacement.
 		inspects++
 		if inspects >= 2 {
 			rep.CreationDate = "replacement-created"
@@ -1649,11 +1511,6 @@ func TestHandoffWriterReplacedMidRunFailsCheck3(t *testing.T) {
 	}
 }
 
-// TestHandoffWorkspaceObservationFailure: the post-create volume observation
-// binds the workspace claim to the one volume just made. When it fails, or
-// cannot show this invocation's ownership label on the observed object, the
-// run fails before the credential-bearing agent is ever created; the owned
-// name is still reaped from fresh teardown evidence.
 func TestHandoffWorkspaceObservationFailure(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -1673,9 +1530,6 @@ func TestHandoffWorkspaceObservationFailure(t *testing.T) {
 			v.Labels = runLabels(testHandoffSpec().RunID)
 			return v, nil
 		}},
-		// A report for another volume must fail even when it carries the
-		// token: a fingerprint bound to the wrong object would make cleanup
-		// misclassify this run's own workspace later.
 		{"wrong identity", func(_ string, v VolumeSummary) (VolumeSummary, error) {
 			v.Name = "some-other-volume"
 			return v, nil
@@ -1700,9 +1554,6 @@ func TestHandoffWorkspaceObservationFailure(t *testing.T) {
 	}
 }
 
-// TestHandoffExporterAllowlistViolation is acceptance 2 for check 4 through
-// the full lifecycle: the runtime reports an extra mount on the exporter,
-// and the gate fails before the exporter ever executes.
 func TestHandoffExporterAllowlistViolation(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1723,9 +1574,6 @@ func TestHandoffExporterAllowlistViolation(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffExporterPayloadMismatch proves check 4 binds approval to the
-// runtime-observed image and argv, not only the mounts around the helper the
-// gate requested. A substituted helper never starts.
 func TestHandoffExporterPayloadMismatch(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -1758,8 +1606,6 @@ func TestHandoffExporterPayloadMismatch(t *testing.T) {
 	}
 }
 
-// TestHandoffExporterNeverStops: an exporter that hangs exhausts its budget
-// and fails the export check.
 func TestHandoffExporterNeverStops(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1770,12 +1616,6 @@ func TestHandoffExporterNeverStops(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffIgnoresMissingProof documents that check 5 is decoupled from the
-// per-handoff path: an exported rootfs without the proof file still completes,
-// because the exporter now runs only the trusted helper (which emits the
-// channels but no environment proof) and check 5 is attested by the conformance
-// probe (TestSuiteInExporterProbe*) instead. Check 4's inspect-before-execute
-// still covers the mount topology on every handoff.
 func TestHandoffIgnoresMissingProof(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1791,8 +1631,6 @@ func TestHandoffIgnoresMissingProof(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffScannerRefusal is acceptance 2 for check 7 through the full
-// lifecycle.
 func TestHandoffScannerRefusal(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1807,11 +1645,6 @@ func TestHandoffScannerRefusal(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffPanicRemovesOutput proves a panic after the output dir is created
-// (for example a typed-nil scanner that panics when called) still removes the
-// unscanned output on unwind: the deferred cleanup keys off an explicit success
-// flag, not the named err, which is still nil during a panic.
-//
 //nolint:paralleltest // Serial: fx.isolateScratch redirects the host temp dir with t.Setenv("TMPDIR")
 func TestHandoffPanicRemovesOutput(t *testing.T) {
 	fx := newHandoffFixture(t)
@@ -1834,10 +1667,6 @@ func TestHandoffPanicRemovesOutput(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffTeardownFailure: everything passes but the workspace volume
-// cannot be deleted; the gate still fails, no result is released, and the
-// verified output dir is cleaned (the caller gets nil and cannot own it).
-//
 //nolint:paralleltest // Serial: fx.isolateScratch redirects the host temp dir with t.Setenv("TMPDIR")
 func TestHandoffTeardownFailure(t *testing.T) {
 	fx := newHandoffFixture(t)
@@ -1856,13 +1685,11 @@ func TestHandoffTeardownFailure(t *testing.T) {
 	}
 }
 
-// TestHandoffVolumeSurvives: a delete call that silently does nothing is
-// caught by the labeled-volume sweep.
 func TestHandoffVolumeSurvives(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	fx.rt.onDeleteVolume = func(string) (bool, error) {
-		return true, nil // pretend success, leave the volume
+		return true, nil
 	}
 	res, err := fx.run(t)
 	wantCheckFailure(t, err, CheckTeardown)
@@ -1871,14 +1698,10 @@ func TestHandoffVolumeSurvives(t *testing.T) {
 	}
 }
 
-// TestHandoffContainerSurvives: a container delete that reports success but
-// leaves the container is caught by teardown's re-listing sweep, mirroring
-// the volume case. Teardown proves absence, never trusting the delete call.
 func TestHandoffContainerSurvives(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	names := namesFor(testHandoffSpec().RunID)
-	// The exporter delete lies: it reports success but leaves the container.
 	fx.rt.onDeleteContainer = func(id string) (bool, error) {
 		return id == names.Exporter, nil
 	}
@@ -1889,18 +1712,14 @@ func TestHandoffContainerSurvives(t *testing.T) {
 	}
 }
 
-// TestHandoffWorkspaceVolumeSurvivesUnlabeled: a workspace volume that
-// survives teardown with its label dropped is still flagged by name, so an
-// unlabeled survivor holding agent-written data cannot pass as reaped.
 func TestHandoffWorkspaceVolumeSurvivesUnlabeled(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	names := namesFor(testHandoffSpec().RunID)
 	fx.rt.onDeleteVolume = func(string) (bool, error) {
-		return true, nil // report success, leave the volume
+		return true, nil
 	}
 	fx.rt.onListVolumes = func(list []VolumeSummary) ([]VolumeSummary, error) {
-		// The workspace volume survives but with no labels.
 		return []VolumeSummary{{Name: names.Workspace}}, nil
 	}
 	res, err := fx.run(t)
@@ -1910,10 +1729,6 @@ func TestHandoffWorkspaceVolumeSurvivesUnlabeled(t *testing.T) {
 	}
 }
 
-// TestHandoffPreservesCredentialVolumeWithRunLabel proves labels are not
-// ownership evidence. A provisioner may label every resource for a run,
-// including caller-owned credential volumes; teardown must still delete only
-// the workspace volume the gate created.
 func TestHandoffPreservesCredentialVolumeWithRunLabel(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1941,8 +1756,6 @@ func TestHandoffPreservesCredentialVolumeWithRunLabel(t *testing.T) {
 	}
 }
 
-// TestHandoffTeardownListVolumesError: teardown fails closed when it cannot
-// list volumes to prove nothing was left behind.
 func TestHandoffTeardownListVolumesError(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1956,11 +1769,6 @@ func TestHandoffTeardownListVolumesError(t *testing.T) {
 	}
 }
 
-// TestHandoffScratchDirCleaned: a failed run leaves no scratch directory in
-// the host temp dir. The scratch dir holds the raw exporter rootfs archive
-// and extracted output, plausibly the very credential a refused scan
-// withheld; it must not persist.
-//
 //nolint:paralleltest // Serial: fx.isolateScratch redirects the host temp dir with t.Setenv("TMPDIR")
 func TestHandoffScratchDirCleaned(t *testing.T) {
 	fx := newHandoffFixture(t)
@@ -1976,12 +1784,6 @@ func TestHandoffScratchDirCleaned(t *testing.T) {
 	}
 }
 
-// scratchDirs lists this run's handoff scratch directories in both roots the
-// handoff writes to: the isolated host temp dir, which holds the archive and
-// the other os.MkdirTemp("", "freeside-handoff-<runID>-...") scratch, and
-// cfg.ExportRoot, which holds the output dir ("freeside-handoff-<runID>-out-*").
-// It fails the test unless isolateScratch ran and TMPDIR still points at its
-// root, so no caller can read another process's scratch as its own.
 func (fx *handoffFixture) scratchDirs(t *testing.T, runID string) []string {
 	t.Helper()
 	if fx.scratchRoot == "" || os.TempDir() != fx.scratchRoot {
@@ -1999,8 +1801,6 @@ func (fx *handoffFixture) scratchDirs(t *testing.T, runID string) []string {
 	return matches
 }
 
-// TestHandoffPrimaryErrorRetainedWithTeardownFailure proves incomplete
-// cleanup is surfaced without masking the primary check failure.
 func TestHandoffPrimaryErrorRetainedWithTeardownFailure(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -2016,16 +1816,10 @@ func TestHandoffPrimaryErrorRetainedWithTeardownFailure(t *testing.T) {
 	}
 }
 
-// TestHandoffTeardownBounded proves teardown runs under its own deadline: a
-// runtime call that blocks past TeardownTimeout still lets Handoff return
-// (as a teardown failure) rather than hanging, even though teardown is
-// detached from the caller's cancellation.
 func TestHandoffTeardownBounded(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	fx.cfg.TeardownTimeout = 50 * time.Millisecond
-	// The exporter delete (reached only in teardown) blocks until its own
-	// context is done, modeling a wedged runtime call.
 	fx.rt.blockDelete = namesFor(testHandoffSpec().RunID).Exporter
 
 	done := make(chan error, 1)
@@ -2041,21 +1835,14 @@ func TestHandoffTeardownBounded(t *testing.T) {
 	}
 }
 
-// TestHandoffNoReapBeforeClaim: a failure before the first create (here an
-// invalid credential mount, caught by validateAgentSpec) must not let
-// teardown reap by name, since this invocation created nothing and the names
-// could belong to another live run sharing the RunID.
 func TestHandoffNoReapBeforeClaim(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	names := namesFor(testHandoffSpec().RunID)
-	// Simulate another live run already owning these names.
 	fx.rt.ctrs[names.Agent] = &fakeCtr{started: true, created: "foreign-created-agent"}
 	fx.rt.vols[names.Workspace] = &fakeVol{labels: runLabels(testHandoffSpec().RunID), created: "foreign-created-ws"}
 
 	spec := testHandoffSpec()
-	// A relative credential target passes HandoffSpec.validate but fails
-	// validateAgentSpec, which runs before anything is created.
 	spec.Agent.CredentialMounts = []CredentialMount{{
 		Volume: "cred", Target: "relative", Manifest: CredentialManifestOpaque,
 	}}
@@ -2072,7 +1859,6 @@ func TestHandoffNoReapBeforeClaim(t *testing.T) {
 	if _, ok := fx.rt.vols[names.Workspace]; !ok {
 		t.Error("teardown reaped another run's volume despite creating nothing")
 	}
-	// It must not have even listed/deleted (no reap attempt at all).
 	for _, c := range fx.rt.calls {
 		if c == "delete-container "+names.Agent || c == "delete-volume "+names.Workspace {
 			t.Errorf("teardown attempted a reap before the run claimed its names: %q", c)
@@ -2080,10 +1866,6 @@ func TestHandoffNoReapBeforeClaim(t *testing.T) {
 	}
 }
 
-// TestHandoffVolumeCollisionDoesNotClaimNames proves an ordinary
-// already-exists failure does not authorize teardown. The colliding objects
-// lack this invocation's unpredictable workspace ownership label and all
-// belong to another live run.
 func TestHandoffVolumeCollisionDoesNotClaimNames(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -2115,10 +1897,6 @@ func TestHandoffVolumeCollisionDoesNotClaimNames(t *testing.T) {
 	}
 }
 
-// TestHandoffContainerCollisionsDoNotClaimNames closes the per-object sibling
-// class: owning the workspace does not confer ownership of an independently
-// colliding agent or exporter name. A fresh listing without this invocation's
-// ownership label leaves the foreign container untouched.
 func TestHandoffContainerCollisionsDoNotClaimNames(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -2152,10 +1930,6 @@ func TestHandoffContainerCollisionsDoNotClaimNames(t *testing.T) {
 	}
 }
 
-// TestHandoffAgentProvenAbsentIsNotReapedAgain pins the proven-absent state.
-// Once the owned agent was deleted and absent from the full listing, a
-// foreign same-name container appearing later must not inherit teardown
-// authority from the completed create.
 func TestHandoffAgentProvenAbsentIsNotReapedAgain(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -2191,10 +1965,6 @@ func TestHandoffAgentProvenAbsentIsNotReapedAgain(t *testing.T) {
 	delete(fx.rt.ctrs, names.Agent)
 }
 
-// TestHandoffOwnedContainerReapedWhenListFails proves an unrelated malformed
-// list row cannot leave a successfully-created, credential-mounted agent
-// restartable. The list error still fails teardown, but exact owned cleanup
-// falls back to inspect, stop, and delete before the absence re-list.
 func TestHandoffOwnedContainerReapedWhenListFails(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -2206,8 +1976,6 @@ func TestHandoffOwnedContainerReapedWhenListFails(t *testing.T) {
 		stopErrorAfterStop bool
 	}{
 		{name: "agent unknown state", containerID: names.Agent, failListCall: 3, unknownState: true},
-		// The two instruction-role absence proofs precede the agent's
-		// ordinary absence proof; the exporter teardown listing follows it.
 		{name: "exporter unknown state", containerID: names.Exporter, failListCall: 4, unknownState: true},
 		{name: "stop errors after stopping", containerID: names.Agent, failListCall: 3, stopErrorAfterStop: true},
 	}
@@ -2263,11 +2031,6 @@ func TestHandoffOwnedContainerReapedWhenListFails(t *testing.T) {
 	}
 }
 
-// TestHandoffAmbiguousContainerReapedWhenListFails proves that when the full
-// container list is unavailable (an unrelated malformed row), an ambiguous
-// create is still reaped by exact name once a direct inspect proves this
-// invocation's ownership label. Without it, a broken sibling row could leave
-// the credential-mounted writer restartable.
 func TestHandoffAmbiguousContainerReapedWhenListFails(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -2275,8 +2038,6 @@ func TestHandoffAmbiguousContainerReapedWhenListFails(t *testing.T) {
 		id           string
 		failListCall int
 	}{
-		// Two instruction-role absence proofs precede the writer. The
-		// exporter's create additionally follows the writer-absence listing.
 		{id: names.Agent, failListCall: 3},
 		{id: names.Exporter, failListCall: 4},
 	}
@@ -2314,10 +2075,6 @@ func TestHandoffAmbiguousContainerReapedWhenListFails(t *testing.T) {
 	}
 }
 
-// TestHandoffAmbiguousContainerLeftWhenListFailsAndUnowned proves the exact
-// counterweight: with the full list unavailable, an ambiguous create whose
-// direct inspect does not carry this invocation's ownership label is a possible
-// foreign same-name object and is left untouched, never deleted by name alone.
 func TestHandoffAmbiguousContainerLeftWhenListFailsAndUnowned(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -2329,8 +2086,6 @@ func TestHandoffAmbiguousContainerLeftWhenListFailsAndUnowned(t *testing.T) {
 		if listCalls == 3 {
 			return nil, errors.New("unrelated malformed list row")
 		}
-		// Strip our label from every later view so the object reads as foreign
-		// through both the list and the inspect fallback.
 		for i := range list {
 			if list[i].ID == names.Agent {
 				list[i].Labels = nil
@@ -2340,7 +2095,7 @@ func TestHandoffAmbiguousContainerLeftWhenListFailsAndUnowned(t *testing.T) {
 	}
 	fx.rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == names.Agent {
-			rep.Labels = nil // labels observed, but the ownership token absent
+			rep.Labels = nil
 		}
 		return rep, nil
 	}
@@ -2361,25 +2116,15 @@ func TestHandoffAmbiguousContainerLeftWhenListFailsAndUnowned(t *testing.T) {
 	}
 }
 
-// TestHandoffAgentOwnershipDowngradedAfterDeleteUncertainty proves that once
-// the gate's own DeleteContainer succeeds but absence cannot be proven (the
-// writer-absence list errors on an unrelated row), the agent claim is
-// downgraded to label-gated: if a foreign actor recycles the deterministic
-// agent name before teardown, teardown must not reap that same-name stranger by
-// identity alone. Without the downgrade, teardown reaps it label-free.
 func TestHandoffAgentOwnershipDowngradedAfterDeleteUncertainty(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	names := namesFor(testHandoffSpec().RunID)
-	// A recycled object under the deterministic name, lacking this invocation's
-	// ownership label (labels observed, none match).
 	foreign := ContainerSummary{ID: names.Agent, State: StateStopped, LabelsObserved: true, Labels: nil}
 	listCalls := 0
 	fx.rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
 		listCalls++
 		if listCalls == 3 {
-			// Writer-absence verify: our delete already succeeded, but the full
-			// list errors, so absence cannot be proven this call.
 			return nil, errors.New("unrelated malformed list row")
 		}
 		return append(list, foreign), nil
@@ -2400,18 +2145,10 @@ func TestHandoffAgentOwnershipDowngradedAfterDeleteUncertainty(t *testing.T) {
 	}
 }
 
-// TestHandoffBoundsWedgedWriterStart proves the overall handoff budget bounds a
-// runtime that wedges launching the credential VM: StartContainer never
-// returns, but the deadline cuts it, Handoff fails, and deferred teardown
-// (detached from the budget) still reaps the agent, so the VM cannot stay live
-// indefinitely.
 func TestHandoffBoundsWedgedWriterStart(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	names := namesFor(testHandoffSpec().RunID)
-	// Leave enough room for the fake's deterministic preparation even on a
-	// loaded CI host; the named StartContainer remains the operation that must
-	// consume the handoff budget.
 	fx.cfg.HandoffTimeout = time.Second
 	fx.rt.blockStart = names.Agent
 
@@ -2455,10 +2192,6 @@ func TestHandoffOwnedWorkspaceReapedWhenListFails(t *testing.T) {
 	t.Errorf("runtime calls %v do not contain %q", fx.rt.calls, wantDelete)
 }
 
-// TestClassifyEvidence pins the classifier every destructive decision routes
-// through. The fingerprint dominates when both sides report a creation
-// instant; otherwise the unpredictable ownership label decides; an
-// observation that can show neither proves nothing.
 func TestClassifyEvidence(t *testing.T) {
 	t.Parallel()
 	owner := Label{Key: ownershipLabelKey, Value: "token"}
@@ -2476,8 +2209,6 @@ func TestClassifyEvidence(t *testing.T) {
 		{"different creation instant is a replacement", objectClaim{fingerprint: "c1"}, "c2", ours, true, evidenceForeign},
 		{"replacement even with copied labels", objectClaim{fingerprint: "c1"}, "c2", ours, true, evidenceForeign},
 		{"matching instant without the token is contradictory", objectClaim{fingerprint: "c1"}, "c1", foreign, true, evidenceUnprovable},
-		// Instants are coarse (second granularity), so a match alone must
-		// never prove ours: a same-second no-label replacement would match.
 		{"matching instant with unobserved labels", objectClaim{fingerprint: "c1"}, "c1", nil, false, evidenceUnprovable},
 		{"different instant with unobserved labels", objectClaim{fingerprint: "c1"}, "c2", nil, false, evidenceForeign},
 		{"no observed instant falls back to the token", objectClaim{fingerprint: "c1"}, "", ours, true, evidenceOurs},
@@ -2508,11 +2239,6 @@ func TestClassifyEvidence(t *testing.T) {
 	}
 }
 
-// TestHandoffTeardownSparesReplacedObjects is the core #138 property: a
-// successful create does not authorize destroying whatever later holds the
-// name. Each subtest replaces one successfully created object (an external
-// delete-and-recreate) before deferred teardown observes it; teardown must
-// leave the replacement untouched and not report it as a survivor.
 func TestHandoffTeardownSparesReplacedObjects(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -2523,8 +2249,6 @@ func TestHandoffTeardownSparesReplacedObjects(t *testing.T) {
 		fx.rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 			if id == names.Agent && rep.State == StateRunning && !replaced {
 				replaced = true
-				// External actor deletes and recreates the running writer's
-				// name; the inspect that would have observed our object fails.
 				fx.rt.ctrs[names.Agent] = &fakeCtr{created: "external-replacement"}
 				return InspectReport{}, errors.New("inspect wedged")
 			}
@@ -2545,10 +2269,6 @@ func TestHandoffTeardownSparesReplacedObjects(t *testing.T) {
 	})
 
 	t.Run("agent foreign by instant alone", func(t *testing.T) {
-		// A list row whose instant differs from the captured fingerprint
-		// proves foreign even when the row omits labels: no inspect fallback
-		// is needed, so a failing inspect cannot fail teardown into touching
-		// (or blocking on) the replacement.
 		fx := newHandoffFixture(t)
 		replaced := false
 		fx.rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
@@ -2621,8 +2341,6 @@ func TestHandoffTeardownSparesReplacedObjects(t *testing.T) {
 	t.Run("volume", func(t *testing.T) {
 		fx := newHandoffFixture(t)
 		fx.rt.onExport = func(string, io.Writer) error {
-			// External actor deletes and recreates the workspace volume while
-			// the export is in flight; the export fails, teardown runs.
 			fx.rt.vols[names.Workspace] = &fakeVol{created: "external-replacement"}
 			return errors.New("export wedged")
 		}
@@ -2649,11 +2367,6 @@ func TestHandoffTeardownSparesReplacedObjects(t *testing.T) {
 	})
 }
 
-// TestHandoffFingerprintlessRuntimeStillGatesByToken: on a runtime that
-// reports no creation instants, the unpredictable token is the whole
-// evidence and is still required at every step. A same-name replacement
-// observed mid-wait cannot satisfy check 3 even when it reports stopped, and
-// teardown leaves it untouched.
 func TestHandoffFingerprintlessRuntimeStillGatesByToken(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -2667,9 +2380,6 @@ func TestHandoffFingerprintlessRuntimeStillGatesByToken(t *testing.T) {
 		rep.CreationDate = ""
 		if id == names.Agent && rep.State == StateRunning && !replaced {
 			replaced = true
-			// External delete-and-recreate while the gate polls: this very
-			// poll already observes the replacement, which reports stopped
-			// and carries the run label but not the unpredictable token.
 			fx.rt.ctrs[names.Agent] = &fakeCtr{created: "external-replacement"}
 			rep.Labels = runLabels(testHandoffSpec().RunID)
 			rep.State = StateStopped
@@ -2690,12 +2400,6 @@ func TestHandoffFingerprintlessRuntimeStillGatesByToken(t *testing.T) {
 	}
 }
 
-// TestHandoffDeleteWindowReplacementCountsAbsent is the confirmed #138 bug:
-// a foreign same-name container appearing between the happy-path agent
-// delete and its absence proof used to fail the run while the agent claim
-// stayed owned, so deferred teardown destroyed the replacement. The
-// replacement now counts as absent, the run proceeds, and the claim is
-// cleared so teardown never touches the name again.
 func TestHandoffDeleteWindowReplacementCountsAbsent(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -2704,8 +2408,6 @@ func TestHandoffDeleteWindowReplacementCountsAbsent(t *testing.T) {
 		if id != names.Agent {
 			return false, nil
 		}
-		// The delete lands, and an external actor recreates the name inside
-		// the delete-to-absence window.
 		delete(fx.rt.ctrs, id)
 		fx.rt.ctrs[id] = &fakeCtr{created: "external-replacement"}
 		return true, nil
@@ -2736,11 +2438,6 @@ func TestHandoffDeleteWindowReplacementCountsAbsent(t *testing.T) {
 	}
 }
 
-// TestHandoffReplacementSparedWhenListFails: even when the teardown listing
-// is unavailable, the owned-name fallback reap is evidence-gated. A direct
-// inspect that proves the name now holds a foreign replacement withholds the
-// delete; an inspect that can prove nothing withholds it too and fails
-// teardown.
 func TestHandoffReplacementSparedWhenListFails(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -2752,8 +2449,6 @@ func TestHandoffReplacementSparedWhenListFails(t *testing.T) {
 		fx.rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
 			listCalls++
 			if listCalls == 3 {
-				// The list fails, and the lingering writer's name is replaced
-				// before the fallback inspect observes it.
 				fx.rt.ctrs[names.Agent] = &fakeCtr{created: "external-replacement"}
 				return nil, errors.New("unrelated malformed list row")
 			}
@@ -2855,9 +2550,6 @@ func TestHandoffInvalidSpec(t *testing.T) {
 	}
 }
 
-// TestHandoffCancelled: a cancelled context aborts the wait, fails the gate,
-// and teardown still reaps everything (it runs detached from the caller's
-// cancellation).
 func TestHandoffCancelled(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -2875,8 +2567,6 @@ func TestHandoffCancelled(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffRuntimeErrorsFailClosed: representative runtime failures at
-// each lifecycle step yield an error, never a partial result.
 func TestHandoffRuntimeErrorsFailClosed(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -2927,10 +2617,6 @@ func TestHandoffRuntimeErrorsFailClosed(t *testing.T) {
 	}
 }
 
-// TestHandoffSleepBudget: the wait loop spends its budget in whole poll
-// intervals through the injected Sleep — no wall-clock dependence. Agent:
-// three running polls, so three sleeps before the stopped observation.
-// Exporter: one running poll (the fake default), so one sleep.
 func TestHandoffSleepBudget(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -2944,11 +2630,6 @@ func TestHandoffSleepBudget(t *testing.T) {
 	}
 }
 
-// TestHandoffWaitStoppedCeilingBudget: a stop timeout that is not a whole
-// multiple of the poll interval must still spend its full budget. Flooring
-// timeout/PollInterval drops the final partial interval (950ms/100ms yields 9
-// attempts instead of 10), giving up one poll early; the agent stops on the
-// tenth observation, so the run succeeds only when the attempt count rounds up.
 func TestHandoffWaitStoppedCeilingBudget(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)

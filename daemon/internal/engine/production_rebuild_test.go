@@ -39,11 +39,6 @@ func rebuildTestImage(t *testing.T, edit func(*domain.ProjectImageInput)) domain
 	return image
 }
 
-// The record a rebuild binds a run to is decoded state. Whatever names it, an
-// image verifies a candidate only when it keeps everything the admitted image
-// binds and bakes the manifests the verified commit holds, with the running
-// binary's preparation. That holds at the image's own build commit too, which
-// is where every rebuilt image is asked.
 func TestRebuiltImageServesOnlyWhatTheAdmittedImageBinds(t *testing.T) {
 	t.Parallel()
 	admitted := rebuildTestImage(t, nil)
@@ -52,8 +47,7 @@ func TestRebuiltImageServesOnlyWhatTheAdmittedImageBinds(t *testing.T) {
 		PackageJSONSHA256: strings.Repeat("4", 64), PackageLockSHA256: strings.Repeat("5", 64),
 	}
 	for where, builtAt := range map[string]string{
-		"built at the verified commit": head.CommitSHA,
-		// The environment is what an image serves, not the commit.
+		"built at the verified commit":                    head.CommitSHA,
 		"built at another commit with the same manifests": strings.Repeat("e", 40),
 	} {
 		rebuilt := func(edit func(*domain.ProjectImageInput)) domain.ProjectImage {
@@ -81,16 +75,12 @@ func TestRebuiltImageServesOnlyWhatTheAdmittedImageBinds(t *testing.T) {
 			"another base image": rebuilt(func(input *domain.ProjectImageInput) {
 				input.BaseImageRef = domain.ImageRef("ghcr.io/owner/base@sha256:" + strings.Repeat("8", 64))
 			}),
-			// The room runs the preparation command first, as the workspace's
-			// owner: only the fixed helper the builder bakes is ever run.
 			"another preparation command": rebuilt(func(input *domain.ProjectImageInput) {
 				input.PreparationCommand = []string{"/bin/sh", "-c", "true"}
 			}),
 			"other manifests": rebuilt(func(input *domain.ProjectImageInput) {
 				input.Environment.PackageLockSHA256 = strings.Repeat("7", 64)
 			}),
-			// What a daemon upgrade leaves behind: an image an earlier binary
-			// built with other toolchain and preparation sources.
 			"another preparation helper": rebuilt(func(input *domain.ProjectImageInput) {
 				input.Environment.PreparationDigest = domain.Digest("sha256:" + strings.Repeat("6", 64))
 			}),
@@ -139,8 +129,6 @@ func goRebuildEnvironment(moduleDir string) *domain.ProjectImageEnvironment {
 	}
 }
 
-// A Go image is held to its module's manifests and module directory, the
-// way an npm image is held to its root manifests.
 func TestRebuiltGoImageServesOnlyItsModuleManifests(t *testing.T) {
 	t.Parallel()
 	admitted := rebuildTestImage(t, func(input *domain.ProjectImageInput) {
@@ -183,8 +171,6 @@ func swiftRebuildEnvironment(packageDir string) *domain.ProjectImageEnvironment 
 	}
 }
 
-// A Swift image is held to its package's manifests and package directory,
-// the way a Go image is held to its module's.
 func TestRebuiltSwiftImageServesOnlyItsPackageManifests(t *testing.T) {
 	t.Parallel()
 	admitted := rebuildTestImage(t, func(input *domain.ProjectImageInput) {
@@ -219,8 +205,6 @@ func TestRebuiltSwiftImageServesOnlyItsPackageManifests(t *testing.T) {
 	}
 }
 
-// Every clause a person can be shown has its own sentence; none falls through
-// to the fallback an invalid clause gets.
 func TestRebuildRefusalMeaningCoversEveryClause(t *testing.T) {
 	t.Parallel()
 	fallback := rebuildRefusalMeaning("")
@@ -241,8 +225,6 @@ func TestRebuildRefusalMeaningCoversEveryClause(t *testing.T) {
 	}
 }
 
-// stallingImageBuilder is a build that ends only when its context does, as a
-// proof running a candidate's hanging test would, or that fails at once.
 type stallingImageBuilder struct {
 	fail error
 }
@@ -252,7 +234,6 @@ func (b stallingImageBuilder) Build(ctx context.Context, _ projectimage.Request)
 		return domain.ProjectImage{}, b.fail
 	}
 	<-ctx.Done()
-	// What the real builder reports when a proof command is killed.
 	return domain.ProjectImage{}, errors.Join(projectimage.ErrProofFailed, ctx.Err())
 }
 
@@ -283,8 +264,6 @@ func TestProjectImageRebuildBoundsOneBuild(t *testing.T) {
 			}
 		})
 	})
-	// A cancelled pass kills a running proof too. The proof failure the
-	// builder then reports says nothing about the candidate.
 	t.Run("a cancelled pass is not a verdict", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -308,10 +287,6 @@ func TestProjectImageRebuildBoundsOneBuild(t *testing.T) {
 	})
 }
 
-// TestBuildBoundLeavesOutATurnWait: a wait for the builder VM's turn pauses
-// the bound, so a build that waited behind another's longer than the bound
-// still gets its whole bound for its own work, and a pause after the bound
-// fired leaves it fired.
 func TestBuildBoundLeavesOutATurnWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -354,8 +329,6 @@ func TestRebuiltImageKeepsAdmittedNeedsNoHead(t *testing.T) {
 		input.ImageRef = domain.ImageRef("ghcr.io/owner/project@sha256:" + strings.Repeat("e", 64))
 		input.RecipeDigest = domain.Digest("sha256:" + strings.Repeat("9", 64))
 	})
-	// An image that installs another toolchain's inputs prepares another
-	// workspace, whatever else it keeps.
 	goImage := rebuildTestImage(t, func(input *domain.ProjectImageInput) {
 		input.ImageRef = domain.ImageRef("ghcr.io/owner/project@sha256:" + strings.Repeat("e", 64))
 		input.Environment = goRebuildEnvironment("daemon")
@@ -377,8 +350,6 @@ func TestProjectImageRebuildRunBuild(t *testing.T) {
 			const budget = 16384
 			memory := newDaemonMemory(t, budget)
 			st := memory.Store
-			// Seed a left build reservation from a prior process so RunBuild must
-			// recover it under the build gate before reserving its own.
 			leftID := domain.InvocationID("image-build-left")
 			leftRes, ok, err := memory.Bound.DaemonReservation(leftID, domain.ReservationImageBuild, projectimage.BuilderSize, 1)
 			if err != nil || !ok {
@@ -432,7 +403,6 @@ func TestProjectImageRebuildRunBuild(t *testing.T) {
 				t.Fatalf("recovered left builds = %v, want [%s]", recovered, leftID)
 			}
 
-			// A second build waits for the single build slot while the first runs.
 			secondStarted := make(chan struct{})
 			secondDone := make(chan error, 1)
 			go func() {
@@ -602,9 +572,6 @@ func TestProjectImageRebuildRunBuild(t *testing.T) {
 					return projectimage.WithTurnBusy(ctx, busy)
 				},
 			}
-			// Hold the single build slot longer than Timeout before releasing so
-			// we prove the build bound starts only once the slot and reservation
-			// are held.
 			if !rebuild.gate.tryAcquire(1) {
 				t.Fatal("failed to acquire initial build gate")
 			}

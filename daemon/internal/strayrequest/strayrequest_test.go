@@ -13,13 +13,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// seen is what the wrapped handler observed of one request.
 type seen struct {
 	method, path, rawQuery, host, header, body string
 }
 
-// TestIgnore drives a real server so the request forms (origin-form and a
-// proxy client's absolute-form) are the ones a listener actually parses.
 func TestIgnore(t *testing.T) {
 	t.Parallel()
 	var (
@@ -49,7 +46,7 @@ func TestIgnore(t *testing.T) {
 		method string
 		target string
 		body   string
-		want   *seen // nil: the request must not reach the handler
+		want   *seen
 	}{
 		{name: "root GET", client: server.Client(), method: http.MethodGet, target: server.URL + "/"},
 		{name: "bare origin GET", client: server.Client(), method: http.MethodGet, target: server.URL},
@@ -102,14 +99,12 @@ func TestIgnore(t *testing.T) {
 	}
 }
 
-// TestProbe: the probe is the stray request Ignore exists for.
 func TestProbe(t *testing.T) {
 	t.Parallel()
 	var (
 		mu  sync.Mutex
 		got []string
 	)
-	// Unwrapped, so a real local probe may arrive too; it looks the same.
 	bare := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		got = append(got, r.Method+" "+r.RequestURI+" "+r.UserAgent())

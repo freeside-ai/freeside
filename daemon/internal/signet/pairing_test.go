@@ -17,15 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// pairingCodeAlphabet mirrors the service's Crockford base32 alphabet; the
-// duplication is deliberate, pinning the displayed-code contract from
-// outside the package.
 const pairingCodeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-// TestMintPairingCodeDisplaysPlaintextPersistsDigest: the mint returns the
-// one-time plaintext for the daemon host to display and persists only the
-// keyed digest; minting is daemon-internal bookkeeping, so it must not bump
-// the server revision (no client cache invalidates because a code exists).
 func TestMintPairingCodeDisplaysPlaintextPersistsDigest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -66,10 +59,6 @@ func TestMintPairingCodeDisplaysPlaintextPersistsDigest(t *testing.T) {
 	}
 }
 
-// TestPairGrantsDeviceAndOneTimeToken: a successful redemption creates the
-// active device, returns the token in its documented format, and stores only
-// the token's digest as the verifier; the grant's snapshot carries the
-// pairing transaction's own store-stamped metadata.
 func TestPairGrantsDeviceAndOneTimeToken(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -111,8 +100,6 @@ func TestPairGrantsDeviceAndOneTimeToken(t *testing.T) {
 			grant.NtfySubscription)
 	}
 
-	// The daemon stores the token's sha256 digest, never the token: the
-	// verifier row must be a digest and must not contain either plaintext.
 	var credential domain.DeviceCredential
 	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -130,9 +117,6 @@ func TestPairGrantsDeviceAndOneTimeToken(t *testing.T) {
 	}
 }
 
-// TestPairGrantTopicsArePrivatePerDevice pins issue #131's non-enumerability
-// boundary: each code holder receives only its new device's distinct topic,
-// and the synchronized Device snapshot does not grow a topic field.
 func TestPairGrantTopicsArePrivatePerDevice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -163,9 +147,6 @@ func TestPairGrantTopicsArePrivatePerDevice(t *testing.T) {
 	}
 }
 
-// TestPairRequiresUsableNtfyBeforeConsumingCode ensures the code remains
-// redeemable when notification composition is absent: a failed grant must
-// not create a device or burn the caller's one-time authenticator.
 func TestPairRequiresUsableNtfyBeforeConsumingCode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -216,10 +197,6 @@ func TestPairRequiresUsableNtfyBeforeConsumingCode(t *testing.T) {
 	}
 }
 
-// TestPairRejectsExpiredConsumedUnknownCodes is §5.14 test 13 plus the
-// unknown-code case: none of the three may create a device, none may move
-// the server revision, and all three surface as the same undifferentiated
-// rejection.
 func TestPairRejectsExpiredConsumedUnknownCodes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -229,7 +206,7 @@ func TestPairRejectsExpiredConsumedUnknownCodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint expired-case code: %v", err)
 	}
-	*f.now = f.now.Add(10 * time.Minute) // exactly the TTL boundary: already expired
+	*f.now = f.now.Add(10 * time.Minute)
 
 	consumedCode, _, err := f.service.MintPairingCode(ctx)
 	if err != nil {
@@ -256,10 +233,6 @@ func TestPairRejectsExpiredConsumedUnknownCodes(t *testing.T) {
 	}
 }
 
-// TestPreviewPairingReturnsFactsWithoutConsuming: a live code previews to
-// the four facts the pairing screen shows, the preview neither consumes the
-// code nor moves the server revision, and the same code then pairs, its
-// grant carrying the same facts.
 func TestPreviewPairingReturnsFactsWithoutConsuming(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -299,10 +272,6 @@ func TestPreviewPairingReturnsFactsWithoutConsuming(t *testing.T) {
 	}
 }
 
-// TestPreviewPairingRejectsExpiredConsumedUnknownCodes is
-// TestPairRejectsExpiredConsumedUnknownCodes's preview twin: the same three
-// codes surface as the same undifferentiated rejection, and no preview moves
-// the server revision.
 func TestPreviewPairingRejectsExpiredConsumedUnknownCodes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -312,7 +281,7 @@ func TestPreviewPairingRejectsExpiredConsumedUnknownCodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint expired-case code: %v", err)
 	}
-	*f.now = f.now.Add(10 * time.Minute) // exactly the TTL boundary: already expired
+	*f.now = f.now.Add(10 * time.Minute)
 
 	consumedCode, _, err := f.service.MintPairingCode(ctx)
 	if err != nil {
@@ -339,10 +308,6 @@ func TestPreviewPairingRejectsExpiredConsumedUnknownCodes(t *testing.T) {
 	}
 }
 
-// TestPairingFailsClosedWithoutHostFacts: a composition that never supplied
-// WithHostFacts must not hand out an empty host name; preview and redemption
-// both refuse, and the refusal is a configuration error, not a code
-// rejection, so nothing is consumed.
 func TestPairingFailsClosedWithoutHostFacts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -369,13 +334,6 @@ func TestPairingFailsClosedWithoutHostFacts(t *testing.T) {
 	}
 }
 
-// TestPairSingleDevicePerCode is §5.14 test 14's redemption-policy half: one
-// code yields exactly one device, the second attempt failing with the same
-// undifferentiated rejection and no state change. The racing-writers half
-// (two concurrent consumes, one winner) is pinned at the store layer by
-// TestConsumePairingCodeSingleWinner; SQLite serializes writers, so the
-// sequential second attempt exercises the same conditional-update path a
-// raced loser hits.
 func TestPairSingleDevicePerCode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -409,10 +367,6 @@ func TestPairSingleDevicePerCode(t *testing.T) {
 	}
 }
 
-// TestPairNormalizesTypedCodes: the code is hand-typed off the daemon host,
-// so Crockford base32's decoding tolerance applies: lowercase, the aliased
-// glyphs the minted alphabet excludes (O for 0, I and L for 1), and grouping
-// separators all redeem the same code.
 func TestPairNormalizesTypedCodes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -433,9 +387,6 @@ func TestPairNormalizesTypedCodes(t *testing.T) {
 		if _, err := f.service.Pair(ctx, typed, "Typed by hand"); err != nil {
 			t.Fatalf("Pair(%q) for minted %q: %v", typed, plaintext, err)
 		}
-		// Keep drawing until a code exercised at least one aliased glyph, so
-		// the run cannot pass on case-folding alone; 0/1 appear in ~2/5 of
-		// 8-char draws, making the retry bound generous.
 		if strings.ContainsAny(plaintext, "01") {
 			break
 		}
@@ -445,10 +396,6 @@ func TestPairNormalizesTypedCodes(t *testing.T) {
 	}
 }
 
-// TestPairClampsBackwardsClock: a clock rewound past the mint must not turn
-// a valid, unexpired code into a rejected redemption (the domain validator
-// pins consumed_at >= created_at); the redemption instant clamps to the
-// code's created_at, the same rule Revoke applies to revoked_at.
 func TestPairClampsBackwardsClock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -480,9 +427,6 @@ func TestPairClampsBackwardsClock(t *testing.T) {
 	}
 }
 
-// TestPairRejectsEmptyDisplayNameBeforeConsuming: a structurally invalid
-// request must fail before the code is spent, so the client can retry with a
-// fixed label.
 func TestPairRejectsEmptyDisplayNameBeforeConsuming(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -66,9 +66,6 @@ func TestEscalateReentryFindingsLeavesNonExecutableDecisionSurface(t *testing.T)
 	}
 }
 
-// TestReentryTaskRoundTripsThroughTheLaneDecoder: the row the trigger writes
-// decodes and validates as the lane reads it, and every coordinate of it is
-// re-derived from the authority, so an edited row is refused.
 func TestReentryTaskRoundTripsThroughTheLaneDecoder(t *testing.T) {
 	t.Parallel()
 	successor := reentrySuccessorForTest(
@@ -124,9 +121,6 @@ func TestReentryTaskRoundTripsThroughTheLaneDecoder(t *testing.T) {
 	}
 }
 
-// TestReentryVerificationCheckpointKeyNamesTheCycle: a base-advance cycle
-// keeps its predecessor's head, so run plus head would collide with the
-// earlier cycle's checkpoint.
 func TestReentryVerificationCheckpointKeyNamesTheCycle(t *testing.T) {
 	t.Parallel()
 	first := reentrySuccessorForTest(
@@ -143,10 +137,6 @@ func TestReentryVerificationCheckpointKeyNamesTheCycle(t *testing.T) {
 	}
 }
 
-// TestReentryCheckpointLoaderAcceptsAPreUpgradeRow: the inbox never replaces
-// a row, so a cycle verified before the tree was recorded must find its v1
-// checkpoint acceptable or stall on every pass. A current checkpoint without
-// a tree is still a disagreement.
 func TestReentryCheckpointLoaderAcceptsAPreUpgradeRow(t *testing.T) {
 	t.Parallel()
 	successor := reentrySuccessorForTest(
@@ -154,8 +144,6 @@ func TestReentryCheckpointLoaderAcceptsAPreUpgradeRow(t *testing.T) {
 	task := newReentryTask("project-reentry", successor)
 	binding := productionBinding{image: domain.ProjectImage{ID: "sha256:image", RecipeDigest: "sha256:recipe"}}
 	binding.admission.Base.BaseSHA = successor.Reentry.BaseSHA
-	// The loader reads the outcome back from the verifier's own report, so
-	// an accepted checkpoint needs one that agrees with it.
 	raw, err := json.MarshalIndent(verify.Report{
 		HeadSHA: task.HeadSHA, BaseSHA: successor.Reentry.BaseSHA,
 		RecipeDigest: binding.image.RecipeDigest, Outcome: verify.OutcomePassed,
@@ -184,8 +172,6 @@ func TestReentryCheckpointLoaderAcceptsAPreUpgradeRow(t *testing.T) {
 	v3.Version = productionReentryCheckpointVersion
 	v1WithTree, v2WithoutTree, v3WithoutTree := v1, v2, v3
 	v1WithTree.TreeSHA, v2WithoutTree.TreeSHA, v3WithoutTree.TreeSHA = v2.TreeSHA, "", ""
-	// Only v3 may name a reused verification; the report is the cycle's own,
-	// so the name is all that differs.
 	v2Reusing := v2
 	v2Reusing.ReusedInvocationID = task.verificationInvocationID()
 	for name, tc := range map[string]struct {
@@ -279,8 +265,6 @@ func TestParseNameStatus(t *testing.T) {
 	}
 }
 
-// TestReentryStopReasonsNameTheCommits: the stop text is what a person acts
-// on, so it names the commit and quotes the repository-controlled branch.
 func TestReentryStopReasonsNameTheCommits(t *testing.T) {
 	t.Parallel()
 	task := newReentryTask("project-reentry", reentrySuccessorForTest(
@@ -296,9 +280,6 @@ func TestReentryStopReasonsNameTheCommits(t *testing.T) {
 		t.Fatalf("head-change undescended reason = %q", undescended)
 	}
 
-	// A base_advanced cycle sealed before plan revision 110 and still in
-	// flight at upgrade stops here too: its head is the reviewed one, so the
-	// reason names the retired advance instead of a problem to inspect.
 	legacy := newReentryTask("project-reentry", reentrySuccessorForTest(
 		productionReadyItemID("run-reentry"), domain.ReadinessInvalidationBaseAdvanced))
 	legacyBase := legacy.Successor.Reentry.BaseSHA
@@ -309,11 +290,6 @@ func TestReentryStopReasonsNameTheCommits(t *testing.T) {
 	}
 }
 
-// TestReentryStopsOnlyOnRefusalsTheTreeCauses: a tree or head history the
-// verifier cannot evaluate ends the cycle with a reason naming that cause,
-// because its pusher controls it. The .git path refusal, which also wraps the
-// history refusal, keeps its tree wording. A refusal that contradicts
-// Freeside's own state, or a failed git merge-base, stays an error.
 func TestReentryStopsOnlyOnRefusalsTheTreeCauses(t *testing.T) {
 	t.Parallel()
 	task := newReentryTask("project-reentry", reentrySuccessorForTest(
@@ -352,11 +328,6 @@ func TestReentryStopsOnlyOnRefusalsTheTreeCauses(t *testing.T) {
 	}
 }
 
-// TestVerificationStateContradictionsAreNotRetried: a recipe naming an
-// execution class the engine supplies no room for, and a history request a
-// head with several merge bases cannot satisfy, each meet the same refusal on
-// every retry, so both verification call sites must not wrap them as
-// retryable.
 func TestVerificationStateContradictionsAreNotRetried(t *testing.T) {
 	t.Parallel()
 	for _, err := range []error{
@@ -370,17 +341,11 @@ func TestVerificationStateContradictionsAreNotRetried(t *testing.T) {
 	}
 }
 
-// failedMergeBaseForTest is the verifier's refusal when git merge-base itself
-// fails: it wraps the history refusal and a git plumbing failure.
 func failedMergeBaseForTest() error {
 	return fmt.Errorf("merge base of %s and %s: %w: %w",
 		strings.Repeat("a", 40), strings.Repeat("b", 40), verify.ErrHistoryUnavailable, verify.ErrGitPlumbing)
 }
 
-// TestReentryStopsOnBaseTheImageCannotServe: an image that cannot serve the
-// re-entry base ends the one cycle, and the reason still states the cause when
-// the refusal is longer than the excerpt the item quotes. Any other failure
-// stays an error.
 func TestReentryStopsOnBaseTheImageCannotServe(t *testing.T) {
 	t.Parallel()
 	task := newReentryTask("project-reentry", reentrySuccessorForTest(
@@ -414,10 +379,6 @@ func TestReentryStopsOnBaseTheImageCannotServe(t *testing.T) {
 	}
 }
 
-// A re-entered cycle whose verification room was killed at its memory limit
-// stops on a readable item, and a publication blocks on the memory-limit
-// reason: either retry would verify at the same size. Only the
-// verification class counts; a writer's or review's kill is not this cycle's.
 func TestReentryStopsOnAVerificationMemoryLimitKill(t *testing.T) {
 	t.Parallel()
 	task := newReentryTask("project-reentry", reentrySuccessorForTest(
@@ -451,10 +412,6 @@ func TestReentryStopsOnAVerificationMemoryLimitKill(t *testing.T) {
 	}
 }
 
-// TestReentryDiffDescribesTheEvaluatedCommit: for a base advance the changes
-// are the ones the prospective merge makes to the new base, which excludes
-// what the base gained on its own, and the stats are labelled with the pull
-// request's head, the commit the ready item presents.
 func TestReentryDiffDescribesTheEvaluatedCommit(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -497,14 +454,6 @@ func TestReentryDiffDescribesTheEvaluatedCommit(t *testing.T) {
 	}
 }
 
-// TestHandoffStopsOnCausesTheTipDecides: plan §5.7 at handoff. A rebuild
-// trust refuses, a merged tree the image cannot materialize, a head that
-// shares more than one merge base with the tip, and an image that cannot
-// serve the moved tip with nothing pending in image upkeep each end the
-// handoff, with evidence whose fixed first line names the cause and whose
-// body names the head and the tip. While upkeep has a resolution pending, the
-// error the verifier returns is the lane's retryable hold, which is no stop.
-// A failed git merge-base is a lane error, not a stop. None is a lane failure.
 func TestHandoffStopsOnCausesTheTipDecides(t *testing.T) {
 	t.Parallel()
 	task := newReentryTask("project-handoff", reentrySuccessorForTest(

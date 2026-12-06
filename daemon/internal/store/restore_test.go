@@ -15,12 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestCheckpointRestoreRotatesEpochAndRollsBackData drives the real §5.14 /
-// §5.10 restore: checkpoint a state, advance past it, then restore. The
-// checkpoint's data (and revision) come back, post-checkpoint rows are gone,
-// and the sync_epoch is fresh in the same operation. The item->conversation
-// foreign key exercises the deferred-FK copy (alphabetical order inserts
-// attention_items before conversations).
 func TestCheckpointRestoreRotatesEpochAndRollsBackData(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -47,8 +41,6 @@ func TestCheckpointRestoreRotatesEpochAndRollsBackData(t *testing.T) {
 		t.Fatalf("Checkpoint: %v", err)
 	}
 
-	// Advance past the checkpoint: bump item-1 (entity_version climbs) and add
-	// item-2, each a client-visible write that moves the revision.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutAttentionItem(ctx, newItem(t, "item-1", &convID, 2))
 	}); err != nil {
@@ -72,15 +64,12 @@ func TestCheckpointRestoreRotatesEpochAndRollsBackData(t *testing.T) {
 		t.Fatalf("Restore: %v", err)
 	}
 
-	// Epoch rotated to a fresh value, atomically with the data copy.
 	if restored.SyncEpoch == "" || restored.SyncEpoch == before.SyncEpoch {
 		t.Fatalf("restore epoch = %q (before %q), want a fresh non-empty epoch", restored.SyncEpoch, before.SyncEpoch)
 	}
-	// Revision rolled back to the checkpoint under the new epoch.
 	if restored.Revision != before.Revision {
 		t.Fatalf("restore revision = %d, want checkpoint revision %d", restored.Revision, before.Revision)
 	}
-	// The heartbeat surface reports the same restored state.
 	current, err := s.ServerState(ctx)
 	if err != nil {
 		t.Fatalf("ServerState after restore: %v", err)
@@ -88,7 +77,6 @@ func TestCheckpointRestoreRotatesEpochAndRollsBackData(t *testing.T) {
 	if current != restored {
 		t.Fatalf("ServerState after restore = %+v, want %+v", current, restored)
 	}
-	// item-1 regressed to its checkpoint version; item-2 (post-checkpoint) is gone.
 	if got := itemVersion(t, s, "item-1"); got != beforeVersion {
 		t.Fatalf("item-1 entity_version after restore = %d, want checkpoint version %d", got, beforeVersion)
 	}
@@ -103,12 +91,6 @@ func TestCheckpointRestoreRotatesEpochAndRollsBackData(t *testing.T) {
 	}
 }
 
-// TestRestoreLeavesTheConnectionClean guards the connection-state cleanup: a
-// restore toggles foreign_keys and attaches the checkpoint on the store's
-// single pooled connection, and must leave neither leaked. After a restore,
-// foreign_keys is back on (a leak would silently disable the store's
-// fail-closed FK posture) and a second checkpoint/restore succeeds (a leaked
-// attachment would fail the next ATTACH).
 func TestRestoreLeavesTheConnectionClean(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -135,8 +117,6 @@ func TestRestoreLeavesTheConnectionClean(t *testing.T) {
 		t.Fatal("restore left foreign_keys disabled on the pooled connection")
 	}
 
-	// A second checkpoint/restore proves the first restore detached its
-	// checkpoint: a leaked attachment would fail this ATTACH.
 	second := filepath.Join(t.TempDir(), "second.db")
 	if err := s.Checkpoint(ctx, second); err != nil {
 		t.Fatalf("second Checkpoint: %v", err)
@@ -146,14 +126,6 @@ func TestRestoreLeavesTheConnectionClean(t *testing.T) {
 	}
 }
 
-// TestRestoreRoundTripsComprehensionRows guards migration 0065's append-only
-// delete triggers against restore. A restore issues DELETE FROM against every
-// table; the new decision_action_surfaces, comprehension_events, and
-// comprehension_defects tables each carry a BEFORE DELETE trigger that aborts
-// the delete, so once any of them holds a row a restore fails unless it
-// suspends those guards. Seed one row in each new append-only table,
-// checkpoint, then restore, and confirm the copy succeeds, the rows survive,
-// and the guards are canonically reinstated (a second restore re-verifies them).
 func TestRestoreRoundTripsComprehensionRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -191,9 +163,6 @@ func TestRestoreRoundTripsComprehensionRows(t *testing.T) {
 	if err := s.Checkpoint(ctx, checkpoint); err != nil {
 		t.Fatalf("Checkpoint: %v", err)
 	}
-	// Restore over a live database that already holds comprehension rows: the
-	// DELETE FROM in the copy would abort on the append-only triggers if the
-	// restore did not suspend them.
 	if _, err := s.Restore(ctx, checkpoint); err != nil {
 		t.Fatalf("Restore with comprehension rows present: %v", err)
 	}
@@ -221,18 +190,11 @@ func TestRestoreRoundTripsComprehensionRows(t *testing.T) {
 			len(surfaces), len(events), len(defects))
 	}
 
-	// A second restore re-runs suspendDeleteGuards, which reads each trigger's
-	// SQL and rejects a non-canonical definition. It passes only if the first
-	// restore reinstated all four guards exactly.
 	if _, err := s.Restore(ctx, checkpoint); err != nil {
 		t.Fatalf("second Restore (guards not canonically reinstated?): %v", err)
 	}
 }
 
-// TestCheckpointFileIsOwnerOnly: a checkpoint carries device credentials and
-// pairing rows and is a portable artifact, so it must be owner-only on disk
-// rather than rely on its parent directory's mode (VACUUM INTO otherwise
-// honours the umask, e.g. 0644).
 func TestCheckpointFileIsOwnerOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -250,7 +212,6 @@ func TestCheckpointFileIsOwnerOnly(t *testing.T) {
 	}
 }
 
-// itemVersion reads the persisted §5.14 entity_version for an item.
 func itemVersion(t *testing.T, s *store.Store, id domain.ItemID) int64 {
 	t.Helper()
 	var version int64
@@ -264,8 +225,6 @@ func itemVersion(t *testing.T, s *store.Store, id domain.ItemID) int64 {
 	return version
 }
 
-// newItem builds a minimal valid open attention item; itemVersion controls the
-// domain ItemVersion so an advance is a real transition.
 func newItem(t *testing.T, id domain.ItemID, conv *domain.ConversationID, itemVersion int) domain.AttentionItem {
 	t.Helper()
 	expires := time.Date(2026, 1, 3, 3, 4, 5, 0, time.UTC)

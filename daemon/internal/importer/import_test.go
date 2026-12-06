@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// exportWorkspace runs the real export helper over a workspace, so
-// these fixtures exercise the actual #73 wire contract end to end.
 func exportWorkspace(t *testing.T, workspace string) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "handoff")
@@ -27,8 +25,6 @@ func exportWorkspace(t *testing.T, workspace string) string {
 	return out
 }
 
-// cloneAtBase produces the fresh daemon-owned checkout the import runs
-// against.
 func cloneAtBase(t *testing.T, src string) string {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), "clone")
@@ -36,10 +32,6 @@ func cloneAtBase(t *testing.T, src string) string {
 	return dst
 }
 
-// cloneNoCheckout is cloneAtBase for a base tree holding a path the host
-// filesystem cannot materialize (a non-UTF-8 name on APFS): HEAD is set
-// to the base, but no working tree is written. The importer never
-// touches the working tree, so this exercises the import fully.
 func cloneNoCheckout(t *testing.T, src string) string {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), "clone")
@@ -47,14 +39,10 @@ func cloneNoCheckout(t *testing.T, src string) string {
 	return dst
 }
 
-// hexEncode is the manifest's path_hex encoding: lowercase hex of the
-// raw name bytes.
 func hexEncode(s string) string {
 	return hex.EncodeToString([]byte(s))
 }
 
-// manifestSortKey mirrors the export package's canonical sort key: the
-// decoded raw name bytes for an invalid_path entry, the Path otherwise.
 func manifestSortKey(e export.Entry) string {
 	if e.Kind == export.EntryInvalidPath {
 		raw, err := hex.DecodeString(e.PathHex)
@@ -66,8 +54,6 @@ func manifestSortKey(e export.Entry) string {
 	return e.Path
 }
 
-// regularEntryFor builds a manifest entry bound to content by real
-// digest and size.
 func regularEntryFor(path, content string, omitted bool) export.Entry {
 	mode := "0644"
 	size := int64(len(content))
@@ -75,9 +61,6 @@ func regularEntryFor(path, content string, omitted bool) export.Entry {
 	return export.Entry{Path: path, Kind: export.EntryRegular, Mode: &mode, Size: &size, Digest: &digest, BlobOmitted: omitted}
 }
 
-// handoffFromEntries writes a handcrafted handoff: the encoded manifest
-// plus a blob for each of the given contents. Entries are sorted here
-// so fixtures stay valid as they grow.
 func handoffFromEntries(t *testing.T, entries []export.Entry, contents ...string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -102,8 +85,6 @@ func handoffFromEntries(t *testing.T, entries []export.Entry, contents ...string
 	return dir
 }
 
-// goldenResult pins changes and findings; the commit and tree names
-// depend on fixture-repo object names and are asserted separately.
 func goldenResult(t *testing.T, name string, r Result) {
 	t.Helper()
 	r.CommitSHA, r.TreeSHA = "", ""
@@ -167,8 +148,6 @@ func TestImportCleanEndToEnd(t *testing.T) {
 	}
 	golden.Assert(t, "import_clean_tree", []byte(rungit(t, clone, "ls-tree", "-r", res.CommitSHA)+"\n"))
 
-	// Determinism: a second fresh clone with the same pinned date must
-	// yield the identical commit object.
 	clone2 := cloneAtBase(t, checkout)
 	res2, err := Import(t.Context(), handoff, clone2, opts)
 	if err != nil {
@@ -236,10 +215,6 @@ func TestImportUnchangedSymlinkImports(t *testing.T) {
 	}
 }
 
-// TestImportSymlinkSizeMismatchIsChanged is the Codex round-16
-// regression: a malformed base tree can give an arbitrarily large blob
-// mode 120000. A short manifest target must be decided changed from the
-// cheap size query without buffering that base blob.
 func TestImportSymlinkSizeMismatchIsChanged(t *testing.T) {
 	t.Parallel()
 	checkout, parent := initBaseRepo(t, nil)
@@ -267,9 +242,6 @@ func TestImportSymlinkSizeMismatchIsChanged(t *testing.T) {
 	}
 }
 
-// TestImportLossySymlinkTargetNeverElides is the Codex round-17
-// regression: JSON renders an invalid target byte as U+FFFD, which must
-// not compare equal to a base target that literally contains U+FFFD.
 func TestImportLossySymlinkTargetNeverElides(t *testing.T) {
 	t.Parallel()
 	checkout, _ := initBaseRepo(t, nil)
@@ -311,16 +283,9 @@ func TestImportBlobOmittedChangedBlocks(t *testing.T) {
 	goldenResult(t, "import_blob_omitted_result", res)
 }
 
-// TestImportOmittedSizeMismatchIsChanged is the Codex round-8 regression:
-// an omitted entry whose declared size differs from the base blob's size
-// is decided changed from the cheap size check alone, without streaming
-// and hashing the base blob (a hostile size claim must not force hashing
-// a large base object).
 func TestImportOmittedSizeMismatchIsChanged(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"big.bin": "the base content is long\n"})
-	// Omitted entry claims a 1-byte size for the multi-byte base file:
-	// the size check alone proves it changed.
 	mode := "0644"
 	size := int64(1)
 	digest := sha256Digest("x")
@@ -346,10 +311,6 @@ func TestImportOmittedSizeMismatchIsChanged(t *testing.T) {
 	}
 }
 
-// TestImportOmittedReplacesNonRegular is the round-9 P2 regression: an
-// omitted regular entry replacing a symlink at the same base path emits
-// both blob_omitted and the non_regular_change §5.6 classification, not
-// just blob_omitted.
 func TestImportOmittedReplacesNonRegular(t *testing.T) {
 	t.Parallel()
 	checkout, _ := initBaseRepo(t, map[string]string{"a.txt": "x\n"})
@@ -360,9 +321,8 @@ func TestImportOmittedReplacesNonRegular(t *testing.T) {
 	rungit(t, checkout, "commit", "-q", "-m", "symlink")
 	base := rungit(t, checkout, "rev-parse", "HEAD")
 
-	// An omitted regular entry at "ln" (was a symlink in base).
 	mode := "0644"
-	size := int64(1 << 30) // "oversized", blob omitted
+	size := int64(1 << 30)
 	digest := sha256Digest("whatever")
 	handoff := handoffFromEntries(t, []export.Entry{
 		{Path: "ln", Kind: export.EntryRegular, Mode: &mode, Size: &size, Digest: &digest, BlobOmitted: true},
@@ -471,7 +431,6 @@ func TestImportDeletedSymlinkBlocks(t *testing.T) {
 	rungit(t, checkout, "commit", "-q", "-m", "symlink")
 	base := rungit(t, checkout, "rev-parse", "HEAD")
 
-	// The workspace dropped the symlink; the manifest holds only a.txt.
 	handoff := handoffFromEntries(t, []export.Entry{
 		regularEntryFor("a.txt", "same\n", false),
 	}, "same\n")
@@ -486,11 +445,6 @@ func TestImportDeletedSymlinkBlocks(t *testing.T) {
 	goldenResult(t, "import_deleted_symlink_result", res)
 }
 
-// TestImportInvalidPathDirectorySuppressesDeletions is the F1
-// regression: an invalid_path directory (a non-UTF-8 name the exporter
-// recorded without descending) must suppress deletions of base content
-// beneath it exactly as a submodule does, so blindness never derives a
-// phantom mass-deletion.
 func TestImportInvalidPathDirectorySuppressesDeletions(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -501,9 +455,6 @@ func TestImportInvalidPathDirectorySuppressesDeletions(t *testing.T) {
 		t.Fatal(err)
 	}
 	blobSha := rungit(t, dir, "hash-object", "-w", blobFile)
-	// A base directory whose name is non-UTF-8 (raw byte 0xe9), holding
-	// two files. git trees carry raw path bytes, so this exists in the
-	// object database though APFS could not check it out.
 	const badDir = "caf\xe9"
 	rungit(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+blobSha+","+badDir+"/a.txt")
 	rungit(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+blobSha+","+badDir+"/b.txt")
@@ -513,8 +464,6 @@ func TestImportInvalidPathDirectorySuppressesDeletions(t *testing.T) {
 	rungit(t, dir, "update-ref", "HEAD", commit)
 	base := rungit(t, dir, "rev-parse", "HEAD")
 
-	// The workspace still holds that directory (recorded as one
-	// invalid_path entry) plus a clean add.
 	pathHex := hexEncode(badDir)
 	handoff := handoffFromEntries(t, []export.Entry{
 		{PathHex: pathHex, Kind: export.EntryInvalidPath},
@@ -544,9 +493,6 @@ func TestImportInvalidPathDirectorySuppressesDeletions(t *testing.T) {
 	}
 }
 
-// TestImportDeletesNonRepresentableBasePath is the round-10 regression:
-// deleting a base path that is not canonical UTF-8 is blocking and
-// reported losslessly by PathHex, never as a raw (JSON-lossy) Path.
 func TestImportDeletesNonRepresentableBasePath(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -557,15 +503,13 @@ func TestImportDeletesNonRepresentableBasePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	blobSha := rungit(t, dir, "hash-object", "-w", blobFile)
-	const badName = "caf\xe9.txt" // non-UTF-8
+	const badName = "caf\xe9.txt"
 	rungit(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+blobSha+","+badName)
 	tree := rungit(t, dir, "write-tree")
 	commit := rungit(t, dir, "commit-tree", tree, "-p", rungit(t, dir, "rev-parse", "HEAD"), "-m", "nonutf8")
 	rungit(t, dir, "update-ref", "HEAD", commit)
 	base := rungit(t, dir, "rev-parse", "HEAD")
 
-	// The manifest omits the bad name (candidate deleted it) and adds a
-	// clean file.
 	handoff := handoffFromEntries(t, []export.Entry{
 		regularEntryFor("a.txt", "new\n", false),
 	}, "new\n")
@@ -595,17 +539,12 @@ func TestImportDeletesNonRepresentableBasePath(t *testing.T) {
 	if !sawFinding || !sawChange {
 		t.Fatalf("expected a blocking invalid_path finding and a PathHex deletion: findings=%+v changes=%+v", res.Findings, res.Changes)
 	}
-	// Marshaled Result must not contain the raw non-UTF-8 byte.
 	blob, _ := json.Marshal(res)
 	if strings.ContainsRune(string(blob), '�') || strings.Contains(string(blob), badName) {
 		t.Error("Result JSON carried a lossy or raw non-representable path")
 	}
 }
 
-// TestImportOmittedModeOnlyChange is the F2 regression: an oversized
-// file whose blob the export caps omitted, chmod'd but byte-identical
-// to base, imports cleanly by reusing the base object rather than
-// blocking on a withheld blob.
 func TestImportOmittedModeOnlyChange(t *testing.T) {
 	t.Parallel()
 	const content = "pretend this is oversized\n"
@@ -631,15 +570,11 @@ func TestImportOmittedModeOnlyChange(t *testing.T) {
 	if entry[:6] != "100755" {
 		t.Errorf("big.sh mode = %q, want 100755", entry[:6])
 	}
-	// The committed object is the base blob (content unchanged).
 	if got := rungit(t, clone, "show", res.CommitSHA+":big.sh"); got != "pretend this is oversized" {
 		t.Errorf("big.sh content = %q, want the base content", got)
 	}
 }
 
-// TestImportRejectsSpecialManifest is the Codex P2 regression: a FIFO
-// (or a symlink) at manifest.json must fail closed with a typed error,
-// never block the open or read through the link.
 func TestImportRejectsSpecialManifest(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
@@ -650,8 +585,6 @@ func TestImportRejectsSpecialManifest(t *testing.T) {
 		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 			t.Skipf("mkfifo unsupported: %v", err)
 		}
-		// A bare os.Open on this path would block forever waiting for a
-		// writer; the hardened open must return promptly, fail closed.
 		done := make(chan error, 1)
 		go func() {
 			_, err := Import(t.Context(), dir, cloneAtBase(t, checkout), testImportOptions(base))
@@ -683,14 +616,10 @@ func TestImportRejectsSpecialManifest(t *testing.T) {
 	})
 }
 
-// TestImportRejectsSpecialBlob is the sibling case: a special file
-// planted at a blob path fails closed rather than blocking or being
-// read as content.
 func TestImportRejectsSpecialBlob(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
 	handoff := buildHandoff(t, []blobSpec{{path: "a.txt", content: "new\n"}})
-	// Replace the blob file with a FIFO at the same digest name.
 	blobName := filepath.Join(handoff, "blobs", "sha256", string(sha256Digest("new\n"))[len("sha256:"):])
 	if err := os.Remove(blobName); err != nil {
 		t.Fatal(err)
@@ -705,8 +634,6 @@ func TestImportRejectsSpecialBlob(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		// The layout audit rejects a non-regular blob-store entry before
-		// any open; either way the import fails closed, never blocks.
 		if err == nil {
 			t.Fatal("Import accepted a FIFO blob")
 		}
@@ -715,14 +642,10 @@ func TestImportRejectsSpecialBlob(t *testing.T) {
 	}
 }
 
-// TestImportBlobPresentModeOnlyChange is the Codex P2 sibling of F2: a
-// blob-present file identical to base but chmod'd imports cleanly with
-// no secret re-scan, reusing the base object.
 func TestImportBlobPresentModeOnlyChange(t *testing.T) {
 	t.Parallel()
 	token := "ghp_" + strings.Repeat("A", 36)
 	content := "TOKEN=" + token + "\n"
-	// Base already holds the token at 0644; the candidate only chmods it.
 	checkout, base := initBaseRepo(t, map[string]string{"run.sh": content})
 	mode := "0755"
 	size := int64(len(content))

@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestExecutionHostValidate: one refusal per rule the record keeps, from a
-// valid extra host and a valid daemon's host.
 func TestExecutionHostValidate(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
@@ -101,8 +99,6 @@ func TestExecutionHostValidate(t *testing.T) {
 	}
 }
 
-// TestExecutionHostConditionClosesEveryLaunch pins which conditions close a
-// host to every launch: placement reads this instead of keeping a list.
 func TestExecutionHostConditionClosesEveryLaunch(t *testing.T) {
 	t.Parallel()
 	closesEvery := []domain.ExecutionHostCondition{
@@ -119,8 +115,6 @@ func TestExecutionHostConditionClosesEveryLaunch(t *testing.T) {
 	}
 }
 
-// TestExecutionHostCordonedCount: a host with no override runs the default
-// count, and an override replaces it for that host.
 func TestExecutionHostCordonedCount(t *testing.T) {
 	t.Parallel()
 	host := domain.ExecutionHost{ID: domain.DaemonHostID}

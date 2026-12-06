@@ -24,8 +24,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// failedSpecification is a submitted task whose first specification
-// invocation failed before approval, with the engine that ran it.
 type failedSpecification struct {
 	dbPath    string
 	submitted submitResult
@@ -204,8 +202,6 @@ func TestReattemptTaskRetriesFailedSpecification(t *testing.T) {
 	if !slices.Equal(run.SpecificationRetries, wantRetries) {
 		t.Fatalf("specification retries = %+v, want %+v", run.SpecificationRetries, wantRetries)
 	}
-	// The main task-record golden has no retry, so this one pins the entry's
-	// shape. The submission's identities are derived, so the bytes are fixed.
 	got, err := json.MarshalIndent(run.SpecificationRetries, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -213,8 +209,6 @@ func TestReattemptTaskRetriesFailedSpecification(t *testing.T) {
 	golden.Assert(t, "task_record_specification_retries", append(got, '\n'))
 }
 
-// A label-intake task has no campaign; -task reaches its one specification
-// run, which here has not started.
 func TestReattemptTaskWithoutCampaignRetriesItsSpecificationRun(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "state.db")

@@ -9,13 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// processCommandLine returns pid's arguments from the kernel's
-// kern.procargs2 record. It reads the record directly rather than through
-// ps, because ps is setuid and the local test sandbox
-// (scripts/daemon-test.sb) refuses to exec a setuid binary.
 func processCommandLine(pid int) (string, error) {
-	// The record is the argument count, the executable path, NUL padding,
-	// then each argument NUL-terminated.
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		return "", err

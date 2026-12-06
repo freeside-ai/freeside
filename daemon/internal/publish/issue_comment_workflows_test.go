@@ -150,10 +150,6 @@ jobs:
 	}
 }
 
-// issueCommentClosureFixture is a listed workflow (bot.yml) that calls a local reusable
-// workflow and uses a local action directly; the reusable workflow uses a
-// second action, and the direct action nests a third. ci.yml and the z action
-// are outside the closure.
 func issueCommentClosureFixture() (map[string]string, map[string]string) {
 	workflows := map[string]string{
 		".github/workflows/bot.yml": `on: issue_comment
@@ -247,9 +243,6 @@ func TestIssueCommentWorkflowsClosureDigest(t *testing.T) {
 	}
 }
 
-// An action nested in another action's directory is still followed: the
-// outer action's directory sweep adds the nested metadata file, and the
-// action that one uses must still enter the closure.
 func TestIssueCommentWorkflowsClosureFollowsNestedAction(t *testing.T) {
 	t.Parallel()
 	workflows := map[string]string{".github/workflows/bot.yml": `on: issue_comment
@@ -273,8 +266,6 @@ jobs:
 	}
 }
 
-// A cycle among local actions terminates: the closure is a set of files, so a
-// file already in it is not followed again.
 func TestIssueCommentWorkflowsClosureCycleTerminates(t *testing.T) {
 	t.Parallel()
 	workflows := map[string]string{".github/workflows/bot.yml": `on: issue_comment
@@ -293,11 +284,6 @@ jobs:
 	}
 }
 
-// TestIssueWorkflowsEnumerationAndSharedDigest checks that issueWorkflows
-// lists active workflows triggered by issues in every trigger form, ignores
-// inactive and non-issues workflows, fails closed on missing local
-// dependencies, and assigns a workflow triggered by both issue_comment and
-// issues the exact same closure digest in both sets.
 func TestIssueWorkflowsEnumerationAndSharedDigest(t *testing.T) {
 	t.Parallel()
 	const jobs = `

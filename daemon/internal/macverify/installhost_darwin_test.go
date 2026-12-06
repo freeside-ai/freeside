@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// dsclSlotRecord is `dscl -plist . -read /Users/fvslot1 UniqueID
-// PrimaryGroupID NFSHomeDirectory UserShell Password IsHidden`, captured on
-// the reference host (macOS 27.2). dscl names IsHidden with the native
-// prefix and the rest with the standard one (#3009).
 const dsclSlotRecord = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -64,9 +60,6 @@ func TestParseDSPlistReadsNativeAndStandardAttributes(t *testing.T) {
 	}
 }
 
-// launchctlPrintFinished is `launchctl print system/ai.freeside.macverify.pf`
-// on the reference host after the boot job's run, trimmed. The coalition
-// blocks carry their own state lines, one tab deeper than the job's.
 const launchctlPrintFinished = `system/ai.freeside.macverify.pf = {
 	active count = 0
 	path = /Library/LaunchDaemons/ai.freeside.macverify.pf.plist

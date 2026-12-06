@@ -15,11 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestHumanGateClosureHoldsDraftUntilDecided proves the post-decision
-// convergence trigger end to end: under the human gate, a closable source's PR
-// opens as a draft and stays one, with no further forge writes, while the
-// effect_proposal item is open; once the item is decided, the next pass writes
-// the decided reference and marks the PR ready, then retires the wait.
 func TestHumanGateClosureHoldsDraftUntilDecided(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -33,7 +28,6 @@ func TestHumanGateClosureHoldsDraftUntilDecided(t *testing.T) {
 		t.Run(string(tc.action), func(t *testing.T) {
 			p, instance := newHeldClosureHarness(t)
 
-			// An undecided item costs no forge write on a later pass.
 			writes := p.forge.WriteCountSnapshot()
 			if _, err := p.reconcileLanes(); err != nil {
 				t.Fatal(err)
@@ -68,8 +62,6 @@ func TestHumanGateClosureHoldsDraftUntilDecided(t *testing.T) {
 	}
 }
 
-// newHeldClosureHarness publishes a same-repository v2 candidate under the
-// human gate and returns it held as a draft with its closure wait armed.
 func newHeldClosureHarness(t *testing.T) (*productionPublicationHarness, domain.ProposalInstanceID) {
 	t.Helper()
 	metadata := productionPublicationMetadata()
@@ -115,10 +107,6 @@ func newHeldClosureHarness(t *testing.T) (*productionPublicationHarness, domain.
 	return p, pendingClosureWaitInstance(t, p)
 }
 
-// TestSourceIssueReadFailureFallsBack proves a failed issue read cannot drive
-// the author site. The fallback is durable when the issue becomes readable on
-// a later pass at the same head and base. The default policy's close needs no
-// issue text and no model answer (#3023), so the pull request still closes.
 func TestSourceIssueReadFailureFallsBack(t *testing.T) {
 	t.Parallel()
 	t.Run("API failure", func(t *testing.T) { testSourceIssueReadFailureFallsBack(t, false) })
@@ -179,15 +167,10 @@ func testSourceIssueReadFailureFallsBack(t *testing.T, malformedTitle bool) {
 	}
 }
 
-// TestHumanGateClosureWaitNeverWedgesTheLane proves a closure wait cannot stop
-// the publication lane: a wait whose pull request concluded retires without
-// re-entering the task, a re-entry the repair cannot complete fails loud once
-// and retires its wait, and an unreadable wait row is skipped and left pending.
 func TestHumanGateClosureWaitNeverWedgesTheLane(t *testing.T) {
 	t.Parallel()
 	t.Run("concluded", func(t *testing.T) {
 		p, _ := newHeldClosureHarness(t)
-		// The active-resource reconciler observed a human close the held PR.
 		p.forge.Mu.Lock()
 		p.forge.PRs[0].State = "closed"
 		p.forge.Mu.Unlock()
@@ -219,8 +202,6 @@ func TestHumanGateClosureWaitNeverWedgesTheLane(t *testing.T) {
 	t.Run("failed re-entry fails once", func(t *testing.T) {
 		p, instance := newHeldClosureHarness(t)
 		decideEffectItem(t, p, instance, domain.ActionApprove)
-		// A human merged the held PR before any pass observed it, so the
-		// repair meets a closed PR whose body lacks the decided reference.
 		p.forge.Mu.Lock()
 		p.forge.PRs[0].State = "closed"
 		p.forge.Mu.Unlock()
@@ -284,8 +265,6 @@ func pendingClosureWaitInstance(t *testing.T, p *productionPublicationHarness) d
 	return wait.InstanceID
 }
 
-// decideEffectItem submits a paired client's decision on the instance's open
-// effect_proposal item.
 func decideEffectItem(t *testing.T, p *productionPublicationHarness, instance domain.ProposalInstanceID, action domain.Action) {
 	t.Helper()
 	var itemID domain.ItemID

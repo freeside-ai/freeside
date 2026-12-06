@@ -27,9 +27,6 @@ func blockedDecisions() []domain.Decision {
 	}}
 }
 
-// blockedWorkspace writes the launcher-declared blocked outcome into a
-// workspace's reserved evidence subtree, plus any extra repo-channel files,
-// and exports it the way the ward hands a released export to the driver.
 func blockedWorkspace(t *testing.T, body []byte, extra map[string]string) (string, export.Manifest, export.EvidenceManifest) {
 	t.Helper()
 	workspace := t.TempDir()
@@ -97,9 +94,6 @@ func emptyBaseRepo(t *testing.T) (string, string) {
 	return repo, baseSHA
 }
 
-// finishReleasedBlockedExport drives a released export through the driver's
-// finish path (via exported-phase recovery, the same code the live pipeline
-// runs) and returns the collected terminal.
 func finishReleasedBlockedExport(
 	t *testing.T, body []byte, extra map[string]string,
 ) (exec.StageResult, *stubExports, *stubArtifacts) {
@@ -234,8 +228,6 @@ func TestBlockedExportRejectsChangesCommitPlanAndMalformedOutcome(t *testing.T) 
 	}
 }
 
-// secretBlockedOutcome is a valid outcome whose tradeoffs carry a token; the
-// stage must refuse it before the decisions reach a card.
 func secretBlockedOutcome(t *testing.T) []byte {
 	t.Helper()
 	decisions := blockedDecisions()
@@ -278,17 +270,12 @@ func escapedJSONSecretBlockedOutcome(t *testing.T) []byte {
 	return escaped
 }
 
-// oversizedBlockedOutcome is syntactically an outcome whose bytes exceed the
-// decoder's cap; the stage refuses it by declared size before reading it.
 func oversizedBlockedOutcome(t *testing.T) []byte {
 	t.Helper()
 	filler := strings.Repeat(" ", int(domain.MaxBlockedOutcomeBytes)+1)
 	return []byte(`{"version":"freeside.blocked-outcome/v1","kind":"owner_decision",` + filler + `"decisions":[]}`)
 }
 
-// TestRecoveredBlockedOutcomeIsAdopted: a crash after the blocked outcome
-// commits but before the intent phase does converges on the durable record,
-// even when the released directory is gone.
 func TestRecoveredBlockedOutcomeIsAdopted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -337,5 +324,5 @@ func TestRecoveredBlockedOutcomeIsAdopted(t *testing.T) {
 		!reflect.DeepEqual(result.Usage, wantUsage) {
 		t.Fatalf("recovered result = %#v, want the recorded blocked outcome", result)
 	}
-	reconcileClean(t, ctx, d) // The second pass converges.
+	reconcileClean(t, ctx, d)
 }

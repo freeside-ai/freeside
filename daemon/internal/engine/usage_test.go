@@ -28,9 +28,6 @@ func usageEngineFixture(t *testing.T, bound bool) (*Engine, domain.Run, domain.A
 	return usageEngineFixtureWith(t, usageFixtureConfig{bound: bound})
 }
 
-// usageFixtureConfig varies usageEngineFixture: whether the admission carries
-// an agent binding, whether its identity is a Claude subscription, and a
-// ClaudeUsage capture for the scripted result.
 type usageFixtureConfig struct {
 	bound       bool
 	claude      bool
@@ -219,9 +216,6 @@ func TestUsageObservationsPersistAfterStageCollect(t *testing.T) {
 	}
 }
 
-// The collect tests cannot tell the append's revision from the observation
-// write beside it, so this pins the helper alone: one revision for an insert,
-// none for a replay or for measurements with no agent binding to attribute.
 func TestAppendUsageObservationsRaisesRevisionOnlyOnInsert(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -261,8 +255,6 @@ func TestAppendUsageObservationsRaisesRevisionOnlyOnInsert(t *testing.T) {
 	}
 }
 
-// The client contract end to end: an append reaches the sync read under a
-// higher as_of_revision and leaves the run's entity_version alone (#1145).
 func TestUsageAppendRefreshesTheRunByRevisionAlone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -297,11 +289,6 @@ func TestUsageAppendRefreshesTheRunByRevisionAlone(t *testing.T) {
 	}
 }
 
-// TestUsageObservationsPersistWithTheExport is the writer half of #2212: the
-// export write records the usage the driver hands over, so an unattended
-// export, which is never collected, keeps it. Here the attended arm records
-// it; its later collect appends the same measurements and converges, as does
-// the driver's identical retry of the export write.
 func TestUsageObservationsPersistWithTheExport(t *testing.T) {
 	t.Parallel()
 	engine, run, attempt := usageEngineFixture(t, true)
@@ -436,9 +423,6 @@ func TestBillableCostSoFarProjectsUsageObservations(t *testing.T) {
 		t.Fatalf("cost = %#v, want %#v", got, want)
 	}
 
-	// An admitted invocation with no billable observation yet (here a review
-	// failure, which the completeness rule counts as admitted) marks the
-	// amount a lower bound without adding to it.
 	if err := engine.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutReviewFailure(ctx, domain.ReviewFailure{
 			InvocationID: "review-usage-unobserved", RunID: run.ID, Round: 1,

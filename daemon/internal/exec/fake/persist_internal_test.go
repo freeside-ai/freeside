@@ -40,10 +40,6 @@ func TestMakeStateDirectorySyncsEveryPublishedEntryAndRetry(t *testing.T) {
 	}
 }
 
-// TestLoadReviewStateRefusesAnUnknownField: the review fake's state file
-// decodes strictly, so an intent carrying a field the current request does
-// not declare, such as the evaluated_sha a request stored before #2660
-// names, fails the load instead of reading as a current request.
 func TestLoadReviewStateRefusesAnUnknownField(t *testing.T) {
 	t.Parallel()
 	for _, field := range []string{"evaluated_sha", "retired_field"} {

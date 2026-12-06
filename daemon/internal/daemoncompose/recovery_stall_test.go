@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// A stalled recovery files one advisory notice however often it is
-// reported, the deferral's end resolves it, another invocation's notice is
-// left alone, and the startup sweep resolves whatever a restart left open.
 func TestStageRecoveryNoticeLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -98,10 +95,6 @@ func TestStageRecoveryNoticeLifecycle(t *testing.T) {
 	}
 }
 
-// A held current-policy re-check files one advisory stage_recovery_stalled
-// notice whose reason says recovery has not started or cannot continue until it
-// passes, the wait is never abandoned, gives the latest error, and tells the
-// operator how to fix a permanent cause; ending the hold resolves it (#3654).
 func TestStageRecoveryNoticeCurrentCheck(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -56,10 +56,6 @@ func TestPendingReadyNeverGrantsRuntimeAuthority(t *testing.T) {
 	}
 }
 
-// TestCoverageGatesServeTheLastPassWhileOneRuns: while a pass runs, a grant
-// the last complete pass covered is answered at once, with no wait on the
-// pass, and a grant it lacks waits for the running pass and reads its result
-// (#3215).
 func TestCoverageGatesServeTheLastPassWhileOneRuns(t *testing.T) {
 	t.Parallel()
 	janitor := &InstallationJanitor{

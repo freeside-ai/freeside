@@ -10,10 +10,6 @@ import (
 	"testing"
 )
 
-// TestDaemonAttentionItemInputsDeclareCreatedAt prevents a new daemon emission
-// site from silently inheriting the legacy nil allowance. Replay builders and
-// migration code may declare nil explicitly, then preserve or stamp it at the
-// persistence boundary; every other constructor declares its creation source.
 func TestDaemonAttentionItemInputsDeclareCreatedAt(t *testing.T) {
 	t.Parallel()
 	root := filepath.Clean(filepath.Join("..", ".."))

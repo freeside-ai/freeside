@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// setOutboxStatus changes one outbox row's status under the engine, to reach
-// a state no write order of the daemon's own leaves behind.
 func setOutboxStatus(t *testing.T, p *productionPublicationHarness, key, status string) {
 	t.Helper()
 	raw, err := sql.Open("sqlite", p.dbPath)
@@ -49,7 +47,6 @@ func outboxRow(t *testing.T, p *productionPublicationHarness, key string) store.
 	return entry
 }
 
-// assertRowPending checks that nothing has claimed, finished, or quarantined key.
 func assertRowPending(t *testing.T, p *productionPublicationHarness, key string) {
 	t.Helper()
 	if entry := outboxRow(t, p, key); entry.Status != "pending" {
@@ -57,9 +54,6 @@ func assertRowPending(t *testing.T, p *productionPublicationHarness, key string)
 	}
 }
 
-// publishThroughRerun runs passes until the queued rerun opens its pull
-// request. A pass reads every pending row before it runs any task, so a
-// predecessor that finishes in one pass lets the rerun start in the next.
 func publishThroughRerun(t *testing.T, p *productionPublicationHarness) {
 	t.Helper()
 	ready := 0
@@ -75,8 +69,6 @@ func publishThroughRerun(t *testing.T, p *productionPublicationHarness) {
 	}
 }
 
-// earlyRerunBlocks are the two ways a task reaches its card: the whole
-// publication pass, and the recovery of a profile this build can't read.
 var earlyRerunBlocks = []struct {
 	name  string
 	stale bool
@@ -85,9 +77,6 @@ var earlyRerunBlocks = []struct {
 	{name: "unreadable admitted profile", stale: true},
 }
 
-// TestRerunDecidedBeforeItsTaskFinishes: a task opens its block card before it
-// finishes its own row, so the owner can answer in between. The rerun waits,
-// without a lane error, and publishes once the task has finished (#3494).
 func TestRerunDecidedBeforeItsTaskFinishes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range earlyRerunBlocks {
@@ -117,7 +106,6 @@ func TestRerunDecidedBeforeItsTaskFinishes(t *testing.T) {
 				result, err := p.reconcileLanes()
 				finished <- passResult{result, err}
 			})
-			// A failed assertion must not leave the pass holding the store.
 			t.Cleanup(func() {
 				releaseOnce.Do(func() { close(release) })
 				pass.Wait()
@@ -158,10 +146,6 @@ func TestRerunDecidedBeforeItsTaskFinishes(t *testing.T) {
 	}
 }
 
-// TestRerunDecidedBeforeACrashedTaskFinishes: the daemon dies after the card
-// opens and before its task finishes, and the owner's answer is already
-// queued when it starts again. The restarted lane finishes the blocked task
-// first, then publishes.
 func TestRerunDecidedBeforeACrashedTaskFinishes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range earlyRerunBlocks {
@@ -201,9 +185,6 @@ func TestRerunDecidedBeforeACrashedTaskFinishes(t *testing.T) {
 	}
 }
 
-// assertRunReadable checks that the run reads with the wanted outcome and
-// lifecycle from the detail and the listing, and that neither the listing nor
-// an earlier one opened a projection health card.
 func assertRunReadable(
 	t *testing.T, p *productionPublicationHarness, outcome domain.RunOutcome, lifecycle domain.RunLifecycle,
 ) {
@@ -228,15 +209,9 @@ func assertRunReadable(
 	}
 }
 
-// unfinishedRerun is a run whose first rerun blocked again and opened a card,
-// but fails before its terminal record, so its row stays pending.
 type unfinishedRerun struct {
-	p *productionPublicationHarness
-	// card is the card the first rerun opened.
-	card signet.AttentionItemSnapshot
-	// failAgain runs a pass in which the first rerun fails once more, and
-	// checks that it has failed want times in all. Only two failures are
-	// planned; the pass after them finishes the rerun.
+	p         *productionPublicationHarness
+	card      signet.AttentionItemSnapshot
 	failAgain func(want int)
 }
 
@@ -292,8 +267,6 @@ func newUnfinishedRerun(t *testing.T) unfinishedRerun {
 	return unfinishedRerun{p: p, card: card, failAgain: failFirst}
 }
 
-// rerunOverNewProfile decides a rerun on card after a trust profile revision,
-// because a profile the run has already been evaluated on refuses the decision.
 func rerunOverNewProfile(
 	t *testing.T, p *productionPublicationHarness, card signet.AttentionItemSnapshot, commandID string,
 ) {
@@ -304,11 +277,6 @@ func rerunOverNewProfile(
 	submitPublicationRerun(t, p, card, commandID)
 }
 
-// TestRerunOfAnUnfinishedRerunWaits: a rerun that blocks again opens a card of
-// its own before it finishes. A rerun decided on that card waits for it, even
-// though the publication task that started the chain finished long ago, and
-// even when the earlier rerun fails once more first. The run reads as it did
-// before the decision the whole time (#3866).
 func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
 	t.Parallel()
 	unfinished := newUnfinishedRerun(t)
@@ -339,9 +307,6 @@ func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
 	publishThroughRerun(t, p)
 }
 
-// TestAnsweredCardOfAnUnfinishedRerunNeedsItsRerun: an answered card over an
-// unfinished rerun reads as live only when an accepted rerun decision answered
-// it and that decision's intent authenticates (#3866).
 func TestAnsweredCardOfAnUnfinishedRerunNeedsItsRerun(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -392,7 +357,6 @@ func TestAnsweredCardOfAnUnfinishedRerunNeedsItsRerun(t *testing.T) {
 	}
 }
 
-// runHold reads the run's current hold, nil when it has none.
 func runHold(t *testing.T, p *productionPublicationHarness) *domain.RunHoldObservation {
 	t.Helper()
 	var hold *domain.RunHoldObservation
@@ -406,8 +370,6 @@ func runHold(t *testing.T, p *productionPublicationHarness) *domain.RunHoldObser
 	return hold
 }
 
-// refusedStep is a refusal a pass can meet between its start and the recovery
-// of a blocked task. refuse starts or ends it.
 type refusedStep struct {
 	cause  domain.RunHoldReason
 	refuse func(p *productionPublicationHarness, refused bool)
@@ -451,8 +413,6 @@ func stopAfterTerminal(lost error) productionCrashSeams {
 	}}
 }
 
-// stopBlockedTask blocks a run on its verification and stops the daemon at
-// seams, before the blocked task finishes. It returns the open block card.
 func stopBlockedTask(
 	t *testing.T, seams func(error) productionCrashSeams,
 ) (*productionPublicationHarness, signet.AttentionItemSnapshot) {
@@ -472,11 +432,6 @@ func stopBlockedTask(
 	return p, blocked
 }
 
-// TestHoldOverADecidedBlockWaits: the daemon dies after a block's card opens
-// and before its task finishes, the owner answers with a rerun, and the
-// restarted lane can't reach the recovery because an earlier step is refused.
-// The task waits under its run's hold, with no lane error, and finishes once
-// the step is allowed again (#3867).
 func TestHoldOverADecidedBlockWaits(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -509,7 +464,6 @@ func TestHoldOverADecidedBlockWaits(t *testing.T) {
 			if _, err := p.attention.ListRuns(p.ctx); err != nil {
 				t.Fatalf("runs don't list beside a waiting run: %v", err)
 			}
-			// Other work starts in the same passes that keep this task waiting.
 			unrelated := p.submitUnrelatedRun(t, "run-unrelated-to-waiting-block")
 			p.driver.Script(unrelated, fake.StageScript{PendingInspects: 100, Outcome: fake.OutcomeComplete})
 			p.now = p.now.Add(time.Minute)
@@ -523,11 +477,6 @@ func TestHoldOverADecidedBlockWaits(t *testing.T) {
 	}
 }
 
-// TestHoldOverAnOpenBlockWaits: the same restart with the card unanswered. The
-// hold leaves the card alone, so the run still reads beside its recorded
-// block, and the task finishes without a hold (#3889). The daemon stops before
-// or after the terminal record, because only a newly recorded milestone clears
-// a hold by itself.
 func TestHoldOverAnOpenBlockWaits(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -556,10 +505,6 @@ func TestHoldOverAnOpenBlockWaits(t *testing.T) {
 	}
 }
 
-// TestUnreadableProfileOverAWaitingBlockHolds: while a block waits, a new build
-// can stop reading the profile its run was admitted under. The task can't end
-// in that route's trust block, because the run already records another, so it
-// keeps waiting with no lane error, which would stop the daemon.
 func TestUnreadableProfileOverAWaitingBlockHolds(t *testing.T) {
 	t.Parallel()
 	for _, decided := range []bool{false, true} {
@@ -590,8 +535,6 @@ func TestUnreadableProfileOverAWaitingBlockHolds(t *testing.T) {
 	}
 }
 
-// TestUnreadableProfileEndsAHeldTask: a hold's card is no block, so the same
-// build still ends its run in the trust block.
 func TestUnreadableProfileEndsAHeldTask(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -612,10 +555,6 @@ func TestUnreadableProfileEndsAHeldTask(t *testing.T) {
 	}
 }
 
-// TestWaitingBlockClearsOnlyItsOwnHold: a run has one hold, so other
-// unfinished work can replace the waiting task's. The finishing task clears a
-// hold that names its publication or its verification and leaves any other.
-// Both milestones are already recorded, so nothing else clears one.
 func TestWaitingBlockClearsOnlyItsOwnHold(t *testing.T) {
 	t.Parallel()
 	other := domain.InvocationID("inv-other-unfinished-work")
@@ -659,9 +598,6 @@ func TestWaitingBlockClearsOnlyItsOwnHold(t *testing.T) {
 	}
 }
 
-// TestHoldOverADecidedRerunBlockWaits: a rerun's own block waits the same way.
-// Its milestone and its run's terminal were recorded before the hold, so
-// neither clears it.
 func TestHoldOverADecidedRerunBlockWaits(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -702,9 +638,6 @@ func TestHoldOverADecidedRerunBlockWaits(t *testing.T) {
 	publishThroughRerun(t, p)
 }
 
-// assertBlockWaits runs two due passes over a refused step and checks that
-// both leave the block card and the rows alone, keep the run's cause, and
-// return no error.
 func assertBlockWaits(
 	t *testing.T, p *productionPublicationHarness, blockedID domain.ItemID,
 	status domain.ItemStatus, cause domain.RunHoldReason, rows ...string,
@@ -735,8 +668,6 @@ func assertBlockWaits(
 	}
 }
 
-// finishWaitingBlock ends the refusal and checks that the next due pass
-// finishes the blocked task.
 func finishWaitingBlock(t *testing.T, p *productionPublicationHarness, step refusedStep) {
 	t.Helper()
 	step.refuse(p, false)
@@ -750,8 +681,6 @@ func finishWaitingBlock(t *testing.T, p *productionPublicationHarness, step refu
 	}
 }
 
-// assertWaitingBlockFinishes is finishWaitingBlock for a run whose hold is the
-// task's own, and checks that the hold ends with the task.
 func assertWaitingBlockFinishes(t *testing.T, p *productionPublicationHarness, step refusedStep) {
 	t.Helper()
 	finishWaitingBlock(t, p, step)

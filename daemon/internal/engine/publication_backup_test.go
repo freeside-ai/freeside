@@ -269,8 +269,6 @@ func TestHistoricalSpecificationCheckpointRoundTrip(t *testing.T) {
 	if _, _, err := files.RestoreCheckpoint(ctx, db); err != nil {
 		t.Fatalf("restore historical request: %v", err)
 	}
-	// Restore creates a fresh sync epoch, so produce its checkpoint before
-	// asking doctor to clear the restored health items.
 	if err := producer.Maintain(ctx); err != nil {
 		t.Fatalf("checkpoint restored epoch: %v", err)
 	}
@@ -299,8 +297,6 @@ func TestHistoricalSpecificationCheckpointRoundTrip(t *testing.T) {
 	}
 }
 
-// A blob the export withheld was never stored, so a publication task's backup
-// payload must not name it: the backup would otherwise fail to find it (#3427).
 func TestPublicationBackupLeavesOutWithheldBlobs(t *testing.T) {
 	t.Parallel()
 	task := validPublicationTask(t, "run-withheld", "project-withheld")

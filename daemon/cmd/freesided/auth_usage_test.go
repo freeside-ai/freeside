@@ -22,8 +22,6 @@ import (
 
 const usageManifest = domain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
-// seedUsageEnrollment records an identity on pool and one enrollment of
-// harness on it at generation one.
 func seedUsageEnrollment(
 	t *testing.T, st *store.Store, identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID,
 	pool domain.UsagePoolID, harness domain.HarnessClientKind, at time.Time,
@@ -75,9 +73,6 @@ func seedUsageEnrollment(
 	}
 }
 
-// seedUsagePools records pool-a's two enrollments, first and second in that
-// order, pool-b's one, and pool-claude's one under a harness client with no
-// collector.
 func seedUsagePools(t *testing.T, st *store.Store) {
 	t.Helper()
 	at := time.Now().UTC().Add(-time.Hour)
@@ -157,8 +152,6 @@ func TestAuthRefreshUsageNeedsTheDaemon(t *testing.T) {
 	}
 }
 
-// blockingUsageCollector answers supported with one window once released,
-// signaling each call on called.
 type blockingUsageCollector struct {
 	mu       sync.Mutex
 	requests []ward.UsageCollectionRequest
@@ -222,8 +215,6 @@ func TestAuthUsageCommandsUseTheRunningDaemon(t *testing.T) {
 			return nil, errors.New("unexpected direct store open")
 		}))
 
-	// A refresh while a collection is in flight joins it: the collector
-	// stays blocked, so a second collection would show as a second call.
 	h.Usage.RateLimitEvent("pool-a")
 	<-collector.called
 	joining, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
@@ -260,7 +251,6 @@ func TestAuthUsageCommandsUseTheRunningDaemon(t *testing.T) {
 	if err != nil || !strings.Contains(output, `"recorded":true`) {
 		t.Fatalf("set-collector = %s, %v", output, err)
 	}
-	// The reassignment starts a collection under the new collector.
 	for asked := collector.asked(); asked[len(asked)-1] != "enroll-second"; asked = collector.asked() {
 		<-collector.called
 	}

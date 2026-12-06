@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// openClosureCard opens an effect_proposal card for a closure instance and
-// binds it to merge, as the attention service does for a gate card.
 func openClosureCard(
 	t *testing.T, ctx context.Context, st *Store, projectID domain.ProjectID,
 	instance domain.ProposalInstance, merge domain.ProspectiveMerge,
@@ -21,7 +19,6 @@ func openClosureCard(
 	return openClosureCardAt(t, ctx, st, projectID, instance, merge, nil)
 }
 
-// openClosureCardAt is openClosureCard with the card's created_at set.
 func openClosureCardAt(
 	t *testing.T, ctx context.Context, st *Store, projectID domain.ProjectID,
 	instance domain.ProposalInstance, merge domain.ProspectiveMerge, createdAt *time.Time,
@@ -59,11 +56,6 @@ func openClosureCardAt(
 	return item
 }
 
-// TestRetireOpenClosureProposals proves the helper concludes every open,
-// undecided closure card of the named run and nothing else: a decided closure
-// card, the run's task-proposal card, and another run's closure card keep
-// their state, and a second call retires nothing. The sweep's candidate read
-// lists exactly the runs with an open closure card, before and after.
 func TestRetireOpenClosureProposals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -111,8 +103,6 @@ func TestRetireOpenClosureProposals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The run's task proposal shares the closure's subject handle, so only the
-	// effect-kind filter keeps its card out.
 	taskProposal, err := domain.NewEffectProposal(domain.EffectTaskProposal, domain.TaskProposalParameters{
 		SubjectHandle: domain.OpaqueSubjectHandle(domain.WorkUnitIDForRun(policy.RunID)),
 		Intent:        domain.TaskProposalIntentImplement, ExpectedCostUnits: 10,
@@ -235,9 +225,6 @@ func TestRetireOpenClosureProposals(t *testing.T) {
 	}
 }
 
-// TestRetireOpenClosureProposalsNeverPredatesTheCard proves a card created
-// after the passed instant is concluded at its own creation: the settlement
-// sweep stamps at a fact's observed_at, which can precede a card bound later.
 func TestRetireOpenClosureProposalsNeverPredatesTheCard(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -281,9 +268,6 @@ func TestRetireOpenClosureProposalsNeverPredatesTheCard(t *testing.T) {
 	}
 }
 
-// TestRecordPublicationSuccessorRetiresClosureCardOnFirstSeal proves the seal
-// retires the replaced publication's open closure card with the origin's
-// sentence, and that a replayed seal retires nothing further.
 func TestRecordPublicationSuccessorRetiresClosureCardOnFirstSeal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -346,8 +330,6 @@ func TestRecordPublicationSuccessorRetiresClosureCardOnFirstSeal(t *testing.T) {
 		t.Fatalf("replaced card = status %q conclusion %+v, want superseded with %q", item.Status, item.Conclusion, want)
 	}
 
-	// A card opened after the seal belongs to the successor's publication; a
-	// replayed seal must leave it open.
 	merge.BaseSHA = reentryBase2
 	current := openClosureCard(t, ctx, f.st, "project-1", allocateClosure(t, ctx, f.st, proposal, "event-second"), merge)
 	if err := f.record(t, authority); err != nil {
@@ -358,9 +340,6 @@ func TestRecordPublicationSuccessorRetiresClosureCardOnFirstSeal(t *testing.T) {
 	}
 }
 
-// TestClosureRetirementReasonByOrigin pins which successor origins retire the
-// replaced closure card: every origin but an external review, whose in-place
-// cycle keeps the merge the card binds.
 func TestClosureRetirementReasonByOrigin(t *testing.T) {
 	t.Parallel()
 	for _, origin := range domain.AllPublicationSuccessorOrigins {

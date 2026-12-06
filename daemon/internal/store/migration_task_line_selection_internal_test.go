@@ -12,11 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestTaskLineSelectionMigrationKeepsV1Rows proves migration 0130 rewrites no
-// task line: every row of every source, a cleared one among them, keeps its
-// columns and its id, reads back as v1 with its chain intact, a v1 change
-// record still backs the line that cites it, and an admission citing a line
-// written before the migration still resolves its derivation after it.
 func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -55,7 +50,6 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 			Pool: "claude-max-a", Window: "seven_day", ResetsAt: at.Add(30 * time.Hour), ObservedAt: at.Add(-time.Hour),
 		}},
 	}
-	// heads holds each role's newest line, so the next version chains to it.
 	heads := map[domain.RoleName]domain.TaskLine{}
 	var seeded []domain.TaskLine
 	insertLine := func(in domain.TaskLineInput) domain.TaskLine {
@@ -65,7 +59,6 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 		if head, ok := heads[in.Role]; ok {
 			version, predecessor = head.Version+1, &head.ID
 		}
-		// Built by hand: no constructor writes a v1 clear any more.
 		line := domain.TaskLine{
 			Encoding: domain.TaskLineEncodingV1, TaskID: in.TaskID, Role: in.Role, Agent: in.Agent, Version: version,
 			PredecessorID: predecessor, Source: in.Source, SetBy: in.SetBy, SetAt: at, Provenance: in.Provenance,
@@ -92,7 +85,6 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 			}
 			provenanceText = string(text)
 		}
-		// 0125's columns: no encoding, no selection.
 		if _, err := db.ExecContext(ctx, `INSERT INTO task_lines
 			(task_id, role, version, id, agent, predecessor_id, source, set_by, set_at, provenance, cleared)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -104,8 +96,6 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 		seeded = append(seeded, line)
 		return line
 	}
-	// insertChange records a v1 change as it was stored before v2, and the
-	// line that cites it.
 	var changes []domain.TaskLineChange
 	insertChange := func(role domain.RoleName, agent string, source domain.TaskLineSource) domain.TaskLine {
 		t.Helper()
@@ -177,7 +167,6 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Opening the store runs 0130 and every migration after it.
 	s := openTemplateStoreAt(t, path, Options{
 		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
 			domain.ModeAttendedDev: tamperFloor(),
@@ -197,7 +186,6 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 	}
 
 	if err := s.Read(ctx, func(tx *ReadTx) error {
-		// TaskLines re-runs each row's id and the chain check.
 		lines, err := tx.TaskLines(ctx, taskID)
 		if err != nil {
 			return err
@@ -237,8 +225,6 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The admission's run already exists with its task; seedAgentClosure
-	// rewrites it with the same body and keeps that task.
 	generation := seedAgentClosure(t, s)
 	admission := agentAdmissionCiting(t, generation, cited.ID)
 	if err := s.Write(ctx, func(tx *WriteTx) error { return tx.RecordExecutionAdmission(ctx, admission) }); err != nil {
@@ -258,9 +244,6 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 	}
 }
 
-// rewindTaskLineSelection returns a store at head to the shape a daemon at
-// 0129 holds: task_lines with 0125's columns and CHECKs. A v2 row has no
-// 0129 form, so a store holding one fails the copy's CHECK.
 func rewindTaskLineSelection(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindDeviceNotificationPreferences(t, ctx, db)

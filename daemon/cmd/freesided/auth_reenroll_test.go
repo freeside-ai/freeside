@@ -32,7 +32,6 @@ func authReEnrollArgs(dbPath string) []string {
 	}
 }
 
-// Refused flags, and a run without a terminal, leave the store unopened.
 func TestAuthReEnrollRefusesBeforeOpeningTheStore(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -80,8 +79,6 @@ func TestAuthReEnrollRefusesBeforeOpeningTheStore(t *testing.T) {
 	}
 }
 
-// Re-enrolling an identity with no Antigravity enrollment fails in the
-// store, and the terminal is still restored.
 func TestAuthReEnrollRefusesAMissingEnrollment(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

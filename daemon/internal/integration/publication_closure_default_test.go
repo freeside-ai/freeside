@@ -7,14 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestDefaultPolicyClosesWithoutInference is the #3023 end-to-end proof: with
-// gates.source_issue_closure unset and no inference client at all, a
-// same-repository source URL (recommended provenance) publishes a ready pull
-// request that says Closes #82. The default policy sets the flag itself, so no
-// model is asked, no closure card or notice opens, and no closure wait is
-// armed. The verified provenance is covered at the engine with a daemon-bound
-// issue subject (TestReconcileClosureDefaultPolicyRecordsBindingApproval); this
-// harness binds no issue subject.
 func TestDefaultPolicyClosesWithoutInference(t *testing.T) {
 	t.Parallel()
 	metadata := productionPublicationMetadata()

@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// seedIssueCommentTrust records the fixture repository's trust profile. allow
-// sets whether it accepts the repository's issue_comment workflows; a profile
-// that does not is what a profile from before the set was recorded reads as.
 func seedIssueCommentTrust(t *testing.T, f *findingAdjudicationFixture, allow bool) {
 	t.Helper()
 	input := domain.AutomationTrustProfileInput{
@@ -47,8 +44,6 @@ func seedIssueCommentTrust(t *testing.T, f *findingAdjudicationFixture, allow bo
 	}
 }
 
-// assertIssueCommentRefusedNotice fails unless the state's one notice is the
-// run's issue_comment_refused advisory.
 func assertIssueCommentRefusedNotice(t *testing.T, f *findingAdjudicationFixture, state followUpFilingState) {
 	t.Helper()
 	if len(state.notices) != 1 {
@@ -63,8 +58,6 @@ func assertIssueCommentRefusedNotice(t *testing.T, f *findingAdjudicationFixture
 	}
 }
 
-// assertOneCommentCard fails unless the state holds one comment proposal on
-// issue 41, from the search's record, with its open card and no filing.
 func assertOneCommentCard(t *testing.T, f *findingAdjudicationFixture, state followUpFilingState) {
 	t.Helper()
 	if len(state.instances) != 1 || len(state.cards) != 1 || len(state.notices) != 0 {
@@ -95,9 +88,6 @@ func assertOneCommentCard(t *testing.T, f *findingAdjudicationFixture, state fol
 	}
 }
 
-// A deferred finding whose search names an open issue, in a repository whose
-// trust profile accepts its issue_comment workflows, gets one comment
-// proposal on that issue and no filing; a replay writes nothing more.
 func TestDuplicateSearchMatchProposesAComment(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
@@ -115,8 +105,6 @@ func TestDuplicateSearchMatchProposesAComment(t *testing.T) {
 	}
 }
 
-// A profile that does not accept the repository's issue_comment workflows
-// proposes no comment and raises the run's notice.
 func TestDuplicateSearchMatchUnderAnUnacceptedProfileRaisesTheNotice(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
@@ -132,8 +120,6 @@ func TestDuplicateSearchMatchUnderAnUnacceptedProfileRaisesTheNotice(t *testing.
 	assertIssueCommentRefusedNotice(t, f, state)
 }
 
-// A search that answers "new" still proposes the filing and no comment, even
-// under a profile that accepts comments.
 func TestDuplicateSearchNewProposesNoComment(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
@@ -145,8 +131,6 @@ func TestDuplicateSearchNewProposesNoComment(t *testing.T) {
 	assertOneFilingCard(t, f, readFollowUpFilingState(t, f, 1), domain.FollowUpSourceDeferredDisposition)
 }
 
-// The separate-work path counts a duplicate with no comment yet as work left,
-// so it proposes the comment, and its later passes write nothing.
 func TestSeparateWorkDuplicateProposesTheComment(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteParkSeparateWork, nil)
@@ -178,8 +162,6 @@ func TestSeparateWorkDuplicateProposesTheComment(t *testing.T) {
 	}
 }
 
-// A finding whose text fails the screen takes the fixed body naming its ID,
-// and an ID the screen would refuse is left out of it.
 func TestIssueCommentTextFallsBackOnAScreenRefusal(t *testing.T) {
 	t.Parallel()
 	search := domain.DuplicateSearch{Reason: "candidate-1 tracks it."}
@@ -223,9 +205,6 @@ func TestIssueCommentTextFallsBackOnAScreenRefusal(t *testing.T) {
 
 var commentGateOff = map[string]string{string(domain.WorkflowGateIssueComment): "false"}
 
-// With gates.issue_comment off and the profile accepting the issue_comment
-// set, a matching finding's comment gets a policy approval and no card, and
-// a replay writes nothing more.
 func TestDuplicateSearchMatchWithTheGateOffApprovesByPolicy(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteParkSeparateWork, commentGateOff)
@@ -269,7 +248,6 @@ func TestDuplicateSearchMatchWithTheGateOffApprovesByPolicy(t *testing.T) {
 	}
 }
 
-// A gate value that does not parse keeps the card, as a gate that is on does.
 func TestDuplicateSearchMatchUnderAMalformedGateTakesTheCard(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer,
@@ -282,9 +260,6 @@ func TestDuplicateSearchMatchUnderAMalformedGateTakesTheCard(t *testing.T) {
 	assertOneCommentCard(t, f, readFollowUpFilingState(t, f, 1))
 }
 
-// With the gate off, a profile that does not accept the issue_comment set
-// still refuses the comment: the acceptance binds both paths, so there is no
-// card to fall back to.
 func TestDuplicateSearchMatchWithTheGateOffUnderAnUnacceptedProfileRaisesTheNotice(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, commentGateOff)

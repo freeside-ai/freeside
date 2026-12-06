@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// policyKey builds one resolved-policy key with the given value and provenance
-// source. The provenance digest is a non-empty placeholder; PolicyKey.Validate
-// requires only that it is set, and NewResolvedPolicy computes the bag digest.
 func policyKey(key, value string, source domain.ProvenanceSource) domain.PolicyKey {
 	return domain.PolicyKey{
 		Key:   key,
@@ -21,7 +18,6 @@ func policyKey(key, value string, source domain.ProvenanceSource) domain.PolicyK
 	}
 }
 
-// resolvedWith builds a valid resolved policy carrying exactly the given keys.
 func resolvedWith(t *testing.T, keys ...domain.PolicyKey) domain.ResolvedPolicy {
 	t.Helper()
 	resolved, err := domain.NewResolvedPolicy("run-1", keys)
@@ -157,8 +153,6 @@ func TestParseIntakePolicyRequiresBothKeys(t *testing.T) {
 }
 
 func TestParseIntakePolicyRejectsInvalidBag(t *testing.T) {
-	// A zero-value resolved policy fails its own validation (empty run id, bad
-	// digest); parsing must surface that, not read values from it.
 	if _, err := ParseIntakePolicy(domain.ResolvedPolicy{}); err == nil {
 		t.Fatal("expected an error parsing an invalid resolved policy")
 	}
@@ -191,9 +185,6 @@ func TestOriginEvidenceDemotesAutoStart(t *testing.T) {
 		{"repository the daemon never filed in", OriginEvidence{}, false},
 		{"another issue in a repository with filings", OriginEvidence{RepositoryMayHaveFilings: true}, true},
 		{"daemon-filed issue", OriginEvidence{FiledByDaemon: true, RepositoryMayHaveFilings: true}, true},
-		// Unreachable from the ledger today (a row is a filing in the
-		// repository); it is the case a later authority profile leaves, when
-		// the repository rule is relaxed and the per-issue rule must still hold.
 		{"daemon-filed issue with the repository rule relaxed", OriginEvidence{FiledByDaemon: true}, true},
 	}
 	for _, tc := range cases {

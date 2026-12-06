@@ -23,10 +23,6 @@ func testCheck(workspace string, mode domain.OperatingMode) engine.CordonedCheck
 	}
 }
 
-// TestCordonCheckSeedsACopyOfTheWorkspace shows a check's worktree is the
-// verifier's workspace: its files, their executable bits, and its
-// directories, with a symlink to a file outside the workspace copied as a
-// link whose target is never read.
 func TestCordonCheckSeedsACopyOfTheWorkspace(t *testing.T) {
 	t.Parallel()
 	outside := filepath.Join(t.TempDir(), "secret")
@@ -66,8 +62,6 @@ func TestCordonCheckSeedsACopyOfTheWorkspace(t *testing.T) {
 	}
 }
 
-// TestCordonCheckRefusesAWorkspaceSpecialFile shows a workspace entry that
-// is no file, directory, or link refuses the copy: no named pipe is opened.
 func TestCordonCheckRefusesAWorkspaceSpecialFile(t *testing.T) {
 	t.Parallel()
 	workspace := t.TempDir()
@@ -79,10 +73,6 @@ func TestCordonCheckRefusesAWorkspaceSpecialFile(t *testing.T) {
 	}
 }
 
-// TestCordonCheckRequiresTheProofUnattended shows a check runs under the
-// class's proof when the daemon runs unattended or the verification was
-// admitted unattended, and that a probe that fails refuses the check
-// before the backend sees it.
 func TestCordonCheckRequiresTheProofUnattended(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -99,7 +89,6 @@ func TestCordonCheckRequiresTheProofUnattended(t *testing.T) {
 			t.Parallel()
 			backend := newFakeCordonLauncher()
 			gate, _ := newTestCordonGate(t, backend, tc.unattended)
-			// The test gate's probe fails: the class is not declared.
 			_, err := gate.Check(t.Context(), testCheck(t.TempDir(), tc.mode))
 			checked := backend.checked()
 			if tc.proof {
@@ -121,9 +110,6 @@ func TestCordonCheckRequiresTheProofUnattended(t *testing.T) {
 	}
 }
 
-// TestCordonCheckDetachKeepsTheRunAlive shows the gate's shutdown rule
-// holds for a check: a shutdown that detaches never cancels the check's
-// run, and a check asked for after detach reaches no backend.
 func TestCordonCheckDetachKeepsTheRunAlive(t *testing.T) {
 	t.Parallel()
 	backend := newFakeCordonLauncher()
@@ -164,8 +150,6 @@ func TestCordonCheckDetachKeepsTheRunAlive(t *testing.T) {
 	}
 }
 
-// TestCordonCheckEnds maps each of the cordon's check ends, and refuses
-// one it doesn't name.
 func TestCordonCheckEnds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -187,9 +171,6 @@ func TestCordonCheckEnds(t *testing.T) {
 	}
 }
 
-// TestCordonCheckRunsItsClass: the gate probes, settles, and checks under the
-// check's own class, and refuses a class its host doesn't launch before it
-// asks the backend, so no uncordoned check runs on the daemon's host.
 func TestCordonCheckRunsItsClass(t *testing.T) {
 	t.Parallel()
 	classes := []domain.RunnerBackendClass{

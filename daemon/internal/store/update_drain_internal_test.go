@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestUpdateDrainRoundTrip: a row in every drain state reads back with its
-// build and forced flag.
 func TestUpdateDrainRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

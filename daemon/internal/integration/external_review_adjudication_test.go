@@ -21,9 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// configureAdjudicator gives the harness a classifier and an adjudicator on a
-// scripted driver and rebuilds the engine with them. It returns the driver so
-// a test can script the adjudicator and read what it was sent.
 func (p *productionPublicationHarness) configureAdjudicator(t *testing.T) *inferencefake.Driver {
 	t.Helper()
 	driver := inferencefake.New()
@@ -135,12 +132,9 @@ func TestExternalReviewRejectedBatchLogsCause(t *testing.T) {
 	}
 }
 
-// adjudicatorVerdict is one entry a scripted adjudicator returns.
 type adjudicatorVerdict struct {
-	finding domain.FindingID
-	goal    domain.GoalRelationship
-	// compatibility and route stay empty for the proposal the engine composes
-	// itself: a required fix inside the declared paths.
+	finding       domain.FindingID
+	goal          domain.GoalRelationship
 	compatibility domain.ProposedCompatibility
 	route         domain.AdjudicationRoute
 	confidence    string
@@ -162,7 +156,6 @@ func remediateVerdict(id domain.FindingID) adjudicatorVerdict {
 	return adjudicatorVerdict{finding: id, goal: domain.GoalRequired}
 }
 
-// scriptAdjudication scripts the adjudicator's next answer.
 func scriptAdjudication(t *testing.T, driver *inferencefake.Driver, verdicts ...adjudicatorVerdict) {
 	t.Helper()
 	type entry struct {
@@ -206,7 +199,6 @@ func scriptAdjudication(t *testing.T, driver *inferencefake.Driver, verdicts ...
 	}})
 }
 
-// adjudicatorRequests returns what the adjudicator was sent, oldest first.
 func adjudicatorRequests(driver *inferencefake.Driver) []inference.Request {
 	var out []inference.Request
 	for _, request := range driver.Requests() {
@@ -217,7 +209,6 @@ func adjudicatorRequests(driver *inferencefake.Driver) []inference.Request {
 	return out
 }
 
-// externalDispositions reads the run's external finding dispositions.
 func (p *productionPublicationHarness) externalDispositions(t *testing.T) []domain.ExternalFindingDisposition {
 	t.Helper()
 	var out []domain.ExternalFindingDisposition
@@ -231,9 +222,6 @@ func (p *productionPublicationHarness) externalDispositions(t *testing.T) []doma
 	return out
 }
 
-// startAdjudicatedExternalReview publishes the run, lists the maintainer, and
-// starts an external review cycle over the texts the maintainer left on the
-// published head. It returns the first cycle's ready item and the findings.
 func (p *productionPublicationHarness) startAdjudicatedExternalReview(
 	t *testing.T, texts ...string,
 ) (domain.AttentionItem, []domain.Finding) {
@@ -251,12 +239,6 @@ func (p *productionPublicationHarness) startAdjudicatedExternalReview(
 	return first, findings
 }
 
-// TestExternalReviewCycleReearnsReadinessWhenEveryFindingIsAnswered: Freeside's
-// own review of the head is clean, and adjudication declines one admitted
-// finding and defers the other. Nothing needs a fix and nothing needs a
-// person, so each finding gets its outcome in the cycle's first round and the
-// run is ready again on the head the reviewer read. Neither finding starts
-// another cycle.
 func TestExternalReviewCycleReearnsReadinessWhenEveryFindingIsAnswered(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -300,14 +282,12 @@ func TestExternalReviewCycleReearnsReadinessWhenEveryFindingIsAnswered(t *testin
 		t.Fatalf("findings without an outcome: %v", want)
 	}
 
-	// The reviewer's words reach the adjudicator only in the list of their own.
 	requests := adjudicatorRequests(driver)
 	if len(requests) != 1 {
 		t.Fatalf("adjudicator requests = %d, want 1", len(requests))
 	}
 	assertExternalFindingsFramed(t, requests[0], findings)
 
-	// The trigger skips an answered finding: nothing is left to start a cycle.
 	if p.startExternalReview(t) {
 		t.Fatal("an answered finding started a second cycle")
 	}
@@ -319,9 +299,6 @@ func TestExternalReviewCycleReearnsReadinessWhenEveryFindingIsAnswered(t *testin
 	}
 }
 
-// assertExternalFindingsFramed checks one adjudicator request against issue
-// #1767 decision 3: every admitted finding is in external_findings, quoted and
-// labelled, and none is in findings.
 func assertExternalFindingsFramed(t *testing.T, request inference.Request, findings []domain.Finding) {
 	t.Helper()
 	fields := request.Fields
@@ -354,10 +331,6 @@ func assertExternalFindingsFramed(t *testing.T, request inference.Request, findi
 	}
 }
 
-// TestExternalReviewCycleDisputeNamesTheFinding: adjudication disputes an
-// admitted finding, so the cycle ends on a person. The item names the finding
-// by its reviewer and thread and quotes what the reviewer wrote, and the
-// finding gets no outcome: the person's answer is the outcome.
 func TestExternalReviewCycleDisputeNamesTheFinding(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -391,8 +364,6 @@ func TestExternalReviewCycleDisputeNamesTheFinding(t *testing.T) {
 	}
 }
 
-// parkVerdict judges a finding to need work outside this work unit, a route
-// only a person can accept.
 func parkVerdict(id domain.FindingID) adjudicatorVerdict {
 	return adjudicatorVerdict{
 		finding: id, goal: domain.GoalRequired,
@@ -400,8 +371,6 @@ func parkVerdict(id domain.FindingID) adjudicatorVerdict {
 	}
 }
 
-// decideAdjudicationCard records a person's decision on an open adjudication
-// card, as the command path does.
 func (p *productionPublicationHarness) decideAdjudicationCard(
 	t *testing.T, item domain.AttentionItem, action domain.Action,
 ) {
@@ -431,12 +400,6 @@ func (p *productionPublicationHarness) decideAdjudicationCard(
 	}
 }
 
-// TestExternalReviewCycleCardNamesTheFinding: adjudication gives an admitted
-// finding a route that needs a person's choice, so the cycle waits on the
-// adjudication card, which names the finding by reviewer and thread and quotes
-// it. The cycle records no outcome but decline and defer, so the card says
-// accepting records none, and once the person accepts the route the cycle ends
-// on an item that says so.
 func TestExternalReviewCycleCardNamesTheFinding(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -481,7 +444,6 @@ func TestExternalReviewCycleCardNamesTheFinding(t *testing.T) {
 					t.Errorf("card reason lacks %q:\n%s", want, card.Reason)
 				}
 			}
-			// The cycle waits on the card and on nothing else.
 			if waiting := p.externalReviewEnd(t); len(waiting.reviewItems) != 0 || waiting.readyItem ||
 				waiting.pending != 1 {
 				t.Fatalf("waiting cycle = %#v", waiting)
@@ -526,16 +488,10 @@ func TestExternalReviewCycleCardNamesTheFinding(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleJudgesFreesideFindingsWithExternalOnes: Freeside's
-// own review of the head finds something too. One adjudication judges the
-// record's finding and the admitted external finding together, each gets its
-// own kind of outcome in the cycle's first round, and the run is ready again.
 func TestExternalReviewCycleJudgesFreesideFindingsWithExternalOnes(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
 	driver := p.configureAdjudicator(t)
-	// With no classification the record's finding is residue for the
-	// adjudicator instead of the engine's own remediate route.
 	driver.Script(inference.ClassifierSiteID)
 	first, findings := p.startAdjudicatedExternalReview(t, "this leaks the handle")
 	head := p.replay.HeadSHA
@@ -584,7 +540,6 @@ func TestExternalReviewCycleJudgesFreesideFindingsWithExternalOnes(t *testing.T)
 		if disposition.Disposition != domain.ReviewDispositionDeferred {
 			t.Errorf("record finding disposition = %#v", disposition)
 		}
-		// An external finding never gets a review disposition record.
 		if _, err := tx.GetFindingDisposition(p.ctx, findings[0].ID, 2); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("external finding review disposition = %v, want none", err)
 		}
@@ -594,11 +549,6 @@ func TestExternalReviewCycleJudgesFreesideFindingsWithExternalOnes(t *testing.T)
 	}
 }
 
-// TestExternalReviewCycleEndsOnAPersonAfterAFailedFirstReview: the cycle's
-// first review fails and is retried, so its review record lands one round
-// after the round the authority names. Outcomes for external findings are
-// keyed to the authority's round, so the cycle judges nothing and ends on a
-// person (issue #1767 decision 4).
 func TestExternalReviewCycleEndsOnAPersonAfterAFailedFirstReview(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -653,9 +603,6 @@ func TestExternalReviewCycleEndsOnAPersonAfterAFailedFirstReview(t *testing.T) {
 	}
 }
 
-// TestExternalReviewOutcomesSurviveAnAllowlistEdit: the cycle's adjudication
-// and outcomes are bound to the profile the authority names. After the owner
-// removes the reviewer, the round reads back the same and the run stays ready.
 func TestExternalReviewOutcomesSurviveAnAllowlistEdit(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -703,10 +650,6 @@ func TestExternalReviewOutcomesSurviveAnAllowlistEdit(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleSkipsFindingsAnEarlierCycleAnswered: a second
-// finding on the same head starts a second cycle. The first finding already
-// has its outcome, so the second cycle judges only the new one, and its item
-// lists the first as already answered.
 func TestExternalReviewCycleSkipsFindingsAnEarlierCycleAnswered(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -760,11 +703,6 @@ func TestExternalReviewCycleSkipsFindingsAnEarlierCycleAnswered(t *testing.T) {
 	}
 }
 
-// TestExternalReviewStartsNoCycleUnderAnUnfinishedTask: a cycle wrote its
-// ready item and lost its process before its task ended. A finding left in
-// that window starts no cycle until the task ends: started under it, the
-// unfinished task would come back to a run whose round has passed and raise
-// an item against findings the next cycle already answered.
 func TestExternalReviewStartsNoCycleUnderAnUnfinishedTask(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -804,11 +742,6 @@ func TestExternalReviewStartsNoCycleUnderAnUnfinishedTask(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleStoppedByTheReviewPolicyEndsOnAPerson: every finding
-// of the round is declined or deferred, but the review policy stops the run
-// at this round. The item that stop raises answers only the review record's
-// findings, so the cycle ends on its own item, which names the reviewer's
-// finding, and the run is not ready.
 func TestExternalReviewCycleStoppedByTheReviewPolicyEndsOnAPerson(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
@@ -860,10 +793,6 @@ func TestExternalReviewCycleStoppedByTheReviewPolicyEndsOnAPerson(t *testing.T) 
 	}
 }
 
-// TestExternalReviewCardOutlivesARestartWithoutAnAdjudicator: the cycle waits
-// on its adjudication card, and the daemon comes back with no adjudicator
-// configured. The round was already judged, so the card stays the item the
-// cycle waits on; nothing tries to raise another item under its identity.
 func TestExternalReviewCardOutlivesARestartWithoutAnAdjudicator(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -899,10 +828,6 @@ func TestExternalReviewCardOutlivesARestartWithoutAnAdjudicator(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleNeverDismissesAnUnratedFindingAlone: most review
-// comments carry no severity, and a missing severity reads as high (plan §7).
-// Adjudication alone never declines such a finding: the cycle ends on a
-// person, and the finding gets no outcome.
 func TestExternalReviewCycleNeverDismissesAnUnratedFindingAlone(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -963,19 +888,13 @@ func TestExternalReviewCycleNeverDismissesAnUnratedFindingAlone(t *testing.T) {
 	}
 }
 
-// TestAdjudicatedExternalReviewCycleConvergesAcrossRestarts interrupts the
-// cycle on each side of its two adjudication writes, the judgment and then
-// the outcomes, restarts, and requires the same end: each finding's outcome
-// once and the run ready again.
 func TestAdjudicatedExternalReviewCycleConvergesAcrossRestarts(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		// at is which firing of the adjudication transition is interrupted.
+		name                    string
 		at                      int
 		recorded, adjudications int
 	}{
-		// Lost before the judgment is stored, it is asked for again.
 		{"before the judgment", 1, 0, 2},
 		{"after the judgment", 2, 0, 1},
 		{"before the outcomes", 3, 0, 1},

@@ -13,8 +13,6 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
-// validScheduleInput builds a valid input for each kind; the per-kind detail
-// contract is what Validate enforces, so these double as its positive cases.
 func validScheduleInput(kind ScheduleKind) ScheduleInput {
 	ts := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
 	runID := RunID("run-1")
@@ -66,9 +64,6 @@ func TestNewScheduleEveryKind(t *testing.T) {
 }
 
 func TestScheduleKindContract(t *testing.T) {
-	// The classification methods are dispatch switches; this pins each 1B
-	// member's classification so a new kind must both compile (exhaustive
-	// linter) and declare itself here.
 	oneShot := map[ScheduleKind]bool{
 		SchedulePRChecksDeadline: true, ScheduleReviewWaitThreshold: true,
 	}
@@ -94,10 +89,6 @@ func TestScheduleKindContract(t *testing.T) {
 	}
 }
 
-// TestScheduleModeEligibilityMatrix pins the §5.16 per-mode eligibility of
-// every kind as a golden matrix: a consumer that narrows a kind's modes
-// changes EligibleIn, this matrix, and the work unit's decision note
-// together.
 func TestScheduleModeEligibilityMatrix(t *testing.T) {
 	type row struct {
 		Kind     ScheduleKind           `json:"kind"`
@@ -280,15 +271,12 @@ func TestScheduleConcluded(t *testing.T) {
 	if _, err := fired.Concluded(ScheduleResolved, ResolutionSubjectConcluded, ts); !errors.Is(err, ErrImmutableTransition) {
 		t.Fatalf("re-concluding terminal: %v", err)
 	}
-	// Reason/status pairing is closed.
 	if _, err := s.Concluded(ScheduleFired, ResolutionIntentExpired, ts); !errors.Is(err, ErrInvalidScheduleResolution) {
 		t.Fatalf("fired with expiry reason: %v", err)
 	}
 	if _, err := s.Concluded(ScheduleExpired, ResolutionDeadlineElapsed, ts); !errors.Is(err, ErrInvalidScheduleResolution) {
 		t.Fatalf("expired with deadline reason: %v", err)
 	}
-	// A recurring kind cannot terminate fired; a permanent job cannot
-	// terminate at all.
 	watch := mustSchedule(t, ScheduleInstallationPoll)
 	if _, err := watch.Concluded(ScheduleFired, ResolutionDeadlineElapsed, ts); !errors.Is(err, ErrInvalidScheduleStatus) {
 		t.Fatalf("recurring fired: %v", err)
@@ -320,7 +308,6 @@ func TestScheduleReArmed(t *testing.T) {
 	if *re.Subject.ItemVersion != 3 {
 		t.Fatalf("re-armed subject version = %d", *re.Subject.ItemVersion)
 	}
-	// Terminal schedules re-arm too: that is the recorded stale-event path.
 	fired, err := s.Concluded(ScheduleFired, ResolutionDeadlineElapsed, ts)
 	if err != nil {
 		t.Fatal(err)
@@ -476,9 +463,6 @@ func TestNewScheduleEvent(t *testing.T) {
 		t.Fatalf("event = %+v", ev)
 	}
 
-	// The constructor is the trust boundary: a terminal schedule, a foreign
-	// or stale-generation occurrence, and a consumed occurrence are all
-	// unrepresentable as events.
 	fired, err := s.Concluded(ScheduleFired, ResolutionDeadlineElapsed, firedAt)
 	if err != nil {
 		t.Fatal(err)
@@ -505,11 +489,6 @@ func TestNewScheduleEvent(t *testing.T) {
 	}
 }
 
-// TestScheduleEventCarriesNoAuthority pins the event's exact field set:
-// §5.16 fixes that firing never extends or preserves authority, so the event
-// carries identity and expectations only. Adding a field is a contract
-// change that must update this list — and must never be a credential, token,
-// or grant.
 func TestScheduleEventCarriesNoAuthority(t *testing.T) {
 	want := []string{
 		"ScheduleID", "ProjectID", "Kind", "Generation", "Subject",

@@ -27,9 +27,6 @@ func testAdmittedAgentBase(
 	return base
 }
 
-// A base records once: recording the same build again returns the first
-// row. The pointer advances only to a recorded base of its own harness, and
-// reads back with the base it names.
 func TestAdmittedAgentBaseRecordsOnceAndPointsOnlyAtARecordedBase(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -96,9 +93,6 @@ func TestAdmittedAgentBaseRecordsOnceAndPointsOnlyAtARecordedBase(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// A source moved only outside what the build reads rebuilds the same
-	// image, which records again from its own tree; the image finds the
-	// latest record.
 	moved, err := domain.NewAdmittedAgentBase(domain.AdmittedAgentBaseInput{
 		Harness: base.Harness, ImageRef: base.ImageRef, HarnessBuild: base.HarnessBuild,
 		SourceRepoID: base.SourceRepoID, SourceRepository: base.SourceRepository,
@@ -152,7 +146,6 @@ func TestAdmittedAgentBaseRefsOnRegistry(t *testing.T) {
 	port5216First := recordBase("127.0.0.1:5216/freeside-agent-claude@sha256:"+strings.Repeat("1", 64), "1", "a", 0)
 	port521 := recordBase("127.0.0.1:521/freeside-agent-claude@sha256:"+strings.Repeat("2", 64), "2", "b", time.Minute)
 	shared := recordBase("ghcr.io/acme/freeside-agent-claude@sha256:"+strings.Repeat("3", 64), "3", "c", 2*time.Minute)
-	// Same image admitted again from a moved tree must appear once.
 	recordBase(string(port5216First), "4", "d", 3*time.Minute)
 	port5216Second := recordBase("127.0.0.1:5216/freeside-agent-claude@sha256:"+strings.Repeat("5", 64), "5", "e", 4*time.Minute)
 

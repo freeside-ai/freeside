@@ -22,8 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// stall holds every call that reaches it until release closes or the call's
-// context ends, and closes reached on the first.
 type stall struct {
 	reached, release chan struct{}
 	once             sync.Once
@@ -43,10 +41,6 @@ func (s *stall) hold(ctx context.Context) error {
 	}
 }
 
-// returnsWhileStalled runs pass until the stalled call is in flight and
-// requires the pass that started it to return while it still hangs. The
-// engine's one pass dispatches every project's work, so a pass that returns
-// is a pass that reaches every other project (#3215).
 func returnsWhileStalled(t *testing.T, s *stall, pass func() error) {
 	t.Helper()
 	deadline := time.After(10 * time.Second)
@@ -70,9 +64,6 @@ func returnsWhileStalled(t *testing.T, s *stall, pass func() error) {
 	}
 }
 
-// TestTriageCallRunsOutsideThePass: admission holds the specifier while its
-// triage call hangs, rather than waiting for the call, and admits once the
-// call's record lands.
 func TestTriageCallRunsOutsideThePass(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -108,8 +99,6 @@ func TestTriageCallRunsOutsideThePass(t *testing.T) {
 	}
 }
 
-// TestDiscussionReplyRunsOutsideThePass: a pass returns while a discussion's
-// model call hangs, and a later pass reports the reply the call produced.
 func TestDiscussionReplyRunsOutsideThePass(t *testing.T) {
 	t.Parallel()
 	s := newStall()
@@ -133,9 +122,6 @@ func TestDiscussionReplyRunsOutsideThePass(t *testing.T) {
 	f.assertReply(t, "The decision set is unchanged.", []domain.Action{domain.ActionDiscuss, domain.ActionStop})
 }
 
-// TestResearchFetchRunsOutsideThePass: a pass returns while a specification
-// attempt's research fetch hangs, and the pass that takes the fetched
-// research accepts it without fetching again.
 func TestResearchFetchRunsOutsideThePass(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 2)
@@ -172,9 +158,6 @@ func TestResearchFetchRunsOutsideThePass(t *testing.T) {
 	}
 }
 
-// TestOffPassTriageErrorStopsTheNextPass: a triage call that fails outside
-// the pass stops the next pass with its error, as it stopped the pass that
-// made the call when the call ran inside it, and is reported once.
 func TestOffPassTriageErrorStopsTheNextPass(t *testing.T) {
 	t.Parallel()
 	f := newAttentionDiscussionFixture(t, domain.AttentionExecutionFailure, nil)
@@ -189,8 +172,6 @@ func TestOffPassTriageErrorStopsTheNextPass(t *testing.T) {
 	}
 }
 
-// TestFailureDiagnosisRunsOutsideThePass: recording a failed run returns
-// while the run's advisory diagnosis call hangs.
 func TestFailureDiagnosisRunsOutsideThePass(t *testing.T) {
 	t.Parallel()
 	s := newStall()
@@ -209,8 +190,6 @@ func TestFailureDiagnosisRunsOutsideThePass(t *testing.T) {
 	workflow.waitOffPass()
 }
 
-// countingStart counts the driver's Start calls and, with err set, refuses
-// every one, as the stage driver's own start-authority check would.
 type countingStart struct {
 	exec.StageDriver
 	calls atomic.Int32
@@ -225,10 +204,6 @@ func (d *countingStart) Start(ctx context.Context, id domain.InvocationID, spec 
 	return d.StageDriver.Start(ctx, id, spec)
 }
 
-// newStartCheckFixture is a drain dispatch fixture whose driver counts its
-// starts and whose engine holds the daemon lock, as production's does: the
-// fixture's admission is credentialed, so a pass that replays its reserved
-// intent needs the lock.
 func newStartCheckFixture(t *testing.T, startErr error) (*drainDispatchFixture, *countingStart) {
 	t.Helper()
 	var driver *countingStart
@@ -258,10 +233,6 @@ func (h *drainDispatchFixture) outbox(t *testing.T) store.QueueEntry {
 	return entry
 }
 
-// TestStartAuthorityCheckRunsOutsideThePass: a pass returns while an
-// invocation's start-authority check hangs, holds only that invocation with
-// no recorded reason, keeps its dispatch reservation, and never calls Start;
-// a later pass starts it once the check has passed (#3224).
 func TestStartAuthorityCheckRunsOutsideThePass(t *testing.T) {
 	t.Parallel()
 	h, driver := newStartCheckFixture(t, nil)
@@ -314,10 +285,6 @@ func TestStartAuthorityCheckRunsOutsideThePass(t *testing.T) {
 	}
 }
 
-// TestRefusedStartAuthorityCheckRefusesLikeAFailedStart: a check that
-// refuses fails the start with the same error and leaves the same stored
-// state as a driver Start that refuses with it, and the engine never calls
-// Start for it (#3224).
 func TestRefusedStartAuthorityCheckRefusesLikeAFailedStart(t *testing.T) {
 	t.Parallel()
 	refusal := errors.New("commit author is not the App bot")
@@ -363,18 +330,12 @@ func TestRefusedStartAuthorityCheckRefusesLikeAFailedStart(t *testing.T) {
 	}
 }
 
-// TestRunJoinsAStartAuthorityCheck: Run returns only after an in-flight
-// start-authority check has returned, and a check that returns after
-// shutdown canceled its context keeps no answer, so the next pass checks
-// again (#3224).
 func TestRunJoinsAStartAuthorityCheck(t *testing.T) {
 	t.Parallel()
 	h, driver := newStartCheckFixture(t, nil)
 	reached, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	var checks atomic.Int32
-	// The check ignores its context until release closes, so Run can return
-	// before it only by not joining it.
 	h.engine.startAuthority = func(context.Context, domain.InvocationID, exec.StartSpec) error {
 		checks.Add(1)
 		once.Do(func() { close(reached) })

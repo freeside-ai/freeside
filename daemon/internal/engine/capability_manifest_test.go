@@ -63,10 +63,6 @@ func TestCapabilityManifestForRunRegatesPolicyAndComposition(t *testing.T) {
 	}
 }
 
-// A card offers only the capability choices the retry's admission would
-// accept. A provider_registry manifest exposes what the policy declares, so
-// without a valid declared set its retry could only hold at admission; it is
-// not offered, even when the composition enforces the profile.
 func TestOfferableManifestsOmitChoicesAdmissionWouldRefuse(t *testing.T) {
 	t.Parallel()
 	registry, err := domain.NewCapabilityManifest("Package registries", domain.EgressProviderRegistry)

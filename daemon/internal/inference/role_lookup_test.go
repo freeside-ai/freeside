@@ -21,13 +21,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 )
 
-// roleHealth records what the client reports about each role and the ledger.
 type roleHealth struct {
 	mu       sync.Mutex
 	unbound  map[domain.RoleName]string
 	resolved map[domain.RoleName]int
-	// disabled holds each cause the ledger was reported disabled with, in
-	// order; loaded counts the reports that it is loaded.
 	disabled []string
 	loaded   int
 }
@@ -72,8 +69,6 @@ func budgetedSites() []inference.Site {
 	}
 }
 
-// lookupClient builds a client over the given role source and returns it with
-// the path of its ledger.
 func lookupClient(
 	t *testing.T, roles inference.RoleSource, health inference.HealthReporter, sites []inference.Site,
 ) (*inference.Client, string) {
@@ -94,8 +89,6 @@ func lookupClient(
 	return client, statePath
 }
 
-// siteFields fills a site's whole allowlist at each field's declared
-// sensitivity, which is all Call asks of its input.
 func siteFields(site inference.Site) map[string]inference.InputField {
 	fields := map[string]inference.InputField{}
 	for _, policy := range site.Fields {
@@ -104,7 +97,6 @@ func siteFields(site inference.Site) map[string]inference.InputField {
 	return fields
 }
 
-// ledgerCalls reads the call records a ledger holds.
 func ledgerCalls(t *testing.T, statePath string) []json.RawMessage {
 	t.Helper()
 	body, err := os.ReadFile(statePath) //nolint:gosec // test-owned state path
@@ -153,11 +145,6 @@ func onlyIdentity(t *testing.T, statePath string) recordedIdentity {
 
 const unboundReason = inference.FallbackRoleUnbound
 
-// A role the lineup cannot fill returns the site's declared fail-safe at
-// every site, reaches no driver, spends no budget, and is reported unbound
-// with the specific reason. The two causes are the two places a refusal comes
-// from: the source finds no line, and the client's own admission refuses what
-// the source returned.
 func TestUnboundRoleReturnsEverySiteFailSafe(t *testing.T) {
 	causes := []struct {
 		name   string
@@ -205,8 +192,6 @@ func TestUnboundRoleReturnsEverySiteFailSafe(t *testing.T) {
 	}
 }
 
-// A role the configuration leaves off fails safe like inference being down,
-// and is reported resolved so no item stands for it.
 func TestRoleLeftOffFailsSafeWithoutAnItem(t *testing.T) {
 	driver := fake.New()
 	health := newRoleHealth()
@@ -228,9 +213,6 @@ func TestRoleLeftOffFailsSafeWithoutAnItem(t *testing.T) {
 	}
 }
 
-// The role source's answer is input. The client holds the prompt bytes to the
-// digest the line names and runs the admission itself, so a source that hands
-// back an inconsistent or unproved agent gets the fail-safe, never a call.
 func TestClientAdmitsWhatTheSourceReturns(t *testing.T) {
 	other := domain.Digest(contentaddr.Sum([]byte("another")))
 	tests := []struct {
@@ -278,9 +260,6 @@ func TestClientAdmitsWhatTheSourceReturns(t *testing.T) {
 	}
 }
 
-// The golden pins what one judging call writes: the admission it ran under,
-// its comparison keys, what it requested and what answered, and the
-// independence record. Reopening the ledger proves the record validates.
 func TestCallRecordGolden(t *testing.T) {
 	driver := fake.New()
 	driver.Script(inference.AdjudicatorSiteID, fake.Script{Response: inference.Response{
@@ -322,7 +301,6 @@ func TestCallRecordGolden(t *testing.T) {
 	}
 }
 
-// rewriteLedger edits a ledger file as decoded JSON.
 func rewriteLedger(t *testing.T, statePath string, edit func(state map[string]any)) {
 	t.Helper()
 	body, err := os.ReadFile(statePath) //nolint:gosec // test-owned state path
@@ -342,12 +320,6 @@ func rewriteLedger(t *testing.T, statePath string, edit func(state map[string]an
 	}
 }
 
-// A v2 ledger's records have no identity, and a v3 ledger's identities have
-// no effective effort. Both load, the file moves to v4, and the old records
-// stay readable beside the ones written after. An older-labelled file that
-// already carries the newer field is refused, because the binary that writes
-// that version would erase the field; so is a version this binary does not
-// know.
 func TestLedgerOlderVersionsLoadAndNewerFieldsUnderOlderLabelsAreRefused(t *testing.T) {
 	site := inference.ClassifierSite(testBudget(10))
 	roles := fake.Roles{Provider: "fake", Model: "test", Driver: fake.New()}
@@ -418,8 +390,6 @@ func TestLedgerOlderVersionsLoadAndNewerFieldsUnderOlderLabelsAreRefused(t *test
 		if !strings.Contains(string(body), `"version":"freeside.inference-budget/v4"`) {
 			t.Fatalf("the v3 ledger was not migrated: %s", body)
 		}
-		// The carried record keeps its identity and gains no effective
-		// effort: nothing recorded what its launch sent.
 		calls := ledgerCalls(t, statePath)
 		if len(calls) != 2 || !bytes.Contains(calls[0], []byte(`"identity"`)) ||
 			bytes.Contains(calls[0], []byte(`"effective_effort"`)) ||
@@ -434,9 +404,6 @@ func TestLedgerOlderVersionsLoadAndNewerFieldsUnderOlderLabelsAreRefused(t *test
 			t.Fatalf("a v3-labelled ledger carrying an effective effort was used: %+v", result)
 		}
 	})
-	// Today's effort table clamps nothing, so no call writes two different
-	// efforts. A record that holds a clamp must still load: the table can
-	// change while the record is retained.
 	t.Run("a clamped effort loads", func(t *testing.T) {
 		statePath := seed(t)
 		rewriteLedger(t, statePath, func(state map[string]any) {
@@ -499,9 +466,6 @@ func TestLedgerOlderVersionsLoadAndNewerFieldsUnderOlderLabelsAreRefused(t *test
 			t.Fatalf("a record with a partial identity was accepted: %+v", result)
 		}
 	})
-	// No call records interim_flag since #1426, and the records written
-	// before it still say so. They load; a source this binary never knew is
-	// refused.
 	setSource := func(t *testing.T, statePath, source string) {
 		t.Helper()
 		rewriteLedger(t, statePath, func(state map[string]any) {
@@ -531,10 +495,6 @@ func TestLedgerOlderVersionsLoadAndNewerFieldsUnderOlderLabelsAreRefused(t *test
 			t.Fatalf("a record with an unknown credential source was accepted: %+v", result)
 		}
 	})
-	// A stored record is history. One that today's registries would not
-	// write (a site since retired, another set of writing roles) still loads:
-	// refusing it would disable the ledger, and a disabled ledger cannot
-	// prune the record that disabled it.
 	t.Run("a record today's registries would not write still loads", func(t *testing.T) {
 		statePath := seed(t)
 		rewriteLedger(t, statePath, func(state map[string]any) {
@@ -544,7 +504,6 @@ func TestLedgerOlderVersionsLoadAndNewerFieldsUnderOlderLabelsAreRefused(t *test
 				map[string]any{"writing_role": "specifier", "lineage": "unknown"},
 			}
 		})
-		// An identity on the result means the ledger loaded and reserved.
 		if result := call(t, statePath, "run-2"); result.Identity == nil {
 			t.Fatalf("a ledger holding an older shape of record was refused: %+v", result)
 		}
@@ -563,9 +522,6 @@ func TestLedgerOlderVersionsLoadAndNewerFieldsUnderOlderLabelsAreRefused(t *test
 	})
 }
 
-// The request carries what the admitted agent's launch passes: the model its
-// offer names, and no effort at harness_default. The record's requested
-// model is that same model.
 func TestCallCarriesTheAgentsLaunchSelection(t *testing.T) {
 	site := inference.ClassifierSite(testBudget(10))
 	const model = "claude-explicit-1"
@@ -591,10 +547,6 @@ func TestCallCarriesTheAgentsLaunchSelection(t *testing.T) {
 	}
 }
 
-// A call launch always passes a model, and nothing in the daemon supplies one
-// for an offer that names none. A judgment line on the native-default offer
-// admits nowhere: the role is unbound and its report says why, the site
-// returns its fail-safe, and no call reserves budget or reaches the driver.
 func TestAnOfferThatNamesNoModelLeavesTheRoleUnbound(t *testing.T) {
 	site := inference.ClassifierSite(testBudget(10))
 	driver := fake.New()
@@ -614,9 +566,6 @@ func TestAnOfferThatNamesNoModelLeavesTheRoleUnbound(t *testing.T) {
 	}
 }
 
-// An offer only has to name a non-empty model, so one whose model the launch
-// could not pass as a single option value admits nowhere: the role is
-// unbound and reported, and no call reserves budget or reaches the driver.
 func TestAnOfferTheLaunchCannotPassLeavesTheRoleUnbound(t *testing.T) {
 	site := inference.ClassifierSite(testBudget(10))
 	for _, model := range []string{"claude explicit", "--dangerously-skip-permissions", strings.Repeat("m", 257)} {
@@ -637,8 +586,6 @@ func TestAnOfferTheLaunchCannotPassLeavesTheRoleUnbound(t *testing.T) {
 	}
 }
 
-// Two calls that differ only in the role prompt are the same treatment under
-// a different prompt, and the driver is handed the prompt the line named.
 func TestPromptOnlyDifferenceSharesTheTreatment(t *testing.T) {
 	site := inference.PublicationAuthorProposeSite(testBudget(10))
 	identityFor := func(prompt string) inference.CallIdentity {
@@ -669,8 +616,6 @@ func TestPromptOnlyDifferenceSharesTheTreatment(t *testing.T) {
 	}
 }
 
-// Two calls that differ only in the site's instruction differ in the
-// site-contract digest and in no other key.
 func TestSiteInstructionDifferenceMovesOnlyTheSiteContractDigest(t *testing.T) {
 	identityFor := func(site inference.Site) inference.CallIdentity {
 		t.Helper()
@@ -698,9 +643,6 @@ func TestSiteInstructionDifferenceMovesOnlyTheSiteContractDigest(t *testing.T) {
 	}
 }
 
-// A call that judges written work records, per writing role, whether its
-// lineage matched; it runs whatever the answer. A call that judges none
-// records nothing.
 func TestIndependenceIsRecordedAndNeverGates(t *testing.T) {
 	record := func(site inference.Site, writers map[domain.RoleName]string) recordedIdentity {
 		t.Helper()
@@ -735,8 +677,6 @@ func TestIndependenceIsRecordedAndNeverGates(t *testing.T) {
 		if same.CredentialSource != "enrollment" {
 			t.Fatalf("%s credential_source = %q", site.ID, same.CredentialSource)
 		}
-		// A writing role the lineup does not name, or whose model has no
-		// lineage group, is unknown.
 		if got := lineages(record(site, map[domain.RoleName]string{domain.RoleRemediator: ""})); got != "implementer=unknown,remediator=unknown" {
 			t.Fatalf("%s independence with no writer lineage = %q", site.ID, got)
 		}
@@ -748,8 +688,6 @@ func TestIndependenceIsRecordedAndNeverGates(t *testing.T) {
 	}
 }
 
-// What a driver says answered is recorded as it says it, within bounds. A
-// driver that reports an identifier no record should hold is out of contract.
 func TestObservedFactsAreBoundedAndRecorded(t *testing.T) {
 	site := inference.ClassifierSite(testBudget(10))
 	output := []byte(`{"materiality":"low","confidence":"high","note":"not required"}`)
@@ -774,7 +712,6 @@ func TestObservedFactsAreBoundedAndRecorded(t *testing.T) {
 		*identity.Observed.ServingOperator != "bedrock" || identity.Observed.OutputTokens != 4 {
 		t.Fatalf("result = %+v, observed = %+v", result, identity.Observed)
 	}
-	// A fact the driver does not have is null, not an empty string.
 	result, identity = run(inference.Observed{OutputTokens: 4})
 	if result.Fallback || identity.Observed == nil || identity.Observed.ModelID != nil ||
 		identity.Observed.ServingOperator != nil {
@@ -794,7 +731,6 @@ func TestObservedFactsAreBoundedAndRecorded(t *testing.T) {
 	}
 }
 
-// The standing check names each role's result without making a call.
 func TestCheckRolesReportsWithoutCalling(t *testing.T) {
 	driver := fake.New()
 	health := newRoleHealth()
@@ -842,9 +778,6 @@ func TestCheckRolesReportsWithoutCalling(t *testing.T) {
 	}
 }
 
-// The client reports the ledger beside the roles: disabled with its cause at
-// the startup check and on each call that reaches it, loaded otherwise. An
-// exhausted budget is the ledger working and is reported as loaded.
 func TestLedgerStateIsReportedWithTheRoles(t *testing.T) {
 	ctx := context.Background()
 	driver := fake.New()
@@ -859,7 +792,6 @@ func TestLedgerStateIsReportedWithTheRoles(t *testing.T) {
 		return result
 	}
 
-	// An undecodable file disables the ledger before any call is made.
 	dir := t.TempDir()
 	undecodable := filepath.Join(dir, "ledger.json")
 	if err := os.WriteFile(undecodable, []byte(`{"version":"freeside.inference-budget/v4",`), 0o600); err != nil {
@@ -886,8 +818,6 @@ func TestLedgerStateIsReportedWithTheRoles(t *testing.T) {
 			health.disabled, health.loaded, len(driver.Requests()))
 	}
 
-	// A ledger that loads is reported loaded, at the check and at each
-	// reservation, whether the budget admits the call or not.
 	health = newRoleHealth()
 	client, _ = lookupClient(t, roles, health, sites)
 	client.CheckRoles(ctx)
@@ -902,11 +832,6 @@ func TestLedgerStateIsReportedWithTheRoles(t *testing.T) {
 		t.Fatalf("reports over a loaded ledger: disabled = %q, loaded = %d", health.disabled, health.loaded)
 	}
 
-	// A ledger disabled after the check, here by the reservation's own
-	// persist, is reported disabled by that same call and stays disabled.
-	// The cause keeps the operation and the error but not the temporary
-	// file's random name, so a restart that fails the same way reports the
-	// same cause.
 	stateDir := filepath.Join(t.TempDir(), "inference")
 	if err := os.Mkdir(stateDir, 0o700); err != nil {
 		t.Fatal(err)

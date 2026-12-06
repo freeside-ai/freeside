@@ -75,10 +75,6 @@ func TestCheckpointArtifactDigestsRejectsUnknownCurrentReviewRequestFields(t *te
 	}
 }
 
-// TestCheckpointArtifactDigestsRefusesRequestsWithoutTheirAuthority: a
-// request without its instructions or its admission, which a daemon before
-// those authorities wrote, or one bound to the retired v1 bundle, fails the
-// backup instead of leaving its artifacts out of the closure.
 func TestCheckpointArtifactDigestsRefusesRequestsWithoutTheirAuthority(t *testing.T) {
 	t.Parallel()
 	host := domain.Digest("sha256:" + strings.Repeat("a", 64))

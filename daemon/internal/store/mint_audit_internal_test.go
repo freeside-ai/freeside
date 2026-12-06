@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindPublishAuditWorkflows returns a migrated store to the schema 0135
-// leaves: no workflows columns on the mint audit.
 func rewindPublishAuditWorkflows(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindDuplicateSearches(t, ctx, db)
@@ -25,9 +23,6 @@ func rewindPublishAuditWorkflows(t *testing.T, ctx context.Context, db *sql.DB) 
 	}
 }
 
-// TestMintAuditWorkflowsMigrationPreservesLegacyRows proves the forward
-// migration applies to a populated ledger and records no workflows scope for
-// a mint that predates the column pair: the row requested none.
 func TestMintAuditWorkflowsMigrationPreservesLegacyRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -64,11 +59,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	}
 }
 
-// TestEncryptedRestoreRoundTripsMintAuditIssues proves a checkpoint carries a
-// mint audit's issues scope and the daemon's restore brings it back. The
-// restore copies each row by column position, so the two columns are read
-// directly and hold different values: a copy that dropped or crossed them
-// would show here. The audit written after the checkpoint must be gone.
 func TestEncryptedRestoreRoundTripsMintAuditIssues(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

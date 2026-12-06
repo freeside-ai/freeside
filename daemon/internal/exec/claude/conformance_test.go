@@ -90,7 +90,6 @@ func TestJudgeConformanceIndependentObservations(t *testing.T) {
 			case domain.LaunchCapContextSeverance:
 				transcript = conformanceTestTranscript(`[{"name":"ambient"}]`)
 			case "", domain.LaunchCapStructuredOutput, domain.LaunchCapRouteStoreContract:
-				// These observations are changed on the result below.
 			case domain.LaunchCapExactResume, domain.LaunchCapAuxiliaryInferenceControl:
 				t.Fatal("unexpected capability in the baseline Claude adapter")
 			}
@@ -185,7 +184,6 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 	}
 	in.Spec.Base, in.Spec.RouteModelID, in.Spec.NativeEffort = task.Base, "claude-model", "low"
 	in.Seed, in.Instructions, in.PromptDelivery = task.Seed, hs.Agent.VendorInstructions, launchDelivery
-	// The command depends on the prompt file's path, never its bytes.
 	in.Prompt = "same delivery, different user task"
 	want, err := (claudeProvider{volumes: volumes}).HandoffSpec(t.Context(), in)
 	if err != nil {
@@ -202,9 +200,6 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 	}
 }
 
-// duplexTranscript wraps a transcript in the control records the usage
-// driver adds: the initialize answer first, an event, and the get_usage
-// answer last.
 func duplexTranscript(body []byte) []byte {
 	return slices.Concat(
 		[]byte(`{"type":"control_response","response":{"request_id":"usage-init","subtype":"success","response":{}}}`+"\n"),
@@ -214,8 +209,6 @@ func duplexTranscript(body []byte) []byte {
 	)
 }
 
-// The conformance launch is the writer launch, so its judge reads a duplex
-// transcript and must ignore the control records.
 func TestConformanceJudgeReadsADuplexTranscript(t *testing.T) {
 	t.Parallel()
 	severed, completed, err := judgeConformanceTranscript(
@@ -225,8 +218,6 @@ func TestConformanceJudgeReadsADuplexTranscript(t *testing.T) {
 	}
 }
 
-// The specification stage runs no usage driver, so the specifier never
-// reads a duplex transcript; this pins that it would still decode one.
 func TestSpecifierDecodesADuplexTranscript(t *testing.T) {
 	t.Parallel()
 	reply := "No change is needed."

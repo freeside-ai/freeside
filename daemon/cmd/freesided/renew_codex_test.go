@@ -24,8 +24,6 @@ func TestRenewCodexRecoveryWithExecutionDisabled(t *testing.T) {
 	t.Parallel()
 	db := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, db)
-	// The marker a revocation opens: replacing that chain leaves a hold for
-	// the paired client, where a first enrollment would resolve its own.
 	st, _, err := openStoreWithTopicKey(t.Context(), db, store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -154,8 +152,6 @@ func TestRenewCodexCommandReadyWithoutHoldForLegacyDisabledIdentity(t *testing.T
 			t.Fatal("command output leaked a token")
 		}
 	}
-	// The second invocation succeeds without a provider call, proving the first
-	// released its lease and left no re-enrollment hold in the real store.
 	if err := runRenewCodexCommandWithRefresher(t.Context(), args, &bytes.Buffer{}, &stderr, refresher); err != nil {
 		t.Fatal(err)
 	}

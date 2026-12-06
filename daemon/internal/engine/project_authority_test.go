@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// setWriterClass stands in for the project's writer_class setting: e
-// answers every project with its static base's repository and class.
 func setWriterClass(e *Engine, class *domain.RunnerBackendClass) {
 	base := e.admission.environment.Base
 	e.projectAuthoritySource = FixedProjectAuthority(ProjectAuthority{
@@ -20,8 +18,6 @@ func setWriterClass(e *Engine, class *domain.RunnerBackendClass) {
 	})
 }
 
-// projectsByID answers each project in projects with its authority, read at
-// call time so a test can edit one between gates, and refuses any other.
 func projectsByID(projects map[domain.ProjectID]ProjectAuthority) ProjectAuthoritySource {
 	return func(_ context.Context, _ *store.ReadTx, id domain.ProjectID) (ProjectAuthority, error) {
 		project, ok := projects[id]
@@ -32,11 +28,6 @@ func projectsByID(projects map[domain.ProjectID]ProjectAuthority) ProjectAuthori
 	}
 }
 
-// TestAdmissionReadsTheRunsProject: with two projects' settings present, an
-// admission derives its base from the run's own project, records that
-// project's settings revision with the instance's, and refuses a base that
-// names any other repository, including one a repository edit leaves behind
-// a run already admitted.
 func TestAdmissionReadsTheRunsProject(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -86,8 +77,6 @@ func TestAdmissionReadsTheRunsProject(t *testing.T) {
 		}
 	}
 
-	// A derivation that ignores the project, as one reading the composed
-	// repository would, puts a gadgets run at widgets' repository.
 	f.engine.derive = func(ctx context.Context, id domain.InvocationID, _ ProjectAuthority) (string, domain.BaseRevision, error) {
 		return derive(ctx, id, widgets)
 	}
@@ -96,14 +85,11 @@ func TestAdmissionReadsTheRunsProject(t *testing.T) {
 	}
 	f.engine.derive = derive
 
-	// A run admitted once keeps its recorded base: a repository edit holds
-	// it at its next admission until the edit is undone.
 	admission, _, err := f.admit(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.record(t, admission)
-	// recordAttempt records the run's base with its first admission.
 	f.binding.run.Base = &admission.Base
 	edited := widgets
 	edited.RepositoryID = 9

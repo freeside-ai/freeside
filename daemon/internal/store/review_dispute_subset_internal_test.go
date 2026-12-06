@@ -140,8 +140,6 @@ func decideSubsetDispute(t *testing.T, f externalCycleFixture, item domain.Atten
 
 func TestReviewDisputeSubsetHumanAnswerPreservesPriorAndReadsBack(t *testing.T) {
 	t.Parallel()
-	// "valid" is a command stored before reasons existed. The reason cases
-	// hold the entry to the command's reason: the gate re-derives it.
 	for _, name := range []string{"valid", "with reason", "changed reason", "dropped reason", "missing choice", "omitted choice", "changed omitted", "dropped omitted"} {
 		t.Run(name, func(t *testing.T) {
 			f, item, prior := subsetDisputeFixture(t, true)
@@ -333,23 +331,18 @@ func TestReviewDisputeDisplayedSetRefusesTampering(t *testing.T) {
 func TestReviewDisputeFirstRoutedTransitionRecordsSet(t *testing.T) {
 	t.Parallel()
 	f, routed, _ := subsetDisputeFixture(t, true)
-	// A legacy card without a binding can gain its first routed binding.
 	legacy := routed
 	legacy.ReviewDispute = nil
 	legacy.RequestedDecision = []domain.Action{domain.ActionStop}
 	putSubsetDispute(t, f, &legacy)
 	routed.ItemVersion++
 	putSubsetDispute(t, f, &routed)
-	// Both a replay and a later delivery update must retain the same record.
 	putSubsetDispute(t, f, &routed)
 	if err := f.st.Read(t.Context(), func(tx *ReadTx) error { _, err := tx.GetAttentionItem(t.Context(), routed.ID); return err }); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// settledDisputeFixture is a card raised by the per-finding path: the
-// internal finding's confident decline is settled, and the unrated external
-// finding's decline waits for a person.
 func settledDisputeFixture(t *testing.T, withPrior bool) (externalCycleFixture, domain.AttentionItem, domain.FindingAdjudication) {
 	t.Helper()
 	f, item, prior := subsetDisputeFixture(t, withPrior)
@@ -359,11 +352,6 @@ func settledDisputeFixture(t *testing.T, withPrior bool) (externalCycleFixture, 
 	return f, item, prior
 }
 
-// TestReviewDisputeSettledRouteIsRederived is the tamper test for #3436: a
-// settled route lets a row go unanswered, so the gate re-derives it from the
-// round's latest model-authored adjudication on write and on read. A row with
-// none must be answered and grants nothing, so it passes as a fallback card's
-// row or one stored before the field existed.
 func TestReviewDisputeSettledRouteIsRederived(t *testing.T) {
 	t.Parallel()
 	defer_ := domain.RouteDefer
@@ -413,9 +401,6 @@ func TestReviewDisputeSettledRouteIsRederived(t *testing.T) {
 	})
 }
 
-// TestReviewDisputeSettledRowKeepsItsRoute: an answer that leaves a settled
-// row out keeps the predecessor's entry, which must hold the route the card
-// showed, and a row with no settled route can't be left out.
 func TestReviewDisputeSettledRowKeepsItsRoute(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"kept", "overridden", "unsettled omitted", "kept entry changed"} {

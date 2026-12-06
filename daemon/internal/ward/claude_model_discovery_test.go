@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// claudeInitializeAnswer is a control_response as the pinned CLI prints it,
-// cut to three models and the default pointer: one alias, one full id, and
-// one model the CLI reports without effort support by omitting both fields.
 const claudeInitializeAnswer = `{"type":"control_response","response":{"subtype":"success",` +
 	`"request_id":"freeside-model-discovery","response":{"commands":[],"models":[` +
 	`{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)",` +
@@ -27,8 +24,6 @@ const claudeInitializeAnswer = `{"type":"control_response","response":{"subtype"
 	`{"value":"claude-haiku-4-5-20251001","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5"}` +
 	`],"account":{"tokenSource":"CLAUDE_CODE_OAUTH_TOKEN"}},"pending_permission_requests":[]}}`
 
-// jsonEscaped spells every byte of s as a JSON \u escape, so no run of s
-// appears in the raw output while decoding restores it.
 func jsonEscaped(s string) string {
 	var b strings.Builder
 	for i := range len(s) {
@@ -87,7 +82,6 @@ func TestDecodeClaudeModelReportRefusals(t *testing.T) {
 	model := func(value string) string {
 		return `{"value":"` + value + `","displayName":"` + value + `"}`
 	}
-	// Bad values carry MARKER, which no error may quote.
 	withToken := initializeOutput(answer(`{"value":"opus","displayName":"`+claudeEnrollmentTestToken+`"}`), 0)
 	tokenInVersion := initializeOutput(claudeInitializeAnswer, 0)
 	tokenInVersion.Version = []byte(claudeEnrollmentTestToken + "\n")
@@ -149,9 +143,6 @@ func TestDecodeClaudeModelReportRefusals(t *testing.T) {
 	}
 }
 
-// TestDiscoverClaudeModelsRunsOneContainedCall drives discovery through the
-// fake runtime: the credential is staged and gone, nothing is left behind,
-// and an answer past the prompt probe's 64 KiB cap is read whole.
 func TestDiscoverClaudeModelsRunsOneContainedCall(t *testing.T) {
 	t.Parallel()
 	padding := `{"type":"system","subtype":"status","padding":"` + strings.Repeat("x", 80<<10) + `"}` + "\n"
@@ -203,8 +194,6 @@ func TestDiscoverClaudeModelsRefusesAnExportStillHoldingTheCredential(t *testing
 	}
 }
 
-// TestLineupProbeKeepsItsOutputCap: only an initialize probe gets the raised
-// cap; a prompt probe's oversized stdout is still refused.
 func TestLineupProbeKeepsItsOutputCap(t *testing.T) {
 	t.Parallel()
 	big := strings.Repeat("x", lineupProbeOutputCap+1)

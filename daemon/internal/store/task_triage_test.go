@@ -30,8 +30,6 @@ func readTaskTriage(ctx context.Context, s *store.Store, taskID domain.TaskID) (
 	return record, found, err
 }
 
-// Each outcome round-trips through the store, with its tier and reason when
-// it has them.
 func TestTaskTriageRoundTripsEveryOutcome(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range domain.AllTriageOutcomes {
@@ -59,7 +57,6 @@ func TestTaskTriageRoundTripsEveryOutcome(t *testing.T) {
 	}
 }
 
-// A task holds one triage record: a second is refused and the first stays.
 func TestTaskTriageRefusesASecondRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -83,7 +80,6 @@ func TestTaskTriageRefusesASecondRecord(t *testing.T) {
 	}
 }
 
-// An invalid record and a record for no task write nothing.
 func TestTaskTriageRefusesBadRecords(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -133,9 +129,6 @@ func taskSnapshot(t *testing.T, ctx context.Context, s *store.Store, taskID doma
 	return snapshot
 }
 
-// Every outcome writes its record and advances the task; only an escalation
-// writes a line, the specifier's first version, set by the task at the
-// record's instant and naming the counterpart.
 func TestRecordSpecifierTriage(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range domain.AllTriageOutcomes {
@@ -189,7 +182,6 @@ func TestRecordSpecifierTriage(t *testing.T) {
 	}
 }
 
-// A refused write leaves nothing: no record, no line, and no task version.
 func TestRecordSpecifierTriageRefusals(t *testing.T) {
 	t.Parallel()
 	escalated := func(taskID domain.TaskID) domain.TaskTriage {
@@ -258,10 +250,6 @@ func TestRecordSpecifierTriageRefusals(t *testing.T) {
 	}
 }
 
-// An escalated specifier's router line lands as version 2 over the task's
-// triage line. Every other second version stays refused: a router line over
-// an operator's line, a second routing over the router's own line, and any
-// role but the specifier.
 func TestRecordRouterTaskLinesOverTriage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -314,8 +302,6 @@ func TestRecordRouterTaskLinesOverTriage(t *testing.T) {
 		t.Fatalf("a routing over an operator's line: err = %v, want %v", err, domain.ErrTaskLineInconsistent)
 	}
 
-	// A triage-sourced line on another role is one no triage writes (the
-	// store's own append takes it; admission's anchor refuses it).
 	other := openStore(t, store.Options{})
 	otherTask, _ := seedTaskSubmissionTarget(t, ctx, other)
 	if err := other.Write(ctx, func(tx *store.WriteTx) error {

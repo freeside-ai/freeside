@@ -13,11 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestLiveProbeLineup runs one real probe per shape through the production
-// prober: a Claude writer on the agent image, a Codex reviewer on the review
-// image, and judgment on the pinned host binary. Each call bills its account
-// once; the logged usage is the per-role cost the README cites. CI skips it.
-// Missing inputs in an opted-in run fail, so a skipped shape cannot pass.
 func TestLiveProbeLineup(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -37,8 +32,6 @@ func TestLiveProbeLineup(t *testing.T) {
 	}
 	claudeModel := required("FREESIDE_PROBE_LINEUP_CLAUDE_MODEL")
 	codexModel := required("FREESIDE_WARD_CODEX_REVIEW_MODEL")
-	// The reviewer's snapshot is read through the production private-input
-	// checks, so its directory is the input root and must be owner-only.
 	reviewAuth := required("FREESIDE_WARD_CODEX_REVIEW_AUTH")
 	var settings loadedDeputySettings
 	settings.Review.InputRoot, settings.Review.AuthSnapshot = filepath.Dir(reviewAuth), reviewAuth

@@ -10,9 +10,6 @@ import (
 
 const blockedOutcomeJSON = `{"version":"freeside.blocked-outcome/v1","kind":"owner_decision","decisions":[{"question":"Which retention period applies?","why_blocking":"The schema depends on it.","options":[{"label":"30 days","tradeoffs":"cheaper"},{"label":"1 year","tradeoffs":"longer audit"}],"recommendation":"30 days"}]}`
 
-// TestImportExpectNoChanges: a blocked handoff imports its evidence channel
-// and builds no commit; any repo-channel change or a commit plan is a
-// definitive ErrUnexpectedChanges.
 func TestImportExpectNoChanges(t *testing.T) {
 	t.Parallel()
 	blocked := evidenceEntry(export.BlockedEvidenceLabel, "application/json", blockedOutcomeJSON)
@@ -80,8 +77,6 @@ func TestImportExpectNoChanges(t *testing.T) {
 	})
 }
 
-// TestImportEvidenceJSONMediaType: application/json evidence must hold
-// exactly one valid UTF-8 JSON value.
 func TestImportEvidenceJSONMediaType(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -34,10 +34,6 @@ func nativeReviewFixtures(ts time.Time) (findings, clean domain.NativeReviewObse
 	return findings, clean
 }
 
-// TestNativeReviewObservationAppendOnMaterialChange mirrors the pull-fact rule
-// for native review observations: a re-poll of unchanged native state
-// coalesces, a material change (new findings) appends, and distinct identities
-// (a findings review vs a clean-pass reaction) keep independent timelines.
 func TestNativeReviewObservationAppendOnMaterialChange(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -65,8 +61,6 @@ func TestNativeReviewObservationAppendOnMaterialChange(t *testing.T) {
 	if append_(repeat) {
 		t.Fatal("an instant-only repeat must not append")
 	}
-	// An edited native review (new finding text) is a material change and
-	// appends a fresh observation rather than rewriting the prior one.
 	edited := findings
 	edited.ObservedAt = findings.ObservedAt.Add(30 * time.Minute)
 	edited.Findings = []domain.Finding{{
@@ -78,9 +72,6 @@ func TestNativeReviewObservationAppendOnMaterialChange(t *testing.T) {
 	if !append_(edited) {
 		t.Fatal("an edited native review must append")
 	}
-	// A dismissal that leaves the inline comments unchanged is a state-only
-	// material change: without recording review_state it would coalesce and the
-	// native timeline would never show the review was dismissed.
 	dismissed := edited
 	dismissed.ObservedAt = edited.ObservedAt.Add(15 * time.Minute)
 	dismissed.ReviewState = "DISMISSED"
@@ -136,17 +127,14 @@ func TestNativeReviewObservationAppendOnMaterialChange(t *testing.T) {
 	}
 }
 
-// TestNativeReviewObservationStaleHeadRecorded proves a review that bound to a
-// head other than the item's live binding head is persisted with the
-// divergence visible rather than dropped.
 func TestNativeReviewObservationStaleHeadRecorded(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openCaptureStore(t)
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	stale, _ := nativeReviewFixtures(ts)
-	stale.ReviewCommitSHA = "0ldc0de" // the review named an earlier head
-	stale.BindingHeadSHA = "cafebabe" // the item advanced to a new head
+	stale.ReviewCommitSHA = "0ldc0de"
+	stale.BindingHeadSHA = "cafebabe"
 
 	if err := writeInternal(t, s, func(tx *store.InternalTx) error {
 		_, err := tx.AppendNativeReviewObservation(ctx, stale)

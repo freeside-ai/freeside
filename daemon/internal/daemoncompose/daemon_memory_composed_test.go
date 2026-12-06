@@ -28,12 +28,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// taskLaunch is the invocation of the task launch that fills the memory
-// budget (fillMemory).
 const taskLaunch domain.InvocationID = "inv-task-launch"
 
-// fillMemory gives a task launch of project the whole budget, so the daemon's
-// own work finds no memory free until freeMemory.
 func fillMemory(t *testing.T, st *store.Store, project domain.Project, budgetMiB int) {
 	t.Helper()
 	ctx := t.Context()
@@ -65,7 +61,6 @@ func fillMemory(t *testing.T, st *store.Store, project domain.Project, budgetMiB
 	}
 }
 
-// freeMemory ends the task launch's reservation.
 func freeMemory(t *testing.T, st *store.Store) {
 	t.Helper()
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -75,8 +70,6 @@ func freeMemory(t *testing.T, st *store.Store) {
 	}
 }
 
-// requireWaiting lets the fake clock run long past the memory wait's poll and
-// fails if the work that reports on done returned meanwhile.
 func requireWaiting(t *testing.T, done <-chan error) {
 	t.Helper()
 	time.Sleep(10 * time.Minute)
@@ -88,8 +81,6 @@ func requireWaiting(t *testing.T, done <-chan error) {
 	}
 }
 
-// requireNoDaemonReservation fails if the daemon's own finished work kept its
-// reservation.
 func requireNoDaemonReservation(t *testing.T, st *store.Store) {
 	t.Helper()
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -103,11 +94,6 @@ func requireNoDaemonReservation(t *testing.T, st *store.Store) {
 	}
 }
 
-// TestComposedScheduledProofPassWaitsForMemory: the Prove the daemon composes
-// for its follower asks the work runner to wait, so a scheduled proof pass
-// that finds the budget full runs nothing and is not refused, then runs under
-// its own reservation once the task launch's memory frees. The prove stand-in
-// hands its wait to the work runner as runClaudeConformance does.
 func TestComposedScheduledProofPassWaitsForMemory(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -145,16 +131,12 @@ func TestComposedScheduledProofPassWaitsForMemory(t *testing.T) {
 	})
 }
 
-// The composed upkeep's repository, and the manifests and recipe its image
-// was built with.
 const (
 	composedRecipe      = `{"commands":[["npm","test"]],"capture":"none"}`
 	composedPackageJSON = `{"name":"app"}`
 	composedPackageLock = `{"lockfileVersion":3,"packages":{"":{"name":"app"}}}`
 )
 
-// composedGit runs git in dir and returns its trimmed output. It returns its
-// failure, because the upkeep calls it off the test's goroutine.
 func composedGit(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: fixed test git arguments
 	cmd.Env = append(gitenv.Scrubbed(),
@@ -168,8 +150,6 @@ func composedGit(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// newComposedRepo makes the repository the composed upkeep keeps an image of
-// and returns it and the tip of its main branch.
 func newComposedRepo(t *testing.T) (dir, tipSHA string) {
 	t.Helper()
 	git := func(args ...string) string {
@@ -194,7 +174,6 @@ func newComposedRepo(t *testing.T) (dir, tipSHA string) {
 	return dir, git("rev-parse", "HEAD")
 }
 
-// composedImage is the project image of commitSHA prepared by preparation.
 func composedImage(project domain.Project, commitSHA string, preparation domain.Digest) (domain.ProjectImage, error) {
 	digest := contentaddr.Sum([]byte(preparation))
 	return domain.NewProjectImage(domain.ProjectImageInput{
@@ -211,9 +190,6 @@ func composedImage(project domain.Project, commitSHA string, preparation domain.
 	})
 }
 
-// composedBuilder stands for the builder newProjectImageRebuild composes,
-// which needs the container runtime. It records the image it is asked for,
-// and the reservation each build runs under.
 type composedBuilder struct {
 	store   *store.Store
 	project domain.Project
@@ -232,8 +208,6 @@ func (b *composedBuilder) Build(ctx context.Context, request projectimage.Reques
 	})
 }
 
-// composedRoom stands for the container room an upkeep reads its image's
-// recipe through.
 type composedRoom struct{}
 
 func (composedRoom) Run(context.Context, string, []string) (verify.StepResult, error) {
@@ -242,12 +216,6 @@ func (composedRoom) Run(context.Context, string, []string) (verify.StepResult, e
 
 func (composedRoom) ReadRecipe(context.Context) ([]byte, error) { return []byte(composedRecipe), nil }
 
-// TestComposedImageUpkeepWaitsForMemory: an image upkeep composed as the
-// daemon composes it takes its build's memory from the daemon's budget, so
-// with the budget full its build doesn't start, and it builds under its own
-// reservation once the task launch's memory frees. The rebuild's memory is the
-// one newProjectImageRebuild passes on. The tip read, the fetch, the builder,
-// and the recipe room are stand-ins, and the builder's builds no agent base.
 func TestComposedImageUpkeepWaitsForMemory(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -255,7 +223,6 @@ func TestComposedImageUpkeepWaitsForMemory(t *testing.T) {
 	st := storetest.Open(t, dbPath, store.Options{})
 	project := domain.Project{ID: "project", Repo: "owner/project", RepositoryID: 42}
 	repo, tipSHA := newComposedRepo(t)
-	// projectimage.New only resolves the runtime's path; nothing runs it.
 	containerBin := filepath.Join(root, "container")
 	execfixture.Write(t, containerBin, []byte("#!/bin/sh\nexit 1\n"), 0o700)
 	synctest.Test(t, func(t *testing.T) {
@@ -302,15 +269,12 @@ func TestComposedImageUpkeepWaitsForMemory(t *testing.T) {
 			return composedRoom{}, nil
 		}
 
-		// The budget fits one build and nothing beside it.
 		size, err := engine.BuildReservationSize(upkeep.Policy.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}
 		memory.Bound.BudgetMiB = size.MemoryMiB
 		fillMemory(t, st, project, memory.Bound.BudgetMiB)
-		// An earlier daemon build prepared the admitted image, so upkeep
-		// rebuilds it at the tip it already stands at.
 		stale, err := composedImage(project, tipSHA, domain.Digest("sha256:"+strings.Repeat("6", 64)))
 		if err != nil {
 			t.Fatal(err)

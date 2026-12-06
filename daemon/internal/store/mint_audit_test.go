@@ -36,8 +36,6 @@ func mintAuditFixture() store.MintAudit {
 	}
 }
 
-// TestRecordMintAuditRoundTrip: a recorded mint reads back field-identical
-// and in insertion order, with times normalized to UTC instants.
 func TestRecordMintAuditRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -46,10 +44,7 @@ func TestRecordMintAuditRoundTrip(t *testing.T) {
 	first := mintAuditFixture()
 	second := mintAuditFixture()
 	second.Repo = "freeside-ai/other-repo"
-	// A non-UTC wall clock must round-trip as the same instant.
 	second.MintedAt = second.MintedAt.In(time.FixedZone("PDT", -7*60*60))
-	// A mint that never asked for a scope records it empty, and reads back
-	// empty rather than as the scope another row recorded.
 	second.RequestedIssues, second.GrantedIssues = "", ""
 	second.RequestedWorkflows, second.GrantedWorkflows = "", ""
 
@@ -101,8 +96,6 @@ func TestRecordMintAuditRoundTrip(t *testing.T) {
 	}
 }
 
-// TestRecordMintAuditAppendOnly: two byte-identical mints are two real
-// events; the ledger has no idempotency key and must not dedup them.
 func TestRecordMintAuditAppendOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -133,8 +126,6 @@ func TestRecordMintAuditAppendOnly(t *testing.T) {
 	}
 }
 
-// TestRecordMintAuditRejections: the write method names invalid records
-// before the schema CHECKs surface a bare constraint error.
 func TestRecordMintAuditRejections(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -183,9 +174,6 @@ func TestRecordMintAuditRejections(t *testing.T) {
 	}
 }
 
-// TestMintAuditRepositoryIdentitySurvivesRenameAndNameReuse proves the durable
-// ledger distinguishes one repository before and after a rename from a
-// different repository that later reuses the original display path.
 func TestMintAuditRepositoryIdentitySurvivesRenameAndNameReuse(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -231,9 +219,6 @@ func TestMintAuditRepositoryIdentitySurvivesRenameAndNameReuse(t *testing.T) {
 	}
 }
 
-// TestRecordMintAuditInvisibleToSync: audit is not a synced entity (#107
-// acceptance 1); recording a mint rides WriteInternal and must not bump the
-// client-visible revision.
 func TestRecordMintAuditInvisibleToSync(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

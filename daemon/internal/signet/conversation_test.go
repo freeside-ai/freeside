@@ -23,12 +23,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// convFixture is the discuss-transaction test bed (§5.14 tests 5, 6, 7, 10,
-// 12): a service over a store at a fixed path (so a test can close and
-// reopen it, the in-process restart), a blob store, and one open
-// spec_approval item offering discuss. The fixture's paths persist across
-// reopenConversationService, which is what makes "the daemon dies" a
-// reconstruction instead of a fresh world.
 type convFixture struct {
 	service *signet.Service
 	store   *store.Store
@@ -37,9 +31,7 @@ type convFixture struct {
 	dbPath  string
 	blobDir string
 	now     *time.Time
-	// close shuts the store down early: "the daemon dies" in test 5. The
-	// fixture's cleanup is close-once, so a test may call it explicitly.
-	close func()
+	close   func()
 }
 
 func newConversationFixture(t *testing.T) *convFixture {
@@ -81,9 +73,6 @@ func newConversationFixture(t *testing.T) *convFixture {
 	return f
 }
 
-// openConversationService opens (or reopens) the service over the given
-// store and blob paths: the second call against the same paths is the
-// in-process restart boundary §5.14 test 5 exercises.
 func openConversationService(t *testing.T, dbPath, blobDir string) *convFixture {
 	t.Helper()
 	s := storetest.Open(t, dbPath, store.Options{})
@@ -120,8 +109,6 @@ func openConversationService(t *testing.T, dbPath, blobDir string) *convFixture 
 	return f
 }
 
-// discussCommand binds a discuss submission to the fixture item's state at
-// the given expected entity version.
 func (f *convFixture) discussCommand(commandID, message string, attachments []domain.Digest, expectedVersion int64, itemVersion int) signet.ClientCommand {
 	return signet.ClientCommand{
 		CommandID: commandID, DeviceID: "device-1", ExpectedEntityVersion: expectedVersion,
@@ -151,10 +138,6 @@ func (f *convFixture) conversationSnapshot(t *testing.T, id domain.ConversationI
 	return snapshot
 }
 
-// completeInvocation scripts, dispatches, and drives the fake driver until
-// the invocation's result is collectable, returning it. The driver
-// progression is call-step-counted (fake doc), so a bounded Inspect loop is
-// deterministic, not a wait.
 func completeInvocation(t *testing.T, f *convFixture, driver *fake.StageDriver, id domain.InvocationID, summary string, artifacts []domain.Digest) exec.StageResult {
 	t.Helper()
 	ctx := context.Background()
@@ -186,9 +169,6 @@ func completeInvocation(t *testing.T, f *convFixture, driver *fake.StageDriver, 
 	return result
 }
 
-// TestDiscussRecoverySingleAcceptedResult is §5.14 test 5: discuss commits
-// and the daemon dies pre-invocation; recovery produces exactly one accepted
-// invocation result and the workflow does not advance twice.
 func TestDiscussRecoverySingleAcceptedResult(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -203,9 +183,6 @@ func TestDiscussRecoverySingleAcceptedResult(t *testing.T) {
 		t.Fatalf("recorded action = %q", result.Record.Action)
 	}
 
-	// The daemon dies before any dispatch: close the store with the
-	// committed intent still pending, then reconstruct service and driver
-	// from the same paths.
 	f.close()
 	f2 := openConversationService(t, f.dbPath, f.blobDir)
 	f2.item = f.item
@@ -220,8 +197,6 @@ func TestDiscussRecoverySingleAcceptedResult(t *testing.T) {
 		t.Fatalf("collected status = %q", collected.Status)
 	}
 
-	// A second recovery scan finds nothing pending, and the driver's durable
-	// intent rejects a direct duplicate start: one committed invocation.
 	dispatched, err := f2.service.DispatchPendingInvocations(ctx, driver)
 	if err != nil {
 		t.Fatalf("second dispatch: %v", err)
@@ -237,8 +212,6 @@ func TestDiscussRecoverySingleAcceptedResult(t *testing.T) {
 		t.Fatalf("AcceptAgentCompletion: %v", err)
 	}
 	afterAccept := f2.revision(t)
-	// The workflow must not advance twice: a duplicate acceptance is a
-	// converging no-op, appending nothing and bumping no revision.
 	if err := f2.service.AcceptAgentCompletion(ctx, invocationID, signet.AgentReply{Body: collected.Summary}); err != nil {
 		t.Fatalf("duplicate AcceptAgentCompletion: %v", err)
 	}
@@ -283,9 +256,6 @@ func TestDiscussRecoverySingleAcceptedResult(t *testing.T) {
 	}
 }
 
-// TestAgentResponseRetrievedByBothClients is §5.14 test 6: an agent response
-// arriving with both clients closed is later retrieved by both as the same
-// ordered thread.
 func TestAgentResponseRetrievedByBothClients(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -302,8 +272,6 @@ func TestAgentResponseRetrievedByBothClients(t *testing.T) {
 	}
 	driver := fake.NewStageDriver()
 	collected := completeInvocation(t, f, driver, "inv-cmd-d1", "the fixture clock was frozen", []domain.Digest{digest})
-	// No client is connected while the completion lands; acceptance is
-	// purely daemon-side.
 	if err := f.service.AcceptAgentCompletion(ctx, "inv-cmd-d1", signet.AgentReply{Body: collected.Summary, Attachments: collected.Artifacts}); err != nil {
 		t.Fatalf("AcceptAgentCompletion: %v", err)
 	}
@@ -347,8 +315,6 @@ func TestAgentResponseRetrievedByBothClients(t *testing.T) {
 	}
 }
 
-// headerDeviceAuthorizer authenticates whatever device the X-Test-Device
-// header names: the two-device read path of §5.14 test 6.
 func headerDeviceAuthorizer(r *http.Request) (domain.DeviceID, bool) {
 	device := r.Header.Get("X-Test-Device")
 	if device == "" {
@@ -362,8 +328,6 @@ func sha256sum(b []byte) []byte {
 	return sum[:]
 }
 
-// TestConcurrentDiscussSingleWinner is §5.14 test 7: concurrent discuss on
-// one item version — one wins, no second accepted result.
 func TestConcurrentDiscussSingleWinner(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -373,9 +337,6 @@ func TestConcurrentDiscussSingleWinner(t *testing.T) {
 		t.Fatalf("Submit(first discuss): %v", err)
 	}
 
-	// The second device prepared against the same item version; the
-	// discuss supersede already advanced it, so the loser is rejected with
-	// the replacement and no side effect.
 	loser := f.discussCommand("cmd-c2", "second question", nil, 1, 1)
 	loser.DeviceID = "device-2"
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
@@ -426,8 +387,6 @@ func TestConcurrentDiscussSingleWinner(t *testing.T) {
 	}
 }
 
-// TestRetriedAttachmentAndMessageConverge is §5.14 test 10: a retried
-// attachment or message yields one artifact and one message.
 func TestRetriedAttachmentAndMessageConverge(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -478,8 +437,6 @@ func TestRetriedAttachmentAndMessageConverge(t *testing.T) {
 		t.Fatalf("stored blobs after mismatch = %d, want 1", got)
 	}
 
-	// The message half: a retried discuss under the same command_id returns
-	// the original committed result, appends nothing, and moves no revision.
 	command := f.discussCommand("cmd-a1", "see the attached screenshot", []domain.Digest{domain.Digest(digest)}, 1, 1)
 	first, err := f.service.Submit(ctx, command)
 	if err != nil {
@@ -505,11 +462,6 @@ func TestRetriedAttachmentAndMessageConverge(t *testing.T) {
 	}
 }
 
-// TestConversationStatusChangeReachesCaughtUpClient is §5.14 test 12: a
-// conversation status change reaches a client that had already fetched past
-// that sequence. Status rides entity_version and the server revision, not
-// the message sequence, so a client holding every message still learns of
-// the flip through the ordinary revision heartbeat and snapshot refetch.
 func TestConversationStatusChangeReachesCaughtUpClient(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -519,8 +471,6 @@ func TestConversationStatusChangeReachesCaughtUpClient(t *testing.T) {
 		t.Fatalf("Submit(discuss): %v", err)
 	}
 
-	// The client fetches the whole conversation: its message cursor is past
-	// every stored sequence, and it saw awaiting_agent.
 	cached := f.conversationSnapshot(t, "conv-item-d")
 	if cached.Conversation.Status != domain.ConversationAwaitingAgent {
 		t.Fatalf("cached status = %q, want awaiting_agent", cached.Conversation.Status)
@@ -533,9 +483,6 @@ func TestConversationStatusChangeReachesCaughtUpClient(t *testing.T) {
 		t.Fatalf("AcceptAgentCompletion: %v", err)
 	}
 
-	// The heartbeat the client polls (GET /sync/revision) reports a higher
-	// revision even though the client's cursor covered every sequence it
-	// knew, and the refetched snapshot carries the flip.
 	if after := f.revision(t); after <= cachedRevision {
 		t.Fatalf("revision did not advance past %d", cachedRevision)
 	}
@@ -548,11 +495,6 @@ func TestConversationStatusChangeReachesCaughtUpClient(t *testing.T) {
 	}
 }
 
-// TestDiscussRejectedWhileAgentReplyPending: one outstanding agent turn per
-// conversation. A second discuss prepared against the superseding entity
-// version, while the reply is in flight, is rejected with the current item
-// and no side effect; once the reply is accepted the conversation is idle
-// and discuss works again.
 func TestDiscussRejectedWhileAgentReplyPending(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -562,7 +504,6 @@ func TestDiscussRejectedWhileAgentReplyPending(t *testing.T) {
 		t.Fatalf("Submit(first discuss): %v", err)
 	}
 
-	// The client refetched: entity version 2, item version 2, reply pending.
 	followUp := f.discussCommand("cmd-d2", "second thought", nil, 2, 2)
 	before := f.revision(t)
 	_, err := f.service.Submit(ctx, followUp)
@@ -589,8 +530,6 @@ func TestDiscussRejectedWhileAgentReplyPending(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 
-	// After the reply lands the conversation is idle again and the follow-up
-	// commits (entity version 3: discuss supersede + completion replacement).
 	driver := fake.NewStageDriver()
 	collected := completeInvocation(t, f, driver, "inv-cmd-d1", "answered", nil)
 	if err := f.service.AcceptAgentCompletion(ctx, "inv-cmd-d1", signet.AgentReply{Body: collected.Summary}); err != nil {
@@ -602,11 +541,6 @@ func TestDiscussRejectedWhileAgentReplyPending(t *testing.T) {
 	}
 }
 
-// TestCompletionRedeliveryConvergesBeforeAttachmentChecks: idempotency is
-// judged first, as at the command boundary. A redelivery of an accepted
-// completion converges as a no-op even when its payload now carries a
-// malformed or missing attachment; a genuinely new completion with a missing
-// attachment still fails loudly.
 func TestCompletionRedeliveryConvergesBeforeAttachmentChecks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -622,8 +556,6 @@ func TestCompletionRedeliveryConvergesBeforeAttachmentChecks(t *testing.T) {
 	}
 	before := f.revision(t)
 
-	// Redelivery with a never-stored attachment: already accepted, so it
-	// converges instead of surfacing the attachment error.
 	redelivered := signet.AgentReply{Body: collected.Summary, Attachments: []domain.Digest{domain.Digest("sha256:" + strings.Repeat("11", 32))}}
 	if err := f.service.AcceptAgentCompletion(ctx, "inv-cmd-d1", redelivered); err != nil {
 		t.Fatalf("redelivered completion = %v, want converging no-op", err)
@@ -632,8 +564,6 @@ func TestCompletionRedeliveryConvergesBeforeAttachmentChecks(t *testing.T) {
 		t.Fatalf("redelivery moved the revision %d → %d", before, after)
 	}
 
-	// A genuinely new completion referencing a missing attachment fails
-	// loudly and leaves no partial state.
 	if _, err := f.service.Submit(ctx, f.discussCommand("cmd-d2", "again", nil, 3, 3)); err != nil {
 		t.Fatalf("Submit(second discuss): %v", err)
 	}
@@ -647,9 +577,6 @@ func TestCompletionRedeliveryConvergesBeforeAttachmentChecks(t *testing.T) {
 	}
 }
 
-// TestCompletionPreCommitGateRollsBack proves a refused gate leaves the
-// completion wholly retryable: the inbox dedup, conversation append, item
-// replacement, and server revision all roll back together.
 func TestCompletionPreCommitGateRollsBack(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -707,8 +634,6 @@ func TestCompletionPreCommitGateRollsBack(t *testing.T) {
 	}
 }
 
-// TestCompletionDedupPrecedesPreCommitGate pins replay convergence: once the
-// completion committed, later policy drift cannot make its redelivery fail.
 func TestCompletionDedupPrecedesPreCommitGate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -745,10 +670,6 @@ func TestCompletionDedupPrecedesPreCommitGate(t *testing.T) {
 	}
 }
 
-// TestCompletionGateSerializesWithTrustProfileActivation proves the gate's
-// read is part of the accepting write transaction, not a preflight read whose
-// verdict can go stale before commit. A profile activation started after the
-// gate reads P1 cannot commit until that acceptance releases its transaction.
 func TestCompletionGateSerializesWithTrustProfileActivation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -872,11 +793,6 @@ func completionTrustProfile(t *testing.T, reviewConfig domain.Digest) domain.Aut
 	return profile
 }
 
-// TestCompletionAfterTerminalDecisionAppendsWithoutReplacement: the user may
-// conclude the superseding item (stop/approve stay offered) while the reply
-// is in flight. The late completion still lands in the thread (an inbound
-// fact, durable per test 6) and idles the conversation, but a terminal
-// decision is final: no replacement version is written past it.
 func TestCompletionAfterTerminalDecisionAppendsWithoutReplacement(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -885,7 +801,6 @@ func TestCompletionAfterTerminalDecisionAppendsWithoutReplacement(t *testing.T) 
 	if _, err := f.service.Submit(ctx, f.discussCommand("cmd-d1", "question", nil, 1, 1)); err != nil {
 		t.Fatalf("Submit(discuss): %v", err)
 	}
-	// The user concludes the superseding version before the reply arrives.
 	stop := f.discussCommand("cmd-stop", "", nil, 2, 2)
 	stop.Payload.Action = domain.ActionStop
 	stop.Payload.Message = ""
@@ -923,11 +838,6 @@ func TestCompletionAfterTerminalDecisionAppendsWithoutReplacement(t *testing.T) 
 	}
 }
 
-// TestMessageNamespacesDisjoint: message identity derives from a
-// client-chosen command_id for user turns but from the daemon's invocation
-// id for agent turns; without distinct role prefixes a crafted command_id
-// ("inv-X") would collide with the agent reply's id and wedge the thread on
-// the duplicate-ID gate.
 func TestMessageNamespacesDisjoint(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -942,8 +852,6 @@ func TestMessageNamespacesDisjoint(t *testing.T) {
 		t.Fatalf("AcceptAgentCompletion: %v", err)
 	}
 
-	// The adversarial follow-up: a command_id equal to the prior turn's
-	// invocation id must still append cleanly.
 	if _, err := f.service.Submit(ctx, f.discussCommand("inv-X", "follow-up", nil, 3, 3)); err != nil {
 		t.Fatalf("Submit(discuss inv-X): %v", err)
 	}
@@ -1039,10 +947,6 @@ func TestReconstructAgentCompletionRejectsMisplacedMessage(t *testing.T) {
 	}
 }
 
-// TestDispatchRejectsCorruptIntent: the decoded outbox payload is a
-// reconstruction boundary. An intent whose payload does not name its own
-// idempotency key is never started and never marked dispatched; the row
-// stays pending as loud evidence.
 func TestDispatchRejectsCorruptIntent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1077,10 +981,6 @@ func TestDispatchRejectsCorruptIntent(t *testing.T) {
 	}
 }
 
-// TestHTTPDiscussCommand covers the wire path of the widened payload: the
-// optional message/attachments fields decode into the acceptance policy, a
-// discuss submission commits over POST /commands, and the content-policy
-// rejections map to 400.
 func TestHTTPDiscussCommand(t *testing.T) {
 	t.Parallel()
 	f := newConversationFixture(t)
@@ -1126,7 +1026,6 @@ func TestHTTPDiscussCommand(t *testing.T) {
 		t.Fatalf("recorded attachments = %v, want []", result.Record.Attachments)
 	}
 
-	// Content-policy rejections are request errors: 400, never 500.
 	if rec := post(payload("cmd-h2", "discuss", "")); rec.Code != http.StatusBadRequest {
 		t.Fatalf("messageless discuss = %d, want 400: %s", rec.Code, rec.Body.String())
 	}
@@ -1136,17 +1035,11 @@ func TestHTTPDiscussCommand(t *testing.T) {
 	if rec := post(payload("cmd-h4", "discuss", `, "message": "x", "attachments": ["sha256:`+strings.Repeat("00", 32)+`"]`)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("discuss with unstored attachment = %d, want 400: %s", rec.Code, rec.Body.String())
 	}
-	// A malformed digest is the client's error, never a 500: the blob-store
-	// gate's rejection maps to a request error like the unstored case.
 	if rec := post(payload("cmd-h5", "discuss", `, "message": "x", "attachments": ["sha256:NOT-HEX"]`)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("discuss with malformed digest = %d, want 400: %s", rec.Code, rec.Body.String())
 	}
 }
 
-// TestBlobStoreRejectsMalformedDigests enumerates the digest input space
-// (case, length, prefix, separators, traversal) at the path-construction
-// trust boundary: only sha256:<64 lowercase hex> ever reaches the
-// filesystem.
 func TestBlobStoreRejectsMalformedDigests(t *testing.T) {
 	t.Parallel()
 	f := newConversationFixture(t)

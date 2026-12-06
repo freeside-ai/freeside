@@ -20,14 +20,10 @@ import (
 
 var driftAuditAt = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 
-// driftRoundFinding is the one finding seedDriftAuditRun records per round.
 func driftRoundFinding(runID domain.RunID, round int) domain.FindingID {
 	return domain.FindingID("finding-" + string(runID) + "-" + strconv.Itoa(round))
 }
 
-// driftAuditInputFor builds the audit adjudicationReviewRecord's commits and
-// the seeded run's digests call for. An over_hardened audit reverses the given
-// findings; the other verdicts take none.
 func driftAuditInputFor(
 	runID domain.RunID, round int, verdict domain.DriftVerdict, reversed ...domain.FindingID,
 ) domain.DriftAuditInput {
@@ -56,8 +52,6 @@ func newDriftAudit(t *testing.T, input domain.DriftAuditInput) domain.DriftAudit
 	return audit
 }
 
-// driftAuditFor is the audit seedDriftAuditRun writes for a round: an
-// over_hardened verdict reverses the round's own finding.
 func driftAuditFor(t *testing.T, runID domain.RunID, round int, verdict domain.DriftVerdict) domain.DriftAudit {
 	t.Helper()
 	if verdict == domain.DriftVerdictOverHardened {
@@ -76,9 +70,6 @@ func putDriftRound(
 	return tx.PutReviewRecord(ctx, record, []domain.Finding{finding})
 }
 
-// seedDriftAuditRun opens a store with one run and the given review rounds,
-// each with one finding. audits names the rounds whose audit is written while
-// the round is still the run's latest, the only order the accessor allows.
 func seedDriftAuditRun(
 	t *testing.T, path string, runID domain.RunID, rounds int, audits map[int]domain.DriftVerdict,
 ) *store.Store {
@@ -118,8 +109,6 @@ func TestDriftAuditRoundTripAndReplay(t *testing.T) {
 	st := seedDriftAuditRun(t, filepath.Join(t.TempDir(), "store.db"), runID, 3, verdicts)
 	defer func() { _ = st.Close() }()
 
-	// A byte-identical replay converges, even for a round that now has a
-	// successor.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutDriftAudit(ctx, driftAuditFor(t, runID, 1, verdicts[1]))
 	}); err != nil {
@@ -165,8 +154,6 @@ func TestDriftAuditRoundTripAndReplay(t *testing.T) {
 	}
 }
 
-// TestDriftAuditWithoutARowIsNotFound proves an unaudited round reads as
-// absent, not as an error: the audit is off, did not run, or failed.
 func TestDriftAuditWithoutARowIsNotFound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -187,9 +174,6 @@ func TestDriftAuditWithoutARowIsNotFound(t *testing.T) {
 	}
 }
 
-// TestDriftAuditBindingFailures proves a write is refused unless the round is
-// a recorded round with findings, the commits and digests are the run's own,
-// and every reversal names a finding the run's records list by that round.
 func TestDriftAuditBindingFailures(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -197,7 +181,6 @@ func TestDriftAuditBindingFailures(t *testing.T) {
 	otherRun := domain.RunID("run-drift-binding-other")
 	st := seedDriftAuditRun(t, filepath.Join(t.TempDir(), "store.db"), runID, 2, nil)
 	defer func() { _ = st.Close() }()
-	// Round 3 is clean, and another run owns a finding of its own.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		clean, err := domain.NewReviewRecord(domain.ReviewRecord{
 			InvocationID: "review-clean-3", RunID: runID, Round: 3,
@@ -277,8 +260,6 @@ func TestDriftAuditBindingFailures(t *testing.T) {
 		})
 	}
 
-	// A hand-built artifact that skipped the constructor is refused before any
-	// binding is read.
 	forged := newDriftAudit(t, driftAuditInputFor(runID, 2, domain.DriftVerdictConverged))
 	forged.Verdict = domain.DriftVerdictStuck
 	err := st.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDriftAudit(ctx, forged) })
@@ -296,9 +277,6 @@ func TestDriftAuditBindingFailures(t *testing.T) {
 	}
 }
 
-// TestDriftAuditReversalMayNameAnEarlierRoundsFinding proves the reversal
-// binding covers the run's findings through the audited round, not only the
-// round's own batch: an audit reverses fixes made in earlier rounds.
 func TestDriftAuditReversalMayNameAnEarlierRoundsFinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -352,9 +330,6 @@ func TestDriftAuditImmutableConflict(t *testing.T) {
 	}
 }
 
-// TestDriftAuditRefusesARoundWithASuccessor proves the write-only rule: a
-// round that already has a later round, recorded or failed, cannot gain an
-// audit, because yield histories already snapshotted show it without a verdict.
 func TestDriftAuditRefusesARoundWithASuccessor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -370,7 +345,6 @@ func TestDriftAuditRefusesARoundWithASuccessor(t *testing.T) {
 		if !errors.Is(err, store.ErrImmutableConflict) {
 			t.Fatalf("audit for a superseded round = %v, want ErrImmutableConflict", err)
 		}
-		// The latest round has no successor and is still writable.
 		if err := st.Write(ctx, func(tx *store.WriteTx) error {
 			return tx.PutDriftAudit(ctx, driftAuditFor(t, runID, 2, domain.DriftVerdictConverged))
 		}); err != nil {
@@ -401,19 +375,12 @@ func TestDriftAuditRefusesARoundWithASuccessor(t *testing.T) {
 	})
 }
 
-// TestDriftAuditReadsFailClosed proves every read re-runs the write-time
-// checks: no copied column and no stored commit, digest, or finding name is
-// trusted. Each tampered body that should reach a later check carries a
-// recomputed body digest, and where needed a recomputed content digest, so an
-// earlier check can't mask the one under test.
 func TestDriftAuditReadsFailClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	runID := domain.RunID("run-drift-tamper")
 	original := driftAuditFor(t, runID, 2, domain.DriftVerdictOverHardened)
 
-	// replaceWith overwrites round 2's row with a coherent, validly digested
-	// artifact that the binding must still refuse.
 	replaceWith := func(input domain.DriftAuditInput) func(*testing.T, *sql.DB) {
 		return func(t *testing.T, db *sql.DB) {
 			t.Helper()
@@ -445,11 +412,9 @@ SET body = ?, body_digest = ?, content_digest = ? WHERE run_id = ? AND round = 2
 		}
 	}
 	for _, tc := range []struct {
-		name   string
-		want   error
-		tamper func(*testing.T, *sql.DB)
-		// keyedReadsMiss marks a tamper that moves the row out of the keyed
-		// lookups, where only the whole-table list can still fail closed.
+		name           string
+		want           error
+		tamper         func(*testing.T, *sql.DB)
 		keyedReadsMiss bool
 	}{
 		{name: "body changed under its digest", want: store.ErrRowInconsistent, tamper: exec(
@@ -517,8 +482,6 @@ WHERE run_id = ? AND round = 2`)},
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			path := filepath.Join(t.TempDir(), "store.db")
-			// Round 3 exists without an audit so a moved round key still
-			// satisfies the foreign key and reaches reconstruction.
 			st := seedDriftAuditRun(t, path, runID, 3,
 				map[int]domain.DriftVerdict{2: domain.DriftVerdictOverHardened})
 			if err := st.Close(); err != nil {
@@ -551,8 +514,6 @@ WHERE run_id = ? AND round = 2`)},
 					t.Fatalf("%s over a tampered audit row = %v, want %v", name, err, tc.want)
 				}
 			}
-			// The original digest either reaches the same refusal or no row at
-			// all; it never returns the tampered audit.
 			err = reopened.Read(ctx, func(tx *store.ReadTx) error {
 				_, err := tx.GetDriftAudit(ctx, original.Digest)
 				return err
@@ -560,7 +521,6 @@ WHERE run_id = ? AND round = 2`)},
 			if !errors.Is(err, tc.want) && !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("by digest over a tampered audit row = %v, want %v or ErrNotFound", err, tc.want)
 			}
-			// A replay of the original audit can't paper over the tampered row.
 			err = reopened.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDriftAudit(ctx, original) })
 			if err == nil {
 				t.Fatal("replay over a tampered audit row succeeded")

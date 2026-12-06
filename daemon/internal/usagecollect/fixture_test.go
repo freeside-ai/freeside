@@ -15,21 +15,16 @@ import (
 )
 
 const (
-	sharedPool = domain.UsagePoolID("pool-shared")
-	otherPool  = domain.UsagePoolID("pool-other")
-	// enrollFirst is sharedPool's default collector: recorded first.
+	sharedPool   = domain.UsagePoolID("pool-shared")
+	otherPool    = domain.UsagePoolID("pool-other")
 	enrollFirst  = domain.ClientEnrollmentID("enroll-first")
 	enrollSecond = domain.ClientEnrollmentID("enroll-second")
 	enrollOther  = domain.ClientEnrollmentID("enroll-other")
-	// enrollClaude is on its own pool under a harness client the fixture
-	// registers no collector for.
 	enrollClaude = domain.ClientEnrollmentID("enroll-claude")
 	claudePool   = domain.UsagePoolID("pool-claude")
 	manifest     = domain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 )
 
-// fakeCollector answers through answer and records every request. While gate
-// is non-nil a call blocks until it closes.
 type fakeCollector struct {
 	mu     sync.Mutex
 	calls  []ward.UsageCollectionRequest
@@ -73,8 +68,6 @@ func (f *fakeCollector) requests() []ward.UsageCollectionRequest {
 	return append([]ward.UsageCollectionRequest(nil), f.calls...)
 }
 
-// reports answers supported with one allowed reading per window, observed now
-// and stamped as asked.
 func reports(windows ...string) func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
 	return func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
 		result := ward.UsageCollection{Availability: domain.AvailabilitySupported}
@@ -97,14 +90,9 @@ type fixture struct {
 	st        *store.Store
 	collector *fakeCollector
 	coord     *Coordinator
-	// stop ends the running coordinator, as a daemon shutdown does.
-	stop func()
+	stop      func()
 }
 
-// newFixture runs a coordinator over a store holding sharedPool's two
-// enrollments, otherPool's one, and claudePool's one, each at generation one.
-// Call it inside a synctest bubble: the coordinator's timers and clock are the
-// bubble's.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
@@ -119,7 +107,6 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-// start runs a fresh coordinator until stop or the test's end.
 func (f *fixture) start() {
 	f.t.Helper()
 	f.coord = New(f.st, map[domain.HarnessClientKind]ward.UsageCollector{
@@ -140,8 +127,6 @@ func (f *fixture) start() {
 	synctest.Wait()
 }
 
-// tick advances the bubble's clock, so the next write is stamped after the
-// last one.
 func (f *fixture) tick() { time.Sleep(time.Minute) }
 
 func (f *fixture) enroll(
@@ -178,8 +163,6 @@ func (f *fixture) enroll(
 	f.appendGeneration(enrollment)
 }
 
-// appendGeneration moves enrollment to its next generation, as a re-enrollment
-// does.
 func (f *fixture) appendGeneration(enrollment domain.ClientEnrollmentID) {
 	f.t.Helper()
 	ctx := context.Background()

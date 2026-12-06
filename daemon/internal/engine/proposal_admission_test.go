@@ -77,8 +77,6 @@ func seedProposalAdmissionPolicy(t *testing.T, ctx context.Context, st *store.St
 	}
 }
 
-// newProposalAdmissionEngine composes the artifact store production wiring
-// supplies, since admission persists the proposal's evidence body.
 func newProposalAdmissionEngine(t *testing.T, st *store.Store) *Engine {
 	t.Helper()
 	blobs, err := signet.NewBlobStore(t.TempDir())
@@ -217,10 +215,6 @@ func TestProposalAdmissionRejectsScopeOutsideDurableDeclaration(t *testing.T) {
 	}
 }
 
-// Admission writes the evidence carrier only after its body, so an engine with
-// no artifact store refuses rather than committing a row whose bytes a backup
-// can never verify; the unchanged revision shows the whole transaction rolled
-// back.
 func TestProposalAdmissionWithoutArtifactStoreFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -244,8 +238,6 @@ func TestProposalAdmissionWithoutArtifactStoreFailsClosed(t *testing.T) {
 	}
 }
 
-// An admitted task proposal's evidence carrier verifies in a real local
-// checkpoint's artifact closure, and stops verifying once its body is damaged.
 func TestProposalAdmissionEvidenceBackupClosure(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

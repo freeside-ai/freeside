@@ -99,13 +99,7 @@ func TestOpenCodedDigestDetection(t *testing.T) {
 	}
 }
 
-// TestDigestFormattingIsCentralized keeps non-test daemon code from
-// reintroducing the writer and inverse spellings centralized by issue #564.
-// Test fixtures remain independent so their expected values can catch helper
-// regressions instead of computing expectations through the code under test.
 func TestDigestFormattingIsCentralized(t *testing.T) {
-	// go test runs a package with its directory as the working directory;
-	// under -trimpath, runtime.Caller returns import paths, not file paths.
 	contentaddrDir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

@@ -571,9 +571,6 @@ func TestAttentionItemReadAuthenticatesBlockedWait(t *testing.T) {
 	}
 }
 
-// TestStoreRefusesOpenBlockedItem pins the retirement at the store boundary
-// (#1925): neither a new open blocked item nor a reopened closed one can be
-// written, and a row reopened behind the store's back does not load.
 func TestStoreRefusesOpenBlockedItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -756,10 +753,6 @@ func TestAttentionItemReadAuthenticatesExecutionFailure(t *testing.T) {
 		attentionItemFactMutation{"$.execution_failure.cause", "quota"})
 }
 
-// TestAttentionItemReadAuthenticatesFailureDiagnosis (#3440): the card's
-// handoff check must be the outcome's, and its export rejection findings the
-// projection of the stored rejection, so a row edited to show other evidence
-// fails closed on read.
 func TestAttentionItemReadAuthenticatesFailureDiagnosis(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -847,10 +840,6 @@ func TestAttentionItemReadAuthenticatesFailureDiagnosis(t *testing.T) {
 	}
 }
 
-// TestAttentionItemReadAuthenticatesInterpretationFailure: a stored
-// interpretation fact is re-gated against the export and the admission on
-// every read, so a row edited to name another invocation or stage fails
-// closed.
 func TestAttentionItemReadAuthenticatesInterpretationFailure(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -900,10 +889,6 @@ func TestAttentionItemReadAuthenticatesInterpretationFailure(t *testing.T) {
 		attentionItemFactMutation{"$.interpretation_failure.stage", "implementation"})
 }
 
-// TestAttentionItemReadsCauselessExecutionFailure covers a failed item stored
-// before its facts carried a cause (#2210): the body has no cause, and the
-// item reads back with cause unknown, matching its outcome, and a replayed
-// put of the item as built today converges on the stored row.
 func TestAttentionItemReadsCauselessExecutionFailure(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

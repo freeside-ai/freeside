@@ -19,8 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// enrollApprovedAntigravity records an Antigravity enrollment whose first
-// sign-in approved a review, as auth add would.
 func enrollApprovedAntigravity(t *testing.T, dbPath string) domain.ClientEnrollmentID {
 	t.Helper()
 	ctx := t.Context()
@@ -67,8 +65,6 @@ func enrollApprovedAntigravity(t *testing.T, dbPath string) domain.ClientEnrollm
 	return id
 }
 
-// The command ends the live approval, after which the gate refuses, and a
-// second run reports that none was live.
 func TestAuthWithdrawApprovalEndsTheApproval(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -109,7 +105,6 @@ func TestAuthWithdrawApprovalEndsTheApproval(t *testing.T) {
 	}
 }
 
-// Refused flags leave the store unopened.
 func TestAuthWithdrawApprovalRefusesBeforeOpeningTheStore(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

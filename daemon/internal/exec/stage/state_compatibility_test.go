@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// intentFields returns the top-level JSON fields of in's state file, so a
-// test can write the same file in a removed shape.
 func intentFields(t *testing.T, in intent) map[string]json.RawMessage {
 	t.Helper()
 	body, err := json.Marshal(in)
@@ -38,10 +36,6 @@ func decodeFields(t *testing.T, fields map[string]json.RawMessage) error {
 	return err
 }
 
-// TestDecodeRefusesRemovedPromptDeliveries proves a state file with no prompt
-// delivery, or with a delivery the daemon no longer launches, fails to
-// decode instead of being read as the current one. Each case changes only
-// the delivery of a current intent, so the refusal has that one cause.
 func TestDecodeRefusesRemovedPromptDeliveries(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -63,10 +57,6 @@ func TestDecodeRefusesRemovedPromptDeliveries(t *testing.T) {
 	}
 }
 
-// TestDecodeRefusesExportWithoutRecordedAt proves an exported state file with
-// no export stamp fails to decode instead of falling back to the start time.
-// The case removes only the stamp from a current exported intent, so the
-// refusal has that one cause.
 func TestDecodeRefusesExportWithoutRecordedAt(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())

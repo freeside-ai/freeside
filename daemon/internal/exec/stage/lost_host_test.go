@@ -15,8 +15,6 @@ import (
 
 const testLostHost domain.ExecutionHostID = "h0123456789abcdef"
 
-// lostHostFixture is a driver with a gate for a named host, which the test
-// declares lost with lost.
 type lostHostFixture struct {
 	*Driver
 	gate    *fakeCordon
@@ -43,9 +41,6 @@ func newLostHostFixture(t *testing.T) *lostHostFixture {
 	return f
 }
 
-// restart makes a driver that has only what the last one made durable. Its
-// host has no gate and no proof its starts can pass, as before a lost host
-// says hello.
 func (f *lostHostFixture) restart(t *testing.T) {
 	t.Helper()
 	if err := f.Close(context.Background()); err != nil {
@@ -66,8 +61,6 @@ func (f *lostHostFixture) restart(t *testing.T) {
 	f.Driver = next
 }
 
-// wantEnd requires the attempt's durable end, read without current policy,
-// and an outcome that agrees with it.
 func (f *lostHostFixture) wantEnd(t *testing.T, want exec.Status) {
 	t.Helper()
 	ctx := context.Background()
@@ -91,8 +84,6 @@ func (f *lostHostFixture) wantEnd(t *testing.T, want exec.Status) {
 	}
 }
 
-// TestLostHostEndsItsAttempts ends each attempt through every pass that may
-// reach it first, with a restart before it and no word from the host.
 func TestLostHostEndsItsAttempts(t *testing.T) {
 	t.Parallel()
 	for _, state := range []struct {
@@ -134,7 +125,6 @@ func TestLostHostEndsItsAttempts(t *testing.T) {
 				f.restart(t)
 				pass.run(t, f)
 				f.wantEnd(t, state.want)
-				// A second restart reads the same end.
 				f.restart(t)
 				reconcileClean(t, context.Background(), f.Driver)
 				f.wantEnd(t, state.want)
@@ -143,9 +133,6 @@ func TestLostHostEndsItsAttempts(t *testing.T) {
 	}
 }
 
-// TestLostHostLeavesWhatItReleased shows the loss never ends an attempt
-// whose export the daemon already holds, even from a copy of the intent
-// read before the release.
 func TestLostHostLeavesWhatItReleased(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -178,8 +165,6 @@ func TestLostHostLeavesWhatItReleased(t *testing.T) {
 	}
 }
 
-// TestUnreachableHostKeepsItsAttempts shows an undeclared host's silence
-// ends nothing, across a restart, and that its answer does.
 func TestUnreachableHostKeepsItsAttempts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -237,9 +222,6 @@ func TestUnreachableHostKeepsItsAttempts(t *testing.T) {
 	}
 }
 
-// TestHostLostDuringALaunch covers a declaration while this process drives
-// the attempt: a launch the gate gave up waiting on ends lost, one it never
-// sent ends refused, and one sent by an earlier try ends lost.
 func TestHostLostDuringALaunch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -283,9 +265,6 @@ func TestHostLostDuringALaunch(t *testing.T) {
 	}
 }
 
-// TestAnEarlierBuildsLaunchStaysHandedOver: recovery returns a running
-// intent the host had no directory for to seeding, and one written before
-// the handoff was recorded must not forget it there.
 func TestAnEarlierBuildsLaunchStaysHandedOver(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -305,8 +284,6 @@ func TestAnEarlierBuildsLaunchStaysHandedOver(t *testing.T) {
 	f.wantEnd(t, exec.StatusGone)
 }
 
-// TestCordonedHandoffIsRecordedBeforeItsLaunch is what a crash between the
-// two leaves for a later loss to read, whatever the host answers meanwhile.
 func TestCordonedHandoffIsRecordedBeforeItsLaunch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -328,17 +305,12 @@ func TestCordonedHandoffIsRecordedBeforeItsLaunch(t *testing.T) {
 	f.wantEnd(t, exec.StatusGone)
 }
 
-// TestLostHostRefusesANeverStartedLaunch gives an admitted launch its
-// terminal without starting it, whether or not its host has a gate and
-// whatever current policy says.
 func TestLostHostRefusesANeverStartedLaunch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newLostHostFixture(t)
 	f.lost.Store(true)
 	f.restart(t)
-	// The outcome releases the host, so lost may clear once it exists, and
-	// only the intent then keeps the invocation from starting.
 	f.exports.afterOutcome = func() {
 		if _, err := os.Stat(f.intentPath(testRunIDFor(testInvoke))); err != nil {
 			t.Errorf("intent when the outcome was recorded = %v, want one", err)
@@ -355,8 +327,6 @@ func TestLostHostRefusesANeverStartedLaunch(t *testing.T) {
 	reconcileClean(t, ctx, f.Driver)
 	f.wantEnd(t, exec.StatusFailed)
 
-	// The admission still binds the start: one it doesn't match gets no
-	// outcome and no intent.
 	f = newLostHostFixture(t)
 	f.lost.Store(true)
 	f.restart(t)
@@ -369,8 +339,6 @@ func TestLostHostRefusesANeverStartedLaunch(t *testing.T) {
 	}
 }
 
-// TestUnreadHostLossHolds shows a loss that can't be read ends nothing and
-// asks the host nothing.
 func TestUnreadHostLossHolds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

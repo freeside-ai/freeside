@@ -11,7 +11,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestProcessesReadsThisProcess reads the kernel's real list.
 func TestProcessesReadsThisProcess(t *testing.T) {
 	t.Parallel()
 	procs, err := systemSimulator{}.processes()

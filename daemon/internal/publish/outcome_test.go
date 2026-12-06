@@ -26,9 +26,6 @@ func fixtureOutcome() publish.Outcome {
 	}
 }
 
-// TestOutcomeGolden pins the encoded inbox payload: the outcome row
-// outlives any single daemon build, so a later read must decode what an
-// older build recorded.
 func TestOutcomeGolden(t *testing.T) {
 	t.Parallel()
 	payload, err := fixtureOutcome().Encode()
@@ -38,8 +35,6 @@ func TestOutcomeGolden(t *testing.T) {
 	golden.Assert(t, "publication-outcome", append(payload, '\n'))
 }
 
-// TestOutcomeRoundTrip: Encode then DecodeOutcome returns the same
-// outcome.
 func TestOutcomeRoundTrip(t *testing.T) {
 	t.Parallel()
 	payload, err := fixtureOutcome().Encode()
@@ -55,9 +50,6 @@ func TestOutcomeRoundTrip(t *testing.T) {
 	}
 }
 
-// TestOutcomeValidation: a malformed outcome neither encodes nor
-// decodes; a decoded inbox row is a reconstructed value, so decode
-// re-validates rather than trusting it.
 func TestOutcomeValidation(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(*publish.Outcome){
@@ -84,8 +76,6 @@ func TestOutcomeValidation(t *testing.T) {
 	if _, err := publish.DecodeOutcome([]byte(`not json`)); err == nil {
 		t.Error("DecodeOutcome accepted non-JSON, want error")
 	}
-	// Unknown fields fail closed: a payload this build cannot fully
-	// interpret must not be trusted as a recorded result.
 	payload, err := fixtureOutcome().Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +84,6 @@ func TestOutcomeValidation(t *testing.T) {
 	if _, err := publish.DecodeOutcome([]byte(widened)); err == nil {
 		t.Error("DecodeOutcome accepted an unknown field, want error")
 	}
-	// Trailing data fails closed the same way.
 	for name, trailer := range map[string]string{
 		"second JSON value": ` {"other":true}`,
 		"garbage":           `garbage`,
@@ -105,11 +94,6 @@ func TestOutcomeValidation(t *testing.T) {
 	}
 }
 
-// TestOutcomeKeyIsKindNamespacedFullDigest: the inbox key is the kind
-// prefix plus the full identity digest — namespaced so it cannot collide
-// with another inbox kind, and carrying the full digest (not the 16-hex
-// branch prefix) so two identities sharing a branch-name prefix cannot
-// alias one outcome row.
 func TestOutcomeKeyIsKindNamespacedFullDigest(t *testing.T) {
 	t.Parallel()
 	recipe := testRecipe
@@ -128,8 +112,6 @@ func TestOutcomeKeyIsKindNamespacedFullDigest(t *testing.T) {
 	if key != want {
 		t.Errorf("OutcomeKey = %q, want %q", key, want)
 	}
-	// The full digest must be present, not merely the branch's 16-hex
-	// prefix.
 	if !strings.Contains(key, string(id.Digest())) {
 		t.Errorf("OutcomeKey %q must carry the full digest %q", key, id.Digest())
 	}

@@ -23,11 +23,6 @@ func adjudicationDigest(component string) domain.Digest {
 	return domain.Digest("sha256:" + strings.Repeat(component, 64/len(component)))
 }
 
-// adjSpecDigest, adjPolicyDigest, and adjInstructionDigest are the authoritative
-// binding values for an adjudication artifact: the run's spec and policy digests
-// and the review round's instruction binding. The artifact must carry the same
-// values or the store's binding rejects it, so the seed run, the seed review
-// record, and the fixtures share them.
 var (
 	adjSpecDigest        = adjudicationDigest("a")
 	adjPolicyDigest      = adjudicationDigest("c")
@@ -36,10 +31,6 @@ var (
 
 func adjudicationEngineEntry(t *testing.T, id domain.FindingID) domain.FindingAdjudicationEntry {
 	t.Helper()
-	// A deterministic fast-path fact: required goal, presumptive-allowed
-	// compatibility, remediation route — the single engine-producible row (the
-	// no-model fast path is one-directional toward remediation; see the domain
-	// contract's engine-entry restriction).
 	entry, err := domain.NewEngineAdjudicationEntry(
 		id, domain.GoalRequired, ptrCompat(domain.CompatibilityAllowed), domain.RouteRemediate,
 		"in declared scope", nil, nil, nil, nil, nil)
@@ -256,8 +247,6 @@ func adjudicationFinding(id domain.FindingID, runID domain.RunID, path string, a
 	}
 }
 
-// seedReviewRound opens a store, seeds a run and one review round with the given
-// findings, and returns the store for adjudication writes.
 func seedReviewRound(
 	t *testing.T, runID domain.RunID, round int, findings []domain.Finding, at time.Time,
 ) *store.Store {
@@ -307,7 +296,6 @@ func TestFindingAdjudicationRoundTripAndReplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("put: %v", err)
 	}
-	// A byte-identical replay converges.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutFindingAdjudication(ctx, artifact)
 	}); err != nil {
@@ -342,9 +330,6 @@ func TestFindingAdjudicationRoundTripAndReplay(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationPutEnforcesPersistedBound pins the admission check
-// (#961): an artifact above the persisted bound leaves no row, and one exactly
-// at it persists and reconstructs.
 func TestFindingAdjudicationPutEnforcesPersistedBound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -387,8 +372,6 @@ func TestFindingAdjudicationPutEnforcesPersistedBound(t *testing.T) {
 	}
 }
 
-// adjudicationOfBodySize builds a one-entry artifact for finding-a whose
-// canonical body is exactly size bytes, by padding the entry's ASCII rationale.
 func adjudicationOfBodySize(
 	t *testing.T, runID domain.RunID, size int, createdAt time.Time,
 ) domain.FindingAdjudication {
@@ -502,7 +485,6 @@ func TestFindingAdjudicationImmutableConflict(t *testing.T) {
 	st := seedReviewRound(t, runID, 1, findings, at)
 
 	first := newAdjudication(t, runID, 1, []domain.FindingID{"finding-a"}, at)
-	// Same round, same finding set, different content (later timestamp).
 	second := newAdjudication(t, runID, 1, []domain.FindingID{"finding-a"}, at.Add(time.Minute))
 	if first.Digest == second.Digest {
 		t.Fatal("fixtures share a digest; conflict test is vacuous")
@@ -563,10 +545,6 @@ func TestFindingAdjudicationRevisionHistoryAndReplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("put history: %v", err)
 	}
-	// Historical reconstruction accepts a later item version because the
-	// transition contract preserves the predecessor binding while versions only
-	// advance. New successor insertion still requires the dispatch's exact
-	// version.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		item, err := tx.GetAttentionItem(ctx, "item-revision-2")
 		if err != nil {
@@ -577,7 +555,6 @@ func TestFindingAdjudicationRevisionHistoryAndReplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("advance historical item: %v", err)
 	}
-	// A historical successor replay converges even after the head advances.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutFindingAdjudication(ctx, revisionTwo)
 	}); err != nil {
@@ -971,12 +948,6 @@ func TestFindingAdjudicationBindingFailures(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationDigestBinding proves the store re-gates every
-// caller-supplied binding digest against its authority: the approved-spec and
-// resolved-policy digests against the run, and the instruction snapshot against
-// the review round. A syntactically valid but disagreeing digest cannot persist
-// an adjudication bound to a spec, policy, or instruction snapshot the round is
-// not.
 func TestFindingAdjudicationDigestBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -985,9 +956,6 @@ func TestFindingAdjudicationDigestBinding(t *testing.T) {
 	findings := []domain.Finding{adjudicationFinding("finding-a", runID, "daemon/a.go", at)}
 	st := seedReviewRound(t, runID, 1, findings, at)
 
-	// A run-round-and-finding-set-correct artifact whose spec, policy, or
-	// instruction digest disagrees with its authority must be rejected, isolating
-	// each binding: every parameter but the varied one carries its correct value.
 	newBound := func(t *testing.T, spec, instruction, policy domain.Digest) domain.FindingAdjudication {
 		t.Helper()
 		entry := adjudicationEngineEntry(t, "finding-a")
@@ -1022,21 +990,11 @@ func TestFindingAdjudicationDigestBinding(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationEngineEvidenceBinding proves the store re-derives a
-// pure-engine entry's evidence against the finding it names — the fast path's
-// only production invariant, evidence is the finding's own containment
-// location and nothing else — instead of trusting a hand-built or decoded
-// value's structurally-valid row (#892, #984 review). The card presents
-// engine evidence as a daemon-verified fact, so a mismatched value must fail
-// closed exactly like the digest bindings above; correct or absent evidence
-// must still round-trip.
 func TestFindingAdjudicationEngineEvidenceBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	at := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
 
-	// Each case seeds its own run so an accepted put never collides with
-	// another case's immutable round-1/revision-1 slot.
 	newEngineArtifact := func(t *testing.T, runID domain.RunID, evidence []string) (*store.Store, domain.FindingAdjudication) {
 		t.Helper()
 		findings := []domain.Finding{adjudicationFinding("finding-a", runID, "daemon/a.go", at)}
@@ -1059,8 +1017,6 @@ func TestFindingAdjudicationEngineEvidenceBinding(t *testing.T) {
 		return st, artifact
 	}
 
-	// The finding's own containment location, exactly as the fast path derives
-	// it (daemon/a.go:1, from adjudicationFinding's StartLine/EndLine of 1,1).
 	correct := []string{"daemon/a.go:1"}
 
 	rejected := []struct {
@@ -1111,7 +1067,6 @@ func TestFindingAdjudicationStoredBodyGolden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	// Re-indent the persisted compact body for a readable, stable golden.
 	var pretty json.RawMessage = body
 	indented, err := json.MarshalIndent(pretty, "", "  ")
 	if err != nil {

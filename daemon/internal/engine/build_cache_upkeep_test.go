@@ -20,29 +20,22 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// cacheRecipe has one command of each kind a build must leave out beside
-// the two it runs.
 const cacheRecipe = `{"commands":[
   ["go","vet","./..."],
   {"argv":["git","log"],"room":"project_image","history":true},
   {"argv":["xcodebuild","test"],"room":"macos_host"},
   ["go","test","./..."]],"capture":"none"}`
 
-// cacheRoom is a build room. Each command writes one Go cache entry named
-// for itself, unless fail answers it.
 type cacheRoom struct {
-	t    *testing.T
-	runs []cacheRoomRun
-	fail func(argv []string) (verify.StepResult, error)
-	// under is the reservation each command's context carried.
-	under []domain.InvocationID
-	// idle leaves the cache directory empty.
+	t      *testing.T
+	runs   []cacheRoomRun
+	fail   func(argv []string) (verify.StepResult, error)
+	under  []domain.InvocationID
 	idle   bool
 	stall  bool
 	recipe string
 }
 
-// cacheRoomRun is one command and what it found.
 type cacheRoomRun struct {
 	argv              string
 	workspace, cache  string
@@ -96,7 +89,6 @@ func (r *cacheRoom) RunWithBuildCache(
 	return verify.StepResult{}, nil
 }
 
-// filesUnder is every regular file under dir, by path, sorted.
 func filesUnder(t *testing.T, dir string) []string {
 	t.Helper()
 	var files []string
@@ -123,8 +115,6 @@ type cacheBuildFixture struct {
 	tip    string
 }
 
-// newCacheBuildFixture is a repository whose admitted image serves its tip
-// and runs cacheRecipe, which the operator approves.
 func newCacheBuildFixture(t *testing.T) *cacheBuildFixture {
 	t.Helper()
 	repo := newUpkeepRepo(t)
@@ -150,7 +140,6 @@ func newCacheBuildFixture(t *testing.T) *cacheBuildFixture {
 		Image: f.upkeep, Caches: caches, ScratchDir: t.TempDir(),
 		ApprovedRecipes: map[domain.Digest]bool{f.image.RecipeDigest: true},
 	}
-	// Each build is a second after the last, so caches have an order.
 	now := time.Date(2026, 11, 29, 6, 0, 0, 0, time.UTC)
 	f.upkeep.Now = func() time.Time { now = now.Add(time.Second); return now }
 	return f
@@ -173,9 +162,6 @@ func (f *cacheBuildFixture) argvs() []string {
 	return argvs
 }
 
-// A build runs each command a project image can prove, once, on the tip's
-// exact tree and a cache directory that began empty whatever is stored,
-// and stores what they cached bound to the tip and the image.
 func TestBuildCacheUpkeepBuildsFromTheTipAlone(t *testing.T) {
 	t.Parallel()
 	f := newCacheBuildFixture(t)
@@ -235,8 +221,6 @@ func TestBuildCacheUpkeepKeepsTheNewestCaches(t *testing.T) {
 	}
 }
 
-// A tip is built once: not again while its cache is stored, and not again
-// by this process after a try that stored none.
 func TestBuildCacheUpkeepTriesATipOnce(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -278,8 +262,6 @@ func TestBuildCacheUpkeepTriesATipOnce(t *testing.T) {
 	}
 }
 
-// Nothing runs and nothing is stored unless the commit, the image, and the
-// recipe all hold.
 func TestBuildCacheUpkeepRefusesToBuild(t *testing.T) {
 	t.Parallel()
 	refused := func(context.Context, *store.ReadTx, domain.ProjectID) (ProjectAuthority, error) {
@@ -340,7 +322,6 @@ func TestBuildCacheUpkeepRefusesToBuild(t *testing.T) {
 	}
 }
 
-// A project on the repository approves the recipe in the operator's place.
 func TestBuildCacheUpkeepBuildsUnderAProjectsRecipe(t *testing.T) {
 	t.Parallel()
 	f := newCacheBuildFixture(t)
@@ -357,8 +338,6 @@ func TestBuildCacheUpkeepBuildsUnderAProjectsRecipe(t *testing.T) {
 	}
 }
 
-// A build's rooms run under one reservation, released once they are proved
-// gone and kept otherwise.
 func TestBuildCacheUpkeepHoldsItsMemory(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -391,8 +370,6 @@ func TestBuildCacheUpkeepHoldsItsMemory(t *testing.T) {
 	}
 }
 
-// A build never waits in the memory order, where it would hold back every
-// launch: with no room it is skipped and a later call tries again.
 func TestBuildCacheUpkeepSkipsAFullBudget(t *testing.T) {
 	t.Parallel()
 	f := newCacheBuildFixture(t)
@@ -414,8 +391,6 @@ func TestBuildCacheUpkeepSkipsAFullBudget(t *testing.T) {
 	}
 }
 
-// A build whose containers were not proved gone keeps its reservation, and
-// the next build recovers it instead of finding no room for good.
 func TestBuildCacheUpkeepRecoversWhatABuildLeft(t *testing.T) {
 	t.Parallel()
 	f := newCacheBuildFixture(t)
@@ -438,7 +413,6 @@ func TestBuildCacheUpkeepRecoversWhatABuildLeft(t *testing.T) {
 	if len(left) != 1 {
 		t.Fatalf("open reservations = %+v, want the one left", left)
 	}
-	// As after a new tip or image, which the build would try.
 	f.room.fail, f.build.tried = nil, buildcache.Binding{}
 	if err := f.build.Build(t.Context(), f.tip); err != nil || len(f.stored()) != 1 {
 		t.Errorf("build = %v with %d caches stored, want one", err, len(f.stored()))
@@ -451,7 +425,6 @@ func TestBuildCacheUpkeepRecoversWhatABuildLeft(t *testing.T) {
 	}
 }
 
-// Image upkeep tells the cache build only the tips its image serves.
 func TestImageUpkeepTellsTheTipsItServes(t *testing.T) {
 	t.Parallel()
 	f := newCacheBuildFixture(t)
@@ -463,7 +436,6 @@ func TestImageUpkeepTellsTheTipsItServes(t *testing.T) {
 	if !slices.Equal(served, []string{f.tip}) {
 		t.Fatalf("told %q, want the current tip", served)
 	}
-	// Rebuilding for the change fails: no tip is served.
 	f.builder.fail = errors.New("the builder could not start")
 	refused := f.repo.commit(map[string]string{"package.json": upkeepHeadJSON, "package-lock.json": upkeepAddedLock})
 	if err := f.upkeep.TipAdvanced(t.Context(), 42, refused); err != nil {

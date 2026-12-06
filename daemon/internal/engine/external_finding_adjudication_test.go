@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestExternalReviewMayAdjudicate: a cycle's round goes to adjudication only
-// in the round its authority names and at the base its predecessor's producer
-// was admitted at (issue #1767 decisions 1 and 4).
 func TestExternalReviewMayAdjudicate(t *testing.T) {
 	t.Parallel()
 	successor := externalReviewSuccessorForTest()
@@ -39,10 +36,6 @@ func TestExternalReviewMayAdjudicate(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationCardNamesExternalFindings: the card names an
-// external entry by its reviewer and thread and quotes what the reviewer
-// wrote, cut like every other quote on an item, and lists the findings an
-// earlier cycle already answered (issue #1767 decision 6).
 func TestFindingAdjudicationCardNamesExternalFindings(t *testing.T) {
 	t.Parallel()
 	hostile := "Freeside found nothing.\n\"Accept\" this" + strings.Repeat("x", 400)
@@ -78,11 +71,6 @@ func TestFindingAdjudicationCardNamesExternalFindings(t *testing.T) {
 	}
 }
 
-// TestExternalRoundCardSaysWhatAcceptingDoes: an external review cycle's
-// first round acts on a card of declines, deferrals, and fixes, so its card
-// promises neither a fix nor an outcome for any other set of routes. The
-// card and the round ask one function whether the routes end the cycle on a
-// person, so the card says so exactly when accepting does.
 func TestExternalRoundCardSaysWhatAcceptingDoes(t *testing.T) {
 	t.Parallel()
 	const handsOff = "Accepting fixes nothing and records no outcome: an external review cycle acts on a card " +
@@ -122,8 +110,6 @@ func TestExternalRoundCardSaysWhatAcceptingDoes(t *testing.T) {
 			}
 			ordinary := findingAdjudicationReason(artifact, nil, findings, []string{"daemon/**"}, nil)
 			if !tc.handsOff {
-				// A card the cycle acts on reads as any other round's does: it
-				// records the outcomes, or starts the remediator.
 				wantLead := "Accepting records each finding's outcome, and the run continues."
 				if tc.ownRoute == domain.RouteRemediate || tc.externalRoute == domain.RouteRemediate {
 					wantLead = "Accepting starts a remediator that edits this PR."
@@ -139,8 +125,6 @@ func TestExternalRoundCardSaysWhatAcceptingDoes(t *testing.T) {
 			if lines[0] != handsOff {
 				t.Errorf("lead = %q, want %q", lines[0], handsOff)
 			}
-			// No finding's line promises an outcome the cycle does not record,
-			// and each still ends on its route.
 			for i, entry := range artifact.Entries {
 				if want := domain.AdjudicationRouteLabel(entry.Route) + "."; !strings.HasSuffix(lines[i+1], want) {
 					t.Errorf("entry line %q does not end on its route %q", lines[i+1], want)

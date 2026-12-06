@@ -21,16 +21,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// The forge records credential effects in order and uses the same injected
-// clock as the janitor, so expiry never depends on waiting in real time.
 type heldTokenForge struct {
 	mu                       sync.Mutex
 	now                      time.Time
 	mintStatus, revokeStatus int
-	// dropMint closes installation 701's mint connection without a
-	// response, so the daemon cannot know whether GitHub created a token.
-	dropMint bool
-	effects  []string
+	dropMint                 bool
+	effects                  []string
 }
 
 func (f *heldTokenForge) clock() time.Time {
@@ -101,9 +97,6 @@ func (f *heldTokenForge) serve(t *testing.T, w http.ResponseWriter, r *http.Requ
 	}
 }
 
-// holdFixture is one forge and one database across daemon restarts: each
-// start builds a fresh janitor over the same store, as a restarted daemon
-// would, so only the durable hold carries over.
 type holdFixture struct {
 	forge  *heldTokenForge
 	ks     *publish.Keystore
@@ -161,8 +154,6 @@ func (h *holdFixture) seed(t *testing.T, heldUntil time.Time) {
 	}
 }
 
-// assertNoTokenInDatabase scans the database and its write-ahead log for the
-// held token's value, so "no token column" is checked as "no token anywhere".
 func (h *holdFixture) assertNoTokenInDatabase(t *testing.T) {
 	t.Helper()
 	for _, path := range []string{h.dbPath, h.dbPath + "-wal"} {
@@ -184,10 +175,6 @@ func holdTestJanitor(t *testing.T, f *heldTokenForge) (*publish.InstallationJani
 	return newHoldFixture(t, f).start(t)
 }
 
-// assertHeldAfterRestart starts a fresh janitor over the fixture's database
-// and proves the hold taken at fixedNow survives the restart: no 701 mint or
-// revoke before the 69-minute deadline, the sibling installation covered
-// throughout, then a mint, a released hold, and a resolving owner after it.
 func assertHeldAfterRestart(t *testing.T, h *holdFixture) {
 	t.Helper()
 	j, resolver := h.start(t)
@@ -234,9 +221,6 @@ func assertHeldAfterRestart(t *testing.T, h *holdFixture) {
 	}
 }
 
-// TestJanitorMintHoldSurvivesRestart covers each crash window around the
-// mint: whatever the first daemon saw, a restarted daemon refuses to mint
-// until the deadline and holds no token.
 func TestJanitorMintHoldSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -268,7 +252,6 @@ func TestJanitorMintHoldSurvivesRestart(t *testing.T) {
 				t.Fatalf("hold after first pass = %+v, %v", hold, found)
 			}
 			h.assertNoTokenInDatabase(t)
-			// The forge recovers; only the durable hold stands in the way.
 			f.mu.Lock()
 			f.mintStatus, f.revokeStatus, f.dropMint = 0, 0, false
 			f.mu.Unlock()
@@ -277,9 +260,6 @@ func TestJanitorMintHoldSurvivesRestart(t *testing.T) {
 	}
 }
 
-// TestJanitorSeededMintHoldIsHonored: a hold row with nothing else, as a
-// crash after the hold write and before the request leaves, or after a
-// proven revoke and before the release, would leave it.
 func TestJanitorSeededMintHoldIsHonored(t *testing.T) {
 	t.Parallel()
 	f := &heldTokenForge{now: fixedNow()}
@@ -308,8 +288,6 @@ func TestJanitorExpiredMintHoldIsReleased(t *testing.T) {
 	}
 }
 
-// TestJanitorMintRefusalReleasesHold: a 4xx proves no token was created, so
-// the registration is not held for the token lifetime.
 func TestJanitorMintRefusalReleasesHold(t *testing.T) {
 	t.Parallel()
 	f := &heldTokenForge{now: fixedNow(), mintStatus: http.StatusForbidden}
@@ -351,9 +329,6 @@ func memoryHoldJanitor(t *testing.T, f *heldTokenForge, holds *memoryMintHolds) 
 	return j
 }
 
-// TestJanitorMintHoldStoreFailuresFailClosed: a hold that cannot be recorded
-// or read stops the pass as the daemon's own safety failure before any mint
-// request, and a hold that cannot be released stays held.
 func TestJanitorMintHoldStoreFailuresFailClosed(t *testing.T) {
 	t.Parallel()
 	storeErr := errors.New("disk full")
@@ -392,8 +367,6 @@ func TestJanitorMintHoldStoreFailuresFailClosed(t *testing.T) {
 	})
 }
 
-// TestJanitorCanceledBeforeMintReleasesHold: a pass canceled after the hold
-// write sends no request, so it must not leave the installation held.
 func TestJanitorCanceledBeforeMintReleasesHold(t *testing.T) {
 	t.Parallel()
 	f := &heldTokenForge{now: fixedNow()}
@@ -417,8 +390,6 @@ func TestJanitorCanceledBeforeMintReleasesHold(t *testing.T) {
 	}
 }
 
-// cancelOnRecordHolds cancels the pass the moment the hold commits, the
-// narrowest window between the hold write and the request.
 type cancelOnRecordHolds struct {
 	*memoryMintHolds
 	cancel context.CancelFunc
@@ -430,11 +401,6 @@ func (c *cancelOnRecordHolds) RecordInstallationMintHold(hold publish.Installati
 	return err
 }
 
-// TestJanitorCanceledAtMintDispatchFinishesRequest: a shutdown that lands
-// after the pre-request check but before the mint is sent must not fail the
-// request unsent, which reads as an unknown outcome and holds the
-// installation across the restart with no token in existence. The request
-// finishes, the token is revoked, and the hold is released.
 func TestJanitorCanceledAtMintDispatchFinishesRequest(t *testing.T) {
 	t.Parallel()
 	f := &heldTokenForge{now: fixedNow()}
@@ -460,9 +426,6 @@ func TestJanitorCanceledAtMintDispatchFinishesRequest(t *testing.T) {
 	}
 }
 
-// cancelAtMintTransport cancels the pass as a mint request reaches the
-// transport, before it is sent: the window between the janitor's last
-// cancellation check and the dispatch.
 type cancelAtMintTransport struct {
 	next   http.RoundTripper
 	cancel context.CancelFunc

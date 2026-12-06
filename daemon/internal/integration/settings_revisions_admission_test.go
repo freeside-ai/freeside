@@ -19,8 +19,6 @@ func settingsImage(name string) string {
 	return "registry.local/" + name + "@sha256:" + strings.Repeat("a", 64)
 }
 
-// storeRunSettings appends one revision per required section of the
-// instance and the project settings.
 func storeRunSettings(t *testing.T, st *store.Store) {
 	t.Helper()
 	ctx := context.Background()
@@ -68,10 +66,6 @@ func storeRunSettings(t *testing.T, st *store.Store) {
 	}
 }
 
-// TestAdmissionRecordsTheComposedSettingsRevisions drives the revisions a
-// daemon loads from the store through NewClaudeDriverConfig and the
-// engine's admission onto the stored admission, then appends newer
-// revisions of both records and reads the admission back unchanged.
 func TestAdmissionRecordsTheComposedSettingsRevisions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -89,9 +83,6 @@ func TestAdmissionRecordsTheComposedSettingsRevisions(t *testing.T) {
 			composed = cfg.SettingsRevisions
 			env := admissionEnvironment()
 			env.InstanceSettingsRevision = cfg.SettingsRevisions.Instance
-			// The fixture's run is not of the stored project, so the
-			// project revision reaches admission through a fixed authority;
-			// the stored lookup's own revision is tested in daemoncompose.
 			return env, engine.FixedProjectAuthority(engine.ProjectAuthority{
 				SettingsRevision: cfg.SettingsRevisions.Project,
 				Repo:             env.Base.Repo, RepositoryID: env.Base.RepositoryID, BaseRef: env.Base.BaseRef,
@@ -124,7 +115,6 @@ func TestAdmissionRecordsTheComposedSettingsRevisions(t *testing.T) {
 		t.Fatalf("admitted revisions = %v, want %+v", admitted.SettingsRevisions, want)
 	}
 
-	// Newer revisions of both records leave the admitted ones in place.
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		if _, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
 			Section: domain.InstanceSectionSeedRoot, Value: json.RawMessage(`"/rig/seed-2"`), SetBy: "cli:operator",

@@ -11,26 +11,8 @@ import (
 	"testing"
 )
 
-// The Swift live suite (#2880) populates the cache for Freeside's tree at a
-// pinned commit (app/'s tests read daemon test vectors, so the job gets the
-// whole tree), then runs the documented recipe commands through the
-// production room with networking denied, first served from the cache and
-// then with the cache masked. It needs everything the room's live suite
-// needs, the executor's swift-cache directory (daemon/README.md, Set Up the
-// macOS Verification Executor by Hand), and:
-//
-//	FREESIDE_MACVERIFY_SWIFT_LIVE_TEST=1
-//	FREESIDE_MACVERIFY_SWIFT_COMMIT=<commit>   optional; defaults to swiftLiveCommit
-//
-// The first run fetches every dependency and builds the app twice, so it
-// takes minutes and leaves a few hundred megabytes in the cache.
-//
-// The pin is #3032's merge, the first main commit whose app tests pass in
-// the room, which has no window-server session.
 const swiftLiveCommit = "406563b94a95eb38dd3e8429bb509d3e425d6bba"
 
-// swiftLiveRecipes are the recipe commands daemon/README.md documents, run
-// from the job's workspace.
 var swiftLiveRecipes = []struct {
 	name string
 	argv []string
@@ -52,14 +34,8 @@ var swiftLiveRecipes = []struct {
 	}},
 }
 
-// networkAttempts are what SwiftPM and git print when they reach for the
-// network the room's sandbox refuses. SwiftPM prints "Fetching <url>" before
-// each clone; on the reference host (Xcode 27B52) a refused clone surfaces
-// only as a later `git -C` on the missing checkout, not as a resolver error.
 var networkAttempts = []string{"Could not resolve host", "nodename nor servname", "Fetching https://"}
 
-// swiftLiveWorkspace extracts the tree at the pinned commit into a fresh
-// workspace the daemon user owns, as the verifier's materialized one is.
 func swiftLiveWorkspace(t *testing.T) string {
 	t.Helper()
 	commit := os.Getenv("FREESIDE_MACVERIFY_SWIFT_COMMIT")
@@ -71,8 +47,6 @@ func swiftLiveWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	archive := filepath.Join(t.TempDir(), "tree.tar")
-	// git archive run below the top level holds only that directory, so it
-	// runs at the top level for the whole tree.
 	top := strings.TrimSpace(runGit(t, "rev-parse", "--show-toplevel"))
 	runGit(t, "-C", top, "archive", "-o", archive, commit)
 	if out, err := exec.Command("/usr/bin/tar", "-x", "-f", archive, "-C", dir).CombinedOutput(); err != nil { //nolint:gosec // G204: fixed tar extracting the archive this test wrote
@@ -114,9 +88,6 @@ func TestLiveRoomServesSwiftDependenciesOffline(t *testing.T) {
 		}
 	}
 
-	// Masked, the same commands find nothing to resolve from and must fail
-	// by reaching for the network the sandbox denies, which shows the cache,
-	// not some other copy on the host, served them.
 	room.swiftCacheMasked = true
 	for _, recipe := range swiftLiveRecipes {
 		res, err := room.Run(t.Context(), swiftLiveWorkspace(t), recipe.argv)
@@ -134,11 +105,6 @@ func TestLiveRoomServesSwiftDependenciesOffline(t *testing.T) {
 	}
 }
 
-// TestLiveHelperRefusesAnUnsafeSwiftCacheEntry has slot-run prepare refuse a
-// key whose entry has no record, or a seed directory others could write,
-// before it touches the slot. It needs the room's live variables and the
-// executor's swift-cache directory.
-//
 //nolint:paralleltest // Serial: each live test builds its own Backend, and Backends do not share leases, so parallel tests could lease one slot twice.
 func TestLiveHelperRefusesAnUnsafeSwiftCacheEntry(t *testing.T) {
 	_, cfg := liveRoom(t)

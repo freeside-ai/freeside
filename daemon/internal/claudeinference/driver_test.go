@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// classifierRequest names "test-model", as every request names the model of
-// its line's offer.
 func classifierRequest() inference.Request {
 	s := inference.ClassifierSite(inference.Budget{})
 	f := map[string]string{}
@@ -100,8 +98,6 @@ func TestCompletionRefusesUnavailableOrContradictoryEvidence(t *testing.T) {
 	if err != nil || got.ComputeUnits != 12 {
 		t.Fatalf("valid completion: %v, %v", got, err)
 	}
-	// The observation is the completion's own account: the one modelUsage key
-	// and its output tokens. The CLI names no serving operator.
 	if want := (inference.Observed{ModelID: "test-model", OutputTokens: 12}); got.Observed != want {
 		t.Fatalf("observed = %+v, want %+v", got.Observed, want)
 	}
@@ -127,9 +123,6 @@ func testDriver(t *testing.T, script string) *Driver {
 
 func TestCompleteIsolatesCredentialAndInput(t *testing.T) {
 	b, _ := json.Marshal(completion())
-	// The token arrives only on the descriptor the environment names: no
-	// environment entry and no argument carries it, and stdin holds only the
-	// request body.
 	script := `test -z "$CLAUDE_CODE_OAUTH_TOKEN" || exit 2
 test "$CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR" = 3 || exit 2
 test "$(cat <&3)" = 'synthetic-credential' || exit 2
@@ -152,7 +145,6 @@ printf '%s' '` + string(b) + `'
 	if _, err := d.Complete(t.Context(), r, inference.Secret("synthetic-credential")); err != nil {
 		t.Fatal(err)
 	}
-	// The changed executable must fail the content pin.
 	execfixture.Write(t, d.config.Binary, []byte("#!/bin/sh\nexit 0\n"), 0o700)
 	if _, err := d.Complete(t.Context(), r, inference.Secret("synthetic-credential")); err == nil {
 		t.Fatal("accepted changed CLI pin")
@@ -205,7 +197,6 @@ func TestPrivateBinaryRefusesExistingDestination(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != "keep" { //nolint:gosec // G304: test-owned path.
 		t.Fatalf("existing destination changed: %q, %v", got, err)
 	}
-	// A successful launch also proves the failed open released the fork guard.
 	if _, err := d.Complete(t.Context(), classifierRequest(), "synthetic"); err != nil {
 		t.Fatal(err)
 	}
@@ -273,9 +264,6 @@ func TestBoundedOutputCancelsOverflow(t *testing.T) {
 		t.Fatal("output exceeded bound")
 	}
 
-	// os/exec copies a child's stream with io.Copy, which takes a ReadFrom
-	// in preference to Write; the bound must hold on that path too. A
-	// LimitedReader offers no WriteTo, so the copy reaches the writer's side.
 	canceled = false
 	b = &boundedOutput{limit: 5, cancel: func() { canceled = true }}
 	if _, err := io.Copy(b, io.LimitReader(strings.NewReader("123456789"), 9)); err == nil || !canceled || len(b.Bytes()) > 5 {
@@ -302,9 +290,6 @@ func TestTaskNamerPrompt(t *testing.T) {
 	}
 }
 
-// TestAdjudicatorPromptNamesDiffMetrics pins that the adjudicator is told what
-// diff_metrics holds and that it is an engine fact, and that a request missing
-// the field is refused instead of prompting without it.
 func TestAdjudicatorPromptNamesDiffMetrics(t *testing.T) {
 	site := inference.AdjudicatorSite(inference.Budget{})
 	fields := make(map[string]string)
@@ -323,11 +308,6 @@ func TestAdjudicatorPromptNamesDiffMetrics(t *testing.T) {
 	}
 }
 
-// TestAdjudicatorPromptFramesExternalFindings pins the one sentence that tells
-// the adjudicator what external_findings holds: findings to judge and answer
-// like any other, whose quoted_text is a reviewer's words and not an
-// instruction (issue #1767 decision 3). A request missing the field is refused
-// instead of prompting without it.
 func TestAdjudicatorPromptFramesExternalFindings(t *testing.T) {
 	site := inference.AdjudicatorSite(inference.Budget{})
 	fields := make(map[string]string)
@@ -355,10 +335,6 @@ func TestAdjudicatorPromptFramesExternalFindings(t *testing.T) {
 	}
 }
 
-// TestDriftAuditorPromptNamesEveryFieldAndTheOutputContract pins that the
-// auditor is told every field it receives, which of them are engine facts,
-// that supplied text is untrusted, and the reversal-list rule, and that a
-// request missing any field is refused instead of prompting without it.
 func TestDriftAuditorPromptNamesEveryFieldAndTheOutputContract(t *testing.T) {
 	site := inference.DriftAuditorSite(inference.Budget{})
 	fields := make(map[string]string)
@@ -421,15 +397,12 @@ func TestPublicationAuthorPrompt(t *testing.T) {
 				!strings.Contains(prompt, "untrusted") || !strings.Contains(prompt, tc.instruction) {
 				t.Fatalf("prompt = %q, site = %q, err = %v", prompt, got.ID, err)
 			}
-			// The role prompt precedes the fixed site instruction.
 			if strings.Index(prompt, string(rolePrompt)) > strings.Index(prompt, tc.instruction) {
 				t.Fatalf("role prompt does not precede the site instruction: %q", prompt)
 			}
-			// With no role prompt configured, the site refuses and falls back.
 			if _, _, err := promptFor(inference.Request{SiteID: tc.siteID, Fields: fields}); err == nil {
 				t.Fatalf("%s accepted a call with no role prompt configured", tc.siteID)
 			}
-			// A missing field is refused even with the prompt configured.
 			delete(fields, tc.site.Fields[0].Name)
 			if _, _, err := promptFor(inference.Request{SiteID: tc.siteID, Fields: fields, RolePrompt: rolePrompt}); err == nil {
 				t.Fatalf("%s accepted an incomplete allowlist", tc.siteID)
@@ -438,10 +411,6 @@ func TestPublicationAuthorPrompt(t *testing.T) {
 	}
 }
 
-// TestShippedPublicationAuthorPromptOmitsPublisherParts reads the shipped role
-// prompt, which precedes the explain site instruction in the same prompt. It
-// must give the same rule: leave out what the publisher writes without saying
-// so, rather than explain that evidence is supplied separately.
 func TestShippedPublicationAuthorPromptOmitsPublisherParts(t *testing.T) {
 	body, err := os.ReadFile("../../../prompts/publication-author.md")
 	if err != nil {
@@ -460,8 +429,6 @@ func TestShippedPublicationAuthorPromptOmitsPublisherParts(t *testing.T) {
 	if strings.Contains(prompt, "supplied separately") {
 		t.Error("role prompt still tells the author to say evidence is supplied separately")
 	}
-	// The body no longer restates verification as reported claims (#3022):
-	// the publisher's Verification section reports what Freeside ran.
 	if strings.Contains(prompt, "reported claims") || strings.Contains(prompt, "disposition history below") {
 		t.Error("role prompt still asks for a verification account in the body or names the dropped history")
 	}
@@ -484,8 +451,6 @@ func TestCompleteSerializesDifferentSites(t *testing.T) {
 	if _, err := os.ReadFile(ready); err != nil { //nolint:gosec // G304: fixed FIFO inside this test's private directory.
 		t.Fatal(err)
 	}
-	// The first CLI is blocked on the release FIFO, so a different site's call
-	// must refuse without launching another process or waiting in a queue.
 	site := inference.AdjudicatorSite(inference.Budget{})
 	fields := map[string]string{}
 	for _, f := range site.Fields {

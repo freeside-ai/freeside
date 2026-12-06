@@ -126,9 +126,6 @@ func TestGoProjectImageEnvironmentValidation(t *testing.T) {
 	}
 }
 
-// A Go record's ID and environment digest cover every Go field, and neither
-// can collide with an npm record's: the toolchain selects the preimage
-// version.
 func TestGoProjectImageAddressCoversEveryGoField(t *testing.T) {
 	image, err := goProjectImage(t, goProjectImageEnvironmentFixture())
 	if err != nil {
@@ -244,8 +241,6 @@ func TestGoProjectImageAdmissibleAt(t *testing.T) {
 	}
 }
 
-// preGoNPMRecord is project_image_environment.golden as it stood before the
-// Go toolchain path existed. Stored npm rows hold exactly these bytes.
 const preGoNPMRecord = `{
   "id": "sha256:75bb1352aca573be4b24605229cb67b2825f01b051d889e8ccdab830628bc5db",
   "repository": "freeasinbird/gh-imgup",
@@ -264,9 +259,6 @@ const preGoNPMRecord = `{
   }
 }`
 
-// A stored npm record decodes, validates, and keeps its ID and environment
-// digest, so neither the record bodies nor the environment_digest column
-// needs a rewrite, and it is admitted exactly as before.
 func TestPreGoNPMRecordKeepsItsAddressesAndVerdicts(t *testing.T) {
 	var image domain.ProjectImage
 	if err := json.Unmarshal([]byte(preGoNPMRecord), &image); err != nil {
@@ -278,8 +270,6 @@ func TestPreGoNPMRecordKeepsItsAddressesAndVerdicts(t *testing.T) {
 	if id, err := image.ComputeID(); err != nil || id != image.ID {
 		t.Fatalf("ComputeID() = %s, %v, want the stored %s", id, err, image.ID)
 	}
-	// The environment digest the store recorded beside the body, computed
-	// from the pre-Go canonical bytes.
 	const storedEnvironmentDigest = "sha256:e09c1e7f645b53112400b9180b7ded1c3ff928ea55521c510a2c16af1f6e5db7"
 	if digest, err := image.Environment.Digest(); err != nil || digest != storedEnvironmentDigest {
 		t.Fatalf("environment Digest() = %s, %v, want %s", digest, err, storedEnvironmentDigest)

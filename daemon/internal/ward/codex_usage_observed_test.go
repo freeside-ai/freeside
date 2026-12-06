@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// The pinned observations of one complete live run and the verdict each
-// produced.
 var codexUsageObserved = map[string]string{
 	"synthetic_fresh":       "pass",
 	"synthetic_near_expiry": "pass",

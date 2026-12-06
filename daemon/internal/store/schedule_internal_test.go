@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestGetScheduleRejectsOneShotExpiry proves #462 at the reconstruction
-// boundary. The malformed rows bypass PutSchedule, as only a damaged store or
-// migration can present this shape after constructors and writes reject it.
 func TestGetScheduleRejectsOneShotExpiry(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

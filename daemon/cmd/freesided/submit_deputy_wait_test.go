@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// deputyWaitRoot is a deputy state root's database and manifest paths.
 func deputyWaitRoot(t *testing.T) (db, manifest string) {
 	t.Helper()
 	root := t.TempDir()
@@ -82,8 +81,6 @@ func TestWaitForStartingDeputyDoesNotWaitWithoutAStartingDeputy(t *testing.T) {
 	})
 }
 
-// A start whose agent tree didn't match serves without a manifest, so the
-// wait ends at the control address and submit reports the missing manifest.
 func TestWaitForStartingDeputyEndsWhenAFailedStartServes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

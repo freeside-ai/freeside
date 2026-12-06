@@ -18,7 +18,6 @@ import (
 
 var writerMessageAt = time.Date(2026, 11, 26, 17, 0, 0, 0, time.UTC)
 
-// fakeWriterSender answers each offer with answer and keeps every offer.
 type fakeWriterSender struct {
 	mu     sync.Mutex
 	offers []domain.OperatorMessage
@@ -43,8 +42,6 @@ func (s *fakeWriterSender) offered() []domain.OperatorMessage {
 	return append([]domain.OperatorMessage(nil), s.offers...)
 }
 
-// seedWriterPrerequisites records what a seeded writer's admission
-// needs: the provider identity it names, and a cordoned launch cap.
 func seedWriterPrerequisites(t *testing.T, st *store.Store) {
 	t.Helper()
 	capValue, err := json.Marshal(domain.CordonedLaunchSettings{MaxConcurrent: 4})
@@ -66,8 +63,6 @@ func seedWriterPrerequisites(t *testing.T, st *store.Store) {
 	}
 }
 
-// seedWriter records invocation as the one attempt of runID's stage named
-// stage, admitted to backend.
 func seedWriter(
 	t *testing.T, st *store.Store, runID domain.RunID, invocation domain.InvocationID, stage string, backend domain.RunnerBackendClass,
 ) {
@@ -78,7 +73,6 @@ func seedWriter(
 	input := corpusAdmissionInput(runID, corpusStageID(runID), attempt.ID, invocation, writerMessageAt)
 	input.Backend = string(backend)
 	if backend == domain.BackendCordonedHostProcess {
-		// A cordoned writer has the host's network (validateEgressClass).
 		input.EgressProfile = domain.EgressHostOpen
 	}
 	admission, err := domain.NewExecutionAdmission(input)
@@ -113,8 +107,6 @@ type writerMessageFixture struct {
 	handler http.Handler
 }
 
-// newWriterMessageFixture binds sender unless it is nil, and seeds a
-// cordoned writer, writer-1 of run-writer.
 func newWriterMessageFixture(t *testing.T, sender *fakeWriterSender) writerMessageFixture {
 	t.Helper()
 	f := newFixture(t)
@@ -172,10 +164,6 @@ func decodeWriterMessage(t *testing.T, body []byte) domain.OperatorMessage {
 	return response.Record.OperatorMessage
 }
 
-// TestSendWriterMessageRecordsOffersAndSettles sends a message to a
-// cordoned writer: it is recorded, offered once, settled delivered, and
-// served on the transcript read; a retry of its command_id offers nothing
-// again and answers with the same record.
 func TestSendWriterMessageRecordsOffersAndSettles(t *testing.T) {
 	t.Parallel()
 	f := newWriterMessageFixture(t, &fakeWriterSender{})
@@ -217,8 +205,6 @@ func TestSendWriterMessageRecordsOffersAndSettles(t *testing.T) {
 	}
 }
 
-// TestSendWriterMessageSettlesWhatTheRunAnswers settles a refusal with its
-// reason, and leaves a message the offer couldn't settle recorded.
 func TestSendWriterMessageSettlesWhatTheRunAnswers(t *testing.T) {
 	t.Parallel()
 	notTaken := domain.OperatorMessageRefusalNotTaken
@@ -246,8 +232,6 @@ func TestSendWriterMessageSettlesWhatTheRunAnswers(t *testing.T) {
 	}
 }
 
-// TestSendWriterMessageRefusesBeforeRecording refuses each request the
-// daemon can judge alone, recording nothing and offering nothing.
 func TestSendWriterMessageRefusesBeforeRecording(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

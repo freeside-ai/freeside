@@ -69,13 +69,6 @@ func inferenceLedgerItems(t *testing.T, st *store.Store) []domain.AttentionItem 
 	return items
 }
 
-// TestJudgmentSitesReadTheAdoptedLineup runs every judgment site through the
-// daemon's role source over an adopted tree and a real store. Each role the
-// lineup names admits and its call is stamped; a role with no line, a line
-// naming another prompt than the daemon runs, and a marked generation each
-// return the site's fail-safe and raise one item with the contracted posture;
-// the item resolves once the role admits; and the publication author with no
-// prompt file is off, which raises nothing.
 func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -85,8 +78,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 	if err := os.WriteFile(authorPath, authorBody, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The escalated specifier asks for the triager's work, so every judgment
-	// role is asked for.
 	_, patch, err := f.run(t, f.args(append([]string{"-judgment-publication-author-prompt", authorPath}, adoptEscalatedArgs()...)...))
 	if err != nil {
 		t.Fatalf("auth adopt: %v", err)
@@ -139,7 +130,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 			return result
 		}
 
-		// Every role the adopted lineup names admits, at startup and per call.
 		whole := newClient(adopted, runtime, health)
 		for _, check := range whole.CheckRoles(ctx) {
 			if check.Err != nil || check.Off {
@@ -157,8 +147,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 		if len(requests) != len(sites) {
 			t.Fatalf("driver saw %d calls, want %d", len(requests), len(sites))
 		}
-		// Every judgment role launches with the model and effort the lineup
-		// decides: the ones adoption wrote onto the call offer and agent.
 		launched := map[domain.RoleName]bool{}
 		for _, request := range requests {
 			role, _ := domain.RoleForSite(request.SiteID)
@@ -173,7 +161,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 				t.Fatalf("judgment role %s made no call on the adopted lineup", role)
 			}
 		}
-		// Every other role is sent an empty prompt.
 		triagerPrompt, _ := inference.CodeOwnedRolePrompt(domain.RoleTriager)
 		prompts := map[domain.RoleName]string{
 			domain.RolePublicationAuthor: string(authorBody),
@@ -189,7 +176,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 			t.Fatalf("items with every role admitted = %+v", items)
 		}
 
-		// No line: the fail-safe, and one item per role with its posture.
 		missing := []domain.RoleName{domain.RoleDriftAuditor, domain.RoleFindingClassifier}
 		partial := newClient(without(adopted, missing...), runtime, health)
 		before := len(driver.Requests())
@@ -226,9 +212,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 			}
 		}
 
-		// A restarted daemon knows nothing of the items it left. Reporting
-		// the same state again writes nothing; the startup check resolves the
-		// item of a role fixed since, with no call needed.
 		health = daemoncompose.NewJudgmentRoleHealth(st, now, nil)
 		at := storeRevision(t, st)
 		newClient(without(adopted, missing...), runtime, health).CheckRoles(ctx)
@@ -240,7 +223,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 		if _, open := items[domain.RoleFindingClassifier]; len(items) != 1 || !open {
 			t.Fatalf("items after the drift auditor's line returned = %+v", items)
 		}
-		// And a call that admits resolves its role's item.
 		classifier := sites[0]
 		whole = newClient(adopted, runtime, health)
 		if result := call(whole, classifier); result.Identity == nil {
@@ -250,8 +232,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 			t.Fatalf("items after every role admits = %+v", items)
 		}
 
-		// With no escalated specifier line nothing asks for the triager's
-		// work: it is off even with no line of its own, and nothing is raised.
 		unescalated := without(adopted, domain.RoleTriager)
 		unescalated.Lineup = slices.DeleteFunc(slices.Clone(unescalated.Lineup), func(line agenttree.LineupLine) bool {
 			return strings.HasPrefix(line.Key, string(domain.RoleSpecifier)+".escalated.")
@@ -260,7 +240,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 		if result := call(newClient(unescalated, runtime, health), triager); !result.Fallback || result.Reason != inference.FallbackRoleOff {
 			t.Fatalf("triager with no escalated specifier = %+v", result)
 		}
-		// With the escalated line, a missing triager line is unbound.
 		if result := call(newClient(without(adopted, domain.RoleTriager), runtime, health), triager); result.Reason != unbound {
 			t.Fatalf("triager with no line under an escalated specifier = %+v", result)
 		}
@@ -274,8 +253,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 			t.Fatalf("items after the triager admits = %+v", items)
 		}
 
-		// The publication author with no prompt file is off: both sites fail
-		// safe as inference being down, and nothing is raised.
 		authorSites := slices.DeleteFunc(slices.Clone(sites), func(site inference.Site) bool {
 			return site.ID != inference.PublicationAuthorExplainSiteID && site.ID != inference.PublicationAuthorProposeSiteID
 		})
@@ -288,7 +265,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 		if items := judgmentRoleItems(t, st); len(items) != 0 {
 			t.Fatalf("items with the publication author off = %+v", items)
 		}
-		// With another prompt file than the line names, it is unbound.
 		other := runtime
 		other.AuthorPrompt = []byte("another prompt\n")
 		if result := call(newClient(adopted, other, health), authorSites[0]); result.Reason != unbound {
@@ -300,7 +276,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 			t.Fatalf("items with the author's prompt changed = %+v", items)
 		}
 
-		// A marked generation fails the admission of every role on it.
 		source := lineupSelection(t, adopted, agentbaseline.JudgmentRoles()[0])
 		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			generation, err := tx.CurrentEnrollmentGeneration(ctx, source.EnrollmentID)
@@ -336,13 +311,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 	})
 }
 
-// With the judgment flags absent every judgment role is off, whatever the
-// tree holds: the startup check reports each role off and raises no item, a
-// call at any site returns its fail-safe as inference being unavailable
-// under the off reason and never the unbound one, and nothing past the off
-// answer is read, so no line, store row, or credential is needed. An item an
-// earlier start with judgments on had left is resolved, because a deployment
-// that switched judgments off has nothing for the item to hold (#1945).
 func TestJudgmentRolesAreOffWithTheFlagsAbsent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -371,8 +339,6 @@ func TestJudgmentRolesAreOffWithTheFlagsAbsent(t *testing.T) {
 	}
 	now := func() time.Time { return time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC) }
 	f.withStore(t, func(st *store.Store) {
-		// An earlier start with judgments on left the drift auditor's
-		// blocking item behind.
 		daemoncompose.NewJudgmentRoleHealth(st, now, nil).RoleUnbound(ctx, domain.RoleDriftAuditor, "the lineup has no line for it")
 		if len(judgmentRoleItems(t, st)) != 1 {
 			t.Fatal("the item of the earlier start is missing")
@@ -384,7 +350,6 @@ func TestJudgmentRolesAreOffWithTheFlagsAbsent(t *testing.T) {
 			health := daemoncompose.NewJudgmentRoleHealth(st, now, nil)
 			client, err := inference.New(inference.Config{
 				StatePath: filepath.Join(t.TempDir(), "ledger.json"),
-				// No credentials: the off answer comes before they are read.
 				Roles: daemoncompose.JudgmentRoles{
 					Store: st, Tree: tree.tree, Revision: domain.Digest("sha256:" + strings.Repeat("4", 64)),
 					Runtime: daemoncompose.JudgmentRuntime{},
@@ -433,9 +398,6 @@ func TestJudgmentRolesAreOffWithTheFlagsAbsent(t *testing.T) {
 	})
 }
 
-// callLinesNamingNoModel returns the tree with every judgment line on the
-// native-default model id at harness_default, the shape a deployment adopted
-// before the call offer ran on, now written as a line's selection.
 func callLinesNamingNoModel(t *testing.T, tree agenttree.Tree) agenttree.Tree {
 	t.Helper()
 	tree.Lineup = slices.Clone(tree.Lineup)
@@ -453,10 +415,6 @@ func callLinesNamingNoModel(t *testing.T, tree agenttree.Tree) agenttree.Tree {
 	return tree
 }
 
-// A judgment line on the native-default model id leaves its role unbound:
-// the site returns its fail-safe, nothing reaches the driver, and the role's
-// item says the line names the native-default model. The drift auditor's
-// item blocks unattended admission meanwhile.
 func TestJudgmentLineOnTheNativeDefaultModelIsUnbound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -482,8 +440,6 @@ func TestJudgmentLineOnTheNativeDefaultModelIsUnbound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The fixture configures no publication author prompt, so that role
-		// is off and every other judgment role is asked.
 		asked := map[domain.RoleName]bool{}
 		for _, site := range sites {
 			role, _ := domain.RoleForSite(site.ID)
@@ -518,8 +474,6 @@ func TestJudgmentLineOnTheNativeDefaultModelIsUnbound(t *testing.T) {
 	})
 }
 
-// One daemon admits a line of each model and effort and hands each call its
-// own line's model and the effort the harness names for it.
 func TestJudgmentLinesLaunchTheirOwnModelAndEffort(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -560,7 +514,6 @@ func TestJudgmentLinesLaunchTheirOwnModelAndEffort(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, check := range client.CheckRoles(ctx) {
-			// The fixture configures no publication author prompt.
 			if check.Off != (check.Role == domain.RolePublicationAuthor) || check.Err != nil {
 				t.Fatalf("role %s = %+v", check.Role, check)
 			}
@@ -596,9 +549,6 @@ func TestJudgmentLinesLaunchTheirOwnModelAndEffort(t *testing.T) {
 	})
 }
 
-// TestJudgmentRolesNameTheirPoolAndItsCallLimit: a resolved role carries the
-// pool its enrollment's identity draws on and that pool's call limit as the
-// store holds it at the call, so a new limit applies to the next call.
 func TestJudgmentRolesNameTheirPoolAndItsCallLimit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -644,10 +594,6 @@ func TestJudgmentRolesNameTheirPoolAndItsCallLimit(t *testing.T) {
 	})
 }
 
-// An item never outlives its reason across a restart: a daemon started after
-// a partial fix replaces the item with one that says what is still wrong. In
-// one process a changed reason is not rewritten, because some reasons name
-// the call's own deadline.
 func TestJudgmentRoleItemSaysTheCurrentReasonAfterARestart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -688,11 +634,6 @@ func TestJudgmentRoleItemSaysTheCurrentReasonAfterARestart(t *testing.T) {
 	})
 }
 
-// The startup check stops the daemon when it cannot leave the store saying
-// what it found: started anyway, an unbound drift auditor would have no item
-// holding unattended admission. A start cancelled during the check is
-// reported as cancelled, never as a role the lineup cannot fill, and writes
-// nothing.
 func TestJudgmentRoleStartupCheckStopsWhenItsItemsAreNotWritten(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -748,7 +689,6 @@ func TestJudgmentRoleStartupCheckStopsWhenItsItemsAreNotWritten(t *testing.T) {
 		t.Fatalf("items after a start with the drift auditor unbound = %+v", items)
 	}
 
-	// A report that fails is remembered until a later one reaches the store.
 	health := daemoncompose.NewJudgmentRoleHealth(st, now, nil)
 	health.RoleResolved(cancelled, domain.RoleDriftAuditor)
 	if err := health.Unwritten(); !errors.Is(err, context.Canceled) ||
@@ -763,8 +703,6 @@ func TestJudgmentRoleStartupCheckStopsWhenItsItemsAreNotWritten(t *testing.T) {
 		t.Fatalf("a report that reached the store left unwritten() = %v", err)
 	}
 
-	// The store fails under a live context: the roles cannot be resolved,
-	// their items cannot be written, and the start stops.
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -775,11 +713,6 @@ func TestJudgmentRoleStartupCheckStopsWhenItsItemsAreNotWritten(t *testing.T) {
 	}
 }
 
-// A writing role's lineage derives from its line's enrollment's client kind
-// and its model, so it is known whatever the state of the writer's
-// credential, and unknown when the lineup has no line for the role, the
-// line's enrollment is not in the store, or the model's lineage is not
-// known.
 func TestWriterLineageDerivesFromTheLinesEnrollmentAndModel(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -809,8 +742,6 @@ func TestWriterLineageDerivesFromTheLinesEnrollmentAndModel(t *testing.T) {
 				t.Fatalf("%s lineage = %q, want anthropic", writer, got)
 			}
 		}
-		// The writer's identity disabled: the line still wrote on its
-		// lineage.
 		setIdentityEnabled(t, st, "claude-main", false)
 		if lineages, err := daemoncompose.WriterLineages(ctx, st, adopted); err != nil || lineages[domain.RoleImplementer] != "anthropic" {
 			t.Fatalf("lineage with the writer disabled = %v, %v", lineages, err)
@@ -835,19 +766,10 @@ func TestWriterLineageDerivesFromTheLinesEnrollmentAndModel(t *testing.T) {
 	})
 }
 
-// A disabled inference ledger raises one blocking system_health item that
-// names the cause and nothing the file held; a repeated report with the same
-// cause writes nothing, in one process or across a restart; a restart that
-// fails for another cause replaces the item; a start that loads the ledger
-// resolves it; an exhausted budget, which is the ledger working, opens
-// none; and a start that cannot write the item stops.
 func TestInferenceLedgerDisabledRaisesOneBlockingItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	now := func() time.Time { return time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC) }
-	// A key-shaped epoch sits where validation looks and the record id
-	// where a decoder would name it, so a cause that quoted either would
-	// show in the item.
 	const keyShapedEpoch, record = "sk-ant-" + "api03-ledger-epoch", "call-7f3a"
 	undecodable := filepath.Join(t.TempDir(), "ledger.json")
 	body := `{"version":"freeside.inference-budget/v4","epoch":"` + keyShapedEpoch + `","usage":{},"calls":[{"id":"` + record + `"}]}`
@@ -915,8 +837,6 @@ func TestInferenceLedgerDisabledRaisesOneBlockingItem(t *testing.T) {
 			t.Fatalf("role items with every role admitted = %+v", roleItems)
 		}
 
-		// Every later call returns its fail-safe and writes nothing new; nor
-		// does a restart that fails for the same cause.
 		at := storeRevision(t, st)
 		if result := call(disabled); !result.Fallback || result.Reason != inference.FallbackLedgerUnavailable {
 			t.Fatalf("call over a disabled ledger = %+v", result)
@@ -932,8 +852,6 @@ func TestInferenceLedgerDisabledRaisesOneBlockingItem(t *testing.T) {
 			t.Fatal("a restart with the same cause wrote to the store")
 		}
 
-		// A restart that fails for another cause replaces the item: here the
-		// file is gone while its anchor remains.
 		missing := filepath.Join(t.TempDir(), "ledger.json")
 		if err := os.WriteFile(missing+".anchor", []byte("sha256:"+strings.Repeat("5", 64)), 0o600); err != nil {
 			t.Fatal(err)
@@ -947,7 +865,6 @@ func TestInferenceLedgerDisabledRaisesOneBlockingItem(t *testing.T) {
 			t.Fatalf("items after a restart with another cause = %+v", items)
 		}
 
-		// A start that loads the ledger resolves the item.
 		health = daemoncompose.NewJudgmentRoleHealth(st, now, nil)
 		loaded := newClient(filepath.Join(t.TempDir(), "ledger.json"), 1, health)
 		if err := daemoncompose.CheckJudgmentRolesAtStartup(ctx, loaded, health, nil); err != nil {
@@ -957,7 +874,6 @@ func TestInferenceLedgerDisabledRaisesOneBlockingItem(t *testing.T) {
 			t.Fatalf("items after a start loaded the ledger = %+v", items)
 		}
 
-		// An exhausted budget is the ledger working: no item, no write.
 		at = storeRevision(t, st)
 		if first := call(loaded); first.Reason == inference.FallbackLedgerUnavailable ||
 			first.Reason == inference.FallbackBudgetExhausted {
@@ -971,7 +887,6 @@ func TestInferenceLedgerDisabledRaisesOneBlockingItem(t *testing.T) {
 		}
 	}
 
-	// A start that cannot write the ledger's item stops, naming the ledger.
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}

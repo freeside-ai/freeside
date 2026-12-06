@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// openUnattendedNoConformance seeds everything an unattended admission needs
-// except the backend-conformance record, so each test controls the
-// conformance state it gates against.
 func openUnattendedNoConformance(t *testing.T) (*store.Store, admissionFixture) {
 	t.Helper()
 	ctx := context.Background()
@@ -59,11 +56,8 @@ func conformanceAt(t *testing.T, outcome domain.ConformanceOutcome,
 	return record
 }
 
-// configurationB is a second ward configuration: another writer image's
-// digest beside conformanceAt's.
 const configurationB domain.Digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 
-// conformanceFor is conformanceAt for configuration digest.
 func conformanceFor(t *testing.T, outcome domain.ConformanceOutcome,
 	caps domain.CapabilitySnapshot, digest domain.Digest, at time.Time,
 ) domain.BackendConformance {
@@ -76,18 +70,11 @@ func conformanceFor(t *testing.T, outcome domain.ConformanceOutcome,
 	return record
 }
 
-// underConfiguration is admission rebound to configuration digest, as an
-// attempt on another writer image is admitted.
 func underConfiguration(admission domain.ExecutionAdmission, digest domain.Digest) domain.ExecutionAdmission {
 	admission.BackendConfigurationDigest = digest
 	return admission
 }
 
-// TestUnattendedAdmissionRequiresBackendConformance is #320's write-boundary
-// gate end to end: no record fails closed, a failed record fails closed, a
-// passed record admits, a failed append supersedes the pass and refuses even
-// a byte-identical replay, and the lapse never makes the recorded admission
-// unreadable.
 func TestUnattendedAdmissionRequiresBackendConformance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -113,18 +100,12 @@ func TestUnattendedAdmissionRequiresBackendConformance(t *testing.T) {
 		t.Fatalf("admission under a passed record: %v", err)
 	}
 
-	// A later failed pass supersedes the passed record under the same
-	// latest-wins discipline as ward's in-memory generation guard, and a
-	// byte-identical replay of the already-stored admission refuses rather
-	// than converging (the RequireUnattendedAdmissible ordering rationale).
 	superseding := conformanceAt(t, domain.ConformanceFailed, nil, admissionEpoch.Add(2*time.Minute))
 	recordConformance(t, s, superseding)
 	if err := recordAdmission(t, s, f.admission); !errors.Is(err, store.ErrBackendNotConformant) {
 		t.Fatalf("replayed admission after a failed pass = %v, want %v", err, store.ErrBackendNotConformant)
 	}
 
-	// The lapse stops new admission, never reading history: the stored
-	// admission still reconstructs (the frozen-admission decision, #301).
 	var got domain.ExecutionAdmission
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -138,10 +119,6 @@ func TestUnattendedAdmissionRequiresBackendConformance(t *testing.T) {
 	}
 }
 
-// TestUnattendedAdmissionRefusedDuringPendingRecheck pins the begin-marker
-// half: a recheck's superseding marker stops the previous passed row
-// admitting for as long as the recheck is pending, closing the gap between a
-// spawn-time snapshot freeze and the admission write.
 func TestUnattendedAdmissionRefusedDuringPendingRecheck(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -152,9 +129,6 @@ func TestUnattendedAdmissionRefusedDuringPendingRecheck(t *testing.T) {
 	}
 }
 
-// TestUnattendedAdmissionExceedingConformanceRefused pins the over-claim
-// half: a snapshot wider than the backend's proven declaration is refused at
-// the write boundary even though it clears the configured floor.
 func TestUnattendedAdmissionExceedingConformanceRefused(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -168,9 +142,6 @@ func TestUnattendedAdmissionExceedingConformanceRefused(t *testing.T) {
 	}
 }
 
-// TestUnattendedAdmissionRequiresTheCurrentBackendConfiguration closes the
-// cross-daemon race: a still-running daemon configured for A may not combine
-// its in-memory capability declaration with the newest durable proof for B.
 func TestUnattendedAdmissionIgnoresAnotherConfigurationsProof(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -179,8 +150,6 @@ func TestUnattendedAdmissionIgnoresAnotherConfigurationsProof(t *testing.T) {
 	if err := recordAdmission(t, s, f.admission); err != nil {
 		t.Fatalf("record admission under configuration A: %v", err)
 	}
-	// A newer row for configuration B, passed or failed, is not A's
-	// declaration: the admission under A replays against A's own newest row.
 	for _, outcome := range []domain.ConformanceOutcome{domain.ConformancePassed, domain.ConformanceFailed} {
 		var caps domain.CapabilitySnapshot
 		if outcome == domain.ConformancePassed {
@@ -199,9 +168,6 @@ func TestUnattendedAdmissionIgnoresAnotherConfigurationsProof(t *testing.T) {
 	}
 }
 
-// TestUnattendedAdmissionAdmitsEitherProvenConfiguration is #3211's core
-// store rule: with passed rows for configurations A and B, an admission
-// under either admits, whichever row is newer.
 func TestUnattendedAdmissionAdmitsEitherProvenConfiguration(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -224,9 +190,6 @@ func TestUnattendedAdmissionAdmitsEitherProvenConfiguration(t *testing.T) {
 	}
 }
 
-// TestConfigurationRefusalLeavesOthersAdmitting keeps every refusal scoped to
-// its own configuration: no row, a failed row, or a superseding marker for A
-// refuses A, and B's passed row keeps B admitting throughout.
 func TestConfigurationRefusalLeavesOthersAdmitting(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -254,10 +217,6 @@ func TestConfigurationRefusalLeavesOthersAdmitting(t *testing.T) {
 	check("a superseding marker")
 }
 
-// authenticateConformance re-gates an already-recorded admission through the
-// tolerant authenticate path (AuthenticateBackendConformant); requireConformance
-// runs the strict mint path (RequireBackendConformant). The two share a core
-// and differ only in how a same-configuration supersession marker is treated.
 func authenticateConformance(t *testing.T, s *store.Store, admission domain.ExecutionAdmission) error {
 	t.Helper()
 	return s.Read(context.Background(), func(tx *store.ReadTx) error {
@@ -272,12 +231,6 @@ func requireConformance(t *testing.T, s *store.Store, admission domain.Execution
 	})
 }
 
-// TestAuthenticateToleratesSameConfigurationRecheck is issue #761's core: an
-// already-admitted invocation re-authenticates across its own daemon's startup
-// re-proof of the same configuration (a supersession marker for the admission's
-// digest) by re-binding to the passed proof the marker superseded. The mint
-// gate stays strict against the identical state, so unadmitted work still holds
-// out the window.
 func TestAuthenticateToleratesSameConfigurationRecheck(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -292,10 +245,6 @@ func TestAuthenticateToleratesSameConfigurationRecheck(t *testing.T) {
 	}
 }
 
-// TestAuthenticateSupersessionPreservesCeiling proves the recovered proof, not
-// the capability-nil marker, supplies the ceiling: an admission wider than the
-// superseded proof is refused as an over-claim, never silently authenticated by
-// a dropped ceiling.
 func TestAuthenticateSupersessionPreservesCeiling(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -309,10 +258,6 @@ func TestAuthenticateSupersessionPreservesCeiling(t *testing.T) {
 	}
 }
 
-// TestAuthenticateIgnoresAnotherConfigurationsMarker: a recheck of another
-// configuration is not a change to this one, so passed(A), superseded(B)
-// leaves an admission under A authenticated (and A still mints). Whether
-// this process could still run A is the admission authority's check.
 func TestAuthenticateIgnoresAnotherConfigurationsMarker(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -328,9 +273,6 @@ func TestAuthenticateIgnoresAnotherConfigurationsMarker(t *testing.T) {
 	}
 }
 
-// TestAuthenticateRefusesFailedSameConfiguration keeps a failed proof fatal:
-// tolerance is scoped to the supersession marker a recheck-in-progress writes,
-// never a completed failure, which is a real non-conformance.
 func TestAuthenticateRefusesFailedSameConfiguration(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -343,8 +285,6 @@ func TestAuthenticateRefusesFailedSameConfiguration(t *testing.T) {
 	}
 }
 
-// TestAuthenticateRefusesSupersessionWithoutPriorPass keeps tolerance closed
-// when the marker superseded no passed proof this admission may re-bind to.
 func TestAuthenticateRefusesSupersessionWithoutPriorPass(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -356,12 +296,6 @@ func TestAuthenticateRefusesSupersessionWithoutPriorPass(t *testing.T) {
 	}
 }
 
-// TestAuthenticateRefusesInterveningFailedProof keeps a failed re-proof fatal
-// even when an older pass survives in the log: passed, superseded, failed,
-// superseded. Re-binding to the older pass over the intervening failure would
-// authenticate an already-admitted invocation against a declaration that
-// failure invalidated (a fail-open the mint gate refuses), so tolerance must
-// re-bind to the declaration the marker superseded, which failed.
 func TestAuthenticateRefusesInterveningFailedProof(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -376,11 +310,6 @@ func TestAuthenticateRefusesInterveningFailedProof(t *testing.T) {
 	}
 }
 
-// TestAuthenticateToleratesRecheckAcrossAnotherConfigurationsPass:
-// passed(A), passed(B), superseded(A). The A marker superseded A's own
-// newest row, the A pass, and B's row in between is not in A's history, so
-// the admission under A stays authenticated through the recheck while the
-// mint gate holds out new work on A.
 func TestAuthenticateToleratesRecheckAcrossAnotherConfigurationsPass(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -397,12 +326,6 @@ func TestAuthenticateToleratesRecheckAcrossAnotherConfigurationsPass(t *testing.
 	}
 }
 
-// TestAuthenticateRefusesRestartStackedSupersession refuses when a restart
-// mid-recheck stacks two markers: passed, superseded, superseded. The row the
-// newest marker superseded is itself a marker, so the passing declaration was
-// already cleared and no completed pass is current. Tolerance re-binds only to
-// an immediately-preceding pass; here it refuses and the engine holds the run
-// until the re-proof completes, which is conservative but never a fail-open.
 func TestAuthenticateRefusesRestartStackedSupersession(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -416,13 +339,6 @@ func TestAuthenticateRefusesRestartStackedSupersession(t *testing.T) {
 	}
 }
 
-// TestAuthenticateRefusesStackedMarkersAcrossAnotherConfiguration keeps a
-// stacked marker fatal when another configuration's rows sit between the two:
-// passed(A), superseded(A), passed(B), superseded(B), superseded(A). The row
-// the newest A marker superseded is A's earlier marker, so A's pass was
-// already cleared and no completed pass authorizes A. B's rows neither
-// rescue nor hide that. A lone B marker after an A pass, by contrast, leaves
-// A authenticated (TestAuthenticateIgnoresAnotherConfigurationsMarker).
 func TestAuthenticateRefusesStackedMarkersAcrossAnotherConfiguration(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
@@ -440,9 +356,6 @@ func TestAuthenticateRefusesStackedMarkersAcrossAnotherConfiguration(t *testing.
 	}
 }
 
-// TestAttendedAdmissionNeedsNoConformance is the owner-ratified scope
-// reading: §5.7 admits a weaker, unproven runner class for attended_dev, so
-// the conformance gate applies to unattended admission only.
 func TestAttendedAdmissionNeedsNoConformance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -461,10 +374,6 @@ func TestAttendedAdmissionNeedsNoConformance(t *testing.T) {
 	}
 }
 
-// TestRecordBackendConformanceRefusals is the accept-side boundary: a record
-// the domain would not validate, an over-claim constructed directly rather
-// than through the cooperative constructor, and a caller-supplied generation
-// are all refused before the row exists.
 func TestRecordBackendConformanceRefusals(t *testing.T) {
 	t.Parallel()
 	s, _ := openUnattendedNoConformance(t)
@@ -520,8 +429,6 @@ func TestRecordBackendConformanceRefusals(t *testing.T) {
 	}
 }
 
-// TestLatestBackendConformanceAbsence pins the Lookup shape: absence is a
-// boolean, per backend, never an error.
 func TestLatestBackendConformanceAbsence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -540,10 +447,6 @@ func TestLatestBackendConformanceAbsence(t *testing.T) {
 	}
 }
 
-// TestRequireHostVerificationConformant gates the executor's declaration
-// against its own class's record with the ward mint gate's refusals: no
-// record, a failed record, another configuration, and a claim beyond the
-// recorded pass each refuse, and a ward pass never stands in for it.
 func TestRequireHostVerificationConformant(t *testing.T) {
 	t.Parallel()
 	const (
@@ -572,7 +475,6 @@ func TestRequireHostVerificationConformant(t *testing.T) {
 	if err := require(s, bound, declared); !errors.Is(err, store.ErrBackendNotConformant) {
 		t.Fatalf("no record = %v, want ErrBackendNotConformant", err)
 	}
-	// A ward pass is another class's record and admits nothing here.
 	wardCeiling, _ := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
 	recordConformance(t, s, conformanceAt(t, domain.ConformancePassed, wardCeiling, admissionEpoch))
 	if err := require(s, bound, declared); !errors.Is(err, store.ErrBackendNotConformant) {
@@ -599,18 +501,12 @@ func TestRequireHostVerificationConformant(t *testing.T) {
 		t.Fatalf("ward capability claim = %v, want ErrAdmissionExceedsConformance", err)
 	}
 
-	// A recheck that begins supersedes the pass; the mint gate holds out the
-	// window rather than recovering the superseded proof.
 	recordConformance(t, s, hostRecord(domain.ConformanceSuperseded, nil, admissionEpoch.Add(2*time.Minute)))
 	if err := require(s, bound, declared); !errors.Is(err, store.ErrBackendNotConformant) {
 		t.Fatalf("pending recheck = %v, want ErrBackendNotConformant", err)
 	}
 }
 
-// TestRequireCollectingConfigurationConformant is #3855's store gate: a run's
-// end may be read under the configuration its host runs now only on that
-// configuration's own current pass, for the admission's class and host,
-// covering the admission's capabilities.
 func TestRequireCollectingConfigurationConformant(t *testing.T) {
 	t.Parallel()
 	full := conformantCapabilities(t)

@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
 )
 
-// runGit runs one git command against dir with a neutral environment,
-// failing the test on error and returning trimmed stdout.
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...) //nolint:gosec // G204: test fixture running git over test-owned repos with test-chosen arguments
@@ -35,8 +33,6 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// runGitStdin runs git with stdin, failing the test on error and
-// returning trimmed stdout. Used to hash-object raw objects.
 func runGitStdin(t *testing.T, dir string, stdin []byte, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...) //nolint:gosec // G204: test fixture running git over test-owned repos with test-chosen arguments
@@ -59,16 +55,11 @@ func runGitStdin(t *testing.T, dir string, stdin []byte, args ...string) string 
 
 var baseRepoTemplates repotemplate.Cache[string]
 
-// initRepo creates a repository whose base commit holds files, and
-// returns its path and base commit SHA.
 func initRepo(t *testing.T, files map[string]string) (dir, baseSHA string) {
 	t.Helper()
 	return baseRepoTemplates.Copy(t, repotemplate.FilesKey(files), func() (string, string) {
 		dir := t.TempDir()
 		runGit(t, dir, "init", "-q", "-b", "main", "--object-format=sha1")
-		// The cache snapshots the completed repository. Prevent Git from
-		// starting background maintenance that can add and remove lock files
-		// while that snapshot walks .git.
 		runGit(t, dir, "config", "maintenance.auto", "false")
 		writeFiles(t, dir, files)
 		runGit(t, dir, "add", "-A")
@@ -77,10 +68,6 @@ func initRepo(t *testing.T, files map[string]string) (dir, baseSHA string) {
 	})
 }
 
-// commitCandidate writes changes on top of the checkout's HEAD as a
-// candidate commit (deleting paths mapped to the empty string), resets
-// the checkout back to base so HEAD stays at the enforced base like an
-// importer-produced checkout, and returns the candidate SHA.
 func commitCandidate(t *testing.T, dir, baseSHA string, changes map[string]string) string {
 	t.Helper()
 	for path, content := range changes {
@@ -92,9 +79,6 @@ func commitCandidate(t *testing.T, dir, baseSHA string, changes map[string]strin
 	runGit(t, dir, "add", "-A")
 	runGit(t, dir, "commit", "-q", "-m", "candidate")
 	head := runGit(t, dir, "rev-parse", "HEAD")
-	// Anchor the candidate against gc, then move the checkout back to
-	// the enforced base: the importer leaves HEAD at base and hands the
-	// candidate over as a commit object.
 	runGit(t, dir, "update-ref", "refs/freeside/candidate", head)
 	runGit(t, dir, "reset", "-q", "--hard", baseSHA)
 	return head
@@ -116,7 +100,6 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-// newTestRunner builds a hardened runner over an existing repository.
 func newTestRunner(t *testing.T, dir string) *gitRunner {
 	t.Helper()
 	g, err := newGitRunner(context.Background(), "", dir, t.TempDir())

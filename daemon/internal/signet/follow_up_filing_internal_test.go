@@ -7,10 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestFollowUpFilingFactsShowTheProjectRepository pins which repository the
-// card names. The gate compares by id alone, so the stored name is unchecked:
-// the facts serve the project's current name, and a stored id that is not the
-// project's fails the read.
 func TestFollowUpFilingFactsShowTheProjectRepository(t *testing.T) {
 	t.Parallel()
 	stored := followUpFilingFactsFixture().FollowUpFiling

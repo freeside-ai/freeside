@@ -16,9 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// simulatorLiveScript is what the launch runs: it builds an app, boots a
-// device with the run's prefix, and takes a screenshot of the app in it.
-// Its arguments are a device type and a runtime.
 const simulatorLiveScript = `set -eu
 echo building
 app="$TMPDIR/Live.app"
@@ -64,11 +61,6 @@ test -s "$TMPDIR/screen.png"
 echo captured
 `
 
-// TestLiveSimulatorRun runs a whole Simulator launch on a real device: the
-// launch leaves its device booted with an app open, and its end deletes that
-// device, records it, and leaves every other one as it was. It is for the
-// owner to run on an extra host (daemon/README.md). What it removes itself,
-// when the launch didn't, is the one device it named.
 func TestLiveSimulatorRun(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("FREESIDE_CORDON_SIMULATOR_LIVE_TEST") != "1" {
@@ -88,8 +80,6 @@ func TestLiveSimulatorRun(t *testing.T) {
 	}
 	t.Cleanup(func() { removeLiveDevice(t, sim, simulatorPrefix(id)+"live", before) })
 
-	// Which arguments a launchd_sim has was never measured, so each new one
-	// is logged with what the process rule reads from it.
 	seen := make(map[int]string)
 	stop, watched := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -149,8 +139,6 @@ func TestLiveSimulatorRun(t *testing.T) {
 	}
 }
 
-// liveDeviceType is an iPhone type the newest usable iOS runtime supports,
-// and that runtime.
 func liveDeviceType(t *testing.T, cfg Config) (device, runtime string) {
 	t.Helper()
 	cmd := exec.Command(xcrunPath, "simctl", "list", "-j", "runtimes", "available")
@@ -181,9 +169,6 @@ func liveDeviceType(t *testing.T, cfg Config) (device, runtime string) {
 	return "", ""
 }
 
-// removeLiveDevice deletes the device the test named, when its launch's end
-// didn't: the one with that exact name that wasn't there before, by its
-// identifier.
 func removeLiveDevice(t *testing.T, sim simulatorHost, name string, before []simDevice) {
 	t.Helper()
 	ctx := context.Background()

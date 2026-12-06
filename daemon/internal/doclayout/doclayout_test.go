@@ -14,10 +14,6 @@ import (
 	"testing"
 )
 
-// requiredLayouts names the packages, relative to daemon/internal, that must
-// carry a layout section. Any other package is checked only when it opts in
-// by writing one, so this list is what stops a section from being deleted
-// rather than corrected.
 var requiredLayouts = []string{
 	"domain",
 	"engine",
@@ -30,13 +26,7 @@ var requiredLayouts = []string{
 	"ward",
 }
 
-// TestLayoutSectionsMatchFiles checks every daemon doc.go layout section
-// against the files in its directory. It reads the directory rather than a
-// build context so build-tagged files (_darwin.go, _linux.go) count on every
-// platform.
 func TestLayoutSectionsMatchFiles(t *testing.T) {
-	// go test runs a package with its directory as the working directory;
-	// under -trimpath, runtime.Caller returns import paths, not file paths.
 	packageDir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -50,8 +40,6 @@ func TestLayoutSectionsMatchFiles(t *testing.T) {
 			return walkErr
 		}
 		if entry.IsDir() {
-			// The go tool ignores these directories, so their files are not
-			// part of any package.
 			name := entry.Name()
 			if path != daemonRoot && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
 				return filepath.SkipDir
@@ -118,8 +106,6 @@ func packageDocText(path string) (string, error) {
 	return file.Doc.Text(), nil
 }
 
-// packageFiles returns the directory's non-test .go files other than doc.go,
-// sorted.
 func packageFiles(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -136,11 +122,6 @@ func packageFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
-// layoutFiles finds the layout section in a package comment: a paragraph
-// whose text starts with "Layout", followed directly by a list. It returns
-// the .go file names that lead the list's items. found is false when the
-// comment has no such section. An item that names no file, or a second
-// layout section, is an error, so a malformed entry cannot hide a file.
 func layoutFiles(docText string) (files []string, found bool, err error) {
 	var p comment.Parser
 	blocks := p.Parse(docText).Content
@@ -168,8 +149,6 @@ func layoutFiles(docText string) (files []string, found bool, err error) {
 	return files, found, nil
 }
 
-// itemFiles returns the leading run of comma-separated .go file names in a
-// list item, such as "a.go, b.go, c.go the shared concept".
 func itemFiles(item *comment.ListItem) ([]string, error) {
 	var text string
 	if len(item.Content) > 0 {
@@ -216,8 +195,6 @@ func firstLine(s string) string {
 	return line
 }
 
-// compareLayout returns the actual files the layout does not list and the
-// listed files that do not exist, each sorted.
 func compareLayout(listed, actual []string) (missing, stale []string) {
 	for _, file := range actual {
 		if !slices.Contains(listed, file) {

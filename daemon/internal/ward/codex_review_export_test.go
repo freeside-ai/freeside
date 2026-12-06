@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// CodexReviewLifecycleTestFixture exposes only the fixture plumbing needed by
-// external-package tests that bind the Codex review lifecycle to the real wardstore
-// adapter without creating an import cycle in package ward.
 type CodexReviewLifecycleTestFixture struct {
 	Lifecycle *CodexReviewLifecycle
 	Config    CodexReviewConfig

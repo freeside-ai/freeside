@@ -16,16 +16,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// launchedActions are the desktop actions of a probe that runs in a real
-// launch of the test binary: its window is a file in the run's directory,
-// which launchedWindow reads, so no test captures or types on the host.
 type launchedActions struct{ window string }
 
 func newLaunchedActions() launchedActions {
 	return launchedActions{window: filepath.Join(filepath.Dir(os.Getenv("TMPDIR")), "window.log")}
 }
 
-// blackWindow is the id of a window a capture reads as black.
 const blackWindow = 8
 
 func (launchedActions) capture(window uint32) (image.Image, error) {
@@ -52,7 +48,6 @@ func (a launchedActions) log(lines ...string) error {
 func (a launchedActions) click(int, int) error       { return a.log(standInClick) }
 func (a launchedActions) typeText(text string) error { return a.log(typed(text)...) }
 
-// launchedWindow is the stand-in launchedActions act on.
 type launchedWindow struct{ id uint32 }
 
 func (w launchedWindow) start(_, log string) (*desktopWindow, error) {
@@ -66,10 +61,6 @@ func (w launchedWindow) start(_, log string) (*desktopWindow, error) {
 	}}, nil
 }
 
-// TestDesktopFullProvesTheEffectsInARealLaunch runs the desktop class's
-// whole suite through a real cordoned launch, where every cordoned denial
-// must hold beside the two effects. A capture of the wrong color, or the
-// approvals or the console missing, fails it and declares nothing.
 func TestDesktopFullProvesTheEffectsInARealLaunch(t *testing.T) {
 	t.Parallel()
 	approved := HostFacts{ScreenRecording: true, Accessibility: true, Console: true}
@@ -113,7 +104,6 @@ func TestDesktopFullProvesTheEffectsInARealLaunch(t *testing.T) {
 			if tc.check != "" {
 				return
 			}
-			// The pre-job probe re-proves the denials and types nothing.
 			window := &fakeWindow{}
 			s.windows = window
 			if err := s.ProbeBeforeJob(t.Context()); err != nil || window.starts != 0 {
@@ -123,9 +113,6 @@ func TestDesktopFullProvesTheEffectsInARealLaunch(t *testing.T) {
 	}
 }
 
-// TestCombinedFullAddsTheEffectsToTheSimulatorsTargets: the combined class's
-// pass looks up the Simulator's service, creates the device, and makes the
-// two desktop effects, in one launch.
 func TestCombinedFullAddsTheEffectsToTheSimulatorsTargets(t *testing.T) {
 	t.Parallel()
 	if lookUpService(simulatorService) != 0 {
@@ -137,8 +124,6 @@ func TestCombinedFullAddsTheEffectsToTheSimulatorsTargets(t *testing.T) {
 	l := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
 		ran = reportPassing(spec)
 		window.log(standInClick)
-		// As the real probe does: the suite writes the file from its own
-		// goroutine, which would otherwise race the launch's removal.
 		for {
 			if _, err := os.Lstat(ran.Desktop.Clicked); err == nil {
 				break

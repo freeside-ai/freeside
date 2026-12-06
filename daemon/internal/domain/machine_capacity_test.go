@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-// TestMachineCapacityHoldFactMatchesItsReason: the fact rides exactly beside
-// a machine_capacity hold, and it must describe a launch that is actually
-// waiting: one that could never fit is a refusal, not a hold.
 func TestMachineCapacityHoldFactMatchesItsReason(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
@@ -42,9 +39,6 @@ func TestMachineCapacityHoldFactMatchesItsReason(t *testing.T) {
 	}
 }
 
-// TestLaunchReservationValidate: a reservation names its launch, a known
-// kind, a run exactly when its kind belongs to one, a positive declared size,
-// and a non-negative overhead.
 func TestLaunchReservationValidate(t *testing.T) {
 	t.Parallel()
 	valid := LaunchReservation{
@@ -76,9 +70,6 @@ func TestLaunchReservationValidate(t *testing.T) {
 	}
 }
 
-// TestLaunchReservationKindsSplitByRun: every kind either belongs to a run or
-// to the daemon, and a valid reservation of each kind names a run exactly
-// when its kind belongs to one.
 func TestLaunchReservationKindsSplitByRun(t *testing.T) {
 	t.Parallel()
 	forRun := map[LaunchReservationKind]bool{

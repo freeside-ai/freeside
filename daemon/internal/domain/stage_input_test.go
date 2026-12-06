@@ -122,7 +122,6 @@ func TestStageInputSnapshotValidate(t *testing.T) {
 		{"missing binding", func(s *domain.StageInputSnapshot) {
 			s.VendorInstructions.Delivery = ""
 		}, domain.ErrUnsupportedVendorInstructionBinding},
-		// The removed v2 encoding: Claude with an implicit delivery.
 		{"missing Claude binding", func(s *domain.StageInputSnapshot) {
 			s.VendorInstructions.Vendor = domain.AgentVendorClaude
 			s.VendorInstructions.Delivery = ""
@@ -200,8 +199,6 @@ func TestVendorInstructionBindingConformance(t *testing.T) {
 	}
 }
 
-// stageInputAttachments is a valid list: an image at the top level and a file
-// in a nested folder, in presentation order.
 func stageInputAttachments() []domain.StageInputAttachment {
 	return []domain.StageInputAttachment{
 		{
@@ -256,8 +253,6 @@ func TestStageInputSnapshotAttachmentsOmittedWhenEmpty(t *testing.T) {
 		t.Fatal("snapshot followed the caller-owned attachment slice")
 	}
 
-	// A stored record may spell absence as an empty array or null; either
-	// decodes to the same snapshot under the same ID.
 	for _, spelling := range []string{"[]", "null"} {
 		stored := strings.TrimSuffix(string(baseBody), "}") + `,"attachments":` + spelling + "}"
 		var decoded domain.StageInputSnapshot
@@ -355,8 +350,6 @@ func TestStageInputSnapshotAttachmentEditFailsClosed(t *testing.T) {
 	}
 }
 
-// A stored admission is decoded and then validated; its snapshot's attachment
-// list is re-checked there, so a name edited in the stored row is refused.
 func TestDecodedAdmissionRevalidatesAttachments(t *testing.T) {
 	in := admissionInput()
 	snapshotInput := stageInputSnapshotInput()

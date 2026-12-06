@@ -43,7 +43,6 @@ func exportRequest(id string) ExportRequest {
 	return ExportRequest{RunID: id, Transcript: transcriptSource(), Sources: []export.EvidenceSource{summarySource()}}
 }
 
-// writeIn writes body at rel under dir, creating its parents.
 func writeIn(t *testing.T, dir, rel, body string) {
 	t.Helper()
 	p := filepath.Join(dir, rel)
@@ -56,8 +55,6 @@ func writeIn(t *testing.T, dir, rel, body string) {
 	}
 }
 
-// agentWriting is a fake agent that runs change in its worktree, prints a
-// transcript line and a stderr line, and exits with code.
 func agentWriting(code int, change func(worktree string)) agentScript {
 	return func(spec processSpec, p *fakeProcess) {
 		change(spec.dir)
@@ -67,7 +64,6 @@ func agentWriting(code int, change func(worktree string)) agentScript {
 	}
 }
 
-// launched runs one fake launch and returns its backend.
 func launched(t *testing.T, cfg Config, id string, script agentScript) *Backend {
 	t.Helper()
 	b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost(), script: script})
@@ -116,7 +112,6 @@ func TestExportWritesTheHandoffOfACleanLaunch(t *testing.T) {
 				t.Errorf("export lacks %s: %v", name, err)
 			}
 		}
-		// The transcript evidence is the agent's stdout and nothing else.
 		transcript, err := os.ReadFile(filepath.Join(l.worktree, transcriptSource().Path))
 		if err != nil || string(transcript) != "{\"type\":\"result\"}\n" {
 			t.Fatalf("transcript evidence = %q, %v", transcript, err)
@@ -124,15 +119,12 @@ func TestExportWritesTheHandoffOfACleanLaunch(t *testing.T) {
 	})
 }
 
-// TestExportRefusesALaunchWithoutACleanProvenEnd covers one row per end
-// state Export refuses; each writes nothing.
 func TestExportRefusesALaunchWithoutACleanProvenEnd(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name   string
-		launch func(t *testing.T, cfg Config) *Backend
-		want   error
-		// canceled is whether the refusal also says the run ended canceled.
+		name     string
+		launch   func(t *testing.T, cfg Config) *Backend
+		want     error
 		canceled bool
 	}{
 		{"blocked", func(t *testing.T, cfg Config) *Backend {
@@ -153,8 +145,6 @@ func TestExportRefusesALaunchWithoutACleanProvenEnd(t *testing.T) {
 			}
 			return b
 		}, ErrNotExportable, true},
-		// A stop that raced the agent's clean exit: Launch returned exited 0,
-		// and the marker landed before Export.
 		{"canceled after a clean exit", func(t *testing.T, cfg Config) *Backend {
 			b := launched(t, cfg, "run", agentWriting(0, func(string) {}))
 			if err := b.RequestCancellation(t.Context(), "run"); err != nil {
@@ -172,7 +162,6 @@ func TestExportRefusesALaunchWithoutACleanProvenEnd(t *testing.T) {
 		{"nonzero exit", func(t *testing.T, cfg Config) *Backend {
 			return launched(t, cfg, "run", agentWriting(1, func(string) {}))
 		}, ErrNotExportable, false},
-		// A clean end whose request a forced update left in the old version.
 		{"foreign request", func(t *testing.T, cfg Config) *Backend {
 			b := launched(t, cfg, "run", agentWriting(0, func(string) {}))
 			l := layoutFor(cfg.RunsRoot, "run")
@@ -207,8 +196,6 @@ func TestExportRefusesALaunchWithoutACleanProvenEnd(t *testing.T) {
 			})
 		})
 	}
-	// A request that fails to read isn't a refusal: Recover's caller
-	// retries it, and the retry exports.
 	t.Run("unreadable request", func(t *testing.T) {
 		t.Parallel()
 		cfg := testConfig(t)
@@ -263,9 +250,6 @@ func TestExportRefusesALaunchWithoutACleanProvenEnd(t *testing.T) {
 	})
 }
 
-// TestExportRefusesAReplacedWorktree has the agent leave run/worktree, or
-// run/ itself, a symlink to a directory outside the run that holds a file
-// the agent could not read. The export must neither read nor write it.
 func TestExportRefusesAReplacedWorktree(t *testing.T) {
 	t.Parallel()
 	for name, replaced := range map[string]func(worktree string) string{
@@ -301,9 +285,6 @@ func TestExportRefusesAReplacedWorktree(t *testing.T) {
 	}
 }
 
-// TestExportRunsNothingFromTheWorktree plants a git hook, a filter driver,
-// and an fsmonitor, each of which would touch a sentinel if anything ran
-// git or a script in the worktree.
 func TestExportRunsNothingFromTheWorktree(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -331,10 +312,6 @@ func TestExportRunsNothingFromTheWorktree(t *testing.T) {
 	})
 }
 
-// TestExportWritesItsOwnEvidenceDescriptor shows an agent can't choose the
-// evidence: its descriptor is replaced, a symlinked evidence directory is
-// replaced without being written through, and a declared source the agent
-// left as a symlink isn't declared.
 func TestExportWritesItsOwnEvidenceDescriptor(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(t *testing.T, wt, outside string){
@@ -449,7 +426,6 @@ func TestAuthenticateReleasedExport(t *testing.T) {
 		if err := b.AuthenticateReleasedExport(t.Context(), "run-auth", res.Dir); err != nil {
 			t.Fatalf("AuthenticateReleasedExport of the released export: %v", err)
 		}
-		// Another launch with no export, and a directory not the run's.
 		if _, err := b.Launch(t.Context(), request("run-other")); err != nil {
 			t.Fatal(err)
 		}
@@ -489,8 +465,6 @@ func TestAuthenticateReleasedExport(t *testing.T) {
 	})
 }
 
-// gitSeeder seeds a worktree by cloning a local base repository at its
-// base commit, as the daemon's transport seeds a real one.
 type gitSeeder struct{ base string }
 
 func (s gitSeeder) FetchBaseWorktree(_ context.Context, _, _, baseSHA, dir string) error {
@@ -527,9 +501,6 @@ func mustGit(t *testing.T, dir string, args ...string) string {
 	return out
 }
 
-// TestACordonedExportImports hands a cordoned export to importer.Import, the
-// entry point the stage driver calls. The importer's own gates are its
-// tests'.
 func TestACordonedExportImports(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -570,8 +541,6 @@ func TestACordonedExportImports(t *testing.T) {
 	})
 }
 
-// filesUnder calls visit with every regular file under dir; a missing dir
-// visits nothing.
 func filesUnder(t *testing.T, dir string, visit func(p string, body []byte)) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {

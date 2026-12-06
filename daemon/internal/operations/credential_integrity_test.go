@@ -21,17 +21,12 @@ import (
 const (
 	integrityIdentity   = domain.AuthIdentityID("claude-main")
 	integrityEnrollment = domain.ClientEnrollmentID("claude-main/claude_code")
-	// integrityAccount is the identity's account binding. No item or report
-	// may carry it; the label keeps its last four characters only.
-	integrityAccount = "operator@example.test"
-	integrityLabel   = "****test"
+	integrityAccount    = "operator@example.test"
+	integrityLabel      = "****test"
 )
 
 var integrityAt = time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 
-// integrityDoctor is a doctor whose other findings are all healthy, over a
-// store holding one Claude enrollment at generation one, so every
-// system_health item a test sees comes from credential integrity.
 type integrityDoctor struct {
 	t         *testing.T
 	st        *store.Store
@@ -143,7 +138,6 @@ func (d *integrityDoctor) mark(ordinal int, finding domain.CredentialIntegrityFi
 	}
 }
 
-// reEnroll appends the enrollment's next generation.
 func (d *integrityDoctor) reEnroll() {
 	d.t.Helper()
 	ctx := context.Background()
@@ -174,7 +168,6 @@ func (d *integrityDoctor) reEnroll() {
 	}
 }
 
-// healthItems returns every system_health item, in any status.
 func (d *integrityDoctor) healthItems() []domain.AttentionItem {
 	d.t.Helper()
 	snapshots, err := d.attention.ListAttentionItems(context.Background())
@@ -204,10 +197,6 @@ func (d *integrityDoctor) revision() int64 {
 	return revision
 }
 
-// TestDoctorReportsRecordedCredentialMarks: with no probe wired the finding
-// reports what earlier passes recorded. A marked current generation makes
-// the report unhealthy and gets one advisory item, never the blocking item
-// converge files for the other findings, and a repeat pass changes nothing.
 func TestDoctorReportsRecordedCredentialMarks(t *testing.T) {
 	d := newIntegrityDoctor(t)
 
@@ -262,7 +251,6 @@ func TestDoctorReportsRecordedCredentialMarks(t *testing.T) {
 		t.Errorf("a repeat pass with nothing to change advanced the revision from %d to %d", before, after)
 	}
 
-	// A second finding on the same generation updates the one item.
 	d.mark(1, domain.CredentialIntegrityTruncation)
 	d.run()
 	updated := d.healthItems()
@@ -272,9 +260,6 @@ func TestDoctorReportsRecordedCredentialMarks(t *testing.T) {
 	}
 }
 
-// TestDoctorResolvesCredentialItemWhenGenerationMovesOn: re-enrollment
-// appends a generation, so the marked one is no longer current. The next
-// pass resolves its item and the finding is healthy again.
 func TestDoctorResolvesCredentialItemWhenGenerationMovesOn(t *testing.T) {
 	d := newIntegrityDoctor(t)
 	d.mark(1, domain.CredentialIntegrityTruncation)
@@ -290,7 +275,6 @@ func TestDoctorResolvesCredentialItemWhenGenerationMovesOn(t *testing.T) {
 		t.Fatalf("items after re-enrollment = %+v, want the one item resolved", items)
 	}
 
-	// A mark on the new generation is a new item, not the old one reopened.
 	d.mark(2, domain.CredentialIntegrityCorruption)
 	d.run()
 	open := 0
@@ -307,9 +291,6 @@ func TestDoctorResolvesCredentialItemWhenGenerationMovesOn(t *testing.T) {
 	}
 }
 
-// TestDoctorNeverRefilesAHandledCredentialItem: once the operator has
-// handled a marked generation's item, later passes leave it alone while the
-// finding stays unhealthy.
 func TestDoctorNeverRefilesAHandledCredentialItem(t *testing.T) {
 	d := newIntegrityDoctor(t)
 	d.mark(1, domain.CredentialIntegrityCorruption)
@@ -332,10 +313,6 @@ func TestDoctorNeverRefilesAHandledCredentialItem(t *testing.T) {
 	}
 }
 
-// TestDoctorRunsTheLiveProbeBeforeReadingMarks: a wired probe runs first, so
-// a mark it records is reported by the same pass, and its not-checked,
-// corruption-unconfirmed, and corruption-not-run outcomes reach the detail as
-// ids and codes.
 func TestDoctorRunsTheLiveProbeBeforeReadingMarks(t *testing.T) {
 	d := newIntegrityDoctor(t)
 	d.doctor.CredentialIntegrityProbe = func(context.Context) ([]operations.CredentialIntegrityOutcome, error) {
@@ -367,8 +344,6 @@ func TestDoctorRunsTheLiveProbeBeforeReadingMarks(t *testing.T) {
 	}
 }
 
-// TestDoctorFailsWhenTheProbeFails: a probe that cannot run is an error, not
-// a clean finding.
 func TestDoctorFailsWhenTheProbeFails(t *testing.T) {
 	d := newIntegrityDoctor(t)
 	cause := errors.New("list identities")

@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// TestPreRenameVocabularyIsRefused pins that a value spelled in the
-// vocabulary from before the specification rename (#986) is refused rather
-// than read as its current counterpart. The decode aliases that mapped it
-// were removed once no database still held it (#3266); without them the old
-// spelling reaches validation as an unknown member.
 func TestPreRenameVocabularyIsRefused(t *testing.T) {
 	t.Parallel()
 	var stage StageName

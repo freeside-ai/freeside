@@ -17,7 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// previousAnswerRun asks and answers specification questions on one run.
 type previousAnswerRun struct {
 	f      specificationFixture
 	driver *execfake.StageDriver
@@ -31,8 +30,6 @@ func newPreviousAnswerRun(t *testing.T, f specificationFixture) previousAnswerRu
 	return previousAnswerRun{f: f, driver: driver, engine: f.newEngine(t, driver), run: "specification-run"}
 }
 
-// ask scripts iteration n to ask decisions, runs it, and returns the
-// question item it created. The clock moves first, so each ask is newer.
 func (r previousAnswerRun) ask(t *testing.T, n int, decisions []domain.Decision) domain.AttentionItem {
 	t.Helper()
 	*r.f.now = r.f.now.Add(time.Minute)
@@ -47,8 +44,6 @@ func (r previousAnswerRun) ask(t *testing.T, n int, decisions []domain.Decision)
 	return item
 }
 
-// answer submits answer_and_retry on iteration n's question with the chosen
-// options and the note, then consumes it.
 func (r previousAnswerRun) answer(t *testing.T, n int, answers []domain.QuestionAnswer, note string) {
 	t.Helper()
 	snapshot, err := r.f.signet.GetAttentionItem(t.Context(),
@@ -102,17 +97,11 @@ func requirePreviousAnswers(t *testing.T, item domain.AttentionItem, want []doma
 	}
 }
 
-// TestSpecificationReaskCarriesEarlierAnswers pins #3443's matching on one
-// task: a decision whose options came back reordered keeps its chosen label
-// (AC 6), one matched by its question text keeps its typed note, a chosen
-// label the new decision no longer offers carries nothing, and the newest
-// earlier answer wins.
 func TestSpecificationReaskCarriesEarlierAnswers(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 6)
 	f.submit(t)
 	r := newPreviousAnswerRun(t, f)
-	// A label may hold a newline; the note is still found after it.
 	const both = "Keep both\nversions"
 	first := r.ask(t, 1, []domain.Decision{
 		decision("Which compatibility target applies?", both, "Current only"),
@@ -133,12 +122,10 @@ func TestSpecificationReaskCarriesEarlierAnswers(t *testing.T) {
 		{DecisionIndex: 0, OptionLabel: new(both), ItemID: first.ID},
 		{DecisionIndex: 1, Note: new(note), ItemID: first.ID},
 	})
-	// The previous answers are a default outside the question's digest.
 	digest, err := second.AgentQuestion.ComputeDigest()
 	if err != nil || second.AgentClaims[0].Digest != digest {
 		t.Fatalf("question claim digest = %s, want %s (%v)", second.AgentClaims[0].Digest, digest, err)
 	}
-	// A replayed pass writes no second version of the item.
 	_, before := f.item(t, second.ID)
 	if result, err := r.engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 0 {
 		t.Fatalf("replayed reconcile = %+v, %v", result, err)
@@ -157,16 +144,10 @@ func TestSpecificationReaskCarriesEarlierAnswers(t *testing.T) {
 	})
 	requirePreviousAnswers(t, third, []domain.PreviousAnswer{
 		{DecisionIndex: 0, OptionLabel: new("Current only"), ItemID: second.ID},
-		// The second ask's decision 1 has other options, so this one
-		// matches the first ask's by its labels, ahead of the newer
-		// question-text match.
 		{DecisionIndex: 1, Note: new(note), ItemID: first.ID},
 	})
 }
 
-// TestSpecificationReaskMatchesSharedLabelsByText pins that two decisions
-// offering the same labels, such as two Yes/No questions, each keep their
-// own answer when they come back in another order.
 func TestSpecificationReaskMatchesSharedLabelsByText(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 4)
@@ -186,10 +167,6 @@ func TestSpecificationReaskMatchesSharedLabelsByText(t *testing.T) {
 	})
 }
 
-// TestSpecificationTypedAnswerCarriesOnlyForOneDecision pins how an answer
-// from before #3444's picker carries: it is all typed text, which belongs to
-// a question's only decision and can't be split across several, and which
-// carries only within the bound of the note the card offers it again as.
 func TestSpecificationTypedAnswerCarriesOnlyForOneDecision(t *testing.T) {
 	t.Parallel()
 	const typed = "Target the current and immediately previous API versions."
@@ -236,9 +213,6 @@ func TestSpecificationTypedAnswerCarriesOnlyForOneDecision(t *testing.T) {
 	}
 }
 
-// TestSpecificationResubmissionCarriesEarlierAnswers pins that answers carry
-// from another task on the same project and source, as after submit
-// --replace, and from no task on another project or source.
 func TestSpecificationResubmissionCarriesEarlierAnswers(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 4)
@@ -247,8 +221,6 @@ func TestSpecificationResubmissionCarriesEarlierAnswers(t *testing.T) {
 	decisions := []domain.Decision{decision("Which compatibility target applies?", "Current and previous", "Current only")}
 	first := r.ask(t, 1, decisions)
 	r.answer(t, 1, []domain.QuestionAnswer{choose(0, "Current only")}, "")
-	// The answer queues the first task's next iteration; it asks again, so
-	// nothing else is pending when the other runs start.
 	carried := []domain.PreviousAnswer{{DecisionIndex: 0, OptionLabel: new("Current only"), ItemID: first.ID}}
 	requirePreviousAnswers(t, r.ask(t, 2, decisions), carried)
 
@@ -269,13 +241,10 @@ func TestSpecificationResubmissionCarriesEarlierAnswers(t *testing.T) {
 		source  domain.ArtifactID
 		want    []domain.PreviousAnswer
 	}{
-		// The open re-ask on the first task has no answer yet, so the
-		// answered first ask still decides.
 		{run: "resubmitted-run", project: "project-1", source: f.source.ID, want: carried},
 		{run: "other-project-run", project: "project-2", source: f.source.ID},
 		{run: "other-source-run", project: "project-1", source: other.ID},
 	} {
-		// A resolved policy names its run, so each run gets its own.
 		policy, err := domain.NewResolvedPolicy(tc.run, f.policy.Keys)
 		if err != nil {
 			t.Fatal(err)

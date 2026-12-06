@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// putNotifications sends PUT /devices/{id}/notifications with the given raw
-// body through handler, authenticating with header.
 func putNotifications(t *testing.T, handler http.Handler, header string, id domain.DeviceID, body string) (int, signet.DeviceListEntry, string) {
 	t.Helper()
 	response := bearerRequest(t, handler, http.MethodPut, "/devices/"+string(id)+"/notifications", header, []byte(body))
@@ -26,11 +24,6 @@ func putNotifications(t *testing.T, handler http.Handler, header string, id doma
 	return response.Code, entry, response.Body.String()
 }
 
-// TestHTTPSetDeviceNotifications walks the switch over the wire with the real
-// authorizer: a freshly paired device lists it off, another device turns it
-// on and off again, each change moves the revision once and stamps the
-// instant it happened, and a replay returns the same entry and writes
-// nothing, so the instant a device was turned on never moves.
 func TestHTTPSetDeviceNotifications(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -83,8 +76,6 @@ func TestHTTPSetDeviceNotifications(t *testing.T) {
 	}
 	assertSwitchedAt(t, f, phoneID, false, *f.now)
 
-	// Revoking a device that was on leaves its stored switch, but it lists
-	// off: the daemon notifies no revoked device.
 	if code, _, body := putNotifications(t, handler, auth, phoneID, `{"enabled":true}`); code != http.StatusOK {
 		t.Fatalf("turn on again = %d body=%s, want 200", code, body)
 	}
@@ -96,8 +87,6 @@ func TestHTTPSetDeviceNotifications(t *testing.T) {
 	}
 }
 
-// assertSwitchedAt checks the stored switch, which the route never returns
-// directly: its value and the instant it last changed.
 func assertSwitchedAt(t *testing.T, f fixture, id domain.DeviceID, enabled bool, at time.Time) {
 	t.Helper()
 	ctx := context.Background()
@@ -114,11 +103,6 @@ func assertSwitchedAt(t *testing.T, f fixture, id domain.DeviceID, enabled bool,
 	}
 }
 
-// TestHTTPSetDeviceNotificationsRefuses covers every refusal, each with no
-// effect: an unauthenticated request (401), an unknown or revoked target
-// (404, since a revoked device has no switch), a caller revoked after the
-// middleware vouched for it (403, the in-transaction gate revokeDevice runs),
-// and a body that is not one {"enabled": bool} (400).
 func TestHTTPSetDeviceNotificationsRefuses(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -133,8 +117,6 @@ func TestHTTPSetDeviceNotificationsRefuses(t *testing.T) {
 	if _, err := f.service.Revoke(ctx, f.device.ID, doomedID); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
-	// A middleware still vouching for the revoked device is a revocation
-	// racing authentication.
 	raced := signet.NewHTTPHandler(f.service, func(*http.Request) (domain.DeviceID, bool) { return doomedID, true })
 	auth := "Bearer " + callerToken
 	before := f.revision(t)

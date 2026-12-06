@@ -73,10 +73,6 @@ func TestUsagePoolExhaustedErrorMatchesItsSentinel(t *testing.T) {
 	}
 }
 
-// TestRunHoldUsagePoolPairsWithItsReason holds the pool to its reason in both
-// directions: a pool hold that names none can't say what is full, and a pool
-// beside another reason isn't a fact that reason carries. A stored
-// identity_parallelism hold has no pool and stays valid.
 func TestRunHoldUsagePoolPairsWithItsReason(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)

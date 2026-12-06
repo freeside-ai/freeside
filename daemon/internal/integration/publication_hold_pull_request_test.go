@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// These tests cover issue #531: a run held after its pull request exists keeps
-// that pull request on its hold item and records a binding the active-resource
-// reconciler can observe.
-
 var holdWithPullRequestActions = []domain.Action{
 	domain.ActionInspectTrustFailure, domain.ActionOpenPR,
 }
@@ -30,8 +26,6 @@ func (p *productionPublicationHarness) holdItemID() domain.ItemID {
 
 func (p *productionPublicationHarness) holdItem(t *testing.T) domain.AttentionItem {
 	t.Helper()
-	// The snapshot read runs the store's item gate, so a hold whose binding
-	// the store cannot prove fails here.
 	hold, err := p.attention.GetAttentionItem(p.ctx, p.holdItemID())
 	if err != nil {
 		t.Fatalf("read hold item: %v", err)
@@ -39,8 +33,6 @@ func (p *productionPublicationHarness) holdItem(t *testing.T) domain.AttentionIt
 	return hold.Item
 }
 
-// publishThenStop publishes the run's pull request and stops before readiness,
-// leaving a published run with no ready item.
 func (p *productionPublicationHarness) publishThenStop(t *testing.T) {
 	t.Helper()
 	p.workflow = p.newEngine(t, productionCrashSeams{
@@ -53,9 +45,6 @@ func (p *productionPublicationHarness) publishThenStop(t *testing.T) {
 	}
 }
 
-// assertHoldCarriesPullRequest checks the open hold against the one pull
-// request the forge holds: the reference, the open_pr action, and the held
-// binding the store proves against the publication records.
 func (p *productionPublicationHarness) assertHoldCarriesPullRequest(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	pulls := p.forge.PullRequests()
@@ -103,9 +92,6 @@ func (p *productionPublicationHarness) assertHoldWithoutPullRequest(t *testing.T
 	return hold
 }
 
-// assertHoldSurvivesRestart reconciles the held run again under a fresh
-// engine, past the paced retry, and checks the hold restates itself: the same
-// item version, reference, and binding, and no lane error.
 func (p *productionPublicationHarness) assertHoldSurvivesRestart(
 	t *testing.T, approvedRecipes map[domain.Digest]bool,
 ) {
@@ -139,14 +125,11 @@ func TestHoldOpenBeforePublicationGainsPullRequest(t *testing.T) {
 	if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 1 {
 		t.Fatalf("external-conflict hold = %#v, %v", result, err)
 	}
-	// No pull request exists yet, so the hold names none.
 	if _, prs := p.forge.Counts(); prs != 0 {
 		t.Fatalf("conflicted publication opened %d pull requests", prs)
 	}
 	early := p.assertHoldWithoutPullRequest(t)
 
-	// The conflict is repaired and the run publishes, then is held at the
-	// recipe re-gate before it reaches readiness.
 	p.forge.ClearRefs()
 	p.now = p.now.Add(time.Minute)
 	p.publishThenStop(t)
@@ -174,9 +157,6 @@ func TestHoldKeepsPullRequestWhenCauseChanges(t *testing.T) {
 	}
 	recipe := p.assertHoldCarriesPullRequest(t)
 
-	// The same hold is restated for an external conflict. A first hold for
-	// that cause carries no pull request, but the store refuses a version
-	// that drops a reference, so this one keeps it.
 	p.transport.FailFetch(fmt.Errorf("fetch refused: %w", publish.ErrRemoteMissingBase))
 	p.now = p.now.Add(time.Minute)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
@@ -191,8 +171,6 @@ func TestHoldKeepsPullRequestWhenCauseChanges(t *testing.T) {
 	}
 	p.assertHoldSurvivesRestart(t, map[domain.Digest]bool{p.recipeD: true})
 
-	// And for a third cause, a trust refusal raised before the checkpoint
-	// loads.
 	p.transport.FailFetch(fmt.Errorf("fetch refused: %w", publish.ErrTrustProfileDrift))
 	p.now = p.now.Add(time.Minute)
 	if result, err := p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 0 {
@@ -209,8 +187,6 @@ func TestExternalConflictFirstHoldCarriesNoPullRequest(t *testing.T) {
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)
 	p.publishThenStop(t)
-	// The run has published, but its first hold is for an external conflict:
-	// the recorded pull request is the thing in doubt, so the card names none.
 	p.transport.FailFetch(fmt.Errorf("fetch refused: %w", publish.ErrRemoteMissingBase))
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 	if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 1 {
@@ -231,8 +207,6 @@ func TestExternalConflictFirstHoldCarriesNoPullRequest(t *testing.T) {
 
 func TestPublishedRunHeldBeforeCheckpointCarriesPullRequest(t *testing.T) {
 	t.Parallel()
-	// A retry pass can hold before the verification checkpoint loads. The run
-	// has still published, so the hold carries its pull request.
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)
 	p.publishThenStop(t)
@@ -248,8 +222,6 @@ func TestHoldBeforePublicationCarriesNoPullRequest(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)
-	// A trust refusal, not an external conflict: the cause would carry a pull
-	// request if the run had one.
 	p.transport.FailFetch(fmt.Errorf("fetch refused: %w", publish.ErrTrustProfileDrift))
 	if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 1 {
 		t.Fatalf("pre-publication hold = %#v, %v", result, err)
@@ -272,8 +244,6 @@ func TestReviewRecordHoldRecoversToReadinessWithItsPullRequest(t *testing.T) {
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)
 	p.publishThenStop(t)
-	// The daemon's reviewer configuration drifts away from the one the run's
-	// clean record was produced under, so the published run is held.
 	approved := p.reviewConfigurationDigest
 	p.reviewConfigurationDigest = domain.Digest("sha256:" + strings.Repeat("d", 64))
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
@@ -283,7 +253,6 @@ func TestReviewRecordHoldRecoversToReadinessWithItsPullRequest(t *testing.T) {
 	}
 	held := p.assertHoldCarriesPullRequest(t)
 
-	// Restoring the configuration recovers the run to readiness.
 	p.reviewConfigurationDigest = approved
 	p.now = p.now.Add(time.Minute)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
@@ -337,11 +306,6 @@ func TestReviewRecordHoldRecoversToReadinessWithItsPullRequest(t *testing.T) {
 	}
 }
 
-// holdPublishedSuccessor publishes the sealed successor, holds it at the
-// recipe re-gate before readiness, and checks the successor's own hold item
-// carries the pull request. It leaves an approving engine in place so the
-// caller's convergence loop recovers the successor to readiness, which also
-// runs signet's conclusion check over the superseded hold.
 func holdPublishedSuccessor(t *testing.T, p *productionPublicationHarness) {
 	t.Helper()
 	p.workflow = p.newEngine(t, productionCrashSeams{
@@ -406,10 +370,6 @@ func holdPublishedSuccessor(t *testing.T, p *productionPublicationHarness) {
 
 func TestHoldRefusesADifferentRecordedPullRequest(t *testing.T) {
 	t.Parallel()
-	// The pull request number is read back from a stored outcome row. If that
-	// row later names another pull request, the hold must not follow it: the
-	// item's reference is immutable and its binding is write-once, so the pass
-	// fails loudly and changes nothing.
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)
 	p.publishThenStop(t)
@@ -454,8 +414,6 @@ func TestHoldRefusesADifferentRecordedPullRequest(t *testing.T) {
 	}
 	var after domain.AttentionItem
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
-		// The record tier: the store's item gate now refuses the snapshot
-		// read, because the binding no longer matches the outcome row.
 		var err error
 		after, err = tx.GetAttentionItemRecord(p.ctx, held.ID)
 		return err
@@ -468,9 +426,6 @@ func TestHoldRefusesADifferentRecordedPullRequest(t *testing.T) {
 	}
 }
 
-// A declared run held after publication records its work-unit binding from
-// the hold, so the reconciler can complete the unit while the run stays held,
-// and the readiness that follows restates the same record.
 func TestDeclaredRunHeldAfterPublicationRecordsWorkUnitBinding(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithBoundIssue(t, "", 443)

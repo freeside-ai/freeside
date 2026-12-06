@@ -9,8 +9,6 @@ import (
 
 var roleFormat = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// TestRigShapesAreWellFormed checks the table's own invariants: each shape is
-// distinct and names something, and each role is a plain, unique suffix.
 func TestRigShapesAreWellFormed(t *testing.T) {
 	t.Parallel()
 	shapes := RigShapes()
@@ -44,8 +42,6 @@ func TestRigShapesAreWellFormed(t *testing.T) {
 	}
 }
 
-// TestRigShapesReturnsAFreshTable checks that a caller's edit to one result
-// can't widen the namespace another caller reads.
 func TestRigShapesReturnsAFreshTable(t *testing.T) {
 	t.Parallel()
 	first := RigShapes()
@@ -61,8 +57,6 @@ func TestRigPatternsMatchBuiltNames(t *testing.T) {
 	container := regexp.MustCompile(RigContainerPattern())
 	volume := regexp.MustCompile(RigVolumePattern())
 	network := regexp.MustCompile(RigNetworkPattern())
-	// A class with no alternatives would render ^()$, which admits the empty
-	// name.
 	for _, pattern := range []*regexp.Regexp{container, volume, network} {
 		if pattern.MatchString("") {
 			t.Errorf("pattern %q admits the empty name", pattern)
@@ -86,8 +80,6 @@ func TestRigPatternsMatchBuiltNames(t *testing.T) {
 	}
 }
 
-// TestRigPatternsQuoteLiterals checks that a role's literal characters
-// stay literal: a dot or other metacharacter can't stand for another byte.
 func TestRigPatternsQuoteLiterals(t *testing.T) {
 	t.Parallel()
 	got := rigPattern(func(Shape) ([]string, bool) { return []string{"a.b"}, true })
@@ -108,11 +100,11 @@ func TestLineupProbeNetworkSliceInvertsTheProbeName(t *testing.T) {
 		t.Fatalf("LineupProbeNetworkSlice(probe network) = %q, %v; want %q, true", got, ok, slice)
 	}
 	for _, name := range []string{
-		BareName(LineupProbePrefix, slice),               // the probe's container
-		Name(LineupProbePrefix, "0123456789a", Egress),   // short slice
-		Name(LineupProbePrefix, "0123456789abc", Egress), // long slice
-		Name(LineupProbePrefix, "0123456789AB", Egress),  // uppercase hex
-		Name(LineupProbePrefix, slice, Workspace),        // another role
+		BareName(LineupProbePrefix, slice),
+		Name(LineupProbePrefix, "0123456789a", Egress),
+		Name(LineupProbePrefix, "0123456789abc", Egress),
+		Name(LineupProbePrefix, "0123456789AB", Egress),
+		Name(LineupProbePrefix, slice, Workspace),
 		Name(ReviewPrefix, "review-"+strings.Repeat("a", 24), Egress),
 		Name(PreflightCredentialPrefix, slice, Egress),
 	} {

@@ -62,13 +62,10 @@ func TestPublicationSourceIssueSnapshotSurvivesRestart(t *testing.T) {
 			if reads.Load() != 1 {
 				t.Fatalf("forge reads = %d, want one across restart", reads.Load())
 			}
-			// A persisted observation cannot be reused for a different source,
-			// even under the same candidate key.
 			_, err = workflow.publicationSourceIssueText(t.Context(), task, binding, 8)
 			if !errors.Is(err, errSourceIssueCheckpoint) || !errors.Is(err, domain.ErrParentKeyMismatch) {
 				t.Fatalf("different source error = %v, want checkpoint identity failure", err)
 			}
-			// A newly reviewed base starts a new observation.
 			binding.admission.Base.BaseSHA = "new-base"
 			_, err = workflow.publicationSourceIssueText(t.Context(), task, binding, 7)
 			if (err != nil) == failed || reads.Load() != 2 {

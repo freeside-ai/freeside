@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// landRebase rewrites the published head the way a lander's rebase does,
-// keeping its tree and parent under a new commit, and moves the pull request
-// to it. It returns the landed head and its tree.
 func (p *productionPublicationHarness) landRebase(t *testing.T) (head, tree string) {
 	t.Helper()
 	pull := p.forge.PullRequests()[0]
@@ -26,8 +23,6 @@ func (p *productionPublicationHarness) landRebase(t *testing.T) (head, tree stri
 	return head, tree
 }
 
-// startRebaseReentry lands a rebase of the published head and starts the
-// head_changed cycle it causes.
 func (p *productionPublicationHarness) startRebaseReentry(t *testing.T) (superseded domain.AttentionItem, head, tree string) {
 	t.Helper()
 	p.publishReady(t)
@@ -41,8 +36,6 @@ func (p *productionPublicationHarness) startRebaseReentry(t *testing.T) (superse
 	return superseded, head, tree
 }
 
-// rebaseState reads what a rebase cycle leaves for completion: the proof row
-// for head, the head completion compares, and the latest review.
 func (p *productionPublicationHarness) rebaseState(
 	t *testing.T, head string,
 ) (proof domain.WorkUnitRebaseProof, effectiveHead string, review domain.ReviewRecord, proofErr error) {
@@ -66,7 +59,6 @@ func (p *productionPublicationHarness) rebaseState(
 	return proof, effectiveHead, review, proofErr
 }
 
-// assertQuietEnd requires that the cycle raised nothing and retired its task.
 func (p *productionPublicationHarness) assertQuietEnd(t *testing.T) {
 	t.Helper()
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
@@ -96,10 +88,6 @@ func (p *productionPublicationHarness) assertQuietEnd(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryEndsQuietlyOnAProvenRebase: a lander's rebase of the
-// reviewed head onto the reviewed base needs no new review. The cycle
-// records the proof, verifies and reviews nothing, raises nothing, and
-// moves the head completion compares to the landed one.
 func TestReadinessReentryEndsQuietlyOnAProvenRebase(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithBoundIssue(t, "", 443)
@@ -123,7 +111,6 @@ func TestReadinessReentryEndsQuietlyOnAProvenRebase(t *testing.T) {
 		t.Errorf("a proven rebase was reviewed (round %d) or verified (%d runs)", review.Round, p.room.runs)
 	}
 
-	// A later pass has nothing left to do and proves nothing again.
 	if result, err := p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 0 || result.BlockedItemsCreated != 0 {
 		t.Fatalf("second pass = %#v, %v", result, err)
 	}
@@ -132,8 +119,6 @@ func TestReadinessReentryEndsQuietlyOnAProvenRebase(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryReviewsARefusedRebase: a head the proof refuses is
-// reviewed as any pushed head is, and the refusal stays on record.
 func TestReadinessReentryReviewsARefusedRebase(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithBoundIssue(t, "", 443)
@@ -153,11 +138,6 @@ func TestReadinessReentryReviewsARefusedRebase(t *testing.T) {
 	}
 }
 
-// TestReadinessReentryEndsQuietlyWhenThePullRequestMerged: a lander that
-// merges and deletes the branch leaves a head the cycle cannot fetch by
-// branch. Whether the merge is on record before the cycle starts or arrives
-// while it runs, the cycle raises no hold; completion or foreclosure is the
-// reconciler's answer.
 func TestReadinessReentryEndsQuietlyWhenThePullRequestMerged(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -200,9 +180,6 @@ func TestReadinessReentryEndsQuietlyWhenThePullRequestMerged(t *testing.T) {
 				}
 			}
 			if tc.midway {
-				// The proof is unscripted, so it fails as unprovable and the
-				// cycle goes on to fetch the deleted branch; the merge lands
-				// just before that fetch.
 				p.transport.OnHeadFetch(func(int) { recordMerge() })
 			} else {
 				recordMerge()

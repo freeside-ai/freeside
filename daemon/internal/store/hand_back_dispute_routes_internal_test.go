@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// disputeOverExternal builds a review dispute for round that lists the
-// round's own finding and one admitted external finding, whose row offers
-// routes. Every other field is what the engine writes.
 func disputeOverExternal(
 	t *testing.T, f externalReviewFixture, round int, internal, external domain.Finding,
 	routes []domain.AdjudicationRoute,
@@ -52,13 +49,6 @@ func disputeOverExternal(
 	return item
 }
 
-// TestDisputeOffersAFixOnlyForTheHandBackComment is the store's re-derivation
-// of the one widened route (issue #3160): a dispute row for the locationless
-// comment a hand_back authority consumed must offer a fix while the run
-// declares a path, and the same comment under an external_review authority,
-// or under a run that declares none, must not. A row that disagrees either
-// way is refused, so a forged fix route never reaches a person's card and a
-// dropped one is not silently kept.
 func TestDisputeOffersAFixOnlyForTheHandBackComment(t *testing.T) {
 	t.Parallel()
 	fix := []domain.AdjudicationRoute{domain.RouteRemediate, domain.RouteDecline, domain.RouteDefer}

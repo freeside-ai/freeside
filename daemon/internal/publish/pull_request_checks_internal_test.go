@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// TestPullRequestChecksReadsEachSource: each trigger and each required check
-// that counts as CI answers true alone, and what a pull request never starts
-// answers false.
 func TestPullRequestChecksReadsEachSource(t *testing.T) {
 	t.Parallel()
 	decoded := func(body string) any {
@@ -73,9 +70,6 @@ func TestPullRequestChecksReadsEachSource(t *testing.T) {
 	}
 }
 
-// TestPullRequestContentSaysWhenNoCIWasFound: the line appears only when the
-// audit read the repository's CI and found none, between the commands and the
-// review, and never gives a body a Verification section of its own.
 func TestPullRequestContentSaysWhenNoCIWasFound(t *testing.T) {
 	t.Parallel()
 	c, _ := verificationFixture(t)

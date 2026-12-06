@@ -27,11 +27,6 @@ const (
 
 var filingAt = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
-// filingFixture is one work unit with everything the filing gate re-derives:
-// a registered project, a resolved policy naming labels and a milestone, the
-// run and its declaration, and a review round whose adjudication defers one
-// finding, parks one as separate work, declines one, and routes a fourth to
-// defer without its disposition row yet recorded.
 type filingFixture struct {
 	projectID    domain.ProjectID
 	runID        domain.RunID
@@ -71,15 +66,11 @@ func modelEntry(
 	return entry
 }
 
-// seedFiling registers one project's filing fixture in st. Distinct project
-// ids give distinct runs, so two fixtures can share a store.
 func seedFiling(t *testing.T, ctx context.Context, st *store.Store, projectID domain.ProjectID) filingFixture {
 	t.Helper()
 	return seedFilingIn(t, ctx, st, projectID, "owner/repo", 123)
 }
 
-// seedFilingIn is seedFiling for a named repository, so a test can hold
-// fixtures in two repositories.
 func seedFilingIn(
 	t *testing.T, ctx context.Context, st *store.Store, projectID domain.ProjectID, repo string, repositoryID int64,
 ) filingFixture {
@@ -87,8 +78,6 @@ func seedFilingIn(
 	return seedFilingWith(t, ctx, st, projectID, repo, repositoryID, nil)
 }
 
-// seedFilingWith is seedFilingIn with extra keys in the run's resolved
-// policy, such as a gate.
 func seedFilingWith(
 	t *testing.T, ctx context.Context, st *store.Store, projectID domain.ProjectID, repo string, repositoryID int64,
 	extra map[string]string,
@@ -154,8 +143,6 @@ func seedFilingWith(
 		if err := tx.PutFindingAdjudication(ctx, adjudication); err != nil {
 			return err
 		}
-		// Both filing sources were searched and found no open issue, so the
-		// filing gate admits them; the gate's own tests remove or replace these.
 		repository := domain.FollowUpFilingRepository{Repo: repo, RepositoryID: repositoryID}
 		for _, source := range []struct {
 			id   domain.FindingID
@@ -260,8 +247,6 @@ func TestFollowUpFilingAdmissionRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: allocate: %v", name, err)
 		}
-		// The proposal-instance id, not the proposal digest, is the effect
-		// identity: a retried admission converges on the same instance.
 		replay, err := allocateFiling(ctx, st, proposal, "event-"+name)
 		if err != nil || replay.ID != instance.ID {
 			t.Fatalf("%s: replay = %q, %v, want instance %q", name, replay.ID, err, instance.ID)
@@ -281,11 +266,6 @@ func TestFollowUpFilingAdmissionRoundTrip(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingAdmissionRejectsUntrustedProposals covers the admission
-// gate: a self-consistent proposal (valid digest, passed verdicts) is refused
-// when its target differs from the current derivation, its text fails the
-// screen it claims to have passed, or its source link names rows that do not
-// back it.
 func TestFollowUpFilingAdmissionRejectsUntrustedProposals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -364,11 +344,6 @@ func TestFollowUpFilingAdmissionRejectsUntrustedProposals(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingReconstructionReGates tampers with an admitted filing row
-// (target, source, and text in turn) and shows the read fails: reconstruction
-// re-runs the gate against current rows instead of trusting the decoded body.
-// Each replacement body is self-consistent, with a valid content address, so
-// only the re-gate can catch it.
 func TestFollowUpFilingReconstructionReGates(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -413,9 +388,6 @@ func TestFollowUpFilingReconstructionReGates(t *testing.T) {
 	}
 }
 
-// replaceFilingRow closes st, overwrites the admitted instance's stored
-// proposal with proposal under its own content address, and reopens the
-// store, so only the read's re-gate stands between the row and a caller.
 func replaceFilingRow(
 	t *testing.T, path string, st *store.Store, instance domain.ProposalInstance, proposal domain.EffectProposal,
 ) *store.Store {
@@ -447,10 +419,6 @@ func replaceFilingRow(
 	return storetest.Open(t, path, store.Options{})
 }
 
-// forgeFilingKind rewrites a filing proposal's parameters past the
-// constructor, which always derives the labels from the kind, and gives it a
-// fresh content address, so the forgery is self-consistent and only the gate
-// can refuse it.
 func forgeFilingKind(
 	t *testing.T, proposal domain.EffectProposal, mutate func(*domain.FollowUpFilingParameters),
 ) domain.EffectProposal {
@@ -467,11 +435,6 @@ func forgeFilingKind(
 	return proposal
 }
 
-// TestFollowUpFilingGateDerivesTheKindLabel shows the one label a filing may
-// carry beyond its policy comes from the stored kind through the enum's
-// fixed table, on admission and on every read: a kinded filing admits and
-// reads back, and a stored label set with an extra or missing kind label, or
-// a stored kind outside the enum, is refused at both.
 func TestFollowUpFilingGateDerivesTheKindLabel(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -537,8 +500,6 @@ func TestFollowUpFilingGateDerivesTheKindLabel(t *testing.T) {
 	}
 }
 
-// openFilingCard admits one filing under event and opens its item with a
-// command carrying action.
 func openFilingCard(
 	t *testing.T, ctx context.Context, st *store.Store, fx filingFixture,
 	proposal domain.EffectProposal, event string, action domain.Action,
@@ -572,10 +533,6 @@ func decideFiling(
 	})
 }
 
-// assertStaleFilingStaysReadable pins what a stale source does and does not
-// break. The gate that runs on every read checks only append-only rows, so
-// the instance and the whole item list still reconstruct; the filing can be
-// declined; and it can no longer be approved.
 func assertStaleFilingStaysReadable(
 	t *testing.T, ctx context.Context, st *store.Store,
 	approve, decline domain.ProposalInstance, approveCommand, declineCommand domain.Command,
@@ -609,11 +566,6 @@ func assertStaleFilingStaysReadable(
 	}
 }
 
-// TestFollowUpFilingDeferredSourceMustStayEffective shows the source link is
-// checked against current rows where a filing gains authority: once a later
-// round fixes the finding, its deferred disposition is no longer the
-// effective one, so a new filing is refused and an open one cannot be
-// approved. Reads stay open.
 func TestFollowUpFilingDeferredSourceMustStayEffective(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -649,22 +601,15 @@ func TestFollowUpFilingDeferredSourceMustStayEffective(t *testing.T) {
 	if _, err := allocateFiling(ctx, st, proposal, "event-after-fix"); !errors.Is(err, domain.ErrFollowUpFilingSourceStale) {
 		t.Fatalf("admission after the finding was fixed = %v, want ErrFollowUpFilingSourceStale", err)
 	}
-	// The separate-work filing rests on its own entry and is unaffected.
 	if err := decideFiling(ctx, st, parked, parkedCommand); err != nil {
 		t.Fatalf("approve the separate-work filing after an unrelated fix: %v", err)
 	}
 }
 
-// TestFollowUpFilingSeparateWorkSourceMustBeCurrentRevision shows a
-// separate-work verdict backs a filing only while its artifact is the round's
-// head: no disposition row pins the revision, so a successor that amends the
-// adjudication retires the verdict it replaced. As with a deferred source,
-// that refuses admission and approval and leaves reads open.
 func TestFollowUpFilingSeparateWorkSourceMustBeCurrentRevision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
-	// putAdjudicationFeedbackAuthority opens its item under project-1.
 	fx := seedFiling(t, ctx, st, "project-1")
 	proposal := fx.proposal(t, fx.input(fx.parkedSource()))
 	approve, approveCommand := openFilingCard(t, ctx, st, fx, proposal, "event-approve", domain.ActionApprove)
@@ -683,7 +628,6 @@ func TestFollowUpFilingSeparateWorkSourceMustBeCurrentRevision(t *testing.T) {
 		if err := tx.PutFindingAdjudication(ctx, successor); err != nil {
 			return err
 		}
-		// The amended revision is searched again under its own digest.
 		source := fx.parkedSource()
 		source.AdjudicationDigest = successor.Digest
 		return storetest.PutNewDuplicateSearch(ctx, tx, fx.runID, source,
@@ -704,15 +648,10 @@ func TestFollowUpFilingSeparateWorkSourceMustBeCurrentRevision(t *testing.T) {
 	}
 }
 
-// filingItem opens an effect_proposal item over an admitted instance and
-// stores a command carrying action against it.
 func filingItem(
 	ctx context.Context, tx *store.WriteTx, fx filingFixture, instance domain.ProposalInstance,
 	action domain.Action, merge *domain.ProspectiveMerge,
 ) (domain.Command, error) {
-	// The item offers the action under test even where a filing card would
-	// not, so a refusal comes from the decision gate, not from the command
-	// never being offered.
 	offered := []domain.Action{domain.ActionApprove, domain.ActionDecline, domain.ActionSnooze}
 	if !slices.Contains(offered, action) {
 		offered = append(offered, action)
@@ -753,9 +692,6 @@ func filingItem(
 	return command, tx.PutCommand(ctx, command)
 }
 
-// TestFollowUpFilingDecisions pins the kind's decision family: a filing
-// instance records approve and decline, and refuses approve_with_changes and
-// start, which belong to the closure and task kinds.
 func TestFollowUpFilingDecisions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -797,9 +733,6 @@ func TestFollowUpFilingDecisions(t *testing.T) {
 	}
 }
 
-// TestApprovedFilingAuthorizesNothingElse pins the kind boundary from the
-// other side: an approved filing is not a closure approval, cannot take a
-// policy closure approval, and does not authenticate a task start.
 func TestApprovedFilingAuthorizesNothingElse(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -838,8 +771,6 @@ func TestApprovedFilingAuthorizesNothingElse(t *testing.T) {
 	}
 }
 
-// TestBindProposalItemFollowsEffectKind pins the merge rule per kind on an
-// effect_proposal item: a filing merges nothing and so refuses a merge.
 func TestBindProposalItemFollowsEffectKind(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -868,10 +799,6 @@ func TestBindProposalItemFollowsEffectKind(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingGateRequiresNewDuplicateSearch: a filing is admitted and
-// approved only under a duplicate search that answered "new". With the
-// record gone, or with one naming an open issue, both admission and approval
-// refuse, while the card already admitted stays readable.
 func TestFollowUpFilingGateRequiresNewDuplicateSearch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -905,9 +832,6 @@ func TestFollowUpFilingGateRequiresNewDuplicateSearch(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingGateRefusesForgedDuplicateTarget: the gate reads the
-// record through its handle rule, so a stored answer naming no candidate it
-// showed refuses admission rather than reading as "new" or as a duplicate.
 func TestFollowUpFilingGateRefusesForgedDuplicateTarget(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

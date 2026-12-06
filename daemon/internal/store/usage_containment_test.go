@@ -27,8 +27,6 @@ func TestAdmissionAndPolicyPackagesCannotReadUsageObservations(t *testing.T) {
 				continue
 			}
 			inspected++
-			// The path from this package's directory, as the scan named it
-			// before it shared the parse.
 			filename := filepath.Join("..", filepath.FromSlash(strings.TrimPrefix(source.rel, "internal/")))
 			ast.Inspect(source.file, func(node ast.Node) bool {
 				identifier, ok := node.(*ast.Ident)
@@ -38,7 +36,6 @@ func TestAdmissionAndPolicyPackagesCannotReadUsageObservations(t *testing.T) {
 				return true
 			})
 		}
-		// A renamed or removed target must fail, not drop out of the scan.
 		if !matched {
 			t.Fatalf("no non-test Go files under %s", filepath.Join("..", target))
 		}

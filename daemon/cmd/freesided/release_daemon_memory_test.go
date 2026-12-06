@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestReleaseDaemonMemoryNeedsADaemon: the release runs inside the daemon, so
-// with none running the command refuses rather than releasing from the store
-// it could open.
 func TestReleaseDaemonMemoryNeedsADaemon(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -28,9 +25,6 @@ func TestReleaseDaemonMemoryNeedsADaemon(t *testing.T) {
 	}
 }
 
-// TestReleaseDaemonMemoryForwardsToHook: inside the daemon, the optional
-// -reservation flag reaches the daemon's release hook and the JSON report is
-// printed to stdout.
 func TestReleaseDaemonMemoryForwardsToHook(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -66,10 +60,6 @@ func TestReleaseDaemonMemoryForwardsToHook(t *testing.T) {
 	}
 }
 
-// TestReleaseDaemonMemoryThroughARunningDaemon: the command reaches the
-// running daemon over the control socket instead of opening the store. An
-// ephemeral daemon composes no container driver, so the daemon's own refusal
-// comes back rather than the no-daemon one.
 func TestReleaseDaemonMemoryThroughARunningDaemon(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

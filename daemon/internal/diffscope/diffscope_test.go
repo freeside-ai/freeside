@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// fixtureDiff is a git diff -U0 with one modified file (a pure-addition hunk
-// giving new-side lines 11-13, then a pure-deletion hunk that adds no new-side
-// line) and one deleted file.
 const fixtureDiff = `diff --git a/daemon/main.go b/daemon/main.go
 index 1111111..2222222 100644
 --- a/daemon/main.go
@@ -69,8 +66,6 @@ func TestOverlaps(t *testing.T) {
 	}
 }
 
-// TestParseSingleLineHunk covers the omitted-count hunk form (`-n +m` == one
-// line each): a single-line replacement at new line 6.
 func TestParseSingleLineHunk(t *testing.T) {
 	d, err := diffscope.Parse("--- a/x.go\n+++ b/x.go\n@@ -5 +6 @@\n-old\n+one\n")
 	if err != nil {
@@ -84,7 +79,6 @@ func TestParseSingleLineHunk(t *testing.T) {
 	}
 }
 
-// TestParseNoPrefixOperands accepts a diff whose operands carry no a/ b/ prefix.
 func TestParseNoPrefixOperands(t *testing.T) {
 	d, err := diffscope.Parse("--- x.go\n+++ x.go\n@@ -0,0 +1,2 @@\n+a\n+b\n")
 	if err != nil {
@@ -105,19 +99,15 @@ func TestParseEmpty(t *testing.T) {
 	}
 }
 
-// TestParseBodyLinesLookingLikeHeaders is the regression for the refuted bug:
-// a deleted line whose content starts with "-- " renders as "--- " and an added
-// line starting with "++ " renders as "+++ ", which must be consumed as hunk
-// body, never mistaken for a file header.
 func TestParseBodyLinesLookingLikeHeaders(t *testing.T) {
 	diff := "diff --git a/x.sql b/x.sql\n" +
 		"index 1111111..2222222 100644\n" +
 		"--- a/x.sql\n" +
 		"+++ b/x.sql\n" +
 		"@@ -5,1 +5,0 @@\n" +
-		"--- a legacy SQL comment\n" + // a deleted "-- a legacy SQL comment" line
+		"--- a legacy SQL comment\n" +
 		"@@ -10,0 +11,1 @@\n" +
-		"+++ increment the counter\n" // an added "++ increment the counter" line
+		"+++ increment the counter\n"
 	d, err := diffscope.Parse(diff)
 	if err != nil {
 		t.Fatalf("Parse rejected a diff with header-shaped body lines: %v", err)
@@ -133,8 +123,6 @@ func TestParseBodyLinesLookingLikeHeaders(t *testing.T) {
 	}
 }
 
-// TestParseNoNewlineMarker tolerates the "\ No newline at end of file" marker,
-// which appears in a hunk body but does not count toward the hunk's length.
 func TestParseNoNewlineMarker(t *testing.T) {
 	diff := "--- a/y.go\n+++ b/y.go\n@@ -1,1 +1,1 @@\n-old line\n\\ No newline at end of file\n+new line\n\\ No newline at end of file\n"
 	d, err := diffscope.Parse(diff)
@@ -146,8 +134,6 @@ func TestParseNoNewlineMarker(t *testing.T) {
 	}
 }
 
-// TestParsePureRename records no range for a content-free rename, so a finding
-// on the renamed path does not overlap (there is no reviewed change).
 func TestParsePureRename(t *testing.T) {
 	diff := "diff --git a/old.go b/new.go\nsimilarity index 100%\nrename from old.go\nrename to new.go\n"
 	d, err := diffscope.Parse(diff)
@@ -159,19 +145,13 @@ func TestParsePureRename(t *testing.T) {
 	}
 }
 
-// TestParseRejectsTruncatedHunkBody fails closed on a diff cut short mid-hunk:
-// the header declared more body lines than are present, so later content may be
-// missing and a header-declared range must not be returned.
 func TestParseRejectsTruncatedHunkBody(t *testing.T) {
-	// Header promises 100 new lines; only one is present.
 	diff := "--- a/x.go\n+++ b/x.go\n@@ -0,0 +1,100 @@\n+only one line\n"
 	if _, err := diffscope.Parse(diff); err == nil {
 		t.Error("Parse accepted a truncated hunk body; want a fail-closed error")
 	}
 }
 
-// TestParseGitQuotedPath decodes git's C-style path quoting so a finding on a
-// non-ASCII path resolves. `café.go` is emitted by git as "b/caf\303\251.go".
 func TestParseGitQuotedPath(t *testing.T) {
 	diff := "--- \"a/caf\\303\\251.go\"\n+++ \"b/caf\\303\\251.go\"\n@@ -0,0 +1,1 @@\n+added\n"
 	d, err := diffscope.Parse(diff)
@@ -186,9 +166,6 @@ func TestParseGitQuotedPath(t *testing.T) {
 	}
 }
 
-// TestParseGarbageAfterQuotedPath fails closed on a quoted operand followed by
-// non-timestamp bytes: the malformed header must not index the hunk under the
-// decoded path, so a finding on it does not overlap.
 func TestParseGarbageAfterQuotedPath(t *testing.T) {
 	diff := "--- \"a/x.go\"garbage\n+++ \"b/x.go\"garbage\n@@ -0,0 +1,1 @@\n+added\n"
 	d, err := diffscope.Parse(diff)
@@ -200,26 +177,17 @@ func TestParseGarbageAfterQuotedPath(t *testing.T) {
 	}
 }
 
-// TestMergeNameStatusZResolvesHeaderOnlyPaths proves the name-status seed makes
-// a header-only change (a mode, binary, or empty-file add/delete, which git
-// emits with no ---/+++ header and so Parse never indexes) resolvable for a
-// whole-file finding, without over-accepting a concrete line on it and without
-// clobbering the content ranges Parse already recorded. The candidate-deleted
-// *empty* file is the in-scope trap: its whole-file (0,0) finding must overlap.
 func TestMergeNameStatusZResolvesHeaderOnlyPaths(t *testing.T) {
 	d, err := diffscope.Parse(fixtureDiff)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	// git diff --name-status -z form: <status>NUL<path>NUL, terminating NUL last.
-	// The two content paths from fixtureDiff appear alongside four header-only
-	// paths the unified diff omitted.
 	nameStatus := "M\x00daemon/main.go\x00" +
 		"D\x00daemon/old.go\x00" +
-		"M\x00bin.dat\x00" + // binary content change
-		"D\x00empty-del.txt\x00" + // deleted empty file (the #855 whole-file trap)
-		"A\x00empty-add.txt\x00" + // added empty file
-		"M\x00mode.sh\x00" // file-mode-only change
+		"M\x00bin.dat\x00" +
+		"D\x00empty-del.txt\x00" +
+		"A\x00empty-add.txt\x00" +
+		"M\x00mode.sh\x00"
 	if err := d.MergeNameStatusZ(nameStatus); err != nil {
 		t.Fatalf("MergeNameStatusZ: %v", err)
 	}
@@ -249,8 +217,6 @@ func TestMergeNameStatusZResolvesHeaderOnlyPaths(t *testing.T) {
 	}
 }
 
-// TestMergeNameStatusZEmptyInput merges the empty output of a no-change diff:
-// nothing becomes touched, so a finding on any path still fails closed.
 func TestMergeNameStatusZEmptyInput(t *testing.T) {
 	d, err := diffscope.Parse("")
 	if err != nil {
@@ -264,8 +230,6 @@ func TestMergeNameStatusZEmptyInput(t *testing.T) {
 	}
 }
 
-// TestMergeNameStatusZMalformed fails closed on a stream that does not pair a
-// path with every status, rather than silently dropping the dangling path.
 func TestMergeNameStatusZMalformed(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -296,10 +260,6 @@ func TestParseErrors(t *testing.T) {
 		{"malformed hunk header", "--- a/x.go\n+++ b/x.go\n@@ nonsense @@\n"},
 		{"hunk before any file header", "@@ -1,0 +1,1 @@\n+a\n"},
 		{"file header names no path", "--- /dev/null\n+++ /dev/null\n"},
-		// A context line has no place in a -U0 diff. The old parser consumed it
-		// (a side on each counter) and recorded the whole new-side span 1-2 as
-		// changed, so a finding on the unchanged context line 1 would overlap;
-		// the parser now fails closed on the context marker instead.
 		{"context line rejected in a -U0 diff", "--- a/x.go\n+++ b/x.go\n@@ -1,2 +1,2 @@\n context1\n-old2\n+new2\n"},
 		{"context line past an exhausted side", "--- a/x.go\n+++ b/x.go\n@@ -0,0 +1,2 @@\n+added\n unchanged\n"},
 		{"removed line past an exhausted side", "--- a/x.go\n+++ b/x.go\n@@ -0,0 +1,2 @@\n+added\n-gone\n"},

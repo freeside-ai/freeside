@@ -32,9 +32,6 @@ func storedReviewAdmission(t *testing.T, role domain.RoleName) domain.ReviewAdmi
 	return admission
 }
 
-// TestReviewAdmissionIsWrittenOnce pins the first-snapshot-wins rule at the
-// row: the same snapshot replays, and a different one for the invocation is
-// a conflict that leaves the first in place.
 func TestReviewAdmissionIsWrittenOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -74,7 +71,6 @@ func TestReviewAdmissionIsWrittenOnce(t *testing.T) {
 		}
 	}
 	invalid := first
-	// No card selects a review agent.
 	invalid.AgentBinding.SelectionSource = domain.AgentSelectionSourceCard
 	invalid.AgentBinding.SelectionRecordID = invalid.AgentBinding.AgentDigest
 	if err := st.Write(ctx, func(tx *WriteTx) error {
@@ -93,8 +89,6 @@ func TestReviewAdmissionIsWrittenOnce(t *testing.T) {
 	}
 }
 
-// TestReviewAdmissionRowTamper proves a row edited in place does not read
-// back: the body digest and every copied column are held to the decoded body.
 func TestReviewAdmissionRowTamper(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -154,10 +148,6 @@ func TestReviewAdmissionRowTamper(t *testing.T) {
 	}
 }
 
-// TestReviewAdmissionResolvesTheTaskLineItCites pins the re-gate of a review
-// snapshot under task_line, as TestTaskLineAdmissionResolvesTheLineItCites
-// pins an execution admission's: the id must resolve to a recorded reviewer
-// line of the snapshot run's task, when the snapshot is put and on every read.
 func TestReviewAdmissionResolvesTheTaskLineItCites(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -216,7 +206,6 @@ func TestReviewAdmissionResolvesTheTaskLineItCites(t *testing.T) {
 	}
 	refused := func(t *testing.T, err error) {
 		t.Helper()
-		// Not ErrNotFound: a refused snapshot must not read as absent.
 		if !errors.Is(err, domain.ErrAdmissionDerivationMismatch) || errors.Is(err, ErrNotFound) {
 			t.Fatalf("err = %v, want %v and not %v", err, domain.ErrAdmissionDerivationMismatch, ErrNotFound)
 		}
@@ -256,8 +245,6 @@ func TestReviewAdmissionResolvesTheTaskLineItCites(t *testing.T) {
 		if err := put(st, citing(appendLine(t, st, "run-1", domain.RoleReviewer).ID)); err != nil {
 			t.Fatal(err)
 		}
-		// The body and its digest agree, so only the line's re-gate can
-		// refuse the row.
 		body, err := encode(citing(appendLine(t, st, "run-2", domain.RoleReviewer).ID))
 		if err != nil {
 			t.Fatal(err)
@@ -271,17 +258,11 @@ func TestReviewAdmissionResolvesTheTaskLineItCites(t *testing.T) {
 	})
 }
 
-// TestListRunReviewAdmissions pins the run-scoped read the run timeline's
-// admitted facts use (#979): both arms of the run in admission order, none of
-// another run's, and a row whose run column was moved fails closed instead of
-// listing under the run it was moved to.
 func TestListRunReviewAdmissions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st := openTemplateStoreAt(t, t.TempDir()+"/admissions.db", Options{})
 	routed := storedReviewAdmission(t, domain.RoleReviewer)
-	// Half a second later: its stored time ".5Z" sorts before the shadow's
-	// whole-second "Z" as text, so only a time order lists the shadow first.
 	routed.AdmittedAt = routed.AdmittedAt.Add(500 * time.Millisecond)
 	shadow := storedReviewAdmission(t, domain.RoleShadowReviewer)
 	shadow.InvocationID = "shadow-review-1"

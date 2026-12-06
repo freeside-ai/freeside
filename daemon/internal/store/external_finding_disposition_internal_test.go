@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// decided returns a declined or deferred disposition for an external finding
-// bound to a stored adjudication that covers the round's record finding and
-// routes that external finding accordingly.
 func (f externalCycleFixture) decided(
 	t *testing.T, finding domain.Finding, disposition domain.ReviewDisposition,
 ) domain.ExternalFindingDisposition {
@@ -43,7 +40,6 @@ func (f externalCycleFixture) fixed(finding domain.Finding, remediation domain.I
 	}
 }
 
-// otherRun adds a second run to the fixture's project.
 func (f externalCycleFixture) otherRun(t *testing.T) domain.RunID {
 	t.Helper()
 	ctx := context.Background()
@@ -81,8 +77,6 @@ func (f externalCycleFixture) list() ([]domain.ExternalFindingDisposition, error
 	return got, err
 }
 
-// insertRaw writes the row with direct SQL, past the Go gate. Only the
-// schema's own trigger and constraints can refuse it.
 func (f externalCycleFixture) insertRaw(t *testing.T, d domain.ExternalFindingDisposition) error {
 	t.Helper()
 	body, err := encode(d)
@@ -95,11 +89,6 @@ func (f externalCycleFixture) insertRaw(t *testing.T, d domain.ExternalFindingDi
 	return err
 }
 
-// TestExternalFindingDispositionAccepted: each outcome of an admitted
-// external finding is written in the cycle's first round, replays, and reads
-// back the same, also after the owner edits the allowlist, because the
-// cycle keeps reading under the profile its authority names. The finding
-// stays quarantined from review dispositions throughout.
 func TestExternalFindingDispositionAccepted(t *testing.T) {
 	t.Parallel()
 	for name, build := range map[string]func(*testing.T, externalCycleFixture) domain.ExternalFindingDisposition{
@@ -145,8 +134,6 @@ func TestExternalFindingDispositionAccepted(t *testing.T) {
 				reviewerEntry(900, "maintainer"))
 			check("after the allowlist drops the reviewer")
 
-			// The quarantine holds: no review disposition names the finding,
-			// and the review-disposition door still refuses it.
 			if err := f.st.Write(ctx, func(tx *WriteTx) error {
 				return tx.PutFindingDisposition(ctx, domain.ReviewDispositionRecord{
 					FindingID: want.FindingID, RunID: want.RunID, Round: want.Round,
@@ -170,11 +157,6 @@ func TestExternalFindingDispositionAccepted(t *testing.T) {
 	}
 }
 
-// TestExternalFindingDispositionRefused: every disposition outside an
-// admitted finding's own cycle round is refused at the write door, and a row
-// that names one, placed with direct SQL, fails every read. trigger says
-// whether the schema itself refuses the direct insert; where it does, the
-// read is proven with the trigger dropped, as if the row predated it.
 func TestExternalFindingDispositionRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -214,8 +196,6 @@ func TestExternalFindingDispositionRefused(t *testing.T) {
 				finding := externalFindingBy(t, other, reentryHead1, externalReviewerID, externalReviewerLogin,
 					"PRRT_other_run", reentryAt)
 				putExternalFinding(t, f.st, finding)
-				// The other run matches the fixture's cycle round for round,
-				// base, and head, and has its own later round to name.
 				putReentryReview(t, f.st, other, externalCycleRound, reentryBase1, reentryHead1)
 				remediation := putReentryReview(t, f.st, other, 3, reentryBase1, reentryHead2)
 				d := f.fixed(finding, remediation.InvocationID)
@@ -269,8 +249,6 @@ func TestExternalFindingDispositionRefused(t *testing.T) {
 		"row of a run other than the finding's": {
 			build: func(t *testing.T, f externalCycleFixture) domain.ExternalFindingDisposition {
 				other := f.otherRun(t)
-				// The other run has the round, so only the finding's run
-				// stands between the row and the cycle it borrows.
 				putReentryReview(t, f.st, other, externalCycleRound, reentryBase1, reentryHead1)
 				d := f.fixed(f.finding, f.fixedBy.InvocationID)
 				d.RunID = other
@@ -353,10 +331,6 @@ func TestExternalFindingDispositionRefused(t *testing.T) {
 	}
 }
 
-// TestExternalFindingDispositionRefusesEarlierRemediation: a round before the
-// cycle cannot have remediated what the cycle answers, even on the cycle's
-// base and another head. The cycle starts at round 3 here so that such a
-// round can exist: the round a cycle follows is always on the cycle's head.
 func TestExternalFindingDispositionRefusesEarlierRemediation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -389,18 +363,12 @@ func TestExternalFindingDispositionRefusesEarlierRemediation(t *testing.T) {
 	if _, err := f.st.db.ExecContext(ctx, `DELETE FROM external_finding_dispositions`); err != nil {
 		t.Fatal(err)
 	}
-	// The same cycle does accept the round after it.
 	d.RemediationInvocationID = &later.InvocationID
 	if err := f.put(d); err != nil {
 		t.Fatalf("put fixed by the later round: %v", err)
 	}
 }
 
-// TestExternalFindingDispositionRefusesRoundReviewedElsewhere: the cycle's
-// first round must have reviewed the base and head its authority names. On
-// another head, a later round on the finding's own head would otherwise pass
-// as its remediation; on another base, the remediation would be compared
-// against a base the cycle never reviewed.
 func TestExternalFindingDispositionRefusesRoundReviewedElsewhere(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -428,9 +396,6 @@ func TestExternalFindingDispositionRefusesRoundReviewedElsewhere(t *testing.T) {
 	}
 }
 
-// TestExternalFindingDispositionTriggerAdmitsCycleRound: the schema admits
-// the row the Go door admits, by direct SQL too, which is what proves the
-// trigger reads the authority's BLOB payload as JSON text.
 func TestExternalFindingDispositionTriggerAdmitsCycleRound(t *testing.T) {
 	t.Parallel()
 	f := seedExternalCycle(t)
@@ -443,10 +408,6 @@ func TestExternalFindingDispositionTriggerAdmitsCycleRound(t *testing.T) {
 	}
 }
 
-// TestExternalFindingDispositionTriggerRefusesAlteredAuthority: the schema
-// refuses the row the Go door admits once the round's authority stops being
-// a dispatched external_review authority on the base and head the round
-// reviewed, though finding and review record still agree.
 func TestExternalFindingDispositionTriggerRefusesAlteredAuthority(t *testing.T) {
 	t.Parallel()
 	update := func(query string, value any) func(*testing.T, externalCycleFixture) {
@@ -464,11 +425,9 @@ func TestExternalFindingDispositionTriggerRefusesAlteredAuthority(t *testing.T) 
 		"another base": rewrite(`"base_sha":"`+reentryBase1+`"`, `"base_sha":"`+reentryBase2+`"`),
 		"another origin": rewrite(`"origin":"`+string(domain.PublicationSuccessorExternalReview)+`"`,
 			`"origin":"`+string(domain.PublicationSuccessorRemediation)+`"`),
-		"another run":    rewrite(`"run_id":"`, `"run_id":"other-`),
-		"not dispatched": update(`UPDATE outbox SET status = ? WHERE idempotency_key = ?`, "pending"),
-		"another kind":   update(`UPDATE outbox SET kind = ? WHERE idempotency_key = ?`, "publication_feedback"),
-		// A payload that is not JSON is skipped, not raised on: the refusal
-		// is still the trigger's own.
+		"another run":      rewrite(`"run_id":"`, `"run_id":"other-`),
+		"not dispatched":   update(`UPDATE outbox SET status = ? WHERE idempotency_key = ?`, "pending"),
+		"another kind":     update(`UPDATE outbox SET kind = ? WHERE idempotency_key = ?`, "publication_feedback"),
 		"payload not JSON": update(`UPDATE outbox SET payload = ? WHERE idempotency_key = ?`, []byte("not json")),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -483,10 +442,6 @@ func TestExternalFindingDispositionTriggerRefusesAlteredAuthority(t *testing.T) 
 	}
 }
 
-// TestExternalFindingDispositionRefusesOffChainAuthority: the authority's own
-// gate admits any superseded ready item, so a row forged beside the real
-// successor of one passes it. Only the run's authenticated chain tells them
-// apart, and no disposition is written while a forged row is on it.
 func TestExternalFindingDispositionRefusesOffChainAuthority(t *testing.T) {
 	t.Parallel()
 	for name, forge := range offChainAuthorities {
@@ -501,8 +456,6 @@ func TestExternalFindingDispositionRefusesOffChainAuthority(t *testing.T) {
 	}
 }
 
-// TestExternalFindingDispositionReadRegatesStoredState: an accepted row
-// stops reading when the state it rests on is altered under it.
 func TestExternalFindingDispositionReadRegatesStoredState(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -547,8 +500,6 @@ func TestExternalFindingDispositionReadRegatesStoredState(t *testing.T) {
 			},
 			want: domain.ErrExternalFindingInconsistent,
 		},
-		// An external finding's ID is the address of its provenance, so the
-		// finding's own read refuses a moved head before the cycle check can.
 		"finding moved to another head": {
 			alter: func(t *testing.T, f externalCycleFixture) {
 				if _, err := f.st.db.ExecContext(context.Background(),
@@ -583,8 +534,6 @@ func TestExternalFindingDispositionReadRegatesStoredState(t *testing.T) {
 			if _, err := f.list(); !errors.Is(err, tc.want) {
 				t.Fatalf("list = %v, want %v", err, tc.want)
 			}
-			// A replayed write re-reads the stored row, so it cannot hide
-			// the damage behind an unchanged body.
 			if err := f.put(d); err == nil {
 				t.Fatal("replay converged over altered state")
 			}

@@ -56,8 +56,6 @@ func recommendedClosureProposal(t *testing.T) domain.EffectProposal {
 
 func fallbackClosureProposal(t *testing.T) domain.EffectProposal {
 	t.Helper()
-	// A daemon_fallback constructs with resolves forced false even though the
-	// caller requested true.
 	p, err := domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
 		SubjectHandle: "subject-opaque-1", Source: verifiedClosureSource(),
 		Origin: domain.ClosureFlagOriginDaemonFallback, Resolves: true,
@@ -73,8 +71,6 @@ func fallbackClosureProposal(t *testing.T) domain.EffectProposal {
 
 func policyDefaultClosureProposal(t *testing.T) domain.EffectProposal {
 	t.Helper()
-	// A policy_default constructs with resolves forced true even though the
-	// caller requested false.
 	p, err := domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
 		SubjectHandle: "subject-opaque-1", Source: verifiedClosureSource(),
 		Origin: domain.ClosureFlagOriginPolicyDefault, Resolves: false,
@@ -122,17 +118,11 @@ func TestSourceIssueClosureGoldensAndRoundTrip(t *testing.T) {
 		})
 		seen[tc.proposal.Digest] = true
 	}
-	// verified and recommended differ visibly in their encoded form, so their
-	// digests differ; that difference is what #1443 projects to the card.
 	if len(seen) != 4 {
 		t.Fatalf("closure proposals collided: %d distinct digests", len(seen))
 	}
 }
 
-// TestRunProposalDigestStableUnderClosureField pins that adding the closure
-// parameter pointer did not change the canonical encoding of an existing
-// run_proposal proposal: every stored proposal must still revalidate after the
-// upgrade (#1417).
 func TestRunProposalDigestStableUnderClosureField(t *testing.T) {
 	const pinned = domain.Digest("sha256:1b35b963f1a65b54e12dde2470d97d326371d8dd6d8c1ec7f77362204f3c22d3")
 	if got := validEffectProposal(t).Digest; got != pinned {
@@ -142,8 +132,6 @@ func TestRunProposalDigestStableUnderClosureField(t *testing.T) {
 
 func TestSourceIssueClosureConstructorRejectsForeignInput(t *testing.T) {
 	policy := proposalPolicy(t)
-	// Cross-repository target: a recommended source whose client-chosen target
-	// names a different repository yields no proposal.
 	_, err := domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
 		SubjectHandle: "subject-opaque-1", Source: recommendedClosureSource(),
 		ProposedTarget: domain.IssueSubjectRef{Repo: "attacker/repo", RepositoryID: 99, IssueNumber: 9},
@@ -152,9 +140,6 @@ func TestSourceIssueClosureConstructorRejectsForeignInput(t *testing.T) {
 	if !errors.Is(err, domain.ErrClosureTargetMismatch) {
 		t.Fatalf("cross-repository target error = %v, want ErrClosureTargetMismatch", err)
 	}
-	// The repository id decides (#1537): a target under the source's name but
-	// another id is cross-repository, and one under an older name of the same
-	// id is not.
 	_, err = domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
 		SubjectHandle: "subject-opaque-1", Source: recommendedClosureSource(),
 		ProposedTarget: domain.IssueSubjectRef{Repo: closureRepo, RepositoryID: 99, IssueNumber: 9},
@@ -170,7 +155,6 @@ func TestSourceIssueClosureConstructorRejectsForeignInput(t *testing.T) {
 	}, policy); err != nil {
 		t.Fatalf("old-name same-id target error = %v, want nil", err)
 	}
-	// Absent closable source: no proposal.
 	_, err = domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
 		SubjectHandle: "subject-opaque-1", Source: domain.ClosableSource{},
 		Origin: domain.ClosureFlagOriginProposeSite,
@@ -178,7 +162,6 @@ func TestSourceIssueClosureConstructorRejectsForeignInput(t *testing.T) {
 	if !errors.Is(err, domain.ErrClosableSourceAbsent) {
 		t.Fatalf("absent source error = %v, want ErrClosableSourceAbsent", err)
 	}
-	// Wrong parameter type.
 	if _, err := domain.NewEffectProposal(domain.EffectSourceIssueClosure, "wrong", policy); !errors.Is(err, domain.ErrEffectProposalInconsistent) {
 		t.Fatalf("wrong type error = %v, want ErrEffectProposalInconsistent", err)
 	}
@@ -225,9 +208,6 @@ func TestGateSourceIssueClosure(t *testing.T) {
 	if err := domain.GateSourceIssueClosure(recommended, recommendedClosureSource()); err != nil {
 		t.Fatalf("recommended gate = %v, want nil", err)
 	}
-	// The repository id is the identity (#1537): after a rename the current
-	// source carries the new name, and a proposal naming the old one still
-	// passes.
 	renamedVerified := verifiedClosureSource()
 	renamedVerified.Repo = "owner/renamed"
 	if err := domain.GateSourceIssueClosure(verified, renamedVerified); err != nil {
@@ -286,8 +266,6 @@ func TestClosureApprovalGoldenAndSupersession(t *testing.T) {
 		CandidateHeadSHA: "cafebabe", BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
 		Actor: domain.ClosureApprovalActorHuman,
 	}
-	// The policy actor binds the same five values; only the recorder differs, so
-	// a second golden pins the policy rendering beside the human one.
 	policyApproval := approval
 	policyApproval.Actor = domain.ClosureApprovalActorPolicy
 
@@ -310,14 +288,10 @@ func TestClosureApprovalGoldenAndSupersession(t *testing.T) {
 		t.Fatal("matching policy approval does not authorize close")
 	}
 
-	// no approval never authorizes: an ill-formed (zero) approval is fail-closed,
-	// so admission alone cannot authorize a close.
 	if (domain.ClosureApproval{}).AuthorizesClose(proposal, merge) {
 		t.Fatal("empty approval authorized close")
 	}
 
-	// A binding with no actor is invalid, and AuthorizesClose (which validates
-	// first) refuses it: an approval reconstructed without a recorder fails closed.
 	noActor := approval
 	noActor.Actor = ""
 	if err := noActor.Validate(); err == nil {
@@ -345,7 +319,6 @@ func TestClosureApprovalGoldenAndSupersession(t *testing.T) {
 		t.Fatal("changed publication identity did not supersede approval")
 	}
 
-	// An approved proposal whose flag is unset never authorizes a close.
 	unset, err := domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
 		SubjectHandle: "subject-opaque-1", Source: verifiedClosureSource(),
 		Origin: domain.ClosureFlagOriginDaemonFallback, Resolves: false,
@@ -360,9 +333,6 @@ func TestClosureApprovalGoldenAndSupersession(t *testing.T) {
 	}
 }
 
-// TestClosureApprovalActorRegistered proves every registered actor is a valid
-// binding recorder and an unregistered actor is rejected, so the actor is a
-// closed enum on the approval like every other domain vocabulary.
 func TestClosureApprovalActorRegistered(t *testing.T) {
 	proposal := verifiedClosureProposal(t)
 	base := domain.ClosureApproval{

@@ -270,10 +270,6 @@ func TestDegradedWaiverGateRefusesAWaiverWhoseGrantIsNoLongerApproved(t *testing
 	}
 }
 
-// TestRequirementResolutionReGatesAgainstTrustedRegistry enumerates the
-// caller-forgeable resolution axes: an unregistered set, a requirement key the
-// set never defined, and applicability or requiredness the registered
-// definition would not have produced all fail closed at persistence.
 func TestRequirementResolutionReGatesAgainstTrustedRegistry(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -328,11 +324,6 @@ func TestRequirementResolutionReGatesAgainstTrustedRegistry(t *testing.T) {
 	}
 }
 
-// TestCheckProofReGatesRecipeAuthorityByClass proves proof persistence and
-// reconstruction re-run the current recipe authority for the proof's class: an
-// unapproved clean-verification recipe is rejected at write, a recipe revoked
-// after write is rejected at read, and a class with no registered authority
-// fails closed.
 func TestCheckProofReGatesRecipeAuthorityByClass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -382,14 +373,6 @@ func TestCheckProofReGatesRecipeAuthorityByClass(t *testing.T) {
 	}
 }
 
-// TestIndependentReviewProofRequiresAssertedAuthority proves the store never
-// trusts a caller-supplied independent-review recipe on its own: the check-proof
-// recipe gate fails closed at both write and read unless the caller asserts the
-// run-scoped authority through AuthorizeIndependentReviewRecipe. Independent
-// review's approval is run-trust-context-scoped, so it cannot live in a
-// daemon-owned Open-time registry; this keeps the returned-object trust
-// boundary defense-in-depth even though the authority itself is re-derived in
-// the engine's evaluation boundary.
 func TestIndependentReviewProofRequiresAssertedAuthority(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -410,13 +393,9 @@ func TestIndependentReviewProofRequiresAssertedAuthority(t *testing.T) {
 		if err := tx.RecordRequirementResolution(ctx, resolution); err != nil {
 			return err
 		}
-		// Fails closed with no asserted authority, exactly as a class with no
-		// registered authority does, rather than trusting the recipe.
 		if err := tx.RecordCheckProof(ctx, proof); !errors.Is(err, domain.ErrCheckProofAuthorityUnregistered) {
 			t.Fatalf("unauthorized independent-review write error = %v", err)
 		}
-		// The caller asserts the run-scoped authority it re-derived, and the
-		// same recipe now persists.
 		tx.AuthorizeIndependentReviewRecipe("sha256:review-recipe")
 		return tx.RecordCheckProof(ctx, proof)
 	}); err != nil {
@@ -429,8 +408,6 @@ func TestIndependentReviewProofRequiresAssertedAuthority(t *testing.T) {
 	st = openTemplateStoreAt(t, path, Options{TrustedRequirementSets: sets})
 	defer st.Close() //nolint:errcheck // test cleanup; assertions report failures
 	if err := st.Read(ctx, func(tx *ReadTx) error {
-		// Reconstruction fails closed too: a reader without the asserted
-		// authority cannot receive the proof as trusted.
 		if _, err := tx.GetCheckProof(ctx, proof.Digest); !errors.Is(err, domain.ErrCheckProofAuthorityUnregistered) {
 			t.Fatalf("unauthorized independent-review read error = %v", err)
 		}

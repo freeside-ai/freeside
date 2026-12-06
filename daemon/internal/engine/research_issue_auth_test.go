@@ -21,8 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// researchTokenNeedle is a recognizable token value, so a leak into an item
-// reason or error shows up as a substring match.
 const researchTokenNeedle = "ghs_" + "ENGINEISSUEREADNEEDLE00000000"
 
 type fakeResearchTokens struct {
@@ -53,10 +51,6 @@ type privateIssueRequest struct {
 	bare       bool
 }
 
-// privateIssueTransport plays GitHub for a private repository with the given
-// ID: its issue and pull request endpoints answer 404 unless the request
-// carries the needle bearer token, and issue 404 is absent even with it. Any other URL answers
-// 200 as public research.
 type privateIssueTransport struct {
 	repositoryID string
 	mu           sync.Mutex
@@ -94,10 +88,6 @@ func (tr *privateIssueTransport) requests() []privateIssueRequest {
 	return append([]privateIssueRequest(nil), tr.seen...)
 }
 
-// TestTaskNamerReadsAPrivateIssue drives label intake's first read of the
-// source issue: the namer fetches the issue by repository ID, authenticated
-// to the run's registered project, and names the task from its title without
-// the namer model.
 func TestTaskNamerReadsAPrivateIssue(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -163,11 +153,6 @@ func TestTaskNamerReadsAPrivateIssue(t *testing.T) {
 	}
 }
 
-// TestSpecificationResearchReadsAPrivateProjectIssue drives the path
-// `freesided submit -task <bare URL>` and the composer share: the writer
-// sees only the task text, so it asks for the issue's owner/name API URL.
-// The fetch goes to the project's repository-ID endpoint with the token,
-// while the writer's other request goes without one.
 func TestSpecificationResearchReadsAPrivateProjectIssue(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixtureAllowing(t, true, 3, "https://api.github.com,https://docs.example")
@@ -193,8 +178,6 @@ func TestSpecificationResearchReadsAPrivateProjectIssue(t *testing.T) {
 	}
 	f.submit(t)
 	engine := f.newEngine(t, driver)
-	// The third request names a repository the token is not for, so its
-	// unauthenticated 404 is recorded as research and the run goes on.
 	for pass := 1; pass <= 3; pass++ {
 		if _, err := reconcileSettled(t, engine); err != nil {
 			t.Fatalf("reconcile pass %d: %v", pass, err)
@@ -250,9 +233,6 @@ func TestSpecificationResearchReadsAPrivateProjectIssue(t *testing.T) {
 	}
 }
 
-// TestSpecificationResearchHandsBackWhyAPrivateIssueFailed covers a fetch
-// the token can't make (#2311): the run goes on, and the next iteration sees
-// a research envelope naming the cause, never the token or the server's body.
 func TestSpecificationResearchHandsBackWhyAPrivateIssueFailed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -310,9 +290,6 @@ func TestSpecificationResearchHandsBackWhyAPrivateIssueFailed(t *testing.T) {
 	}
 }
 
-// TestSpecificationResearchFailuresStayWithinTheIterationBudget covers a
-// specifier that keeps asking for research that fails: max_iterations still
-// ends the run.
 func TestSpecificationResearchFailuresStayWithinTheIterationBudget(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixtureAllowing(t, true, 2, "https://api.github.com")

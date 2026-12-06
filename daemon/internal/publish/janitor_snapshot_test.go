@@ -12,10 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// authorityFixture is the canonical snapshot the golden pins: one registration
-// with a settled binding, and one mid-install registration whose pending
-// envelope has no installation ID yet. It doubles as the validation-positive
-// case for every rule the table below inverts.
 func authorityFixture() publish.InstallationAuthorityDocument {
 	return publish.InstallationAuthorityDocument{
 		Version: 1,
@@ -43,9 +39,6 @@ func authorityFixture() publish.InstallationAuthorityDocument {
 				TrustedOwners: []publish.TrustedOwnerRecord{
 					{Login: "example-org", ID: 4242},
 				},
-				// Empty rather than absent: an operator reading the golden as an
-				// authoring example should see the shape of "nothing is trusted
-				// here yet", which is also the most destructive one to author.
 				TrustedInstallations: []publish.TrustedInstallationRecord{},
 				Pending: &publish.PendingEnvelopeRecord{
 					ActiveEpoch:            3,
@@ -71,9 +64,6 @@ func TestInstallationAuthorityDocumentGolden(t *testing.T) {
 	}
 	golden.Assert(t, "installation-authority", payload)
 
-	// The file is authored by hand, so the golden must be the exact form the
-	// decoder accepts and the encoder reproduces: pinning only the marshaller's
-	// output would leave the authored form unchecked.
 	decoded, err := publish.DecodeInstallationAuthorityDocument(payload)
 	if err != nil {
 		t.Fatalf("decode golden: %v", err)
@@ -87,8 +77,6 @@ func TestInstallationAuthorityDocumentGolden(t *testing.T) {
 	}
 }
 
-// validAuthorityJSON is the byte form the rejection table mutates. Keeping it
-// separate from the fixture above keeps each case a single visible edit.
 const validAuthorityJSON = `{
   "version": 1,
   "registrations": [
@@ -121,9 +109,6 @@ func TestDecodeInstallationAuthorityDocumentAcceptsCanonicalPayload(t *testing.T
 
 func TestDecodeInstallationAuthorityDocumentRejects(t *testing.T) {
 	t.Parallel()
-	// Every case must fail: a snapshot this package cannot fully interpret
-	// would otherwise serve as a narrower authority, and a narrower authority
-	// tells the janitor to delete installations.
 	cases := []struct {
 		name    string
 		payload string
@@ -250,7 +235,6 @@ func TestDecodeInstallationAuthorityDocumentErrorsAreSnapshotErrors(t *testing.T
 	}
 }
 
-// withPending replaces the base payload's null envelope with an authored one.
 func withPending(body string) string {
 	return strings.Replace(validAuthorityJSON, `"pending": null`, "\"pending\": {\n      "+body+"\n      }", 1)
 }
@@ -264,21 +248,12 @@ func FuzzDecodeInstallationAuthorityDocument(f *testing.F) {
 		if err != nil {
 			return
 		}
-		// A value the decoder returns must satisfy the same rules on its way
-		// back out: anything else means decode accepted a document Encode would
-		// refuse to write, which is the shape a laundering bug takes.
 		if _, err := document.Encode(); err != nil {
 			t.Fatalf("decoded document fails validation on encode: %v", err)
 		}
 	})
 }
 
-// TestDecodeInstallationAuthorityDocumentRejectsDuplicateKeys pins the class a
-// refute-first pass found: encoding/json resolves a repeated key silently, last
-// scalar or array winning and nested objects merging, so a hand-edited file with
-// a duplicated stanza decodes to an authority no line in it authored. The
-// surviving value is routinely the narrower one, and narrower here means the
-// janitor deletes.
 func TestDecodeInstallationAuthorityDocumentRejectsDuplicateKeys(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
@@ -308,8 +283,6 @@ func TestDecodeInstallationAuthorityDocumentRejectsDuplicateKeys(t *testing.T) {
 		"duplicated owner field": strings.Replace(validAuthorityJSON,
 			`{"login": "example-org", "id": 4242}`,
 			`{"login": "example-org", "login": "other-org", "id": 4242}`, 1),
-		// The key-presence check reads last-wins maps, so it would refuse this
-		// as an omitted key if it ran before the duplicate refusal.
 		"later pending copy omits keys": strings.Replace(validAuthorityJSON,
 			`"pending": null`,
 			`"pending": {"active_epoch": 2, "durable_intent_revision": 5,
@@ -331,8 +304,6 @@ func TestDecodeInstallationAuthorityDocumentRejectsDuplicateKeys(t *testing.T) {
 		})
 	}
 
-	// The check must not reject a document that merely repeats a key in
-	// different objects, which every multi-entry file does.
 	if _, err := publish.DecodeInstallationAuthorityDocument([]byte(validAuthorityJSON)); err != nil {
 		t.Fatalf("the canonical document was rejected: %v", err)
 	}
@@ -348,10 +319,6 @@ func TestDecodeInstallationAuthorityDocumentInvalidUTF8PrecedesKeyGates(t *testi
 	}
 }
 
-// TestDecodeInstallationAuthorityDocumentRequiresExplicitAbsence pins the two
-// fields where an omitted key would otherwise mean something dangerous: no
-// bindings is a mass-delete instruction, and a zero pending installation ID
-// matches any installation on the account.
 func TestDecodeInstallationAuthorityDocumentRequiresExplicitAbsence(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
@@ -383,9 +350,6 @@ func TestDecodeInstallationAuthorityDocumentRequiresExplicitAbsence(t *testing.T
 		})
 	}
 
-	// Absence must be refused everywhere it is expressible, not only where it is
-	// obviously dangerous: enumerating the format once beats re-litigating which
-	// omission is safe each time the shape grows.
 	for _, key := range []string{
 		`"version": 1,`, `"registration_id": 91,`, `"active_epoch": 2,`,
 		`"durable_intent_revision": 5,`, `"pending": null`,
@@ -397,8 +361,6 @@ func TestDecodeInstallationAuthorityDocumentRequiresExplicitAbsence(t *testing.T
 			}
 		})
 	}
-	// An omitted `pending` is the case that deletes a fresh native install; an
-	// authored null is the operator saying there is no exception.
 	t.Run("pending null is authored absence", func(t *testing.T) {
 		if _, err := publish.DecodeInstallationAuthorityDocument([]byte(validAuthorityJSON)); err != nil {
 			t.Fatalf("an authored null pending envelope was rejected: %v", err)
@@ -414,7 +376,6 @@ func TestDecodeInstallationAuthorityDocumentRequiresExplicitAbsence(t *testing.T
 		}
 	})
 
-	// Authored explicitly, both are legitimate.
 	explicit := strings.Replace(validAuthorityJSON,
 		`"trusted_installations": [
         {"installation_id": 77, "account": "example-org", "account_id": 4242,

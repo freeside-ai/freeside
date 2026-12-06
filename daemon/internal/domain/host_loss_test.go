@@ -74,8 +74,6 @@ func TestHostLossBindingAndActionComeTogether(t *testing.T) {
 	}
 }
 
-// TestHostLossBindingIsFixedOnceConcluded: the binding follows the host while
-// the item is open, and a concluded item keeps what the person declared.
 func TestHostLossBindingIsFixedOnceConcluded(t *testing.T) {
 	t.Parallel()
 	open, err := domain.NewAttentionItem(hostLossItemInput(), nil)
@@ -110,8 +108,6 @@ func TestHostLossBindingIsFixedOnceConcluded(t *testing.T) {
 	}
 }
 
-// TestNewHostLossBinding: one entry per held launch, sorted, with a null
-// identity kept, and no binding for a host that holds nothing.
 func TestNewHostLossBinding(t *testing.T) {
 	t.Parallel()
 	if got := domain.NewHostLossBinding("host-1", nil); got != nil {

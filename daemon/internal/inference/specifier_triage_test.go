@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 )
 
-// The triager is a choose site with the task namer's limits, and a call sends
-// exactly its five allowlisted fields, redacted, with the triager's prompt.
 func TestTriagerSiteAndCall(t *testing.T) {
 	site := inference.TriagerSite(testBudget(1))
 	if site.ID != inference.TriagerSiteID || site.Authority != inference.AuthorityChoose ||
@@ -55,7 +53,6 @@ func TestTriagerSiteAndCall(t *testing.T) {
 		!strings.Contains(string(prompt.Body), "escalated") {
 		t.Fatalf("role prompt = %q (%s)", requests[0].RolePrompt, requests[0].RolePromptDigest)
 	}
-	// The budget is one call: the next returns its fallback reason.
 	if answer, reason, err := client.TriageSpecifier(t.Context(), input); err != nil ||
 		reason != inference.FallbackBudgetExhausted || answer != (inference.TriageAnswer{}) {
 		t.Fatalf("budget fallback = %+v, %q, %v", answer, reason, err)
@@ -87,8 +84,6 @@ func TestTriagerValidation(t *testing.T) {
 			}
 		})
 	}
-	// A refused answer reaches the caller as the schema fallback, never as a
-	// tier.
 	driver := fake.New()
 	driver.Script(inference.TriagerSiteID, fake.Script{Response: inference.Response{Output: []byte(`{"tier":"large","reason":"Big."}`)}})
 	client, _, _ := testClient(t, driver, 10)
@@ -102,7 +97,6 @@ func TestTriagerValidation(t *testing.T) {
 	}
 }
 
-// Every fallback reason maps to the outcome the fail-safe names.
 func TestTriageFallbackOutcome(t *testing.T) {
 	special := map[inference.FallbackReason]domain.TriageOutcome{
 		inference.FallbackBudgetExhausted:          domain.TriageOutcomeBudgetSpent,

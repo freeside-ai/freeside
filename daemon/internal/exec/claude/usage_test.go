@@ -86,10 +86,6 @@ func TestExtractUsageAbsenceIsNotAnError(t *testing.T) {
 	}
 }
 
-// TestExtractUsageSumsEachTurnsResult: a streamed writer that took an
-// operator's message ends one turn per result. Token counts are per turn,
-// so they sum; the cost is a running total, so the latest wins. A result
-// with no telemetry leaves the sum unknown, not short.
 func TestExtractUsageSumsEachTurnsResult(t *testing.T) {
 	observedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	second := "\n" + `{"type":"result","total_cost_usd":0.02,"usage":{"input_tokens":1,"output_tokens":2,` +
@@ -154,13 +150,6 @@ func TestExtractUsageAcceptsFieldReorderingAndZero(t *testing.T) {
 	}
 }
 
-// usage_partial_2_1_319.jsonl is the pinned CLI's own stream-json
-// transcript of a writer turn killed mid-run, captured against a loopback
-// mock with a synthetic setup token: two messages, each split into a text
-// line and a tool_use line, then a cut final line. The mock's message_start
-// reported input 103 and 203, cache creation 1011 and 2011, and cache read
-// 10017 and 20017; its final output counts (45 and 85) never reach the
-// transcript, whose lines carry the start placeholder of 1.
 func TestExtractUsageSumsPartialTranscript(t *testing.T) {
 	observedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("CET", 3600))
 	partial := func(metric string, quantity int64) exec.UsageMeasurement {
@@ -250,18 +239,13 @@ func TestExtractUsageCapture(t *testing.T) {
 			Windows:    []exec.ClaudeUsageWindow{{Window: "seven_day", UsedPercent: 57, ResetsAt: &sevenDayReset}},
 			Events:     []exec.ClaudeRateLimitEvent{{Window: "seven_day", Status: "allowed", ResetsAt: &sevenDayReset}},
 		}},
-		// A plain -p turn sends no get_usage, so only its event is captured.
 		{"claude_usage_observed_turn.jsonl", &exec.ClaudeUsageCapture{
 			ObservedAt: observedAt.UTC(),
 			Windows:    []exec.ClaudeUsageWindow{},
 			Events:     []exec.ClaudeRateLimitEvent{{Window: "five_hour", Status: "allowed", ResetsAt: &fiveHourReset}},
 		}},
-		// No turn finished: the null answer seeds nothing.
 		{"claude_usage_observed_idle.jsonl", nil},
 		{"claude_usage_error.jsonl", nil},
-		// The 2.1.282 CLI under the driver against a loopback mock API
-		// that sent both windows' headers: its answer adds session and
-		// behaviors fields and its event adds unifiedWindows, all ignored.
 		{"claude_usage_loopback_turn.jsonl", &exec.ClaudeUsageCapture{
 			ObservedAt: observedAt.UTC(),
 			Windows: []exec.ClaudeUsageWindow{
@@ -270,12 +254,7 @@ func TestExtractUsageCapture(t *testing.T) {
 			},
 			Events: []exec.ClaudeRateLimitEvent{{Window: "seven_day", Status: "allowed", ResetsAt: new(time.Unix(1793892506, 0).UTC())}},
 		}},
-		// The same launch whose turn the mock refused: a null share and no
-		// event.
 		{"claude_usage_loopback_error.jsonl", nil},
-		// The 2.1.319 CLI under the same launch, against a mock that sent no
-		// overall reset: the answer keeps both windows, and the event adds a
-		// status to each unified window, which is ignored.
 		{"claude_usage_loopback_turn_2_1_319.jsonl", &exec.ClaudeUsageCapture{
 			ObservedAt: observedAt.UTC(),
 			Windows: []exec.ClaudeUsageWindow{
@@ -284,10 +263,6 @@ func TestExtractUsageCapture(t *testing.T) {
 			},
 			Events: []exec.ClaudeRateLimitEvent{{Window: "seven_day", Status: "allowed"}},
 		}},
-		// The 2.1.319 CLI under the driver with a fake setup token, against
-		// a mock that sent 5h, 7d, and 7d_oi headers, as a Fable turn's
-		// response carries them: the answer reports the Fable bucket as a
-		// one-entry model_scoped array, read as seven_day_overage_included.
 		{"claude_usage_loopback_fable_2_1_319.jsonl", &exec.ClaudeUsageCapture{
 			ObservedAt: observedAt.UTC(),
 			Windows: []exec.ClaudeUsageWindow{
@@ -313,9 +288,6 @@ func TestExtractUsageCapture(t *testing.T) {
 	}
 }
 
-// TestExtractUsageCaptureNilOnDoubt pins that every malformed or
-// out-of-range answer or event gives no capture, never a stage error, and
-// that a refused or empty answer keeps the turn's events.
 func TestExtractUsageCaptureNilOnDoubt(t *testing.T) {
 	t.Parallel()
 	seeded := string(usageFixture(t, "claude_usage_observed_turn_seeded.jsonl"))
@@ -340,7 +312,6 @@ func TestExtractUsageCaptureNilOnDoubt(t *testing.T) {
 		{"huge share", `"utilization":56.99999999999999`, `"utilization":1e400`, false},
 		{"unparsable reset", `"resets_at":"2026-11-06T03:00:00.000Z"`, `"resets_at":"next thursday"`, false},
 		{"numeric reset", `"resets_at":"2026-11-06T03:00:00.000Z"`, `"resets_at":1793934000`, false},
-		// Both parse, but their UTC year is one JSON cannot encode.
 		{"window reset past year 9999", `"resets_at":"2026-11-06T03:00:00.000Z"`, `"resets_at":"9999-12-31T23:30:00-05:00"`, false},
 		{"window reset before year 0", `"resets_at":"2026-11-06T03:00:00.000Z"`, `"resets_at":"0000-01-01T00:30:00+05:00"`, false},
 		{"uppercase window", `{"seven_day":{`, `{"Seven_day":{`, false},
@@ -353,18 +324,15 @@ func TestExtractUsageCaptureNilOnDoubt(t *testing.T) {
 		{"event reset past year 9999", `"resetsAt":1793934000`, `"resetsAt":253402300800`, false},
 		{"event without a window", `,"rateLimitType":"seven_day"`, ``, false},
 		{"event status not a token", `"status":"allowed"`, `"status":"Allowed!"`, false},
-		// A token past 64 bytes drops the capture.
 		{"65-byte window", `{"seven_day":{`, `{"` + strings.Repeat("w", 65) + `":{`, false},
 		{"65-byte event window", `"rateLimitType":"seven_day"`, `"rateLimitType":"` + strings.Repeat("w", 65) + `"`, false},
 		{"65-byte event status", `"status":"allowed"`, `"status":"` + strings.Repeat("s", 65) + `"`, false},
 		{"no result", `{"type":"result","subtype":"success","is_error":false}`, `{"type":"assistant"}`, false},
 		{"duplicate key", `"subtype":"success","response":{"subscription_type"`, `"subtype":"success","subtype":"success","response":{"subscription_type"`, false},
 		{"plain text line", `{"type":"result","subtype":"success","is_error":false}`, "{\"type\":\"result\"}\nwarning: not json", false},
-		// A refused or empty answer has no windows, but the turn's event stays.
 		{"null rate limits", answer, `"rate_limits":null`, true},
 		{"rate limits unavailable", `"rate_limits_available":true`, `"rate_limits_available":false`, true},
 		{"error answer", `"subtype":"success","response":{"subscription_type"`, `"subtype":"error","error":"no","x":{"subscription_type"`, true},
-		// An answer to another request id is not the usage answer.
 		{"answer to another request", `"request_id":"usage-read"`, `"request_id":"usage-other"`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -387,11 +355,6 @@ func TestExtractUsageCaptureNilOnDoubt(t *testing.T) {
 	}
 }
 
-// TestExtractUsageCaptureModelScoped pins how the answer's model_scoped
-// array is read: the one Fable entry with a share is the Fable window; an
-// entry this reader can't name is left out and the answer's other windows
-// stay; a value that is not an array of entries, or a Fable entry with a bad
-// share or reset, is doubt.
 func TestExtractUsageCaptureModelScoped(t *testing.T) {
 	t.Parallel()
 	fable := string(usageFixture(t, "claude_usage_loopback_fable_2_1_319.jsonl"))
@@ -404,7 +367,7 @@ func TestExtractUsageCaptureModelScoped(t *testing.T) {
 	withFable := []string{"five_hour", "seven_day", exec.ClaudeFableWindow}
 	for _, tc := range []struct {
 		name, new string
-		want      []string // nil means no capture
+		want      []string
 	}{
 		{"one Fable entry", scoped, withFable},
 		{"display name in another case", strings.Replace(scoped, `"Fable"`, `"fable"`, 1), withFable},
@@ -448,9 +411,6 @@ func TestExtractUsageCaptureModelScoped(t *testing.T) {
 	}
 }
 
-// TestExtractUsageCaptureKeepsTheLastEventPerWindow pins that a turn's
-// repeated events reduce to each window's latest, and that more windows
-// than a capture holds is doubt.
 func TestExtractUsageCaptureKeepsTheLastEventPerWindow(t *testing.T) {
 	t.Parallel()
 	observedAt := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
@@ -478,15 +438,12 @@ func TestExtractUsageCaptureKeepsTheLastEventPerWindow(t *testing.T) {
 	}
 }
 
-// TestDuplexTranscriptKeepsUsage pins that the control records a duplex
-// launch adds leave the result telemetry unchanged.
 func TestDuplexTranscriptKeepsUsage(t *testing.T) {
 	t.Parallel()
 	observedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	plain := usageFixture(t, "usage_complete.jsonl")
 	seeded := strings.Split(strings.TrimSpace(string(usageFixture(t, "claude_usage_observed_turn_seeded.jsonl"))), "\n")
 	result := strings.Split(strings.TrimSpace(string(plain)), "\n")
-	// initialize answer, event, the plain transcript, then the usage answer.
 	duplex := []byte(strings.Join(append(append(seeded[:2:2], result...), seeded[3]), "\n") + "\n")
 	want := claude.ExtractUsage(plain, observedAt)
 	if want == nil {

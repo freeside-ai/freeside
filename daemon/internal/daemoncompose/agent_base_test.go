@@ -43,8 +43,6 @@ func TestNewerClaudeRelease(t *testing.T) {
 	}
 }
 
-// The registry's answer is untrusted: only a 200 naming a plain release is
-// a version.
 func TestReadLatestClaudeCode(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -80,11 +78,6 @@ func TestReadLatestClaudeCode(t *testing.T) {
 	}
 }
 
-// handle opens a task only when the setting names the daemon's repository,
-// the project's writers run cordoned, upkeep has read the tip's pin, and npm
-// names a release newer than both the daemon's pin and the tip's. A gated
-// fire never reads the registry. The fixture's service has no
-// submitter, so reaching submission reads as ErrTaskSubmissionUnavailable.
 func TestAgentBaseBumpOpensATaskOnlyForANewerRelease(t *testing.T) {
 	t.Parallel()
 	warded := domain.BackendFreshVMReadOnlyVolumeHandoff
@@ -154,8 +147,6 @@ func TestAgentBaseBumpOpensATaskOnlyForANewerRelease(t *testing.T) {
 	}
 }
 
-// The bump compares npm's release with the daemon's pin, so a pin whose
-// release does not parse would silently never open a task.
 func TestDaemonPinIsAPlainRelease(t *testing.T) {
 	t.Parallel()
 	release := harnessBuildRelease(agentbaseline.ClaudeCodeHarnessBuild)
@@ -165,10 +156,6 @@ func TestDaemonPinIsAPlainRelease(t *testing.T) {
 	}
 }
 
-// A bump is composed for each served repository with a manual-submission
-// project. A fire opens a task only on the repository the agent_base setting
-// names, in that repository's project, and one bump's failure doesn't stop
-// another's. A repository with no such project composes no bump.
 func TestAgentBaseBumpFollowsTheSettingsRepository(t *testing.T) {
 	t.Parallel()
 	upkeep := func(repo string, id int64, project domain.ProjectID) repositoryUpkeep {

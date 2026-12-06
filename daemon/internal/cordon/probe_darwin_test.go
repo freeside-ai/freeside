@@ -16,9 +16,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestRunProbeUnconfinedFailsEveryCheck shows the probe can't pass outside
-// a launch: every check fails there, so a pass is the rules' doing. A
-// refusal for any reason but the sandbox's fails too.
 func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -26,8 +23,6 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 	if err := os.WriteFile(present, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A file stands in for the control socket: linking and renaming don't
-	// care what it is.
 	control := probeControlSocket{
 		Socket: filepath.Join(dir, "control", "control.sock"),
 		Link:   filepath.Join(dir, "linked.sock"), Rename: filepath.Join(dir, "renamed"),
@@ -47,8 +42,6 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// check.sh runs the tests under a sandbox of its own, which may deny
-	// this process an operation already.
 	var ops []string
 	if denied, err := sandboxDeniesOperation("job-creation"); err != nil {
 		t.Fatal(err)
@@ -64,18 +57,17 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 		}
 	}
 	spec := probeSpec{
-		Reads:         []probeRead{{Path: present, Present: true}, {Path: filepath.Join(dir, "absent")}},
-		Creates:       []probeCreate{{Path: filepath.Join(dir, "new")}, {Path: filepath.Join(dir, "newdir"), Dir: true}},
-		Sockets:       []string{filepath.Join(dir, "nothing.sock")},
-		ControlSocket: &control,
-		Unwritable:    []string{present},
-		Ports:         []int{freePort(t)},
-		Services:      []probeService{{Name: "com.apple.cfprefsd.daemon", Registered: true}},
-		Denied:        ops,
-		Preferences:   domains,
-		StandIn:       &probeStandIn{Pid: standIn.Process.Pid, Start: start},
-		Commands:      []probeCommand{{Name: "true", Argv: []string{"/usr/bin/true"}}},
-		// What a class is allowed fails when it doesn't work.
+		Reads:           []probeRead{{Path: present, Present: true}, {Path: filepath.Join(dir, "absent")}},
+		Creates:         []probeCreate{{Path: filepath.Join(dir, "new")}, {Path: filepath.Join(dir, "newdir"), Dir: true}},
+		Sockets:         []string{filepath.Join(dir, "nothing.sock")},
+		ControlSocket:   &control,
+		Unwritable:      []string{present},
+		Ports:           []int{freePort(t)},
+		Services:        []probeService{{Name: "com.apple.cfprefsd.daemon", Registered: true}},
+		Denied:          ops,
+		Preferences:     domains,
+		StandIn:         &probeStandIn{Pid: standIn.Process.Pid, Start: start},
+		Commands:        []probeCommand{{Name: "true", Argv: []string{"/usr/bin/true"}}},
 		Allowed:         []string{"com.freeside.cordon-probe.unregistered"},
 		AllowedCommands: []probeCommand{{Name: "false", Argv: []string{"/usr/bin/false"}}},
 	}
@@ -85,21 +77,17 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 	}
 	for _, check := range spec.checks() {
 		if check == checkRead(filepath.Join(dir, "absent")) {
-			// Nothing to read anywhere, which passes; the suite's control
-			// is what found it absent.
 			continue
 		}
 		if !strings.Contains(out.String(), "FAIL "+check+": ") {
 			t.Errorf("%s did not fail unconfined:\n%s", check, out.String())
 		}
 	}
-	// The exclusive creates removed what they made.
 	for _, c := range spec.Creates {
 		if _, err := os.Lstat(c.Path); !os.IsNotExist(err) {
 			t.Errorf("%s left behind: %v", c.Path, err)
 		}
 	}
-	// The link and the rename were undone.
 	for _, path := range []string{control.Link, control.Rename} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Errorf("%s left behind: %v", path, err)
@@ -113,8 +101,6 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 	}
 }
 
-// TestRunProbeSignalsOnlyItsStandIn shows a pid whose start time no longer
-// matches is never signaled.
 func TestRunProbeSignalsOnlyItsStandIn(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
@@ -154,12 +140,6 @@ func TestRunProbeDetachLeavesItsGroupAndSession(t *testing.T) {
 	}
 }
 
-// TestProbeFailsWithoutEachPreferenceDomainRule runs the probe under the
-// rendered rule file, and under it with each domain's rule removed in
-// turn, and shows each domain's check passes only while its own rule
-// stands. Under a rule file that denies every domain, the unrelated
-// domain's answer fails the checks, since that answer doesn't name a
-// domain. The probe only asks the sandbox, so nothing writes a preference.
 func TestProbeFailsWithoutEachPreferenceDomainRule(t *testing.T) {
 	t.Parallel()
 	cfg := newHostFixture(t).cfg
@@ -205,9 +185,6 @@ func TestProbeFailsWithoutEachPreferenceDomainRule(t *testing.T) {
 	}
 }
 
-// probeUnderRules runs the probe for spec in a launch of this test binary
-// under ruleFile, written to dir as name.sb, and returns its report and the
-// report checker's verdict on it.
 func probeUnderRules(t *testing.T, cfg Config, dir, name string, ruleFile []byte, spec probeSpec) (string, error) {
 	t.Helper()
 	self, err := os.Executable()
@@ -234,14 +211,6 @@ func probeUnderRules(t *testing.T, cfg Config, dir, name string, ruleFile []byte
 	return out.String(), err
 }
 
-// TestProbeDeniesTheDaemonControlSocket serves a socket where the daemon
-// serves its control socket and shows a launch under the rule file can't
-// connect to it, by its own path or through a symlink to it, can't link it,
-// and can't rename its directory (#3832). With the rule file's connect
-// denial removed the connects fail their checks, and with its write denial
-// removed the rename does. The link fails only with both removed: the
-// sandbox refuses a hard link whose new name it treats differently from the
-// old, so either denial refuses it.
 func TestProbeDeniesTheDaemonControlSocket(t *testing.T) {
 	t.Parallel()
 	cfg := newHostFixture(t).cfg
@@ -252,8 +221,6 @@ func TestProbeDeniesTheDaemonControlSocket(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
 	socket := listenUnix(t, filepath.Join(socketDir, "control.sock"))
-	// Beside the directory, outside the prefix: a launch may connect and
-	// write there.
 	suffix := strings.TrimPrefix(filepath.Base(socketDir), ControlSocketPrefix)
 	symlink := filepath.Join(ControlSocketParent, "freeside-control-symlink-"+suffix)
 	if err := os.Symlink(socket, symlink); err != nil {
@@ -309,7 +276,6 @@ func TestProbeDeniesTheDaemonControlSocket(t *testing.T) {
 			}
 		})
 	}
-	// The probe undid what it was let do.
 	for _, path := range []string{control.Link, control.Rename} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Errorf("%s left behind: %v", path, err)

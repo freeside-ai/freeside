@@ -19,9 +19,6 @@ func staticReview(obs publish.PullReviewObservation) daemoncompose.NativeReviewO
 	}
 }
 
-// execStoreSQL runs one statement through a second connection to the store's
-// file. Tests use it to damage the store, and to repair it, behind the
-// reconciler's back.
 func execStoreSQL(t *testing.T, dbPath, statement string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")

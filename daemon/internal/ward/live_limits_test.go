@@ -9,13 +9,6 @@ import (
 	"time"
 )
 
-// TestLiveDeclaredSizeAndMemoryLimitKill proves on the reference runtime that
-// a declared size is the realized size, and that a memory-limit kill is named
-// from the real boot log, including a kill the container's main process
-// survived. Opt-in:
-//
-//	FREESIDE_WARD_LIVE_TEST=1 go test ./internal/ward -run TestLiveDeclaredSizeAndMemoryLimitKill -v
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveDeclaredSizeAndMemoryLimitKill(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -38,7 +31,6 @@ func TestLiveDeclaredSizeAndMemoryLimitKill(t *testing.T) {
 		name, script string
 		wantKill     bool
 	}{
-		// sh survives its child's kill and exits 0: only the boot log shows it.
 		{"survived child kill", "tail /dev/zero; exit 0", true},
 		{"no kill", "true", false},
 	} {

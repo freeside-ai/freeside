@@ -21,10 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestDecodeResearchEvidenceRefusesOversizedContentType pins the stored
-// envelope's content-type bound: an envelope over it is refused as bad
-// metadata, and the refusal is an operational error, not a research request
-// failure, because the fetch never stores such an envelope.
 func TestDecodeResearchEvidenceRefusesOversizedContentType(t *testing.T) {
 	envelope := func(contentType string) []byte {
 		body, err := json.Marshal(struct {
@@ -191,8 +187,6 @@ func TestFetcherAdversarialURLSpace(t *testing.T) {
 		{"HTTP", "http://docs.example/a", []string{"https://docs.example"}, false},
 		{"suffix", "https://docs.example.evil/a", []string{"https://docs.example"}, false},
 		{"fragment", "https://docs.example/a#secret", []string{"https://docs.example"}, false},
-		// These hosts lowercase into the allowed ASCII host, but net/http
-		// would dial their IDNA form, a different domain.
 		{"dotted capital I", "https://gİthub.com/a", []string{"https://github.com"}, false},
 		{"percent-encoded dotted capital I", "https://g%C4%B0thub.com/a", []string{"https://github.com"}, false},
 		{"Kelvin sign", "https://Kelvin.example/a", []string{"https://kelvin.example"}, false},
@@ -252,7 +246,6 @@ func TestFetcherRejectsNonASCIIAllowlistHost(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "research allowlist entry") {
 		t.Fatalf("error = %v, want a research allowlist entry error", err)
 	}
-	// The allowlist is operator policy, not untrusted request data.
 	if errors.Is(err, specify.ErrResearchURLRefused) {
 		t.Fatalf("error = %v, want an ordinary error, not ErrResearchURLRefused", err)
 	}

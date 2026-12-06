@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// steerScript is an in-process CLI that runs every message it reads: it
-// sends each one's text on got, and after "end turn" writes a result
-// record. Once its input closes it waits for release, then exits with
-// code.
 func steerScript(got chan<- string, release <-chan struct{}, code int) agentScript {
 	return func(spec processSpec, p *fakeProcess) {
 		in := bufio.NewReader(spec.stdin)
@@ -53,10 +49,6 @@ func launchInBackground(t *testing.T, b *Backend, req LaunchRequest) <-chan laun
 	return done
 }
 
-// TestSendMessageReachesARunningWriterOnce shows a message reaches the
-// agent's input while its turn runs, an ordinal offered again reaches it
-// no second time, a turn that ends with nothing waiting closes the input,
-// and a message after that is refused for the reason that holds.
 func TestSendMessageReachesARunningWriterOnce(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -85,8 +77,6 @@ func TestSendMessageReachesARunningWriterOnce(t *testing.T) {
 		if text := <-got; text != "end turn" {
 			t.Fatalf("third message = %q", text)
 		}
-		// The turn ended with nothing waiting, so the supervisor closed the
-		// input, and the agent waits to exit.
 		synctest.Wait()
 		l := layoutFor(cfg.RunsRoot, "run-steer")
 		if filepath.Dir(l.messages) != l.ctl || filepath.Dir(l.inputClosed) != l.ctl {
@@ -106,7 +96,6 @@ func TestSendMessageReachesARunningWriterOnce(t *testing.T) {
 		if err := b.SendMessage(ctx, "run-steer", 4, "cmd-4", "after the end"); !errors.Is(err, ErrRunEnded) {
 			t.Fatalf("SendMessage after the end = %v, want ErrRunEnded", err)
 		}
-		// A taken message settles as delivered from its file, however late.
 		if err := b.SendMessage(ctx, "run-steer", 1, "cmd-1", "keep going"); err != nil {
 			t.Fatalf("SendMessage 1 again after the end: %v", err)
 		}
@@ -116,15 +105,10 @@ func TestSendMessageReachesARunningWriterOnce(t *testing.T) {
 	})
 }
 
-// TestSendMessageWithdrawsAMessageNobodyTakes shows a message the
-// supervisor doesn't take in time is withdrawn, and an offer of it again
-// settles the same way.
 func TestSendMessageWithdrawsAMessageNobodyTakes(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
 	synctest.Test(t, func(t *testing.T) {
-		// An agent that never reads its input holds the supervisor's first
-		// write, so nothing takes a message.
 		release := make(chan struct{})
 		b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost(), script: func(_ processSpec, p *fakeProcess) {
 			<-release
@@ -148,9 +132,6 @@ func TestSendMessageWithdrawsAMessageNobodyTakes(t *testing.T) {
 	})
 }
 
-// TestAnEarlyResultClosesTheInputAndTheExitStatusDecides shows a result
-// record, even a forged or early one, does no more than close the input:
-// the run still ends by the agent's exit status.
 func TestAnEarlyResultClosesTheInputAndTheExitStatusDecides(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -177,8 +158,6 @@ func TestAnEarlyResultClosesTheInputAndTheExitStatusDecides(t *testing.T) {
 	})
 }
 
-// TestSendMessageRefusesARunWithoutAnInbox shows a run launchOutcome before the
-// inbox existed reads as not streamed, and an unknown run as ErrNoRun.
 func TestSendMessageRefusesARunWithoutAnInbox(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -196,16 +175,12 @@ func TestSendMessageRefusesARunWithoutAnInbox(t *testing.T) {
 		if err := b.SendMessage(t.Context(), "run-none", 1, "cmd-1", "hello"); !errors.Is(err, ErrNoRun) {
 			t.Fatalf("SendMessage to no run = %v, want ErrNoRun", err)
 		}
-		// A claimed directory with no request yet is a launch still being
-		// probed or seeded.
 		if err := os.MkdirAll(layoutFor(cfg.RunsRoot, "run-seeding").ctl, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.SendMessage(t.Context(), "run-seeding", 1, "cmd-1", "hello"); !errors.Is(err, ErrNotStarted) {
 			t.Fatalf("SendMessage to a seeding run = %v, want ErrNotStarted", err)
 		}
-		// The feed's next look at the missing inbox fails and closes the
-		// input, which changes nothing about how the launch ends.
 		close(release)
 		if r := <-done; r.err != nil || r.result.ExitCode != 0 {
 			t.Fatalf("Launch = %+v, %v", r.result, r.err)
@@ -213,10 +188,6 @@ func TestSendMessageRefusesARunWithoutAnInbox(t *testing.T) {
 	})
 }
 
-// TestTakeAndWithdrawLeaveOneWinner races the supervisor's take against
-// the daemon's withdraw over the same messages: each message ends taken or
-// refused, never both, and a withdraw reports delivered exactly when the
-// take won.
 func TestTakeAndWithdrawLeaveOneWinner(t *testing.T) {
 	t.Parallel()
 	l := layoutFor(t.TempDir(), "run-race")
@@ -265,10 +236,6 @@ func TestTakeAndWithdrawLeaveOneWinner(t *testing.T) {
 	}
 }
 
-// TestTheLongestMessageFitsItsRecord writes a message whose text and
-// command ID are at their bounds, made of the byte JSON escapes longest,
-// and reads it back, so the domain's bounds never outgrow the record a
-// message file is read through.
 func TestTheLongestMessageFitsItsRecord(t *testing.T) {
 	t.Parallel()
 	l := layoutFor(t.TempDir(), "run-long")

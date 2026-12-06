@@ -28,20 +28,12 @@ const (
 	followInvocation domain.InvocationID = "inv-follow-cli"
 )
 
-// followBase is fixed and safely in the past, so the seeded timeline renders
-// the same instants on every run and a seeded observation is always older
-// than any freshness window a test would pass.
 var followBase = time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
 
 func followAt(seconds int) time.Time {
 	return followBase.Add(time.Duration(seconds) * time.Second)
 }
 
-// seedFollowStore lays down a topic key and then the migrated template at
-// path, in the order topicstore.Open's store-birth rule needs: a store that
-// exists without its key fails closed. The topicstore.Open that follows
-// opens an existing store with its key and runs no migrations. It mirrors
-// observedb's seedTopicStore, a test helper this package can't import.
 func seedFollowStore(t *testing.T, path string) {
 	t.Helper()
 	if _, err := topicstore.LoadOrCreateKey(path, false); err != nil {
@@ -50,10 +42,6 @@ func seedFollowStore(t *testing.T, path string) {
 	storetest.Copy(t, path)
 }
 
-// openFollowStore opens an empty store, copied from the migrated template, at
-// a temporary path and returns both the handle for seeding and the path the
-// command is given, so the test exercises the command's own open of the
-// daemon's database.
 func openFollowStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "freeside.db")
@@ -143,10 +131,6 @@ func assertFollowContains(t *testing.T, output string, want ...string) {
 	}
 }
 
-// TestFollowCommandFollowsANormalRunToItsOutcome is the CLI-level normal-run
-// scenario: the command opens the daemon's own database, replays the observed
-// timeline, and keeps following until the run's outcome is final, including
-// milestones committed after the outcome's own transaction.
 func TestFollowCommandFollowsANormalRunToItsOutcome(t *testing.T) {
 	t.Parallel()
 	st, path := openFollowStore(t)
@@ -156,8 +140,6 @@ func TestFollowCommandFollowsANormalRunToItsOutcome(t *testing.T) {
 		followMilestone(domain.MilestoneInvocationStarted, 1))
 	recordFollowObservation(t, st, domain.ObservedStatusRunning, true, followAt(2))
 
-	// Advance the run while the follow is already reading, so the growing
-	// timeline is what the command reports rather than a single snapshot.
 	completed := make(chan struct{})
 	go func() {
 		defer close(completed)
@@ -191,9 +173,6 @@ func TestFollowCommandFollowsANormalRunToItsOutcome(t *testing.T) {
 	}
 }
 
-// TestFollowCommandShowsAHeldRunsSafeReason is the CLI-level held-run
-// scenario: the hold displays the contract's closed cause code, and nothing
-// beside it, because no free-text reason exists to display.
 func TestFollowCommandShowsAHeldRunsSafeReason(t *testing.T) {
 	t.Parallel()
 	st, path := openFollowStore(t)
@@ -211,9 +190,6 @@ func TestFollowCommandShowsAHeldRunsSafeReason(t *testing.T) {
 	)
 }
 
-// TestFollowCommandReportsATerminalFailure is the CLI-level failure scenario:
-// a failed execution ends the follow with the recorded terminal class, and
-// observing a failed run is not itself a command failure.
 func TestFollowCommandReportsATerminalFailure(t *testing.T) {
 	t.Parallel()
 	st, path := openFollowStore(t)
@@ -364,11 +340,6 @@ func TestFollowCommandSnapshotProjectsCurrentHoldWithoutAttention(t *testing.T) 
 	checkSnapshot("hold cleared", "")
 }
 
-// TestFollowCommandSnapshotProjectsAdjudications asserts the machine-readable
-// snapshot threads the bounded adjudication dispatch projection end to end and
-// leaks no adjudication prose: one engine fast-path entry emits its producer,
-// route, severity, in-surface bit, and resolved-policy digest, while its
-// rationale never appears.
 func TestFollowCommandSnapshotProjectsAdjudications(t *testing.T) {
 	t.Parallel()
 	st, path := openFollowStore(t)
@@ -458,7 +429,6 @@ func TestFollowCommandSnapshotProjectsAdjudications(t *testing.T) {
 		!dispatch.InSurface || dispatch.ResolvedPolicyDigest != policy.Digest {
 		t.Fatalf("snapshot adjudication dispatch = %+v", dispatch)
 	}
-	// The emitted JSON must carry the field by its wire name and never the prose.
 	if !strings.Contains(output, `"adjudications"`) || !strings.Contains(output, `"in_surface"`) {
 		t.Fatalf("snapshot missing adjudications wire shape: %s", output)
 	}
@@ -530,10 +500,6 @@ func TestFollowCommandReportsPersistedSpecificationAsImplementationBound(t *test
 		got.Lineage.ApprovedSpecDigest != approvedSpec {
 		t.Fatalf("persisted specification snapshot = %+v", got)
 	}
-	// The hand-off settles the run (#3043): its outcome is final, so a
-	// streaming follow ends on it instead of polling. An interrupted follow
-	// would print the pending outcome instead, so the deadline only bounds a
-	// regression; it is not the end this asserts.
 	if got.Outcome != domain.RunOutcomeHandedOff {
 		t.Fatalf("persisted specification outcome = %q, want handed_off", got.Outcome)
 	}
@@ -551,10 +517,6 @@ func TestFollowCommandReportsPersistedSpecificationAsImplementationBound(t *test
 	}
 }
 
-// TestFollowCommandResumesAcrossReconnectAndDaemonRestart is the reconnect
-// scenario: the timeline is durable, so a second command run replays every
-// milestone the first one saw, and the observation that the stopped daemon
-// left behind ages into an observation gap instead of a stale live verdict.
 func TestFollowCommandResumesAcrossReconnectAndDaemonRestart(t *testing.T) {
 	t.Parallel()
 	st, path := openFollowStore(t)
@@ -562,9 +524,6 @@ func TestFollowCommandResumesAcrossReconnectAndDaemonRestart(t *testing.T) {
 		followMilestone(domain.MilestoneRunSubmitted, 0),
 		followMilestone(domain.MilestoneInvocationAdmitted, 1),
 		followMilestone(domain.MilestoneInvocationStarted, 1))
-	// A live observation the daemon wrote just before it stopped. The fixture
-	// instant is in the past, so the command's own wall clock reads it
-	// exactly as an operator reconnecting after a restart would.
 	recordFollowObservation(t, st, domain.ObservedStatusRunning, true, followAt(2))
 
 	first, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-once")
@@ -575,11 +534,6 @@ func TestFollowCommandResumesAcrossReconnectAndDaemonRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reconnected follow: %v", err)
 	}
-	// elapsed= is rendered from the real clock as now-submitted truncated to
-	// whole seconds, so the two invocations differ by a second whenever they
-	// straddle a second boundary. Mask that one field: the assertion is that
-	// the durable timeline replays identically across reconnect, not which
-	// wall-clock second each invocation happened to land on.
 	if maskElapsed(first) != maskElapsed(second) {
 		t.Errorf("reconnect lost the observed timeline:\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
@@ -594,9 +548,6 @@ func TestFollowCommandResumesAcrossReconnectAndDaemonRestart(t *testing.T) {
 		t.Errorf("a stopped daemon's observation still reads as live:\n%s", second)
 	}
 
-	// A daemon that comes back and re-observes the runtime closes the gap, so
-	// the reading above is the observation's age and not a display that can
-	// never say live.
 	recordFollowObservation(t, st, domain.ObservedStatusRunning, true, time.Now().UTC())
 	live, err := runFollowCLI(t, "-db", path, "-run", string(followRun), "-once")
 	if err != nil {
@@ -605,20 +556,12 @@ func TestFollowCommandResumesAcrossReconnectAndDaemonRestart(t *testing.T) {
 	assertFollowContains(t, live, "status=running  liveness=observed_live")
 }
 
-// elapsedValue matches the single clock-derived field in a follow output.
-// Named to avoid colliding with the production elapsedField in follow.go.
 var elapsedValue = regexp.MustCompile(`elapsed=\S+`)
 
-// maskElapsed removes the one clock-derived value from a follow output so
-// byte-for-byte comparisons assert timeline replay, not which wall-clock
-// second the invocation happened to land on.
 func maskElapsed(output string) string {
 	return elapsedValue.ReplaceAllString(output, "elapsed=<masked>")
 }
 
-// TestFollowCommandShowsElapsedAndLastObservation pins the two quantities the
-// contract does derive, and the absence of the one it refuses to invent. A
-// concluded run's elapsed clock is frozen at its conclusion.
 func TestFollowCommandShowsElapsedAndLastObservation(t *testing.T) {
 	t.Parallel()
 	st, path := openFollowStore(t)
@@ -644,11 +587,6 @@ func TestFollowCommandShowsElapsedAndLastObservation(t *testing.T) {
 	}
 }
 
-// TestFollowCommandKeepsTheClockRunningUntilTheOutcomeIsFinal covers the run
-// that completed its execution and is still waiting on import and
-// publication. The model freezes elapsed at the terminal milestone, but the
-// run is not over, so the display must keep counting rather than understate
-// how long the operator has been waiting.
 func TestFollowCommandKeepsTheClockRunningUntilTheOutcomeIsFinal(t *testing.T) {
 	t.Parallel()
 	st, path := openFollowStore(t)
@@ -668,17 +606,11 @@ func TestFollowCommandKeepsTheClockRunningUntilTheOutcomeIsFinal(t *testing.T) {
 	if strings.Contains(output, "elapsed=40s") {
 		t.Errorf("elapsed froze at the terminal milestone while the run is pending:\n%s", output)
 	}
-	// The fixture is dated well in the past, so a clock that is still running
-	// reports far more than the run's 40 seconds of execution.
 	if !strings.Contains(output, "elapsed=") || strings.Contains(output, "elapsed=unknown") {
 		t.Errorf("pending run shows no elapsed clock:\n%s", output)
 	}
 }
 
-// openSeededFollowStore opens a store at a temporary path holding the
-// representative fixture, with the attended_dev floor its admissions were
-// recorded under, and returns its running retry attempt: one invocation whose
-// row is running and live.
 func openSeededFollowStore(t *testing.T) (
 	*store.Store, string, domain.ExecutionAdmission, domain.InvocationObservation,
 ) {
@@ -730,9 +662,6 @@ func openSeededFollowStore(t *testing.T) (
 	return st, path, admission, observation.Invocations[0]
 }
 
-// TestFollowCommandRefusesAnUnbackedTerminal appends a terminal milestone no
-// outcome or export backs. The command fails as an observation failure and
-// prints neither the forged status nor the row's.
 func TestFollowCommandRefusesAnUnbackedTerminal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -775,9 +704,8 @@ func TestFollowCommandRejectsFlagMisuse(t *testing.T) {
 	t.Parallel()
 	_, path := openFollowStore(t)
 	for _, tc := range []struct {
-		name string
-		args []string
-		// message, when set, is text the usage error must carry.
+		name    string
+		args    []string
 		message string
 	}{
 		{name: "no database", args: []string{"-run", string(followRun)}},
@@ -842,9 +770,6 @@ func TestFollowCommandRejectsFlagMisuse(t *testing.T) {
 			if err == nil {
 				t.Fatalf("follow accepted %v, output:\n%s", tc.args, output)
 			}
-			// An invocation mistake is not an observation failure: the
-			// caller has to be able to tell a typo from a run it could not
-			// read, which is the whole point of the separate exit code.
 			if !errors.Is(err, ErrUsage) {
 				t.Errorf("follow %v err = %v, want %v", tc.args, err, ErrUsage)
 			}
@@ -861,9 +786,6 @@ func TestFollowCommandRejectsFlagMisuse(t *testing.T) {
 	}
 }
 
-// TestExitCodeSeparatesMisuseFromObservationFailure pins the exit contract the
-// command documents: a caller has to be able to tell a bad invocation from a
-// run it could not observe, and a successfully observed failure from both.
 func TestExitCodeSeparatesMisuseFromObservationFailure(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

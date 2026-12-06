@@ -17,9 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// routingFixture is an adopted agent tree committed in a fresh checkout,
-// with the adopt fixture's store, which holds the enrollments the tree's
-// lineup names.
 type routingFixture struct {
 	dbPath, checkout, commit string
 	revision                 domain.Digest
@@ -40,8 +37,6 @@ func newRoutingFixture(t *testing.T) routingFixture {
 	}
 }
 
-// lineup returns the enrollment and model the tree's lineup binds the role
-// to.
 func (f routingFixture) lineup(t *testing.T, role domain.RoleName) domain.TaskLineSelection {
 	t.Helper()
 	for _, line := range f.tree.Lineup {
@@ -53,7 +48,6 @@ func (f routingFixture) lineup(t *testing.T, role domain.RoleName) domain.TaskLi
 	return domain.TaskLineSelection{}
 }
 
-// withStore runs fn against the fixture's store while no daemon holds it.
 func (f routingFixture) withStore(t *testing.T, fn func(*store.Store) error) {
 	t.Helper()
 	st := storetest.Open(t, f.dbPath, store.Options{})
@@ -65,7 +59,6 @@ func (f routingFixture) withStore(t *testing.T, fn func(*store.Store) error) {
 	}
 }
 
-// identity returns the auth identity that holds the enrollment.
 func (f routingFixture) identity(t *testing.T, id domain.ClientEnrollmentID) domain.AuthIdentity {
 	t.Helper()
 	var identity domain.AuthIdentity
@@ -168,10 +161,6 @@ func TestRoutingSetAndShowOnAStoppedDaemon(t *testing.T) {
 	}
 }
 
-// TestRoutingSetRefusesAnEnrollmentThatCannotRoute: an enrollment the store
-// lacks, one on a disabled identity, and one whose recorded catalog does not
-// serve the role's lineup model are refused, the refusal names the role and
-// position but not the enrollment, and nothing is written.
 func TestRoutingSetRefusesAnEnrollmentThatCannotRoute(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -231,10 +220,6 @@ func TestRoutingSetRefusesAnEnrollmentThatCannotRoute(t *testing.T) {
 	}
 }
 
-// TestRoutingSetRecordsADrainFirstAccount: -drain-first names the pool of an
-// ordered enrollment, a set without it clears the account as a new
-// revision, and an account no ordered enrollment is on is refused and writes
-// nothing, including the pool of an enrollment the order leaves out.
 func TestRoutingSetRecordsADrainFirstAccount(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -320,8 +305,6 @@ func TestRoutingCommandRefusals(t *testing.T) {
 
 func TestRoutingUsesRunningDaemonStore(t *testing.T) {
 	t.Parallel()
-	// The adopt fixture's store is a seeded template store, which a daemon
-	// opens, and holds the lineup's enrollments.
 	f := newRoutingFixture(t)
 	enrollment := string(f.lineup(t, domain.RoleImplementer).EnrollmentID)
 	dbPath := f.dbPath
@@ -355,7 +338,6 @@ func TestRoutingUsesRunningDaemonStore(t *testing.T) {
 	if repeat := decodeRoutingSet(t, output); repeat.Recorded || repeat.Policy.Revision != 1 {
 		t.Fatalf("repeat = %+v", repeat)
 	}
-	// The daemon's refusal reaches the operator without the enrollment.
 	if _, err := f.set(ctx, "-order", "implementer=not-enrolled/claude_code"); err == nil ||
 		!strings.Contains(err.Error(), "role implementer enrollment 1") || strings.Contains(err.Error(), "not-enrolled") {
 		t.Fatalf("forwarded refusal = %v", err)

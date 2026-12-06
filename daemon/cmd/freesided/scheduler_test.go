@@ -42,10 +42,6 @@ func schedTestResolvedPolicy(runID domain.RunID) domain.ResolvedPolicy {
 	return policy
 }
 
-// seedCaptureRun persists the run and resolved policy the declaration
-// re-gate re-derives from (an empty declared scope pairs with a policy
-// declaring no paths key), so capture fixtures satisfy the reconstruction
-// gates the production flow satisfies by construction.
 func seedCaptureRun(t *testing.T, st *store.Store, runID domain.RunID) {
 	t.Helper()
 	ctx := context.Background()
@@ -195,8 +191,6 @@ func capturedRunWithCriterion(
 	return capturedRunAtHead(t, st, runID, itemID, criterion, boundIssue, "cafed00d")
 }
 
-// capturedRunAtHead is capturedRunWithCriterion publishing head, for a test
-// whose coordinates must validate as full SHAs.
 func capturedRunAtHead(
 	t *testing.T, st *store.Store, runID domain.RunID, itemID domain.ItemID,
 	criterion domain.CompletionCriterionKind, boundIssue *int, head string,
@@ -231,11 +225,9 @@ func capturedRunAtHead(
 		Type:    domain.AttentionReadyForFinalReview, Priority: domain.PriorityNormal,
 		Reason:            "published and verified",
 		RequestedDecision: []domain.Action{domain.ActionOpenPR, domain.ActionMarkSeen},
-		// PRHeadSHA is the head anchor the capture pass verifies the
-		// binding against.
-		PRHeadSHA:   head,
-		PRReference: &domain.PRReference{Repo: "owner/repo", Number: 450},
-		ItemVersion: 1, InterruptionClass: domain.InterruptionPlannedGate,
+		PRHeadSHA:         head,
+		PRReference:       &domain.PRReference{Repo: "owner/repo", Number: 450},
+		ItemVersion:       1, InterruptionClass: domain.InterruptionPlannedGate,
 		Status: domain.StatusOpen,
 	}, nil)
 	if err != nil {
@@ -259,8 +251,6 @@ func capturedRunAtHead(
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Publication convergence records the ready milestone alongside the ready
-	// item; the completion mirror is written only over a standing ready.
 	publicationInvocation := authority.publicationInvocationID
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.AppendRunMilestone(ctx, domain.RunMilestone{

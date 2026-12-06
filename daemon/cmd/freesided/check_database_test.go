@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// checkDatabaseFixture is an ephemeral-tier live database and state
-// directory under a temporary root.
 type checkDatabaseFixture struct {
 	dbPath, stateDir string
 }
@@ -42,7 +40,6 @@ func (f checkDatabaseFixture) run(t *testing.T, ctx context.Context, seams check
 	return out.String(), err
 }
 
-// requireNoCopy checks the copy's directory is gone.
 func (f checkDatabaseFixture) requireNoCopy(t *testing.T) {
 	t.Helper()
 	if _, err := os.Lstat(filepath.Join(f.stateDir, checkDatabaseDirName)); !errors.Is(err, os.ErrNotExist) {
@@ -50,7 +47,6 @@ func (f checkDatabaseFixture) requireNoCopy(t *testing.T) {
 	}
 }
 
-// writeLiveDatabaseAt writes a live database an older build left at version.
 func writeLiveDatabaseAt(t *testing.T, path string, version int) {
 	t.Helper()
 	body, err := store.TemplateDatabaseAt(t.Context(), version)
@@ -62,10 +58,6 @@ func writeLiveDatabaseAt(t *testing.T, path string, version int) {
 	}
 }
 
-// TestCheckDatabaseStoppedOlderSchema covers the case freesided snapshot
-// cannot: no daemon runs, and this build adds a migration the live database
-// lacks. The check copies without reading the schema, migrates the copy,
-// and leaves the live file byte-for-byte unchanged.
 func TestCheckDatabaseStoppedOlderSchema(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -99,9 +91,6 @@ func TestCheckDatabaseStoppedOlderSchema(t *testing.T) {
 	}
 }
 
-// TestCheckDatabaseThroughRunningDaemon: with a daemon running, the daemon
-// writes the copy over the control socket, and the check still passes and
-// cleans up.
 func TestCheckDatabaseThroughRunningDaemon(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -125,10 +114,6 @@ func TestCheckDatabaseThroughRunningDaemon(t *testing.T) {
 	f.requireNoCopy(t)
 }
 
-// TestCheckDatabaseRepresentativeFixture runs the check over a store the
-// representative fixture seeded, which fills runs, tasks, attention items,
-// admissions, review records, and work units, so the walk's reads decode
-// populated rows here and not only empty tables.
 func TestCheckDatabaseRepresentativeFixture(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -150,8 +135,6 @@ func TestCheckDatabaseRepresentativeFixture(t *testing.T) {
 	f.requireNoCopy(t)
 }
 
-// TestCheckDatabaseNamesFailedMigration prints the failing file, never the
-// migration's own error text.
 func TestCheckDatabaseNamesFailedMigration(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -171,9 +154,6 @@ func TestCheckDatabaseNamesFailedMigration(t *testing.T) {
 	f.requireNoCopy(t)
 }
 
-// TestCheckDatabaseNamesBelowBaselineRefusal: a database below the migration
-// baseline gets the store's refusal, which names the baseline and a build
-// that migrates it, instead of the generic history mismatch.
 func TestCheckDatabaseNamesBelowBaselineRefusal(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -191,8 +171,6 @@ func TestCheckDatabaseNamesBelowBaselineRefusal(t *testing.T) {
 	f.requireNoCopy(t)
 }
 
-// TestCheckDatabaseNamesFailedKindsOnly tampers a stored row; the check
-// fails naming the kind, and nothing from the row reaches its output.
 func TestCheckDatabaseNamesFailedKindsOnly(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -223,8 +201,6 @@ func TestCheckDatabaseNamesFailedKindsOnly(t *testing.T) {
 	f.requireNoCopy(t)
 }
 
-// TestCheckDatabaseRemovesStaleCopy: a copy a killed run left behind is
-// removed before the next copy is made.
 func TestCheckDatabaseRemovesStaleCopy(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -242,8 +218,6 @@ func TestCheckDatabaseRemovesStaleCopy(t *testing.T) {
 	f.requireNoCopy(t)
 }
 
-// TestCheckDatabaseCanceledAfterCopy: a signal after the copy is made ends
-// the check with the context's error and removes the copy.
 func TestCheckDatabaseCanceledAfterCopy(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -289,8 +263,6 @@ func TestCheckDatabaseRejectsBadArguments(t *testing.T) {
 	}
 }
 
-// TestCheckDatabaseNeedsALiveDatabase refuses a tier with no database and
-// creates nothing beside the missing file.
 func TestCheckDatabaseNeedsALiveDatabase(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -306,9 +278,6 @@ func TestCheckDatabaseNeedsALiveDatabase(t *testing.T) {
 	}
 }
 
-// TestCheckDatabaseContainsAPanic: a panic while reading the copy fails the
-// check without printing the panic value, which can quote a stored row, and
-// the copy is still removed.
 func TestCheckDatabaseContainsAPanic(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)
@@ -328,8 +297,6 @@ func TestCheckDatabaseContainsAPanic(t *testing.T) {
 	f.requireNoCopy(t)
 }
 
-// TestCheckDatabaseRefusesADatabaseInsideItsCopyDirectory: the sweep of a
-// stale copy would delete a -db that lives where the copy goes.
 func TestCheckDatabaseRefusesADatabaseInsideItsCopyDirectory(t *testing.T) {
 	t.Parallel()
 	f := newCheckDatabaseFixture(t)

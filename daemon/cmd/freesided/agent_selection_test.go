@@ -22,8 +22,6 @@ func testObservedClaudeCapabilities() domain.LaunchCapabilitySet {
 		domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance, domain.LaunchCapRouteStoreContract)
 }
 
-// These fixtures test admission, not a real harness. Their proof is explicit
-// so changing an adapter declaration cannot silently grow fixture coverage.
 func recordTestClaudeAdapterConformance(ctx context.Context, st *store.Store, at time.Time) error {
 	return daemoncompose.RecordObservedAdapterConformance(ctx, st, testObservedClaudeCapabilities(), nil, at)
 }
@@ -91,8 +89,6 @@ func TestObservedAdapterCoverageHoldsWriterAdmission(t *testing.T) {
 	})
 }
 
-// adapterProofEnv is an adopted lineup whose implementer the adapter proof
-// resolves, with the store it was adopted into.
 type adapterProofEnv struct {
 	st          *store.Store
 	tree        agenttree.Tree
@@ -101,8 +97,6 @@ type adapterProofEnv struct {
 	prompts     map[domain.RoleName]domain.Digest
 }
 
-// withAdapterProof adopts the fixture lineup and runs fn against it. The
-// store holds no adapter conformance record.
 func withAdapterProof(t *testing.T, fn func(adapterProofEnv)) {
 	t.Helper()
 	f := newAuthAdoptFixture(t)
@@ -124,7 +118,6 @@ func withAdapterProof(t *testing.T, fn func(adapterProofEnv)) {
 	})
 }
 
-// adapterProofSelection is the selection the daemon would load from tree.
 func adapterProofSelection(t *testing.T, tree agenttree.Tree) engine.AgentSelection {
 	t.Helper()
 	revision, err := treeRevision(tree)
@@ -137,8 +130,6 @@ func adapterProofSelection(t *testing.T, tree agenttree.Tree) engine.AgentSelect
 	}
 }
 
-// latestAdapterRecord is the Claude ward adapter's latest conformance
-// record, and false when it has none.
 func latestAdapterRecord(t *testing.T, st *store.Store) (domain.AdapterConformance, bool) {
 	t.Helper()
 	adapter, err := agentbaseline.ClaudeWardAdapter()
@@ -157,15 +148,11 @@ func latestAdapterRecord(t *testing.T, st *store.Store) (domain.AdapterConforman
 	return record, found
 }
 
-// proofResult is what a scripted proof observes on one subscription.
 type proofResult struct {
 	observed domain.LaunchCapabilitySet
 	err      error
 }
 
-// scriptedProof returns an observe that answers each enrollment's proof from
-// results, and the enrollments it launched on, in order. A launch on an
-// enrollment results does not name fails the test.
 func scriptedProof(t *testing.T, results map[domain.ClientEnrollmentID]proofResult) (func(engine.RoleAgent) (domain.LaunchCapabilitySet, error), *[]domain.ClientEnrollmentID) {
 	t.Helper()
 	var launched []domain.ClientEnrollmentID
@@ -180,19 +167,10 @@ func scriptedProof(t *testing.T, results map[domain.ClientEnrollmentID]proofResu
 	}, &launched
 }
 
-// reducedClaudeCapabilities is a proof that saw every capability but one.
 func reducedClaudeCapabilities() domain.LaunchCapabilitySet {
 	return slices.DeleteFunc(testObservedClaudeCapabilities(), func(c domain.LaunchCapability) bool { return c == domain.LaunchCapMutationTools })
 }
 
-// TestMarkedImplementerLeavesTheAdapterRecord: when the lineup implementer's
-// generation is marked and no other subscription could run its line, the
-// conformance pass cannot run, so it records nothing about the adapter and
-// the earlier pass stands. With a healthy second subscription the proof runs
-// there instead (#2971), and a writer on it stays admitted. Re-enrollment
-// readmits the marked roles and puts the proof back on the implementer
-// without a restart. A resolution failure other than the mark still records
-// failed and tries no other subscription.
 func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 	t.Parallel()
 	withAdapterProof(t, func(env adapterProofEnv) {
@@ -212,9 +190,6 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 			t.Fatalf("marked implementer with no substitute launched %v and recorded %+v, want the earlier %+v", *launched, got, passed)
 		}
 
-		// The specifier moves to a healthy second subscription, which the
-		// proof now runs on. The implementer and remediator stay on the
-		// marked generation.
 		second := enrollSecondSubscription(t, st, source, at)
 		for i := range tree.Lineup {
 			if domain.RoleName(tree.Lineup[i].Key) == domain.RoleSpecifier {
@@ -255,9 +230,6 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 			t.Fatalf("proof after re-enrollment launched %v and recorded %+v", *launched, got)
 		}
 
-		// An implementer line naming no enrollment is a refusal other than
-		// the mark, so the pass still records failed and launches nothing,
-		// though the second subscription could run the line.
 		moved := lineupSelection(t, tree, domain.RoleImplementer)
 		for i := range tree.Lineup {
 			if tree.Lineup[i].Selection.Names == moved.Names() {
@@ -274,11 +246,6 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 	})
 }
 
-// TestAdapterProofTriesAnotherSubscription: a proof that fails on the
-// implementer's subscription, by an error or a reduced observation, runs
-// again on another subscription that could run the implementer's line, and a
-// full pass there records passed (#2971, case 1). The record then admits a
-// writer on that subscription.
 func TestAdapterProofTriesAnotherSubscription(t *testing.T) {
 	t.Parallel()
 	for name, implementerResult := range map[string]proofResult{
@@ -319,10 +286,6 @@ func TestAdapterProofTriesAnotherSubscription(t *testing.T) {
 	}
 }
 
-// TestAdapterFailureOnEverySubscriptionRecordsFailed: when the proof falls
-// short on every subscription, the pass records the first proof's
-// observation, so a failed adapter still revokes an older pass, and it
-// launches each subscription once.
 func TestAdapterFailureOnEverySubscriptionRecordsFailed(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -368,10 +331,6 @@ func TestAdapterFailureOnEverySubscriptionRecordsFailed(t *testing.T) {
 	}
 }
 
-// TestSubstituteMarkedDuringAnEarlierProofIsNotLaunched: the substitutes are
-// read before the first proof, which may run for minutes. A substitute whose
-// generation is marked while an earlier proof runs is re-read and not
-// launched, so the pass records the earlier proof's failure.
 func TestSubstituteMarkedDuringAnEarlierProofIsNotLaunched(t *testing.T) {
 	t.Parallel()
 	withAdapterProof(t, func(env adapterProofEnv) {
@@ -398,16 +357,10 @@ func TestSubstituteMarkedDuringAnEarlierProofIsNotLaunched(t *testing.T) {
 	})
 }
 
-// TestMarkedImplementerProvesOnAnotherSubscription: a marked implementer no
-// longer leaves the adapter without a usable record when another
-// subscription could run its line: after an interrupted proof's failed
-// record (case 2), or with no record yet for a new adapter digest (case 3),
-// the pass proves on the healthy subscription and records passed.
 func TestMarkedImplementerProvesOnAnotherSubscription(t *testing.T) {
 	t.Parallel()
 	for name, prior := range map[string]func(context.Context, *store.Store) error{
 		"interrupted proof": func(ctx context.Context, st *store.Store) error {
-			// What recoverAdapterConformance records for a leftover intent.
 			return daemoncompose.RecordObservedAdapterConformance(ctx, st, nil, errors.New("interrupted adapter proof"), time.Now().UTC())
 		},
 		"new adapter digest": nil,
@@ -431,8 +384,6 @@ func TestMarkedImplementerProvesOnAnotherSubscription(t *testing.T) {
 					t.Fatal(err)
 				}
 				leaser := &daemoncompose.AdapterConformanceLeaser{Leaser: adapters.Leaser, Store: st}
-				// The proof's invocation mounts the substitute's own
-				// generation, as observeClaudeAdapter binds it.
 				observe := func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 					const holder domain.InvocationID = "adapter-conformance-substitute"
 					release := leaser.Bind(holder, agent)

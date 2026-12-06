@@ -16,9 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestBootstrapReconstructsInboxAfterMissedNotifications is §5.14 test 3:
-// bootstrap needs no notification cursor or event history; the canonical
-// store snapshot alone reconstructs every current inbox item.
 func TestBootstrapReconstructsInboxAfterMissedNotifications(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -80,10 +77,6 @@ func TestBootstrapReconstructsInboxAfterMissedNotifications(t *testing.T) {
 	}
 }
 
-// TestBootstrapProjectsOneTransactionalSnapshot covers #66 acceptance 4 at
-// the service boundary. The store's permanent concurrent-write test proves
-// isolation; this pins that signet reads ServerState and all four collections
-// through that one callback and preserves every row's stamped metadata.
 func TestBootstrapProjectsOneTransactionalSnapshot(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -116,15 +109,6 @@ func TestBootstrapProjectsOneTransactionalSnapshot(t *testing.T) {
 	}
 }
 
-// seedSpecificationCampaign seeds one production campaign through its resolved
-// spec-approval item: the specification run, its unapproved initial production
-// attempt, the spec artifact, and the resolved approval command. It leaves the
-// attempt unapproved and the implementation run unpersisted, returning the
-// campaign id, the specification run id, and the implementation run value the
-// caller persists after approving the attempt. Every seeded identifier derives
-// from implRunID so several campaigns can share one store. Both the
-// summary/timeline projection test and the specification hand-off tests
-// (#1183) build on this one scenario.
 func seedSpecificationCampaign(
 	t *testing.T, ctx context.Context, f fixture, implRunID domain.RunID,
 ) (domain.CampaignID, domain.RunID, domain.Run) {
@@ -209,9 +193,6 @@ func seedSpecificationCampaign(
 		if err := tx.MarkOutboxDispatched(ctx, string(specificationInvocationID)); err != nil {
 			return err
 		}
-		// The specification run's own run_submitted milestone; without it the run
-		// concludes unobserved, which is already finished, and would mask the
-		// active-to-finished transition the hand-off rule drives.
 		if err := tx.AppendRunMilestone(ctx, domain.RunMilestone{
 			RunID: specificationRunID, Kind: domain.MilestoneRunSubmitted,
 			InvocationID: &specificationInvocationID,
@@ -307,10 +288,6 @@ func seedSpecificationCampaign(
 	return campaignID, specificationRunID, run
 }
 
-// approveAndPersistImplementationRun approves run's initial production attempt
-// with its spec digest and persists the implementation run, the two writes the
-// engine commits when a specification is approved and its implementation
-// submitted.
 func approveAndPersistImplementationRun(t *testing.T, ctx context.Context, f fixture, campaignID domain.CampaignID, run domain.Run) {
 	t.Helper()
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
@@ -411,9 +388,6 @@ func TestRunSummariesAndTimelineProjectOneStoreRevision(t *testing.T) {
 	}
 }
 
-// seedProductionSubmission records an implementation run's production-invocation
-// outbox and its run_submitted milestone, so the run projects the pending
-// (active) outcome a bound specification run has left behind.
 func seedProductionSubmission(t *testing.T, ctx context.Context, f fixture, run domain.Run, recordedAt time.Time) {
 	t.Helper()
 	invocationID := run.Stages[0].Attempts[0].InvocationID
@@ -437,12 +411,6 @@ func seedProductionSubmission(t *testing.T, ctx context.Context, f fixture, run 
 	}
 }
 
-// TestSpecificationRunFinishesWhenImplementationBound is the #1183 acceptance:
-// a specification run leaves the active list once its production attempt is
-// approved and its implementation run bound, superseded by that implementation
-// run. Since #3043 its outcome is handed_off rather than pending. Before
-// approval it is active, pending, and unsuperseded, and the implementation
-// run is never superseded by the specification run.
 func TestSpecificationRunFinishesWhenImplementationBound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -497,8 +465,6 @@ func TestSpecificationRunFinishesWhenImplementationBound(t *testing.T) {
 		t.Fatalf("ListRuns missing runs: specification %v implementation %v", sawSpecification, sawImplementation)
 	}
 
-	// GetRunTimeline runs the same projection read; it must not fail closed on
-	// the new attempt read even though its wire shape carries no lifecycle.
 	timeline, err := f.service.GetRunTimeline(ctx, specificationRunID)
 	if err != nil {
 		t.Fatalf("GetRunTimeline(specification): %v", err)
@@ -508,9 +474,6 @@ func TestSpecificationRunFinishesWhenImplementationBound(t *testing.T) {
 	}
 }
 
-// TestBoundSpecificationRunsLeaveActiveList is the #1183 list-level acceptance:
-// over several campaigns, each with an approved attempt and an active
-// implementation run, no run left on the active list is a specification run.
 func TestBoundSpecificationRunsLeaveActiveList(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -582,10 +545,6 @@ func TestRunSummaryAuthenticatesSubmittedReservationBeforeAnAttemptExists(t *tes
 	}
 }
 
-// TestUnobservedLegacyRunProjectsWithoutBackfill is the acceptance for #733: a
-// pre-migration-0024 run has no observation milestones (0024 backfills none),
-// so the projection must report the unobserved outcome and synthesize no
-// milestones, distinct from the pending state a submitted run reports.
 func TestUnobservedLegacyRunProjectsWithoutBackfill(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -595,8 +554,6 @@ func TestUnobservedLegacyRunProjectsWithoutBackfill(t *testing.T) {
 		SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
 		Stages: []domain.Stage{{ID: "stage-legacy", RunID: "run-legacy", Name: "implementation"}},
 	}
-	// Persist the run with no milestone: the reconstructed observation history
-	// is empty, exactly as a run created before 0024 reads after upgrade.
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutRun(ctx, run)
 	}); err != nil {
@@ -621,21 +578,11 @@ func TestUnobservedLegacyRunProjectsWithoutBackfill(t *testing.T) {
 	}
 }
 
-// TestRestoreForcesFreshBootstrap is §5.14 test 8's server half, driven by the
-// real checkpoint/restore path (#165) rather than a bare epoch hook: a restore
-// atomically rolls the database back to the checkpoint and rotates the sync
-// epoch. The rollback regresses the item version and the revision below what a
-// client cached from the advanced world; the epoch change is what invalidates
-// that client's cursor even though its cached revision is now the higher one.
-// The eviction itself is client-side (SyncCoordinator/DecisionModel, #162);
-// this pins that the server exposes a fresh epoch over regressed state through
-// the real restore, not through store.NewEpoch.
 func TestRestoreForcesFreshBootstrap(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
 
-	// Checkpoint the seeded state (item-1 at version 1), then advance past it.
 	checkpoint := filepath.Join(t.TempDir(), "checkpoint.db")
 	if err := f.store.Checkpoint(ctx, checkpoint); err != nil {
 		t.Fatalf("Checkpoint: %v", err)
@@ -652,7 +599,6 @@ func TestRestoreForcesFreshBootstrap(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("advance item: %v", err)
 	}
-	// The state a client caches from the advanced world.
 	cached, err := f.service.Revision(ctx)
 	if err != nil {
 		t.Fatalf("Revision after advance: %v", err)
@@ -661,7 +607,6 @@ func TestRestoreForcesFreshBootstrap(t *testing.T) {
 		t.Fatalf("advance did not move revision %d -> %d", atCheckpoint.Revision, cached.Revision)
 	}
 
-	// Restore: data rolls back and the epoch rotates in one operation.
 	if _, err := f.store.Restore(ctx, checkpoint); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -670,13 +615,9 @@ func TestRestoreForcesFreshBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Revision after restore: %v", err)
 	}
-	// The epoch the cached client holds is now stale: it must discard and
-	// bootstrap regardless of its (higher) cached revision.
 	if after.SyncEpoch == cached.SyncEpoch {
 		t.Fatalf("epoch stayed %q across restore; a cached cursor would never evict", cached.SyncEpoch)
 	}
-	// Revision legitimately regressed to the checkpoint under the new epoch;
-	// revisions compare only within an epoch, so the lower value is unambiguous.
 	if after.Revision != atCheckpoint.Revision {
 		t.Fatalf("restore revision = %d, want checkpoint revision %d", after.Revision, atCheckpoint.Revision)
 	}
@@ -684,7 +625,6 @@ func TestRestoreForcesFreshBootstrap(t *testing.T) {
 		t.Fatalf("restore revision %d did not regress below the cached %d", after.Revision, cached.Revision)
 	}
 
-	// The canonical bootstrap carries the new epoch and the regressed item.
 	bootstrap, err := f.service.Bootstrap(ctx)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)

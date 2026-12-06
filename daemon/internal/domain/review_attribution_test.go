@@ -9,14 +9,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// reviewAttributionCase is one record kind seen through the attribution
-// fields both kinds share, so the rule is exercised once for each.
 type reviewAttributionCase struct {
-	name string
-	role domain.RoleName
-	// build returns a record of this kind's validation and labels under the
-	// given admission. The labels read the admission, so they are read only
-	// for a record that carries one.
+	name  string
+	role  domain.RoleName
 	build func(admission *domain.ReviewAdmission) (func() error, func() (string, string))
 }
 
@@ -41,9 +36,6 @@ func reviewAttributionCases() []reviewAttributionCase {
 	}
 }
 
-// TestReviewRecordAttributionIsItsSnapshot covers the rule both record kinds
-// share: a record names its reviewer through an admission snapshot of its own
-// invocation, run, and role, and a record without one is refused.
 func TestReviewRecordAttributionIsItsSnapshot(t *testing.T) {
 	t.Parallel()
 	for _, kind := range reviewAttributionCases() {
@@ -101,9 +93,6 @@ func TestReviewRecordAttributionIsItsSnapshot(t *testing.T) {
 	}
 }
 
-// TestReviewRecordLabelsComeFromItsAttribution pins what a reader shows: a
-// snapshot's lineage group and admitted model and effort, with an unrecorded
-// lineage shown as unknown.
 func TestReviewRecordLabelsComeFromItsAttribution(t *testing.T) {
 	t.Parallel()
 	for _, kind := range reviewAttributionCases() {
@@ -126,9 +115,6 @@ func TestReviewRecordLabelsComeFromItsAttribution(t *testing.T) {
 	}
 }
 
-// TestReviewRecordSharesSegment pins which records convergence reads as one
-// reviewer's consecutive passes: the same review configuration and the same
-// reviewer agent.
 func TestReviewRecordSharesSegment(t *testing.T) {
 	t.Parallel()
 	configuration := domain.Digest("sha256:" + strings.Repeat("c", 64))
@@ -158,8 +144,6 @@ func TestReviewRecordSharesSegment(t *testing.T) {
 		},
 		{name: "another reviewer", left: admitted(configuration, "a", nil), right: admitted(configuration, "b", nil)},
 		{
-			// A reviewer line set between rounds selects another agent under
-			// the same configuration, which opens a new segment.
 			name: "a reviewer line selects another agent", left: admitted(configuration, "a", nil),
 			right: admitted(configuration, "b", func(a *domain.ReviewAdmission) {
 				a.InvocationID = "review-run-1-2"

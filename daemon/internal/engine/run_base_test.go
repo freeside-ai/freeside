@@ -10,14 +10,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// testTip is a tip the composition would derive: the agent admission
-// fixture's repository and ref at sha.
 func testTip(sha string) domain.BaseRevision {
 	return domain.BaseRevision{Repo: "owner/repo", RepositoryID: 1, BaseRef: "refs/heads/main", BaseSHA: sha}
 }
 
-// deriveTip makes e derive *tip for every attempt, as the composition does
-// from the stored tip observation.
 func deriveTip(e *Engine, tip *domain.BaseRevision) {
 	e.derive = func(_ context.Context, id domain.InvocationID, _ ProjectAuthority) (string, domain.BaseRevision, error) {
 		return "workspace-" + string(id), *tip, nil
@@ -37,8 +33,6 @@ func getRun(t *testing.T, st *store.Store, id domain.RunID) domain.Run {
 	return run
 }
 
-// seedWriterRun stores a run with a production stage and no attempts, bound
-// to the fixture's policy and specification.
 func seedWriterRun(t *testing.T, f *agentAdmissionFixture, id domain.RunID, base *domain.BaseRevision) domain.Run {
 	t.Helper()
 	return seedRunPolicy(t, f.store, domain.Run{
@@ -56,10 +50,6 @@ func writerBinding(t *testing.T, run domain.Run, id domain.InvocationID) invocat
 	return invocationBinding{run: run, invocation: invocation}
 }
 
-// A run's first admission records its base, and every later writer
-// admission of the run starts there after the tip has moved: a remediation
-// round and an operator-feedback turn. TestARetryAttemptStartsAtTheRunBase
-// covers a retry, which needs a failed attempt.
 func TestLaterAdmissionsStartAtTheRunBase(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -116,9 +106,6 @@ func TestLaterAdmissionsStartAtTheRunBase(t *testing.T) {
 	}
 }
 
-// A run stored before #3203 has admissions and no base. Its next admission
-// adopts the base of its earliest recorded admission, and recording it
-// stores that base on the run. A run with no admissions takes the tip.
 func TestARunStoredWithoutABaseAdoptsItsEarliestAdmission(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -128,7 +115,6 @@ func TestARunStoredWithoutABaseAdoptsItsEarliestAdmission(t *testing.T) {
 	if err != nil || !admitted {
 		t.Fatalf("admitted %t, %v", admitted, err)
 	}
-	// The record the daemon wrote before the run carried a base.
 	f.record(t, admission)
 	legacy := getRun(t, f.store, f.run.ID)
 	if legacy.Base != nil {
@@ -147,7 +133,6 @@ func TestARunStoredWithoutABaseAdoptsItsEarliestAdmission(t *testing.T) {
 		t.Fatalf("legacy run admitted at %+v with base %+v, want its earliest admission's %+v", next.Base, base, want)
 	}
 
-	// recordAttempt needs the stage on the run.
 	legacy.Stages = append(legacy.Stages, stage)
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error { return tx.PutRun(t.Context(), legacy) }); err != nil {
 		t.Fatal(err)
@@ -170,8 +155,6 @@ func TestARunStoredWithoutABaseAdoptsItsEarliestAdmission(t *testing.T) {
 	}
 }
 
-// A first admission that finds the run recorded another base since it read
-// the run is refused and holds; the next pass admits at the recorded base.
 func TestAFirstAdmissionThatLostTheRaceHolds(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -212,8 +195,6 @@ func TestAFirstAdmissionThatLostTheRaceHolds(t *testing.T) {
 	}
 }
 
-// A run is admitted only under this composition's repository and ref, so a
-// run recorded under another is refused rather than seeded from it.
 func TestARunRecordedUnderAnotherRepositoryIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -230,11 +211,6 @@ func TestARunRecordedUnderAnotherRepositoryIsRefused(t *testing.T) {
 	}
 }
 
-// A run held before its first admission reads the current tip on every
-// pass, so image selection and the held run converge on the same commit; a
-// pass with no stored tip holds as input_unavailable and starts nothing. Once
-// admitted the run keeps its base, and a run first admitted after the tip
-// moves records the newer one in the same process.
 func TestAHeldRunFollowsTheTipUntilItsFirstAdmission(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)
@@ -286,8 +262,6 @@ func TestAHeldRunFollowsTheTipUntilItsFirstAdmission(t *testing.T) {
 		t.Fatalf("specification run base = %+v, want %+v", run.Base, second)
 	}
 
-	// The specification is accepted and submits the implementation run,
-	// which the attended engine admits only when asked.
 	tip = testTip("3333333333333333333333333333333333333333")
 	if result, err := h.engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 1 {
 		t.Fatalf("specification reconcile = %+v, %v", result, err)
@@ -330,8 +304,6 @@ func TestAHeldRunFollowsTheTipUntilItsFirstAdmission(t *testing.T) {
 	}
 }
 
-// A retry attempt dispatched after the tip moved starts at the run's base,
-// the commit its failed first attempt ran at.
 func TestARetryAttemptStartsAtTheRunBase(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 3)

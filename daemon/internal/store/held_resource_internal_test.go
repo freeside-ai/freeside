@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// putHeldItem stores a publish_blocked item for the fixture's run. A nil
-// reference is the hold that predates publication.
 func putHeldItem(
 	t *testing.T, st *Store, run domain.Run, id domain.ItemID, head string, reference *domain.PRReference,
 ) domain.AttentionItem {
@@ -51,11 +49,6 @@ func readHeldBinding(st *Store, id domain.ItemID) (domain.HeldItemPRBinding, err
 	return binding, err
 }
 
-// TestHeldItemPRBindingRoundTripsAndRegates covers a hold on a run whose
-// first publication already exists: the binding is proven by the same
-// admission, export, intent, and outcome as the ready binding, is write-once,
-// and is re-checked against its item, run, head, and pull request on every
-// read. A corrupt binding also fails the held item's own read.
 func TestHeldItemPRBindingRoundTripsAndRegates(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -125,7 +118,6 @@ func TestHeldItemPRBindingRoundTripsAndRegates(t *testing.T) {
 	if err := recordHeldBinding(st, restamped); !errors.Is(err, ErrImmutableConflict) {
 		t.Fatalf("different record for the same item = %v, want ErrImmutableConflict", err)
 	}
-	// The ready item's own binding and read are unaffected by its sibling.
 	if err := st.Read(ctx, func(tx *ReadTx) error {
 		if _, err := tx.GetReadyItemPRBinding(ctx, f.item.ID); err != nil {
 			return err
@@ -169,8 +161,6 @@ func TestHeldItemPRBindingRoundTripsAndRegates(t *testing.T) {
 			if _, err := st.db.ExecContext(ctx, tc.sql, append(tc.args, hold.ID)...); err != nil {
 				t.Fatal(err)
 			}
-			// A corrupt binding must never read as an absent one, so the
-			// refusal is a gate error and not ErrNotFound.
 			refused := func(err error) bool {
 				return !errors.Is(err, ErrNotFound) &&
 					(errors.Is(err, errRowInconsistent) || errors.Is(err, domain.ErrParentKeyMismatch))
@@ -187,8 +177,6 @@ func TestHeldItemPRBindingRoundTripsAndRegates(t *testing.T) {
 			restore(t)
 		})
 	}
-	// The body reference is compared to the store-owned anchor, so retargeting
-	// the item and its binding together still fails.
 	t.Run("item and binding retargeted together", func(t *testing.T) {
 		var itemBody string
 		if err := st.db.QueryRowContext(ctx,
@@ -216,8 +204,6 @@ func TestHeldItemPRBindingRoundTripsAndRegates(t *testing.T) {
 		t.Fatalf("restored binding = %#v, %v", got, err)
 	}
 
-	// Several holds may share one publication: a rerun holds under its own
-	// item ID on the run's publication invocation.
 	rerun := putHeldItem(t, st, f.run, "hold-rerun", f.binding.HeadSHA, reference)
 	second := binding
 	second.ItemID = rerun.ID
@@ -226,9 +212,6 @@ func TestHeldItemPRBindingRoundTripsAndRegates(t *testing.T) {
 	}
 }
 
-// TestReenteredHeldBinding covers a hold on a cycle that re-entered in place:
-// it published nothing, so its binding is proven by the re-entry authority
-// and inherits the predecessor's coordinates, as the ready binding is.
 func TestReenteredHeldBinding(t *testing.T) {
 	t.Parallel()
 	for _, reason := range []domain.ReadinessInvalidationReason{

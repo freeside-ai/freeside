@@ -24,11 +24,6 @@ const (
 	closureStoreProject = domain.ProjectID("proj-1")
 )
 
-// seedClosureChain seeds the durable rows a source-issue-closure proposal needs
-// for runID: a project, an issue-subject task, a run, a resolved policy, and a
-// work-unit declaration. It returns the store, the resolved policy, and the
-// task id so a caller can build a productionBinding. keys join the policy's
-// paths key, so a caller can turn the closure human gate on.
 func seedClosureChain(t *testing.T, runID domain.RunID, keys ...domain.PolicyKey) (*store.Store, domain.ResolvedPolicy, domain.TaskID) {
 	source := &domain.SpecificationSource{
 		Kind: domain.SpecificationSourceIssueSubject,
@@ -39,7 +34,6 @@ func seedClosureChain(t *testing.T, runID domain.RunID, keys ...domain.PolicyKey
 	return seedClosureChainWithSource(t, runID, source, keys...)
 }
 
-// closureHumanGateKey is the policy key that turns the closure human gate on.
 func closureHumanGateKey() domain.PolicyKey {
 	return domain.PolicyKey{
 		Key: policySourceIssueClosureGate, Value: "true",
@@ -56,8 +50,6 @@ func seedClosureChainWithSource(
 	return s, policy, taskID
 }
 
-// seedClosureRows writes seedClosureChainWithSource's rows into a store the
-// caller opened, so a test can choose the store's options.
 func seedClosureRows(
 	t *testing.T, s *store.Store, runID domain.RunID, source *domain.SpecificationSource, keys ...domain.PolicyKey,
 ) (domain.ResolvedPolicy, domain.TaskID) {
@@ -124,9 +116,6 @@ func closureStoreBinding(policy domain.ResolvedPolicy, taskID domain.TaskID) pro
 	}
 }
 
-// TestDecideClosableSourceVerifiesIssueSubject proves the engine mirrors the
-// store's verified determination for a same-repository issue-subject task, with
-// no proposed target (the daemon uses its bound issue).
 func TestDecideClosableSourceVerifiesIssueSubject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -150,9 +139,6 @@ func TestDecideClosableSourceVerifiesIssueSubject(t *testing.T) {
 		t.Errorf("verified source carries a proposed target %+v; want none", target)
 	}
 
-	// The repository id decides (#1537): after a rename the daemon runs under
-	// the new name, the subject bound under the old name stays verified, and the
-	// source reports the current name.
 	renamed := closureStoreBinding(policy, taskID)
 	renamed.admission.Base.Repo = "owner/renamed"
 	source, _, ok, err = w.decideClosableSource(ctx, task, renamed)
@@ -173,15 +159,6 @@ func TestDecideClosableSourceVerifiesIssueSubject(t *testing.T) {
 	}
 }
 
-// TestReconcileClosureDefaultPolicyRecordsBindingApproval proves the engine
-// emission end to end under the default policy: it decides the verified source,
-// admits a resolving policy_default proposal without asking the propose site
-// (the workflow has no inference client at all), and records a policy approval
-// that authorizes closing for the bound merge, with no attention item (#3023).
-// It runs for a daemon-bound issue subject (verified) and a same-repository
-// client source URL (recommended). A propose_site checkpoint stored before
-// #3023 under the default policy still binds its policy approval, so a run in
-// flight across the upgrade keeps its close.
 func TestReconcileClosureDefaultPolicyRecordsBindingApproval(t *testing.T) {
 	t.Parallel()
 	for _, origin := range []domain.ClosureFlagOrigin{
@@ -255,8 +232,6 @@ func testReconcileClosureDefaultPolicy(t *testing.T, origin domain.ClosureFlagOr
 		t.Fatalf("bind closure merge: %v", err)
 	}
 
-	// The recorded policy approval authorizes closing for the bound merge, and
-	// no attention item holds the pull request.
 	var approval *domain.ClosureApproval
 	var proposal domain.EffectProposal
 	var openFound bool
@@ -293,11 +268,6 @@ func testReconcileClosureDefaultPolicy(t *testing.T, origin domain.ClosureFlagOr
 	}
 }
 
-// TestBindClosureMergeRefusesForeignInstance proves the reconstruction re-gate: a
-// checkpoint instance id that belongs to another run cannot bind this run's merge
-// to a foreign proposal. The store re-gates closability but not ownership, so a
-// restored or corrupted checkpoint naming another run's instance must fail closed
-// with ErrParentKeyMismatch before any approval is recorded.
 func TestBindClosureMergeRefusesForeignInstance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -330,13 +300,10 @@ func TestBindClosureMergeRefusesForeignInstance(t *testing.T) {
 		Version: productionClosureCheckpointVersion, RunID: policy.RunID, PublicationID: "pub-1",
 		HasProposal: true, InstanceID: decided.InstanceID, Origin: domain.ClosureFlagOriginProposeSite,
 	}
-	// The instance is owned by "run-own"; a publishing run of "run-foreign" must be
-	// refused before any approval is recorded.
 	if err := w.bindClosureMerge(ctx, "run-foreign", binding, closure, merge); !errors.Is(err, domain.ErrParentKeyMismatch) {
 		t.Fatalf("bind foreign instance err = %v, want ErrParentKeyMismatch", err)
 	}
 
-	// No policy approval was recorded for the foreign-run bind.
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		approval, err := tx.ClosureApprovalForInstance(ctx, decided.InstanceID)
 		if err != nil {
@@ -351,8 +318,6 @@ func TestBindClosureMergeRefusesForeignInstance(t *testing.T) {
 	}
 }
 
-// TestAuthorSourceIssueSelection proves both author sites use the bound issue
-// subject for intake and read client source text only from the target repo.
 func TestAuthorSourceIssueSelection(t *testing.T) {
 	t.Parallel()
 	s, policy, taskID := seedClosureChain(t, "run-author-ref")
@@ -368,8 +333,6 @@ func TestAuthorSourceIssueSelection(t *testing.T) {
 	if want := "https://github.com/owner/repo/issues/7"; ref != want || number != 7 || !sameRepo {
 		t.Errorf("intake source = (%q, %d, %t), want (%q, 7, true)", ref, number, sameRepo, want)
 	}
-	// After a rename (#1537) the subject bound under the old name is still the
-	// target repository's, and the reference carries the current name.
 	renamed := closureStoreBinding(policy, taskID)
 	renamed.admission.Base.Repo = "owner/renamed"
 	ref, number, sameRepo, err = w.authorSourceIssue(context.Background(), task, renamed)

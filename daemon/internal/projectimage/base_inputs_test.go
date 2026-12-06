@@ -17,13 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// This digest is recorded in every project image and compared with the running
-// binary's before an image is reused at another commit. It changes whenever a
-// preparation helper, a launcher, a Containerfile template, or a toolchain pin
-// of any toolchain does, and from then on every image built by an earlier
-// binary is usable only at its build commit until the operator rebuilds it.
-// Update the pin when that is the intended cost of the edit, and say so in the
-// change.
 func TestPreparationDigestPinsTheBuilderSources(t *testing.T) {
 	t.Parallel()
 	const want = "sha256:360ff3b8b1573d8edeab9a2ec5303240402d581c6bd8e4adf39ea3e4bc98d0c0"
@@ -84,7 +77,6 @@ func TestPreparationDigestPinsTheBuilderSources(t *testing.T) {
 	}
 }
 
-// npmLayout is the layout of every image recorded before the Go path.
 var npmLayout = domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}
 
 type baseInputsRepo struct {
@@ -114,8 +106,6 @@ func (r baseInputsRepo) git(args ...string) string {
 	return strings.TrimSpace(string(output))
 }
 
-// commit applies changes (an empty value removes the path) and returns the
-// new commit.
 func (r baseInputsRepo) commit(changes map[string]string) string {
 	r.t.Helper()
 	for path, content := range changes {
@@ -149,7 +139,6 @@ func TestObserveBaseInputsReadsEachInputAtTheExactCommit(t *testing.T) {
 		"package.json": packageJSON, "package-lock.json": packageLock,
 		verify.DefaultRecipePath: testRecipe, "src/index.js": "export {};\n",
 	})
-	// The image a build at this commit would record.
 	image, err := domain.NewProjectImage(domain.ProjectImageInput{
 		Repository: "freeasinbird/gh-imgup", RepositoryID: 1278475858,
 		CommitSHA: build, RecipeDigest: verify.RecipeDigest([]byte(testRecipe)),
@@ -184,8 +173,6 @@ func TestObserveBaseInputsReadsEachInputAtTheExactCommit(t *testing.T) {
 		t.Fatalf("source-only commit refused: %v", err)
 	}
 
-	// Each case is one commit on top of the source-only one, then reverted,
-	// so every refusal is caused by exactly the named input.
 	refusals := []struct {
 		name    string
 		changes map[string]string
@@ -219,8 +206,6 @@ func TestObserveBaseInputsReadsEachInputAtTheExactCommit(t *testing.T) {
 				!strings.Contains(err.Error(), tc.names) {
 				t.Fatalf("AdmissibleAt at the drifted commit = %v, want a refusal naming %q", err, tc.names)
 			}
-			// The observation is of the named commit, not of the checkout's
-			// HEAD or worktree: the earlier commit still passes from here.
 			if err := image.AdmissibleAt(observe(t, sourceOnly), PreparationDigest()); err != nil {
 				t.Fatalf("source-only commit refused after the checkout moved: %v", err)
 			}
@@ -231,9 +216,6 @@ func TestObserveBaseInputsReadsEachInputAtTheExactCommit(t *testing.T) {
 		})
 	}
 
-	// A base whose tree declares no recipe contradicts nothing the image
-	// baked: this is every commit of a repository onboarded with a recipe
-	// supplied outside its tree.
 	undeclared := observe(t, repo.commit(map[string]string{verify.DefaultRecipePath: ""}))
 	if undeclared.RecipeDigest != "" {
 		t.Fatalf("recipe digest of a base without a recipe = %q, want empty", undeclared.RecipeDigest)
@@ -243,7 +225,6 @@ func TestObserveBaseInputsReadsEachInputAtTheExactCommit(t *testing.T) {
 	}
 	repo.commit(map[string]string{verify.DefaultRecipePath: testRecipe})
 
-	// Both unsupported inputs are reported, in the builder's order.
 	both := observe(t, repo.commit(map[string]string{
 		".npmrc": "audit=false\n", "npm-shrinkwrap.json": packageLock,
 	}))
@@ -252,9 +233,6 @@ func TestObserveBaseInputsReadsEachInputAtTheExactCommit(t *testing.T) {
 	}
 }
 
-// A manifest the base holds as a symlink has no bytes to compare, and the
-// builder would refuse to build from that commit. The observation fails
-// instead of reporting an empty hash as if the file were merely absent.
 func TestObserveBaseInputsRefusesANonRegularManifest(t *testing.T) {
 	t.Parallel()
 	repo := newBaseInputsRepo(t)
@@ -330,7 +308,6 @@ func TestObserveBaseInputsPinsOnceAndClosesItsReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(5, 1)
-	// A later call opens its own reader, including one whose read fails.
 	if _, err := ObserveBaseInputs(t.Context(), "git", repo.dir, strings.Repeat("0", 40), npmLayout); !errors.Is(err, verify.ErrGitPlumbing) {
 		t.Fatalf("missing commit = %v, want plumbing fault", err)
 	}

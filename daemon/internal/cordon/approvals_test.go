@@ -13,13 +13,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// approvedHost is a host whose launcher holds both approvals and the console.
 var approvedHost = HostFacts{ScreenRecording: true, Accessibility: true, DesktopSession: true, Console: true}
 
-// approvedBackend is a cordoned backend built where the program that starts
-// runs holds the approvals facts names, over a launcher of its own: a file
-// with one name that isn't the test binary, which the rules would otherwise
-// deny a run.
 func approvedBackend(t *testing.T, cfg Config, seeder Seeder, facts HostFacts) *Backend {
 	t.Helper()
 	b, err := newBackend(cfg, domain.BackendCordonedHostProcess, seeder,
@@ -42,7 +37,6 @@ func approvedBackend(t *testing.T, cfg Config, seeder Seeder, facts HostFacts) *
 	return b
 }
 
-// declare publishes a passing pass for b.
 func declare(t *testing.T, b *Backend) {
 	t.Helper()
 	generation, err := b.beginConformanceProof(nil)
@@ -54,10 +48,6 @@ func declare(t *testing.T, b *Backend) {
 	}
 }
 
-// TestApprovalsAreKeptOnlyWhereTheyCanBe: a backend keeps approvals from its
-// runs only when it is cordoned, the approvals could be read, and they are
-// this process's own. Everywhere else its rules and digest are what they are
-// where none is held, and each set of held approvals has a digest of its own.
 func TestApprovalsAreKeptOnlyWhereTheyCanBe(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -111,8 +101,6 @@ func TestApprovalsAreKeptOnlyWhereTheyCanBe(t *testing.T) {
 	}
 }
 
-// TestNoApprovalsAreKeptForABundledProgram: macOS may know a program inside an
-// app by the app, which a rule on its path doesn't stop a run from using.
 func TestNoApprovalsAreKeptForABundledProgram(t *testing.T) {
 	t.Parallel()
 	for path, kept := range map[string]bool{
@@ -133,11 +121,6 @@ func TestNoApprovalsAreKeptForABundledProgram(t *testing.T) {
 	}
 }
 
-// TestCoveredLaunchesRun: a cordoned backend built over held approvals
-// launches writers and checks only while its newest pass declares the class,
-// the approvals are the ones it was built over, and its program has one name;
-// it starts both disclaimed, and gives them a copy of its program. A pass may
-// run without a declaration and is held to the rest.
 func TestCoveredLaunchesRun(t *testing.T) {
 	t.Parallel()
 	changed := HostFacts{ScreenRecording: true, Console: true}
@@ -213,7 +196,6 @@ func TestCoveredLaunchesRun(t *testing.T) {
 	}
 }
 
-// withdrawingSeeder seeds, and takes what let its launch start.
 type withdrawingSeeder struct {
 	fakeSeeder
 	take func()
@@ -224,8 +206,6 @@ func (s *withdrawingSeeder) FetchBaseWorktree(ctx context.Context, repo, ref, sh
 	return s.fakeSeeder.FetchBaseWorktree(ctx, repo, ref, sha, dir)
 }
 
-// TestALaunchIsHeldToTheApprovalsWhenItStarts: what let a launch begin is
-// asked again once it has seeded, before anything of it starts.
 func TestALaunchIsHeldToTheApprovalsWhenItStarts(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -257,9 +237,6 @@ func TestALaunchIsHeldToTheApprovalsWhenItStarts(t *testing.T) {
 	})
 }
 
-// TestAMissingLauncherBinaryCountsAsReplaced: an install may remove the
-// launcher's binary before it writes the new one, so a covered host's pass or
-// probe then didn't run, and a failure isn't recorded.
 func TestAMissingLauncherBinaryCountsAsReplaced(t *testing.T) {
 	t.Parallel()
 	b := approvedBackend(t, testConfig(t), &fakeSeeder{}, approvedHost)
@@ -278,9 +255,6 @@ func TestAMissingLauncherBinaryCountsAsReplaced(t *testing.T) {
 	}
 }
 
-// TestCoverageIsTheCordonedClasssAlone: a launcher that says its cordoned runs
-// are kept from its approvals still runs no Simulator class, whose runs
-// aren't, and a desktop class still needs both and the console.
 func TestCoverageIsTheCordonedClasssAlone(t *testing.T) {
 	t.Parallel()
 	covered := HostFacts{ScreenRecording: true, Accessibility: true, Covered: true}

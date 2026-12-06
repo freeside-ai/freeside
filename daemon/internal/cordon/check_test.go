@@ -24,8 +24,6 @@ func checkRequest(id string) CheckRequest {
 	}
 }
 
-// checkWriting is a fake check command that writes out and err to its two
-// streams, leaves a file in its worktree, and exits with code.
 func checkWriting(out, err string, code int) agentScript {
 	return func(spec processSpec, p *fakeProcess) {
 		_, _ = io.WriteString(spec.stdout, out)
@@ -35,10 +33,6 @@ func checkWriting(out, err string, code int) agentScript {
 	}
 }
 
-// TestCheckRunsItsCommandInAFreshSeededWorktree shows a check runs its
-// argv under the rule file in a worktree seeded for it, with the launch's
-// environment, no stdin, and no token, and that a second check of the same
-// commit gets a run and a worktree of its own.
 func TestCheckRunsItsCommandInAFreshSeededWorktree(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -92,9 +86,6 @@ func TestCheckRunsItsCommandInAFreshSeededWorktree(t *testing.T) {
 	})
 }
 
-// TestCheckSeedsFromTheRequestsSeeder shows a check that brings its own
-// seeder seeds from it alone, as a launch does: the backend's own is never
-// called.
 func TestCheckSeedsFromTheRequestsSeeder(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -172,7 +163,6 @@ func TestCheckOutputKeepsTheTailPastTheBound(t *testing.T) {
 		if !got.Truncated || string(got.Output) != "the end!" {
 			t.Fatalf("output = %q truncated %v, want the last 8 bytes, truncated", got.Output, got.Truncated)
 		}
-		// Output of exactly the bound is whole.
 		l.script = checkWriting("1234567", "8", 0)
 		req.RunID = "check-whole"
 		if got, err = fakeBackend(t, cfg, l).Check(t.Context(), req); err != nil {
@@ -184,9 +174,6 @@ func TestCheckOutputKeepsTheTailPastTheBound(t *testing.T) {
 	})
 }
 
-// TestSupervisorRefusesATokenPipeTheKindDoesNotTake hands a check's
-// supervisor a pipe on the token's descriptor, and a writer's none: each
-// claims nothing and starts nothing.
 func TestSupervisorRefusesATokenPipeTheKindDoesNotTake(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -274,8 +261,6 @@ func TestCheckStallLimitEndsASilentCommand(t *testing.T) {
 	})
 }
 
-// TestOnlyAWritersRunExports shows Export and Recover refuse a check's
-// run for good, even after a clean exit with a base commit.
 func TestOnlyAWritersRunExports(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -306,9 +291,6 @@ func (failingSeeder) FetchBaseWorktree(context.Context, string, string, string, 
 	return errors.New("the fetch failed")
 }
 
-// TestRecoverCheckFinishesEveryInterruptedState has one row per state a
-// restart can find a check in; a fresh backend on the same host recovers
-// each.
 func TestRecoverCheckFinishesEveryInterruptedState(t *testing.T) {
 	t.Parallel()
 	const id = "check-recover"
@@ -342,7 +324,6 @@ func TestRecoverCheckFinishesEveryInterruptedState(t *testing.T) {
 		},
 		endedBy: EndedByLost, code: -1, reason: "no supervisor started it",
 	}, {
-		// A daemon that stopped between the claim and the request.
 		name: "request never written",
 		leave: func(t *testing.T, cfg Config, host *fakeHost) {
 			b, err := New(cfg, failingSeeder{})
@@ -362,7 +343,7 @@ func TestRecoverCheckFinishesEveryInterruptedState(t *testing.T) {
 			if err := os.Remove(layoutFor(cfg.RunsRoot, id).ended); err != nil {
 				t.Fatal(err)
 			}
-			host.set(201, true) // a survivor the proof must end
+			host.set(201, true)
 		},
 		endedBy: EndedByLost, code: -1, output: "ran\n", reason: "its supervisor ended before it recorded an end", proof: true,
 	}, {
@@ -439,9 +420,6 @@ func TestLaunchKindRegistration(t *testing.T) {
 	}
 }
 
-// TestAHeldCheckKeepsItsExit cancels a Simulator check whose command exited
-// and whose end a device holds, as the verifier's step timeout does: the hold
-// stays, and the check's end is its command's.
 func TestAHeldCheckKeepsItsExit(t *testing.T) {
 	t.Parallel()
 	const id = "check-held"
@@ -478,17 +456,12 @@ func TestAHeldCheckKeepsItsExit(t *testing.T) {
 	})
 }
 
-// TestSimulatorCheckTakesTheDeviceStep: a Simulator check's command starts
-// over a recorded baseline with the run's prefix, and however the check
-// ended, its supervisor's death included, no end is recorded until the
-// devices it left have stopped.
 func TestSimulatorCheckTakesTheDeviceStep(t *testing.T) {
 	t.Parallel()
 	const id = "check-simulator"
 	for _, row := range []struct {
 		name string
 		exit bool
-		// end ends a running command.
 		end  func(b *Backend, cancel func())
 		want EndedBy
 	}{

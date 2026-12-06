@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestPublicationAuthoringReconstructionRejectsTampering seeds a valid,
-// reference-free authoring artifact and proves each store-private lookup or
-// integrity column is cross-checked against the decoded body on read: a
-// tampered value fails closed rather than reconstructing.
 func TestPublicationAuthoringReconstructionRejectsTampering(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -35,8 +31,6 @@ func TestPublicationAuthoringReconstructionRejectsTampering(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.Write(ctx, func(tx *WriteTx) error {
-		// A second run so a tampered run_id column still satisfies the foreign
-		// key, isolating the reconstruction cross-check from the FK.
 		for _, id := range []domain.RunID{"run-1", "run-2"} {
 			if err := tx.PutRun(ctx, domain.Run{
 				ID: id, ProjectID: "proj-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",

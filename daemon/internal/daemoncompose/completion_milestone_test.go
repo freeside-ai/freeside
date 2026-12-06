@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// workUnitCompletedMilestones returns the run's work_unit_completed
-// milestones as the observation reader reconstructs them.
 func workUnitCompletedMilestones(t *testing.T, st *store.Store, runID domain.RunID) []domain.RunMilestone {
 	t.Helper()
 	var out []domain.RunMilestone
@@ -31,9 +29,6 @@ func workUnitCompletedMilestones(t *testing.T, st *store.Store, runID domain.Run
 	return out
 }
 
-// assertCompletionMilestone pins the completion transaction's observation
-// mirror: exactly one work_unit_completed milestone, on the run's publication
-// invocation, at the completion record's instant.
 func assertCompletionMilestone(t *testing.T, st *store.Store, runID domain.RunID, recordedAt time.Time) {
 	t.Helper()
 	milestones := workUnitCompletedMilestones(t, st, runID)

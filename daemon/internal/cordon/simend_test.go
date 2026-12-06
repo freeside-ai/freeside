@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// deviceStep is run's device step on f, over the baseline f gives now.
 func deviceStep(t *testing.T, cfg Config, run string, f *fakeSimulator) *deviceEnd {
 	t.Helper()
 	l := layoutFor(cfg.RunsRoot, run)
@@ -31,7 +30,6 @@ func deviceStep(t *testing.T, cfg Config, run string, f *fakeSimulator) *deviceE
 	return &deviceEnd{sim: f, l: l, runID: run, base: base, tracked: map[string][]claimedProcess{}}
 }
 
-// readSimulatorEnd reads the device step's end record, or nil.
 func readSimulatorEnd(t *testing.T, l layout) *simulatorEnd {
 	t.Helper()
 	var end simulatorEnd
@@ -45,9 +43,6 @@ func readSimulatorEnd(t *testing.T, l layout) *simulatorEnd {
 	return &end
 }
 
-// TestDeviceStep has one row per state the step can find. The commands are
-// compared whole, so no row can pass while a command names a device that was
-// there before the run or lacks the run's prefix.
 func TestDeviceStep(t *testing.T) {
 	t.Parallel()
 	const run = "run-1"
@@ -62,12 +57,10 @@ func TestDeviceStep(t *testing.T) {
 		return &DeviceHold{Reason: reason, Devices: append([]string{}, devices...)}
 	}
 	for _, row := range []struct {
-		name string
-		// during is what happened on the host since the baseline.
-		during   func(f *fakeSimulator)
-		commands []string
-		hold     *DeviceHold
-		// unreadable is a step that can't tell.
+		name          string
+		during        func(f *fakeSimulator)
+		commands      []string
+		hold          *DeviceHold
 		unreadable    bool
 		deleted, left []string
 	}{{
@@ -237,9 +230,6 @@ func renameMade(f *fakeSimulator) {
 	}
 }
 
-// TestDeviceStepAgain shows a second step, by a process that knows only the
-// records, finishes what a first one began: the processes of a device that
-// is already deleted still hold, and a finished step touches nothing.
 func TestDeviceStepAgain(t *testing.T) {
 	t.Parallel()
 	const run = "run-1"
@@ -272,10 +262,6 @@ func TestDeviceStepAgain(t *testing.T) {
 	}
 }
 
-// TestDeviceStepTracksWhatAppearsDuringIt shows the processes of a device
-// are the ones it has when it is shut down, and that a later step knows them
-// from the record: one that starts while another device goes, and one of a
-// second boot, after a step whose shutdown failed.
 func TestDeviceStepTracksWhatAppearsDuringIt(t *testing.T) {
 	t.Parallel()
 	const run = "run-1"
@@ -323,8 +309,6 @@ func TestDeviceStepTracksWhatAppearsDuringIt(t *testing.T) {
 	}
 }
 
-// TestDeviceRecordsOfAnotherRunHold shows a record the step can't use stops
-// it before any command.
 func TestDeviceRecordsOfAnotherRunHold(t *testing.T) {
 	t.Parallel()
 	const run = "run-1"
@@ -339,15 +323,11 @@ func TestDeviceRecordsOfAnotherRunHold(t *testing.T) {
 	}
 }
 
-// TestEveryEndingHoldsWhileADeviceRuns is a run that leaves a tagged and an
-// untagged device booted. However it ended, it records no end and exports
-// nothing until the untagged one stops, and then needs no operator.
 func TestEveryEndingHoldsWhileADeviceRuns(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"
 	for _, row := range []struct {
 		name string
-		// end ends a running agent, or is nil for one that exits.
 		end  func(t *testing.T, b *Backend)
 		want EndedBy
 	}{
@@ -409,7 +389,6 @@ func TestEveryEndingHoldsWhileADeviceRuns(t *testing.T) {
 				if !slices.Equal(f.commands, []string{"shutdown " + madeOne, "delete " + madeOne}) {
 					t.Fatalf("commands = %q", f.commands)
 				}
-				// The records stay once the run's directory goes.
 				if err := b.ReleaseFinished(t.Context(), []string{id}); err != nil || exists(t, l.dir) {
 					t.Fatalf("ReleaseFinished: %v", err)
 				}
@@ -422,8 +401,6 @@ func TestEveryEndingHoldsWhileADeviceRuns(t *testing.T) {
 	}
 }
 
-// TestCancellationDoesNotEndAHold cancels a run whose clean exit is held: it
-// stays held, and ends canceled.
 func TestCancellationDoesNotEndAHold(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"
@@ -450,8 +427,6 @@ func TestCancellationDoesNotEndAHold(t *testing.T) {
 	})
 }
 
-// TestHoldFollowsWhatHoldsIt shows the shown hold changing with its reason,
-// and an unreadable host clearing by itself.
 func TestHoldFollowsWhatHoldsIt(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"
@@ -486,19 +461,14 @@ func TestHoldFollowsWhatHoldsIt(t *testing.T) {
 	})
 }
 
-// TestRecoverEndsASimulatorRun has one row per state a dead supervisor, or a
-// reboot, can leave a Simulator run in. In each an untagged device is
-// running when recovery starts, and it stops a minute later.
 func TestRecoverEndsASimulatorRun(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"
 	for _, row := range []struct {
-		name string
-		// leave removes what the supervisor hadn't written yet.
-		leave func(t *testing.T, l layout)
-		want  RecoveryOutcome
-		holds bool
-		// deletes is whether recovery deletes the run's tagged device.
+		name    string
+		leave   func(t *testing.T, l layout)
+		want    RecoveryOutcome
+		holds   bool
 		deletes bool
 	}{{
 		name: "before the baseline",
@@ -596,8 +566,6 @@ func removeAll(t *testing.T, path string) {
 	}
 }
 
-// TestRecoverNeverEndsAHeldRunWithoutItsBaseline covers a baseline that is
-// gone and one that isn't this run's: the run stays unexported.
 func TestRecoverNeverEndsAHeldRunWithoutItsBaseline(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"
@@ -635,8 +603,6 @@ func TestRecoverNeverEndsAHeldRunWithoutItsBaseline(t *testing.T) {
 	}
 }
 
-// TestDetachLeavesAHeldRecovery shows Detach ending recovery's wait at once
-// with nothing recorded, and a later recovery taking it up.
 func TestDetachLeavesAHeldRecovery(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"
@@ -673,8 +639,6 @@ func TestDetachLeavesAHeldRecovery(t *testing.T) {
 	})
 }
 
-// TestDeviceHoldRefusesWhatItCantShow shows the hold's file is only ever
-// read as identifiers and a known reason.
 func TestDeviceHoldRefusesWhatItCantShow(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"

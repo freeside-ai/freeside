@@ -255,10 +255,6 @@ func TestProjectImageEnvironmentRoundTrip(t *testing.T) {
 	}
 }
 
-// Compatibility evidence lives in the body and is mirrored by one column. A
-// row altered through either alone must not reconstruct, in either direction:
-// evidence stripped from a record that had it, or grafted onto one that did
-// not.
 func TestProjectImageEnvironmentTamperingFailsClosed(t *testing.T) {
 	t.Parallel()
 	legacy, image := testProjectImage(t), testProjectImageWithEnvironment(t)

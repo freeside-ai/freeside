@@ -21,8 +21,6 @@ const (
 	readVolume        = "claude-main-auth"
 )
 
-// credentialReadRig is a probe rig's store and enrollments with a credential
-// reader whose volume reads are test-owned.
 type credentialReadRig struct {
 	*probeRig
 	volumes map[string]func() (ward.SetupTokenRead, error)
@@ -66,8 +64,6 @@ func (r *credentialReadRig) enrollment(id domain.ClientEnrollmentID) domain.Clie
 	return enrollment
 }
 
-// stored answers a volume read with the sentinel token under the given
-// digests.
 func stored(t *testing.T, tokenDigest, treeDigest domain.Digest) func() (ward.SetupTokenRead, error) {
 	t.Helper()
 	token, err := ward.NewSetupToken([]byte(readSentinelToken))
@@ -79,8 +75,6 @@ func stored(t *testing.T, tokenDigest, treeDigest domain.Digest) func() (ward.Se
 	}
 }
 
-// assertRefused checks a refusal carries its cause, hands back no token, and
-// names nothing the store held.
 func assertRefused(t *testing.T, token ward.SetupToken, err, want error) {
 	t.Helper()
 	if !errors.Is(err, want) {
@@ -94,10 +88,6 @@ func assertRefused(t *testing.T, token ward.SetupToken, err, want error) {
 	}
 }
 
-// TestCredentialReaderReturnsTheRecordedStore: a generation recorded under
-// either digest convention (the token hash from auth add, the tree digest
-// from auth adopt) hands back the token its volume holds, with and without
-// the hold.
 func TestCredentialReaderReturnsTheRecordedStore(t *testing.T) {
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	for name, recorded := range map[string]domain.Digest{"auth add": tokenHash, "auth adopt": tree} {
@@ -121,9 +111,6 @@ func TestCredentialReaderReturnsTheRecordedStore(t *testing.T) {
 	}
 }
 
-// TestCredentialReaderRefuses: every read that cannot prove it took the
-// asked-for generation's recorded store out from under a live hold returns
-// its cause and no token.
 func TestCredentialReaderRefuses(t *testing.T) {
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	ctx := context.Background()
@@ -169,7 +156,6 @@ func TestCredentialReaderRefuses(t *testing.T) {
 		if len(r.read) != 0 {
 			t.Errorf("volumes read = %v, want none under a live mutation lease", r.read)
 		}
-		// The read neither took over nor disturbed the mutator's lease.
 		current, err := r.adapters.Leaser.Get(ctx, readIdentity)
 		if err != nil || current.Holder != lease.Holder || current.Fence != lease.Fence || !current.HeldAt(r.clock) {
 			t.Errorf("mutation lease after the read = %+v, %v; want the mutator's own", current, err)
@@ -203,9 +189,6 @@ func TestCredentialReaderRefuses(t *testing.T) {
 		enrollment := r.enrollment(id)
 		answer := stored(t, tokenHash, tree)
 		r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
-			// A writer whose clock runs ahead of the reader's sees the hold
-			// as over and appends, while the reader's clock still shows it
-			// live.
 			ahead := r.clock.Add(2 * wardstore.DefaultCredentialReadHold)
 			if err := r.appendGeneration(readIdentity, id, tokenHash, ahead); err != nil {
 				t.Fatal(err)
@@ -251,7 +234,6 @@ func TestCredentialReaderRefuses(t *testing.T) {
 		assertRefused(t, token, err, wardstore.ErrCredentialReadDigestMismatch)
 		token, err = r.reader().ReadUnheld(ctx, enrollment.ID, 1)
 		assertRefused(t, token, err, wardstore.ErrCredentialReadDigestMismatch)
-		// The read is not the integrity probe: it marks nothing.
 		if marks := r.marks(enrollment.ID, 1); len(marks) != 0 {
 			t.Errorf("a credential read recorded marks: %+v", marks)
 		}
@@ -270,10 +252,6 @@ func TestCredentialReaderRefuses(t *testing.T) {
 	})
 }
 
-// TestCredentialReaderReadsOnlyUnderTheReadHold: while the volume is read
-// its identity's read hold is live, so no mutation can start; once the read
-// ends, on success or refusal, the hold is released; and the read never
-// holds the mutation lease.
 func TestCredentialReaderReadsOnlyUnderTheReadHold(t *testing.T) {
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	ctx := context.Background()
@@ -307,8 +285,6 @@ func TestCredentialReaderReadsOnlyUnderTheReadHold(t *testing.T) {
 	}
 }
 
-// TestCredentialReaderUnheldTakesNoHold: the unheld read writes nothing, so
-// it works on the read-only store preflight opens.
 func TestCredentialReaderUnheldTakesNoHold(t *testing.T) {
 	r := newCredentialReadRig(t)
 	tokenHash := probeDigest("token bytes")
@@ -326,17 +302,12 @@ func TestCredentialReaderUnheldTakesNoHold(t *testing.T) {
 	}
 }
 
-// TestCredentialReaderCancelsAReadThatOutlivesTheHold: the read's context
-// ends with the hold window, so a volume read that hangs is cancelled instead
-// of reading a store nothing holds.
 func TestCredentialReaderCancelsAReadThatOutlivesTheHold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newCredentialReadRig(t)
 		enrollment := r.enrollment(r.enrollClaude(readIdentity, probeDigest("token bytes")))
 		reader := r.reader()
 		reader.HoldDuration = 30 * time.Second
-		// The bubble's clock starts before the fixture's lease history, so
-		// the reader's clock is the fixture instant plus bubble time elapsed.
 		start := time.Now()
 		reader.Now = func() time.Time { return r.clock.Add(time.Since(start)) }
 		reader.ReadSetupToken = func(ctx context.Context, _ string) (ward.SetupTokenRead, error) {
@@ -367,7 +338,6 @@ func TestCredentialReaderRequiresItsDependencies(t *testing.T) {
 		if _, err := reader.Read(ctx, enrollment.ID, 1); err == nil {
 			t.Errorf("a reader with no usable %s read a credential", name)
 		}
-		// The unheld read needs no clock and no hold.
 		if _, err := reader.ReadUnheld(ctx, enrollment.ID, 1); (err == nil) != (name == "clock" || name == "negative hold") {
 			t.Errorf("an unheld reader with no usable %s = %v", name, err)
 		}

@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// testReadHeldHandoffSpec is the Claude writer's shape (#1585): one
-// read-only identity-bound credential mount with a lease claim.
 func testReadHeldHandoffSpec(runID string, holder domain.InvocationID) HandoffSpec {
 	hs := testLeasedHandoffSpec()
 	hs.RunID = runID
@@ -20,11 +18,6 @@ func testReadHeldHandoffSpec(runID string, holder domain.InvocationID) HandoffSp
 	return hs
 }
 
-// TestHandoffReadHeldConcurrentHoldersShareIdentity is the #1585
-// acceptance: two read-held handoffs on one identity, with different
-// holders, both complete and release their holds, and neither takes the
-// exclusive lease. The second handoff runs to completion inside the first
-// one's pre-start re-verify, so both windows are provably live at once.
 func TestHandoffReadHeldConcurrentHoldersShareIdentity(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -88,10 +81,6 @@ func TestHandoffReadHeldConcurrentHoldersShareIdentity(t *testing.T) {
 	}
 }
 
-// TestHandoffReadHeldSlotModes pins the in-process slot's rule, which
-// mirrors the store's: read slots with distinct holders share an identity,
-// the same holder cannot open two, and the exclusive slot excludes readers
-// in both directions.
 func TestHandoffReadHeldSlotModes(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -130,8 +119,6 @@ func TestHandoffReadHeldSlotModes(t *testing.T) {
 	}
 }
 
-// TestHandoffReadHeldRefusalStopsRun: a store refusal (a live mutation
-// lease) stops the run before any runtime object, with its cause reachable.
 func TestHandoffReadHeldRefusalStopsRun(t *testing.T) {
 	t.Parallel()
 	errMutating := errors.New("fixture: mutation lease is live")
@@ -151,8 +138,6 @@ func TestHandoffReadHeldRefusalStopsRun(t *testing.T) {
 	}
 }
 
-// TestHandoffReadHeldChangedBeforeStartRefused: a read window released or
-// replaced before the writer starts is refused, like a lease takeover.
 func TestHandoffReadHeldChangedBeforeStartRefused(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -172,12 +157,8 @@ func TestHandoffReadHeldChangedBeforeStartRefused(t *testing.T) {
 	}
 }
 
-// exclusiveOnlyLeaser hides the read-hold seam, modeling a leaser built only
-// for writable mounts.
 type exclusiveOnlyLeaser struct{ AuthStoreLeaser }
 
-// TestHandoffReadHeldWithoutSeamFailsClosed: a read-only claim never runs
-// with no window at all when the leaser cannot take read holds.
 func TestHandoffReadHeldWithoutSeamFailsClosed(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -187,8 +168,6 @@ func TestHandoffReadHeldWithoutSeamFailsClosed(t *testing.T) {
 	wantCheckFailure(t, err, CheckAuthStoreMutationLease)
 }
 
-// TestHandoffReadHeldReleaseFailureFailsGate: a release refusal other than
-// an ended window is a teardown problem, as for the lease.
 func TestHandoffReadHeldReleaseFailureFailsGate(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -200,9 +179,6 @@ func TestHandoffReadHeldReleaseFailureFailsGate(t *testing.T) {
 	wantCheckFailure(t, err, CheckTeardown)
 }
 
-// TestRecoverReadHeldRecordReleasesItsWindow: a crashed read-held run
-// recovers through the read-hold re-gate and releases its exact window after
-// the audit.
 func TestRecoverReadHeldRecordReleasesItsWindow(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -238,9 +214,6 @@ func TestRecoverReadHeldRecordReleasesItsWindow(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverReadHeldWriterCompleteReportsWindow: an adopted read-held run
-// reports the recorded window's bounds, as a live handoff does, so a
-// recovered run keeps its audit window.
 func TestRecoverReadHeldWriterCompleteReportsWindow(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -274,9 +247,6 @@ func TestRecoverReadHeldWriterCompleteReportsWindow(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffCompleted)
 }
 
-// TestRecoverPreUpgradeLeasedReadOnlyRecord: a Claude run journalled before
-// #1585 holds the exclusive lease for a read-only mount. Recovery must still
-// finish it on the lease path, or the run could never recover.
 func TestRecoverPreUpgradeLeasedReadOnlyRecord(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -300,9 +270,6 @@ func TestRecoverPreUpgradeLeasedReadOnlyRecord(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverReadHoldForWritableMountRefused: a read hold can only have
-// been taken for a read-only mount; a record pairing one with a writable
-// spec is damaged.
 func TestRecoverReadHoldForWritableMountRefused(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -324,8 +291,6 @@ func TestRecoverReadHoldForWritableMountRefused(t *testing.T) {
 	}
 }
 
-// putReadHeldRecord journals an open read-held record for hs whose window is
-// recorded, and returns it.
 func (fx *recoveryFixture) putReadHeldRecord(t *testing.T, hs HandoffSpec, recorded domain.AuthStoreReadHold) HandoffJournalRecord {
 	t.Helper()
 	digest, err := specDigest(hs)
@@ -343,9 +308,6 @@ func (fx *recoveryFixture) putReadHeldRecord(t *testing.T, hs HandoffSpec, recor
 	return rec
 }
 
-// TestRecoverReadHeldLaterWindowNeverReleased: the holder's row now carries
-// a later live window than the record's. It is not this run's window, so
-// recovery commits its loss without releasing it.
 func TestRecoverReadHeldLaterWindowNeverReleased(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -375,9 +337,6 @@ func TestRecoverReadHeldLaterWindowNeverReleased(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverReadHeldIncoherentRowFailsClosed: a re-gate row naming another
-// holder is an incoherent store, so recovery errors retryably and leaves the
-// record open.
 func TestRecoverReadHeldIncoherentRowFailsClosed(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)

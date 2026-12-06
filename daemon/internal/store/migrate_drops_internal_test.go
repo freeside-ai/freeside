@@ -14,10 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// TestMigrationsDeclareDrops applies every embedded migration in order and
-// fails when one removes a table, column, index, trigger, or view it does not
-// declare on a -- drop: line, or declares one it does not remove. A renumbered
-// migration keeps its declarations, so the check holds across a rebase.
 func TestMigrationsDeclareDrops(t *testing.T) {
 	t.Parallel()
 	db := openRaw(t)
@@ -80,8 +76,6 @@ func TestDeclaredDropFixture(t *testing.T) {
 	}
 }
 
-// schemaName is one named schema object. A column is written table.column,
-// and so is a view's column.
 type schemaName struct {
 	kind string
 	name string
@@ -91,11 +85,8 @@ func (n schemaName) String() string { return n.kind + " " + n.name }
 
 var dropKinds = []string{"table", "column", "index", "trigger", "view"}
 
-// dropDirective finds every line that looks like a declaration, so a
-// misspelled one is reported rather than read as an ordinary comment.
 var dropDirective = regexp.MustCompile(`(?im)^[ \t]*--[ \t]*drop[ \t]*:(.*)$`)
 
-// declaredDrops parses the -- drop: <kind> <name> lines of one migration.
 func declaredDrops(body string) ([]schemaName, error) {
 	var drops []schemaName
 	for _, m := range dropDirective.FindAllStringSubmatch(body, -1) {
@@ -115,10 +106,6 @@ func declaredDrops(body string) ([]schemaName, error) {
 	return drops, nil
 }
 
-// checkDeclaredDrops applies the migrations in fsys to an empty database one
-// file at a time and compares the names each one removes against its -- drop:
-// lines. It reports every mismatch rather than the first. The baseline
-// creates every name it holds and removes none.
 func checkDeclaredDrops(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	history, err := loadMigrationHistory(fsys)
 	if err != nil {
@@ -173,8 +160,6 @@ func checkDeclaredDrops(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	return errors.Join(problems...)
 }
 
-// columnOfLostRelation reports whether n is a column of a table or view that
-// was itself removed, so declaring the table or view covers its columns.
 func columnOfLostRelation(n schemaName, lost map[schemaName]bool) bool {
 	if n.kind != "column" {
 		return false
@@ -183,11 +168,6 @@ func columnOfLostRelation(n schemaName, lost map[schemaName]bool) bool {
 	return lost[schemaName{kind: "table", name: relation}] || lost[schemaName{kind: "view", name: relation}]
 }
 
-// schemaNames lists the named schema objects and the columns of every table
-// and view. It reads table_xinfo because table_info omits generated columns,
-// which would let a migration drop one undeclared. SQLite's own objects are left out: sqlite_autoindex_* names are
-// derived from constraint position, so a table rebuild can renumber one
-// without changing the schema.
 func schemaNames(ctx context.Context, db *sql.DB) (map[schemaName]bool, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT m.type, m.name, p.name

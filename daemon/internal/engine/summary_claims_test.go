@@ -8,11 +8,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// evidenceMetaTime is the fixed, UTC creation time used by the evidence
-// metadata test helpers below so constructed evidence passes Validate.
 var evidenceMetaTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// runMeta returns valid run-sourced evidence metadata for artifact fixtures.
 func runMeta() domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: 1, CreatedAt: evidenceMetaTime,
@@ -20,8 +17,6 @@ func runMeta() domain.EvidenceMetadata {
 	}
 }
 
-// claimMeta returns valid claim-sourced evidence metadata whose media type
-// matches the claim's inline text (or the caller's supplied type).
 func claimMeta(mt domain.EvidenceMediaType) domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType: mt, SizeBytes: 1, CreatedAt: evidenceMetaTime,
@@ -29,9 +24,6 @@ func claimMeta(mt domain.EvidenceMediaType) domain.EvidenceMetadata {
 	}
 }
 
-// claimTextMeta is valid claim-source metadata for an inline text claim: it
-// derives both the media type and size_bytes from the content, so the fixture
-// satisfies AgentClaim.Validate's text/metadata bindings by construction.
 func claimTextMeta(text domain.ClaimText) domain.EvidenceMetadata {
 	m := claimMeta(domain.EvidenceMediaType(text.MediaType))
 	m.SizeBytes = int64(len(text.Content))

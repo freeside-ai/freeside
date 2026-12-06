@@ -19,9 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// cacheTriggerUpkeep is repository 42's upkeep with an admitted image, whose
-// build cache build fetches through checkout. Nothing is ever built: the
-// fetch is the first thing a build does, and checkout always fails it.
 func cacheTriggerUpkeep(
 	t *testing.T, st *store.Store, checkout func(ctx context.Context, tip string) error,
 ) imageUpkeeps {
@@ -61,14 +58,10 @@ func cacheTriggerUpkeep(
 	}
 	return imageUpkeeps{
 		{upkeep: upkeep, caches: &engine.BuildCacheUpkeep{Image: upkeep, Caches: caches, ScratchDir: t.TempDir()}},
-		// A repository with no build cache builds gets no worker.
 		{upkeep: &engine.ImageUpkeep{RepositoryID: 43}},
 	}
 }
 
-// A served tip never blocks the pass that serves it: a tip served while a
-// build runs waits, and a newer one replaces it. A failed build is logged
-// and doesn't end the worker.
 func TestBuildCacheTriggerBuildsTheNewestServedTip(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freesided.db"), store.Options{})
@@ -113,8 +106,6 @@ func TestBuildCacheTriggerBuildsTheNewestServedTip(t *testing.T) {
 	})
 }
 
-// Only a daemon that verifies candidates builds caches, and each build may
-// be approved by every project on its repository.
 func TestComposeBuildCaches(t *testing.T) {
 	t.Parallel()
 	caches := openBuildCaches(t.TempDir(), nil)
@@ -143,8 +134,6 @@ func TestComposeBuildCaches(t *testing.T) {
 	}
 }
 
-// A store that can't open leaves verifications cold instead of stopping the
-// daemon's start.
 func TestOpenBuildCachesDegrades(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -495,8 +495,6 @@ func TestRetireRegistryRefusalsFailClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// List the referenced database first and a clean database second so
-		// checking only the last listed database cannot pass.
 		if err := recordRegistryBuild(lockDir, port, token, dbPath, true); err != nil {
 			t.Fatal(err)
 		}
@@ -572,7 +570,6 @@ func TestRetireRegistryStoppedDryRunAndGoneDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Dry run reports the verdict and deletes nothing.
 	dry, err := backend.retireRegistry(t.Context(), RetireOptions{
 		Port:        port,
 		DryRun:      true,
@@ -591,8 +588,6 @@ func TestRetireRegistryStoppedDryRunAndGoneDatabase(t *testing.T) {
 		t.Fatalf("dry-run touched registry memory: %v", memory.calls)
 	}
 
-	// Real retirement deletes the stopped container without starting it,
-	// reserves no memory, and removes the build record.
 	res, err := backend.retireRegistry(t.Context(), RetireOptions{
 		Port:        port,
 		References:  func(context.Context, string, string) ([]string, error) { return nil, nil },
@@ -713,7 +708,6 @@ func TestRetireRegistryRebuildAfterRetireAndReturnToZeroAcrossPorts(t *testing.T
 		}
 	}
 
-	// Build across N ports, repeating on the first port to prove reuse and dedup.
 	for _, port := range ports {
 		db := filepath.Join(lockDir, fmt.Sprintf("db-%d.db", port))
 		buildOn(port, db)
@@ -727,7 +721,6 @@ func TestRetireRegistryRebuildAfterRetireAndReturnToZeroAcrossPorts(t *testing.T
 		t.Fatalf("port %d record after repeat = %+v, %v; want 1 unique database", ports[0], rec0, err)
 	}
 
-	// Retire every port to zero registries (none of the db files were created on disk).
 	for _, port := range ports {
 		res, err := backend.retireRegistry(t.Context(), RetireOptions{
 			Port:        port,
@@ -742,8 +735,6 @@ func TestRetireRegistryRebuildAfterRetireAndReturnToZeroAcrossPorts(t *testing.T
 		t.Fatalf("live registries after retiring all ports = %d, want 0", len(live))
 	}
 
-	// A build on a retired port starts a fresh registry and writes a new record
-	// naming the new owner, even if a stale record was left behind.
 	if err := recordRegistryBuild(lockDir, ports[0], "stale-owner", filepath.Join(lockDir, "old.db"), true); err != nil {
 		t.Fatal(err)
 	}

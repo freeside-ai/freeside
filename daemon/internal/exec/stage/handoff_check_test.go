@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// capLossCheck is the F42 shape (#3440): export verification refused the
-// handoff over the entry cap, which the content itself decides.
 func capLossCheck() *domain.HandoffCheckFailure {
 	return &domain.HandoffCheckFailure{
 		Check:           domain.WardCheckExportVerification,
@@ -22,8 +20,6 @@ func capLossCheck() *domain.HandoffCheckFailure {
 	}
 }
 
-// saveRunningOrphan saves a running intent with no live pipeline, as a
-// daemon restart leaves one behind.
 func saveRunningOrphan(t *testing.T, d *Driver) intent {
 	t.Helper()
 	spec := testStartSpec()
@@ -48,9 +44,6 @@ func lossGate(check *domain.HandoffCheckFailure) *stubGate {
 	}}
 }
 
-// TestLiveHandoffCheckNamesTheLaterLoss covers F42 on the live path: a
-// handoff check refuses the run while it is still running, which commits
-// nothing, and the loss recovery later proves names that check.
 func TestLiveHandoffCheckNamesTheLaterLoss(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -81,8 +74,6 @@ func TestLiveHandoffCheckNamesTheLaterLoss(t *testing.T) {
 	}
 }
 
-// TestRecoveryLossNamesWardCheck covers F42 on the recovery path: ward
-// recovery proves the loss and names the check that forced it.
 func TestRecoveryLossNamesWardCheck(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -100,10 +91,6 @@ func TestRecoveryLossNamesWardCheck(t *testing.T) {
 	}
 }
 
-// TestLossReplayConvergesWithoutItsCheck: a crash after the lost outcome
-// committed but before the intent advanced replays recovery against a
-// journal ward already closed, which names no check. The replay converges
-// on the stored outcome instead of wedging the invocation.
 func TestLossReplayConvergesWithoutItsCheck(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -129,8 +116,6 @@ func TestLossReplayConvergesWithoutItsCheck(t *testing.T) {
 	}
 }
 
-// handoffCheckFailedOutcome is a stored failed outcome whose cause names a
-// handoff check, as recovery records one.
 func handoffCheckFailedOutcome(admission domain.Digest) domain.ExecutionOutcome {
 	return domain.ExecutionOutcome{
 		InvocationID: testInvoke, AdmissionID: admission,
@@ -139,11 +124,6 @@ func handoffCheckFailedOutcome(admission domain.Digest) domain.ExecutionOutcome 
 	}
 }
 
-// TestRestoredHandoffCheckFailureKeepsItsCheck: a crash after a failed
-// handoff_check outcome committed but before the intent advanced rebuilds
-// the result from the stored outcome. The rebuilt result carries the check,
-// which a handoff_check cause requires, so the intent saves and the
-// invocation does not wedge.
 func TestRestoredHandoffCheckFailureKeepsItsCheck(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -164,9 +144,6 @@ func TestRestoredHandoffCheckFailureKeepsItsCheck(t *testing.T) {
 	}
 }
 
-// TestAdoptedHandoffCheckFailureKeepsItsCheck is the export-recovery twin:
-// adopting an already-written handoff_check failure commits a result that
-// still names the check.
 func TestAdoptedHandoffCheckFailureKeepsItsCheck(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

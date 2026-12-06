@@ -69,10 +69,6 @@ func adjudicationItem(
 	return item
 }
 
-// bindingFromAdjudication builds the valid projected binding for artifact,
-// mirroring the engine producer: the daemon-authenticated message and location
-// come from the matching stored Finding (passed alongside so the re-gate's
-// GetFinding join is satisfied) and the evidence from the artifact entry.
 func bindingFromAdjudication(
 	artifact domain.FindingAdjudication, findings ...domain.Finding,
 ) domain.FindingAdjudicationBinding {
@@ -132,10 +128,6 @@ func TestPutAttentionItemRegatesFindingAdjudicationBinding(t *testing.T) {
 		{"round", func(b *domain.FindingAdjudicationBinding) { b.Round++ }},
 		{"finding", func(b *domain.FindingAdjudicationBinding) { b.Proposals[0].FindingID = "other-finding" }},
 		{"route", func(b *domain.FindingAdjudicationBinding) {
-			// The recommendation and its offered set are coupled on the two-route
-			// contradictory row; swap both to a self-consistent shape that still
-			// diverges from the artifact, so the mismatch is caught by the store
-			// re-gate rather than the item's own construction validation.
 			b.Proposals[0].Route = domain.RouteDispute
 			b.Proposals[0].OfferedAlternatives = []domain.OfferedAlternative{{
 				Route: domain.RouteDecline, Consequence: "decline the finding instead",
@@ -230,9 +222,6 @@ func TestFindingAdjudicationDecisionAuthenticatesCausalCommandHistory(t *testing
 			}); err != nil {
 				t.Fatal(err)
 			}
-			// A legal later terminal-item version advance must not break the
-			// causal link, which comes from immutable command history rather than
-			// current_item_version - 1 arithmetic.
 			advanced := concluded
 			advanced.ItemVersion++
 			if err := st.Write(ctx, func(tx *store.WriteTx) error {
@@ -302,20 +291,12 @@ func TestPutAttentionItemRejectsIncompleteOrTamperedAdjudicationProjection(t *te
 		{"cited rules", func(b *domain.FindingAdjudicationBinding) { b.Proposals[0].CitedRules = []string{"other rule"} }},
 		{"assumptions", func(b *domain.FindingAdjudicationBinding) { b.Proposals[0].Assumptions = []string{"other assumption"} }},
 		{"open questions", func(b *domain.FindingAdjudicationBinding) { b.Proposals[0].OpenQuestions = []string{"other question"} }},
-		// The offered set is authenticated element-wise against the artifact
-		// (#893): dropping the alternative, or keeping its route while rewriting
-		// the consequence, must both fail closed. finding-a is contradictory with a
-		// decline recommendation, so its digest-bound offer is the dispute route.
 		{"offered removed", func(b *domain.FindingAdjudicationBinding) { b.Proposals[0].OfferedAlternatives = nil }},
 		{"offered consequence", func(b *domain.FindingAdjudicationBinding) {
 			b.Proposals[0].OfferedAlternatives = []domain.OfferedAlternative{{
 				Route: domain.RouteDispute, Consequence: "forged operator-facing consequence",
 			}}
 		}},
-		// The daemon-authenticated coordinates are re-gated against the stored
-		// Finding (#892): a message or location that diverges from it, and evidence
-		// that diverges from the artifact entry (altered, reordered, or dropped),
-		// must all fail closed.
 		{"finding message", func(b *domain.FindingAdjudicationBinding) {
 			b.Proposals[0].FindingMessage = "forged operator-facing finding message"
 		}},
@@ -346,10 +327,6 @@ func TestPutAttentionItemRejectsIncompleteOrTamperedAdjudicationProjection(t *te
 	}
 }
 
-// TestPutAttentionItemRegatesNilFindingLocation proves the daemon-authenticated
-// location re-gate handles the review-level finding that carries no path (#892):
-// a nil-location proposal round-trips against a nil-location finding, while a
-// location minted into the proposal fails closed against the stored finding.
 func TestPutAttentionItemRegatesNilFindingLocation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -386,11 +363,6 @@ func TestPutAttentionItemRegatesNilFindingLocation(t *testing.T) {
 	}
 }
 
-// TestPutAttentionItemRegatesOfferedAlternativeNilEmpty proves the offered-set
-// re-gate distinguishes a nil offered set from an empty one (#893): a
-// non-contradictory entry carries no offered alternative, so an item claiming an
-// empty (but non-nil) slice diverges from the digest-bound artifact and fails
-// closed, matching the nil-versus-empty parity the other list fields enforce.
 func TestPutAttentionItemRegatesOfferedAlternativeNilEmpty(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -433,10 +405,6 @@ func TestPutAttentionItemRegatesOfferedAlternativeNilEmpty(t *testing.T) {
 	}
 }
 
-// TestAttentionItemReadsRegateOfferedAlternatives proves a raw-row rewrite of an
-// item's offered consequence fails closed on every snapshot-backed read (#893),
-// so restart and direct database tampering cannot detach the offered set from
-// its digest-bound artifact.
 func TestAttentionItemReadsRegateOfferedAlternatives(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

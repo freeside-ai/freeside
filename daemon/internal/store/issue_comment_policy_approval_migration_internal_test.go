@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindIssueCommentPolicyApprovals returns a migrated store to the schema
-// 0140 leaves: it drops the table 0141 creates and forgets 0141.
 func rewindIssueCommentPolicyApprovals(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindSettingsRevisions(t, ctx, db)
@@ -23,11 +21,6 @@ func rewindIssueCommentPolicyApprovals(t *testing.T, ctx context.Context, db *sq
 	}
 }
 
-// TestIssueCommentPolicyApprovalsMigrationCreatesTable proves migration 0141
-// creates issue_comment_policy_approvals with the shape the policy approval
-// relies on: one row per instance and every column non-empty. Foreign keys
-// are off on the probe connection, so only the table's own constraints can
-// reject an insert.
 func TestIssueCommentPolicyApprovalsMigrationCreatesTable(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

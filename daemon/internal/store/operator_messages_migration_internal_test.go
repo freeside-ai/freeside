@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// rewindOperatorMessages returns a migrated store to the schema 0150
-// leaves: it drops the table 0151 adds and forgets 0151. The migration is
-// add-only, so it has no test of its own (daemon/README.md, Testing
-// conventions); the rewind keeps the earlier migrations' tests at head.
 func rewindOperatorMessages(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindConformanceHost(t, ctx, db)

@@ -14,26 +14,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// The mint clock is fixtureTime (2026-07-16T12:00:00Z), so GitHub's
-// one-hour lifetime lands at 13:00:00Z and the accepted upper bound,
-// that lifetime plus the package's clock skew, at 13:09:00Z. The
-// package-internal table derives the same edges from the constants
-// themselves; these literals are the wire-level statement of them.
 type expiryCase struct {
-	name string
-	// member is the response's expires_at member verbatim, or "" to omit
-	// the field entirely.
+	name   string
 	member string
-	// value is the untrusted text the member carries; no error or audit
-	// record may reproduce it.
-	value string
-	// want is the instant an accepted case must yield, RFC3339 UTC.
-	want string
+	value  string
+	want   string
 }
 
-// rejectedExpiries enumerates the untrusted expires_at values every mint
-// path must refuse: missing, malformed, lapsed, and past the bound. The
-// far-future case is the reported regression (#413).
 var rejectedExpiries = []expiryCase{
 	{name: "omitted"},
 	{name: "null", member: `"expires_at":null`},
@@ -57,8 +44,6 @@ var rejectedExpiries = []expiryCase{
 	{name: "a century out", member: `"expires_at":"2126-07-16T13:00:00Z"`, value: "2126-07-16T13:00:00Z"},
 }
 
-// acceptedExpiries enumerates the values that stay inside the bound,
-// including both of its edges.
 var acceptedExpiries = []expiryCase{
 	{
 		name:   "GitHub's one-hour lifetime",
@@ -82,7 +67,6 @@ var acceptedExpiries = []expiryCase{
 	},
 }
 
-// jsonMember renders an optional response member for concatenation.
 func jsonMember(member string) string {
 	if member == "" {
 		return ""
@@ -109,9 +93,6 @@ func grantReadBody(member string) string {
 		`"permissions":{"metadata":"read"},"repository_selection":"selected"}`
 }
 
-// assertNoExpiryLeak asserts the rejection carries neither the token nor
-// the attacker-chosen expiry text: both are response fields a proxy
-// chooses, and the error is rendered beside audit output.
 func assertNoExpiryLeak(t *testing.T, err error, tc expiryCase) {
 	t.Helper()
 	if err == nil {
@@ -125,10 +106,6 @@ func assertNoExpiryLeak(t *testing.T, err error, tc expiryCase) {
 	}
 }
 
-// TestMintRejectsExpiryOutsideTheDeclaredBound is the #413 regression on
-// the worker-bound path: an expiry that is missing, malformed, lapsed,
-// or longer than GitHub's declared lifetime allows is refused before the
-// token is audited or returned.
 func TestMintRejectsExpiryOutsideTheDeclaredBound(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -157,9 +134,6 @@ func TestMintRejectsExpiryOutsideTheDeclaredBound(t *testing.T) {
 	}
 }
 
-// TestMintAcceptsExpiryInsideTheDeclaredBound pins both edges of the
-// bound: the fix must not refuse a conformant GitHub response, including
-// one that arrives at the skew limit or in a non-UTC zone.
 func TestMintAcceptsExpiryInsideTheDeclaredBound(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -191,10 +165,6 @@ func TestMintAcceptsExpiryInsideTheDeclaredBound(t *testing.T) {
 	}
 }
 
-// TestCachedTokenSourceNeverCachesARejectedExpiry is the downstream
-// negative assertion for the worker path: a refused response leaves no
-// cache entry, so a second call re-mints instead of handing out the
-// token the first call rejected.
 func TestCachedTokenSourceNeverCachesARejectedExpiry(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -228,16 +198,8 @@ func TestCachedTokenSourceNeverCachesARejectedExpiry(t *testing.T) {
 	}
 }
 
-// overLongExpiry is an expiry the bound refuses, used to prove the
-// expiry check does not preempt the scope comparison.
 const overLongExpiry = `"expires_at":"2126-07-16T13:00:00Z"`
 
-// TestMintKeepsGrantMismatchForAnOverLongGrant pins the check order on
-// the worker path. A response that is over-broad *and* over-long must
-// still surface ErrGrantMismatch: that sentinel is what callers key
-// permanence on, so an expiry check placed ahead of the scope
-// comparison would silently downgrade a forged grant to a retryable
-// failure.
 func TestMintKeepsGrantMismatchForAnOverLongGrant(t *testing.T) {
 	t.Parallel()
 	ks := newRegisteredKeystore(t)
@@ -264,8 +226,6 @@ func TestMintKeepsGrantMismatchForAnOverLongGrant(t *testing.T) {
 	}
 }
 
-// TestInstallationJanitorKeepsGrantMismatchForAnOverLongGrant is the
-// same ordering guarantee on the grant-read mint.
 func TestInstallationJanitorKeepsGrantMismatchForAnOverLongGrant(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -303,9 +263,6 @@ func TestInstallationJanitorKeepsGrantMismatchForAnOverLongGrant(t *testing.T) {
 	}
 }
 
-// newOnboardingSource wires the read-only onboarding token source against
-// server, with the janitor gate already reporting the pending
-// installation reconciled.
 func newOnboardingSource(
 	t *testing.T,
 	ks *publish.Keystore,
@@ -340,9 +297,6 @@ func newOnboardingSource(
 	)
 }
 
-// TestOnboardingTokenSourceRejectsExpiryOutsideTheDeclaredBound proves
-// the read-only onboarding mint applies the same bound, caches nothing
-// it refused, and audits nothing.
 func TestOnboardingTokenSourceRejectsExpiryOutsideTheDeclaredBound(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -378,10 +332,6 @@ func TestOnboardingTokenSourceRejectsExpiryOutsideTheDeclaredBound(t *testing.T)
 	}
 }
 
-// TestInstallationJanitorRejectsGrantReadExpiryOutsideTheDeclaredBound
-// closes the janitor half of #413: the grant-read credential's expiry is
-// decoded and bounded before enumeration, the refused token is still
-// revoked, and the pass publishes no coverage and performs no removal.
 func TestInstallationJanitorRejectsGrantReadExpiryOutsideTheDeclaredBound(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)

@@ -9,15 +9,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// secretValue is deliberately distinctive so any leak is unambiguous in
-// a failure message.
 const secretValue = "ghs_" + "SECRETSECRETSECRETSECRET"
 
-// TestSecretRendersRedactedEverywhere drives every implicit rendering a
-// Secret can reach — each fmt verb (including the non-string verbs that
-// bypass Stringer), fmt.Stringer, fmt.GoStringer, JSON and text
-// marshalling — and asserts the value never appears (issue #80
-// acceptance 4).
 func TestSecretRendersRedactedEverywhere(t *testing.T) {
 	t.Parallel()
 	s := publish.Secret(secretValue)
@@ -61,9 +54,6 @@ func TestSecretRendersRedactedEverywhere(t *testing.T) {
 	}
 }
 
-// TestSecretDecodesAndReveals covers the two deliberate paths through
-// the redaction boundary: decoding an API response into a Secret and
-// revealing it at a use site.
 func TestSecretDecodesAndReveals(t *testing.T) {
 	t.Parallel()
 	var got struct {

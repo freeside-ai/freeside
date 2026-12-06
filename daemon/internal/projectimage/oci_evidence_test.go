@@ -205,11 +205,6 @@ func TestReadProvenanceArchiveRequiresUniqueRegularBoundedFiles(t *testing.T) {
 	); err == nil {
 		t.Fatal("readProvenanceLayer accepted a later same-layer ancestor replacement")
 	}
-	// #518: the builder clears the launcher paths with a base-independent rm
-	// before the launcher COPYs, so a launcher whiteout lands in a layer OLDER
-	// than the launcher's regular file. readOCIEvidence walks newest-first, so
-	// the launcher resolves before the older whiteout layer is read; that
-	// whiteout must then be skipped, not refused.
 	launcherWanted := map[string]int64{nodeLauncherPath: maxPrepareBytes}
 	launcherWhiteout := []archiveEntry{{"usr/local/bin/.wh.node", "", tar.TypeReg}}
 	resolvedLauncher := map[string][]byte{nodeLauncherPath: []byte(nodeToolchainLauncher)}
@@ -221,8 +216,6 @@ func TestReadProvenanceArchiveRequiresUniqueRegularBoundedFiles(t *testing.T) {
 			"readProvenanceLayer refused an older-layer launcher whiteout under a resolved launcher: %v",
 			err)
 	}
-	// A launcher whiteout in a layer NEWER than the launcher (unresolved when
-	// the whiteout layer is read) still refuses.
 	if err := readProvenanceLayer(
 		writeArchive(t, launcherWhiteout), ociLayerMediaType, launcherWanted,
 		map[string][]byte{}, map[string]int64{},
@@ -231,11 +224,6 @@ func TestReadProvenanceArchiveRequiresUniqueRegularBoundedFiles(t *testing.T) {
 	}
 }
 
-// TestExtractOCILayersSharesARepeatedBlob covers an image that lists one
-// blob at several positions, as two build steps that change nothing each
-// add the same empty layer. The blob is verified once and shared, and a
-// repeat whose descriptor differs, a missing blob, a blob that does not
-// match, and an archive that carries a blob twice are each refused.
 func TestExtractOCILayersSharesARepeatedBlob(t *testing.T) {
 	t.Parallel()
 	gzipLayer := func(t *testing.T, body []byte) []byte {

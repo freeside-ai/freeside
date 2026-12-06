@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindAdmittedAgentBases returns a migrated store to the schema 0153
-// leaves: it rewinds 0155, then drops the two tables 0154 adds and forgets
-// 0154.
 func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindAgentBaseBumpSchedule(t, ctx, db)
@@ -23,12 +20,6 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 	)
 }
 
-// rewindAgentBaseBumpSchedule returns a migrated store to the schema 0154
-// leaves: it rewinds 0161, 0160, 0159, 0158, 0157, and 0156, then rebuilds
-// schedules back to the baseline's kind CHECK list, keeping its rows, and
-// forgets 0155. 0160 is only forgotten, as 0139's rewind does: its rerun
-// rebuilds client_enrollment_generations again, and the nullable digest it
-// leaves admits every row an older schema could hold.
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
@@ -84,9 +75,6 @@ func execAll(t *testing.T, ctx context.Context, db *sql.DB, statements ...string
 	}
 }
 
-// TestAgentBaseBumpScheduleMigrationKeepsSchedules: schedules armed at 0154
-// read back unchanged after 0155's rebuild, and the rebuilt table stores the
-// agent_base_bump kind the old CHECK list refused.
 func TestAgentBaseBumpScheduleMigrationKeepsSchedules(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

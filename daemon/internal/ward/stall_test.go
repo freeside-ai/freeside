@@ -35,9 +35,6 @@ func (c *stallCalls) got() []bool {
 	return slices.Clone(c.calls)
 }
 
-// The watch reports each change of the heartbeat's answer once: a stall
-// after the interval, recovery on a fresh provider byte, a second stall
-// after another quiet stretch, and a conclusion when the wait ends.
 func TestStallWatchReportsTransitionsOnce(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
@@ -74,8 +71,6 @@ func TestStallWatchReportsTransitionsOnce(t *testing.T) {
 	}
 }
 
-// A failed report is retried on the next poll, and a failed stall never
-// reported is not concluded.
 func TestStallWatchRetriesFailedReport(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
@@ -99,8 +94,6 @@ func TestStallWatchRetriesFailedReport(t *testing.T) {
 	}
 }
 
-// A slow report blocks neither the poll that started it nor later polls,
-// and finish waits for it before concluding.
 func TestStallWatchSlowReportStaysOffThePollPath(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
@@ -130,10 +123,6 @@ func TestStallWatchSlowReportStaysOffThePollPath(t *testing.T) {
 	}
 }
 
-// The heartbeat never resets, extends, or delays the writer's hard budget:
-// with the watch on and a stall reported, a writer that never stops fails
-// with the same error after the same number of polls as without a watch,
-// and a failing report changes nothing either.
 func TestHandoffStallWatchLeavesWriterBudget(t *testing.T) {
 	t.Parallel()
 	names := namesFor(testHandoffSpec().RunID)
@@ -211,8 +200,6 @@ func TestHandoffStallWatchLeavesWriterBudget(t *testing.T) {
 	}
 }
 
-// The hook is a runtime observer: the journaled spec bytes and digest are
-// the same with and without it.
 func TestHandoffSpecStallHookLeavesJournalDigest(t *testing.T) {
 	t.Parallel()
 	without := testHandoffSpec()
@@ -242,8 +229,6 @@ func TestHandoffSpecStallHookLeavesJournalDigest(t *testing.T) {
 	}
 }
 
-// Real socket accepts prevent synctest's clock from advancing. This listener
-// keeps the production proxy lifecycle but blocks durably inside the bubble.
 type stallTestListener struct {
 	closed chan struct{}
 	once   sync.Once

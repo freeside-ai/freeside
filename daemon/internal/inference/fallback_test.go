@@ -25,8 +25,6 @@ func (f fallbackDriver) Complete(ctx context.Context, _ inference.Request, _ inf
 	return f(ctx)
 }
 
-// Every Call fallback path must identify its cause without copying input,
-// provider output, or an error's text into the diagnostic log.
 func TestCallFallbackCausesAndLogs(t *testing.T) {
 	for _, reason := range inference.AllFallbackReasons {
 		t.Run(string(reason), func(t *testing.T) {
@@ -70,7 +68,6 @@ func TestCallFallbackCausesAndLogs(t *testing.T) {
 				case inference.FallbackFieldAllowlistIncomplete:
 					delete(fields, "reason")
 				case inference.FallbackRoleSourceAbsent:
-					// Roles stays nil below.
 				case inference.FallbackRoleOff:
 					roles.Edit = func(domain.RoleName, *inference.RoleCall) error { return inference.ErrRoleOff }
 				case inference.FallbackRoleUnbound:

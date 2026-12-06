@@ -14,13 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestStoredCorpusResumesAfterProfileEncodingBump starts the scenario daemon
-// on a copy of every publication-pending fixture whose admitted trust profile
-// row no longer reads, as a profile encoding bump leaves every row recorded
-// before it (#3171). The run ends in its own trust block with no durable
-// stop, and the owner's re-approval and rerun carry it to a published pull
-// request. The row is the repository's active profile too, as after a real
-// bump.
 func TestStoredCorpusResumesAfterProfileEncodingBump(t *testing.T) {
 	t.Parallel()
 	ran := 0
@@ -56,10 +49,6 @@ func TestStoredCorpusResumesAfterProfileEncodingBump(t *testing.T) {
 	}
 }
 
-// staleStoredCorpusAdmittedProfile rewrites the body of the one trust
-// profile the fixture holds, which every admission of the run names, so the
-// row no longer reconstructs under its digest. It returns the profile as it
-// read before the change.
 func staleStoredCorpusAdmittedProfile(t *testing.T, dbPath string, run domain.RunID) domain.AutomationTrustProfile {
 	t.Helper()
 	ctx := t.Context()
@@ -116,10 +105,6 @@ func staleStoredCorpusAdmittedProfile(t *testing.T, dbPath string, run domain.Ru
 	return profile
 }
 
-// changedTrustProfile is the profile the owner re-approves after the bump:
-// the admitted one with one permission changed. It must differ in content,
-// because this build would give the admitted content its old digest, which
-// the unreadable row still holds; a real bump gives it a new digest.
 func changedTrustProfile(t *testing.T, admitted domain.AutomationTrustProfile) domain.AutomationTrustProfile {
 	t.Helper()
 	changed, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
@@ -152,11 +137,6 @@ func changedTrustProfile(t *testing.T, admitted domain.AutomationTrustProfile) d
 	return changed
 }
 
-// resumeAfterProfileEncodingBump carries a publication-pending run whose
-// admitted profile no longer reads to a published pull request: it waits for
-// the run's trust block, records and activates the profile the owner
-// re-approves, and decides rerun_trust_evaluation on the block. The plain
-// publication-pending resume calls this once a real encoding bump lands.
 func resumeAfterProfileEncodingBump(
 	t *testing.T, h *daemon, fixture storedCorpusFixture, reapproved domain.AutomationTrustProfile,
 ) {
@@ -187,10 +167,6 @@ func resumeAfterProfileEncodingBump(
 	assertScenarioRepublished(t, h.Attention, fixture.TaskID, fixture.RunID)
 }
 
-// assertScenarioRepublished waits for the run's pull request after a rerun,
-// then checks that the run's latest terminal completed and its latest
-// verification verdict is clean. assertScenarioPublished can't wait here: the
-// block already recorded a completed terminal with no pull request.
 func assertScenarioRepublished(t *testing.T, attention *signet.Service, task domain.TaskID, run domain.RunID) {
 	t.Helper()
 	deadline := time.Now().Add(scenarioWaitBound)

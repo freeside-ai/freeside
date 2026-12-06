@@ -38,10 +38,6 @@ func TestGetOutboxRejectsUnknownStatus(t *testing.T) {
 	}
 }
 
-// TestPromoteOutboxRefusesQuarantinedRow: quarantine preserves an intent whose
-// authority can no longer be reconstructed (migration 0012). Promotion must not
-// resurrect one by settling a new payload onto it, so the pending guard covers
-// quarantined as well as dispatched.
 func TestPromoteOutboxRefusesQuarantinedRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

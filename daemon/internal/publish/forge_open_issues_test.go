@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// listingTokens hands out one fixed token and counts its calls.
 type listingTokens struct {
 	token string
 	calls atomic.Int32
@@ -27,8 +26,6 @@ func (s *listingTokens) Token(context.Context, string) (publish.InstallationToke
 	return publish.InstallationToken{Token: publish.Secret(s.token)}, nil
 }
 
-// openIssueServer serves one open-issue listing at /repositories/42/issues.
-// respond writes the response; $ROOT in a body becomes the API root.
 type openIssueServer struct {
 	t       *testing.T
 	srv     *httptest.Server
@@ -68,9 +65,6 @@ func openIssueElement(number int, title, body string) string {
 		`"number":%d,"title":%q,"body":%q}`, number, number, title, body)
 }
 
-// TestListOpenIssuesReadsWithTheIssueReadSource: the request carries the
-// token of the source the lister was built over, once, and asks for open
-// issues most recently updated first.
 func TestListOpenIssuesReadsWithTheIssueReadSource(t *testing.T) {
 	t.Parallel()
 	server := newOpenIssueServer(t, writeListing(`[`+openIssueElement(5, "Bound retries", "Body.")+`]`))
@@ -92,8 +86,6 @@ func TestListOpenIssuesReadsWithTheIssueReadSource(t *testing.T) {
 	}
 }
 
-// TestListOpenIssuesDropsPullRequestsAndTheExcludedIssue, and cuts text at
-// its bounds without splitting a rune.
 func TestListOpenIssuesDropsPullRequestsAndTheExcludedIssue(t *testing.T) {
 	t.Parallel()
 	longTitle := strings.Repeat("a", publish.MaxOpenIssueTitleBytes-1) + "é"
@@ -138,9 +130,6 @@ func TestListOpenIssuesMarksANextPageTruncatedWithoutFollowingIt(t *testing.T) {
 	}
 }
 
-// TestListOpenIssuesFailsClosed: a redirect is not followed, and an element
-// that cannot prove membership fails the listing without its text reaching
-// the error.
 func TestListOpenIssuesFailsClosed(t *testing.T) {
 	t.Parallel()
 	const secretTitle = "issue text that must not reach an error"

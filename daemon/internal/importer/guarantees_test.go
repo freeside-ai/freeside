@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// TestImporterDoesNotImportExec pins the process-boundary discipline: all git
-// subprocesses go through internal/gitrun. A direct os/exec import in this
-// package is the escape this test exists to catch.
 func TestImporterDoesNotImportExec(t *testing.T) {
 	t.Parallel()
 	sources, err := filepath.Glob("*.go")
@@ -23,7 +20,7 @@ func TestImporterDoesNotImportExec(t *testing.T) {
 	fset := token.NewFileSet()
 	for _, name := range sources {
 		if strings.HasSuffix(name, "_test.go") {
-			continue // test helpers legitimately run git to build fixtures
+			continue
 		}
 		file, err := parser.ParseFile(fset, name, nil, parser.ImportsOnly)
 		if err != nil {
@@ -37,19 +34,10 @@ func TestImporterDoesNotImportExec(t *testing.T) {
 	}
 }
 
-// TestImportDoesNotInfluenceCheckoutGit is the criterion-5 guarantee:
-// a hostile workspace .git (poisoned hooks, a rewritten config) can
-// never influence the import. The exporter already records the
-// workspace .git as one inert git_dir entry, so the bytes never reach
-// the handoff; this drives the whole pipeline and then proves the
-// daemon-owned checkout's own .git is byte-unchanged and no hook fired.
 func TestImportDoesNotInfluenceCheckoutGit(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
 
-	// A sentinel-writing pre-commit hook in the checkout: if any git
-	// step in the import ran a commit through the working tree (it must
-	// not; construction is pure plumbing), this fires.
 	sentinel := filepath.Join(t.TempDir(), "fired")
 	hookDir := filepath.Join(checkout, ".git", "hooks")
 	if err := os.MkdirAll(hookDir, 0o750); err != nil {
@@ -67,8 +55,6 @@ func TestImportDoesNotInfluenceCheckoutGit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The workspace carries its own hostile .git plus a hook, which the
-	// exporter records as inert git_dir/blocked entries.
 	ws := t.TempDir()
 	for path, content := range map[string]string{
 		"a.txt":                 "new\n",
@@ -107,9 +93,6 @@ func TestImportDoesNotInfluenceCheckoutGit(t *testing.T) {
 	}
 }
 
-// TestImportLeavesHandoffAndWorkingTreeUnchanged proves the import
-// writes candidate bytes only into the git object database (and its
-// private scratch), never the handoff or the checkout's working tree.
 func TestImportLeavesHandoffAndWorkingTreeUnchanged(t *testing.T) {
 	t.Parallel()
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
@@ -134,8 +117,6 @@ func TestImportLeavesHandoffAndWorkingTreeUnchanged(t *testing.T) {
 	if got := snapshotWorktree(t, checkout); got != worktreeBefore {
 		t.Error("checkout working tree changed during import (candidate bytes must land only in .git/objects)")
 	}
-	// The imported content is reachable as objects, proving it landed
-	// where it should: in the object database, not the working tree.
 	if got := rungit(t, checkout, "show", res.CommitSHA+":added.txt"); got != "brand new" {
 		t.Errorf("added.txt in commit = %q, want it committed as an object", got)
 	}
@@ -144,8 +125,6 @@ func TestImportLeavesHandoffAndWorkingTreeUnchanged(t *testing.T) {
 	}
 }
 
-// snapshotTree returns a stable digest of a directory's file paths and
-// contents, for before/after equality.
 func snapshotTree(t *testing.T, root string) string {
 	t.Helper()
 	var b strings.Builder
@@ -170,8 +149,6 @@ func snapshotTree(t *testing.T, root string) string {
 	return b.String()
 }
 
-// snapshotWorktree snapshots a checkout excluding its .git directory
-// (object writes there are expected).
 func snapshotWorktree(t *testing.T, root string) string {
 	t.Helper()
 	var b strings.Builder

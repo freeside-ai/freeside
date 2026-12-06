@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// labelBoundary stands in for the token source and GitHub: it records each
-// request and answers with status.
 type labelBoundary struct {
 	status   int
 	requests []string
@@ -66,10 +64,6 @@ func removalRecorded(t *testing.T, f replyBindingFixture) bool {
 	return recorded
 }
 
-// TestHandBackLabelRemoval: the remover sends one DELETE for exactly the
-// configured label, escaped, on the ready item's pull request, and records
-// the removal once GitHub confirms it. A 404 (the label is already gone) is
-// the state the call asks for.
 func TestHandBackLabelRemoval(t *testing.T) {
 	t.Parallel()
 	for _, status := range []int{http.StatusOK, http.StatusNotFound} {
@@ -86,8 +80,6 @@ func TestHandBackLabelRemoval(t *testing.T) {
 	}
 }
 
-// TestHandBackLabelRemovalRefused: a refusal records nothing, so the next
-// pass sends again.
 func TestHandBackLabelRemovalRefused(t *testing.T) {
 	t.Parallel()
 	f, b, r := newLabelHarness(t, http.StatusForbidden)
@@ -99,8 +91,6 @@ func TestHandBackLabelRemovalRefused(t *testing.T) {
 	}
 }
 
-// TestHandBackLabelPassSkipsRootReadyItem: a run whose ready item no
-// hand-back cycle earned sends nothing; the store decides what is due.
 func TestHandBackLabelPassSkipsRootReadyItem(t *testing.T) {
 	t.Parallel()
 	_, b, r := newLabelHarness(t, http.StatusOK)

@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-// writeWorkspaceFile writes rel under dir, creating its parents.
 func writeWorkspaceFile(t *testing.T, dir, rel, body string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(rel))
@@ -23,8 +22,6 @@ func writeWorkspaceFile(t *testing.T, dir, rel, body string) {
 
 const xcodeResolved = "app/Freeside.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 
-// swiftWorkspace is a workspace shaped like Freeside's app/: one SwiftPM
-// package and one Xcode project, each with a Package.resolved.
 func swiftWorkspace(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -125,8 +122,6 @@ func TestSwiftCacheKeyRefusesSymlinkedPackageResolved(t *testing.T) {
 	}
 }
 
-// writeEntry makes a complete cache entry for key under root, as populate
-// leaves one.
 func writeEntry(t *testing.T, root, key string) {
 	t.Helper()
 	entry := swiftCacheEntry(root, key)

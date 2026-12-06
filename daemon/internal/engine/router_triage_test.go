@@ -13,16 +13,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// An escalated task's specifier routes among the counterparts of its order
-// (plan §5.13, Specifier Triage), and every widened anchor check refuses a line
-// outside what that routing writes.
-
 const agentTestSecondEscalatedAgent = "claude-second-escalated"
 
-// addSecondEscalated names agentTestSecondEscalatedAgent the second
-// enrollment's escalated counterpart, the fixture's escalated selection on
-// that enrollment, and adds the lineup's escalated line naming it. Call it after
-// addSecondAgent and addEscalatedSpecifier.
 func (f *agentAdmissionFixture) addSecondEscalated(t *testing.T) {
 	t.Helper()
 	tree := f.selection.Tree
@@ -34,8 +26,6 @@ func (f *agentAdmissionFixture) addSecondEscalated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The second enrollment's counterpart: the escalated model on the second
-	// enrollment.
 	line.Names.Enrollment, line.Names.Model = second, agentTestEscalatedModel
 	key, err := domain.LineupEscalatedKey(domain.RoleSpecifier, second)
 	if err != nil {
@@ -47,10 +37,6 @@ func (f *agentAdmissionFixture) addSecondEscalated(t *testing.T) {
 	f.useTree(t, tree)
 }
 
-// escalatedRoutingFixture has a second agent on its own pool, a counterpart
-// for each pool's specifier agent, and a policy ordering the specifier's
-// lineup agent and then the second agent for the specifier, implementer, and
-// remediator.
 func escalatedRoutingFixture(t *testing.T) (*agentAdmissionFixture, domain.RoutingPolicy, domain.ClientEnrollment) {
 	t.Helper()
 	f := newAgentAdmissionFixture(t)
@@ -64,8 +50,6 @@ func escalatedRoutingFixture(t *testing.T) (*agentAdmissionFixture, domain.Routi
 	return f, policy, second
 }
 
-// escalate records the fixture task's escalated triage and its triage line at
-// agentTestAt, as triage writes them.
 func (f *agentAdmissionFixture) escalate(t *testing.T) domain.TaskLine {
 	t.Helper()
 	task := f.task(t, f.run.ID)
@@ -78,7 +62,6 @@ func (f *agentAdmissionFixture) escalate(t *testing.T) domain.TaskLine {
 	}, agentTestAt)
 }
 
-// heads returns each role's newest line on the fixture task.
 func (f *agentAdmissionFixture) heads(t *testing.T) map[domain.RoleName]domain.TaskLine {
 	t.Helper()
 	heads := map[domain.RoleName]domain.TaskLine{}
@@ -88,10 +71,6 @@ func (f *agentAdmissionFixture) heads(t *testing.T) map[domain.RoleName]domain.T
 	return heads
 }
 
-// The counterparts' windows for the escalated model pick the pool: a mark on
-// the main pool's counterpart routes the specifier to the second pool's, at
-// version 2 over the triage line, and every other role lands on that pool. A
-// mark on the standard model does not move it.
 func TestRouterRoutesAnEscalatedSpecifierAmongCounterparts(t *testing.T) {
 	t.Parallel()
 	at := agentTestAt.Add(time.Minute)
@@ -122,8 +101,6 @@ func TestRouterRoutesAnEscalatedSpecifierAmongCounterparts(t *testing.T) {
 			}
 		}
 		wantCites(t, admission, specifier, second.ID)
-		// The implementer's line names the passed-over counterpart's
-		// enrollment, which the policy orders, so its anchor accepts it.
 		implementer, err := f.admitRole(t, domain.RoleImplementer)
 		if err != nil || implementer.binding.SelectionRecordID != heads[domain.RoleImplementer].ID {
 			t.Fatalf("implementer admission = %+v, %v; want its router line", implementer.binding, err)
@@ -147,7 +124,6 @@ func TestRouterRoutesAnEscalatedSpecifierAmongCounterparts(t *testing.T) {
 	})
 }
 
-// Every counterpart marked parks the specifier and writes nothing.
 func TestRouterParksAnEscalatedSpecifierWhenEveryCounterpartIsMarked(t *testing.T) {
 	t.Parallel()
 	f, _, _ := escalatedRoutingFixture(t)
@@ -167,10 +143,6 @@ func TestRouterParksAnEscalatedSpecifierWhenEveryCounterpartIsMarked(t *testing.
 	}
 }
 
-// With no counterpart to route to, the router writes nothing at the
-// specifier's admission and the triage line keeps it escalated; the later
-// roles route at the implementer's first admission, and the specifier keeps
-// its triage line.
 func TestRouterLeavesAnEscalatedSpecifierWithNoCounterpartOnTriage(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -198,8 +170,6 @@ func TestRouterLeavesAnEscalatedSpecifierWithNoCounterpartOnTriage(t *testing.T)
 	}
 }
 
-// Each widened anchor check refuses a line outside what an escalated
-// routing writes.
 func TestEscalatedRouterLineAnchorRefusals(t *testing.T) {
 	t.Parallel()
 	provenance := func(t *testing.T, f *agentAdmissionFixture, pool domain.UsagePoolID) *domain.TaskLineProvenance {
@@ -220,7 +190,7 @@ func TestEscalatedRouterLineAnchorRefusals(t *testing.T) {
 		name  string
 		role  domain.RoleName
 		setup func(*testing.T, *agentAdmissionFixture)
-		want  string // empty: admitted
+		want  string
 	}{
 		{
 			name: "the escalated routing", role: domain.RoleSpecifier,
@@ -296,7 +266,6 @@ func TestEscalatedRouterLineAnchorRefusals(t *testing.T) {
 			setup: func(t *testing.T, f *agentAdmissionFixture) {
 				f.escalate(t)
 				f.changeLine(t, domain.RoleSpecifier, agentTestSpecifierAgent, false)
-				// The change is version 2; the router's line over it is 3.
 				routed(t, f, domain.RoleSpecifier, agentTestSecondEscalatedAgent, provenance(t, f, routerSecondPool))
 			},
 			want: "or an escalated specifier's second",
@@ -331,11 +300,6 @@ func TestEscalatedRouterLineAnchorRefusals(t *testing.T) {
 	}
 }
 
-// TestAPreUnitEscalatedSpecifierLineIsUnordered: a revision stored before
-// #2736 orders agent names, which the tree no longer carries (#2599). An
-// escalated specifier's router line citing it is unordered even while the
-// tree still holds the lineup line those names once reduced to, and the
-// counterpart check has no base to accept it under.
 func TestAPreUnitEscalatedSpecifierLineIsUnordered(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

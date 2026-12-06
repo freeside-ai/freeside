@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestRemoveExecutionHostRefusesAHostThatHoldsALaunch: a launch admitted
-// onto a host, queued or dispatched, with no export or outcome, keeps the
-// host; its outcome releases it. A launch on another host never holds it.
 func TestRemoveExecutionHostRefusesAHostThatHoldsALaunch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

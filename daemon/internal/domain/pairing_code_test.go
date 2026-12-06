@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestPairingCodeValidate checks the pairing code's structural invariants: a
-// real validity window, and consumption recorded as an all-or-nothing
-// (consumed_at, device_id) pair.
 func TestPairingCodeValidate(t *testing.T) {
 	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	valid := domain.PairingCode{
@@ -25,9 +22,6 @@ func TestPairingCodeValidate(t *testing.T) {
 	if err := consumed.Validate(); err != nil {
 		t.Fatalf("valid consumed pairing code rejected: %v", err)
 	}
-	// Consumption after expiry is not a structural fault: expiry is enforced at
-	// redemption by the attention service (§5.14 test 13), and a row recording
-	// a late consumption must remain readable evidence, not corrupt data.
 	late := valid
 	late.ConsumedAt = ptr(base.Add(time.Hour))
 	late.DeviceID = ptr(domain.DeviceID("device-1"))

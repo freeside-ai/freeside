@@ -15,11 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestRunningDaemonApprovesAdoptedRecipes pins the recipe check a command
-// that borrows the running daemon's store passes: the operator's set, the
-// effect-proposal recipe, and a recipe adopted for the daemon's repository
-// pass; a recipe adopted for another repository, or adopted by no one, does
-// not.
 func TestRunningDaemonApprovesAdoptedRecipes(t *testing.T) {
 	t.Parallel()
 	const repositoryID int64 = 42

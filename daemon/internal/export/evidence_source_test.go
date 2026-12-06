@@ -9,10 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// validEvidenceSourceManifest is a fixed, valid descriptor covering both
-// head-binding modes: one head-bound source with a head, one head-independent
-// without. Sources are intentionally in non-label order to prove the descriptor
-// does not require pre-sorting (the helper sorts the emitted entries).
 func validEvidenceSourceManifest() export.EvidenceSourceManifest {
 	return export.EvidenceSourceManifest{
 		Version: export.EvidenceSourceVersion,
@@ -38,8 +34,6 @@ func validEvidenceSourceManifest() export.EvidenceSourceManifest {
 	}
 }
 
-// TestEvidenceSourceValidate enumerates the invariants Validate guards, one
-// mutation of the valid fixture per case.
 func TestEvidenceSourceValidate(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -124,16 +118,12 @@ func TestEvidenceSourceValidate(t *testing.T) {
 	}
 }
 
-// TestEvidenceSourceValidateAccepts confirms the untouched fixture is valid, so
-// every mutation case above fails for exactly the reason it names.
 func TestEvidenceSourceValidateAccepts(t *testing.T) {
 	if err := validEvidenceSourceManifest().Validate(); err != nil {
 		t.Fatalf("valid fixture rejected: %v", err)
 	}
 }
 
-// TestDecodeEvidenceSourceManifest covers the strict-but-not-canonical decode
-// boundary the helper reads the agent descriptor through.
 func TestDecodeEvidenceSourceManifest(t *testing.T) {
 	valid := `{
 	  "version": "freeside.export.evidence-source/v1",
@@ -179,9 +169,6 @@ func TestDecodeEvidenceSourceManifest(t *testing.T) {
 	}
 }
 
-// TestReviewGuideLabelMatchesDomain pins the reserved review-guide label to
-// the one domain.AttentionItem.Validate looks for: domain cannot import
-// export, so the string lives in both packages.
 func TestReviewGuideLabelMatchesDomain(t *testing.T) {
 	if export.ReviewGuideEvidenceLabel != domain.ReviewGuideClaimLabel {
 		t.Fatalf("export label %q, domain label %q",

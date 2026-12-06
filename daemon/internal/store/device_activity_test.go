@@ -12,7 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// putDevices commits the given devices in one synchronized write.
 func putDevices(t *testing.T, s *store.Store, devices ...domain.Device) {
 	t.Helper()
 	ctx := context.Background()
@@ -66,9 +65,6 @@ func touchDevice(t *testing.T, s *store.Store, id domain.DeviceID, at time.Time,
 	}
 }
 
-// TestListDevices covers the list read: every device, active or revoked, in
-// id order with the sync metadata its single Get reports, and an empty table
-// as an empty, non-nil slice.
 func TestListDevices(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -112,15 +108,11 @@ func TestListDevices(t *testing.T) {
 			t.Errorf("device %q list snapshot = %+v, Get snapshot = %+v", listed.Value.ID, listed.Snapshot, snap)
 		}
 	}
-	// Revocation rewrote the row, so its version advanced past the untouched one.
 	if got[0].Snapshot.EntityVersion != 1 || got[1].Snapshot.EntityVersion != 2 {
 		t.Errorf("entity versions = %d, %d; want 1, 2", got[0].Snapshot.EntityVersion, got[1].Snapshot.EntityVersion)
 	}
 }
 
-// TestListDevicesFailsClosedOnCorruptRow pins the list to the single Get's
-// gates: one row whose status column disagrees with its body fails the whole
-// list instead of being skipped or served.
 func TestListDevicesFailsClosedOnCorruptRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -149,9 +141,6 @@ func TestListDevicesFailsClosedOnCorruptRow(t *testing.T) {
 	}
 }
 
-// TestTouchDeviceActivity covers the recording rules: the first touch stores
-// the instant, a touch inside the interval changes nothing, one at the
-// interval refreshes, and the stored instant never moves backwards.
 func TestTouchDeviceActivity(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, store.Options{})
@@ -185,9 +174,6 @@ func TestTouchDeviceActivity(t *testing.T) {
 	}
 }
 
-// TestTouchDeviceActivityIsNotSynchronized is the reason the table exists:
-// recording activity moves neither the server revision nor the device's
-// entity version, so a client's own polling never invalidates a cache.
 func TestTouchDeviceActivityIsNotSynchronized(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -216,9 +202,6 @@ func TestTouchDeviceActivityIsNotSynchronized(t *testing.T) {
 	}
 }
 
-// TestTouchDeviceActivityRejectsUnknownDevice pins the foreign key: activity
-// is recorded only for a paired device, so a stray id leaves no row for the
-// list to trip over.
 func TestTouchDeviceActivityRejectsUnknownDevice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

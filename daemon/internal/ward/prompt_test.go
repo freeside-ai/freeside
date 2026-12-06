@@ -16,9 +16,6 @@ import (
 
 func TestPromptScriptsHandleFreshVolumeAndRejectUnexpectedContents(t *testing.T) {
 	t.Parallel()
-	// Exporter preflight requires sh, but not an external printf executable.
-	// Exercise successful proof and extra-entry rejection with only the
-	// observer's external tools in PATH, leaving printf to the shell.
 	toolDir := t.TempDir()
 	checksum := "sha256sum"
 	if runtime.GOOS == "darwin" {
@@ -71,9 +68,6 @@ func TestPromptScriptsHandleFreshVolumeAndRejectUnexpectedContents(t *testing.T)
 				}
 			}
 			proof := filepath.Join(t.TempDir(), "proof")
-			// Run the generated scripts against real files. Normalize root to the
-			// test owner and BSD stat on macOS. Keep find unchanged: the production
-			// exporter uses BusyBox, which also lacks GNU find's -printf action.
 			adapt := func(script string) string {
 				script = strings.NewReplacer(promptVolumeTarget, root, promptStageDir, input, promptReadyDir, ready,
 					stateProofPath, proof, "chown 0:0 ", fmt.Sprintf("chown %d:%d ", os.Getuid(), os.Getgid())).Replace(script)

@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// TestLookupCordonAccountResolvesTheAccountsOwnDirectories reads, and
-// writes nothing to, the account's real directories.
 func TestLookupCordonAccountResolvesTheAccountsOwnDirectories(t *testing.T) {
 	t.Parallel()
 	account, err := LookupCordonAccount()
@@ -29,11 +27,6 @@ func TestLookupCordonAccountResolvesTheAccountsOwnDirectories(t *testing.T) {
 	}
 }
 
-// A stored cordon section the host can't configure fails the composition
-// as the cordon check, which a store-composed prod carries to its
-// driverless card with the section to fix (namedCompositionFailure): an
-// agent CLI that doesn't exist, which composition refuses, and a protected
-// root inside the runs root, which only the backend's own rules refuse.
 func TestComposeConfiguredCordonNamesTheCordonCheck(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

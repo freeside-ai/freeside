@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// pauseClassifiers are the calls that decide a run pauses without
-// concluding. Their definitions are skipped: a classifier is not an exit.
 var pauseClassifiers = map[string]bool{
 	"MutableAdmissionPolicyRefusal": true,
 	"dispatchHoldReason":            true,
@@ -21,8 +19,6 @@ var pauseClassifiers = map[string]bool{
 	"workflowAdvancementFenced":     true,
 }
 
-// pauseSentinels are the errors whose errors.Is check marks a pause exit,
-// keyed as the source spells them.
 var pauseSentinels = map[string]bool{
 	"errShadowReviewBlocksReady":           true,
 	"store.ErrTaskCancellationFenced":      true,
@@ -30,7 +26,6 @@ var pauseSentinels = map[string]bool{
 	"domain.ErrBlockingSystemHealth":       true,
 }
 
-// holdRecorders are the calls that write a typed run hold.
 var holdRecorders = map[string]bool{
 	"observeRunHold":                   true,
 	"observeRefusalHold":               true,
@@ -40,17 +35,7 @@ var holdRecorders = map[string]bool{
 	"recordRetryableHold":              true,
 }
 
-// holdlessPauseExits names the functions that use a pause classifier yet
-// deliberately record no hold, each with the reason. An entry that no
-// longer uses a classifier fails the test, so the list cannot claim an
-// exception that is not there.
-//
-// A function listed for one quiet branch may still record on its others:
-// the check is per function, so a branch that pauses without a hold inside a
-// function that records elsewhere has to be listed by hand.
 var holdlessPauseExits = map[string]string{
-	// Task cancellation in progress: a task being cancelled is not held, it
-	// is ending, and the cancellation owns what the operator sees.
 	"alternate_agent_retry.go:Engine.reconcileAlternateAgentRetries":    cancellationInProgress,
 	"capability_retry.go:Engine.reconcileCapabilityRetries":             cancellationInProgress,
 	"external_review_reentry.go:planExternalReviewReentry":              cancellationInProgress,
@@ -71,25 +56,14 @@ var holdlessPauseExits = map[string]string{
 	"task_execution.go:Engine.launchTaskInvocation":                     cancellationInProgress,
 	"task_namer.go:Engine.nameTaskIfUnnamed":                            cancellationInProgress,
 
-	// Refused adjudication dispatch preserves the fence instead of converting
-	// it into an unavailable answer or another operator decision.
 	"finding_adjudication.go:productionPublicationWorkflow.reconcileFindingAdjudicationWithDissent": cancellationInProgress,
 	"finding_adjudication.go:productionPublicationWorkflow.reviseFindingAdjudication":               cancellationInProgress,
 	"finding_adjudication.go:productionPublicationWorkflow.revisedFindingAdjudicationEntries":       cancellationInProgress,
 
-	// An attention discussion is a reply to an operator, not a run, so there
-	// is no run to hold; the stop notice or the blocking item is already open.
 	"attention_discussion.go:Engine.attentionDiscussionHeld": "gates a conversation reply, which has no run to hold",
 
-	// Reads the cancellation fence to decide whether a held-work notice still
-	// applies. It pauses nothing: the hold it reports on is already recorded.
 	"held_work_notice.go:heldWorkTaskStopped": "reads the fence for the held-work notice; pauses no run",
 
-	// Listed for their errShadowReviewBlocksReady branch alone; the other
-	// branches record through holdBlockedTask. A shadow review waiting on its
-	// open item already shows that item, and no reason code fits the wait.
-	// A missing or damaged item takes the same quiet branch with no card
-	// (#1645).
 	"production_publication.go:productionPublicationWorkflow.reconcileTask":         shadowReviewItemWait,
 	"production_publication.go:productionPublicationWorkflow.completePublishedTask": shadowReviewItemWait,
 }
@@ -99,12 +73,6 @@ const (
 	shadowReviewItemWait   = "shadow review waits on its open attention item; no reason code fits"
 )
 
-// unclassifiedPauseExits names deliberate no-hold pauses that use none of
-// the classifiers, so the enumeration above cannot see them. They are
-// listed so the exceptions stay in one place. Each must still exist and
-// must still use no classifier; one that starts using a classifier belongs
-// in the enumeration instead. A quiet branch inside a function that does use
-// a classifier cannot be listed here.
 var unclassifiedPauseExits = map[string]string{
 	"production_publication_holds.go:productionPublicationWorkflow.recordPublicationEnvironmentHold": "a cancelled " +
 		"context is the daemon shutting down, not a cause an operator can act on",
@@ -118,17 +86,6 @@ var unclassifiedPauseExits = map[string]string{
 		"specification workflow raises its own notice; no reason code fits",
 }
 
-// TestEveryPauseExitRecordsAHold is the #435 enumeration as a ratchet.
-// PR #434 wired the hold sites it knew about, and three review rounds in a
-// row then found another; nothing mechanical stood behind the rule that a
-// pause whose cause has a reason code records it.
-//
-// What it proves is narrow: a function that uses a pause classifier also
-// names a hold recorder, or is listed with a reason. It does not prove each
-// branch records (a large function can record on one branch and pause
-// quietly on another), and a pause that uses no classifier at all, such as
-// a bare nil check followed by continue, is invisible to it. The
-// behavioural tests beside each recorder cover the branches.
 func TestEveryPauseExitRecordsAHold(t *testing.T) {
 	t.Parallel()
 	names, err := filepath.Glob("*.go")
@@ -192,8 +149,6 @@ func TestEveryPauseExitRecordsAHold(t *testing.T) {
 	}
 }
 
-// funcKey names a function, qualifying a method by its receiver type so two
-// methods of the same name in one file stay distinct.
 func funcKey(fn *ast.FuncDecl) string {
 	if fn.Recv == nil || len(fn.Recv.List) == 0 {
 		return fn.Name.Name
@@ -248,8 +203,6 @@ func callsAny(fn *ast.FuncDecl, names map[string]bool) bool {
 	return hit
 }
 
-// calleeName is the bare name of a call's function: f for f(...) and
-// x.f(...) alike.
 func calleeName(call *ast.CallExpr) string {
 	switch fun := call.Fun.(type) {
 	case *ast.Ident:

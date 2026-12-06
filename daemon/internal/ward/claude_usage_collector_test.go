@@ -19,9 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// This file is the external test package because exec/claude, whose parser
-// turns the pinned CLI's fixtures into captures, imports ward.
-
 const claudeUsageEnrollment = domain.ClientEnrollmentID("enr-claude")
 
 var (
@@ -50,8 +47,6 @@ func claudeUsageRequest(generation int) ward.UsageCollectionRequest {
 	}
 }
 
-// collectClaudeUsage records capture under generation 1 and returns the
-// answer to a collection under the same enrollment and generation.
 func collectClaudeUsage(t *testing.T, capture exec.ClaudeUsageCapture) (ward.UsageCollection, error) {
 	t.Helper()
 	collector := ward.NewClaudeUsageCollector()
@@ -61,8 +56,6 @@ func collectClaudeUsage(t *testing.T, capture exec.ClaudeUsageCapture) (ward.Usa
 	return collector.CollectUsage(context.Background(), claudeUsageRequest(1))
 }
 
-// fableModelWindows is the Fable window's scope every collection reports,
-// whether or not its capture names the window.
 var fableModelWindows = []domain.ModelWindow{
 	{RouteModelID: "claude-fable-5", Window: exec.ClaudeFableWindow},
 	{RouteModelID: "claude-fable-5-1", Window: exec.ClaudeFableWindow},
@@ -77,9 +70,6 @@ func reading(window string, length time.Duration, used *int, resetsAt *time.Time
 	}
 }
 
-// TestClaudeUsageCollectorPinnedCLIWindows pins the readings the pinned
-// 2.1.282 CLI's captures produce: each known window with its length, share,
-// and reset, stamped with the enrollment, generation, and capture time.
 func TestClaudeUsageCollectorPinnedCLIWindows(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -89,7 +79,6 @@ func TestClaudeUsageCollectorPinnedCLIWindows(t *testing.T) {
 		{"claude_usage_loopback_turn.jsonl", []domain.WindowReading{
 			reading("five_hour", fiveHourLength, new(4), new(time.Date(2026, 11, 4, 16, 28, 26, 0, time.UTC)),
 				domain.WindowStatusAllowed),
-			// The event's reset wins over the answer's.
 			reading("seven_day", sevenDayLength, new(57), new(time.Unix(1793892506, 0).UTC()),
 				domain.WindowStatusAllowed),
 		}},
@@ -98,7 +87,6 @@ func TestClaudeUsageCollectorPinnedCLIWindows(t *testing.T) {
 				domain.WindowStatusAllowed),
 		}},
 		{"claude_usage_loopback_fable_2_1_319.jsonl", []domain.WindowReading{
-			// The event's reset wins over the answer's.
 			reading("five_hour", fiveHourLength, new(23), new(time.Unix(1794400000, 0).UTC()),
 				domain.WindowStatusAllowed),
 			reading("seven_day", sevenDayLength, new(10), new(time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)),
@@ -134,9 +122,6 @@ func TestClaudeUsageCollectorPinnedCLIWindows(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageCollectorStatus pins the status mapping: rejected is
-// exhausted, allowed and allowed_warning are allowed, an unknown status is
-// ignored and named, and a window named only by an event carries no share.
 func TestClaudeUsageCollectorStatus(t *testing.T) {
 	t.Parallel()
 	answerReset := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
@@ -229,9 +214,6 @@ func TestClaudeUsageCollectorStatus(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageCollectorFableWindowHoldsOnlyFable pins that an exhausted
-// Fable window, on the record the collection writes, marks Fable route ids
-// and no other model, while the general windows still apply to every model.
 func TestClaudeUsageCollectorFableWindowHoldsOnlyFable(t *testing.T) {
 	t.Parallel()
 	reset := claudeUsageObservedAt.Add(72 * time.Hour)
@@ -267,9 +249,6 @@ func TestClaudeUsageCollectorFableWindowHoldsOnlyFable(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageCollectorNoKnownWindowFails pins that a capture yielding no
-// reading fails, naming what it saw, so a full report never erases the pool's
-// windows with an empty set.
 func TestClaudeUsageCollectorNoKnownWindowFails(t *testing.T) {
 	t.Parallel()
 	_, err := collectClaudeUsage(t, exec.ClaudeUsageCapture{
@@ -287,11 +266,6 @@ func TestClaudeUsageCollectorNoKnownWindowFails(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageCollectorDropsAnEventOnlyCapture pins that a capture with
-// rate-limit events and no get_usage answer is never held: the pinned CLI's
-// plain -p turn, which a specification stage runs, has exactly that shape. A
-// full report from it would replace the pool's windows with the events'
-// alone, so the answer held before stays the one collected.
 func TestClaudeUsageCollectorDropsAnEventOnlyCapture(t *testing.T) {
 	t.Parallel()
 	collector := ward.NewClaudeUsageCollector()
@@ -315,9 +289,6 @@ func TestClaudeUsageCollectorDropsAnEventOnlyCapture(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageCollectorEnrollmentAndGeneration pins that the collector
-// answers only from a capture held under the requested enrollment and
-// generation, and that an empty memory says why it failed.
 func TestClaudeUsageCollectorEnrollmentAndGeneration(t *testing.T) {
 	t.Parallel()
 	capture := claudeUsageFixture(t, "claude_usage_observed_turn_seeded.jsonl")
@@ -351,7 +322,6 @@ func TestClaudeUsageCollectorEnrollmentAndGeneration(t *testing.T) {
 		}
 	}
 
-	// A later turn under the replaced generation is never kept.
 	later := capture
 	later.ObservedAt = capture.ObservedAt.Add(time.Hour)
 	if collector.Record(claudeUsageEnrollment, 1, later) {
@@ -362,9 +332,6 @@ func TestClaudeUsageCollectorEnrollmentAndGeneration(t *testing.T) {
 	}
 }
 
-// TestClaudeUsageCollectorNewerWins pins that a capture no newer than the one
-// held is dropped, so a replayed terminal collection can't roll a reading
-// back, and that an invalid capture is never held.
 func TestClaudeUsageCollectorNewerWins(t *testing.T) {
 	t.Parallel()
 	collector := ward.NewClaudeUsageCollector()
@@ -416,9 +383,6 @@ func TestClaudeUsageCollectorNewerWins(t *testing.T) {
 	}
 }
 
-// claudeUsageCollectorImports is the complete set the collector's source may
-// import. It reads memory only: no net, os/exec, or wardstore import, and of
-// internal/exec it names only the capture's types (claudeUsageCollectorExecNames).
 var claudeUsageCollectorImports = map[string]bool{
 	"context": true, "fmt": true, "maps": true, "slices": true, "strings": true, "sync": true, "time": true,
 	"github.com/freeside-ai/freeside/daemon/internal/domain": true,
@@ -429,10 +393,6 @@ var claudeUsageCollectorExecNames = map[string]bool{
 	"ClaudeUsageCapture": true,
 }
 
-// TestClaudeUsageCollectorMakesNoRequest pins the collector's source to the
-// imports and exec names above, so it can't open a connection, start a
-// process, or reach a credential. Widening either is a deliberate change to
-// the allowlists, not a passing test.
 func TestClaudeUsageCollectorMakesNoRequest(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()

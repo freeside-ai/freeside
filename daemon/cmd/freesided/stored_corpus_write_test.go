@@ -23,25 +23,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 )
 
-// storedCorpusOutEnv names the corpus directory TestWriteStoredCorpus writes
-// a fixture set into. Unset, the producer skips.
 const storedCorpusOutEnv = "FREESIDE_STORED_CORPUS_OUT"
 
-// storedCorpusCommand is the command manifests record. It names the output
-// by placeholder, so no fixture carries a path from the producing machine.
 const storedCorpusCommand = storedCorpusOutEnv +
 	"=<corpus> go test ./cmd/freesided -run '^TestWriteStoredCorpus$' -count=1"
 
-// storedCorpusCapture is a stopped scenario daemon's root: its database and
-// the task and run the case's resume continues.
 type storedCorpusCapture struct {
 	dbPath string
 	task   domain.TaskID
 	run    domain.RunID
 }
 
-// storedCorpusProducers plays each case on its own scenario daemon to the
-// state it captures, then closes the daemon.
 var storedCorpusProducers = map[string]func(t *testing.T) storedCorpusCapture{
 	"spec-approval": func(t *testing.T) storedCorpusCapture {
 		t.Helper()
@@ -67,8 +59,6 @@ var storedCorpusProducers = map[string]func(t *testing.T) storedCorpusCapture{
 		if hold := waitForScenarioHold(t, h.Store, parked); hold.Reason != domain.HoldQuotaWindowExhausted {
 			t.Fatalf("parked hold = %+v, want %s", hold, domain.HoldQuotaWindowExhausted)
 		}
-		// The hold can land before the engine records the refused
-		// attempt's terminal; capture the settled state.
 		waitForStoredCorpusTerminal(t, h, submitted.TaskID, first.ID)
 		closeStoredCorpusDaemon(t, h)
 		return storedCorpusCapture{dbPath: cfg.DBPath, task: submitted.TaskID, run: parked}
@@ -76,14 +66,6 @@ var storedCorpusProducers = map[string]func(t *testing.T) storedCorpusCapture{
 	"publication-pending": func(t *testing.T) storedCorpusCapture {
 		t.Helper()
 		played := storedCorpusCases["publication-pending"].scenario()
-		// The hook holds the lane at its first review request until the
-		// daemon is stopping, so the task stays pending and verified, with
-		// nothing sent to the reviewer or the forge. It returns only after
-		// stop cancels the daemon's context: an error returned while the
-		// daemon runs is a crash seam the lane answers with a durable stop.
-		// A later stop can't be moved to another root: the review request's
-		// authority binds the review workspace's absolute path, and the
-		// resume's re-gate rebuilds that path under the new root.
 		ctx, stop := context.WithCancel(t.Context())
 		t.Cleanup(stop)
 		reached := make(chan struct{})
@@ -118,8 +100,6 @@ var storedCorpusProducers = map[string]func(t *testing.T) storedCorpusCapture{
 			}
 		}
 		assertNoDurableStop(t, h)
-		// Cancel before Close: the hook's error then reaches a lane that is
-		// shutting down, which records no stop.
 		stop()
 		if err := h.Close(); err != nil {
 			t.Fatalf("close daemon: %v", err)
@@ -128,10 +108,6 @@ var storedCorpusProducers = map[string]func(t *testing.T) storedCorpusCapture{
 	},
 }
 
-// TestWriteStoredCorpus writes one fixture set, every known case, into the
-// corpus directory storedCorpusOutEnv names. It refuses a daemon tree with
-// uncommitted changes, so every fixture names the real build that wrote it.
-// The recipe is in daemon/README.md (Stored-State Corpus).
 func TestWriteStoredCorpus(t *testing.T) {
 	t.Parallel()
 	out := os.Getenv(storedCorpusOutEnv)
@@ -165,8 +141,6 @@ func TestWriteStoredCorpus(t *testing.T) {
 	}
 }
 
-// storedCorpusGit runs git on the daemon tree the test was built from, with
-// any inherited GIT_* variable dropped so it reads this checkout.
 func storedCorpusGit(t *testing.T, args ...string) string {
 	t.Helper()
 	//nolint:gosec // fixed git subcommands from this file
@@ -179,8 +153,6 @@ func storedCorpusGit(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(output))
 }
 
-// waitForStoredCorpusTerminal waits for the run's terminal milestone,
-// whatever its outcome.
 func waitForStoredCorpusTerminal(t *testing.T, h *daemon, task domain.TaskID, run domain.RunID) {
 	t.Helper()
 	deadline := time.Now().Add(scenarioWaitBound)
@@ -210,13 +182,6 @@ func closeStoredCorpusDaemon(t *testing.T, h *daemon) {
 	}
 }
 
-// writeStoredCorpusFixture compacts the closed daemon's database into the
-// fixture directory with the trees beside it and the manifest. Unconsumed
-// pairing codes, which every start mints, are deleted from the database
-// first. Every check runs before anything is written, so a refusal leaves no
-// partial fixture: a database that still holds a pairing code or device
-// credential, or a database or file whose bytes name the producer's
-// temporary root or $HOME.
 func writeStoredCorpusFixture(t *testing.T, dir string, capture storedCorpusCapture, fixture storedCorpusFixture) {
 	t.Helper()
 	root := filepath.Dir(capture.dbPath)
@@ -240,8 +205,6 @@ func writeStoredCorpusFixture(t *testing.T, dir string, capture storedCorpusCapt
 		t.Fatal(err)
 	}
 	files[storedCorpusDatabase] = compressed.Bytes()
-	// HTML escaping would turn the command's <corpus> placeholder into
-	// \u003ccorpus\u003e.
 	var manifest bytes.Buffer
 	enc := json.NewEncoder(&manifest)
 	enc.SetEscapeHTML(false)
@@ -261,10 +224,6 @@ func writeStoredCorpusFixture(t *testing.T, dir string, capture storedCorpusCapt
 	t.Logf("wrote %s: %d files, database %d bytes compressed", dir, len(files), compressed.Len())
 }
 
-// compactStoredCorpusDatabase deletes the unconsumed pairing codes, checks
-// no credential row remains and no stored value names a forbidden path,
-// records the applied migrations in the manifest, and returns a VACUUM INTO
-// copy of the database.
 func compactStoredCorpusDatabase(t *testing.T, dbPath string, forbidden []string, fixture *storedCorpusFixture) []byte {
 	t.Helper()
 	ctx := t.Context()
@@ -286,8 +245,6 @@ func compactStoredCorpusDatabase(t *testing.T, dbPath string, forbidden []string
 		}
 	}
 	refuseStoredCorpusValues(t, db, forbidden)
-	// The highest version, not a row count: a database created after the
-	// migration squash records only the baseline and later.
 	if err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&fixture.SchemaVersion); err != nil {
 		t.Fatalf("read schema version: %v", err)
 	}
@@ -302,9 +259,6 @@ func compactStoredCorpusDatabase(t *testing.T, dbPath string, forbidden []string
 	return database
 }
 
-// storedCorpusForbiddenPaths is the producer's temporary root, as given and
-// with symlinks resolved, $HOME, and the account's home directory, which
-// differs from $HOME under check.sh's throwaway slot HOME.
 func storedCorpusForbiddenPaths(root string) []string {
 	paths := []string{root}
 	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != root {
@@ -329,10 +283,6 @@ func refuseStoredCorpusPaths(t *testing.T, what string, data []byte, forbidden [
 	}
 }
 
-// refuseStoredCorpusValues refuses a stored value, in any column of any
-// table, that names a forbidden path. The scan of the file's bytes alone
-// isn't enough: a value too long for its page continues on overflow pages,
-// so a path can straddle a page pointer and never appear whole in the file.
 func refuseStoredCorpusValues(t *testing.T, db *sql.DB, forbidden []string) {
 	t.Helper()
 	ctx := t.Context()
@@ -395,8 +345,6 @@ func refuseStoredCorpusTable(t *testing.T, db *sql.DB, table string, forbidden [
 	}
 }
 
-// readStoredCorpusTree adds every file under root/tree to files, keyed by
-// its path relative to root. A missing tree adds nothing.
 func readStoredCorpusTree(t *testing.T, root, tree string, files map[string][]byte) {
 	t.Helper()
 	err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {

@@ -31,9 +31,6 @@ func judgmentFixture(t *testing.T) (JudgmentConfig, string) {
 	return JudgmentConfig{CLI: claudeinference.Config{Binary: bin, SHA256: hex.EncodeToString(h[:])}}, root
 }
 
-// pinAnotherJudgmentCLI points cfg at a second executable under root, pinned
-// by its own digest: a configuration that composes and differs from the
-// fixture's.
 func pinAnotherJudgmentCLI(t *testing.T, cfg *JudgmentConfig, root string) {
 	t.Helper()
 	bin := filepath.Join(root, "other-cli")
@@ -47,9 +44,6 @@ func pinAnotherJudgmentCLI(t *testing.T, cfg *JudgmentConfig, root string) {
 
 func TestPublicationAuthorPromptBindingAndFailsafe(t *testing.T) {
 	t.Parallel()
-	// With no prompt file the publication author is off: the role source says
-	// so before it reads a line, both sites return their fail-safe with
-	// nothing blocking, and the runtime carries no driver.
 	unavailable, digest, err := ComposeJudgments(JudgmentConfig{})
 	if err != nil || digest != "" || unavailable.Driver != nil || unavailable.AuthorPrompt != nil {
 		t.Fatalf("unconfigured runtime carries a driver or prompt; digest=%q, err=%v", digest, err)
@@ -88,8 +82,6 @@ func TestPublicationAuthorPromptBindingAndFailsafe(t *testing.T) {
 		t.Fatalf("propose on unavailable binding = %+v, %v", proposed, err)
 	}
 
-	// A configured prompt changes the configuration digest, and a different
-	// prompt file changes it again; the driver is bound.
 	cfg, root := judgmentFixture(t)
 	_, base, err := ComposeJudgments(cfg)
 	if err != nil {
@@ -112,7 +104,6 @@ func TestPublicationAuthorPromptBindingAndFailsafe(t *testing.T) {
 		t.Fatalf("different prompt did not change the digest: %q vs %q, err %v", changed, withPrompt, err)
 	}
 
-	// An empty or oversized prompt file is a composition error.
 	if err := os.WriteFile(promptPath, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -127,8 +118,6 @@ func TestPublicationAuthorPromptBindingAndFailsafe(t *testing.T) {
 	}
 }
 
-// The receipt commits to the configuration and to no credential: nothing the
-// judgment flags compose reads one.
 func TestJudgmentBindingAndReceipt(t *testing.T) {
 	t.Parallel()
 	cfg, root := judgmentFixture(t)
@@ -181,12 +170,6 @@ func TestJudgmentStartupRequiresPreflightBinding(t *testing.T) {
 	}
 }
 
-// The production composition starts with the judgment flags absent: the
-// runtime has no driver, and the task-judgment ownership journal is opened
-// around none, so a task stop still confirms what an earlier start with
-// judgments on left in it while no call can be made through it. With the
-// flags set the driver is wrapped in the journal, still held to the
-// preflight digest (#1945).
 func TestProductionJudgmentsComposeWithTheFlagsAbsent(t *testing.T) {
 	t.Parallel()
 	stateDir := t.TempDir()

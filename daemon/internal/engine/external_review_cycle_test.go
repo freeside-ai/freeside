@@ -29,10 +29,6 @@ func externalReviewSuccessorForTest() domain.PublicationSuccessor {
 	}
 }
 
-// TestExternalReviewTaskRoundTripsThroughTheLaneDecoder: the row the external
-// review trigger writes decodes and validates as the lane reads it, is told
-// apart from a readiness re-entry by its authority's origin alone, and is
-// refused once its authority no longer names the finding and profile.
 func TestExternalReviewTaskRoundTripsThroughTheLaneDecoder(t *testing.T) {
 	t.Parallel()
 	successor := externalReviewSuccessorForTest()
@@ -103,11 +99,6 @@ func externalFindingForTest(t *testing.T, n int, login, text string) domain.Find
 	return finding
 }
 
-// TestExternalReviewNoteQuotesAndBoundsReviewerText: every item an external
-// review cycle ends on carries text a reviewer outside Freeside wrote. Each
-// finding is named by reviewer and thread, its words are quoted and cut, and
-// the list is capped. Freeside's own verdict is a separate sentence the
-// reviewer's words never enter.
 func TestExternalReviewNoteQuotesAndBoundsReviewerText(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("c", 40)

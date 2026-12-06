@@ -24,8 +24,6 @@ func admittedAgentBaseInput() domain.AdmittedAgentBaseInput {
 	}
 }
 
-// TestAdmittedAgentBaseGolden pins the record's shape and its content
-// address; the fixture is also a validation-positive case.
 func TestAdmittedAgentBaseGolden(t *testing.T) {
 	t.Parallel()
 	base, err := domain.NewAdmittedAgentBase(admittedAgentBaseInput())
@@ -64,8 +62,6 @@ func TestAdmittedAgentBaseRefusesWhatItCannotAdmit(t *testing.T) {
 	}
 }
 
-// A changed fact no longer matches the ID that addressed the record, so a
-// row whose columns were edited fails on decode.
 func TestAdmittedAgentBaseIDAddressesEveryFactButTheTime(t *testing.T) {
 	t.Parallel()
 	base, err := domain.NewAdmittedAgentBase(admittedAgentBaseInput())

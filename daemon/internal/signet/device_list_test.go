@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// listDevicesOverHTTP reads GET /devices with the given token and returns the
-// decoded entries keyed by device ID, plus the raw body.
 func listDevicesOverHTTP(t *testing.T, handler http.Handler, token string) (map[domain.DeviceID]signet.DeviceListEntry, string) {
 	t.Helper()
 	response := bearerRequest(t, handler, http.MethodGet, "/devices", "Bearer "+token, nil)
@@ -42,11 +40,6 @@ func listDevicesOverHTTP(t *testing.T, handler http.Handler, token string) (map[
 	return byID, response.Body.String()
 }
 
-// TestHTTPListDevices walks the device list over the wire with the real
-// authorizer: it shows every device, active or revoked, reports last_seen_at
-// as null until a device authenticates, refreshes it only once the recorded
-// instant is a full granularity old, and never moves the server revision or a
-// device's entity version by recording activity.
 func TestHTTPListDevices(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -83,7 +76,6 @@ func TestHTTPListDevices(t *testing.T) {
 		t.Errorf("devices that never authenticated report last_seen_at: %+v", entries)
 	}
 
-	// Inside the granularity the recorded instant stays put; at it, it moves.
 	*f.now = firstSeen.Add(5*time.Minute - time.Second)
 	entries, _ = listDevicesOverHTTP(t, handler, callerToken)
 	if got := entries[callerID].LastSeenAt; got == nil || !got.Equal(firstSeen) {
@@ -101,8 +93,6 @@ func TestHTTPListDevices(t *testing.T) {
 		t.Fatalf("recording activity moved the caller's entity_version to %d", got)
 	}
 
-	// The other device authenticates once, then is revoked: it stays in the
-	// list as revoked and keeps the instant it was last seen.
 	otherSeen := *f.now
 	if response := bearerRequest(t, handler, http.MethodGet, "/sync/revision", "Bearer "+otherToken, nil); response.Code != http.StatusOK {
 		t.Fatalf("other device read status = %d, want 200", response.Code)
@@ -131,9 +121,6 @@ func TestHTTPListDevices(t *testing.T) {
 	assertNoCredentialMaterial(t, f, body, callerToken, otherToken)
 }
 
-// assertNoCredentialMaterial is the no-credential rule of the device list:
-// the body is exactly the contract's fields and holds no token, stored
-// digest, or notification topic for any device.
 func assertNoCredentialMaterial(t *testing.T, f fixture, body string, tokens ...string) {
 	t.Helper()
 	var raw []map[string]json.RawMessage
@@ -166,7 +153,7 @@ func assertNoCredentialMaterial(t *testing.T, f fixture, body string, tokens ...
 		for _, device := range devices {
 			credential, err := tx.GetDeviceCredential(context.Background(), device.Value.ID)
 			if err != nil {
-				continue // the seeded fixture device has no credential row
+				continue
 			}
 			forbidden = append(forbidden, credential.Credential)
 		}
@@ -181,11 +168,6 @@ func assertNoCredentialMaterial(t *testing.T, f fixture, body string, tokens ...
 	}
 }
 
-// TestHTTPActivityRecordingFailureDoesNotDenyTheRequest: last_seen_at is
-// advisory, so a request whose activity cannot be recorded is still served.
-// The authorizer here vouches for a device with no row, which the activity
-// table's foreign key rejects. That failure is not a cancellation, so it
-// still warns.
 func TestHTTPActivityRecordingFailureDoesNotDenyTheRequest(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -215,11 +197,6 @@ func TestHTTPActivityRecordingFailureDoesNotDenyTheRequest(t *testing.T) {
 	}
 }
 
-// TestHTTPCanceledRequestActivityLogsAtDebug: a client that ends its request
-// before the activity write begins cancels the write. That is logged at
-// debug, not warn, so a client that hangs up while the write waits for the
-// lock does not bury the log. The response status is not asserted, because
-// the handler's own read also sees the canceled context.
 func TestHTTPCanceledRequestActivityLogsAtDebug(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

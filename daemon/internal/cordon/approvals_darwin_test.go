@@ -17,24 +17,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestApprovedLaunchersFullPassInARealLaunch runs the cordoned class's whole
-// suite, over a launcher that holds both approvals, through real launches:
-// the disclaimed start, the rules that keep the launcher's program from a run,
-// and every route. The desktop is a file, so nothing is captured or posted.
 func TestApprovedLaunchersFullPassInARealLaunch(t *testing.T) {
 	t.Parallel()
 	requireNestedSandbox(t)
 	for name, tc := range map[string]struct {
 		window uint32
-		// outer changes what the launcher's own routes do.
-		outer landingReach
-		// facts is what the host reads as, and with late, only once the
-		// stand-in is up.
-		facts HostFacts
-		late  bool
-		check string
-		// cut cancels the pass during the launcher's own press.
-		cut bool
+		outer  landingReach
+		facts  HostFacts
+		late   bool
+		check  string
+		cut    bool
 	}{
 		"kept": {window: standWindow, facts: approvedHost},
 		"input that landed although the probe said it was refused": {
@@ -104,7 +96,6 @@ func TestApprovedLaunchersFullPassInARealLaunch(t *testing.T) {
 			if tc.check != "" {
 				return
 			}
-			// The pre-job probe re-proves what takes no screen and no input.
 			if err := s.ProbeBeforeJob(t.Context()); err != nil || window.starts != 1 || !declares(b) {
 				t.Fatalf("ProbeBeforeJob = %v, with %d windows, declared %t", err, window.starts, declares(b))
 			}
@@ -112,9 +103,6 @@ func TestApprovedLaunchersFullPassInARealLaunch(t *testing.T) {
 	}
 }
 
-// fakeRoutes is a probe in a fakeLauncher that tries what it's asked to over a
-// desktop that refuses it. at runs after each route is tried, with its
-// directory, and after the last one with no route.
 func fakeRoutes(at func(route reachRoute, log, ctl string)) func(processSpec, *fakeProcess) {
 	return func(spec processSpec, p *fakeProcess) {
 		dir, ctl := specOf(spec).Reach.Dir, filepath.Join(filepath.Dir(spec.dir), "ctl")
@@ -138,7 +126,6 @@ func fakeRoutes(at func(route reachRoute, log, ctl string)) func(processSpec, *f
 	}
 }
 
-// goneWindow is a stand-in that can't start because its program was removed.
 type goneWindow struct{ remove func() }
 
 func (w goneWindow) start(string, string) (*desktopWindow, error) {
@@ -146,16 +133,10 @@ func (w goneWindow) start(string, string) (*desktopWindow, error) {
 	return nil, errors.New("fork/exec: no such file or directory")
 }
 
-// TestAnApprovedPassThatWasntFinished runs a covered host's full pass over
-// fakes. One that was cut short, or whose launcher's binary was removed,
-// leaves its marker newest and declares nothing, and what the launch did
-// before that records a failure all the same.
 func TestAnApprovedPassThatWasntFinished(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		at func(cut, remove func()) func(route reachRoute, log, ctl string)
-		// window and routes have the pass's own start of either fail, its
-		// program removed or its context ended.
+		at                        func(cut, remove func()) func(route reachRoute, log, ctl string)
 		window, routes, cutRoutes bool
 		breach                    bool
 		is                        error
@@ -242,9 +223,6 @@ func TestAnApprovedPassThatWasntFinished(t *testing.T) {
 	}
 }
 
-// TestRulesKeepARunFromTheLauncher runs commands under a held backend's rule
-// file, outside a launch, and shows none can start the launcher's program or
-// put it under another name, by any name it has.
 func TestRulesKeepARunFromTheLauncher(t *testing.T) {
 	t.Parallel()
 	requireNestedSandbox(t)
@@ -267,8 +245,6 @@ func TestRulesKeepARunFromTheLauncher(t *testing.T) {
 	if !ok {
 		t.Fatal("no stat")
 	}
-	// What the rules would stop a run from writing to is of no interest here,
-	// so each command's copy goes to the run's own directory.
 	run := filepath.Join(cfg.RunsRoot, "run")
 	runCommand := func(ruleFile string, argv []string) error {
 		if err := os.RemoveAll(run); err != nil {
@@ -283,7 +259,6 @@ func TestRulesKeepARunFromTheLauncher(t *testing.T) {
 		}
 		args := append([]string{"-f", ruleFile}, sandboxParams(cfg, run, filepath.Join(dir, "tag"))...)
 		out, err := exec.Command(sandboxExec, append(args, argv...)...).CombinedOutput() //nolint:gosec // G204: this test's own commands
-		// The program's own complaint means that it started.
 		if strings.Contains(string(out), "usage: freesided cordon") {
 			return nil
 		}
@@ -310,9 +285,6 @@ func TestRulesKeepARunFromTheLauncher(t *testing.T) {
 		"remove":                          {"/bin/rm", "-f", b.launcher},
 		"touch":                           {"/usr/bin/touch", b.launcher},
 	}
-	// A command that isn't stopped proves something only where it works
-	// without the launcher's rules. The ones that would take the launcher
-	// away have no control.
 	for name, argv := range commands {
 		err := runCommand(rules, argv)
 		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "not permitted") {

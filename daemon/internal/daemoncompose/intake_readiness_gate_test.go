@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// TestIntakeAdmitChecksProjectReadiness is the daemoncompose half of the
-// #3205 enumeration (engine's TestEveryNewWorkPathChecksProjectReadiness):
-// label intake admits new work in intakeReconciler.admit, so that method
-// must apply the readiness gate. TestIntakeDefersOccurrenceWhileProjectNotReady
-// covers that it applies it before any write.
 func TestIntakeAdmitChecksProjectReadiness(t *testing.T) {
 	t.Parallel()
 	file, err := parser.ParseFile(token.NewFileSet(), "intake_reconcile.go", nil, 0)

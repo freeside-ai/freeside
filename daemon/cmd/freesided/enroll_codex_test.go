@@ -33,13 +33,6 @@ func (f *commandCodexAuthRefresher) RefreshCodexAuth(
 	}, nil
 }
 
-// seedRecipeGatedEvidence writes one AttentionItem carrying a verifier-produced
-// evidence artifact into a fresh store at dbPath, and returns the approved
-// recipe digest the artifact was produced under. Every production store holds
-// such recipe-gated evidence, so enroll-codex must open the store with this
-// digest or the ListAttentionItems re-gate fails closed on the row (#759). The
-// seed open carries the approved set because PutAttentionItem runs the same
-// gate on write.
 func seedRecipeGatedEvidence(t *testing.T, dbPath string) domain.Digest {
 	t.Helper()
 	recipe := domain.Digest("sha256:" + strings.Repeat("a", 64))
@@ -91,9 +84,6 @@ func seedRecipeGatedEvidence(t *testing.T, dbPath string) domain.Digest {
 	return recipe
 }
 
-// runEnrollCodexAgainst runs the enroll-codex command against an existing store
-// at dbPath, using the same operator-login fixtures as the happy-path test and
-// appending extraArgs (e.g. -approved-recipe <digest>).
 func runEnrollCodexAgainst(
 	t *testing.T, dbPath string, extraArgs ...string,
 ) (*commandCodexAuthRefresher, string, string, error) {

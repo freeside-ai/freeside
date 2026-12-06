@@ -26,8 +26,6 @@ func TestImageRepairProjectIsTheFirstConfiguredProject(t *testing.T) {
 	}
 }
 
-// Only a composition that selects each attempt's image submits maintenance
-// tasks: without selection a task could not run at its refusal's tip.
 func TestImageUpkeepSubmitsMaintenanceOnlyWithImageSelection(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
@@ -56,10 +54,6 @@ func TestImageUpkeepSubmitsMaintenanceOnlyWithImageSelection(t *testing.T) {
 	}
 }
 
-// A project with no project image composes no upkeep, so nothing keeps,
-// repairs, or bumps an image, and its scheduled pass does nothing. Its tip
-// watch stays: a moved tip is recorded as handled with no failure, though no
-// upkeep serves the repository.
 func TestNoProjectImageComposesNoUpkeepAndKeepsTheTipWatch(t *testing.T) {
 	t.Parallel()
 	const project = domain.ProjectID("project-no-image")
@@ -92,8 +86,6 @@ func TestNoProjectImageComposesNoUpkeepAndKeepsTheTipWatch(t *testing.T) {
 		}
 		return startup, loops, upkeeps
 	}
-	// The same project with an image gets an upkeep and a bump, so their
-	// absence below is the missing image's doing.
 	startup, _, upkeeps := compose(withImage)
 	if len(upkeeps) != 1 || len(composeAgentBaseBumps(st, nil, startup, &ClaudeComposition{}, upkeeps)) == 0 {
 		t.Fatalf("a project with an image composed %d upkeeps, want one and a bump", len(upkeeps))
@@ -122,13 +114,10 @@ func TestNoProjectImageComposesNoUpkeepAndKeepsTheTipWatch(t *testing.T) {
 	}
 }
 
-// TestNoProjectImageResolvesNoRecord: the composition of a project with no
-// image reads no project-image record, so it runs no preparation, and its
-// gates read the configured binding by value.
 func TestNoProjectImageResolvesNoRecord(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
-	_ = st.Close() // any read fails
+	_ = st.Close()
 	cfg := noImageClaudeConfig(ClaudeDriverConfig{Repo: "owner/repo", RepositoryID: 7, OperatingMode: domain.ModeUnattended})
 	prepared, err := prepareServedProjects(t.Context(), st, cfg)
 	if err != nil || len(prepared.images) != 0 || prepared.preparation != nil || len(prepared.leftOut) != 0 {
@@ -144,8 +133,6 @@ func TestNoProjectImageResolvesNoRecord(t *testing.T) {
 	}
 }
 
-// baseCapableBuilder builds project images and agent bases, as the daemon's
-// builder does. Composition only checks its shape; nothing calls it.
 type baseCapableBuilder struct{}
 
 func (baseCapableBuilder) Build(context.Context, projectimage.Request) (domain.ProjectImage, error) {
@@ -156,9 +143,6 @@ func (baseCapableBuilder) BuildAgentBase(context.Context, projectimage.AgentBase
 	return projectimage.AgentBase{}, nil
 }
 
-// Each served repository gets its own upkeep, reading its own repository and
-// branch, with its own cards and repair project, and a project the start left
-// out takes no other repository's.
 func TestImageUpkeepsServeEachRepository(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
@@ -226,8 +210,6 @@ func TestImageUpkeepsServeEachRepository(t *testing.T) {
 		t.Fatalf("tip watches = %+v", watches)
 	}
 
-	// With one repository served, an unbound project joins it only when the
-	// start did not leave that project out, whichever half of it did.
 	one := claude.serving(claude.Served[:1])
 	wiring.leftOut = []LeftOutProject{{ProjectID: "b-left-out"}}
 	startup := StartOptions{}.claudeStartup([]LeftOutProject{{ProjectID: "a-left-out"}})
@@ -239,10 +221,6 @@ func TestImageUpkeepsServeEachRepository(t *testing.T) {
 	}
 }
 
-// The agent base is one daemon-wide pointer built from the repository the
-// agent_base setting names, so the keeper of that repository's upkeep reads
-// the setting and another served repository's keeper reads none. A setting
-// that names no served repository reaches every keeper, which reports it.
 func TestTheAgentBaseSettingPicksTheUpkeepThatKeepsIt(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})

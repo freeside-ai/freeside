@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// rewindCordonedChecks returns a migrated store to the schema 0155 leaves:
-// it drops the two tables 0156 adds and forgets 0156.
 func rewindCordonedChecks(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
@@ -23,8 +21,6 @@ func rewindCordonedChecks(t *testing.T, ctx context.Context, db *sql.DB) {
 	)
 }
 
-// checkAdmission is name's verification's check admission on host, admitted
-// attended at cordonedCapAt.
 func checkAdmission(name string, host domain.ExecutionHostID) domain.CordonedCheckAdmission {
 	return domain.CordonedCheckAdmission{
 		InvocationID: domain.InvocationID("verify-" + name), RunID: capacityRun(name),
@@ -54,11 +50,6 @@ func endCheck(t *testing.T, st *Store, name string) {
 	}
 }
 
-// TestCordonedCheckSharesTheHostsCount is acceptance 9: a verification's
-// checks hold one place in its host's cordoned count, so a writer's
-// admission counts a running check, a check's admission counts running
-// writers, an open admission keeps its place across a restart, and an ended
-// one frees it.
 func TestCordonedCheckSharesTheHostsCount(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b", "3-c", "4-d", "5-e")
@@ -70,14 +61,11 @@ func TestCordonedCheckSharesTheHostsCount(t *testing.T) {
 	if err := admitCordonedCap(t, st, cordonedCapAdmission(t, "2-b", domain.BackendCordonedHostProcess)); err != nil {
 		t.Fatalf("writer beside one check: %v", err)
 	}
-	// The host is full with one check and one writer.
 	err := admitCordonedCap(t, st, cordonedCapAdmission(t, "3-c", domain.BackendCordonedHostProcess))
 	wantCordonedCapRefusal(t, err, "writer counts the running check", fullDaemonHost(2, 2))
 	_, err = admitCheck(t, st, checkAdmission("4-d", domain.DaemonHostID))
 	wantCordonedCapRefusal(t, err, "check counts the running writer", fullDaemonHost(2, 2))
 
-	// A restart's admission of the open check keeps its place and its record,
-	// though the count is full, and a later admission time changes nothing.
 	again := checkAdmission("1-a", domain.DaemonHostID)
 	again.AdmittedAt = cordonedCapAt.Add(time.Minute)
 	got, err := admitCheck(t, st, again)
@@ -88,8 +76,6 @@ func TestCordonedCheckSharesTheHostsCount(t *testing.T) {
 		t.Fatalf("restart's admission = %+v, want the stored record", got)
 	}
 
-	// Ending the check frees its place for the older waiting writer, and a
-	// newer check then waits behind it.
 	endCheck(t, st, "1-a")
 	recordCordonedWait(t, st, "3-c")
 	_, err = admitCheck(t, st, checkAdmission("4-d", domain.DaemonHostID))
@@ -101,7 +87,6 @@ func TestCordonedCheckSharesTheHostsCount(t *testing.T) {
 		t.Fatalf("writer once the check ended: %v", err)
 	}
 
-	// An ended admission reopens when its verification asks again.
 	exportCordonedLaunch(t, st, "2-b")
 	reopened := checkAdmission("1-a", domain.DaemonHostID)
 	reopened.AdmittedAt = cordonedCapAt.Add(2 * time.Hour)
@@ -119,10 +104,6 @@ func TestCordonedCheckSharesTheHostsCount(t *testing.T) {
 	}
 }
 
-// TestCordonedCheckAdmissionGates refuses a check on a host that has no
-// record or a condition that closes every launch, an admission another run
-// already holds, and, under unattended operation, a host with no proof of
-// the cordoned class.
 func TestCordonedCheckAdmissionGates(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b")
@@ -155,8 +136,6 @@ func TestCordonedCheckAdmissionGates(t *testing.T) {
 	}
 }
 
-// recordCheckProof records outcome as the newest proof of the cordoned class
-// on host under digest. A pass declares the class's whole set.
 func recordCheckProof(
 	t *testing.T, st *Store, host domain.ExecutionHostID, digest domain.Digest, outcome domain.ConformanceOutcome,
 ) {
@@ -180,11 +159,6 @@ func recordCheckProof(
 	}
 }
 
-// TestAHeldPlaceWhoseConfigurationLostItsProof: an unattended place whose own
-// configuration fails its newest proof is refused as one that lost it, though
-// the configuration its host is offered on has a passed one, and the place
-// stays open and unchanged. A host that isn't offered, and a new admission
-// refused on its proof, are refused without it.
 func TestAHeldPlaceWhoseConfigurationLostItsProof(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b")
@@ -225,11 +199,6 @@ func TestAHeldPlaceWhoseConfigurationLostItsProof(t *testing.T) {
 	}
 }
 
-// TestPlaceHeldSinceAttendedNeedsTheProofUnattended: a place admitted under
-// attended_dev is returned to an unattended caller only once the
-// configuration that caller offers has a passed proof on the place's host. A
-// refusal leaves the place open, isn't the one that says the place's own
-// configuration lost its proof, and neither answer changes its row.
 func TestPlaceHeldSinceAttendedNeedsTheProofUnattended(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a")
@@ -279,9 +248,6 @@ func TestPlaceHeldSinceAttendedNeedsTheProofUnattended(t *testing.T) {
 	refused("a later failed proof")
 }
 
-// TestMemoryPressureWithholdsNewChecks: a pressured host takes no new check,
-// an open one keeps its place and its record there, and clearing the pressure
-// is enough to admit the refused one.
 func TestMemoryPressureWithholdsNewChecks(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b")
@@ -304,7 +270,6 @@ func TestMemoryPressureWithholdsNewChecks(t *testing.T) {
 	}
 }
 
-// uncordonedCheck is name's verification's check admission as class on host.
 func uncordonedCheck(
 	name string, class domain.RunnerBackendClass, host domain.ExecutionHostID,
 ) domain.CordonedCheckAdmission {
@@ -313,8 +278,6 @@ func uncordonedCheck(
 	return admission
 }
 
-// offerChecks admits name's verification as class on one of hosts, with
-// closed closed.
 func offerChecks(
 	t *testing.T, st *Store, name string, class domain.RunnerBackendClass,
 	closed map[domain.ExecutionHostID][]domain.ExecutionHostCondition, hosts ...domain.ExecutionHostID,
@@ -335,10 +298,6 @@ func offerChecks(
 	return got, err
 }
 
-// TestUncordonedCheckIsPlacedByTheWritersRule: a verification's uncordoned
-// checks go to the host of the task's latest launch, else to the host running
-// fewest. A place held already keeps its host and class, whatever the count
-// is, waits when its host isn't offered, and is never moved to another class.
 func TestUncordonedCheckIsPlacedByTheWritersRule(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b", "3-c")
@@ -370,14 +329,11 @@ func TestUncordonedCheckIsPlacedByTheWritersRule(t *testing.T) {
 		t.Fatalf("the open check asked as another class = %v, want ErrCordonedCheckClassChanged", err)
 	}
 
-	// No host open: the hold names each with why it is closed, and the check
-	// takes no place in the cordoned launch order.
 	setCapHostCount(t, st, "attic", 1)
 	_, err = offerChecks(t, st, "3-c", simulator, nil, "attic", "studio")
 	if !errors.Is(err, ErrUncordonedUnplaced) {
 		t.Fatalf("a check with no open host = %v, want ErrUncordonedUnplaced", err)
 	}
-	// studio's Simulator is held, so its count shows; attic's is full.
 	wantCordonedCapRefusal(t, err, "a check with no open host", domain.CordonedLaunchHold{
 		Hosts: []domain.CordonedLaunchHost{
 			fullHost("attic", 1, 1), closedHost(domain.DaemonHostID, domain.ExecutionHostUnreachable), fullHost("studio", 2, 1),
@@ -385,10 +341,6 @@ func TestUncordonedCheckIsPlacedByTheWritersRule(t *testing.T) {
 	})
 }
 
-// TestUncordonedCheckNeedsAHostWithAnotherRunAccount: an uncordoned check is
-// refused on the daemon's host, on a host whose record names the daemon
-// owner's account, and, under unattended operation, on one with no proof of
-// its own class.
 func TestUncordonedCheckNeedsAHostWithAnotherRunAccount(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a")
@@ -407,7 +359,6 @@ func TestUncordonedCheckNeedsAHostWithAnotherRunAccount(t *testing.T) {
 	if _, err := offerChecks(t, st, "1-a", simulator, nil, "attic"); err != nil {
 		t.Fatal(err)
 	}
-	// The record changes under the open admission, which is refused then too.
 	if _, err := st.db.ExecContext(t.Context(),
 		`UPDATE execution_hosts SET run_account_daemon_owner = 1 WHERE id = 'attic'`); err != nil {
 		t.Fatal(err)
@@ -417,10 +368,6 @@ func TestUncordonedCheckNeedsAHostWithAnotherRunAccount(t *testing.T) {
 	}
 }
 
-// TestCheckAndWriterNeverShareASimulatorOrDesktop: a check and a writer that
-// need the same resource never hold one host at once, in either order, while
-// ones that need different resources do. A host with an open check can't be
-// removed.
 func TestCheckAndWriterNeverShareASimulatorOrDesktop(t *testing.T) {
 	t.Parallel()
 	simulator, desktop := domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess
@@ -440,8 +387,6 @@ func TestCheckAndWriterNeverShareASimulatorOrDesktop(t *testing.T) {
 			}
 			writer := cordonedCapAdmission(t, "2-b", tc.class, "attic")
 			wantSimulatorInUse(t, st, admitCordonedCap(t, st, writer), "a writer beside a check", "attic")
-			// The write's own gate refuses it too, whatever chose the host,
-			// and not the check that holds it.
 			if err := st.Write(t.Context(), func(tx *WriteTx) error {
 				gate := func(invocation domain.InvocationID) error {
 					return errors.Join(tx.RequireSimulatorFree(context.Background(), tc.class, "attic", invocation),
@@ -473,8 +418,6 @@ func TestCheckAndWriterNeverShareASimulatorOrDesktop(t *testing.T) {
 	}
 }
 
-// TestVerificationCommandsRoundTrip records a verification's commands once:
-// a replay writes nothing new, and a run's commands list in recorded order.
 func TestVerificationCommandsRoundTrip(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a")

@@ -13,13 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// TestWriteCommandErrorClassifiesAuthorityRejections pins the HTTP boundary
-// for determinate recovery-decision rejections (issue #611, Codex round 6):
-// each rolls its accepting transaction back with the item left open, so the
-// client must receive an authoritative 400 (definitive no-effect, retry
-// after repair) rather than a 500 it treats as possibly committed and
-// replays. An unclassified error stays a 500 so a genuinely ambiguous
-// failure keeps its pending slot.
 func TestWriteCommandErrorClassifiesAuthorityRejections(t *testing.T) {
 	t.Parallel()
 	for _, sentinel := range []error{
@@ -50,10 +43,6 @@ func TestWriteCommandErrorClassifiesAuthorityRejections(t *testing.T) {
 	}
 }
 
-// TestWriteCommandErrorClassifiesUnavailableHooks: an operator hook the
-// daemon has not bound refuses inside the command's transaction before any
-// write, so its sentinels are a definite 400 with a message alone, matched
-// through any wrapping, while an unclassified error stays an ambiguous 500.
 func TestWriteCommandErrorClassifiesUnavailableHooks(t *testing.T) {
 	t.Parallel()
 	for _, sentinel := range []error{ErrOperatorSettingUnavailable, ErrUsageOperationUnavailable} {
@@ -74,9 +63,6 @@ func TestWriteCommandErrorClassifiesUnavailableHooks(t *testing.T) {
 	}
 }
 
-// TestWriteCommandErrorClassifiesOversizedRequestChanges guards that an
-// over-limit request_changes message, rejected by validateCommandContent
-// before the write, is reported as a 400 rather than an ambiguous 500.
 func TestWriteCommandErrorClassifiesOversizedRequestChanges(t *testing.T) {
 	t.Parallel()
 	recorder := httptest.NewRecorder()
@@ -164,10 +150,6 @@ func TestSnoozedProposalHTTPMappingsAreAuthoritative(t *testing.T) {
 	}
 }
 
-// TestQuestionAnswerRequestDecodesTheClientsForms: decision_index is
-// required, option_label is a string, or null or absent for an answer in the
-// note, and the strict decode refuses an unknown member. The absent form is
-// the one the app's generated client sends for "Other answer".
 func TestQuestionAnswerRequestDecodesTheClientsForms(t *testing.T) {
 	t.Parallel()
 	decode := func(raw string) (domain.QuestionAnswer, error) {

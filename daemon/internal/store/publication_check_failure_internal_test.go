@@ -12,21 +12,15 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 )
 
-// checkFailureFixture is a published ready item whose pull request's
-// required check failed on code, the failure record the daemon wrote for it,
-// and the check_failure authority that state proves (issue #3598).
 type checkFailureFixture struct {
 	externalReviewFixture
 	failure domain.RequiredCheckFailure
 }
 
 type checkFailureOptions struct {
-	// leaveOpen skips superseding the predecessor.
 	leaveOpen bool
-	// reading edits the item's required-check reading before it is written.
-	reading func(*domain.RequiredCheck)
-	// pull edits the recorded pull fact before it is appended.
-	pull func(*domain.PullMergeFact)
+	reading   func(*domain.RequiredCheck)
+	pull      func(*domain.PullMergeFact)
 }
 
 func codeFailureReading(head string) domain.RequiredCheck {
@@ -37,8 +31,6 @@ func codeFailureReading(head string) domain.RequiredCheck {
 	}
 }
 
-// putRequiredCheck writes a reading onto an open ready item, as the
-// reconciler does.
 func putRequiredCheck(t *testing.T, st *Store, id domain.ItemID, reading domain.RequiredCheck) {
 	t.Helper()
 	ctx := context.Background()
@@ -122,8 +114,6 @@ func seedCheckFailure(t *testing.T, opts checkFailureOptions) checkFailureFixtur
 	return f
 }
 
-// priorReview reads the review the external review fixture's authority
-// follows: round 1, of the published head.
 func (f checkFailureFixture) priorReview(t *testing.T) domain.ReviewRecord {
 	t.Helper()
 	ctx := context.Background()
@@ -137,11 +127,6 @@ func (f checkFailureFixture) priorReview(t *testing.T) domain.ReviewRecord {
 	return review
 }
 
-// TestCheckFailureAuthorityAccepted: a code failure of the required check on
-// the head Freeside published seals a commandless cycle on that same base and
-// head. The pull request still carries that head, so it is the head the
-// cycle's push leases against, and the authority keeps reading after that
-// push moves the latest recorded head.
 func TestCheckFailureAuthorityAccepted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -172,9 +157,6 @@ func TestCheckFailureAuthorityAccepted(t *testing.T) {
 	}
 }
 
-// TestCheckFailureAuthorityRejectsEachMismatch offers a record that
-// disagrees with current state on one fact at a time. The gate itself
-// refuses each, so the same record is refused on every read.
 func TestCheckFailureAuthorityRejectsEachMismatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -254,8 +236,6 @@ func TestCheckFailureAuthorityRejectsEachMismatch(t *testing.T) {
 		})
 	}
 	t.Run("predecessor invalidated", func(t *testing.T) {
-		// An invalidated item re-enters through its own origin, which
-		// re-checks the coordinate that moved; this origin assumes none did.
 		f := seedCheckFailure(t, checkFailureOptions{leaveOpen: true})
 		invalidateReadyItem(t, f.st, f.item.ID,
 			reentryFact(domain.ReadinessInvalidationBaseAdvanced, reentryBase1, reentryBase2))
@@ -265,10 +245,6 @@ func TestCheckFailureAuthorityRejectsEachMismatch(t *testing.T) {
 	})
 }
 
-// TestCheckFailureRefusedOnAForeignHead: the cycle replaces the published
-// head, so it is refused while that head is one someone else pushed, which a
-// head_changed re-entry re-earned readiness on. A base advance over
-// Freeside's own head stays admissible.
 func TestCheckFailureRefusedOnAForeignHead(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -306,8 +282,6 @@ func TestCheckFailureRefusedOnAForeignHead(t *testing.T) {
 	}
 }
 
-// TestCheckFailureSealOnlyChecks: what holds only when a cycle starts. The
-// gate alone admits each record below, so each refusal is the seal's.
 func TestCheckFailureSealOnlyChecks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -326,8 +300,6 @@ func TestCheckFailureSealOnlyChecks(t *testing.T) {
 		if err := f.record(t, f.authority); err != nil {
 			t.Fatal(err)
 		}
-		// The sealed cycle is no longer the chain's current item either, so
-		// the seal check is called directly to see which refusal comes first.
 		err := f.st.Read(ctx, func(tx *ReadTx) error { return tx.requireCurrentCheckFailure(ctx, f.authority) })
 		if !errors.Is(err, domain.ErrParentKeyMismatch) || !strings.Contains(err.Error(), "already started a cycle") {
 			t.Fatalf("reused failure record: %v, want the already-answered refusal", err)
@@ -335,9 +307,6 @@ func TestCheckFailureSealOnlyChecks(t *testing.T) {
 	})
 }
 
-// publishCheckFailureCycle seals f's authority and publishes its remediated
-// head on the pull request, as the cycle does once it re-earns readiness,
-// and returns the open ready item and binding it earned.
 func publishCheckFailureCycle(t *testing.T, f checkFailureFixture, head string) (domain.AttentionItem, domain.ReadyItemPRBinding) {
 	t.Helper()
 	ctx := context.Background()
@@ -426,8 +395,6 @@ func publishCheckFailureCycle(t *testing.T, f checkFailureFixture, head string) 
 	return item, binding
 }
 
-// secondCheckFailure publishes f's cycle on reentryHead2, fails that head's
-// check on code too, and returns the authority a second cycle would seal.
 func secondCheckFailure(t *testing.T, f checkFailureFixture) domain.PublicationSuccessor {
 	t.Helper()
 	item, binding := publishCheckFailureCycle(t, f, reentryHead2)
@@ -439,10 +406,6 @@ func secondCheckFailure(t *testing.T, f checkFailureFixture) domain.PublicationS
 	return checkFailureAuthority(f.run.ID, item.ID, prior, digest)
 }
 
-// TestCheckFailureSecondCycle: a cycle that published a remediated head whose
-// check also failed starts the next cycle from that head, and the record it
-// answers is the new head's. An earlier cycle that ended on a person leaves
-// that person's item open; no new cycle starts over it.
 func TestCheckFailureSecondCycle(t *testing.T) {
 	t.Parallel()
 	t.Run("after a published cycle", func(t *testing.T) {
@@ -465,10 +428,6 @@ func TestCheckFailureSecondCycle(t *testing.T) {
 	})
 }
 
-// TestHandoffConflictOnACheckFailureHead: a check_failure cycle hands its
-// head off under its own in-place key before it remediates. A conflict there
-// seals a handoff conflict authority over that check, and the remediated
-// head's push leases against the published head.
 func TestHandoffConflictOnACheckFailureHead(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -506,10 +465,6 @@ func TestHandoffConflictOnACheckFailureHead(t *testing.T) {
 	}
 }
 
-// TestSuccessorProducerAdmitsTheCheckFailureRemediation: the cycle's first
-// remediation answers the failed check after a clean review of the cycle's
-// head, so it names no finding and no adjudication. A finding in that review
-// or in the request is refused: such a round takes the ordinary path.
 func TestSuccessorProducerAdmitsTheCheckFailureRemediation(t *testing.T) {
 	t.Parallel()
 	seed := func(t *testing.T, withFinding bool) (checkFailureFixture, domain.ReviewRecord) {

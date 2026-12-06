@@ -13,8 +13,6 @@ import (
 
 var triageRecordedAt = time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 
-// escalatedTriage is the golden fixture: an answer that escalated, with its
-// reason.
 func escalatedTriage() domain.TaskTriage {
 	return domain.TaskTriage{
 		TaskID: "task-1", Outcome: domain.TriageOutcomeAnswered,
@@ -35,8 +33,6 @@ func TestTaskTriageGolden(t *testing.T) {
 	golden.Assert(t, "task_triage", append(body, '\n'))
 }
 
-// Every outcome but an answered standard escalates, and the record's
-// escalated bit must say so.
 func TestTaskTriageEscalation(t *testing.T) {
 	for _, outcome := range domain.AllTriageOutcomes {
 		tiers := []*domain.TriageTier{nil}

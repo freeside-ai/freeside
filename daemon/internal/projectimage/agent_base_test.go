@@ -17,8 +17,6 @@ const (
 		"020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd"
 )
 
-// agentBaseContainerfile is the shape of images/agent-claude/Containerfile:
-// pins declared before the first FROM, a build stage, and a final stage.
 func agentBaseContainerfile(version string) string {
 	return "ARG BASE_IMAGE=" + pinnedDebian + "\n" +
 		"ARG CLAUDE_CODE_VERSION=" + version + "\n" +
@@ -26,8 +24,6 @@ func agentBaseContainerfile(version string) string {
 		"FROM $BASE_IMAGE\nCOPY --from=build /opt /opt\n"
 }
 
-// The checked-in source must pass the rule upkeep builds it under, or no
-// daemon could ever build it.
 func TestCheckedInAgentBaseContainerfileIsBuildable(t *testing.T) {
 	t.Parallel()
 	content, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(domain.AgentBaseSourceDir), "Containerfile"))
@@ -105,8 +101,6 @@ func TestReadAgentBaseSourceReadsTheTreeAndPinAtTheCommit(t *testing.T) {
 	}
 }
 
-// agentBaseFixture is a fake backend whose probes answer as a good base
-// does, and a source whose copy writes the agent base directory.
 func agentBaseFixture(t *testing.T, containerfile string) (*Builder, *fakeBackend) {
 	t.Helper()
 	backend := newFakeBackend()

@@ -25,15 +25,12 @@ const (
 	routeName    = "openai_chatgpt_codex"
 )
 
-// reviewerNames is the selection the fixture's reviewer line names.
 func reviewerNames() domain.AgentSelectionNames {
 	return domain.AgentSelectionNames{Enrollment: enrollmentID, Model: "gpt-5.6-sol", Effort: "xhigh"}
 }
 
 func digestOf(text string) domain.Digest { return domain.Digest(contentaddr.Sum([]byte(text))) }
 
-// must unwraps a fixture step that cannot fail on a valid fixture; a panic
-// fails the test with the step's error.
 func must[T any](value T, err error) T {
 	if err != nil {
 		panic(err)
@@ -41,8 +38,6 @@ func must[T any](value T, err error) T {
 	return value
 }
 
-// fixtureTree is a route, an adapter, and a reviewer lineup line on an
-// enrollment of that route.
 func fixtureTree(t *testing.T) agenttree.Tree {
 	t.Helper()
 	route := domain.RouteFragment{
@@ -153,9 +148,6 @@ func TestParseFailsClosed(t *testing.T) {
 	}
 }
 
-// escalatedTree adds to the fixture a specifier line on the reviewer's
-// selection and the escalated line under keyEnrollment's key that
-// escalates value to effort.
 func escalatedTree(t *testing.T, keyEnrollment string, value domain.AgentSelectionNames) agenttree.Tree {
 	t.Helper()
 	tree := fixtureTree(t)
@@ -172,11 +164,6 @@ func escalatedTree(t *testing.T, keyEnrollment string, value domain.AgentSelecti
 	return tree
 }
 
-// An escalated line survives the round trip when it escalates its key's
-// enrollment to another effort on that enrollment, and the tree refuses it
-// when its value runs another enrollment, whether it is
-// rendered that way or the lineup file is edited to say so, or when it
-// repeats the specifier line.
 func TestEscalatedLineFollowsThePairingRule(t *testing.T) {
 	const enrollment = enrollmentID
 	high := domain.AgentSelectionNames{Enrollment: enrollment, Model: "gpt-5.6-sol", Effort: "high"}
@@ -210,9 +197,6 @@ func TestEscalatedLineFollowsThePairingRule(t *testing.T) {
 	}
 }
 
-// An edit to a fragment changes its digest, so the lock, which still names
-// the old digest, stops the load: nobody admits against content the
-// lock's reviewer did not see.
 func TestFragmentEditWithoutLockUpdateFails(t *testing.T) {
 	tree := fixtureTree(t)
 	files := must(agenttree.Render(tree))
@@ -225,11 +209,6 @@ func TestFragmentEditWithoutLockUpdateFails(t *testing.T) {
 	}
 }
 
-// TestRemovedDocumentsAreRefused: #2599 removed the agent and offer
-// documents, so a committed tree that still carries one, an attended mark
-// among them, or an agents.lock line of either kind is refused with the file
-// or line named and the fix, not read past or reported as a path outside
-// the layout.
 func TestRemovedDocumentsAreRefused(t *testing.T) {
 	agentDocument := []byte("who      enrollment  " + enrollmentID + "\n" +
 		"through  route       " + routeName + "\n" +
@@ -268,8 +247,6 @@ func TestRemovedDocumentsAreRefused(t *testing.T) {
 	}
 }
 
-// A route's model list round-trips beside its route and stays outside the
-// lock; Parse refuses a list the tree cannot use, naming the file.
 func TestRouteModelLists(t *testing.T) {
 	tree := fixtureTree(t)
 	tree.Routes[0].Models = &domain.RouteModelList{
@@ -320,8 +297,6 @@ func TestRouteModelLists(t *testing.T) {
 	}
 }
 
-// Migrate drops the agent and offer documents and their lock lines, keeps
-// every other byte, and yields a revision that parses.
 func TestMigrate(t *testing.T) {
 	current := must(agenttree.Render(fixtureTree(t)))
 	old := agenttree.Files{}
@@ -349,7 +324,6 @@ func TestMigrate(t *testing.T) {
 		t.Fatal("Migrate of a current revision changed it")
 	}
 
-	// A revision malformed for another reason stays refused.
 	broken := agenttree.Files{}
 	for path, body := range old {
 		broken[path] = body
@@ -453,8 +427,6 @@ func newRepo(t *testing.T) string {
 	return repo
 }
 
-// The patch is what a human commits, so the proof is end to end: apply it
-// with git, read the commit back, and get the tree that was rendered.
 func TestPatchAppliesAndReadsBackAtTheCommit(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo(t)
@@ -470,9 +442,6 @@ func TestPatchAppliesAndReadsBackAtTheCommit(t *testing.T) {
 		t.Fatal("tree read at the commit differs from the rendered tree")
 	}
 
-	// A second revision: the adapter is renamed, so its file goes, another
-	// arrives, the lock changes, a model list arrives, and the lineup
-	// changes.
 	next := tree
 	renamed := tree.Adapters[0]
 	renamed.Name = "codex_proto_v2"
@@ -486,7 +455,6 @@ func TestPatchAppliesAndReadsBackAtTheCommit(t *testing.T) {
 	if read := must(agenttree.ReadCommit(ctx, repo, t.TempDir(), second)); !reflect.DeepEqual(read, nextFiles) {
 		t.Fatalf("second revision read back differs from its rendered files:\n%q\n%q", read, nextFiles)
 	}
-	// The first commit still reads as the first revision.
 	if read := must(agenttree.ReadCommit(ctx, repo, t.TempDir(), commit)); !reflect.DeepEqual(read, files) {
 		t.Fatal("first revision changed after a later commit")
 	}
@@ -558,7 +526,6 @@ func gitWithInput(t *testing.T, dir string, input []byte, args ...string) string
 	return strings.TrimSpace(string(out))
 }
 
-// The read starts one cat-file for the whole tree, not one per file.
 func TestReadCommitStartsOneCatFile(t *testing.T) {
 	repo := newRepo(t)
 	const count = 60
@@ -600,8 +567,6 @@ func TestReadCommitStartsOneCatFile(t *testing.T) {
 	}
 }
 
-// A blob-mode entry must name a blob. `cat-file blob` used to peel a tag to
-// the blob it points at; the batch read refuses it instead.
 func TestReadCommitRefusesATagInABlobEntry(t *testing.T) {
 	repo := newRepo(t)
 	blob := git(t, repo, "rev-parse", "HEAD:policy/README.md")
@@ -611,7 +576,6 @@ func TestReadCommitRefusesATagInABlobEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// mktree refuses a type mismatch, so the tree is written byte for byte.
 	agents := gitWithInput(t, repo, append([]byte("100644 linked\x00"), raw...),
 		"hash-object", "-t", "tree", "-w", "--stdin")
 	policy := gitWithInput(t, repo, []byte("040000 tree "+agents+"\tagents\n"), "mktree")

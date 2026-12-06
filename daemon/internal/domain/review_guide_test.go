@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// reviewGuideClaimFixture is the reserved claim a guide written against head
-// is parsed from: agent-produced, head-bound, application/json, no inline
-// text.
 func reviewGuideClaimFixture(head string) domain.AgentClaim {
 	return domain.AgentClaim{
 		Label: domain.ReviewGuideClaimLabel, Artifact: "art-review-guide", Digest: "sha256:review-guide",
@@ -30,9 +27,6 @@ func reviewGuideClaimFixture(head string) domain.AgentClaim {
 	}
 }
 
-// reviewGuideFixture is a valid two-stop guide written against head: one
-// excerpt resolved on head, one unresolved on base. The golden and the
-// app's AttentionFixtures carry the same stops.
 func reviewGuideFixture(head string) domain.ReviewGuide {
 	text := "func (g ReviewGuide) Validate() error {\n\tif g.HeadSHA == \"\" {\n"
 	missing := domain.ReviewExcerptPathMissing
@@ -191,8 +185,6 @@ func fillStrings(out []string, value string) {
 	}
 }
 
-// readyReviewGuideInput is a valid ready item carrying the fixture guide and
-// its claim.
 func readyReviewGuideInput() domain.AttentionItemInput {
 	in := readyDetailInput()
 	in.AgentClaims = append(in.AgentClaims, reviewGuideClaimFixture(in.PRHeadSHA))
@@ -208,7 +200,6 @@ func TestAttentionItemAcceptsReviewGuideOnReadyItem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ready item with a guide = %v", err)
 	}
-	// The item owns its copy of the guide.
 	*in.ReviewGuide.Stops[0].Excerpts[0].Text = "changed"
 	if *item.ReviewGuide.Stops[0].Excerpts[0].Text == "changed" {
 		t.Fatal("item aliases its input's excerpt text")
@@ -318,8 +309,6 @@ func TestAttentionItemRejectsReviewGuideOutsideReadyItem(t *testing.T) {
 		}
 		in.AgentClaims = append(in.AgentClaims, reviewGuideClaimFixture(in.PRHeadSHA))
 		if _, err := domain.NewAttentionItem(in, nil); err != nil {
-			// The base input is not valid for this type with a head and a
-			// claim; the guide's own check is covered by the types that are.
 			continue
 		}
 		guide := reviewGuideFixture(in.PRHeadSHA)
@@ -334,8 +323,6 @@ func TestAttentionItemRejectsReviewGuideOutsideReadyItem(t *testing.T) {
 	}
 }
 
-// trimmedReviewGuideNotice is a notice for the fixture guide: its stop count
-// trimmed from 13 and its first stop's first excerpt from 116 lines.
 func trimmedReviewGuideNotice() domain.ReviewGuideNotice {
 	return domain.ReviewGuideNotice{Trims: []domain.ReviewGuideTrim{
 		{Cap: domain.ReviewGuideCapStops, Limit: domain.MaxReviewGuideStops, Found: 13},
@@ -408,7 +395,6 @@ func TestAttentionItemAcceptsReviewGuideNoticeOnReadyItem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ready item with trims = %v", err)
 	}
-	// The item owns its copy of the notice.
 	*in.ReviewGuideNotice.Trims[1].Stop = 1
 	if *item.ReviewGuideNotice.Trims[1].Stop != 0 {
 		t.Fatal("item aliases its input's trim index")

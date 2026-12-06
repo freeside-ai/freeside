@@ -11,13 +11,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// testHostKey and testFingerprint are an ed25519 key ssh-keygen made and
-// the fingerprint `ssh-keygen -l` printed for it.
 const (
 	testHostKey     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEEVEtRYIIStrP3D7aYA1z1p6xPGw+NBygKE7eBDO+Ow"
 	testFingerprint = "SHA256:Iv+XdgugkGVOyv0dp5Pxu0t0rzRfRgtvqJrZCpR/L1E"
-	// otherHostKey is another ed25519 key.
-	otherHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHtVUxO/9VwSqAlpjiKLt1Ff4Myaz5GR4jHLRUVLBBVg"
+	otherHostKey    = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHtVUxO/9VwSqAlpjiKLt1Ff4Myaz5GR4jHLRUVLBBVg"
 )
 
 func TestFingerprintIsOpenSSHs(t *testing.T) {
@@ -49,7 +46,6 @@ func TestCheckHostKeyRefusesAnythingButOneEd25519Key(t *testing.T) {
 	}
 }
 
-// fakeKeyscan writes a keyscan that records its arguments and prints out.
 func fakeKeyscan(t *testing.T, out string) (program, argsFile string) {
 	t.Helper()
 	dir := t.TempDir()

@@ -16,17 +16,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The router (plan §5.4, routing policy; issue #2393) pins a task to one
-// usage pool at its first routable admission, and later roles hold on that
-// pool's marked windows instead of moving.
-
 const (
 	routerMainPool   domain.UsagePoolID = "identity:claude-main"
 	routerSecondPool domain.UsagePoolID = "identity:claude-second"
 )
 
-// setRoutingPolicy records the next routing policy revision at at, with no
-// drain-first account.
 func (f *agentAdmissionFixture) setRoutingPolicy(
 	t *testing.T, at time.Time, roles ...domain.RoutingPolicyRole,
 ) domain.RoutingPolicy {
@@ -34,7 +28,6 @@ func (f *agentAdmissionFixture) setRoutingPolicy(
 	return f.setDrainingPolicy(t, at, nil, roles...)
 }
 
-// setDrainingPolicy is setRoutingPolicy with a drain-first account.
 func (f *agentAdmissionFixture) setDrainingPolicy(
 	t *testing.T, at time.Time, drainFirst *domain.UsagePoolID, roles ...domain.RoutingPolicyRole,
 ) domain.RoutingPolicy {
@@ -54,14 +47,12 @@ func (f *agentAdmissionFixture) setDrainingPolicy(
 	return policy
 }
 
-// agentTestSecondEnrollment is the enrollment addSecondAgent seeds.
 const agentTestSecondEnrollment domain.ClientEnrollmentID = "claude-second/claude_code"
 
 func order(role domain.RoleName, enrollments ...domain.ClientEnrollmentID) domain.RoutingPolicyRole {
 	return domain.RoutingPolicyRole{Role: role, Enrollments: enrollments}
 }
 
-// routerLine appends an implementer router line naming the second agent.
 func routerLine(t *testing.T, f *agentAdmissionFixture, setBy string, provenance *domain.TaskLineProvenance, setAt time.Time) {
 	t.Helper()
 	f.appendLine(t, domain.TaskLineInput{
@@ -70,8 +61,6 @@ func routerLine(t *testing.T, f *agentAdmissionFixture, setBy string, provenance
 	}, setAt)
 }
 
-// policyOrder is the provenance of a routing to pool that the policy's order
-// decided, with no reset known and nothing passed over.
 func policyOrder(revision int, pool domain.UsagePoolID) *domain.TaskLineProvenance {
 	return &domain.TaskLineProvenance{
 		PolicyRevision: revision, Tier: domain.TaskLineSelectionPolicyOrder, Pool: pool,
@@ -79,8 +68,6 @@ func policyOrder(revision int, pool domain.UsagePoolID) *domain.TaskLineProvenan
 	}
 }
 
-// passedOver is the provenance's record of enrollment on pool passed over for
-// mark.
 func passedOver(
 	enrollment domain.ClientEnrollmentID, pool domain.UsagePoolID, mark domain.ExhaustedMark,
 ) *domain.TaskLinePassedOverMark {
@@ -89,15 +76,11 @@ func passedOver(
 	}
 }
 
-// routeModel returns the route model id the named selection runs, whose
-// windows mark its pool.
 func (f *agentAdmissionFixture) routeModel(t *testing.T, agent string) string {
 	t.Helper()
 	return f.lineSelection(t, agent).ModelID
 }
 
-// updatePoolUsage rewrites the pool's usage record at at, starting one under
-// the pool's default collector when it has none.
 func (f *agentAdmissionFixture) updatePoolUsage(
 	t *testing.T, pool domain.UsagePoolID, at time.Time,
 	update func(tx *store.ReadTx, record domain.PoolUsageObservation) domain.PoolUsageObservation,
@@ -121,8 +104,6 @@ func (f *agentAdmissionFixture) updatePoolUsage(
 	}
 }
 
-// routerWindow names the fixture's window for model. A provider window name
-// is lowercase letters, digits, and underscores.
 func routerWindow(model string) string {
 	return "window_" + strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
@@ -132,9 +113,6 @@ func routerWindow(model string) string {
 	}, strings.ToLower(model))
 }
 
-// markPool marks the pool's window for model exhausted by a provider
-// refusal at at, resetting at resetsAt (nil for no reset). The window is
-// named for the model and mapped to it alone.
 func (f *agentAdmissionFixture) markPool(
 	t *testing.T, pool domain.UsagePoolID, model string, resetsAt *time.Time, at time.Time,
 ) domain.ExhaustedMark {
@@ -142,8 +120,6 @@ func (f *agentAdmissionFixture) markPool(
 	return f.markWindow(t, pool, model, routerWindow(model), resetsAt, at)
 }
 
-// markWindow is markPool for a named window, which it maps to model beside
-// any window the model already has.
 func (f *agentAdmissionFixture) markWindow(
 	t *testing.T, pool domain.UsagePoolID, model, window string, resetsAt *time.Time, at time.Time,
 ) domain.ExhaustedMark {
@@ -166,8 +142,6 @@ func (f *agentAdmissionFixture) markWindow(
 	}
 }
 
-// allowWindow records an allowed reading of the model's window at at, which
-// clears a refusal mark set before it.
 func (f *agentAdmissionFixture) allowWindow(t *testing.T, pool domain.UsagePoolID, model string, at time.Time) {
 	t.Helper()
 	ctx := context.Background()
@@ -185,9 +159,6 @@ func (f *agentAdmissionFixture) allowWindow(t *testing.T, pool domain.UsagePoolI
 	})
 }
 
-// readWindow records an allowed reading at at of the pool's general window,
-// one no model is mapped to, so it applies to every model: length long,
-// resetting at resetsAt. It returns the reading as a routing ranks by it.
 func (f *agentAdmissionFixture) readWindow(
 	t *testing.T, pool domain.UsagePoolID, window string, length time.Duration, resetsAt, at time.Time,
 ) domain.TaskLineRankingReading {
@@ -211,7 +182,6 @@ func (f *agentAdmissionFixture) readWindow(
 	return domain.TaskLineRankingReading{Pool: pool, Window: window, ResetsAt: resetsAt, ObservedAt: at}
 }
 
-// newTaskRun seeds a run bound to a task of its own.
 func (f *agentAdmissionFixture) newTaskRun(t *testing.T, id domain.RunID) domain.Run {
 	t.Helper()
 	run := seedRunPolicy(t, f.store, domain.Run{ID: id, ProjectID: f.run.ProjectID, SpecDigest: agentTestDigest("9")}, nil)
@@ -221,7 +191,6 @@ func (f *agentAdmissionFixture) newTaskRun(t *testing.T, id domain.RunID) domain
 	return run
 }
 
-// admitRun admits the implementation attempt of run at at.
 func (f *agentAdmissionFixture) admitRun(t *testing.T, run domain.Run, at time.Time) (domain.ExecutionAdmission, error) {
 	t.Helper()
 	invocation, err := domain.NewAgentInvocation(
@@ -239,7 +208,6 @@ func (f *agentAdmissionFixture) admitRun(t *testing.T, run domain.Run, at time.T
 	return admission, err
 }
 
-// taskLines returns every line version of run's task.
 func (f *agentAdmissionFixture) taskLines(t *testing.T, runID domain.RunID) []domain.TaskLine {
 	t.Helper()
 	ctx := context.Background()
@@ -255,8 +223,6 @@ func (f *agentAdmissionFixture) taskLines(t *testing.T, runID domain.RunID) []do
 	return lines
 }
 
-// wantRouterLines checks that the task's lines are exactly the router lines
-// named, by role and agent, all citing provenance and set at setAt.
 func wantRouterLines(
 	t *testing.T, f *agentAdmissionFixture, runID domain.RunID, provenance *domain.TaskLineProvenance,
 	setAt time.Time, want map[domain.RoleName]string,
@@ -290,12 +256,6 @@ func wantCites(t *testing.T, admission domain.ExecutionAdmission, line domain.Ta
 	}
 }
 
-// TestRouterPinsEveryRoleToOnePool is the acceptance fixture for the first
-// admission: under a policy and no marks, the role's first agent takes the
-// task, every ordered role without a line gets a router line on that agent's
-// pool, a role whose order holds no agent there keeps the lineup, and the
-// task's version moves. A later admission reads its line and routes nothing,
-// even under a newer policy.
 func TestRouterPinsEveryRoleToOnePool(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -331,11 +291,6 @@ func TestRouterPinsEveryRoleToOnePool(t *testing.T) {
 	}
 }
 
-// TestRouterPassesOverAMarkedPool is the exit proof's shape: a mark on the
-// first agent's pool for its model routes the next task to the next agent,
-// citing the mark and the agent passed over, and the timeline shows it. The
-// routed task stays on its pool after the mark clears, and new tasks return
-// to the first agent once the reset passes or a contrary reading clears it.
 func TestRouterPassesOverAMarkedPool(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -369,8 +324,6 @@ func TestRouterPassesOverAMarkedPool(t *testing.T) {
 		t.Fatalf("timeline events = %+v, want the switch", timeline.Events)
 	}
 
-	// The reset passes: the routed task stays where it was, and a new task
-	// goes to the first agent.
 	afterReset := reset.Add(time.Second)
 	if again, err := f.admitRun(t, f.run, afterReset); err != nil {
 		t.Fatal(err)
@@ -385,7 +338,6 @@ func TestRouterPassesOverAMarkedPool(t *testing.T) {
 		domain.RoleImplementer: agentTestWriterAgent, domain.RoleRemediator: agentTestWriterAgent,
 	})
 
-	// A contrary reading clears a mark before its reset.
 	marked := afterReset.Add(time.Minute)
 	later := marked.Add(time.Hour)
 	f.markPool(t, routerMainPool, model, &later, marked)
@@ -399,9 +351,6 @@ func TestRouterPassesOverAMarkedPool(t *testing.T) {
 	})
 }
 
-// TestRouterLeavesOperatorLinesAlone: an operator line and a cleared line
-// keep their role off the router, a role whose order holds no agent on the
-// picked pool keeps the lineup, and a line change supersedes a router line.
 func TestRouterLeavesOperatorLinesAlone(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -441,8 +390,6 @@ func TestRouterLeavesOperatorLinesAlone(t *testing.T) {
 	wantCites(t, again, *change.Line, f.enrollment.ID)
 }
 
-// admitLineupSpecifier admits the fixture run's specifier at at and checks
-// that the lineup selected it.
 func (f *agentAdmissionFixture) admitLineupSpecifier(t *testing.T, at time.Time) domain.ExecutionAdmission {
 	t.Helper()
 	f.engine.admission.now = func() time.Time { return at }
@@ -456,9 +403,6 @@ func (f *agentAdmissionFixture) admitLineupSpecifier(t *testing.T, at time.Time)
 	return admission
 }
 
-// recordSpecifier stores the fixture run with its specification stage
-// holding admission's attempt, and the admission itself, so the router finds
-// the admission's role on the run.
 func (f *agentAdmissionFixture) recordSpecifier(t *testing.T, admission domain.ExecutionAdmission) {
 	t.Helper()
 	run := f.run
@@ -477,9 +421,6 @@ func (f *agentAdmissionFixture) recordSpecifier(t *testing.T, admission domain.E
 	}
 }
 
-// TestRouterRoutesTheImplementerAfterAnUnorderedSpecifier is #3458's case: a
-// policy that orders only the implementer routes it, though the task's
-// specifier ran first on the lineup, and writes no specifier line.
 func TestRouterRoutesTheImplementerAfterAnUnorderedSpecifier(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -496,11 +437,6 @@ func TestRouterRoutesTheImplementerAfterAnUnorderedSpecifier(t *testing.T) {
 	wantCites(t, admission, lines[domain.RoleImplementer], agentTestSecondEnrollment)
 }
 
-// TestRouterLeavesALineupTaskOnTheLineup: with no policy, with a policy that
-// doesn't order the role, or for a task the lineup admitted on a role the
-// policy in effect orders, whether before any policy existed or under an
-// earlier revision that didn't order it, admission behaves as it did before
-// routing and writes no line.
 func TestRouterLeavesALineupTaskOnTheLineup(t *testing.T) {
 	t.Parallel()
 	for name, setup := range map[string]func(t *testing.T, f *agentAdmissionFixture){
@@ -544,9 +480,6 @@ func TestRouterLeavesALineupTaskOnTheLineup(t *testing.T) {
 	}
 }
 
-// TestRouterHoldsWhenEveryPoolIsMarked: with every agent's pool marked, the
-// task holds until the earliest reset and is then routed. With no reset on
-// any mark, nothing could resume a hold, so the first agent takes it.
 func TestRouterHoldsWhenEveryPoolIsMarked(t *testing.T) {
 	t.Parallel()
 	t.Run("until the earliest reset", func(t *testing.T) {
@@ -585,8 +518,6 @@ func TestRouterHoldsWhenEveryPoolIsMarked(t *testing.T) {
 			map[domain.RoleName]string{domain.RoleImplementer: agentTestSecondAgent})
 		wantCites(t, admission, lines[domain.RoleImplementer], second.ID)
 	})
-	// A mark with no reset doesn't hold, here as for a later role, so a pool
-	// that has one beside a mark with a reset frees at that reset.
 	t.Run("past a mark with no reset", func(t *testing.T) {
 		f := newAgentAdmissionFixture(t)
 		f.addSecondAgent(t)
@@ -627,10 +558,6 @@ func TestRouterHoldsWhenEveryPoolIsMarked(t *testing.T) {
 	})
 }
 
-// TestRoutedLaterRoleHoldsOnItsPool: a role whose router line's pool marks
-// its model's window holds with quota_window_exhausted until the mark
-// clears, then admits on the same line; it is never rerouted. This holds for
-// a writer role and for the reviewer.
 func TestRoutedLaterRoleHoldsOnItsPool(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T) (*agentAdmissionFixture, ReviewRole) {
@@ -710,9 +637,6 @@ func TestRoutedLaterRoleHoldsOnItsPool(t *testing.T) {
 	})
 }
 
-// TestRouterWritesOnlyWhenItRoutes: an admission the router doesn't route,
-// or holds, moves no sync revision, so a held role's retries stay quiet; one
-// it routes records its lines in one write.
 func TestRouterWritesOnlyWhenItRoutes(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -747,10 +671,6 @@ func TestRouterWritesOnlyWhenItRoutes(t *testing.T) {
 	}
 }
 
-// TestRouterCitesThePolicyInEffect: a revision set after the admission's
-// instant, as when routing set commits between the instant and the router's
-// read, is not cited; the line cites the revision in effect then, which its
-// anchor accepts. With none in effect, the task stays on the lineup.
 func TestRouterCitesThePolicyInEffect(t *testing.T) {
 	t.Parallel()
 	t.Run("an earlier revision", func(t *testing.T) {
@@ -781,9 +701,6 @@ func TestRouterCitesThePolicyInEffect(t *testing.T) {
 	})
 }
 
-// TestRouterRanksPoolsByTier is revision 107's ranking: the drain-first
-// account when the role's order holds an agent on it, then the soonest known
-// weekly reset, then the policy's order, each passing over a marked pool.
 func TestRouterRanksPoolsByTier(t *testing.T) {
 	t.Parallel()
 	const weekly, fiveHour = "seven_day", "five_hour"
@@ -795,9 +712,7 @@ func TestRouterRanksPoolsByTier(t *testing.T) {
 		}
 	}
 	cases := []struct {
-		name string
-		// setup seeds the pools and returns the agent the routing picks and
-		// its provenance.
+		name  string
 		setup func(t *testing.T, f *agentAdmissionFixture, model string) (string, *domain.TaskLineProvenance)
 		drain *domain.UsagePoolID
 	}{
@@ -866,7 +781,6 @@ func TestRouterRanksPoolsByTier(t *testing.T) {
 			drain: new(routerSecondPool),
 			setup: func(t *testing.T, f *agentAdmissionFixture, _ string) (string, *domain.TaskLineProvenance) {
 				main := f.readWindow(t, routerMainPool, weekly, week, agentTestAt.Add(24*time.Hour), observed)
-				// The account's own reset ranks nothing.
 				f.readWindow(t, routerSecondPool, weekly, week, agentTestAt.Add(2*24*time.Hour), observed)
 				return agentTestSecondAgent, &domain.TaskLineProvenance{
 					PolicyRevision: 1, Tier: domain.TaskLineSelectionDrainFirstAccount, Pool: routerSecondPool,
@@ -910,9 +824,6 @@ func TestRouterRanksPoolsByTier(t *testing.T) {
 	}
 }
 
-// setPreUnitPolicy stores routing policy revision 1 as a daemon before #2736
-// wrote it: the role's order in agent names. No current write path produces
-// the form, so the row goes in by hand. Since #2599 the form orders nothing.
 func (f *agentAdmissionFixture) setPreUnitPolicy(t *testing.T, role domain.RoleName, agents ...string) {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
@@ -936,10 +847,6 @@ VALUES (1, 'cli_routing_set', 'cli:operator', '2026-09-01T11:00:00Z', ?, NULL, ?
 	}
 }
 
-// A revision stored before #2736 orders agent names, which the tree no
-// longer carries (#2599), so it orders nothing: the router writes no line and
-// the role admits on the lineup, and a router line citing the revision is
-// refused as one the revision does not order.
 func TestAPreUnitRevisionOrdersNothing(t *testing.T) {
 	t.Parallel()
 	t.Run("routes nothing", func(t *testing.T) {
@@ -973,9 +880,6 @@ func TestAPreUnitRevisionOrdersNothing(t *testing.T) {
 	})
 }
 
-// An enrollment whose recorded catalog does not serve the role's lineup
-// model is not a candidate: the router routes to the next one, and since no
-// mark decided it, the provenance passes nothing over.
 func TestRouterSkipsAnEnrollmentThatCannotServeTheLineup(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)

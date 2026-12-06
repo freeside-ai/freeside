@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reentryImageFixture is a re-entry whose base advanced past what the run's
-// admitted image baked: the base changed the lockfile, and a recorded image
-// built at the base serves it.
 type reentryImageFixture struct {
 	repo     upkeepRepo
 	st       *store.Store
@@ -23,8 +20,7 @@ type reentryImageFixture struct {
 	admitted domain.ProjectImage
 	served   domain.ProjectImage
 	base     string
-	// merge is the candidate merged into base; it changes no manifest.
-	merge string
+	merge    string
 }
 
 func newReentryImageFixture(t *testing.T) reentryImageFixture {
@@ -62,9 +58,6 @@ func (f reentryImageFixture) binding() productionBinding {
 	return productionBinding{image: f.admitted, run: domain.Run{ID: "reentry-run"}}
 }
 
-// A cycle whose admitted image cannot serve its base binds the first
-// recorded image that serves both the base and the commit it verifies, as
-// the rebuild row every later reader resolves.
 func TestReentryBindsARecordedImageThatServesItsBase(t *testing.T) {
 	t.Parallel()
 	f := newReentryImageFixture(t)
@@ -78,8 +71,6 @@ func TestReentryBindsARecordedImageThatServesItsBase(t *testing.T) {
 	if err != nil || !found || bound.verificationImage().ID != f.served.ID {
 		t.Fatalf("bind = (%v, %t, %v), want the recorded image built at the base", bound.rebuilt, found, err)
 	}
-	// A later pass and the checkpoint's readers resolve the same image from
-	// the row, and the bound image keeps serving.
 	resolved := f.binding()
 	if err := f.lane.resolveVerificationImage(t.Context(), &resolved, f.merge); err != nil {
 		t.Fatal(err)
@@ -94,15 +85,10 @@ func TestReentryBindsARecordedImageThatServesItsBase(t *testing.T) {
 	}
 }
 
-// A candidate that changes a manifest itself is left unserved: no image that
-// serves the base bakes its change, and binding one would skip the rebuild
-// policy that judges it.
 func TestReentryLeavesACandidateThatChangesItsManifestsUnserved(t *testing.T) {
 	t.Parallel()
 	f := newReentryImageFixture(t)
 	changed := f.repo.commit(map[string]string{"package.json": upkeepPackageJSON, "package-lock.json": upkeepLock})
-	// A record that bakes exactly the candidate's manifests serves the
-	// commit verified, but not the base.
 	candidateImage := upkeepImage(t, f.admitted.CommitSHA, func(input *domain.ProjectImageInput) {
 		input.ImageRef = domain.ImageRef("ghcr.io/owner/project@sha256:" + strings.Repeat("f", 64))
 		input.Environment.PreparationDigest = projectimage.PreparationDigest()
@@ -122,8 +108,6 @@ func TestReentryLeavesACandidateThatChangesItsManifestsUnserved(t *testing.T) {
 	}
 }
 
-// With no image serving the base, a re-entry holds while image upkeep has a
-// resolution pending and stops as before when it has none.
 func TestUnservedReentryBaseHoldsOnlyWhileUpkeepIsPending(t *testing.T) {
 	t.Parallel()
 	refusal := fmt.Errorf("image does not serve: %w", domain.ErrProjectImageIncompatible)
@@ -164,9 +148,6 @@ func TestUnservedReentryBaseHoldsOnlyWhileUpkeepIsPending(t *testing.T) {
 	}
 }
 
-// The lane records image_upkeep_pending for a task waiting on an image, a
-// pending re-entry or a busy builder. A wait that recurs keeps the hold's
-// span, and an attempt that ends without waiting clears it.
 func TestRetryableImageWaitsHoldUnderImageUpkeep(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)

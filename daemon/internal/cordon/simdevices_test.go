@@ -15,7 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Device identifiers the tests use: two the owner's, and some a run makes.
 const (
 	ownerOff = "00000000-0000-0000-0000-00000000000A"
 	ownerOn  = "00000000-0000-0000-0000-00000000000B"
@@ -24,21 +23,15 @@ const (
 	offSet   = "00000000-0000-0000-0000-0000000000FF"
 )
 
-// fakeSimulator is a host's devices and processes. It records every command,
-// and runs none.
 type fakeSimulator struct {
-	mu       sync.Mutex
-	devs     []simDevice
-	procs    []simProcess
-	commands []string
-	// readErr fails the device list and procErr the process list.
+	mu               sync.Mutex
+	devs             []simDevice
+	procs            []simProcess
+	commands         []string
 	readErr, procErr error
-	// ignores names the commands that do nothing and fail.
-	ignores map[string]bool
-	// survivors are pids a shutdown leaves alive.
-	survivors []int
-	// onShutdown runs after a shutdown.
-	onShutdown func(f *fakeSimulator)
+	ignores          map[string]bool
+	survivors        []int
+	onShutdown       func(f *fakeSimulator)
 }
 
 func (f *fakeSimulator) devices(context.Context) ([]simDevice, error) {
@@ -84,7 +77,6 @@ func (f *fakeSimulator) change(fn func(f *fakeSimulator)) {
 	fn(f)
 }
 
-// stop stops a device as the owner would.
 func (f *fakeSimulator) stop(id string) { f.change(func(f *fakeSimulator) { f.stopLocked(id) }) }
 
 func (f *fakeSimulator) stopLocked(id string) {
@@ -99,13 +91,11 @@ func (f *fakeSimulator) stopLocked(id string) {
 	})
 }
 
-// boot adds a device, running, with its launchd_sim and one child.
 func (f *fakeSimulator) boot(id, name string, pid int) {
 	f.devs = append(f.devs, simDevice{id: id, name: name, running: true})
 	f.run(id, pid)
 }
 
-// run starts a device's processes.
 func (f *fakeSimulator) run(id string, pid int) {
 	for i := range f.devs {
 		if f.devs[i].id == id {
@@ -117,8 +107,6 @@ func (f *fakeSimulator) run(id string, pid int) {
 		simProcess{pid: pid + 1, ppid: pid, start: int64(pid + 1), name: "SpringBoard"})
 }
 
-// ownedHost is a host with a stopped and a running device of the owner's,
-// whose names start as the run's would.
 func ownedHost(runID string) *fakeSimulator {
 	f := &fakeSimulator{ignores: map[string]bool{}}
 	f.devs = []simDevice{{id: ownerOff, name: simulatorPrefix(runID) + "off"}}
@@ -172,9 +160,6 @@ func TestParseDevices(t *testing.T) {
 	}
 }
 
-// TestSimctlActsOnlyOnAnIdentifier shows a word simctl reads as many devices
-// never reaches it. simctl here is a path that can't run, so a command that
-// got past the check would fail differently.
 func TestSimctlActsOnlyOnAnIdentifier(t *testing.T) {
 	t.Parallel()
 	for _, device := range []string{"", "all", "booted", "unavailable", "phone", strings.ToLower(madeOne[:8]) + "x", "--set"} {
@@ -241,8 +226,6 @@ func TestTakeBaseline(t *testing.T) {
 
 func failReads(f *fakeSimulator) { f.readErr = errors.New("simctl failed") }
 
-// simulatorRun is a launch of class Simulator over f, in process, whose
-// agent does work and then exits or waits.
 func simulatorRun(t *testing.T, cfg Config, host *fakeHost, f *fakeSimulator, script agentScript) (*Backend, *fakeLauncher) {
 	t.Helper()
 	l := &fakeLauncher{host: host, script: script, simulator: f}
@@ -254,15 +237,12 @@ func simulatorRun(t *testing.T, cfg Config, host *fakeHost, f *fakeSimulator, sc
 	return b, l
 }
 
-// simulatorLaunch is request for the Simulator class.
 func simulatorLaunch(id string) LaunchRequest {
 	req := request(id)
 	req.Class = domain.BackendUncordonedSimulatorHostProcess
 	return req
 }
 
-// TestBaselineIsRecordedBeforeTheProgramStarts covers the two orders: the
-// record is on disk when the agent starts, and no agent starts without it.
 func TestBaselineIsRecordedBeforeTheProgramStarts(t *testing.T) {
 	t.Parallel()
 	const id = "run-1"
@@ -296,10 +276,6 @@ func TestBaselineIsRecordedBeforeTheProgramStarts(t *testing.T) {
 	}
 }
 
-// TestSimulatorLaunchGivesItsAgentTheRunsPrefix: the variable carries the
-// prefix the supervisor deletes by, each run's is its own, and only the agent
-// gets it. TestLaunchEnvironmentIsTheFixedList pins a cordoned agent's whole
-// environment, which has no such variable.
 func TestSimulatorLaunchGivesItsAgentTheRunsPrefix(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)

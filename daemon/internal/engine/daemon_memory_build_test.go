@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// reservationBuilder records the reservation each build's context carries,
-// which the launch guard and the containers' labels read.
 type reservationBuilder struct {
 	ProjectImageBuilder
 	under *[]domain.InvocationID
@@ -31,13 +29,10 @@ func (b reservationBuilder) Build(ctx context.Context, request projectimage.Requ
 	return b.ProjectImageBuilder.Build(ctx, request)
 }
 
-// buildSize is what an upkeep build under the default policy reserves.
 func buildSize() int {
 	return max(ward.DefaultLaunchSize(ward.LaunchVerification).MemoryMiB, projectimage.BuilderSize.MemoryMiB)
 }
 
-// withBuildMemory gives the harness's rebuild a budget that fits one build
-// and no second piece of work its size.
 func withBuildMemory(h *upkeepHarness) (*DaemonMemory, *[]domain.InvocationID) {
 	memory := &DaemonMemory{
 		Store: h.st, Bound: ward.LaunchBound{BudgetMiB: buildSize() * 3 / 2, RuntimeVersion: ward.RuntimeNone},
@@ -56,11 +51,6 @@ func openBuilds(t *testing.T, m *DaemonMemory) []domain.LaunchReservation {
 	})
 }
 
-// TestImageUpkeepWaitsForMemoryThenBuilds: with the budget full, an upkeep
-// build waits instead of building or recording a verdict, holding no build
-// gate, so the proof that frees a lane build's kept reservation can still
-// take it; once the holder releases, it builds under its own reservation and
-// releases that once the build proves its containers gone.
 func TestImageUpkeepWaitsForMemoryThenBuilds(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -112,10 +102,6 @@ func TestImageUpkeepWaitsForMemoryThenBuilds(t *testing.T) {
 	})
 }
 
-// TestImageUpkeepKeepsAnUnprovenBuildsReservation: a build whose cleanup
-// could not prove a container gone keeps its reservation, and the next pass's
-// recovery releases it only once RecoverBuild proves that build's containers
-// gone. A reservation of another kind is never recovered as a build.
 func TestImageUpkeepKeepsAnUnprovenBuildsReservation(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -161,9 +147,6 @@ func TestImageUpkeepKeepsAnUnprovenBuildsReservation(t *testing.T) {
 	}
 }
 
-// TestImageUpkeepSkipsARebuildMemoryRefuses: a registry the build would
-// start, refused for memory, is no verdict on the tip: upkeep records no
-// refusal, raises no health item, and releases the build's reservation.
 func TestImageUpkeepSkipsARebuildMemoryRefuses(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -181,18 +164,12 @@ func TestImageUpkeepSkipsARebuildMemoryRefuses(t *testing.T) {
 	}
 }
 
-// funcBuilder is a builder whose build is a closure.
 type funcBuilder func(context.Context, projectimage.Request) (domain.ProjectImage, error)
 
 func (f funcBuilder) Build(ctx context.Context, request projectimage.Request) (domain.ProjectImage, error) {
 	return f(ctx, request)
 }
 
-// TestPublicationRebuildHoldsTheVerificationReservationThroughTheBuild: the
-// lane's recipe read, build, and probes run under the task's verification
-// reservation, which stays held while the build runs and after a build whose
-// containers are not proved gone, and is released after one that proved them
-// gone.
 func TestPublicationRebuildHoldsTheVerificationReservationThroughTheBuild(t *testing.T) {
 	t.Parallel()
 	for name, failure := range map[string]error{
@@ -236,11 +213,6 @@ func TestPublicationRebuildHoldsTheVerificationReservationThroughTheBuild(t *tes
 	}
 }
 
-// TestALaneBuildsKeptReservationIsReleasedOnlyOnTheBuildsProof: ward's
-// verification proof covers neither the builder VM nor a lane build's probes,
-// so a reservation a lane build kept is released by a later pass, and by the
-// end-of-task proof, only once RecoverBuild proves that build's containers
-// gone, and a builder busy with another build is no proof either way.
 func TestALaneBuildsKeptReservationIsReleasedOnlyOnTheBuildsProof(t *testing.T) {
 	t.Parallel()
 	rf := newReleaseFixture(t, true)
@@ -277,11 +249,6 @@ func TestALaneBuildsKeptReservationIsReleasedOnlyOnTheBuildsProof(t *testing.T) 
 	}
 }
 
-// TestAStartMarksLeftVerificationReservationsAsLaneBuilds: a lane build an
-// earlier process ran left no mark, so a start marks every verification
-// reservation left open, and its end-of-task proof proves that build's
-// containers gone; a reservation no lane build could have run under is
-// proved without stopping the builder.
 func TestAStartMarksLeftVerificationReservationsAsLaneBuilds(t *testing.T) {
 	t.Parallel()
 	for name, left := range map[string]bool{"left by an earlier process": true, "this process's own": false} {
@@ -309,10 +276,6 @@ func TestAStartMarksLeftVerificationReservationsAsLaneBuilds(t *testing.T) {
 	}
 }
 
-// barrierBuilder holds every build at its start until release closes, and
-// reports each arrival, so a test sees how many builds run at once. The
-// builds it lets through run one at a time, as upkeepBuilder isn't safe
-// for concurrent use.
 type barrierBuilder struct {
 	inner   *upkeepBuilder
 	arrived chan projectimage.Request
@@ -328,14 +291,10 @@ func (b *barrierBuilder) Build(ctx context.Context, request projectimage.Request
 	return b.inner.Build(ctx, request)
 }
 
-// secondUpkeepRepository is a harness for repository 43 on h's store,
-// sharing h's rebuild, with its pointer seeded at an image an upgrade left
-// behind.
 func secondUpkeepRepository(t *testing.T, h *upkeepHarness) *upkeepHarness {
 	t.Helper()
 	repo := newUpkeepRepo(t)
 	repo.npmBase()
-	// A commit of its own, so its images differ from h's.
 	built := repo.commit(map[string]string{"src/other.js": "export {};\n"})
 	other := newUpkeepHarness(t, h.st, repo, "")
 	other.upkeep.RepositoryID = 43
@@ -367,9 +326,6 @@ func pointedImage(t *testing.T, h *upkeepHarness, repositoryID int64) domain.Pro
 	return image
 }
 
-// TestTwoRepositoriesBuildAtOnceUnderALimitOfTwo: at a build limit of two,
-// two repositories' upkeep builds run at the same time, each under its own
-// build reservation, and each advances its own pointer.
 func TestTwoRepositoriesBuildAtOnceUnderALimitOfTwo(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -420,9 +376,6 @@ func TestTwoRepositoriesBuildAtOnceUnderALimitOfTwo(t *testing.T) {
 	})
 }
 
-// TestOneRepositorysPassesTakeTurnsAtAnyLimit: at a build limit of two, a
-// second pass for the same repository waits for the first's build, then
-// finds the pointer the first advanced and builds nothing.
 func TestOneRepositorysPassesTakeTurnsAtAnyLimit(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -461,9 +414,6 @@ func TestOneRepositorysPassesTakeTurnsAtAnyLimit(t *testing.T) {
 	})
 }
 
-// TestALaneBuildsReservationCoversTheBuilder: the lane's build runs under its
-// task's verification reservation, which policy may raise but never lower
-// below the builder VM's size, so it covers the builder at any build limit.
 func TestALaneBuildsReservationCoversTheBuilder(t *testing.T) {
 	t.Parallel()
 	for _, keys := range [][]domain.PolicyKey{
@@ -473,8 +423,6 @@ func TestALaneBuildsReservationCoversTheBuilder(t *testing.T) {
 	} {
 		sizes, err := ward.ResolveLaunchSizes(keys, ward.LaunchBound{})
 		if err != nil {
-			// A policy below the default is refused, so it never sizes a
-			// reservation.
 			continue
 		}
 		if sizes.Verification.MemoryMiB < projectimage.BuilderSize.MemoryMiB ||
@@ -485,18 +433,11 @@ func TestALaneBuildsReservationCoversTheBuilder(t *testing.T) {
 	}
 }
 
-// TestRecoverLeftBuildTierAGate: RecoverLeftBuild refuses every id that is not
-// an open left image_build daemon reservation before RecoverBuild runs,
-// reports Busy without calling RecoverBuild while one gate slot is held at
-// BuildLimit 2, reports Busy without releasing or alerting when RecoverBuild
-// reports a held host builder turn, and releases a left build whose proof
-// passes while concluding its alert.
 func TestRecoverLeftBuildTierAGate(t *testing.T) {
 	t.Parallel()
 	rf := newReleaseFixture(t, true)
 	st := rf.w.store
 	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
-	// earlier stands for a prior daemon process; memory is this process.
 	earlier := &DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	memory := &DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 
@@ -541,7 +482,6 @@ func TestRecoverLeftBuildTierAGate(t *testing.T) {
 		},
 	}
 
-	// Refusal cases: none may reach RecoverBuild.
 	for name, id := range map[string]domain.InvocationID{
 		"verification invocation": rf.task.verificationInvocationID(),
 		"live build":              liveBuild.ID(),
@@ -555,8 +495,6 @@ func TestRecoverLeftBuildTierAGate(t *testing.T) {
 		}
 	}
 
-	// Two-slot busy case: holding one of two build slots must report Busy
-	// without calling RecoverBuild.
 	if !rebuild.gate.tryAcquire(rebuild.BuildLimit) {
 		t.Fatal("failed to take one of two build slots")
 	}
@@ -566,9 +504,6 @@ func TestRecoverLeftBuildTierAGate(t *testing.T) {
 		t.Fatalf("recover while one of two gate slots held = %+v, %v; want Busy", outcome, err)
 	}
 
-	// Host-wide builder turn busy: RecoverBuild receives laneTurnBusy and
-	// returns ErrContainerAbsenceUnproven joined with ErrProjectImageBuilderBusy.
-	// That must report Busy, keep the reservation, and file no alert.
 	var turnBusyCalls int
 	rebuild.RecoverBuild = func(_ context.Context, id domain.InvocationID) error {
 		turnBusyCalls++
@@ -586,7 +521,6 @@ func TestRecoverLeftBuildTierAGate(t *testing.T) {
 			openReservation(t, memory, leftBuild.ID()), len(daemonMemoryHeldAlerts(t, st)))
 	}
 
-	// A real proof failure keeps the reservation, files one alert, and reports ProofErr.
 	proofErr := errors.Join(projectimage.ErrContainerAbsenceUnproven, errors.New("image builder is running after its stop"))
 	rebuild.RecoverBuild = func(_ context.Context, _ domain.InvocationID) error { return proofErr }
 	outcome, err = rebuild.RecoverLeftBuild(t.Context(), leftBuild.ID())
@@ -598,7 +532,6 @@ func TestRecoverLeftBuildTierAGate(t *testing.T) {
 			openReservation(t, memory, leftBuild.ID()), len(daemonMemoryHeldAlerts(t, st)))
 	}
 
-	// A passing proof releases the build reservation and concludes its alert.
 	rebuild.RecoverBuild = func(_ context.Context, _ domain.InvocationID) error { return nil }
 	outcome, err = rebuild.RecoverLeftBuild(t.Context(), leftBuild.ID())
 	if err != nil || !outcome.Released || outcome.Busy || outcome.ProofErr != nil {
@@ -613,8 +546,6 @@ func TestRecoverLeftBuildTierAGate(t *testing.T) {
 	}
 }
 
-// A build whose caller cancels while the daemon runs on still alerts when its
-// containers are not proved gone, because the builder proves them uncanceled.
 func TestRunBuildAlertsOnUnprovenAbsenceAfterCallerCancels(t *testing.T) {
 	t.Parallel()
 	memory := newDaemonMemory(t, 16384)

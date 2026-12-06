@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestCredentialIntegrityProbeRunOnce: each call observes once and hands back
-// a replay of that result, so a later pass never reuses an earlier pass's
-// observation, and no probe stays no probe.
 func TestCredentialIntegrityProbeRunOnce(t *testing.T) {
 	t.Parallel()
 	if replay := CredentialIntegrityProbe(nil).runOnce(t.Context()); replay != nil {
@@ -48,10 +45,6 @@ func TestCredentialIntegrityProbeRunOnce(t *testing.T) {
 	}
 }
 
-// observerCreateRuntime holds one volume and refuses every container create,
-// recording the name it was asked for. Inspect fails too, so the observer's
-// cleanup finds nothing to reap; any other call panics on the nil embedded
-// runtime, so the test fails rather than passing on an unexpected path.
 type observerCreateRuntime struct {
 	ward.Runtime
 	volume  string
@@ -71,13 +64,6 @@ func (r *observerCreateRuntime) Inspect(context.Context, string) (ward.InspectRe
 	return ward.InspectReport{}, errors.New("no such container")
 }
 
-// TestProductionCredentialIntegrityObserversBindSetupTokenObserver: the
-// probe's setup-token observation records its observer container in the
-// held rig manifest before it asks the runtime to create it, so rig cleanup
-// can find an observer a crash leaves behind. The test reads the name from
-// the create request, so it fails if the probe observes without the rig
-// authorizer, which still creates the container but never binds its name.
-//
 //nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
 func TestProductionCredentialIntegrityObserversBindSetupTokenObserver(t *testing.T) {
 	stateRoot, seedRoot, databasePath := rigCommandRoots(t)

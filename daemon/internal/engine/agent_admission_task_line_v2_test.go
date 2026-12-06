@@ -9,13 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// v2 task lines (issue #2597): a line selects an enrollment, a model, and an
-// effort, and admission resolves that selection against the enrollment's
-// route (domain.ResolveAgentSelection). A v1 line names a tree agent, which
-// the tree no longer holds (#2599), so admission refuses it by its id.
-
-// submitLineSelection records a submission choosing selection for role, and
-// the v2 line it writes.
 func (f *agentAdmissionFixture) submitLineSelection(
 	t *testing.T, role domain.RoleName, selection *domain.TaskLineSelection,
 ) domain.TaskLine {
@@ -29,8 +22,6 @@ func (f *agentAdmissionFixture) submitLineSelection(
 	}, task.CreatedAt)
 }
 
-// TestV2TaskLineAdmitsTheSelectionItHolds: a v2 line binds the selection it
-// holds on the enrollment it names, citing the line.
 func TestV2TaskLineAdmitsTheSelectionItHolds(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -46,10 +37,6 @@ func TestV2TaskLineAdmitsTheSelectionItHolds(t *testing.T) {
 	}
 }
 
-// TestLegacyTaskLineRefusesByItsID: a v1 line names a tree agent, and the
-// tree carries none since #2599, so admission refuses it by its id with the
-// command that replaces it. It never falls back to the lineup, and the
-// refusal does not repeat the agent name, which is operator text.
 func TestLegacyTaskLineRefusesByItsID(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -68,10 +55,6 @@ func TestLegacyTaskLineRefusesByItsID(t *testing.T) {
 	}
 }
 
-// TestV2TaskLineAdmissionRefusals: a v2 line runs its selection against the
-// enrollment it names. A selection on an enrollment the store lacks refuses
-// without falling back to the lineup, and so does a router or move line
-// whose selection is not the agent its record or policy chose.
 func TestV2TaskLineAdmissionRefusals(t *testing.T) {
 	t.Parallel()
 	foreign := &domain.TaskLineSelection{EnrollmentID: "enroll-foreign", ModelID: "model-foreign", Effort: "high"}
@@ -99,8 +82,6 @@ func TestV2TaskLineAdmissionRefusals(t *testing.T) {
 					Provenance: policyOrder(policy.Revision, routerSecondPool),
 				}, agentTestAt.Add(-time.Minute))
 			},
-			// A router line runs its enrollment on the lineup's model and
-			// effort; any other selection is not one the policy orders.
 			want: "does not order the line's selection for its role",
 		},
 		{

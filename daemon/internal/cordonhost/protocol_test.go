@@ -68,9 +68,6 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 	}
 }
 
-// TestALaunchFrameNamesOnlyAnUncordonedClass: a cordoned launch's frame
-// omits runner_class, so its bytes are what they were before the field, and
-// an uncordoned one carries its class across.
 func TestALaunchFrameNamesOnlyAnUncordonedClass(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{"", domain.BackendUncordonedSimulatorHostProcess} {
@@ -91,8 +88,6 @@ func TestALaunchFrameNamesOnlyAnUncordonedClass(t *testing.T) {
 	}
 }
 
-// TestEnumsRegisterEveryMember pins each registration list to its valid
-// predicate, and the zero value to invalid.
 func TestEnumsRegisterEveryMember(t *testing.T) {
 	t.Parallel()
 	for _, k := range allKinds {
@@ -122,7 +117,6 @@ func TestReadFrameRefusesOversizedAndUnknownFields(t *testing.T) {
 	if _, err := readFrame(bytes.NewReader(append(size[:], body...)), false); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("an unknown field = %v", err)
 	}
-	// A hello from another build may carry fields this one doesn't know.
 	body = []byte(`{"kind":"hello","hello":{"build":"other","new_field":true}}`)
 	binary.BigEndian.PutUint32(size[:], uint32(len(body))) //nolint:gosec // G115: a short literal
 	f, err := readFrame(bytes.NewReader(append(size[:], body...)), true)
@@ -131,10 +125,6 @@ func TestReadFrameRefusesOversizedAndUnknownFields(t *testing.T) {
 	}
 }
 
-// TestRefusalsCrossAsTheBackendsErrors shows each backend error the gate
-// maps (cordonPortError in internal/daemoncompose) reaches the client as
-// an error that matches the same sentinel or type, so the gate gives a
-// host's refusal the class it gives a local one.
 func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 	t.Parallel()
 	blocked := &cordon.BlockedError{RunID: "run-1", EndedBy: cordon.EndedByStalled, Err: cordon.ErrRunEndUnproven}
@@ -158,8 +148,6 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 			return errors.Is(e, cordon.ErrNotExportable) && !errors.Is(e, cordon.ErrCanceled)
 		}},
 		"no end record": {fmt.Errorf("%w: run-1", cordon.ErrNoEndRecord), func(e error) bool { return errors.Is(e, cordon.ErrNoEndRecord) }},
-		// The host's reason names an item of its export; the client's is
-		// its own sentence.
 		"scan refused": {&cordon.ScanRefusalError{Reason: `worktree file "secret-name" matched credential rule x`}, func(e error) bool {
 			var scan *cordon.ScanRefusalError
 			return errors.As(e, &scan) && errors.Is(e, ward.ErrOutputScanRefused) && !strings.Contains(e.Error(), "secret-name")
@@ -206,12 +194,8 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 	}
 }
 
-// messageRefusals are the backend's refusals of a message, each a
-// sentinel the gate settles the message on.
 var messageRefusals = []error{cordon.ErrRunEnded, cordon.ErrInputClosed, cordon.ErrNotStreamed, cordon.ErrNotTaken, cordon.ErrNotStarted}
 
-// onlyMessageRefusal matches an error that wraps want and no other
-// message refusal.
 func onlyMessageRefusal(want error) func(error) bool {
 	return func(e error) bool {
 		for _, refusal := range messageRefusals {
@@ -223,8 +207,6 @@ func onlyMessageRefusal(want error) func(error) bool {
 	}
 }
 
-// TestAMessageAtItsBoundsFitsAFrame: the longest command ID and text,
-// written as JSON's longest escape of each byte, cross a frame intact.
 func TestAMessageAtItsBoundsFitsAFrame(t *testing.T) {
 	t.Parallel()
 	want := messageBody{
@@ -325,7 +307,6 @@ func TestCheckResultRefusesAnImplausibleReport(t *testing.T) {
 			t.Errorf("%s = %v, want ErrProtocol", name, err)
 		}
 	}
-	// A launch's end checker refuses a check's end beside its own.
 	reply := replyBody{End: &endBody{EndedBy: cordon.EndedByExited}, CheckEnd: &checkEndBody{EndedBy: cordon.EndedByExited}}
 	if _, err := checkEnd(&reply, false); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("a launch end with a check end = %v, want ErrProtocol", err)

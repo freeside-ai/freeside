@@ -20,8 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// saveCoverageTestTask saves a task, and a run for it when run is set, as
-// a submission would; the run has no stage attempt.
 func saveCoverageTestTask(t *testing.T, dbPath string, issue int, run domain.RunID) domain.TaskID {
 	t.Helper()
 	ctx := t.Context()
@@ -50,12 +48,6 @@ func saveCoverageTestTask(t *testing.T, dbPath string, issue int, run domain.Run
 	return id
 }
 
-// TestDeputyTaskCoverageCoversTasksSavedAfterIt pins #1920: the record a
-// deputy start writes before its composition manifest covers a task saved
-// afterwards, even one whose run has no stage attempt, while a task saved
-// before it stays uncovered. A later open, as run() makes under the
-// deputy's state directory, reads the same record without rewriting it.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyTaskCoverageCoversTasksSavedAfterIt(t *testing.T) {
 	ctx := t.Context()
@@ -85,7 +77,6 @@ func TestDeputyTaskCoverageCoversTasksSavedAfterIt(t *testing.T) {
 		if !slices.Equal(record.UncoveredTasks, wantUncovered) {
 			t.Fatalf("savedBefore=%v: uncovered tasks %v, want %v", savedBefore, record.UncoveredTasks, wantUncovered)
 		}
-		// The lock is released, so the self-check's preflight can take it.
 		lock, err := daemonlock.Acquire(paths.DB)
 		if err != nil {
 			t.Fatalf("savedBefore=%v: lock still held: %v", savedBefore, err)
@@ -124,9 +115,6 @@ func TestDeputyTaskCoverageCoversTasksSavedAfterIt(t *testing.T) {
 	}
 }
 
-// TestDeputyTaskCoverageRefusesAHeldLock: a daemon holding the database
-// fails the deputy start before it writes a record.
-//
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyTaskCoverageRefusesAHeldLock(t *testing.T) {
 	_, paths, settings := deputyLeaseFixture(t)
@@ -143,11 +131,6 @@ func TestDeputyTaskCoverageRefusesAHeldLock(t *testing.T) {
 	}
 }
 
-// TestRunDeputyOpensCoverageBeforeTheSelfCheck pins the start order that
-// TestDeputyTaskCoverageCoversTasksSavedAfterIt relies on. runDeputy can't
-// run in a test past the prod App authority check, so this reads its
-// source: the record opens after the stale manifest is removed and before
-// the self-check writes this start's manifest.
 func TestRunDeputyOpensCoverageBeforeTheSelfCheck(t *testing.T) {
 	t.Parallel()
 	file, err := parser.ParseFile(token.NewFileSet(), "deputy.go", nil, 0)

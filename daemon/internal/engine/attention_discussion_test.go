@@ -345,11 +345,6 @@ func TestAttentionDiscussionRepliesPreserveEveryDecisionSetAndReplay(t *testing.
 	}
 }
 
-// TestAttentionDiscussionReplySurvivesDeliveryBeforeReply: the discussion is
-// bound to the item's exact version when the operator asked. A notification
-// accepted and opened before the engine replies changes the item's timing and
-// must leave that binding intact, or the discussion is skipped on every pass
-// and never answered (#1946).
 func TestAttentionDiscussionReplySurvivesDeliveryBeforeReply(t *testing.T) {
 	t.Parallel()
 	driver := inferencefake.New()
@@ -644,10 +639,6 @@ func TestAttentionDiscussionRecoversAfterStoreRestart(t *testing.T) {
 	}
 }
 
-// TestAttentionDiscussionWaitsOnItsProjectsReadiness: unattended, a reply on
-// a card of a project that is not ready waits before any provider call,
-// while another project's cards are not held (#3212). Once the project is
-// ready the next pass replies.
 func TestAttentionDiscussionWaitsOnItsProjectsReadiness(t *testing.T) {
 	t.Parallel()
 	driver := inferencefake.New()
@@ -677,9 +668,6 @@ func TestAttentionDiscussionWaitsOnItsProjectsReadiness(t *testing.T) {
 	}
 }
 
-// TestAttentionDiscussionWaitsOutAnUpdateDrain: a drain holds a new reply in
-// either operating mode, before any provider call, and leaves the intent
-// pending; the lift lets the next pass reply.
 func TestAttentionDiscussionWaitsOutAnUpdateDrain(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []domain.OperatingMode{domain.ModeAttendedDev, domain.ModeUnattended} {

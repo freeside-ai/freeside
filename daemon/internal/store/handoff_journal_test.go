@@ -48,7 +48,6 @@ func TestHandoffJournalDurableLifecycle(t *testing.T) {
 		if err := tx.MarkHandoffSeedObserved(ctx, rec.RunID, observedBase); err != nil {
 			return err
 		}
-		// Exact amendment retries converge; a different proof does not.
 		if err := tx.MarkHandoffSeedObserved(ctx, rec.RunID, observedBase); err != nil {
 			return err
 		}
@@ -310,9 +309,6 @@ func TestHandoffJournalProofAmendmentsAreImmutable(t *testing.T) {
 	}
 }
 
-// The memory-limit kill is amended before the writer's delete, ahead of the
-// failure status it later names; retries converge, and the status amendment
-// keeps it.
 func TestHandoffWriterMemoryLimitKillPrecedesTheFailure(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -358,10 +354,6 @@ func TestBeginHandoffJournalRejectsAKill(t *testing.T) {
 	}
 }
 
-// TestReadHeldHandoffJournalLifecycle covers the #1585 atomic open: the
-// read hold and its journal reference land together, the credential proof is
-// accepted for the shared window, and a second run on the same identity opens
-// its own read-held record alongside.
 func TestReadHeldHandoffJournalLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

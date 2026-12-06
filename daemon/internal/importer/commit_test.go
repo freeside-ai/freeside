@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// plannedFromHandoff builds the construction-facing change for one
-// handoff blob, taking the expected oid from content verification.
 func plannedFromHandoff(t *testing.T, blobs map[export.Digest]blobInfo, kind ChangeKind, path, content string) plannedChange {
 	t.Helper()
 	digest := sha256Digest(content)
@@ -87,8 +85,6 @@ func TestBuildCommitClean(t *testing.T) {
 		t.Errorf("commit tree = %s, buildCommit returned %s", treeOf, tree)
 	}
 
-	// Determinism: a fresh runner and scratch with the same pinned date
-	// must produce the identical commit object.
 	g2 := newTestRunner(t, checkout, opts)
 	_, commit2, err := buildCommit(t.Context(), g2, opts, changes)
 	if err != nil {
@@ -127,7 +123,7 @@ func TestBuildCommitRejectsLyingOID(t *testing.T) {
 		t.Fatal(err)
 	}
 	lying := plannedFromHandoff(t, blobs, ChangeModified, "a.txt", "new\n")
-	lying.oid = blobs[sha256Digest("other\n")].gitOID // claims the wrong object
+	lying.oid = blobs[sha256Digest("other\n")].gitOID
 	g := newTestRunner(t, checkout, testImportOptions(base))
 	_, _, err = buildCommit(t.Context(), g, testImportOptions(base), []plannedChange{lying})
 	if !errors.Is(err, ErrTreeMismatch) {
@@ -204,9 +200,6 @@ func TestIngestBlobsUsesVerifiedSnapshotAfterHandoffReplacement(t *testing.T) {
 
 func TestBuildCommitRejectsUnplannedElision(t *testing.T) {
 	t.Parallel()
-	// A "modification" identical to base produces no diff-tree record;
-	// the acceptance cross-check must refuse the mismatch rather than
-	// silently blessing a tree that differs from the plan.
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "same\n"})
 	handoff := buildHandoff(t, []blobSpec{{path: "a.txt", content: "same\n"}})
 	blobs, err := verifyBlobsForTest(t, handoff, loadFixtureManifest(t, handoff), Policy{}.withDefaults())

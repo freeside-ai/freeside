@@ -116,7 +116,6 @@ func TestPublicMetadataRejectsUntrustedClaims(t *testing.T) {
 			t.Fatal("missing or duplicate metadata accepted")
 		}
 	}
-	// A remediation or feedback producer must supply its own complete account.
 	if _, _, err := publicationMetadata(recipePublicationFixture(), "successor", []domain.AgentClaim{c}); err == nil {
 		t.Fatal("successor inherited old prose")
 	}
@@ -149,9 +148,6 @@ func TestPublicMetadataRefusesPlaceholderTitle(t *testing.T) {
 
 func TestPublicMetadataScreensFullArtifact(t *testing.T) {
 	t.Parallel()
-	// The structurally-invalid v1 inputs exercise the title/description shape;
-	// the unsafe-content escapes are shared with the v2 authored-field screen
-	// (publicationUnsafeContentCorpus).
 	structural := []string{
 		"", "# Only title", "# Title\n \n", "Title\nDescription", "#  padded\nDescription", "# trailing \nDescription",
 		"# " + strings.Repeat("x", 257) + "\nDescription", "# Title\n" + strings.Repeat("x", 8193),
@@ -173,7 +169,6 @@ func TestPublicMetadataScreensFullArtifact(t *testing.T) {
 			t.Fatalf("valid boundary rejected: %v", err)
 		}
 	}
-	// Escaping can expand input beyond the composed-body budget; never truncate.
 	text := "# Title\n" + strings.Repeat("&", 7000)
 	if _, _, err := publicationMetadata(recipePublicationFixture(), "current", []domain.AgentClaim{publicMetadataFixture("current", text)}); err == nil {
 		t.Fatal("oversized rendered body accepted")
@@ -226,12 +221,6 @@ func TestPublicationRecipePreservesLiteralEncodingAndCanonicalRecovery(t *testin
 	}
 }
 
-// TestPublicationRecipeRefusalNamesKeys pins the refusals an operator sees
-// from submit and preflight: they name the offending keys and the two accepted
-// forms, and never echo submitted values into the composition manifest.
-// TestClientPublicationRecipesStayAccepted proves a publication file may name
-// any client recipe a record can hold: v3 for new work, and v1 and v2 because
-// stored records and saved submissions keep the recipe they froze.
 func TestClientPublicationRecipesStayAccepted(t *testing.T) {
 	t.Parallel()
 	for _, recipe := range []string{clientPublicationRecipeV1, clientPublicationRecipeV2, clientPublicationRecipeV3} {
@@ -289,10 +278,6 @@ func TestPublicationRecipeRefusalNamesKeys(t *testing.T) {
 	}
 }
 
-// TestIntakePublicationRecipeKeepsLiteralFallback pins the intake recipe's
-// record shape: it carries the literal title and body as its fallback, renders
-// them without reading the agent's publication claim, and refuses a source
-// issue or empty literal text like a literal record.
 func TestIntakePublicationRecipeKeepsLiteralFallback(t *testing.T) {
 	t.Parallel()
 	for _, recipe := range []string{IntakePublicationRecipeV1, IntakePublicationRecipeV2} {

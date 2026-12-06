@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// validDiscoveredModelCatalog is three models as a Claude CLI reports them:
-// an alias that resolves to a dated model, a full id, and a model without
-// effort support. It is both the golden and the validation-positive case.
 func validDiscoveredModelCatalog() domain.DiscoveredModelCatalog {
 	return domain.DiscoveredModelCatalog{
 		EnrollmentID: "claude-a/claude_code", HarnessBuild: "2.1.282 (Claude Code)",

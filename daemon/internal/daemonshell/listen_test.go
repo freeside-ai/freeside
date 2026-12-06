@@ -62,9 +62,6 @@ func TestListenPrivilegedRejectsBeforeBind(t *testing.T) {
 	}
 }
 
-// TestConnectionModeOfBoundListener pins the pairing-facts derivation to
-// the two address classes listenPrivilegedWith admits, and refuses anything
-// else rather than inventing a mode.
 func TestConnectionModeOfBoundListener(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -201,9 +198,7 @@ func TestListenPrivilegedAcceptsOnlyTailscaleOwnedAddresses(t *testing.T) {
 		addr      string
 		tailscale []netip.Addr
 		queryErr  error
-		// absent is whether the refusal is ErrTailscaleAddressAbsent, the
-		// failure a caller may wait out.
-		absent bool
+		absent    bool
 	}{
 		{name: "unreported Tailscale", addr: "100.64.0.7:8443", absent: true},
 		{name: "different reported Tailscale", addr: "100.64.0.7:8443", tailscale: []netip.Addr{
@@ -243,7 +238,7 @@ func TestLoopbackTwinAddr(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		in   *net.TCPAddr
-		want string // "" means no twin
+		want string
 	}{
 		{name: "loopback v4", in: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8443}},
 		{name: "loopback v6", in: &net.TCPAddr{IP: net.IPv6loopback, Port: 8443}},
@@ -273,7 +268,6 @@ func TestLoopbackTwinAddr(t *testing.T) {
 
 func TestListenLoopbackTwin(t *testing.T) {
 	t.Parallel()
-	// A loopback primary needs no twin, and the binder is never called.
 	twin, err := ListenLoopbackTwin(
 		&listenerStub{addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8443}},
 		func(string, *net.TCPAddr) (net.Listener, error) {
@@ -285,9 +279,6 @@ func TestListenLoopbackTwin(t *testing.T) {
 		t.Fatalf("ListenLoopbackTwin(loopback) = (%v, %v), want (nil, nil)", twin, err)
 	}
 
-	// A Tailscale primary (v4 and v6) twins onto 127.0.0.1 at the primary's
-	// real port. The primary's Addr already carries the bound port, so a :0
-	// primary passes its resolved port on.
 	for _, primary := range []string{"100.64.0.7:8443", "[fd7a:115c:a1e0::7]:8443"} {
 		t.Run(primary, func(t *testing.T) {
 			resolved, err := net.ResolveTCPAddr("tcp", primary)
@@ -316,8 +307,6 @@ func TestListenLoopbackTwin(t *testing.T) {
 		})
 	}
 
-	// A bind failure is returned with the loopback address named, so startup
-	// fails rather than run reachable only over Tailscale.
 	_, err = ListenLoopbackTwin(
 		&listenerStub{addr: &net.TCPAddr{IP: net.ParseIP("100.64.0.7"), Port: 8443}},
 		func(string, *net.TCPAddr) (net.Listener, error) {
@@ -328,7 +317,6 @@ func TestListenLoopbackTwin(t *testing.T) {
 		t.Fatalf("bind failure error = %v, want it to name 127.0.0.1:8443", err)
 	}
 
-	// A twin that binds a wrong address is closed and refused.
 	for _, name := range []string{"non-loopback", "wrong port"} {
 		t.Run(name, func(t *testing.T) {
 			wrong := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9999}
@@ -350,8 +338,6 @@ func TestListenLoopbackTwin(t *testing.T) {
 	}
 }
 
-// TestServeTwoLoopbackListenersFromOneServer pins the property the twin relies
-// on: one http.Server serves both listeners and Shutdown closes them both.
 func TestServeTwoLoopbackListenersFromOneServer(t *testing.T) {
 	t.Parallel()
 	first, err := net.Listen("tcp", "127.0.0.1:0")
@@ -397,7 +383,6 @@ func TestServeTwoLoopbackListenersFromOneServer(t *testing.T) {
 			t.Fatalf("Serve exit = %v, want ErrServerClosed", err)
 		}
 	}
-	// Shutdown closed both listeners, so a further accept fails on each.
 	for _, l := range []net.Listener{first, second} {
 		if _, err := l.Accept(); err == nil {
 			t.Fatalf("listener %s still accepts after Shutdown", l.Addr())

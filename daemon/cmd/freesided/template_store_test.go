@@ -15,30 +15,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// These mirror backupEncryptionKeySuffix and encryptedCheckpointFilename in
-// internal/store/encrypted_checkpoint.go, and the ".checkpoints" directory
-// in its defaultLocalBackupPaths. A rename there fails the template build,
-// which reads the files back by these names.
 const (
 	templateBackupKeySuffix     = ".backup-encryption.key"
 	templateCheckpointDirSuffix = ".checkpoints"
 	templateCheckpointFilename  = "latest.backup"
 )
 
-// checkpointedTemplate holds the files a daemon's first start leaves for
-// backup: a migrated database with its sync epoch seeded, the backup
-// encryption key, and an encrypted checkpoint of that database with
-// restore-test metadata.
 type checkpointedTemplate struct {
 	database, backupKey, checkpoint []byte
 }
 
-// buildCheckpointedTemplate is built once per test process. A full run()
-// would also write rows after its first Maintain that every templated test
-// would inherit, so this repeats only the backup wiring run() does before
-// that Maintain, with the default (nil) approved recipes. On an empty
-// database the artifact manifest is empty, so a test with its own recipes
-// still finds the checkpoint current.
 var buildCheckpointedTemplate = sync.OnceValues(func() (checkpointedTemplate, error) {
 	ctx := context.Background()
 	dir, err := os.MkdirTemp("", "freesided-template-*")
@@ -70,7 +56,6 @@ var buildCheckpointedTemplate = sync.OnceValues(func() (checkpointedTemplate, er
 	if err != nil {
 		return checkpointedTemplate{}, err
 	}
-	// The open seeds the sync epoch the checkpoint records.
 	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{BackupHealthSource: health})
 	if err != nil {
 		return checkpointedTemplate{}, err
@@ -81,7 +66,6 @@ var buildCheckpointedTemplate = sync.OnceValues(func() (checkpointedTemplate, er
 		return checkpointedTemplate{}, err
 	}
 	maintainErr := producer.Maintain(ctx)
-	// Closing the last connection folds the WAL into the database file.
 	if err := errors.Join(maintainErr, st.Close()); err != nil {
 		return checkpointedTemplate{}, err
 	}
@@ -102,16 +86,6 @@ var buildCheckpointedTemplate = sync.OnceValues(func() (checkpointedTemplate, er
 	return tmpl, nil
 })
 
-// seedTemplateStore lays down the checkpointed template and a fresh topic
-// key at dbPath when no store is there yet, and leaves an existing store
-// alone so a restart keeps its rows. The command under test then opens an
-// existing store with its key, finds every migration applied and the epoch
-// seeded, and its first Maintain keeps the template's checkpoint, so it
-// skips producing and restore-testing one. That checkpoint holds no rows: a
-// test that seeds rows before its first start and needs the checkpoint to
-// cover them uses seedUncheckpointedTemplateStore. Every templated root
-// shares one sync epoch. Tests of first-run behaviour (a missing store or
-// key, or a refusal that must leave no store) must not use it.
 func seedTemplateStore(t testing.TB, dbPath string) {
 	t.Helper()
 	if !seedTopicKey(t, dbPath) {
@@ -125,9 +99,6 @@ func seedTemplateStore(t testing.TB, dbPath string) {
 	if err := os.Mkdir(checkpointDir, 0o700); err != nil {
 		t.Fatalf("create checkpoint directory: %v", err)
 	}
-	// The key is written, never linked: the store refuses a key whose mode
-	// isn't 0600 or whose link count isn't 1, and ignores a checkpoint that
-	// group or others can read.
 	for _, file := range []struct {
 		path string
 		data []byte
@@ -140,11 +111,6 @@ func seedTemplateStore(t testing.TB, dbPath string) {
 	}
 }
 
-// seedUncheckpointedTemplateStore is seedTemplateStore without the backup
-// key and checkpoint: the first open seeds a fresh epoch, and the first
-// start produces and restore-tests a checkpoint over whatever rows the test
-// seeded before it. Use it when what the test asserts depends on that
-// checkpoint covering those rows.
 func seedUncheckpointedTemplateStore(t testing.TB, dbPath string) {
 	t.Helper()
 	if !seedTopicKey(t, dbPath) {
@@ -153,8 +119,6 @@ func seedUncheckpointedTemplateStore(t testing.TB, dbPath string) {
 	storetest.Copy(t, dbPath)
 }
 
-// seedTopicKey creates the topic key for a store about to be laid down at
-// dbPath, and reports false when a store is already there.
 func seedTopicKey(t testing.TB, dbPath string) bool {
 	t.Helper()
 	if _, err := os.Stat(dbPath); err == nil {
@@ -180,12 +144,6 @@ func writeNewFile(t testing.TB, path string, data []byte) {
 	}
 }
 
-// TestTemplatedStartKeepsCheckpoint proves a templated start skips checkpoint
-// production and the restore test: either rewrites latest.backup, so equal
-// bytes after a start and stop hold only when Maintain found the template's
-// checkpoint current. A start that reseeds the epoch, a database file left
-// without its WAL folded in, or anything else that makes the checkpoint
-// stale fails it here instead of silently slowing every daemon-starting test.
 func TestTemplatedStartKeepsCheckpoint(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

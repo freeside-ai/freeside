@@ -34,7 +34,6 @@ func TestCredentialScannerBlocksLeakedMaterial(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			// Nested, so the walk is exercised rather than a flat listing.
 			nested := filepath.Join(dir, "blobs", "sha256")
 			if err := os.MkdirAll(nested, 0o700); err != nil {
 				t.Fatalf("mkdir: %v", err)
@@ -47,16 +46,12 @@ func TestCredentialScannerBlocksLeakedMaterial(t *testing.T) {
 			if !errors.Is(err, ward.ErrOutputScanRefused) {
 				t.Fatalf("scanner did not classify credential material as a policy refusal: %v", err)
 			}
-			// The error locates the leak without reproducing the secret: an
-			// error a client or an attention item can carry must not become a
-			// second copy of the credential.
 			if strings.Contains(err.Error(), tc.body) {
 				t.Fatalf("scanner error echoes the matched material: %v", err)
 			}
 			if !strings.Contains(err.Error(), "leaked.txt") {
 				t.Fatalf("scanner error does not name the file: %v", err)
 			}
-			// Ward names the refusal only from these typed fields.
 			var refusal *ward.OutputScanRefusal
 			if !errors.As(err, &refusal) {
 				t.Fatalf("scanner refusal is not a typed OutputScanRefusal: %v", err)
@@ -96,11 +91,8 @@ func TestCredentialScannerAdmitsOrdinaryOutput(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
 		"manifest.json": `{"version":"freeside.export.manifest/v1","entries":[]}`,
-		// Prose that mentions credentials without carrying any: the scanner
-		// must not fire on vocabulary, or every honest run tripping it would
-		// train the operator to ignore it.
-		"README.md": "Set the API key in the keychain; never commit a private key.\n",
-		"code.go":   "const tokenHeader = \"Authorization\"\n",
+		"README.md":     "Set the API key in the keychain; never commit a private key.\n",
+		"code.go":       "const tokenHeader = \"Authorization\"\n",
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {

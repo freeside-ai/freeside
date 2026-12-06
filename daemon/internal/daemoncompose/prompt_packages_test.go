@@ -51,8 +51,6 @@ func TestReadPromptPackagesStoresExactValidatedBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A file replacement after validation must not change what composition
-	// persists, or the role check would attest different bytes.
 	for _, path := range []string{cfg.PromptPackageFile, cfg.SpecificationPromptPackageFile, cfg.RemediationPromptPackageFile} {
 		if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {
 			t.Fatal(err)

@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestQueueRejectsEmptyIdentity: an empty idempotency key would collapse
-// unrelated actions onto one row, and an empty kind is unroutable; both are
-// rejected before touching the table.
 func TestQueueRejectsEmptyIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -42,9 +39,6 @@ func TestQueueRejectsEmptyIdentity(t *testing.T) {
 	}
 }
 
-// TestQueueIdempotency is acceptance fixture 4: a duplicate insert under the
-// same idempotency key returns the original row and creates no second row,
-// for the outbox and the inbox alike.
 func TestQueueIdempotency(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -80,8 +74,6 @@ func TestQueueIdempotency(t *testing.T) {
 				t.Fatalf("first insert: %v", err)
 			}
 
-			// The retry carries a different payload; the original row must
-			// win, unchanged.
 			var second store.QueueEntry
 			err = s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 				var inserted bool
@@ -111,7 +103,6 @@ func TestQueueIdempotency(t *testing.T) {
 				t.Fatalf("status = %q, want pending", second.Status)
 			}
 
-			// A distinct key still inserts: the dedup is per key, not global.
 			err = s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 				third, inserted, err := tc.record(tx, "cmd-2", "AgentInvocationRequested", nil)
 				if err != nil {
@@ -132,8 +123,6 @@ func TestQueueIdempotency(t *testing.T) {
 	}
 }
 
-// TestListPendingOutbox: the recovery scan (§5.14 test 5) returns only
-// pending intents of the requested kind, in insertion order.
 func TestListPendingOutbox(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -184,16 +173,12 @@ func TestListPendingOutbox(t *testing.T) {
 		}
 	}
 
-	// Only the requested kind, in insertion order; the other kind's row is
-	// not swept into a foreign dispatcher's scan.
 	assertPending(t, "inv-1", "inv-2")
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkOutboxDispatching(ctx, "inv-1")
 	}); err != nil {
 		t.Fatalf("reserve dispatch: %v", err)
 	}
-	// A pre-start reservation remains recovery-visible. A process that dies
-	// between admission and driver handoff must retry it, not strand it.
 	assertPending(t, "inv-1", "inv-2")
 
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
@@ -205,9 +190,6 @@ func TestListPendingOutbox(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 
-	// Marking removes a row from the pending scan; marking again (or marking
-	// an unknown key) is an idempotent no-op, never an error: a re-dispatch
-	// after a crashed mark must converge, not fail.
 	err = s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		if err := tx.MarkOutboxDispatched(ctx, "inv-1"); err != nil {
 			return err
@@ -270,10 +252,6 @@ func TestListPendingOutbox(t *testing.T) {
 	}
 }
 
-// TestMarkOutboxDispatchedInvisibleToSync: dispatch bookkeeping rides
-// WriteInternal, so it must not bump the client-visible revision (§5.14: a
-// revision change invalidates client caches; re-dispatching on recovery must
-// not).
 func TestMarkOutboxDispatchedInvisibleToSync(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -359,10 +337,6 @@ func TestRecordDispatchedOutboxIsWriteOnceVisibleAndNeverPending(t *testing.T) {
 	}
 }
 
-// TestPromoteOutboxRefinesPendingRowInPlace: a placeholder settles into its
-// final kind and payload without the row ever being absent, so the identity a
-// caller occupied at insert survives the promotion — same id, same created_at,
-// still pending and therefore still visible to the recovery scan.
 func TestPromoteOutboxRefinesPendingRowInPlace(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -416,10 +390,6 @@ func TestPromoteOutboxRefinesPendingRowInPlace(t *testing.T) {
 	}
 }
 
-// TestPromoteOutboxRefusesRowThatMoved: the guard is the whole point. A row
-// whose kind, payload, or status is not exactly what the caller matched is a
-// row somebody else settled, so the promotion must affect nothing and report
-// that it did not promote rather than overwriting the other writer's decision.
 func TestPromoteOutboxRefusesRowThatMoved(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -473,10 +443,6 @@ func TestPromoteOutboxRefusesRowThatMoved(t *testing.T) {
 	}
 }
 
-// TestPromoteOutboxSecondAttemptReportsNotPromoted: a retried promotion is
-// ordinary (a caller re-entering after a crash), so the second attempt reports
-// promoted false and hands back the settled row instead of erroring — the
-// caller compares it against what it wanted and converges.
 func TestPromoteOutboxSecondAttemptReportsNotPromoted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -511,9 +477,6 @@ func TestPromoteOutboxSecondAttemptReportsNotPromoted(t *testing.T) {
 	}
 }
 
-// TestPromoteOutboxRejectsUnusableRequest: an absent key names no row to
-// refine, and an unchanged kind would let the guard match the row the caller
-// just wrote, so a payload rewrite could pass as a fresh promotion.
 func TestPromoteOutboxRejectsUnusableRequest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -553,9 +516,6 @@ func TestPromoteOutboxRejectsUnusableRequest(t *testing.T) {
 	}
 }
 
-// TestSettleInboxMarksTheProvenRow: settling moves a pending inbox row to
-// settled, a repeat with the same kind and payload is a no-op, and a later
-// RecordInbox under the key still returns the settled row without inserting.
 func TestSettleInboxMarksTheProvenRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -590,9 +550,6 @@ func TestSettleInboxMarksTheProvenRow(t *testing.T) {
 	}
 }
 
-// TestSettleInboxRefusesARowItDidNotProve: settling is bound to the exact
-// kind and payload the caller proved, so a row holding anything else, or no
-// row at all, is refused and left pending.
 func TestSettleInboxRefusesARowItDidNotProve(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

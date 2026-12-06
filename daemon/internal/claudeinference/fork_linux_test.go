@@ -13,8 +13,6 @@ import (
 
 func TestCompleteSurvivesParallelForks(t *testing.T) {
 	b, _ := json.Marshal(completion())
-	// Padding makes copying overlap more forks without making the shell parse
-	// it. testDriver writes the source through execfixture.Write.
 	d := testDriver(t, "cat >/dev/null\nprintf '%s' '"+string(b)+"'\nexit 0\n#"+strings.Repeat("x", 256<<10)+"\n")
 	var stop atomic.Bool
 	var forks, ready sync.WaitGroup

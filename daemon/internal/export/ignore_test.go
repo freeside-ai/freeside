@@ -6,14 +6,11 @@ import (
 	"testing"
 )
 
-// TestIgnoreHint checks the hint against git's verdicts for the rule forms
-// build tools write. Each want was checked against `git check-ignore
-// --no-index` on the same tree when the case was written.
 func TestIgnoreHint(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name  string
-		rules map[string]string // rules file path -> content
+		rules map[string]string
 		path  string
 		want  bool
 	}{
@@ -57,8 +54,6 @@ func TestIgnoreHint(t *testing.T) {
 	}
 }
 
-// TestIgnoreHintRuleCap: rules past maxIgnoreRules are dropped, which only
-// weakens the hint; it never errors or grows without bound.
 func TestIgnoreHintRuleCap(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
@@ -76,8 +71,6 @@ func TestIgnoreHintRuleCap(t *testing.T) {
 	}
 }
 
-// TestIgnoreHintDropsLongRules: a rule past maxRuleSegments is dropped, so
-// one hostile line cannot multiply the cost of every file's match.
 func TestIgnoreHintDropsLongRules(t *testing.T) {
 	t.Parallel()
 	h := newIgnoreHint()
@@ -87,7 +80,6 @@ func TestIgnoreHintDropsLongRules(t *testing.T) {
 	}
 }
 
-// TestMatchSegmentsManyDoubleStars: repeated "**" stays polynomial.
 func TestMatchSegmentsManyDoubleStars(t *testing.T) {
 	t.Parallel()
 	pattern := strings.Split(strings.Repeat("**/", 64)+"z", "/")

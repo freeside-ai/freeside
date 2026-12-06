@@ -25,9 +25,6 @@ func (refusingSeeder) FetchBaseWorktree(context.Context, string, string, string,
 	return errors.New("no seed in a composition test")
 }
 
-// cordonFixture is a configuration whose every path is a resolved
-// directory under the test's own, so no composition test names the
-// account's home.
 func cordonFixture(t *testing.T) (CordonBackendConfig, CordonAccount, string) {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -65,9 +62,6 @@ func TestCordonUnconfiguredComposesNothing(t *testing.T) {
 	}
 }
 
-// TestCordonConfigProtectsTheStateDirectory shows the launches' directory
-// sits in the daemon's state directory, which is always protected, and
-// that the operator's paths are resolved.
 func TestCordonConfigProtectsTheStateDirectory(t *testing.T) {
 	t.Parallel()
 	cfg, account, state := cordonFixture(t)
@@ -101,10 +95,6 @@ func TestCordonConfigProtectsTheStateDirectory(t *testing.T) {
 	}
 }
 
-// TestCordonConfigProtectsTheDaemonsDirectories shows every directory the
-// daemon is configured with is denied to a launch without the operator
-// naming it, a missing one is refused by its own flag, and a database
-// outside every protected root is refused.
 func TestCordonConfigProtectsTheDaemonsDirectories(t *testing.T) {
 	t.Parallel()
 	cfg, account, state := cordonFixture(t)
@@ -188,20 +178,11 @@ func TestComposeCordonBackendOnlyStopsOnAnUnwrittenRecord(t *testing.T) {
 		t.Fatalf("the pass ran %d times, want once at start and once per scheduled pass", calls)
 	}
 
-	// At start, an unwritten record fails the composition.
 	if _, err := ComposeCordonBackend(t.Context(), newCordonProofs(st, nil), config, refusingSeeder{}, prove); !errors.Is(err, cordon.ErrConformanceRecord) {
 		t.Fatalf("an unwritten record at start = %v, want ErrConformanceRecord", err)
 	}
 }
 
-// A cordon section stored for the installed daemon reaches the cordon it
-// composes (#3850): the stored settings load into the driver configuration,
-// with the flags' default durations, and the cordon's own configuration
-// accepts them under the unattended mode. A cordon whose pass failed then
-// declares nothing, so it doesn't clear the class's unattended floor, which
-// is the refusal admission holds under backend_not_conformant
-// (engine.TestCordonedWriterHoldsWithoutAProvenCordon). A passing pass
-// needs a real sandboxed launch, which cordon's own suite tests run.
 func TestStoredCordonSectionComposesTheCordon(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -262,10 +243,6 @@ func TestStoredCordonSectionComposesTheCordon(t *testing.T) {
 	}
 }
 
-// The start authority reads each admission's running digest from its own
-// class: a cordoned admission from the cordon, or none when no cordon is
-// composed, and never from the ward; a class with no running writer
-// backend yields none, which refuses (#3472).
 func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 	t.Parallel()
 	cfg, account, state := cordonFixture(t)
@@ -284,7 +261,6 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 	if got := withCordon(domain.DaemonHostID, domain.BackendCordonedHostProcess, image); got != backend.ConfigurationDigest() || got == "" {
 		t.Fatalf("cordoned digest = %q, want the cordon's %q", got, backend.ConfigurationDigest())
 	}
-	// A named host that names no configuration yields nothing.
 	if got := withCordon("mac-studio", domain.BackendCordonedHostProcess, image); got != "" {
 		t.Fatalf("cordoned digest on a host with no cordon = %q, want none", got)
 	}
@@ -295,9 +271,6 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 			t.Fatalf("%s digest = %q, want none from a composition with no ward", class, got)
 		}
 	}
-	// A class under the cordon on a named host is that host's own, whether or
-	// not the daemon's host has a cordon, and the daemon's cordon is never
-	// asked of a host. No other class runs on a named host.
 	configuration := func(host domain.ExecutionHostID, class domain.RunnerBackendClass) domain.Digest {
 		if class == domain.BackendCordonedHostProcess && host == domain.DaemonHostID {
 			t.Errorf("the daemon's cordon's configuration was read from host %s", host)

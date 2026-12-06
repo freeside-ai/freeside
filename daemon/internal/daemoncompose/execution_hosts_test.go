@@ -29,11 +29,8 @@ import (
 
 const namedTestHost = domain.ExecutionHostID("h0123456789abcdef")
 
-// testHostKey is a well-formed ed25519 host key.
 const testHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEEVEtRYIIStrP3D7aYA1z1p6xPGw+NBygKE7eBDO+Ow"
 
-// namedHostStore is a store holding one named host, newly named and so
-// unreachable.
 func namedHostStore(t *testing.T) *store.Store {
 	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -53,7 +50,6 @@ func namedHostStore(t *testing.T) *store.Store {
 	return st
 }
 
-// countingStore counts the Writes an observer opens.
 type countingStore struct {
 	*store.Store
 	writes atomic.Int32
@@ -87,8 +83,6 @@ func conditionsOf(t *testing.T, st *store.Store, id domain.ExecutionHostID) []do
 	return conditions
 }
 
-// testConfigurations is a launcher's classes, with the cordoned class's
-// digest taken from seed.
 func testConfigurations(seed string) []cordonhost.ClassConfiguration {
 	return []cordonhost.ClassConfiguration{
 		{Class: domain.BackendCordonedHostProcess, Digest: domain.Digest(contentaddr.Sum([]byte(seed)))},
@@ -99,15 +93,12 @@ func testConfigurations(seed string) []cordonhost.ClassConfiguration {
 	}
 }
 
-// testPressureHello is testHello(true) with the host at level, or with no
-// level when it is nil.
 func testPressureHello(level *cordon.MemoryPressure) cordonhost.Hello {
 	hello := testHello(true)
 	hello.MemoryPressure = level
 	return hello
 }
 
-// testHello is a hello from a host under normal memory pressure.
 func testHello(desktop bool) cordonhost.Hello {
 	normal := cordon.MemoryPressureNormal
 	return cordonhost.Hello{
@@ -119,11 +110,6 @@ func testHello(desktop bool) cordonhost.Hello {
 	}
 }
 
-// TestHostObserverFollowsDesktopControl: the host carries no_desktop_control
-// exactly when a hello lacks either approval or the console, keeps it while
-// the host can't be reached, and has its desktop classes forgotten once, at
-// the first joins after it clears. A desktop class is joined only on a
-// hello that has desktop control.
 func TestHostObserverFollowsDesktopControl(t *testing.T) {
 	t.Parallel()
 	st := namedHostStore(t)
@@ -196,9 +182,6 @@ func TestHostObserverFollowsDesktopControl(t *testing.T) {
 	}
 }
 
-// TestHostObserverRecordsTheHello walks the observer through each hello
-// outcome and shows the conditions it leaves and the Writes it opens: one
-// per change, none when nothing changed.
 func TestHostObserverRecordsTheHello(t *testing.T) {
 	t.Parallel()
 	st := &countingStore{Store: namedHostStore(t)}
@@ -304,9 +287,6 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 			t.Fatalf("the host's %s configuration = %q, want its hello's", class, got)
 		}
 	}
-	// What a host doesn't name places and starts nothing: the daemon's own
-	// host, a class the launcher doesn't serve, and a composition with no
-	// named host at all.
 	for name, got := range map[string]domain.Digest{
 		"the daemon's host":               named.hostConfiguration(domain.DaemonHostID, simulator),
 		"the daemon's host's cordon":      named.hostConfiguration(domain.DaemonHostID, cordoned),
@@ -319,7 +299,6 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 			t.Fatalf("%s yields a configuration %q, want none", name, got)
 		}
 	}
-	// Only a host with a composed gate is offered a cordoned writer.
 	named.gates = map[domain.ExecutionHostID]*cordonGate{"host-b": nil, "host-a": nil}
 	if got := named.ids(); !slices.Equal(got, []domain.ExecutionHostID{"host-a", "host-b"}) {
 		t.Fatalf("composed hosts = %v, want both gates in id order", got)
@@ -328,8 +307,6 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 		t.Fatalf("composed hosts of none = %v", got)
 	}
 
-	// A hello cut short by shutdown records nothing, whether ctx ended or
-	// shutdown detached the client first.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	hello, err = cordonhost.Hello{}, context.Canceled
@@ -343,9 +320,6 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 	}
 }
 
-// A host's other build is what its newest refused hello named, until the
-// builds match. Each change to it is told, so the notice that names it
-// follows, and a hello that repeats it tells nothing.
 func TestHostObserverKeepsTheOtherBuild(t *testing.T) {
 	t.Parallel()
 	st := &countingStore{Store: namedHostStore(t)}
@@ -404,8 +378,6 @@ func TestHostObserverKeepsTheOtherBuild(t *testing.T) {
 	}
 }
 
-// A launch a host holds when it turns to another build stays held there, and
-// is still the host's when the builds match again.
 func TestOtherBuildHoldsItsLaunches(t *testing.T) {
 	t.Parallel()
 	st := troubleStore(t)
@@ -439,7 +411,6 @@ func TestOtherBuildHoldsItsLaunches(t *testing.T) {
 	}
 }
 
-// failingHostStore fails each Write while err is set.
 type failingHostStore struct {
 	hostConditionStore
 	err error
@@ -452,11 +423,6 @@ func (f *failingHostStore) Write(ctx context.Context, fn func(*store.WriteTx) er
 	return f.hostConditionStore.Write(ctx, fn)
 }
 
-// TestHostObserverJoinsAndStopsForARemovedHost runs the observer's
-// loop: after each good hello it joins the suite of each class the hello
-// names, under the launcher process that answered, and each join reads the
-// newest hello's digest. It reads again on each forward change, and stops
-// once the host is removed.
 func TestHostObserverJoinsAndStopsForARemovedHost(t *testing.T) {
 	t.Parallel()
 	st := namedHostStore(t)
@@ -497,14 +463,14 @@ func TestHostObserverJoinsAndStopsForARemovedHost(t *testing.T) {
 		o.run(t.Context())
 		close(done)
 	}()
-	<-hellos // unreachable: no join
+	<-hellos
 	o.forwardChanged(true)
-	<-hellos // reached: joins
+	<-hellos
 	if first, second := <-joins, <-joins; first.on != "first" || second.on != "first" {
 		t.Fatalf("the first joins are on launchers %q and %q", first.on, second.on)
 	}
 	o.forwardChanged(true)
-	<-hellos // reached again, as another launcher: joins again
+	<-hellos
 	joined := []join{<-joins, <-joins}
 	for i, want := range second.Configurations {
 		if joined[i].on != "second" || joined[i].class != want.Class || joined[i].digest() != want.Digest {
@@ -529,9 +495,6 @@ func TestHostObserverJoinsAndStopsForARemovedHost(t *testing.T) {
 	}
 }
 
-// TestComposeNamedHostPinsTheRecordedKey composes one host's parts and
-// shows the known_hosts file holds only the recorded key under the host's
-// id, and the forward's socket sits in the daemon's socket directory.
 func TestComposeNamedHostPinsTheRecordedKey(t *testing.T) {
 	t.Parallel()
 	st := namedHostStore(t)
@@ -575,13 +538,9 @@ func TestComposeNamedHostPinsTheRecordedKey(t *testing.T) {
 	}
 }
 
-// TestComposeNamedHostsWithoutALauncherSocketComposesNone shows a daemon
-// with no launcher socket configured composes no named host and fails
-// nothing, and sets unreachable on a host an earlier start reached.
 func TestComposeNamedHostsWithoutALauncherSocketComposesNone(t *testing.T) {
 	t.Parallel()
 	st := namedHostStore(t)
-	// An earlier start reached the host, so its record says reachable.
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		_, err := tx.ClearExecutionHostCondition(t.Context(), namedTestHost, domain.ExecutionHostUnreachable)
 		return err
@@ -599,10 +558,6 @@ func TestComposeNamedHostsWithoutALauncherSocketComposesNone(t *testing.T) {
 	}
 }
 
-// TestComposeNamedHostsClosesEachHostUntilItsFirstReading: a composed host
-// whose record an earlier start left open is under memory_pressure before any
-// hello, and a failed hello leaves it so. The host's address refuses every
-// connection.
 func TestComposeNamedHostsClosesEachHostUntilItsFirstReading(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat(cordonhost.SSHKeygen); err != nil {
@@ -642,8 +597,6 @@ func TestComposeNamedHostsClosesEachHostUntilItsFirstReading(t *testing.T) {
 	}
 }
 
-// fakeLauncherSocket serves a socket whose launcher says hello as build
-// and records every byte a client sends it.
 func fakeLauncherSocket(t *testing.T, build string) (string, func() []byte) {
 	t.Helper()
 	socket := filepath.Join(shortTempDir(t), "l.sock")
@@ -688,12 +641,6 @@ func fakeLauncherSocket(t *testing.T, build string) (string, func() []byte) {
 	}
 }
 
-// TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost runs a
-// named host's gate over a real launcher client. A launcher on another
-// build is refused at its hello: the client sent its own hello and nothing
-// else, no launch and no token. A forward that is down sends nothing, and
-// its error is not a detach, so the driver asks whether the run started
-// before it decides anything.
 func TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost(t *testing.T) {
 	t.Parallel()
 	socket, received := fakeLauncherSocket(t, "other-build")
@@ -724,8 +671,6 @@ func TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost(t *testing.T) {
 		t.Fatalf("token reads = %v", *reads)
 	}
 
-	// Recovery learns nothing there, so it decides nothing: no answer that
-	// ends the run, and none that the run never started.
 	socket, received = fakeLauncherSocket(t, "other-build")
 	gate.backend = newClient(socket)
 	_, recoverErr := gate.Recover(t.Context(), stage.CordonExportRequest{RunID: "run-1"})
@@ -749,10 +694,6 @@ func TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost(t *testing.T) {
 	}
 }
 
-// shortTempDir is a temporary directory short enough to hold a Unix
-// socket, whose path is limited to 104 bytes. It is under /tmp because
-// check.sh puts the tests' TMPDIR under HOME, and the forward's socket path
-// under that can exceed the limit.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "eh")

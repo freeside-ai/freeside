@@ -21,8 +21,6 @@ func TestSeedFixtureRefusedBeforeStoreOpens(t *testing.T) {
 	}{
 		{"prod", config{SeedFixture: "representative", Environment: environmentProd}, "-seed-fixture requires -environment ephemeral"},
 		{"dev", config{SeedFixture: "representative", Environment: environmentDev}, "-seed-fixture requires -environment ephemeral"},
-		// run rejects the zero tier before parsing the fixture (#1562), so
-		// this refusal comes from the tier check, still before the store opens.
 		{"unset tier", config{SeedFixture: "representative"}, `environment "" is not prod, dev, or ephemeral`},
 		{"fake driver", config{SeedFixture: "representative", Environment: environmentEphemeral, FakeDriverEnabled: true}, "-seed-fixture requires -driver disabled"},
 		{"claude driver", config{SeedFixture: "representative", Environment: environmentEphemeral, Claude: &daemoncompose.ClaudeDriverConfig{}}, "-seed-fixture requires -driver disabled"},
@@ -57,13 +55,10 @@ func TestSeedFixtureServesRepresentativeState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A second seed into the now non-empty store is refused, not merged.
 	if _, err := run(t.Context(), nil, cfg); err == nil || !strings.Contains(err.Error(), "already holds runs") {
 		t.Fatalf("reseed = %v, want refusal", err)
 	}
 
-	// Restarting the seeded store without the flag still reads its admitted
-	// runs: the ephemeral driverless floor does not depend on -seed-fixture.
 	cfg.SeedFixture = ""
 	h = startDaemon(t, cfg)
 	assertFixtureServed(t, h)
@@ -74,9 +69,6 @@ func TestSeedFixtureServesRepresentativeState(t *testing.T) {
 
 func startDaemon(t *testing.T, cfg config) *daemon {
 	t.Helper()
-	// A -seed-fixture start writes artifacts the template's checkpoint never
-	// covers. Only Doctor and admission read that checkpoint, and no caller
-	// runs Doctor or admits work, so what they assert is unchanged.
 	seedTemplateStore(t, cfg.DBPath)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -87,8 +79,6 @@ func startDaemon(t *testing.T, cfg config) *daemon {
 	return h
 }
 
-// assertFixtureServed checks the representative counts through the served
-// projections, plus the daemon's own execution-configuration notice.
 func assertFixtureServed(t *testing.T, h *daemon) {
 	t.Helper()
 	ctx := t.Context()
@@ -110,7 +100,6 @@ func assertFixtureServed(t *testing.T, h *daemon) {
 			notices++
 		}
 	}
-	// 14 fixture items plus the daemon's execution-configuration notice.
 	if len(items) != 15 || notices != 1 {
 		t.Errorf("attention items = %d with %d execution notices, want 15 with 1", len(items), notices)
 	}

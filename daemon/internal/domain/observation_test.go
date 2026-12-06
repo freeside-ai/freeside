@@ -61,10 +61,6 @@ func TestRunOutcomeRegistrationAndConclusion(t *testing.T) {
 	}
 }
 
-// TestConcludeRunWorkUnitCompletedOutranksPublication pins the completed
-// outcome: the merge is the run's last word, so work_unit_completed outranks
-// both the ready and the blocked publication authorities, and the completed
-// conclusion carries no reason or terminal.
 func TestConcludeRunWorkUnitCompletedOutranksPublication(t *testing.T) {
 	inv := InvocationID("publish-production-run-1")
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -91,8 +87,6 @@ func TestConcludeRunWorkUnitCompletedOutranksPublication(t *testing.T) {
 	if err := got.Validate(); err != nil {
 		t.Fatalf("ConcludeRun(completed).Validate() = %v", err)
 	}
-	// Timeline order does not matter: the completion fact outranks a later
-	// block or ready append too.
 	reordered := []RunMilestone{milestones[2], milestones[0], milestones[1]}
 	if got := ConcludeRun(RunObservation{RunID: "run-1", Milestones: reordered}); got != want {
 		t.Fatalf("ConcludeRun(completed first) = %+v, want %+v", got, want)
@@ -103,9 +97,6 @@ func TestConcludeRunWorkUnitCompletedOutranksPublication(t *testing.T) {
 	}
 }
 
-// TestPublicationReadyStands pins the recorders' precondition for the
-// completion milestone: a ready that follows the last block stands, a ready
-// before a later block does not, and no ready at all never stands.
 func TestPublicationReadyStands(t *testing.T) {
 	inv := InvocationID("publish-production-run-1")
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -130,8 +121,6 @@ func TestPublicationReadyStands(t *testing.T) {
 	}
 }
 
-// TestRunConclusionValidateCompletedShape pins that completed, like
-// published, is final and carries neither a reason nor a terminal.
 func TestRunConclusionValidateCompletedShape(t *testing.T) {
 	if err := (RunConclusion{Outcome: RunOutcomeCompleted, Final: true}).Validate(); err != nil {
 		t.Fatalf("completed final: Validate() = %v", err)
@@ -152,8 +141,6 @@ func TestRunConclusionValidateCompletedShape(t *testing.T) {
 	}
 }
 
-// TestRunConclusionValidateSettledShape pins that each settled outcome, like
-// completed, is final and carries neither a reason nor a terminal.
 func TestRunConclusionValidateSettledShape(t *testing.T) {
 	reason := HoldBaseAdvanced
 	terminal := ObservedStatusCanceled
@@ -176,9 +163,6 @@ func TestRunConclusionValidateSettledShape(t *testing.T) {
 	}
 }
 
-// TestSettleRunConclusion pins the settlement step (#3043): each ending fact
-// alone, their precedence, an already-final conclusion kept with its detail,
-// and an abandoned run whose execution is still in flight left as it is.
 func TestSettleRunConclusion(t *testing.T) {
 	pending := RunConclusion{Outcome: RunOutcomePending}
 	unobserved := RunConclusion{Outcome: RunOutcomeUnobserved}
@@ -232,8 +216,6 @@ func TestSettleRunConclusion(t *testing.T) {
 		},
 		{"abandoned while running", pending, inFlight(ObservedStatusRunning), RunEnding{Abandoned: true}, pending},
 		{"abandoned while pending", pending, inFlight(ObservedStatusPending), RunEnding{Abandoned: true}, pending},
-		// No stage attempt owns a review invocation, and nothing records its
-		// row once the episode closes, so its last running row holds nothing.
 		{
 			"abandoned while a review row runs", pending, reviewing,
 			RunEnding{Abandoned: true},
@@ -275,10 +257,6 @@ func TestSettleRunConclusion(t *testing.T) {
 	}
 }
 
-// TestConcludeRunNeverSettles pins that the milestone conclusion, which the
-// engine and the Tier A gates read, never returns a settled outcome: every
-// milestone kind alone, and a terminal of every observed status, still
-// concludes with a milestone outcome (#3043).
 func TestConcludeRunNeverSettles(t *testing.T) {
 	settled := map[RunOutcome]bool{
 		RunOutcomeHandedOff: true, RunOutcomeStopped: true, RunOutcomeAbandoned: true,
@@ -307,8 +285,6 @@ func TestConcludeRunNeverSettles(t *testing.T) {
 	}
 }
 
-// TestLifecycleOf pins the active-or-finished split over every outcome, with
-// and without a superseding attempt (#1134).
 func TestLifecycleOf(t *testing.T) {
 	for _, lifecycle := range AllRunLifecycles {
 		if !lifecycle.valid() {
@@ -362,19 +338,12 @@ func TestConcludeRunClearsPriorTerminalWhenAnotherAttemptMakesProgress(t *testin
 		t.Fatalf("ConcludeRun() = %+v, want pending retry", got)
 	}
 
-	// A replay of the failed attempt is not a retry and must leave its
-	// terminal conclusion intact.
 	observation.Milestones[1].InvocationID = &first
 	if got := ConcludeRun(observation); got.Outcome != RunOutcomeFailed || !got.Final {
 		t.Fatalf("ConcludeRun() after same-attempt replay = %+v, want failed final", got)
 	}
 }
 
-// TestConcludeRunEmptyHistoryIsUnobserved pins the pre-migration-0024 legacy
-// run: a run with no observation history classifies as unobserved (non-final,
-// pending-shaped detail), and either a first observed milestone or a
-// nonterminal invocation observation flips it to pending. Only a run with
-// neither a milestone nor a nonterminal invocation observation is unobserved.
 func TestConcludeRunEmptyHistoryIsUnobserved(t *testing.T) {
 	got := ConcludeRun(RunObservation{RunID: "run-1"})
 	if got.Outcome != RunOutcomeUnobserved || got.Final ||
@@ -385,9 +354,6 @@ func TestConcludeRunEmptyHistoryIsUnobserved(t *testing.T) {
 		t.Fatalf("ConcludeRun(empty).Validate() = %v", err)
 	}
 
-	// The boundary: a single observed milestone is enough to leave
-	// unobserved for pending, preserving the 0024 no-backfill rule (an
-	// in-flight run that gains its first milestone across the upgrade).
 	boundary := ConcludeRun(RunObservation{
 		RunID:      "run-1",
 		Milestones: []RunMilestone{validMilestone(MilestoneRunSubmitted)},
@@ -396,11 +362,6 @@ func TestConcludeRunEmptyHistoryIsUnobserved(t *testing.T) {
 		t.Fatalf("ConcludeRun(one milestone) = %+v, want pending", boundary)
 	}
 
-	// A pre-0024 run still executing across the upgrade gains liveness
-	// observations, not milestones: observeInvocation records invocation
-	// observations, never milestones. A nonterminal (running) invocation
-	// observation is in-flight evidence, so the run is pending, not
-	// unobserved, even though its milestone history stays empty.
 	live := ConcludeRun(RunObservation{
 		RunID: "run-1",
 		Invocations: []InvocationObservation{{
@@ -413,10 +374,6 @@ func TestConcludeRunEmptyHistoryIsUnobserved(t *testing.T) {
 		t.Fatalf("ConcludeRun(live invocation, no milestone) = %+v, want pending", live)
 	}
 
-	// A terminal-only invocation observation with no milestone is not
-	// in-flight evidence, so the run stays unobserved rather than reading as
-	// still running: the workflow records the terminal outcome as a
-	// milestone, which is what refines it.
 	terminalObs := ConcludeRun(RunObservation{
 		RunID: "run-1",
 		Invocations: []InvocationObservation{{
@@ -430,9 +387,6 @@ func TestConcludeRunEmptyHistoryIsUnobserved(t *testing.T) {
 	}
 }
 
-// TestRunMilestoneValidatePerKind: every registered kind has a valid fixture
-// (the golden discipline), and each kind-scoped detail field is required
-// exactly where declared.
 func TestRunMilestoneValidatePerKind(t *testing.T) {
 	for _, kind := range AllRunMilestoneKinds {
 		m := validMilestone(kind)
@@ -702,14 +656,11 @@ func TestRunHoldObservationValidate(t *testing.T) {
 			t.Errorf("%s: Validate() = %v, want %v", tc.name, err, tc.want)
 		}
 	}
-	// A hold that concerns the whole run carries no invocation binding.
 	unscoped := valid
 	unscoped.InvocationID = nil
 	if err := unscoped.Validate(); err != nil {
 		t.Errorf("unscoped hold rejected: %v", err)
 	}
-	// An admission refusal may carry no detail (rows written before the
-	// detail existed, a hold raised outside admission) or a check alone.
 	refused := valid
 	refused.Reason = HoldAdmissionPolicyRefused
 	if err := refused.Validate(); err != nil {
@@ -766,8 +717,6 @@ func TestRunHoldSpanValidate(t *testing.T) {
 			t.Errorf("%s: Validate() = %v, want %v", tc.name, err, tc.want)
 		}
 	}
-	// The current hold reads as an open span, and a hold may name no
-	// invocation; a hold cleared at its last observation is a valid span.
 	open := valid
 	open.ClearedAt = nil
 	open.InvocationID = nil
@@ -893,7 +842,6 @@ func TestDefinitivePublicationBlockReason(t *testing.T) {
 		PublicationBlockHandoffVerification:     HoldBaseAdvanced,
 		PublicationBlockVerificationMemoryLimit: HoldVerificationMemoryLimit,
 
-		// Legacy texts a stored block may still carry.
 		PublicationBlockBaseAdvancedConflict:     HoldBaseAdvanced,
 		PublicationBlockBaseAdvancedVerification: HoldBaseAdvanced,
 		PublicationBlockBaseAdvancedRoundLimit:   HoldBaseAdvanced,
@@ -976,8 +924,6 @@ func TestDeriveInvocationLiveness(t *testing.T) {
 		{"fresh gone", obs(ObservedStatusGone, false, ts), LivenessIdle},
 		{"stale running", obs(ObservedStatusRunning, true, asOf.Add(-window-time.Second)), LivenessGap},
 		{"stale pending", obs(ObservedStatusPending, false, asOf.Add(-window-time.Second)), LivenessGap},
-		// An observation dated after asOf means the clocks disagree (a
-		// step-back, a restore); "currently observed" cannot stand on it.
 		{"future live running", obs(ObservedStatusRunning, true, asOf.Add(time.Minute)), LivenessGap},
 		{"future pending", obs(ObservedStatusPending, false, asOf.Add(time.Hour)), LivenessGap},
 		{"completed", obs(ObservedStatusCompleted, false, ts), LivenessTerminal},
@@ -1016,7 +962,6 @@ func TestRunObservationDerivations(t *testing.T) {
 	}
 
 	concluded := RunObservation{RunID: "run-1", Milestones: []RunMilestone{submitted, started, terminal}}
-	// Elapsed freezes at conclusion: a later asOf must not keep growing it.
 	if elapsed, ok := concluded.Elapsed(ts.Add(time.Hour)); !ok || elapsed != 10*time.Minute {
 		t.Errorf("concluded Elapsed = %v, %v; want 10m, true", elapsed, ok)
 	}
@@ -1024,9 +969,6 @@ func TestRunObservationDerivations(t *testing.T) {
 		t.Errorf("ConcludedAt = %v, %v; want %v, true", at, ok, terminal.RecordedAt)
 	}
 
-	// Backwards endpoints (a clock stepped back between the instants) are
-	// not an elapsed clock: both the not-yet-concluded and the concluded
-	// shape refuse rather than reporting a negative span.
 	if _, ok := open.Elapsed(ts.Add(-time.Minute)); ok {
 		t.Error("Elapsed reported ok with asOf before submission")
 	}
@@ -1051,8 +993,6 @@ func TestRunObservationDerivations(t *testing.T) {
 		t.Error("empty LastObservedAt reported ok")
 	}
 
-	// An invocation observation newer than every milestone is the last
-	// observation; the hold's span participates too.
 	withObs := open
 	withObs.Invocations = []InvocationObservation{{
 		InvocationID: "inv-1", RunID: "run-1",
@@ -1063,12 +1003,6 @@ func TestRunObservationDerivations(t *testing.T) {
 	}
 }
 
-// TestObservationModelHasNoCompletionFraction pins the issue-#394 acceptance
-// that no percentage-complete field exists in the model: the serialized
-// contract shapes carry no key that reads as a completion fraction. Guarding
-// the wire shape (not field names in Go) catches a rename that keeps the
-// JSON key as well as a new field. A key matches by its words, not its
-// letters: "eta" names a completion estimate, "detail" and "metadata" do not.
 func TestObservationModelHasNoCompletionFraction(t *testing.T) {
 	inv := InvocationID("inv-1")
 	reason := HoldTrustBlocked
@@ -1095,7 +1029,6 @@ func TestObservationModelHasNoCompletionFraction(t *testing.T) {
 			t.Errorf("%T serializes a completion-fraction key (%q): %s", v, key, encoded)
 		}
 	}
-	// The guard still bites on the keys it exists to keep out.
 	for _, banned := range []string{
 		`{"percent_complete":1}`, `{"progress":1}`, `{"completion_fraction":1}`,
 		`{"eta":1}`, `{"hold":{"eta_seconds":1}}`, `[{"percentage":1}]`,
@@ -1106,8 +1039,6 @@ func TestObservationModelHasNoCompletionFraction(t *testing.T) {
 	}
 }
 
-// completionFractionKey reports the first object key, at any depth, with an
-// underscore-separated word that starts with a completion-fraction word.
 func completionFractionKey(t *testing.T, encoded []byte) (string, bool) {
 	t.Helper()
 	var decoded any

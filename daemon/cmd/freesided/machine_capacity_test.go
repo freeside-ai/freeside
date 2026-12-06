@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestResolveMemoryBudget: a declared budget wins, prod defaults to half of
-// physical memory, and a dev or ephemeral instance refuses to start without
-// one only when it launches containers.
 func TestResolveMemoryBudget(t *testing.T) {
 	t.Parallel()
 	physical := func() (uint64, error) { return 64 << 30, nil }
@@ -62,8 +59,6 @@ func TestResolveMemoryBudgetFailsWhenProdCannotReadPhysicalMemory(t *testing.T) 
 	}
 }
 
-// TestRunRefusesARecordedBudgetNoLaunchFits: the daemon's start reads the
-// recorded budget from its store, so a restart keeps it over the flag.
 func TestRunRefusesARecordedBudgetNoLaunchFits(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

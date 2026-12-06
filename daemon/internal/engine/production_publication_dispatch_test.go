@@ -24,8 +24,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// newDispatchLane is a lane with only what its dispatcher and an empty pass
-// read: a store with no pending task and a restart readiness counter.
 func newDispatchLane(t *testing.T) *productionPublicationWorkflow {
 	t.Helper()
 	return &productionPublicationWorkflow{
@@ -36,7 +34,6 @@ func newDispatchLane(t *testing.T) *productionPublicationWorkflow {
 	}
 }
 
-// dispatchParts partitions tasks named run/label by run, as a pass does.
 func dispatchParts(keys ...string) []keyedrun.Part[domain.RunID, pendingPublicationTask] {
 	tasks := make([]pendingPublicationTask, 0, len(keys))
 	for _, key := range keys {
@@ -53,20 +50,11 @@ func publicationCount(w *productionPublicationWorkflow) int {
 	return w.running.Counts()[domain.RestartBlockerPublication]
 }
 
-// TestALaneRunsItsTasksInOrderBesideOtherRuns: invariant 1 (#3214). While
-// the first task of run a is still working, run b's task starts and
-// finishes, and a's second task starts only after its first ends. Each run's
-// goroutine counts as running publication work until it ends. The bubble
-// makes the check exact: once every goroutine is blocked, a's first task is
-// parked, b's goroutine has ended, and a second task of a started beside the
-// first would already have run.
 func TestALaneRunsItsTasksInOrderBesideOtherRuns(t *testing.T) {
 	t.Parallel()
 	w := newDispatchLane(t)
 	synctest.Test(t, func(t *testing.T) {
 		firstBlocks := make(chan struct{})
-		// A failed check must still release a's first task, or the bubble
-		// ends with it blocked and aborts the test binary.
 		release := sync.OnceFunc(func() { close(firstBlocks) })
 		defer release()
 		var (
@@ -131,9 +119,6 @@ func sortedSteps(steps []string) []string {
 	return slices.Sorted(slices.Values(steps))
 }
 
-// TestALaneSkipsARunStillRunning: a pass that finds a run's goroutine from
-// an earlier pass still working starts nothing for that run, leaves its
-// tasks for the next pass, and counts nothing for it.
 func TestALaneSkipsARunStillRunning(t *testing.T) {
 	t.Parallel()
 	w := newDispatchLane(t)
@@ -158,9 +143,6 @@ func TestALaneSkipsARunStillRunning(t *testing.T) {
 	}
 }
 
-// TestALaneStopsAtCancelAndLeavesTheRestPending: invariant 9. Canceling the
-// lane's context ends a run's goroutine before its next task, so joining the
-// lane's runs returns and the later task is never advanced.
 func TestALaneStopsAtCancelAndLeavesTheRestPending(t *testing.T) {
 	t.Parallel()
 	w := newDispatchLane(t)
@@ -186,9 +168,6 @@ func TestALaneStopsAtCancelAndLeavesTheRestPending(t *testing.T) {
 	}
 }
 
-// TestALaneTaskErrorReachesTheNextPass: invariant 8. A task goroutine's
-// error is returned by the next pass, waiting or not, so a correctness error
-// still stops the lane's loop; it is returned once.
 func TestALaneTaskErrorReachesTheNextPass(t *testing.T) {
 	t.Parallel()
 	w := newDispatchLane(t)
@@ -209,10 +188,6 @@ func TestALaneTaskErrorReachesTheNextPass(t *testing.T) {
 	}
 }
 
-// TestStartupReviewRecoveryRunsOnceUnderThePassLock: invariant 3. Recovery
-// runs on the first pass, holding the pass lock every task goroutine's start
-// needs, retries on the next pass when it fails, and never runs again once
-// it succeeds.
 func TestStartupReviewRecoveryRunsOnceUnderThePassLock(t *testing.T) {
 	t.Parallel()
 	w := newDispatchLane(t)
@@ -243,9 +218,6 @@ func TestStartupReviewRecoveryRunsOnceUnderThePassLock(t *testing.T) {
 	}
 }
 
-// TestPacingStateIsSafeAcrossRuns: invariant 2. Tasks of different runs read
-// and write the retry, lag, and review-deadline maps at once; under -race an
-// unguarded map fails this test.
 func TestPacingStateIsSafeAcrossRuns(t *testing.T) {
 	t.Parallel()
 	w := &productionPublicationWorkflow{
@@ -275,10 +247,6 @@ func TestPacingStateIsSafeAcrossRuns(t *testing.T) {
 	wg.Wait()
 }
 
-// TestALaneSkipsARunBusyWhenThePassRead: a run busy when the pass read its
-// pending tasks is skipped even when its goroutine has ended by the time the
-// pass starts runs. That read may name a task the goroutine finished, and
-// advancing it again would repeat the task's work.
 func TestALaneSkipsARunBusyWhenThePassRead(t *testing.T) {
 	t.Parallel()
 	w := newDispatchLane(t)
@@ -296,9 +264,6 @@ func TestALaneSkipsARunBusyWhenThePassRead(t *testing.T) {
 	}
 }
 
-// TestLaneRunsTracksBusyRunsAndRefusesAfterWait: a run is busy from the
-// moment Go starts it until its goroutine ends, a second Go for a busy run
-// starts nothing, and once Wait begins no run starts.
 func TestLaneRunsTracksBusyRunsAndRefusesAfterWait(t *testing.T) {
 	t.Parallel()
 	var runs laneRuns
@@ -321,10 +286,6 @@ func TestLaneRunsTracksBusyRunsAndRefusesAfterWait(t *testing.T) {
 	}
 }
 
-// TestPublicationLoopStopsOnATaskErrorAfterJoiningItsRuns: invariants 8
-// and 9 through the daemon's loop. An error a task goroutine recorded stops
-// RunProductionPublications on its next pass, and the loop returns only
-// after every run goroutine still working has ended.
 func TestPublicationLoopStopsOnATaskErrorAfterJoiningItsRuns(t *testing.T) {
 	t.Parallel()
 	w := newDispatchLane(t)
@@ -342,8 +303,6 @@ func TestPublicationLoopStopsOnATaskErrorAfterJoiningItsRuns(t *testing.T) {
 
 	stopped := make(chan error, 1)
 	go func() { stopped <- e.RunProductionPublications(t.Context(), time.Hour) }()
-	// The loop's first pass returns the error; its shutdown then closes the
-	// lane and joins run b.
 	for !laneClosed(&w.runs) {
 		select {
 		case err := <-stopped:

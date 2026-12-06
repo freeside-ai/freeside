@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestReleaseVerificationMemoryNeedsADaemon: the release runs inside the
-// daemon, so with none running the command refuses rather than releasing from
-// the store it could open.
 func TestReleaseVerificationMemoryNeedsADaemon(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -26,9 +23,6 @@ func TestReleaseVerificationMemoryNeedsADaemon(t *testing.T) {
 	}
 }
 
-// TestReleaseVerificationMemoryReportsABusyLane: inside the daemon, a lane
-// the engine reports busy is reported as busy, and the flags reach the
-// engine as given.
 func TestReleaseVerificationMemoryReportsABusyLane(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -51,10 +45,6 @@ func TestReleaseVerificationMemoryReportsABusyLane(t *testing.T) {
 	}
 }
 
-// TestReleaseVerificationMemoryThroughARunningDaemon: the command reaches
-// the running daemon over the control socket instead of opening the store.
-// An ephemeral daemon composes no publication lane, so the daemon's own
-// refusal comes back rather than the no-daemon one.
 func TestReleaseVerificationMemoryThroughARunningDaemon(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

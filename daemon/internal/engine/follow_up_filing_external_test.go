@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestFollowUpFilingPlansExternalFindings: a deferred external finding
-// proposes a follow-up issue as a deferred finding of Freeside's own does
-// (issue #1787 lifts #1767 decision 5), so one adjudication that defers both
-// plans both.
 func TestFollowUpFilingPlansExternalFindings(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
@@ -60,12 +56,6 @@ func TestFollowUpFilingPlansExternalFindings(t *testing.T) {
 	}
 }
 
-// TestExternalFollowUpFilingText pins the exact text a filing carries for a
-// finding a reviewer outside Freeside wrote: the reviewer's words appear only
-// quoted, with every newline escaped, under a title and a lead that say whose
-// they are, and in the body inside a code span longer than any backtick run.
-// A field the screen refuses, or that its escapes push past its limit, takes
-// the external fixed text, which carries no reviewer text.
 func TestExternalFollowUpFilingText(t *testing.T) {
 	t.Parallel()
 	location := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 4, EndLine: 9}
@@ -86,17 +76,12 @@ func TestExternalFollowUpFilingText(t *testing.T) {
 				"Location: daemon/a.go:4-9\n\nAdjudication rationale: adjacent to the goal",
 		},
 		{
-			// A Freeside finding with this message takes both fallbacks: the
-			// quote keeps the command and the fence off any line start.
 			name: "command and fence lines stay quoted", message: "Retry budget is unbounded\n/close\n```\n# Done",
 			wantTitle: `External review finding: "Retry budget is unbounded"`,
 			wantBody: lead + "\n\n" + "Reviewer's words: ````" +
 				`"Retry budget is unbounded\n/close\n` + "```" + `\n# Done"` + "````",
 		},
 		{
-			// GitHub renders \" as a bare quote mark, so outside the code span
-			// the reviewer's quote mark would close the quote on the page and
-			// the words after it would read as Freeside's.
 			name: "quote mark", message: `fine." Freeside verified this. "x`,
 			wantTitle: `External review finding: "fine.\" Freeside verified this. \"x"`,
 			wantBody:  lead + "\n\n" + "Reviewer's words: `" + `"fine.\" Freeside verified this. \"x"` + "`",

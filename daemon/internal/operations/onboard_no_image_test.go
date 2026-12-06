@@ -18,17 +18,10 @@ import (
 
 const noImageProject = domain.ProjectID("project-no-image")
 
-// pinnedImageApproval is newReviewFixture's image approval digest. It proves
-// that no-image onboarding leaves the image-review digest format unchanged and
-// distinct from a no-image review. Moved for #3198 because the proposed trust
-// profile now carries the issues workflow keys.
 const pinnedImageApproval = domain.Digest("sha256:8c6441b412b14bfcd830bcf096d74c30f82f13bbded0ff4227f057c4a5e26898")
 
 var noImageSetAt = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 
-// newNoImageFixture is newReviewFixture's repository asking for no project
-// image. It has no builder and reads no baked inputs, so a run that needed
-// either would fail.
 func newNoImageFixture(t *testing.T) *carryFixture {
 	t.Helper()
 	f := newReviewFixture(t)
@@ -56,7 +49,6 @@ func appendBinding(
 	return err
 }
 
-// settings are the project's stored settings revisions, oldest first.
 func (f *carryFixture) settings(t *testing.T) []domain.ProjectSettingsRevision {
 	t.Helper()
 	var revisions []domain.ProjectSettingsRevision
@@ -92,8 +84,6 @@ func (f *carryFixture) requireNothingWritten(t *testing.T, after string) {
 	}
 }
 
-// requireBound fails unless the project's whole settings record is one
-// recipe_binding revision naming commit.
 func (f *carryFixture) requireBound(t *testing.T, commit string) {
 	t.Helper()
 	revisions := f.settings(t)
@@ -110,9 +100,6 @@ func (f *carryFixture) requireBound(t *testing.T, commit string) {
 	}
 }
 
-// TestOnboardNoImageBindsTheReviewedRecipe: nothing is written until the
-// owner's digest matches the review; then the project's settings hold the
-// binding and its profile is active, with no image built or recorded.
 func TestOnboardNoImageBindsTheReviewedRecipe(t *testing.T) {
 	f := newNoImageFixture(t)
 	review, err := f.onboard.Run(t.Context(), f.req)
@@ -163,14 +150,11 @@ func TestOnboardNoImageBindsTheReviewedRecipe(t *testing.T) {
 		t.Fatalf("result %s (%v) names an image request", body, err)
 	}
 
-	// A review never carries: the same request with no digest asks again,
-	// though its profile is already active.
 	f.req.ApprovalDigest = ""
 	again, err := f.onboard.Run(t.Context(), f.req)
 	if err != nil || again.Status != "review_required" || again.Carried {
 		t.Fatalf("second review = %+v, %v; want another approval asked for", again, err)
 	}
-	// A changed recipe shows its old and new digests.
 	f.req.NoImage.Recipe = []byte(`{"commands":[["changed"]],"capture":"none"}`)
 	changed, err := f.onboard.Run(t.Context(), f.req)
 	if err != nil || !slices.ContainsFunc(changed.Changes, func(change operations.OnboardChange) bool {
@@ -182,9 +166,6 @@ func TestOnboardNoImageBindsTheReviewedRecipe(t *testing.T) {
 	}
 }
 
-// TestOnboardApprovalDigestKinds: an image review's digest matches its pinned
-// value (updated for #3198 when the proposed profile gained the issues keys),
-// and no approval of one kind is an approval of the other.
 func TestOnboardApprovalDigestKinds(t *testing.T) {
 	image := newReviewFixture(t)
 	imageReview, err := image.onboard.Run(t.Context(), image.req)
@@ -207,7 +188,6 @@ func TestOnboardApprovalDigestKinds(t *testing.T) {
 		t.Fatal("an image approval applied to a no-image request")
 	}
 	f.requireNothingWritten(t, "an image approval")
-	// The digest binds the project whose settings the approval writes.
 	f.req.ApprovalDigest = review.ApprovalDigest
 	f.req.NoImage.ProjectID = "project-another"
 	if _, err := f.onboard.Run(t.Context(), f.req); err == nil {
@@ -215,9 +195,6 @@ func TestOnboardApprovalDigestKinds(t *testing.T) {
 	}
 }
 
-// TestOnboardNoImageAtAMovedTip: an approval at a moved tip binds the tip
-// when its recipe is the reviewed one, and otherwise refuses, naming the
-// recipe.
 func TestOnboardNoImageAtAMovedTip(t *testing.T) {
 	for name, tc := range map[string]struct {
 		recipe string
@@ -257,9 +234,6 @@ func TestOnboardNoImageAtAMovedTip(t *testing.T) {
 	}
 }
 
-// TestOnboardNoImageRefusesBeforeReview: settings the binding cannot join
-// refuse the request before it audits or promotes anything, even with the
-// digest of an earlier review in hand.
 func TestOnboardNoImageRefusesBeforeReview(t *testing.T) {
 	for name, tc := range map[string]struct {
 		arrange func(*testing.T, *carryFixture)
@@ -311,9 +285,6 @@ func TestOnboardNoImageRefusesBeforeReview(t *testing.T) {
 	}
 }
 
-// TestOnboardNoImageRerunAfterFailedActivation: an approval whose binding
-// was written but whose activation failed completes on a rerun and appends
-// no second revision.
 func TestOnboardNoImageRerunAfterFailedActivation(t *testing.T) {
 	f := newNoImageFixture(t)
 	review, err := f.onboard.Run(t.Context(), f.req)
@@ -334,8 +305,6 @@ func TestOnboardNoImageRerunAfterFailedActivation(t *testing.T) {
 	if got := f.activations(t); got != 0 {
 		t.Fatalf("the failed activation left %d activation(s)", got)
 	}
-	// With no active profile, a re-review still shows a recipe the binding
-	// doesn't name.
 	changedReq := f.req
 	changedReq.ApprovalDigest = ""
 	changedNoImage := *f.req.NoImage

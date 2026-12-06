@@ -9,11 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestProjectRecipeSetAfterOpenReadsEvidence pins that the store's recipe
-// set follows the stored projects' current recipes per transaction (#3209):
-// evidence under a recipe no project approved when the store opened is
-// refused, reads once a project's settings approve it with no reopen, and a
-// recipe-scoped read still admits it only when the scope names it.
 func TestProjectRecipeSetAfterOpenReadsEvidence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -49,8 +44,6 @@ func TestProjectRecipeSetAfterOpenReadsEvidence(t *testing.T) {
 	if err := fx.s.Read(ctx, read); err != nil {
 		t.Fatalf("GetArtifact after a project approves the recipe: %v", err)
 	}
-	// The store's set is a union for readability, not a grant: an item of
-	// another project carrying the evidence reads too.
 	item := evidenceItem(t, adoptingProjectID, artifact)
 	if err := fx.s.Write(ctx, func(tx *WriteTx) error { return tx.PutAttentionItem(ctx, item) }); err != nil {
 		t.Fatalf("item of another project: %v", err)

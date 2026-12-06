@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestClassifyFollowUpFilingCreate pins every row of the response list: the
-// rejection classes are an allowlist, and everything else a dispatched
-// request can observe is unproven.
 func TestClassifyFollowUpFilingCreate(t *testing.T) {
 	t.Parallel()
 	const (

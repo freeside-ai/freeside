@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// seedStartedRun seeds a task whose started run has one submitted
-// implementation invocation, so the run reads pending before anything ends it.
 func seedStartedRun(t *testing.T, ctx context.Context, f fixture) (domain.TaskID, domain.Run) {
 	t.Helper()
 	runID := domain.RunID("run-ending")
@@ -44,8 +42,6 @@ func seedStartedRun(t *testing.T, ctx context.Context, f fixture) (domain.TaskID
 	return taskID, run
 }
 
-// assertRunReads checks the run API's outcome and lifecycle for one run in
-// both the single-run read and the listing (#3043).
 func assertRunReads(t *testing.T, ctx context.Context, f fixture, runID domain.RunID,
 	outcome domain.RunOutcome, lifecycle domain.RunLifecycle,
 ) {
@@ -73,9 +69,6 @@ func assertRunReads(t *testing.T, ctx context.Context, f fixture, runID domain.R
 	t.Errorf("ListRuns is missing run %s", runID)
 }
 
-// TestRunAPISettlesConfirmedStop is the #3043 stop acceptance: a requested or
-// failed cancellation leaves the run pending; a confirmed one concludes it
-// stopped and finished.
 func TestRunAPISettlesConfirmedStop(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -109,10 +102,6 @@ func TestRunAPISettlesConfirmedStop(t *testing.T) {
 	assertRunReads(t, ctx, f, run.ID, domain.RunOutcomeStopped, domain.RunLifecycleFinished)
 }
 
-// TestRunAPISettlesAbandonedRunOnceItsExecutionEnds is the #3043 abandon
-// acceptance: abandonment doesn't stop a provider execution, so the run of a
-// closed episode stays pending while an invocation is still running and
-// concludes abandoned once none is.
 func TestRunAPISettlesAbandonedRunOnceItsExecutionEnds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

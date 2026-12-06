@@ -10,9 +10,6 @@ import (
 	"testing/synctest"
 )
 
-// TestReadLiveTranscriptReadsARunningWritersRange shows the daemon reads
-// any byte range of a running writer's transcript, bounded by maxBytes,
-// and an offset at or past its end reads nothing.
 func TestReadLiveTranscriptReadsARunningWritersRange(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -49,9 +46,6 @@ func TestReadLiveTranscriptReadsARunningWritersRange(t *testing.T) {
 	})
 }
 
-// TestReadLiveTranscriptBeforeTheWriterStarts shows a run with no
-// directory is ErrNoRun, and one whose request or transcript doesn't exist
-// yet reads as nothing.
 func TestReadLiveTranscriptBeforeTheWriterStarts(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -96,9 +90,6 @@ func TestReadLiveTranscriptReadsAnEndedWritersTranscriptTheSame(t *testing.T) {
 	})
 }
 
-// TestReadLiveTranscriptRefusesAnythingButAWritersTranscript shows the
-// read refuses a check's run, and a symlink, a directory, or a FIFO in
-// place of the transcript, without blocking on the FIFO.
 func TestReadLiveTranscriptRefusesAnythingButAWritersTranscript(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)

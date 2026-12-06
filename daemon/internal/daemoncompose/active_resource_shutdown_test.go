@@ -27,14 +27,6 @@ func TestActiveResourceRunWakesForNewReadyItem(t *testing.T) {
 	}
 
 	const (
-		// A wide idle interval keeps the wake-versus-idle discriminator robust
-		// under -race: the ReadyItemCreated wake fires an immediate pass, so the
-		// observation arrives in well under a second, while the idle timer would
-		// not fire for ten. The select below allows half that interval, clearing
-		// the wake comfortably while still failing if the wake were lost. -race
-		// slows a pass's CPU work, not the wall-clock timer, so the separation
-		// holds; a tight interval (a few hundred ms) would sit close enough to a
-		// pass's own work time for jitter to erase, reddening the race job.
 		defaultInterval  = 10 * time.Second
 		operatorInterval = 10 * time.Millisecond
 	)
@@ -55,8 +47,6 @@ func TestActiveResourceRunWakesForNewReadyItem(t *testing.T) {
 		}
 	}()
 
-	// Let the startup pass enter its idle wait before committing the item. The
-	// observation must arrive well before that idle timer would fire.
 	time.Sleep(20 * time.Millisecond)
 	capturedRunWithCriterion(t, st, "run-wake-ready", "item-wake-ready", domain.CompletionBoundPRMerged, nil)
 	select {

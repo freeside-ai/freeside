@@ -9,10 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 )
 
-// TestKillRecoverySeedRefusesHeldDatabase pins #1333's guard: seeding the
-// kill-recovery readiness rows while a daemon holds the database must fail at
-// once with daemonlock.ErrAlreadyRunning, before any store open, rather than
-// contend for SQLite's write lock and time out with SQLITE_BUSY.
 func TestKillRecoverySeedRefusesHeldDatabase(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "freeside.db")

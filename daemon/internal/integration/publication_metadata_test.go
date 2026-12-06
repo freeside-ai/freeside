@@ -27,15 +27,8 @@ import (
 
 const publicAccount = "# Preserve retries after restart\n\nKeep the whole approved change and preserve recorded results.\n\nScope excludes live deployment; live checks remain unrun.\n"
 
-// clientPublicationSource is the task source a client submission carries by
-// default: an issue in a repository other than the daemon's, so it earns no
-// closure proposal.
 const clientPublicationSource = "https://github.com/example/project/issues/82"
 
-// Exercise the real client command, specification return and human approval,
-// then hand the exact reserved implementation run to the publication fixture.
-// The project's authority row comes only from the specification stage's
-// recorded admission, never from the fixture (#1535).
 func submitClientForPublication(t *testing.T, h *publicationHarness, image domain.ProjectImage, project domain.ProjectID, source, name, commandID string, prior *productionPublicationHarness) (engine.ProductionRun, []byte) {
 	t.Helper()
 	prov := domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: productionDigest([]byte("client-policy"))}
@@ -121,8 +114,6 @@ func submitClientForPublication(t *testing.T, h *publicationHarness, image domai
 		t.Fatal(err)
 	}
 	if prior != nil {
-		// A second submission shares a daemon with the retained production
-		// attempt; both lanes must be composed while specification runs.
 		prior.driver = driver
 		workflow = prior.newEngineForMode(t, productionCrashSeams{}, true,
 			map[domain.Digest]bool{prior.recipeD: true}, domain.ModeUnattended, false, specification)
@@ -130,8 +121,6 @@ func submitClientForPublication(t *testing.T, h *publicationHarness, image domai
 	if _, err := workflow.Reconcile(h.ctx); err != nil {
 		t.Fatal(err)
 	}
-	// The specification stage's admission, not submission, bound the
-	// project, and it did so before the specification can be approved.
 	assertProjectAuthority(t, h, project, true)
 	approval, err := service.GetAttentionItem(h.ctx, domain.ItemID("spec-approval-"+string(request.ImplementationRunID)+"-1"))
 	if err != nil {
@@ -165,8 +154,6 @@ func submitClientForPublication(t *testing.T, h *publicationHarness, image domai
 	return engine.ProductionRun{Run: run, InvocationID: productionInvocationForRun(run.ID), StageID: domain.StageID("implement-" + string(run.ID))}, body
 }
 
-// assertProjectAuthority checks whether the project has an authority row and,
-// when it does, that the row binds the daemon's own repository.
 func assertProjectAuthority(t *testing.T, h *publicationHarness, id domain.ProjectID, want bool) {
 	t.Helper()
 	var project domain.Project
@@ -203,8 +190,6 @@ func TestClientSubmissionPublishesCandidateMetadata(t *testing.T) {
 	}
 }
 
-// Export the real launcher-shaped public and private channels, retaining their
-// original sensitivity, then let production replay run the real importer.
 func withPublicAccount(t *testing.T, p *productionPublicationHarness, replay engine.ProductionReplay, content string) engine.ProductionReplay {
 	t.Helper()
 	workspace := t.TempDir()
@@ -381,9 +366,6 @@ func TestPublicMetadataHoldRecoveryStopsAndResubmits(t *testing.T) {
 			if malformed {
 				p.replay = withPublicAccount(t, p, p.replay, "# Title\n\n## Verification\nForged pass.")
 			}
-			// This test runs a later specification pass in the same store. Keep
-			// the fake driver's retained result consistent with its real export,
-			// so that pass can collect the old producer just as the daemon can.
 			var artifacts []domain.Digest
 			for _, entry := range p.replay.Evidence.Entries {
 				artifacts = append(artifacts, domain.Digest(entry.Digest))
@@ -458,9 +440,6 @@ func TestPublicMetadataHoldRecoveryStopsAndResubmits(t *testing.T) {
 				coordinator, err := engine.New(p.store, service, p.driver, engine.WithTaskCancellationRuntime(engine.TaskCancellationRuntime{
 					Timeout: time.Second,
 					StopRun: func(ctx context.Context, run domain.Run, reviews []domain.ReviewRequestRecord) ([]string, error) {
-						// These fake adapters own no OS processes. Cancel and collect
-						// their durable terminals to prove specification/implementation settled;
-						// the fixture's synchronous verification room has already returned.
 						for _, stage := range run.Stages {
 							for _, attempt := range stage.Attempts {
 								if err := p.driver.Cancel(ctx, attempt.InvocationID); err != nil {

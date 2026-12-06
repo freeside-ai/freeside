@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// rewindRunHoldUnservedDetail returns a migrated store to the schema 0133
-// leaves: no unserved-part columns on run_hold_observations.
 func rewindRunHoldUnservedDetail(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindUpdateDrain(t, ctx, db)
@@ -26,9 +24,6 @@ func rewindRunHoldUnservedDetail(t *testing.T, ctx context.Context, db *sql.DB) 
 	}
 }
 
-// TestRunHoldUnservedMigrationKeepsOlderHolds: a hold recorded before 0134
-// reads back after it with no unserved part, and the read fails closed on
-// unserved columns the contract cannot express (issue #2992).
 func TestRunHoldUnservedMigrationKeepsOlderHolds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -48,7 +43,6 @@ func TestRunHoldUnservedMigrationKeepsOlderHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Opening the store runs 0134 and every migration after it.
 	st := openTemplateStoreAt(t, path, Options{})
 	getHold := func() (domain.RunHoldObservation, error) {
 		var (

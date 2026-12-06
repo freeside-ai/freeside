@@ -109,7 +109,6 @@ func TestTaskHistoryPublishedReviewAndVerificationResponse(t *testing.T) {
 			t.Errorf("%s count %d, want 1", kind, counts[kind])
 		}
 	}
-	// The writer's export shows as finished with its import passed.
 	slices.Sort(milestones)
 	if want := []domain.RunMilestoneKind{domain.MilestoneExecutionExportRecorded, domain.MilestonePublicationReady}; !slices.Equal(milestones, want) {
 		t.Errorf("run milestones = %v, want %v", milestones, want)
@@ -141,8 +140,6 @@ func TestTaskHistoryPublishedReviewAndVerificationResponse(t *testing.T) {
 	if event := failed.Events[index]; event.Review.Outcome != nil || *event.Review.Failure != domain.ReviewFailureConfiguration || event.Review.InvocationID != failedRequest.InvocationID {
 		t.Fatalf("failed review history: %+v", event)
 	}
-	// The task endpoint must retain the run endpoint's authenticated review
-	// boundary instead of turning a damaged stored result into display history.
 	db, err := sql.Open("sqlite", f.path)
 	if err != nil {
 		t.Fatal(err)

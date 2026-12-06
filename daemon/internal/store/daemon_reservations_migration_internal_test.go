@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindDaemonReservations returns a store at head to the shape a daemon at
-// 0143 holds: both tables rebuilt back to a required run and the three
-// launch kinds, keeping their rows.
 func rewindDaemonReservations(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindProjectReadiness(t, ctx, db)
@@ -51,9 +48,6 @@ func rewindDaemonReservations(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestDaemonReservationsMigrationKeepsRows: an open reservation, a released
-// one, and a live wait recorded at 0143 read back unchanged after 0144, and
-// the rebuilt tables then hold a reservation and a wait with no run.
 func TestDaemonReservationsMigrationKeepsRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -128,7 +122,6 @@ func TestDaemonReservationsMigrationKeepsRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A wait names its run and its task's submission together, or neither.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO launch_waits
 		(invocation_id, run_id, task_created_at, waiting_since, refused_at)
 		VALUES ('inv-half', 'run-4', NULL, '2026-01-02T03:05:05Z', '2026-01-02T03:05:05Z')`); err == nil {

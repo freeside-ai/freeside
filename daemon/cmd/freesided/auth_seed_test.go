@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// seedExhaustedArgs seeds pool-a's five_hour window for gpt-test.
 func seedExhaustedArgs(dbPath string, resetsAt time.Time) []string {
 	return []string{
 		"seed-exhausted", "-db", dbPath, "-pool", "pool-a", "-window", "five_hour",
@@ -22,9 +21,6 @@ func seedExhaustedArgs(dbPath string, resetsAt time.Time) []string {
 	}
 }
 
-// wantSeededMark checks that pool-a's record marks five_hour exhausted for
-// gpt-test until resetsAt, from a reading the record says was seeded, and
-// that the window limits no other model.
 func wantSeededMark(t *testing.T, st *store.Store, resetsAt time.Time) {
 	t.Helper()
 	ctx := t.Context()

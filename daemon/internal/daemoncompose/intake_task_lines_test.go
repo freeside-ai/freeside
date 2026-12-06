@@ -7,11 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestIntakeAutoStartSetsNoTaskLine holds intake to the operator-only rule
-// (plan §5.4, Admitted Agents): choosing an agent chooses which credential
-// runs, so an issue, a label, or repository content never sets a task line.
-// A proposal admitted from a labeled issue and started by the daemon creates
-// a task with no line for any role.
 func TestIntakeAutoStartSetsNoTaskLine(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)

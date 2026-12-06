@@ -38,9 +38,6 @@ func settingsTestSetBy(t *testing.T) string {
 	return "cli:" + account.Username
 }
 
-// exerciseSettingsSetAndShow sets an instance and a project section, shows
-// both, and checks the refusals a set makes, against whichever store the
-// commands reach.
 func exerciseSettingsSetAndShow(t *testing.T, ctx context.Context, dbPath string) {
 	t.Helper()
 	setBy := settingsTestSetBy(t)
@@ -129,8 +126,6 @@ func exerciseSettingsSetAndShow(t *testing.T, ctx context.Context, dbPath string
 		t.Fatalf("clearing an optional section: %v", err)
 	}
 
-	// The two execution switches set and show like any section, and apply
-	// at the daemon's next start.
 	out, err = runSettings(t, ctx, "set", "-db", dbPath, "-section", "execution", "-value", `{"enabled":true}`)
 	if err != nil {
 		t.Fatal(err)
@@ -165,12 +160,6 @@ func exerciseSettingsSetAndShow(t *testing.T, ctx context.Context, dbPath string
 	}
 }
 
-// TestProjectSectionTakesEffect: a set of a project section says when it
-// applies, one row per answer (#3209). allowed_paths stands for the sections
-// the per-task gates read (hand_back_label too), the repository adds that
-// its loops follow at the next start, approved_recipe that readiness does,
-// writer_class applies at the next admission (simulator too), and agent_image stands for
-// the sections composed at start (enabled too).
 func TestProjectSectionTakesEffect(t *testing.T) {
 	t.Parallel()
 	for section, want := range map[domain.ProjectSettingsSection]string{
@@ -187,10 +176,6 @@ func TestProjectSectionTakesEffect(t *testing.T) {
 	}
 }
 
-// TestSettingsSetRefusesTheRetiredCordonedLaunches: a set of the retired
-// cordoned launch cap is refused with a message naming the host count
-// command, and records nothing; a clear still removes a stale value and says
-// nothing reads it (#2166).
 func TestSettingsSetRefusesTheRetiredCordonedLaunches(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -230,9 +215,6 @@ func TestSettingsSetRefusesTheRetiredCordonedLaunches(t *testing.T) {
 	}
 }
 
-// TestSettingsSetImagesAgentBaseRoundTrips sets images with the optional
-// agent_base and reads it back through show; a tag-only or empty agent base
-// is refused, naming the key, and records nothing (#3705).
 func TestSettingsSetImagesAgentBaseRoundTrips(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -269,10 +251,6 @@ func TestSettingsSetImagesAgentBaseRoundTrips(t *testing.T) {
 	}
 }
 
-// TestSettingsSetUncordonedSectionsThroughTheGate: the operator sets and
-// clears the Simulator, desktop-control, and slot-verification settings like
-// any optional section, each says when it applies, and a value that isn't
-// {"enabled": bool} is refused.
 func TestSettingsSetUncordonedSectionsThroughTheGate(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -320,8 +298,6 @@ func TestSettingsSetUncordonedSectionsThroughTheGate(t *testing.T) {
 	}
 }
 
-// TestSettingsSetImageBuildsAppliesAtTheNextStart: the daemon reads the
-// image build limit only at start, so a set says so.
 func TestSettingsSetImageBuildsAppliesAtTheNextStart(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -340,9 +316,6 @@ func TestSettingsSetImageBuildsAppliesAtTheNextStart(t *testing.T) {
 	}
 }
 
-// TestSettingsSetAndShowTheCordonSections sets the cordon and the named
-// hosts' launcher socket, which the installed daemon reads at start
-// (#3850), shows both, and refuses a malformed cordon naming its field.
 func TestSettingsSetAndShowTheCordonSections(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -434,10 +407,6 @@ func TestSettingsSetAndShowUseTheRunningDaemonStore(t *testing.T) {
 	}
 }
 
-// TestSettingsImportYieldsTheFileSettings imports the deputy fixture, with
-// and without every optional key, and loads the records back: the loader
-// yields the settings the file maps to, and both compose the same Claude
-// driver configuration.
 func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 	t.Parallel()
 	for name, fixture := range map[string]func(*testing.T) map[string]any{
@@ -462,8 +431,6 @@ func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 				!slices.Contains(result.NotImported, "listen") || !slices.Contains(result.NotImported, "writers") {
 				t.Fatalf("import result %+v", result)
 			}
-			// Each imported project section says when an edit of it
-			// applies, as a set of it would.
 			if result.TakesEffect.Instance != settingsTakeEffect || !slices.Contains(result.TakesEffect.Project,
 				settingsSectionEffect{Section: domain.ProjectSectionAllowedPaths, TakesEffect: nextGateTakeEffect}) {
 				t.Fatalf("import takes effect %+v", result.TakesEffect)
@@ -492,8 +459,6 @@ func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 				t.Fatalf("import set a switch: execution %+v, enabled %+v, simulator %+v, desktop_control %+v",
 					got.Instance.Execution, got.Project.Enabled, got.Project.Simulator, got.Project.DesktopControl)
 			}
-			// images.agent_base is imported when the file has it and left
-			// unset when it doesn't (#3705).
 			fileBase := fixture(t)["images"].(map[string]any)["agent_base"]
 			var gotBase any
 			if agentBase := got.Instance.Images.AgentBase; agentBase != nil {
@@ -520,9 +485,6 @@ func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 	}
 }
 
-// TestSettingsImportRefusesAProjectAlreadySet refuses an import into a
-// project that has a revision, though the instance has none, and writes
-// nothing.
 func TestSettingsImportRefusesAProjectAlreadySet(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -549,11 +511,6 @@ func TestSettingsImportRefusesAProjectAlreadySet(t *testing.T) {
 	}
 }
 
-// TestSettingsImportAcceptsAStoreOnlyEverPausedCappedOrSwitched: an
-// execution pause, a cordoned launch cap, an image build limit, and the two
-// execution switches aren't configuration the deputy's file carries, so a
-// store that only ever held them still takes an import, and the import
-// leaves the switches and the limit as the operator set them.
 func TestSettingsImportAcceptsAStoreOnlyEverPausedCappedOrSwitched(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -629,8 +586,6 @@ func TestSettingsImportRefusesARelativeContainerTool(t *testing.T) {
 	}
 }
 
-// TestSettingsImportNeedsTheContainerToolOnPath sets PATH, so it cannot run
-// in parallel.
 func TestSettingsImportNeedsTheContainerToolOnPath(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, dbPath)
@@ -642,9 +597,6 @@ func TestSettingsImportNeedsTheContainerToolOnPath(t *testing.T) {
 	}
 }
 
-// TestSettingsImportThroughTheRunningDaemon imports without -container-bin
-// through a running daemon: the command resolves the tool on its PATH and
-// the daemon stores that path. It sets PATH, so it cannot run in parallel.
 func TestSettingsImportThroughTheRunningDaemon(t *testing.T) {
 	toolDir := t.TempDir()
 	container := filepath.Join(toolDir, deputyContainerBin)
@@ -680,9 +632,6 @@ func TestSettingsImportThroughTheRunningDaemon(t *testing.T) {
 	}
 }
 
-// TestSettingsSetAndImportAdvanceServerRevision verifies that writing settings
-// through settings set and settings import advances ServerState.Revision so
-// paired clients see the change on the sync heartbeat.
 func TestSettingsSetAndImportAdvanceServerRevision(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -724,8 +673,6 @@ func TestSettingsSetAndImportAdvanceServerRevision(t *testing.T) {
 		t.Fatalf("revision after project settings set = %d, want %d", afterProject, afterInstance+1)
 	}
 
-	// Import into a fresh store also advances the revision once for its
-	// transaction.
 	importDB := filepath.Join(t.TempDir(), "import.db")
 	seedTemplateStore(t, importDB)
 	beforeImport := readRevision(importDB)

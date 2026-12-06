@@ -20,8 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish/publishtest"
 )
 
-// testKey generates a throwaway RSA key once per test binary; keystore
-// tests need real key material but not a fixed fixture.
 var testKey = func() *rsa.PrivateKey {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -45,10 +43,6 @@ func testCredentials() publish.AppCredentials {
 	}
 }
 
-// TestNewKeystoreRejectsOverlap drives the structural containment
-// invariant (issue #80 acceptance 2): construction fails closed for
-// every overlapping layout, including a symlinked credentials dir that
-// resolves back inside the state dir.
 func TestNewKeystoreRejectsOverlap(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -95,8 +89,6 @@ func TestNewKeystoreRejectsOverlap(t *testing.T) {
 	}
 }
 
-// TestNewKeystoreRequiresAHeldLock: the keystore opens only under a held
-// App authority writer lock, so no caller can open it beside another holder.
 func TestNewKeystoreRequiresAHeldLock(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -123,7 +115,6 @@ func TestNewKeystoreRequiresAHeldLock(t *testing.T) {
 	}
 }
 
-// TestKeystoreRoundTrip saves and reloads the full credential set.
 func TestKeystoreRoundTrip(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -182,8 +173,6 @@ func TestPendingAuthorityCredentialsFailClosedUntilFinalized(t *testing.T) {
 	}
 }
 
-// TestKeystoreMultipleRegistrations pins the owner-keyed layout,
-// deterministic enumeration, metadata, and containment modes.
 func TestKeystoreMultipleRegistrations(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -254,9 +243,6 @@ func TestKeystoreMultipleRegistrations(t *testing.T) {
 	}
 }
 
-// TestKeystoreOwnerRenameKeepsStableRegistration proves a mutable login is
-// display metadata, not the on-disk identity: saving the same numeric owner
-// after a rename replaces one registration rather than orphaning the old path.
 func TestKeystoreOwnerRenameKeepsStableRegistration(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -282,9 +268,6 @@ func TestKeystoreOwnerRenameKeepsStableRegistration(t *testing.T) {
 	}
 }
 
-// TestListAppsFailsClosedOnIncompleteActiveRegistration proves enumeration
-// cannot hide a damaged registration and let minting proceed with a partial
-// view of the credential set.
 func TestListAppsFailsClosedOnIncompleteActiveRegistration(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -316,9 +299,6 @@ func TestListAppsFailsClosedOnIncompleteActiveRegistration(t *testing.T) {
 	}
 }
 
-// TestListAppsSkipsDiscardedIncompleteStage distinguishes an incomplete
-// first-save journal from an incomplete active registration: recovery may
-// discard the former because no credential was ever activated.
 func TestListAppsSkipsDiscardedIncompleteStage(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -342,8 +322,6 @@ func TestListAppsSkipsDiscardedIncompleteStage(t *testing.T) {
 	}
 }
 
-// TestListAppsRejectsCompoundJournalSuffix proves an unexpected directory
-// cannot masquerade as a known swap journal and disappear from enumeration.
 func TestListAppsRejectsCompoundJournalSuffix(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -360,13 +338,6 @@ func TestListAppsRejectsCompoundJournalSuffix(t *testing.T) {
 	}
 }
 
-// TestListAppsEntryPolicy pins the split enumeration applies to a keystore
-// entry (#284): the name decides whether an entry could be a registration at
-// all, and only then does the kind decide whether it is a valid one. An
-// operating system rewrites .DS_Store into any directory it displays, so
-// failing closed on it let browsing the credentials directory deny every
-// registration; an entry that occupies a registration's name, or a directory
-// nobody can explain, still fails closed.
 func TestListAppsEntryPolicy(t *testing.T) {
 	t.Parallel()
 	personal, org := twoRegistrations()
@@ -401,7 +372,7 @@ func TestListAppsEntryPolicy(t *testing.T) {
 	cases := []struct {
 		name  string
 		plant func(*testing.T, string)
-		want  error // nil: the registrations enumerate around the entry
+		want  error
 	}{
 		{name: "finder artifact", plant: writeFile(".DS_Store")},
 		{name: "resource fork", plant: writeFile("._app.json")},
@@ -415,8 +386,6 @@ func TestListAppsEntryPolicy(t *testing.T) {
 		{name: "non-canonical numeric directory", plant: makeDir("0" + strayOwner), want: publish.ErrCredentialPermissions},
 		{name: "signed numeric directory", plant: makeDir("+" + strayOwner), want: publish.ErrCredentialPermissions},
 		{name: "zero owner directory", plant: makeDir("0"), want: publish.ErrCredentialPermissions},
-		// The legacy singleton's own file names are never skippable, so the
-		// gate that precedes enumeration still sees them.
 		{name: "legacy key file", plant: writeFile("app.pem"), want: publish.ErrLegacyAppMigrationRequired},
 		{name: "legacy metadata file", plant: writeFile("app.json"), want: publish.ErrLegacyAppMigrationRequired},
 	}
@@ -448,8 +417,6 @@ func TestListAppsEntryPolicy(t *testing.T) {
 	}
 }
 
-// TestUnexpectedEntries proves a skipped entry stays visible to a human
-// rather than being silently swallowed.
 func TestUnexpectedEntries(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -465,10 +432,6 @@ func TestUnexpectedEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Everything enumeration refuses to skip must stay out of the report, or
-	// the two disagree about what was passed over: the legacy singleton's file
-	// names in either spelling, and any kind an operating system does not write
-	// on its own.
 	for _, name := range []string{"app.pem", "APP.JSON"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("legacy"), 0o600); err != nil {
 			t.Fatal(err)
@@ -490,8 +453,6 @@ func TestUnexpectedEntries(t *testing.T) {
 	}
 }
 
-// TestLoadAppAbsentOwner distinguishes a missing owner binding from an
-// entirely unauthenticated keystore.
 func TestLoadAppAbsentOwner(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -507,8 +468,6 @@ func TestLoadAppAbsentOwner(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyApp requires explicit attribution before relocating the
-// singleton layout, and leaves no silently inferred owner behind.
 func TestMigrateLegacyApp(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -543,9 +502,6 @@ func TestMigrateLegacyApp(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyAppResumesJournaledState refutes credential loss if the
-// daemon stops after atomically moving the singleton aside but before writing
-// the owner-keyed replacement.
 func TestMigrateLegacyAppResumesJournaledState(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -570,14 +526,6 @@ func TestMigrateLegacyAppResumesJournaledState(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyAppRefusesStrandedSingletonFile keeps the enumeration skip
-// (#284) out of the migration path. Migration enumerates the registration root
-// directly, without the legacy gate ListApps runs first, so a legacy credential
-// file stranded there must still fail closed: completing the migration around
-// it would leave a private key in a root the daemon then treats as active.
-// The spellings are folded because the reference platform's filesystem is:
-// lstat("app.pem") resolves a file named APP.PEM, so a case-sensitive skip
-// would pass over an entry the legacy gate still counts as a singleton.
 func TestMigrateLegacyAppRefusesStrandedSingletonFile(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{
@@ -613,10 +561,6 @@ func TestMigrateLegacyAppRefusesStrandedSingletonFile(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyAppRecoversSingletonSwapJournals covers upgrades that
-// begin while the former singleton SaveApp is between its journaled rename
-// steps. Both recoverable states must require explicit attribution and keep
-// the only key reachable through migration.
 func TestMigrateLegacyAppRecoversSingletonSwapJournals(t *testing.T) {
 	t.Parallel()
 	for _, suffix := range []string{".old", ".staging"} {
@@ -669,9 +613,6 @@ func TestMigrateLegacyAppRecoversSingletonSwapJournals(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyAppDiscardsIncompleteSingletonStage preserves the former
-// SaveApp recovery rule: a first-save stage that never held a complete
-// credential was never active and must not wedge the upgraded keystore.
 func TestMigrateLegacyAppDiscardsIncompleteSingletonStage(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -699,9 +640,6 @@ func TestMigrateLegacyAppDiscardsIncompleteSingletonStage(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyAppPrefersActiveSingleton proves a completed old-layout
-// replacement remains authoritative when the daemon stopped before removing
-// its previous-version journal.
 func TestMigrateLegacyAppPrefersActiveSingleton(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -728,10 +666,6 @@ func TestMigrateLegacyAppPrefersActiveSingleton(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyAppResumeRejectsChangedAttribution simulates a stop after
-// the owner-keyed replacement is durable but before the legacy journal is
-// removed. A retry cannot duplicate the credential under a new owner or
-// change its visibility.
 func TestMigrateLegacyAppResumeRejectsChangedAttribution(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -777,10 +711,6 @@ func TestMigrateLegacyAppResumeRejectsChangedAttribution(t *testing.T) {
 	}
 }
 
-// TestKeystoreWritesStayOutsideStateDir walks everything SaveApp wrote
-// and asserts every path is under the credentials root and nothing
-// appeared under the state dir — the strongest checkpoint-exclusion
-// assertion available before checkpoint code exists.
 func TestKeystoreWritesStayOutsideStateDir(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -833,8 +763,6 @@ func TestKeystoreWritesStayOutsideStateDir(t *testing.T) {
 	}
 }
 
-// TestKeystorePermissions asserts the on-disk modes and that a widened
-// key file fails the next load closed.
 func TestKeystorePermissions(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -859,7 +787,6 @@ func TestKeystorePermissions(t *testing.T) {
 	}
 
 	keyPath := filepath.Join(appDir, "app.pem")
-	// G302: the widened mode is the point — the next load must refuse it.
 	if err := os.Chmod(keyPath, 0o644); err != nil { //nolint:gosec // deliberately widens the key to prove LoadApp fails closed
 		t.Fatal(err)
 	}
@@ -868,11 +795,6 @@ func TestKeystorePermissions(t *testing.T) {
 	}
 }
 
-// TestSaveAppNarrowsWidePreexistingTargets covers re-registration into a
-// keystore whose directories and files were widened: SaveApp must not
-// write the fresh key through an exposed inode, so it narrows the
-// directories and recreates the credential files owner-only before any
-// secret bytes land.
 func TestSaveAppNarrowsWidePreexistingTargets(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -908,11 +830,6 @@ func TestSaveAppNarrowsWidePreexistingTargets(t *testing.T) {
 	}
 }
 
-// TestKeystoreRejectsSymlinkedAppDir covers the pre-existing child
-// symlink: construction validates the credentials root, but a
-// github-app entry that is itself a link would relocate every write
-// onto the state tree, so SaveApp must refuse it (and LoadApp must
-// refuse to read through it) with nothing landing at the target.
 func TestKeystoreRejectsSymlinkedAppDir(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -949,8 +866,6 @@ func TestKeystoreRejectsSymlinkedAppDir(t *testing.T) {
 	}
 }
 
-// TestKeystoreRejectsSymlinkedOwnerDir covers the new owner-keyed path
-// boundary: a planted owner child cannot relocate that registration's key.
 func TestKeystoreRejectsSymlinkedOwnerDir(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -990,10 +905,6 @@ func TestKeystoreRejectsSymlinkedOwnerDir(t *testing.T) {
 	}
 }
 
-// TestSaveAppRejectsInvalidIdentity: the exported persistence boundary
-// holds the same identity gate as the conversion path, so a direct
-// caller cannot overwrite working credentials with an issuer-0
-// identity or persist without key material.
 func TestSaveAppRejectsInvalidIdentity(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1017,9 +928,6 @@ func TestSaveAppRejectsInvalidIdentity(t *testing.T) {
 	}
 }
 
-// TestLoadAppRejectsInvalidIdentity holds the same App-ID gate at the
-// persistence reconstruction boundary, so a corrupted or restored
-// metadata file cannot produce issuer-0 credentials.
 func TestLoadAppRejectsInvalidIdentity(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1040,8 +948,6 @@ func TestLoadAppRejectsInvalidIdentity(t *testing.T) {
 	}
 }
 
-// TestLoadAppRejectsMismatchedKeyID proves restored metadata cannot identify
-// one key for revocation while the keystore actually signs with another.
 func TestLoadAppRejectsMismatchedKeyID(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1063,8 +969,6 @@ func TestLoadAppRejectsMismatchedKeyID(t *testing.T) {
 	}
 }
 
-// TestLoadAppRejectsMismatchedOwnerID proves the stable numeric directory
-// binding cannot be replaced by mutable or login-reused owner metadata.
 func TestLoadAppRejectsMismatchedOwnerID(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1091,10 +995,6 @@ func TestLoadAppRejectsMismatchedOwnerID(t *testing.T) {
 	}
 }
 
-// TestSaveAppRejectsSymlinkedAncestor: a missing ancestor created as a
-// symlink after construction would carry MkdirAll (and the key) onto
-// the state surface; the creation walk must refuse it and nothing may
-// land at the target.
 func TestSaveAppRejectsSymlinkedAncestor(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -1102,14 +1002,11 @@ func TestSaveAppRejectsSymlinkedAncestor(t *testing.T) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// The credentials root's parent does not exist at construction.
 	credRoot := filepath.Join(base, "a", "creds")
 	ks, err := publish.NewKeystore(publishtest.HoldAuthority(t, stateDir), credRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The attacker plants the missing ancestor as a link to the state
-	// tree before the first save.
 	if err := os.Symlink(stateDir, filepath.Join(base, "a")); err != nil {
 		t.Fatal(err)
 	}
@@ -1128,9 +1025,6 @@ func TestSaveAppRejectsSymlinkedAncestor(t *testing.T) {
 	}
 }
 
-// TestSaveAppPreservesOldCredentialsOnFailure: re-registration must
-// never destroy the only working credentials before the replacement is
-// durable; a failed save leaves the previous credentials loadable.
 func TestSaveAppPreservesOldCredentialsOnFailure(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1139,12 +1033,8 @@ func TestSaveAppPreservesOldCredentialsOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Make staging impossible: the read-only registration root refuses new entries,
-	// and SaveApp only strips group/other bits so it won't re-widen it.
 	registrationRoot := filepath.Join(ks.Dir(), "github-app")
 	if os.Geteuid() == 0 {
-		// SaveApp clears any planted leftover before staging, so only a
-		// kernel-enforced permission can make staging fail (#2140).
 		t.Skip("root bypasses the missing owner write bit on the registration root, which is the staging failure under test")
 	}
 	if err := os.Chmod(registrationRoot, 0o500); err != nil { //nolint:gosec // deliberately makes staging fail to prove old creds survive
@@ -1170,9 +1060,6 @@ func TestSaveAppPreservesOldCredentialsOnFailure(t *testing.T) {
 	}
 }
 
-// TestSaveAppCleansStaleSwapLeftovers: a crash between the swap steps
-// leaves .staging/.old directories; the next save clears them and
-// succeeds.
 func TestSaveAppCleansStaleSwapLeftovers(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1205,8 +1092,6 @@ func TestSaveAppCleansStaleSwapLeftovers(t *testing.T) {
 	}
 }
 
-// TestSaveAppReplacesReadOnlyCredentials proves cleanup cannot report a false
-// failure after replacement has already activated the new credentials.
 func TestSaveAppReplacesReadOnlyCredentials(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1239,10 +1124,6 @@ func TestSaveAppReplacesReadOnlyCredentials(t *testing.T) {
 	}
 }
 
-// TestLoadAppRecoversInterruptedReplacement simulates a crash after
-// the old active directory was journaled aside but before activation.
-// The next load restores the known-good old credentials and discards
-// the incomplete staging directory.
 func TestLoadAppRecoversInterruptedReplacement(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1275,10 +1156,6 @@ func TestLoadAppRecoversInterruptedReplacement(t *testing.T) {
 	}
 }
 
-// TestLoadAppRecoversCompletedInitialStage simulates a first-save crash
-// after the complete staging directory was synced but before its
-// activation rename. With no old credentials to prefer, the validated
-// staging directory becomes active on restart.
 func TestLoadAppRecoversCompletedInitialStage(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1327,10 +1204,6 @@ func TestPendingAuthorityPreCredentialStageIsNeverPromoted(t *testing.T) {
 	}
 }
 
-// TestSaveAppReplacesIncompleteInitialStage proves a crash before the
-// first staging directory became complete does not permanently wedge
-// registration. A later SaveApp already holds fresh converted
-// credentials, so it discards the unusable stage and activates them.
 func TestSaveAppReplacesIncompleteInitialStage(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1350,10 +1223,6 @@ func TestSaveAppReplacesIncompleteInitialStage(t *testing.T) {
 	}
 }
 
-// TestLoadAppClearsIncompleteInitialStage converges a crash before the
-// first stage became complete back to the ordinary unauthenticated
-// state, so the daemon can ask for re-registration without manual
-// filesystem repair.
 func TestLoadAppClearsIncompleteInitialStage(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1373,7 +1242,6 @@ func TestLoadAppClearsIncompleteInitialStage(t *testing.T) {
 	}
 }
 
-// TestLoadAppEmpty covers the pre-registration (and post-restore) state.
 func TestLoadAppEmpty(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1436,10 +1304,6 @@ const (
 	testOwnerID         = int64(24680)
 )
 
-// stripOwnerMetadata reproduces the pre-#245 record shape found on the
-// maintainer's machine (#271): an owner-keyed directory whose metadata
-// carries the app id and slug but null owner, owner id, visibility, key
-// id, and name.
 func stripOwnerMetadata(t *testing.T, ks *publish.Keystore, ownerID int64) {
 	t.Helper()
 	metaPath := filepath.Join(testAppDir(ks, ownerID), metaFileNameForTest)
@@ -1463,9 +1327,6 @@ func stripOwnerMetadata(t *testing.T, ks *publish.Keystore, ownerID int64) {
 	}
 }
 
-// TestListAppsNamesTheUnreadableRegistration is #271's core property: one
-// record with incomplete metadata still fails enumeration closed, but the
-// failure now names that record instead of reading as a broken keystore.
 func TestListAppsNamesTheUnreadableRegistration(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1492,9 +1353,6 @@ func TestListAppsNamesTheUnreadableRegistration(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppRestoresEnumeration proves the operator's withdrawal is
-// what re-opens resolution, and that it preserves rather than deletes the
-// record.
 func TestQuarantineAppRestoresEnumeration(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1525,9 +1383,6 @@ func TestQuarantineAppRestoresEnumeration(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppRefusesReadableRegistration keeps the withdrawal from
-// becoming a way to drop a working registration out of janitor coverage
-// while its installations stay live on GitHub.
 func TestQuarantineAppRefusesReadableRegistration(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1546,8 +1401,6 @@ func TestQuarantineAppRefusesReadableRegistration(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppRefusesOverwrite keeps a second withdrawal from
-// destroying the first record it preserved.
 func TestQuarantineAppRefusesOverwrite(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1568,8 +1421,6 @@ func TestQuarantineAppRefusesOverwrite(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppWithdrawsSwapLeftovers proves a .staging sibling cannot
-// resurrect a withdrawn record on the next enumeration.
 func TestQuarantineAppWithdrawsSwapLeftovers(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1605,7 +1456,6 @@ func TestQuarantineAppWithdrawsSwapLeftovers(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppAbsentOwner keeps the withdrawal from inventing a record.
 func TestQuarantineAppAbsentOwner(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1638,10 +1488,6 @@ func saveAll(t *testing.T, ks *publish.Keystore, creds ...publish.AppCredentials
 	}
 }
 
-// rewriteOwnerID makes a record internally valid but bound to a different
-// owner than its directory key: readable to loadAppFrom, rejected by
-// enumeration. This is the state that let the doctor and the quarantine
-// remedy disagree.
 func rewriteOwnerID(t *testing.T, ks *publish.Keystore, dirOwnerID, persistedOwnerID int64) {
 	t.Helper()
 	metaPath := filepath.Join(testAppDir(ks, dirOwnerID), metaFileNameForTest)
@@ -1663,11 +1509,6 @@ func rewriteOwnerID(t *testing.T, ks *publish.Keystore, dirOwnerID, persistedOwn
 	}
 }
 
-// TestQuarantineWithdrawsEveryEnumerationBlocker is the refute-first
-// harness for the withdrawal path: it enumerates the record states that
-// block ListApps and requires each to be both attributed to its owner and
-// withdrawable. A state that enumeration rejects but quarantine refuses
-// would leave resolution blocked with no remedy.
 func TestQuarantineWithdrawsEveryEnumerationBlocker(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -1732,8 +1573,6 @@ func TestQuarantineWithdrawsEveryEnumerationBlocker(t *testing.T) {
 	}
 }
 
-// stripJournalMetadata damages a swap journal in place, so recovery cannot
-// promote it and the record has no active directory at all.
 func stripJournalMetadata(t *testing.T, journalDir string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(journalDir, metaFileNameForTest), []byte("{}"), 0o600); err != nil {
@@ -1741,9 +1580,6 @@ func stripJournalMetadata(t *testing.T, journalDir string) {
 	}
 }
 
-// TestQuarantineAppDiscardedStageLeavesNothingToWithdraw keeps the remedy
-// honest about the one state recovery resolves on its own: an incomplete
-// first-save stage is discarded, not withdrawn.
 func TestQuarantineAppDiscardedStageLeavesNothingToWithdraw(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1766,10 +1602,6 @@ func TestQuarantineAppDiscardedStageLeavesNothingToWithdraw(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppRefusesKeystoreWideFailure keeps a widened directory
-// mode from being read as a damaged record: it fails the load gate for
-// every registration alike, so withdrawing the named owner would drop a
-// working registration while leaving enumeration just as blocked.
 func TestQuarantineAppRefusesKeystoreWideFailure(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1808,11 +1640,6 @@ func TestQuarantineAppRefusesKeystoreWideFailure(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppResumesPartialWithdrawal covers the partial-failure
-// state the move order is designed to leave: journals already withdrawn,
-// the active directory still in place. Recovery must not promote anything
-// (the active directory is present), and the retry must complete rather
-// than refuse on a destination its own earlier attempt created.
 func TestQuarantineAppResumesPartialWithdrawal(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1820,8 +1647,6 @@ func TestQuarantineAppResumesPartialWithdrawal(t *testing.T) {
 	saveAll(t, ks, personal, org)
 	stripOwnerMetadata(t, ks, org.OwnerID)
 
-	// Stand in for a run that moved the journal and then failed before the
-	// active directory.
 	appDir := testAppDir(ks, org.OwnerID)
 	journal := appDir + ".old"
 	if err := os.MkdirAll(journal, 0o700); err != nil {
@@ -1855,10 +1680,6 @@ func TestQuarantineAppResumesPartialWithdrawal(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppMovesTheActiveRecordLast pins the ordering the
-// resumption property depends on: a failure after the active directory
-// moved would leave journals recovery promotes back into the active slot,
-// and the retry would then collide with its own quarantined record.
 func TestQuarantineAppMovesTheActiveRecordLast(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1872,9 +1693,6 @@ func TestQuarantineAppMovesTheActiveRecordLast(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A destination collision on the last source proves ordering: the
-	// occupied name is the active record's, so the journals must already
-	// have been examined and the active directory reached last.
 	quarantineDir := filepath.Join(ks.Dir(), "github-app.quarantine")
 	if err := os.MkdirAll(filepath.Join(quarantineDir, strconv.FormatInt(org.OwnerID, 10)), 0o700); err != nil {
 		t.Fatal(err)
@@ -1890,20 +1708,12 @@ func TestQuarantineAppMovesTheActiveRecordLast(t *testing.T) {
 	}
 }
 
-// TestListAppsDoesNotAttributePostPromotionCleanup keeps enumeration from
-// claiming a record is unreadable when recovery promoted it successfully
-// and only the leftover cleanup failed. The registration loads, so
-// withdrawal would refuse it; attributing the failure would route the
-// operator to a remedy that cannot help while enumeration stays blocked
-// on the leftover.
 func TestListAppsDoesNotAttributePostPromotionCleanup(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
 	personal, org := twoRegistrations()
 	saveAll(t, ks, personal, org)
 
-	// No active directory, a valid journal to promote, and a second journal
-	// whose contents cannot be unlinked.
 	appDir := testAppDir(ks, org.OwnerID)
 	if err := os.Rename(appDir, appDir+".old"); err != nil {
 		t.Fatal(err)
@@ -1916,9 +1726,6 @@ func TestListAppsDoesNotAttributePostPromotionCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.Geteuid() == 0 {
-		// A non-directory leftover fails earlier, in recovery, where the
-		// failure is attributed, so only a kernel-enforced permission can
-		// fail the post-promotion cleanup (#2140).
 		t.Skip("root bypasses the missing owner write bit on the leftover directory, which is the cleanup failure under test")
 	}
 	if err := os.Chmod(undeletable, 0o500); err != nil { //nolint:gosec // directory mode; blocks unlink to simulate an uncleanable leftover
@@ -1934,9 +1741,6 @@ func TestListAppsDoesNotAttributePostPromotionCleanup(t *testing.T) {
 	if errors.As(err, &unreadable) {
 		t.Fatalf("post-promotion cleanup failure attributed as unreadable owner %d: %v", unreadable.OwnerID, err)
 	}
-	// Once the leftover can be cleared, enumeration succeeds with both
-	// registrations present: the failure was never a property of the record,
-	// which is exactly why withdrawing it would have been the wrong remedy.
 	if err := os.Chmod(undeletable, 0o700); err != nil { //nolint:gosec // directory mode, restoring owner traversal
 		t.Fatal(err)
 	}
@@ -1949,10 +1753,6 @@ func TestListAppsDoesNotAttributePostPromotionCleanup(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppCompletesAnUnsyncedWithdrawal covers the failure
-// boundary after every rename has landed: a sync failure leaves nothing to
-// move, and a retry must finish the durability sequence rather than report
-// a record that is in fact already withdrawn.
 func TestQuarantineAppCompletesAnUnsyncedWithdrawal(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -1960,7 +1760,6 @@ func TestQuarantineAppCompletesAnUnsyncedWithdrawal(t *testing.T) {
 	saveAll(t, ks, personal, org)
 	stripOwnerMetadata(t, ks, org.OwnerID)
 
-	// Stand in for a run whose renames all landed and whose sync then failed.
 	quarantineDir := filepath.Join(ks.Dir(), "github-app.quarantine")
 	if err := os.MkdirAll(quarantineDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -1987,10 +1786,6 @@ func TestQuarantineAppCompletesAnUnsyncedWithdrawal(t *testing.T) {
 	}
 }
 
-// TestQuarantineAppWithdrawsJournalsAndActiveTogether pins the shape the
-// crash barrier protects: with both a journal and an active record, every
-// piece leaves the active set and none is left behind on the source side
-// for recovery to promote.
 func TestQuarantineAppWithdrawsJournalsAndActiveTogether(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -2010,8 +1805,6 @@ func TestQuarantineAppWithdrawsJournalsAndActiveTogether(t *testing.T) {
 			t.Errorf("%s survives on the source side after withdrawal: %v", leftover, err)
 		}
 	}
-	// Nothing recovery could promote: a second enumeration must not
-	// resurrect the record.
 	for round := range 2 {
 		apps, err := ks.ListApps()
 		if err != nil {
@@ -2023,10 +1816,6 @@ func TestQuarantineAppWithdrawsJournalsAndActiveTogether(t *testing.T) {
 	}
 }
 
-// deficientRootModes enumerates the owner-access deviations a root can
-// carry, rather than the one that happened to be reported: no write, no
-// search, and neither. Each disables the withdrawal for every record
-// alike, so each must be classified keystore-wide.
 var deficientRootModes = []struct {
 	name string
 	mode fs.FileMode
@@ -2037,12 +1826,6 @@ var deficientRootModes = []struct {
 	{"group and other bits", 0o755},
 }
 
-// TestDeficientRegistrationRootIsKeystoreWide is the mirror of the
-// widened-mode case: a registration root missing any owner bit blocks
-// recovery for every record alike, so it must not be attributed to
-// whichever record met it, and the withdrawal must refuse rather than
-// attempt a move that cannot succeed. narrowDir deliberately preserves a
-// tighter-than-0700 root, so these are supported states, not corruption.
 func TestDeficientRegistrationRootIsKeystoreWide(t *testing.T) {
 	t.Parallel()
 	for _, tc := range deficientRootModes {
@@ -2050,16 +1833,12 @@ func TestDeficientRegistrationRootIsKeystoreWide(t *testing.T) {
 			ks := newTestKeystore(t)
 			personal, org := twoRegistrations()
 			saveAll(t, ks, personal, org)
-			// The owner exists only as a journal, so recovery must rename it
-			// into place and cannot.
 			appDir := testAppDir(ks, org.OwnerID)
 			if err := os.Rename(appDir, appDir+".old"); err != nil {
 				t.Fatal(err)
 			}
 			locked := filepath.Join(ks.Dir(), "github-app")
 			if tc.mode&0o700 != 0o700 && os.Geteuid() == 0 {
-				// Enumeration reaches recovery's rename without checking
-				// the owner bits, so only the kernel enforces them (#2140).
 				t.Skipf("root bypasses the missing owner bit in mode %#o on the registration root, which is the deficiency under test", tc.mode)
 			}
 			if err := os.Chmod(locked, tc.mode); err != nil {
@@ -2079,7 +1858,6 @@ func TestDeficientRegistrationRootIsKeystoreWide(t *testing.T) {
 				t.Fatalf("QuarantineApp under a deficient root = %v, want ErrCredentialPermissions", err)
 			}
 
-			// Restoring owner access makes it an ordinary recoverable record.
 			if err := os.Chmod(locked, 0o700); err != nil { //nolint:gosec // restore owner access
 				t.Fatal(err)
 			}
@@ -2097,10 +1875,6 @@ func TestDeficientRegistrationRootIsKeystoreWide(t *testing.T) {
 	}
 }
 
-// TestDeficientCredentialsRootRefusesWithdrawal covers the other root the
-// withdrawal writes: enumeration is unaffected, since recovery renames
-// within the registration root, but the quarantine directory is created
-// beside it, so the withdrawal must refuse rather than fail part-way.
 func TestDeficientCredentialsRootRefusesWithdrawal(t *testing.T) {
 	t.Parallel()
 	for _, tc := range deficientRootModes {
@@ -2137,12 +1911,6 @@ func TestDeficientCredentialsRootRefusesWithdrawal(t *testing.T) {
 	}
 }
 
-// TestDeficientRootDoesNotAttributeActiveRecordFailure covers the other
-// attribution branch: an active record that simply fails to load, with no
-// recovery involved. Mode 0500 is the mode that makes the point — it
-// permits the read and the traversal, so the load failure is genuine, and
-// forbids the rename, so withdrawal would refuse. Attribution promises a
-// remedy, so it must not be made here either.
 func TestDeficientRootDoesNotAttributeActiveRecordFailure(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)
@@ -2167,8 +1935,6 @@ func TestDeficientRootDoesNotAttributeActiveRecordFailure(t *testing.T) {
 		t.Fatalf("QuarantineApp under a deficient root = %v, want ErrCredentialPermissions", err)
 	}
 
-	// With the root usable the promise holds again: the same failure is
-	// attributed, and the remedy it advertises works.
 	if err := os.Chmod(locked, 0o700); err != nil { //nolint:gosec // restore owner access
 		t.Fatal(err)
 	}
@@ -2191,10 +1957,6 @@ func TestDeficientRootDoesNotAttributeActiveRecordFailure(t *testing.T) {
 	}
 }
 
-// TestDeficientQuarantineDestinationIsKeystoreWide extends the root-mode
-// table to the destination: an existing quarantine directory the owner
-// cannot write into fails every rename just as a deficient source root
-// does, so it must not be attributed to a record either.
 func TestDeficientQuarantineDestinationIsKeystoreWide(t *testing.T) {
 	t.Parallel()
 	for _, tc := range deficientRootModes {
@@ -2224,8 +1986,6 @@ func TestDeficientQuarantineDestinationIsKeystoreWide(t *testing.T) {
 				t.Fatalf("QuarantineApp into a deficient destination = %v, want ErrCredentialPermissions", err)
 			}
 
-			// Restoring owner access restores both the attribution and the
-			// remedy it advertises.
 			if err := os.Chmod(quarantineDir, 0o700); err != nil { //nolint:gosec // restore owner access
 				t.Fatal(err)
 			}
@@ -2247,11 +2007,6 @@ func TestDeficientQuarantineDestinationIsKeystoreWide(t *testing.T) {
 	}
 }
 
-// TestMalformedQuarantineTargetIsNotAttributed closes the last shape of
-// the availability class: the destination directories are fine, but the
-// owner's own target inside them is a file or a symlink, so the rename
-// cannot land. Attribution promises the withdrawal, so it must ask the
-// withdrawal's own preconditions rather than only the directory modes.
 func TestMalformedQuarantineTargetIsNotAttributed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2296,8 +2051,6 @@ func TestMalformedQuarantineTargetIsNotAttributed(t *testing.T) {
 				t.Errorf("record disturbed by the refused withdrawal: %v", err)
 			}
 
-			// Clearing the obstruction restores both the attribution and the
-			// remedy it advertises.
 			if err := os.Remove(target); err != nil {
 				t.Fatal(err)
 			}
@@ -2319,10 +2072,6 @@ func TestMalformedQuarantineTargetIsNotAttributed(t *testing.T) {
 	}
 }
 
-// TestExistingWithdrawalIsNotAttributed pins the other precondition
-// attribution now inherits: a destination whose source still exists is a
-// distinct earlier withdrawal that the remedy refuses, so it must not be
-// advertised either.
 func TestExistingWithdrawalIsNotAttributed(t *testing.T) {
 	t.Parallel()
 	ks := newTestKeystore(t)

@@ -30,13 +30,11 @@ type immediateShadowSource struct {
 	teardownErrors []error
 	status         exec.Status
 	pollHook       func()
-	// returned rewrites the admission snapshot the result carries; nil
-	// returns the request's own unchanged, as a source must.
-	returned  func(*domain.ReviewAdmission)
-	requested bool
-	teardowns int
-	request   exec.ReviewRequest
-	id        domain.InvocationID
+	returned       func(*domain.ReviewAdmission)
+	requested      bool
+	teardowns      int
+	request        exec.ReviewRequest
+	id             domain.InvocationID
 }
 
 func (s *immediateShadowSource) RequestReview(
@@ -257,8 +255,6 @@ func TestShadowReviewRecordsClassifiesSamplesAndBlocksReady(t *testing.T) {
 		VerificationOutcome:      domain.VerificationPassed,
 	}}
 	task := productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, HeadSHA: headSHA}
-	// The shadow reviewer reads the same task attachments the routed one
-	// does, so a dispute compares reviews over the same evidence.
 	shot := taskAttachment("shot.png", domain.TaskAttachmentMediaPNG, []byte("\x89PNG\r\n\x1a\nshot"))
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		stored, err := tx.GetRun(ctx, runID)
@@ -649,8 +645,6 @@ func TestShadowReviewFailureIsClassifiedAndDoesNotBlockRoutedGate(t *testing.T) 
 	if source.teardowns != 1 || source.requested {
 		t.Fatalf("started shadow teardown = %d, requested %v", source.teardowns, source.requested)
 	}
-	// An abandoned review stays abandoned: the gate re-enters while the run is
-	// parked, and another pass neither launches it past the pool nor writes.
 	before := serverRevision(t, st)
 	complete, err = w.reconcileShadowReview(ctx, task, binding, checkpoint, nil, instructions, routed)
 	if err != nil || !complete || source.requested {
@@ -680,9 +674,6 @@ func TestShadowReviewFailureIsClassifiedAndDoesNotBlockRoutedGate(t *testing.T) 
 	}
 }
 
-// TestShadowReviewRejectsResultUnderAnotherAdmission covers the shadow arm of
-// the returned-snapshot rule: a result naming an agent other than the one the
-// invocation was admitted under is a contradiction and leaves no record.
 func TestShadowReviewRejectsResultUnderAnotherAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -873,10 +864,6 @@ func TestLateCompletedShadowReviewExpiresWithoutBlockingRoutedGate(t *testing.T)
 	}
 }
 
-// TestShadowReviewWaitsForAPoolSlotWithinItsWindow: a shadow review refused for
-// a full pool waits under the pool hold, and past the window that bounds any
-// shadow pass it is abandoned with the hold cleared, so a full pool never holds
-// the routed gate longer than a slow shadow review would.
 func TestShadowReviewWaitsForAPoolSlotWithinItsWindow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -916,7 +903,6 @@ func TestShadowReviewWaitsForAPoolSlotWithinItsWindow(t *testing.T) {
 	if hold := storedRunHold(t, st, runID); hold != nil {
 		t.Fatalf("the abandoned review left its hold: %+v", hold)
 	}
-	// The refusal repeats while the run stays parked, and moves no revision.
 	before := serverRevision(t, st)
 	if complete, err = w.waitForShadowReviewSlot(ctx, task, routed, id, refusal); err != nil || !complete {
 		t.Fatalf("repeat past the window = complete %t, %v", complete, err)
@@ -926,9 +912,6 @@ func TestShadowReviewWaitsForAPoolSlotWithinItsWindow(t *testing.T) {
 	}
 }
 
-// TestShadowReviewRefusedForGoodLeavesItsMemoryWait: a shadow review waiting
-// for memory that a lowered budget can no longer fit is abandoned, and leaves
-// the memory order and its hold, so it holds back no launch behind it.
 func TestShadowReviewRefusedForGoodLeavesItsMemoryWait(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -980,8 +963,6 @@ func TestShadowReviewRefusedForGoodLeavesItsMemoryWait(t *testing.T) {
 	}
 }
 
-// TestReviewAdmissionResetsThePaceOfTheHoldItEnds: the same wait returning
-// inside the refresh interval is a new wait, not a repeat of the one that ended.
 func TestReviewAdmissionResetsThePaceOfTheHoldItEnds(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1185,8 +1166,6 @@ func shadowTestDigest(seed string) domain.Digest {
 	return domain.Digest("sha256:" + strings.Repeat(seed, 64))
 }
 
-// recordFakeReviewIdentities records the identities fake.AdmitReview names, on
-// pools wide enough that a fixture's several admissions never meet the limit.
 func recordFakeReviewIdentities(t *testing.T, st *store.Store) {
 	t.Helper()
 	at := time.Unix(1, 0).UTC()

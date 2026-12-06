@@ -10,12 +10,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// testDigest is shape-valid; content binding is verified against blobs,
-// not here.
 const testDigest = "sha256:" + "abababababababababababababababababababababababababababababababab"
 
-// writeHandoff lays out a handoff directory holding exactly the given
-// manifest bytes.
 func writeHandoff(t *testing.T, manifest string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -35,17 +31,13 @@ func manifestJSON(entries ...string) string {
 
 func TestLoadManifestRejects(t *testing.T) {
 	t.Parallel()
-	// The #180 laundering regression: a raw invalid byte inside a path.
-	// encoding/json would replace it with U+FFFD on decode, so without the
-	// raw-bytes pre-check it becomes a valid-looking canonical path; the
-	// pre-check rejects it before the decoder ever sees it.
 	invalidUTF8 := strings.Replace(manifestJSON(regularEntryJSON("a.txt")), "a.txt", "a\xfftxt", 1)
 	cases := []struct {
 		name     string
 		manifest string
 		policy   Policy
 		wantErr  error
-		wantAlso error // additionally expected in the chain, when set
+		wantAlso error
 	}{
 		{
 			name:     "oversized manifest",
@@ -145,10 +137,6 @@ func TestLoadManifestRejects(t *testing.T) {
 			wantAlso: export.ErrInvalidUTF8,
 		},
 		{
-			// A second "entries" key hides an over-cap array that json's
-			// last-wins would discard as empty; the streaming count sums both
-			// arrays and rejects before the typed decode can allocate the
-			// discarded one.
 			name: "duplicate entries key hides over-cap array",
 			manifest: `{"version":"` + export.ManifestVersion + `","entries":[` +
 				regularEntryJSON("a.txt") + `,` + regularEntryJSON("b.txt") + `],"entries":[]}`,
@@ -156,9 +144,6 @@ func TestLoadManifestRejects(t *testing.T) {
 			wantErr: ErrManifestTooLarge,
 		},
 		{
-			// json matches the struct field case-insensitively, so an over-cap
-			// array under "Entries" still decodes into m.Entries; the count
-			// must match the same way or the cap is bypassed.
 			name: "over-cap array under case-variant entries key",
 			manifest: `{"version":"` + export.ManifestVersion + `","Entries":[` +
 				regularEntryJSON("a.txt") + `,` + regularEntryJSON("b.txt") + `]}`,
@@ -180,9 +165,6 @@ func TestLoadManifestRejects(t *testing.T) {
 	}
 }
 
-// TestLoadManifestPathCaps is the refute-pass regression: a single
-// over-long or over-deep path is rejected at intake, before the
-// superlinear gate and collision work runs.
 func TestLoadManifestPathCaps(t *testing.T) {
 	t.Parallel()
 	t.Run("over-long path", func(t *testing.T) {
@@ -231,11 +213,6 @@ func TestLoadManifestAccepts(t *testing.T) {
 	}
 }
 
-// TestManifestEntryCountCaseInsensitive pins that the shared pre-decode
-// counter matches the "entries" key the same way encoding/json matches the
-// struct field: case-insensitively. json routes "Entries"/"ENTRIES" into
-// m.Entries, so a case-sensitive count would let an over-cap array under an
-// alternate spelling reach the typed decode uncounted.
 func TestManifestEntryCountCaseInsensitive(t *testing.T) {
 	t.Parallel()
 	for _, key := range []string{"entries", "Entries", "ENTRIES", "eNtRiEs"} {

@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// TestSystemHealthGolden pins the read's shape. A change to these bytes is a
-// change to systemHealthVersion.
 func TestSystemHealthGolden(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
@@ -74,8 +72,6 @@ func TestSystemHealthGolden(t *testing.T) {
 	golden.Assert(t, "system_health", append(got, '\n'))
 }
 
-// TestClassifySystemHealthItem walks the gate's exemptions in the order the
-// classifier reads them.
 func TestClassifySystemHealthItem(t *testing.T) {
 	t.Parallel()
 	blocking, advisory := domain.HealthPostureBlocking, domain.HealthPostureAdvisory
@@ -134,11 +130,6 @@ func TestClassifySystemHealthItem(t *testing.T) {
 	}
 }
 
-// TestInspectHealthServedEqualsDirect reads the root's health items through
-// a daemon, stops it, and expects the same items from the file: the seed's
-// blocking notice holds, an advisory notice does not, and a closed notice is
-// not listed. The daemon raises notices of its own at start, so items are
-// found by id.
 func TestInspectHealthServedEqualsDirect(t *testing.T) {
 	t.Parallel()
 	h, dbPath := startSeededDaemon(t)
@@ -176,16 +167,11 @@ func TestInspectHealthServedEqualsDirect(t *testing.T) {
 		advisory.HoldReason != nil || advisory.HealthDiagnostic == nil {
 		t.Errorf("advisory item = %+v", advisory)
 	}
-	// The reads above moved nothing.
 	if after := inspect[systemHealth](t, ctx, "health", "-db", dbPath); after.AsOfRevision != direct.AsOfRevision {
 		t.Fatalf("revision moved from %d to %d across reads", direct.AsOfRevision, after.AsOfRevision)
 	}
 }
 
-// TestInspectHealthReadsStoppedRootWithRecipeEvidence: with no
-// -approved-recipe, a row whose evidence names the daemon's recipe is
-// refused, listed by id beside the health items it does not hide, and the
-// stderr note says what the read needs. With the digest the read is clean.
 func TestInspectHealthReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 	t.Parallel()
 	recipe := domain.Digest("sha256:" + strings.Repeat("e", 64))
@@ -233,11 +219,6 @@ func TestInspectHealthReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 	}
 }
 
-// TestSystemHealthAgreesWithTheGate reads a store the way admission does:
-// a supersession the store's waiver covers reads superseded, one it does not
-// cover holds with the gate's reason, and a system_health row the store
-// refuses fails the gate, so the read lists the refused row and leaves every
-// item's admission null instead of guessing.
 func TestSystemHealthAgreesWithTheGate(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -306,9 +287,6 @@ func TestSystemHealthAgreesWithTheGate(t *testing.T) {
 	}
 }
 
-// putSystemHealthItem writes a daemon-subject system_health item, as the
-// daemon's stop notices are written; edit, when set, changes the input first.
-// The store must approve any recipe the edited evidence names.
 func putSystemHealthItem(
 	t *testing.T, st *store.Store, id domain.ItemID, posture domain.HealthPosture,
 	edit func(*domain.AttentionItemInput), approved ...domain.Digest,
@@ -350,8 +328,6 @@ func healthItem(health systemHealth, id domain.ItemID) *systemHealthItem {
 	return nil
 }
 
-// comparableHealth is the read without its wall-clock stamp and revision,
-// which differ between two reads of unchanged state.
 func comparableHealth(t *testing.T, health systemHealth) []byte {
 	t.Helper()
 	health.AsOf, health.AsOfRevision = time.Time{}, 0

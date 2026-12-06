@@ -18,15 +18,12 @@ import (
 
 const notReadyDetail = "no default branch"
 
-// refuseNotReady is a readiness gate that refuses every project.
 func refuseNotReady(_ context.Context, _ *store.ReadTx, project domain.ProjectID) error {
 	return &domain.ProjectNotReadyError{ProjectID: project, NotPassed: []domain.ProjectReadinessResult{{
 		Check: domain.ProjectReadinessRepositoryBase, Status: domain.ProjectReadinessFailed, Detail: notReadyDetail,
 	}}}
 }
 
-// requireSubmissionAbsent fails unless the store holds no run or manual
-// submission for req.
 func requireSubmissionAbsent(t *testing.T, st *store.Store, req submitApplyRequest) {
 	t.Helper()
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -44,10 +41,6 @@ func requireSubmissionAbsent(t *testing.T, st *store.Store, req submitApplyReque
 	}
 }
 
-// TestSubmitApplyRefusedWhileProjectNotReady: a submission through the
-// daemon's control socket for a project that is not ready is refused and
-// writes no run or submission; once recorded, the same submission replays
-// while the project is not ready.
 func TestSubmitApplyRefusedWhileProjectNotReady(t *testing.T) {
 	t.Parallel()
 	req := declareApplyRequest(t, egressApplyRequest(t, nil))
@@ -72,18 +65,11 @@ func TestSubmitApplyRefusedWhileProjectNotReady(t *testing.T) {
 	}
 }
 
-// TestControlSocketAppliesTheReadinessGateToSubmissions: the socket's
-// /submissions route applies the gate the route inputs carry. It refuses the
-// submission and records nothing while that gate refuses, and accepts the
-// same submission when the inputs carry no gate (#3797).
 func TestControlSocketAppliesTheReadinessGateToSubmissions(t *testing.T) {
 	t.Parallel()
 	req := declareApplyRequest(t, egressApplyRequest(t, nil))
-	// submit posts req to a control socket serving a fresh store.
 	submit := func(t *testing.T, gate engine.ProjectReadinessGate) (*store.Store, submitResult, error) {
 		t.Helper()
-		// The socket compares the client's path with its own resolved one, and
-		// TempDir's may go through a symlink.
 		root, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)

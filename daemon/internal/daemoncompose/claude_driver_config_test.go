@@ -47,8 +47,6 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 	if err := cliHeld.Validate(); err != nil {
 		t.Fatalf("a CLI-held review with no snapshot rejected: %v", err)
 	}
-	// Every binding that lands in a durable admission record must be
-	// operator-supplied: a default would record an unaudited value.
 	tests := map[string]func(*ClaudeDriverConfig){
 		"agent image":                  func(c *ClaudeDriverConfig) { c.AgentImage = "" },
 		"exporter image":               func(c *ClaudeDriverConfig) { c.ExporterImage = "" },
@@ -66,8 +64,6 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		"base ref shape": func(c *ClaudeDriverConfig) {
 			c.BaseRef = "refs/heads/main"
 		},
-		// The lineup names every identity, so the tree it is read from is a
-		// required binding.
 		"agent tree":        func(c *ClaudeDriverConfig) { c.AgentTreeCheckout = "" },
 		"agent tree commit": func(c *ClaudeDriverConfig) { c.AgentTreeCommit = "" },
 		"agent tree shape":  func(c *ClaudeDriverConfig) { c.AgentTreeCheckout = "relative/checkout" },
@@ -82,16 +78,12 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		"review auth snapshot under a CLI-held home": func(c *ClaudeDriverConfig) {
 			c.ReviewAuthMode = ward.CodexAuthCLIHeld
 		},
-		"review instructions":   func(c *ClaudeDriverConfig) { c.ReviewInstructions = "" },
-		"review workspace size": func(c *ClaudeDriverConfig) { c.ReviewWorkspaceSizeMB = 0 },
-		"credentials dir":       func(c *ClaudeDriverConfig) { c.CredentialsDir = "" },
-		"allowed paths":         func(c *ClaudeDriverConfig) { c.AllowedPaths = nil },
-		// Match-everything equivalents do not name the paths unattended work
-		// may rewrite, even when their spelling is not the literal "**".
+		"review instructions":        func(c *ClaudeDriverConfig) { c.ReviewInstructions = "" },
+		"review workspace size":      func(c *ClaudeDriverConfig) { c.ReviewWorkspaceSizeMB = 0 },
+		"credentials dir":            func(c *ClaudeDriverConfig) { c.CredentialsDir = "" },
+		"allowed paths":              func(c *ClaudeDriverConfig) { c.AllowedPaths = nil },
 		"match-everything allowlist": func(c *ClaudeDriverConfig) { c.AllowedPaths = []string{"**/*"} },
 		"malformed allowlist":        func(c *ClaudeDriverConfig) { c.AllowedPaths = []string{"daemon/[abc"} },
-		// The rebuild's egress flags mean nothing without the base to build
-		// from, and a malformed one would refuse every rebuild at run time.
 		"build proxy without base build ref": func(c *ClaudeDriverConfig) {
 			c.Rebuild.BuildProxy = "http://192.168.64.1:3128"
 		},
@@ -107,7 +99,6 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		"build dns shape": func(c *ClaudeDriverConfig) {
 			c.Rebuild = projectimage.BuildInputs{BaseBuildRef: "local/agent:test", DNS: []string{"--flag"}}
 		},
-		// A half-set pair names settings no store held together.
 		"half-set settings revisions": func(c *ClaudeDriverConfig) {
 			c.SettingsRevisions = &domain.SettingsRevisions{Instance: 3}
 		},
@@ -163,9 +154,6 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 	}
 }
 
-// noImageClaudeConfig is cfg for a project with no project image: the agent
-// base and a binding to its repository and approved recipe take the image's
-// place.
 func noImageClaudeConfig(cfg ClaudeDriverConfig) ClaudeDriverConfig {
 	cfg.AgentImage = ""
 	cfg.AgentBaseImage = domain.ImageRef("ghcr.io/x/agent-base@sha256:" + strings.Repeat("f", 64))

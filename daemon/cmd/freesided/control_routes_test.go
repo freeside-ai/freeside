@@ -370,8 +370,6 @@ func TestControlFindsDatabaseBehindDanglingSymlink(t *testing.T) {
 	if err := os.Symlink(target, alias); err != nil {
 		t.Fatal(err)
 	}
-	// From empty on purpose: the daemon's first start creates the database
-	// behind the dangling symlink.
 	h, err := run(t.Context(), nil, config{Environment: environmentEphemeral, DBPath: alias, ListenAddr: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
@@ -606,9 +604,6 @@ func TestControlSnapshotPreservesRequestedRecipes(t *testing.T) {
 	}
 }
 
-// TestControlServesExecutionMode pins the read a real-work run uses to prove
-// prod runs no driver (#2080): every daemon answers it on its control socket,
-// and the rig host's probe reads it through the advertisement.
 func TestControlServesExecutionMode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -659,12 +654,6 @@ func TestControlServesExecutionMode(t *testing.T) {
 	}
 }
 
-// TestProdExecutionReadErrorNamesItsOwnTimeout pins that only the probe's own
-// budget marks a failed read as unanswered: a caller's deadline that ended
-// first keeps today's error. Either way the error stays a deadline error.
-// The read goes through the real control client, because net/http reports a
-// context's cause rather than ctx.Err(); an already-past deadline stands in
-// for the 5s wait.
 func TestProdExecutionReadErrorNamesItsOwnTimeout(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -707,9 +696,6 @@ func TestProdExecutionReadErrorNamesItsOwnTimeout(t *testing.T) {
 	})
 }
 
-// TestProdExecutionProbeFailsClosed pins that only a missing advertisement
-// reads as "not running": an advertisement whose socket is gone, or a daemon
-// that does not serve the read, is an error the composition check fails on.
 func TestProdExecutionProbeFailsClosed(t *testing.T) {
 	t.Parallel()
 	host := newProductionRigHost()
@@ -730,8 +716,6 @@ func TestProdExecutionProbeFailsClosed(t *testing.T) {
 		}
 	})
 	t.Run("daemon without the read", func(t *testing.T) {
-		// The pairing control serves the socket without the daemon's control
-		// routes, as an installed build older than the read does.
 		p, _ := startPairingControlTest(t, nil)
 		if _, _, err := host.ProdExecution(t.Context(), p.dbPath); err == nil {
 			t.Fatal("probe accepted a daemon that does not serve the execution read")

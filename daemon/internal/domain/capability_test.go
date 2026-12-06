@@ -26,9 +26,6 @@ func TestNewCapabilitySnapshotIsCanonical(t *testing.T) {
 	}
 }
 
-// TestCapabilitySnapshotDetachesFromCaller pins that a snapshot cannot be
-// mutated through the slice the caller passed in: the whole point of a frozen
-// spawn-time declaration is that nothing later rewrites it.
 func TestCapabilitySnapshotDetachesFromCaller(t *testing.T) {
 	caller := []domain.RunnerCapability{domain.CapDetachableWorkspace, domain.CapPostExitExport}
 	snapshot := domain.NewCapabilitySnapshot(caller...)
@@ -78,7 +75,6 @@ func TestMissingCapabilities(t *testing.T) {
 			[]domain.RunnerCapability{domain.CapNetworklessExport},
 		},
 		{
-			// A policy typo must never widen into an accidental pass.
 			"invalid floor member",
 			[]domain.RunnerCapability{domain.RunnerCapability("supports_teleportation")},
 			[]domain.RunnerCapability{domain.RunnerCapability("supports_teleportation")},
@@ -96,7 +92,6 @@ func TestMissingCapabilities(t *testing.T) {
 			}
 		})
 	}
-	// A nil declaration satisfies nothing: the fail-closed direction.
 	if got := domain.MissingCapabilities(nil, []domain.RunnerCapability{domain.CapPostExitExport}); len(got) != 1 {
 		t.Fatalf("MissingCapabilities(nil, floor) = %v, want the whole floor", got)
 	}

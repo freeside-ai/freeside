@@ -13,7 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// swiftShippedBakeRun is the shipped stage's one read of the discovery stage.
 const swiftShippedBakeRun = "RUN --mount=type=bind,from=project-swift-discovery,source=" +
 	swiftMirrorURLsPath + ",target=" + swiftMirrorListMount +
 	` ["/usr/bin/busybox", "sh", "` + swiftMirrorBakePath + `", "` + swiftMirrorListMount + `"]`
@@ -40,8 +39,6 @@ const (
 `
 )
 
-// writeSwiftFixture writes a Swift package at packageDir under directory,
-// with no package.json or go.mod anywhere in the tree.
 func writeSwiftFixture(directory, packageDir string) error {
 	pkg := filepath.Join(directory, filepath.FromSlash(packageDir))
 	if err := os.MkdirAll(filepath.Join(pkg, "Sources", "App"), 0o700); err != nil {
@@ -64,7 +61,6 @@ func swiftRequest(packageDir string) Request {
 	return request
 }
 
-// resolvedWithPin is testPackageResolved with its one pin's body replaced.
 func resolvedWithPin(pin string) string {
 	return `{"pins":[` + pin + `],"version":3}`
 }
@@ -121,7 +117,6 @@ func TestBuildContextPreparationBindsSwiftInputs(t *testing.T) {
 				`ARG PROJECT_SWIFT_APT_PACKAGES="` + strings.Join(swiftAptPackages, " ") + `"`,
 				"https://download.swift.org/swift-${PROJECT_SWIFT_VERSION}-release/debian12-aarch64/",
 				`echo "${PROJECT_SWIFT_SHA256}  /opt/freeside/project-toolchain/swift.tar.gz" | sha256sum -c -`,
-				// Both stages install from the snapshot alone.
 				snapshot,
 				"http://snapshot.debian.org/archive/debian-security/" + swiftAptSnapshot + "/ trixie-security main",
 				`-o "Dir::Etc::SourceParts=$apt_dir/parts" -o Acquire::Check-Valid-Until=false`,
@@ -153,8 +148,6 @@ func TestBuildContextPreparationBindsSwiftInputs(t *testing.T) {
 			if got := strings.Count(containerfile, snapshot); got != 2 {
 				t.Errorf("Swift Containerfile installs from the snapshot in %d stages, want 2", got)
 			}
-			// Discovery runs manifest code, so the stage the image ships
-			// takes only the URL list from it and never runs a resolve.
 			_, shipped, ok := strings.Cut(containerfile, "\nFROM project-swift-runtime\n")
 			if !ok {
 				t.Fatal("Swift Containerfile has no shipped stage built on the runtime")
@@ -164,9 +157,6 @@ func TestBuildContextPreparationBindsSwiftInputs(t *testing.T) {
 					t.Errorf("the shipped stage holds %q", forbidden)
 				}
 			}
-			// The one line that reads the discovery stage is the bake's
-			// read-only bind mount of the URL list; a COPY from it would ship
-			// whatever manifest code left at that path.
 			for line := range strings.SplitSeq(shipped, "\n") {
 				if strings.Contains(line, "from=") && line != swiftShippedBakeRun {
 					t.Errorf("the shipped stage reads another stage outside the bake's mount: %q", line)
@@ -196,10 +186,9 @@ func TestBuildContextRefusesUnsupportedSwiftInputs(t *testing.T) {
 	cases := []struct {
 		name       string
 		packageDir string
-		// extra edits the app-package fixture as applyTree does.
-		extra   tree
-		refusal string
-		invalid bool
+		extra      tree
+		refusal    string
+		invalid    bool
 	}{
 		{
 			"root package.json beside a declared package", "app",
@@ -315,8 +304,6 @@ func TestBuildContextRefusesUnsupportedSwiftInputs(t *testing.T) {
 	}
 }
 
-// Without a declaration, a root Package.swift selects Swift only when no
-// earlier toolchain claims the tree.
 func TestBuildContextSelectsSwiftAtTheRootLast(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -423,7 +410,6 @@ func TestSwiftPrepareScriptAndLauncherBindTheImagePaths(t *testing.T) {
 			t.Errorf("Swift mirror bake lacks %q", binding)
 		}
 	}
-	// The bake runs in a layer the image ships, so it must run no Swift.
 	if strings.Contains(swiftMirrorBake, "swift ") {
 		t.Error("the Swift mirror bake runs swift, which evaluates manifest code")
 	}
@@ -652,7 +638,6 @@ func TestEvaluateRebuildAppliesTheSwiftClauses(t *testing.T) {
 	}{
 		{name: "source-only head", changes: map[string]string{"app/Sources/App/App.swift": "public let app = 2\n"}},
 		{
-			// Go and npm manifests are not a Swift image's inputs.
 			name:    "root go.mod added",
 			changes: map[string]string{"go.mod": testGoMod, "go.sum": testGoSum},
 		},
@@ -718,7 +703,6 @@ func TestEvaluateRebuildAppliesTheSwiftClauses(t *testing.T) {
 				t.Fatalf("decision = %+v, want needed=%t", decision, test.needed)
 			}
 			check(t, decision)
-			// Upkeep applies the same clauses, from the image's build commit.
 			decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, head, gatePolicy(t, ""), nil)
 			if err != nil || !decision.Needed {
 				t.Fatalf("EvaluateUpkeep = %+v, %v; want the gate applied", decision, err)

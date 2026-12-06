@@ -15,11 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestPublicationPassRunsUnderADrainOnlyForAHeldReview: with no drain a pass
-// starts and counts as running publication work until it ends. Under a drain
-// a pass starts only while a launched review holds its slot, since only a
-// pass's cleanup frees that slot; with none held it starts nothing and
-// leaves nothing counted.
 func TestPublicationPassRunsUnderADrainOnlyForAHeldReview(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -59,8 +54,6 @@ func TestPublicationPassRunsUnderADrainOnlyForAHeldReview(t *testing.T) {
 	begin("drained, a review held", true)
 }
 
-// seedHeldReviewSlot records a review admission with no outcome, which holds
-// its pool's review slot.
 func seedHeldReviewSlot(t *testing.T, st *store.Store) {
 	t.Helper()
 	digest := func(fill string) domain.Digest { return domain.Digest("sha256:" + strings.Repeat(fill, 64)) }
@@ -106,10 +99,6 @@ func seedHeldReviewSlot(t *testing.T, st *store.Store) {
 	}
 }
 
-// TestUpdateDrainHoldsAVerificationJob: a drain refuses a verification job
-// before its first container, as a retryable wait recorded as update_drain,
-// with nothing counted; after the lift the job reserves and counts as a
-// running verification job until it ends.
 func TestUpdateDrainHoldsAVerificationJob(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -163,9 +152,6 @@ func TestUpdateDrainHoldsAVerificationJob(t *testing.T) {
 	}
 }
 
-// TestImageUpkeepSkipsARebuildWhileDraining: under a drain an upkeep pass
-// starts no build and settles nothing, so the first pass after the lift
-// rebuilds at the tip and counts as a running image build while it does.
 func TestImageUpkeepSkipsARebuildWhileDraining(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -214,11 +200,6 @@ func TestImageUpkeepSkipsARebuildWhileDraining(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainHoldsAReviewAdmission: a drain refuses a review admission
-// before its row is written, so no slot is held for a review that can't
-// launch. The routed and shadow arms both wait as update_drain holds, the
-// shadow one within its window as a capacity wait does, and the lift lets
-// the admission through.
 func TestUpdateDrainHoldsAReviewAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

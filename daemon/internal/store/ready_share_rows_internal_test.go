@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// TestReadReadyShareRowsSkipsUndecodableRows covers the rows the lenient
-// decode skips. The good rows' projection is checked end to end, through
-// the store's item writer, by the ready-share command's tests.
 func TestReadReadyShareRowsSkipsUndecodableRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

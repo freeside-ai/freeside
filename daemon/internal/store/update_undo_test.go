@@ -19,24 +19,15 @@ import (
 
 const newerDrainBuild domain.Digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 
-// undoFixture is the state an installer leaves when an updated daemon fails:
-// a checkpoint taken while the old daemon was drained, and a live database
-// the new build changed afterwards.
 type undoFixture struct {
 	db, checkpoint, sha256 string
-	// localBackup is the encrypted local backup checkpoint the failed
-	// build's maintenance pass wrote; its bytes are opaque to the undo.
-	localBackup     string
-	checkpointEpoch string
-	drain           domain.UpdateDrainTransition
+	localBackup            string
+	checkpointEpoch        string
+	drain                  domain.UpdateDrainTransition
 }
 
-// newerBuildWrites is what the failed build did to the live database after
-// the checkpoint, as SQL run on it.
 type newerBuildWrites []string
 
-// migrated is a newer build's migration: a table this binary doesn't know
-// and a schema_migrations row past this binary's head.
 func migrated(t *testing.T) newerBuildWrites {
 	t.Helper()
 	head, err := store.CurrentSchemaVersion()
@@ -55,11 +46,6 @@ func drainRowSQL(state domain.UpdateDrainState, build domain.Digest, at time.Tim
 		string(state) + `', '` + string(build) + `', 0, '` + at.Format(time.RFC3339Nano) + `')`
 }
 
-// newUndoFixture checkpoints a drained store, then applies writes to the
-// live file with a WAL connection that is never checkpointed, and copies the
-// file and its -wal while that connection is open: the live database is left
-// as a crashed daemon leaves it, with the newer build's writes only in the
-// -wal.
 func newUndoFixture(t *testing.T, writes newerBuildWrites) undoFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -141,9 +127,6 @@ func fileSHA256(t *testing.T, path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// fileDigests records the bytes of the database files an undo may touch, so
-// a refusal can be shown to change nothing. The -shm file is left out: a
-// read-only reader of a WAL database creates it.
 func (f undoFixture) fileDigests(t *testing.T) map[string]string {
 	t.Helper()
 	digests := map[string]string{}
@@ -180,11 +163,6 @@ func requireAbsent(t *testing.T, paths ...string) {
 	}
 }
 
-// requireRestored checks the live database is the checkpoint again: this
-// binary opens it at its own schema, the newer build's table is gone, the
-// drain the checkpoint held is still in force, the epoch is new, and every
-// file the undo set aside, staged, or restored from is gone, along with the
-// failed build's local backup checkpoint.
 func requireRestored(t *testing.T, f undoFixture, result store.UpdateUndoResult) {
 	t.Helper()
 	ctx := t.Context()
@@ -222,9 +200,6 @@ func requireRestored(t *testing.T, f undoFixture, result store.UpdateUndoResult)
 	}
 }
 
-// TestUndoUpdateRestoresMigratedDatabase: a build that migrated and crashed
-// before lifting the drain is undone, though its migration lives only in a
-// -wal the restore must not replay.
 func TestUndoUpdateRestoresMigratedDatabase(t *testing.T) {
 	t.Parallel()
 	f := newUndoFixture(t, migrated(t))
@@ -248,8 +223,6 @@ func TestUndoUpdateRestoresMigratedDatabase(t *testing.T) {
 	}
 }
 
-// TestUndoUpdateRefuses: each case either shows the drain was lifted or
-// leaves a lift unruled out, and refuses with every file as it was.
 func TestUndoUpdateRefuses(t *testing.T) {
 	t.Parallel()
 	later := admissionEpoch.Add(time.Minute)
@@ -329,7 +302,6 @@ func TestUndoUpdateRefuses(t *testing.T) {
 	}
 }
 
-// TestCheckUpdateUndo pins the lift rule on the logs alone.
 func TestCheckUpdateUndo(t *testing.T) {
 	t.Parallel()
 	entry := func(id int64, state domain.UpdateDrainState, minute int) store.UpdateDrainLogEntry {
@@ -366,9 +338,6 @@ func TestCheckUpdateUndo(t *testing.T) {
 	}
 }
 
-// TestUndoUpdateResumes: a run killed at each point of the swap is finished
-// by the next run, which never repeats the drain check against a database it
-// has already set aside.
 func TestUndoUpdateResumes(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -405,8 +374,6 @@ func TestUndoUpdateResumes(t *testing.T) {
 				if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err != nil {
 					t.Fatal(err)
 				}
-				// Put the checkpoint back as though the run had stopped
-				// before deleting it; the restored database stays.
 				if err := store.CopyDatabaseFile(t.Context(), f.db, f.checkpoint); err != nil {
 					t.Fatal(err)
 				}
@@ -418,7 +385,6 @@ func TestUndoUpdateResumes(t *testing.T) {
 			t.Parallel()
 			f := newUndoFixture(t, migrated(t))
 			tc.interrupt(t, f)
-			// The last case recreated the checkpoint from the restored file.
 			f.sha256 = fileSHA256(t, f.checkpoint)
 			result, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256)
 			if err != nil {
@@ -429,9 +395,6 @@ func TestUndoUpdateResumes(t *testing.T) {
 	}
 }
 
-// TestUndoUpdateRefusesForeignSetAside: a set-aside database that is not
-// this undo's (no checkpoint, or a live database never restored from it) is
-// never deleted or swapped.
 func TestUndoUpdateRefusesForeignSetAside(t *testing.T) {
 	t.Parallel()
 	t.Run("live database not restored", func(t *testing.T) {
@@ -445,10 +408,6 @@ func TestUndoUpdateRefusesForeignSetAside(t *testing.T) {
 		}
 		requireUnchanged(t, f, before)
 	})
-	// An undo killed between its two renames releases the daemon lock with
-	// nothing at the live path; a daemon starting then creates an empty
-	// database there. A fresh sync_epoch alone must not read as a finished
-	// swap, or finalizing would delete the set-aside real data.
 	t.Run("live database a daemon created mid-swap", func(t *testing.T) {
 		t.Parallel()
 		f := newUndoFixture(t, migrated(t))
@@ -466,8 +425,6 @@ func TestUndoUpdateRefusesForeignSetAside(t *testing.T) {
 			!strings.Contains(err.Error(), "not this undo's") {
 			t.Fatalf("UndoUpdate: err = %v, want a refusal that keeps the set-aside database", err)
 		}
-		// Reading a WAL database that was closed cleanly recreates an empty
-		// -wal, which holds nothing.
 		if info, err := os.Stat(f.db + "-wal"); err == nil && info.Size() == 0 {
 			if err := os.Remove(f.db + "-wal"); err != nil {
 				t.Fatal(err)
@@ -475,8 +432,6 @@ func TestUndoUpdateRefusesForeignSetAside(t *testing.T) {
 		}
 		requireUnchanged(t, f, before)
 	})
-	// A restored copy some daemon reopened after the swap carries a later
-	// drain row, so it is no longer the copy the undo staged.
 	t.Run("restored database reopened", func(t *testing.T) {
 		t.Parallel()
 		f := newUndoFixture(t, migrated(t))

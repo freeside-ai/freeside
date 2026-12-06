@@ -19,10 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// historyProbe is a committed script a history command runs. It prints
-// what the command can see of the history as key=value lines the tests
-// read back from the transcript, and fails if git can't read any of it.
-// Each argument names a path to read at the head.
 const historyProbe = `#!/usr/bin/env bash
 set -euo pipefail
 echo "base=$(git rev-parse --verify "$FREESIDE_VERIFY_BASE_SHA^{commit}")"
@@ -40,16 +36,11 @@ done
 
 const historyProbeRecipe = `{"commands": [{"argv": ["bash", "history-probe.sh", "restored.txt"], "room": "project_image", "history": true}], "capture": "none"}`
 
-// candidateCommit is one commit of a multi-commit candidate: its message
-// and its changes (an empty string deletes the path).
 type candidateCommit struct {
 	message string
 	changes map[string]string
 }
 
-// commitChain commits each step on top of parent, anchors the last commit
-// against gc, moves the checkout back to parent, and returns the commits
-// in order. The message's first line is the subject; the rest is the body.
 func commitChain(t *testing.T, dir, parent string, chain []candidateCommit) []string {
 	t.Helper()
 	runGit(t, dir, "reset", "-q", "--hard", parent)
@@ -70,9 +61,6 @@ func commitChain(t *testing.T, dir, parent string, chain []candidateCommit) []st
 	return shas
 }
 
-// historyBase returns a checkout whose base commit sits on top of an
-// older one: restored.txt holds "old" before the base and "new" at it, so
-// a candidate that restores "old" reuses a blob only older history holds.
 func historyBase(t *testing.T, files map[string]string) (dir, base string) {
 	t.Helper()
 	all := map[string]string{"history-probe.sh": historyProbe, "restored.txt": "old\n", "README.md": "readme\n"}
@@ -83,8 +71,6 @@ func historyBase(t *testing.T, files map[string]string) (dir, base string) {
 	return dir, commitChain(t, dir, root, []candidateCommit{{"Advance the base", map[string]string{"restored.txt": "new\n"}}})[0]
 }
 
-// commitTree builds a commit of tree with message and exactly the given
-// parents, in order, and anchors it against gc.
 func commitTree(t *testing.T, dir, tree, message string, parents ...string) string {
 	t.Helper()
 	args := []string{"commit-tree", tree, "-m", message}
@@ -108,7 +94,6 @@ func historyOptions(t *testing.T, head, base, recipe string, room Room) Options 
 	}
 }
 
-// probeOutput returns the transcript's key=value lines for key.
 func probeOutput(res Result, key string) []string {
 	var values []string
 	for _, line := range strings.Split(string(res.Evidence[1].Content), "\n") {
@@ -119,12 +104,6 @@ func probeOutput(res Result, key string) []string {
 	return values
 }
 
-// TestVerifyHistoryGivesExactlyTheCandidateRange pins what a history
-// command sees, offline, in the real process room: both SHAs resolve,
-// base..head lists exactly the candidate's commits with their messages,
-// the diff between them works, merge-base returns the base, and HEAD is
-// the head. The multi-commit case restores a blob only history older
-// than the base holds, which a walk excluding the base would drop.
 func TestVerifyHistoryGivesExactlyTheCandidateRange(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -211,9 +190,6 @@ func TestVerifyHistoryGivesAnEmptyRangeWhenTheHeadIsTheBase(t *testing.T) {
 	}
 }
 
-// envRoom is a scripted EnvRoom that records, per call, whether it came
-// through RunEnv, the extra environment, and the workspace's .git file
-// set while the workspace still exists.
 type envRoom struct {
 	calls []envCall
 }
@@ -222,7 +198,7 @@ type envCall struct {
 	argv    []string
 	viaEnv  bool
 	env     []string
-	gitTree map[string]string // relative path to content; "" for a directory
+	gitTree map[string]string
 	hasGit  bool
 }
 
@@ -266,10 +242,6 @@ func (r *envRoom) record(workdir string, argv []string, viaEnv bool, env []strin
 
 var _ EnvRoom = (*envRoom)(nil)
 
-// TestVerifyHistoryWritesOnlyTheVerifiersGitDir pins the written .git's
-// exact file set and the environment a history command gets, and that
-// the commands around it keep today's workspace: no .git, no extra
-// environment, through Run.
 func TestVerifyHistoryWritesOnlyTheVerifiersGitDir(t *testing.T) {
 	t.Parallel()
 	checkout, base := historyBase(t, nil)
@@ -333,10 +305,6 @@ func TestVerifyHistoryWritesOnlyTheVerifiersGitDir(t *testing.T) {
 	}
 }
 
-// TestVerifyHistoryOnReentryExportsTheHeadsOwnBase pins a base-advance
-// re-entry: the workspace holds the prospective merge's tree, while the
-// exported base is the head's own base, so base..head is still exactly the
-// candidate's commits, and HEAD is the candidate head, not the merge.
 func TestVerifyHistoryOnReentryExportsTheHeadsOwnBase(t *testing.T) {
 	t.Parallel()
 	checkout, oldBase := historyBase(t, nil)
@@ -375,10 +343,6 @@ func TestVerifyHistoryOnReentryExportsTheHeadsOwnBase(t *testing.T) {
 	}
 }
 
-// TestVerifyHistoryRefusesWhatItCantGiveExactly pins the fail-closed
-// refusals: no single merge base, merged-in history that shares no
-// ancestor with the base, a tree path the written .git would collide
-// with, and a room that can't pass the environment. Nothing runs.
 func TestVerifyHistoryRefusesWhatItCantGiveExactly(t *testing.T) {
 	t.Parallel()
 	treeWith := func(t *testing.T, dir, commit, name string) string {
@@ -389,11 +353,9 @@ func TestVerifyHistoryRefusesWhatItCantGiveExactly(t *testing.T) {
 		return runGitStdin(t, dir, []byte(entries+"\n040000 tree "+inner+"\t"+name+"\n"), "mktree")
 	}
 	cases := []struct {
-		name  string
-		setup func(t *testing.T, dir, base string) (head, enforcedBase string)
-		want  error
-		// malformed says whether the refusal also reads as a malformed
-		// tree, which the engine stops on rather than retrying.
+		name      string
+		setup     func(t *testing.T, dir, base string) (head, enforcedBase string)
+		want      error
 		malformed bool
 	}{
 		{"two merge bases", func(t *testing.T, dir, base string) (string, string) {
@@ -411,8 +373,6 @@ func TestVerifyHistoryRefusesWhatItCantGiveExactly(t *testing.T) {
 			root := runGit(t, dir, "rev-parse", base+"^")
 			unrelated := commitTree(t, dir, tree, "unrelated root")
 			enforced := commitTree(t, dir, tree, "Land unrelated history", base, unrelated)
-			// Both of the head's merged-in parents are older than the
-			// enforced base, and they come from different roots.
 			c1 := commitTree(t, dir, tree, "Add feature one", enforced)
 			c2 := commitTree(t, dir, tree, "Merge unrelated", c1, unrelated)
 			return commitTree(t, dir, tree, "Merge root", c2, root), enforced
@@ -457,9 +417,6 @@ func TestVerifyHistoryRefusesWhatItCantGiveExactly(t *testing.T) {
 	})
 }
 
-// repositoryCheckFiles returns a base tree holding #3121's two scripts as
-// the repository holds them, run-check.sh to call one over the exported
-// range, and a migration for the migration-history check to guard.
 func repositoryCheckFiles(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{
@@ -476,10 +433,6 @@ func repositoryCheckFiles(t *testing.T) map[string]string {
 	return files
 }
 
-// TestVerifyHistoryRunsTheRepositoryChecks runs #3121's two scripts, as
-// the repository holds them, through Verify in the process room: a good
-// candidate passes both, a bad commit message fails the commit-message
-// check, and deleting a migration fails the migration-history check.
 func TestVerifyHistoryRunsTheRepositoryChecks(t *testing.T) {
 	t.Parallel()
 	files := repositoryCheckFiles(t)
@@ -526,12 +479,6 @@ func TestVerifyHistoryRunsTheRepositoryChecks(t *testing.T) {
 	}
 }
 
-// TestVerifyHistoryMatchesAFullCloneOnMerges pins that a candidate
-// merging history older than its base gets CI's commit range: the
-// commit-message check, run through Verify, gives the exit code, checked
-// count, and violations the same script gives in the fixture's full
-// checkout. Mainline lands side branches as title-only "Land" merges, as
-// Freeside's own do, so a boundary commit leaking into the range fails it.
 func TestVerifyHistoryMatchesAFullCloneOnMerges(t *testing.T) {
 	t.Parallel()
 	const body = "\n\nThe fixture needs a commit with a body."
@@ -539,9 +486,6 @@ func TestVerifyHistoryMatchesAFullCloneOnMerges(t *testing.T) {
 		`{"argv": ["bash", "history-probe.sh"], "room": "project_image", "history": true}, ` +
 		`{"argv": ["bash", "run-check.sh", "scripts/check-commit-messages.sh"], "room": "project_image", "history": true}` +
 		`], "capture": "none"}`
-	// mainline returns the checkout, the commit the side branches fork
-	// from (a), and two landing merges on top of it: m1 lands a side
-	// branch forked at a, and m2 one forked at m1.
 	mainline := func(t *testing.T) (dir, a, m1, m2 string) {
 		t.Helper()
 		dir, a = historyBase(t, repositoryCheckFiles(t))
@@ -553,8 +497,6 @@ func TestVerifyHistoryMatchesAFullCloneOnMerges(t *testing.T) {
 		m2 = land(m1, "side-two.txt", "Land side two (#2)")
 		return dir, a, m1, m2
 	}
-	// commit adds one good commit on parent; merge merges the second
-	// parent into the first.
 	commit := func(t *testing.T, dir, parent, file string) string {
 		t.Helper()
 		return commitChain(t, dir, parent, []candidateCommit{{"Add " + file + body, map[string]string{file: file + "\n"}}})[0]
@@ -564,8 +506,7 @@ func TestVerifyHistoryMatchesAFullCloneOnMerges(t *testing.T) {
 		return commitTree(t, dir, mergedTree(t, dir, first, second), subject, first, second)
 	}
 	cases := []struct {
-		name string
-		// candidate builds the head; the enforced base is m2.
+		name      string
 		candidate func(t *testing.T, dir, a, m1, m2 string) string
 		exit      int
 	}{
@@ -604,7 +545,6 @@ func TestVerifyHistoryMatchesAFullCloneOnMerges(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Verify: %v", err)
 			}
-			// The probe exits 0 only if fsck --connectivity-only passes.
 			if len(res.Steps) != 2 || res.Steps[0].ExitCode != 0 || res.Steps[1].ExitCode != tc.exit {
 				t.Fatalf("steps = %+v, want the probe exiting 0 and the check %d; transcript:\n%s", res.Steps, tc.exit, res.Evidence[1].Content)
 			}
@@ -620,8 +560,6 @@ func TestVerifyHistoryMatchesAFullCloneOnMerges(t *testing.T) {
 	}
 }
 
-// checkResultLines returns check-commit-messages.sh's violation and
-// summary lines from its output, in order.
 func checkResultLines(out []byte) []string {
 	var lines []string
 	for _, line := range strings.Split(string(out), "\n") {
@@ -632,9 +570,6 @@ func checkResultLines(out []byte) []string {
 	return lines
 }
 
-// TestVerifyHistoryReportGolden pins the report shape a history step adds:
-// the step's history flag and the report's history base. The fixture's
-// SHAs are deterministic, so the golden holds real values.
 func TestVerifyHistoryReportGolden(t *testing.T) {
 	t.Parallel()
 	checkout, base := historyBase(t, nil)
@@ -655,8 +590,6 @@ func TestVerifyHistoryReportGolden(t *testing.T) {
 	}
 }
 
-// TestParseReportRefusesHistoryWithoutABase pins that a report can't
-// claim a history step without naming the base its range started at.
 func TestParseReportRefusesHistoryWithoutABase(t *testing.T) {
 	t.Parallel()
 	rep := Report{

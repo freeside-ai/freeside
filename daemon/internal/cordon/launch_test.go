@@ -24,20 +24,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// fakeHost is the kernel as the proof sees it: a set of live members, and
-// the live supervisors, which aren't members.
 type fakeHost struct {
-	mu      sync.Mutex
-	members map[int]bool
-	// supervisors maps each live supervisor's pid to what SIGTERM does to
-	// it.
+	mu          sync.Mutex
+	members     map[int]bool
 	supervisors map[int]func()
-	// killErr, when set, fails the kill of that pid.
-	killErr map[int]error
-	// killing, when set, runs before each kill.
-	killing func()
-	// terminated lists the pids sent SIGTERM.
-	terminated []int
+	killErr     map[int]error
+	killing     func()
+	terminated  []int
 }
 
 func newFakeHost() *fakeHost {
@@ -48,7 +41,6 @@ func (h *fakeHost) live() ([]hostProcess, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	listed := []hostProcess{{pid: 1, settled: true}, {pid: os.Getpid(), settled: true}}
-	// A fake process's start time is its pid, so same can check it.
 	for pid := range h.members {
 		listed = append(listed, hostProcess{pid: pid, start: int64(pid), settled: true})
 	}
@@ -136,7 +128,6 @@ func (h *fakeHost) alive() []int {
 	return pids
 }
 
-// fakeProcess is a started process whose exit the test controls.
 type fakeProcess struct {
 	host     *fakeHost
 	id       int
@@ -176,33 +167,21 @@ func (p *fakeProcess) sent() []syscall.Signal {
 
 func (p *fakeProcess) closeIO(time.Duration) {}
 
-// agentScript is what the fake agent does once started: it gets its spec
-// and its process, and runs in its own goroutine.
 type agentScript func(spec processSpec, p *fakeProcess)
 
-// fakeLauncher starts a canary (pid 100) and an agent (pid 200) that leaves
-// a detached child (pid 201), as a CLI's tool shell does.
 type fakeLauncher struct {
-	host   *fakeHost
-	script agentScript
-	specs  []processSpec
-	// secrets holds what each started process could read from its token
-	// pipe, nil for none.
-	secrets [][]byte
-	agent   *fakeProcess
-	// canaryNeverJoins keeps the canary out of the member set.
+	host             *fakeHost
+	script           agentScript
+	specs            []processSpec
+	secrets          [][]byte
+	agent            *fakeProcess
 	canaryNeverJoins bool
-	// obeyTerm makes the agent exit on SIGTERM.
-	obeyTerm bool
-	// agentStartErr, when set, fails the agent's start.
-	agentStartErr error
-	// simulator, when set, makes every launch a Simulator one over it.
-	simulator *fakeSimulator
+	obeyTerm         bool
+	agentStartErr    error
+	simulator        *fakeSimulator
 }
 
 func (l *fakeLauncher) start(spec processSpec) (process, error) {
-	// The supervisor closes the token's pipe once the process has started,
-	// so keep what this one could read from it.
 	var secret []byte
 	if spec.secret != nil {
 		var err error
@@ -210,7 +189,6 @@ func (l *fakeLauncher) start(spec processSpec) (process, error) {
 			return nil, err
 		}
 	}
-	// A merged stderr shares stdout's pipe, as startExec does.
 	if spec.mergeStderr {
 		spec.stderr = spec.stdout
 	}
@@ -231,13 +209,8 @@ func (l *fakeLauncher) start(spec processSpec) (process, error) {
 	return p, nil
 }
 
-// fakeSupervisorPID is the pid an in-process supervisor claims as.
 const fakeSupervisorPID = 300
 
-// startSupervisor runs the supervisor's body in process, as
-// fakeSupervisorPID on the host, with the launcher as its process starter:
-// what RunSupervisor runs in its own process, given what b's newHost
-// returns.
 func (l *fakeLauncher) startSupervisor(b *Backend) func(supervisorSpec) (supervisorProcess, error) {
 	return func(spec supervisorSpec) (supervisorProcess, error) {
 		runsRoot, runID := spec.argv[len(spec.argv)-2], spec.argv[len(spec.argv)-1]
@@ -268,8 +241,6 @@ type fakeSupervisor chan int
 
 func (s fakeSupervisor) wait() int { return <-s }
 
-// useFakes makes b run on l: its host, its process starter, and an
-// in-process supervisor.
 func useFakes(b *Backend, l *fakeLauncher) {
 	b.facts = func() (HostFacts, error) { return HostFacts{}, nil }
 	b.newHost = func() (hostProcesses, error) { return l.host, nil }
@@ -295,8 +266,6 @@ func fakeBackend(t *testing.T, cfg Config, l *fakeLauncher) *Backend {
 	return b
 }
 
-// fixtureToken is a setup token's shape, split so no tracked line matches
-// the credential rules (scripts/check-credential-literals.sh).
 const fixtureToken = "sk-ant-" + "oat01-cordon-fixture-0123456789abcdefghijklmnopqrstuvwxyz"
 
 func request(id string) LaunchRequest {
@@ -310,8 +279,6 @@ func request(id string) LaunchRequest {
 	}
 }
 
-// readFrame reads one line of a streamed launch's input, as the CLI does,
-// and returns the line and its message's text.
 func readFrame(r *bufio.Reader) (line []byte, text string, err error) {
 	line, err = r.ReadBytes('\n')
 	if err != nil {
@@ -333,8 +300,6 @@ func readFrame(r *bufio.Reader) (line []byte, text string, err error) {
 	return line, frame.Message.Content, nil
 }
 
-// firstMessage returns the text of a streamed launch's first message: the
-// prompt.
 func firstMessage(stdin io.Reader) string {
 	_, text, _ := readFrame(bufio.NewReader(stdin))
 	return text
@@ -383,12 +348,6 @@ func TestLaunchReturnsTheExitStatusOnceNoMemberIsAlive(t *testing.T) {
 	})
 }
 
-// TestLaunchEnvironmentIsTheFixedList shows the daemon's own environment
-// never reaches a launch: the canary gets the fixed list, and the agent the
-// fixed list plus the name of its token's descriptor. The PATH is the
-// launch PATH, spelled out so a change to the list fails here. Each process
-// starts sandbox-exec by absolute path, and sandbox-exec starts the canary
-// and the agent by absolute path, so neither resolves through that PATH.
 func TestLaunchEnvironmentIsTheFixedList(t *testing.T) {
 	t.Setenv("FREESIDE_CORDON_DAEMON_ONLY", "leak")
 	cfg := testConfig(t)
@@ -427,10 +386,6 @@ func TestLaunchEnvironmentIsTheFixedList(t *testing.T) {
 	})
 }
 
-// confinedProgram returns the program argv has sandbox-exec start, after
-// the rule file, its parameters, and the "--" that ends them, and fails the
-// test unless argv starts sandbox-exec by absolute path and ends its
-// options there.
 func confinedProgram(t *testing.T, argv []string) string {
 	t.Helper()
 	if len(argv) < 4 || argv[0] != "/usr/bin/sandbox-exec" || argv[1] != "-f" {
@@ -446,9 +401,6 @@ func confinedProgram(t *testing.T, argv []string) string {
 	return argv[i+1]
 }
 
-// TestLaunchHandsTheTokenToTheAgentAlone shows the token reaches the agent
-// on its own pipe and nowhere else a spec carries: not the canary, not an
-// argument, not the environment, and not the prompt's stdin.
 func TestLaunchHandsTheTokenToTheAgentAlone(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -481,8 +433,6 @@ func TestLaunchHandsTheTokenToTheAgentAlone(t *testing.T) {
 	})
 }
 
-// TestLaunchRefusesAMissingTokenBeforeCreatingAnything covers a request
-// with the zero token: nothing is claimed, seeded, or started.
 func TestLaunchRefusesAMissingTokenBeforeCreatingAnything(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -508,8 +458,6 @@ func TestLaunchRefusesAMissingTokenBeforeCreatingAnything(t *testing.T) {
 	})
 }
 
-// TestLaunchRequestRendersNoToken covers a request or a launch error that
-// reaches a log line: neither carries the token.
 func TestLaunchRequestRendersNoToken(t *testing.T) {
 	t.Parallel()
 	req := request("run-render")
@@ -542,7 +490,6 @@ func TestLaunchCancellationEndsEveryMember(t *testing.T) {
 		if got.EndedBy != EndedByCanceled {
 			t.Fatalf("EndedBy = %s, want canceled", got.EndedBy)
 		}
-		// The fake ignores SIGTERM, so EndGrace passes before SIGKILL.
 		if sent := l.agent.sent(); !slices.Equal(sent, []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}) {
 			t.Fatalf("signals = %v, want SIGTERM then SIGKILL", sent)
 		}
@@ -558,8 +505,6 @@ func TestLaunchStallLimitEndsASilentAgent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		host := newFakeHost()
 		l := &fakeLauncher{host: host, obeyTerm: true, script: func(spec processSpec, _ *fakeProcess) {
-			// Output on either stream more often than the limit keeps the
-			// launch alive.
 			for _, stream := range []io.Writer{spec.stdout, spec.stderr, spec.stdout} {
 				time.Sleep(cfg.StallLimit / 2)
 				_, _ = io.WriteString(stream, "tick\n")
@@ -573,7 +518,6 @@ func TestLaunchStallLimitEndsASilentAgent(t *testing.T) {
 		if got.EndedBy != EndedByStalled {
 			t.Fatalf("EndedBy = %s, want stalled", got.EndedBy)
 		}
-		// The last tick is at 1.5 limits, so the stall is due at 2.5.
 		if elapsed := time.Since(start); elapsed < cfg.StallLimit*5/2 {
 			t.Fatalf("stalled after %v, before the limit passed silent", elapsed)
 		}
@@ -586,8 +530,6 @@ func TestLaunchStallLimitEndsASilentAgent(t *testing.T) {
 	})
 }
 
-// TestLaunchBlocksWhenItsEndIsUnproven has a member the proof can't kill,
-// after the agent ran and when it never started.
 func TestLaunchBlocksWhenItsEndIsUnproven(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -615,13 +557,10 @@ func TestLaunchBlocksWhenItsEndIsUnproven(t *testing.T) {
 	}
 }
 
-// TestLaunchBlocksThoughItsCancellationFailed shows a launch whose end is
-// unproven is a BlockedError when its cancellation couldn't be requested
-// either, so nothing it may still be running is released or removed.
 func TestLaunchBlocksThoughItsCancellationFailed(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
-	cfg.StallLimit = 5 * time.Second // ends the agent the supervisor isn't told to
+	cfg.StallLimit = 5 * time.Second
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		host := newFakeHost()
@@ -641,14 +580,11 @@ func TestLaunchBlocksThoughItsCancellationFailed(t *testing.T) {
 	})
 }
 
-// TestLaunchRetriesAFailedCancellation fails the first, or every,
-// cancellation request: Launch keeps waiting rather than return with the
-// run alive, and reports a cancellation that never took once the run ends.
 func TestLaunchRetriesAFailedCancellation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name     string
-		failures int // -1 fails every request
+		failures int
 		took     bool
 	}{
 		{"retried", 1, true},
@@ -657,7 +593,7 @@ func TestLaunchRetriesAFailedCancellation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := testConfig(t)
-			cfg.StallLimit = 5 * time.Second // bounds the retries a failing row makes
+			cfg.StallLimit = 5 * time.Second
 			synctest.Test(t, func(t *testing.T) {
 				host := newFakeHost()
 				ctx, cancel := context.WithCancel(t.Context())
@@ -692,9 +628,6 @@ func TestLaunchRetriesAFailedCancellation(t *testing.T) {
 						t.Fatalf("Launch = %+v, %v; want canceled", got, err)
 					}
 				} else if err == nil || ended.EndedBy != EndedByCanceled {
-					// The marker was written, so the end reads as canceled,
-					// but the supervisor never heard and the stall limit
-					// ended the agent.
 					t.Fatalf("Launch = %+v, %v, end %+v; want the cancellation's failure", got, err, ended)
 				}
 				if alive := host.alive(); len(alive) != 0 {
@@ -705,17 +638,12 @@ func TestLaunchRetriesAFailedCancellation(t *testing.T) {
 	}
 }
 
-// TestLaunchRefusesAClassItsRulesArentFor: a backend launches only the class
-// its rule file was rendered for, so the cordoned backend starts no Simulator
-// or desktop run, an uncordoned backend none of another class, and none of
-// them a launch that names no class. A refusal starts no process, seeds nothing, and
-// creates no directory, even with a proof required.
 func TestLaunchRefusesAClassItsRulesArentFor(t *testing.T) {
 	t.Parallel()
 	cordoned, simulator := domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess
 	for _, tc := range []struct {
 		backend, class domain.RunnerBackendClass
-		want           error // beyond a refusal
+		want           error
 	}{
 		{cordoned, simulator, ErrUncordonedClass},
 		{cordoned, domain.BackendUncordonedDesktopHostProcess, ErrUncordonedClass},
@@ -769,9 +697,6 @@ func TestLaunchRefusesBeforeStartingWhenNoProofIsPossible(t *testing.T) {
 	})
 }
 
-// TestLaunchNeverStartsTheAgentWithoutAMemberCanary covers a query that
-// answers "not a member" for everything: the proof could never find the
-// launch's processes, so the agent doesn't start.
 func TestLaunchNeverStartsTheAgentWithoutAMemberCanary(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -803,10 +728,6 @@ func TestLaunchRefusesAClaimedOrMalformedRunID(t *testing.T) {
 	})
 }
 
-// TestLaunchRefusesACallerCLISettings shows a launch's caller can't set the
-// agent CLI's settings, which would turn its own sandbox back on or
-// replace the fixed settings, or its input format, which the supervisor
-// writes, nor hand it a prompt that isn't UTF-8.
 func TestLaunchRefusesACallerCLISettings(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -836,9 +757,6 @@ func TestLaunchRefusesACallerCLISettings(t *testing.T) {
 	})
 }
 
-// TestLaunchesUnderOneConfigurationRunIdenticalRules shows the bytes a
-// launch runs are the configuration's rendered rules, whatever the launch,
-// a check's included.
 func TestLaunchesUnderOneConfigurationRunIdenticalRules(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -946,8 +864,6 @@ func TestBackendIdentityEntersTheConfigurationDigest(t *testing.T) {
 	}
 }
 
-// TestLaunchSeedsFromTheRequestsSeeder shows a launch that brings its own
-// seeder seeds from it alone: the backend's own is never called.
 func TestLaunchSeedsFromTheRequestsSeeder(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)

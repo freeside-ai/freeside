@@ -38,9 +38,6 @@ func TestProductionAttemptApprovalDecisionSetAcceptsOnlyCurrentShape(t *testing.
 	}
 }
 
-// TestProductionAttemptRevisionLinkGate refutes forged revision links at the
-// write boundary (#1083 D2): the revised run must exist as a terminal
-// implementation run in another campaign.
 func TestProductionAttemptRevisionLinkGate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -68,7 +65,7 @@ func TestProductionAttemptRevisionLinkGate(t *testing.T) {
 	t.Run("revised run not terminal", func(t *testing.T) {
 		t.Parallel()
 		st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
-		blocked := testInitialProductionAttempt() // implementation run "run-1", no terminal milestone
+		blocked := testInitialProductionAttempt()
 		if err := st.Write(ctx, func(tx *WriteTx) error { return tx.PutProductionAttempt(ctx, blocked) }); err != nil {
 			t.Fatal(err)
 		}
@@ -81,15 +78,11 @@ func TestProductionAttemptRevisionLinkGate(t *testing.T) {
 	})
 }
 
-// TestRevisionSuccessorRequiresMarker proves the reverse superseded_by
-// projection fails closed against an inconsistent revision row: a committed
-// revision attempt whose specification run has no dispatch marker is not
-// projected as the blocked run's successor (#1083).
 func TestRevisionSuccessorRequiresMarker(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
-	blocked := testInitialProductionAttempt() // implementation run "run-1"
+	blocked := testInitialProductionAttempt()
 	inv := domain.InvocationID("inv-1")
 	blockedStatus := domain.ObservedStatusBlocked
 	if err := st.Write(ctx, func(tx *WriteTx) error {

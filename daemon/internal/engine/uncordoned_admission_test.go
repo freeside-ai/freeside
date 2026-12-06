@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// setUncordoned stands in for the project's Simulator and desktop-control
-// settings, with no writer_class.
 func setUncordoned(e *Engine, simulator, desktopControl bool) {
 	base := e.admission.environment.Base
 	e.projectAuthoritySource = FixedProjectAuthority(ProjectAuthority{
@@ -23,8 +21,6 @@ func setUncordoned(e *Engine, simulator, desktopControl bool) {
 	})
 }
 
-// addRunnerHost adds a host whose runs execute as an account other than the
-// daemon owner's, in conditions.
 func addRunnerHost(t *testing.T, st *store.Store, id domain.ExecutionHostID, conditions ...domain.ExecutionHostCondition) {
 	t.Helper()
 	account := "runner"
@@ -47,8 +43,6 @@ func closedHost(id domain.ExecutionHostID, conditions ...domain.ExecutionHostCon
 	return domain.CordonedLaunchHost{HostID: id, Conditions: append([]domain.ExecutionHostCondition{}, conditions...)}
 }
 
-// requireHostsClosed checks err holds the launch under cordoned_launch_cap
-// on its own invocation, with hosts as the hold's fact and none ahead.
 func requireHostsClosed(t *testing.T, admitted bool, err error, hosts ...domain.CordonedLaunchHost) {
 	t.Helper()
 	if admitted || !errors.Is(err, errHostsClosed) || !errors.Is(err, domain.ErrCordonedLaunchCap) {
@@ -67,15 +61,6 @@ func requireHostsClosed(t *testing.T, admitted bool, err error, hosts ...domain.
 	}
 }
 
-// TestUncordonedWriterWaitsForAHostThatCanTakeIt: a project with the
-// Simulator setting puts its writer on the uncordoned Simulator class, which
-// never runs on the daemon's host. With only that host it holds, naming the
-// host and its setting's condition, joins no cordoned launch order, and
-// writes nothing. Hosts added later in conditions that close them, every
-// launch's or the Simulator's, still hold it; a desktop-control condition
-// doesn't close a Simulator launch. Once hosts are open the next pass offers
-// it on each of them, the store places it on the lowest id when neither runs
-// a launch nor holds the task's worktree, and records it.
 func TestUncordonedWriterWaitsForAHostThatCanTakeIt(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -98,7 +83,6 @@ func TestUncordonedWriterWaitsForAHostThatCanTakeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The store's own refusal, an open host with no room, joins none either.
 	full := errors.Join(store.ErrUncordonedUnplaced, &domain.CordonedLaunchCapError{})
 	if err := recordLaunchOrder(t.Context(), f.store, f.engine.signet, f.run.ID,
 		f.binding.invocation.ID, full, agentTestAt); err != nil {
@@ -137,9 +121,6 @@ func TestUncordonedWriterWaitsForAHostThatCanTakeIt(t *testing.T) {
 	f.record(t, admission)
 }
 
-// TestCordonedWriterStaysOnTheDaemonsHost: with neither setting, a writer
-// runs cordoned on the daemon's host, and a host this daemon composed no gate
-// for is not offered it.
 func TestCordonedWriterStaysOnTheDaemonsHost(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -155,13 +136,6 @@ func TestCordonedWriterStaysOnTheDaemonsHost(t *testing.T) {
 	}
 }
 
-// TestUnattendedUncordonedPlacementNeedsTheHostsProof: under unattended a
-// host takes an uncordoned launch only where this daemon yields the class's
-// configuration for it and a passed proof of that configuration exists
-// there that declares the class's unattended floor. A weaker proof on a
-// lower-id host keeps that host closed rather than shadowing a full proof
-// on another. The placement then binds the digest and the proof's
-// capabilities.
 func TestUnattendedUncordonedPlacementNeedsTheHostsProof(t *testing.T) {
 	t.Parallel()
 	const digest domain.Digest = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
@@ -231,8 +205,6 @@ func TestUnattendedUncordonedPlacementNeedsTheHostsProof(t *testing.T) {
 		!reflect.DeepEqual(placements[0].capabilities, ceiling) {
 		t.Fatalf("placements = %+v, want studio alone under %s with %v", placements, digest, ceiling)
 	}
-	// The hosts it can't use reach the store's hold with their own
-	// conditions, not as unreachable.
 	if want := map[domain.ExecutionHostID][]domain.ExecutionHostCondition{
 		"attic": unproven[0].Conditions, domain.DaemonHostID: unproven[1].Conditions,
 	}; !reflect.DeepEqual(closed, want) {
@@ -240,11 +212,6 @@ func TestUnattendedUncordonedPlacementNeedsTheHostsProof(t *testing.T) {
 	}
 }
 
-// TestUncordonedLaunchIsJudgedByItsOwnProof: under unattended, a host whose
-// cordoned proof is recorded as not current takes an uncordoned launch whose
-// own class is proven there, and a host proven only for the cordoned class
-// takes none. Under attended_dev no class needs a proof, so neither host is
-// closed.
 func TestUncordonedLaunchIsJudgedByItsOwnProof(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{
@@ -296,11 +263,6 @@ func TestUncordonedLaunchIsJudgedByItsOwnProof(t *testing.T) {
 	}
 }
 
-// TestUncordonedSettingsFollowTheRunsFirstWriterClass: the settings change
-// a run's class only before its first writer admission. Turning the
-// Simulator on after a cordoned first writer, or off after an uncordoned
-// one, holds the next writer with one notice whose remedy names the settings
-// that restore the first writer's class.
 func TestUncordonedSettingsFollowTheRunsFirstWriterClass(t *testing.T) {
 	t.Parallel()
 	for _, simulatorFirst := range []bool{false, true} {
@@ -339,17 +301,12 @@ func TestUncordonedSettingsFollowTheRunsFirstWriterClass(t *testing.T) {
 	}
 }
 
-// TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost: closing the
-// workflow of an admitted Simulator or desktop-control launch ends it, and
-// frees its host, only when the driver never started it, and only in the
-// engine's own pass.
 func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 	t.Parallel()
 	const desktop = "desktop control, never started"
 	for name, inspect := range map[string]error{
-		"never started": exec.ErrUnknownInvocation,
-		desktop:         exec.ErrUnknownInvocation,
-		// The driver records this start's failed outcome and saves no intent.
+		"never started":       exec.ErrUnknownInvocation,
+		desktop:               exec.ErrUnknownInvocation,
 		"start refused":       exec.ErrUnknownInvocation,
 		"started":             nil,
 		"driver can't answer": errors.New("the driver can't answer"),
@@ -402,7 +359,6 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 				}
 			}
 			if name == "never started" || name == desktop {
-				// Beside the pass, the launch may be starting.
 				if retired, err := f.engine.retireClosedInvocationIntent(t.Context(), entry, f.run.ID, nil, false); err != nil || retired || !holds() {
 					t.Fatalf("beside the pass: retired %t, %v, holds %t; want it left", retired, err, holds())
 				}
@@ -417,7 +373,6 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 	}
 }
 
-// inspectDriver answers every Inspect with err.
 type inspectDriver struct {
 	exec.StageDriver
 	err error
@@ -427,10 +382,6 @@ func (d inspectDriver) Inspect(context.Context, domain.InvocationID) (exec.Inspe
 	return exec.Inspection{}, d.err
 }
 
-// TestStartedAttemptWaitsForASilentHost: a started attempt under the cordon
-// whose named host has named no configuration holds only itself, under its
-// host; one whose host names another, one on the daemon's host, and a warded
-// one aren't held here.
 func TestStartedAttemptWaitsForASilentHost(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{
@@ -453,11 +404,6 @@ func TestStartedAttemptWaitsForASilentHost(t *testing.T) {
 	}
 }
 
-// TestRefusedNamedHostStartHoldsOnlyItself: a start under the cordon refused
-// for its named host's proof, configuration, or probe, by the start authority
-// or by the driver, holds that attempt and nothing behind it. Any other
-// refusal, and a cordoned start's refusal on the daemon's host, keeps what it
-// does today.
 func TestRefusedNamedHostStartHoldsOnlyItself(t *testing.T) {
 	t.Parallel()
 	launches := map[string]struct {
@@ -527,7 +473,6 @@ func TestRefusedNamedHostStartHoldsOnlyItself(t *testing.T) {
 	}
 }
 
-// refusingDriver refuses every start with refusal.
 type refusingDriver struct {
 	exec.StageDriver
 	refusal error

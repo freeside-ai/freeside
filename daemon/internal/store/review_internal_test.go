@@ -154,9 +154,6 @@ func TestReviewRetryReadRevalidatesCanonicalBody(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Rewrite the body's round without recomputing body_digest: the read must
-	// fail closed rather than trust the decoded delay claim. A restored, larger
-	// round would otherwise extend the backoff a rewriter never authorized.
 	if _, err := st.db.ExecContext(ctx,
 		`UPDATE review_retries SET body = json_set(body, '$.round', 9)
 		 WHERE run_id = ?`, run.ID); err != nil {
@@ -171,11 +168,6 @@ func TestReviewRetryReadRevalidatesCanonicalBody(t *testing.T) {
 	}
 }
 
-// TestReviewRecordAttributionAtWriteAndRead covers the persistence boundary
-// of the attribution rule for both record kinds: a record with its admission
-// snapshot reads back exactly as stored, and a record without one is refused
-// at write and, when a row holds the shape stored before review admission, at
-// read.
 func TestReviewRecordAttributionAtWriteAndRead(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -236,11 +228,6 @@ func TestReviewRecordAttributionAtWriteAndRead(t *testing.T) {
 		t.Fatalf("records did not read back as stored:\n%#v\n%#v", gotRouted, gotShadow)
 	}
 
-	// Rewrite each stored row, with a matching body digest, into the shape a
-	// record had before review admission: the three reviewer strings, no
-	// snapshot, and no instruction digest. The record decode ignores the
-	// strings, so the missing snapshot is what refuses the row. The shadow
-	// provider column follows the old body, as it was stored.
 	legacyBody := func(record any, provider string) string {
 		t.Helper()
 		body, err := json.Marshal(record)

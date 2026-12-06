@@ -39,9 +39,6 @@ func releaseReadHold(t *testing.T, s *store.Store, hold domain.AuthStoreReadHold
 	})
 }
 
-// TestReadHoldsShareAndExcludeTheLease pins the #1585 exclusion: read holds
-// from different holders coexist, and the mutation lease is refused while any
-// of them is live, until the last one is released.
 func TestReadHoldsShareAndExcludeTheLease(t *testing.T) {
 	t.Parallel()
 	s := openWithIdentity(t, testAuthIdentity())
@@ -79,8 +76,6 @@ func TestReadHoldsShareAndExcludeTheLease(t *testing.T) {
 	}
 }
 
-// TestLeaseExcludesReadHolds is the other direction: no execution starts
-// reading while a mutation holds the lease.
 func TestLeaseExcludesReadHolds(t *testing.T) {
 	t.Parallel()
 	s := openWithIdentity(t, testAuthIdentity())
@@ -105,9 +100,6 @@ func TestLeaseExcludesReadHolds(t *testing.T) {
 	}
 }
 
-// TestLeaseRenewalExcludesReadHolds: a renewal carrying an instant sampled
-// before its lease expired must not extend that lease over a read hold
-// opened after the expiry, or a mutation could run under a live reader.
 func TestLeaseRenewalExcludesReadHolds(t *testing.T) {
 	t.Parallel()
 	s := openWithIdentity(t, testAuthIdentity())
@@ -145,8 +137,6 @@ func TestLeaseRenewalExcludesReadHolds(t *testing.T) {
 	}
 }
 
-// TestReadHoldExpiryFreesTheLease covers a reader that died holding its
-// window: expiry, measured on the caller's clock, is the backstop.
 func TestReadHoldExpiryFreesTheLease(t *testing.T) {
 	t.Parallel()
 	s := openWithIdentity(t, testAuthIdentity())
@@ -160,8 +150,6 @@ func TestReadHoldExpiryFreesTheLease(t *testing.T) {
 	if err := acquireLease(t, s, "mutator", expires, expires.Add(time.Minute)); err != nil {
 		t.Fatalf("lease at expiry: %v", err)
 	}
-	// A clock that regressed behind a read hold's opening is not evidence
-	// the hold is over.
 	s2 := openWithIdentity(t, testAuthIdentity())
 	if _, err := acquireReadHold(t, s2, "inv-1", leaseEpoch.Add(time.Minute), leaseEpoch.Add(2*time.Minute)); err != nil {
 		t.Fatalf("read hold: %v", err)
@@ -171,9 +159,6 @@ func TestReadHoldExpiryFreesTheLease(t *testing.T) {
 	}
 }
 
-// TestReadHoldSameHolderNeverConverges pins that a run opens its own window:
-// a live same-holder window refuses, an ended one is replaced, and a stale
-// release naming the old window cannot end the new one.
 func TestReadHoldSameHolderNeverConverges(t *testing.T) {
 	t.Parallel()
 	s := openWithIdentity(t, testAuthIdentity())
@@ -239,8 +224,6 @@ func TestReadHoldRequiresADeclaringIdentity(t *testing.T) {
 	}
 }
 
-// TestReadHoldSurvivesReopen proves a read hold is durable: a restarted
-// daemon still refuses a mutation while the window is open.
 func TestReadHoldSurvivesReopen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

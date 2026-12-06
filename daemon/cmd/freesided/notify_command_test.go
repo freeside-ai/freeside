@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// notifyTestFixture is a running daemon with a state directory, which is what
-// the notify-test command addresses, publishing to a loopback sink.
 type notifyTestFixture struct {
 	daemon   *daemon
 	stateDir string
@@ -60,8 +58,6 @@ func (f notifyTestFixture) pair(t *testing.T, id domain.DeviceID, name string) {
 	}
 }
 
-// notifyTest runs the command against the fixture's daemon and returns what
-// it printed and its error.
 func (f notifyTestFixture) notifyTest(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -72,8 +68,6 @@ func (f notifyTestFixture) notifyTest(t *testing.T, args ...string) (string, err
 	return stdout.String(), err
 }
 
-// assertNoTopic fails when anything the operator or the log can show names a
-// device's topic or where it is published. Every topic starts fs-.
 func (f notifyTestFixture) assertNoTopic(t *testing.T, ntfyURL string, shown ...string) {
 	t.Helper()
 	for _, text := range append(shown, f.logs.String()) {
@@ -85,9 +79,6 @@ func (f notifyTestFixture) assertNoTopic(t *testing.T, ntfyURL string, shown ...
 	}
 }
 
-// TestNotifyTestSendsToEachActiveDevice: one line per active device, each
-// notice on that device's own topic with the inbox link, nothing for a
-// revoked device, and no delivery row.
 func TestNotifyTestSendsToEachActiveDevice(t *testing.T) {
 	t.Parallel()
 	sink := newNtfySink(t, http.StatusOK)
@@ -134,8 +125,6 @@ func TestNotifyTestSendsToEachActiveDevice(t *testing.T) {
 	}
 }
 
-// TestNotifyTestOneDevice: -device narrows the test to that device, and a
-// device that is revoked or unknown is an error that publishes nothing.
 func TestNotifyTestOneDevice(t *testing.T) {
 	t.Parallel()
 	sink := newNtfySink(t, http.StatusOK)
@@ -162,10 +151,6 @@ func TestNotifyTestOneDevice(t *testing.T) {
 	}
 }
 
-// TestNotifyTestReportsAFailureWithoutTheTopic: a provider that rejects the
-// notice, or cannot be reached, is a per-device line naming the status or
-// the failure class and a failing command. Neither the output nor the daemon
-// log names the topic or the publish URL.
 func TestNotifyTestReportsAFailureWithoutTheTopic(t *testing.T) {
 	t.Parallel()
 	t.Run("rejected", func(t *testing.T) {
@@ -203,9 +188,6 @@ func TestNotifyTestReportsAFailureWithoutTheTopic(t *testing.T) {
 	})
 }
 
-// TestNotifyTestRefusals: no paired device, a daemon that is not running, and
-// a state directory that advertises another daemon's socket all fail without
-// publishing.
 func TestNotifyTestRefusals(t *testing.T) {
 	t.Parallel()
 	sink := newNtfySink(t, http.StatusOK)
@@ -228,8 +210,6 @@ func TestNotifyTestRefusals(t *testing.T) {
 		}
 	}
 
-	// Another state directory that points at this daemon's socket: the
-	// daemon refuses a request that names a state directory it does not own.
 	wrongState := t.TempDir()
 	address, err := os.ReadFile(filepath.Join(f.stateDir, pairingControlFileName))
 	if err != nil {

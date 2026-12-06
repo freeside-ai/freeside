@@ -14,10 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 )
 
-// TestReadyItemPRReferenceAnchorRegatesWithoutProductionBinding proves the
-// fake-publication and development-fixture path: its creating Put stamps an
-// immutable coordinate anchor even though no production binding exists, and
-// both synchronized read shapes reject a later body-only retarget.
 func TestReadyItemPRReferenceAnchorRegatesWithoutProductionBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -83,11 +79,6 @@ func TestReadyItemPRReferenceAnchorRegatesWithoutProductionBinding(t *testing.T)
 	}
 }
 
-// TestHeldItemPRReferenceAnchorIsWrittenOnceAndRegated covers a hold that
-// outlives its run's publication: the version that first carries the pull
-// request stamps the anchor, no later version can name another one, and both
-// synchronized read shapes refuse a body that changed, dropped, or invented a
-// reference the anchor does not back.
 func TestHeldItemPRReferenceAnchorIsWrittenOnceAndRegated(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -200,7 +191,6 @@ func TestHeldItemPRReferenceAnchorIsWrittenOnceAndRegated(t *testing.T) {
 	}
 	assertReads(t, nil)
 
-	// A hold created after publication is anchored by its creating Put.
 	if err := put(hold("held-anchor-created-published", 1, reference)); err != nil {
 		t.Fatal(err)
 	}
@@ -209,10 +199,6 @@ func TestHeldItemPRReferenceAnchorIsWrittenOnceAndRegated(t *testing.T) {
 	}
 }
 
-// TestReadyItemBindingRegatesEveryResourceCoordinate corrupts the binding as
-// though a reconstructed row or internal caller had retargeted it. Matching
-// extracted columns are changed with the JSON, so only the immutable
-// admission/export/outcome anchors can reject each forged coordinate.
 func TestReadyItemBindingRegatesEveryResourceCoordinate(t *testing.T) {
 	t.Parallel()
 	for _, branch := range []string{"freeside/publish/" + strings.Repeat("a", 16), "feat/meaningful-task"} {
@@ -397,8 +383,6 @@ func testReadyItemBranchBinding(t *testing.T, branch string) {
 	}
 }
 
-// readyBindingFixture is one published ready item with every record its
-// binding gate re-reads.
 type readyBindingFixture struct {
 	st             *Store
 	run            domain.Run
@@ -411,9 +395,6 @@ type readyBindingFixture struct {
 	outcomePayload []byte
 }
 
-// readyAnchorSpecDigest is a well-formed content address, so an artifact
-// that must restate the run's spec digest (a finding adjudication) can be
-// written against this fixture.
 var readyAnchorSpecDigest = domain.Digest("sha256:" + strings.Repeat("5", 64))
 
 func seedReadyItemBinding(t *testing.T, branch, baseSHA, headSHA string) readyBindingFixture {
@@ -421,8 +402,6 @@ func seedReadyItemBinding(t *testing.T, branch, baseSHA, headSHA string) readyBi
 	return seedReadyItemBindingDeclaring(t, branch, baseSHA, headSHA, "")
 }
 
-// seedReadyItemBindingDeclaring is seedReadyItemBinding for a run whose
-// policy declares paths, a comma-separated list; "" declares none.
 func seedReadyItemBindingDeclaring(t *testing.T, branch, baseSHA, headSHA, paths string) readyBindingFixture {
 	t.Helper()
 	ctx := context.Background()

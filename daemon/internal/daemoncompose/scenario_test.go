@@ -28,9 +28,6 @@ func TestListScenarios(t *testing.T) {
 	}
 }
 
-// TestSeedScenarioRepositoryRebuildsAPartialStart covers a start that died
-// after git init but before the base commit: the next start rebuilds the
-// repository instead of failing on the missing ref forever.
 func TestSeedScenarioRepositoryRebuildsAPartialStart(t *testing.T) {
 	t.Parallel()
 	files := CleanScenario().BaseFiles

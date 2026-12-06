@@ -76,14 +76,12 @@ func TestShadowReviewConfigurationApprovalRotationReplayAndRestart(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Re-recording A is persistence replay, not an owner activation decision.
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.RecordInactiveShadowReviewConfigurationApproval(ctx, approvalA, t0)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	assertCurrentShadowConfiguration(t, st, approvalB)
-	// Explicit A -> B -> A is representable.
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.ActivateShadowReviewConfigurationApproval(
 			ctx, profile.Repo, approvalA.Source, approvalA.ApprovalDigest, t0.Add(2*time.Minute),
@@ -153,7 +151,6 @@ func TestRequireShadowReviewConfigurationApprovedIsIndependentAndExact(t *testin
 		); err != nil {
 			return err
 		}
-		// Shadow authority never satisfies the routed-review gate.
 		if err := tx.RequireReviewConfigurationApproved(ctx, effective); !errors.Is(
 			err, domain.ErrReviewConfigurationUnapproved,
 		) {
@@ -180,7 +177,6 @@ func TestRequireShadowReviewConfigurationApprovedIsIndependentAndExact(t *testin
 			}
 		})
 	}
-	// A profile identity rotation invalidates only the old shadow approval.
 	rotatedProfile := trustProfileForRepo(t, profileA.Repo, 3, routed)
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.RecordTrustProfile(ctx, rotatedProfile, t0.Add(time.Minute))

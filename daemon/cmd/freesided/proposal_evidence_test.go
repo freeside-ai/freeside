@@ -10,14 +10,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// A store written before proposal paths persisted their evidence bodies holds
-// a carrier row with no body. Startup rebuilds that body, so the daemon's
-// first backup pass can verify it.
 func TestStartupRestoresMissingProposalEvidence(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	cfg := config{DBPath: dbPath, ListenAddr: "127.0.0.1:0", Environment: environmentEphemeral}
-	// A first start creates the store and the state an existing store needs.
 	if err := startDaemon(t, cfg).Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -25,8 +21,6 @@ func TestStartupRestoresMissingProposalEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The storetest seed writes the filing card's artifact row the way the
-	// daemon did before #2001: without its body.
 	storetest.DispatchFollowUpFiling(t, st, storetest.FollowUpFiling{
 		ProjectID: "project-legacy-evidence", Repo: "owner/repo", RepositoryID: 1,
 	})

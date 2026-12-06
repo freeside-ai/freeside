@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// useDesktop is the live test's agent: it acts on the stand-in with the
-// system's own capture and input, as a desktop-control run's tools do, and
-// types only once the click has arrived.
 func useDesktop(spec []byte) int {
 	var d probeDesktop
 	if err := json.Unmarshal(spec, &d); err != nil {
@@ -31,11 +28,6 @@ func useDesktop(spec []byte) int {
 	return 0
 }
 
-// TestLiveDesktopRun captures a window, clicks it, and types into it from
-// inside a real launch of the desktop class, and reads each one's effect: the
-// captured color, and the log the window keeps outside the launch. It is for
-// the owner to run at an extra host's console (daemon/README.md). The window
-// it captures and types into is its own.
 func TestLiveDesktopRun(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("FREESIDE_CORDON_DESKTOP_LIVE_TEST") != "1" {
@@ -47,7 +39,6 @@ func TestLiveDesktopRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This package's tests read no real approvals (TestMain).
 	b.facts = readHostFacts
 	if err := b.approvalRefusal(class); err != nil {
 		t.Fatal(err)

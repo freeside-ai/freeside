@@ -20,10 +20,6 @@ func (unusedMaterializationTokenSource) Token(
 	return publish.InstallationToken{}, fmt.Errorf("materialization unexpectedly requested a token")
 }
 
-// TestPublishMaterializationPassesWardBaseProof is the producer/prover
-// contract test. The implementations intentionally remain independent: this
-// test composes the publish materializer with Ward's actual raw-byte observer
-// and strict proof verifier instead of sharing their tree-walking logic.
 func TestPublishMaterializationPassesWardBaseProof(t *testing.T) {
 	t.Parallel()
 	checkout := initLiveSeedCheckout(t, t.TempDir())

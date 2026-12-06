@@ -28,8 +28,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// Made-up tokens in the setup-token shape. The sentinel is the one the leak
-// test searches every output for.
 const (
 	judgmentSentinelToken = "sk-ant-" + "oat-JUDGMENT-SENTINEL-0123456789abcdefghijklmnopq"
 	judgmentSecondToken   = "sk-ant-" + "oat-JUDGMENT-SECOND-0123456789abcdefghijklmnopqrs"
@@ -46,8 +44,6 @@ func judgmentTestToken(t *testing.T, value string) ward.SetupToken {
 	return token
 }
 
-// fixedJudgmentCredentials is a credential source that answers every read
-// with one token, for a test whose subject is not the credential.
 func fixedJudgmentCredentials(t *testing.T) *daemoncompose.JudgmentCredentials {
 	t.Helper()
 	token := judgmentTestToken(t, judgmentSentinelToken)
@@ -56,8 +52,6 @@ func fixedJudgmentCredentials(t *testing.T) *daemoncompose.JudgmentCredentials {
 	}, nil)
 }
 
-// judgmentVolumes stands in for the runtime: it answers a volume read by
-// volume name and counts the reads.
 type judgmentVolumes struct {
 	mu      sync.Mutex
 	answers map[string]func() (ward.SetupTokenRead, error)
@@ -91,7 +85,6 @@ func (v *judgmentVolumes) count(volume string) int {
 	return v.reads[volume]
 }
 
-// secretRecordingDriver records the credential each call carried, by site.
 type secretRecordingDriver struct {
 	*inferencefake.Driver
 	mu      sync.Mutex
@@ -127,8 +120,6 @@ func (d *secretRecordingDriver) calls() int {
 	return n
 }
 
-// judgmentCredentialRig is an adopted tree and store whose judgment calls
-// read their credential through the real hold path over fake volumes.
 type judgmentCredentialRig struct {
 	t        *testing.T
 	st       *store.Store
@@ -139,8 +130,7 @@ type judgmentCredentialRig struct {
 	driver   *secretRecordingDriver
 	logs     *bytes.Buffer
 	ledger   string
-	// first is the enrollment adoption recorded.
-	first domain.ClientEnrollment
+	first    domain.ClientEnrollment
 }
 
 func (r *judgmentCredentialRig) now() time.Time {
@@ -170,8 +160,6 @@ func (r *judgmentCredentialRig) generation(id domain.ClientEnrollmentID) domain.
 	return generation
 }
 
-// stores makes a volume answer with a token under the digest its
-// enrollment's current generation recorded.
 func (r *judgmentCredentialRig) stores(id domain.ClientEnrollmentID, value string) {
 	r.t.Helper()
 	generation := r.generation(id)
@@ -184,8 +172,6 @@ func (r *judgmentCredentialRig) stores(id domain.ClientEnrollmentID, value strin
 	})
 }
 
-// client is a daemon's inference client: a restart is a new one, with a new
-// credential source that remembers nothing.
 func (r *judgmentCredentialRig) client(tree agenttree.Tree, health inference.HealthReporter) *inference.Client {
 	r.t.Helper()
 	client, err := inference.New(inference.Config{
@@ -227,8 +213,6 @@ func (r *judgmentCredentialRig) site(role domain.RoleName) inference.Site {
 	return inference.Site{}
 }
 
-// appendGeneration re-enrolls: the enrollment's next generation, recorded
-// under digest in the same volume.
 func (r *judgmentCredentialRig) appendGeneration(enrollment domain.ClientEnrollment, digest domain.Digest) {
 	r.t.Helper()
 	ctx := context.Background()
@@ -260,9 +244,6 @@ func (r *judgmentCredentialRig) appendGeneration(enrollment domain.ClientEnrollm
 	}
 }
 
-// enroll records another identity's enrollment at generation one, on the
-// adopted enrollment's client and route, the way auth add records one: under
-// the token's hash.
 func (r *judgmentCredentialRig) enroll(
 	id domain.AuthIdentityID, volume string, recorded domain.Digest,
 ) domain.ClientEnrollmentID {
@@ -313,7 +294,6 @@ func withJudgmentCredentialRig(t *testing.T, fn func(r *judgmentCredentialRig)) 
 		t.Fatalf("auth adopt: %v", err)
 	}
 	tree := loadAdoptedPatch(t, patch)
-	// Every judgment role's line runs on the call enrollment.
 	source := lineupSelection(t, tree, agentbaseline.JudgmentRoles()[0])
 	f.withStore(t, func(st *store.Store) {
 		r := &judgmentCredentialRig{
@@ -322,7 +302,6 @@ func withJudgmentCredentialRig(t *testing.T, fn func(r *judgmentCredentialRig)) 
 			driver: &secretRecordingDriver{Driver: inferencefake.New(), secrets: map[string][]string{}},
 			ledger: filepath.Join(t.TempDir(), "ledger.json"),
 		}
-		// The publication author has no prompt file here, so it is off.
 		for _, site := range judgmentTestSites() {
 			if role, _ := domain.RoleForSite(site.ID); role != domain.RolePublicationAuthor {
 				r.sites = append(r.sites, site)
@@ -340,15 +319,9 @@ func withJudgmentCredentialRig(t *testing.T, fn func(r *judgmentCredentialRig)) 
 	})
 }
 
-// A call authenticates with the token stored for the enrollment generation
-// its lineup line names: two roles on two enrollments carry two tokens, the
-// daemon reads each generation's volume once, a new generation is read
-// again, and the record says where the bytes came from.
 func TestJudgmentCallsCarryTheirEnrollmentsToken(t *testing.T) {
 	t.Parallel()
 	withJudgmentCredentialRig(t, func(r *judgmentCredentialRig) {
-		// A second enrollment, with the task namer's line moved onto an
-		// agent that names it.
 		second := r.enroll("claude-second", judgmentSecondVolume,
 			domain.Digest(contentaddr.Sum([]byte(judgmentSecondToken))))
 		r.stores(second, judgmentSecondToken)
@@ -402,8 +375,6 @@ func TestJudgmentCallsCarryTheirEnrollmentsToken(t *testing.T) {
 			t.Fatalf("ledger names credential_source enrollment on %d of %d records", got, 2*len(r.sites))
 		}
 
-		// The first enrollment is re-enrolled. Its roles read the new
-		// generation's token, once; the second enrollment's is not re-read.
 		r.appendGeneration(r.first, domain.Digest(contentaddr.Sum([]byte(judgmentRotatedToken))))
 		r.stores(r.first.ID, judgmentRotatedToken)
 		for range 2 {
@@ -425,10 +396,6 @@ func TestJudgmentCallsCarryTheirEnrollmentsToken(t *testing.T) {
 	})
 }
 
-// A role whose credential cannot be read is unbound: its sites return their
-// fail-safe without reaching the driver, and it raises the role's item, the
-// drift auditor's blocking. The failure is not remembered: once the store is
-// readable the next call binds the role and resolves the item.
 func TestJudgmentRoleIsUnboundWhileItsCredentialCannotBeRead(t *testing.T) {
 	t.Parallel()
 	const unbound = inference.FallbackRoleUnbound
@@ -467,7 +434,6 @@ func TestJudgmentRoleIsUnboundWhileItsCredentialCannotBeRead(t *testing.T) {
 				if r.driver.calls() != 0 {
 					t.Fatal("a role with no credential reached the driver")
 				}
-				// Each call tried the read again.
 				if got := r.volumes.count(volume); got != 3 {
 					t.Fatalf("volume reads over three failing calls = %d, want 3", got)
 				}
@@ -508,8 +474,6 @@ func TestJudgmentRoleIsUnboundWhileItsCredentialCannotBeRead(t *testing.T) {
 	}
 }
 
-// A read that finds another generation current, or a live mutation lease,
-// hands back no token either.
 func TestJudgmentCredentialReadRefusesAStoreInMotion(t *testing.T) {
 	t.Parallel()
 	withJudgmentCredentialRig(t, func(r *judgmentCredentialRig) {
@@ -517,7 +481,6 @@ func TestJudgmentCredentialReadRefusesAStoreInMotion(t *testing.T) {
 		credentials := daemoncompose.NewJudgmentCredentials(r.reader().Read, r.logger())
 		volume := r.generation(r.first.ID).AuthStoreVolume
 
-		// The caller resolved generation 1 and a re-enrollment landed since.
 		r.appendGeneration(r.first, domain.Digest(contentaddr.Sum([]byte(judgmentRotatedToken))))
 		if token, err := credentials.Token(ctx, r.first.ID, 1); !errors.Is(err, daemoncompose.ErrJudgmentCredentialUnavailable) || token != "" {
 			t.Fatalf("a superseded generation's read = %v", err)
@@ -526,7 +489,6 @@ func TestJudgmentCredentialReadRefusesAStoreInMotion(t *testing.T) {
 			t.Fatal("a superseded generation's volume was read")
 		}
 
-		// A refresh or enrollment holds the store.
 		at := time.Now().UTC()
 		if err := r.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			_, err := tx.AcquireAuthStoreMutationLease(ctx, r.first.AuthIdentityID, "mutator", at, at.Add(time.Minute))
@@ -549,9 +511,6 @@ func TestJudgmentCredentialReadRefusesAStoreInMotion(t *testing.T) {
 	})
 }
 
-// The token reaches the driver and nothing else: not a log line, an error, a
-// health item, a call record, or a preflight manifest, on the path that
-// succeeds and on each that fails after the token was in hand.
 func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 	t.Parallel()
 	withJudgmentCredentialRig(t, func(r *judgmentCredentialRig) {
@@ -592,14 +551,11 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 			record(label+" preflight manifest", manifest)
 		}
 
-		// The token is read and every role binds.
 		pass("bound")
 		if r.driver.calls() != len(r.sites) || r.driver.last(r.sites[0].ID) != judgmentSentinelToken {
 			t.Fatalf("the sentinel did not reach the driver: %d calls", r.driver.calls())
 		}
 
-		// The token is read and then refused: the store is not the one the
-		// generation recorded, on a daemon that holds nothing yet.
 		r.volumes.set(volume, func() (ward.SetupTokenRead, error) {
 			return ward.SetupTokenRead{
 				Token: token, TokenDigest: domain.Digest(contentaddr.Sum([]byte("other token"))),
@@ -609,7 +565,6 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 		client = r.client(r.tree, health)
 		before := r.driver.calls()
 		pass("digest mismatch")
-		// The token is read while a re-enrollment lands under it.
 		r.volumes.set(volume, func() (ward.SetupTokenRead, error) {
 			r.appendGeneration(r.first, domain.Digest(contentaddr.Sum([]byte(judgmentSentinelToken))))
 			return ward.SetupTokenRead{
@@ -630,7 +585,6 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 		record("secret", inference.Secret(judgmentSentinelToken))
 		record("held", daemoncompose.HeldJudgmentCredential{Ordinal: 1, Token: judgmentSentinelToken})
 		r.logger().Info("held", "held", daemoncompose.HeldJudgmentCredential{Ordinal: 1, Token: judgmentSentinelToken})
-		// A source that holds the token, rendered whole.
 		source := daemoncompose.NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
 			return token, nil
 		}, nil)
@@ -652,8 +606,6 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 			if len(output) == 0 {
 				t.Errorf("%s: nothing was captured", name)
 			}
-			// A token type rendered where fmt cannot call its formatter
-			// prints as its bytes, in decimal or hex.
 			for form, rendered := range map[string]string{
 				"clear":   judgmentSentinelToken,
 				"decimal": strings.Trim(fmt.Sprintf("%d", []byte(judgmentSentinelToken)), "[]"),

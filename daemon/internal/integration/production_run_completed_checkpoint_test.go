@@ -90,7 +90,6 @@ func TestRealRunCompletedCheckpointPreservesHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			recordOriginalCompletion(t, p)
-			// A later issue reopen cannot erase the satisfying historical fact.
 			if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
 				binding, err := tx.GetWorkUnitPRBinding(p.ctx, p.declaration.ID)
 				if err != nil {
@@ -185,8 +184,6 @@ func TestRealRunCompletedCheckpointRejectsForgedAuthority(t *testing.T) {
 				}
 			}
 			if damage.name == "different-published-pr" {
-				// The forged completion is internally consistent. Only its
-				// independent link to the published ready resource rejects it.
 				if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
 					_, err := tx.GetWorkUnitCompletion(p.ctx, p.declaration.ID)
 					return err

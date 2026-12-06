@@ -15,7 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// driverCallCounter counts the driver calls that reach a settled attempt.
 type driverCallCounter struct {
 	exec.StageDriver
 	calls *atomic.Int64
@@ -31,10 +30,6 @@ func (d driverCallCounter) Collect(ctx context.Context, id domain.InvocationID) 
 	return d.StageDriver.Collect(ctx, id)
 }
 
-// TestClosedRunSettledAttemptStaysQuiet: once a closed run's attempt has its
-// closed-workflow-result row, later passes neither ask the driver about it
-// nor move the run's or task's last activity, even from a fresh engine whose
-// observation pace is empty, as after a daemon restart (issue #3452).
 func TestClosedRunSettledAttemptStaysQuiet(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "Late provider failure.")
@@ -52,7 +47,6 @@ func TestClosedRunSettledAttemptStaysQuiet(t *testing.T) {
 
 	calls := &atomic.Int64{}
 	for range 2 {
-		// A fresh engine each pass forgets the observation pace.
 		e := f.newEngine(t, driverCallCounter{StageDriver: f.driver, calls: calls})
 		if _, err := e.Reconcile(t.Context()); err != nil {
 			t.Fatal(err)
@@ -68,22 +62,16 @@ func TestClosedRunSettledAttemptStaysQuiet(t *testing.T) {
 	}
 }
 
-// streamFailingDriver fails every transcript read, so a specification
-// discussion's reply cannot be decoded and accepted.
 type streamFailingDriver struct{ exec.StageDriver }
 
 func (streamFailingDriver) Stream(context.Context, domain.InvocationID) (io.ReadCloser, error) {
 	return nil, errors.New("transcript unavailable")
 }
 
-// TestClosedRunReplyLandsBeforeSettling: a closed run's completed
-// discussion reply lands before the attempt's closed-workflow-result row, so
-// a pass whose reply fails leaves the attempt unsettled for the next pass,
-// and the reply lands exactly once (issue #3452).
 func TestClosedRunReplyLandsBeforeSettling(t *testing.T) {
 	t.Parallel()
 	f, driver, discussionID := discussionAwaitingReply(t, 0)
-	refuseCollect(t, f, driver, discussionID) // Starts it without collecting.
+	refuseCollect(t, f, driver, discussionID)
 	closeWorkflowForTest(t, f.store, "specification-run", false)
 	item, _ := f.item(t, "spec-approval-implementation-run-1")
 	settled := func() bool {
@@ -129,14 +117,11 @@ func TestClosedRunReplyLandsBeforeSettling(t *testing.T) {
 	if !settled() || replies() != 1 {
 		t.Fatalf("retried reply: settled=%v replies=%d, want settled with one reply", settled(), replies())
 	}
-	// Inspect and Collect on the retry pass only; the settled pass adds none.
 	if n := calls.Load(); n != 2 {
 		t.Errorf("driver calls = %d, want 2 from the retry pass alone", n)
 	}
 }
 
-// lastActivity reads the run's and its task's last activity as the app
-// receives them.
 func (f failedImplementationFixture) lastActivity(t *testing.T) (run, task time.Time) {
 	t.Helper()
 	snapshot, err := f.signet.Bootstrap(t.Context())
@@ -163,15 +148,12 @@ func (f failedImplementationFixture) lastActivity(t *testing.T) (run, task time.
 	return run, task
 }
 
-// unknownInvocationDriver answers every Inspect as the stage driver does once
-// an invocation's intent is gone.
 type unknownInvocationDriver struct{ exec.StageDriver }
 
 func (unknownInvocationDriver) Inspect(_ context.Context, id domain.InvocationID) (exec.Inspection, error) {
 	return exec.Inspection{}, fmt.Errorf("invocation %s: %w", id, exec.ErrUnknownInvocation)
 }
 
-// attemptObservation reads the fixture attempt's stored observation row.
 func (f failedImplementationFixture) attemptObservation(t *testing.T) (domain.InvocationObservation, bool) {
 	t.Helper()
 	var observations []domain.InvocationObservation
@@ -190,8 +172,6 @@ func (f failedImplementationFixture) attemptObservation(t *testing.T) (domain.In
 	return domain.InvocationObservation{}, false
 }
 
-// assertRunReads checks the run's settled outcome and lifecycle as the run
-// API serves them.
 func (f failedImplementationFixture) assertRunReads(t *testing.T, outcome domain.RunOutcome, lifecycle domain.RunLifecycle) {
 	t.Helper()
 	got, err := f.signet.GetRun(t.Context(), f.run.ID)
@@ -223,8 +203,6 @@ func (f failedImplementationFixture) assertClosedCollectionKeepsRevision(t *test
 	}
 }
 
-// observeRunningThenClose runs one open pass that observes the attempt
-// running, then abandons the task and closes its workflow.
 func observeRunningThenClose(t *testing.T) failedImplementationFixture {
 	t.Helper()
 	f := newFailedImplementationFixtureScript(t, execfake.StageScript{
@@ -240,9 +218,6 @@ func observeRunningThenClose(t *testing.T) failedImplementationFixture {
 	return f
 }
 
-// TestClosedRunUnknownAfterRunningSettlesGone: a closed run's attempt last
-// observed running that the driver no longer knows reads gone and not live,
-// so the abandoned run concludes final (issue #3081).
 func TestClosedRunUnknownAfterRunningSettlesGone(t *testing.T) {
 	t.Parallel()
 	f := observeRunningThenClose(t)
@@ -257,8 +232,6 @@ func TestClosedRunUnknownAfterRunningSettlesGone(t *testing.T) {
 	f.assertClosedCollectionKeepsRevision(t, e)
 }
 
-// TestClosedRunStillRunningStaysPending: a closed run's attempt the driver
-// still reports running keeps its row and leaves the run pending.
 func TestClosedRunStillRunningStaysPending(t *testing.T) {
 	t.Parallel()
 	f := observeRunningThenClose(t)
@@ -271,8 +244,6 @@ func TestClosedRunStillRunningStaysPending(t *testing.T) {
 	f.assertRunReads(t, domain.RunOutcomePending, domain.RunLifecycleActive)
 }
 
-// TestClosedRunLostSettlesGone: a closed run's attempt lost without a
-// result already has its gone row from Inspect, so the run concludes final.
 func TestClosedRunLostSettlesGone(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeCrashBeforeResult, "")
@@ -286,8 +257,6 @@ func TestClosedRunLostSettlesGone(t *testing.T) {
 	f.assertRunReads(t, domain.RunOutcomeAbandoned, domain.RunLifecycleFinished)
 }
 
-// TestClosedRunUnknownWithoutRowRecordsNothing: an unknown attempt never
-// observed gets no row, since nothing shows the driver ever held it.
 func TestClosedRunUnknownWithoutRowRecordsNothing(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeComplete, "")

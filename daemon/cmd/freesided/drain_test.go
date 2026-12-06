@@ -18,10 +18,6 @@ const (
 	drainTestNewBuild domain.Digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 )
 
-// TestDrainUsesRunningDaemonAndLiftsOnNewBuild: freesided drain reaches the
-// daemon through the control socket and never opens the store itself. A
-// restart on the same build keeps the drain in force; the first start of a
-// different build lifts it; -cancel lifts one by hand.
 func TestDrainUsesRunningDaemonAndLiftsOnNewBuild(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -82,8 +78,6 @@ func TestDrainUsesRunningDaemonAndLiftsOnNewBuild(t *testing.T) {
 	stopDaemon(h)
 }
 
-// TestDrainRefusesWithoutDaemon: with no daemon there is nothing to drain,
-// and the database is left untouched.
 func TestDrainRefusesWithoutDaemon(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

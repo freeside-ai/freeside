@@ -33,8 +33,6 @@ func TestHandoffSpecCarriesTheDeclaredRegistrySet(t *testing.T) {
 	}
 }
 
-// A policy may declare a set without the run being admitted under the wider
-// profile; the handoff then carries none, and the proxy stays provider-only.
 func TestHandoffSpecCarriesNoRegistrySetUnderProviderOnly(t *testing.T) {
 	t.Parallel()
 	hs, err := handoffSpecWithProfileAndPolicy(t, domain.EgressProviderOnly, registrySetPolicy)
@@ -70,8 +68,6 @@ func TestHandoffSpecRefusesProviderRegistryWithoutAValidSet(t *testing.T) {
 	}
 }
 
-// A provider_registry intent survives the reconstruction gate, so a restart
-// recovers the run instead of refusing its own record.
 func TestProviderRegistryIntentPassesTheReconstructionGate(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())

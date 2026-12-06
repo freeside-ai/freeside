@@ -355,7 +355,7 @@ func (p *productionPublicationHarness) refuseStrippedScopeRepair(t *testing.T) {
 			t.Fatal("stripped repair changed PR body")
 		}
 	}
-	c.RunID = "" // Ordinary publication admits an unreserved, run-independent attempt.
+	c.RunID = ""
 	c.InvocationID = "scope-converging-attempt"
 	for _, removeLiveSection := range []bool{false, true} {
 		liveBody := before

@@ -23,9 +23,6 @@ func readControlPlane(t *testing.T, s *store.Store) domain.ControlPlane {
 	return plane
 }
 
-// TestControlPlaneSeededStandalone: the migration seeds one standalone
-// control plane with a generated id, and every mode round-trips with the
-// id kept and the server revision unmoved.
 func TestControlPlaneSeededStandalone(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, store.Options{})
@@ -54,8 +51,6 @@ func TestControlPlaneSeededStandalone(t *testing.T) {
 	}
 }
 
-// TestEnrolledHosts: a host round-trips and lists, and a second host with
-// the same id or the same public key is refused.
 func TestEnrolledHosts(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, store.Options{})

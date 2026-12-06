@@ -21,8 +21,6 @@ func quotaRefusalScript(cause domain.FailureCause, refusal *domain.QuotaRefusal)
 	}}
 }
 
-// quotaPool is the fixture identity's pool with one enrolled client, so a
-// refusal mark has a collector to own the pool's record.
 type quotaPool struct {
 	id         domain.UsagePoolID
 	enrollment domain.ClientEnrollmentID
@@ -32,8 +30,6 @@ type quotaPool struct {
 func enrollQuotaPool(t *testing.T, f failedImplementationFixture) quotaPool {
 	t.Helper()
 	ctx := t.Context()
-	// The bubble's clock stands still; step past the fixture's own writes so
-	// the identity's new revision orders after them.
 	time.Sleep(time.Second)
 	at := time.Now().UTC()
 	var pool quotaPool
@@ -80,8 +76,6 @@ func enrollQuotaPool(t *testing.T, f failedImplementationFixture) quotaPool {
 	return pool
 }
 
-// recordReading replaces the pool record's reading of the test window, as a
-// successful collection observed at observedAt.
 func (p quotaPool) recordReading(
 	t *testing.T, f failedImplementationFixture, status domain.WindowStatus, resetsAt *time.Time, observedAt time.Time,
 ) {
@@ -126,7 +120,6 @@ func (p quotaPool) record(t *testing.T, f failedImplementationFixture) (domain.P
 	return record, found
 }
 
-// parkedRun reads the campaign's second attempt run, if one was allocated.
 func (f failedImplementationFixture) parkedRun(t *testing.T) (domain.Run, bool) {
 	t.Helper()
 	runID, err := ProductionAttemptRunID(f.run.CampaignID, 2)
@@ -193,8 +186,6 @@ func holdOn(t *testing.T, f failedImplementationFixture, runID domain.RunID) (do
 	return hold, found
 }
 
-// dispatchParked runs the parked attempt's dispatch the way the dispatch pass
-// does, recording the hold a held start classifies onto.
 func dispatchParked(t *testing.T, f failedImplementationFixture, run domain.Run) error {
 	t.Helper()
 	ctx := t.Context()
@@ -228,10 +219,6 @@ func dispatchParked(t *testing.T, f failedImplementationFixture, run domain.Run)
 	return err
 }
 
-// TestQuotaRefusalParksUntilReset: a quota refusal with a reset marks the
-// window, raises no card, and allocates the next attempt on the same task
-// under a quota_window_exhausted hold. The parked attempt stays held until
-// the reset, then starts, and its start clears the hold.
 func TestQuotaRefusalParksUntilReset(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -268,7 +255,6 @@ func TestQuotaRefusalParksUntilReset(t *testing.T) {
 				hold, held, pool.id, resetsAt)
 		}
 
-		// A replayed acceptance converges: no second park, no card.
 		if accepted, err := f.engine.acceptProductionAttempt(t.Context(), f.run, f.attempt); err != nil || accepted {
 			t.Fatalf("replayed acceptProductionAttempt = %t, %v", accepted, err)
 		}
@@ -297,9 +283,6 @@ func TestQuotaRefusalParksUntilReset(t *testing.T) {
 	})
 }
 
-// TestQuotaRefusalTakesReadingReset: a refusal that names no reset parks on
-// the reset the window's reading gives, and an allowed reading observed after
-// the mark lets the parked attempt start before that reset.
 func TestQuotaRefusalTakesReadingReset(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -331,8 +314,6 @@ func TestQuotaRefusalTakesReadingReset(t *testing.T) {
 	})
 }
 
-// TestQuotaRefusalWithoutParkRaisesCard: a failure nothing can resume keeps
-// today's execution_failure card and parks nothing.
 func TestQuotaRefusalWithoutParkRaisesCard(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -381,9 +362,6 @@ func TestQuotaRefusalWithoutParkRaisesCard(t *testing.T) {
 	}
 }
 
-// TestQuotaParkGatePassesWithoutARefusal: an operator reattempt that carries
-// the park's reason after a failure with no refusal starts, rather than
-// stopping dispatch: the gate holds only on a refused window it can read.
 func TestQuotaParkGatePassesWithoutARefusal(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -405,9 +383,6 @@ func TestQuotaParkGatePassesWithoutARefusal(t *testing.T) {
 	})
 }
 
-// TestQuotaParkOnlyFromTheRootInvocation: a quota refusal on any invocation
-// but the run's root implementation, such as a remediation round or operator
-// feedback, parks nothing and marks nothing, so it keeps the failure card.
 func TestQuotaParkOnlyFromTheRootInvocation(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -435,8 +410,6 @@ func TestQuotaParkOnlyFromTheRootInvocation(t *testing.T) {
 	})
 }
 
-// TestDecodeProductionTerminalRegatesQuotaRefusal: a stored refusal beside
-// another cause, or naming no window, fails closed when read back.
 func TestDecodeProductionTerminalRegatesQuotaRefusal(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationCampaignFixtureScript(t, quotaRefusalScript(domain.FailureCauseQuota, nil))
@@ -476,10 +449,6 @@ func TestDecodeProductionTerminalRegatesQuotaRefusal(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainKeepsAQuotaParkedAttemptsHold: a drain doesn't replace the
-// hold that names a parked attempt's window, which a parked-task move reads.
-// Once the window resets, the drain holds the attempt as update_drain, and
-// the lift lets it start.
 func TestUpdateDrainKeepsAQuotaParkedAttemptsHold(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

@@ -20,10 +20,6 @@ func TestFindingKindValid(t *testing.T) {
 	}
 }
 
-// TestFindingKindBlocking pins the blocking classification: the three kinds a
-// git tree cannot faithfully represent, plus decoded plan secrets, withhold the commit;
-// every policy-only kind leaves it available for the §5.5 control-plane
-// route. A new kind must be added here deliberately.
 func TestFindingKindBlocking(t *testing.T) {
 	t.Parallel()
 	want := map[FindingKind]bool{
@@ -64,9 +60,6 @@ func TestFindingKindBlocking(t *testing.T) {
 
 func TestFindingProfileValid(t *testing.T) {
 	t.Parallel()
-	// Every named member is nonempty and the zero value "" is invalid, per the
-	// daemon enum convention; the default is a nil *FindingProfile, not a ""
-	// member.
 	for _, p := range AllFindingProfiles {
 		if !p.valid() {
 			t.Errorf("registered profile %q reported invalid", p)
@@ -80,11 +73,6 @@ func TestFindingProfileValid(t *testing.T) {
 	}
 }
 
-// TestFindingFatalPublishStrict pins that every finding, of every kind, is
-// fatal under the default publish-strict profile — both the explicit member
-// and the nil (absent) profile, since repo-channel content is published so
-// nothing is tolerated — except the advisory reviewer-instruction kind,
-// which publishes surfaced (plan §5.8, revision 42; TestFindingAdvisoryStance).
 func TestFindingFatalPublishStrict(t *testing.T) {
 	t.Parallel()
 	strict := FindingProfilePublishStrict
@@ -97,7 +85,6 @@ func TestFindingFatalPublishStrict(t *testing.T) {
 			t.Errorf("Fatal(%q, nil) = %v, want %v (nil is the strict default)", k, !want, want)
 		}
 	}
-	// An unknown profile fails closed to fully strict.
 	bogus := FindingProfile("bogus")
 	if !(Finding{Kind: FindingAllowlistViolation}).Fatal(&bogus, "") ||
 		!(Finding{Kind: FindingAutomationControlPath}).Fatal(&bogus, domain.AutomationChangesAdvisory) {
@@ -105,9 +92,6 @@ func TestFindingFatalPublishStrict(t *testing.T) {
 	}
 }
 
-// TestFindingFatalSpecification is the fatality table for the specification
-// profile: an exhaustive per-kind decision so a new FindingKind is forced to
-// choose its class rather than defaulting silently either way.
 func TestFindingFatalSpecification(t *testing.T) {
 	t.Parallel()
 	want := map[FindingKind]bool{
@@ -142,13 +126,9 @@ func TestFindingFatalSpecification(t *testing.T) {
 			t.Errorf("Fatal(%q, specification) = %v, want %v", k, fatal, got)
 		}
 	}
-	// A tolerated kind that withholds the commit never occurs (blocksCommit and
-	// tolerated are disjoint here), but the invalid zero kind must fail closed.
 	if !(Finding{Kind: FindingKind("")}).Fatal(&spec, "") {
 		t.Error("invalid zero kind must be fatal under any profile")
 	}
-	// Every inherently-commit-blocking kind must also be fatal for specification:
-	// a withheld commit cannot become a completed candidate.
 	for _, k := range AllFindingKinds {
 		if k.blocksCommit() && !(Finding{Kind: k}).Fatal(&spec, "") {
 			t.Errorf("commit-blocking kind %q tolerated under specification", k)

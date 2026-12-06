@@ -62,10 +62,6 @@ func prompt(name string) agentbaseline.Prompt {
 	return agentbaseline.Prompt{Name: name, Digest: domain.Digest(contentaddr.Sum([]byte(name)))}
 }
 
-// judgmentModel is the model the tests hand adoption for the judgment lines,
-// shadowReviewModel the one for the shadow reviewer's line, and the two
-// writer models the ones the writer roles ask: the specifier its own, the
-// implementer and remediator one between them.
 const (
 	judgmentModel     = "claude-judgment-test"
 	shadowReviewModel = "claude-shadow-review-test"
@@ -73,13 +69,10 @@ const (
 	implementerModel  = "claude-implementer-test"
 )
 
-// names is the selection a line names: the enrollment's id, the model, and
-// the harness's own effort string.
 func names(enrollment domain.ClientEnrollment, model, effort string) domain.AgentSelectionNames {
 	return domain.AgentSelectionNames{Enrollment: string(enrollment.ID), Model: model, Effort: effort}
 }
 
-// assertLines fails unless each role's line names the wanted selection.
 func assertLines(t *testing.T, tree agenttree.Tree, want map[domain.RoleName]domain.AgentSelectionNames) {
 	t.Helper()
 	lineup := must(tree.ResolveLineup())
@@ -90,8 +83,6 @@ func assertLines(t *testing.T, tree agenttree.Tree, want map[domain.RoleName]dom
 	}
 }
 
-// resolveLine resolves a line's selection against the tree's adapter for the
-// launch, as admission does, under the line's own enrollment records.
 func resolveLine(
 	t *testing.T, tree agenttree.Tree, names domain.AgentSelectionNames, launch domain.LaunchSpec,
 	enrollment domain.ClientEnrollment, identity domain.AuthIdentity,
@@ -111,7 +102,6 @@ func resolveLine(
 	return selection
 }
 
-// writers is the writer selection every test starts from.
 func writers() map[domain.RoleName]agentbaseline.Selection {
 	return map[domain.RoleName]agentbaseline.Selection{
 		domain.RoleSpecifier:   {Model: specifierModel, Effort: domain.EffortHigh},
@@ -139,10 +129,6 @@ func input(shadow bool) agentbaseline.TreeInput {
 	return in
 }
 
-// The tree adoption proposes survives its own round trip, and each line
-// names the model and effort its launch passes and resolves under the
-// adopted enrollments. It carries no attended mark file: plan revision 97
-// removed the mark.
 func TestBaselineTreeRoundTripsAndResolves(t *testing.T) {
 	tree := must(agentbaseline.Tree(input(true)))
 	files := must(agenttree.Render(tree))
@@ -157,8 +143,6 @@ func TestBaselineTreeRoundTripsAndResolves(t *testing.T) {
 	}
 	claude, claudeIdentity := claudeRecords()
 	codex, codexIdentity := codexRecords()
-	// Codex has no max, so the reviewer's max is recorded as the xhigh the
-	// review launch sends.
 	assertLines(t, parsed, map[domain.RoleName]domain.AgentSelectionNames{
 		domain.RoleSpecifier:      names(claude, specifierModel, "high"),
 		domain.RoleImplementer:    names(claude, implementerModel, "high"),
@@ -175,7 +159,6 @@ func TestBaselineTreeRoundTripsAndResolves(t *testing.T) {
 			t.Fatalf("%s line resolves on adapter %s", role, selection.AdapterDigest)
 		}
 	}
-	// The review adapter drives Codex and sends the efforts its table maps.
 	review, _ := lineup.Line(domain.RoleReviewer)
 	adapter := must(parsed.AdapterForLaunch(domain.HarnessClientCodexCLI,
 		must(agentbaseline.Launch(domain.StageNameReview)), review.Names.Effort,
@@ -188,9 +171,6 @@ func TestBaselineTreeRoundTripsAndResolves(t *testing.T) {
 	}))
 }
 
-// renderedTree concatenates a rendered tree's files in path order, each
-// under a header naming its path, so one golden pins every byte adoption
-// writes.
 func renderedTree(t *testing.T, in agentbaseline.TreeInput) []byte {
 	t.Helper()
 	files := must(agenttree.Render(must(agentbaseline.Tree(in))))
@@ -202,19 +182,12 @@ func renderedTree(t *testing.T, in agentbaseline.TreeInput) []byte {
 	return []byte(out.String())
 }
 
-// The baseline fixture renders the same bytes it rendered before escalated
-// specifier lines existed: adoption without an escalated pair emits today's
-// tree. The golden was recorded before that change.
 func TestBaselineTreeRendersTheRecordedFiles(t *testing.T) {
 	golden.Assert(t, "baseline_tree", renderedTree(t, input(true)))
 }
 
 const escalatedSpecifierModel = "claude-specifier-escalated-test"
 
-// With an escalated specifier pair, adoption adds the escalated line, keyed
-// by the specifier's enrollment, naming the escalated selection under the
-// specifier's prompt. The rest of the tree is the one adoption emits without
-// the pair.
 func TestBaselineTreeEmitsTheEscalatedSpecifier(t *testing.T) {
 	in := input(true)
 	in.SpecifierEscalated = &agentbaseline.Selection{Model: escalatedSpecifierModel, Effort: domain.EffortMax}
@@ -258,9 +231,6 @@ func TestBaselineTreeRefusesAnEscalatedSpecifierThatChangesNothing(t *testing.T)
 	}
 }
 
-// Each writer role's line names the role's own model and effort, all on the
-// one Claude route and ward adapter: roles asking one pair name one
-// selection, and a role asking another pair names its own.
 func TestBaselineTreeNamesEachWriterRolesSelection(t *testing.T) {
 	claude, _ := claudeRecords()
 	in := input(false)
@@ -284,9 +254,6 @@ func TestBaselineTreeNamesEachWriterRolesSelection(t *testing.T) {
 	}
 }
 
-// A writer launch passes the line's model and effort, so the tree refuses
-// a writer selection that names neither instead of writing a line that runs
-// on the CLI's default.
 func TestBaselineTreeRefusesAWriterWithNothingToLaunchWith(t *testing.T) {
 	for name, edit := range map[string]func(map[domain.RoleName]agentbaseline.Selection){
 		"missing role": func(w map[domain.RoleName]agentbaseline.Selection) { delete(w, domain.RoleRemediator) },
@@ -316,9 +283,6 @@ func TestBaselineTreeRefusesAWriterWithNothingToLaunchWith(t *testing.T) {
 	}
 }
 
-// A review launch always passes a model and an effort, so the tree refuses a
-// review line that would name neither instead of writing a line the daemon
-// then refuses.
 func TestBaselineTreeRefusesAReviewLineWithNothingToLaunchWith(t *testing.T) {
 	cases := map[string]func(*agentbaseline.TreeInput){
 		"no review model":               func(in *agentbaseline.TreeInput) { in.ReviewModel = "" },
@@ -342,7 +306,6 @@ func TestBaselineTreeRefusesAReviewLineWithNothingToLaunchWith(t *testing.T) {
 			}
 		})
 	}
-	// Neither review input is needed while its line is not in the tree.
 	in := input(false)
 	in.CodexEnrollment, in.ReviewModel, in.ReviewEffort = nil, "", ""
 	delete(in.Prompts, domain.RoleReviewer)
@@ -357,8 +320,6 @@ func TestBaselineTreeWithoutShadowArmOrReviewAgent(t *testing.T) {
 		t.Fatal("shadow reviewer line without a shadow prompt")
 	}
 
-	// An unadoptable review identity leaves a Claude-only tree, and a
-	// reviewer prompt with no review enrollment is refused, not dropped.
 	in := input(false)
 	in.CodexEnrollment = nil
 	if _, err := agentbaseline.Tree(in); err == nil {
@@ -371,9 +332,6 @@ func TestBaselineTreeWithoutShadowArmOrReviewAgent(t *testing.T) {
 	}
 }
 
-// Without a judgment model the tree has nothing a judgment line could name:
-// no call adapter. A judgment prompt is then refused, not dropped, and so is
-// the native-default id as the model, which a call launch cannot pass.
 func TestBaselineTreeWithoutAJudgmentModelHasNoCallAdapter(t *testing.T) {
 	tree := must(agentbaseline.Tree(input(true)))
 	for _, adapter := range tree.Adapters {
@@ -391,20 +349,12 @@ func TestBaselineTreeWithoutAJudgmentModelHasNoCallAdapter(t *testing.T) {
 	if _, err := agentbaseline.Tree(in); err == nil {
 		t.Fatal("judgment line built on the native-default id")
 	}
-	// A call asks one effort; harness_default would leave it to the CLI.
 	in.JudgmentModel, in.JudgmentEffort = judgmentModel, domain.EffortHarnessDefault
 	if _, err := agentbaseline.Tree(in); err == nil {
 		t.Fatal("judgment line built asking harness_default")
 	}
 }
 
-// The two call adapters are one launch that differs in the efforts it can
-// send: v2 declares every effort the claude_code table can send, v1 declares
-// harness_default alone, and nothing else about them differs. v1's digest is
-// written out because committed trees hold it: a deployment adopted on v1
-// keeps admitting only while this definition still produces that digest. v2
-// writes its efforts out, so a table that gains an effort fails here: the
-// answer is a new adapter under a new audit, not an edit to v2.
 func TestCallAdapterV2AddsOnlyTheEffortsItCanSend(t *testing.T) {
 	v1, v2 := must(agentbaseline.ClaudeCallAdapterV1()), must(agentbaseline.ClaudeCallAdapter())
 	const v1Digest = "sha256:3a7d6167dd93ef441a2533456f754b5b4dd643f0a81543f9c232de73f9fa4938"
@@ -427,11 +377,6 @@ func TestCallAdapterV2AddsOnlyTheEffortsItCanSend(t *testing.T) {
 	}
 }
 
-// The two review adapters are one launch that differs in the efforts it can
-// send: v2 declares every effort the codex_cli table can send, v1 declares
-// harness_default alone, and nothing else about them differs. v1's digest is
-// written out because committed trees hold it, and its conformance record is
-// held to this definition.
 func TestReviewAdapterV2AddsOnlyTheEffortsItCanSend(t *testing.T) {
 	v1, v2 := must(agentbaseline.CodexReviewAdapterV1()), must(agentbaseline.CodexReviewAdapter())
 	const v1Digest = "sha256:d00b13ede2cb339da5cfc4828f7ecdf10978adda2c0079c6c1fb533aaef726a1"
@@ -454,9 +399,6 @@ func TestReviewAdapterV2AddsOnlyTheEffortsItCanSend(t *testing.T) {
 	}
 }
 
-// Every judgment role with a prompt gets a line naming the judgment model on
-// the writer's enrollment, and the tree carries the call adapter those lines
-// run on: a launch with no tools under the same subscription and route.
 func TestBaselineTreeNamesTheJudgmentSelectionForJudgmentRoles(t *testing.T) {
 	in := input(false)
 	in.JudgmentModel = judgmentModel
@@ -496,7 +438,6 @@ func TestBaselineTreeNamesTheJudgmentSelectionForJudgmentRoles(t *testing.T) {
 	for _, role := range roles {
 		line, ok := lineup.Line(role)
 		if role == domain.RolePublicationAuthor {
-			// Its prompt is the operator's file; with none named, no line.
 			if ok {
 				t.Fatalf("publication author line without a prompt: %+v", line)
 			}
@@ -506,11 +447,9 @@ func TestBaselineTreeNamesTheJudgmentSelectionForJudgmentRoles(t *testing.T) {
 			t.Fatalf("lineup line for %s = %+v, %v", role, line, ok)
 		}
 	}
-	// The writer lines keep their own models beside the judgment lines.
 	assertLines(t, tree, map[domain.RoleName]domain.AgentSelectionNames{
 		domain.RoleSpecifier: names(enrollment, specifierModel, "high"),
 	})
-	// The ward adapters are the ones a conformance record proves.
 	for _, proved := range must(agentbaseline.Adapters()) {
 		if proved.Digest == adapter.Digest {
 			t.Fatal("the call adapter is in the conformance set")
@@ -518,18 +457,10 @@ func TestBaselineTreeNamesTheJudgmentSelectionForJudgmentRoles(t *testing.T) {
 	}
 }
 
-// rolesOff lists the roles the baseline gives no lineup line even with every
-// optional input supplied, each with its reason. A role needs a line only
-// while policy asks for its work (plan §5.4), so a role belongs here only
-// while nothing can ask.
 var rolesOff = map[domain.RoleName]string{
 	domain.RoleBriefer: "no judgment site is built, so nothing asks for its work",
 }
 
-// With every optional input supplied, each role in the closed list has a
-// lineup line keyed by its own name or a stated reason for being off, never
-// both, and no line is keyed by anything else. A role added to AllRoleNames
-// fails here until its author decides which.
 func TestBaselineLineupCoversEveryRole(t *testing.T) {
 	in := input(true)
 	in.JudgmentModel = judgmentModel
@@ -541,8 +472,6 @@ func TestBaselineLineupCoversEveryRole(t *testing.T) {
 	keys := map[string]bool{}
 	for _, line := range tree.Lineup {
 		if !slices.Contains(domain.AllRoleNames, domain.RoleName(line.Key)) {
-			// A stage name is the likeliest stray key, and no stage name is
-			// a role name.
 			t.Errorf("lineup key %q is not a role name", line.Key)
 		}
 		if keys[line.Key] {
@@ -568,9 +497,6 @@ func TestBaselineLineupCoversEveryRole(t *testing.T) {
 	}
 }
 
-// The declared sets cover the two writer launches and nothing more: review's
-// `forbidden` policy needs a control no adapter has, so its coverage fails
-// closed until an adapter proves it (#1980).
 func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	provedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	claude := must(agentbaseline.ClaudeWardAdapter())
@@ -588,7 +514,6 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 		if err := domain.ValidateAdapterLaunchCoverage(byDigest[claude.Digest], claude.Digest, launch); err != nil {
 			t.Fatalf("%s launch on the Claude adapter: %v", stage, err)
 		}
-		// A review adapter has no mutation tools, so it cannot run a writer.
 		for _, adapter := range []domain.AdapterFragment{codex, codexV1} {
 			err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, launch)
 			if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
@@ -612,9 +537,6 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	}
 }
 
-// The adapter fragments name the harness builds the agent images install. An
-// image bump that leaves these behind would keep admitting under a record
-// for a build that no longer runs.
 func TestHarnessBuildsMatchTheImagePins(t *testing.T) {
 	for _, tc := range []struct{ image, arg, prefix, build string }{
 		{"agent-claude", "CLAUDE_CODE_VERSION", "claude-code ", agentbaseline.ClaudeCodeHarnessBuild},
@@ -636,14 +558,8 @@ func TestHarnessBuildsMatchTheImagePins(t *testing.T) {
 	}
 }
 
-// claudeBuiltinPluginsMeasuredOn names the CLI build whose registered
-// built-in plugins claudeBuiltinPlugins lists (#2922).
 const claudeBuiltinPluginsMeasuredOn = "claude-code 2.1.319"
 
-// claudeBuiltinPlugins is every built-in plugin the pinned CLI's bundle
-// registers, not only those one init event showed: which ones load depends
-// on the entrypoint, account, and machine, so no single run proves a shorter
-// list complete.
 var claudeBuiltinPlugins = []string{
 	"cc-plugin-sec-default", "cc-plugin-agents-md", "cc-plugin-telemetry",
 	"cc-plugin-privacy", "cc-plugin-plugin-authoring", "cc-plugin-mods-guide",
@@ -652,13 +568,6 @@ var claudeBuiltinPlugins = []string{
 	"cc-plugin-claude-platform", "cc-plugin-claude-test",
 }
 
-// The agent image's managed settings disable every built-in plugin the
-// pinned CLI registers, because a loaded plugin makes the init event's
-// plugins list non-empty and admission then refuses context_severance
-// (#2922). Managed settings are the only tier the policy-only
-// cc-plugin-sec-default reads, so the image file, not the launch's
-// --settings flag, carries the disable. A CLI pin bump fails here until
-// someone re-measures the new bundle's registered built-ins.
 func TestClaudeImageDisablesEveryBuiltinPlugin(t *testing.T) {
 	if claudeBuiltinPluginsMeasuredOn != agentbaseline.ClaudeCodeHarnessBuild {
 		t.Fatalf("the Claude CLI pin moved to %q, but the built-in plugin list was measured on %q. "+
@@ -691,8 +600,6 @@ func TestClaudeImageDisablesEveryBuiltinPlugin(t *testing.T) {
 	}
 }
 
-// claudeReviewRecords is a Claude review identity apart from the writer's,
-// on a route of its own.
 func claudeReviewRecords() (domain.ClientEnrollment, domain.AuthIdentity) {
 	enrollment, identity := claudeRecords()
 	enrollment.ID, enrollment.AuthIdentityID, enrollment.Route = "claude-r/claude_code", "claude-r", "anthropic_review"
@@ -702,8 +609,6 @@ func claudeReviewRecords() (domain.ClientEnrollment, domain.AuthIdentity) {
 	return enrollment, identity
 }
 
-// claudeReviewModel is the model the tests hand adoption for a Claude
-// reviewer's line.
 const claudeReviewModel = "claude-review-test"
 
 func claudeReviewInput() agentbaseline.TreeInput {
@@ -714,10 +619,6 @@ func claudeReviewInput() agentbaseline.TreeInput {
 	return in
 }
 
-// A Claude reviewer (#397) runs on the review identity's claude_code
-// enrollment and the Claude ward adapter, under a route of its own when the
-// enrollment names one, and the reviewer line names it. The writer lines are
-// unchanged, and the tree has no Codex route or adapter.
 func TestBaselineTreeRunsAClaudeReviewer(t *testing.T) {
 	tree := must(agentbaseline.Tree(claudeReviewInput()))
 	parsed := must(agenttree.Parse(must(agenttree.Render(tree))))
@@ -752,7 +653,6 @@ func TestBaselineTreeRunsAClaudeReviewer(t *testing.T) {
 		}
 	}
 
-	// On the writer's own enrollment the reviewer shares its route.
 	in := claudeReviewInput()
 	in.ClaudeReviewEnrollment = &claudeEnrollment
 	shared := must(agentbaseline.Tree(in))
@@ -786,8 +686,6 @@ func TestBaselineTreeRefusesAClaudeReviewerItCannotLaunch(t *testing.T) {
 	}
 }
 
-// secondClaudeRecords is a second writer subscription: another identity on
-// its own volume and account, enrolled on the writer's route.
 func secondClaudeRecords() (domain.ClientEnrollment, domain.AuthIdentity) {
 	enrollment, identity := claudeRecords()
 	enrollment.ID, enrollment.AuthIdentityID = "claude-b/claude_code", "claude-b"
@@ -807,18 +705,10 @@ func secondWriterInput(escalated bool) agentbaseline.TreeInput {
 	return in
 }
 
-// renderedFiles is a rendered tree's files by path.
 func renderedFiles(in agentbaseline.TreeInput) agenttree.Files {
 	return must(agenttree.Render(must(agentbaseline.Tree(in))))
 }
 
-// A second writer subscription gets no role line: the routing policy reaches
-// it through task lines that name its enrollment. So without an escalated
-// specifier the tree is the one-writer tree byte for byte, and a tree adopted
-// before the second writer keeps its lines, and the routing revisions and
-// approvals that name them stand. With an escalated specifier the second
-// enrollment gets the one escalated line keyed by it, and the lineup only
-// gains that line.
 func TestBaselineTreeAddsTheSecondWriterBesideTheFirst(t *testing.T) {
 	for name, tc := range map[string]struct {
 		escalated bool
@@ -864,7 +754,6 @@ func TestBaselineTreeAddsTheSecondWriterBesideTheFirst(t *testing.T) {
 					counterpart.PromptDigest != line.PromptDigest {
 					t.Fatalf("second escalated line = %+v beside the specifier line %+v", counterpart, line)
 				}
-				// It resolves only under its own identity's records.
 				resolveLine(t, tree, counterpart.Names, must(agentbaseline.Launch(domain.StageNameSpecification)),
 					secondEnrollment, secondIdentity)
 			}

@@ -16,23 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// onTheManagerPath gives cfg the launch PATH and plants a decoy in each of
-// its directories under cfg.Home, the fixture's fake home, so nothing is
-// planted outside the test. A decoy stands for each program a launch's
-// life starts outside the agent (sandbox-exec, the canary's cat, sleep,
-// and the suite's launchctl and xcrun), for git, and for the agent CLI's
-// own name. Each appends its path to the returned marker, which sits in
-// the fake home so a decoy started inside a launch can write it too, and
-// exits 97.
-//
-// A decoy catches only a start that resolves through the launch's PATH: a
-// program os/exec starts by a bare name resolves through the starting
-// process's own PATH, which for the daemon is not this one. A decoy also
-// shadows its name only where no directory before it on the PATH holds
-// that name, so a real git in /opt/homebrew/bin would hide the git decoy,
-// and the CLI's own directory, first on the PATH, hides the CLI-name
-// decoy; the control in TestHostLaunchRunsNoDecoyOnTheManagerPath shows
-// the sandbox-exec decoy does shadow its name.
 func onTheManagerPath(t *testing.T, cfg *Config) string {
 	t.Helper()
 	cfg.Path = LaunchPath(filepath.Dir(cfg.AgentCLI), cfg.Home)
@@ -58,7 +41,6 @@ func onTheManagerPath(t *testing.T, cfg *Config) string {
 	return marker
 }
 
-// requireNoDecoyRan fails the test if any decoy wrote the marker.
 func requireNoDecoyRan(t *testing.T, marker string) {
 	t.Helper()
 	body, err := os.ReadFile(marker) //nolint:gosec // G304: the test's own marker in its fake home
@@ -71,13 +53,6 @@ func requireNoDecoyRan(t *testing.T, marker string) {
 	t.Fatalf("a decoy ran:\n%s", body)
 }
 
-// TestHostLaunchRunsNoDecoyOnTheManagerPath shows Freeside starts nothing
-// through a launch's PATH, whose manager directories a run can write: a
-// launch run to its end, a canceled launch, and a launch recovered after
-// its daemon died run no decoy, from the daemon, the supervisor, or the
-// run-end proof. A last launch whose agent runs sandbox-exec by name is
-// the control: it runs the decoy, so a start that resolved through the
-// PATH would have been seen.
 func TestHostLaunchRunsNoDecoyOnTheManagerPath(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -131,10 +106,6 @@ func TestHostLaunchRunsNoDecoyOnTheManagerPath(t *testing.T) {
 	}
 }
 
-// TestFullRunsNoDecoyOnTheManagerPath shows the conformance suite's full
-// pass and its pre-job probe start nothing through the launch's PATH: both
-// pass with a decoy in each manager directory under the home, and no decoy
-// runs.
 func TestFullRunsNoDecoyOnTheManagerPath(t *testing.T) {
 	t.Parallel()
 	cfg := suiteFixture(t)

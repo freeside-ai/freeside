@@ -196,8 +196,6 @@ func TestPoolUsageObservationValidate(t *testing.T) {
 	}
 }
 
-// A statuses-only record is complete: the fixture path for an unsupported
-// collector, and for a pool whose first write was a refusal mark.
 func TestPoolUsageObservationValidateAcceptsNoWindows(t *testing.T) {
 	t.Parallel()
 	for name, attempt := range map[string]*domain.CollectionAttempt{
@@ -267,10 +265,9 @@ func TestPoolUsageObservationExhaustedMarks(t *testing.T) {
 	allowed, exhausted := domain.WindowStatusAllowed, domain.WindowStatusExhausted
 
 	for name, tc := range map[string]struct {
-		refusal *domain.RefusalMark
-		reading *domain.WindowReading
-		now     time.Duration
-		// want is the source of the expected mark; empty means no mark.
+		refusal    *domain.RefusalMark
+		reading    *domain.WindowReading
+		now        time.Duration
 		want       domain.ExhaustedMarkSource
 		wantResets *time.Time
 	}{
@@ -401,20 +398,14 @@ func TestPoolUsageObservationRecordedExhaustedMarks(t *testing.T) {
 		Pool: "pool", Collector: "enroll-a",
 		LastAttempt: &domain.CollectionAttempt{Status: domain.CollectionAttemptSucceeded, At: observationAt},
 		Windows: []domain.WindowReading{
-			// The issue's case: an exhausted reading resetting at T1, newer than
-			// a refusal resetting at T2 > T1. Both marks hold.
 			reading("a_both", exhausted, hour, at(2*hour)),
-			// An allowed reading after the refusal clears it.
 			reading("b_cleared", allowed, hour, nil),
-			// An allowed reading alone marks nothing.
 			reading("c_allowed", allowed, 0, nil),
-			// An exhausted reading with no reset keeps a nil ResetsAt.
 			reading("d_no_reset", exhausted, 0, nil),
 		},
 		RefusalMarks: []domain.RefusalMark{
 			refusal("a_both", 0, at(3*hour)),
 			refusal("b_cleared", 0, at(3*hour)),
-			// A refusal whose reset has passed by any later read stays recorded.
 			refusal("e_lapsed", -2*hour, at(-hour)),
 		},
 	}
@@ -490,7 +481,6 @@ func TestPoolUsageObservationModelScope(t *testing.T) {
 		t.Errorf("scoped window counted for an unmapped model: %v", got)
 	}
 
-	// A general window counts for every model, a refusal's window included.
 	observation.RefusalMarks = []domain.RefusalMark{general}
 	for model, want := range map[string][]string{
 		"model-a": {"five_hour", "seven_day_scoped"},
@@ -531,8 +521,6 @@ func TestPoolUsageObservationWithoutClearedMarks(t *testing.T) {
 		t.Fatalf("receiver's marks changed: %+v", observation.RefusalMarks)
 	}
 
-	// The revival this exists to stop: with the mark kept, replacing the allowed
-	// reading would make a mark no reset ends active again.
 	revived := kept
 	revived.Windows = []domain.WindowReading{
 		observationReading("cleared", domain.WindowStatusExhausted, new(observationAt.Add(time.Hour))),
@@ -566,8 +554,6 @@ func TestPoolUsageObservationWithRefusalMark(t *testing.T) {
 		t.Fatalf("receiver's mark changed to %s", got)
 	}
 
-	// A refusal reported after an allowed reading that outdates it is already
-	// cleared, so recording it changes nothing the predicate can see.
 	read := domain.PoolUsageObservation{
 		Pool: "pool", Collector: "enroll-a",
 		LastAttempt: &domain.CollectionAttempt{Status: domain.CollectionAttemptSucceeded, At: observationAt},
@@ -589,7 +575,6 @@ func TestPoolUsageObservationExhaustedWindowMark(t *testing.T) {
 	if _, ok := o.ExhaustedWindowMark("seven_day_a", observationAt); ok {
 		t.Fatal("ExhaustedWindowMark(seven_day_a) reports an allowed window exhausted")
 	}
-	// The allowed reading observed after the refusal clears it.
 	o.Windows[0].ObservedAt = observationAt
 	if _, ok := o.ExhaustedWindowMark("five_hour", observationAt); ok {
 		t.Fatal("ExhaustedWindowMark(five_hour) survives a later allowed reading")

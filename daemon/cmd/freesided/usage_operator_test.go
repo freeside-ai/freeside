@@ -16,9 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// scriptedUsageCollector answers each call with the next availability sent
-// on answers, signaling the call on called first. A supported answer carries
-// one window that resets a week after it was read.
 type scriptedUsageCollector struct {
 	mu      sync.Mutex
 	asked   []domain.ClientEnrollmentID
@@ -57,14 +54,12 @@ func (c *scriptedUsageCollector) calls() int {
 	return len(c.asked)
 }
 
-// usageClient is a paired device of a running daemon.
 type usageClient struct {
 	t     *testing.T
 	api   string
 	grant signet.PairingGrant
 }
 
-// do sends one authenticated request and decodes the response into result.
 func (c usageClient) do(method, path string, body any, result any) int {
 	c.t.Helper()
 	var payload []byte
@@ -93,8 +88,6 @@ func (c usageClient) do(method, path string, body any, result any) int {
 	return response.StatusCode
 }
 
-// command submits one usage command and returns its status and, when
-// accepted, the revision it committed at.
 func (c usageClient) command(id string, payload map[string]string) (int, int64) {
 	c.t.Helper()
 	var result struct {
@@ -119,8 +112,6 @@ func (c usageClient) bootstrap() signet.BootstrapSnapshot {
 	return snapshot
 }
 
-// pool returns pool's usage snapshot in the bootstrap, whose AsOfRevision
-// is the revision that wrote the pool's record.
 func (c usageClient) pool(pool domain.UsagePoolID) signet.UsagePoolSnapshot {
 	c.t.Helper()
 	for _, usage := range c.bootstrap().UsagePools {
@@ -132,8 +123,6 @@ func (c usageClient) pool(pool domain.UsagePoolID) signet.UsagePoolSnapshot {
 	return signet.UsagePoolSnapshot{}
 }
 
-// awaitAttempt waits until pool's last attempt is newer than after, the
-// collection a client sees land after its command.
 func (c usageClient) awaitAttempt(pool domain.UsagePoolID, after time.Time) signet.UsagePoolSnapshot {
 	c.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -157,10 +146,6 @@ func reassignPayload(pool, enrollment string) map[string]string {
 	return map[string]string{"kind": "reassign_collector", "pool": pool, "enrollment_id": enrollment}
 }
 
-// TestClientUsageCommandsDriveCollection runs the composed daemon: a paired
-// client's usage commands start collections through the daemon's
-// coordinator, and the result reaches the client through the bootstrap and
-// the revision heartbeat.
 func TestClientUsageCommandsDriveCollection(t *testing.T) {
 	t.Parallel()
 	collector := &scriptedUsageCollector{
@@ -188,8 +173,6 @@ func TestClientUsageCommandsDriveCollection(t *testing.T) {
 	}
 	staleAge := 2 * defaultDoctorInterval
 
-	// A refresh answers before the collector does: the collector is still
-	// blocked when the receipt arrives.
 	status, refreshedAt := client.command("refresh-supported", refreshPayload("pool-a"))
 	if status != http.StatusOK {
 		t.Fatalf("refresh status %d", status)
@@ -213,7 +196,6 @@ func TestClientUsageCommandsDriveCollection(t *testing.T) {
 		t.Fatalf("heartbeat revision %d, before the record's %d", heartbeat.Revision, collected.AsOfRevision)
 	}
 
-	// An unsupported answer replaces the readings with none.
 	supportedAt := usage.LastAttempt.At
 	if status, _ := client.command("refresh-unsupported", refreshPayload("pool-a")); status != http.StatusOK {
 		t.Fatalf("refresh status %d", status)
@@ -225,8 +207,6 @@ func TestClientUsageCommandsDriveCollection(t *testing.T) {
 		t.Fatalf("after an unsupported answer: %+v", usage)
 	}
 
-	// A reassignment commits the new collector with its receipt, before the
-	// new collector answers, and the next collection asks it.
 	status, reassignedAt := client.command("reassign", reassignPayload("pool-a", "enroll-second"))
 	if status != http.StatusOK {
 		t.Fatalf("reassign status %d", status)
@@ -247,9 +227,6 @@ func TestClientUsageCommandsDriveCollection(t *testing.T) {
 		t.Fatalf("after the new collector's collection: %+v", usage)
 	}
 
-	// Nothing that committed nothing new starts a collection: a replay, an
-	// unchanged collector, and every refusal. The replays here only check the
-	// wire; the signet tests prove a replay never runs the operator.
 	calls := collector.calls()
 	for _, tc := range []struct {
 		id      string
@@ -269,8 +246,6 @@ func TestClientUsageCommandsDriveCollection(t *testing.T) {
 			t.Fatalf("%s %v status %d, want %d", tc.id, tc.payload, status, tc.want)
 		}
 	}
-	// A collection starts its call at once, so one these commands started
-	// would show within the wait.
 	select {
 	case asked := <-collector.called:
 		t.Fatalf("a command that committed nothing new asked %s", asked)

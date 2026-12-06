@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestHTTPExecutionHosts: a paired device lists the daemon's host and an
-// extra host in a condition, without reach or count override, and an
-// unpaired request is refused.
 func TestHTTPExecutionHosts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

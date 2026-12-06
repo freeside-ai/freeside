@@ -15,10 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestHTTPSettingsGolden pins the GET /settings wire shape: instance and
-// project records in project id order, every section of each scope in
-// declaration order, set sections with their value and metadata (object,
-// string array, bare string), and unset sections with explicit nulls.
 func TestHTTPSettingsGolden(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -28,9 +24,6 @@ func TestHTTPSettingsGolden(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
-		// Set object and bare-string instance sections, and set then clear an
-		// optional section so the folded record carries revision 4 with
-		// judgment unset.
 		for i, in := range []domain.InstanceSettingsInput{
 			{Section: domain.InstanceSectionHostTools, Value: json.RawMessage(`{"container":"/usr/local/bin/container"}`), SetBy: "cli:operator"},
 			{Section: domain.InstanceSectionSeedRoot, Value: json.RawMessage(`"/rig/seed"`), SetBy: "cli:operator"},
@@ -41,7 +34,6 @@ func TestHTTPSettingsGolden(t *testing.T) {
 				return err
 			}
 		}
-		// Write project-widgets before project-alpha to verify project id order.
 		for i, in := range []domain.ProjectSettingsInput{
 			{ProjectID: "project-widgets", Section: domain.ProjectSectionRepository, Value: json.RawMessage(`{"repo":"acme/widgets","repository_id":42,"base_ref":"main"}`), SetBy: "cli:operator"},
 			{ProjectID: "project-widgets", Section: domain.ProjectSectionAllowedPaths, Value: json.RawMessage(`["src/**","docs/**"]`), SetBy: "cli:operator"},
@@ -68,8 +60,6 @@ func TestHTTPSettingsGolden(t *testing.T) {
 	golden.Assert(t, "settings", indented.Bytes())
 }
 
-// TestHTTPSettingsEmptyStore returns instance revision 0 with every instance
-// section unset, an empty projects array (never null), and writes nothing.
 func TestHTTPSettingsEmptyStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -116,10 +106,6 @@ func TestHTTPSettingsEmptyStore(t *testing.T) {
 	}
 }
 
-// TestHTTPSettingsReadsGateRefusedValues verifies that GET /settings runs no
-// settings gate: values that pass domain shape validation but that
-// daemoncompose.CheckInstanceSettingsSection and CheckProjectSettingsSection
-// refuse still read back verbatim.
 func TestHTTPSettingsReadsGateRefusedValues(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -127,11 +113,6 @@ func TestHTTPSettingsReadsGateRefusedValues(t *testing.T) {
 	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
 	setAt := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 
-	// review.auth_mode "unsupported_mode" passes domain.validateReviewSettings
-	// (non-empty) but is refused by daemoncompose.CheckInstanceSettingsSection
-	// (not in ReviewAuthModes). allowed_paths ["**"] passes
-	// domain.ProjectSettings.ValidateSection but is refused by
-	// daemoncompose.CheckProjectSettingsSection (engine.ExplicitAllowedPaths).
 	const (
 		refusedReview = `{"input_root":"/review","auth_mode":"unsupported_mode","auth_snapshot":"/review/auth.json","instructions":"/review/AGENTS.md"}`
 		refusedPaths  = `["**"]`

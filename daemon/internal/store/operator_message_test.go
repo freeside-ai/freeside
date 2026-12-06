@@ -41,9 +41,6 @@ func settleOperatorMessage(
 	return m, err
 }
 
-// TestOperatorMessagesRecordSettleAndList records messages on two
-// invocations, settles some, and lists them back: ordinals count per
-// invocation, a command_id records once, and a message settles once.
 func TestOperatorMessagesRecordSettleAndList(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

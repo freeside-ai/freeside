@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// collectFixture is one admitted unattended attempt, its authority, and the
-// configuration the attempt's host runs now, which a test moves.
 type collectFixture struct {
 	authority admissionauth.Authority
 	admission domain.ExecutionAdmission
@@ -24,9 +22,6 @@ type collectFixture struct {
 	record    func(domain.Digest, domain.ConformanceOutcome)
 }
 
-// newCollectFixture admits an attempt of class under a passed proof of
-// configuration 1, on a host of its own for an uncordoned class. Its spec and
-// marker authenticate, so a refusal is the configuration's.
 func newCollectFixture(t *testing.T, class domain.RunnerBackendClass) *collectFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -176,10 +171,6 @@ func configurationDigest(digit string) domain.Digest {
 	return domain.Digest("sha256:" + strings.Repeat(digit, 64))
 }
 
-// TestCollectAuthority is #3855's gate: once the admitted configuration is no
-// longer the one its host runs, a started cordoned run's end is read on the
-// new configuration's own proof, while nothing starts on it, and every other
-// class keeps the exact check.
 func TestCollectAuthority(t *testing.T) {
 	t.Parallel()
 	replaced := configurationDigest("2")

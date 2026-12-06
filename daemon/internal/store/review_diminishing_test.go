@@ -268,9 +268,6 @@ WHERE id = ?`, decision.Item.ID); err != nil {
 		{name: "fabricated growth cause", tamper: tamperDiminishingBinding(func(binding *store.ReviewDiminishingBinding) {
 			binding.Cause = domain.ReviewDiminishingGrowthWithoutBlockers
 		})},
-		// Convergence evaluation never returns drift_audit, so a decision
-		// bound to it loads only on a round no deterministic cause stopped and
-		// that carries an audit. This round stopped on fixed_recurrence.
 		{name: "drift audit cause", tamper: tamperDiminishingBinding(func(binding *store.ReviewDiminishingBinding) {
 			binding.Cause = domain.ReviewDiminishingDriftAudit
 		})},
@@ -526,9 +523,6 @@ func seedReviewDiminishingDecisionWithHardLimit(
 	return seedReviewDiminishingDecisionWith(t, path, runID, at, action, hardRoundLimit, false)
 }
 
-// seedReviewDiminishingDecisionWith optionally records each round's diff
-// metrics as the round is written, so the item snapshots a history that
-// carries them.
 func seedReviewDiminishingDecisionWith(
 	t *testing.T,
 	path string,
@@ -544,22 +538,12 @@ func seedReviewDiminishingDecisionWith(
 	return st, decision
 }
 
-// driftSeed describes the drift-parked variant of the seeded run: round 2's
-// findings are both new, so no deterministic cause stops it, its audit reverses
-// round 1's fixed finding-a, and its item parks on drift_audit.
 type driftSeed struct {
-	// verdict defaults to over_hardened. Only that verdict carries reversals.
-	verdict domain.DriftVerdict
-	// extraReversals are reversed after finding-a.
+	verdict        domain.DriftVerdict
 	extraReversals []domain.FindingID
-	// severity is finding-a's. Unset reads as high at the route gate.
-	severity domain.FindingSeverity
-	// policyKeys are added to the run's resolved policy.
-	policyKeys map[string]string
-	// hardRoundLimit defaults to 25.
+	severity       domain.FindingSeverity
+	policyKeys     map[string]string
 	hardRoundLimit int
-	// simplification stamps the item with the audit's card facts, promising a
-	// simplification round on continue.
 	simplification bool
 }
 
@@ -578,8 +562,6 @@ func seedDriftDiminishingDecision(
 	return st, decision, *audit
 }
 
-// seedDiminishingDecision is the shared seed. A nil drift parks round 2 on
-// fixed_recurrence and writes no audit.
 func seedDiminishingDecision(
 	t *testing.T,
 	path string,
@@ -644,7 +626,6 @@ func seedDiminishingDecision(
 		adjudicationFinding("finding-c", runID, "daemon/c.go", at.Add(time.Minute)),
 	}
 	if drift == nil {
-		// finding-b recurs the fixed finding-a.
 		findings[1].Message = findings[0].Message
 		findings[1].RawText = findings[0].RawText
 	} else {
@@ -763,7 +744,6 @@ func seedDiminishingDecision(
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An empty action leaves the item open, with no command.
 	if action == "" {
 		if err := st.Write(ctx, func(tx *store.WriteTx) error {
 			return tx.PutAttentionItem(ctx, item)
@@ -839,10 +819,6 @@ func assertDiminishingFinish(
 	}
 }
 
-// forgeDecisionSurface rewrites the item's persisted decision surface to
-// describe a tampered body, so the test reaches the review-diminishing gate
-// it exercises: the store's surface re-gate otherwise refuses a row whose
-// structural fields no longer match its record (plan §4).
 func forgeDecisionSurface(t *testing.T, db *sql.DB, item domain.AttentionItem) {
 	t.Helper()
 	var taskID domain.TaskID
@@ -869,9 +845,6 @@ func forgeDecisionSurface(t *testing.T, db *sql.DB, item domain.AttentionItem) {
 	}
 }
 
-// TestReviewDiminishingReasonSummarizesGrowthWithoutBlockers pins that the new
-// stop cause is a valid binding cause with its own summary sentence, so a
-// growth item never renders an empty lead line.
 func TestReviewDiminishingReasonSummarizesGrowthWithoutBlockers(t *testing.T) {
 	t.Parallel()
 	runID := domain.RunID("run-growth-reason")
@@ -892,8 +865,6 @@ func TestReviewDiminishingReasonSummarizesGrowthWithoutBlockers(t *testing.T) {
 	}
 }
 
-// legacyDiminishingYieldHistory is the stored yield_history of the seeded
-// diminishing item exactly as a daemon wrote it before diff metrics existed.
 const legacyDiminishingYieldHistory = `{"rounds":[` +
 	`{"round":1,"findings_ingested":1,"new_findings":1,"recurring_findings":0,` +
 	`"fixed":1,"declined":0,"deferred":0,"outcome":"findings"},` +
@@ -901,10 +872,6 @@ const legacyDiminishingYieldHistory = `{"rounds":[` +
 	`"fixed":0,"declined":0,"deferred":0,"outcome":"findings"}],` +
 	`"terminal_outcome":"findings"}`
 
-// TestReviewDiminishingItemStoredBeforeDiffMetricsStillLoads proves the
-// yield-history field is additive: a run with no metrics rows writes the same
-// bytes a daemon wrote before the field existed, and that item still
-// reconstructs and still equals its re-derived history after a restart.
 func TestReviewDiminishingItemStoredBeforeDiffMetricsStillLoads(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -947,10 +914,6 @@ FROM attention_items WHERE id = ?`, decision.Item.ID).Scan(&stored, &inBody); er
 	}
 }
 
-// TestReviewDiminishingItemLoadsAfterItsRoundIsAudited proves a drift audit
-// written for the round an item already snapshotted does not change that
-// item's history: the stored bytes stay the legacy bytes and the item still
-// equals its re-derived history after a restart.
 func TestReviewDiminishingItemLoadsAfterItsRoundIsAudited(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -989,8 +952,6 @@ func TestReviewDiminishingItemLoadsAfterItsRoundIsAudited(t *testing.T) {
 	}
 }
 
-// TestReviewDiminishingItemWithDiffMetricsReconstructs proves an item that
-// snapshotted metrics re-proves them against the stored rows after a restart.
 func TestReviewDiminishingItemWithDiffMetricsReconstructs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1019,10 +980,6 @@ func TestReviewDiminishingItemWithDiffMetricsReconstructs(t *testing.T) {
 	}
 }
 
-// TestLateDiffMetricsFailTheSnapshottedItemClosed shows why metrics are
-// written with the round and never afterwards: the latest round has no
-// successor to refuse the write, and the item that already snapshotted that
-// round then no longer equals its re-derived history.
 func TestLateDiffMetricsFailTheSnapshottedItemClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

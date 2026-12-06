@@ -88,8 +88,6 @@ func TestAppendUsageObservationsRoundTripsAndReplays(t *testing.T) {
 	}
 }
 
-// An append feeds the run's billable_cost_so_far, so it has to reach clients
-// through the revision on its own (#1145).
 func TestAppendUsageObservationsRaisesRevision(t *testing.T) {
 	t.Parallel()
 	s, admission := seedUsageAdmission(t)
@@ -182,9 +180,6 @@ func TestAppendUsageObservationsUsesHistoricalAdmissionAttribution(t *testing.T)
 	t.Parallel()
 	ctx := context.Background()
 	s, admission := seedUsageAdmission(t)
-	// Terminal observations describe work already admitted. Tightening the
-	// live capability floor can block another admission read without changing
-	// the immutable attribution that the completed invocation ran under.
 	tightenedFloor := domain.NewCapabilitySnapshot(domain.AllRunnerCapabilities...)
 	s.admissionPolicy.Floors[domain.ModeAttendedDev] = tightenedFloor
 	if err := s.Read(ctx, func(tx *ReadTx) error {
@@ -225,9 +220,6 @@ func TestAppendUsageObservationsWithoutAdmissionWritesNothing(t *testing.T) {
 	}
 }
 
-// TestAppendUsageObservationsAttributesReviewAdmission covers a review
-// invocation, which has a review admission and no execution admission: its
-// rows are attributed from the review admission's binding, never the caller.
 func TestAppendUsageObservationsAttributesReviewAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -417,8 +409,6 @@ func assertRestoredUsageGuard(
 	}
 }
 
-// A binding admitted under a selection has no pricing revision, and the
-// column refuses an empty one, so its observations record the literal none.
 func TestUsageObservationPricingRevisionOfAnUnpricedBinding(t *testing.T) {
 	t.Parallel()
 	priced := domain.AdmissionAgentBinding{PricingRevision: "pricing-2026-01"}
@@ -430,8 +420,6 @@ func TestUsageObservationPricingRevisionOfAnUnpricedBinding(t *testing.T) {
 	}
 }
 
-// A run reads one coverage per admitted invocation: complete from a terminal
-// result, partial from an early end, and missing with no observation.
 func TestInvocationUsageReadsEachAdmittedInvocation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

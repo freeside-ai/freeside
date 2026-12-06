@@ -13,11 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestBootstrapListsOneSnapshot is #98 acceptance 4, the permanent bootstrap
-// test: ServerState plus all four collections read through one Store.Read
-// callback form one transactionally consistent snapshot. Every row's
-// as_of_revision is exactly the revision of the Write that last touched it,
-// none exceeds the state's revision, and the bodies round-trip.
 func TestBootstrapListsOneSnapshot(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -119,12 +114,6 @@ func TestBootstrapListsOneSnapshot(t *testing.T) {
 	}
 }
 
-// TestListSnapshotIsolatedFromConcurrentWrite: a Write issued while a
-// bootstrap Read is open cannot move the revision or surface in the lists
-// before the Read commits; the single pooled connection serializes it behind
-// the open transaction, deterministically (no sleeps). A Write awaited
-// synchronously inside a Read callback would deadlock by design; the
-// concurrent goroutine below is the only shape that can exist.
 func TestListSnapshotIsolatedFromConcurrentWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -137,9 +126,6 @@ func TestListSnapshotIsolatedFromConcurrentWrite(t *testing.T) {
 		t.Fatalf("ServerState: %v", err)
 	}
 
-	// The concurrent write advances the very item the list returns, so a
-	// torn read would be visible in the listed row itself, not only in the
-	// revision counter.
 	advanced := f.item
 	advanced.ItemVersion = 2
 
@@ -147,10 +133,6 @@ func TestListSnapshotIsolatedFromConcurrentWrite(t *testing.T) {
 	writeDone := make(chan error, 1)
 	err = s.Read(ctx, func(tx *store.ReadTx) error {
 		go func() {
-			// Proves only that the goroutine is running before the reads
-			// below; determinism comes from connection exclusivity (the write
-			// cannot commit while this transaction holds the store's only
-			// connection), not from scheduling.
 			close(writeIssued)
 			writeDone <- s.Write(ctx, func(wtx *store.WriteTx) error { return wtx.PutAttentionItem(ctx, advanced) })
 		}()
@@ -185,7 +167,6 @@ func TestListSnapshotIsolatedFromConcurrentWrite(t *testing.T) {
 	if after.Revision != before.Revision+1 {
 		t.Fatalf("revision after the read = %d, want %d", after.Revision, before.Revision+1)
 	}
-	// The write the read never saw is durable and visible now.
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		items, err := tx.ListAttentionItems(ctx)
 		if err != nil {
@@ -201,9 +182,6 @@ func TestListSnapshotIsolatedFromConcurrentWrite(t *testing.T) {
 	}
 }
 
-// TestListDeterministicOrder is #98 acceptance 3: enumeration is ordered by
-// ascending primary key, never by insertion order. Runs cover the single-key
-// shape, deliveries the composite key with every column permuted.
 func TestListDeterministicOrder(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -223,7 +201,7 @@ func TestListDeterministicOrder(t *testing.T) {
 		device  domain.DeviceID
 		channel string
 		attempt int
-	}{ // inserted in no key order; every composite-key column varies
+	}{
 		{"device-2", "ntfy", 1},
 		{"device-1", "push", 2},
 		{"device-1", "ntfy", 2},
@@ -263,8 +241,6 @@ func TestListDeterministicOrder(t *testing.T) {
 		t.Errorf("run order = %v, want %v", gotRuns, wantRuns)
 	}
 
-	// Only the permuted rows exist: seedItem embeds the fixture delivery in
-	// the item's timing, never in the attention_deliveries table.
 	var gotDeliveries []string
 	for _, d := range deliveries {
 		gotDeliveries = append(gotDeliveries,
@@ -276,9 +252,6 @@ func TestListDeterministicOrder(t *testing.T) {
 	}
 }
 
-// TestListEmptyStore: an empty collection is an empty, non-nil list, not an
-// error; a fresh daemon's first bootstrap serves zero rows, and a nil slice
-// would marshal as JSON null where the sync schemas require arrays.
 func TestListEmptyStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -314,10 +287,6 @@ func TestListEmptyStore(t *testing.T) {
 	}
 }
 
-// TestListAttentionItemsRegatesEvidence is #98 acceptance 2 (the policy
-// half): the list reconstructs through the same evidence gate as the single
-// Get, so an item persisted under an approving policy fails the whole list
-// closed when enumerated under a policy that no longer approves its recipe.
 func TestListAttentionItemsRegatesEvidence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -348,10 +317,6 @@ func TestListAttentionItemsRegatesEvidence(t *testing.T) {
 	}
 }
 
-// TestListAttentionItemRowsReportsRefusedRows: where ListAttentionItems
-// fails whole on one refused row, the row-by-row read keeps every row in
-// the same order and reports the refused one in place, with its id, its
-// subject columns, and an error naming the recipe the read did not approve.
 func TestListAttentionItemRowsReportsRefusedRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -380,8 +345,6 @@ func TestListAttentionItemRowsReportsRefusedRows(t *testing.T) {
 		if err := tx.PutRun(ctx, domain.Run{ID: runID, ProjectID: "proj-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy"}); err != nil {
 			return err
 		}
-		// The evidence-bearing item sorts first, so a refused row does not
-		// stop the rows after it.
 		for _, id := range []domain.ItemID{"rows-item-a", "rows-item-b"} {
 			input := domain.AttentionItemInput{
 				ID: id, ProjectID: "proj-1",
@@ -453,8 +416,6 @@ func TestListAttentionItemRowsReportsRefusedRows(t *testing.T) {
 			refused.SubjectTaskID, read.Item.Subject.TaskID)
 	}
 
-	// Under the recipe that produced the evidence every row reads, and the
-	// rows equal the whole-list read.
 	rows, listed, listErr := readRows(store.Options{ApprovedRecipes: approved})
 	if listErr != nil || len(rows) != len(listed) {
 		t.Fatalf("approved read: %d rows, %d listed, list error %v", len(rows), len(listed), listErr)

@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// reopenStageDriver simulates a daemon restart: it discards the live fake and
-// reconstructs one from the same persistence dir. Everything durable (scripts,
-// committed intents, committed results) survives; live session progress does
-// not, which is the point.
 func reopenStageDriver(t *testing.T, dir string) *fake.StageDriver {
 	t.Helper()
 	d, err := fake.NewStageDriverAt(dir)
@@ -24,10 +20,6 @@ func reopenStageDriver(t *testing.T, dir string) *fake.StageDriver {
 	return d
 }
 
-// TestStageDriverRestartBeforeIntentDispatch is acceptance #2 case 1: the
-// daemon dies after a scenario is known but before Start commits the intent.
-// After restart the id has no committed intent, so Start succeeds (no phantom
-// intent) and the invocation runs to completion.
 func TestStageDriverRestartBeforeIntentDispatch(t *testing.T) {
 	dir := t.TempDir()
 	d, err := fake.NewStageDriverAt(dir)
@@ -40,7 +32,6 @@ func TestStageDriverRestartBeforeIntentDispatch(t *testing.T) {
 		Result:          exec.StageResult{HeadSHA: "cafebabe", Summary: "ran after restart"},
 	})
 
-	// Kill before Start: reconstruct, then the intent is still dispatchable.
 	d = reopenStageDriver(t, dir)
 	if err := d.Start(t.Context(), "inv-1", exec.StartSpec{RunID: "run-1"}); err != nil {
 		t.Fatalf("start after restart must succeed (no phantom intent): %v", err)
@@ -55,10 +46,6 @@ func TestStageDriverRestartBeforeIntentDispatch(t *testing.T) {
 	}
 }
 
-// TestStageDriverRestartAfterIntentBeforeResult is acceptance #2 case 2: the
-// daemon dies after Start commits the intent but before any result. The
-// provider session is lost across the restart, so the invocation reads gone
-// with no result, and the committed intent blocks a duplicate Start.
 func TestStageDriverRestartAfterIntentBeforeResult(t *testing.T) {
 	dir := t.TempDir()
 	d, err := fake.NewStageDriverAt(dir)
@@ -73,7 +60,6 @@ func TestStageDriverRestartAfterIntentBeforeResult(t *testing.T) {
 	if err := d.Start(t.Context(), "inv-1", exec.StartSpec{RunID: "run-1"}); err != nil {
 		t.Fatal(err)
 	}
-	// One non-committing inspect, then the process dies.
 	if status, err := d.Inspect(t.Context(), "inv-1"); err != nil || status.Status != exec.StatusRunning {
 		t.Fatalf("pre-restart inspect = %v, %v; want running", status, err)
 	}
@@ -90,11 +76,6 @@ func TestStageDriverRestartAfterIntentBeforeResult(t *testing.T) {
 	}
 }
 
-// TestStageDriverRestartAfterResultBeforeAcceptance is acceptance #2 case 3,
-// the crux: the result committed before the daemon died but was not yet
-// accepted. After restart the result re-delivers identically and the acceptor,
-// which stands in for the store's durable at-most-once ledger, admits it
-// exactly once across the restart: the workflow never advances twice.
 func TestStageDriverRestartAfterResultBeforeAcceptance(t *testing.T) {
 	dir := t.TempDir()
 	d, err := fake.NewStageDriverAt(dir)
@@ -110,8 +91,6 @@ func TestStageDriverRestartAfterResultBeforeAcceptance(t *testing.T) {
 	}
 	inspectUntilTerminalOrGone(t, d, "inv-1")
 
-	// The result was committed pre-restart and accepted once. The acceptor
-	// survives the restart (it models the store's durable ledger).
 	acc := newAcceptor()
 	before, err := d.Collect(t.Context(), "inv-1")
 	if err != nil {
@@ -121,7 +100,6 @@ func TestStageDriverRestartAfterResultBeforeAcceptance(t *testing.T) {
 		t.Fatal("first delivery must be accepted")
 	}
 
-	// Kill after the result, before the workflow recorded acceptance durably.
 	d = reopenStageDriver(t, dir)
 	if status, err := d.Inspect(t.Context(), "inv-1"); err != nil || status.Status != exec.StatusGone {
 		t.Errorf("inspect after restart = %v, %v; want gone (session lost, result durable)", status, err)
@@ -130,16 +108,11 @@ func TestStageDriverRestartAfterResultBeforeAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("committed result must survive restart: %v", err)
 	}
-	// acc.accept fails the test on any divergence, so a false return proves the
-	// recovered result is byte-identical to the pre-restart one and admitted at
-	// most once across the restart.
 	if acc.accept(t, "inv-1", after) {
 		t.Error("post-restart delivery accepted as a new result; the workflow would advance twice")
 	}
 }
 
-// TestStageDriverRestartTranscriptSurvives proves the durably-recorded
-// transcript (§5.3) stays streamable after a restart.
 func TestStageDriverRestartTranscriptSurvives(t *testing.T) {
 	dir := t.TempDir()
 	d, err := fake.NewStageDriverAt(dir)
@@ -172,10 +145,6 @@ func TestStageDriverRestartTranscriptSurvives(t *testing.T) {
 	}
 }
 
-// TestStageDriverPersistFailurePanics proves a durable-write failure fails loud
-// and atomic: a mutator on an unwritable persistence dir panics rather than
-// commit its in-memory change while the disk write silently fails, which would
-// diverge the fake from the restart state it models.
 func TestStageDriverPersistFailurePanics(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("write-permission bits are ignored when running as root")
@@ -185,12 +154,9 @@ func TestStageDriverPersistFailurePanics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Directory perms (traversable, not writable) to force the write to fail;
-	// G302's 0600 ceiling is for files, not a dir a test must still enter.
 	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // test dir perms, not a file
 		t.Fatal(err)
 	}
-	// Restore write before t.TempDir's own cleanup tries to remove the dir.
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // test dir perms, not a file
 
 	defer func() {

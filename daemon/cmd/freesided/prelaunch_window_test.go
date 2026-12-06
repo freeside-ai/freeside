@@ -21,16 +21,12 @@ var prelaunchWindowChecks = []string{
 	prelaunchWindowCredentialExpiry, prelaunchWindowUsage, prelaunchWindowProjectImage, prelaunchWindowMacosExecutor,
 }
 
-// prelaunchTestUntil is an -until eight hours after prelaunchTestNow.
 var prelaunchTestUntil = prelaunchTestNow.Add(8 * time.Hour)
 
 func (f *prelaunchFixture) windowArgs(extra ...string) []string {
 	return f.args(append([]string{"-no-live", "-until", prelaunchTestUntil.Format(time.RFC3339)}, extra...)...)
 }
 
-// TestPrelaunchWindowRunsOnlyWithTheFlag pins that -until adds the window
-// group and the until field, and that without it neither appears. On this
-// root's store, which holds no enrollment yet, nothing will stop work.
 func TestPrelaunchWindowRunsOnlyWithTheFlag(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -74,11 +70,6 @@ func TestPrelaunchWindowChecksAreNotRunOnAFreshRoot(t *testing.T) {
 	}
 }
 
-// TestPrelaunchWindowCredentialExpiry reads the adopted store, whose lineup
-// names a Codex OAuth enrollment with a recorded expiry for the reviewer and
-// a Claude setup-token enrollment with none for the rest. The writer cases
-// also run the implementer on the Codex enrollment. The Codex credential
-// file is removed first: the check reads only the generation's metadata.
 func TestPrelaunchWindowCredentialExpiry(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -116,8 +107,6 @@ func TestPrelaunchWindowCredentialExpiry(t *testing.T) {
 				"codex-review/codex_cli expires " + formatPrelaunchTime(expiry),
 				"before the window ends " + formatPrelaunchTime(expiry.Add(time.Hour)),
 			}},
-			// Admission stops starting runs on the credential an attempt
-			// budget and a margin before it expires, here inside the window.
 			"expires within an attempt of the window's end": {writers, before, expiry.Add(-30 * time.Minute), compositionFailed, []string{
 				"codex-review/codex_cli expires " + formatPrelaunchTime(expiry) +
 					", so implementer admission stops starting runs on it from " + formatPrelaunchTime(lastAdmission),
@@ -130,8 +119,6 @@ func TestPrelaunchWindowCredentialExpiry(t *testing.T) {
 					" and is admitted for implementer until " + formatPrelaunchTime(lastAdmission),
 				"setup-token enrollments record no expiry: claude-main/claude_code",
 			}},
-			// Review admission reads no expiry on a store the review source
-			// refreshes under its lease, so the reviewer alone passes.
 			"a lease-refreshed reviewer": {lineup, before, expiry.Add(time.Hour), compositionPassed, []string{
 				"refreshes under its lease, so review admission reads no expiry: codex-review/codex_cli",
 			}},
@@ -152,12 +139,6 @@ func TestPrelaunchWindowCredentialExpiry(t *testing.T) {
 	})
 }
 
-// TestPrelaunchWindowUsageWindows records the reviewer pool's readings as
-// exhausted, with no reset, a reset inside the window, a reset after it, and
-// two windows that free at the later reset. A routed reviewer is held only
-// when every enrollment of its order the router resolves is held: an absent
-// enrollment is passed over, the lineup line runs when none resolves, and
-// an open pool on the order frees the role.
 func TestPrelaunchWindowUsageWindows(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -169,7 +150,6 @@ func TestPrelaunchWindowUsageWindows(t *testing.T) {
 	}
 	const codex, claude, absent = "codex-review/codex_cli", "claude-main/claude_code", "absent/codex_cli"
 	f.adopt.withStore(t, func(st *store.Store) {
-		// Each case replaces the record, so each records it later.
 		observedAt := prelaunchTestNow.Add(-time.Hour)
 		for name, tc := range map[string]struct {
 			resets []*time.Time
@@ -209,9 +189,6 @@ func TestPrelaunchWindowUsageWindows(t *testing.T) {
 	})
 }
 
-// TestPrelaunchRunRolesFollowTheRoutingPolicy pins the roles the window
-// checks read: a role the policy orders runs on its order's enrollments at
-// the lineup's model, and a --task-line pins its role whatever the policy.
 func TestPrelaunchRunRolesFollowTheRoutingPolicy(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
@@ -231,7 +208,6 @@ func TestPrelaunchRunRolesFollowTheRoutingPolicy(t *testing.T) {
 		return roles[i].selections
 	}
 	lineup := find(prelaunchRunRoles(prelaunchTaskLines{tree: tree}, nil), domain.RoleReviewer)[0]
-	// A shadow line stops no work, and an escalated specifier keeps its line.
 	reviewerLine := tree.Lineup[slices.IndexFunc(tree.Lineup, func(l agenttree.LineupLine) bool {
 		return l.Key == string(domain.RoleReviewer)
 	})]
@@ -266,9 +242,6 @@ func TestPrelaunchRunRolesFollowTheRoutingPolicy(t *testing.T) {
 	}
 }
 
-// recordPrelaunchUsageReading records the reviewer pool's readings at
-// observedAt, each exhausted with its reset: the first of a weekly window,
-// the second of a session window, recorded in key order.
 func recordPrelaunchUsageReading(t *testing.T, st *store.Store, observedAt time.Time, resets ...*time.Time) {
 	t.Helper()
 	ctx := t.Context()
@@ -299,10 +272,6 @@ func recordPrelaunchUsageReading(t *testing.T, st *store.Store, observedAt time.
 	}
 }
 
-// TestPrelaunchWindowProjectImage records the default-branch tip upkeep
-// last observed and a refusal measured from images.agent: at that tip it
-// fails, naming the tip and when it was observed; at an older tip, or at a
-// recorded tip of a branch other than the settings' base, it passes.
 func TestPrelaunchWindowProjectImage(t *testing.T) {
 	t.Parallel()
 	const tip, older = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
@@ -365,10 +334,6 @@ func TestPrelaunchWindowProjectImage(t *testing.T) {
 	}
 }
 
-// TestPrelaunchWindowMacosExecutor configures an executor and answers the
-// install check through the hook: an unhealthy piece fails, a failed pass
-// for exactly this configuration fails, and a healthy install with a passed
-// record passes.
 func TestPrelaunchWindowMacosExecutor(t *testing.T) {
 	t.Parallel()
 	healthy := []macverify.Finding{{Piece: "slot fvslot1", State: macverify.StatePresent}}

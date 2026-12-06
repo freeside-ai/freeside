@@ -17,13 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestUnavailableOperatorHooksAnswer400 drives the three commands a daemon
-// with no committed agent tree cannot apply, through POST /commands, with
-// each hook answering as the daemon's no-tree wiring does
-// (daemoncompose's late.Agents() == nil branch). Each answers 400 with a
-// message alone, records no receipt or decision, leaves the card open, and
-// moves no revision: the refusal is definite, so the client must not hold
-// it as an ambiguous 500.
 func TestUnavailableOperatorHooksAnswer400(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -41,8 +34,6 @@ func TestUnavailableOperatorHooksAnswer400(t *testing.T) {
 
 	t.Run("operator commands", func(t *testing.T) {
 		t.Parallel()
-		// Counted, so the 400 is shown to come from the hook and not from
-		// a refusal of the request ahead of it.
 		reached := 0
 		svc, st, task := newOperatorService(t,
 			signet.WithRoutingPolicySetter(func(
@@ -151,9 +142,6 @@ func TestUnavailableOperatorHooksAnswer400(t *testing.T) {
 	})
 }
 
-// seedImplementationFailure records the run stage, admission, and failed
-// outcome an execution failure card's facts cite, so the store accepts the
-// card (putTestItem does the same for an agent question).
 func seedImplementationFailure(t *testing.T, f fixture, facts *domain.ExecutionFailureFacts) {
 	t.Helper()
 	ctx := t.Context()

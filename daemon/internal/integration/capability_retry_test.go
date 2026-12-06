@@ -20,13 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The issue-#1102 scenario: a selected capability manifest must survive all
-// the way to the admission gate. Only the production branch of admitAttempt
-// re-derives the manifest from the retry run's policy, re-gates it against the
-// live composition, and overrides the egress profile it starts under, so the
-// proof is a stored admission and a driver start spec carrying the manifest's
-// profile — never a helper call or an attended hold short of admission.
-
 const (
 	capabilityRetryProject   domain.ProjectID = "project-capability-retry"
 	capabilityRetryRunID     domain.RunID     = "run-implementation-capability-retry"
@@ -39,9 +32,6 @@ var (
 		contentaddr.Sum(capabilityRetrySpecificationPromptBody))
 )
 
-// capabilityRetryManifest is the manifest the operator selects. Its egress
-// profile differs from the composition's default, which is exactly what makes
-// the failure producer offer it and the admission gate change anything.
 func capabilityRetryManifest(t *testing.T) domain.CapabilityManifest {
 	t.Helper()
 	manifest, err := domain.NewCapabilityManifest("Provider web read", domain.EgressProviderWebRead)
@@ -51,10 +41,6 @@ func capabilityRetryManifest(t *testing.T) domain.CapabilityManifest {
 	return manifest
 }
 
-// capabilityRetryPolicy is the specification run's resolved policy: the
-// specification workflow's own keys plus the manifest set a retry may select
-// from. The implementation run inherits these keys at approval and the retry
-// run copies its parent's, so one authored policy governs the whole campaign.
 func capabilityRetryPolicy(
 	t *testing.T, manifest domain.CapabilityManifest, runID domain.RunID,
 ) []domain.PolicyKey {
@@ -76,10 +62,6 @@ func capabilityRetryPolicy(
 	}
 }
 
-// openCapabilityRetryFixture is the unattended fixture composed for capability
-// retry: enforceable declares both egress profiles the scenario needs, and the
-// specification workflow is composed in because specification approval is the
-// only thing that creates the production campaign a retry attempt extends.
 func openCapabilityRetryFixture(
 	t *testing.T, root string, seed bool, enforceable ...domain.EgressProfile,
 ) *workflowFixture {
@@ -98,17 +80,12 @@ func openCapabilityRetryFixture(
 		})
 }
 
-// openWideCapabilityRetryFixture is the composition the scenario admits under:
-// both the failed attempt's profile and the selected manifest's are
-// enforceable.
 func openWideCapabilityRetryFixture(t *testing.T, root string, seed bool) *workflowFixture {
 	t.Helper()
 	return openCapabilityRetryFixture(t, root, seed,
 		domain.EgressProviderOnly, domain.EgressProviderWebRead)
 }
 
-// capabilityRetrySelection is the durable state an accepted operator command
-// leaves behind, plus the identities every later assertion keys off.
 type capabilityRetrySelection struct {
 	manifest         domain.CapabilityManifest
 	campaignID       domain.CampaignID
@@ -117,8 +94,6 @@ type capabilityRetrySelection struct {
 	retryInvocation  domain.InvocationID
 }
 
-// driveCapabilityRetrySelection runs the real path up to an accepted
-// retry_with_capabilities command on the card that offers the manifest.
 func driveCapabilityRetrySelection(t *testing.T, f *workflowFixture) capabilityRetrySelection {
 	t.Helper()
 	ctx := context.Background()
@@ -153,9 +128,6 @@ func driveCapabilityRetrySelection(t *testing.T, f *workflowFixture) capabilityR
 	}
 }
 
-// implementationFailure is the failure card the engine raised for the
-// campaign's first implementation attempt, with the identities a retry of it
-// keys off.
 type implementationFailure struct {
 	card       signet.AttentionItemSnapshot
 	campaignID domain.CampaignID
@@ -163,12 +135,6 @@ type implementationFailure struct {
 	retryRunID domain.RunID
 }
 
-// driveImplementationFailure runs the real path up to the failure card: a
-// specification run is approved, the engine dispatches its implementation
-// attempt, the fake driver fails it under script, and the engine's own
-// failure producer raises the card. Nothing here is hand-seeded (not the
-// attempt, not its admission, not the card), so the offers under test are
-// the ones production code computes.
 func driveImplementationFailure(
 	t *testing.T, f *workflowFixture, manifest domain.CapabilityManifest, script fake.StageScript,
 ) implementationFailure {
@@ -186,9 +152,6 @@ func driveImplementationFailure(
 	return failure
 }
 
-// driveImplementationTerminal is driveImplementationFailure up to the
-// failure's terminal, for a failure the engine answers without a card, such
-// as a quota refusal it parks. The returned failure carries no card.
 func driveImplementationTerminal(
 	t *testing.T, f *workflowFixture, manifest domain.CapabilityManifest, script fake.StageScript,
 ) implementationFailure {
@@ -248,8 +211,6 @@ func driveImplementationTerminal(
 		t.Fatalf("submit specification run: %v", err)
 	}
 
-	// One pass runs the specification stage and accepts its result, which
-	// raises the approval card the operator answers.
 	reconcileCapabilityRetryPass(t, f, "specification")
 	approval, err := f.signet.GetAttentionItem(ctx,
 		domain.ItemID("spec-approval-"+string(capabilityRetryRunID)+"-1"))
@@ -269,8 +230,6 @@ func driveImplementationTerminal(
 
 	failedInvocation := productionInvocationForRun(capabilityRetryRunID)
 	f.driver.Script(failedInvocation, script)
-	// Approval creates the implementation run, the next pass dispatches it,
-	// and the third records its failure terminal and the failure card.
 	for _, stage := range []string{"approval", "implementation dispatch", "implementation failure"} {
 		reconcileCapabilityRetryPass(t, f, stage)
 	}
@@ -282,9 +241,6 @@ func driveImplementationTerminal(
 	return implementationFailure{campaignID: campaignID, invocation: failedInvocation, retryRunID: retryRunID}
 }
 
-// productionInvocationForRun mirrors the engine's production invocation key.
-// The derivation is engine-private, so a change to it breaks these tests
-// loudly rather than silently asserting about an id nothing dispatches.
 func productionInvocationForRun(runID domain.RunID) domain.InvocationID {
 	return domain.InvocationID("inv-implement-" + string(runID))
 }
@@ -298,10 +254,6 @@ func reconcileCapabilityRetryPass(t *testing.T, f *workflowFixture, stage string
 	return result
 }
 
-// scriptCapabilityRetryStage scripts the retry invocation before the pass that
-// admits it. An unscripted id fails Start after the admission is already
-// persisted, which would turn the proof into a confusing partial state. The
-// retry's own outcome is beside the point: this test ends at the start.
 func scriptCapabilityRetryStage(f *workflowFixture, selection capabilityRetrySelection) {
 	f.driver.Script(selection.retryInvocation, fake.StageScript{
 		Outcome: fake.OutcomeFail,
@@ -309,10 +261,6 @@ func scriptCapabilityRetryStage(f *workflowFixture, selection capabilityRetrySel
 	})
 }
 
-// assertAdmittedUnderManifest is the acceptance proof. CapabilityManifestDigest
-// and the overridden egress profile are written only inside the production
-// branch of admitAttempt, so a stored admission carrying both is evidence that
-// the recheck ran; the driver's start spec is evidence it bound the execution.
 func assertAdmittedUnderManifest(
 	t *testing.T, f *workflowFixture, selection capabilityRetrySelection,
 ) {
@@ -353,9 +301,6 @@ func assertAdmittedUnderManifest(
 	assertOneRetryAttempt(t, f, selection)
 }
 
-// assertOneRetryAttempt pins the one-attempt-one-effect half: attempt 2 stays
-// the latest attempt, carries the operator bindings the command supplied, and
-// its run's implement stage holds exactly one attempt.
 func assertOneRetryAttempt(t *testing.T, f *workflowFixture, selection capabilityRetrySelection) {
 	t.Helper()
 	ctx := context.Background()
@@ -400,10 +345,6 @@ func productionStageAttempts(t *testing.T, run domain.Run) int {
 	return 0
 }
 
-// allocateCapabilityRetryAttempt reproduces the reconciler's allocation
-// without admitting it: ReattemptProductionRun is exactly what
-// reconcileCapabilityRetry calls once the command is accepted, so the durable
-// state it leaves is the real crash window between allocation and admission.
 func allocateCapabilityRetryAttempt(
 	t *testing.T, f *workflowFixture, selection capabilityRetrySelection,
 ) {
@@ -424,11 +365,6 @@ func allocateCapabilityRetryAttempt(
 	}
 }
 
-// TestCapabilityRetryAdmitsUnderTheSelectedManifest is the acceptance proof:
-// the selected manifest survives allocation, is re-derived and re-gated at
-// admission, and binds the execution the driver starts. Replay on the same
-// engine and replay across a restart add no second attempt, admission, or
-// start.
 func TestCapabilityRetryAdmitsUnderTheSelectedManifest(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -436,9 +372,6 @@ func TestCapabilityRetryAdmitsUnderTheSelectedManifest(t *testing.T) {
 	selection := driveCapabilityRetrySelection(t, f)
 	scriptCapabilityRetryStage(f, selection)
 
-	// One pass allocates attempt 2 and admits and starts its invocation:
-	// reconcileCapabilityRetries runs before reconcileInvocations, so there is
-	// no pass boundary between the two.
 	admitted := reconcileCapabilityRetryPass(t, f, "capability retry")
 	if admitted.RunTransitions != 1 || admitted.InvocationsStarted != 1 {
 		t.Fatalf("capability retry pass = %+v, want one transition and one start", admitted)
@@ -504,9 +437,6 @@ func TestWorkflowClosurePreventsAcceptedCapabilityRetry(t *testing.T) {
 	assertSuppressed(openWideCapabilityRetryFixture(t, root, false))
 }
 
-// TestTaskStopPreventsAcceptedCapabilityRetry: a Stop recorded after a
-// capability retry is accepted fences attempt allocation without failing
-// Engine.Reconcile.
 func TestTaskStopPreventsAcceptedCapabilityRetry(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -562,11 +492,6 @@ func TestTaskStopPreventsAcceptedCapabilityRetry(t *testing.T) {
 	}
 }
 
-// TestCapabilityRetryAdmitsOnceAcrossARestartBeforeAdmission covers the crash
-// window the allocation opens: attempt 2 is committed and its production
-// intent is pending when the daemon dies. The restarted engine resumes that
-// allocation rather than making a second one, and still admits it under the
-// selected manifest exactly once.
 func TestCapabilityRetryAdmitsOnceAcrossARestartBeforeAdmission(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -587,11 +512,6 @@ func TestCapabilityRetryAdmitsOnceAcrossARestartBeforeAdmission(t *testing.T) {
 	assertAdmittedUnderManifest(t, restarted, selection)
 }
 
-// TestCapabilityRetryRefusesAnUnenforceableManifest is the fail-closed half:
-// a composition that no longer declares the selected profile enforceable
-// refuses the admission outright. There is no fallback to the composition's
-// own profile, and the allocated attempt stays unadmitted and unstarted with
-// its intent still pending.
 func TestCapabilityRetryRefusesAnUnenforceableManifest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -601,18 +521,12 @@ func TestCapabilityRetryRefusesAnUnenforceableManifest(t *testing.T) {
 	allocateCapabilityRetryAttempt(t, f, selection)
 
 	f.close(t)
-	// Same composition apart from the enforceable set, so a refusal can only
-	// be the manifest re-gate and not an unrelated admission mismatch.
 	narrowed := openCapabilityRetryFixture(t, root, false, domain.EgressProviderOnly)
 	scriptCapabilityRetryStage(narrowed, selection)
 	_, err := narrowed.engine.Reconcile(ctx)
 	if !errors.Is(err, domain.ErrCapabilityManifestInvalid) {
 		t.Fatalf("narrowed reconcile = %v, want ErrCapabilityManifestInvalid", err)
 	}
-	// The reconciler skips its own manifest recheck once the attempt is
-	// allocated, so the refusal has to come from the admission gate. Pinning
-	// the origin keeps this from passing for the wrong reason if that
-	// ordering ever changes.
 	if !strings.Contains(err.Error(), "admit invocation") {
 		t.Fatalf("refusal = %v, want it raised by the admission gate", err)
 	}
@@ -650,12 +564,6 @@ func TestCapabilityRetryRefusesAnUnenforceableManifest(t *testing.T) {
 	}
 }
 
-// TestCapabilityRetryHoldsWhenItsRunNowResolvesTheCordon: a capability retry
-// chosen for a warded failure names a manifest only a warded writer honors.
-// When the project's setting is cleared before the retry is admitted, the
-// retry run resolves the cordon, so its writer holds under
-// backend_not_conformant with one notice instead of being admitted without
-// its manifest or failing the pass (#3472).
 func TestCapabilityRetryHoldsWhenItsRunNowResolvesTheCordon(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -688,8 +596,6 @@ func TestCapabilityRetryHoldsWhenItsRunNowResolvesTheCordon(t *testing.T) {
 				engine.WithCordonedWriters(map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{
 					domain.DaemonHostID: cordon,
 				}),
-				// The project names no writer class, so its writers now
-				// resolve to the cordon.
 				engine.WithProjectAuthority(engine.FixedProjectAuthority(engine.ProjectAuthority{
 					Repo: restartBase.Repo, RepositoryID: restartBase.RepositoryID, BaseRef: restartBase.BaseRef,
 				})),

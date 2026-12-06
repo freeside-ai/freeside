@@ -21,9 +21,6 @@ import (
 )
 
 const (
-	// The refusals the pinned CLIs printed when the lineup named a model they
-	// don't serve (#2208): a Claude Code build too old for the model, and a
-	// Codex model a ChatGPT-account login can't use.
 	probeClaudeRefusedModel = `{"type":"result","is_error":true,"result":"API Error: 400 {\"type\":\"error\",` +
 		`\"error\":{\"type\":\"invalid_request_error\",\"message\":\"claude-fable-5-1 is not available in this ` +
 		`version of Claude Code: version 2.1.251 or newer is required\"}}","modelUsage":{}}`
@@ -34,7 +31,6 @@ const (
 		`"result":"API Error: 400 effort 'max' is not supported by this model","modelUsage":{}}`
 )
 
-// probeClaudePass is a Claude envelope that the named model answered.
 func probeClaudePass(model string) string {
 	return `{"type":"result","is_error":false,"result":"OK","total_cost_usd":0.0213,` +
 		`"usage":{"input_tokens":9,"output_tokens":4},"modelUsage":{"` + model + `":{"outputTokens":4}}}`
@@ -43,8 +39,6 @@ func probeClaudePass(model string) string {
 const probeCodexPass = `{"type":"turn.started"}` + "\n" +
 	`{"type":"turn.completed","usage":{"input_tokens":3100,"output_tokens":5}}` + "\n"
 
-// fakeLineupProber answers each call by its surface and model, and records
-// the calls it was asked to make.
 type fakeLineupProber struct {
 	outputs map[string]ward.LineupProbeOutput
 	errs    map[string]error
@@ -66,8 +60,6 @@ func (f *fakeLineupProber) probe(_ context.Context, call lineupCall) (ward.Lineu
 	return out, nil
 }
 
-// probeLineupSettings loads the deputy settings fixture with the writers and
-// reviewer the refusal fixtures name, and judgment on when judgment is set.
 func probeLineupSettings(t *testing.T, judgment bool) loadedDeputySettings {
 	t.Helper()
 	settings := deputySettingsFixture(t)
@@ -94,7 +86,6 @@ func probeLineupSettings(t *testing.T, judgment bool) loadedDeputySettings {
 
 var probeLineupTime = time.Date(2026, 10, 23, 18, 30, 0, 0, time.UTC)
 
-// passingLineupProber answers every call the settings fixture names.
 func passingLineupProber() *fakeLineupProber {
 	claudeVersion := []byte("2.1.319 (Claude Code)\n")
 	return &fakeLineupProber{outputs: map[string]ward.LineupProbeOutput{
@@ -211,7 +202,7 @@ func TestLineupCallsProbeTheEscalatedSpecifier(t *testing.T) {
 func TestProbeLineupRecordGolden(t *testing.T) {
 	t.Parallel()
 	settings := probeLineupSettings(t, true)
-	settings.Digest = domain.Digest("sha256:" + strings.Repeat("f", 64)) // The fixture's digest moves with its bytes.
+	settings.Digest = domain.Digest("sha256:" + strings.Repeat("f", 64))
 	calls, err := lineupCalls(&settings)
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +344,6 @@ func TestReportLineupProbeWritesAPassingRecordAndExitsZero(t *testing.T) {
 	}
 	record := probeLineup(t.Context(), calls, passingLineupProber(), settings.Digest, "test", probeLineupTime)
 	stateRoot := t.TempDir()
-	// A record left by an earlier run is replaced, not appended to.
 	if err := os.WriteFile(filepath.Join(stateRoot, lineupProbeRecordName), []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -369,8 +359,6 @@ func TestReportLineupProbeWritesAPassingRecordAndExitsZero(t *testing.T) {
 	}
 }
 
-// readLineupProbeRecord returns lineup-probe.json after checking that it is
-// owner-only, which every write must leave it.
 func readLineupProbeRecord(t *testing.T, stateRoot string) []byte {
 	t.Helper()
 	path := filepath.Join(stateRoot, lineupProbeRecordName)
@@ -428,9 +416,6 @@ func TestLineupProbeEnumsRegisterEveryMember(t *testing.T) {
 	}
 }
 
-// TestLineupProbeRecordLeavesTheManifestUnchanged pins that the probe's
-// record is evidence beside the composition manifest, never an input to it:
-// a launch preflight composes the same bytes with or without it (#2208).
 func TestLineupProbeRecordLeavesTheManifestUnchanged(t *testing.T) {
 	t.Parallel()
 	args, environment := preflightFixture(t)
@@ -555,17 +540,13 @@ func TestProbeLineupRefusesWhileADaemonHoldsTheRoot(t *testing.T) {
 	}
 }
 
-// TestProbeLineupReviewCredentialOnly checks the rehearsal's early reviewer
-// check (#3967) through the command: it holds a Codex subscription token to
-// the one-hour floor, skips a Claude reviewer, starts no container (the
-// container CLI doesn't exist), writes no record, and never prints a token.
 func TestProbeLineupReviewCredentialOnly(t *testing.T) {
 	t.Parallel()
 	const refreshToken = "synthetic-refresh-token-3967"
 	for _, tc := range []struct {
 		name        string
 		claude      bool
-		expiresIn   time.Duration // zero writes no snapshot
+		expiresIn   time.Duration
 		wantErr     string
 		wantChecked bool
 	}{

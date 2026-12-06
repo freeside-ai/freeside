@@ -115,8 +115,6 @@ func TestReviewReplyRejectsPaginationOntoAnotherPullRequest(t *testing.T) {
 	}
 }
 
-// Compare the extracted classifier against the old status table over every
-// HTTP status, body presence, transport outcome, and rate-limit header form.
 func TestSharedCreateClassifierPreservesFilingDecisions(t *testing.T) {
 	t.Parallel()
 	for status := 100; status < 600; status++ {

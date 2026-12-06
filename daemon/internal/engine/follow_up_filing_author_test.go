@@ -43,8 +43,6 @@ func followUpFilingTestFinding(external bool) (domain.Finding, domain.FindingAdj
 	return finding, domain.FindingAdjudicationEntry{Rationale: "adjacent to the goal: the unit changes the push path, not its retries"}
 }
 
-// assertPassesFollowUpFilingScreen checks a rendered filing against the
-// screen the store's gate runs again.
 func assertPassesFollowUpFilingScreen(t *testing.T, title, body domain.ScreenedIssueText) {
 	t.Helper()
 	if err := errors.Join(
@@ -55,9 +53,6 @@ func assertPassesFollowUpFilingScreen(t *testing.T, title, body domain.ScreenedI
 	}
 }
 
-// The golden fixtures pin the rendered title, kind, and body for a full draft
-// of each finding source, each single-field fallback, the title fallback, and
-// the no-draft case, and each passes the issue-text screen.
 func TestAuthoredFollowUpFilingGoldens(t *testing.T) {
 	t.Parallel()
 	refused := "Ask @octocat first."
@@ -117,10 +112,6 @@ func TestAuthoredFollowUpFilingGoldens(t *testing.T) {
 	}
 }
 
-// Each authored body field is screened and confined on its own: a field the
-// screen refuses, or that would open a heading, a code fence, or an HTML
-// block, takes the fixed fallback, and every other section and the kind
-// stand.
 func TestAuthoredFollowUpFilingTextScreensEachField(t *testing.T) {
 	t.Parallel()
 	fields := []struct {
@@ -195,7 +186,6 @@ func TestAuthoredFollowUpFilingTextScreensEachField(t *testing.T) {
 			})
 		}
 	}
-	// A title the screen refuses takes the composed title; the body stands.
 	draft := followUpFilingTestDraft()
 	draft.Title = "Ping @octocat about retries"
 	title, body, kind := authoredFollowUpFilingText(finding, entry, draft, 1234)
@@ -206,9 +196,6 @@ func TestAuthoredFollowUpFilingTextScreensEachField(t *testing.T) {
 	}
 }
 
-// The Origin section carries the composed body with every heading outside a
-// fence escaped, so a finding cannot add a section of its own; text inside a
-// fence is left as written.
 func TestAuthoredFollowUpFilingOriginCannotOpenASection(t *testing.T) {
 	t.Parallel()
 	finding := domain.Finding{
@@ -232,9 +219,6 @@ func TestAuthoredFollowUpFilingOriginCannotOpenASection(t *testing.T) {
 	}
 }
 
-// The headings, every authored field at its cap, the longest Dependencies
-// line, and Origin at its cap stay within the body bound, so a rendered body
-// is never refused for size alone; and the fallback fits every field's cap.
 func TestAuthoredFollowUpFilingBodyFitsItsBound(t *testing.T) {
 	t.Parallel()
 	draft := inference.FollowUpFilingDraft{
@@ -262,8 +246,6 @@ func TestAuthoredFollowUpFilingBodyFitsItsBound(t *testing.T) {
 	}
 }
 
-// The Dependencies section holds one typed line naming the bound issue, or
-// none, the shape docs/coordination.md (Work-Unit Issues) asks for.
 func TestFollowUpFilingDependenciesLine(t *testing.T) {
 	t.Parallel()
 	if got := followUpFilingDependencies(0); got != "none" {
@@ -286,9 +268,6 @@ func scriptFollowUpFilingAuthor(f *findingAdjudicationFixture, body string) {
 		fake.Script{Response: inference.Response{Output: []byte(body), ComputeUnits: 1}})
 }
 
-// A finding the duplicate search answered "new" is drafted by the site: the
-// proposal stores the rendered title and body and the kind, and its labels
-// are the policy's plus the kind's.
 func TestAuthoredFollowUpFilingCarriesTheKindLabel(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, map[string]string{
@@ -329,16 +308,12 @@ func TestAuthoredFollowUpFilingCarriesTheKindLabel(t *testing.T) {
 		!strings.Contains(fields["finding"], `"rationale":"deterministic fake route"`) {
 		t.Fatalf("author fields = %#v", fields)
 	}
-	// A later pass finds the instance and asks the site nothing.
 	replayFollowUpFiling(t, f, state.artifact)
 	if len(authorRequests(f)) != 1 {
 		t.Fatalf("a replay asked the site again")
 	}
 }
 
-// A site that answers badly, or not at all, leaves the filing exactly as it
-// was composed before the site: the text TestDeferredDispositionProposes-
-// OneFollowUpFiling pins, the policy labels, and no kind.
 func TestUnusableFollowUpFilingDraftLeavesTheFilingComposed(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
@@ -370,8 +345,6 @@ func TestUnusableFollowUpFilingDraftLeavesTheFilingComposed(t *testing.T) {
 	}
 }
 
-// A refused dispatch claim (the workflow closed) ends drafting without a call
-// and without stopping the pass, so the filing is composed as before the site.
 func TestRefusedDispatchClaimLeavesTheFilingComposed(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, map[string]string{
@@ -392,9 +365,6 @@ func TestRefusedDispatchClaimLeavesTheFilingComposed(t *testing.T) {
 	}
 }
 
-// A policy that already fills the label bound leaves no room for the kind's
-// label, so the filing takes the authored text without a kind rather than a
-// label set every pass would refuse.
 func TestFollowUpFilingKindYieldsToAFullLabelSet(t *testing.T) {
 	t.Parallel()
 	labels := make([]string, domain.MaxFollowUpFilingLabels)

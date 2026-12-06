@@ -9,7 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// reopenReviewSource simulates a daemon restart for the review fake.
 func reopenReviewSource(t *testing.T, dir string) *fake.ReviewSource {
 	t.Helper()
 	s, err := fake.NewReviewSourceAt(dir)
@@ -19,8 +18,6 @@ func reopenReviewSource(t *testing.T, dir string) *fake.ReviewSource {
 	return s
 }
 
-// TestReviewSourceRestartBeforeIntentDispatch mirrors the stage case: a
-// scripted-but-unrequested review is still requestable after a restart.
 func TestReviewSourceRestartBeforeIntentDispatch(t *testing.T) {
 	dir := t.TempDir()
 	s, err := fake.NewReviewSourceAt(dir)
@@ -39,9 +36,6 @@ func TestReviewSourceRestartBeforeIntentDispatch(t *testing.T) {
 	}
 }
 
-// TestReviewSourceRestartAfterIntentBeforeResult: the intent committed but no
-// result did; after restart the review reads gone with no result, and a
-// re-request is a duplicate.
 func TestReviewSourceRestartAfterIntentBeforeResult(t *testing.T) {
 	dir := t.TempDir()
 	s, err := fake.NewReviewSourceAt(dir)
@@ -56,7 +50,6 @@ func TestReviewSourceRestartAfterIntentBeforeResult(t *testing.T) {
 	if err := s.RequestReview(t.Context(), "inv-1", reviewRequest("cafebabe")); err != nil {
 		t.Fatal(err)
 	}
-	// A poll observes delivery lag (not-ready), then the process dies.
 	if _, err := s.Poll(t.Context(), "inv-1"); !errors.Is(err, exec.ErrResultNotReady) {
 		t.Fatalf("pre-restart poll = %v, want ErrResultNotReady", err)
 	}
@@ -76,9 +69,6 @@ func TestReviewSourceRestartAfterIntentBeforeResult(t *testing.T) {
 	}
 }
 
-// TestReviewSourceRestartAfterResultBeforeAcceptance: a committed review
-// result survives the restart, re-delivers identically, and is accepted at
-// most once across it.
 func TestReviewSourceRestartAfterResultBeforeAcceptance(t *testing.T) {
 	dir := t.TempDir()
 	s, err := fake.NewReviewSourceAt(dir)

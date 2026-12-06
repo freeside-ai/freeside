@@ -17,12 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// The draft hold (issue #1419 Part C) opens a closable-source publication as a
-// draft and converges its draft state on every pass: a draft cannot be merged
-// on GitHub, and no internal signal can stop a direct merge. These tests drive
-// the forge's draft flag and the mark-ready/convert-to-draft mutations, and
-// convergePR's decision to toggle, against a focused fake GitHub server.
-
 const draftTestHeadSHA = "1111111111111111111111111111111111111111"
 
 type draftTestTokenSource struct{}
@@ -46,29 +40,19 @@ type draftFakePR struct {
 type draftFakeGitHub struct {
 	t        *testing.T
 	prs      map[int]*draftFakePR
-	refs     map[string]string // branch -> head sha a created PR resolves to
+	refs     map[string]string
 	nextPR   int
 	requests []string
 
-	// Returned-object misbehavior knobs for the draft mutation, so the
-	// fail-closed verification in setPRDraft is exercised.
-	graphErrors     bool
-	graphWrongNum   bool
-	graphWrongDraft bool
-	graphOmitDraft  bool
-	// graphForeignRepo makes the mutation response name another repository,
-	// same pull number; graphOmitRepo drops the repository field entirely. Both
-	// exercise the returned-object repository-identity guard in setPRDraft.
-	graphForeignRepo bool
-	graphOmitRepo    bool
-	// createEchoWrongDraft makes a created PR report the negation of the
-	// requested draft, so the create-path draft-echo check is exercised.
+	graphErrors          bool
+	graphWrongNum        bool
+	graphWrongDraft      bool
+	graphOmitDraft       bool
+	graphForeignRepo     bool
+	graphOmitRepo        bool
 	createEchoWrongDraft bool
-	// omitDraftField drops the REST "draft" field from every PR response, so
-	// the pointer-fail-closed guard at each decode site is exercised: an absent
-	// bit must never read as "not a draft" and report a hold released.
-	omitDraftField     bool
-	patchReleasesDraft bool
+	omitDraftField       bool
+	patchReleasesDraft   bool
 }
 
 func newDraftFake(t *testing.T) (*forge, *draftFakeGitHub, repoRef) {
@@ -225,9 +209,6 @@ func (g *draftFakeGitHub) handleGraphQL(w http.ResponseWriter, r *http.Request) 
 		g.t.Errorf("graphql query selects neither or both mutations: %s", request.Query)
 		return
 	}
-	// The repository-identity guard depends on the mutation selecting the
-	// repository; pin the query shape so the selection can't be dropped without
-	// this test failing, mirroring the issue-query check in publisher_test.go.
 	if !strings.Contains(request.Query, "repository { nameWithOwner }") {
 		g.t.Errorf("graphql query does not select repository { nameWithOwner }: %s", request.Query)
 	}
@@ -239,7 +220,6 @@ func (g *draftFakeGitHub) handleGraphQL(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if pr == nil {
-		// No pullRequest in the response: the caller must fail closed.
 		_, _ = io.WriteString(w, `{"data":{}}`)
 		return
 	}
@@ -255,9 +235,6 @@ func (g *draftFakeGitHub) handleGraphQL(w http.ResponseWriter, r *http.Request) 
 	if toDraft {
 		field = "convertPullRequestToDraft"
 	}
-	// The response names the target repository unless a knob changes it. The
-	// omit-draft case keeps this field so it still exercises the draft guard,
-	// not the repository guard.
 	repoField := `,"repository":{"nameWithOwner":"owner/name"}`
 	if g.graphForeignRepo {
 		repoField = `,"repository":{"nameWithOwner":"other/name"}`
@@ -272,12 +249,6 @@ func (g *draftFakeGitHub) handleGraphQL(w http.ResponseWriter, r *http.Request) 
 	_, _ = fmt.Fprintf(w, `{"data":{%q:{"pullRequest":{"number":%d,"isDraft":%t%s}}}}`, field, num, isDraft, repoField)
 }
 
-// TestDesiredDraftStateFromClosure pins the Part D draft intent: only a gate-on
-// (managed) closable source owns the pull request's draft state, holding it
-// draft while the closure proposal holds and marking it ready once it resolves.
-// An unmanaged resolution (a default-policy source, or no closable source at
-// all) leaves the draft state untouched (nil), so a default-policy PR opens
-// mergeable (plan revision 68, issue #1419).
 func TestDesiredDraftStateFromClosure(t *testing.T) {
 	t.Parallel()
 	draft := closureResolution{managed: true, outcome: domain.ClosureOutcome{Hold: domain.ClosureHoldDraft}}
@@ -319,11 +290,6 @@ func TestForgeCreatePRDraftFlag(t *testing.T) {
 	}
 }
 
-// TestForgePRDraftFieldFailsClosedWhenAbsent locks the REST decode boundary:
-// when GitHub's create, list, or get response omits the draft bit, decoding it
-// into a plain bool would silently read "not a draft" and let a wantDraft-false
-// convergence report the hold released without evidence. The pointer guard at
-// each site must fail closed instead.
 func TestForgePRDraftFieldFailsClosedWhenAbsent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -432,9 +398,6 @@ func TestForgeSetPRDraftReturnedObjectFailsClosed(t *testing.T) {
 	})
 }
 
-// managedDraft is a non-nil draft intent: the Part D managed case, where the
-// publisher converges a closable source's PR to the given draft state. A nil
-// intent (the Part C default) means unmanaged and is passed as a literal nil.
 func managedDraft(b bool) *bool { return &b }
 
 func TestConvergePRDraftHold(t *testing.T) {
@@ -499,7 +462,7 @@ func TestConvergePRDraftHold(t *testing.T) {
 
 	t.Run("put back in draft after early ready", func(t *testing.T) {
 		f, g, repo := newDraftFake(t)
-		seedPR(g, 202, false) // someone marked it ready early
+		seedPR(g, 202, false)
 		p := &Publisher{forge: f}
 		if _, _, err := p.convergePR(ctx, repo, id, c, title, body, managedDraft(true), false, 0, nil); err != nil {
 			t.Fatalf("convergePR: %v", err)
@@ -526,9 +489,6 @@ func TestConvergePRDraftHold(t *testing.T) {
 
 	t.Run("content and draft both differ", func(t *testing.T) {
 		f, g, repo := newDraftFake(t)
-		// Seed a draft PR with stale content, then converge to fresh content
-		// and a released hold: the content patch and the mark-ready toggle both
-		// run, and the toggle uses the node id from the patch response.
 		g.prs[204] = &draftFakePR{
 			number: 204, state: "open", title: "Stale title",
 			body:    "Stale prose.\n\n" + id.Marker(),
@@ -564,12 +524,9 @@ func TestConvergePRDraftHold(t *testing.T) {
 		}
 	})
 
-	// A managed toggle whose mutation response names another repository must
-	// fail closed at the convergePR level, not report the PR converged: the
-	// returned-object repository-identity guard in setPRDraft propagates up.
 	t.Run("draft mutation on a foreign repository fails closed", func(t *testing.T) {
 		f, g, repo := newDraftFake(t)
-		seedPR(g, 207, true) // hold released below, so the mark-ready toggle runs
+		seedPR(g, 207, true)
 		g.graphForeignRepo = true
 		p := &Publisher{forge: f}
 		if _, _, err := p.convergePR(ctx, repo, id, c, title, body, managedDraft(false), false, 0, nil); err == nil {
@@ -577,12 +534,9 @@ func TestConvergePRDraftHold(t *testing.T) {
 		}
 	})
 
-	// The §5.15 "unaffected" case, the Part C production path: an unmanaged
-	// intent (nil) never touches a PR's draft state, even one a human converted
-	// to draft, and never issues a draft mutation.
 	t.Run("unmanaged leaves a human draft untouched", func(t *testing.T) {
 		f, g, repo := newDraftFake(t)
-		seedPR(g, 205, true) // a human converted our PR to draft; content current
+		seedPR(g, 205, true)
 		p := &Publisher{forge: f}
 		num, created, err := p.convergePR(ctx, repo, id, c, title, body, nil, false, 0, nil)
 		if err != nil {
@@ -601,8 +555,6 @@ func TestConvergePRDraftHold(t *testing.T) {
 
 	t.Run("unmanaged patches content but leaves draft untouched", func(t *testing.T) {
 		f, g, repo := newDraftFake(t)
-		// Stale content on a human-drafted PR: content is repaired, but the
-		// draft state is still not the publisher's to manage.
 		g.prs[206] = &draftFakePR{
 			number: 206, state: "open", title: "Stale title",
 			body:    "Stale prose.\n\n" + id.Marker(),

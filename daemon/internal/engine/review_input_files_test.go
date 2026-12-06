@@ -7,11 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// A reviewer receives the task's attachments, in submitted order and under
-// task/, and nothing from the discussion: a user's discussion attachment is
-// writer conversation input. A run whose task has no attachments yields nil,
-// so its review request keeps the shape and authority digest it had before
-// review inputs existed.
 func TestReviewInputFilesAreTheTaskAttachments(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)

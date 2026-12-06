@@ -13,7 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// setDaemonHostCondition records the daemon's host in condition.
 func setDaemonHostCondition(t *testing.T, st *store.Store, condition domain.ExecutionHostCondition, at time.Time) {
 	t.Helper()
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -24,10 +23,6 @@ func setDaemonHostCondition(t *testing.T, st *store.Store, condition domain.Exec
 	}
 }
 
-// cordonedImplementer is a specification fixture whose run has passed its
-// specification and whose implementer, under unattended with no writer
-// class set, resolves to a fake cordon holding a passing proof. Its launch
-// bound is 3072 MiB and its implementer fails after ten running inspects.
 type cordonedImplementer struct {
 	specificationFixture
 	driver *execfake.StageDriver
@@ -49,9 +44,6 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 	if result, err := engine.Reconcile(ctx); err != nil || result.ResultsAccepted != 1 {
 		t.Fatalf("specification reconcile = %+v, %v", result, err)
 	}
-	// Production dispatch is unattended. The project sets no writer class,
-	// so the implementer resolves to the cordon, which holds a passing
-	// proof of its configuration.
 	engine.admission.environment.OperatingMode = domain.ModeUnattended
 	engine.admission.environment.ReviewConfigurationDigest = "sha256:review-config"
 	setWriterClass(engine, nil)
@@ -83,13 +75,6 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 	}
 }
 
-// TestCordonedDispatchWaitsForAPlaceAndReservesNoMemory: with the daemon's
-// host, its only host, closed, an implementer the admitter places on the
-// cordon stays pending under a cordoned_launch_cap hold naming the host and
-// what closes it, in the cordoned launch order; once the host opens it
-// starts there, though the memory budget is full, because a cordoned launch
-// reserves no memory, and starting clears the hold and the wait (#3471,
-// #3472, #2166).
 func TestCordonedDispatchWaitsForAPlaceAndReservesNoMemory(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -160,9 +145,6 @@ func TestCordonedDispatchWaitsForAPlaceAndReservesNoMemory(t *testing.T) {
 	}
 }
 
-// TestLaunchOrderWaitsOnTheRefusingResource: a cap refusal joins the
-// cordoned launch order and a memory refusal the memory order, and a launch
-// whose refusal changes resource moves at once, inside the refresh interval.
 func TestLaunchOrderWaitsOnTheRefusingResource(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

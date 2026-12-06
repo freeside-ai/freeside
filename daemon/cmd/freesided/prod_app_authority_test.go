@@ -15,7 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// prodAppDirs creates prod's two App directories under a temporary home.
 func prodAppDirs(t *testing.T, home string) (state, credentials string) {
 	t.Helper()
 	root := supervisedRoots(home)[environmentProd]
@@ -133,8 +132,6 @@ func TestRequireOneProdRoot(t *testing.T) {
 	}
 }
 
-// acquireTestRig holds a real rig lease under a temporary lease root and
-// writes the acquisition file rig hold would emit.
 func acquireTestRig(t *testing.T) (lease *daemonlock.RigLease, leaseRoot, tokenFile string) {
 	t.Helper()
 	root := t.TempDir()
@@ -196,8 +193,6 @@ func TestAuthenticateProductionRigLease(t *testing.T) {
 func TestAuthenticateProductionRigLeaseRequiresTheManifest(t *testing.T) {
 	t.Parallel()
 	_, leaseRoot, tokenFile := acquireTestRig(t)
-	// prod reads only the manifest, so a live lease without one would not
-	// stop a prod starting with a driver.
 	if err := os.Remove(filepath.Join(leaseRoot, "production-rig.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -244,8 +239,6 @@ func TestCheckProdAppAuthorityRefusesBeforeTheLease(t *testing.T) {
 	}
 }
 
-// fakeProdDaemon writes an executable that answers publication-formats with
-// script.
 func fakeProdDaemon(t *testing.T, script string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "freesided")

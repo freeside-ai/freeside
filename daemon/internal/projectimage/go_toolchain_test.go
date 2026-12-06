@@ -20,8 +20,6 @@ const (
 		"example.test/dep v1.0.0/go.mod h1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\n"
 )
 
-// writeGoFixture writes a Go module at moduleDir under directory, with no
-// package.json anywhere in the tree.
 func writeGoFixture(directory, moduleDir string) error {
 	module := filepath.Join(directory, filepath.FromSlash(moduleDir))
 	if err := os.MkdirAll(module, 0o700); err != nil {
@@ -127,8 +125,6 @@ func TestBuildContextPreparationBindsGoInputs(t *testing.T) {
 				"COPY go.mod go.sum /opt/freeside/project-seed/",
 				"COPY prepare " + PreparationPath,
 				"GOMODCACHE=" + GoModuleCachePath,
-				// One proxy, no direct fallback, and nothing inherited that
-				// could route a module around it or skip the checksum database.
 				"env GOENV=off GOTOOLCHAIN=local GOWORK=off GOFLAGS= GOPROXY=https://proxy.golang.org \\\n" +
 					"\t\tGONOPROXY= GOPRIVATE= GOINSECURE= GONOSUMDB= GOSUMDB=sum.golang.org \\\n",
 				`"$warm/go/bin/go" mod download`,
@@ -169,11 +165,9 @@ func TestBuildContextRefusesUnsupportedGoInputs(t *testing.T) {
 	cases := []struct {
 		name      string
 		moduleDir string
-		// extra adds entries to the daemon-module fixture; "" removes one,
-		// and a value starting "->" makes a symlink to the rest.
-		extra   tree
-		refusal string
-		invalid bool
+		extra     tree
+		refusal   string
+		invalid   bool
 	}{
 		{
 			"root package.json beside a declared module", "daemon",
@@ -205,8 +199,6 @@ func TestBuildContextRefusesUnsupportedGoInputs(t *testing.T) {
 			tree{"daemon/go.mod": testGoMod + "replace (\n\texample.test/dep v1.0.0 => ./x/../../dep\n)\n"},
 			"is a local path", false,
 		},
-		// A seed holding only go.mod and go.sum cannot warm a directory the
-		// module replaces, wherever it is.
 		{
 			"replace inside the module", "daemon",
 			tree{
@@ -275,15 +267,12 @@ func TestBuildContextRefusesUnsupportedGoInputs(t *testing.T) {
 	}
 }
 
-// applyTree edits a fixture: "" removes a path, a key ending "#" creates the
-// entry named by the rest as a symlink ("->target") or a plain file.
 func applyTree(t *testing.T, root string, entries map[string]string) {
 	t.Helper()
 	names := make([]string, 0, len(entries))
 	for name := range entries {
 		names = append(names, name)
 	}
-	// Removals and plain writes before the "#" entries that replace a path.
 	slices.SortFunc(names, func(a, b string) int {
 		return strings.Compare(strings.Replace(a, "#", "~", 1), strings.Replace(b, "#", "~", 1))
 	})
@@ -320,8 +309,6 @@ func applyTree(t *testing.T, root string, entries map[string]string) {
 
 func TestBuildContextKeepsNPMWhenNoModuleIsDeclared(t *testing.T) {
 	t.Parallel()
-	// A root package.json keeps every existing npm image on the npm path,
-	// even beside a root go.mod.
 	source := t.TempDir()
 	if err := writeNPMFixture(source); err != nil {
 		t.Fatal(err)
@@ -600,8 +587,6 @@ func TestObserveGoBaseInputsAtTheModuleDirectory(t *testing.T) {
 			}
 		})
 	}
-	// A local-path replace is reported beside the changed go.mod
-	// hash, and nothing about the npm layout is read for a Go image.
 	replaced := observe(t, repo.commit(map[string]string{
 		"daemon/go.mod": testGoMod + "replace example.test/dep => ../dep\n", "package.json": "{}",
 	}))
@@ -619,10 +604,6 @@ func TestObserveGoBaseInputsAtTheModuleDirectory(t *testing.T) {
 	}
 }
 
-// The real go.sum lines below are `go mod tidy` output against
-// proxy.golang.org, so the admitted cases hold what Go actually writes:
-// uuidSum for a module requiring github.com/google/uuid, testifySum for one
-// requiring testify and x/text, whose go.mod is testifyRequires.
 const (
 	uuidSum = "github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=\n" +
 		"github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=\n"
@@ -651,9 +632,6 @@ func TestEvaluateRebuildAppliesTheGoModuleClauses(t *testing.T) {
 		uuid        = "require github.com/google/uuid v1.6.0\n"
 		otherRecipe = `{"commands":[["true"]],"capture":"none"}`
 	)
-	// newBase gives each subtest its own repository at the image's base
-	// commit, so the subtests run in parallel instead of taking turns
-	// checking out one shared tree. The image names that base commit.
 	newBase := func(t *testing.T) (baseInputsRepo, string, domain.ProjectImage) {
 		t.Helper()
 		repo := newBaseInputsRepo(t)
@@ -677,16 +655,13 @@ func TestEvaluateRebuildAppliesTheGoModuleClauses(t *testing.T) {
 		name    string
 		changes map[string]string
 		policy  string
-		// needed is false for a head the publication gate does not apply to.
-		needed bool
-		want   []RebuildRefusal
-		// detail lists what the first refusal names.
-		detail []string
-		delta  LockfileDelta
+		needed  bool
+		want    []RebuildRefusal
+		detail  []string
+		delta   LockfileDelta
 	}{
 		{name: "source-only head", changes: map[string]string{"daemon/main.go": "package main\n\nfunc main() {}\n"}},
 		{
-			// npm manifests are not a Go image's inputs.
 			name:    "root package.json added",
 			changes: map[string]string{"package.json": gateBasePackageJSON, "package-lock.json": gateBasePackageLock},
 		},
@@ -702,13 +677,11 @@ func TestEvaluateRebuildAppliesTheGoModuleClauses(t *testing.T) {
 			delta: LockfileDelta{Changed: 6, Removed: 1, Hosts: []string{"proxy.golang.org"}},
 		},
 		{
-			// Dropping a module fetches nothing, so no host is checked.
 			name: "module removed", policy: npmOnly, needed: true,
 			changes: map[string]string{"daemon/go.mod": "module example.test/m\n\ngo 1.26.9\n", "daemon/go.sum": "\n"},
 			delta:   LockfileDelta{Removed: 1},
 		},
 		{
-			// A replace naming another version leaves this one as required.
 			name: "replace of another version", policy: npmOnly, needed: true,
 			changes: map[string]string{
 				"daemon/go.mod": testGoMod + "replace example.test/dep v0.9.0 => github.com/google/uuid v1.6.0\n",
@@ -843,7 +816,6 @@ func TestEvaluateRebuildAppliesTheGoModuleClauses(t *testing.T) {
 				t.Fatalf("decision = %+v, want needed=%t", decision, test.needed)
 			}
 			check(t, decision)
-			// Upkeep applies the same clauses, from the image's build commit.
 			decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, head, gatePolicy(t, test.policy), nil)
 			if err != nil || !decision.Needed {
 				t.Fatalf("EvaluateUpkeep = %+v, %v; want the gate applied", decision, err)

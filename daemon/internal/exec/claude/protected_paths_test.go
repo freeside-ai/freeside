@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 )
 
-// The protected-path list renders last, after the resolved policy, one pattern
-// per line; an empty list renders nothing, so an intent recorded before the
-// list existed re-renders byte-identically.
 func TestRenderPromptListsProtectedPaths(t *testing.T) {
 	t.Parallel()
 	inputs := stage.ProviderPromptInputs{
@@ -48,8 +45,6 @@ func TestRenderPromptListsProtectedPaths(t *testing.T) {
 	}
 }
 
-// Both writer prompts tell the writer what the rendered section means and how
-// to stop instead of editing a protected path.
 func TestPhase1AWriterPromptsHonorProtectedPaths(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"implementer.md", "remediator.md"} {

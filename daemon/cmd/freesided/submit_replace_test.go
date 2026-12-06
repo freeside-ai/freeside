@@ -17,14 +17,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// replaceFixture is a submitted task on one store, reachable offline or
-// through a running daemon, plus the inputs to submit its source again.
 type replaceFixture struct {
-	root  string
-	cfg   submitCommandConfig
-	first submitResult
-	// withStore runs fn against the store: the daemon's when one runs,
-	// otherwise a store opened for the call.
+	root      string
+	cfg       submitCommandConfig
+	first     submitResult
 	withStore func(t *testing.T, fn func(*store.Store))
 }
 
@@ -65,8 +61,6 @@ func newReplaceFixture(t *testing.T, live bool) replaceFixture {
 	return f
 }
 
-// seedItem opens an item of the given type on the first task's
-// specification run.
 func (f replaceFixture) seedItem(t *testing.T, id domain.ItemID, kind domain.AttentionType) {
 	t.Helper()
 	runID := f.first.SpecificationRunID
@@ -87,7 +81,6 @@ func (f replaceFixture) seedItem(t *testing.T, id domain.ItemID, kind domain.Att
 	})
 }
 
-// lifecycle reads a task's display lifecycle, nil while it is unfinished.
 func (f replaceFixture) lifecycle(t *testing.T, id domain.TaskID) *domain.TaskLifecycle {
 	t.Helper()
 	var lifecycle *domain.TaskLifecycle
@@ -103,8 +96,6 @@ func (f replaceFixture) lifecycle(t *testing.T, id domain.TaskID) *domain.TaskLi
 	return lifecycle
 }
 
-// replacement is the fixture's submission again under a new identity,
-// naming the first task for --replace.
 func (f replaceFixture) replacement(id string) submitCommandConfig {
 	cfg := f.cfg
 	cfg.SubmissionID = id
@@ -143,8 +134,6 @@ func TestSubmitReplaceAbandonsTheFailedTaskInTheSameWrite(t *testing.T) {
 				t.Fatalf("new task lifecycle = %v, want unfinished", *got)
 			}
 
-			// The journal keeps the choice, and a manual retry replays it
-			// without a second abandon.
 			journal, err := os.ReadFile(submissionJournalPath(f.cfg.DBPath, "replacement"))
 			if err != nil || !strings.Contains(string(journal), `"ReplaceTaskID":"`+string(f.first.TaskID)+`"`) {
 				t.Fatalf("journal %s, %v; want the replaced task", journal, err)
@@ -199,9 +188,7 @@ func TestSubmitReplaceRefusesBeforeChangingAnything(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
-		// open seeds the first task's open items.
 		open []domain.AttentionType
-		// seed changes the store before the refused submission.
 		seed func(t *testing.T, f replaceFixture)
 		edit func(t *testing.T, f replaceFixture, cfg *submitCommandConfig)
 		want string
@@ -283,9 +270,6 @@ func TestSubmitReplaceRefusesBeforeChangingAnything(t *testing.T) {
 	}
 }
 
-// seedReplacedTaskProposal opens a task proposal declared by the first
-// task's specification run. Its subject names no task, yet closing the
-// task's episode would retire it.
 func seedReplacedTaskProposal(t *testing.T, f replaceFixture) {
 	t.Helper()
 	ctx := t.Context()
@@ -322,8 +306,6 @@ func seedReplacedTaskProposal(t *testing.T, f replaceFixture) {
 
 func TestSubmitJournalWithoutReplaceKeepsItsBytes(t *testing.T) {
 	t.Parallel()
-	// A journal from before the field: the field must not appear in one
-	// saved without --replace, so the two decode and encode alike.
 	before := `{"SubmissionID":"s","RetrySubmissionID":"","SavedInputs":null,"DBPath":"/db","TaskPath":"t",` +
 		`"PolicyPath":"p","PublicationPath":"pub","WorkUnitPath":"w","CompositionPath":"","RequireComposition":false,"ProjectID":"proj"}`
 	var saved submitCommandConfig
@@ -344,14 +326,11 @@ func TestSubmitReplaceIsPartOfTheSubmissionIdentity(t *testing.T) {
 	ctx := context.Background()
 	f := newReplaceFixture(t, false)
 	f.seedItem(t, "replace-failure", domain.AttentionExecutionFailure)
-	// A retry takes only the saved inputs; --replace with it is refused.
 	if _, err := runSubmitCommand(ctx, submitCommandConfig{
 		DBPath: f.cfg.DBPath, RetrySubmissionID: "replaced", ReplaceTaskID: f.first.TaskID,
 	}); err == nil || !strings.Contains(err.Error(), "manual retry takes only") {
 		t.Fatalf("retry with --replace: %v, want a refusal", err)
 	}
-	// The first submission's identity saved no replacement, so the same
-	// identity with one is a different request.
 	cfg := f.cfg
 	cfg.ReplaceTaskID = f.first.TaskID
 	if _, err := runSubmitCommand(ctx, cfg); !errors.Is(err, store.ErrImmutableConflict) {

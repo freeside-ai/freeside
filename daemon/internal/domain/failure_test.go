@@ -41,8 +41,6 @@ func TestDecideFailureDisposition(t *testing.T) {
 			"quota with an alternate on another usage pool", domain.FailureCauseQuota,
 			with(otherPool), domain.FailureDispositionAlternateAgentEligible,
 		},
-		// Revision 39: two enrollments drawing on one usage pool share its
-		// quota, so the second is no escape.
 		{
 			"quota with an alternate on the same usage pool", domain.FailureCauseQuota,
 			with(samePool), domain.FailureDispositionWait,
@@ -51,7 +49,6 @@ func TestDecideFailureDisposition(t *testing.T) {
 			"quota with an alternate naming no usage pool", domain.FailureCauseQuota,
 			with(unattributed), domain.FailureDispositionWait,
 		},
-		// An unrecorded failed-side pool or route proves nothing escapes it.
 		{
 			"quota with no recorded usage pool", domain.FailureCauseQuota,
 			domain.FailureFacts{Route: "route-openai", Alternates: []domain.FailureAlternate{otherPool}},
@@ -103,13 +100,10 @@ func TestDecideFailureDisposition(t *testing.T) {
 			with(otherPool, otherRoute), domain.FailureDispositionAttention,
 		},
 		{
-			// The fault is in what the run wrote, not the agent's
-			// service, so no alternate escapes it.
 			"invalid evidence with alternates", domain.FailureCauseInvalidEvidence,
 			with(otherPool, otherRoute), domain.FailureDispositionAttention,
 		},
 		{
-			// Another agent would seed the same recorded base, so no alternate escapes it.
 			"base left branch with alternates", domain.FailureCauseBaseLeftBranch,
 			with(otherPool, otherRoute), domain.FailureDispositionAttention,
 		},
@@ -122,8 +116,6 @@ func TestDecideFailureDisposition(t *testing.T) {
 			with(otherPool, otherRoute), domain.FailureDispositionFailLoud,
 		},
 		{
-			// Every agent of a class runs at the class size, so no
-			// alternate escapes the limit, whatever the lineup offers.
 			"memory limit with alternates", domain.FailureCauseMemoryLimit,
 			with(otherPool, samePool, otherRoute, invalidGeneration, unattributed),
 			domain.FailureDispositionAttention,
@@ -253,8 +245,6 @@ func TestExecutionOutcomeCanonicalizeStoredRow(t *testing.T) {
 	}
 }
 
-// An execution-failure item stored before its facts carried a cause reads
-// back with the cause its outcome reconstructs with (#2210).
 func TestAttentionItemCanonicalizeStoredRowExecutionFailureCause(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

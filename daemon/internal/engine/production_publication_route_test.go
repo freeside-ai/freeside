@@ -24,9 +24,6 @@ func TestProductionPublicationRouteEnum(t *testing.T) {
 	}
 }
 
-// TestProductionPublicationTaskRoute pins every task-field combination that
-// selects a path to its route. The overlapping rows pin the first-match
-// order: in-place re-entry before continuation.
 func TestProductionPublicationTaskRoute(t *testing.T) {
 	t.Parallel()
 	const producer = domain.InvocationID("inv-producer")

@@ -17,24 +17,16 @@ import (
 
 var diminishingFactsAt = time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)
 
-// The drift item the tests write sits on its own run: the seeded decision's
-// item already holds its round's id, and an audit is written only for a run's
-// latest round, so the seeded run has no free audited round.
 const driftFactsRun domain.RunID = "run-facts-drift"
 
 const driftFactsRound = 1
 
-// diminishingFactsFixture is a seeded run whose round 2 parked on a
-// diminishing item (cause fixed_recurrence, no card facts) and was audited,
-// beside driftFactsRun, which carries a resolved policy, two audited rounds,
-// and no item. Each of its audits reverses its own round's finding, so neither
-// reversal list passes the route gate.
 type diminishingFactsFixture struct {
 	st            *store.Store
 	decision      store.ReviewDiminishingDecision
-	audit         domain.DriftAudit // of driftFactsRun, driftFactsRound
-	laterAudit    domain.DriftAudit // of driftFactsRun, the round after
-	decisionAudit domain.DriftAudit // of the seeded run's parked round
+	audit         domain.DriftAudit
+	laterAudit    domain.DriftAudit
+	decisionAudit domain.DriftAudit
 }
 
 func seedDiminishingFacts(
@@ -91,7 +83,6 @@ func seedDiminishingFacts(
 	return fx
 }
 
-// driftFactsOf projects an audit the way a producer would.
 func driftFactsOf(audit domain.DriftAudit) domain.ReviewDiminishingFacts {
 	return domain.ReviewDiminishingFacts{
 		Cause: domain.ReviewDiminishingDriftAudit,
@@ -111,8 +102,6 @@ func (fx diminishingFactsFixture) driftItemID() domain.ItemID {
 	return store.ReviewDiminishingItemID(driftFactsRun, driftFactsRound)
 }
 
-// driftBinding is the seeded reason binding re-bound to driftFactsRun's round
-// and the drift_audit cause.
 func (fx diminishingFactsFixture) driftBinding() store.ReviewDiminishingBinding {
 	binding := fx.decision.Binding
 	binding.RunID, binding.Round = driftFactsRun, driftFactsRound
@@ -121,8 +110,6 @@ func (fx diminishingFactsFixture) driftBinding() store.ReviewDiminishingBinding 
 	return binding
 }
 
-// driftItem builds driftFactsRound's diminishing item with the given reason
-// binding and card facts.
 func (fx diminishingFactsFixture) driftItem(
 	t *testing.T, binding store.ReviewDiminishingBinding, facts domain.ReviewDiminishingFacts,
 ) domain.AttentionItem {
@@ -154,8 +141,6 @@ func tryPutItem(st *store.Store, item domain.AttentionItem) error {
 	return st.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, item) })
 }
 
-// readItemBothTiers reads the item through the snapshot tier and the record
-// tier, the two reconstructions that re-run the card-fact gate.
 func readItemBothTiers(st *store.Store, id domain.ItemID) (snapshot, record domain.AttentionItem, err error) {
 	ctx := context.Background()
 	err = st.Read(ctx, func(tx *store.ReadTx) error {
@@ -176,7 +161,6 @@ func TestReviewDiminishingCauseFactsLoadThroughTheDecision(t *testing.T) {
 	fx := seedDiminishingFacts(t, path, "run-cause-facts", "")
 	defer func() { _ = fx.st.Close() }()
 
-	// A later version may attach the facts to an item stored without them.
 	next := fx.decision.Item
 	next.ReviewDiminishing = &domain.ReviewDiminishingFacts{Cause: fx.decision.Binding.Cause}
 	next.ItemVersion++
@@ -206,10 +190,6 @@ func TestReviewDiminishingCauseFactsLoadThroughTheDecision(t *testing.T) {
 	}
 }
 
-// TestReviewDiminishingFactsReplayOverAnOlderRowConverges is the upgrade
-// case: a producer that starts stamping the facts replays an open item stored
-// without them. Card facts never force a new version, so the replay converges
-// and the stored item keeps none.
 func TestReviewDiminishingFactsReplayOverAnOlderRowConverges(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "store.db")
@@ -229,7 +209,6 @@ func TestReviewDiminishingFactsReplayOverAnOlderRowConverges(t *testing.T) {
 		t.Fatalf("stored item = version %d facts %+v, want unchanged",
 			snapshot.ItemVersion, snapshot.ReviewDiminishing)
 	}
-	// The replay is still gated: facts the reason does not bind are refused.
 	replay.ReviewDiminishing = &domain.ReviewDiminishingFacts{Cause: domain.ReviewDiminishingLowValue}
 	if err := tryPutItem(fx.st, replay); !errors.Is(err, domain.ErrParentKeyMismatch) {
 		t.Fatalf("replay with an unbound cause = %v, want ErrParentKeyMismatch", err)
@@ -246,7 +225,6 @@ func TestReviewDiminishingDriftFactsRoundTrip(t *testing.T) {
 	if err := tryPutItem(fx.st, item); err != nil {
 		t.Fatalf("put drift facts: %v", err)
 	}
-	// An identical replay converges.
 	if err := tryPutItem(fx.st, item); err != nil {
 		t.Fatalf("replay drift facts: %v", err)
 	}
@@ -338,7 +316,6 @@ func TestReviewDiminishingFactsWriteRefusals(t *testing.T) {
 			}),
 		},
 		{
-			// A real audit, copied faithfully, but of a run the item is not on.
 			name: "audit of another run", want: domain.ErrParentKeyMismatch,
 			item: copied(func(fx diminishingFactsFixture) domain.DriftAudit { return fx.decisionAudit }),
 		},
@@ -359,8 +336,6 @@ func TestReviewDiminishingFactsWriteRefusals(t *testing.T) {
 			item: rebound(func(binding *store.ReviewDiminishingBinding) { binding.HeadSHA = "another-head" }),
 		},
 		{
-			// The reason and facts agree with each other and with a real
-			// audit, but the card belongs to another run.
 			name: "item on another run", want: domain.ErrParentKeyMismatch,
 			item: onItem(func(item *domain.AttentionItem) {
 				run := domain.RunID("run-facts-refusal")
@@ -406,7 +381,6 @@ func TestReviewDiminishingFactsWriteRefusals(t *testing.T) {
 			defer func() { _ = fx.st.Close() }()
 			item := tc.item(t, fx)
 			err := tryPutItem(fx.st, item)
-			// A missing audit must not read as a missing item.
 			if !errors.Is(err, tc.want) || errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("put = %v, want %v and not ErrNotFound", err, tc.want)
 			}
@@ -420,8 +394,6 @@ func TestReviewDiminishingFactsWriteRefusals(t *testing.T) {
 	}
 }
 
-// tamperStore closes the store, runs the statement on the raw database, and
-// reopens it.
 func tamperStore(t *testing.T, path string, st *store.Store, query string, args ...any) *store.Store {
 	t.Helper()
 	if err := st.Close(); err != nil {
@@ -515,7 +487,6 @@ func TestReviewDiminishingFactsReadsFailClosed(t *testing.T) {
 				},
 			} {
 				err := st.Read(ctx, read)
-				// A missing audit must not read as a missing item.
 				if !errors.Is(err, tc.want) || errors.Is(err, store.ErrNotFound) {
 					t.Fatalf("%s read over a tampered row = %v, want %v and not ErrNotFound", tier, err, tc.want)
 				}
@@ -524,11 +495,6 @@ func TestReviewDiminishingFactsReadsFailClosed(t *testing.T) {
 	}
 }
 
-// TestReviewDiminishingDecisionRefusesADriftItemOnAStoppedRound shows the
-// decision load fails closed on cause drift_audit when a deterministic cause
-// stops the round, even though the item's card facts and Reason agree with a
-// stored audit: the audit never runs on such a round, so the cause the item
-// claims is not the one the round parked on.
 func TestReviewDiminishingDecisionRefusesADriftItemOnAStoppedRound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -566,9 +532,6 @@ SET body = json_set(body, '$.reason', ?, '$.review_diminishing', json(?)) WHERE 
 	}
 }
 
-// TestItemStoredBeforeReviewDiminishingFactsStillLoads plants a body with no
-// review_diminishing key, the shape every item stored before the field has,
-// and shows it reconstructs, loads as a decision, and converges on a replay.
 func TestItemStoredBeforeReviewDiminishingFactsStillLoads(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -598,7 +561,6 @@ WHERE id = ? AND json_type(body, '$.review_diminishing') = 'null'`, string(itemI
 	if decision.Command == nil || decision.Command.Action != domain.ActionFinishNow {
 		t.Fatalf("decision command = %+v, want finish_now", decision.Command)
 	}
-	// The stored bytes predate the null; an unchanged replay still converges.
 	if err := tryPutItem(st, decision.Item); err != nil {
 		t.Fatalf("replay over the older row: %v", err)
 	}

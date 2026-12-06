@@ -6,11 +6,6 @@ import (
 	"time"
 )
 
-// TestCordonedLaunchHoldValidate: the fact rides only beside a
-// cordoned_launch_cap hold, may be absent there, and must describe a wait:
-// every host closed or an older launch ahead, each host listed once in id
-// order with its conditions in canonical order, and a full count exactly
-// beside cordoned_count_full.
 func TestCordonedLaunchHoldValidate(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)

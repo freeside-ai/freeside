@@ -17,8 +17,6 @@ import (
 	"testing"
 )
 
-// goWorkspace is a workspace shaped like Freeside's: two Go modules, one
-// with a go.sum, beside an app with no Go.
 func goWorkspace(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -98,7 +96,6 @@ func TestGoCacheKeyRefusesASymlinkedGoMod(t *testing.T) {
 	}
 }
 
-// writeGoToolchain puts a stand-in for the pinned toolchain under root.
 func writeGoToolchain(t *testing.T, root string) {
 	t.Helper()
 	bin := filepath.Join(goToolchainRoot(root), "bin")
@@ -258,14 +255,10 @@ func TestRunRefusesAPrepareThatSelectedAnotherGoCache(t *testing.T) {
 	}
 }
 
-// fakeGoArchive stands in for the pinned toolchain archive.
 var fakeGoArchive = []byte("a fake Go toolchain archive")
 
-// fakeGoTools plays the toolchain download, tar, and the go command. tar
-// makes a toolchain with an owner-only file in it; go mod download writes a
-// read-only module into GOMODCACHE, as the go command does.
 type fakeGoTools struct {
-	sum      string // the pinned digest; defaults to fakeGoArchive's
+	sum      string
 	proofErr error
 
 	mu      sync.Mutex
@@ -357,8 +350,6 @@ func (f *fakeGoTools) run(_ context.Context, c toolCommand) ([]byte, error) {
 	return nil, fmt.Errorf("unexpected go %v", c.Args)
 }
 
-// goCacheRoot makes an executor root with a go-cache directory this user
-// owns at 0755.
 func goCacheRoot(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -371,7 +362,6 @@ func goCacheRoot(t *testing.T) string {
 	return root
 }
 
-// goArgs is each go command's arguments after -C <module>, keyed by module.
 func goArgs(t *testing.T, calls []toolCommand) []string {
 	t.Helper()
 	var got []string
@@ -420,8 +410,6 @@ func TestPopulateGoCacheInstallsTheToolchainAndProvesAnEntry(t *testing.T) {
 	if record.Go != goToolchainVersion || len(record.Files) != len(key.Files) {
 		t.Fatalf("record = %+v", record)
 	}
-	// Slots read both in place: every directory 0755, every file 0644 or,
-	// when executable, 0755.
 	for _, dir := range []string{goToolchainRoot(root), goCacheEntry(root, key.Key)} {
 		if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -520,7 +508,6 @@ func TestPopulateGoCacheLeavesNoEntryWhenTheProofFails(t *testing.T) {
 	if _, err := os.Lstat(goCacheEntry(root, key.Key)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a failed populate left an entry: %v", err)
 	}
-	// The toolchain was installed whole before the entry failed; it stays.
 	if err := checkGoToolchain(root); err != nil {
 		t.Fatalf("toolchain after a failed proof: %v", err)
 	}
@@ -564,9 +551,6 @@ func TestPopulateGoCacheRefusesAnUnsafeCacheDirectory(t *testing.T) {
 	}
 }
 
-// TestDaemonGoModIsNoNewerThanThePin keeps the daemon's own module buildable
-// by the pinned toolchain: a go line bumped past it would fail every slot
-// job, so the pin moves in the same change.
 func TestDaemonGoModIsNoNewerThanThePin(t *testing.T) {
 	t.Parallel()
 	if err := refuseNewerGo(filepath.Join("..", ".."), []string{""}); err != nil {

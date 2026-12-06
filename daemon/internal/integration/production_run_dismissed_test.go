@@ -24,7 +24,6 @@ func TestRealRunDismissedCheckpointPreservesHistory(t *testing.T) {
 	assertRealRunCheckpoint(t, p, false, "")
 }
 
-// Use the same assertion for the original publication and a reviewed successor.
 func assertDismissedRunHistory(t *testing.T, p *productionPublicationHarness) {
 	t.Helper()
 	assertRealRunCheckpoint(t, p, false, "ready")
@@ -36,8 +35,6 @@ func assertDismissedRunHistory(t *testing.T, p *productionPublicationHarness) {
 	if before.Item.Status != domain.StatusDismissed || before.Item.DecidedAt == nil {
 		t.Fatalf("dismissal was not recorded: %#v", before.Item)
 	}
-	// Reopening read-only models the verifier's access while preserving the
-	// live writer's command and decision history.
 	ro, err := store.OpenReadOnly(p.ctx, p.dbPath, store.Options{
 		ApprovedRecipes: map[domain.Digest]bool{p.image.RecipeDigest: true},
 	})

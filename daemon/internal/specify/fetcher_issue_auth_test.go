@@ -19,15 +19,11 @@ import (
 const (
 	issueRepo         = "freeside-ai/private-repo"
 	issueRepositoryID = 4242
-	// issueTokenNeedle is recognizable so a leak into an envelope or error
-	// shows up as a substring match.
-	issueTokenNeedle = "ghs_" + "ISSUEREADNEEDLE0000000000000"
+	issueTokenNeedle  = "ghs_" + "ISSUEREADNEEDLE0000000000000"
 )
 
 var issueScope = specify.ManagedRepository{Repo: issueRepo, RepositoryID: issueRepositoryID}
 
-// issueAllowlist admits the github.com host variants so the out-of-scope
-// table shows the rewrite, not the allowlist, declining them.
 var issueAllowlist = []string{
 	"https://api.github.com", "https://github.com", "https://www.github.com", "https://github.com.", "https://docs.example",
 }
@@ -64,12 +60,6 @@ type seenRequest struct {
 	authorization string
 }
 
-// issueTransport plays GitHub for a private repository: its issue and pull
-// request endpoints answer 404 unless the request carries the needle bearer
-// token. Issue 100
-// is readable without credentials (a public issue), issue 404 is absent even
-// with them, and issues 8 and 10 redirect. A non-zero rejectToken is the
-// status every authenticated request gets, as GitHub answers a revoked token.
 type issueTransport struct {
 	rejectToken int
 	mu          sync.Mutex
@@ -178,10 +168,6 @@ func TestFetcherAuthenticatesTheManagedRepositoryIssue(t *testing.T) {
 	}
 }
 
-// TestFetcherAuthenticatesTheManagedRepositoryPullRequest covers the earlier
-// pull request a specifier reads for its settled contract (#2311): the pull
-// request and its sub-resources read with the token on a private repository
-// and 404 without it.
 func TestFetcherAuthenticatesTheManagedRepositoryPullRequest(t *testing.T) {
 	t.Parallel()
 	for _, resource := range []string{"pulls/1", "pulls/1/comments", "pulls/1/reviews", "pulls/1/files"} {
@@ -214,10 +200,6 @@ func TestFetcherAuthenticatesTheManagedRepositoryPullRequest(t *testing.T) {
 	}
 }
 
-// TestFetcherRewritesTheOwnerNameIssueURL covers the writer's form: an
-// owner/name issue URL for the scope's repository, in any case and with a
-// sub-resource and query, goes to the repository-ID endpoint, and the
-// requested URL stays the artifact's identity so a retry recovers it.
 func TestFetcherRewritesTheOwnerNameIssueURL(t *testing.T) {
 	t.Parallel()
 	fetcher, transport, blobs := newIssueFetcher(t, validIssueTokens())
@@ -269,11 +251,6 @@ func TestFetcherRewritesTheOwnerNamePullRequestURL(t *testing.T) {
 	}
 }
 
-// TestFetcherRewritesTheGitHubPageURL covers the task file's form (#2330):
-// the bare github.com page of the scope's issue or pull request, in any case,
-// goes to the repository-ID endpoint with the token, and the page URL stays
-// the artifact's identity so a retry recovers it. Without a token the
-// private repository answers 404.
 func TestFetcherRewritesTheGitHubPageURL(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -331,10 +308,6 @@ func TestFetcherRewritesTheGitHubPageURL(t *testing.T) {
 	}
 }
 
-// TestFetcherSendsAGitHubPageAsWrittenWithoutTheAPIOrigin covers an
-// allowlist that admits github.com but not the API: rewriting would send
-// egress the policy did not admit, so the page goes as written, without
-// credentials.
 func TestFetcherSendsAGitHubPageAsWrittenWithoutTheAPIOrigin(t *testing.T) {
 	t.Parallel()
 	tokens := validIssueTokens()
@@ -479,9 +452,6 @@ func TestFetcherNamesWhyAnInScopeFetchFailed(t *testing.T) {
 	}
 }
 
-// TestFetcherRetriesWithoutARejectedToken covers a cached token GitHub no
-// longer honours: the request is repeated once without it, so a public issue
-// still reads and a private one fails naming the refusal.
 func TestFetcherRetriesWithoutARejectedToken(t *testing.T) {
 	t.Parallel()
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
@@ -511,9 +481,6 @@ func TestFetcherRetriesWithoutARejectedToken(t *testing.T) {
 	}
 }
 
-// TestFetcherMintFailureLeavesPublicIssuesReadable is the fallback's
-// purpose: an installation whose grant can't mint the read token still
-// researches a public issue.
 func TestFetcherMintFailureLeavesPublicIssuesReadable(t *testing.T) {
 	t.Parallel()
 	fetcher, transport, _ := newIssueFetcher(t, &fakeIssueTokens{err: publish.ErrGrantMismatch})
@@ -525,9 +492,6 @@ func TestFetcherMintFailureLeavesPublicIssuesReadable(t *testing.T) {
 	}
 }
 
-// TestFetcherRecordsWhyAnInScopeFetchFailed covers the specifier's path for
-// a private issue the token can't read: the failure is stored as research
-// naming the credential cause, while Fetch still fails on the same miss.
 func TestFetcherRecordsWhyAnInScopeFetchFailed(t *testing.T) {
 	t.Parallel()
 	fetcher, transport, blobs := newIssueFetcher(t, validIssueTokens())
@@ -558,8 +522,6 @@ func TestFetcherRecordsWhyAnInScopeFetchFailed(t *testing.T) {
 	}
 }
 
-// TestFetcherKeepsTheTokenOutOfStoredResearch checks the stored envelope and
-// every returned error for the minted value.
 func TestFetcherKeepsTheTokenOutOfStoredResearch(t *testing.T) {
 	t.Parallel()
 	fetcher, _, blobs := newIssueFetcher(t, validIssueTokens())
@@ -573,7 +535,6 @@ func TestFetcherKeepsTheTokenOutOfStoredResearch(t *testing.T) {
 	for index, rawURL := range []string{
 		"https://api.github.com/repositories/4242/issues/404",
 		"https://api.github.com/repos/freeside-ai/private-repo/issues/404",
-		// Redirects to issue 9, which the stripped credential can't read.
 		"https://api.github.com/repositories/4242/issues/8",
 	} {
 		_, err := fetchIssue(t, fetcher, "inv-leak-"+string(rune('a'+index)), rawURL, issueScope)
@@ -594,7 +555,6 @@ func TestFetcherKeepsTheTokenOutOfStoredResearch(t *testing.T) {
 	}
 }
 
-// redactSeen keeps a failing assertion's output free of the needle.
 func redactSeen(seen []seenRequest) []seenRequest {
 	out := make([]seenRequest, len(seen))
 	for index, request := range seen {

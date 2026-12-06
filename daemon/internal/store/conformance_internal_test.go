@@ -9,10 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestTamperedConformanceRowFailsClosed is the decode-side re-gate: a row
-// edited underneath the store reconstructs through the same domain validation
-// as the accept side, so a widened, disordered, or unregistered claim fails
-// closed instead of reading back as a wider declaration.
 func TestTamperedConformanceRowFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

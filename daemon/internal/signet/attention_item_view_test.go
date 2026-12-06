@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// recordCardOpened records a card_opened event from device for the fixture
-// item bound to digest.
 func recordCardOpened(
 	t *testing.T, f fixture, device domain.DeviceID, eventID string, digest domain.Digest,
 ) domain.ComprehensionEvent {
@@ -21,7 +19,6 @@ func recordCardOpened(
 	return recordCardOpenedOn(t, f.service, f.item.ID, device, eventID, digest, *f.now)
 }
 
-// recordCardOpenedOn records a card_opened event for any item through service.
 func recordCardOpenedOn(
 	t *testing.T, service *signet.Service, itemID domain.ItemID, device domain.DeviceID,
 	eventID string, digest domain.Digest, at time.Time,
@@ -38,7 +35,6 @@ func recordCardOpenedOn(
 	return event
 }
 
-// servedItem returns the fixture item as GetAttentionItem serves it.
 func servedItem(t *testing.T, f fixture) signet.AttentionItemSnapshot {
 	t.Helper()
 	snapshot, err := f.service.GetAttentionItem(context.Background(), f.item.ID)
@@ -48,12 +44,6 @@ func servedItem(t *testing.T, f fixture) signet.AttentionItemSnapshot {
 	return snapshot
 }
 
-// TestRecordCardOpenedRecordsFirstView covers the viewed mark's write and read
-// paths (issue #2930): the first card_opened for the item's current surface
-// moves the revision once and every read serves its received_at, at that
-// revision, with entity_version unchanged; a second device opening the same
-// surface moves nothing and keeps the first time; the stored item body never
-// carries the value.
 func TestRecordCardOpenedRecordsFirstView(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -111,9 +101,6 @@ func TestRecordCardOpenedRecordsFirstView(t *testing.T) {
 	}
 }
 
-// TestSurfaceRevisionResetsView: a new decision surface serves nil until its
-// own card is opened, and an event bound to an older surface records a view
-// for that surface that the item's projection ignores.
 func TestSurfaceRevisionResetsView(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -150,9 +137,6 @@ func TestSurfaceRevisionResetsView(t *testing.T) {
 	}
 }
 
-// TestMalformedViewServesUnviewed: an unreadable view row is a display hint
-// gone bad, so the item still serves, as unviewed, on every read path, and a
-// later open of the same surface still records.
 func TestMalformedViewServesUnviewed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -189,16 +173,12 @@ func TestMalformedViewServesUnviewed(t *testing.T) {
 	}
 }
 
-// TestConflictReplacementCarriesView: the item a 409 hands back agrees with
-// what sync serves for it.
 func TestConflictReplacementCarriesView(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
 	opened := recordCardOpened(t, f, f.device.ID, "event-1", servedItem(t, f).Item.DecisionSurface.Digest)
 
-	// A non-surface change moves entity_version and keeps the digest, so the
-	// command below is stale against an item whose surface is viewed.
 	advanced, _ := f.itemSnapshot(t)
 	advanced.ItemVersion++
 	advanced.Reason = "canonical state changed"
@@ -221,10 +201,6 @@ func TestConflictReplacementCarriesView(t *testing.T) {
 	}
 }
 
-// TestProposalFactsMatchViewedItem covers the card's facts check after a view
-// (issue #2930): the decision card enables a proposal's actions only when the
-// facts' as_of_revision equals the served item's, so once a first open raises
-// the item's revision the task- and effect-proposal facts must carry it too.
 func TestProposalFactsMatchViewedItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

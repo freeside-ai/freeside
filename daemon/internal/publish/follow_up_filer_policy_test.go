@@ -19,8 +19,6 @@ import (
 
 const issueWorkflowPath = ".github/workflows/label.yml"
 
-// trustIssues records a trust profile that accepts one issues workflow, and
-// points the harness auditor at a default branch running that exact workflow.
 func (h *filingHarness) trustIssues() {
 	h.t.Helper()
 	h.trustIssuesFor(testRepoID)
@@ -55,9 +53,6 @@ func (h *filingHarness) trustIssuesFor(repositoryID int64) {
 	}
 }
 
-// proposePending admits a follow-up filing instance without opening a card or
-// recording any approval, as the engine does when gates.follow_up_filing is
-// off and the trust profile accepts the repository's issues workflows.
 func (h *filingHarness) proposePending(run filingRun, finding int) domain.ProposalInstance {
 	h.t.Helper()
 	ctx := context.Background()
@@ -83,10 +78,6 @@ func (h *filingHarness) proposePending(run filingRun, finding int) domain.Propos
 	return instance
 }
 
-// TestFollowUpFilerAutonomousAcceptedFilesAndNotifies: with the gate off and
-// the issues set accepted, the filer rechecks at the default branch, records a
-// policy approval, rechecks again before creating, ledgers the issue, and
-// raises one advisory follow_up_filing_filed notice with no card opened.
 func TestFollowUpFilerAutonomousAcceptedFilesAndNotifies(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -136,9 +127,6 @@ func TestFollowUpFilerAutonomousAcceptedFilesAndNotifies(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerAutonomousAdoptedNotifiesEvenWhenWorkflowClosed: adopting a
-// lost create response for a policy-approved filing raises the filed notice in
-// the ledger transaction even after the run's workflow closes.
 func TestFollowUpFilerAutonomousAdoptedNotifiesEvenWhenWorkflowClosed(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -152,7 +140,6 @@ func TestFollowUpFilerAutonomousAdoptedNotifiesEvenWhenWorkflowClosed(t *testing
 		t.Fatal("lost response should not be ledgered before settle")
 	}
 
-	// Close the run's workflow while the create is settling.
 	publish.CloseWorkflowForTest(t, h.store, run.id, h.now)
 	h.advance(10 * time.Minute)
 	h.mustPass()
@@ -169,17 +156,10 @@ func TestFollowUpFilerAutonomousAdoptedNotifiesEvenWhenWorkflowClosed(t *testing
 	}
 }
 
-// TestFollowUpFilerAutonomousFirstRecheckDriftOpensCardAndNotifiesOnce: when
-// the issues set drifts before the filer's first recheck, each pending filing
-// takes its card with no policy approval recorded, nothing is created, and the
-// run gets at most one follow_up_filing_autonomy_refused notice. A pending
-// filing whose workflow already closed gets neither a card nor a policy
-// approval.
 func TestFollowUpFilerAutonomousFirstRecheckDriftOpensCardAndNotifiesOnce(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
 	h.trustIssues()
-	// Drift the audited issues set relative to the approved profile.
 	h.audit.IssueWorkflows = []domain.IssueCommentWorkflow{{Path: issueWorkflowPath, Digest: filingDigest("d")}}
 
 	run := h.seedRun("run-drift-1", map[string]string{string(domain.WorkflowGateFollowUpFiling): "false"}, nil)
@@ -219,7 +199,6 @@ func TestFollowUpFilerAutonomousFirstRecheckDriftOpensCardAndNotifiesOnce(t *tes
 		if notice.Reason != publish.FollowUpFilingAutonomyRefusedReason(run.id, filingRepo) {
 			t.Fatalf("notice reason = %q, want %q", notice.Reason, publish.FollowUpFilingAutonomyRefusedReason(run.id, filingRepo))
 		}
-		// Closed workflow pending filing gets neither card nor policy approval nor notice.
 		if _, err := tx.ApprovedFollowUpFiling(context.Background(), closedPending.ID); !errors.Is(err, domain.ErrFollowUpFilingNotApproved) {
 			t.Fatalf("closed workflow %q approval = %v", closedPending.ID, err)
 		}
@@ -235,9 +214,6 @@ func TestFollowUpFilerAutonomousFirstRecheckDriftOpensCardAndNotifiesOnce(t *tes
 	}
 }
 
-// TestFollowUpFilerAutonomousSecondRecheckDriftRefuses: when the issues set
-// drifts after policy approval and before the create, the filing ends refused
-// with a follow_up_filing_refused notice and sends nothing.
 func TestFollowUpFilerAutonomousSecondRecheckDriftRefuses(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -274,9 +250,6 @@ func TestFollowUpFilerAutonomousSecondRecheckDriftRefuses(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerAutonomousAuditErrorRetriesWithoutApprovingOrOpeningCard:
-// an audit failure leaves a pending filing pending with no policy approval and
-// no card; the next pass retries and files once the audit succeeds.
 func TestFollowUpFilerAutonomousAuditErrorRetriesWithoutApprovingOrOpeningCard(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -313,8 +286,6 @@ func TestFollowUpFilerAutonomousAuditErrorRetriesWithoutApprovingOrOpeningCard(t
 		t.Fatal(err)
 	}
 
-	// Persistent audit failure past the stall threshold raises a pending-specific
-	// stall notice that does not claim later filings wait behind it.
 	h.advance(16 * time.Minute)
 	if err := h.pass(); !errors.Is(err, auditErr) {
 		t.Fatalf("stalled pass error = %v, want %v", err, auditErr)
@@ -337,9 +308,6 @@ func TestFollowUpFilerAutonomousAuditErrorRetriesWithoutApprovingOrOpeningCard(t
 	h.assertNotice(instance.ID, "follow_up_filing_stalled", domain.StatusResolved)
 }
 
-// TestFollowUpFilerCardApprovedSkipsAuditorAndFiledNotice: a human-approved
-// card filing files without calling the workflow auditor and raises no
-// follow_up_filing_filed notice.
 func TestFollowUpFilerCardApprovedSkipsAuditorAndFiledNotice(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -367,9 +335,6 @@ func TestFollowUpFilerCardApprovedSkipsAuditorAndFiledNotice(t *testing.T) {
 	}
 }
 
-// fixFindingInRoundTwo records a later review round and clean remediation that
-// marks finding fixed, so an earlier deferred-disposition filing for it goes
-// stale.
 func (h *filingHarness) fixFindingInRoundTwo(run filingRun, finding domain.Finding) {
 	h.t.Helper()
 	ctx := context.Background()
@@ -413,10 +378,6 @@ func (h *filingHarness) fixFindingInRoundTwo(run filingRun, finding domain.Findi
 	}
 }
 
-// TestFollowUpFilerUnreadableWhenApprovalLostAfterIntentOpens: once an intent
-// is open with a dispatched attempt, an approval row that stops reading (for
-// example the decision row now says decline) raises follow_up_filing_unreadable
-// instead of stopping silently, so an already-sent create is reported.
 func TestFollowUpFilerUnreadableWhenApprovalLostAfterIntentOpens(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -448,11 +409,6 @@ func TestFollowUpFilerUnreadableWhenApprovalLostAfterIntentOpens(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerStalePendingFilingSkipsAuditCardAndApproval: a pending
-// filing whose source went stale takes no workflow audit, no card, and no
-// policy approval, and shows withdrawn in the run outcome list. If the source
-// goes stale during a drifted audit, the write-lock recheck prevents opening
-// a card or raising the autonomy-refused notice.
 func TestFollowUpFilerStalePendingFilingSkipsAuditCardAndApproval(t *testing.T) {
 	t.Parallel()
 	t.Run("stale before pass", func(t *testing.T) {
@@ -534,10 +490,6 @@ func TestFollowUpFilerStalePendingFilingSkipsAuditCardAndApproval(t *testing.T) 
 	})
 }
 
-// TestFollowUpFilerAutonomousRechecksBeforeRetryCreate: the filer rechecks the
-// issues workflow set again immediately before each create, including a retry
-// after a transient rate-limit rejection. Drift before the retry refuses the
-// filing without sending a second create request.
 func TestFollowUpFilerAutonomousRechecksBeforeRetryCreate(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -575,9 +527,6 @@ func TestFollowUpFilerAutonomousRechecksBeforeRetryCreate(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerAutonomousSecondRecheckAuditErrorRetries: an audit error at
-// the pre-create recheck in dispatch sends nothing and leaves the intent open;
-// the next pass rechecks and files.
 func TestFollowUpFilerAutonomousSecondRecheckAuditErrorRetries(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -620,12 +569,6 @@ func TestFollowUpFilerAutonomousSecondRecheckAuditErrorRetries(t *testing.T) {
 	h.assertNotice(instance.ID, "follow_up_filing_filed", domain.StatusOpen)
 }
 
-// TestFollowUpFilerAutonomousFirstRecheckRefusalsWithoutDrift: when the first
-// recheck finds no trust profile, a newer profile without allow_issue_workflows
-// recorded after the filing became pending, or a definite target repository
-// error (missing issues: write permission or repository gone), the filing opens
-// its card with no policy approval and raises the run's one
-// follow_up_filing_autonomy_refused notice.
 func TestFollowUpFilerAutonomousFirstRecheckRefusalsWithoutDrift(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -639,7 +582,6 @@ func TestFollowUpFilerAutonomousFirstRecheckRefusalsWithoutDrift(t *testing.T) {
 		{
 			name: "profile without key after pending",
 			setup: func(h *filingHarness) {
-				// Empty observed issues set: only the absent key refuses.
 				h.audit.IssueWorkflows = nil
 				evidence := workflowAuditEvidenceForRepo(h.t, filingRepo)
 				profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
@@ -732,11 +674,6 @@ func TestFollowUpFilerAutonomousFirstRecheckRefusalsWithoutDrift(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilerAutonomousOverlappingPolicyApprovalRollsBackCard: when an
-// overlapping pass records a policy approval while this pass's first audit
-// reports drift, the write transaction rolls back on the actor conflict so no
-// unbound effect_proposal card is left behind, the policy approval stands, no
-// autonomy-refused notice is raised, and the pass returns nil.
 func TestFollowUpFilerAutonomousOverlappingPolicyApprovalRollsBackCard(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -782,11 +719,6 @@ func TestFollowUpFilerAutonomousOverlappingPolicyApprovalRollsBackCard(t *testin
 	}
 }
 
-// TestFollowUpFilerAutonomousPostApprovalAuditErrorDoesNotBlockCardFiling:
-// when a policy-approved filing's post-approval workflow audit errors, it
-// holds no repository slot, so a card-approved filing in the same repository
-// still files; the policy-approved filing has no intent until the audit
-// recovers, and then files.
 func TestFollowUpFilerAutonomousPostApprovalAuditErrorDoesNotBlockCardFiling(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -826,9 +758,6 @@ func TestFollowUpFilerAutonomousPostApprovalAuditErrorDoesNotBlockCardFiling(t *
 	}
 	h.assertLedgered(cardInstance.ID, issues[0].Number)
 
-	// Persistent post-approval audit failure past the stall threshold raises an
-	// approved stall notice that does not claim later filings wait behind it,
-	// because this filing holds no repository slot.
 	h.advance(16 * time.Minute)
 	if err := h.pass(); !errors.Is(err, auditErr) {
 		t.Fatalf("stalled pass error = %v, want %v", err, auditErr)
@@ -854,9 +783,6 @@ func TestFollowUpFilerAutonomousPostApprovalAuditErrorDoesNotBlockCardFiling(t *
 	h.assertNotice(autoInstance.ID, "follow_up_filing_stalled", domain.StatusResolved)
 }
 
-// TestFollowUpFilerStalePendingCountsTowardRateCap: a pending filing approved
-// and ledgered by an overlapping pass while this pass's evaluation errors
-// still counts toward max_per_day for another filing in the same repository.
 func TestFollowUpFilerStalePendingCountsTowardRateCap(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)

@@ -701,8 +701,5 @@ func assertTreeUnchanged(t *testing.T, root string, before map[string]string) {
 	sort.Strings(added)
 	sort.Strings(removed)
 	sort.Strings(changed)
-	// Attribute the mismatch: a genuine RetainWorktree side effect names
-	// the worktree paths it touched, while an environmental writer (e.g. a
-	// detached git maintenance child) names only .git internals.
 	t.Errorf("refused materialization changed %s: added=%v removed=%v changed=%v", root, added, removed, changed)
 }

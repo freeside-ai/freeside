@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindMemoryBudget returns a store at head to the shape a daemon at 0121
-// holds.
 func rewindMemoryBudget(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindTaskTriages(t, ctx, db)
@@ -47,8 +45,6 @@ func recordMemoryBudget(st *Store, ctx context.Context, budgetMiB int) error {
 	})
 }
 
-// TestMemoryBudgetMigration: a daemon at 0121 reads no recorded budget after
-// 0122, and the table refuses a second row or a budget below 1 MiB.
 func TestMemoryBudgetMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -72,9 +68,6 @@ func TestMemoryBudgetMigration(t *testing.T) {
 	}
 }
 
-// TestMemoryBudgetRecordsAndReplaces: no budget reads as absent, a recorded
-// one replaces the last, and a budget below 1 MiB is refused and leaves the
-// recorded one.
 func TestMemoryBudgetRecordsAndReplaces(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

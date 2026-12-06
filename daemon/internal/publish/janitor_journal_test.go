@@ -28,11 +28,7 @@ const (
 	writerLockFileName  = "app-authority-writer.lock"
 )
 
-// operatorDocument is the authority for the registration the janitor tests
-// share: App 501, owned by operator/101.
 func operatorDocument(bindings ...publish.TrustedInstallationRecord) publish.InstallationAuthorityDocument {
-	// Never nil: an omitted binding list is a rejected document, since absent
-	// and "trust nothing" must not be the same authored file.
 	if bindings == nil {
 		bindings = []publish.TrustedInstallationRecord{}
 	}
@@ -57,8 +53,6 @@ func operatorBinding(installationID int64, repositoryIDs ...int64) publish.Trust
 	}
 }
 
-// newDocumentStore writes the document into a fresh state directory and returns
-// both, so a test can reopen the directory to model a restart.
 func newDocumentStore(t *testing.T, document publish.InstallationAuthorityDocument) (string, *publish.InstallationAuthorityStore) {
 	t.Helper()
 	payload, err := document.Encode()
@@ -77,8 +71,6 @@ func reopenAuthorityStore(t *testing.T, dir string) *publish.InstallationAuthori
 	return store
 }
 
-// journalOnDisk decodes the durable journal the way a restarted daemon would,
-// rather than trusting the writer's in-memory view of it.
 type journalOnDisk struct {
 	Version     int `json:"version"`
 	Quarantined []struct {
@@ -118,8 +110,6 @@ func readJournal(t *testing.T, dir string) journalOnDisk {
 	return journal
 }
 
-// assertNoResidue proves the durable write left nothing behind: a surviving
-// temporary file would mean the rename, not the write, is what a reader races.
 func assertNoResidue(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -162,8 +152,6 @@ func TestRecordInstallationRemovalCommitsDurably(t *testing.T) {
 		entry.Reason != string(publish.InstallationRemovalUnbound) || !entry.RequestedAt.Equal(fixtureTime) {
 		t.Fatalf("entry is %+v", entry)
 	}
-	// A removal names an installation that was never trusted, so it withdraws
-	// nothing: only quarantine may narrow the authority.
 	if len(journal.Quarantined) != 0 {
 		t.Fatalf("removal quarantined %+v", journal.Quarantined)
 	}
@@ -197,9 +185,6 @@ func TestQuarantineWithdrawsTrustAcrossRestart(t *testing.T) {
 		t.Fatalf("record quarantine: %v", err)
 	}
 
-	// The operator's file still names installation 701. A restarted daemon must
-	// not read it back as trust: the withdrawal is what survives, not the stale
-	// authored binding.
 	authority, err := reopenAuthorityStore(t, dir).InstallationAuthority(t.Context(), 501)
 	if err != nil {
 		t.Fatalf("installation authority after restart: %v", err)
@@ -232,16 +217,11 @@ func TestRepeatedQuarantineKeepsOneWithdrawalAndEveryRequest(t *testing.T) {
 	if len(journal.Quarantined) != 1 {
 		t.Fatalf("quarantine set is %+v, want one member", journal.Quarantined)
 	}
-	// Each destructive request is its own event even when the withdrawal it
-	// implies is already recorded.
 	if len(journal.Entries) != 2 {
 		t.Fatalf("audit entries are %+v, want both requests", journal.Entries)
 	}
 }
 
-// TestInstallationRemovalsReadsOneRegistrationsRequests pins the read
-// onboarding uses to name a removed installation: both actions, in recording
-// order, and nothing from another registration.
 func TestInstallationRemovalsReadsOneRegistrationsRequests(t *testing.T) {
 	t.Parallel()
 	dir, store := newDocumentStore(t, operatorDocument(operatorBinding(701, fixtureRepositoryID)))
@@ -302,10 +282,6 @@ func TestQuarantineDropsThePendingEnvelopeItNames(t *testing.T) {
 
 func TestQuarantineRefusesAStaleBindingBesideAnUnrelatedEnvelope(t *testing.T) {
 	t.Parallel()
-	// The regression this pins: dropping binding 701 would leave a document the
-	// janitor previously rejected in a shape it accepts, because several of its
-	// cross-binding rules are satisfiable by removal. Rather than decide what a
-	// stale binding plus a live exception meant, the pass fails.
 	document := operatorDocument(operatorBinding(701, fixtureRepositoryID))
 	document.Registrations[0].TrustedOwners = append(
 		document.Registrations[0].TrustedOwners,
@@ -344,9 +320,7 @@ func TestUnusableJournalDeniesTheAuthority(t *testing.T) {
 		"withdrawal deleted from the set": `{"version":1,"quarantined":[],"entries":[{"action":"quarantine",` +
 			`"requested_at":"2026-01-02T03:04:05Z","registration_id":501,"installation_id":701,` +
 			`"account_id":101,"reason":"repository_grant_drift","observed_repository_ids":null}]}`,
-		"unknown version": `{"version":2,"quarantined":[],"entries":[]}`,
-		// The quarantine set is the key an operator rotating the audit log could
-		// drop by hand, and absent would read as "nothing was ever withdrawn".
+		"unknown version":        `{"version":2,"quarantined":[],"entries":[]}`,
 		"omitted quarantine set": `{"version":1,"entries":[]}`,
 		"omitted entries":        `{"version":1,"quarantined":[]}`,
 		"quarantine record omits its timestamp": `{"version":1,"quarantined":` +
@@ -388,8 +362,6 @@ func TestUnusableJournalDeniesTheAuthority(t *testing.T) {
 
 	duplicates := map[string]string{
 		"duplicated version": strings.Replace(valid, `"version":1`, `"version":1,"version":1`, 1),
-		// The key-presence check reads last-wins maps, so it would refuse this
-		// as an omitted timestamp if it ran before the duplicate refusal.
 		"later quarantine set omits a timestamp": strings.Replace(valid, `"entries":`,
 			`"quarantined":[{"registration_id":501,"installation_id":701}],"entries":`, 1),
 	}
@@ -447,8 +419,6 @@ func TestRecorderRejectsAnIncompleteRecord(t *testing.T) {
 	}
 }
 
-// newStoreJanitor wires a janitor whose authority and audit both come from the
-// state directory, which is the composition #236 will build in freesided.
 func newStoreJanitor(
 	t *testing.T,
 	ks *publish.Keystore,
@@ -529,10 +499,6 @@ func TestStoreBackedJanitorDeniesAPassWithoutTheRegistrationOwner(t *testing.T) 
 	})))
 	defer srv.Close()
 
-	// The document is well-formed on its own; only the registration's own
-	// credentials reveal that a public App's owner is missing from the trusted
-	// set. That check stays in validateInstallationAuthority, and the pass must
-	// still fail closed there rather than reconciling against a partial owner set.
 	document := operatorDocument(operatorBinding(701, fixtureRepositoryID))
 	document.Registrations[0].TrustedOwners = []publish.TrustedOwnerRecord{{Login: "other-org", ID: 202}}
 	document.Registrations[0].TrustedInstallations = []publish.TrustedInstallationRecord{}
@@ -585,11 +551,6 @@ func TestStoreBackedJanitorFailsThePassWhenTheJournalCannotBeWritten(t *testing.
 	}
 }
 
-// TestQuarantinedInstallationIsDeletedRatherThanRetrustedAfterRestart models the
-// crash between the audit barrier and the destructive request: the withdrawal is
-// already durable, so the installation the operator's file still names comes back
-// as unknown rather than trusted. It is removed, not suspended, which is the
-// residual cost of that crash window.
 func TestQuarantinedInstallationIsDeletedRatherThanRetrustedAfterRestart(t *testing.T) {
 	t.Parallel()
 	ks := publicJanitorKeystore(t)
@@ -640,7 +601,6 @@ const (
 	journalLimit           = 8 << 20
 )
 
-// ascendingRepositoryIDs is a valid observed set of n repository IDs.
 func ascendingRepositoryIDs(n int) []int64 {
 	ids := make([]int64, n)
 	for index := range ids {
@@ -649,10 +609,6 @@ func ascendingRepositoryIDs(n int) []int64 {
 	return ids
 }
 
-// writeNearlyFullJournal writes a valid journal one removal entry short of
-// the cap: installation 701 is quarantined, its quarantine entry is the
-// oldest, and removal entries for installations 100000, 100001, and so on
-// follow, each carrying observed repository IDs. It returns the payload.
 func writeNearlyFullJournal(t *testing.T, dir string, observed []int64) []byte {
 	t.Helper()
 	entry := func(action string, installationID int64) map[string]any {
@@ -670,8 +626,6 @@ func writeNearlyFullJournal(t *testing.T, dir string, observed []int64) []byte {
 		t.Helper()
 		entries := []map[string]any{entry("quarantine", 701)}
 		for index := range removals {
-			// Six digits throughout, so every removal entry encodes to the
-			// same length.
 			entries = append(entries, entry("removal", int64(100_000+index)))
 		}
 		encoded, err := json.MarshalIndent(map[string]any{
@@ -688,12 +642,8 @@ func writeNearlyFullJournal(t *testing.T, dir string, observed []int64) []byte {
 		}
 		return append(encoded, '\n')
 	}
-	// The encoding grows by the same number of bytes per removal, so two small
-	// encodings size the journal instead of re-encoding it on every append.
 	one := len(encode(1))
 	perEntry := len(encode(2)) - one
-	// One entry short of the bound, so the store can still read it and the next
-	// record is what crosses the line.
 	removals := 1 + (journalLimit-1-one)/perEntry
 	payload := encode(removals)
 	if len(payload) != one+(removals-1)*perEntry || len(payload) >= journalLimit ||
@@ -720,18 +670,12 @@ func decodeJournalFile(t *testing.T, path string) journalOnDisk {
 	return journal
 }
 
-// TestRecordRotatesAFullJournal is the regression for #289: a journal that
-// reached its cap used to refuse every later destructive action until an
-// operator trimmed it by hand. Now the oldest audit entries move into one
-// archive file, and the quarantine set stays whole in the live journal.
 func TestRecordRotatesAFullJournal(t *testing.T) {
 	t.Parallel()
 	dir, store := newDocumentStore(t, operatorDocument(operatorBinding(701, fixtureRepositoryID)))
 	writeNearlyFullJournal(t, dir, ascendingRepositoryIDs(1_000))
 	before := readJournal(t, dir)
 
-	// One repository more than each entry already in it, so this record is
-	// what crosses the cap.
 	record := removalRecord(702, publish.InstallationRemovalGrantDrift)
 	record.ObservedRepositoryIDs = ascendingRepositoryIDs(1_001)
 	if err := store.RecordInstallationRemoval(record); err != nil {
@@ -761,8 +705,6 @@ func TestRecordRotatesAFullJournal(t *testing.T) {
 	if archive.Version != 1 {
 		t.Errorf("archive version = %d, want 1", archive.Version)
 	}
-	// Nothing lost and nothing reordered: the archive holds the oldest
-	// entries and the live journal the rest, then the new one.
 	moved := len(archive.Entries)
 	if moved == 0 || moved >= len(before.Entries) {
 		t.Fatalf("archive holds %d of %d entries", moved, len(before.Entries))
@@ -777,8 +719,6 @@ func TestRecordRotatesAFullJournal(t *testing.T) {
 		}
 	}
 
-	// The quarantine entry for 701 was the oldest and moved out; the set
-	// member that withholds it did not.
 	authority, err := reopenAuthorityStore(t, dir).InstallationAuthority(t.Context(), 501)
 	if err != nil {
 		t.Fatalf("installation authority after rotation: %v", err)
@@ -788,19 +728,11 @@ func TestRecordRotatesAFullJournal(t *testing.T) {
 	}
 }
 
-// TestUnfittableRecordIsRefusedBeforeItIsWritten pins the brick a refute-first
-// pass demonstrated. The observed repository set rides the audit entry and is
-// sized by the account being reconciled, which is the untrusted side of this
-// boundary, so a journal could be written past the size it can be read at. That
-// would deny every registration and could not be repaired by the daemon itself.
-// Rotation makes room for any entry that fits on its own, so the refusal is
-// left for one that does not, and it fails before either file is written.
 func TestUnfittableRecordIsRefusedBeforeItIsWritten(t *testing.T) {
 	t.Parallel()
 	dir, store := newDocumentStore(t, operatorDocument(operatorBinding(701, fixtureRepositoryID)))
 	payload := writeNearlyFullJournal(t, dir, ascendingRepositoryIDs(10_000))
 
-	// More than the cap in one entry, which no rotation can make room for.
 	record := removalRecord(702, publish.InstallationRemovalGrantDrift)
 	record.ObservedRepositoryIDs = ascendingRepositoryIDs(600_000)
 	if err := store.RecordInstallationQuarantine(record); err == nil {
@@ -817,18 +749,11 @@ func TestUnfittableRecordIsRefusedBeforeItIsWritten(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, journalArchiveFileName)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the refused record wrote an archive: %v", err)
 	}
-	// The refusal must leave the store usable, not wedged.
 	if _, err := reopenAuthorityStore(t, dir).InstallationAuthority(t.Context(), 501); err != nil {
 		t.Fatalf("the refused record left the journal unreadable: %v", err)
 	}
 }
 
-// TestConcurrentStoresKeepEveryWithdrawal pins the silent loss a refute-first
-// pass demonstrated. The janitor takes its authority and its recorder as two
-// separate parameters, so a composer can build one store per port; with only an
-// in-process mutex per value, two read-modify-writes interleave and the later
-// rename discards the earlier withdrawal, leaving an installation this daemon
-// suspended and deleted trusted again after a restart.
 func TestConcurrentStoresKeepEveryWithdrawal(t *testing.T) {
 	t.Parallel()
 	const perStore = 20

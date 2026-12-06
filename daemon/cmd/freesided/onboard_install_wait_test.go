@@ -19,9 +19,6 @@ const (
 	waitHeldInstallationID = 160625767
 )
 
-// heldSiblingFault is the fault a pass publishes when a sibling
-// installation's mint hold refuses its grant read, wrapped as reconcileApp
-// wraps it.
 func heldSiblingFault(heldUntil time.Time) publish.JanitorRegistrationFault {
 	return publish.JanitorRegistrationFault{
 		RegistrationID: waitRegistrationID,
@@ -31,7 +28,6 @@ func heldSiblingFault(heldUntil time.Time) publish.JanitorRegistrationFault {
 	}
 }
 
-// fakeJanitor stands in for the janitor's Run: it returns nil once canceled.
 func fakeJanitor(t *testing.T) (context.CancelFunc, <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -50,8 +46,6 @@ func TestInstallationWaitFailsAtOnceOnHoldOutlastingIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cancel, done := fakeJanitor(t)
 		start := time.Now()
-		// A hold ending exactly at the deadline already leaves no time to
-		// cover the registration.
 		heldUntil := start.Add(time.Hour)
 		faults := func() []publish.JanitorRegistrationFault {
 			return []publish.JanitorRegistrationFault{heldSiblingFault(heldUntil)}
@@ -85,7 +79,6 @@ func TestInstallationWaitReportsFaultChangesAndNamesTheLastOnTimeout(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		cancel, done := fakeJanitor(t)
 		start := time.Now()
-		// A second before the deadline: the hold leaves the wait possible.
 		held := heldSiblingFault(start.Add(time.Hour - time.Second))
 		listFault := publish.JanitorRegistrationFault{
 			RegistrationID: waitRegistrationID,
@@ -93,7 +86,6 @@ func TestInstallationWaitReportsFaultChangesAndNamesTheLastOnTimeout(t *testing.
 		}
 		other := publish.JanitorRegistrationFault{RegistrationID: 9999, Err: errors.New("other registration")}
 		faults := func() []publish.JanitorRegistrationFault {
-			// Each pass republishes a fresh error with the same text.
 			if time.Since(start) < 20*time.Minute {
 				return []publish.JanitorRegistrationFault{held, other}
 			}

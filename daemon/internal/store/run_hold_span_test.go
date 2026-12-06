@@ -57,9 +57,6 @@ func assertSpans(t *testing.T, what string, got, want []domain.RunHoldSpan) {
 	}
 }
 
-// TestRunHoldSpanLifecycle walks one run through every way a hold continues
-// or ends and checks the history after each step: a span closes only when
-// its cause ends, at the instant the issue contract names for each path.
 func TestRunHoldSpanLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -68,31 +65,26 @@ func TestRunHoldSpanLifecycle(t *testing.T) {
 	inv1, inv2 := domain.InvocationID("inv-1"), domain.InvocationID("inv-2")
 	at := func(minutes int) time.Time { return admissionEpoch.Add(time.Duration(minutes) * time.Minute) }
 
-	// Recording a hold opens one span.
 	recordSpanTestHold(t, s, run, &inv1, domain.HoldOperationStopped, at(0))
 	assertSpans(t, "record", listRunHoldSpans(t, s, run), []domain.RunHoldSpan{
 		holdSpan(run, &inv1, domain.HoldOperationStopped, at(0), at(0), nil),
 	})
 
-	// Re-observing the same cause extends the open span.
 	recordSpanTestHold(t, s, run, &inv1, domain.HoldOperationStopped, at(1))
 	stopped := holdSpan(run, &inv1, domain.HoldOperationStopped, at(0), at(1), nil)
 	assertSpans(t, "same cause", listRunHoldSpans(t, s, run), []domain.RunHoldSpan{stopped})
 
-	// A new reason closes the span at the new hold's first instant.
 	recordSpanTestHold(t, s, run, &inv1, domain.HoldBlockingSystemHealth, at(2))
 	stopped.ClearedAt = ptrTime(at(2))
 	health1 := holdSpan(run, &inv1, domain.HoldBlockingSystemHealth, at(2), at(2), nil)
 	assertSpans(t, "new reason", listRunHoldSpans(t, s, run), []domain.RunHoldSpan{stopped, health1})
 
-	// A new invocation alone is a new cause too.
 	recordSpanTestHold(t, s, run, &inv2, domain.HoldBlockingSystemHealth, at(3))
 	health1.ClearedAt = ptrTime(at(3))
 	health2 := holdSpan(run, &inv2, domain.HoldBlockingSystemHealth, at(3), at(3), nil)
 	assertSpans(t, "new invocation", listRunHoldSpans(t, s, run),
 		[]domain.RunHoldSpan{stopped, health1, health2})
 
-	// A milestone that inserts closes the span at its recorded instant.
 	started := domain.RunMilestone{
 		RunID: run, Kind: domain.MilestoneInvocationStarted,
 		InvocationID: &inv2, RecordedAt: at(4),
@@ -102,15 +94,12 @@ func TestRunHoldSpanLifecycle(t *testing.T) {
 	closed := []domain.RunHoldSpan{stopped, health1, health2}
 	assertSpans(t, "milestone", listRunHoldSpans(t, s, run), closed)
 
-	// A replayed milestone clears nothing, so nothing closes.
 	recordSpanTestHold(t, s, run, nil, domain.HoldOperationStopped, at(5))
 	started.RecordedAt = at(6)
 	appendMilestone(t, s, started)
 	open := holdSpan(run, nil, domain.HoldOperationStopped, at(5), at(5), nil)
 	assertSpans(t, "replayed milestone", listRunHoldSpans(t, s, run), append(closed, open))
 
-	// A clock stepped back restarts the same cause: only its start moves,
-	// and no span is written.
 	recordSpanTestHold(t, s, run, nil, domain.HoldOperationStopped, at(4))
 	open = holdSpan(run, nil, domain.HoldOperationStopped, at(4), at(4), nil)
 	assertSpans(t, "stepped-back clock", listRunHoldSpans(t, s, run), append(closed, open))
@@ -123,11 +112,9 @@ func TestRunHoldSpanLifecycle(t *testing.T) {
 			t.Fatalf("clear cause %s: %v", reason, err)
 		}
 	}
-	// Clearing another cause leaves the hold and the history alone.
 	clearCause(domain.HoldAttendedModeActive)
 	assertSpans(t, "clear other cause", listRunHoldSpans(t, s, run), append(closed, open))
 
-	// The two clears without an instant close the span on the store's clock.
 	assertWallClockClear := func(what string, clear func()) {
 		t.Helper()
 		before := time.Now().UTC()
@@ -154,7 +141,6 @@ func TestRunHoldSpanLifecycle(t *testing.T) {
 		}
 	})
 
-	// Ending no hold writes nothing.
 	clearCause(domain.HoldTrustBlocked)
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.ClearRunHold(ctx, run) }); err != nil {
 		t.Fatalf("clear absent hold: %v", err)
@@ -162,9 +148,6 @@ func TestRunHoldSpanLifecycle(t *testing.T) {
 	assertSpans(t, "clear with no hold", listRunHoldSpans(t, s, run), closed)
 }
 
-// TestRunHoldSpanClearTimeNotBeforeLastObservation: an ending clear time
-// earlier than the hold's last observation, from a milestone or from a new
-// cause whose clock reads earlier, is stored as the last observation.
 func TestRunHoldSpanClearTimeNotBeforeLastObservation(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, store.Options{})
@@ -183,9 +166,6 @@ func TestRunHoldSpanClearTimeNotBeforeLastObservation(t *testing.T) {
 	})
 }
 
-// TestRunHoldSpanSurvivesRestart: a hold open when the store closes is
-// still one hold when it is re-observed after the store reopens, and it is
-// written once when it ends.
 func TestRunHoldSpanSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "store.db")
@@ -210,17 +190,12 @@ func TestRunHoldSpanSurvivesRestart(t *testing.T) {
 	assertSpans(t, "ended after restart", listRunHoldSpans(t, s, run), []domain.RunHoldSpan{span})
 }
 
-// TestListRunHoldSpansBetween: the range read returns every run's spans that
-// overlap [from, to), including one that crosses each end and holds still
-// open, ordered by first observation, then run.
 func TestListRunHoldSpansBetween(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openStore(t, store.Options{})
 	at := func(minutes int) time.Time { return admissionEpoch.Add(time.Duration(minutes) * time.Minute) }
 	inv := domain.InvocationID("inv-1")
-	// heldBetween records a hold of run from first to last and ends it at
-	// cleared with a milestone, so every instant is fixed.
 	heldBetween := func(run domain.RunID, first, cleared time.Time) domain.RunHoldSpan {
 		t.Helper()
 		recordSpanTestHold(t, s, run, &inv, domain.HoldOperationStopped, first)
@@ -239,11 +214,9 @@ func TestListRunHoldSpansBetween(t *testing.T) {
 	openA := heldSince("run-a", at(5))
 	inside := heldBetween("run-b", at(3), at(4))
 	crossesEnd := heldBetween("run-c", at(10), at(12))
-	heldBetween("run-d", at(-2), at(1)) // Cleared at from: no overlap.
-	heldSince("run-e", at(11))          // Starts at to: no overlap.
+	heldBetween("run-d", at(-2), at(1))
+	heldSince("run-e", at(11))
 	sameStart := heldSince("run-f", at(3))
-	// Stored as text, 03:07:05.5Z sorts before 03:07:05Z; the read orders
-	// by instant.
 	subSecond := heldSince("run-0", at(3).Add(500*time.Millisecond))
 
 	var got []domain.RunHoldSpan
@@ -270,9 +243,6 @@ func TestListRunHoldSpansBetween(t *testing.T) {
 	}
 }
 
-// TestRunHoldSpanUpdateDrainLift: lifting a drain ends every run's
-// update_drain hold at once, so each gets a span on the store's clock, and a
-// hold of another cause stays open.
 func TestRunHoldSpanUpdateDrainLift(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

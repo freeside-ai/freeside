@@ -45,8 +45,6 @@ func TestEncryptedCheckpointRoundTripAndPlaintextProbe(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed credential verifier: %v", err)
 	}
-	// A janitor mint hold must survive restore, or a restored daemon could
-	// mint while an earlier token may still be live (#2004).
 	mintHold := installationMintHoldFixture()
 	if err := recordMintHold(t, s, mintHold); err != nil {
 		t.Fatalf("seed mint hold: %v", err)
@@ -138,17 +136,12 @@ func TestEncryptedCheckpointRoundTripAndPlaintextProbe(t *testing.T) {
 	}
 }
 
-// Restore proves every attachment blob before it overwrites a store, from both
-// places an attachment is named: the task that carried it and the stage-input
-// snapshot an admission records.
 func TestRestoreChecksEveryAttachmentBlob(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	f, stageInputDigests := stageInputAdmissionFixture(t)
 	snapshotAttachments := f.admission.StageInputs.Attachments
-	// Distinct from every stage-input digest, so a missing task attachment
-	// is not also a missing snapshot role.
 	taskAttachments := sampleTaskAttachments()
 	taskAttachments[0].Digest = domain.Digest("sha256:" + strings.Repeat("a", 64))
 	taskAttachments[1].Digest = domain.Digest("sha256:" + strings.Repeat("b", 64))
@@ -184,8 +177,6 @@ func TestRestoreChecksEveryAttachmentBlob(t *testing.T) {
 	if err := producer.Maintain(ctx); err != nil {
 		t.Fatalf("Maintain: %v", err)
 	}
-	// A row written after the checkpoint shows whether a restore replaced
-	// the live store.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutAttentionItem(ctx, newItem(t, "post-checkpoint-row", nil, 1))
 	}); err != nil {
@@ -244,10 +235,6 @@ func TestRestoreChecksEveryAttachmentBlob(t *testing.T) {
 	}
 }
 
-// The producer seals what the closure scan reads, so a task attachment row
-// that fails validation stops the pass with a hard error, not a closure gap:
-// Run keeps going past a gap, but this row is state the store owns, not a
-// payload another binary wrote, and no checkpoint may be sealed over it.
 func TestProducerFailsLoudlyOnAnInvalidTaskAttachment(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -295,10 +282,6 @@ func TestProducerFailsLoudlyOnAnInvalidTaskAttachment(t *testing.T) {
 	}
 }
 
-// Restore is the one caller that must not tolerate a durable row it cannot
-// read: the daemon keeps running on an incomplete closure (#430), but an older
-// binary restoring a newer daemon's checkpoint would admit rows whose blobs it
-// never proved present.
 func TestRestoreFailsClosedOnACheckpointThisBinaryCannotScan(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -333,7 +316,6 @@ func TestRestoreFailsClosedOnACheckpointThisBinaryCannotScan(t *testing.T) {
 		t.Fatalf("Maintain: %v", err)
 	}
 
-	// The same checkpoint read by a binary that does not know the kind.
 	downgraded, err := store.NewDefaultLocalBackupFiles(dbPath)
 	if err != nil {
 		t.Fatalf("NewDefaultLocalBackupFiles for the downgrade: %v", err)

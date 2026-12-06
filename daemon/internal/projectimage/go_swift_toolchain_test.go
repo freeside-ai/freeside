@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// writeGoSwiftFixture writes a Go module at moduleDir and a Swift package at
-// packageDir under directory.
 func writeGoSwiftFixture(directory, moduleDir, packageDir string) error {
 	if err := writeGoFixture(directory, moduleDir); err != nil {
 		return err
@@ -29,8 +27,6 @@ func goSwiftRequest(moduleDir, packageDir string) Request {
 	return request
 }
 
-// goSwiftProbes answers both of a Go and Swift layout's probes with an
-// offline refusal, or with success for the caches named in reachable.
 func goSwiftProbes(moduleDir, packageDir string, reachable ...string) map[string]fakeProbe {
 	probes := map[string]fakeProbe{
 		GoModuleCachePath: {
@@ -55,9 +51,6 @@ func goSwiftProbes(moduleDir, packageDir string, reachable ...string) map[string
 
 func TestBuildContextPreparationBindsGoSwiftInputs(t *testing.T) {
 	t.Parallel()
-	// The image adds the Go path's labels and pinned arguments to the Swift
-	// path's, so each single-toolchain Containerfile names what this one
-	// must carry.
 	labelKey := regexp.MustCompile(`ai\.freeside\.[a-z0-9.-]+=`)
 	pinnedArg := regexp.MustCompile(`(?m)^ARG PROJECT_[A-Z0-9_]+=.*$`)
 	var required []string
@@ -140,13 +133,10 @@ func TestBuildContextPreparationBindsGoSwiftInputs(t *testing.T) {
 					t.Errorf("Go and Swift Containerfile lacks %q", binding)
 				}
 			}
-			// The Go launcher never stands in for swift, nor the Swift one for go.
 			if strings.Contains(containerfile, "COPY toolchain-launcher "+swiftLauncherPath+"\n") ||
 				strings.Contains(containerfile, "COPY "+swiftLauncherContextFile+" "+goLauncherPath+"\n") {
 				t.Error("a launcher is installed under the other toolchain's name")
 			}
-			// The shipped stage holds both toolchains on the Swift runtime and
-			// takes only the URL list from the stage that ran manifest code.
 			_, shipped, ok := strings.Cut(containerfile, "\nFROM project-swift-runtime\n")
 			if !ok {
 				t.Fatal("Go and Swift Containerfile has no shipped stage built on the Swift runtime")
@@ -182,7 +172,6 @@ func TestGoSwiftPrepareScriptRunsTheGoHalfThenTheSwiftHalf(t *testing.T) {
 	if script != "#!/usr/bin/busybox sh\nset -eu\n"+goHalf+swiftHalf {
 		t.Fatalf("script = %q, want the Go checks and download, then the Swift body", script)
 	}
-	// The Go download must not replace the shell, or the Swift half never runs.
 	if strings.Contains(script, "exec ") {
 		t.Fatal("the Go and Swift helper execs before its Swift half")
 	}
@@ -197,8 +186,6 @@ func TestGoSwiftPrepareScriptRunsTheGoHalfThenTheSwiftHalf(t *testing.T) {
 	}
 }
 
-// A Go and Swift layout is chosen only when both directories are declared;
-// without declarations, detection still picks one toolchain.
 func TestSelectInputLayoutChoosesGoSwiftOnlyWhenBothAreDeclared(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -245,8 +232,6 @@ func TestSelectInputLayoutChoosesGoSwiftOnlyWhenBothAreDeclared(t *testing.T) {
 			}
 		})
 	}
-	// Undeclared, a root go.mod beside a root Package.swift selects Go, as it
-	// did before a mixed image existed.
 	source := t.TempDir()
 	if err := writeGoSwiftFixture(source, "", ""); err != nil {
 		t.Fatal(err)
@@ -272,7 +257,6 @@ func TestSplitGoSwiftInputsAssignsEachNameToItsToolchain(t *testing.T) {
 			swiftJoin("Package.resolved") + " with an unsupported pin",
 			swiftJoin("Package@swift-6.swift"),
 		}, swiftUnsupportedEntries(layout.SwiftPackageDir)...)
-		// Interleave the two so the split must preserve each side's order.
 		var names []string
 		for index := range max(len(goNames), len(swiftNames)) {
 			if index < len(goNames) {
@@ -332,7 +316,6 @@ func TestBuildProvesAGoSwiftLayoutInEveryFreshWorkspace(t *testing.T) {
 			t.Errorf("preparation %d = %+v, want the unmasked helper", index, preparation)
 		}
 	}
-	// Each probe masks only its own toolchain's cache, Go first.
 	for index, want := range []struct {
 		cache string
 		argv  []string
@@ -347,8 +330,6 @@ func TestBuildProvesAGoSwiftLayoutInEveryFreshWorkspace(t *testing.T) {
 	}
 }
 
-// Each toolchain's offline refusal is checked against its own pattern: a
-// refusal that would satisfy the other toolchain fails the proof.
 func TestBuildAcceptsEachToolchainsOwnOfflineRefusal(t *testing.T) {
 	t.Parallel()
 	for cache, foreign := range map[string]string{
@@ -370,30 +351,26 @@ func TestBuildAcceptsEachToolchainsOwnOfflineRefusal(t *testing.T) {
 	}
 }
 
-// A probe that hydrates without its cache proves the recipe with that cache
-// masked, and only that one; the other toolchain's probe still runs.
 func TestBuildProvesEachCacheIndependentToolchainWithItsOwnCacheMasked(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		reachable []string
-		// masked lists the cache masked in each run after the preflight and
-		// positive pass, in order.
-		masked []string
+		masked    []string
 	}{
 		{
 			reachable: []string{GoModuleCachePath},
 			masked: []string{
-				GoModuleCachePath, // probe
+				GoModuleCachePath,
 				GoModuleCachePath, GoModuleCachePath, GoModuleCachePath,
 				GoModuleCachePath, GoModuleCachePath, GoModuleCachePath,
-				SwiftMirrorsPath, // probe
+				SwiftMirrorsPath,
 			},
 		},
 		{
 			reachable: []string{SwiftMirrorsPath},
 			masked: []string{
-				GoModuleCachePath, // probe
-				SwiftMirrorsPath,  // probe
+				GoModuleCachePath,
+				SwiftMirrorsPath,
 				SwiftMirrorsPath, SwiftMirrorsPath, SwiftMirrorsPath,
 				SwiftMirrorsPath, SwiftMirrorsPath, SwiftMirrorsPath,
 			},
@@ -430,8 +407,6 @@ func goSwiftTestEnvironment() *domain.ProjectImageEnvironment {
 	}
 }
 
-// goSwiftBaseTree is a commit holding the module at daemon and the package
-// at app.
 func goSwiftBaseTree() map[string]string {
 	return map[string]string{
 		"daemon/go.mod": testGoMod, "daemon/go.sum": testGoSum, "daemon/main.go": "package main\n",
@@ -478,8 +453,6 @@ func TestObserveGoSwiftBaseInputsAtBothDirectories(t *testing.T) {
 		t.Fatalf("source-only commit refused: %v", err)
 	}
 
-	// Each toolchain's unsupported entries are observed at its own
-	// directory, the module's before the package's.
 	both := repo.commit(map[string]string{
 		"app/.swiftpm/config": "{}", "daemon/vendor/modules.txt": "x\n", "go.work": "go 1.26\n",
 	})
@@ -493,8 +466,6 @@ func TestObserveGoSwiftBaseInputsAtBothDirectories(t *testing.T) {
 		}
 	}
 
-	// The other toolchain's entries at a directory are not this one's: a
-	// vendor directory beside the package is no Go input.
 	repo.git("rm", "-q", "-r", "app/.swiftpm", "daemon/vendor", "go.work")
 	elsewhere := repo.commit(map[string]string{"app/vendor/modules.txt": "x\n"})
 	if inputs = observe(t, elsewhere); len(inputs.UnsupportedInputs) != 0 {
@@ -528,10 +499,9 @@ func TestEvaluateRebuildAppliesEachToolchainsClausesToItsOwnInputs(t *testing.T)
 		needed  bool
 		want    []RebuildRefusal
 		detail  []string
-		// absent lists what the first refusal must not name.
-		absent []string
-		delta  LockfileDelta
-		class  domain.ImageUpkeepRefusalClass
+		absent  []string
+		delta   LockfileDelta
+		class   domain.ImageUpkeepRefusalClass
 	}{
 		{
 			name: "source-only head", policy: proxy,
@@ -559,8 +529,6 @@ func TestEvaluateRebuildAppliesEachToolchainsClausesToItsOwnInputs(t *testing.T)
 			class: domain.ImageUpkeepRefusalGoModuleDelta,
 		},
 		{
-			// The Swift package unchanged, a Go change within policy holds
-			// with the module's delta.
 			name: "pinned module from the declared proxy", changes: withUUID, policy: proxy, needed: true,
 			delta: LockfileDelta{Changed: 1, Hosts: []string{"proxy.golang.org"}},
 		},
@@ -574,8 +542,6 @@ func TestEvaluateRebuildAppliesEachToolchainsClausesToItsOwnInputs(t *testing.T)
 				"app/Package.resolved": changedResolved, "daemon/go.mod": testGoMod + uuid,
 				"daemon/go.sum": testGoSum + uuidSum,
 			},
-			// The Go change is within policy, so the Swift change alone
-			// refuses, and a refused decision carries no delta.
 			want:   []RebuildRefusal{RebuildRefusalSwiftDependencyChanged},
 			detail: []string{"app/Package.resolved"}, absent: []string{"daemon/"},
 			class: domain.ImageUpkeepRefusalSwiftPackageDelta,
@@ -590,8 +556,6 @@ func TestEvaluateRebuildAppliesEachToolchainsClausesToItsOwnInputs(t *testing.T)
 				RebuildRefusalSwiftDependencyChanged, RebuildRefusalGoDependencyChanged,
 				RebuildRefusalRecipeChanged, RebuildRefusalNoRegistrySet, RebuildRefusalUnpinnedSource,
 			},
-			// Upkeep's class precedence ranks the Go class first; both hand
-			// the image to a person.
 			class: domain.ImageUpkeepRefusalGoModuleDelta,
 		},
 	} {
@@ -643,7 +607,6 @@ func TestEvaluateRebuildAppliesEachToolchainsClausesToItsOwnInputs(t *testing.T)
 			}
 		})
 	}
-	// An unreadable manifest of either toolchain hands the image to a person.
 	for _, name := range []string{"daemon/go.mod", "app/Package.resolved"} {
 		t.Run("unreadable "+name, func(t *testing.T) {
 			t.Parallel()
@@ -673,12 +636,6 @@ func TestRebuildRequestKeepsBothDeclaredDirectories(t *testing.T) {
 	}
 }
 
-// TestEveryContainerfileFitsTheBuildLimit renders each toolchain's
-// Containerfile for the longest repository name GitHub allows, since only
-// the header's repository and commit vary in size, and requires it to fit
-// Apple container's limit, which a real Go and Swift build first exceeded.
-// The Go and Swift render drops the composed stages' comments, which is
-// sound only while no render carries a heredoc or a parser directive.
 func TestEveryContainerfileFitsTheBuildLimit(t *testing.T) {
 	t.Parallel()
 	request := Request{

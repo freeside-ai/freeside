@@ -18,17 +18,14 @@ func TestParseGoSumAdmitsOnlyLinesOfGosOwnShape(t *testing.T) {
 	for _, test := range []struct {
 		name  string
 		goSum string
-		// pins is the number of keys read; -1 means refused.
-		pins int
+		pins  int
 	}{
 		{name: "empty", goSum: "", pins: 0},
 		{name: "go's own output", goSum: uuidSum, pins: 2},
 		{name: "blank lines", goSum: "\n" + zip + "\n\n" + goMod + "\n", pins: 2},
-		// Go splits each line into fields, so these read as Go reads them.
 		{name: "trailing spaces", goSum: zip + "  \n" + goMod + "\t\n", pins: 2},
 		{name: "CRLF line ends", goSum: zip + "\r\n" + goMod + "\r\n", pins: 2},
 		{name: "repeated line", goSum: zip + "\n" + zip + "\n", pins: 1},
-		// Go drops a line holding an empty go.mod's hash, an old bug's output.
 		{name: "empty go.mod hash", goSum: zip + "\ngithub.com/google/uuid v1.6.0/go.mod " + goEmptyGoModHash, pins: 1},
 		{name: "prerelease", goSum: "github.com/google/uuid v1.6.0-rc.1" + hash, pins: 1},
 		{name: "pseudo-version", goSum: "gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405" + hash, pins: 1},
@@ -66,10 +63,9 @@ func TestGoModuleRequirementsResolveReplacesAsGoDoes(t *testing.T) {
 	t.Parallel()
 	const module = "module example.test/m\n\ngo 1.26\n\n"
 	for _, test := range []struct {
-		name  string
-		goMod string
-		want  []string
-		// refusal is a fragment of the error; empty means admitted.
+		name    string
+		goMod   string
+		want    []string
 		refusal string
 	}{
 		{name: "no requirements", goMod: module},
@@ -130,7 +126,6 @@ func TestGoModuleRequirementsResolveReplacesAsGoDoes(t *testing.T) {
 			name: "exclude of a non-canonical version", goMod: module + "exclude example.test/a v1.0\n",
 			refusal: "exclude is not",
 		},
-		// Go would ask the proxy to resolve these as queries.
 		{name: "retract of a query", goMod: module + "retract latest\n", refusal: "retract is not"},
 		{name: "retract of an open interval", goMod: module + "retract [v0.1.0, latest]\n", refusal: "retract is not"},
 		{
@@ -177,8 +172,6 @@ func TestGoModuleRequirementsResolveReplacesAsGoDoes(t *testing.T) {
 
 func TestEvaluateGoModuleDeltaCountsAVersionGoModAloneChooses(t *testing.T) {
 	t.Parallel()
-	// A tidy go.sum holds the go.mod hash of versions the build never
-	// fetched, so go.mod alone can switch to one and go.sum stays the same.
 	const goSum = "example.test/dep v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n" +
 		"example.test/dep v1.0.0/go.mod h1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\n" +
 		"example.test/dep v0.9.0/go.mod h1:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=\n"
@@ -204,9 +197,6 @@ func TestEvaluateGoModuleDeltaCountsAVersionGoModAloneChooses(t *testing.T) {
 
 func TestReadGoModuleChangeRefusesABaseTheGateCannotRead(t *testing.T) {
 	t.Parallel()
-	// A base built under an older pinned Go may name its toolchain, which
-	// the reader refuses once the pin moves; the change then can't be
-	// bounded against it.
 	files := map[string]string{
 		"base/go.mod": "module example.test/m\n\ngo 1.26\n\ntoolchain go1.26.0\n",
 		"base/go.sum": "",

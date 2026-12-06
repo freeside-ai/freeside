@@ -14,24 +14,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// The token fixtures are structurally valid, non-live credentials: the
-// rules key on structure (internal/credentialpattern).
 var liveTestToken = "sk-ant-oat01-" + strings.Repeat("Q", 40)
 
 const liveTestInvocation = domain.InvocationID("inv-live")
 
-// liveHarness drives one tailer through a scripted gate and a clock the
-// test advances, so the pull rate is deterministic.
 type liveHarness struct {
-	d     *Driver
-	close func()
-	mu    sync.Mutex
-	// file is the transcript as the writer has written it so far; each pull
-	// returns up to its cap from the requested offset.
-	file  []byte
-	pulls int
-	now   time.Time
-	// pullErr, when set, fails the next pull.
+	d       *Driver
+	close   func()
+	mu      sync.Mutex
+	file    []byte
+	pulls   int
+	now     time.Time
 	pullErr error
 }
 
@@ -68,8 +61,6 @@ func newLiveHarness(t *testing.T) *liveHarness {
 	return h
 }
 
-// write appends to the writer's transcript and moves the clock past the
-// pull interval, so the next read pulls.
 func (h *liveHarness) write(s string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -86,7 +77,6 @@ func (h *liveHarness) read(t *testing.T, after int64) LiveTranscript {
 	return out
 }
 
-// caughtUp says the tailer has pulled everything written so far.
 func (h *liveHarness) caughtUp() bool {
 	tailer := h.d.live[liveTestInvocation]
 	tailer.mu.Lock()
@@ -97,8 +87,6 @@ func (h *liveHarness) caughtUp() bool {
 	return offset == int64(len(h.file))
 }
 
-// follow reads as a client does, from the last End, until the tailer has
-// pulled everything written, and returns everything served.
 func (h *liveHarness) follow(t *testing.T) (string, LiveTranscript) {
 	t.Helper()
 	var served strings.Builder
@@ -137,9 +125,6 @@ func TestLiveTranscriptServesCompleteRecordsAndHoldsAPartialLine(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptMatchesATokenSplitAcrossPulls: a token whose halves
-// arrive in two pulls ends the view, and the first half's record is never
-// served.
 func TestLiveTranscriptMatchesATokenSplitAcrossPulls(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -153,10 +138,6 @@ func TestLiveTranscriptMatchesATokenSplitAcrossPulls(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptMatchesATokenAcrossARecordBoundary: the scan runs over
-// the stream, not record by record, so a rule that matches across a newline
-// (the GCP key id allows whitespace) still matches, as the export scan's
-// whole-file scan would.
 func TestLiveTranscriptMatchesATokenAcrossARecordBoundary(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -170,9 +151,6 @@ func TestLiveTranscriptMatchesATokenAcrossARecordBoundary(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptWithholdsAnOversizeRecordAndScansIt: a record past the
-// bound is never shown, its tail is still scanned, and a token in it ends
-// the view.
 func TestLiveTranscriptWithholdsAnOversizeRecordAndScansIt(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -191,8 +169,6 @@ func TestLiveTranscriptWithholdsAnOversizeRecordAndScansIt(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptWithholdsInvalidUTF8: a record that isn't valid UTF-8 is
-// withheld whole and counted; with a token beside it, the view ends.
 func TestLiveTranscriptWithholdsInvalidUTF8(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -209,8 +185,6 @@ func TestLiveTranscriptWithholdsInvalidUTF8(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptStaysWithheldAfterAMatch: clean records after a match
-// are never served, no pull runs again, and the tailer holds nothing.
 func TestLiveTranscriptStaysWithheldAfterAMatch(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -236,8 +210,6 @@ func TestLiveTranscriptStaysWithheldAfterAMatch(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptWithholdsGoogleTokens: the live view applies the
-// shared rules, so a Google OAuth token withholds the transcript too.
 func TestLiveTranscriptWithholdsGoogleTokens(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -258,9 +230,6 @@ func TestLiveTranscriptWithholdsGoogleTokens(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptWindowTrimsItsFront: past the window's bound whole
-// records leave from the front, and a client behind the window is told
-// earlier records were left out.
 func TestLiveTranscriptWindowTrimsItsFront(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -282,8 +251,6 @@ func TestLiveTranscriptWindowTrimsItsFront(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptPullsAtMostEveryInterval: reads inside the interval
-// answer from what is held and don't pull.
 func TestLiveTranscriptPullsAtMostEveryInterval(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -309,9 +276,6 @@ func TestLiveTranscriptPullsAtMostEveryInterval(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptCatchesUpInOneRead: a view opened late on a long
-// transcript pulls again while each pull fills its cap, so one read
-// reaches the writer's present, and stops at the first short pull.
 func TestLiveTranscriptCatchesUpInOneRead(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -326,8 +290,6 @@ func TestLiveTranscriptCatchesUpInOneRead(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptRefusesAnOffsetOffTheRecords: an offset past what was
-// scanned, or inside a record, is refused rather than served from a guess.
 func TestLiveTranscriptRefusesAnOffsetOffTheRecords(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -340,8 +302,6 @@ func TestLiveTranscriptRefusesAnOffsetOffTheRecords(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptFailedPullServesWhatIsHeld: a failed pull or a writer
-// that isn't running yet still answers live from the window.
 func TestLiveTranscriptFailedPullServesWhatIsHeld(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -362,8 +322,6 @@ func TestLiveTranscriptFailedPullServesWhatIsHeld(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptClosesWithTheHandoff: removal drops the tailer, later
-// reads find no handoff, and a new handoff starts again from offset 0.
 func TestLiveTranscriptClosesWithTheHandoff(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -393,8 +351,6 @@ func TestLiveTranscriptStatesAreValid(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptPullsOneAtATime: a read that arrives while a pull is in
-// flight answers from what is held instead of starting a second pull.
 func TestLiveTranscriptPullsOneAtATime(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
@@ -422,8 +378,6 @@ func TestLiveTranscriptPullsOneAtATime(t *testing.T) {
 	}
 }
 
-// TestLiveTranscriptLastsOnlyAsLongAsTheHandoff: the pipeline opens the
-// tailer before the ward handoff and drops it when the handoff returns.
 func TestLiveTranscriptLastsOnlyAsLongAsTheHandoff(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

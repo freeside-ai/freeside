@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestRunUnderTheRetiredCheckStillObserves: a run held under the check plan
-// revision 97 removed still observes, so the run listings that read every
-// run's hold keep reading.
 func TestRunUnderTheRetiredCheckStillObserves(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -62,9 +62,6 @@ func TestJudgmentFlagsRefuseTheRemovedAuthSnapshotAndModelFlags(t *testing.T) {
 	}
 }
 
-// Preflight binds the judgment configuration and refuses one whose CLI pin
-// does not hold. It reads no host token file and names no model: the removed
-// flags are unknown to it too.
 func TestJudgmentPreflightBindsAndRejectsConfiguration(t *testing.T) {
 	t.Parallel()
 	base, environment := preflightFixture(t)

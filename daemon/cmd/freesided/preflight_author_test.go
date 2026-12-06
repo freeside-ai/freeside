@@ -41,9 +41,6 @@ func authorPreflightGit(t *testing.T, root string, args ...string) string {
 	return authorPreflightGitInput(t, root, nil, args...)
 }
 
-// authorPreflightGitInput runs a fixture Git command with stdin, which may be
-// nil. Every fixture Git command in this file goes through it, so one scrub
-// keeps them all on the repository under root.
 func authorPreflightGitInput(t *testing.T, root string, stdin io.Reader, args ...string) string {
 	t.Helper()
 	command := osexec.Command("git", append([]string{"-C", root}, args...)...) //nolint:gosec // Test-owned fixture directory and fixed Git arguments.
@@ -74,11 +71,7 @@ func TestFixtureGitIgnoresAmbientGitDir(t *testing.T) {
 			authorPreflightGitInput(t, root, strings.NewReader(""), args...)
 		}},
 	} {
-		// Serial: t.Setenv panics in a parallel test.
 		t.Run(tc.name, func(t *testing.T) {
-			// GIT_DIR names the decoy before the first command runs, so a
-			// helper that loses its scrub writes there and never to a
-			// repository the caller's own environment names.
 			decoy := t.TempDir()
 			t.Setenv("GIT_DIR", filepath.Join(decoy, ".git"))
 			tc.git(t, decoy, "init", "-q")
@@ -157,8 +150,6 @@ func TestPreflightAuthorInputsAcceptLargeSupportedTree(t *testing.T) {
 	blob := authorPreflightGit(t, root, "rev-parse", base+":AGENTS.md")
 	var entries strings.Builder
 	fmt.Fprintf(&entries, "100644 blob %s\tAGENTS.md\n", blob)
-	// Git plumbing keeps this large-repository fixture small on disk. These
-	// regular files remain well below publication's 100,000-entry limit.
 	for i := range 20_000 {
 		fmt.Fprintf(&entries, "100644 blob %s\tfile-%05d-%s.txt\n", blob, i, strings.Repeat("x", 200))
 	}

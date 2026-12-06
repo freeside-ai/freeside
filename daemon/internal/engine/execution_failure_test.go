@@ -98,8 +98,6 @@ func TestExecutionFailureFactsReuseDriverOutcome(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reuse driver outcome: %v", err)
 	}
-	// The card names what ran the failed invocation, read from its
-	// admission (#979).
 	admitted := domain.AdmittedFactsOfExecution(admission, domain.RoleImplementer)
 	want := &domain.ExecutionFailureFacts{
 		Outcome: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseUnknown,
@@ -153,9 +151,6 @@ func TestExecutionFailureFactsLeaveCompletedExportUnclassified(t *testing.T) {
 	}
 }
 
-// TestInterpretationFailureFactsRequireExport pins that the engine mints an
-// interpretation fact only beside the invocation's export: without one, the
-// failure keeps the fact-less card it raised before.
 func TestInterpretationFailureFactsRequireExport(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -217,7 +212,6 @@ func TestSpecificationFailureCauseMapping(t *testing.T) {
 			"refused URL", researchFailureCause(fmt.Errorf("%w: off allowlist", specify.ErrResearchURLRefused)),
 			domain.InterpretationFailureResearchURLRefused,
 		},
-		// The fetcher wraps an oversized body inside a fetch failure.
 		{
 			"oversized body", researchFailureCause(fmt.Errorf("%w: fetch: %w", specify.ErrResearchFetchFailed, specify.ErrResearchTooLarge)),
 			domain.InterpretationFailureResearchTooLarge,
@@ -241,9 +235,6 @@ func TestSpecificationFailureCauseMapping(t *testing.T) {
 	}
 }
 
-// TestProductionFailureRecordsTerminalCause pins that the cause a failed
-// terminal carries reaches the outcome the engine records, and that a
-// terminal without one records unknown.
 func TestProductionFailureRecordsTerminalCause(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -279,9 +270,6 @@ func TestProductionFailureRecordsTerminalCause(t *testing.T) {
 	}
 }
 
-// TestSameProductionTerminalComparesCanonicalCause covers a failed terminal
-// stored before causes existed: the driver restores the same failure with
-// cause unknown, and the two must still authenticate.
 func TestSameProductionTerminalComparesCanonicalCause(t *testing.T) {
 	t.Parallel()
 	terminal := func(status exec.Status, cause domain.FailureCause) productionTerminalRecord {

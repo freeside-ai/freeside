@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// inputFilesFixture is an agent-admission fixture with the task the store
-// bound its run to.
 type inputFilesFixture struct {
 	*agentAdmissionFixture
 	taskID domain.TaskID
@@ -46,8 +44,6 @@ func (f inputFilesFixture) putBlob(t *testing.T, body []byte) domain.Digest {
 	return digest
 }
 
-// bindConversation binds the fixture's invocations to a conversation holding
-// messages, read through the first through of them.
 func (f *inputFilesFixture) bindConversation(t *testing.T, through int, messages ...domain.Message) {
 	t.Helper()
 	conversation := domain.Conversation{ID: "conversation-1", Status: domain.ConversationIdle}
@@ -83,8 +79,6 @@ func taskAttachment(name string, media domain.TaskAttachmentMediaType, body []by
 	}
 }
 
-// admitAs admits the fixture's binding as a writer stage of the given role,
-// with the invocation and stage IDs that role's workflow uses.
 func (f inputFilesFixture) admitAs(t *testing.T, role domain.RoleName) (domain.ExecutionAdmission, bool, error) {
 	t.Helper()
 	binding := f.binding
@@ -93,7 +87,6 @@ func (f inputFilesFixture) admitAs(t *testing.T, role domain.RoleName) (domain.E
 	switch role {
 	case domain.RoleSpecifier:
 		stage = domain.Stage{ID: specificationStageID(runID), RunID: runID, Name: specificationStageName}
-		// A specifier reads only typed specification inputs, none here.
 		invocation, err := domain.NewAgentInvocation(specificationInvocationID(runID, 1), nil,
 			binding.invocation.ConversationID, binding.invocation.ThroughSequence)
 		if err != nil {
@@ -112,11 +105,6 @@ func (f inputFilesFixture) admitAs(t *testing.T, role domain.RoleName) (domain.E
 	return admission, admitted, err
 }
 
-// Every Ward writer receives the task's attachments, in submitted order and
-// under task/, then the attachments of user-authored discussion messages the
-// invocation reads, named by sequence and position with the type sniffed from
-// the stored bytes. An agent's attachment and a message past the bound are
-// not delivered, and names differing only in case both arrive.
 func TestWardWritersReceiveOperatorInputFiles(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -158,7 +146,6 @@ func TestWardWritersReceiveOperatorInputFiles(t *testing.T) {
 			if got := admission.StageInputs.Attachments; !slices.Equal(got, want) {
 				t.Fatalf("input files =\n%+v\nwant\n%+v", got, want)
 			}
-			// Delivered files are operator input, never opaque prior artifacts.
 			for _, digest := range admission.StageInputs.PriorArtifactDigests {
 				if digest == digestBytes(agentShot) || digest == digestBytes(discussShot) {
 					t.Fatalf("message attachment %s admitted as a prior artifact", digest)
@@ -168,13 +155,6 @@ func TestWardWritersReceiveOperatorInputFiles(t *testing.T) {
 	}
 }
 
-// Admission fails closed, before any start, when a discussion blob is
-// missing, an image is over its limit, the combined list breaks the
-// snapshot's limits, or the task/ prefix makes a valid task name too long.
-// A list refusal is permanent, so every writer stage and the prospective
-// specification check classify it as their stage's undeliverable input and
-// record a terminal outcome rather than retrying forever; a missing blob is an
-// operational fault and stays retryable.
 func TestOperatorInputFilesFailClosed(t *testing.T) {
 	t.Parallel()
 	missing := digestBytes([]byte("never stored"))
@@ -225,8 +205,6 @@ func TestOperatorInputFilesFailClosed(t *testing.T) {
 				}
 				f.putTaskAttachments(t, list)
 			}
-			// Every case reads a conversation, which a specifier with no
-			// typed inputs needs.
 			var attachments []domain.Digest
 			if tc.message != nil {
 				attachments = append(attachments, tc.message(t, f))

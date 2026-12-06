@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// validItemInput is a minimal, valid AttentionItemInput of the given type,
-// used as the base a test mutates one field of.
 func validItemInput(typ domain.AttentionType) domain.AttentionItemInput {
 	in := domain.AttentionItemInput{
 		ID:        "item-1",
@@ -30,7 +28,6 @@ func validItemInput(typ domain.AttentionType) domain.AttentionItemInput {
 		Status:            domain.StatusOpen,
 	}
 	if typ == domain.AttentionBlocked {
-		// The type is retired: an item of it is valid only once closed.
 		in.Status = domain.StatusSuperseded
 	}
 	if typ == domain.AttentionReviewContradiction {
@@ -104,9 +101,6 @@ func validItemInput(typ domain.AttentionType) domain.AttentionItemInput {
 	return in
 }
 
-// textClaims wraps one otherwise-valid text claim around the given body;
-// digest defaults to the computed content address so each rejection case
-// isolates its own defect.
 func textClaims(text domain.ClaimText, digest domain.Digest) []domain.AgentClaim {
 	if digest == "" {
 		digest = text.ComputeDigest()
@@ -120,9 +114,6 @@ func textClaims(text domain.ClaimText, digest domain.Digest) []domain.AgentClaim
 	}}
 }
 
-// TestNewAttentionItemTypes is acceptance criterion 1: each Phase 1
-// attention types constructs a valid item; an unknown type and an invalid
-// subject type are rejected.
 func TestNewAttentionItemTypes(t *testing.T) {
 	if len(domain.AllAttentionTypes) != 14 {
 		t.Fatalf("expected fourteen Phase 1 attention types, got %d", len(domain.AllAttentionTypes))
@@ -225,8 +216,6 @@ func TestAttentionItemPRReferenceIsExactAndTypeScoped(t *testing.T) {
 			t.Fatalf("NewAttentionItem = %v, want %v", err, domain.ErrPRReferenceInconsistent)
 		}
 	})
-	// Every member is pinned with and without a reference, so a new type has
-	// to pick its rule here instead of inheriting one silently.
 	type rule struct{ withReference, withoutReference bool }
 	accepts := map[domain.AttentionType]rule{
 		domain.AttentionReadyForFinalReview: {withReference: true},
@@ -283,10 +272,6 @@ func TestAttentionItemPRReferenceIsExactAndTypeScoped(t *testing.T) {
 	}
 }
 
-// TestNewAttentionItemDetachesInput checks that a constructed item does not
-// alias caller-owned input: mutating the input's slices or the recipe pointer
-// inside an evidence artifact after construction cannot slip an agent artifact
-// or invalid action past the gate that already validated the item.
 func TestNewAttentionItemDetachesInput(t *testing.T) {
 	recipe := approvedRecipe
 	verifierArt := domain.Artifact{
@@ -301,13 +286,10 @@ func TestNewAttentionItemDetachesInput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Swapping the caller's slice element must not change the validated item.
 	in.EvidenceSnapshot[0] = domain.Artifact{ID: "art-bad", Type: domain.ArtifactKindImage, Digest: "sha256:b", Provenance: provenance(domain.ProducerAgent, nil), Metadata: runMeta()}
 	if item.EvidenceSnapshot[0].Provenance.ProducerClass == domain.ProducerAgent {
 		t.Error("mutating the input evidence slice changed the validated item")
 	}
-	// Mutating the caller's recipe pointer inside an evidence artifact must not
-	// change the item's stored digest.
 	recipe = "sha256:tampered"
 	if got := item.EvidenceSnapshot[0].Provenance.VerificationRecipeDigest; got == nil || *got != approvedRecipe {
 		t.Errorf("mutating the input recipe pointer changed the item's evidence: %v", got)
@@ -316,8 +298,6 @@ func TestNewAttentionItemDetachesInput(t *testing.T) {
 	if item.PRReference.Repo != "owner/repo" {
 		t.Errorf("mutating the input PR reference changed the item: %v", item.PRReference)
 	}
-	// The action slice is likewise detached: mutating the input leaves the
-	// item's own element unchanged (and therefore still valid).
 	in.RequestedDecision[0] = "bogus_action"
 	if item.RequestedDecision[0] != domain.ActionStop {
 		t.Errorf("mutating the input action slice changed the item: %q", item.RequestedDecision[0])
@@ -327,16 +307,12 @@ func TestNewAttentionItemDetachesInput(t *testing.T) {
 	}
 }
 
-// TestNewAttentionItemRecomputesEvidenceEligibility checks that publish_eligible
-// on an evidence artifact is computed by trusted policy, never trusted from the
-// supplied artifact: a verifier artifact under an approved recipe supplied with
-// PublishEligible=false is corrected to true.
 func TestNewAttentionItemRecomputesEvidenceEligibility(t *testing.T) {
 	recipe := approvedRecipe
 	understated := domain.Artifact{
 		ID: "art-1", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:g",
 		Provenance:      provenance(domain.ProducerVerifier, &recipe),
-		PublishEligible: false, // caller lie: it is actually eligible
+		PublishEligible: false,
 		Metadata:        runMeta(),
 	}
 	in := validItemInput(domain.AttentionReadyForFinalReview)
@@ -350,14 +326,6 @@ func TestNewAttentionItemRecomputesEvidenceEligibility(t *testing.T) {
 	}
 }
 
-// TestNewAttentionItemDerivesBindingSet is acceptance 1: the binding set is
-// derived from the rendered inputs, so it is exactly the canonical (sorted,
-// deduplicated) union of the evidence and claim digests, and a caller cannot
-// supply a divergent one (the field is not on the input).
-// TestAgentClaimWireExcludesPublishEligible proves the agent side of the
-// evidence contract (#173) has no publish-eligibility input: neither the
-// claim nor its provenance serializes a publish_eligible field, so a decoded
-// claim cannot carry the trust bit trusted policy computes on Artifact.
 func TestAgentClaimWireExcludesPublishEligible(t *testing.T) {
 	claim := domain.AgentClaim{
 		Label: "shot", Artifact: "c1", Digest: "sha256:aaa",
@@ -378,13 +346,9 @@ func TestAgentClaimWireExcludesPublishEligible(t *testing.T) {
 
 func TestNewAttentionItemDerivesBindingSet(t *testing.T) {
 	recipe := approvedRecipe
-	// Two evidence artifacts sharing a digest and one claim; the union
-	// deduplicates and sorts. "sha256:aaa" < "sha256:zzz" gives the order.
 	ev1 := domain.Artifact{ID: "e1", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:zzz", Provenance: provenance(domain.ProducerVerifier, &recipe), Metadata: runMeta()}
 	ev2 := domain.Artifact{ID: "e2", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:zzz", Provenance: provenance(domain.ProducerVerifier, &recipe), Metadata: runMeta()}
 	claim := domain.AgentClaim{Label: "shot", Artifact: "c1", Digest: "sha256:aaa", Provenance: provenance(domain.ProducerAgent, nil), Metadata: claimMeta(domain.EvidenceMediaImagePNG)}
-	// A text claim joins the binding set through its computed content digest,
-	// so an approval over the item binds the rendered summary too.
 	text := domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "summary"}
 	textMeta := claimMeta(domain.EvidenceMediaTextPlain)
 	textMeta.SizeBytes = int64(len(text.Content))
@@ -394,7 +358,7 @@ func TestNewAttentionItemDerivesBindingSet(t *testing.T) {
 		Metadata: textMeta,
 	}
 	in := validItemInput(domain.AttentionReadyForFinalReview)
-	in.PRHeadSHA = "abc123" // matches provenance() so evidence head-binding passes
+	in.PRHeadSHA = "abc123"
 	in.EvidenceSnapshot = []domain.Artifact{ev1, ev2}
 	in.AgentClaims = []domain.AgentClaim{claim, textClaim}
 
@@ -409,11 +373,6 @@ func TestNewAttentionItemDerivesBindingSet(t *testing.T) {
 	}
 }
 
-// TestHeadIndependentEvidenceSurvivesRemediation is acceptance criterion 3:
-// only explicitly head-independent evidence is preserved across a remediation
-// head. Head-independent evidence (no source head) is admitted under any
-// pr_head_sha, including one it was not produced against; head-bound evidence
-// still must match the item's head.
 func TestHeadIndependentEvidenceSurvivesRemediation(t *testing.T) {
 	recipe := approvedRecipe
 	indepProv := provenance(domain.ProducerVerifier, &recipe)
@@ -421,8 +380,6 @@ func TestHeadIndependentEvidenceSurvivesRemediation(t *testing.T) {
 	indepProv.SourceHeadSHA = ""
 	indep := domain.Artifact{ID: "lic", Type: domain.ArtifactKindLicenseScan, Digest: "sha256:lic", Provenance: indepProv, Metadata: runMeta()}
 
-	// Same head-independent artifact under two different remediation heads: both
-	// preserve it, since it is decoupled from head.
 	for _, head := range []string{"head-A", "head-B-remediation"} {
 		in := validItemInput(domain.AttentionReadyForFinalReview)
 		in.PRHeadSHA = head
@@ -432,9 +389,7 @@ func TestHeadIndependentEvidenceSurvivesRemediation(t *testing.T) {
 		}
 	}
 
-	// Control: a head-bound artifact whose head does not match the (remediated)
-	// item head is still invalidated.
-	bound := domain.Artifact{ID: "log", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:log", Provenance: provenance(domain.ProducerVerifier, &recipe), Metadata: runMeta()} // SourceHeadSHA "abc123"
+	bound := domain.Artifact{ID: "log", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:log", Provenance: provenance(domain.ProducerVerifier, &recipe), Metadata: runMeta()}
 	in := validItemInput(domain.AttentionReadyForFinalReview)
 	in.PRHeadSHA = "head-B-remediation"
 	in.EvidenceSnapshot = []domain.Artifact{bound}
@@ -443,9 +398,6 @@ func TestHeadIndependentEvidenceSurvivesRemediation(t *testing.T) {
 	}
 }
 
-// TestNewAttentionItemEmptyBindingIsArray checks an item that renders no
-// artifacts serializes artifact_digests as "[]" rather than null, matching the
-// required, non-null array the wire contract declares.
 func TestNewAttentionItemEmptyBindingIsArray(t *testing.T) {
 	item, err := domain.NewAttentionItem(validItemInput(domain.AttentionSystemHealth), nil)
 	if err != nil {
@@ -463,10 +415,6 @@ func TestNewAttentionItemEmptyBindingIsArray(t *testing.T) {
 	}
 }
 
-// TestNewAttentionItemActionless pins the #96 relaxation: an empty
-// requested_decision is structurally valid for any type (which types must
-// offer an action is signet policy, not domain), and an explicitly empty
-// input serializes as the required non-null array the wire contract declares.
 func TestNewAttentionItemActionless(t *testing.T) {
 	for _, typ := range []domain.AttentionType{domain.AttentionBlocked, domain.AttentionSpecApproval} {
 		t.Run(string(typ), func(t *testing.T) {
@@ -485,7 +433,6 @@ func TestNewAttentionItemActionless(t *testing.T) {
 			}
 		})
 	}
-	// nil means the same thing; it round-trips through Validate too.
 	in := validItemInput(domain.AttentionBlocked)
 	in.RequestedDecision = nil
 	if _, err := domain.NewAttentionItem(in, nil); err != nil {
@@ -493,9 +440,6 @@ func TestNewAttentionItemActionless(t *testing.T) {
 	}
 }
 
-// TestRetiredBlockedItemIsValidOnlyClosed pins the retirement (plan revision
-// 84, #1925): no producer or decoded row can hold an open blocked item, and
-// every closed status still validates so stored history keeps loading.
 func TestRetiredBlockedItemIsValidOnlyClosed(t *testing.T) {
 	for _, status := range domain.AllItemStatuses {
 		t.Run(string(status), func(t *testing.T) {
@@ -511,8 +455,6 @@ func TestRetiredBlockedItemIsValidOnlyClosed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewAttentionItem(%s blocked): %v", status, err)
 			}
-			// A closed row reopened outside the constructor fails the same
-			// way when it is decoded and validated.
 			item.Status = domain.StatusOpen
 			if err := item.Validate(); !errors.Is(err, domain.ErrRetiredItemTypeOpen) {
 				t.Fatalf("Validate(reopened blocked) = %v, want ErrRetiredItemTypeOpen", err)
@@ -521,11 +463,6 @@ func TestRetiredBlockedItemIsValidOnlyClosed(t *testing.T) {
 	}
 }
 
-// TestValidateRejectsBindingMismatch is the reconstruction backstop for
-// acceptance 1: an item decoded from the store whose artifact_digests does not
-// equal its rendered evidence/claim digests must not validate — this is the
-// "display A, bind B" defect the derived field closes. NewAttentionItem cannot
-// produce such a value, so the mismatch is injected past it.
 func TestValidateRejectsBindingMismatch(t *testing.T) {
 	base := func() domain.AttentionItem {
 		recipe := approvedRecipe
@@ -556,8 +493,6 @@ func TestValidateRejectsBindingMismatch(t *testing.T) {
 	}
 }
 
-// TestValidateRejectsCorruptTiming is the reconstruction backstop: an item
-// decoded from the store with an impossible Timing shape must not validate.
 func TestValidateRejectsCorruptTiming(t *testing.T) {
 	item, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
 	if err != nil {
@@ -569,13 +504,6 @@ func TestValidateRejectsCorruptTiming(t *testing.T) {
 	}
 }
 
-// TestValidateRejectsInvalidationWithoutSupersession is the reconstruction/
-// caller trust boundary (§7, issue #496): the readiness-invalidation fact is
-// produced only in the transition that supersedes the item, so a decoded row or
-// exported struct carrying it on a non-review type, or on a still-actionable
-// (non-superseded) ready item, must fail closed. Command rejection keys on
-// status/version, not on the fact, so a fact on an open item would otherwise
-// leave clients free to submit decisions against a stale pass.
 func TestValidateRejectsInvalidationWithoutSupersession(t *testing.T) {
 	recipe := approvedRecipe
 	readyItem := func() domain.AttentionItem {
@@ -594,14 +522,12 @@ func TestValidateRejectsInvalidationWithoutSupersession(t *testing.T) {
 		ObservedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	}
 
-	// A ready item still open (actionable) with the fact is rejected.
 	openItem := readyItem()
 	openItem.ReadinessInvalidation = fact
 	if err := openItem.Validate(); !errors.Is(err, domain.ErrReadinessInvalidationNotSuperseded) {
 		t.Fatalf("open ready item Validate() = %v, want ErrReadinessInvalidationNotSuperseded", err)
 	}
 
-	// The same fact on a superseded ready item validates.
 	superseded := readyItem()
 	superseded.ReadinessInvalidation = fact
 	superseded.Status = domain.StatusSuperseded
@@ -609,8 +535,6 @@ func TestValidateRejectsInvalidationWithoutSupersession(t *testing.T) {
 		t.Fatalf("superseded ready item Validate() = %v, want nil", err)
 	}
 
-	// The identity coordinate is the bound and observed repository ID plus PR
-	// number. It validates on the same superseded-only trust boundary.
 	identityChanged := readyItem()
 	identityChanged.ReadinessInvalidation = &domain.ReadinessInvalidation{
 		Reason: domain.ReadinessInvalidationIdentityChanged,
@@ -622,7 +546,6 @@ func TestValidateRejectsInvalidationWithoutSupersession(t *testing.T) {
 		t.Fatalf("identity-changed ready item Validate() = %v, want nil", err)
 	}
 
-	// The fact on a non-review type is rejected even when superseded.
 	wrongType, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -634,9 +557,6 @@ func TestValidateRejectsInvalidationWithoutSupersession(t *testing.T) {
 	}
 }
 
-// TestWithDecidedAt covers the decision-instant writer (issue #171): a real
-// UTC instant stamps once; zero, non-UTC, and re-stamping are rejected; and
-// the constructor never sets the field.
 func TestWithDecidedAt(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	base, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
@@ -672,8 +592,6 @@ func TestWithDecidedAt(t *testing.T) {
 	}
 }
 
-// TestValidateDecidedAt covers the reconstruction backstop for the pointer
-// field: nil is absent, a present pointer must carry a real UTC instant.
 func TestValidateDecidedAt(t *testing.T) {
 	base, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
 	if err != nil {
@@ -696,9 +614,6 @@ func TestValidateDecidedAt(t *testing.T) {
 	})
 }
 
-// TestCreatedAtContract covers the constructor and reconstruction boundary:
-// a present stamp is detached from caller input and must be a real UTC
-// instant, while nil remains valid for legacy rows.
 func TestCreatedAtContract(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	in := validItemInput(domain.AttentionSpecApproval)
@@ -739,12 +654,6 @@ func TestCreatedAtContract(t *testing.T) {
 	})
 }
 
-// TestValidateExpiresWhen covers the reconstruction backstop for the optional
-// expiry: nil is absent, a present pointer must carry a real UTC instant. The
-// non-UTC case bypasses the constructor (which normalizes; see
-// TestNewAttentionItemNormalizesExpiresWhen), so Validate is exercised as the
-// backstop for a row that reaches it another way (issue #553), mirroring
-// TestValidateDecidedAt.
 func TestValidateExpiresWhen(t *testing.T) {
 	base, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
 	if err != nil {
@@ -767,10 +676,6 @@ func TestValidateExpiresWhen(t *testing.T) {
 	})
 }
 
-// TestNewAttentionItemNormalizesExpiresWhen pins the producer-path
-// normalization: a host-local offset (the dev-CLI producer's clock) is stored
-// as the same instant in UTC, so the write boundary never persists an offset
-// spelling (issue #553).
 func TestNewAttentionItemNormalizesExpiresWhen(t *testing.T) {
 	in := validItemInput(domain.AttentionSpecApproval)
 	local := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("CEST", 2*60*60))
@@ -790,11 +695,6 @@ func TestNewAttentionItemNormalizesExpiresWhen(t *testing.T) {
 	}
 }
 
-// TestAttentionItemCommitPlanNotice pins the plan-notice contract surface
-// (plan §5.6; #212 owns emission): every registered reason survives a
-// marshal/decode round trip through Validate, and an unregistered reason
-// fails closed. The goldens pin the explicit null an absent notice renders
-// as.
 func TestAttentionItemCommitPlanNotice(t *testing.T) {
 	for _, reason := range domain.AllCommitPlanNoticeReasons {
 		t.Run(string(reason), func(t *testing.T) {
@@ -905,9 +805,6 @@ func TestNewAttentionItemRejects(t *testing.T) {
 		{
 			name: "high-sensitivity text claim",
 			mutate: func(in *domain.AttentionItemInput) {
-				// Inline content is barred from the high-sensitivity tier
-				// (§5.14 no-high-sensitivity-at-rest: clients persist item
-				// metadata to disk); only the referenced path may carry it.
 				claims := textClaims(domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "secret"}, "")
 				claims[0].Provenance.SensitivityClass = domain.SensitivityHigh
 				in.AgentClaims = claims
@@ -931,8 +828,6 @@ func TestNewAttentionItemRejects(t *testing.T) {
 		{
 			name: "text claim with invalid UTF-8 content",
 			mutate: func(in *domain.AttentionItemInput) {
-				// A raw 0xff survives json.Unmarshal (#180), so Validate must
-				// catch it rather than trust the decode.
 				in.AgentClaims = textClaims(domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "\xff"}, "")
 			},
 			wantErr: domain.ErrClaimTextNotUTF8,
@@ -955,9 +850,6 @@ func TestNewAttentionItemRejects(t *testing.T) {
 		{
 			name: "text claim size not equal to its content",
 			mutate: func(in *domain.AttentionItemInput) {
-				// The client renders size_bytes as a daemon-validated length,
-				// so a size that disagrees with the inline content is refused
-				// like the digest binding: perturb the auto-sized fixture.
 				claims := textClaims(domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "shown text"}, "")
 				claims[0].Metadata.SizeBytes++
 				in.AgentClaims = claims
@@ -1023,7 +915,7 @@ func TestNewAttentionItemRejects(t *testing.T) {
 			name: "claim reuses evidence id",
 			mutate: func(in *domain.AttentionItemInput) {
 				recipe := approvedRecipe
-				in.PRHeadSHA = "abc123" // matches provenance() SourceHeadSHA so head-binding passes
+				in.PRHeadSHA = "abc123"
 				in.EvidenceSnapshot = []domain.Artifact{{ID: "shared", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:e", Provenance: provenance(domain.ProducerVerifier, &recipe), Metadata: runMeta()}}
 				in.AgentClaims = []domain.AgentClaim{{Label: "x", Artifact: "shared", Digest: "sha256:c", Provenance: provenance(domain.ProducerAgent, nil), Metadata: claimMeta(domain.EvidenceMediaImagePNG)}}
 			},
@@ -1062,9 +954,6 @@ func TestNewAttentionItemRejects(t *testing.T) {
 	}
 }
 
-// TestBlockingSupersessionValidate covers the typed condition's structural
-// rules: a registered kind with a positive repository id is valid; the zero
-// kind and a non-positive payload are rejected (issue #321).
 func TestBlockingSupersessionValidate(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -1108,11 +997,6 @@ func TestBlockingSupersessionValidate(t *testing.T) {
 	}
 }
 
-// TestBlockingSupersessionSupersedes is the live re-validation rule (issue
-// #321): the stored condition holds exactly while the operator currently
-// configures the waiver for the condition's repository, so clearing or
-// retargeting the configuration re-blocks with no write, and a malformed
-// condition supersedes nothing.
 func TestBlockingSupersessionSupersedes(t *testing.T) {
 	cond := domain.BlockingSupersession{
 		Kind: domain.SupersessionBackupEncryptionWaiver, RepositoryID: 42,
@@ -1140,10 +1024,6 @@ func TestBlockingSupersessionSupersedes(t *testing.T) {
 	}
 }
 
-// TestAttentionItemBlockingSupersessionRules pins where the condition may
-// appear: only a system_health item carries one, its payload is validated on
-// the item, and construction detaches the caller's pointer so a later mutation
-// cannot retarget the validated condition.
 func TestAttentionItemBlockingSupersessionRules(t *testing.T) {
 	cond := domain.BlockingSupersession{
 		Kind: domain.SupersessionBackupEncryptionWaiver, RepositoryID: 42,
@@ -1177,9 +1057,6 @@ func TestAttentionItemBlockingSupersessionRules(t *testing.T) {
 	}
 }
 
-// TestAttentionItemHealthPostureRules pins the explicit type coupling: every
-// system_health item chooses blocking or advisory, no other type carries a
-// posture, and advisory observations cannot carry a blocking supersession.
 func TestAttentionItemHealthPostureRules(t *testing.T) {
 	t.Run("missing on system health", func(t *testing.T) {
 		in := validItemInput(domain.AttentionSystemHealth)
@@ -1232,7 +1109,6 @@ func TestAttentionItemHealthPostureRules(t *testing.T) {
 	})
 }
 
-// validDecisions is one well-formed decision list shared by the fixtures.
 func validDecisions() []domain.Decision {
 	return []domain.Decision{{
 		Question:    "Which retention period applies to exported logs?",
@@ -1245,8 +1121,6 @@ func validDecisions() []domain.Decision {
 	}}
 }
 
-// agentQuestionClaim is the Question claim an agent_question item carries,
-// with provenance naming the asking invocation.
 func agentQuestionClaim(facts *domain.AgentQuestionFacts) domain.AgentClaim {
 	digest, err := facts.ComputeDigest()
 	if err != nil {
@@ -1263,9 +1137,6 @@ func agentQuestionClaim(facts *domain.AgentQuestionFacts) domain.AgentClaim {
 	}
 }
 
-// TestValidateSurfaceFirstOpenedAt covers the item field the read projection
-// sets: the constructor leaves it nil, and a present pointer must carry a real
-// UTC instant.
 func TestValidateSurfaceFirstOpenedAt(t *testing.T) {
 	base, err := domain.NewAttentionItem(validItemInput(domain.AttentionSpecApproval), nil)
 	if err != nil {

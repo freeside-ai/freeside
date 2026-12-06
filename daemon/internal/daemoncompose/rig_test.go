@@ -84,8 +84,6 @@ func TestBindRigInvocationResourcesAddsLaterIteration(t *testing.T) {
 	}
 }
 
-// conformanceRigToken holds the production rig for a conformance test and
-// returns its roots and the token file a pass binds through.
 func conformanceRigToken(t *testing.T) (stateRoot, seedRoot, tokenFile string) {
 	t.Helper()
 	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
@@ -127,8 +125,6 @@ func TestRunClaudeConformanceBindsExactNamespaceBeforeSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Full's two synthetic handoffs each bind a seeder; only the first run
-	// also owns the suite's probe objects.
 	runID, registryRunID := "", ""
 	for _, name := range manifest.Resources.Containers {
 		if !strings.HasPrefix(name, "freeside-handoff-conf-") || !strings.HasSuffix(name, "-seeder") {
@@ -164,11 +160,6 @@ func TestRunClaudeConformanceBindsExactNamespaceBeforeSetup(t *testing.T) {
 	}
 }
 
-// TestProductionRigRuntimeAuthorizerBindsCredentialObserver proves the exact
-// authorizer the preflight credential check builds records the observer name in
-// the held rig manifest, closing the wiring from InspectCredentialVolumeManifest
-// to rig cleanup.
-//
 //nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
 func TestProductionRigRuntimeAuthorizerBindsCredentialObserver(t *testing.T) {
 	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
@@ -210,8 +201,6 @@ func TestProductionRigRuntimeAuthorizerBindsCredentialObserver(t *testing.T) {
 	}
 }
 
-// heldRigTokenFile acquires a rig over fresh roots and writes its hold file,
-// as the deputy does before it starts the daemon.
 func heldRigTokenFile(t *testing.T) (stateRoot, tokenFile string) {
 	t.Helper()
 	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
@@ -236,8 +225,6 @@ func heldRigTokenFile(t *testing.T) (stateRoot, tokenFile string) {
 	return stateRoot, tokenFile
 }
 
-// taskRuntimeNames is one task's per-task rig footprint: its writer
-// invocation's handoff namespace and pre-job container, plus one review.
 func taskRuntimeNames(cycle int) ward.RuntimeResourceNames {
 	invocationID := domain.InvocationID(fmt.Sprintf("task-%d-writer", cycle))
 	writer := ward.RuntimeResourceNamesFor(claude.RunIDFor(invocationID))
@@ -250,16 +237,8 @@ func taskRuntimeNames(cycle int) ward.RuntimeResourceNames {
 	}
 }
 
-// TestRigHoldSurvivesRepeatedTasksWithRelease is the #833 regression: one
-// deputy hold must serve any number of tasks. Without release the manifest
-// passes its decoding limit after about 22 tasks.
-//
 //nolint:paralleltest // Serial: heldRigTokenFile sets HOME with t.Setenv.
 func TestRigHoldSurvivesRepeatedTasksWithRelease(t *testing.T) {
-	// rigHoldCycles must exceed the unreleased ceiling, so the released run
-	// proves release lets a hold pass it. The unreleased subtest fails if the
-	// ceiling ever rises past it; then raise this. Every cycle locks and
-	// rewrites the manifest, so keep the count close to the ceiling.
 	const rigHoldCycles = 30
 	t.Run("released", func(t *testing.T) {
 		stateRoot, tokenFile := heldRigTokenFile(t)
@@ -300,8 +279,6 @@ func TestRigHoldSurvivesRepeatedTasksWithRelease(t *testing.T) {
 	})
 }
 
-// listingRuntime answers only the listings ward.ReleaseAbsentRuntimeResources
-// makes; any other runtime call panics on the nil embedded interface.
 type listingRuntime struct {
 	ward.Runtime
 	containers []ward.ContainerSummary
@@ -345,7 +322,6 @@ func TestReleasePreJobContainerReleasesOnlyAnAbsentPreJobName(t *testing.T) {
 			if bound := slices.Contains(manifest.Resources.Containers, preJob); bound != test.wantBound {
 				t.Fatalf("pre-job container bound = %v, want %v", bound, test.wantBound)
 			}
-			// The handoff namespace bound beside it waits for its journal close.
 			for _, name := range ward.RuntimeResourceNamesFor(claude.RunIDFor(invocationID)).Containers {
 				if !slices.Contains(manifest.Resources.Containers, name) {
 					t.Errorf("handoff container %q was released with the pre-job container", name)
@@ -355,9 +331,6 @@ func TestReleasePreJobContainerReleasesOnlyAnAbsentPreJobName(t *testing.T) {
 	}
 }
 
-// A conformance pass seeds at the stored tip, so with none stored it fails as
-// input_unavailable before it fetches anything.
-//
 //nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
 func TestRunClaudeConformanceNeedsAnObservedTip(t *testing.T) {
 	stateRoot, seedRoot, tokenFile := conformanceRigToken(t)

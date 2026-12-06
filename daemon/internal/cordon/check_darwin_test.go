@@ -15,15 +15,12 @@ import (
 	"time"
 )
 
-// hostCheck is a check whose command is the fake agent in mode args.
 func hostCheck(cfg Config, id string, args ...string) CheckRequest {
 	r := checkRequest(id)
 	r.Argv = append([]string{cfg.AgentCLI, fakeAgentArg}, args...)
 	return r
 }
 
-// TestHostCheckResolvesABareCommandName runs a recipe-shaped command by
-// name: sandbox-exec finds it through the launch's PATH.
 func TestHostCheckResolvesABareCommandName(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -38,10 +35,6 @@ func TestHostCheckResolvesABareCommandName(t *testing.T) {
 	}
 }
 
-// TestHostCheckCannotSetTheSandboxsParameters gives a check an argv that
-// would be sandbox-exec options: a later -D overrides an earlier one, so
-// HOME=/nonexistent would reopen the owner's secrets. The "--" before the
-// program makes "-D" the program's name, which doesn't exist.
 func TestHostCheckCannotSetTheSandboxsParameters(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -57,8 +50,6 @@ func TestHostCheckCannotSetTheSandboxsParameters(t *testing.T) {
 	}
 }
 
-// TestHostCheckKeepsItsStreamsInOrder alternates lines between stdout and
-// stderr: the output holds them in the order the command wrote them.
 func TestHostCheckKeepsItsStreamsInOrder(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -77,8 +68,6 @@ func TestHostCheckKeepsItsStreamsInOrder(t *testing.T) {
 	}
 }
 
-// TestHostCheckHasNoTokenDescriptor shows a real check's command has no
-// pipe on descriptor 3 and no variable naming one.
 func TestHostCheckHasNoTokenDescriptor(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -91,8 +80,6 @@ func TestHostCheckHasNoTokenDescriptor(t *testing.T) {
 	}
 }
 
-// TestHostCheckEndsEverySurvivor shows a check returns only once the
-// detached children its command left are dead, as a writer's launch does.
 func TestHostCheckEndsEverySurvivor(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -111,8 +98,6 @@ func TestHostCheckEndsEverySurvivor(t *testing.T) {
 	requireDead(t, pids)
 }
 
-// probeFileSeeder seeds the module and writes lines to ./probes, where the
-// fake agent's "probe file" mode reads them.
 type probeFileSeeder struct{ lines []string }
 
 func (s probeFileSeeder) FetchBaseWorktree(ctx context.Context, repo, baseRef, baseSHA, dir string) error {
@@ -122,9 +107,6 @@ func (s probeFileSeeder) FetchBaseWorktree(ctx context.Context, repo, baseRef, b
 	return os.WriteFile(filepath.Join(dir, "probes"), []byte(strings.Join(s.lines, "")), 0o600)
 }
 
-// TestHostCheckRunsUnderTheWritersDenials runs a few of the writer's denial
-// probes as a check's command: a secret read, a protected-root write, and a
-// LaunchAgents write.
 func TestHostCheckRunsUnderTheWritersDenials(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -157,9 +139,6 @@ func TestHostCheckRunsUnderTheWritersDenials(t *testing.T) {
 	}
 }
 
-// TestHostCheckOutlivesItsDaemon kills the daemon mid-check with SIGKILL:
-// the supervisor keeps the command running, and a fresh backend's
-// RecoverCheck waits for it and returns its end, never exporting it.
 func TestHostCheckOutlivesItsDaemon(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)

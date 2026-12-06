@@ -55,7 +55,6 @@ func TestEffectiveDispositionReadsDeclinedFromTheReversingRound(t *testing.T) {
 				throughRound, got)
 		}
 	}
-	// The other run has no record, so its findings are untouched.
 	for _, effective := range effectiveDispositions(t, fx.st, supersessionOtherRun, 9) {
 		if effective.Effective != effective.Stored.Disposition || effective.Supersession != nil {
 			t.Fatalf("unreversed finding changed: %#v", effective)
@@ -70,10 +69,6 @@ func TestEffectiveDispositionReadsDeclinedFromTheReversingRound(t *testing.T) {
 	}
 }
 
-// TestEffectiveDispositionFollowsALaterStoredRow covers a finding that several
-// rounds list. Round 3 lists the reversed finding again and it is fixed again,
-// so from round 3 on the later row stands and the record, which targets the
-// round-1 row, no longer applies.
 func TestEffectiveDispositionFollowsALaterStoredRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -117,8 +112,6 @@ func TestEffectiveDispositionFollowsALaterStoredRow(t *testing.T) {
 	}
 }
 
-// TestEffectiveDispositionsFailClosedOnATamperedRecord proves the reader never
-// falls back to the stored disposition when a record no longer verifies.
 func TestEffectiveDispositionsFailClosedOnATamperedRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

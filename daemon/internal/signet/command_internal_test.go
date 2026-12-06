@@ -47,9 +47,6 @@ func TestDecisionMessageRejectsPresentEmptyAlternativeChoices(t *testing.T) {
 	}
 }
 
-// A move receipt stored before #2808 holds no choice, and one from before
-// #2735 no retry selection; neither has a wire form, so rendering refuses it
-// rather than send a record without the fields the schema requires.
 func TestAMoveReceiptWithoutAChoiceAndSelectionHasNoWireForm(t *testing.T) {
 	t.Parallel()
 	selection := &domain.TaskLineSelection{EnrollmentID: "claude-b/claude_code", ModelID: "claude-opus", Effort: "high"}

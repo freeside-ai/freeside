@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-// serveFakeTailscaled serves answer as tailscaled's status on a new socket
-// owned by the test's account.
 func serveFakeTailscaled(t *testing.T, code int, answer string) string {
 	t.Helper()
 	socket := shortSocketPath(t)
@@ -36,7 +34,6 @@ func serveFakeTailscaled(t *testing.T, code int, answer string) string {
 	return socket
 }
 
-// ownUID is the test process's uid in the type the reader takes.
 func ownUID(t *testing.T) uint32 {
 	t.Helper()
 	uid := os.Getuid()
@@ -46,8 +43,6 @@ func ownUID(t *testing.T) uint32 {
 	return uint32(uid) //nolint:gosec // G115: checked non-negative above.
 }
 
-// shortSocketPath names a socket in a new directory short enough for a unix
-// socket path, which macOS limits to 104 bytes.
 func shortSocketPath(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "tsd")
@@ -109,8 +104,6 @@ func TestReadTailscaledIPs(t *testing.T) {
 	}
 }
 
-// A server on the daemon's own account, as a cordoned run on a shared account
-// would be, is never asked: the reader refuses it before sending a byte.
 func TestReadTailscaledIPsRefusesAServerThatIsNotRoot(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -130,7 +123,6 @@ func TestReadTailscaledIPsRefusesAServerThatIsNotRoot(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.Close() }()
-		// The reader closes its end when it returns, so this ends at EOF.
 		n, _ := io.Copy(io.Discard, conn)
 		received <- int(n)
 	}()
@@ -144,8 +136,6 @@ func TestReadTailscaledIPsRefusesAServerThatIsNotRoot(t *testing.T) {
 	}
 }
 
-// launchd creates a user agent's listening socket as root, so its peer
-// credentials say uid 0; the file it hands the agent's account is refused.
 func TestSocketOwnedByRefusesASocketTheAccountOwns(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {

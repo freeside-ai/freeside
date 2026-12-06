@@ -18,13 +18,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// evidenceNowFixture is the fixed stamp buildClaims tests pin as each claim's
-// EvidenceMetadata.CreatedAt, so the persisted claim is byte-deterministic.
 var evidenceNowFixture = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 
-// Evidence blob contents. Each carries a real image magic signature so
-// validateEvidenceType accepts it; the trailing bytes are inert filler. The
-// script content is a non-image used to prove a magic/type mismatch.
 const (
 	pngContent    = "\x89PNG\r\n\x1a\nfreeside-fake-png-body"
 	jpegContent   = "\xff\xd8\xff\xe0freeside-fake-jpeg-body"
@@ -34,13 +29,8 @@ const (
 	scriptContent = "#!/bin/sh\necho not-an-image\n"
 )
 
-// A fixed, agent-declared head for head-bound evidence. The importer passes it
-// through verbatim (the publisher verifies head binding later, §5.15), so a
-// literal keeps the golden deterministic.
 const evidenceSourceHead = "0123456789abcdef0123456789abcdef01234567"
 
-// evidenceEntry builds a valid head-independent entry bound to content by real
-// digest and size, with agent provenance.
 func evidenceEntry(label, mediaType, content string) export.EvidenceEntry {
 	return export.EvidenceEntry{
 		Label:     label,
@@ -56,9 +46,6 @@ func evidenceEntry(label, mediaType, content string) export.EvidenceEntry {
 	}
 }
 
-// headBoundEntry is evidenceEntry bound to a source head, carrying the
-// sensitive class, so a golden exercises both head-binding modes and a
-// non-default sensitivity.
 func headBoundEntry(label, mediaType, content string) export.EvidenceEntry {
 	e := evidenceEntry(label, mediaType, content)
 	e.Provenance.HeadBinding = export.EvidenceHeadBound
@@ -67,8 +54,6 @@ func headBoundEntry(label, mediaType, content string) export.EvidenceEntry {
 	return e
 }
 
-// evidenceManifest assembles a manifest with entries in canonical (bytewise by
-// label) order, so Encode accepts it.
 func evidenceManifest(entries ...export.EvidenceEntry) export.EvidenceManifest {
 	sort.Slice(entries, func(i, j int) bool {
 		return bytes.Compare([]byte(entries[i].Label), []byte(entries[j].Label)) < 0
@@ -76,10 +61,6 @@ func evidenceManifest(entries ...export.EvidenceEntry) export.EvidenceManifest {
 	return export.EvidenceManifest{Version: export.EvidenceManifestVersion, Entries: entries}
 }
 
-// rawEvidenceJSON marshals a manifest to the canonical byte form WITHOUT
-// validating it, so a test can feed the importer a well-formed-looking but
-// hostile manifest (unsorted entries, a bad version, a forged producer or
-// provenance) that Encode would reject.
 func rawEvidenceJSON(t *testing.T, em export.EvidenceManifest) []byte {
 	t.Helper()
 	body, err := json.MarshalIndent(em, "", "  ")
@@ -89,8 +70,6 @@ func rawEvidenceJSON(t *testing.T, em export.EvidenceManifest) []byte {
 	return append(body, '\n')
 }
 
-// evidenceBlob is one blob to plant under the evidence store, keyed by the
-// digest name the manifest references.
 type evidenceBlob struct {
 	digest  export.Digest
 	content string
@@ -100,10 +79,6 @@ func blobFor(content string) evidenceBlob {
 	return evidenceBlob{digest: sha256Digest(content), content: content}
 }
 
-// writeEvidence plants an evidence channel onto an existing handoff directory:
-// the raw evidence.json plus one file per blob under evidence/sha256/. It
-// bypasses Encode so hostile manifests can be written, and writes exactly the
-// blobs given so orphan and missing-blob layouts can be constructed.
 func writeEvidence(t *testing.T, handoffDir string, manifestBytes []byte, blobs ...evidenceBlob) {
 	t.Helper()
 	sha256Dir := filepath.Join(handoffDir, export.EvidenceBlobsDirname, "sha256")
@@ -121,9 +96,6 @@ func writeEvidence(t *testing.T, handoffDir string, manifestBytes []byte, blobs 
 	}
 }
 
-// evidenceFixture builds a base repo, an exported repo-change handoff over the
-// given workspace files, and a fresh clone to import onto. Callers add an
-// evidence channel to the returned handoff before importing.
 func evidenceFixture(t *testing.T, wsFiles map[string]string) (clone, base, handoff string) {
 	t.Helper()
 	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
@@ -142,8 +114,6 @@ func evidenceFixture(t *testing.T, wsFiles map[string]string) (clone, base, hand
 	return clone, base, handoff
 }
 
-// writeEvidenceFile writes just evidence.json into a bare temp dir, for
-// unit-testing loadEvidenceManifest without a full handoff.
 func writeEvidenceFile(t *testing.T, body []byte) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -155,10 +125,6 @@ func writeEvidenceFile(t *testing.T, body []byte) string {
 	return dir
 }
 
-// TestLoadEvidenceManifest covers the manifest-intake boundary: an absent
-// channel is not an error, a valid manifest decodes, and every framing forgery
-// or intake-cap breach fails closed. media/type and blob checks are exercised
-// through Import below; this table isolates the decode boundary.
 func TestLoadEvidenceManifest(t *testing.T) {
 	t.Parallel()
 	valid := evidenceManifest(evidenceEntry("shot", "image/png", pngContent))
@@ -167,29 +133,25 @@ func TestLoadEvidenceManifest(t *testing.T) {
 		t.Fatalf("encode valid manifest: %v", err)
 	}
 
-	// A two-entry manifest for the entry-count cap.
 	twoEntries := evidenceManifest(
 		evidenceEntry("a", "image/png", pngContent),
 		evidenceEntry("b", "image/jpeg", jpegContent),
 	)
 
-	// Forged producer class: agent is the only valid class at this seam.
 	forgedProducer := valid
 	forgedProducer.Entries = []export.EvidenceEntry{cloneEntry(valid.Entries[0], func(e *export.EvidenceEntry) {
 		e.Provenance.ProducerClass = "verifier"
 	})}
 
-	// Head-shape forgeries.
 	headBoundNoHead := valid
 	headBoundNoHead.Entries = []export.EvidenceEntry{cloneEntry(valid.Entries[0], func(e *export.EvidenceEntry) {
-		e.Provenance.HeadBinding = export.EvidenceHeadBound // leaves source_head_sha empty
+		e.Provenance.HeadBinding = export.EvidenceHeadBound
 	})}
 	headIndepWithHead := valid
 	headIndepWithHead.Entries = []export.EvidenceEntry{cloneEntry(valid.Entries[0], func(e *export.EvidenceEntry) {
-		e.Provenance.SourceHeadSHA = evidenceSourceHead // head_independent must not carry one
+		e.Provenance.SourceHeadSHA = evidenceSourceHead
 	})}
 
-	// Non-canonical entry order.
 	unsorted := export.EvidenceManifest{Version: export.EvidenceManifestVersion, Entries: []export.EvidenceEntry{
 		evidenceEntry("b", "image/jpeg", jpegContent),
 		evidenceEntry("a", "image/png", pngContent),
@@ -223,19 +185,11 @@ func TestLoadEvidenceManifest(t *testing.T) {
 		{name: "unknown version", body: rawEvidenceJSON(t, badVersion), wantErr: export.ErrUnknownEvidenceVersion},
 		{name: "oversized manifest", body: validBytes, pol: Policy{MaxManifestBytes: 8}, wantErr: ErrManifestTooLarge},
 		{name: "entry count over cap", body: rawEvidenceJSON(t, twoEntries), pol: Policy{MaxEntries: 1}, wantErr: ErrManifestTooLarge},
-		// The count cap takes precedence over a per-entry content error: an
-		// over-count manifest with a forged entry fails as too-large before the
-		// canonical decode ever validates that entry.
 		{name: "over-cap precedes content error", body: rawEvidenceJSON(t, evidenceManifest(
 			cloneEntry(evidenceEntry("a", "image/png", pngContent), func(e *export.EvidenceEntry) { e.Provenance.ProducerClass = "verifier" }),
 			evidenceEntry("b", "image/jpeg", jpegContent),
 		)), pol: Policy{MaxEntries: 1}, wantErr: ErrManifestTooLarge},
-		// The count pass reads only the first JSON value, so appending a trailing
-		// value cannot hide an over-cap entries array behind it.
 		{name: "over-cap with trailing content", body: append(rawEvidenceJSON(t, twoEntries), []byte("{}")...), pol: Policy{MaxEntries: 1}, wantErr: ErrManifestTooLarge},
-		// The count pass sums every "entries" key, so a duplicate key cannot hide
-		// a large first array behind a small last one (which json.Unmarshal's
-		// last-wins would undercount).
 		{name: "over-cap behind duplicate entries key", body: dupEntriesKeyJSON(t, evidenceEntry("a", "image/png", pngContent), evidenceEntry("b", "image/jpeg", jpegContent)), pol: Policy{MaxEntries: 1}, wantErr: ErrManifestTooLarge},
 	}
 	for _, tc := range cases {
@@ -275,9 +229,6 @@ func mustMarshalCompact(t *testing.T, em export.EvidenceManifest) []byte {
 	return body
 }
 
-// dupEntriesKeyJSON builds a hostile manifest with two "entries" keys, the shape
-// json.Unmarshal resolves last-wins: the structural count must sum both, not
-// trust the last.
 func dupEntriesKeyJSON(t *testing.T, a, b export.EvidenceEntry) []byte {
 	t.Helper()
 	ab, err := json.Marshal(a)
@@ -291,10 +242,6 @@ func dupEntriesKeyJSON(t *testing.T, a, b export.EvidenceEntry) []byte {
 	return []byte(`{"version":"` + export.EvidenceManifestVersion + `","entries":[` + string(ab) + `],"entries":[` + string(bb) + `]}`)
 }
 
-// TestValidateEvidenceType pins the evidence media allow-set: each supported
-// image validates against its magic, JSON Lines validates record by record,
-// and mismatched, malformed, unlisted, scriptable, or truncated content fails
-// closed.
 func TestValidateEvidenceType(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -394,9 +341,6 @@ func TestBuildClaimsInlinesConformingMarkdown(t *testing.T) {
 	}
 }
 
-// TestImportEvidenceCleanEndToEnd is the happy path: a repo change plus a valid
-// two-entry evidence channel (both head-binding modes, two image types) imports
-// to a clean commit with two labeled agent claims and no findings.
 func TestImportEvidenceCleanEndToEnd(t *testing.T) {
 	t.Parallel()
 	clone, base, handoff := evidenceFixture(t, map[string]string{"a.txt": "new\n"})
@@ -483,9 +427,6 @@ func TestAgentArtifactIdentityIncludesCompleteProvenance(t *testing.T) {
 	if len(findings) != 0 {
 		t.Fatalf("build first claim findings: %+v", findings)
 	}
-	// #922: the importer carries the daemon-validated media type and size onto
-	// the claim's evidence metadata instead of discarding them; the entry is an
-	// image/png, and the metadata rides the claim channel.
 	if len(first) != 1 {
 		t.Fatalf("expected one claim, got %d", len(first))
 	}
@@ -536,8 +477,6 @@ func TestAgentArtifactIdentityIncludesCompleteProvenance(t *testing.T) {
 	}
 }
 
-// TestImportNoEvidenceChannel proves the channel is optional: a handoff with no
-// evidence.json imports exactly as before, with an empty claim list.
 func TestImportNoEvidenceChannel(t *testing.T) {
 	t.Parallel()
 	clone, base, handoff := evidenceFixture(t, map[string]string{"a.txt": "new\n"})
@@ -553,8 +492,6 @@ func TestImportNoEvidenceChannel(t *testing.T) {
 	}
 }
 
-// The evidence channel fails the whole import closed on any hostile blob or
-// forged type. Each case asserts a typed error and no Result.
 func TestImportEvidenceHostileBlobs(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -566,7 +503,7 @@ func TestImportEvidenceHostileBlobs(t *testing.T) {
 		{
 			name: "media type magic mismatch",
 			build: func(t *testing.T, handoff string) {
-				e := evidenceEntry("shot", "image/png", scriptContent) // declares png, content is a script
+				e := evidenceEntry("shot", "image/png", scriptContent)
 				writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(e)), blobFor(scriptContent))
 			},
 			wantErr: ErrEvidenceMediaMismatch,
@@ -583,9 +520,6 @@ func TestImportEvidenceHostileBlobs(t *testing.T) {
 			name: "digest mismatch",
 			build: func(t *testing.T, handoff string) {
 				e := evidenceEntry("shot", "image/png", pngContent)
-				// Blob at the referenced digest name holds different content of
-				// the SAME length, so the size check passes and the digest check
-				// is what fails closed.
 				tampered := pngContent[:len(pngContent)-1] + "X"
 				writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(e)), evidenceBlob{digest: e.Digest, content: tampered})
 			},
@@ -595,7 +529,7 @@ func TestImportEvidenceHostileBlobs(t *testing.T) {
 			name: "size mismatch",
 			build: func(t *testing.T, handoff string) {
 				e := evidenceEntry("shot", "image/png", pngContent)
-				e.Size = int64(len(pngContent)) + 5 // declared size overstates the blob
+				e.Size = int64(len(pngContent)) + 5
 				writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(e)), blobFor(pngContent))
 			},
 			wantErr: ErrSizeMismatch,
@@ -613,7 +547,6 @@ func TestImportEvidenceHostileBlobs(t *testing.T) {
 			name: "orphan evidence blob",
 			build: func(t *testing.T, handoff string) {
 				e := evidenceEntry("shot", "image/png", pngContent)
-				// An extra unreferenced blob beside the referenced one.
 				writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(e)), blobFor(pngContent), blobFor("unreferenced junk"))
 			},
 			wantErr: ErrOrphanBlob,
@@ -622,7 +555,7 @@ func TestImportEvidenceHostileBlobs(t *testing.T) {
 			name: "missing evidence blob",
 			build: func(t *testing.T, handoff string) {
 				e := evidenceEntry("shot", "image/png", pngContent)
-				writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(e))) // no blob written
+				writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(e)))
 			},
 			wantErr: ErrMissingBlob,
 		},
@@ -646,13 +579,9 @@ func TestImportEvidenceHostileBlobs(t *testing.T) {
 	}
 }
 
-// TestImportEvidenceDirWithoutManifest proves an absent evidence channel is
-// exactly the pre-evidence layout: a stray or planted evidence/ store with no
-// evidence.json is an orphan, not a silently accepted empty second channel.
 func TestImportEvidenceDirWithoutManifest(t *testing.T) {
 	t.Parallel()
 	clone, base, handoff := evidenceFixture(t, map[string]string{"a.txt": "new\n"})
-	// Plant an evidence store but write no evidence.json (emPresent stays false).
 	if err := os.MkdirAll(filepath.Join(handoff, export.EvidenceBlobsDirname, "sha256"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -665,17 +594,10 @@ func TestImportEvidenceDirWithoutManifest(t *testing.T) {
 	}
 }
 
-// TestImportEvidenceCrossChannelSubstitution proves the channels never share a
-// blob store: an evidence entry whose content exists only under the repo blobs/
-// store (because a repo change carries the same bytes) cannot resolve, and the
-// evidence audit fails closed rather than borrowing the repo blob.
 func TestImportEvidenceCrossChannelSubstitution(t *testing.T) {
 	t.Parallel()
-	// The workspace adds a repo file whose content equals the evidence content,
-	// so sha256(pngContent) lands in the repo blobs/ store.
 	clone, base, handoff := evidenceFixture(t, map[string]string{"a.txt": "new\n", "shared.dat": pngContent})
 	e := evidenceEntry("shot", "image/png", pngContent)
-	// Write the manifest referencing that digest but NO evidence blob for it.
 	writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(e)))
 
 	res, err := Import(t.Context(), handoff, clone, testImportOptions(base))
@@ -687,8 +609,6 @@ func TestImportEvidenceCrossChannelSubstitution(t *testing.T) {
 	}
 }
 
-// reviewGuideFixture returns a valid agent-written review guide as a JSON
-// value, which a tamper case mutates before marshaling.
 func reviewGuideFixture() map[string]any {
 	return map[string]any{
 		"stops": []any{map[string]any{
@@ -704,7 +624,6 @@ func reviewGuideFixture() map[string]any {
 	}
 }
 
-// guideStop and guideExcerpt reach into a fixture for mutation.
 func guideStop(g map[string]any, i int) map[string]any {
 	return g["stops"].([]any)[i].(map[string]any)
 }
@@ -722,15 +641,12 @@ func marshalGuide(t *testing.T, g map[string]any) string {
 	return string(body)
 }
 
-// reviewGuideEntry is the entry the launcher declares for the review guide.
 func reviewGuideEntry(content string) export.EvidenceEntry {
 	e := evidenceEntry(export.ReviewGuideEvidenceLabel, "application/json", content)
 	e.Provenance.SensitivityClass = export.EvidenceSensitivitySensitive
 	return e
 }
 
-// importReviewGuide imports a one-change handoff whose evidence channel
-// carries entry over content.
 func importReviewGuide(t *testing.T, entry export.EvidenceEntry, content string, expectNoChanges bool) (Result, error) {
 	t.Helper()
 	workspace := map[string]string{"a.txt": "new\n"}
@@ -744,9 +660,6 @@ func importReviewGuide(t *testing.T, entry export.EvidenceEntry, content string,
 	return Import(t.Context(), handoff, clone, opts)
 }
 
-// TestImportReviewGuideBindsTheBuiltCommit: a valid guide becomes one claim
-// without inline text, head-bound to the commit the import built, with the
-// artifact id of that complete provenance.
 func TestImportReviewGuideBindsTheBuiltCommit(t *testing.T) {
 	t.Parallel()
 	content := marshalGuide(t, reviewGuideFixture())
@@ -775,8 +688,6 @@ func TestImportReviewGuideBindsTheBuiltCommit(t *testing.T) {
 	}
 }
 
-// TestImportReviewGuideWithoutCommitStaysUnbound: a blocked-shape import
-// builds no commit, so the guide claim has no head to name.
 func TestImportReviewGuideWithoutCommitStaysUnbound(t *testing.T) {
 	t.Parallel()
 	content := marshalGuide(t, reviewGuideFixture())
@@ -791,9 +702,6 @@ func TestImportReviewGuideWithoutCommitStaysUnbound(t *testing.T) {
 	}
 }
 
-// TestImportReviewGuideSecretIsAFinding: a credential in the guide's prose,
-// raw or spelled with JSON escapes, is a secret finding the production
-// profile rejects, and the guide claim never carries inline text.
 func TestImportReviewGuideSecretIsAFinding(t *testing.T) {
 	t.Parallel()
 	token := "ghp_" + strings.Repeat("A", 36)
@@ -823,9 +731,6 @@ func TestImportReviewGuideSecretIsAFinding(t *testing.T) {
 	}
 	t.Run("escaped", func(t *testing.T) {
 		t.Parallel()
-		// A JSON escape for "A" early in the token, so the raw bytes hold too
-		// short a run for any token rule while the decoded summary holds a
-		// whole token.
 		jsonEscapedA := `\` + "u0041"
 		g := reviewGuideFixture()
 		guideStop(g, 0)["summary"] = "MARKER"
@@ -841,9 +746,6 @@ func TestImportReviewGuideSecretIsAFinding(t *testing.T) {
 	})
 }
 
-// TestImportReviewGuideTamperFailsClosed: every malformed guide or forged
-// declaration fails the import with a typed error naming the entry, before
-// any commit is built.
 func TestImportReviewGuideTamperFailsClosed(t *testing.T) {
 	t.Parallel()
 	excerpts := func(n int) []any {
@@ -880,8 +782,6 @@ func TestImportReviewGuideTamperFailsClosed(t *testing.T) {
 		"empty caption":         func(g map[string]any) { guideExcerpt(g)["caption"] = "" },
 		"fractional start line": func(g map[string]any) { guideExcerpt(g)["start_line"] = 1.5 },
 		"path over 1024 chars":  func(g map[string]any) { guideExcerpt(g)["path"] = strings.Repeat("a", 1025) },
-		// A size cap trims, but never past a shape fault: each of these is
-		// over a cap and malformed, the fault inside what a trim would cut.
 		"over-long malformed range": func(g map[string]any) {
 			guideExcerpt(g)["start_line"] = 0
 			guideExcerpt(g)["end_line"] = 200
@@ -925,8 +825,6 @@ func TestImportReviewGuideTamperFailsClosed(t *testing.T) {
 		content: strings.Replace(valid, "The changed line.", "The \xff line.", 1),
 		entry:   reviewGuideEntry, want: ErrEvidenceMediaMismatch,
 	}
-	// An over-64-KiB guide is dropped rather than refused, but only after
-	// the declaration check and the media-type check on its bytes.
 	cases["over 64 KiB, not JSON"] = tamper{
 		content: valid[:len(valid)-1] + strings.Repeat(" ", MaxReviewGuideBytes) + "}{",
 		entry:   reviewGuideEntry, want: ErrEvidenceMediaMismatch,
@@ -974,9 +872,6 @@ func TestImportReviewGuideTamperFailsClosed(t *testing.T) {
 	}
 }
 
-// TestImportReviewGuideSharingADigestFailsClosed: a guide whose bytes equal
-// another entry's would leave the ready item's digest naming two claims, so
-// the import refuses it before anything publishes.
 func TestImportReviewGuideSharingADigestFailsClosed(t *testing.T) {
 	t.Parallel()
 	content := marshalGuide(t, reviewGuideFixture())

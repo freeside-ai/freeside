@@ -21,10 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// fakeLauncher stands in for slot-run: it creates the job directory prepare
-// would and records every operation, so the room's sequencing and absence
-// rule run without root. A job prepared from probeDir is a probe job: its
-// run plays probe, and the recipe-only hooks below leave it alone.
 type fakeLauncher struct {
 	root     string
 	probeDir string
@@ -33,41 +29,24 @@ type fakeLauncher struct {
 	calls    []string
 	prepares []prepareCall
 	runs     []runRequest
-	// profiles maps a job id to the profile prepare installed.
 	profiles map[string][]byte
 
-	// jobDirMode is the mode a recipe job's prepare gives the job directory;
-	// zero is 0700.
-	jobDirMode os.FileMode
-	// uid is what prepare and reap report; zero is testSlotUID.
-	uid int
-	// reapUID overrides the uid reap reports.
-	reapUID int
-	// prepareHook runs inside a recipe job's prepare before it acts; a
-	// non-nil error is prepare's result.
-	prepareHook func(ctx context.Context) error
-	// prepareErr fails every prepare, probe jobs included.
-	prepareErr error
-	reportHome string
-	// reportCaches overrides the cache keys a recipe job's prepare reports.
-	reportCaches *jobCaches
-	// ports are what prepare reports for each slot: the room's own sets,
-	// as newTestRoom sets them, unless a test changes one.
-	ports      map[string]slotPortSet
-	reapErr    error
-	cleanupErr error
-	// recipeCleanupErr fails only a recipe job's cleanup.
+	jobDirMode       os.FileMode
+	uid              int
+	reapUID          int
+	prepareHook      func(ctx context.Context) error
+	prepareErr       error
+	reportHome       string
+	reportCaches     *jobCaches
+	ports            map[string]slotPortSet
+	reapErr          error
+	cleanupErr       error
 	recipeCleanupErr error
-	// command plays a recipe command; reaped closes on the first reap after
-	// it starts.
-	command  func(req runRequest, out io.Writer, reaped <-chan struct{}) runOutcome
-	reaped   chan struct{}
-	reapOnce *sync.Once
-	// probe plays a probe job and returns its report and exit status; nil
-	// reports every check of the job's argv ok.
-	probe func(req runRequest, profile []byte) (string, int)
-	// live answers ownsProcess; nil means the slot owns nothing.
-	live func(uid int) bool
+	command          func(req runRequest, out io.Writer, reaped <-chan struct{}) runOutcome
+	reaped           chan struct{}
+	reapOnce         *sync.Once
+	probe            func(req runRequest, profile []byte) (string, int)
+	live             func(uid int) bool
 }
 
 type prepareCall struct {
@@ -91,7 +70,6 @@ func isProbeArgv(argv []string) bool {
 	return len(argv) > len(probeCommand) && slices.Equal(argv[:len(probeCommand)], probeCommand)
 }
 
-// specFromArgv rebuilds the probe spec a probe argv was built from.
 func specFromArgv(argv []string) probeSpec {
 	mode, args := argv[len(probeCommand)], argv[len(probeCommand)+1:]
 	switch mode {
@@ -118,7 +96,6 @@ func specFromArgv(argv []string) probeSpec {
 	panic("unknown probe mode " + mode)
 }
 
-// passingReport is the report a confined slot's probe prints for spec.
 func passingReport(spec probeSpec) string {
 	var b strings.Builder
 	for _, c := range spec.checks {
@@ -128,7 +105,6 @@ func passingReport(spec probeSpec) string {
 	return b.String()
 }
 
-// failingReport is spec's passing report with check failed instead.
 func failingReport(spec probeSpec, check string) string {
 	return strings.Replace(passingReport(spec), "ok "+check+"\n", "FAIL "+check+": succeeded\n", 1)
 }
@@ -139,10 +115,6 @@ func (f *fakeLauncher) record(call string) {
 	f.calls = append(f.calls, call)
 }
 
-// testSlotUID is the uid a fake slot runs as: the test's own, or a stand-in
-// when the test runs as root, as it does in the project image's recipe proof
-// (#3013). A real slot is never root: parseUID refuses uid 0, and teardown
-// reads a prepared uid of 0 as none reported and skips its uid check.
 func testSlotUID() int {
 	if uid := os.Getuid(); uid != 0 {
 		return uid
@@ -188,8 +160,6 @@ func (f *fakeLauncher) prepare(ctx context.Context, slot, jobID, workdir string,
 	if err := os.Chmod(jobDir, mode); err != nil {
 		return preparedJob{}, err
 	}
-	// As root, hand the directory to the stand-in slot uid, as slot-run's
-	// prepare does. A test that sets uid still finds it owned by another.
 	if os.Getuid() == 0 {
 		if err := os.Chown(jobDir, testSlotUID(), -1); err != nil {
 			return preparedJob{}, err
@@ -277,7 +247,6 @@ func (f *fakeLauncher) snapshot() ([]string, []prepareCall, []runRequest) {
 	return slices.Clone(f.calls), slices.Clone(f.prepares), slices.Clone(f.runs)
 }
 
-// recipeJobs returns the prepares and runs of recipe jobs only.
 func (f *fakeLauncher) recipeJobs() ([]prepareCall, []runRequest) {
 	_, prepares, runs := f.snapshot()
 	prepares = slices.DeleteFunc(prepares, func(p prepareCall) bool { return p.workdir == f.probeDir })
@@ -285,12 +254,10 @@ func (f *fakeLauncher) recipeJobs() ([]prepareCall, []runRequest) {
 	return prepares, runs
 }
 
-// probeJob is the launcher calls of one passing probe job on slot.
 func probeJob(slot string) []string {
 	return []string{"prepare " + slot, "run " + slot, "reap " + slot, "cleanup " + slot}
 }
 
-// withProbe is calls prefixed with the pre-job probe's on slot1.
 func withProbe(calls ...string) []string {
 	return append(probeJob("slot1"), calls...)
 }
@@ -342,8 +309,6 @@ func installHelper(t *testing.T, path string, script []byte) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	// The fake launcher never executes the helper, so owner read and write
-	// are enough for the trust check.
 	if err := os.WriteFile(path, script, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +363,6 @@ func TestRunPreparesRunsAndReleasesSlot(t *testing.T) {
 		t.Fatalf("run request = %+v", req)
 	}
 
-	// The one slot is free again.
 	if _, err := room.Run(t.Context(), workdir, []string{"true"}); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
@@ -433,10 +397,8 @@ func TestRunRefusesJobDirectoryNotPrivateToSlot(t *testing.T) {
 		setup func(*fakeLauncher)
 		calls []string
 	}{
-		// The mode applies to the recipe job, so its probe passes first.
 		"group readable": {setup: func(f *fakeLauncher) { f.jobDirMode = 0o750 }, calls: withProbe(refused...)},
-		// A slot that is another uid refuses the probe's job already.
-		"other uid": {setup: func(f *fakeLauncher) { f.uid = testSlotUID() + 1 }, calls: refused},
+		"other uid":      {setup: func(f *fakeLauncher) { f.uid = testSlotUID() + 1 }, calls: refused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeLauncher()
@@ -733,9 +695,6 @@ func TestRunQuarantinesSlotWhoseAbsenceIsUnproven(t *testing.T) {
 	}
 }
 
-// TestRunNamesExitStatusWhenTeardownFails has a recipe command exit and its
-// cleanup fail, as a slot left with an entry it cannot remove does, and
-// checks the error still says how the command ended.
 func TestRunNamesExitStatusWhenTeardownFails(t *testing.T) {
 	t.Parallel()
 	for _, code := range []int{0, 3} {
@@ -845,8 +804,6 @@ func TestRunRefusesOffMacOS(t *testing.T) {
 	}
 }
 
-// TestNewRoomRefusesToRunOffMacOS builds the production room on a host that
-// is not macOS, as the engine will on Linux, and checks Run refuses by name.
 func TestNewRoomRefusesToRunOffMacOS(t *testing.T) {
 	t.Parallel()
 	if hostSupported {

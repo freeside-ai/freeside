@@ -14,9 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// admittedPublication returns the publication bytes the occurrence's first
-// production attempt froze and the publication its started specification
-// invocation carries.
 func (f intakeFixture) admittedPublication(
 	t *testing.T, o domain.IntakeOccurrence,
 ) ([]byte, engine.ProductionPublication, engine.ProductionPublication) {
@@ -51,9 +48,6 @@ func (f intakeFixture) admittedPublication(
 	return attempt.Publication, frozen, request.Publication
 }
 
-// TestIntakeFreezesIntakeRecipeOnFirstAdmission proves a new label-initiated run
-// freezes freeside.intake-publication/v2 beside its literal title and body, and
-// the started specification carries that record.
 func TestIntakeFreezesIntakeRecipeOnFirstAdmission(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)
@@ -116,12 +110,6 @@ func TestIntakeFreezesPublicationWithoutLabelDirectives(t *testing.T) {
 	}
 }
 
-// TestIntakePreChangeOccurrenceReplaysLiteralRecord proves an occurrence whose
-// first attempt was frozen with the pre-#1491 title keeps its literal record.
-// The seed is the attempt a pre-change admission stored before crashing ahead
-// of BindIntakeAdmission. The re-run admission must converge on those bytes
-// instead of failing the attempt's immutability check, and the start must
-// submit the same record.
 func TestIntakePreChangeOccurrenceReplaysLiteralRecord(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)

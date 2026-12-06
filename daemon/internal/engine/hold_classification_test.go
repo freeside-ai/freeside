@@ -19,9 +19,6 @@ type holdClassificationCase struct {
 	err  error
 }
 
-// joinedHoldClassificationCases are the joined errors whose precedence a
-// classifier decides: which cause's reason and check win, and whether any
-// cause makes a quiet predicate match.
 func joinedHoldClassificationCases() []holdClassificationCase {
 	return []holdClassificationCase{
 		{
@@ -67,8 +64,6 @@ func joinedHoldClassificationCases() []holdClassificationCase {
 	}
 }
 
-// holdClassification is every classifier's answer for one error, as the
-// dispatch lanes see it.
 type holdClassification struct {
 	Case                          string                   `json:"case"`
 	HoldReason                    domain.RunHoldReason     `json:"hold_reason"`
@@ -81,8 +76,6 @@ type holdClassification struct {
 	RefusalHoldReason             bool                     `json:"refusal_hold_reason"`
 }
 
-// classifyHold renders every classifier's answer for err, wrapped as the
-// dispatch lanes wrap it.
 func classifyHold(name string, err error) holdClassification {
 	wrapped := fmt.Errorf("intent %q: dispatch: %w", "inv-1", err)
 	reason, _ := dispatchHoldReason(wrapped)
@@ -100,10 +93,6 @@ func classifyHold(name string, err error) holdClassification {
 	}
 }
 
-// TestHoldClassificationGolden pins every classifier's answer for every
-// holdClasses sentinel and for the joined errors whose precedence matters,
-// so a change to how the dispatch path holds, refuses, or records an error,
-// including a row added or dropped, shows up as a golden diff.
 func TestHoldClassificationGolden(t *testing.T) {
 	t.Parallel()
 	var rows []holdClassification

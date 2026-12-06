@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// drainDispatchFixture is a specification fixture whose writer attempt the
-// test drains, before or after it is recorded.
 type drainDispatchFixture struct {
 	fixture      specificationFixture
 	engine       *Engine
@@ -65,10 +63,6 @@ func (h *drainDispatchFixture) attemptRecorded(t *testing.T) bool {
 	return recorded
 }
 
-// TestUpdateDrainHoldsANewWriterLaunch: in both operating modes a drain holds
-// a writer attempt not yet recorded, as an update_drain hold on its run, and
-// a submission made while draining is accepted. The lift ends the hold, and
-// the next pass starts the attempt.
 func TestUpdateDrainHoldsANewWriterLaunch(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []domain.OperatingMode{domain.ModeAttendedDev, domain.ModeUnattended} {
@@ -98,8 +92,6 @@ func TestUpdateDrainHoldsANewWriterLaunch(t *testing.T) {
 				t.Fatalf("hold after the lift = %+v, want none", hold)
 			}
 			if mode == domain.ModeUnattended {
-				// The unattended gate has its own conditions; the drain's
-				// part ends with the lift.
 				return
 			}
 			if started := h.dispatch(t); started != 1 {
@@ -109,8 +101,6 @@ func TestUpdateDrainHoldsANewWriterLaunch(t *testing.T) {
 	}
 }
 
-// failFirstStart refuses its first Start, leaving an attempt recorded and
-// not started, as a daemon that crashed between the two would.
 type failFirstStart struct {
 	exec.StageDriver
 	refused atomic.Bool
@@ -123,8 +113,6 @@ func (d *failFirstStart) Start(ctx context.Context, id domain.InvocationID, spec
 	return d.StageDriver.Start(ctx, id, spec)
 }
 
-// TestUpdateDrainStartsAnAttemptRecordedBeforeIt: an attempt recorded before
-// the drain is running work, so a pass under the drain still starts it.
 func TestUpdateDrainStartsAnAttemptRecordedBeforeIt(t *testing.T) {
 	t.Parallel()
 	h := newDrainDispatchFixture(t, func(driver exec.StageDriver) exec.StageDriver {
@@ -148,9 +136,6 @@ func TestUpdateDrainStartsAnAttemptRecordedBeforeIt(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainBackstopsTheAttemptWrite: a drain committed after
-// dispatch's read and before the attempt's write still appends no attempt,
-// because the write's own transaction checks the drain again.
 func TestUpdateDrainBackstopsTheAttemptWrite(t *testing.T) {
 	t.Parallel()
 	h := newDrainDispatchFixture(t, nil)

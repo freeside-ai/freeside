@@ -10,11 +10,6 @@ import (
 	"testing"
 )
 
-// TestWalkWorkspaceRealFilesystem drives the walker over a real on-disk
-// workspace through os.DirFS, the exact fs.FS the helper binary uses:
-// real symlinks (relative, absolute, dangling), a FIFO, a setuid file,
-// and a submodule marked by a .git file. Complements the MapFS test,
-// which fakes the modes a real unprivileged filesystem can't create.
 func TestWalkWorkspaceRealFilesystem(t *testing.T) {
 	dir := t.TempDir()
 	mustMkdir(t, dir, ".git")
@@ -56,7 +51,6 @@ func TestWalkWorkspaceRealFilesystem(t *testing.T) {
 		{Path: "bin/tool.sh", Kind: EntryRegular, Mode: ptrTo("0755"), Size: ptrTo(int64(17))},
 		{Path: "docs-link", Kind: EntrySymlink, Target: ptrTo("README.md")},
 		{Path: "gone-link", Kind: EntrySymlink, Target: ptrTo("/nonexistent/target")},
-		// 0600 normalizes to 0644: only the owner-executable bit survives.
 		{Path: "nested/deep/file.txt", Kind: EntryRegular, Mode: ptrTo("0644"), Size: ptrTo(int64(8))},
 		{Path: "queue", Kind: EntrySpecial},
 		{Path: "suid-helper", Kind: EntryUnusualMode, Mode: ptrTo("04755")},
@@ -92,8 +86,6 @@ func mustWrite(t *testing.T, dir, rel, content string, mode fs.FileMode) {
 	if err := os.WriteFile(p, []byte(content), mode); err != nil {
 		t.Fatal(err)
 	}
-	// WriteFile's mode is masked by umask; pin it explicitly so the
-	// classification the test asserts is the mode actually on disk.
 	if err := os.Chmod(p, mode); err != nil {
 		t.Fatal(err)
 	}

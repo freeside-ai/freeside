@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestHTTPRestartReadiness: a paired device reads the verdict, which is not
-// ready with no drain and ready once a drain is in force with nothing held,
-// and an unpaired request is refused.
 func TestHTTPRestartReadiness(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

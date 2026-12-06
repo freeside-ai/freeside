@@ -19,30 +19,12 @@ import (
 
 var supersessionAt = time.Date(2026, 10, 1, 15, 0, 0, 0, time.UTC)
 
-// supersessionOtherRun is a second run in the same store. It has no
-// diminishing-returns item, so its records can pass the scope check and never
-// the authority check.
 const supersessionOtherRun = domain.RunID("run-supersession-other")
 
-// supersessionFixture is a store holding one valid supersession's parents and
-// the record itself, not yet written.
-//
-// The main run is seedDriftDiminishingDecision's: round 1 lists finding-a,
-// whose fixed disposition names round 2's review as its remediation. Round 2's
-// audit is over_hardened and reverses finding-a, and round 2's item parks on
-// that audit and is concluded by the given action.
-//
-// The other run has three rounds. Round 1 lists a fixed, a kept (fixed but
-// never reversed), a declined, and a deferred finding. Round 2's audit is
-// over_hardened, reversing the fixed finding, and round 3's is converged. Its
-// reversing round is the main run's, so its record differs from an accepted
-// one in the run alone.
 type supersessionFixture struct {
-	st       *store.Store
-	decision store.ReviewDiminishingDecision
-	record   domain.FindingDispositionSupersession
-	// otherRecord passes the scope check in the other run. Its authority
-	// names the main run's item.
+	st             *store.Store
+	decision       store.ReviewDiminishingDecision
+	record         domain.FindingDispositionSupersession
 	otherRecord    domain.FindingDispositionSupersession
 	otherConverged domain.DriftAudit
 }
@@ -72,8 +54,6 @@ func seedSupersession(
 		adjudicationReviewRecord(t, other, 3,
 			[]domain.FindingID{driftRoundFinding(other, 3)}, supersessionAt.Add(2*time.Minute)),
 	}
-	// An adjudication covers its round's whole batch: the two final
-	// dispositions it authorizes and the two findings routed to remediation.
 	modelEntry := func(
 		id domain.FindingID, goal domain.GoalRelationship, route domain.AdjudicationRoute,
 	) domain.FindingAdjudicationEntry {
@@ -117,7 +97,6 @@ func seedSupersession(
 			if err := tx.PutReviewRecord(ctx, otherRounds[round-1], []domain.Finding{finding}); err != nil {
 				return err
 			}
-			// Each audit is written while its round is the run's latest.
 			roundAudit := otherOverHardened
 			if round == 3 {
 				roundAudit = otherConverged
@@ -194,7 +173,6 @@ func putSupersession(
 	})
 }
 
-// putSupersessionSuccessor moves the run past round 2 with a recorded round 3.
 func putSupersessionSuccessor(t *testing.T, st *store.Store, runID domain.RunID) {
 	t.Helper()
 	ctx := context.Background()
@@ -264,9 +242,6 @@ func TestDispositionSupersessionRoundTripAndReplay(t *testing.T) {
 	}
 }
 
-// TestDispositionSupersessionWriteRefusals changes one thing at a time in a
-// record the store accepts. want names the sentinel and stage names the check
-// that must refuse it, so a refusal by a different check fails the case.
 func TestDispositionSupersessionWriteRefusals(t *testing.T) {
 	t.Parallel()
 	runID := domain.RunID("run-supersession-refusals")
@@ -374,8 +349,6 @@ func TestDispositionSupersessionWriteRefusals(t *testing.T) {
 			domain.ErrParentKeyMismatch, commandStage,
 		},
 		{
-			// The other run's record is in scope for the same round; its item
-			// is the main run's.
 			"item for another run", fx.otherRecord,
 			domain.ErrParentKeyMismatch, commandStage,
 		},
@@ -389,21 +362,16 @@ func TestDispositionSupersessionWriteRefusals(t *testing.T) {
 			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.stage) {
 				t.Fatalf("put = %v, want %v from the %q check", err, tc.want, tc.stage)
 			}
-			// A missing parent must not read as a missing record.
 			if errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("refusal wraps ErrNotFound: %v", err)
 			}
 		})
 	}
-	// The unchanged record is still accepted, so each case above was refused
-	// for its one change.
 	if err := putSupersession(fx.st, fx.record); err != nil {
 		t.Fatalf("unchanged record: %v", err)
 	}
 }
 
-// TestDispositionSupersessionRefusesOtherDecisions covers the authority
-// refusals that need a differently concluded item.
 func TestDispositionSupersessionRefusesOtherDecisions(t *testing.T) {
 	t.Parallel()
 	for name, action := range map[string]domain.Action{
@@ -423,8 +391,6 @@ func TestDispositionSupersessionRefusesOtherDecisions(t *testing.T) {
 	}
 }
 
-// TestDispositionSupersessionRefusesAnotherRoundsItem records a reversal that
-// is in scope for round 3 and cites the same run's round-2 decision.
 func TestDispositionSupersessionRefusesAnotherRoundsItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -503,10 +469,6 @@ func TestDispositionSupersessionRefusesARoundWithASuccessor(t *testing.T) {
 	})
 }
 
-// TestDispositionSupersessionReadsFailClosed proves every read re-runs the
-// write-time checks: no copied column and no stored round, invocation, digest,
-// or command reference is trusted. A rewritten body carries a recomputed body
-// digest, so the integrity check can't mask the one under test.
 func TestDispositionSupersessionReadsFailClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -540,23 +502,17 @@ func TestDispositionSupersessionReadsFailClosed(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name   string
-		want   error
-		tamper func(*testing.T, *sql.DB, domain.FindingDispositionSupersession)
-		// keyedReadMisses marks a tamper that moves the row out of the keyed
-		// lookup, where only the whole-table list can still fail closed.
+		name            string
+		want            error
+		tamper          func(*testing.T, *sql.DB, domain.FindingDispositionSupersession)
 		keyedReadMisses bool
-		// successor records round 3 before the tamper. Without it the replay
-		// below must be refused by the tampered row itself, not by the
-		// written-once rule.
-		successor bool
+		successor       bool
 	}{
 		{name: "body changed under its digest", want: store.ErrRowInconsistent, tamper: exec(
 			`UPDATE finding_disposition_supersessions
 SET body = json_set(body, '$.created_at', '2026-10-01T17:00:00Z')`)},
 		{name: "copied run key moved", want: store.ErrRowInconsistent, tamper: exec(
 			`UPDATE finding_disposition_supersessions SET run_id = '` + string(supersessionOtherRun) + `'`)},
-		// Round 3 exists so the moved round still names a recorded round.
 		{name: "copied reversing round moved", want: store.ErrRowInconsistent, successor: true, tamper: exec(
 			`UPDATE finding_disposition_supersessions SET reversing_round = 3`)},
 		{
@@ -639,11 +595,8 @@ SET body = json_set(body, '$.created_at', '2026-10-01T17:00:00Z')`)},
 					t.Fatalf("keyed read of a moved row = %v, want ErrNotFound", err)
 				}
 			} else if !errors.Is(err, tc.want) || errors.Is(err, store.ErrNotFound) {
-				// A missing parent must not read as a missing record: a caller
-				// takes ErrNotFound to mean the fix was never reversed.
 				t.Fatalf("keyed read over a tampered row = %v, want %v and not ErrNotFound", err, tc.want)
 			}
-			// A replay of the original record can't paper over the tampered row.
 			err = putSupersession(reopened, fx.record)
 			if err == nil || (!tc.successor && !errors.Is(err, tc.want)) {
 				t.Fatalf("replay over a tampered row = %v, want %v", err, tc.want)

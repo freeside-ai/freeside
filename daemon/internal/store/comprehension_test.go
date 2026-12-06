@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// seedComprehensionDeps writes the run/item/device/command graph the
-// comprehension rows reference, in referential order.
 func seedComprehensionDeps(t *testing.T, ctx context.Context, s *store.Store, f fixtures) {
 	t.Helper()
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
@@ -40,8 +38,6 @@ func seedComprehensionDeps(t *testing.T, ctx context.Context, s *store.Store, f 
 	}
 }
 
-// comprehensionFixtures builds the surface, contract, and events the tests
-// share, all bound to the seeded item and device.
 func comprehensionFixtures(t *testing.T, f fixtures, ts time.Time) (
 	domain.ClientCapabilityContract, domain.DecisionActionSurface,
 	domain.ComprehensionEvent, domain.ComprehensionEvent,
@@ -82,8 +78,6 @@ func comprehensionFixtures(t *testing.T, f fixtures, ts time.Time) (
 	return contract, actionSurface, cardOpened, actionTaken
 }
 
-// TestComprehensionRoundTrip persists the capability contract, action surface,
-// events, and a defect, and reads them back through the observation surface.
 func TestComprehensionRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -121,7 +115,6 @@ func TestComprehensionRoundTrip(t *testing.T) {
 		t.Fatalf("record events/defect: %v", err)
 	}
 
-	// Read back through the observation surface and golden the persisted shapes.
 	var (
 		gotContract domain.ClientCapabilityContract
 		gotSurfaces []domain.DecisionActionSurface
@@ -179,9 +172,6 @@ func TestComprehensionRoundTrip(t *testing.T) {
 	}
 }
 
-// TestRecordComprehensionEventReplayReturnsTheRecordedRow: recording keeps
-// the client's received_at, and a replay returns the recorded row unchanged.
-// That the write never bumps the sync revision follows from WriteInternal.
 func TestRecordComprehensionEventReplayReturnsTheRecordedRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -203,8 +193,6 @@ func TestRecordComprehensionEventReplayReturnsTheRecordedRow(t *testing.T) {
 		t.Fatalf("recorded received_at = %v, want %v", recorded.ReceivedAt, cardOpened.ReceivedAt)
 	}
 
-	// Replay with a conflicting body under the same idempotency key: the stored
-	// row is returned unchanged (the client event_id is the idempotency key).
 	replay := cardOpened
 	replay.Sequence = 99
 	var replayed domain.ComprehensionEvent
@@ -220,8 +208,6 @@ func TestRecordComprehensionEventReplayReturnsTheRecordedRow(t *testing.T) {
 	}
 }
 
-// TestPutDecisionActionSurfaceIdempotent: a second put of the same
-// content-addressed surface returns the existing row rather than erroring.
 func TestPutDecisionActionSurfaceIdempotent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

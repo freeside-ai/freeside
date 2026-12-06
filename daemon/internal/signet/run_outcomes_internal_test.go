@@ -15,7 +15,6 @@ func TestBoundedRunOutcomeTextCutsAtARuneBoundary(t *testing.T) {
 	if got := boundedRunOutcomeText(short); got != short {
 		t.Fatal("text at the cap was cut")
 	}
-	// A three-byte rune straddles the cut point.
 	long := strings.Repeat("a", maxRunOutcomeTextBytes-len(runOutcomeTruncatedNote)-1) + strings.Repeat("€", 10)
 	got := boundedRunOutcomeText(long)
 	if len(got) > maxRunOutcomeTextBytes || !utf8.ValidString(got) || !strings.HasSuffix(got, runOutcomeTruncatedNote) {

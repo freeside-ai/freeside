@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// The proof pass seeds the project's real base, so it must get the workspace
-// a run gets. Left at the suite's synthetic default (64 MB), a repository
-// larger than that overflowed the volume and failed conformance on a
-// categorical base-proof mismatch (#2382's live run).
 func TestConformanceSuiteFixtureSeedsARunSizedWorkspace(t *testing.T) {
 	t.Parallel()
 	fx := conformanceSuiteFixture(

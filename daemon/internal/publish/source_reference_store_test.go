@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// closureFixture seeds the durable rows a source-issue-closure proposal needs
-// (project, issue-subject task, run, resolved policy, work-unit declaration) and
-// allocates the proposal instance, then builds the candidate and merge the
-// publisher will observe. gateValue selects the closure human-gate policy switch.
 type closureFixture struct {
 	store      *store.Store
 	path       string
@@ -143,9 +139,6 @@ func seedClosureFixture(t *testing.T, runID domain.RunID, gateValue string) clos
 	}
 }
 
-// seedForeignRunPolicy seeds a distinct project, task, run, and resolved policy
-// for runID in an existing store, so resolveClosure can read that run's policy
-// while the closure instance stays owned by a different run.
 func seedForeignRunPolicy(t *testing.T, s *store.Store, runID domain.RunID) {
 	t.Helper()
 	ctx := context.Background()
@@ -181,18 +174,10 @@ func seedForeignRunPolicy(t *testing.T, s *store.Store, runID domain.RunID) {
 	}
 }
 
-// TestResolveClosureForeignInstanceFailsClosed proves the publisher re-binds the
-// candidate's instance id to its run: an instance owned by another work unit
-// cannot authorize a close, even with a policy approval recorded against the
-// candidate's own merge. This closes the reconstruction/exported-struct gap where
-// a spoofed ClosureInstanceID would emit Closes for the other run's issue.
 func TestResolveClosureForeignInstanceFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := seedClosureFixture(t, "run-owner", "")
-	// Record a policy approval for the owner run's instance against the merge the
-	// publisher observes, so only the ownership re-bind stands between the foreign
-	// candidate and a wrong Closes.
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		_, err := tx.RecordPolicyClosureApproval(ctx, f.instanceID, f.merge, f.at)
 		return err
@@ -207,12 +192,6 @@ func TestResolveClosureForeignInstanceFailsClosed(t *testing.T) {
 	}
 }
 
-// TestResolveClosureDefaultPolicyWritesClosesFromRecordedApproval proves the
-// engine/publisher merge-match: a policy approval recorded at publication binds
-// the merge, and the publisher, building the same merge from its own identity,
-// head, and authorization base SHA, asks the matrix and writes Closes. It also
-// pins the default-policy invariant that the pull request is never managed as a
-// draft.
 func TestResolveClosureDefaultPolicyWritesClosesFromRecordedApproval(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -245,8 +224,6 @@ func TestResolveClosureDefaultPolicyWritesClosesFromRecordedApproval(t *testing.
 	}
 }
 
-// TestResolveClosureWithoutApprovalWritesRefs proves the publisher never reads a
-// close from the candidate: with no recorded approval the matrix yields Refs.
 func TestResolveClosureWithoutApprovalWritesRefs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -260,9 +237,6 @@ func TestResolveClosureWithoutApprovalWritesRefs(t *testing.T) {
 	}
 }
 
-// TestResolveClosureStaleApprovalWritesRefs proves a base advance voids an
-// earlier approval: an approval bound to a different base SHA does not authorize
-// a close for the merge the publisher observes now.
 func TestResolveClosureStaleApprovalWritesRefs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -279,16 +253,11 @@ func TestResolveClosureStaleApprovalWritesRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve closure: %v", err)
 	}
-	// A base-advance stale approval must not close the issue.
 	if res.outcome.Reference == domain.ClosureReferenceCloses {
 		t.Fatalf("stale approval closed the issue; want refs")
 	}
 }
 
-// TestResolveClosureHumanGateHoldsDraftUntilDecided proves the human-gate row of
-// the matrix: with the gate on and an open effect_proposal card bound to the
-// current merge, the publisher manages the draft state and holds the pull
-// request draft, referencing the issue while it is undecided.
 func TestResolveClosureHumanGateHoldsDraftUntilDecided(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

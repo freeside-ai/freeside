@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestExecutionConfigurationNoticeConverges pins that the card follows the
-// state across restarts: one open card naming the current reason, a changed
-// reason or a changed detail under one reason replacing it, and a running
-// driver concluding it.
 func TestExecutionConfigurationNoticeConverges(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -94,12 +90,6 @@ func TestExecutionStateReasonsNameTheirRemedy(t *testing.T) {
 	}
 }
 
-// TestLeftOutProjectCardsConverge pins a left-out project's card across
-// starts: an advisory card under its own project that names the cause, the
-// fix, and the pause and resume that restart the daemon; kept while the
-// reason holds, replaced when it changes, kept by a start that is driverless
-// for another reason, and concluded by one that serves the project or runs
-// no project.
 func TestLeftOutProjectCardsConverge(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -112,7 +102,7 @@ func TestLeftOutProjectCardsConverge(t *testing.T) {
 		state ExecutionState
 		out   []LeftOutProject
 		want  []LeftOutProject
-		kept  bool // the gadgets card is the last step's
+		kept  bool
 	}{
 		{state: ExecutionConfigured, out: []LeftOutProject{widgets, gadgets}, want: []LeftOutProject{gadgets, widgets}},
 		{state: ExecutionConfigured, out: []LeftOutProject{gadgets, widgets}, want: []LeftOutProject{gadgets, widgets}, kept: true},

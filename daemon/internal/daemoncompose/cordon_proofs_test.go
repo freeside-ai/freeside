@@ -30,23 +30,16 @@ const (
 	otherDigest  domain.Digest          = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
 )
 
-// fakeHostSuite stands in for one host's cordoned suite: it records
-// through its host's recorder as the real suite does, a superseding marker
-// and then the outcome for a full pass, and a failure for a failed probe.
 type fakeHostSuite struct {
 	t                     *testing.T
 	recorder              StoreConformanceRecorder
 	class                 domain.RunnerBackendClass
 	digest                domain.Digest
 	fullFails, probeFails bool
-	// check is what a failing full pass fails, "read" when it is empty.
-	check string
-	// silent cuts a full pass short after its superseding marker, as a
-	// dropped connection does.
-	silent        bool
-	fulls, probes atomic.Int32
-	// onFull, when set, runs as a full pass begins.
-	onFull func()
+	check                 string
+	silent                bool
+	fulls, probes         atomic.Int32
+	onFull                func()
 }
 
 func (f *fakeHostSuite) record(ctx context.Context, outcome domain.ConformanceOutcome) {
@@ -62,7 +55,6 @@ func (f *fakeHostSuite) record(ctx context.Context, outcome domain.ConformanceOu
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	// As the real suite does, a step is recorded past ctx's cancel.
 	if err := f.recorder.RecordBackendConformance(context.WithoutCancel(ctx), record); err != nil {
 		f.t.Fatal(err)
 	}
@@ -94,9 +86,6 @@ func (f *fakeHostSuite) ProbeBeforeJob(ctx context.Context) error {
 	return nil
 }
 
-// twoHostProofs is a runner holding a suite for the daemon's host and one
-// for host B, both on one configuration digest and both added, so each has
-// run its first full pass.
 func twoHostProofs(t *testing.T) (*store.Store, *cordonProofs, map[domain.ExecutionHostID]*fakeHostSuite) {
 	t.Helper()
 	ctx := t.Context()
@@ -160,10 +149,6 @@ func proofNotCurrent(t *testing.T, st *store.Store, host domain.ExecutionHostID)
 	})
 }
 
-// TestCordonProofsProveEachHost is #2165's acceptance 5 for start and the
-// schedule: each host takes a full pass when it joins and again on every
-// scheduled pass, each pass is recorded against its own host, and a host
-// whose condition doesn't change moves no revision.
 func TestCordonProofsProveEachHost(t *testing.T) {
 	t.Parallel()
 	st, proofs, suites := twoHostProofs(t)
@@ -195,9 +180,6 @@ func TestCordonProofsProveEachHost(t *testing.T) {
 	}
 }
 
-// TestCordonProofsFailedPassClosesItsHostAlone is acceptance 2's condition
-// half: a failed pass sets the proof condition on its host and no other,
-// and the next pass there clears it.
 func TestCordonProofsFailedPassClosesItsHostAlone(t *testing.T) {
 	t.Parallel()
 	st, proofs, suites := twoHostProofs(t)
@@ -222,10 +204,6 @@ func TestCordonProofsFailedPassClosesItsHostAlone(t *testing.T) {
 	}
 }
 
-// TestCordonProofsPreJobRerunsOnADigestChange is acceptance 5's digest
-// half: a job on the daemon's host reruns the full pass there when that
-// host's configuration digest changed, and nowhere else. A named host's job
-// reruns nothing (#3784).
 func TestCordonProofsPreJobRerunsOnADigestChange(t *testing.T) {
 	t.Parallel()
 	st, proofs, suites := twoHostProofs(t)
@@ -252,8 +230,6 @@ func TestCordonProofsPreJobRerunsOnADigestChange(t *testing.T) {
 		t.Fatalf("the daemon's host's digest change reran host B: %d full passes", suites[proofsHostB].fulls.Load())
 	}
 
-	// A named host's job waits for no pass: it is refused unprobed until one
-	// has run under the new configuration.
 	suites[proofsHostB].digest = otherDigest
 	if err := proofs.PreJob(t.Context(), proofsHostB, domain.BackendCordonedHostProcess); err == nil {
 		t.Fatal("a job on host B ran under a configuration it hasn't proved")
@@ -264,9 +240,6 @@ func TestCordonProofsPreJobRerunsOnADigestChange(t *testing.T) {
 	}
 }
 
-// TestCordonProofsRedProbeRefusesOnItsHost is acceptance 4: a red probe on
-// one host refuses the job, sets the proof condition there, and leaves the
-// other host's records and conditions as they were.
 func TestCordonProofsRedProbeRefusesOnItsHost(t *testing.T) {
 	t.Parallel()
 	for host, other := range map[domain.ExecutionHostID]domain.ExecutionHostID{
@@ -306,9 +279,6 @@ func testRedProbeRefuses(t *testing.T, host, other domain.ExecutionHostID) {
 	}
 }
 
-// TestCordonProofsDigestChangeRerunsOnce shows jobs that see one digest
-// change together rerun the host's full pass once, so a second pass's
-// marker can't refuse the first job's probe.
 func TestCordonProofsDigestChangeRerunsOnce(t *testing.T) {
 	t.Parallel()
 	_, proofs, suites := twoHostProofs(t)
@@ -327,10 +297,6 @@ func TestCordonProofsDigestChangeRerunsOnce(t *testing.T) {
 	}
 }
 
-// TestCordonProofsRecheckUnderWayLeavesTheCondition shows a settle outside
-// a pass, such as after a probe a beginning pass refused, leaves the proof
-// condition alone while the newest record is a recheck's marker; the pass
-// settles the host when it ends.
 func TestCordonProofsRecheckUnderWayLeavesTheCondition(t *testing.T) {
 	t.Parallel()
 	st, proofs, suites := twoHostProofs(t)
@@ -343,8 +309,6 @@ func TestCordonProofsRecheckUnderWayLeavesTheCondition(t *testing.T) {
 	}
 }
 
-// TestCordonProofsCanceledJobSettlesItsRedProbe shows a probe failure the
-// suite records after the job's ctx ended still sets the proof condition.
 func TestCordonProofsCanceledJobSettlesItsRedProbe(t *testing.T) {
 	t.Parallel()
 	st, proofs, suites := twoHostProofs(t)
@@ -359,10 +323,6 @@ func TestCordonProofsCanceledJobSettlesItsRedProbe(t *testing.T) {
 	}
 }
 
-// TestCordonProofsReplacedBinaryLeavesTheHostsProof shows a pass refused for a
-// replaced binary records nothing, leaves the host's newest record and proof
-// condition, isn't run again by the next job or hello, and is logged as a pass
-// that didn't run.
 func TestCordonProofsReplacedBinaryLeavesTheHostsProof(t *testing.T) {
 	t.Parallel()
 	st, proofs, _ := twoHostProofs(t)
@@ -395,9 +355,6 @@ func TestCordonProofsReplacedBinaryLeavesTheHostsProof(t *testing.T) {
 	}
 }
 
-// TestCordonProofsCanceledPassDoesNotBegin shows a job that waited out a pass a
-// shutdown cut short begins none of its own, whose marker would be the second
-// in a row.
 func TestCordonProofsCanceledPassDoesNotBegin(t *testing.T) {
 	t.Parallel()
 	_, proofs, _ := twoHostProofs(t)
@@ -414,11 +371,6 @@ func TestCordonProofsCanceledPassDoesNotBegin(t *testing.T) {
 	}
 }
 
-// TestCordonProofsKeepsClassesApart shows a host's Simulator class has its
-// own passes: they neither set nor clear the host's proof condition, a job
-// probes only its own class, and a change of the Simulator configuration
-// alone reruns only its pass. A scheduled run proves the cordoned class
-// first.
 func TestCordonProofsKeepsClassesApart(t *testing.T) {
 	t.Parallel()
 	st, proofs, suites := twoHostProofs(t)
@@ -455,8 +407,6 @@ func TestCordonProofsKeepsClassesApart(t *testing.T) {
 		t.Fatalf("a red Simulator proof refused a cordoned job: %v", err)
 	}
 
-	// A red cordoned proof sets the condition, and a Simulator pass after it
-	// leaves it set.
 	cordoned.fullFails = true
 	simulator.fullFails, simulator.probeFails = false, false
 	simulatorFirst := false
@@ -472,8 +422,6 @@ func TestCordonProofsKeepsClassesApart(t *testing.T) {
 		t.Fatalf("a Simulator pass cleared %s set by a red cordoned one", domain.ExecutionHostProofNotCurrent)
 	}
 
-	// A changed digest refuses its jobs until Join proves it, once; another
-	// launcher process is proved once too, and a pass it didn't answer again.
 	simulator.digest = proofsDigest
 	probes := simulator.probes.Load()
 	if err := proofs.PreJob(t.Context(), proofsHostB, simulator.class); err == nil || simulator.probes.Load() != probes {
@@ -498,8 +446,6 @@ func TestCordonProofsKeepsClassesApart(t *testing.T) {
 				step.silent, err, simulator.fulls.Load(), step.want)
 		}
 	}
-	// A doctor pass the host didn't answer is run again at its next hello,
-	// and doesn't fail the doctor.
 	simulator.silent = true
 	if err := proofs.RunScheduled(t.Context()); err != nil {
 		t.Fatal(err)
@@ -520,10 +466,6 @@ func TestCordonProofsKeepsClassesApart(t *testing.T) {
 	}
 }
 
-// TestNamedHostPreJobWaitsOnNoHost refuses a job on a named host while its
-// host's pass runs, and once a probe the host never answers reaches its bound:
-// the stage driver calls PreJob under the lock its other work takes. An
-// unanswered probe says nothing of the host's proof, so its condition stays.
 func TestNamedHostPreJobWaitsOnNoHost(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{
@@ -561,7 +503,6 @@ func testPreJobWaitsOnNoHost(t *testing.T, proofs *cordonProofs, at hostClass) {
 	})
 }
 
-// silentSuite never answers.
 type silentSuite struct{}
 
 func (silentSuite) Full(ctx context.Context) error { return silentSuite{}.ProbeBeforeJob(ctx) }
@@ -571,10 +512,6 @@ func (silentSuite) ProbeBeforeJob(ctx context.Context) error {
 	return fmt.Errorf("%w: %w", cordonhost.ErrNoAnswer, ctx.Err())
 }
 
-// TestAnUncordonedProofItsLauncherLostIsProvedAgain: a probe that went
-// unanswered, or was refused for a declaration the last pass made, has Join
-// prove the class again. A failed check, and a missing declaration no pass
-// made or a failed check withdrew, don't.
 func TestAnUncordonedProofItsLauncherLostIsProvedAgain(t *testing.T) {
 	t.Parallel()
 	undeclared := &cordon.ConformanceFailure{Check: cordon.CheckDeclaration, Reason: "no recorded pass"}
@@ -617,7 +554,6 @@ func TestAnUncordonedProofItsLauncherLostIsProvedAgain(t *testing.T) {
 	}
 }
 
-// scriptedSuite's passes answer full, and its probes each answer in turn.
 type scriptedSuite struct {
 	full   error
 	probes []error

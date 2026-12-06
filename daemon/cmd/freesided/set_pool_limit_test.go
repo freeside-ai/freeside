@@ -19,8 +19,6 @@ import (
 func setPoolLimitIdentity(id domain.AuthIdentityID, provider domain.AuthProvider) domain.AuthIdentity {
 	return domain.AuthIdentity{
 		ID: id, Provider: provider, AuthStoreMutationLease: true,
-		// Non-zero operator fields, so a revision that touched any of them
-		// would show in the whole-record comparisons below.
 		AccountBinding: "account-" + string(id), UsagePool: "pool-" + string(id), Budget: 500,
 		Enabled: true, CostOwner: "owner-" + string(id),
 		Interim: domain.InterimClientFacts{
@@ -79,7 +77,6 @@ func TestSetPoolLimitRecordsOnlyTheLimit(t *testing.T) {
 	if result != want {
 		t.Fatalf("result = %#v, want %#v", result, want)
 	}
-	// Repeating the same limit writes no revision.
 	result, err = runSetPoolLimit(t, t.Context(),
 		"-db", dbPath, "-pool", "pool-claude-writer", "-max-parallel-executions", "4")
 	if err != nil {
@@ -137,8 +134,6 @@ func TestSetPoolLimitRecordsOnlyTheLimit(t *testing.T) {
 	}
 }
 
-// TestSetPoolLimitSetsOnlyTheLimitsGiven: the call limit is set on its own or
-// with the launch limit, and a limit the command doesn't name keeps its value.
 func TestSetPoolLimitSetsOnlyTheLimitsGiven(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -196,9 +191,6 @@ func TestSetPoolLimitSetsOnlyTheLimitsGiven(t *testing.T) {
 	}
 }
 
-// TestSetPoolLimitRaisesTheRevision: clients sync the pool through the
-// bootstrap's usage_pools, so a new limit raises the revision a heartbeat
-// compares (plan §5.14).
 func TestSetPoolLimitRaisesTheRevision(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -234,8 +226,6 @@ func TestSetPoolLimitRaisesTheRevision(t *testing.T) {
 	}
 }
 
-// TestSetPoolLimitTakesTheIDAuthListPrints: an identity with no pool of its own
-// is limited through its derived pool, which auth list names for the operator.
 func TestSetPoolLimitTakesTheIDAuthListPrints(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

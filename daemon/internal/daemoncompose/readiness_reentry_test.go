@@ -21,9 +21,6 @@ var (
 	reentryTestReviewID = domain.InvocationID("review-reentry-round-1")
 )
 
-// reentryReadyItem seeds what a published production run leaves behind and the
-// re-entry authority's gate reads: the run's production ready item, its pull
-// request binding, and a clean review of the bound head.
 func reentryReadyItem(t *testing.T, st *store.Store, runID domain.RunID) domain.AttentionItem {
 	t.Helper()
 	ctx := context.Background()
@@ -79,8 +76,6 @@ func reentryReadyItem(t *testing.T, st *store.Store, runID domain.RunID) domain.
 	return item
 }
 
-// readReentry returns the run's current re-entry authority and whether the
-// production lane has a pending task under that authority's key.
 func readReentry(t *testing.T, st *store.Store, runID domain.RunID) (*domain.PublicationSuccessor, bool) {
 	t.Helper()
 	ctx := context.Background()
@@ -138,9 +133,6 @@ func assertNoReentry(t *testing.T, st *store.Store, runID domain.RunID) {
 	}
 }
 
-// TestActiveResourceReconcileStartsReadinessReentry proves the reconciler
-// starts a cycle for a pushed head, reviewed against the prior review's base,
-// and starts none for an invalidation no cycle can answer (issue #502).
 func TestActiveResourceReconcileStartsReadinessReentry(t *testing.T) {
 	t.Parallel()
 	reconcile := func(t *testing.T, st *store.Store, mutate func(*publish.PullObservation)) {
@@ -168,8 +160,6 @@ func TestActiveResourceReconcileStartsReadinessReentry(t *testing.T) {
 		assertReentryStarted(t, st, item,
 			domain.ReadinessInvalidationHeadChanged, reentryTestBase, reentryTestNewHead)
 
-		// A second pass finds the item superseded and the cycle already
-		// recorded: it neither fails nor starts another.
 		reconcile(t, st, push)
 		assertReentryStarted(t, st, item,
 			domain.ReadinessInvalidationHeadChanged, reentryTestBase, reentryTestNewHead)
@@ -205,11 +195,6 @@ func TestActiveResourceReconcileStartsReadinessReentry(t *testing.T) {
 	}
 }
 
-// TestActiveResourceReconcileDefersReentryWhileProjectNotReady: a pushed
-// head on a project that is not ready starts no cycle and is reported as a
-// pass failure, not a pass error, so the reconciler goes on to its other
-// resources. Nothing is written, and the first pass after the project is
-// ready supersedes the item and starts the cycle (#3205).
 func TestActiveResourceReconcileDefersReentryWhileProjectNotReady(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)

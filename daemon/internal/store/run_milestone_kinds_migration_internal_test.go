@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindRunMilestoneKinds returns a migrated store to the schema 0147
-// leaves: run_milestones rebuilt back to the baseline's kind CHECK list,
-// keeping its rows, and 0148 forgotten.
 func rewindRunMilestoneKinds(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindCordonedRunSettings(t, ctx, db)
@@ -47,16 +44,10 @@ func rewindRunMilestoneKinds(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestRunMilestoneKindsMigrationKeepsRows: milestones recorded at 0147 read
-// back unchanged and in record order after 0148; the rebuilt table then
-// stores every registered kind, keeps first observation wins, and leaves an
-// unknown stored kind to the decode's refusal.
 func TestRunMilestoneKindsMigrationKeepsRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := openRawThrough(t, "0148_")
-	// Ids out of insertion order: record order is the id, so the rebuild
-	// must carry ids over, not renumber.
 	if _, err := db.ExecContext(ctx, `INSERT INTO run_milestones
 		(id, run_id, kind, invocation_id, terminal, outcome, reason, recorded_at)
 		VALUES (7, 'run-1', 'publication_blocked', 'pub-1', NULL, NULL, 'trust_blocked', '2026-01-02T03:06:05Z'),
@@ -118,8 +109,6 @@ func TestRunMilestoneKindsMigrationKeepsRows(t *testing.T) {
 			t.Fatalf("append %s: %v", kind, err)
 		}
 	}
-	// A replay of one identity converges on the stored row: the unique
-	// index survived the rebuild.
 	if err := write.AppendRunMilestone(ctx, domain.RunMilestone{
 		RunID: "run-2", Kind: domain.MilestoneVerificationStarted, InvocationID: &inv,
 		RecordedAt: recorded.Add(time.Hour),

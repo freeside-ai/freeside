@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestReviewValidationEquivalence checks that a disposition load agrees with
-// itself across repeated reads and between read and write transactions, on an
-// intact store and under each forged row. Each mutation runs alone, then in a
-// few combinations that forge two links of one binding, then all together.
 func TestReviewValidationEquivalence(t *testing.T) {
 	t.Parallel()
 	mutations := map[string]string{
@@ -129,8 +125,6 @@ func TestReviewValidationReuseDoesNotKeepFailedChecks(t *testing.T) {
 	}
 }
 
-// A boundary may authenticate scope without authorizing the disposition. A
-// later unrestricted read must still check its final authority.
 func TestReviewValidationReuseBoundaryDoesNotSkipBinding(t *testing.T) {
 	t.Parallel()
 	st, artifact, _ := seedReviewValidation(t, 2, 2)

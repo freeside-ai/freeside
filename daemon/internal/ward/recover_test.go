@@ -18,12 +18,6 @@ import (
 
 const testRecoveryToken = "00112233445566778899aabbccddeeff"
 
-// recoveryFixture is a handoff fixture plus the journal and leaser recovery
-// needs, and helpers to construct the post-crash world directly: a real kill
-// cannot be simulated in-process (Handoff's deferred teardown always runs),
-// so tests place the dead run's objects in the fake runtime themselves,
-// labeled with the persisted token, exactly as the crashed process left
-// them.
 type recoveryFixture struct {
 	*handoffFixture
 	j *fakeJournal
@@ -41,7 +35,6 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 	return &recoveryFixture{handoffFixture: fx, j: j, l: l}
 }
 
-// openRecord journals an open record for hs bound to the fixture token.
 func (fx *recoveryFixture) openRecord(t *testing.T, hs HandoffSpec) HandoffJournalRecord {
 	t.Helper()
 	digest, err := specDigest(hs)
@@ -55,8 +48,6 @@ func (fx *recoveryFixture) openRecord(t *testing.T, hs HandoffSpec) HandoffJourn
 		OpenedAt:       time.Date(2026, 7, 1, 11, 0, 0, 0, time.UTC),
 	}
 	if hs.AuthStoreLease != nil {
-		// The recorded window matches the live rows the matching-row tests
-		// seed: the re-gate binds by exact window equality.
 		rec.Lease = &HandoffJournalLease{
 			AuthIdentityID: hs.AuthStoreLease.AuthIdentityID,
 			Holder:         hs.AuthStoreLease.Holder,
@@ -104,7 +95,6 @@ func (fx *recoveryFixture) recover(t *testing.T, runID string, hs HandoffSpec) (
 	return res, err
 }
 
-// wantClosed asserts the journal record's terminal outcome.
 func (fx *recoveryFixture) wantClosed(t *testing.T, runID string, want HandoffJournalOutcome) {
 	t.Helper()
 	rec := fx.j.snapshot(runID)
@@ -113,7 +103,6 @@ func (fx *recoveryFixture) wantClosed(t *testing.T, runID string, want HandoffJo
 	}
 }
 
-// wantOpen asserts the journal record was not closed.
 func (fx *recoveryFixture) wantOpen(t *testing.T, runID string) {
 	t.Helper()
 	rec := fx.j.snapshot(runID)
@@ -122,8 +111,6 @@ func (fx *recoveryFixture) wantOpen(t *testing.T, runID string) {
 	}
 }
 
-// TestRecoveryOutcomeEnum pins the enum shape: every registered member is
-// valid, and the zero value is invalid by design.
 func TestRecoveryOutcomeEnum(t *testing.T) {
 	t.Parallel()
 	for _, o := range AllRecoveryOutcomes {
@@ -136,11 +123,6 @@ func TestRecoveryOutcomeEnum(t *testing.T) {
 	}
 }
 
-// TestRecoverRefusals enumerates the reconstruction re-gate: every
-// malformed, diverged, or unsupported durable record refuses typed,
-// with no destructive action, no runtime call, and no loss commit. The
-// records are tampered in the journal itself — Recover reads the row, so the
-// row is the trust boundary.
 func TestRecoverRefusals(t *testing.T) {
 	t.Parallel()
 	completed := HandoffCompleted
@@ -257,8 +239,6 @@ func TestRecoverRefusesMismatchedBoundAuthStoreVolume(t *testing.T) {
 	}
 }
 
-// deadlineJournal asserts recovery's budget is in force before the first
-// durable read: a stalling adapter must be bounded by the recovery deadline.
 type deadlineJournal struct {
 	*fakeJournal
 	sawDeadline bool
@@ -269,9 +249,6 @@ func (j *deadlineJournal) Get(ctx context.Context, runID string) (HandoffJournal
 	return j.fakeJournal.Get(ctx, runID)
 }
 
-// TestAuditRunAbsentDetachesFromExpiredContext: the audit runs after the
-// detached teardown, so it must survive the run deadline the same way — a
-// spurious audit failure after teardown voids delivered work.
 func TestAuditRunAbsentDetachesFromExpiredContext(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -284,9 +261,6 @@ func TestAuditRunAbsentDetachesFromExpiredContext(t *testing.T) {
 	}
 }
 
-// TestRecoverBoundsDurableReads: the HandoffTimeout context wraps the
-// journal and lease-store reads too, so an adapter that honors its context
-// cannot block restart recovery indefinitely.
 func TestRecoverBoundsDurableReads(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -303,8 +277,6 @@ func TestRecoverBoundsDurableReads(t *testing.T) {
 	}
 }
 
-// TestRecoverMissingRecordRefuses: a run the journal has never seen has
-// nothing durable to recover; the refusal touches nothing.
 func TestRecoverMissingRecordRefuses(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -319,8 +291,6 @@ func TestRecoverMissingRecordRefuses(t *testing.T) {
 	}
 }
 
-// TestRecoverNilJournalRefuses: recovery without a journal has nothing
-// durable to commit to.
 func TestRecoverNilJournalRefuses(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -332,8 +302,6 @@ func TestRecoverNilJournalRefuses(t *testing.T) {
 	wantCheckFailure(t, err, CheckRecovery)
 }
 
-// TestRecoverLeasedNilLeaserRefuses: a leased record without a leaser cannot
-// end its window and refuses up front.
 func TestRecoverLeasedNilLeaserRefuses(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -346,10 +314,6 @@ func TestRecoverLeasedNilLeaserRefuses(t *testing.T) {
 	fx.wantOpen(t, hs.RunID)
 }
 
-// TestRecoverPreWriterCompleteTearsDownAndCommitsLoss: without the
-// writer-complete mark nothing is adoptable — the egress proxy died with the
-// daemon — so the stranded objects, including a still-running writer, are
-// reaped and the loss durably committed.
 func TestRecoverPreWriterCompleteTearsDownAndCommitsLoss(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -377,10 +341,6 @@ func TestRecoverPreWriterCompleteTearsDownAndCommitsLoss(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestRecoverSpecMismatchTearsDownAndCommitsLoss reproduces the daemon
-// upgrade shape: the journal was opened at one spec, and the build that
-// recovers it rebuilds a spec whose launcher argv differs. Recovery stops
-// trusting the spec and finishes the run from the record alone.
 func TestRecoverSpecMismatchTearsDownAndCommitsLoss(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -410,15 +370,11 @@ func TestRecoverSpecMismatchTearsDownAndCommitsLoss(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// divergedSpec is hs as a newer build rebuilds it: the launcher argv
-// changed, so its digest no longer matches a record journalled for hs.
 func divergedSpec(hs HandoffSpec) HandoffSpec {
 	hs.Agent.Command = []string{"sh", "-c", "false"}
 	return hs
 }
 
-// TestRecoverSpecMismatchReleasesLeaseAfterCleanAudit: the record-only path
-// still releases the recorded window it re-gated against the live row.
 func TestRecoverSpecMismatchReleasesLeaseAfterCleanAudit(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -442,9 +398,6 @@ func TestRecoverSpecMismatchReleasesLeaseAfterCleanAudit(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverSpecMismatchTokenOrphanBlocksLeaseRelease: a token-carrying
-// orphan under an unexpected name fails the audit, so the record stays open
-// and the window stays held, as on the spec-trusted path.
 func TestRecoverSpecMismatchTokenOrphanBlocksLeaseRelease(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -464,9 +417,6 @@ func TestRecoverSpecMismatchTokenOrphanBlocksLeaseRelease(t *testing.T) {
 	}
 }
 
-// TestRecoverSpecMismatchReleasesReadHoldAfterCleanAudit: a read-held record
-// releases its recorded window by the record's identity and holder, which
-// the untrusted spec no longer vouches for.
 func TestRecoverSpecMismatchReleasesReadHoldAfterCleanAudit(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -491,9 +441,6 @@ func TestRecoverSpecMismatchReleasesReadHoldAfterCleanAudit(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverSpecMismatchNeverAdoptsWriterComplete: a writer-complete record
-// would be adopted under a matching spec, but a mismatch starts no exporter
-// and tears the workspace down.
 func TestRecoverSpecMismatchNeverAdoptsWriterComplete(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -519,8 +466,6 @@ func TestRecoverSpecMismatchNeverAdoptsWriterComplete(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestRecoverSpecMismatchHonorsCancellation: recorded daemon cancellation
-// still outranks the loss.
 func TestRecoverSpecMismatchHonorsCancellation(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -542,9 +487,6 @@ func TestRecoverSpecMismatchHonorsCancellation(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestRecoverSpecMismatchLeavesClosedExportAlone: a completed record's
-// export can be re-verified only under its own spec, so a mismatch reports
-// a loss without touching the runtime or the recorded export directory.
 func TestRecoverSpecMismatchLeavesClosedExportAlone(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -579,8 +521,6 @@ func TestRecoverSpecMismatchLeavesClosedExportAlone(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffCompleted)
 }
 
-// TestRecoverUnamendedNonzeroMarkerCommitsFailure closes the crash window
-// after writer exit but before the live daemon amended the journal.
 func TestRecoverUnamendedNonzeroMarkerCommitsFailure(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -612,11 +552,6 @@ func TestRecoverUnamendedNonzeroMarkerCommitsFailure(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestRecoverUnamendedMemoryLimitKillNamesTheKill closes the same crash
-// window for a writer killed at its memory limit: recovery reads the
-// recorded agent's boot log and journals the kill before deleting it, so
-// the journal and the result both carry the kill. A writer still running at recovery is stopped
-// first, and its log read once it is stopped.
 func TestRecoverUnamendedMemoryLimitKillNamesTheKill(t *testing.T) {
 	t.Parallel()
 	for _, running := range []bool{false, true} {
@@ -657,10 +592,6 @@ func TestRecoverUnamendedMemoryLimitKillNamesTheKill(t *testing.T) {
 	}
 }
 
-// TestRecoverJournaledMemoryLimitKillNamesTheFailure covers the window
-// after the live daemon journaled the kill and deleted the writer, but
-// before it amended the failure status: the boot log is gone, the journal
-// carries the kill, and recovery classifies the status from the marker.
 func TestRecoverJournaledMemoryLimitKillNamesTheFailure(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -685,9 +616,6 @@ func TestRecoverJournaledMemoryLimitKillNamesTheFailure(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestRecoverAmendedMemoryLimitKillReportsIt covers the window after the
-// live daemon amended both the kill and the failure status: the journal
-// alone carries the result.
 func TestRecoverAmendedMemoryLimitKillReportsIt(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -712,9 +640,6 @@ func TestRecoverAmendedMemoryLimitKillReportsIt(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffFailed)
 }
 
-// TestRecoverWriterCompleteAdoptsToVerifiedExport: with the writer-complete
-// mark and a provably-owned workspace, recovery runs a fresh exporter and
-// releases a freshly verified export; the record closes completed.
 func TestRecoverWriterCompleteAdoptsToVerifiedExport(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -786,9 +711,6 @@ func TestRecoverWriterCompleteAdoptsToVerifiedExport(t *testing.T) {
 	}
 }
 
-// TestRecoverWriterCompleteWorkspaceGoneCommitsLoss: writer complete but the
-// workspace no longer exists — nothing of this run's to export, and the loss
-// says why.
 func TestRecoverWriterCompleteWorkspaceGoneCommitsLoss(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -808,9 +730,6 @@ func TestRecoverWriterCompleteWorkspaceGoneCommitsLoss(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverForeignWorkspaceCommitsLossUntouched: a same-name workspace
-// carrying someone else's token is not this run's; recovery commits loss
-// without touching it.
 func TestRecoverForeignWorkspaceCommitsLossUntouched(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -842,9 +761,6 @@ func TestRecoverForeignWorkspaceCommitsLossUntouched(t *testing.T) {
 	}
 }
 
-// TestRecoverUnprovableWorkspaceErrsWithoutLoss: labels that cannot be
-// observed prove neither ownership nor absence; recovery errors, commits
-// nothing, and leaves the record open for a retry.
 func TestRecoverUnprovableWorkspaceErrsWithoutLoss(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -877,9 +793,6 @@ func TestRecoverUnprovableWorkspaceErrsWithoutLoss(t *testing.T) {
 	fx.wantOpen(t, hs.RunID)
 }
 
-// TestRecoverTokenOrphanFailsAudit: an object under an unexpected name still
-// carrying this run's token fails the final audit — the loss cannot be
-// committed while anything of the run's provably survives.
 func TestRecoverTokenOrphanFailsAudit(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -898,8 +811,6 @@ func TestRecoverTokenOrphanFailsAudit(t *testing.T) {
 	}
 }
 
-// TestRecoverClosedLossIsIdempotent: the first recovery closes the record;
-// replaying its durable loss is safe and touches no runtime object.
 func TestRecoverClosedLossIsIdempotent(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -921,17 +832,11 @@ func TestRecoverClosedLossIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestRecoverLeasedLapsedWindowTolerated: a recovery arriving after the
-// window expired (the common crash case) treats the ended window as nothing
-// left to release and still commits its outcome.
 func TestRecoverLeasedLapsedWindowTolerated(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
 	hs := testLeasedHandoffSpec()
 	fx.openRecord(t, hs)
-	// The store still holds the crashed run's row, lapsed before the
-	// fixture's Now; a zero row would be an incoherent store, which fails
-	// the re-gate closed instead of modeling the common crash case.
 	fx.l.lease = domain.AuthStoreMutationLease{
 		AuthIdentityID: hs.AuthStoreLease.AuthIdentityID, Holder: hs.AuthStoreLease.Holder, Fence: 1,
 		AcquiredAt: time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
@@ -951,16 +856,11 @@ func TestRecoverLeasedLapsedWindowTolerated(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverLeasedReleaseFailureKeepsRecordOpen: a release refusal that is
-// not an ended window is a real teardown problem; recovery errors and the
-// record stays open.
 func TestRecoverLeasedReleaseFailureKeepsRecordOpen(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
 	hs := testLeasedHandoffSpec()
 	rec := fx.openRecord(t, hs)
-	// The live row matches the record's window (same fence, acquired before
-	// the record opened, still live), so the release is really attempted.
 	fx.l.lease = domain.AuthStoreMutationLease{
 		AuthIdentityID: rec.Lease.AuthIdentityID, Holder: rec.Lease.Holder, Fence: rec.Lease.Fence,
 		AcquiredAt: rec.OpenedAt.Add(-time.Hour), ExpiresAt: rec.OpenedAt.Add(100 * time.Hour),
@@ -976,9 +876,6 @@ func TestRecoverLeasedReleaseFailureKeepsRecordOpen(t *testing.T) {
 	fx.wantOpen(t, hs.RunID)
 }
 
-// TestRecoverAdoptionConformanceFailureCommitsLoss: an adoption failure that
-// is evidence about the run — here the scanner refusing the export — commits
-// loss: a retry would refuse the same way, and rerun is the honest signal.
 func TestRecoverAdoptionConformanceFailureCommitsLoss(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -1006,9 +903,6 @@ func TestRecoverAdoptionConformanceFailureCommitsLoss(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestRecoverAdoptionOperationalFailureRetryable: an operational failure
-// says nothing about the world; the workspace survives, the record stays
-// open, and the recovery can be retried.
 func TestRecoverAdoptionOperationalFailureRetryable(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -1037,7 +931,6 @@ func TestRecoverAdoptionOperationalFailureRetryable(t *testing.T) {
 	if !workspaceSurvives {
 		t.Fatal("an operational failure destroyed the still-adoptable workspace")
 	}
-	// The retry adopts the preserved workspace to a released export.
 	fail = false
 	res, err := fx.recover(t, hs.RunID, hs)
 	if err != nil {
@@ -1050,11 +943,6 @@ func TestRecoverAdoptionOperationalFailureRetryable(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestRecoverLeasedObserverFailureRetryable: the post-write credential
-// observer digests the leased volume, not the workspace, so its failure —
-// even one the observer path wraps in the conformance class, like a create
-// collision — is never evidence against the completed workspace; recovery
-// errors retryably, the workspace survives, and the retry adopts.
 func TestRecoverLeasedObserverFailureRetryable(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -1090,7 +978,6 @@ func TestRecoverLeasedObserverFailureRetryable(t *testing.T) {
 	if !workspaceSurvives {
 		t.Fatal("an observer failure destroyed the completed workspace")
 	}
-	// The retry adopts the preserved workspace to a released export.
 	fail = false
 	res, err := fx.recover(t, hs.RunID, hs)
 	if err != nil {
@@ -1106,12 +993,6 @@ func TestRecoverLeasedObserverFailureRetryable(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffCompleted)
 }
 
-// TestRecoverLapsedWindowReportsAttestationLost: with the recorded window
-// lapsed, later holders may have mutated the store since the writer, and no
-// fresh serialization can recreate the state the writer left; recovery
-// adopts, but reports the post-write attestation as lost (PostAttested
-// false, no observer run, no window taken) instead of attributing an
-// intervening holder's mutation to this run.
 func TestRecoverLapsedWindowReportsAttestationLost(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -1124,7 +1005,6 @@ func TestRecoverLapsedWindowReportsAttestationLost(t *testing.T) {
 	if err := fx.j.MarkWriterComplete(context.Background(), hs.RunID); err != nil {
 		t.Fatal(err)
 	}
-	// The store holds the crashed run's row, lapsed before the fixture's Now.
 	fx.l.lease = domain.AuthStoreMutationLease{
 		AuthIdentityID: rec.Lease.AuthIdentityID, Holder: rec.Lease.Holder, Fence: rec.Lease.Fence,
 		AcquiredAt: time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
@@ -1154,19 +1034,12 @@ func TestRecoverLapsedWindowReportsAttestationLost(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffCompleted)
 }
 
-// TestRecoverShortWindowSkipsObservation: an adopted window that would
-// expire before a full observation budget cannot guarantee the observer
-// runs unaccompanied — a takeover mid-read would write beside it — so the
-// observation is skipped and reported unattested; the still-live window is
-// still released after the clean audit.
 func TestRecoverShortWindowSkipsObservation(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
 	hs := testLeasedHandoffSpec()
 	rec := fx.openRecord(t, hs)
 	names := namesFor(hs.RunID)
-	// Live and matching, but with only a minute left: held for release,
-	// insufficient for an attributable observation.
 	rec.Lease.ExpiresAt = time.Date(2026, 7, 1, 12, 1, 0, 0, time.UTC)
 	fx.j.put(rec)
 	if err := fx.j.MarkCredentialObserved(context.Background(), hs.RunID, strings.Repeat("ab", 32)); err != nil {
@@ -1194,11 +1067,6 @@ func TestRecoverShortWindowSkipsObservation(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffCompleted)
 }
 
-// TestRecoverExporterLifecycleFailureRetryable: the exporter's
-// container-lifecycle stage says nothing about the workspace content, so a
-// failure there — even one the shared path wraps in the conformance class,
-// like an inspect error — must preserve the completed workspace and leave
-// the record open; only verifyExport's refusals commit loss.
 func TestRecoverExporterLifecycleFailureRetryable(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -1238,12 +1106,6 @@ func TestRecoverExporterLifecycleFailureRetryable(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffCompleted)
 }
 
-// TestRecoverTokenStrayContainerRefusesAdoption: a container under an
-// unexpected name still carrying this run's token could be a
-// credential-bearing writer mutating outside every lease window; adoption
-// refuses retryably before observing, acquiring a replacement window, or
-// exporting — and reaps nothing it cannot name. A foreign-token container
-// under an unexpected name is none of this run's business.
 func TestRecoverTokenStrayContainerRefusesAdoption(t *testing.T) {
 	t.Parallel()
 	for _, stray := range []string{"ours", "foreign"} {
@@ -1298,11 +1160,6 @@ func TestRecoverTokenStrayContainerRefusesAdoption(t *testing.T) {
 	}
 }
 
-// TestRecoverOversizeExportCommitsLoss: the export byte cap is a
-// deterministic fact about the immutable completed workspace — every retry
-// refuses identically — so it carries the content-evidence mark and commits
-// loss, delivering the caller its rerun-safe signal instead of an open
-// record that can never close.
 func TestRecoverOversizeExportCommitsLoss(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -1324,12 +1181,6 @@ func TestRecoverOversizeExportCommitsLoss(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverVerifyExportOperationalFailureRetryable: operational I/O
-// inside the verification stage (here a corrupt archive read) is not
-// content evidence — only the explicitly marked deterministic refusals
-// commit loss — so the workspace survives, the record stays open, and the
-// retry adopts. The regression pins the fail-safe default: an unmarked
-// conformance failure never destroys the workspace.
 func TestRecoverVerifyExportOperationalFailureRetryable(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -1343,8 +1194,6 @@ func TestRecoverVerifyExportOperationalFailureRetryable(t *testing.T) {
 	fail := true
 	fx.rt.onExport = func(id string, dest io.Writer) error {
 		if fail && id == names.Exporter {
-			// Garbage ahead of the archive: the verification stage's tar
-			// read fails as host/runtime I/O, not as content evidence.
 			_, _ = dest.Write([]byte("not a tar header"))
 		}
 		return nil
@@ -1371,23 +1220,14 @@ func TestRecoverVerifyExportOperationalFailureRetryable(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffCompleted)
 }
 
-// TestRecoverLeasedLaterWindowNeverReleased: a damaged row carrying a later
-// run's fence (sequential same-identity, same-holder acquisition is legal)
-// must not let this run's recovery release that later run's live window; the
-// live store row is the authority, and the binding is the recorded window's
-// exact equality with it — no decoded ordering claim is load-bearing, so
-// damage that also inflates OpenedAt past the later window's acquisition
-// (which would have satisfied an acquisition-precedes-Begin test) changes
-// nothing.
 func TestRecoverLeasedLaterWindowNeverReleased(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
 	hs := testLeasedHandoffSpec()
 	rec := fx.openRecord(t, hs)
-	// The later run's live window, acquired after this record really opened.
 	laterAcquired := rec.OpenedAt.Add(30 * time.Minute)
-	rec.Lease.Fence = 7                                // the damaged row carries the later window's fence
-	rec.OpenedAt = laterAcquired.Add(30 * time.Minute) // and an inflated OpenedAt past its acquisition
+	rec.Lease.Fence = 7
+	rec.OpenedAt = laterAcquired.Add(30 * time.Minute)
 	fx.j.put(rec)
 	fx.l.lease = domain.AuthStoreMutationLease{
 		AuthIdentityID: rec.Lease.AuthIdentityID, Holder: rec.Lease.Holder, Fence: 7,
@@ -1408,17 +1248,11 @@ func TestRecoverLeasedLaterWindowNeverReleased(t *testing.T) {
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
-// TestRecoverLeasedIncoherentRowFailsClosed: the re-gate's returned row
-// crosses the same trust boundary as every other leaser read; a malformed
-// row, or one naming another identity, is an incoherent store, so recovery
-// errors retryably — destroying nothing, releasing nothing, committing
-// nothing — instead of proceeding as though the window were not this run's.
 func TestRecoverLeasedIncoherentRowFailsClosed(t *testing.T) {
 	t.Parallel()
 	rows := map[string]domain.AuthStoreMutationLease{
 		"malformed": {
 			AuthIdentityID: "identity-fixture", Holder: "holder-fixture", Fence: 1,
-			// AcquiredAt missing: a row shape Validate refuses.
 			ExpiresAt: time.Date(2026, 7, 1, 13, 0, 0, 0, time.UTC),
 		},
 		"other-identity": {
@@ -1445,9 +1279,6 @@ func TestRecoverLeasedIncoherentRowFailsClosed(t *testing.T) {
 	}
 }
 
-// TestRecoverMismatchedObservedBaseRefused: a syntactically valid but wrong
-// observed base — or any base on a blank-seed record — is a damaged row, not
-// an attestation; both refuse before any action.
 func TestRecoverMismatchedObservedBaseRefused(t *testing.T) {
 	t.Parallel()
 	t.Run("seeded record with a different base", func(t *testing.T) {
@@ -1476,9 +1307,6 @@ func TestRecoverMismatchedObservedBaseRefused(t *testing.T) {
 	})
 }
 
-// TestRecoverWriterSurvivorContradictsCompletionClaim: an ours-classified
-// writer container standing beside a writer-complete record contradicts the
-// record; adoption refuses, commits nothing, and touches nothing.
 func TestRecoverWriterSurvivorContradictsCompletionClaim(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
@@ -1507,18 +1335,11 @@ func TestRecoverWriterSurvivorContradictsCompletionClaim(t *testing.T) {
 	}
 }
 
-// TestRecoverTokenOrphanBlocksLeaseRelease: in recovery the lease releases
-// on the audit's full-token absence bar, not teardown's name-keyed writer
-// check — a token-carrying orphan under an unexpected name must keep the
-// window held, or a new holder could acquire the identity beside a
-// credential-bearing survivor.
 func TestRecoverTokenOrphanBlocksLeaseRelease(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
 	hs := testLeasedHandoffSpec()
 	rec := fx.openRecord(t, hs)
-	// The live row matches this run's window, so only the audit stands
-	// between recovery and the release.
 	fx.l.lease = domain.AuthStoreMutationLease{
 		AuthIdentityID: rec.Lease.AuthIdentityID, Holder: rec.Lease.Holder, Fence: rec.Lease.Fence,
 		AcquiredAt: rec.OpenedAt.Add(-time.Hour), ExpiresAt: rec.OpenedAt.Add(100 * time.Hour),
@@ -1536,9 +1357,6 @@ func TestRecoverTokenOrphanBlocksLeaseRelease(t *testing.T) {
 	}
 }
 
-// TestRecoverLeasedReleasesAfterCleanAudit: with a clean world the recovery
-// still releases the window it re-gated as this run's — the audit-ordered
-// release is a stronger gate, not a dropped release.
 func TestRecoverLeasedReleasesAfterCleanAudit(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)

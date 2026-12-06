@@ -26,9 +26,6 @@ func readinessRecord(settings *domain.SettingsRevisions, at time.Time, failed ..
 	return r
 }
 
-// TestProjectReadinessIsKeyedByProjectAndRevisions: a record reads back
-// under its own key only, a later evaluation replaces it, and a key with no
-// record wraps ErrNotFound.
 func TestProjectReadinessIsKeyedByProjectAndRevisions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

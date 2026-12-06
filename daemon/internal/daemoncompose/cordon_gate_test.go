@@ -21,17 +21,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// fakeCordonLauncher scripts the backend and records what the gate sent.
 type fakeCordonLauncher struct {
 	mu       sync.Mutex
 	launchFn func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
 	checkFn  func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
 	checks   []cordon.CheckRequest
 	recover  cordon.RecoveryResult
-	// hold and holdErr are what DeviceHold answers.
-	hold    *cordon.DeviceHold
-	holdErr error
-	// readFn answers ReadLiveTranscript; reads counts its calls.
+	hold     *cordon.DeviceHold
+	holdErr  error
 	readFn   func(context.Context, string, int64, int) ([]byte, error)
 	reads    int
 	err      error
@@ -136,7 +133,6 @@ func testCordonAdmission() domain.ExecutionAdmission {
 	}
 }
 
-// tokenRead records the enrollment and generation a gate asked for.
 type tokenRead struct {
 	enrollment domain.ClientEnrollmentID
 	generation int
@@ -181,9 +177,6 @@ func testGateLaunch() stage.CordonLaunch {
 	}
 }
 
-// TestCordonGateLaunchUsesTheAdmittedGeneration shows the launch carries
-// the token of the generation the admission bound, and that the class's
-// proof is required when the daemon or the admission is unattended.
 func TestCordonGateLaunchUsesTheAdmittedGeneration(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -230,10 +223,6 @@ func TestCordonGateLaunchUsesTheAdmittedGeneration(t *testing.T) {
 	}
 }
 
-// TestCordonGateSettlesAfterAFailedProvenLaunch shows the gate settles the
-// host's proof condition after a launch that required proof fails, since
-// that launch's probe may have recorded a failure the runner never saw,
-// and only then.
 func TestCordonGateSettlesAfterAFailedProvenLaunch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -300,9 +289,6 @@ func TestCordonGateRefusesAnUnboundAdmission(t *testing.T) {
 	}
 }
 
-// TestCordonGateLaunchesAClassOnlyWhereItMayRun: an uncordoned class runs on
-// a named host alone, and a class with no rule file nowhere; a refused class's
-// token is never read.
 func TestCordonGateLaunchesAClassOnlyWhereItMayRun(t *testing.T) {
 	t.Parallel()
 	for _, host := range []domain.ExecutionHostID{domain.DaemonHostID, "mini"} {
@@ -331,9 +317,6 @@ func TestCordonGateLaunchesAClassOnlyWhereItMayRun(t *testing.T) {
 	}
 }
 
-// TestCordonGateDetachKeepsTheRunAlive shows a caller's cancellation
-// reaches the launch only until Detach begins: after it, the launch
-// returns detached with its own context never canceled.
 func TestCordonGateDetachKeepsTheRunAlive(t *testing.T) {
 	t.Parallel()
 	for _, detachFirst := range []bool{false, true} {
@@ -365,7 +348,6 @@ func TestCordonGateDetachKeepsTheRunAlive(t *testing.T) {
 			}()
 			<-started
 			if detachFirst {
-				// Shutdown: the process context ends, which detaches first.
 				cancel()
 			} else {
 				defer cancel()
@@ -382,9 +364,6 @@ func TestCordonGateDetachKeepsTheRunAlive(t *testing.T) {
 	}
 }
 
-// TestCordonGateShutdownDuringTheTokenRead shows a launch whose token read
-// a shutdown cuts short returns detached, so the driver leaves the intent
-// for recovery rather than recording it canceled.
 func TestCordonGateShutdownDuringTheTokenRead(t *testing.T) {
 	t.Parallel()
 	backend := newFakeCordonLauncher()
@@ -401,8 +380,6 @@ func TestCordonGateShutdownDuringTheTokenRead(t *testing.T) {
 	}
 }
 
-// TestCordonDriverLifetimeEndsAfterDetach pins the shutdown order: the
-// driver's lifetime is still live while detach runs.
 func TestCordonDriverLifetimeEndsAfterDetach(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -536,10 +513,6 @@ func TestCordonPortError(t *testing.T) {
 	}
 }
 
-// TestCordonGateReadLiveTranscript shows the gate carries a live transcript
-// read to its backend and maps a run with no directory to the port's
-// sentinel, sends a lost host nothing, and gives up on a host that never
-// answers.
 func TestCordonGateReadLiveTranscript(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

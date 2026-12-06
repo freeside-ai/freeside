@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// TestValidateAgentSpecViolations induces every check 1/2 violation the spec
-// vocabulary can express and asserts each fails closed with the right typed
-// check (acceptance 2 for checks 1 and 2).
 func TestValidateAgentSpecViolations(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -169,10 +166,6 @@ func TestValidateAgentSpecViolations(t *testing.T) {
 	}
 }
 
-// TestValidateAgentSpecInstructionPathOverlaps rejects both nesting
-// directions for both caller-controlled mount classes. Exact equality is
-// reserved for the one gate-authored instruction mount and remains covered by
-// the duplicate-target check.
 func TestValidateAgentSpecInstructionPathOverlaps(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -218,10 +211,6 @@ func TestValidateAgentSpecInstructionPathOverlaps(t *testing.T) {
 	}
 }
 
-// TestValidateAgentSpecLeasedViolations enumerates the leased-mount input
-// space: the identity-bound mount may be read-only (#383), but must exist,
-// remain separated from the workspace, and be the only writable credential
-// mount when a legacy mutable-store caller requests one.
 func TestValidateAgentSpecLeasedViolations(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -247,10 +236,6 @@ func TestValidateAgentSpecLeasedViolations(t *testing.T) {
 		{"leased mount reuses the workspace volume", func(s *ContainerSpec) {
 			s.Mounts[1].Source = names.Workspace
 		}},
-		// The leased identity volume is the one credential mount whose
-		// writability may legitimately be true, so an exempt leased target
-		// would be the one place a construction bug could hand the writer a
-		// read-write credential volume unchecked.
 		{"leased mount flips the admitted read-only bit", func(s *ContainerSpec) {
 			s.Mounts[1].ReadOnly = !s.Mounts[1].ReadOnly
 		}},
@@ -274,9 +259,6 @@ func TestValidateAgentSpecLeasedViolations(t *testing.T) {
 	}
 }
 
-// TestVerifyCredProof enumerates the credential proof's input space: the
-// proof comes out of an unscanned archive, so every malformed, incomplete,
-// duplicated, or forged shape is refused and nothing from it is echoed.
 func TestVerifyCredProof(t *testing.T) {
 	t.Parallel()
 	const nonce = "00000000000000000000000000000000"
@@ -287,7 +269,6 @@ func TestVerifyCredProof(t *testing.T) {
 	if err != nil || got != digest {
 		t.Fatalf("verifyCredProof(valid) = %q, %v; want digest, nil", got, err)
 	}
-	// Order independence and CRLF tolerance, the only laxities the parser has.
 	if _, err := verifyCredProof(
 		[]byte("cred_tree="+digest+"\r\nnonce="+nonce+"\r\n"),
 		nonce,
@@ -366,10 +347,6 @@ func TestVerifyCredProof(t *testing.T) {
 	}
 }
 
-// TestValidateAgentSpecRedactsMalformedEnv proves the pre-create refusal
-// never echoes an environment entry. A malformed bare entry is untrusted
-// caller input and may itself be a credential copied into the list without
-// a variable name.
 func TestValidateAgentSpecRedactsMalformedEnv(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -396,9 +373,7 @@ func TestValidateAgentSpecRedactsMalformedEnv(t *testing.T) {
 
 func agentReport(spec ContainerSpec) InspectReport {
 	return InspectReport{
-		ID: spec.Name,
-		// The runtime reports the full pinned reference (name@digest), as
-		// Apple container 1.1.0 does; the verifier parses it back out.
+		ID:                      spec.Name,
 		ImageReference:          spec.Image,
 		Command:                 append([]string(nil), spec.Command...),
 		WorkingDirectory:        "/",
@@ -425,9 +400,6 @@ func TestVerifyAgentAllowlistViolations(t *testing.T) {
 	}
 	agentImageName, agentImageDigest, _ := strings.Cut(spec.Image, "@")
 
-	// A tag on the observed reference is normalized away: the same name and
-	// pinned digest still conform, so a spec pinned by tag+digest matches the
-	// runtime's tag-dropped reference (acceptance #2).
 	tagged := agentReport(spec)
 	tagged.ImageReference = agentImageName + ":v1@" + agentImageDigest
 	if err := verifyAgentAllowlist(tagged, spec); err != nil {
@@ -487,12 +459,9 @@ func TestVerifyAgentAllowlistViolations(t *testing.T) {
 	}
 }
 
-// exporterReport is the runtime report matching the generated allowlist:
-// the fixture the check-4 violation cases mutate.
 func exporterReport(cfg Config, exporterID, workspaceVolume string) InspectReport {
 	return InspectReport{
-		ID: exporterID,
-		// The runtime reports the full pinned reference (name@digest).
+		ID:                      exporterID,
 		ImageReference:          cfg.ExporterImage,
 		Command:                 append([]string(nil), cfg.ExporterCommand...),
 		WorkingDirectory:        "/",
@@ -509,8 +478,6 @@ func exporterReport(cfg Config, exporterID, workspaceVolume string) InspectRepor
 	}
 }
 
-// seedRoleReport is the conforming observation of a seeding-role container
-// realized exactly as its generated spec asks.
 func seedRoleReport(cfg Config, spec ContainerSpec) InspectReport {
 	return InspectReport{
 		ID:                      spec.Name,
@@ -525,12 +492,6 @@ func seedRoleReport(cfg Config, spec ContainerSpec) InspectReport {
 	}
 }
 
-// TestVerifySeedRoleAllowlistViolations induces every seeding-role allowlist
-// violation and asserts each fails closed under the caller's check. The
-// mount-access case is the one that differs from check 4's rules and the one
-// that matters most: the seeder is the only container before the writer that
-// can write the workspace, so its access must match what was approved in both
-// directions.
 func TestVerifySeedRoleAllowlistViolations(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -557,8 +518,6 @@ func TestVerifySeedRoleAllowlistViolations(t *testing.T) {
 		{"wrong command", func(r *InspectReport) { r.Command = []string{"sh", "-c", "cp -a / /workspace/"} }},
 		{"no command", func(r *InspectReport) { r.Command = nil }},
 		{"wrong working directory", func(r *InspectReport) { r.WorkingDirectory = "/root" }},
-		// Inspect-before-execution: a seeder observed running may already have
-		// written the workspace before the gate approved what it would write.
 		{"already running", func(r *InspectReport) { r.State = StateRunning }},
 		{"no mounts", func(r *InspectReport) { r.Mounts = nil }},
 		{"extra mount", func(r *InspectReport) {
@@ -568,8 +527,6 @@ func TestVerifySeedRoleAllowlistViolations(t *testing.T) {
 		{"wrong volume", func(r *InspectReport) { r.Mounts[0].Source = "someone-elses-ws" }},
 		{"wrong target", func(r *InspectReport) { r.Mounts[0].Target = "/elsewhere" }},
 		{"contradictory access", func(r *InspectReport) { r.Mounts[0].AccessConflict = true }},
-		// The seeder was approved read-write; a read-only realization cannot
-		// place the checkout and must not be treated as conforming either.
 		{"read-only where read-write was approved", func(r *InspectReport) { r.Mounts[0].ReadOnly = true }},
 		{"ssh forwarding", func(r *InspectReport) { r.SSH = true }},
 		{"published socket", func(r *InspectReport) { r.PublishedSockets = []string{"/tmp/s"} }},
@@ -589,9 +546,6 @@ func TestVerifySeedRoleAllowlistViolations(t *testing.T) {
 	}
 }
 
-// TestVerifySeedRoleAllowlistRedactsValues holds the seeding verifier to check
-// 4's rule: an observed environment can carry a caller's credential, so a
-// refusal names the violation and never echoes the value.
 func TestVerifySeedRoleAllowlistRedactsValues(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -611,9 +565,6 @@ func TestVerifySeedRoleAllowlistRedactsValues(t *testing.T) {
 	}
 }
 
-// TestVerifyExporterAllowlistViolations induces every check 4 violation and
-// asserts each fails closed with the exporter_allowlist check (acceptance 2
-// for check 4).
 func TestVerifyExporterAllowlistViolations(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -625,7 +576,6 @@ func TestVerifyExporterAllowlistViolations(t *testing.T) {
 	}
 	exporterImageName, exporterImageDigest, _ := strings.Cut(cfg.ExporterImage, "@")
 
-	// A tag on the observed reference is normalized away (acceptance #2).
 	tagged := exporterReport(cfg, exporter, ws)
 	tagged.ImageReference = exporterImageName + ":v1@" + exporterImageDigest
 	if err := verifyExporterAllowlist(cfg, tagged, exporter, ws); err != nil {
@@ -681,9 +631,6 @@ func TestVerifyExporterAllowlistViolations(t *testing.T) {
 	}
 }
 
-// TestVerifyExporterAllowlistRedactsValues proves an environment violation
-// reports no runtime-derived key or value: either could itself be a
-// credential the gate exists to contain.
 func TestVerifyExporterAllowlistRedactsValues(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -703,8 +650,6 @@ func TestVerifyExporterAllowlistRedactsValues(t *testing.T) {
 	}
 }
 
-// TestConformanceReasonsRedactUntrustedFields pins the same invariant for
-// caller-built agent mounts and runtime-observed exporter fields.
 func TestConformanceReasonsRedactUntrustedFields(t *testing.T) {
 	t.Parallel()
 	const secret = "secret-field-fixture-value"
@@ -729,14 +674,11 @@ func validProof() []byte {
 	return []byte("workspace_mounted=ro\nworkspace_write=blocked\ncredentials=absent\nhost_home=absent\n")
 }
 
-// TestVerifyProof exercises check 5's strict proof contract (acceptance 2
-// for check 5): every deviation from the exact required observations fails.
 func TestVerifyProof(t *testing.T) {
 	t.Parallel()
 	if err := verifyProof(validProof()); err != nil {
 		t.Fatalf("valid proof: %v, want nil", err)
 	}
-	// Order-insensitive and CRLF-tolerant.
 	shuffled := []byte("host_home=absent\r\nworkspace_write=blocked\nworkspace_mounted=ro\n\ncredentials=absent\n")
 	if err := verifyProof(shuffled); err != nil {
 		t.Fatalf("reordered proof: %v, want nil", err)
@@ -766,8 +708,6 @@ func TestVerifyProof(t *testing.T) {
 	}
 }
 
-// TestVerifyProofRedactsArchiveContent proves every parser category keeps
-// unscanned proof bytes out of the returned conformance reason.
 func TestVerifyProofRedactsArchiveContent(t *testing.T) {
 	t.Parallel()
 	const secret = "secret-proof-fixture-value"

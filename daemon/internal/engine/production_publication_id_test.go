@@ -15,10 +15,6 @@ func TestProductionReviewHardLimitItemIDPreservesLegacyAndSeparatesRecovery(t *t
 		t.Fatalf("non-contradiction hard-limit id = %q, want legacy %q", got, want)
 	}
 
-	// The first attempted recovery namespace produced exactly this collision:
-	// its fixed "exhausted" segment was indistinguishable from a legal RunID
-	// in the normal review namespace. The recovered prefix now diverges before
-	// either function appends a caller-controlled run coordinate.
 	recovered := productionReviewHardLimitItemID(runID, 1, true)
 	foreignNormal := productionReviewItemID(domain.RunID("exhausted-run"), 1)
 	if recovered == foreignNormal {
@@ -39,13 +35,10 @@ func TestReadinessReentryExhaustionItemIDSeparatesCyclesAndNamespaces(t *testing
 	if got := readinessReentryExhaustionItemID(successor); got != itemID {
 		t.Fatalf("same cycle changed identity: %q != %q", got, itemID)
 	}
-	// A later cycle remains distinct even if it starts at the same round.
 	successor.PredecessorItemID = "production-ready-reentry-later"
 	if got := readinessReentryExhaustionItemID(successor); got == itemID {
 		t.Fatalf("later cycle reused exhaustion identity %q", itemID)
 	}
-	// The fixed prefixes diverge before any run coordinate. Even run IDs
-	// that resemble the new namespace cannot enter it through another writer.
 	for _, runID := range []domain.RunID{"run", "readiness-review-exhaustion-run", domain.RunID(itemID)} {
 		for _, other := range []domain.ItemID{
 			productionReviewItemID(runID, 1),
@@ -60,10 +53,6 @@ func TestReadinessReentryExhaustionItemIDSeparatesCyclesAndNamespaces(t *testing
 	}
 }
 
-// Production's ready and blocked item IDs hash the retired fake lane's task
-// kind, so every stored item is keyed by these exact strings. The expected
-// IDs were copied from the functions before the lane's codec was deleted;
-// a change here orphans every stored production ready and blocked item.
 func TestFakePublicationTerminalItemIDsUseWorkflowNamespace(t *testing.T) {
 	t.Parallel()
 	if got, want := readyItemID("run-1"), domain.ItemID(

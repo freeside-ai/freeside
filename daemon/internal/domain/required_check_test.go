@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// failedCheck is #3591's first attempt as the card shows it: the macOS test
-// job never got a runner.
 func failedCheck(head string) *domain.RequiredCheck {
 	class := domain.CheckFailureInfrastructure
 	return &domain.RequiredCheck{
@@ -22,8 +20,6 @@ func failedCheck(head string) *domain.RequiredCheck {
 	}
 }
 
-// readyAtHead is a valid ready item bound to a head, as every published one
-// is.
 func readyAtHead(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	in := validItemInput(domain.AttentionReadyForFinalReview)
@@ -107,9 +103,6 @@ func TestRequiredCheckValidation(t *testing.T) {
 	}
 }
 
-// TestRequiredCheckTransitions pins the live-reading rule: the check changes
-// freely on an open item, never once it closed, and a spent rerun is never
-// given back.
 func TestRequiredCheckTransitions(t *testing.T) {
 	none := readyAtHead(t)
 	failed := none
@@ -178,9 +171,6 @@ func TestScreenRequiredCheckJobName(t *testing.T) {
 	}
 }
 
-// TestRequiredCheckRegistrations proves every registered state and class
-// is one Validate accepts, so a member added to a registration without its
-// valid() case fails here.
 func TestRequiredCheckRegistrations(t *testing.T) {
 	for _, state := range domain.AllRequiredCheckStates {
 		check := failedCheck("head")

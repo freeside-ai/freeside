@@ -12,11 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// itemActions is the fixture item's offered set.
 var itemActions = []domain.Action{domain.ActionOpenPR, domain.ActionStop, domain.ActionDismiss}
 
-// registerAndDerive registers a capability contract for deviceID covering
-// actions and returns the derived action surface.
 func registerAndDerive(t *testing.T, f fixture, deviceID domain.DeviceID, actions []domain.Action) domain.DecisionActionSurface {
 	t.Helper()
 	ctx := context.Background()
@@ -33,7 +30,6 @@ func registerAndDerive(t *testing.T, f fixture, deviceID domain.DeviceID, action
 func TestDeriveActionSurfaceIntersectsContract(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	// Contract omits stop, so the surface is the item's set minus stop.
 	surface := registerAndDerive(t, f, f.device.ID, []domain.Action{domain.ActionOpenPR, domain.ActionDismiss})
 	want := []domain.Action{domain.ActionDismiss, domain.ActionOpenPR}
 	if len(surface.Actions) != len(want) {
@@ -79,8 +75,6 @@ func TestSubmitRejectsForeignActionSurface(t *testing.T) {
 	f := newFixture(t)
 	f.seedDevice(t, "device-2")
 	foreign := registerAndDerive(t, f, "device-2", itemActions)
-	// device-1 also registers, so the mismatch is the surface's device, not a
-	// missing contract.
 	if _, err := f.service.RegisterClientCapability(context.Background(), f.device.ID, itemActions); err != nil {
 		t.Fatalf("register device-1: %v", err)
 	}
@@ -108,8 +102,6 @@ func TestSubmitRejectsUnknownActionSurface(t *testing.T) {
 func TestSubmitRejectsActionOutsideSurface(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	// Contract omits stop, so the surface does not offer it; the item still
-	// does, so only the surface check rejects the stop command.
 	surface := registerAndDerive(t, f, f.device.ID, []domain.Action{domain.ActionOpenPR, domain.ActionDismiss})
 	cmd := f.command("cmd-1", domain.ActionStop)
 	cmd.Payload.DecisionActionSurfaceDigest = &surface.Digest
@@ -123,7 +115,6 @@ func TestSubmitRejectsStaleCapabilityDigest(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	surface := registerAndDerive(t, f, f.device.ID, itemActions)
-	// Re-register with a different action set, changing the capability digest.
 	if _, err := f.service.RegisterClientCapability(ctx, f.device.ID,
 		[]domain.Action{domain.ActionOpenPR, domain.ActionDismiss}); err != nil {
 		t.Fatalf("re-register: %v", err)
@@ -145,8 +136,6 @@ func TestSubmitReplayIgnoresDifferentDigest(t *testing.T) {
 	if _, err := f.service.Submit(ctx, cmd); err != nil {
 		t.Fatalf("Submit: %v", err)
 	}
-	// Replay the same command id with a different (unknown) digest: idempotency
-	// by command id returns the original result and never re-stamps.
 	other := domain.Digest("sha256:" + strings.Repeat("b", 64))
 	replay := cmd
 	replay.Payload.DecisionActionSurfaceDigest = &other
@@ -172,8 +161,6 @@ func TestRecordComprehensionEventNoRevisionBump(t *testing.T) {
 	ctx := context.Background()
 	surface := registerAndDerive(t, f, f.device.ID, itemActions)
 	before := f.revision(t)
-	// Only a first card_opened for a surface rides the revision
-	// (TestRecordCardOpenedRecordsFirstView); every other kind stays internal.
 	event, err := f.service.RecordComprehensionEvent(ctx, domain.ComprehensionEventInput{
 		DeviceID: f.device.ID, EventID: "event-1", ItemID: f.item.ID,
 		Kind: domain.ComprehensionDrillDownOpened, ItemDecisionSurfaceDigest: surface.ItemDecisionSurfaceDigest,
@@ -206,13 +193,11 @@ func TestRecordActionTakenRequiresBackingCommand(t *testing.T) {
 		ItemDecisionSurfaceDigest:   surface.ItemDecisionSurfaceDigest,
 		DecisionActionSurfaceDigest: &digest, OccurredAt: *f.now, Sequence: 1,
 	}
-	// A backed event referencing the accepted command is recorded.
 	backed := base
 	backed.EventID, backed.CommandID = "event-ok", "cmd-1"
 	if _, err := f.service.RecordComprehensionEvent(ctx, backed); err != nil {
 		t.Fatalf("backed action_taken: %v", err)
 	}
-	// An event referencing an unknown command is rejected.
 	unbacked := base
 	unbacked.EventID, unbacked.CommandID = "event-bad", "cmd-missing"
 	if _, err := f.service.RecordComprehensionEvent(ctx, unbacked); !errors.Is(err, signet.ErrComprehensionEventUnbacked) {
@@ -233,8 +218,6 @@ func TestRecordComprehensionEventReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("record 1: %v", err)
 	}
-	// Replay the same (device, event) key with a different sequence: the
-	// recorded row is returned unchanged.
 	replay, err := f.service.RecordComprehensionEvent(ctx, domain.ComprehensionEventInput{
 		DeviceID: f.device.ID, EventID: "event-1", ItemID: f.item.ID,
 		Kind: domain.ComprehensionCardOpened, ItemDecisionSurfaceDigest: surface.ItemDecisionSurfaceDigest,
@@ -253,7 +236,6 @@ func TestRecordComprehensionEventInactiveDevice(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	surface := registerAndDerive(t, f, f.device.ID, itemActions)
-	// Revoke the device.
 	revokedAt := f.now.Add(time.Minute)
 	revoked := f.device
 	revoked.Status = domain.DeviceRevoked

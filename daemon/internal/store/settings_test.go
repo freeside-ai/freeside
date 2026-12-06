@@ -52,8 +52,6 @@ func appendProjectSettings(
 	return revision, err
 }
 
-// TestInstanceSettingsAppendLeavesEarlierRevisions sets one section twice:
-// the second set is a new revision, and the first reads back unchanged.
 func TestInstanceSettingsAppendLeavesEarlierRevisions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -91,8 +89,6 @@ func TestInstanceSettingsAppendLeavesEarlierRevisions(t *testing.T) {
 	}
 }
 
-// TestSettingsAppendRefusesABrokenValue keeps a refused set out of the
-// record: the refusal names the field, and no revision is numbered.
 func TestSettingsAppendRefusesABrokenValue(t *testing.T) {
 	t.Parallel()
 	s := openSettingsStore(t)
@@ -111,9 +107,6 @@ func TestSettingsAppendRefusesABrokenValue(t *testing.T) {
 	}
 }
 
-// TestSettingsProjectsListsEachProjectOnce: the start's read of which
-// projects hold settings names each project once, in id order, however many
-// revisions it has, and is empty on a store that holds none.
 func TestSettingsProjectsListsEachProjectOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -143,9 +136,6 @@ func TestSettingsProjectsListsEachProjectOnce(t *testing.T) {
 	}
 }
 
-// TestProjectSettingsNumberPerProjectAndHoldTheBinding numbers each
-// project's revisions from 1 and refuses a repository the project's
-// projects row does not bind it to.
 func TestProjectSettingsNumberPerProjectAndHoldTheBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -202,9 +192,6 @@ func TestProjectSettingsNumberPerProjectAndHoldTheBinding(t *testing.T) {
 	}
 }
 
-// TestSettingsRecordsRoundTripEverySection sets every section of both
-// scopes and reads back equal settings, so each enum member survives the
-// store.
 func TestSettingsRecordsRoundTripEverySection(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -272,10 +259,6 @@ func TestSettingsRecordsRoundTripEverySection(t *testing.T) {
 
 const hex64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-// TestProjectSettingsAppendRefusesAConflictingRecipeSource refuses an append
-// that would leave a project holding both an image and a recipe binding, or
-// a binding and the warded writer class, in either order of writing, and a
-// binding for another repository than the project's binding.
 func TestProjectSettingsAppendRefusesAConflictingRecipeSource(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -305,8 +288,6 @@ func TestProjectSettingsAppendRefusesAConflictingRecipeSource(t *testing.T) {
 			domain.ProjectSectionWriterClass, domain.ProjectSectionRecipeBinding, warded, binding,
 			domain.ErrWardedWithoutProjectImage,
 		},
-		// The store runs the rules when either section changes; the domain
-		// test holds the rules themselves.
 		"slots over a binding": {
 			domain.ProjectSectionRecipeBinding, domain.ProjectSectionSlotVerification, binding, `{"enabled":true}`,
 			domain.ErrSlotVerificationWithoutProjectImage,
@@ -321,7 +302,6 @@ func TestProjectSettingsAppendRefusesAConflictingRecipeSource(t *testing.T) {
 		}
 	}
 
-	// Clearing the image first lets the binding replace it.
 	s := openSettingsStore(t)
 	for _, step := range []struct {
 		section domain.ProjectSettingsSection

@@ -49,9 +49,6 @@ func TestClassifyTransportFailure(t *testing.T) {
 			want:   RefusalAuth,
 		},
 		{
-			// Missing-ref is never read out of prose: FetchBase asks
-			// ls-remote instead, so a remote that writes this line
-			// cannot manufacture a definitive base-drift verdict.
 			name:   "forged missing-ref prose",
 			stderr: "fatal: couldn't find remote ref refs/heads/missing",
 			want:   RefusalUnknown,
@@ -62,9 +59,6 @@ func TestClassifyTransportFailure(t *testing.T) {
 			want:   RefusalUnknown,
 		},
 		{
-			// A hostile remote's hook output lands on stderr as
-			// "remote:" lines; it must not be able to forge the class
-			// that gates the converged-or-conflict re-observation.
 			name:   "forged stale info on stderr",
 			stderr: "remote: totally legit [rejected] (stale info)",
 			want:   RefusalUnknown,

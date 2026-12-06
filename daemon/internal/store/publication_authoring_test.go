@@ -12,13 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// pubAuthoringTime is the fixed UTC instant the authoring fixtures are stamped
-// with.
 var pubAuthoringTime = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 
-// pubEvidenceArtifacts returns three evidence artifacts a publication may cite:
-// an eligible normal-class verifier log, an eligible high-sensitivity log, and a
-// legal but non-eligible agent artifact. All are built under fixtureRecipe.
 func pubEvidenceArtifacts(t *testing.T) (eligible, highSensitivity, ineligible domain.Artifact) {
 	t.Helper()
 	recipe := fixtureRecipe
@@ -55,8 +50,6 @@ func pubEvidenceArtifacts(t *testing.T) (eligible, highSensitivity, ineligible d
 	if err != nil {
 		t.Fatalf("high-sensitivity artifact: %v", err)
 	}
-	// A legal agent artifact is never publish-eligible; it validates but the
-	// evidence gate must still refuse to link it.
 	ineligible = domain.Artifact{
 		ID: "art-agent", Type: domain.ArtifactKindImage, Digest: "sha256:agent",
 		Provenance: domain.Provenance{
@@ -68,7 +61,6 @@ func pubEvidenceArtifacts(t *testing.T) (eligible, highSensitivity, ineligible d
 	return eligible, highSensitivity, ineligible
 }
 
-// seedPubRunAndArtifacts seeds run-1 and the three evidence artifacts.
 func seedPubRunAndArtifacts(t *testing.T, ctx context.Context, s *store.Store) (eligible, high, ineligible domain.Artifact) {
 	t.Helper()
 	eligible, high, ineligible = pubEvidenceArtifacts(t)
@@ -125,7 +117,6 @@ func TestPublicationAuthoringRoundTrip(t *testing.T) {
 		if err := tx.PutPublicationAuthoring(ctx, first); err != nil {
 			return err
 		}
-		// A byte-identical replay converges to a no-op.
 		if err := tx.PutPublicationAuthoring(ctx, first); err != nil {
 			return err
 		}
@@ -158,10 +149,6 @@ func TestPublicationAuthoringRoundTrip(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthoringListOrdersBySubsecondTime proves the oldest-first
-// order is chronological even for two artifacts in the same second where one
-// falls on the exact second and the other carries a fractional part. A SQL text
-// sort over RFC3339Nano would invert them ("...07.5Z" sorts before "...07Z").
 func TestPublicationAuthoringListOrdersBySubsecondTime(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -210,24 +197,17 @@ func TestPublicationAuthoringRejectsForgedDigest(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("put: %v", err)
 	}
-	// A different body under the same content digest is an immutable conflict.
-	// Force the digest to collide with the stored one while the body differs.
 	forged := artifact
 	forged.Title = "A conflicting title"
 	forged.Digest = artifact.Digest
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutPublicationAuthoring(ctx, forged)
 	})
-	// The forged body fails its own content-address Validate before it can reach
-	// the immutable-conflict comparison; either way the write is refused.
 	if err == nil {
 		t.Fatal("put of a divergent body under the same digest: want error")
 	}
 }
 
-// TestPublicationAuthoringPutRejectsOversizedEncoding proves a body that fits
-// its raw bound but expands past the encoded cap is refused at put, so no
-// immutable-but-unreadable row is ever written.
 func TestPublicationAuthoringPutRejectsOversizedEncoding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -272,8 +252,6 @@ func TestPublicationAuthoringPutRequiresRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
-	// No run seeded; a reference-free authoring artifact still fails the run
-	// foreign key.
 	artifact := newPubAuthoring(t, "run-absent", domain.SensitivityNormal, pubAuthoringTime)
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutPublicationAuthoring(ctx, artifact)
@@ -331,8 +309,6 @@ func TestPublicationAuthoringEvidenceGate(t *testing.T) {
 		})
 	}
 
-	// The gate does not over-block: a normal-class target may cite a
-	// high-sensitivity target when the target is at least as restrictive.
 	highArtifact := newPubAuthoring(t, "run-1", domain.SensitivityHigh, pubAuthoringTime,
 		domain.PublicationEvidenceReference{ArtifactID: high.ID, Digest: high.Digest})
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
@@ -342,9 +318,6 @@ func TestPublicationAuthoringEvidenceGate(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthoringGetRejectsUnapprovedRecipe proves the gate fails
-// closed on read: an artifact stored under an approving policy stops
-// reconstructing once its evidence recipe leaves the approved set.
 func TestPublicationAuthoringGetRejectsUnapprovedRecipe(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -371,7 +344,6 @@ func TestPublicationAuthoringGetRejectsUnapprovedRecipe(t *testing.T) {
 	if !errors.Is(err, domain.ErrPublishEligibleInconsistent) {
 		t.Fatalf("get under empty policy err = %v, want ErrPublishEligibleInconsistent", err)
 	}
-	// The list is a whole-or-nothing read: one ungateable row fails it.
 	err = closed.Read(ctx, func(tx *store.ReadTx) error {
 		_, err := tx.ListPublicationAuthoringsForRun(ctx, "run-1")
 		return err

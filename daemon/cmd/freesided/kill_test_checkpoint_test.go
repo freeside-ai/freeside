@@ -12,9 +12,6 @@ const (
 	killTestMarkerEnv     = "FREESIDE_KILL_TEST_MARKER"
 )
 
-// markKillTestCheckpoint is the kill-recovery daemon's checkpoint hook. At
-// the checkpoint the test names, it publishes the marker file atomically and
-// blocks forever, so the test SIGKILLs a daemon stopped at a known point.
 func markKillTestCheckpoint(name string) error {
 	target := os.Getenv(killTestCheckpointEnv)
 	if target == "" || target != name {

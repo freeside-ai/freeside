@@ -13,14 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestReturnToAgentAfterARemediationPublishes: feedback returned on a head a
-// remediation produced is newer than that remediation, so the run's active
-// remediation marker must authenticate it as a later producer rather than
-// quarantine the run. The moved-tip case is the one the Wave 8 exit run hit
-// (#2101): the target advanced before the remediated head published. The
-// feedback then works at the admitted base, which the published pull request
-// has left behind, so its cycle's handoff verifies the merge into the tip and
-// updates that pull request without another review round (issue #2644).
 func TestReturnToAgentAfterARemediationPublishes(t *testing.T) {
 	t.Parallel()
 	for _, advance := range []bool{false, true} {
@@ -75,11 +67,6 @@ func testReturnToAgentAfterRemediation(t *testing.T, advance bool) {
 	}
 }
 
-// returnToAgentAfterRemediation publishes a remediated head, through a
-// handoff at the moved tip advanced when advance is set, returns its ready
-// item to the agent, and records the feedback's export at the admitted base.
-// The feedback cycle's clean review is scripted for round, at that base; the
-// cycle itself has not run.
 func returnToAgentAfterRemediation(
 	t *testing.T, advance bool,
 ) (p *productionPublicationHarness, advanced string, round int, reviews *reviewedTree) {
@@ -150,8 +137,6 @@ func returnToAgentAfterRemediation(
 		t.Fatal(err)
 	}
 	if advance {
-		// The feedback works at the base the run was admitted at, as the
-		// exit run's did; the builder exports from the base checkout.
 		runGit(t, p.baseDir, "checkout", "-q", "--detach", p.baseSHA)
 		defer runGit(t, p.baseDir, "checkout", "-q", "-")
 	}
@@ -178,10 +163,6 @@ func returnToAgentAfterRemediation(
 	return p, advanced, round, reviews
 }
 
-// assertFeedbackHandoffPublished checks that the run's current cycle is the
-// feedback successor, still at review round, whose handoff verified the
-// merge of the returned head into tip and updated the run's one pull request
-// to that head.
 func assertFeedbackHandoffPublished(t *testing.T, p *productionPublicationHarness, tip string, round int) {
 	t.Helper()
 	var successor *domain.PublicationSuccessor
@@ -219,11 +200,6 @@ func assertFeedbackHandoffPublished(t *testing.T, p *productionPublicationHarnes
 	}
 }
 
-// TestRerunOfAFeedbackBlockPublishesThroughTheHandoff: a feedback cycle that
-// blocked on its own verification at the admitted base is rerun under a new
-// trust profile. The rerun's publication meets the moved tip at its handoff,
-// verifies the merge into it, and updates the pull request; it never
-// re-enters the run (issue #2644).
 func TestRerunOfAFeedbackBlockPublishesThroughTheHandoff(t *testing.T) {
 	t.Parallel()
 	p, advanced, _, _ := returnToAgentAfterRemediation(t, true)
@@ -268,8 +244,6 @@ func TestRerunOfAFeedbackBlockPublishesThroughTheHandoff(t *testing.T) {
 	}
 }
 
-// reconcileUntilBlocked runs lane passes until one creates a blocked item,
-// and fails after maxPasses.
 func (p *productionPublicationHarness) reconcileUntilBlocked(t *testing.T, maxPasses int) {
 	t.Helper()
 	for pass := 1; pass <= maxPasses; pass++ {

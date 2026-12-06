@@ -125,10 +125,6 @@ func (j *fakeCodexReviewJournal) MarkCodexReviewOutcomeReady(
 
 var errFakeCodexReviewVolumeLeaseHeld = errors.New("fake Codex review volume lease is held")
 
-// fakeCodexReviewVolumeLeaser models the deployment-owned runtime coordinator.
-// Its Start keeps the lease held during the underlying runtime StartContainer
-// call, which lets adversarial tests prove an intervening attachment request
-// cannot win the final-observation-to-start window.
 type fakeCodexReviewVolumeLeaser struct {
 	rt *fakeRuntime
 
@@ -169,9 +165,6 @@ func (l *fakeCodexReviewVolumeLeaser) RecoverCodexReviewVolumeLease(
 		return nil, CodexReviewVolumeLeaseTransfer{}, l.recoverErr
 	}
 	if l.transferred {
-		// The coordinator itself observes the transfer target: while its
-		// container exists, the window is still transferred; once the target is
-		// gone, the exact durable owner adopts the lease back as held.
 		if _, exists := l.rt.ctrs[l.container]; exists {
 			return nil, CodexReviewVolumeLeaseTransfer{Holder: l.holder, Volumes: slices.Clone(l.volumes), Container: l.container}, ErrCodexReviewVolumeLeaseTransferred
 		}
@@ -914,11 +907,6 @@ func TestBackendCodexReviewMaximumInvocationReachesRuntimeLaunch(t *testing.T) {
 	}
 }
 
-// TestBackendCodexReviewShadowTopologyFollowsObservedAgentsEntry drives the
-// full launch lifecycle for both attested workspace shapes: a candidate with
-// a .agents directory keeps the workspace-local shadow, and a candidate
-// proven to lack one launches without that mount, the topology Apple
-// container can actually start (errno 30 regression).
 func TestBackendCodexReviewShadowTopologyFollowsObservedAgentsEntry(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -964,10 +952,6 @@ func TestBackendCodexReviewShadowTopologyFollowsObservedAgentsEntry(t *testing.T
 	}
 }
 
-// TestBackendCodexReviewRefusesNonDirectoryWorkspaceAgents pins the
-// fail-closed arm: a .agents entry that is neither a directory nor absent
-// (a symlink or regular file) refuses the launch before any credential-
-// bearing container exists.
 func TestBackendCodexReviewRefusesNonDirectoryWorkspaceAgents(t *testing.T) {
 	t.Parallel()
 	backend, rt, cfg, launchSpec, _ := testCodexReviewLifecycle(t)
@@ -979,8 +963,6 @@ func TestBackendCodexReviewRefusesNonDirectoryWorkspaceAgents(t *testing.T) {
 	}
 }
 
-// intentResource returns the intent's resource named name, so a test can set
-// the creation fingerprint or owner it recorded.
 func intentResource(t *testing.T, intent *CodexReviewLaunchIntent, name string) *CodexReviewIntentResource {
 	t.Helper()
 	for i := range intent.Resources {
@@ -1013,10 +995,6 @@ func currentCodexReviewIntentForTest(runID, digest, owner string) *CodexReviewLa
 	}
 }
 
-// TestCodexReviewIntentRefusesSixResourceGenerations pins #3326: the
-// six-resource, host-bind intents written before #591, under the current
-// observer names or the long pre-#587 ones, no longer authenticate, while the
-// current nine-resource generation does and a truncated one stays refused.
 func TestCodexReviewIntentRefusesSixResourceGenerations(t *testing.T) {
 	t.Parallel()
 	runID := strings.Repeat("a", 32)
@@ -1319,10 +1297,6 @@ func TestRecoverCodexReviewAdoptsOnlyRecordedOwnerLease(t *testing.T) {
 		}
 	})
 
-	// plantStage simulates a daemon killed mid-seed: the deterministic host stage
-	// under the trusted ExportRoot still holds a plaintext auth.json that the
-	// seeder's defer never wiped. It names no runtime resource, so only the
-	// recovery stage sweep can reap it.
 	plantStage := func(t *testing.T, backend *CodexReviewLifecycle, runID string) string {
 		t.Helper()
 		stage := codexReviewSnapshotStagePath(backend.cfg.ExportRoot, runID)
@@ -1358,11 +1332,6 @@ func TestRecoverCodexReviewAdoptsOnlyRecordedOwnerLease(t *testing.T) {
 		}
 	})
 
-	// The stage path derives from the trusted daemon-owned ExportRoot, not the
-	// mutable -review-input-root, so recovery reaps it regardless of any
-	// review-input-root change across the restart, including an empty root (valid
-	// in attended_dev). This is the R1 reframe: the reap no longer depends on the
-	// recovery-time InputRoot or on any journal-persisted root.
 	for _, recoveryRoot := range []string{t.TempDir(), ""} {
 		name := "changed review-input-root"
 		if recoveryRoot == "" {
@@ -1441,13 +1410,6 @@ func TestRecoverCodexReviewAdoptsOnlyRecordedOwnerLease(t *testing.T) {
 
 	t.Run("wipes the host credential stage even when the lease is blocked", func(t *testing.T) {
 		backend, _, cfg, launch, journal, _ := setup(t)
-		// A crash in the seeder window leaves both a plaintext host credential
-		// stage and a leftover single-volume prep container; that partial-attachment
-		// container makes RecoverCodexReviewVolumeLease fail closed (ForeignOwner), a
-		// pre-existing recovery block tracked separately. A foreign holder occupying
-		// the lease reproduces that same pre-lease block here. Recovery must still
-		// have wiped the daemon's own host stage first, since the early wipe runs
-		// before the lease gate and needs no lease/claim/owner proof.
 		stage := plantStage(t, backend, launch.RunID)
 		leaser := cfg.VolumeLifecycleLeaser.(*fakeCodexReviewVolumeLeaser)
 		if _, err := leaser.AcquireCodexReviewVolumeLease(context.Background(), strings.Repeat("1", 32),
@@ -1475,11 +1437,6 @@ func TestRecoverCodexReviewAdoptsOnlyRecordedOwnerLease(t *testing.T) {
 			leaseVolumes(launch)); err != nil {
 			t.Fatal(err)
 		}
-		// A crash-residue stage whose directory is made unwritable, so the early
-		// RemoveAll of the plaintext auth.json fails. Recovery must fail closed:
-		// return an error and leave the intent open for a later reconcile to retry,
-		// never close the intent over a credential it could not wipe (the
-		// closed-intent path never revisits the wipe).
 		stage := plantStage(t, backend, launch.RunID)
 		if err := os.Chmod(stage, 0o500); err != nil { //nolint:gosec // G302: directory perms; the execute bit is needed to traverse a dir, and 0500 removes only write to force the RemoveAll failure
 			t.Fatal(err)
@@ -1753,16 +1710,10 @@ func TestRecoverCodexReviewLeavesUnauthenticatedPartialPreparationAttachments(t 
 	}
 }
 
-// TestCreatePrivateStageDirDefeatsSymlinkPreattack covers the R1 stage
-// creation guard: because ExportRoot can default to a shared temp dir, the
-// credential stage must survive a pre-created symlink or stale residue at its
-// path and end up a fresh, private, real directory the caller can safely write
-// 0400 secrets into.
 func TestCreatePrivateStageDirDefeatsSymlinkPreattack(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
 
-	// Happy path: a fresh path becomes a real private directory.
 	fresh := filepath.Join(base, "fresh")
 	if err := createPrivateStageDir(fresh); err != nil {
 		t.Fatalf("fresh stage: %v", err)
@@ -1771,10 +1722,6 @@ func TestCreatePrivateStageDirDefeatsSymlinkPreattack(t *testing.T) {
 		t.Fatalf("fresh stage is not a real directory: info=%v err=%v", info, err)
 	}
 
-	// Symlink pre-attack: an attacker pre-creates the stage path as a symlink to
-	// a directory they control. createPrivateStageDir must unlink the symlink
-	// (never its target) and install a real directory in its place, so the later
-	// 0400 write lands in the daemon-owned stage, not the attacker's directory.
 	target := t.TempDir()
 	sentinel := filepath.Join(target, "attacker-owned")
 	if err := os.WriteFile(sentinel, []byte("x"), 0o600); err != nil {
@@ -1798,7 +1745,6 @@ func TestCreatePrivateStageDirDefeatsSymlinkPreattack(t *testing.T) {
 		t.Fatalf("replacement stage is not a fresh empty directory: entries=%v err=%v", entries, err)
 	}
 
-	// Residue: a pre-existing directory with stale content is removed+recreated.
 	residue := filepath.Join(base, "residue")
 	if err := os.Mkdir(residue, 0o700); err != nil {
 		t.Fatal(err)
@@ -2332,11 +2278,6 @@ func TestBackendCodexReviewReapsStartedReviewWhenHandoffJournalFails(t *testing.
 	_ = relaunched.Close()
 }
 
-// crashedTransferredCodexReview drives a launch to the post-Start,
-// pre-`started` crash window and freezes it there: the handoff record fails
-// and the in-process recovery is refused at the coordinator, modeling a
-// process death before recovery could run. The caller gets the durable
-// `starting` state, the transferred lease, and the running review container.
 func crashedTransferredCodexReview(
 	t *testing.T,
 ) (*CodexReviewLifecycle, *fakeRuntime, CodexReviewConfig, CodexReviewLaunchSpec, *fakeCodexReviewJournal, *fakeCodexReviewVolumeLeaser) {
@@ -2708,12 +2649,6 @@ func TestBuildCodexReviewAgentSpecConforms(t *testing.T) {
 	golden.Assert(t, "codex-review-spec", append(got, '\n'))
 }
 
-// TestCodexAgentsShadowTargetsFollowObservedWorkspaceEntry pins the
-// conditional topology: the workspace-local shadow exists exactly when the
-// observed tree carries a .agents directory, while the ambient shadows (the
-// reviewer's home and every workspace ancestor) never depend on it. Apple
-// container cannot create a missing mountpoint under the read-only workspace,
-// so mounting the shadow over an absent .agents is what broke production.
 func TestCodexAgentsShadowTargetsFollowObservedWorkspaceEntry(t *testing.T) {
 	t.Parallel()
 	withDir := codexAgentsShadowTargets("/workspace/project", codexWorkspaceAgentsDir)
@@ -2740,11 +2675,6 @@ func TestCodexAgentsShadowTargetsFollowObservedWorkspaceEntry(t *testing.T) {
 	}
 }
 
-// TestCodexWorkspaceAgentsProbeScriptClassifiesEntries executes the actual
-// probe shell text against real filesystem shapes, so a quoting or
-// classification bug in the script surfaces here instead of only in the
-// opt-in live suite. The fake runtime synthesizes this line in Go; this test
-// is what ties that synthesis to the script's real behaviour.
 func TestCodexWorkspaceAgentsProbeScriptClassifiesEntries(t *testing.T) {
 	t.Parallel()
 	shPath, err := osexec.LookPath("sh")
@@ -2833,10 +2763,6 @@ func TestCodexReviewProofWorkspaceAgentsFailsClosed(t *testing.T) {
 	}
 }
 
-// TestBuildCodexReviewAgentSpecOmitsWorkspaceShadowWhenAgentsAbsent is the
-// unit regression for the production errno 30 failure: a candidate proven to
-// carry no .agents directory must launch without the workspace-local shadow
-// mount, with the reduced target set durably bound and self-consistent.
 func TestBuildCodexReviewAgentSpecOmitsWorkspaceShadowWhenAgentsAbsent(t *testing.T) {
 	t.Parallel()
 	cfg, req := testCodexReview(t)
@@ -2868,14 +2794,6 @@ func TestBuildCodexReviewAgentSpecOmitsWorkspaceShadowWhenAgentsAbsent(t *testin
 	}
 }
 
-// TestCodexReviewBindingRejectsTopologyEntryMismatch holds the durable intent
-// to the observation that justified it: a binding whose stored target set
-// disagrees with its recorded workspace .agents entry, or whose entry
-// disagrees with the live observation, must fail closed, so reconstruction
-// can never choose a different topology than the one bound at launch.
-// The binding journals the configuration digest the review was approved
-// under; collection compares it with the daemon's, so a spec without one, or a
-// binding that records another, must never reach the runtime.
 func TestCodexReviewBindingRecordsConfigurationDigest(t *testing.T) {
 	t.Parallel()
 	cfg, req := testCodexReview(t)
@@ -2922,8 +2840,6 @@ func TestCodexReviewBindingRejectsTopologyEntryMismatch(t *testing.T) {
 	if err := empty.validatePrepared(codexReviewProvider{}); err == nil {
 		t.Error("binding accepted an unrecorded workspace .agents entry")
 	}
-	// #591's v2 topology and a binding without instruction provenance were
-	// read for teardown until #3326; neither validates now.
 	v2 := binding
 	v2.TopologyVersion = "codex_review_read_only_v2"
 	if err := v2.validatePrepared(codexReviewProvider{}); err == nil {
@@ -3066,8 +2982,6 @@ func TestCodexReviewSnapshotKeepsCodex0167TokenMembers(t *testing.T) {
 	assertCodex0167TokenMembers(t, snapshotBody)
 }
 
-// The decoder models the Codex 0.167 token members and nothing more, and
-// accepts a provenance only when it names Freeside's own refresh authority.
 func TestInspectCodexHostAuthGatesCodex0167TokenMembers(t *testing.T) {
 	t.Parallel()
 	tokens := func(doc map[string]any) map[string]any { return doc["tokens"].(map[string]any) }
@@ -3078,7 +2992,6 @@ func TestInspectCodexHostAuthGatesCodex0167TokenMembers(t *testing.T) {
 		name    string
 		refresh string
 		mutate  func(map[string]any)
-		// refusal is a fragment of the expected error; empty means accepted.
 		refusal string
 	}{
 		{name: "codex 0.167 store", mutate: func(map[string]any) {}},
@@ -3112,8 +3025,6 @@ func TestInspectCodexHostAuthGatesCodex0167TokenMembers(t *testing.T) {
 		{name: "refresh token aliased into login owner", refusal: "aliased", mutate: func(doc map[string]any) {
 			tokens(doc)["login_owner_id"] = "owner-family-revoking"
 		}},
-		// The next two refresh tokens are substrings of the valid provenance, so
-		// only the aliasing check can refuse them.
 		{name: "refresh token aliased into issuer", refresh: "auth.openai.com", refusal: "aliased", mutate: func(map[string]any) {}},
 		{name: "refresh token aliased into client id", refresh: "EMoamEEZ73f0", refusal: "aliased", mutate: func(map[string]any) {}},
 	}
@@ -3712,9 +3623,6 @@ func TestCodexReviewEnums(t *testing.T) {
 	}
 }
 
-// TestCodexReviewIntentStateTokens pins the persisted string token of every
-// registered state. A drift here is a stored-JSON compatibility break: the
-// tokens are the on-disk representation of the durable launch intent.
 func TestCodexReviewIntentStateTokens(t *testing.T) {
 	t.Parallel()
 	tokens := map[CodexReviewIntentState]string{
@@ -3740,10 +3648,6 @@ func TestCodexReviewIntentStateTokens(t *testing.T) {
 	}
 }
 
-// TestCodexReviewIntentStateRejectsNearMembers checks that valid() matches
-// tokens exactly: case, spacing, prefix, suffix, and substring variants of a
-// registered state are all invalid. TestCodexReviewEnums covers the registered
-// states and the zero value.
 func TestCodexReviewIntentStateRejectsNearMembers(t *testing.T) {
 	t.Parallel()
 	for _, s := range []CodexReviewIntentState{
@@ -3756,9 +3660,6 @@ func TestCodexReviewIntentStateRejectsNearMembers(t *testing.T) {
 	}
 }
 
-// TestCodexReviewProviderConstants pins the Codex provider's protocol strings.
-// Goldens pin only digests that contain the evidence and configuration
-// versions, so this is the one place a reviewer sees them change.
 func TestCodexReviewProviderConstants(t *testing.T) {
 	t.Parallel()
 	p := codexReviewProvider{}
@@ -3774,7 +3675,6 @@ func TestCodexReviewProviderConstants(t *testing.T) {
 			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
 		}
 	}
-	// The provider must return the package constant, not a copy of it.
 	if p.topologyVersion() != codexReviewTopologyVersion {
 		t.Errorf("provider topologyVersion %q != package constant %q",
 			p.topologyVersion(), codexReviewTopologyVersion)

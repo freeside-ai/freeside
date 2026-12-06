@@ -50,7 +50,6 @@ func TestSwiftProjectImageInputLayoutValidate(t *testing.T) {
 	}
 }
 
-// The package directory shares the Go module directory's grammar.
 func TestValidProjectSwiftPackageDir(t *testing.T) {
 	for _, dir := range []string{"", "app", "apps/mac", "a_b/c-d/e.f"} {
 		if !domain.ValidProjectSwiftPackageDir(dir) {
@@ -130,9 +129,6 @@ func TestSwiftProjectImageEnvironmentValidation(t *testing.T) {
 	}
 }
 
-// A Swift record's ID and environment digest cover every Swift field, and
-// neither can collide with an npm or Go record's: the toolchain selects the
-// preimage version.
 func TestSwiftProjectImageAddressCoversEverySwiftField(t *testing.T) {
 	image, err := swiftProjectImage(t, swiftProjectImageEnvironmentFixture())
 	if err != nil {
@@ -256,8 +252,6 @@ func TestSwiftProjectImageAdmissibleAt(t *testing.T) {
 	}
 }
 
-// Adding the Swift fields leaves an npm and a Go record's bytes, ID, and
-// environment digest as they were: both omit every Swift field.
 func TestSwiftFieldsLeaveNPMAndGoRecordsUnchanged(t *testing.T) {
 	for name, environment := range map[string]*domain.ProjectImageEnvironment{
 		"npm": projectImageEnvironmentFixture(),

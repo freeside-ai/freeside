@@ -26,12 +26,8 @@ import (
 
 var taskRecordAsOf = time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 
-// A run of the representative fixture's richest task: a decided
-// specification, a failed attempt, and the attempt that replaced it.
 const fixtureActiveRunID = "run-freeside-656"
 
-// openSeededStore opens a store holding the representative fixture, with
-// the attended_dev floor its admissions were recorded under.
 func openSeededStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -112,10 +108,6 @@ func TestTaskRecordConclusionDuringExternalReview(t *testing.T) {
 	}
 }
 
-// TestTaskRecordGolden pins the record's shape. A change to these bytes is a
-// change to taskRecordVersion. The store stamps a random task id and the wall
-// clock on every task, so the test replaces those two values before
-// comparing; everything else in the fixture is fixed.
 func TestTaskRecordGolden(t *testing.T) {
 	t.Parallel()
 	st, _ := openSeededStore(t)
@@ -141,9 +133,6 @@ func TestTaskRecordGolden(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		// One verification that passed and one still running, inside the
-		// run's span, so the record's verification steps and the
-		// timeline's rows both show.
 		for _, m := range []struct {
 			kind       domain.RunMilestoneKind
 			invocation domain.InvocationID
@@ -178,7 +167,6 @@ func TestTaskRecordGolden(t *testing.T) {
 	}
 	got = bytes.ReplaceAll(got, []byte(id), []byte("task-GOLDEN"))
 	got = bytes.ReplaceAll(got, created, []byte(`"2026-09-01T00:00:00Z"`))
-	// A task line's id addresses its task id, so it moves with it.
 	for _, line := range record.TaskLines {
 		got = bytes.ReplaceAll(got, []byte(line.ID),
 			[]byte(fmt.Sprintf("sha256:task-line-GOLDEN-%s-%d", line.Role, line.Version)))
@@ -186,9 +174,6 @@ func TestTaskRecordGolden(t *testing.T) {
 	golden.Assert(t, "task_record", append(got, '\n'))
 }
 
-// TestTaskRecordConclusionMatchesFollow holds the record's conclusion to the
-// one `freesided follow` reads, for every fixture run: the same outcome, or
-// the same refusal.
 func TestTaskRecordConclusionMatchesFollow(t *testing.T) {
 	t.Parallel()
 	st, _ := openSeededStore(t)
@@ -222,8 +207,6 @@ func TestTaskRecordConclusionMatchesFollow(t *testing.T) {
 			}
 		}
 	}
-	// The fixture holds both cases: runs follow concludes, and a completed
-	// run nothing authenticates, which follow refuses.
 	if concluded+refused != 8 || concluded == 0 || refused == 0 {
 		t.Fatalf("%d concluded and %d refused, want the fixture's 8 runs with both cases", concluded, refused)
 	}
@@ -244,9 +227,6 @@ func equalPointers[T comparable](a, b *T) bool {
 	return *a == *b
 }
 
-// TestTaskRecordReadsBrokenTimeline stores a task creation time the timeline's
-// integrity check refuses and the task's own read accepts, and expects the
-// rest of the record.
 func TestTaskRecordReadsBrokenTimeline(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -268,14 +248,10 @@ func TestTaskRecordReadsBrokenTimeline(t *testing.T) {
 	}
 }
 
-// TestTaskRecordReportsUnreadableRun removes one run's row. Every read that
-// needs the row is named in the run's errors, the reads that do not need it
-// stay, and the task's other runs are untouched.
 func TestTaskRecordReportsUnreadableRun(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
 	id := taskOfRun(t, st, fixtureActiveRunID)
-	// The task's newest run: no other run's rows depend on it.
 	runs := readRecord(t, st, id).Runs
 	broken := runs[len(runs)-1].RunID
 	execStoreSQL(t, dbPath, `DELETE FROM runs WHERE id = '`+string(broken)+`'`)
@@ -299,8 +275,6 @@ func TestTaskRecordReportsUnreadableRun(t *testing.T) {
 				t.Errorf("run error = %+v", runError)
 			}
 		}
-		// A field is null exactly when the errors name its section, or the
-		// run has none of it.
 		if (run.Admissions == nil) != slices.Contains(sections, taskRecordRunAdmissions) ||
 			(run.Invocations == nil) != slices.Contains(sections, taskRecordRunObservation) {
 			t.Errorf("admissions = %v, invocations = %v, errors = %+v", run.Admissions, run.Invocations, run.Errors)
@@ -308,11 +282,6 @@ func TestTaskRecordReportsUnreadableRun(t *testing.T) {
 	}
 }
 
-// TestTaskRecordKeepsRunFactsPastAFailedRead breaks one admission row of
-// another task. The admissions read scans every run's rows, so it fails for
-// this task's runs too, and so does the usage read, which takes its admitted
-// invocations from it. Each run still reads its hold, invocations, and
-// conclusion.
 func TestTaskRecordKeepsRunFactsPastAFailedRead(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -329,7 +298,6 @@ func TestTaskRecordKeepsRunFactsPastAFailedRead(t *testing.T) {
 			run.Admissions != nil || run.Usage != nil {
 			t.Fatalf("run %s: errors = %+v, admissions = %v, usage = %v", run.RunID, run.Errors, run.Admissions, run.Usage)
 		}
-		// Everything but the admissions and usage is as it was.
 		run.Admissions, run.Usage, run.Errors = want.Admissions, want.Usage, want.Errors
 		got, wantJSON := mustJSON(t, run), mustJSON(t, want)
 		if run.Conclusion == nil || run.Invocations == nil || !bytes.Equal(got, wantJSON) {
@@ -341,8 +309,6 @@ func TestTaskRecordKeepsRunFactsPastAFailedRead(t *testing.T) {
 	}
 }
 
-// TestTaskRecordReportsUnreadableReviewAdmissions breaks the review
-// admission row: its run names the section, and every other run fact stays.
 func TestTaskRecordReportsUnreadableReviewAdmissions(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -368,8 +334,6 @@ func TestTaskRecordReportsUnreadableReviewAdmissions(t *testing.T) {
 	}
 }
 
-// TestTaskRecordReportsUnreadableTaskLines fails the lines read: the lines
-// are null with their error, and the rest of the record reads.
 func TestTaskRecordReportsUnreadableTaskLines(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -393,8 +357,6 @@ func TestTaskRecordReportsUnreadableTaskLines(t *testing.T) {
 	}
 }
 
-// fixtureRunningRun is the representative task's running attempt: its
-// invocation's observation row is running and live.
 func fixtureRunningRun(t *testing.T, st *store.Store) (domain.TaskID, domain.ExecutionAdmission, domain.InvocationObservation) {
 	t.Helper()
 	id := taskOfRun(t, st, fixtureActiveRunID)
@@ -415,10 +377,6 @@ func fixtureRunningRun(t *testing.T, st *store.Store) (domain.TaskID, domain.Exe
 	return id, admission, run.Invocations[0]
 }
 
-// TestTaskRecordShowsRecordedTerminal records an invocation's durable
-// terminal without touching its observation row, the state the engine's
-// terminal path leaves (#2351). The record shows the terminal status, as the
-// app's run views do, and keeps the row's last look.
 func TestTaskRecordShowsRecordedTerminal(t *testing.T) {
 	t.Parallel()
 	for _, terminal := range []domain.ObservedInvocationStatus{
@@ -467,9 +425,6 @@ func TestTaskRecordShowsRecordedTerminal(t *testing.T) {
 	}
 }
 
-// TestTaskRecordRefusesUnbackedTerminal appends a terminal milestone no
-// outcome record backs. The record prints neither the forged status nor the
-// row's, and the run's other sections still read.
 func TestTaskRecordRefusesUnbackedTerminal(t *testing.T) {
 	t.Parallel()
 	st, _ := openSeededStore(t)
@@ -521,11 +476,6 @@ func quotedRunIDs(runs []taskRecordRun) string {
 	return strings.Join(ids, ", ")
 }
 
-// TestTaskRecordReportsUnreadableTask stores a task row the store refuses.
-// The task section is null with its error. Each run's conclusion and
-// observation need the task's rows through the run read and say so (an
-// invocation's status is authenticated against its run), and the reads that
-// do not need them stay.
 func TestTaskRecordReportsUnreadableTask(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -548,10 +498,6 @@ func TestTaskRecordReportsUnreadableTask(t *testing.T) {
 	}
 }
 
-// TestTaskRecordReportsUnreadableItems removes the attempt history the
-// task's item rows are bound to. Each refused row prints as its id and
-// error with nothing else, the list itself reads, and the counts, which
-// count read items only, are zero; the runs still read.
 func TestTaskRecordReportsUnreadableItems(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -578,10 +524,6 @@ func TestTaskRecordReportsUnreadableItems(t *testing.T) {
 	}
 }
 
-// TestTaskRecordCountsUnattributedRefusedRows forges the subject columns of
-// one of the task's item rows. The row is refused and its unverified columns
-// no longer route it here, so it leaves the items, and the count of refused
-// rows the record did not attribute says the store refused something.
 func TestTaskRecordCountsUnattributedRefusedRows(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -601,8 +543,6 @@ func TestTaskRecordCountsUnattributedRefusedRows(t *testing.T) {
 	}
 }
 
-// TestTaskRecordReportsFailedItemEnumeration: when the enumeration itself
-// fails, the items and their counts are null with items_error.
 func TestTaskRecordReportsFailedItemEnumeration(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -618,11 +558,6 @@ func TestTaskRecordReportsFailedItemEnumeration(t *testing.T) {
 	}
 }
 
-// TestTaskRecordLeavesOutContent checks the record against what the store
-// holds for the record's items: no reason, no evidence reference, no claim,
-// and no command message or attachment reaches the output. A digest alone is
-// not checked: the record states the specification's digest, which an item's
-// evidence can also cite.
 func TestTaskRecordLeavesOutContent(t *testing.T) {
 	t.Parallel()
 	st, _ := openSeededStore(t)
@@ -665,8 +600,6 @@ func TestTaskRecordLeavesOutContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	private = slices.DeleteFunc(private, func(text string) bool { return text == "" })
-	// Every item has a reason; more strings than items means the evidence and
-	// claim checks have something to find too.
 	if len(owned) < 7 || len(private) <= len(owned) {
 		t.Fatalf("%d items with %d private strings: the fixture no longer exercises this check", len(owned), len(private))
 	}
@@ -677,9 +610,6 @@ func TestTaskRecordLeavesOutContent(t *testing.T) {
 	}) {
 		t.Fatalf("item = %+v", item)
 	}
-	// The interpretation fact is the one typed cause minted after an export,
-	// where a free-text reason is most at hand; it carries only its enum and
-	// id fields.
 	var interpretation *domain.InterpretationFailureFacts
 	for _, entry := range record.Items {
 		if entry.InterpretationFailure != nil {
@@ -736,8 +666,6 @@ func TestTaskRecordJoinsStallNotices(t *testing.T) {
 			return err
 		}
 		invocation := admissions[0].InvocationID
-		// A notice for another task's invocation, and one whose invocation id
-		// merely extends this task's, both stay off the record.
 		for code, file := range notices {
 			for _, target := range []domain.InvocationID{invocation, "inv-of-no-task", invocation + "-b"} {
 				notice, err := file(tx, target)
@@ -836,9 +764,6 @@ func TestTaskRecordErrorKinds(t *testing.T) {
 	}
 }
 
-// TestTaskRecordReportsPublication reads a published run's proof the way the
-// real-run verifier checks it, then stores a completion its evidence does
-// not support and expects only the completion section to fail.
 func TestTaskRecordReportsPublication(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -891,7 +816,6 @@ func TestTaskRecordReportsPublication(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A lander's head the proof refused prints beside the publication.
 	refused := domain.WorkUnitRebaseProof{
 		UnitID: unit, RepositoryID: 424242, PRNumber: 450,
 		ReviewedBaseSHA: "deadbeef", ReviewedHeadSHA: "cafed00d", ProvenHeadSHA: "beadfeed",
@@ -930,8 +854,6 @@ func TestTaskRecordReportsPublication(t *testing.T) {
 	}
 }
 
-// putClosureCheckpoint writes a closure checkpoint row in the engine's
-// engine-private shape, the way the publication workflow's closure step does.
 func putClosureCheckpoint(
 	t *testing.T, st *store.Store, runID domain.RunID, publication domain.InvocationID, kind, payload string,
 ) {
@@ -949,10 +871,6 @@ func closureCheckpointJSON(runID domain.RunID, publication domain.InvocationID, 
 	return `{"version":"1","run_id":"` + string(runID) + `","publication_id":"` + string(publication) + `"` + proposal + `}`
 }
 
-// seedClosureRecordRun seeds a project, a run, its policy and work-unit
-// declaration, so a closure proposal over the run passes the store's gated
-// read. A verified source is a task bound to one of the project's issues; a
-// recommended one is the task a run gets with no issue subject.
 func seedClosureRecordRun(
 	t *testing.T, st *store.Store, runID domain.RunID, provenance domain.ClosureProvenance,
 ) (domain.ResolvedPolicy, domain.ClosableSource) {
@@ -1010,8 +928,6 @@ func seedClosureRecordRun(
 	return policy, source
 }
 
-// allocateClosureInstance admits a closure proposal of origin over the seeded
-// source, as admitClosureProposal does, and returns its instance id.
 func allocateClosureInstance(
 	t *testing.T, st *store.Store, policy domain.ResolvedPolicy, source domain.ClosableSource,
 	origin domain.ClosureFlagOrigin,
@@ -1047,16 +963,11 @@ func TestTaskRecordReportsClosure(t *testing.T) {
 	verified, recommended := domain.ClosureProvenanceVerified, domain.ClosureProvenanceRecommended
 	for _, tc := range []struct {
 		label, kind string
-		// provenance is the seeded run's closable source.
-		provenance domain.ClosureProvenance
-		// origin is the checkpoint's proposal, "" for has_proposal false;
-		// a proposal names a seeded instance unless missing names one the
-		// store has no row for.
-		origin  domain.ClosureFlagOrigin
-		reason  string
-		missing bool
-		// want is the run's closure as JSON; "" expects a closure error.
-		want string
+		provenance  domain.ClosureProvenance
+		origin      domain.ClosureFlagOrigin
+		reason      string
+		missing     bool
+		want        string
 	}{
 		{label: "no answer yet", provenance: verified, want: "null"},
 		{
@@ -1143,11 +1054,6 @@ func TestTaskRecordReportsClosure(t *testing.T) {
 	}
 }
 
-// TestTaskRecordClosureFollowsPublishedCycle proves the record shows the
-// closure answer of the cycle whose pull request the run carries: a sealed
-// successor that has not published yet leaves the first publication's answer
-// in place, even once the successor records its own. The successor's answer
-// names an instance with no row, so reading it would fail the closure.
 func TestTaskRecordClosureFollowsPublishedCycle(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -1191,9 +1097,6 @@ func TestTaskRecordClosureFollowsPublishedCycle(t *testing.T) {
 	}
 }
 
-// TestTaskRecordConcludesConfirmedStop stops the fixture's running task and
-// confirms the stop (#3043). The record concludes the running run stopped and
-// final, as follow does, and keeps the replaced run's milestone conclusion.
 func TestTaskRecordConcludesConfirmedStop(t *testing.T) {
 	t.Parallel()
 	st, _ := openSeededStore(t)
@@ -1243,9 +1146,6 @@ func TestTaskRecordConcludesConfirmedStop(t *testing.T) {
 	}
 }
 
-// An invocation's wall time is its intervals in the timeline's clocks, summed
-// and rounded down. It stays null while one is open, and for an invocation
-// with none or a run the timeline doesn't hold.
 func TestTaskRecordWallSecondsFollowTimelineClocks(t *testing.T) {
 	t.Parallel()
 	at := func(seconds int) *time.Time { return new(taskRecordAsOf.Add(time.Duration(seconds) * time.Second)) }

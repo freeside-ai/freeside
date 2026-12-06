@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// decodeFixture decodes a committed fixture strictly and checks that it
-// encodes back to the same bytes, so a field rename or a dropped field shows
-// up as a failure rather than as a silently different record.
 func decodeFixture[T any](t *testing.T, name string) T {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("testdata", name)) //nolint:gosec // fixed test fixture names
@@ -36,11 +33,6 @@ func decodeFixture[T any](t *testing.T, name string) T {
 	return value
 }
 
-// TestAdmissionsRecordedBeforeSelectionsStillRead holds the bytes each kind
-// of admission had before #2734 admitted a selection (the *_pre_selection
-// fixtures are those goldens as they stood): each still decodes, validates,
-// and, for an execution admission, keeps its id, and none reads as admitted
-// under a selection.
 func TestAdmissionsRecordedBeforeSelectionsStillRead(t *testing.T) {
 	t.Parallel()
 	execution := decodeFixture[domain.ExecutionAdmission](t, "execution_admission_task_line_pre_selection.golden")
@@ -66,9 +58,6 @@ func TestAdmissionsRecordedBeforeSelectionsStillRead(t *testing.T) {
 	}
 }
 
-// TestSelectionBindingRefusesAnAgentsFields refuses a binding admitted under
-// a selection that carries a field only an agent's offer supplies: a pricing
-// revision, or a Freeside effort level beside the native effort.
 func TestSelectionBindingRefusesAnAgentsFields(t *testing.T) {
 	t.Parallel()
 	admitted := decodeFixture[domain.ExecutionAdmission](t, "execution_admission_task_line.golden")

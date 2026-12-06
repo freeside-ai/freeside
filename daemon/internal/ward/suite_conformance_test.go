@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// recordingConformance is the test ConformanceRecorder: it captures every
-// record and can fail on demand.
 type recordingConformance struct {
 	records []domain.BackendConformance
 	err     error
@@ -28,9 +26,6 @@ func (r *recordingConformance) RecordBackendConformance(
 	return nil
 }
 
-// TestSuiteFullRecordsPassedConformance: a green Full declares both
-// suite-earned capabilities and hands the recorder one passed record carrying
-// the explicit proven set, unpersisted (generation zero, store-assigned).
 func TestSuiteFullRecordsPassedConformance(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -66,10 +61,6 @@ func TestSuiteFullRecordsPassedConformance(t *testing.T) {
 	}
 }
 
-// TestSuiteFullRecordsFailedConformance: a failed pass records the failure
-// with nil capabilities and drops both declarations — the pass is
-// all-or-nothing, so any check failure withdraws every suite-earned
-// capability, the egress declaration included.
 func TestSuiteFullRecordsFailedConformance(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -99,10 +90,6 @@ func TestSuiteFullRecordsFailedConformance(t *testing.T) {
 	}
 }
 
-// TestSuiteFullRecorderFailureFailsThePass: an unpersisted proof is not a
-// proof. When the recorder cannot durably record a green pass, Full fails and
-// the in-memory declaration is withdrawn, so the backend cannot declare a
-// capability the store could not gate an admission against.
 func TestSuiteFullRecorderFailureFailsThePass(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -120,10 +107,6 @@ func TestSuiteFullRecorderFailureFailsThePass(t *testing.T) {
 	}
 }
 
-// TestSuiteFullRegistryHandoffFailureWithholdsCapabilities: the provider_only
-// handoff passing does not earn supports_enforced_provider_egress by itself.
-// A provider_registry handoff whose proxy does not realize the declared
-// registry fails the pass, so no capability is declared or recorded.
 func TestSuiteFullRegistryHandoffFailureWithholdsCapabilities(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -153,8 +136,6 @@ func TestSuiteFullRegistryHandoffFailureWithholdsCapabilities(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullPanicRecordsFailure: the publish defer's panic path records
-// the failure (best-effort) and still re-raises.
 func TestSuiteFullPanicRecordsFailure(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)

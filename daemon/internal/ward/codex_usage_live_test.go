@@ -19,9 +19,6 @@ import (
 	"time"
 )
 
-// A made-up provider answer for the synthetic cases. Their tokens are
-// fabricated, so nothing they send may reach the provider, and what comes
-// back proves only that the read completed, never that the provider answers.
 const codexUsageSyntheticBody = `{"plan_type":"plus","rate_limit":{"allowed":true,"limit_reached":false,` +
 	`"primary_window":{"used_percent":42,"limit_window_seconds":18000,"reset_after_seconds":120,"reset_at":1735689720},` +
 	`"secondary_window":{"used_percent":5,"limit_window_seconds":604800,"reset_after_seconds":43200,"reset_at":1735693200}}}`
@@ -34,10 +31,6 @@ func codexUsageSyntheticUpstream(*http.Request) (*http.Response, error) {
 	}, nil
 }
 
-// CI deliberately skips the experiment. The synthetic cases measure refresh
-// behavior only; the real cases need the operator's auth store and consent to
-// one inference turn, and without them the overall result is never pass.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveCodexUsage(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -73,8 +66,6 @@ func TestLiveCodexUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Log(string(encoded))
-		// A deferred launch is the gate working, and a turn that completes
-		// without a notification is an observation; neither is a broken run.
 		if evidence.Verdict == "fail" || evidence.Verdict == "probe_failed" {
 			t.Errorf("%s: %s case", evidence.Verdict, evidence.Case)
 		}
@@ -92,11 +83,7 @@ func TestLiveCodexUsage(t *testing.T) {
 			if store == "" {
 				t.Skip("set FREESIDE_WARD_CODEX_AUTH_STORE to a subscription auth.json; without it there is no provider observation")
 			}
-			// The host store is only ever read, through the production
-			// private-file checks. Its refresh token never leaves this process.
 			read := func() ([]byte, [sha256.Size]byte) {
-				// The operator's path is admitted by the production checks,
-				// which compare it with its resolved form.
 				path := filepath.Clean(store)
 				_, body, err := readCodexReviewInput(filepath.Dir(path), path, maxCodexAuthSnapshotBytes)
 				if err != nil {
@@ -128,11 +115,6 @@ func TestLiveCodexUsage(t *testing.T) {
 	t.Logf("overall=%s (pass needs both synthetic cases and both real cases)", codexUsageOverall(verdicts))
 }
 
-// codexUsageRun launches one bounded probe. gate is nil for the synthetic
-// experiment, whose made-up requests never reach the provider. For a real
-// credential it is consulted before any resource exists and again
-// immediately before the driver starts; a refusal returns a deferred result
-// without starting the app-server.
 func codexUsageRun(t *testing.T, rt *CLIRuntime, bin, image, name, mode string, body []byte, gate func() bool, privateCapture string) codexUsageEvidence {
 	t.Helper()
 	deferred := codexUsageEvidence{Case: name, Gate: "deferred", Requests: []string{}}
@@ -167,8 +149,6 @@ func codexUsageRun(t *testing.T, rt *CLIRuntime, bin, image, name, mode string, 
 			t.Fatal(err)
 		}
 	}
-	// This directory contains no secrets. Unlike t.TempDir mounts, its
-	// ownership record must survive an incomplete cleanup or process exit.
 	t.Cleanup(func() {
 		if len(pending) != 0 {
 			t.Errorf("resources may remain; recovery manifest: %s", filepath.Join(recovery, "resources.json"))
@@ -179,8 +159,6 @@ func codexUsageRun(t *testing.T, rt *CLIRuntime, bin, image, name, mode string, 
 		}
 	})
 	save()
-	// A killed run skips every cleanup, so name the manifest before anything
-	// exists.
 	t.Logf("recovery manifest until cleanup: %s", filepath.Join(recovery, "resources.json"))
 	ctx, cancel := context.WithTimeout(t.Context(), codexUsageInvocationDeadline+90*time.Second)
 	defer cancel()
@@ -266,12 +244,9 @@ func codexUsageRun(t *testing.T, rt *CLIRuntime, bin, image, name, mode string, 
 		t.Fatal(err)
 	}
 	input, auth := t.TempDir(), t.TempDir()
-	// The snapshot can hold a real access token until the seeder has copied it.
 	if err := os.Chmod(auth, 0o700); err != nil { //nolint:gosec // owner-only test directory
 		t.Fatal(err)
 	}
-	// A killed run skips t.TempDir cleanup too, so the manifest names this
-	// copy before it exists and until it is removed.
 	manifest["host_snapshot_copy"] = filepath.Join(auth, "auth.json")
 	save()
 	if err := os.WriteFile(filepath.Join(auth, "auth.json"), body, 0o600); err != nil {
@@ -343,7 +318,6 @@ func codexUsageRun(t *testing.T, rt *CLIRuntime, bin, image, name, mode string, 
 	if err := seed.Run(); err != nil {
 		t.Fatal("snapshot seed failed")
 	}
-	// From here the only copy is the read-only volume the manifest names.
 	if err := os.Remove(filepath.Join(auth, "auth.json")); err != nil {
 		t.Fatal("remove private access-only input")
 	}
@@ -367,19 +341,13 @@ func codexUsageRun(t *testing.T, rt *CLIRuntime, bin, image, name, mode string, 
 	if err := rt.StartContainer(ctx, observer); err != nil {
 		t.Fatal(err)
 	}
-	// Setup spent real time, so the admission that counts is this one. The
-	// observer has only slept so far; anything the proxy saw contradicts the
-	// deferral and the analyzer rejects it.
 	if gate != nil && !gate() {
 		proxy.mu.Lock()
 		defer proxy.mu.Unlock()
 		deferred.Requests, deferred.Failures = slices.Clone(proxy.requests), proxy.failures
 		return deferred
 	}
-	// The driver reports how long after this instant its session started.
 	gated := strconv.FormatInt(time.Now().Unix(), 10)
-	// The driver is synchronous, so no real-clock polling is needed. Never attach
-	// its stdout/stderr to test output: error paths can contain private data.
 	driver := exec.CommandContext(ctx, bin, "exec", observer, "sh", "/probe/probe.sh", gated) //nolint:gosec // fixed driver, a decimal clock reading, and a test-owned container
 	if err := driver.Run(); err != nil {
 		t.Fatal("probe_failed: driver failed")
@@ -402,9 +370,6 @@ func codexUsageRun(t *testing.T, rt *CLIRuntime, bin, image, name, mode string, 
 		return content
 	}
 	if privateCapture != "" {
-		// Raw app-server output, for private schema diagnosis only. It is
-		// written before the reviewed capture is decoded so a rejected
-		// schema can still be diagnosed.
 		if err := os.WriteFile(filepath.Join(privateCapture, name+".raw.jsonl"), read("/capture/raw.jsonl", 1<<20), 0o600); err != nil { //nolint:gosec // literal case name under the operator's private directory
 			t.Fatal("private capture write failed")
 		}

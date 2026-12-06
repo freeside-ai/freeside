@@ -10,9 +10,6 @@ import (
 
 const helperRoleTestName = "helper-role-test"
 
-// newHelperRoleTest returns a runner over a fresh fake runtime and a
-// complete state-observer role whose optional steps record themselves in the
-// fake's call list.
 func newHelperRoleTest(t *testing.T) (*handoffFixture, runtimeOps, helperRole) {
 	t.Helper()
 	fx := newHandoffFixture(t)
@@ -62,11 +59,6 @@ func TestHelperRoleRunsTheWholeSequenceInOrder(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHelperRoleFailureLeavesTheClaimForTeardown fails each step and checks
-// the claim the runner leaves, which teardown reads to reap the container,
-// and the error's class: a runtime step's failure is a ConformanceFailure
-// carrying the cause, a role-supplied step's error passes through, and
-// neither carries content evidence.
 func TestHelperRoleFailureLeavesTheClaimForTeardown(t *testing.T) {
 	t.Parallel()
 	injected := errors.New("injected")
@@ -74,8 +66,8 @@ func TestHelperRoleFailureLeavesTheClaimForTeardown(t *testing.T) {
 		step        string
 		owned       bool
 		fingerprint bool
-		runtime     bool // a runtime step, wrapped as a ConformanceFailure
-		started     bool // start-container was called
+		runtime     bool
+		started     bool
 	}{
 		{step: "create", runtime: true},
 		{step: "inspect", owned: true, runtime: true},
@@ -98,8 +90,6 @@ func TestHelperRoleFailureLeavesTheClaimForTeardown(t *testing.T) {
 				fx.rt.onCreateContainer = func(ContainerSpec) error { return injected }
 			case "inspect", "stopped":
 				fx.rt.onInspect = func(_ string, rep InspectReport) (InspectReport, error) {
-					// The first inspect is the pre-start one; the second is
-					// the stopped wait's first poll.
 					inspects++
 					if (tc.step == "inspect" && inspects == 1) || (tc.step == "stopped" && inspects == 2) {
 						return InspectReport{}, injected
@@ -109,8 +99,6 @@ func TestHelperRoleFailureLeavesTheClaimForTeardown(t *testing.T) {
 			case "verify":
 				role.verify = func(InspectReport) error { return injected }
 			case "fingerprint":
-				// The spec carries the fixture's ownership label, so the
-				// inspected report cannot show this one.
 				role.owner = Label{Key: ownershipLabelKey, Value: "another-invocation"}
 			case "start":
 				fx.rt.onStart = func(string) error { return injected }
@@ -240,9 +228,6 @@ func TestHelperRoleJournalFailureStopsBeforeStart(t *testing.T) {
 	}
 }
 
-// TestHelperRoleRechecksTheStoppedContainer checks that the re-check sees a
-// fresh inspection taken after helperStopped and before the proof read,
-// and that its refusal stops the role before the proof read and delete.
 func TestHelperRoleRechecksTheStoppedContainer(t *testing.T) {
 	t.Parallel()
 	n := helperRoleTestName
@@ -289,10 +274,6 @@ func TestHelperRoleRechecksTheStoppedContainer(t *testing.T) {
 	})
 }
 
-// TestHelperRoleWrapsOnlyRuntimeStepFailures fails each step of a role that
-// sets every optional step and a wrapper, and checks the wrapper covers
-// exactly the six runtime steps: never the fingerprint failure, a
-// role-supplied step, or the absence check.
 func TestHelperRoleWrapsOnlyRuntimeStepFailures(t *testing.T) {
 	t.Parallel()
 	injected := errors.New("injected")
@@ -327,9 +308,6 @@ func TestHelperRoleWrapsOnlyRuntimeStepFailures(t *testing.T) {
 			case "create":
 				fx.rt.onCreateContainer = func(ContainerSpec) error { return injected }
 			case "inspect", "stopped", "stopped-inspect":
-				// The first inspect is the pre-start one, the second the
-				// stopped wait's first poll, the third helperStopped's, and
-				// the fourth the re-check's.
 				fail := map[string]int{"inspect": 1, "stopped": 2, "stopped-inspect": 4}[tc.step]
 				fx.rt.onInspect = func(_ string, rep InspectReport) (InspectReport, error) {
 					inspects++
@@ -366,10 +344,6 @@ func TestHelperRoleWrapsOnlyRuntimeStepFailures(t *testing.T) {
 			if got := errors.Is(err, wrapped); got != tc.wrapped {
 				t.Errorf("wrapped = %t, want %t: %v", got, tc.wrapped, err)
 			}
-			// Each row must fail at its own step: the injected error is the
-			// cause, directly or as a runtime step's ConformanceFailure. The
-			// fingerprint row injects no error, so it must stop with the
-			// container owned but not fingerprinted.
 			var cf *ConformanceFailure
 			isFailure := errors.As(err, &cf)
 			switch {

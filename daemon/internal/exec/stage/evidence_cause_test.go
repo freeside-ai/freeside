@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// releasedEvidenceExport exports a workspace whose evidence channel carries
-// one source the launcher declares, plus the extra workspace files.
 func releasedEvidenceExport(
 	t *testing.T, source export.EvidenceSource, body []byte, extra map[string]string,
 ) (string, export.Manifest, export.EvidenceManifest) {
@@ -62,11 +60,6 @@ func releasedEvidenceExport(
 	return outDir, manifest, evidence
 }
 
-// TestImportRefusalCause pins which import refusals record their own cause:
-// a refused evidence channel records invalid_evidence on the live pipeline,
-// on recovery of a running handoff whose export ward returns, and on
-// recovery of an already exported one; every other refusal still records
-// unknown.
 func TestImportRefusalCause(t *testing.T) {
 	t.Parallel()
 	guide := export.EvidenceSource{
@@ -93,12 +86,8 @@ func TestImportRefusalCause(t *testing.T) {
 		body   []byte
 		want   domain.FailureCause
 	}{
-		// The import refuses the guide's shape with ErrEvidenceInvalid.
 		{"malformed review guide", guide, []byte(`{"version":"v1"}`), domain.FailureCauseInvalidEvidence},
-		// The bytes are not the JSON the entry declares:
-		// ErrEvidenceMediaMismatch.
 		{"review guide that is not JSON", guide, []byte("not json"), domain.FailureCauseInvalidEvidence},
-		// A blocked outcome beside a changed file: ErrUnexpectedChanges.
 		{"blocked outcome with changes", blocked, blockedBody, domain.FailureCauseUnknown},
 	}
 	paths := map[string]func(t *testing.T, d *Driver, spec exec.StartSpec, released *releasedExport){
@@ -162,10 +151,6 @@ func TestImportRefusalCause(t *testing.T) {
 	}
 }
 
-// TestOmittedReviewGuideIsNoArtifact: a guide over the read bound imports
-// with no claim. Its blob is still stored for replay, but the stage returns
-// no artifact for it, so no reply attaches it. Both pipeline paths share
-// persistEvidence; this drives it through recovery of an exported handoff.
 func TestOmittedReviewGuideIsNoArtifact(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

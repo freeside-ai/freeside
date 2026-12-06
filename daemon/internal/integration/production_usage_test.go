@@ -27,12 +27,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestPublishedRunRecordsWriterAndReviewUsage is #2212's end-to-end case. An
-// unattended export mints its publication task and is never collected, so the
-// writer's usage lands in the export's own write, and the identical
-// crash-window retry converges on it. The review is admitted into
-// review_admissions, and its usage lands against that admission. Both count
-// toward the run's billable cost.
 func TestPublishedRunRecordsWriterAndReviewUsage(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -59,8 +53,6 @@ func TestPublishedRunRecordsWriterAndReviewUsage(t *testing.T) {
 	record := p.startExecutionExport(t, p.replay.HeadSHA)
 	replay := p.replay
 	replay.Usage = []exec.UsageMeasurement{cost(domain.UsageSourceAdapterTranscript, 1_445_768)}
-	// The second call is the crash-window retry the driver makes with the
-	// identical export, replay, and pinned usage; it converges.
 	for attempt := range 2 {
 		if err := engine.RecordProductionExecutionExport(p.ctx, p.store, record, replay); err != nil {
 			t.Fatalf("record export attempt %d: %v", attempt, err)
@@ -110,9 +102,6 @@ func runUsageByInvocation(
 	return byInvocation
 }
 
-// bindProductionWriters adopts a Claude identity's claude_code enrollment and
-// rebuilds the engine to admit writers through the baseline lineup, so the
-// writer's admission carries the agent binding its usage is attributed from.
 func bindProductionWriters(t *testing.T, p *productionPublicationHarness) {
 	t.Helper()
 	identity := domain.AuthIdentity{
@@ -202,8 +191,6 @@ func bindProductionWriters(t *testing.T, p *productionPublicationHarness) {
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 }
 
-// loopbackClaudeUsageAt parses the 2.1.282 loopback turn's usage
-// capture, observed at the export stamp a driver pins it to.
 func loopbackClaudeUsageAt(t *testing.T, observedAt time.Time) *exec.ClaudeUsageCapture {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("..", "exec", "claude", "testdata", "claude_usage_loopback_turn.jsonl"))
@@ -217,7 +204,6 @@ func loopbackClaudeUsageAt(t *testing.T, observedAt time.Time) *exec.ClaudeUsage
 	return capture
 }
 
-// countingUsageCollector counts the collections that reach the collector.
 type countingUsageCollector struct {
 	ward.UsageCollector
 	calls atomic.Int32
@@ -230,17 +216,12 @@ func (c *countingUsageCollector) CollectUsage(
 	return c.UsageCollector.CollectUsage(ctx, request)
 }
 
-// deliveringClaudeUsageSink is the daemon's sink shape over the real
-// collector and coordinator (cmd/freesided claudeUsageSink), and also records
-// the pool of every capture handed to it.
 type deliveringClaudeUsageSink struct {
 	collector *ward.ClaudeUsageCollector
 	coord     *usagecollect.Coordinator
 	mu        sync.Mutex
 	pools     []domain.UsagePoolID
-	// kept counts the captures the collector kept, each of which starts a
-	// collection.
-	kept int
+	kept      int
 }
 
 func (s *deliveringClaudeUsageSink) ClaudeUsageCaptured(
@@ -265,14 +246,6 @@ func (s *deliveringClaudeUsageSink) delivered() ([]domain.UsagePoolID, int) {
 	return slices.Clone(s.pools), s.kept
 }
 
-// TestUnattendedExportDeliversClaudeUsage is #2716's case. An unattended
-// implementation export mints its publication task and is never collected,
-// so its writer turn's Claude usage capture reaches the collector when the
-// export is recorded, and the pool's collection then answers with the
-// capture's windows instead of failing for want of a writer turn. The
-// identical crash-window re-record keeps nothing newer and starts no
-// collection, and the publication lane, replaying from the decoded task,
-// reports nothing.
 func TestUnattendedExportDeliversClaudeUsage(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -290,8 +263,6 @@ func TestUnattendedExportDeliversClaudeUsage(t *testing.T) {
 		coord.Wait()
 	})
 	sink := &deliveringClaudeUsageSink{collector: collector, coord: coord}
-	// The engine reports collected terminals to the same sink, as the
-	// daemon's does, so a report from the publication lane would show.
 	p.workflow = p.newEngineForMode(t, productionCrashSeams{}, true,
 		map[domain.Digest]bool{p.recipeD: true}, domain.ModeUnattended, false,
 		engine.WithClaudeUsageSink(sink))
@@ -347,16 +318,12 @@ func TestUnattendedExportDeliversClaudeUsage(t *testing.T) {
 	}
 	collections := counted.calls.Load()
 
-	// The crash-window re-record converges, and the collector keeps nothing
-	// newer, so it starts no collection.
 	if err := engine.RecordExecutionExport(p.ctx, p.store, record, replay, sink, p.logger); err != nil {
 		t.Fatalf("re-record export: %v", err)
 	}
 	if got, kept := sink.delivered(); len(got) != 2 || kept != 1 {
 		t.Fatalf("captures delivered after the re-record = %v, kept %d; want the same one again, not kept", got, kept)
 	}
-	// The publication lane replays from the decoded task, which carries no
-	// capture, and never collects the export's terminal.
 	if _, err := p.reconcileLanes(); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -376,9 +343,6 @@ func TestUnattendedExportDeliversClaudeUsage(t *testing.T) {
 	}
 }
 
-// TestUnattendedExportWithoutAClaudeUsageSinkWarns pins that a production
-// export's capture dropped for want of a sink leaves a warning naming the
-// invocation, and the export still records.
 func TestUnattendedExportWithoutAClaudeUsageSinkWarns(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

@@ -17,9 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// seedWorkHoursRun seeds a run of a new task in project: submitted and
-// admitted at f.at, which registers the project, its one invocation started after started and still
-// working. It returns the run's task and its admission.
 func (f corpusFixture) seedWorkHoursRun(
 	t *testing.T, project domain.ProjectID, issue int, runID domain.RunID, started time.Duration,
 ) (domain.TaskID, domain.ExecutionAdmission) {
@@ -59,10 +56,6 @@ func (f corpusFixture) seedWorkHoursRun(
 	return taskID, admission
 }
 
-// seedWorkHoursWaits gives the run a hold history and an open card: held
-// for an update drain from 2 to 8 minutes, then attended mode from 8
-// minutes on, and a failure card open from 10 minutes on. The failure the
-// card binds to is recorded at an hour, the read's as_of.
 func (f corpusFixture) seedWorkHoursWaits(t *testing.T, admission domain.ExecutionAdmission, project domain.ProjectID) {
 	t.Helper()
 	ctx := context.Background()
@@ -104,9 +97,6 @@ func lastWeek(f corpusFixture) domain.WorkHoursPeriod {
 	return domain.WorkHoursPeriod{From: f.at.AddDate(0, 0, -6), Days: 7, Location: time.UTC}
 }
 
-// TestWorkHoursLimitedToAProject pins the response for two projects with
-// the filter set: only the named project's run counts, and the response
-// names the project.
 func TestWorkHoursLimitedToAProject(t *testing.T) {
 	t.Parallel()
 	f := newCorpusFixture(t)
@@ -122,9 +112,6 @@ func TestWorkHoursLimitedToAProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The hold history starts when the test store migrated, a wall-clock
-	// instant, and the store names tasks at random; check both, then pin
-	// them.
 	var since time.Time
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
@@ -156,10 +143,6 @@ func TestWorkHoursLimitedToAProject(t *testing.T) {
 	}
 }
 
-// TestWorkHoursAgreesWithTheRunTimeline is the proof that the chart and the
-// strips agree: for one run inside the period, the totals' elapsed and agent
-// working seconds equal the elapsed and active seconds its timeline serves
-// at the same as_of.
 func TestWorkHoursAgreesWithTheRunTimeline(t *testing.T) {
 	t.Parallel()
 	f := newCorpusFixture(t)
@@ -188,8 +171,6 @@ func TestWorkHoursAgreesWithTheRunTimeline(t *testing.T) {
 		t.Errorf("totals elapsed %d working %d, want the timeline's elapsed %d active %d",
 			hours.Totals.ElapsedSeconds, hours.Totals.AgentWorkingSeconds, clocks.ElapsedSeconds, clocks.ActiveSeconds)
 	}
-	// Other 0–2 minutes, held 2–10 (update drain to 8, attended mode
-	// after), waiting on you 10–30, agent working 30–60.
 	want := domain.WorkHoursSeconds{
 		ElapsedSeconds: 3600, AgentWorkingSeconds: 1800, WaitingOnYouSeconds: 1200, HeldSeconds: 480,
 		HeldByReason: []domain.WorkHoursHeld{
@@ -204,9 +185,6 @@ func TestWorkHoursAgreesWithTheRunTimeline(t *testing.T) {
 	}
 }
 
-// TestWorkHoursSkipsADamagedRun pins that a run whose record fails the
-// integrity check is skipped, logged, and counted, and the rest still
-// serve.
 func TestWorkHoursSkipsADamagedRun(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
@@ -239,9 +217,6 @@ func TestWorkHoursRefusesAnUnknownProject(t *testing.T) {
 	}
 }
 
-// TestHTTPWorkHours pins the route: a paired device reads the service's
-// response, an unknown project is a 404, and each malformed request is a
-// 400 that names its parameter.
 func TestHTTPWorkHours(t *testing.T) {
 	t.Parallel()
 	f := newCorpusFixture(t)

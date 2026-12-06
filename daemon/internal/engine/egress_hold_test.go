@@ -11,15 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// A writer whose egress profile the composition cannot enforce holds its own
-// run and nothing else. The dispatch pass returns no error, so the reconcile
-// loop keeps running; it reaches the intent queued behind the refused one;
-// and the refused intent stays pending with a typed hold and no attempt or
-// admission recorded.
-//
-// The fixture's policy requests the default profile, so the composition is
-// narrowed to make that profile unenforceable. The refusal is the one a
-// provider_registry opt-in draws from the production composition.
 func TestUnenforceableEgressHoldsOneRunAndThePassContinues(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -42,8 +33,6 @@ func TestUnenforceableEgressHoldsOneRunAndThePassContinues(t *testing.T) {
 		domain.EgressCleanVerification,
 	}
 
-	// An undecodable production marker for a later run. The pass quarantines
-	// it only if it goes on past the refused intent.
 	laterRun := domain.RunID("zz-later-run")
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutRun(ctx, domain.Run{
@@ -64,7 +53,6 @@ func TestUnenforceableEgressHoldsOneRunAndThePassContinues(t *testing.T) {
 			`"run_id":"zz-later-run","stage_id":"implement-zz-later-run"`,
 	))
 
-	// The refusal repeats on every pass; none of them may fail the loop.
 	for pass := range 3 {
 		if started, err := engine.dispatchPendingInvocations(ctx); err != nil || started != 0 {
 			t.Fatalf("dispatch pass %d = %d started, err %v; want a quiet hold", pass, started, err)

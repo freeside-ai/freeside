@@ -14,14 +14,10 @@ import (
 
 var admissionEpoch = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// admissionFixture is the run, identity, and admission an execution-record
-// test starts from: one run carrying one attempt, and the admission that
-// attempt was recorded under.
 type admissionFixture struct {
 	run       domain.Run
 	identity  domain.AuthIdentity
 	admission domain.ExecutionAdmission
-	// poolLimit widens the identity's pool past a new pool's one slot.
 	poolLimit int
 }
 
@@ -69,9 +65,6 @@ func newAdmissionFixture(t *testing.T, mutate func(*domain.ExecutionAdmissionInp
 	return admissionFixture{run: run, identity: identity, admission: admission}
 }
 
-// conformantCapabilities is the fresh-vm class ceiling: the widest snapshot a
-// backend-conformance record can back, and therefore the widest an unattended
-// admission fixture may claim (#320).
 func conformantCapabilities(t *testing.T) domain.CapabilitySnapshot {
 	t.Helper()
 	ceiling, ok := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
@@ -81,9 +74,6 @@ func conformantCapabilities(t *testing.T) domain.CapabilitySnapshot {
 	return ceiling
 }
 
-// seedBackendConformance records a passed conformance record at the fresh-vm
-// ceiling, so unattended fixtures isolate the gate under test rather than the
-// missing-conformance refusal.
 func seedBackendConformance(t *testing.T, s *store.Store) {
 	t.Helper()
 	record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
@@ -127,14 +117,11 @@ func healthyBackupHealthSource() store.BackupHealthSource {
 	})
 }
 
-// openWithFixture opens a store under the given policy and seeds the run and
-// identity an admission refers to.
 func openWithFixture(t *testing.T, f admissionFixture, opts store.Options) *store.Store {
 	t.Helper()
 	return openWithFixtureAt(t, tempDBPath(t), f, opts)
 }
 
-// openWithFixtureAt is openWithFixture at a path the caller can open raw.
 func openWithFixtureAt(t *testing.T, path string, f admissionFixture, opts store.Options) *store.Store {
 	t.Helper()
 	ctx := context.Background()
@@ -166,9 +153,6 @@ func recordAdmission(t *testing.T, s *store.Store, admission domain.ExecutionAdm
 	})
 }
 
-// TestExecutionAdmissionRoundTrip is the write-once contract: the record comes
-// back as it went in, an identical replay converges, and a divergent replay of
-// one invocation is an immutable conflict.
 func TestExecutionAdmissionRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -195,8 +179,6 @@ func TestExecutionAdmissionRoundTrip(t *testing.T) {
 		t.Fatalf("round-tripped admission = %+v, want %+v", got, f.admission)
 	}
 
-	// A different admission for the same invocation is the "one committed
-	// invocation intent" rule at the persistence boundary.
 	diverged := newAdmissionFixture(t, func(in *domain.ExecutionAdmissionInput) {
 		in.InputDigest = "sha256:other-input"
 	})
@@ -230,9 +212,6 @@ func TestActiveUsagePoolSlotCountRejectsUnknownPool(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionRegatedAgainstCurrentFloor is the #52 re-gate: the
-// snapshot is frozen at spawn, so what keeps it meaningful is re-checking it
-// against the floor policy states now, on both the write and every read.
 func TestExecutionAdmissionRegatedAgainstCurrentFloor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -255,8 +234,6 @@ func TestExecutionAdmissionRegatedAgainstCurrentFloor(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// The operator raises the floor and restarts. The recorded class is
-	// unchanged and truthful; it is simply no longer admissible.
 	raised := storetest.Open(t, path, store.Options{
 		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
 			domain.ModeAttendedDev: domain.NewCapabilitySnapshot(domain.CapNetworklessExport),
@@ -270,8 +247,6 @@ func TestExecutionAdmissionRegatedAgainstCurrentFloor(t *testing.T) {
 	if !errors.Is(err, domain.ErrCapabilityBelowFloor) {
 		t.Fatalf("get under a raised floor = %v, want %v", err, domain.ErrCapabilityBelowFloor)
 	}
-	// The List path shares the reconstruction function, so it refuses too: a
-	// gate reachable through only one path is not a gate.
 	err = raised.Read(ctx, func(tx *store.ReadTx) error {
 		_, err := tx.ListRunExecutionAdmissions(ctx, "run-1")
 		return err
@@ -281,8 +256,6 @@ func TestExecutionAdmissionRegatedAgainstCurrentFloor(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionUnconfiguredFloorFailsClosed pins the direction an
-// unconfigured policy fails in: nothing is admissible, rather than everything.
 func TestExecutionAdmissionUnconfiguredFloorFailsClosed(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t, nil)
@@ -310,8 +283,6 @@ func TestExecutionAdmissionRejectsRetiredWaiver(t *testing.T) {
 	}
 }
 
-// testTrustProfile builds the approved profile a fixture is gated against, so
-// a record can name the exact revision the store will compare it with.
 func testTrustProfile(t *testing.T, repo string, repositoryID int64) domain.AutomationTrustProfile {
 	t.Helper()
 	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
@@ -332,8 +303,6 @@ func testTrustProfile(t *testing.T, repo string, repositoryID int64) domain.Auto
 	return profile
 }
 
-// seedTrustProfile records an approved trust profile binding repo to the given
-// canonical numeric repository id.
 func seedTrustProfile(t *testing.T, s *store.Store, repo string, repositoryID int64) {
 	t.Helper()
 	ctx := context.Background()
@@ -529,8 +498,6 @@ func recordReviewConfigurationAdoption(
 	}
 }
 
-// TestOptionsAdmissionPolicyIsSnapshotted proves a caller cannot widen the
-// boundary policy after Open by mutating the maps and slices it passed in.
 func TestOptionsAdmissionPolicyIsSnapshotted(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t, nil)
@@ -548,11 +515,6 @@ func TestOptionsAdmissionPolicyIsSnapshotted(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionMatchesTheRunsDigests refuses a record whose spec or
-// policy digest disagrees with the run it names. Both are fixed at run
-// creation and the record is what the driver is later started from, so a
-// caller-supplied digest would point execution at a binding the run does not
-// have.
 func TestExecutionAdmissionMatchesTheRunsDigests(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t, nil)
@@ -574,10 +536,6 @@ func TestExecutionAdmissionMatchesTheRunsDigests(t *testing.T) {
 	}
 }
 
-// TestUnattendedAdmissionRequiresATrustedRepository is §5.7's conformance list
-// at the persistence boundary: unattended running requires an approved trust
-// profile, and the profile is also what stops the record's own repository
-// name-and-number pair from being self-asserted.
 func TestUnattendedAdmissionRequiresATrustedRepository(t *testing.T) {
 	t.Parallel()
 	activeProfile := testTrustProfile(t, "owner/repo", 424242).ProfileDigest
@@ -619,9 +577,6 @@ func TestUnattendedAdmissionRequiresATrustedRepository(t *testing.T) {
 		t.Fatalf("unattended admission against its trusted profile: %v", err)
 	}
 
-	// §5.7 also requires an approved credential mode of an unattended run, and
-	// the store is where "approved" is configured: a correctly spelled mode
-	// nobody approved is refused even with the profile in place.
 	unapproved := openWithFixture(t, f, store.Options{
 		AdmissionFloors: floors,
 	})
@@ -631,8 +586,6 @@ func TestUnattendedAdmissionRequiresATrustedRepository(t *testing.T) {
 			err, domain.ErrCredentialModeNotApproved)
 	}
 
-	// attended_dev is unchanged: §5.7 allows the weaker class there, so a
-	// profile is not part of its conformance.
 	attended := newAdmissionFixture(t, nil)
 	dev := openWithFixture(t, attended, store.Options{AdmissionFloors: attendedFloors()})
 	if err := recordAdmission(t, dev, attended.admission); err != nil {
@@ -640,8 +593,6 @@ func TestUnattendedAdmissionRequiresATrustedRepository(t *testing.T) {
 	}
 }
 
-// TestUnattendedAdmissionUsesEncryptedBackupHealth pins the ordinary post-waiver
-// path: a fully healthy checkpoint admits unattended work without an exception.
 func TestUnattendedAdmissionUsesEncryptedBackupHealth(t *testing.T) {
 	t.Parallel()
 	active := testTrustProfile(t, "owner/repo", 424242).ProfileDigest
@@ -659,13 +610,10 @@ func TestUnattendedAdmissionUsesEncryptedBackupHealth(t *testing.T) {
 	})
 	seedTrustProfile(t, s, f.admission.Base.Repo, f.admission.Base.RepositoryID)
 
-	// Everything else about this run is in order: full capability class, an
-	// approved credential mode, and the active trust profile.
 	if err := recordAdmission(t, s, f.admission); err != nil {
 		t.Fatalf("unattended admission under encrypted backup health: %v", err)
 	}
 
-	// attended_dev is unaffected: §5.7 gates backup health on unattended running.
 	attended := newAdmissionFixture(t, nil)
 	dev := openWithFixture(t, attended, store.Options{AdmissionFloors: attendedFloors()})
 	if err := recordAdmission(t, dev, attended.admission); err != nil {
@@ -673,9 +621,6 @@ func TestUnattendedAdmissionUsesEncryptedBackupHealth(t *testing.T) {
 	}
 }
 
-// TestBackupHealthIsQueryable pins the producer seam independently of
-// admission: callers can inspect every dimension, while an unconfigured store
-// reports absence instead of synthesizing a healthy default.
 func TestBackupHealthIsQueryable(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -695,10 +640,6 @@ func TestBackupHealthIsQueryable(t *testing.T) {
 	}
 }
 
-// TestUnattendedAdmissionRegatesEveryBackupHealthDimension covers #317 at
-// both trust boundaries. Each failed dimension independently refuses the
-// initial write, then the same live source is changed after a healthy write
-// and reconstruction refuses the already-recorded admission.
 func TestUnattendedAdmissionRegatesEveryBackupHealthDimension(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -796,9 +737,6 @@ func TestUnattendedAdmissionRegatesEveryBackupHealthDimension(t *testing.T) {
 	health = healthyBackupHealth()
 }
 
-// TestUnattendedAdmissionWithNoBackupHealthSourceFailsClosed distinguishes a
-// missing producer from an explicitly unhealthy signal. Neither is an
-// implicit pass.
 func TestUnattendedAdmissionWithNoBackupHealthSourceFailsClosed(t *testing.T) {
 	t.Parallel()
 	active := testTrustProfile(t, "owner/repo", 424242).ProfileDigest
@@ -880,11 +818,6 @@ func TestListUnattendedAdmissionsEvaluatesBackupHealthOnce(t *testing.T) {
 	}
 }
 
-// TestAdmissionBoundToTheActiveTrustProfileRevision is the revision half of
-// the trust binding: the repository id survives a revision, so it cannot say
-// whether a record was admitted under the profile that is approved now. An
-// operator who activates a revised profile expects it to bind work already in
-// flight, not merely the next run.
 func TestAdmissionBoundToTheActiveTrustProfileRevision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -906,8 +839,6 @@ func TestAdmissionBoundToTheActiveTrustProfileRevision(t *testing.T) {
 	if err := recordAdmission(t, s, f.admission); err != nil {
 		t.Fatalf("record under the active revision: %v", err)
 	}
-	// The operator approves and activates a revised profile for the same
-	// repository: same numeric id, different content, different digest.
 	revised, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
 		Repo: f.admission.Base.Repo, RepositoryID: f.admission.Base.RepositoryID,
 		PRExecution:                domain.PRExecutionAuditedSameRepo,
@@ -1080,10 +1011,6 @@ func TestAdmissionRejectsReviewConfigurationAdoptionForAnotherHop(t *testing.T) 
 	}
 }
 
-// TestExecutionAdmissionMatchesTheInvocationsInputs refuses a record that
-// claims the stage ran against inputs the invocation does not bind. The agent
-// invocation record is the durable statement of what a turn was given, so the
-// digest is recomputed from it rather than trusted from the caller.
 func TestExecutionAdmissionMatchesTheInvocationsInputs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1114,7 +1041,6 @@ func TestExecutionAdmissionMatchesTheInvocationsInputs(t *testing.T) {
 		t.Fatalf("seed invocation: %v", err)
 	}
 
-	// The fixture's placeholder digest is not the invocation's binding.
 	if err := recordAdmission(t, s, f.admission); !errors.Is(err, domain.ErrParentKeyMismatch) {
 		t.Fatalf("substituted input digest = %v, want %v", err, domain.ErrParentKeyMismatch)
 	}
@@ -1127,9 +1053,6 @@ func TestExecutionAdmissionMatchesTheInvocationsInputs(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionRequiresItsAttempt refuses a claim about an attempt
-// the run does not carry: the admission asserts a binding, and an unbound
-// assertion is what a confused writer produces.
 func TestExecutionAdmissionRequiresItsAttempt(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t, nil)
@@ -1157,8 +1080,6 @@ func TestExecutionAdmissionRequiresItsAttempt(t *testing.T) {
 	}
 }
 
-// TestExecutionExportBinding covers the link the publication chain joins on: an
-// export belongs to its admission, at the base that admission was granted for.
 func TestExecutionExportBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1202,8 +1123,6 @@ func TestExecutionExportBinding(t *testing.T) {
 		t.Fatalf("round-tripped export = %+v", got)
 	}
 
-	// A handoff that observed a base other than the admitted one is not this
-	// attempt's export.
 	drifted, err := domain.NewExecutionExport(domain.ExecutionExportInput{
 		InvocationID: "inv-2", AdmissionID: f.admission.ID,
 		ObservedBaseSHA: "0ther", HeadSHA: "cafebabe",
@@ -1397,19 +1316,6 @@ func TestExecutionExportAndOutcomeAreMutuallyExclusive(t *testing.T) {
 	}
 }
 
-// TestRunReachesItsAdmissionAndExport walks the durable half of the identity
-// chain: from a run, to the attempt that carries the invocation, to the
-// admission that granted it, to the export that attempt produced — each hop
-// reconstructed through the store, and the export's own bindings checked
-// against the admission it names.
-//
-// What this deliberately does not assert is the publication hop. A publication
-// intent's SourceHeadSHA should be held against this record's head, and no
-// production writer does that comparison today: nothing outside these APIs
-// writes an ExecutionExport yet (#302/#303/#237 supply the producer), so the
-// check has nothing to run against and is filed as #318. An earlier version of
-// this test "asserted" that hop by comparing a literal to the same literal,
-// which proved nothing; better to state the gap than to simulate coverage.
 func TestRunReachesItsAdmissionAndExport(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1438,8 +1344,6 @@ func TestRunReachesItsAdmissionAndExport(t *testing.T) {
 		attempt   domain.Attempt
 	)
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
-		// #308's reservation binds a publication invocation to a run id; the
-		// walk starts from the run that binding names.
 		run, err := tx.GetRun(ctx, f.run.ID)
 		if err != nil {
 			return err
@@ -1469,12 +1373,6 @@ func TestRunReachesItsAdmissionAndExport(t *testing.T) {
 	}
 }
 
-// TestExportRejectionRoundTrip covers the diagnostic record's write-once
-// contract: the per-finding detail comes back as it went in, an identical
-// replay converges, and a different rejection body for one invocation is an
-// immutable conflict. It also proves the record coexists with the
-// ExecutionOutcome(failed) the same rejection produces, since the rejection is
-// finding detail, not a competing terminal authority.
 func TestExportRejectionRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1508,8 +1406,6 @@ func TestExportRejectionRoundTrip(t *testing.T) {
 		t.Fatalf("identical replay must converge: %v", err)
 	}
 
-	// The same rejection also records a failed outcome; the diagnostic row must
-	// not be held mutually exclusive with it.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.RecordExecutionOutcome(ctx, domain.ExecutionOutcome{
 			InvocationID: "inv-1", AdmissionID: f.admission.ID,
@@ -1549,9 +1445,6 @@ func TestExportRejectionRoundTrip(t *testing.T) {
 	}
 }
 
-// TestExportRejectionBinding covers the admission binding: a rejection for an
-// unadmitted invocation has no record to bind to, and one naming a foreign
-// admission is refused.
 func TestExportRejectionBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1593,9 +1486,6 @@ func TestExportRejectionBinding(t *testing.T) {
 	}
 }
 
-// TestExportRejectionAbsent proves a missing rejection is a clean not-found,
-// so a completed or plain-failed invocation reads no diagnostic detail rather
-// than an error.
 func TestExportRejectionAbsent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1613,10 +1503,6 @@ func TestExportRejectionAbsent(t *testing.T) {
 	}
 }
 
-// TestExecutionKeepsSlotUntilItsJournalCloses: an outcome written while the
-// handoff journal stays open has not proved the launch's runtime gone, so the
-// slot stays taken until the journal's outcome. A cancelled launch writes in
-// that order.
 func TestExecutionKeepsSlotUntilItsJournalCloses(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1625,8 +1511,6 @@ func TestExecutionKeepsSlotUntilItsJournalCloses(t *testing.T) {
 	if err := recordAdmission(t, s, f.admission); err != nil {
 		t.Fatalf("record admission: %v", err)
 	}
-	// A journal's run id is the handoff's, not the invocation; the lease holder
-	// is what names the invocation.
 	rec := journalRecord("handoff-run")
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		if _, _, err := tx.EnqueueOutbox(
@@ -1679,10 +1563,6 @@ func TestExecutionKeepsSlotUntilItsJournalCloses(t *testing.T) {
 	}
 }
 
-// TestFailedOutcomeFreesDispatchedExecutionSlot pins the slot-release mechanism
-// the stranded-dispatch grace relies on (issue #1181): an admission with a
-// dispatched outbox row, no export, and no outcome counts as one active
-// execution, and recording a failed execution outcome makes it count as zero.
 func TestFailedOutcomeFreesDispatchedExecutionSlot(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1692,9 +1572,6 @@ func TestFailedOutcomeFreesDispatchedExecutionSlot(t *testing.T) {
 		t.Fatalf("record admission: %v", err)
 	}
 
-	// A dispatched outbox row keyed by the invocation is what the capacity SQL
-	// joins on; the driver died between export and record-commit, so no export
-	// and no outcome row exists yet.
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		if _, _, err := tx.EnqueueOutbox(
 			ctx, "inv-1", string(domain.AgentInvocationRequestedKind), []byte("{}"),

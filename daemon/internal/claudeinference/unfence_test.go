@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// The first live judgment calls returned the requested object inside a
-// ```json fence and after prose reasoning; both were refused as unavailable.
-// The last site-valid JSON object in the completion is the answer; anything
-// without one still fails.
 func TestCompletionSelectsTheSiteValidObject(t *testing.T) {
 	const answer = `{"materiality":"high","confidence":"high","note":"Concrete"}`
 	const pretty = "{\n  \"materiality\": \"high\",\n  \"confidence\": \"high\",\n  \"note\": \"Concrete\"\n}"
@@ -31,9 +27,6 @@ func TestCompletionSelectsTheSiteValidObject(t *testing.T) {
 		{"last object wins", `{"materiality":"low","confidence":"low","note":"Draft"}` + "\nFinal:\n" + answer, answer},
 		{"unmatched braces before the answer", strings.Repeat("{ ", 4000) + "\n" + answer, answer},
 		{"nested braces before the answer", strings.Repeat("{", 3000) + strings.Repeat("}", 3000) + "\n" + answer, answer},
-		// Validating every span of a deeply nested completion is quadratic;
-		// selection stops after maxSelectionPasses passes and fails closed,
-		// even when an answer precedes the nesting.
 		{"nested braces only", strings.Repeat("{", 3000) + strings.Repeat("}", 3000), ""},
 		{"nested braces after the answer", answer + "\n" + strings.Repeat("{", 3000) + strings.Repeat("}", 3000), ""},
 		{"brace inside a string", `{"materiality":"high","confidence":"high","note":"see { below"}`, `{"materiality":"high","confidence":"high","note":"see { below"}`},

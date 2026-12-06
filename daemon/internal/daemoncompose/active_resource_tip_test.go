@@ -25,8 +25,6 @@ const (
 
 var testTipWatch = repositoryTipWatch{Repo: "owner/repo", RepositoryID: tipWatchRepositoryID, Branch: "main"}
 
-// tipWatchHarness drives the tip watch with a settable tip and records every
-// tip the entry point receives.
 type tipWatchHarness struct {
 	tip      string
 	readErr  error
@@ -137,8 +135,6 @@ func TestActiveResourceTipWatchHandsEachNewTipToUpkeepOnce(t *testing.T) {
 	}
 }
 
-// tipWatchForge serves one branch whose ETag follows its SHA, so a read
-// with the current validator gets a 304.
 type tipWatchForge struct {
 	mu  sync.Mutex
 	sha string
@@ -165,9 +161,6 @@ func (f *tipWatchForge) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// The base-advance watch and the tip watch share the publish reconciler's
-// ref cache. When the base watch reads a new tip first, the tip watch's read
-// is a 304 carrying that newer SHA, and it must still fire.
 func TestActiveResourceTipWatchFiresOnSharedCacheNotModified(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -179,7 +172,6 @@ func TestActiveResourceTipWatchFiresOnSharedCacheNotModified(t *testing.T) {
 	publishReconciler := publish.NewReconciler(activeResourceCacheTokenSource{}, server.Client(), server.URL)
 	readTip := refTipObserver(publishReconciler)
 
-	// The base-advance watch consumes the change first.
 	if sha, err := readTip(ctx, "owner/repo", "main"); err != nil || sha != tipB {
 		t.Fatalf("base watch read = %q, %v", sha, err)
 	}
@@ -268,7 +260,6 @@ func TestActiveResourceTipWatchDoesNotRefireAfterRestart(t *testing.T) {
 	seedTipObservation(t, st, tipA, tipA)
 	h := &tipWatchHarness{tip: tipA, now: activeResourceTestTime}
 
-	// A reconciler built fresh over the store holds no tip state of its own.
 	if failures := reconcileTipWatch(t, h.reconciler(st)); len(failures) != 0 {
 		t.Fatalf("failures = %v", failures)
 	}
@@ -277,8 +268,6 @@ func TestActiveResourceTipWatchDoesNotRefireAfterRestart(t *testing.T) {
 	}
 }
 
-// The tip changing between the call and its recording leaves the newer tip
-// pending: only the handled tip is recorded, and only UpkeepTipSHA changes.
 func TestActiveResourceTipWatchRecordsOnlyTheHandledTip(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -300,8 +289,6 @@ func TestActiveResourceTipWatchRecordsOnlyTheHandledTip(t *testing.T) {
 	}
 }
 
-// Another writer (the upkeep job's own triggers) may record UpkeepTipSHA
-// while the entry point runs; the handled-tip write must not regress it.
 func TestActiveResourceTipWatchKeepsAnotherWritersUpkeepTip(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -323,8 +310,6 @@ func TestActiveResourceTipWatchKeepsAnotherWritersUpkeepTip(t *testing.T) {
 	}
 }
 
-// A reconfigured branch at the same SHA rewrites the row to name the new
-// branch, but the tip is already handled, so upkeep is not called.
 func TestActiveResourceTipWatchRecordsBranchChangeWithoutRefiring(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)

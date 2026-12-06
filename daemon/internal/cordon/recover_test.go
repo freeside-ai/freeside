@@ -12,7 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// writingAChange is a clean agent's work: a change and its summary.
 func writingAChange(t *testing.T) func(worktree string) {
 	return func(wt string) {
 		writeIn(t, wt, "src/change.txt", "the change\n")
@@ -20,7 +19,6 @@ func writingAChange(t *testing.T) func(worktree string) {
 	}
 }
 
-// finished runs one fake launch to its end on host and returns its backend.
 func finished(t *testing.T, cfg Config, host *fakeHost, id string, code int) *Backend {
 	t.Helper()
 	b := fakeBackend(t, cfg, &fakeLauncher{host: host, script: agentWriting(code, writingAChange(t))})
@@ -30,9 +28,6 @@ func finished(t *testing.T, cfg Config, host *fakeHost, id string, code int) *Ba
 	return b
 }
 
-// unsupervised leaves id as a daemon that stopped before its supervisor
-// started would: prepared and seeded, with its request written and nothing
-// claimed. start receives the supervisor's spec and owns its files.
 func unsupervised(t *testing.T, cfg Config, host *fakeHost, id string, start func(supervisorSpec)) {
 	t.Helper()
 	b := fakeBackend(t, cfg, &fakeLauncher{host: host})
@@ -61,21 +56,15 @@ func exists(t *testing.T, path string) bool {
 	return err == nil
 }
 
-// TestRecoverFinishesEveryInterruptedState has one row per state a restart
-// can find a run in. leave builds the state with a first backend; a fresh
-// backend on the same host then recovers it, and release, when set, runs
-// once Recover is waiting.
 func TestRecoverFinishesEveryInterruptedState(t *testing.T) {
 	t.Parallel()
 	const id = "run-recover"
 	for _, row := range []struct {
-		name  string
-		leave func(t *testing.T, cfg Config, host *fakeHost) (release func())
-		want  RecoveryOutcome
-		// reason is a lost run's reason.
+		name   string
+		leave  func(t *testing.T, cfg Config, host *fakeHost) (release func())
+		want   RecoveryOutcome
 		reason string
-		// proof is whether recovery ran the run-end proof.
-		proof bool
+		proof  bool
 	}{{
 		name: "never claimed",
 		leave: func(t *testing.T, cfg Config, host *fakeHost) func() {
@@ -112,7 +101,7 @@ func TestRecoverFinishesEveryInterruptedState(t *testing.T) {
 			if err := os.Remove(layoutFor(cfg.RunsRoot, id).ended); err != nil {
 				t.Fatal(err)
 			}
-			host.set(201, true) // a survivor the proof must end
+			host.set(201, true)
 			return nil
 		},
 		want: RecoveryLost, reason: "its supervisor ended before it recorded an end", proof: true,
@@ -196,7 +185,6 @@ func TestRecoverFinishesEveryInterruptedState(t *testing.T) {
 				if alive := host.alive(); len(alive) != 0 {
 					t.Fatalf("members alive after recovery: %v", alive)
 				}
-				// Recovery starts no process but the proof's canary.
 				if proved := len(launcher.specs) == 1 && slices.Contains(launcher.specs[0].argv, canaryProgram); proved != row.proof || len(launcher.specs) > 1 {
 					t.Fatalf("recovery started %d processes, want the proof's canary: %v", len(launcher.specs), row.proof)
 				}
@@ -217,8 +205,6 @@ func TestRecoverFinishesEveryInterruptedState(t *testing.T) {
 	}
 }
 
-// endingHost is a host on which the supervisor records its end and exits
-// just as recovery first finds it gone.
 type endingHost struct {
 	*fakeHost
 	t     *testing.T
@@ -236,9 +222,6 @@ func (h endingHost) same(p hostProcess) (bool, error) {
 	return h.fakeHost.same(p)
 }
 
-// TestRecoverTakesAnEndRecordedAsItFindsTheSupervisorGone is the race
-// between a supervisor's last write and recovery's check that it is alive:
-// the supervisor's record is the run's end, not lost.
 func TestRecoverTakesAnEndRecordedAsItFindsTheSupervisorGone(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -263,9 +246,6 @@ func TestRecoverTakesAnEndRecordedAsItFindsTheSupervisorGone(t *testing.T) {
 	})
 }
 
-// TestASupervisorStartedAfterRecoveryStartsNothing is a supervisor the
-// daemon started just before it stopped, scheduled only after recovery
-// claimed the run.
 func TestASupervisorStartedAfterRecoveryStartsNothing(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -293,8 +273,6 @@ func TestASupervisorStartedAfterRecoveryStartsNothing(t *testing.T) {
 	})
 }
 
-// TestRecoveryRefusesAnotherRunsClaim shows a record names only its own
-// run: a claim naming another run stops recovery before it acts.
 func TestRecoveryRefusesAnotherRunsClaim(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -316,9 +294,6 @@ func TestRecoveryRefusesAnotherRunsClaim(t *testing.T) {
 	})
 }
 
-// TestCancellationSignalsOnlyTheClaimedSupervisor shows a pid whose start
-// time isn't the claim's is never signaled: the claimed supervisor is gone
-// and its pid reused. The marker is still written.
 func TestCancellationSignalsOnlyTheClaimedSupervisor(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)

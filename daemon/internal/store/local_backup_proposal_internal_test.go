@@ -74,7 +74,6 @@ func TestLocalBackupProducerEffectProposalEvidence(t *testing.T) {
 				if !forged {
 					return tx.PutArtifact(ctx, artifact)
 				}
-				// Bypass the write gate to test reconstruction of a forged row.
 				body, err := encode(artifact)
 				if err != nil {
 					return err
@@ -111,8 +110,6 @@ func TestLocalBackupProducerEffectProposalEvidence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// The fixture verifies all blobs; this tests recipe gating independently
-			// of proposal-body blob persistence.
 			for _, source := range []BackupHealthSource{fixture.source, scoped} {
 				health, err := source.BackupHealth(ctx, current)
 				if err != nil || health.ArtifactClosure != domain.BackupHealthHealthy ||

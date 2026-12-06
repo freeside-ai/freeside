@@ -18,9 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// gitLog is a git wrapper that records each invocation's arguments before
-// running the real git. Its path goes in Options.GitPath; the fixture helpers
-// keep using the real git, so the log holds only the importer's processes.
 type gitLog struct {
 	path string
 	log  string
@@ -37,7 +34,6 @@ func newGitLog(t *testing.T) gitLog {
 	}
 	dir := t.TempDir()
 	l := gitLog{path: filepath.Join(dir, "git"), log: filepath.Join(dir, "calls")}
-	// The runner replaces the environment, so both paths are baked in.
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\nexec '%s' \"$@\"\n", l.log, realGit)
 	execfixture.Write(t, l.path, []byte(script), 0o700)
 	return l
@@ -55,8 +51,6 @@ func (l gitLog) calls(t *testing.T) []string {
 	return strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
 }
 
-// catFiles returns every cat-file invocation. The runner prepends its -c
-// overrides, so the subcommand is matched as a word, not a prefix.
 func (l gitLog) catFiles(t *testing.T) []string {
 	t.Helper()
 	var out []string
@@ -68,7 +62,6 @@ func (l gitLog) catFiles(t *testing.T) []string {
 	return out
 }
 
-// countMode counts the batch processes started in one mode.
 func (l gitLog) countMode(t *testing.T, mode string) int {
 	t.Helper()
 	n := 0
@@ -80,11 +73,6 @@ func (l gitLog) countMode(t *testing.T, mode string) int {
 	return n
 }
 
-// assertSizeOnly fails unless the import asked git for a size and never for
-// object content: only `cat-file --batch` streams content (the old per-blob
-// `cat-file blob` would also count), while `--batch-check` reports type and
-// size alone. Requiring the size query proves the wrapper saw the reader, so
-// the absence of a content read means something.
 func (l gitLog) assertSizeOnly(t *testing.T) {
 	t.Helper()
 	calls := l.catFiles(t)
@@ -104,8 +92,6 @@ func (l gitLog) options(base string) Options {
 	return opts
 }
 
-// An import checks every unchanged base blob through one batch reader, not
-// one or two cat-file processes per file.
 func TestImportStartsAtMostTwoCatFiles(t *testing.T) {
 	t.Parallel()
 	const count = 60
@@ -139,8 +125,6 @@ func TestImportStartsAtMostTwoCatFiles(t *testing.T) {
 	}
 }
 
-// A manifest size claim that differs from the base blob is decided from the
-// size query alone; git never streams the base object the manifest chose.
 func TestImportSizeClaimMismatchNeverReadsBaseContent(t *testing.T) {
 	t.Parallel()
 	t.Run("omitted regular entry", func(t *testing.T) {
@@ -184,10 +168,6 @@ func TestImportSizeClaimMismatchNeverReadsBaseContent(t *testing.T) {
 	})
 }
 
-// tagInBlobEntry commits a base whose tree names an annotated tag of a blob
-// in a blob-mode entry, alongside ordinary entries, and returns the base and
-// the tag object's own size. Only a hand-built tree can hold one: mktree
-// refuses the type mismatch, so the tree is written byte for byte.
 func tagInBlobEntry(t *testing.T, mode, name, tagged string, others map[string]string) (checkout, base string, tagSize int64) {
 	t.Helper()
 	checkout, parent := initBaseRepo(t, others)
@@ -202,8 +182,6 @@ func tagInBlobEntry(t *testing.T, mode, name, tagged string, others map[string]s
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Git orders tree entries by name; the fixtures keep every name a flat
-	// file, so a byte sort of "<name>" is git's order.
 	entries := map[string]string{name: mode + " " + name + "\x00" + string(mustHex(t, tag))}
 	for path := range others {
 		oid := rungit(t, checkout, "rev-parse", parent+":"+path)
@@ -232,17 +210,11 @@ func mustHex(t *testing.T, oid string) []byte {
 	return raw
 }
 
-// A base entry the importer reads as a file must name a blob. A tag there
-// used to report its own small size to `cat-file -s` while `cat-file blob`
-// peeled it, so a blob of any size passed the size gate. The size query now
-// refuses the tag before git streams anything.
 func TestImportRefusesATagInABlobEntry(t *testing.T) {
 	t.Parallel()
 	const tagged = "the tagged blob's content\n"
 	t.Run("omitted regular entry", func(t *testing.T) {
 		checkout, base, tagSize := tagInBlobEntry(t, "100644", "a.txt", tagged, nil)
-		// The claim matches the tag's size, which passed the old size gate,
-		// and the peeled blob's digest.
 		mode, digest := "0644", sha256Digest(tagged)
 		handoff := handoffFromEntries(t, []export.Entry{
 			{Path: "a.txt", Kind: export.EntryRegular, Mode: &mode, Size: &tagSize, Digest: &digest, BlobOmitted: true},
@@ -255,7 +227,6 @@ func TestImportRefusesATagInABlobEntry(t *testing.T) {
 	})
 	t.Run("symlink", func(t *testing.T) {
 		checkout, base, tagSize := tagInBlobEntry(t, "120000", "ln", tagged, nil)
-		// A target as long as the tag passed the old size gate.
 		target := strings.Repeat("t", int(tagSize))
 		handoff := handoffFromEntries(t, []export.Entry{{Path: "ln", Kind: export.EntrySymlink, Target: &target}})
 		git := newGitLog(t)
@@ -266,9 +237,6 @@ func TestImportRefusesATagInABlobEntry(t *testing.T) {
 	})
 	t.Run("base ignore file", func(t *testing.T) {
 		checkout, base, _ := tagInBlobEntry(t, "100644", ".gitignore", "dist/\n", nil)
-		// An added file outside the allowlist makes the import consult the
-		// base ignore rules. No other base file is unchanged, so no other
-		// base content is read.
 		handoff := ignoredFixtureHandoff(t, map[string]string{"dist.js": "generated\n"})
 		git := newGitLog(t)
 		opts := git.options(base)
@@ -280,8 +248,6 @@ func TestImportRefusesATagInABlobEntry(t *testing.T) {
 	})
 }
 
-// A base ignore file over the per-file byte cap is refused from its size
-// alone; its content is never read.
 func TestImportRefusesAnOversizedBaseIgnoreFileUnread(t *testing.T) {
 	t.Parallel()
 	rules := "dist/\n# " + strings.Repeat("padding ", 16) + "\n"
@@ -297,8 +263,6 @@ func TestImportRefusesAnOversizedBaseIgnoreFileUnread(t *testing.T) {
 	git.assertSizeOnly(t)
 }
 
-// isNotABlob reports the refusal of a tag where a blob belongs, not some
-// other plumbing failure.
 func isNotABlob(err error) bool {
 	return errors.Is(err, ErrGitPlumbing) && strings.Contains(err.Error(), "is a tag, not a blob")
 }

@@ -21,13 +21,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// scannerFunc adapts a function to OutputScanner for test fixtures.
 type scannerFunc func(ctx context.Context, dir string) error
 
 func (f scannerFunc) Scan(ctx context.Context, dir string) error { return f(ctx, dir) }
 
-// testConfig is the fixed valid fixture configuration; tests copy and mutate
-// it. The all-zero digest marks it as inert fixture data.
 func testConfig() Config {
 	return Config{
 		ProviderEndpoints: []string{"provider.example:443"},
@@ -162,12 +159,8 @@ func TestHandoffSpecValidate(t *testing.T) {
 				[]byte, domain.MaxVendorInstructionBytes+1,
 			)
 		}},
-		// The seed is part of the spec's caller-error surface, so its rejections
-		// must reach ErrInvalidHandoffSpec through HandoffSpec.validate too.
 		{"unset seed mode", func(s *HandoffSpec) { s.Seed = WorkspaceSeed{} }},
 		{"unknown seed mode", func(s *HandoffSpec) { s.Seed = WorkspaceSeed{Mode: SeedMode("copy")} }},
-		// A writable mount requires the lease; #383 also permits the lease to
-		// hold an identity unavailable while its token mount stays read-only.
 		{"writable mount without lease", func(s *HandoffSpec) {
 			s.Agent.CredentialMounts[0].Writable = true
 		}},
@@ -306,13 +299,6 @@ func TestVerifyInstructionProofFailsClosed(t *testing.T) {
 	}
 }
 
-// The writer reads the composed bundle after setpriv drops it to an
-// unprivileged UID, from a read-only mount it cannot chmod. cp -a preserves
-// the private 0600 host snapshot mode, so without this relaxation the pinned
-// image's `claude --append-system-prompt-file` gets EACCES on every
-// production run. Proven against Apple container: a 0600 root-owned file on a
-// volume mounted at /root/.claude is unreadable by UID 1001 even with /root
-// at 0711.
 func TestInstructionSeederPublishesAWriterReadableBundle(t *testing.T) {
 	t.Parallel()
 	script := strings.Join(instructionSeederCommand(Config{}.withDefaults()), " ")
@@ -386,14 +372,9 @@ func TestPreJobResourceNamesForInvocation(t *testing.T) {
 	}
 }
 
-// TestNamesForFitsRuntimeIDLimit pins every role name against the longest
-// valid run ID: Apple container 1.1.0 refuses an ID over 64 bytes, and the
-// networkless-export work already had to shorten a role prefix once for
-// exactly this reason. Every role is enumerated so a longer suffix cannot
-// silently exceed the bound.
 func TestNamesForFitsRuntimeIDLimit(t *testing.T) {
 	t.Parallel()
-	longest := "a" + strings.Repeat("b", 31) // the max runIDPattern admits
+	longest := "a" + strings.Repeat("b", 31)
 	if !runIDPattern.MatchString(longest) {
 		t.Fatalf("fixture run ID %q is not a valid run ID", longest)
 	}
@@ -419,9 +400,6 @@ func TestNamesForFitsRuntimeIDLimit(t *testing.T) {
 	}
 }
 
-// TestExporterSpecGolden pins check 4's generated allowlist: the exporter
-// spec is the security contract the pre-execution inspection verifies
-// against, so a drift in its shape must be a reviewed diff.
 func TestExporterSpecGolden(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -434,11 +412,6 @@ func TestExporterSpecGolden(t *testing.T) {
 	golden.Assert(t, "exporter-spec", append(got, '\n'))
 }
 
-// TestSeederSpecGolden pins the seeder's generated allowlist for the same
-// reason the exporter's is pinned, and with one extra stake: the seeder is the
-// only container before the writer that holds the workspace read-write, and
-// its command is the only gate-authored payload that writes the workspace. A
-// drift in either must be a reviewed diff.
 func TestSeederSpecGolden(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -451,9 +424,6 @@ func TestSeederSpecGolden(t *testing.T) {
 	golden.Assert(t, "seeder-spec", append(got, '\n'))
 }
 
-// TestObserverSpecGolden pins the attesting container's allowlist. The
-// observer is where the unit's evidence comes from, so its topology and its
-// proof-writing command must not drift unreviewed.
 func TestObserverSpecGolden(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -466,9 +436,6 @@ func TestObserverSpecGolden(t *testing.T) {
 	golden.Assert(t, "observer-spec", append(got, '\n'))
 }
 
-// TestObserverSpecReadsOnly is the observer's whole argument in one assertion:
-// it cannot write what it attests. A read-write observer would be the writer
-// vouching for its own write.
 func TestObserverSpecReadsOnly(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -491,16 +458,11 @@ func TestObserverSpecReadsOnly(t *testing.T) {
 	if !spec.NetworkDisabled || len(spec.Env) != 0 {
 		t.Errorf("observer is not credential-free and network-free: env=%q networkDisabled=%v", spec.Env, spec.NetworkDisabled)
 	}
-	// The nonce must reach the guest, or the proof could be any run's.
 	if !strings.Contains(observerScript(cfg, testOwnershipLabel().Value), testOwnershipLabel().Value) {
 		t.Error("observer script does not carry this invocation's nonce")
 	}
 }
 
-// TestObserverScriptCreatesProofParent pins the nested-proof-path case:
-// Config.validate accepts any clean absolute disjoint path, so the proof may
-// sit below a directory the pinned image does not carry, and without a mkdir
-// the redirect fails and no proof is exported at all.
 func TestObserverScriptCreatesProofParent(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -509,8 +471,6 @@ func TestObserverScriptCreatesProofParent(t *testing.T) {
 	if !strings.Contains(script, "mkdir -p '/proof/nested'") {
 		t.Errorf("observer script does not create the proof's parent directory:\n%s", script)
 	}
-	// The default sits at the image root and needs no mkdir; emitting one would
-	// be noise in the golden every reader has to discount.
 	if root := observerScript(testConfig(), testOwnershipLabel().Value); strings.Contains(root, "mkdir -p") {
 		t.Errorf("observer script creates a directory for a root-level proof path:\n%s", root)
 	}
@@ -527,8 +487,6 @@ func TestObserverGitScriptComparesAgainstCommit(t *testing.T) {
 			"printf '%s\\n%s\\n%s\\n' \"$s\" \"$w\" \"$r\""
 		shell := "sh"
 		if dash, err := osexec.LookPath("dash"); err == nil {
-			// macOS sh accepts extensions that Ubuntu's dash rejects. Prefer
-			// dash when available so the generated command stays portable.
 			shell = dash
 		}
 		cmd := osexec.Command(shell, "-c", script) //nolint:gosec // fixed shell and test-owned script
@@ -600,8 +558,6 @@ func TestObserverGitScriptComparesAgainstCommit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "README.md"), []byte("dirty\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The source index is deliberately told to hide the edit. The observer's
-	// raw blob comparison must still expose it.
 	rungitLive(t, checkout, "update-index", "--assume-unchanged", "README.md")
 	if _, state, _ := run(t, checkout); state != "dirty" {
 		t.Errorf("assume-unchanged edit reported %q, want dirty", state)
@@ -673,11 +629,6 @@ func TestObserverGitScriptComparesAgainstCommit(t *testing.T) {
 		t.Errorf("empty commit = (%q, %q, %q), want (%q, clean, absent)", sha, state, replacements, emptyBase.BaseSHA)
 	}
 
-	// The failed live observation from #349: a guest that cannot run git at
-	// all must leave every git-derived value at its initialized failure state
-	// rather than fabricate any of them, even over a pristine checkout.
-	// base_sha=none is the shape the host gate then refuses; this pins the
-	// emitter half of that refusal.
 	stubBin := t.TempDir()
 	execfixture.Write(t, filepath.Join(stubBin, "git"), []byte("#!/bin/sh\nexit 127\n"), 0o755)
 	env := scrubbedLiveGitEnv()
@@ -691,9 +642,6 @@ func TestObserverGitScriptComparesAgainstCommit(t *testing.T) {
 	}
 }
 
-// TestSeederSpecShape asserts the properties the golden would let drift
-// silently if someone regenerated it: the seeder is credential-free,
-// network-free, and holds the workspace read-write at the configured target.
 func TestSeederSpecShape(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -720,8 +668,6 @@ func TestSeederSpecShape(t *testing.T) {
 	if m.ReadOnly {
 		t.Error("seeder workspace mount is read-only; it must be read-write to place the checkout")
 	}
-	// The staging and sentinel destinations must stay outside the mount: a copy
-	// aimed inside it is discarded silently by the reference runtime.
 	script := seederScript(cfg)
 	for _, inside := range []string{cfg.WorkspaceTarget + "/.git", cfg.WorkspaceTarget + "/seed"} {
 		if strings.Contains(script, inside) {
@@ -733,21 +679,11 @@ func TestSeederSpecShape(t *testing.T) {
 			t.Errorf("seeder script does not reference %q", want)
 		}
 	}
-	// The guest's give-up budget must sit above the host bounds it races: both
-	// staged copies are bounded at SeedTimeout each and both happen after the
-	// seeder starts, so a guest deadline at or below one of them would abort a
-	// large but legitimate copy.
 	if got := seederGuestBudget(cfg.SeedTimeout); got <= 2*cfg.SeedTimeout {
 		t.Errorf("seeder guest budget %s does not exceed the two host copy budgets (%s)", got, 2*cfg.SeedTimeout)
 	}
 }
 
-// TestSeederScriptBudgetSurvivesSubsecondTimeouts pins the tick arithmetic
-// against truncation. The guest loop's granularity is one `sleep 1`, so a
-// budget converted with integer division collapses at subsecond timeouts:
-// 600ms yields a 1.8s budget that truncates to a single tick, and the seeder
-// would give up after about a second while the two host copies may
-// legitimately take 1.2s — reinstating the race the budget exists to prevent.
 func TestSeederScriptBudgetSurvivesSubsecondTimeouts(t *testing.T) {
 	t.Parallel()
 	for _, seedTimeout := range []time.Duration{
@@ -757,8 +693,6 @@ func TestSeederScriptBudgetSurvivesSubsecondTimeouts(t *testing.T) {
 		cfg := testConfig()
 		cfg.SeedTimeout = seedTimeout
 		ticks := seederScriptTicks(cfg)
-		// The guest must outlast both host copies, which are bounded at
-		// SeedTimeout each, measured in whole seconds the loop can actually count.
 		copies := 2 * seedTimeout
 		if got := time.Duration(ticks) * time.Second; got < copies {
 			t.Errorf("SeedTimeout %s: guest budget %s is under the two host copy budgets (%s)",
@@ -795,14 +729,11 @@ func TestBuildAgentSpec(t *testing.T) {
 		t.Errorf("instruction mount = %+v, want %q ro at %q",
 			instructions, names.Instructions, claudeInstructionMountTarget)
 	}
-	// The generated spec passes its own gate.
 	if err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false); err != nil {
 		t.Errorf("validateAgentSpec(generated) = %v, want nil", err)
 	}
 }
 
-// testLeasedHandoffSpec is the fixture with the auth-store lease claim and
-// its one writable credential mount, the §5.4 mutation-window shape.
 func testLeasedHandoffSpec() HandoffSpec {
 	hs := testHandoffSpec()
 	hs.Agent.CredentialMounts[0].Writable = true
@@ -813,10 +744,6 @@ func testLeasedHandoffSpec() HandoffSpec {
 	return hs
 }
 
-// TestBuildAgentSpecLeasedWritableMount pins the one sanctioned read-write
-// credential shape: the leased mount and only the leased mount loses
-// ReadOnly, and the generated spec still passes its own gate with the
-// writable target declared.
 func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -854,10 +781,6 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 	}
 }
 
-// TestCredObserverSpecGolden pins the credential observer's allowlist and
-// proof-writing command: it is the container whose word the §5.4 mutation
-// attestation rests on, so neither its topology nor its script may drift
-// unreviewed.
 func TestCredObserverSpecGolden(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -871,9 +794,6 @@ func TestCredObserverSpecGolden(t *testing.T) {
 	golden.Assert(t, "cred-observer-spec", append(got, '\n'))
 }
 
-// TestCredObserverSpecReadsOnly is the credential observer's whole argument
-// in one assertion: it holds the leased volume read-only, so it cannot write
-// the store whose digest it attests.
 func TestCredObserverSpecReadsOnly(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -897,15 +817,10 @@ func TestCredObserverSpecReadsOnly(t *testing.T) {
 	}
 }
 
-// TestCredObserverScriptAttestsSymlinks: the leased store is the writer's to
-// mutate, so a symlink created, removed, or retargeted is store content; each
-// transition must move the tree digest, and an unchanged store must not.
 func TestCredObserverScriptAttestsSymlinks(t *testing.T) {
 	t.Parallel()
 	shell := "sh"
 	if dash, err := osexec.LookPath("dash"); err == nil {
-		// macOS sh accepts extensions that Ubuntu's dash rejects. Prefer
-		// dash when available so the generated command stays portable.
 		shell = dash
 	}
 	cfg := testConfig()
@@ -953,7 +868,6 @@ func TestCredObserverScriptAttestsSymlinks(t *testing.T) {
 		t.Error("symlink creation left the digest unchanged")
 	}
 
-	// A retarget keeps the path set identical; only the target moves.
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
@@ -972,8 +886,6 @@ func TestCredObserverScriptAttestsSymlinks(t *testing.T) {
 		t.Errorf("symlink removal digested %q, want the pre-link digest %q", removed, base)
 	}
 
-	// Special nodes are store content too: a FIFO's creation and removal
-	// must move the digest the same way (the fifth pass).
 	fifo := filepath.Join(store, "agent.sock.fifo")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
@@ -989,8 +901,6 @@ func TestCredObserverScriptAttestsSymlinks(t *testing.T) {
 		t.Errorf("FIFO removal digested %q, want the pre-node digest %q", removed, base)
 	}
 
-	// A permission change that leaves bytes, paths, and the owner-execute
-	// bit intact is store state too (the sixth pass).
 	if err := os.Chmod(filepath.Join(store, "token.txt"), 0o640); err != nil { //nolint:gosec // fixture mode change is what the pass must detect
 		t.Fatal(err)
 	}
@@ -1005,9 +915,6 @@ func TestCredObserverScriptAttestsSymlinks(t *testing.T) {
 		t.Errorf("mode restoration digested %q, want the original %q", restored, base)
 	}
 
-	// Hard-link topology is store state too: replacing an identical copy
-	// with a hard link changes no bytes, paths, or modes, only the link
-	// count the sixth pass records.
 	hard := filepath.Join(store, "token-link.txt")
 	if err := os.Link(filepath.Join(store, "token.txt"), hard); err != nil {
 		t.Fatal(err)
@@ -1023,9 +930,6 @@ func TestCredObserverScriptAttestsSymlinks(t *testing.T) {
 		t.Errorf("hard-link removal digested %q, want the original %q", unlinked, base)
 	}
 
-	// Link topology, not just counts: {a,b},{c,d} relinked as {a,d},{c,b}
-	// keeps every path, byte, mode, and count identical; only the inode
-	// identity the sixth pass records distinguishes the pairings.
 	pair := func(src, dst string) {
 		t.Helper()
 		if err := os.Link(filepath.Join(store, src), filepath.Join(store, dst)); err != nil {
@@ -1053,9 +957,6 @@ func TestCredObserverScriptAttestsSymlinks(t *testing.T) {
 	}
 }
 
-// TestAgentSpecLeasedGolden pins the leased writer allowlist: the writable
-// credential mount is the §5.4 residual surface, so its generated shape must
-// be a reviewed diff.
 func TestAgentSpecLeasedGolden(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()

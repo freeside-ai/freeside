@@ -73,9 +73,6 @@ func workflowAuditEvidenceFixture(t *testing.T, repo, marker string) domain.Work
 	return evidence
 }
 
-// TestTrustProfileRoundTrip: a recorded profile reads back identical by
-// digest and by repo listing, a byte-identical replay converges on the one
-// row, and a revised profile is a second row under its own digest.
 func TestTrustProfileRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -87,7 +84,6 @@ func TestTrustProfileRoundTrip(t *testing.T) {
 		if err := tx.RecordTrustProfile(ctx, profile, recordedAt); err != nil {
 			return err
 		}
-		// Replay converges: same content, same digest, no conflict.
 		return tx.RecordTrustProfile(ctx, profile, recordedAt)
 	})
 	if err != nil {
@@ -149,9 +145,6 @@ func TestTrustProfileRoundTrip(t *testing.T) {
 	}
 }
 
-// TestTrustProfileExternalReviewersRoundTrip: a profile with an allowlist
-// stores and reads back with its entries, so the admission a later read
-// re-derives is the one the owner approved.
 func TestTrustProfileExternalReviewersRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -313,10 +306,6 @@ func trustProfileForRepo(
 	return profile
 }
 
-// TestTrustProfileExactReactivation proves that current selection is an
-// owner-decision axis rather than profile insertion order: A -> B -> A is
-// representable without mutating immutable profile content, while replaying
-// RecordTrustProfile(A) after B remains inert and cannot resurrect A.
 func TestTrustProfileExactReactivation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -346,7 +335,6 @@ func TestTrustProfileExactReactivation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("record A then B: %v", err)
 	}
-	// A stale retry is content persistence, not a new owner decision.
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.RecordTrustProfile(ctx, profileA, t0)
 	}); err != nil {
@@ -373,9 +361,6 @@ func TestTrustProfileExactReactivation(t *testing.T) {
 	assertCurrent(profileA.ProfileDigest)
 }
 
-// TestWorkflowAuditAppendOnly: audits are an observation ledger — two
-// identical observations are two rows, read back field-identical in
-// insertion order.
 func TestWorkflowAuditAppendOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -438,9 +423,6 @@ func TestWorkflowAuditAppendOnly(t *testing.T) {
 	}
 }
 
-// TestPullRequestChecksReadsTheProfilesAudit: the fact comes from the newest
-// audit with the profile's own digest that carries it, and is nil when none
-// does.
 func TestPullRequestChecksReadsTheProfilesAudit(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -495,8 +477,6 @@ func TestPullRequestChecksReadsTheProfilesAudit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Neither a later audit of another digest nor one without the fact
-	// replaces the profile's own answer.
 	record(another, &found)
 	record(approved, nil)
 	if got := read(); got == nil || *got {
@@ -641,9 +621,6 @@ func TestWorkflowAuditReviewRetentionAndDeletion(t *testing.T) {
 	}
 }
 
-// TestCandidateAuthorizationRoundTrip: a recorded authorization reads back
-// identical by id and by (repo, head) listing, and a byte-identical replay
-// converges on the one row.
 func TestCandidateAuthorizationRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -686,12 +663,6 @@ func TestCandidateAuthorizationRoundTrip(t *testing.T) {
 	}
 }
 
-// TestAuthorizationRequiresProfileRow: the composite foreign key fails
-// closed — an authorization bound to a profile digest the store has never
-// recorded cannot exist (publication trust never dangles from a missing
-// profile), and neither can one bound to a profile recorded for a
-// *different* repository (one repository's candidates never bind another's
-// automation posture).
 func TestAuthorizationRequiresProfileRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -706,8 +677,6 @@ func TestAuthorizationRequiresProfileRow(t *testing.T) {
 		t.Fatalf("authorization without profile row: error = %v, want foreign-key failure", err)
 	}
 
-	// Cross-repo reuse: the profile row exists, but for another repository.
-	// The digest alone matches; the (repo, digest) pair must not.
 	crossRepo, err := domain.NewCandidateAuthorization(domain.CandidateAuthorizationInput{
 		Repo: "freeside-ai/other-repo", BaseSHA: "beefcafe", HeadSHA: "cafebabe",
 		ImportResultDigest:       "sha256:import-result",
@@ -732,18 +701,12 @@ func TestAuthorizationRequiresProfileRow(t *testing.T) {
 	}
 }
 
-// TestAuthorizationUniquePerHeadAndProfile pins the owner decision on the
-// uniqueness key: one authorization per (repo, head, profile), so a second,
-// different record for the same binding fails loudly, while the same head
-// re-authorized under a revised (re-recorded) profile is a legal second row.
 func TestAuthorizationUniquePerHeadAndProfile(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openStore(t, store.Options{})
 	profile := trustProfileFixture(t)
 	first := authorizationFixture(t, profile, "inv-1")
-	// Same head, same profile, different producing invocation: a distinct
-	// record (different content id) for a binding that already holds one.
 	second := authorizationFixture(t, profile, "inv-2")
 	if first.ID == second.ID {
 		t.Fatal("fixtures unexpectedly share an id")
@@ -765,8 +728,6 @@ func TestAuthorizationUniquePerHeadAndProfile(t *testing.T) {
 		t.Fatalf("second authorization for one (repo, head, profile): error = %v, want unique-constraint failure", err)
 	}
 
-	// The same head under a revised profile is the §5.5 drift-recovery path
-	// and must be representable.
 	revisedInput := domain.AutomationTrustProfileInput{
 		Repo:                       profile.Repo,
 		RepositoryID:               profile.RepositoryID,

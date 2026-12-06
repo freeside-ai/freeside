@@ -17,16 +17,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// heldWorkScenario is one hold path driven to a recorded refusal hold. Each
-// pass builds a fresh Engine over the scenario's current store, so a repeated
-// refusing pass is also the daemon-restart case: no pacing state survives it.
 type heldWorkScenario struct {
-	runID  domain.RunID
-	reason domain.RunHoldReason
-	store  func() *store.Store
-	// refuse runs one more reconcile pass that still refuses.
-	refuse func(t *testing.T)
-	// recover lifts the refusal and runs one reconcile pass.
+	runID   domain.RunID
+	reason  domain.RunHoldReason
+	store   func() *store.Store
+	refuse  func(t *testing.T)
 	recover func(t *testing.T)
 }
 
@@ -37,9 +32,6 @@ func reconcileOnce(t *testing.T, e *Engine) {
 	}
 }
 
-// heldWorkDispatchScenario holds a specification attempt at dispatch: the
-// admission floor is raised before the first pass, so the invocation is never
-// handed to the driver.
 func heldWorkDispatchScenario(t *testing.T) heldWorkScenario {
 	t.Helper()
 	f := newSpecificationFixture(t, true, 2)
@@ -95,8 +87,6 @@ func heldWorkSpecificationCollectScenario(t *testing.T) heldWorkScenario {
 	}
 }
 
-// heldWorkLeakMarker rides the production scenario's refusal error so a test
-// can prove error text never reaches the notice.
 const heldWorkLeakMarker = "refusal-detail-that-must-not-leak"
 
 func heldWorkProductionCollectScenario(t *testing.T) heldWorkScenario {
@@ -121,10 +111,6 @@ func heldWorkProductionCollectScenario(t *testing.T) heldWorkScenario {
 	}
 }
 
-// backdateRunHold ages the run's current hold by age without changing its
-// cause, and returns the new start. The store keeps a
-// hold's first instant while the cause is unchanged, so the engine's next
-// refusing pass extends this span instead of restarting it.
 func backdateRunHold(t *testing.T, st *store.Store, runID domain.RunID, age time.Duration) time.Time {
 	t.Helper()
 	var first time.Time
@@ -181,11 +167,6 @@ func getHeldWorkNotice(t *testing.T, st *store.Store, id domain.ItemID) domain.A
 	return item
 }
 
-// TestHeldWorkNoticeRaisesOnceAndClears is issue #766's uniform lifecycle: on
-// the dispatch path and both collect paths, a refusal hold raises nothing
-// before the threshold, raises exactly one notice after it, keeps that one
-// notice across further passes on fresh engines, and resolves it on the pass
-// after the hold clears.
 func TestHeldWorkNoticeRaisesOnceAndClears(t *testing.T) {
 	t.Parallel()
 	paths := []struct {
@@ -241,8 +222,6 @@ func TestHeldWorkNoticeRaisesOnceAndClears(t *testing.T) {
 				}
 			}
 
-			// Two more refusing passes, each on a fresh engine as after a
-			// daemon restart, leave the one notice untouched.
 			s.refuse(t)
 			s.refuse(t)
 			open = openHeldWorkNotices(t, s.store())
@@ -263,9 +242,6 @@ func TestHeldWorkNoticeRaisesOnceAndClears(t *testing.T) {
 	}
 }
 
-// TestHeldWorkNoticeHasNoSideEffects: the notice neither blocks unattended
-// admission nor appears in the run-scoped open-item list run supervision
-// reads, and it carries none of the refusal's error text.
 func TestHeldWorkNoticeHasNoSideEffects(t *testing.T) {
 	t.Parallel()
 	s := heldWorkProductionCollectScenario(t)
@@ -286,7 +262,6 @@ func TestHeldWorkNoticeHasNoSideEffects(t *testing.T) {
 		if err := tx.RequireUnattendedOperationOpen(t.Context()); err != nil {
 			t.Errorf("unattended operation with the notice open: %v", err)
 		}
-		// Run supervision reads this run-scoped list.
 		records, err := tx.ListOpenAttentionItemRecordsForRun(t.Context(), s.runID)
 		if err != nil {
 			return err
@@ -302,9 +277,6 @@ func TestHeldWorkNoticeHasNoSideEffects(t *testing.T) {
 	}
 }
 
-// TestHeldWorkNoticeNewCauseResolvesAndRestarts: a hold that restarts for a
-// different refusal reason resolves the notice raised for the old span, and
-// raises nothing for the new one until that span passes the threshold itself.
 func TestHeldWorkNoticeNewCauseResolvesAndRestarts(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -332,8 +304,6 @@ func TestHeldWorkNoticeNewCauseResolvesAndRestarts(t *testing.T) {
 		t.Errorf("first cause's notice status = %s, want resolved", old.Status)
 	}
 
-	// A real second span starts after the first one ended; age this one less
-	// so the two starts stay distinct.
 	newStart := backdateRunHold(t, f.store, f.run.ID, heldWorkNoticeAfter)
 	reconcileOnce(t, f.newEngine(t, driver))
 	newID := heldWorkNoticeID(f.run.ID, newStart)
@@ -342,11 +312,6 @@ func TestHeldWorkNoticeNewCauseResolvesAndRestarts(t *testing.T) {
 	}
 }
 
-// TestCrossRoleSpecifierLineIsAdmitted is the Wave 8 exit-run shape (issues
-// #2211, #2265): a specification attempt whose task line names another
-// role's agent, refused unattended while the attended first run held. Plan
-// revision 97 dropped it, so agent admission takes no operating mode and the
-// attempt is admitted on that agent from its first launch.
 func TestCrossRoleSpecifierLineIsAdmitted(t *testing.T) {
 	t.Parallel()
 	agents := newAgentAdmissionFixture(t)
@@ -365,12 +330,6 @@ func TestCrossRoleSpecifierLineIsAdmitted(t *testing.T) {
 	}
 }
 
-// TestAgentRefusalNamesTheAgent: a specification attempt on the lineup's
-// selection, refused after that selection resolves. The hold names the
-// check, the selection (the lineup's own text, so printable), and the launch,
-// a changed detail is written at once, and the held-work notice names them
-// too. An operator's line prints only once its catalog matched it, which a
-// prompt refusal comes before.
 func TestAgentRefusalNamesTheAgent(t *testing.T) {
 	t.Parallel()
 	agents := newAgentAdmissionFixture(t)
@@ -379,7 +338,6 @@ func TestAgentRefusalNamesTheAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := *lineupText(lineup)
-	// A prompt the lineup does not select is refused once the agent resolved.
 	_, refusal := resolveAgentAdmission(
 		t.Context(), agents.store, agents.selection, agents.run.ID, domain.RoleSpecifier,
 		agentTestDigest("9"), agentTestAt,
@@ -404,8 +362,6 @@ func TestAgentRefusalNamesTheAgent(t *testing.T) {
 		}
 		return hold
 	}
-	// A floor refusal first, then the agent refusal on the same engine: the
-	// reason is unchanged, but the new detail is not held back by the pacer.
 	floor := observe(engine, fmt.Errorf("admit: %w", domain.ErrCapabilityBelowFloor))
 	if floor.Detail == nil || floor.Detail.Check != domain.AdmissionCheckCapabilityBelowFloor {
 		t.Fatalf("floor hold = %+v", floor)
@@ -430,8 +386,6 @@ func TestAgentRefusalNamesTheAgent(t *testing.T) {
 	}
 }
 
-// TestHeldWorkNoticeIgnoresHoldsOutsideTheRefusalClass: a long hold whose
-// reason is not an admission refusal raises nothing.
 func TestHeldWorkNoticeIgnoresHoldsOutsideTheRefusalClass(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -471,7 +425,6 @@ func TestHeldWorkNoticeIDRoundTrip(t *testing.T) {
 	}
 }
 
-// stopRunTask records an operator stop for the run's task.
 func stopRunTask(t *testing.T, st *store.Store, runID domain.RunID) {
 	t.Helper()
 	state, err := st.ServerState(t.Context())
@@ -494,9 +447,6 @@ func stopRunTask(t *testing.T, st *store.Store, runID domain.RunID) {
 	}
 }
 
-// TestHeldWorkNoticeResolvesWhenTheTaskIsStopped: stopping the held task
-// fences its run, so the engine stops retrying it. The notice resolves, and
-// further passes over the leftover hold row raise nothing for that span.
 func TestHeldWorkNoticeResolvesWhenTheTaskIsStopped(t *testing.T) {
 	t.Parallel()
 	s := heldWorkDispatchScenario(t)
@@ -520,8 +470,6 @@ func TestHeldWorkNoticeResolvesWhenTheTaskIsStopped(t *testing.T) {
 	}
 }
 
-// TestHeldWorkNoticeSkipsAStoppedTask: a hold that crosses the threshold
-// after its task was stopped raises nothing, in the raise path itself.
 func TestHeldWorkNoticeSkipsAStoppedTask(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")

@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// The squashed fixture stands in for a baseline: 0001_a and 0002_b are the
-// files an older build applied, 0002_base is the two squashed into one, and
-// 0003_next is a migration above it.
 const (
 	squashedA    = "CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT;"
 	squashedB    = "CREATE TABLE b (id INTEGER PRIMARY KEY) STRICT;"
@@ -41,7 +38,6 @@ func squashedFS() map[string]string {
 	}
 }
 
-// ledger renders the recorded history as "version name" lines.
 func ledger(t *testing.T, db *sql.DB) []string {
 	t.Helper()
 	rows, err := db.Query(`SELECT version, name FROM schema_migrations ORDER BY version`)
@@ -66,8 +62,6 @@ func ledger(t *testing.T, db *sql.DB) []string {
 	return lines
 }
 
-// TestMigrateFreshDatabaseRecordsTheBaseline: an empty database applies the
-// baseline as its version and records the baseline to head, nothing below.
 func TestMigrateFreshDatabaseRecordsTheBaseline(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -85,9 +79,6 @@ func TestMigrateFreshDatabaseRecordsTheBaseline(t *testing.T) {
 	}
 }
 
-// TestMigrateAcceptsThePreSquashHistory: a database an older build migrated
-// through the squashed files keeps their rows and applies only what lies
-// above the baseline.
 func TestMigrateAcceptsThePreSquashHistory(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -104,8 +95,6 @@ func TestMigrateAcceptsThePreSquashHistory(t *testing.T) {
 	assertTableExists(t, db, "c", true)
 }
 
-// TestMigrateRefusesBelowBaseline: a database whose history stops below the
-// baseline is refused with BelowBaselineError and left as it was.
 func TestMigrateRefusesBelowBaseline(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -127,10 +116,6 @@ func TestMigrateRefusesBelowBaseline(t *testing.T) {
 	}
 }
 
-// TestMigrateRefusesDivergedSquashedHistory: below the baseline, a recorded
-// row must equal the squashed list by name and digest. A divergent row is
-// refused as a divergence even when the history also stops below the
-// baseline, because no build migrates it.
 func TestMigrateRefusesDivergedSquashedHistory(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -163,9 +148,6 @@ func TestMigrateRefusesDivergedSquashedHistory(t *testing.T) {
 	}
 }
 
-// TestMigrateRefusesHistoryStartingElsewhere: a recorded history must start
-// at 1 or at the baseline. A database created from an older baseline, which
-// a later squash has not taught the store to accept, is refused.
 func TestMigrateRefusesHistoryStartingElsewhere(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -185,9 +167,6 @@ func TestMigrateRefusesHistoryStartingElsewhere(t *testing.T) {
 	}
 }
 
-// preSquashDatabase writes a database at head whose ledger records the
-// squashed files' rows in place of the baseline's own, as a database an
-// older build created holds, cut at through. It returns the path.
 func preSquashDatabase(t *testing.T, through int) string {
 	t.Helper()
 	ctx := context.Background()
@@ -239,8 +218,6 @@ func preSquashDatabase(t *testing.T, through int) string {
 	return path
 }
 
-// openPaths is every way a caller opens an existing database; each shares
-// the history rule.
 var openPaths = []struct {
 	name string
 	open func(context.Context, string, Options) (*Store, error)
@@ -251,8 +228,6 @@ var openPaths = []struct {
 	{"OpenReadOnly", OpenReadOnly},
 }
 
-// TestOpenPathsAcceptThePreSquashHistory: a database an older build migrated
-// to head through the squashed files opens on every path.
 func TestOpenPathsAcceptThePreSquashHistory(t *testing.T) {
 	t.Parallel()
 	head, err := CurrentSchemaVersion()
@@ -273,9 +248,6 @@ func TestOpenPathsAcceptThePreSquashHistory(t *testing.T) {
 	}
 }
 
-// TestOpenPathsRefuseBelowBaseline: a database whose history stops below the
-// embedded baseline is refused on every path with BelowBaselineError, and
-// its ledger and schema are left as they were.
 func TestOpenPathsRefuseBelowBaseline(t *testing.T) {
 	t.Parallel()
 	history, err := loadMigrationHistory(migrations.FS)
@@ -300,7 +272,6 @@ func TestOpenPathsRefuseBelowBaseline(t *testing.T) {
 	}
 }
 
-// openRawFile opens path on a raw handle closed at cleanup.
 func openRawFile(t *testing.T, path string) *sql.DB {
 	t.Helper()
 	db, err := openDB(path, Options{})
@@ -315,8 +286,6 @@ func openRawFile(t *testing.T, path string) *sql.DB {
 	return db
 }
 
-// TestTemplateDatabaseAtStartsAtTheBaseline: no fixture can stand below the
-// baseline, and one at the baseline records only the baseline's own row.
 func TestTemplateDatabaseAtStartsAtTheBaseline(t *testing.T) {
 	t.Parallel()
 	history, err := loadMigrationHistory(migrations.FS)

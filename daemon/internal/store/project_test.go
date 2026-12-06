@@ -19,10 +19,6 @@ func mustProject(t *testing.T, id domain.ProjectID, repo string, repositoryID in
 	return project
 }
 
-// TestRegisterProjectWriteOnce proves the project authority binding is written
-// once: a byte-identical replay converges, a different repository for the same
-// project id is an immutable conflict, and GetProject round-trips the stored
-// binding.
 func TestRegisterProjectWriteOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -33,11 +29,9 @@ func TestRegisterProjectWriteOnce(t *testing.T) {
 		if err := tx.RegisterProject(ctx, project); err != nil {
 			return err
 		}
-		// Replay of the identical binding converges on the existing row.
 		if err := tx.RegisterProject(ctx, project); err != nil {
 			return errors.New("identical replay did not converge")
 		}
-		// A different repository for the same project id is an immutable conflict.
 		rebind := mustProject(t, "project-alpha", "owner/other", 111)
 		if err := tx.RegisterProject(ctx, rebind); !errors.Is(err, store.ErrImmutableConflict) {
 			return errors.New("rebinding a project's repository was not refused")
@@ -56,10 +50,6 @@ func TestRegisterProjectWriteOnce(t *testing.T) {
 	}
 }
 
-// TestRegisterProjectSharedRepository proves two distinct projects may operate
-// on one repository: there is no UNIQUE(repository_id), so which project a
-// repository's intake mints under stays #659's configuration, not an invariant
-// forbidden here.
 func TestRegisterProjectSharedRepository(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -79,8 +69,6 @@ func TestRegisterProjectSharedRepository(t *testing.T) {
 	}
 }
 
-// TestGetProjectNotFound proves an unregistered project reports ErrNotFound, the
-// fail-closed signal the mint gate and read re-gate propagate.
 func TestGetProjectNotFound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -97,10 +85,6 @@ func TestGetProjectNotFound(t *testing.T) {
 	}
 }
 
-// TestRegisterProjectFollowsRename pins the rename rule (#1537): the numeric
-// repository id is the project's identity, so a same-id registration under a
-// new name rewrites the row's name, re-registering the current name converges,
-// and a different id is still an immutable conflict.
 func TestRegisterProjectFollowsRename(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

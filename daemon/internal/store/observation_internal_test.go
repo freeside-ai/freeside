@@ -9,18 +9,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// seedObservationStore opens a bare store for tamper tests; the observation
-// tables have no foreign keys, so no fixture rows are needed.
 func seedObservationStore(t *testing.T) *Store {
 	t.Helper()
 	s := openTemplateStoreAt(t, t.TempDir()+"/observation.db", Options{})
 	return s
 }
 
-// TestObservationReadsFailClosedOnTamper: a row the current vocabulary
-// cannot express is a read error, never a silently thinner observation. The
-// raw inserts bypass the write boundary the way tampering or a future schema
-// would.
 func TestObservationReadsFailClosedOnTamper(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -35,8 +29,6 @@ func TestObservationReadsFailClosedOnTamper(t *testing.T) {
 
 	t.Run("milestone detail outside its kind", func(t *testing.T) {
 		s := seedObservationStore(t)
-		// The kind CHECK constrains kind itself, so tamper the detail
-		// columns: a submitted milestone carrying a reason.
 		if _, err := s.db.ExecContext(ctx,
 			`INSERT INTO run_milestones
 			   (run_id, kind, invocation_id, reason, recorded_at)
@@ -89,11 +81,6 @@ func TestObservationReadsFailClosedOnTamper(t *testing.T) {
 
 	t.Run("hold write repairs a corrupt row instead of failing", func(t *testing.T) {
 		s := seedObservationStore(t)
-		// A row the vocabulary cannot express and whose instant does not
-		// parse: the read surface fails closed on it (above), but the write
-		// path must repair it by overwrite — trusting it enough to error
-		// would hand a forged projection row the power to fail the workflow
-		// pass carrying the write.
 		if _, err := s.db.ExecContext(ctx,
 			`INSERT INTO run_hold_observations
 			   (run_id, invocation_id, reason, first_observed_at, last_observed_at)
@@ -136,11 +123,6 @@ func TestObservationReadsFailClosedOnTamper(t *testing.T) {
 	})
 }
 
-// TestAuthorityReplayDoesNotBackfillMilestones pins migration 0024's
-// no-backfill rule at the execution-record hooks: a byte-identical replay of
-// an admission, export, or outcome recorded before the migration (simulated
-// by erasing the milestones the insert wrote) must not mint milestones the
-// run never had observed.
 func TestAuthorityReplayDoesNotBackfillMilestones(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -170,8 +152,6 @@ func TestAuthorityReplayDoesNotBackfillMilestones(t *testing.T) {
 	if countMilestones() == 0 {
 		t.Fatal("the inserting writes recorded no milestones to erase")
 	}
-	// Simulate the pre-0024 shape: the authorities exist, the timeline does
-	// not.
 	if _, err := s.db.ExecContext(ctx,
 		`DELETE FROM run_milestones WHERE run_id = ?`, admission.RunID); err != nil {
 		t.Fatalf("erase milestones: %v", err)
@@ -189,8 +169,6 @@ func TestAuthorityReplayDoesNotBackfillMilestones(t *testing.T) {
 		t.Errorf("replayed authorities backfilled %d milestone(s)", n)
 	}
 
-	// The export hook shares the rule; its authority excludes the outcome,
-	// so exercise it on a fresh store.
 	s2, admission2 := seedAdmission(t, nil)
 	export, err := domain.NewExecutionExport(domain.ExecutionExportInput{
 		InvocationID: admission2.InvocationID, AdmissionID: admission2.ID,

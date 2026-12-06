@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestStoredRowKindsCoverEveryTable is the ratchet on the decode walk: every
-// table in a migrated schema is covered by exactly one kind or listed as not
-// walked with a reason, and every name either list carries is a real table.
 func TestStoredRowKindsCoverEveryTable(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -78,9 +75,6 @@ func TestStoredRowKindsCoverEveryTable(t *testing.T) {
 	}
 }
 
-// TestDecodeStoredRowsEmptyDatabase runs every kind against a freshly
-// migrated database, so a walk's own query (a renamed column, a dropped
-// table) fails here rather than as a false refusal during an update.
 func TestDecodeStoredRowsEmptyDatabase(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -102,8 +96,6 @@ func TestDecodeStoredRowsEmptyDatabase(t *testing.T) {
 	}
 }
 
-// TestDecodeStoredRowsReportsKindsOnly corrupts rows of two kinds: the report
-// names both, in registry order, and carries nothing from the rows.
 func TestDecodeStoredRowsReportsKindsOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -132,8 +124,6 @@ func TestDecodeStoredRowsReportsKindsOnly(t *testing.T) {
 	}
 }
 
-// TestDecodeStoredRowsStopsOnCancel returns the context's error, not a
-// report, so a canceled check never reads as a pass or a decode failure.
 func TestDecodeStoredRowsStopsOnCancel(t *testing.T) {
 	t.Parallel()
 	st := openTestStore(t)
@@ -144,8 +134,6 @@ func TestDecodeStoredRowsStopsOnCancel(t *testing.T) {
 	}
 }
 
-// TestStoredRowKindPanicFailsTheKind: a read that panics on a stored row
-// fails its kind instead of crashing the check before it cleans up.
 func TestStoredRowKindPanicFailsTheKind(t *testing.T) {
 	t.Parallel()
 	kind := storedRowKind{name: "panicking", walk: func(context.Context, *Store) error {
@@ -160,10 +148,6 @@ func TestStoredRowKindPanicFailsTheKind(t *testing.T) {
 	}
 }
 
-// TestDecodeStoredRowsReadsFiledFollowUpIssues: an intent's reconstruction
-// only counts its filed issues, so the walk must decode each filed issue by
-// its own key. The row is written with foreign keys off, as a damaged store
-// could hold it.
 func TestDecodeStoredRowsReadsFiledFollowUpIssues(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -181,7 +165,6 @@ func TestDecodeStoredRowsReadsFiledFollowUpIssues(t *testing.T) {
 			t.Fatalf("seed %q: %v", statement, err)
 		}
 	}
-	// The store reads on one connection, so the pinned one goes back first.
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}

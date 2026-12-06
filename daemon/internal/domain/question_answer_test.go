@@ -8,11 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestRenderQuestionAnswersFitsTheAnswerBound pins the size argument the
-// render rests on: the largest answer the question and the note allow (eight
-// decisions, each choosing a 4 KiB label, and a 6 KiB note) still fits the
-// 8 KiB bound every engine consumer of an answer accepts. The labels are
-// multi-byte so the cut must land on a UTF-8 boundary.
 func TestRenderQuestionAnswersFitsTheAnswerBound(t *testing.T) {
 	t.Parallel()
 	label := strings.Repeat("é", domain.MaxDecisionTextBytes/len("é"))
@@ -38,10 +33,6 @@ func TestRenderQuestionAnswersFitsTheAnswerBound(t *testing.T) {
 	}
 }
 
-// TestRenderQuestionAnswersWithoutANote: answers that all choose an option
-// may go without a note, and render as their lines alone in decision order;
-// a whitespace-only note counts as none. The app renders the same bytes to
-// trust the record (app/Sources/FreesideAPI/QuestionAnswers.swift).
 func TestRenderQuestionAnswersWithoutANote(t *testing.T) {
 	t.Parallel()
 	second, first := "Postgres", "Current only"

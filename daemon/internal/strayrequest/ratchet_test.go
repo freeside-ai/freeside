@@ -16,23 +16,17 @@ const (
 	strayrequestImport = "github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// loopbackConstructors are the httptest calls that open a 127.0.0.1 port.
-// NewTestServer is absent: it opens no port, so nothing else can reach it.
 var loopbackConstructors = map[string]bool{
 	"NewServer":          true,
 	"NewTLSServer":       true,
 	"NewUnstartedServer": true,
 }
 
-// unwrappedServer is one loopback httptest call whose handler argument is
-// not an inline strayrequest.Ignore call.
 type unwrappedServer struct {
 	line     int
-	function string // enclosing top-level function; "" at package level
+	function string
 }
 
-// importNames returns the names a file uses for importPath. Blank and dot
-// imports are left out: neither can qualify a call.
 func importNames(file *ast.File, importPath string) map[string]bool {
 	names := make(map[string]bool)
 	for _, spec := range file.Imports {
@@ -50,8 +44,6 @@ func importNames(file *ast.File, importPath string) map[string]bool {
 	return names
 }
 
-// qualifiedCall reports whether expr is a call to one of names' packages'
-// functions accepted by isFunction.
 func qualifiedCall(expr ast.Expr, names map[string]bool, isFunction func(string) bool) (*ast.CallExpr, bool) {
 	call, ok := expr.(*ast.CallExpr)
 	if !ok {
@@ -68,9 +60,6 @@ func qualifiedCall(expr ast.Expr, names map[string]bool, isFunction func(string)
 	return call, true
 }
 
-// findUnwrappedServers lists the file's loopback httptest calls whose handler
-// isn't wrapped inline. Inline is the rule because a wrap through a variable
-// can't be told apart, syntactically, from a handler that skips it.
 func findUnwrappedServers(fset *token.FileSet, file *ast.File) []unwrappedServer {
 	httptestNames := importNames(file, httptestImport)
 	if len(httptestNames) == 0 {
@@ -141,10 +130,8 @@ func TestUnwrappedServerDetection(t *testing.T) {
 	}
 }
 
-// exemptServer names a loopback httptest call left unwrapped because the
-// code under test itself requests "/", which Ignore would answer instead.
 type exemptServer struct {
-	path     string // relative to the daemon module root, slash-separated
+	path     string
 	function string
 	reason   string
 }
@@ -157,15 +144,8 @@ var exemptServers = []exemptServer{
 	},
 }
 
-// TestLoopbackServersIgnoreStrayRequests keeps every loopback httptest server
-// in the daemon module wrapped in strayrequest.Ignore (#2465, #2442), so a
-// host tool's port probe can't fail a fake that counts, records, or refuses
-// requests. This package's own tests are skipped: they run a bare server on
-// purpose to show the probe reaching it.
 func TestLoopbackServersIgnoreStrayRequests(t *testing.T) {
 	t.Parallel()
-	// go test runs a package with its directory as the working directory;
-	// under -trimpath, runtime.Caller returns import paths, not file paths.
 	strayrequestDir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

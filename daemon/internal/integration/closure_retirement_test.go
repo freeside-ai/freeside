@@ -13,16 +13,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// newClosureGateHarness is a candidate for issue #82 under the closure human
-// gate, its export recorded and nothing published yet. Each publication cycle
-// asks both author sites once, so the sites are scripted for two cycles.
 func newClosureGateHarness(t *testing.T) *productionPublicationHarness {
 	t.Helper()
 	metadata := productionPublicationMetadata()
 	metadata.Title, metadata.Body = "", ""
 	metadata.Recipe = "freeside.client-publication/v2"
 	metadata.SourceIssue = "https://github.com/" + fakePublicationRepo + "/issues/82"
-	// The production manifests let the handoff verify the merge into an advanced tip.
 	h := newPublicationHarnessWithBaseFiles(
 		t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`), productionBaseManifests())
 	keys := []domain.PolicyKey{{
@@ -41,9 +37,6 @@ func newClosureGateHarness(t *testing.T) *productionPublicationHarness {
 	return p
 }
 
-// closureCards returns the effect_proposal cards split into open and closed.
-// A card's subject is its proposal batch, not the run; the harness holds one
-// run, and closure is its only effect proposal.
 func (p *productionPublicationHarness) closureCards(t *testing.T) (open, closed []domain.AttentionItem) {
 	t.Helper()
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
@@ -66,8 +59,6 @@ func (p *productionPublicationHarness) closureCards(t *testing.T) (open, closed 
 	return open, closed
 }
 
-// openClosureMerge is the prospective merge the publication's open closure
-// card binds.
 func (p *productionPublicationHarness) openClosureMerge(t *testing.T, publication domain.InvocationID) domain.ProspectiveMerge {
 	t.Helper()
 	var merge *domain.ProspectiveMerge
@@ -94,9 +85,6 @@ func (p *productionPublicationHarness) openClosureMerge(t *testing.T, publicatio
 	return *merge
 }
 
-// TestHandoffOpensTheClosureCardAtTheTip: a target that advanced before the
-// first publication's handoff never re-enters, so no card is retired: the
-// publication opens its one card binding the head's merge into the tip.
 func TestHandoffOpensTheClosureCardAtTheTip(t *testing.T) {
 	t.Parallel()
 	p := newClosureGateHarness(t)
@@ -118,9 +106,6 @@ func TestHandoffOpensTheClosureCardAtTheTip(t *testing.T) {
 	}
 }
 
-// TestHandoffConflictOpensNoClosureCard: the handoff runs before the
-// publication proposes its close, so a head that conflicts with the tip goes
-// to remediation with no card opened against a merge that does not exist.
 func TestHandoffConflictOpensNoClosureCard(t *testing.T) {
 	t.Parallel()
 	p := newClosureGateHarness(t)
@@ -131,12 +116,6 @@ func TestHandoffConflictOpensNoClosureCard(t *testing.T) {
 	}
 }
 
-// TestProductionPublicationClosureBeforeFirstPublication: the task record's
-// closure read follows the current cycle while no cycle has published. A
-// handoff conflict on the run's first publication seals a cycle that makes
-// that publication, so until it does the read finds no answer rather than
-// failing for want of a published cycle, and once it publishes the read
-// returns that cycle's answer.
 func TestProductionPublicationClosureBeforeFirstPublication(t *testing.T) {
 	t.Parallel()
 	p := newClosureGateHarness(t)

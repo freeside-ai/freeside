@@ -58,11 +58,6 @@ func TestTaskCancellationReconstructionRejectsCorruption(t *testing.T) {
 	}
 }
 
-// A pending Stop with no acknowledgement passes the identity, fence, and
-// version checks even when its as_of_revision column is corrupted above the
-// current server revision; only the re-gate against current server state fails
-// it closed, so replay cannot return a fabricated future revision that no
-// revision progress can settle.
 func TestTaskCancellationReconstructionRejectsFutureRevision(t *testing.T) {
 	t.Parallel()
 	s := openTestStore(t)

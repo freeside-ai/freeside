@@ -17,8 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// gitCommitPlanSeeder seeds a real git worktree with refs/freeside/import-base,
-// a local writer commit past the base, and the test's .freeside-commit-plan.json.
 type gitCommitPlanSeeder struct {
 	t       *testing.T
 	plan    string
@@ -61,7 +59,6 @@ func (s gitCommitPlanSeeder) FetchBaseWorktree(ctx context.Context, _, _, _, dir
 		*s.baseSHA = base
 	}
 	runGit("update-ref", commitplancheck.DefaultBaseRef, base)
-	// Advance HEAD with a local commit so the validator must use import-base.
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("new\n"), 0o600); err != nil {
 		return err
 	}
@@ -70,17 +67,9 @@ func (s gitCommitPlanSeeder) FetchBaseWorktree(ctx context.Context, _, _, _, dir
 	return os.WriteFile(filepath.Join(dir, export.CommitPlanFilename), []byte(s.plan), 0o600)
 }
 
-// TestHostLaunchFindsCommitPlanValidatorOnPath runs a real cordoned launch
-// whose command invokes `freeside-commit-plan validate` by bare name and reads
-// its JSON output, proving the per-launch tools shim and PATH work inside the
-// Seatbelt cordon for both accepted and rejected plans.
 func TestHostLaunchFindsCommitPlanValidatorOnPath(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
-	// newHostFixture sets a minimal PATH (go plus system directories) rather
-	// than LaunchPath; prepend the host git's resolved directory so the
-	// confined validator runs the same git binary as gitCommitPlanSeeder
-	// (such as Homebrew's git instead of /usr/bin/git's xcrun shim).
 	if gitPath, err := exec.LookPath("git"); err == nil {
 		if resolved, err := filepath.EvalSymlinks(gitPath); err == nil {
 			gitDir := filepath.Dir(resolved)
@@ -89,8 +78,6 @@ func TestHostLaunchFindsCommitPlanValidatorOnPath(t *testing.T) {
 	}
 	b := f.backend(t)
 
-	// Where the rules keep a run from the launcher's program, the command is
-	// a copy of it.
 	t.Run("approved launcher", func(t *testing.T) {
 		var baseSHA string
 		b := approvedBackend(t, f.cfg, moduleSeeder{}, approvedHost)

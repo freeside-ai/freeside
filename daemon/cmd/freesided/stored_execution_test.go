@@ -20,9 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// storedProdFixture is an installed daemon's root: prod's database and the
-// App authority's directories under one supervised root, laid out as main
-// lays them out, and a lease root no deputy has used.
 type storedProdFixture struct {
 	root, dbPath, appState, leaseRoot string
 }
@@ -43,8 +40,6 @@ func newStoredProdFixture(t *testing.T) storedProdFixture {
 	return f
 }
 
-// importRunSettings records a complete deputy settings file for
-// project-widgets through settings import, as an operator would.
 func (f storedProdFixture) importRunSettings(t *testing.T) {
 	t.Helper()
 	settingsPath, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
@@ -54,8 +49,6 @@ func (f storedProdFixture) importRunSettings(t *testing.T) {
 	}
 }
 
-// set records one section through settings set; an empty project sets the
-// instance's.
 func (f storedProdFixture) set(t *testing.T, project domain.ProjectID, section, value string) {
 	t.Helper()
 	args := []string{"set", "-db", f.dbPath, "-section", section, "-value", value}
@@ -67,8 +60,6 @@ func (f storedProdFixture) set(t *testing.T, project domain.ProjectID, section, 
 	}
 }
 
-// start runs the installed daemon's start through the retry main runs, so a
-// failed composition serves driverless as it does under launchd.
 func (f storedProdFixture) start(t *testing.T) *daemon {
 	t.Helper()
 	h, _, _, err := runWithDriverlessRetry(func() (context.Context, func()) { return t.Context(), func() {} }, config{
@@ -87,8 +78,6 @@ func (f storedProdFixture) start(t *testing.T) *daemon {
 	return h
 }
 
-// executionCard is the open execution card's reason under want, failing on
-// any other open execution card.
 func executionCard(t *testing.T, h *daemon, want string) string {
 	t.Helper()
 	items, err := h.Attention.ListAttentionItems(t.Context())
@@ -114,11 +103,6 @@ func executionCard(t *testing.T, h *daemon, want string) string {
 	return reason
 }
 
-// TestInstalledDaemonServesDriverlessWhenItsSettingsStopIt pins the stored
-// half of the start order: each way the settings stop execution starts the
-// daemon anyway, composes no driver, raises the card that names what to
-// fix, takes and keeps no App authority writer lock, and reports execution
-// disabled to a deputy.
 func TestInstalledDaemonServesDriverlessWhenItsSettingsStopIt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -171,13 +155,6 @@ func TestInstalledDaemonServesDriverlessWhenItsSettingsStopIt(t *testing.T) {
 	}
 }
 
-// TestInstalledDaemonRunsTheGatedOrderOnItsSettings pins that settings which
-// choose a project reach #3204's order: a lost lock and a found lease each
-// serve driverless with that order's card and run no start check (the pause
-// has its own test), and a start the order lets through runs the start
-// checks, where a missing container tool serves driverless with a card
-// naming the check, the path, and the fix, with the lock released before it
-// serves.
 func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -196,9 +173,6 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 			f.importRunSettings(t)
 			f.set(t, "", "execution", `{"enabled":true}`)
 			f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
-			// No container tool exists here, so a start the order lets
-			// through fails its first start check before it launches
-			// anything; a declined start never reaches that check.
 			f.set(t, "", "host_tools", `{"container":"/nonexistent/freeside-test/container"}`)
 			if tc.lease {
 				_, f.leaseRoot, _ = acquireTestRig(t)
@@ -233,12 +207,6 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 	}
 }
 
-// TestInstalledDaemonReadsItsClientPolicyFromItsSettings pins that the
-// installed daemon reads the client-task policy file its
-// manual_submission_config section names, as the deputy reads its settings
-// file's: a file that does not read serves driverless with a card naming the
-// section and its fix, before any host check runs, and one that reads lets the
-// start go on to the host checks.
 func TestInstalledDaemonReadsItsClientPolicyFromItsSettings(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -277,11 +245,6 @@ func TestInstalledDaemonReadsItsClientPolicyFromItsSettings(t *testing.T) {
 	}
 }
 
-// TestInstalledDaemonPausesAndResumesThroughItsControlSocket pins that the
-// installed daemon serves execution pause and resume like a prod started
-// with -driver claude, and that resume reruns the start order: a pause taken
-// beside a lease restarts it paused once the lease is gone, and resume
-// restarts it into the order, which here reaches a start check that fails.
 func TestInstalledDaemonPausesAndResumesThroughItsControlSocket(t *testing.T) {
 	t.Parallel()
 	f := newStoredProdFixture(t)
@@ -317,16 +280,11 @@ func TestInstalledDaemonPausesAndResumesThroughItsControlSocket(t *testing.T) {
 	requireLockFree(t, f.appState)
 }
 
-// TestInstalledDaemonReadsItsEvidenceWithoutADriver pins the store's
-// open-time policy: evidence a run recorded under a project's approved
-// recipe stays readable on a start that runs no driver, even with the
-// project turned off, because the recipe comes from the settings and not
-// from a driver.
 func TestInstalledDaemonReadsItsEvidenceWithoutADriver(t *testing.T) {
 	t.Parallel()
 	f := newStoredProdFixture(t)
 	f.importRunSettings(t)
-	recipe := domain.Digest("sha256:" + strings.Repeat("b", 64)) // deputySettingsFixture's approved_recipe
+	recipe := domain.Digest("sha256:" + strings.Repeat("b", 64))
 	approved := map[domain.Digest]bool{recipe: true}
 	artifact, err := domain.NewArtifact(domain.ArtifactInput{
 		ID: "artifact-stored-recipe", Type: domain.ArtifactKindVerifyLog,
@@ -363,19 +321,11 @@ func TestInstalledDaemonReadsItsEvidenceWithoutADriver(t *testing.T) {
 	}
 }
 
-// TestInstalledDaemonInspectsARunAsTheDeputyDoes: a run's record on the
-// installed daemon's root reads as it does on a deputy's (#2083). The record
-// names no composition input, so what could differ is the store's recipe
-// policy. Served, the daemon approves the recipe the project's settings
-// record, as a deputy approves its settings file's; stopped, the direct read
-// approves it too, since every read approves each stored project's current
-// recipe (#3209), and a flag naming it changes nothing. A test cannot
-// compose a real driver, so the run and its evidence are written directly.
 func TestInstalledDaemonInspectsARunAsTheDeputyDoes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newStoredProdFixture(t)
-	recipe := domain.Digest("sha256:" + strings.Repeat("b", 64)) // deputySettingsFixture's approved_recipe
+	recipe := domain.Digest("sha256:" + strings.Repeat("b", 64))
 	seed, _, err := openStoreWithTopicKey(ctx, f.dbPath, store.Options{ApprovedRecipes: map[domain.Digest]bool{recipe: true}})
 	if err != nil {
 		t.Fatal(err)
@@ -421,11 +371,6 @@ func TestInstalledDaemonInspectsARunAsTheDeputyDoes(t *testing.T) {
 	}
 }
 
-// TestInstalledDaemonServesLoopbackWhenTailscaleIsLate: an installed daemon
-// whose -listen names a Tailscale address Tailscale does not report starts
-// anyway, on loopback at the same port, with the advisory card that says the
-// phone cannot reach it; a later start that binds its address concludes the
-// card. The wait itself is TestListenWaitingWaitsForTailscaleThenServesLoopback's.
 func TestInstalledDaemonServesLoopbackWhenTailscaleIsLate(t *testing.T) {
 	t.Parallel()
 	f := newStoredProdFixture(t)
@@ -488,12 +433,6 @@ func TestInstalledDaemonServesLoopbackWhenTailscaleIsLate(t *testing.T) {
 	}
 }
 
-// TestInstalledDaemonAdvertisesExecutionOnlyWhileItsDriverRuns pins what a
-// deputy reads from the installed daemon: GET /execution answers claude
-// while a driver composed from the settings runs, which checkProdDriverless
-// and the preflight's prod_execution check both refuse, and disabled when
-// the start ran none. A test cannot compose a real driver, so this serves the
-// installed daemon's control routes over each state directly.
 func TestInstalledDaemonAdvertisesExecutionOnlyWhileItsDriverRuns(t *testing.T) {
 	t.Parallel()
 	for _, state := range []daemoncompose.ExecutionState{

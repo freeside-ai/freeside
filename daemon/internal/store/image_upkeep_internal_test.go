@@ -52,8 +52,6 @@ func TestImageUpkeepRefusalRecordConverges(t *testing.T) {
 	if stored := record(first); stored.ID != first.ID || !stored.RecordedAt.Equal(first.RecordedAt) {
 		t.Fatalf("first record = %+v, want %+v", stored, first)
 	}
-	// A rerun that refuses the same way later converges on the first row and
-	// keeps its recording time.
 	rerun := testImageUpkeepRefusal(t, first.RecordedAt.Add(time.Hour))
 	if stored := record(rerun); stored.ID != first.ID || !stored.RecordedAt.Equal(first.RecordedAt) {
 		t.Fatalf("rerun record = %+v, want the first row", stored)

@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// TestInstallationMintHoldColumns pins the hold table's shape: no token and
-// no outcome column, so no read of it can leak a credential (issue #2004).
 func TestInstallationMintHoldColumns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -38,10 +36,6 @@ func TestInstallationMintHoldColumns(t *testing.T) {
 	}
 }
 
-// TestInstallationMintHoldReadRejectsInconsistentRow: a row edited outside
-// the store so that it breaks a write-side invariant reads as an error, not
-// as a hold. A deadline at or before its request would otherwise read as
-// expired and let the janitor mint while an earlier token may be live.
 func TestInstallationMintHoldReadRejectsInconsistentRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

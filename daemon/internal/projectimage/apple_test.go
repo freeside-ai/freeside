@@ -25,21 +25,16 @@ import (
 )
 
 type recordingRunner struct {
-	specs []commandSpec
-	run   func(commandSpec) (commandOutput, error)
-	// builder answers the builder VM's inspection and the builder verbs
-	// apart from specs, so a test of what a build runs reads only that.
+	specs   []commandSpec
+	run     func(commandSpec) (commandOutput, error)
 	builder builderVM
 }
 
-// builderVM imitates Apple container's builder VM: absent until started.
 type builderVM struct {
 	state string
 	calls [][]string
 }
 
-// answer handles a builder inspection or verb, and reports false for any
-// other command.
 func (b *builderVM) answer(args []string) (commandOutput, error, bool) {
 	switch {
 	case slices.Equal(args, []string{"inspect", builderContainerID}):
@@ -228,9 +223,6 @@ func testAppleRunVerificationEnvironment(t *testing.T, masked string, argv []str
 	}
 }
 
-// The size flags are literal, not derived from ward, so a change to the
-// verification room's default fails here until the recipe bound documented
-// in daemon/README.md is revisited.
 func TestAppleRunBoundsAWorkspacelessProofAtTheVerificationRoomSize(t *testing.T) {
 	t.Parallel()
 	runner := &managedRunner{next: func(_ context.Context, spec commandSpec) (commandOutput, error) {
@@ -255,8 +247,6 @@ func TestAppleRunBoundsAWorkspacelessProofAtTheVerificationRoomSize(t *testing.T
 	}
 }
 
-// The builder hands each step's log writer to the backend; the backend must
-// give it to the runner, or the step's full output and failing tests are lost.
 func TestAppleBuildAndRunForwardTheStepOutputWriter(t *testing.T) {
 	t.Parallel()
 	build := &recordingRunner{}
@@ -426,8 +416,6 @@ func TestAppleCheckAllowlistUsesConfiguredContainerPath(t *testing.T) {
 	}
 }
 
-// listedContainer models Apple container's list output, which carries the
-// identity but no labels.
 func listedContainer(id string) containerInspect {
 	var report containerInspect
 	report.ID = id
@@ -443,12 +431,9 @@ func TestAppleCheckAllowlistRecoversLostProbeIdentity(t *testing.T) {
 	runner.run = func(spec commandSpec) (commandOutput, error) {
 		switch spec.Args[0] {
 		case "create":
-			// The runtime created the probe but its identity file was lost.
 			_, token = managedIdentity(spec.Args)
 			return commandOutput{}, nil
 		case "list":
-			// Apple container's list output omits labels; recovery must
-			// resolve ownership through per-candidate inspection.
 			body, err := json.Marshal([]containerInspect{
 				listedContainer("orphan-1"), listedContainer("bystander"),
 			})
@@ -486,8 +471,6 @@ func TestAppleRunRecoversOrphanOnInterruptedCreate(t *testing.T) {
 	runner.run = func(spec commandSpec) (commandOutput, error) {
 		switch spec.Args[0] {
 		case "run":
-			// Cancellation interrupted the create before the identity file
-			// existed; the instance may still have been registered.
 			_, token = managedIdentity(spec.Args)
 			cancel()
 			return commandOutput{}, ctx.Err()
@@ -571,8 +554,6 @@ func TestAppleCheckAllowlistCleansProbeAfterInspectionFailure(t *testing.T) {
 	}
 }
 
-// A probe the runtime ran and reported is a result: its drift is a failed
-// proof, not a fault, so the builder records it as a verdict.
 func TestAppleCheckAllowlistDriftIsNotARuntimeFault(t *testing.T) {
 	t.Parallel()
 	runner := &managedRunner{}
@@ -616,8 +597,6 @@ func TestAppleBuildClassesCandidateInstallFailures(t *testing.T) {
 			if got := errors.Is(err, ErrInstallFailed); got != tc.install {
 				t.Fatalf("Build = %v, ErrInstallFailed %t, want %t", err, got, tc.install)
 			}
-			// A recognized install failure is the candidate's; anything else
-			// stays a failed runtime command, retryable as before.
 			if isRuntimeFault(err) == tc.install {
 				t.Fatalf("Build = %v, runtime fault %t, want %t", err, !tc.install, !tc.install)
 			}
@@ -652,8 +631,6 @@ func TestAppleCheckAllowlistFailsWhenIdentityFileCleanupFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "remove agent-image allowlist identity file") {
 		t.Fatalf("CheckAllowlist = %v, want identity-file cleanup failure", err)
 	}
-	// The probe passed; only its cleanup failed, so the builder must not
-	// record a failed proof.
 	if !isRuntimeFault(err) {
 		t.Fatalf("CheckAllowlist = %v, want a runtime fault for a cleanup failure after a passing check", err)
 	}
@@ -866,9 +843,6 @@ func TestAppleCheckProvenanceBindsLabelsAndEmbeddedFiles(t *testing.T) {
 		t.Fatal("CheckProvenance accepted sticky bits on the Node toolchain archive")
 	}
 	modes[nodeToolchainArchivePath] = 0o644
-	// The record's environment hashes describe the baked seed. An image
-	// whose seed is something else would hydrate another dependency set
-	// under a record that claims this one.
 	files[seedPackageLockPath] = []byte(`{"lockfileVersion":3,"packages":{"":{}}}`)
 	if err := backend.CheckProvenance(t.Context(), ref, spec); err == nil {
 		t.Fatal("CheckProvenance accepted a baked lockfile the record does not describe")
@@ -917,10 +891,6 @@ func TestAppleCheckProvenanceBindsLabelsAndEmbeddedFiles(t *testing.T) {
 	t.Run("Go and Swift image", testAppleCheckProvenanceBindsGoSwiftImage)
 }
 
-// A Go image carries the Go, golangci-lint, vacuum, shellcheck, Python, and
-// procps archives, the Go launcher at every launcher path, the
-// module-specific preparation helper, and the go.mod and go.sum seeds;
-// CheckProvenance proves each against the spec.
 func testAppleCheckProvenanceBindsGoImage(t *testing.T) {
 	goArchive, lintArchive := []byte("pinned Go archive"), []byte("pinned golangci-lint archive")
 	vacuumArchive, shellcheckArchive := []byte("pinned vacuum archive"), []byte("pinned shellcheck archive")
@@ -1094,8 +1064,6 @@ func testAppleCheckProvenanceBindsGoImage(t *testing.T) {
 		reject("a wrong mode on "+path,
 			func() { modes[path] = 0o4755 }, func() { modes[path] = original })
 	}
-	// The helper is rendered for the recorded module directory: an image
-	// whose helper checks another directory hydrates another module.
 	reject("a preparation helper for another module directory",
 		func() { files[PreparationPath] = []byte(goPrepareScript("")) },
 		func() { files[PreparationPath] = []byte(goPrepareScript("daemon")) })
@@ -1106,10 +1074,6 @@ func testAppleCheckProvenanceBindsGoImage(t *testing.T) {
 	}
 }
 
-// A Swift image carries the Swift archive, the Swift launcher, the
-// package-specific preparation helper, and the Package.swift and
-// Package.resolved seeds; CheckProvenance proves each against the spec, and
-// the four Swift labels, the apt snapshot and package set among them.
 func testAppleCheckProvenanceBindsSwiftImage(t *testing.T) {
 	swiftArchive := []byte("pinned Swift archive")
 	packageSwift, packageResolved := []byte(testPackageSwift), []byte(testPackageResolved)
@@ -1191,7 +1155,6 @@ func testAppleCheckProvenanceBindsSwiftImage(t *testing.T) {
 			t.Errorf("Swift evidence targets omit %s", path)
 		}
 	}
-	// The 1 GiB layer cap is what admits the Swift archive at all.
 	if requested[swiftToolchainArchivePath] != maxOCILayerBytes {
 		t.Errorf("Swift archive read cap = %d, want %d", requested[swiftToolchainArchivePath], maxOCILayerBytes)
 	}
@@ -1233,8 +1196,6 @@ func testAppleCheckProvenanceBindsSwiftImage(t *testing.T) {
 		reject("a wrong mode on "+path,
 			func() { modes[path] = 0o4755 }, func() { modes[path] = original })
 	}
-	// The helper is rendered for the recorded package directory: an image
-	// whose helper checks another directory hydrates another package.
 	reject("a preparation helper for another package directory",
 		func() { files[PreparationPath] = []byte(swiftPrepareScript("")) },
 		func() { files[PreparationPath] = []byte(swiftPrepareScript("app")) })
@@ -1245,9 +1206,6 @@ func testAppleCheckProvenanceBindsSwiftImage(t *testing.T) {
 	}
 }
 
-// A Go and Swift image carries everything a Go image and a Swift image
-// carry, and the Go and Swift helper in place of either one's; dropping or
-// tampering with any one toolchain's label or file fails the proof.
 func testAppleCheckProvenanceBindsGoSwiftImage(t *testing.T) {
 	sum := func(content []byte) string { return fmt.Sprintf("%x", sha256.Sum256(content)) }
 	archives := map[string][]byte{
@@ -1391,7 +1349,7 @@ func testAppleCheckProvenanceBindsGoSwiftImage(t *testing.T) {
 	}
 	for path, original := range files {
 		if path == busyboxPath {
-			continue // the base's own file, proved against the base
+			continue
 		}
 		reject("tampered "+path,
 			func() { files[path] = []byte("tampered") }, func() { files[path] = original })
@@ -1400,13 +1358,11 @@ func testAppleCheckProvenanceBindsGoSwiftImage(t *testing.T) {
 	}
 	for path, original := range modes {
 		if path == busyboxPath || path == ward.ProjectRecipePath {
-			continue // proved against the base, or data whose mode grants nothing
+			continue
 		}
 		reject("a wrong mode on "+path,
 			func() { modes[path] = 0o4755 }, func() { modes[path] = original })
 	}
-	// Either single toolchain's helper, or a mixed helper for other
-	// directories, hydrates something other than what the record names.
 	for what, helper := range map[string]string{
 		"the Go helper":                         goPrepareScript("daemon"),
 		"the Swift helper":                      swiftPrepareScript("app"),
@@ -1418,7 +1374,6 @@ func testAppleCheckProvenanceBindsGoSwiftImage(t *testing.T) {
 			func() { files[PreparationPath] = []byte(helper) },
 			func() { files[PreparationPath] = []byte(goSwiftPrepareScript("daemon", "app")) })
 	}
-	// A single-toolchain spec does not prove a mixed image: its helper differs.
 	for _, toolchain := range []domain.ProjectToolchain{domain.ProjectToolchainGo, domain.ProjectToolchainSwift} {
 		single := spec
 		single.Layout.Toolchain = toolchain
@@ -1729,8 +1684,6 @@ func TestApplePublishReusesRetainedLocalRegistry(t *testing.T) {
 	if published.cleanup != nil {
 		t.Fatal("Publish created or claimed cleanup ownership of the retained registry")
 	}
-	// A running registry is reserved too, so one an earlier binary started
-	// unreserved is counted; reserving one already held is a no-op.
 	if want := []string{"reserve 5101"}; !slices.Equal(memory.calls, want) {
 		t.Fatalf("registry memory calls = %q, want %q", memory.calls, want)
 	}
@@ -1866,9 +1819,6 @@ func TestApplePublishPreservesStoppedRegistryWhenRestartFails(t *testing.T) {
 	}
 }
 
-// A build only reuses a retained registry: when the registry doesn't
-// answer in time, or the build is canceled while it waits, the registry and
-// its memory reservation stay for every recorded reference on the port.
 func TestApplePublishKeepsRetainedRegistryWhenWaitFails(t *testing.T) {
 	t.Parallel()
 	const port = 5101
@@ -1933,8 +1883,6 @@ func TestApplePublishKeepsRetainedRegistryWhenWaitFails(t *testing.T) {
 			if want := []string{fmt.Sprintf("reserve %d", port)}; !slices.Equal(memory.calls, want) {
 				t.Fatalf("registry memory calls = %q, want %q", memory.calls, want)
 			}
-			// Refuse at once rather than wait, so a held lease fails the test
-			// instead of hanging it.
 			release, err := acquireHostLease(t.Context(),
 				filepath.Join(lockDir, fmt.Sprintf("%d.lock", port)), "local registry port",
 				func() (func(), error) { return nil, errors.New("lease busy") })
@@ -2114,9 +2062,6 @@ func TestApplePublishDeletesReusedRegistryManifestOnAmbiguousPushFailure(t *test
 	if err == nil || published.Ref != "" {
 		t.Fatalf("Publish = %q, %v; want push failure", published.Ref, err)
 	}
-	// A failed push may still have committed the manifest (the error can be
-	// the response connection, not the upload), so the guarded delete runs;
-	// 404 makes the never-committed case a no-op.
 	wantURL := fmt.Sprintf("http://127.0.0.1:%d/v2/project/manifests/%s", port, testImageDigest)
 	if !slices.Equal(manifestDeletes, []string{wantURL}) {
 		t.Fatalf("manifest deletes = %v, want exactly %q", manifestDeletes, wantURL)
@@ -2541,7 +2486,6 @@ func TestApplePublishBuildRecordHook(t *testing.T) {
 	db1 := filepath.Join(lockDir, "db1.db")
 	db2 := filepath.Join(lockDir, "db2.db")
 
-	// Starting build produces a hook that writes the new registry's owner and db1.
 	runner := &managedRunner{next: func(_ context.Context, spec commandSpec) (commandOutput, error) {
 		switch {
 		case slices.Equal(spec.Args, []string{"list", "--all", "--format", "json"}):
@@ -2587,7 +2531,6 @@ func TestApplePublishBuildRecordHook(t *testing.T) {
 		t.Fatalf("record after start = %+v, want owner %q and [%s]", rec, startedToken, db1)
 	}
 
-	// Reuse build appends db2 and keeps the single registry.
 	retained := registryContainer(startedID, startedToken, port)
 	var listed containerInspect
 	listed.ID = startedID
@@ -2630,7 +2573,6 @@ func TestApplePublishBuildRecordHook(t *testing.T) {
 		t.Fatalf("record after reuse = %+v, want owner %q and [%s %s]", rec, startedToken, db1, db2)
 	}
 
-	// Shared registry Publish sets no build-record hook.
 	shared, err := reuseBackend.Publish(t.Context(), publishSpec{
 		LocalRef: "project:local", Digest: testImageDigest,
 		ImageName: "project", RefTag: "v3", Registry: "ghcr.io/acme",

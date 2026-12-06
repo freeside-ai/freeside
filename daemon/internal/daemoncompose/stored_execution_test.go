@@ -19,10 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestStoredStoreOptionsCarryTheUnattendedPolicy pins the policy the
-// installed daemon opens its store under, whatever the settings decide: the
-// unattended floor, the contained credential mode, and the settings'
-// recipes beside the caller's, without changing the caller's map.
 func TestStoredStoreOptionsCarryTheUnattendedPolicy(t *testing.T) {
 	t.Parallel()
 	flagged := domain.Digest("sha256:" + strings.Repeat("a", 64))
@@ -45,16 +41,8 @@ func TestStoredStoreOptionsCarryTheUnattendedPolicy(t *testing.T) {
 	}
 }
 
-// TestDecideStoredExecutionStopsAtTheFirstThatApplies pins the order of the
-// stored half of the start: a carried composition failure, named when a
-// start check or the agent selection caused it, then an unreadable
-// execution switch, then execution off, which wins over every project-level
-// problem, then an unreadable project switch. The cases after it run
-// through the start in cmd/freesided's stored-execution tests.
 func TestDecideStoredExecutionStopsAtTheFirstThatApplies(t *testing.T) {
 	t.Parallel()
-	// The instance settings are complete for every case but the last, which
-	// runs on an empty store.
 	st := storedDecisionStore(t, nil)
 	empty := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	refused := errors.New("refused")
@@ -144,8 +132,6 @@ func TestDecideStoredExecutionStopsAtTheFirstThatApplies(t *testing.T) {
 
 const storedTestDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-// storedProject is a complete project record on repository id, named and
-// checked out as given.
 func storedProject(repo string, id int64, baseRef string) map[domain.ProjectSettingsSection]string {
 	return map[domain.ProjectSettingsSection]string{
 		domain.ProjectSectionRepository:     fmt.Sprintf(`{"repo":%q,"repository_id":%d,"base_ref":%q}`, repo, id, baseRef),
@@ -155,8 +141,6 @@ func storedProject(repo string, id int64, baseRef string) map[domain.ProjectSett
 	}
 }
 
-// storedDecisionStore is a store with complete instance settings and the
-// projects' records.
 func storedDecisionStore(
 	t *testing.T, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string,
 ) *store.Store {
@@ -185,8 +169,6 @@ func storedDecisionStore(
 			}
 		}
 		for project, sections := range projects {
-			// In registration order: a recipe binding names the recipe and
-			// repository before it.
 			for _, section := range domain.AllProjectSettingsSections {
 				value, ok := sections[section]
 				if !ok {
@@ -206,9 +188,6 @@ func storedDecisionStore(
 	return st
 }
 
-// TestStoredSwitchesKeepReadingPastAnUnreadableProject pins that one
-// project's enabled section that does not read leaves the other enabled
-// projects read, and is carried as that project's refusal.
 func TestStoredSwitchesKeepReadingPastAnUnreadableProject(t *testing.T) {
 	t.Parallel()
 	got := storedSwitches{recipes: map[domain.Digest]bool{}}
@@ -227,10 +206,6 @@ func TestStoredSwitchesKeepReadingPastAnUnreadableProject(t *testing.T) {
 	}
 }
 
-// TestDecideStoredExecutionServesEveryUsableProject pins which enabled
-// projects a start serves, in ProjectID order whatever order the switches
-// name them in, and that a project that can't run leaves only itself out,
-// naming the cause and the fix its card carries.
 func TestDecideStoredExecutionServesEveryUsableProject(t *testing.T) {
 	t.Parallel()
 	first, second := domain.ProjectID("project-gadgets"), domain.ProjectID("project-widgets")
@@ -246,10 +221,10 @@ func TestDecideStoredExecutionServesEveryUsableProject(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		second  map[domain.ProjectSettingsSection]string
-		bind    bool // the projects row binds the second to repository 77
-		refused bool // the second's enabled section does not read
+		bind    bool
+		refused bool
 		want    []domain.ProjectID
-		texts   []string // of the second's left-out cause and fix
+		texts   []string
 	}{
 		{name: "two repositories", second: storedProject("acme/widgets", 42, "main"), want: []domain.ProjectID{first, second}},
 		{name: "one repository", second: storedProject("acme/gadgets", 41, "main"), want: []domain.ProjectID{first, second}},
@@ -328,7 +303,6 @@ func TestDecideStoredExecutionServesEveryUsableProject(t *testing.T) {
 	}
 }
 
-// storedNoImageProject is a project with a recipe binding and no image.
 func storedNoImageProject(repo string, id int64) map[domain.ProjectSettingsSection]string {
 	sections := storedProject(repo, id, "main")
 	delete(sections, domain.ProjectSectionAgentImage)
@@ -338,9 +312,6 @@ func storedNoImageProject(repo string, id int64) map[domain.ProjectSettingsSecti
 	return sections
 }
 
-// TestDecideStoredExecutionServesANoImageProjectAlone: a project with no
-// image is served when it is the only project a start can serve, whatever
-// else is enabled and left out for its own cause.
 func TestDecideStoredExecutionServesANoImageProjectAlone(t *testing.T) {
 	t.Parallel()
 	refused := storedProject("acme/widgets", 42, "main")
@@ -362,9 +333,6 @@ func TestDecideStoredExecutionServesANoImageProjectAlone(t *testing.T) {
 	}
 }
 
-// TestDecideStoredExecutionStopsWhenNoProjectCanRun: with no usable project
-// the start is driverless, under host_check_failed when every project only
-// lacks an image and settings_refused otherwise, and the card names each.
 func TestDecideStoredExecutionStopsWhenNoProjectCanRun(t *testing.T) {
 	t.Parallel()
 	refused := storedProject("acme/tools", 43, "main")
@@ -410,8 +378,6 @@ func TestDecideStoredExecutionStopsWhenNoProjectCanRun(t *testing.T) {
 	}
 }
 
-// TestDecideStoredExecutionReturnsAContextError: a shutdown mid-read is the
-// start's error, not a project left out or a refused instance.
 func TestDecideStoredExecutionReturnsAContextError(t *testing.T) {
 	t.Parallel()
 	st := storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
@@ -427,9 +393,6 @@ func TestDecideStoredExecutionReturnsAContextError(t *testing.T) {
 	}
 }
 
-// TestStoredDriverConfigServesTheDecisionsProjects: the configuration serves
-// every project the decision lists, in its order, each with its own
-// settings' values.
 func TestStoredDriverConfigServesTheDecisionsProjects(t *testing.T) {
 	t.Parallel()
 	st := storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{

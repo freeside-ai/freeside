@@ -156,7 +156,6 @@ func TestInstallationRecoveryResumesAfterAuthorityWasArchived(t *testing.T) {
 	t.Parallel()
 	dir, st, req := recoveryStore(t)
 	before := recoveryBytes(t, dir, "installation-authority.json")
-	// Model a crash after durable archival but before active authority replacement.
 	if err := os.WriteFile(filepath.Join(dir, "installation-recovery-501-701-1.json"), before, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +173,6 @@ func TestInstallationRecoveryJanitorRejectsOldAndAdmitsNewAfterRestart(t *testin
 	if _, err := operations.RecoverInstallation(t.Context(), st, 701, req, fixedNow); err != nil {
 		t.Fatal(err)
 	}
-	// The old installation can still exist if deletion failed after quarantine.
-	// It must be removed without token minting; the new ID gets the exception.
 	oldDeleted, newMinted := false, false
 	listedRepository := int64(44)
 	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -215,8 +212,6 @@ func TestInstallationRecoveryJanitorRejectsOldAndAdmitsNewAfterRestart(t *testin
 	if !oldDeleted || !newMinted {
 		t.Fatalf("old deleted=%v, new minted=%v", oldDeleted, newMinted)
 	}
-	// A pass that removed an installation cannot publish readiness. The next
-	// complete pass observes the fresh native selection after deletion.
 	if err := janitor.RunScheduledPass(t.Context()); err != nil {
 		t.Fatal(err)
 	}

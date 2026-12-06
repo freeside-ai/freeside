@@ -19,8 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// twoServedProjects is a configuration that serves two projects on two
-// repositories, branches, and images.
 func twoServedProjects() ClaudeDriverConfig {
 	image := func(name, fill string) domain.ImageRef {
 		return domain.ImageRef("ghcr.io/owner/" + name + "@sha256:" + strings.Repeat(fill, 64))
@@ -43,10 +41,6 @@ var (
 	servedNow  = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 )
 
-// servedStore records an image for each of the projects and nothing else.
-// Project A's image bakes manifests of 2s and project B's of 5s, each at a
-// commit behind its repository's tip, so a selection reads the tip's inputs
-// and one repository's never serve the other.
 func servedStore(t *testing.T, projects ...ServedProject) *store.Store {
 	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -79,7 +73,6 @@ func servedStore(t *testing.T, projects ...ServedProject) *store.Store {
 	return st
 }
 
-// servedTipReader answers each served repository's branch with its tip.
 func servedTipReader(failing map[string]error) func(context.Context, string, string) (string, error) {
 	return func(_ context.Context, repo, branch string) (string, error) {
 		switch {
@@ -110,8 +103,6 @@ func leftOutIDs(projects []LeftOutProject) []domain.ProjectID {
 	return ids
 }
 
-// Each served project's start work reads its own values: its image record,
-// its repository's binding, tip, and pointer, and the seed of a proof pass.
 func TestStartServesEachProjectFromItsOwnValues(t *testing.T) {
 	t.Parallel()
 	ctx, cfg, logger := t.Context(), twoServedProjects(), slog.New(slog.DiscardHandler)
@@ -157,9 +148,6 @@ func TestStartServesEachProjectFromItsOwnValues(t *testing.T) {
 	}
 }
 
-// A project whose image record, repository binding, or base refuses it is
-// left out with its own cause, the other one is served, and a start that
-// leaves none fails with every cause.
 func TestStartLeavesOutAProjectItsOwnChecksRefuse(t *testing.T) {
 	t.Parallel()
 	offline := errors.New("offline")
@@ -232,8 +220,6 @@ func TestStartLeavesOutAProjectItsOwnChecksRefuse(t *testing.T) {
 			if !slices.Equal(projectIDs(started.cfg.served()), served) || started.cfg.ProjectID != served[0] {
 				t.Fatalf("serving %v as %s, want %v", projectIDs(started.cfg.served()), started.cfg.ProjectID, served)
 			}
-			// The left-out project's tasks are refused: no evaluator is
-			// composed for it.
 			set := composeProjectReadiness(st, started.cfg, readinessReviewDigest, projectReadinessGitHub{}, time.Now)
 			if err := st.Read(ctx, func(tx *store.ReadTx) error {
 				return set.gate(ctx, tx, tc.leftOut[0])
@@ -243,7 +229,6 @@ func TestStartLeavesOutAProjectItsOwnChecksRefuse(t *testing.T) {
 		})
 	}
 
-	// A store that can't be read is no project's failure.
 	st := servedStore(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -257,8 +242,6 @@ func TestStartLeavesOutAProjectItsOwnChecksRefuse(t *testing.T) {
 	}
 }
 
-// Two served projects on one repository read its tip once and share its
-// pointer, and both are left out when it can't be read.
 func TestStartReadsASharedRepositoryOnce(t *testing.T) {
 	t.Parallel()
 	ctx, logger := t.Context(), slog.New(slog.DiscardHandler)
@@ -292,10 +275,6 @@ func TestStartReadsASharedRepositoryOnce(t *testing.T) {
 	}
 }
 
-// The start restores every served repository's proofs and picks its image
-// for the first one, whose base it reads at that repository's own tip. A
-// first repository whose base can't be read is left out and the second picks
-// the image; with none left, the start fails as it does with one.
 func TestStartClaudeConformanceServesEveryRepository(t *testing.T) {
 	t.Parallel()
 	failure := errors.New("fetch failed")
@@ -326,8 +305,6 @@ func TestStartClaudeConformanceServesEveryRepository(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A repository renamed after its pointer was seeded keeps the old
-			// name on the pointer.
 			started.cfg.Served = slices.Clone(started.cfg.Served)
 			for i := range started.cfg.Served {
 				if slices.Contains(tc.renamed, started.cfg.Served[i].RepositoryID) {
@@ -376,8 +353,6 @@ func TestStartClaudeConformanceServesEveryRepository(t *testing.T) {
 	}
 }
 
-// Image selection reads each base from its own repository, even when both
-// are at the same commit, and refuses a repository the daemon doesn't serve.
 func TestBaseInputsAreReadPerServedRepository(t *testing.T) {
 	t.Parallel()
 	cfg := twoServedProjects()
@@ -416,8 +391,6 @@ func TestBaseInputsAreReadPerServedRepository(t *testing.T) {
 	}
 }
 
-// A run's image is selected from its own repository's recorded images and
-// against its own repository's base.
 func TestSelectionReadsTheRunsOwnRepository(t *testing.T) {
 	t.Parallel()
 	ctx, cfg, logger := t.Context(), twoServedProjects(), slog.New(slog.DiscardHandler)
@@ -457,9 +430,6 @@ func TestSelectionReadsTheRunsOwnRepository(t *testing.T) {
 	}
 }
 
-// Each served project has its own readiness evaluator, on its own image and
-// revisions. Its base comes from the memo for a served repository and branch,
-// and from a direct fetch for one a settings edit has named since.
 func TestReadinessIsComposedPerServedProject(t *testing.T) {
 	t.Parallel()
 	cfg := twoServedProjects()
@@ -498,10 +468,6 @@ func TestReadinessIsComposedPerServedProject(t *testing.T) {
 	}
 }
 
-// A served repository with no trust profile is left to its readiness, so the
-// start needs a profile for one served repository. One recorded for a
-// served name under another repository ID is no match, and stops only its own
-// project.
 func TestStartNeedsATrustProfileForOneServedRepository(t *testing.T) {
 	t.Parallel()
 	cfg := twoServedProjects()
@@ -533,8 +499,6 @@ func TestStartNeedsATrustProfileForOneServedRepository(t *testing.T) {
 	}
 }
 
-// A served list names each project once, with an image, and one name and
-// branch per repository, and leads with the configuration's own project.
 func TestServedProjectsAreValidated(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -565,8 +529,6 @@ func TestServedProjectsAreValidated(t *testing.T) {
 	}
 }
 
-// Composing from the store reads each task's authority from its own
-// project's settings, whichever project the start pruned its list to.
 func TestAStoreCompositionServesNoFixedAuthority(t *testing.T) {
 	t.Parallel()
 	st := servedStore(t)
@@ -579,10 +541,6 @@ func TestAStoreCompositionServesNoFixedAuthority(t *testing.T) {
 	}
 }
 
-// TestAStoreCompositionServesANoImageProjectOnlyAlone: a composition grants
-// a no-image project's tasks its stored authority only when it serves that
-// project alone; one serving another project refuses them, and still grants
-// the projects that have an image.
 func TestAStoreCompositionServesANoImageProjectOnlyAlone(t *testing.T) {
 	t.Parallel()
 	const noImage, imaged = domain.ProjectID("project-gadgets"), domain.ProjectID("project-widgets")

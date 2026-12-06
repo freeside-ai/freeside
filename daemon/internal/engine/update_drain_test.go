@@ -21,8 +21,6 @@ const (
 
 var drainEpoch = time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 
-// drainLogRow is one row of the update drain log, read raw so a test can see
-// a lifted row's build, which no store read returns.
 type drainLogRow struct {
 	State  domain.UpdateDrainState
 	Build  domain.Digest
@@ -85,9 +83,6 @@ func newDrain(st *store.Store, build domain.Digest, now *time.Time) UpdateDrain 
 	return UpdateDrain{Store: st, Build: build, Now: func() time.Time { return *now }}
 }
 
-// TestUpdateDrainRequestKeepsTheDrainInForce: a request writes one draining
-// row and moves the revision; a second request writes nothing and returns
-// the first drain, so its start time stays.
 func TestUpdateDrainRequestKeepsTheDrainInForce(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -124,9 +119,6 @@ func TestUpdateDrainRequestKeepsTheDrainInForce(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainCancelLiftsOnlyADrainInForce: a cancel with no drain writes
-// nothing; with one in force it lifts it, moves the revision, and ends every
-// run's update_drain hold.
 func TestUpdateDrainCancelLiftsOnlyADrainInForce(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -175,15 +167,11 @@ func TestUpdateDrainCancelLiftsOnlyADrainInForce(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainLiftForBuild: the build that requested a drain leaves it in
-// force; another build lifts it with a lifted row naming that build.
 func TestUpdateDrainLiftForBuild(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	st := storetest.Open(t, dbPath, store.Options{})
 	now := drainEpoch
-	// Each recorded transition moves the sync revision, so a client's
-	// heartbeat re-bootstraps and sees the drain stop appear or go.
 	before := serverRevision(t, st)
 	if _, err := newDrain(st, drainOldBuild, &now).Request(t.Context()); err != nil {
 		t.Fatal(err)
@@ -219,20 +207,14 @@ func TestUpdateDrainLiftForBuild(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainTransitionsSurviveACrashOnEitherSide models process loss at
-// each drain transition's seams against a reopened store: before the write
-// nothing is recorded and a repeat records it; after the write the row is
-// there and a repeat records nothing more.
 func TestUpdateDrainTransitionsSurviveACrashOnEitherSide(t *testing.T) {
 	t.Parallel()
 	type step struct {
 		transition DurableTransition
-		// setup puts the log in the state the transition starts from.
-		setup func(UpdateDrain) error
-		run   func(UpdateDrain) error
-		// build is the build that runs the transition.
-		build domain.Digest
-		want  []drainLogRow
+		setup      func(UpdateDrain) error
+		run        func(UpdateDrain) error
+		build      domain.Digest
+		want       []drainLogRow
 	}
 	request := func(d UpdateDrain) error { _, err := d.Request(t.Context()); return err }
 	force := func(d UpdateDrain) error {
@@ -305,8 +287,6 @@ func TestUpdateDrainTransitionsSurviveACrashOnEitherSide(t *testing.T) {
 	}
 }
 
-// TestRunningWorkCountsUntilEnd: Begin counts a kind until its end, a second
-// end changes nothing, and a nil counter counts nothing.
 func TestRunningWorkCountsUntilEnd(t *testing.T) {
 	t.Parallel()
 	running := NewRunningWork()
@@ -331,8 +311,6 @@ func TestRunningWorkCountsUntilEnd(t *testing.T) {
 	}
 }
 
-// TestBeginUnlessDrainingEndsTheCountOnRefusal: while a drain is in force the
-// check refuses with the sentinel and leaves nothing counted.
 func TestBeginUnlessDrainingEndsTheCountOnRefusal(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -358,9 +336,6 @@ func TestBeginUnlessDrainingEndsTheCountOnRefusal(t *testing.T) {
 	}
 }
 
-// TestUpdateDrainForceWritesOneForcedRow: a force over a plain drain appends
-// one forced draining row and a repeat writes none, while its cancellation
-// runs every time. A plain request over a forced drain writes nothing.
 func TestUpdateDrainForceWritesOneForcedRow(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -397,10 +372,6 @@ func TestUpdateDrainForceWritesOneForcedRow(t *testing.T) {
 	}
 }
 
-// TestForcedDrainCancelsAndHoldsTheRerun: a forced drain cancels a running
-// root implementation invocation. Its next attempt carries the cancel
-// reason, holds under update_drain while the drain is in force, and starts
-// once it lifts; the chain's loss count stays zero.
 func TestForcedDrainCancelsAndHoldsTheRerun(t *testing.T) {
 	t.Parallel()
 	f := newRunningCampaignFixture(t)
@@ -429,12 +400,6 @@ func TestForcedDrainCancelsAndHoldsTheRerun(t *testing.T) {
 	}
 }
 
-// TestForcedDrainSurvivesACrashOnEitherSide models process loss at the
-// forced drain's cancellation seams. Before the cancellation the same-build
-// drain stays in force across the restart, and the restart itself loses the
-// writer, so its re-run counts as a loss. After it the writer is already
-// canceled, so its re-run does not count. Either way exactly one re-run is
-// allocated, and the drain holds it.
 func TestForcedDrainSurvivesACrashOnEitherSide(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

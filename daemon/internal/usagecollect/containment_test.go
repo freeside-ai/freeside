@@ -11,13 +11,6 @@ import (
 	"testing"
 )
 
-// permittedImports is the complete set this package's non-test files may
-// import. Collection redeems no reset credit, refreshes no token, and writes no
-// auth store (plan §10), so the auth-store adapters (internal/wardstore) and
-// the process runner (internal/exec) are absent, and of internal/ward only the
-// collector interface is used (permittedWardNames). internal/store is
-// present: the record lives there, and the generation check in
-// TestScheduledPassCollectsEveryPool covers what the import can't.
 var permittedImports = map[string]bool{
 	"cmp":      true,
 	"context":  true,
@@ -32,8 +25,6 @@ var permittedImports = map[string]bool{
 	"github.com/freeside-ai/freeside/daemon/internal/ward":   true,
 }
 
-// permittedWardNames is everything this package may name in internal/ward:
-// the collector interface and its types, none of which reaches a credential.
 var permittedWardNames = map[string]bool{
 	"UsageCollector":         true,
 	"UsageCollectionRequest": true,
@@ -41,9 +32,6 @@ var permittedWardNames = map[string]bool{
 	"UsageThrottleError":     true,
 }
 
-// TestCollectionReachesNoCredentialSurface pins the package's imports and its
-// use of ward. Widening either is a deliberate change to the allowlists
-// above, not a passing test.
 func TestCollectionReachesNoCredentialSurface(t *testing.T) {
 	t.Parallel()
 	entries, err := os.ReadDir(".")
@@ -82,7 +70,6 @@ func TestCollectionReachesNoCredentialSurface(t *testing.T) {
 			return true
 		})
 	}
-	// A rename or move must not turn the boundary off silently.
 	if files < 3 {
 		t.Fatalf("inspected %d non-test files", files)
 	}

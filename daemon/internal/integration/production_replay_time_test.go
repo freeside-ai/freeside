@@ -62,7 +62,6 @@ func TestProductionReplayChangedCommitTimeStillRefusesPublication(t *testing.T) 
 	record := p.startExecutionExport(t, p.replay.HeadSHA)
 	record.RecordedAt = record.RecordedAt.Add(2 * time.Minute)
 	p.now = record.RecordedAt.Add(time.Minute)
-	// This date precedes completion but cannot reconstruct the original head.
 	p.replay.ImportOptions.CommitDate = p.replay.ImportOptions.CommitDate.Add(time.Minute)
 	if err := engine.RecordProductionExecutionExport(p.ctx, p.store, record, p.replay); err != nil {
 		t.Fatal(err)

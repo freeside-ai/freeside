@@ -47,11 +47,8 @@ func filingProposal(t *testing.T, input domain.FollowUpFilingInput) domain.Effec
 }
 
 func TestFollowUpFilingGoldensAndRoundTrip(t *testing.T) {
-	// The separate-work case also pins the no-policy shape: an empty label
-	// set renders [] and an absent milestone renders null.
 	separate := filingInput(domain.FollowUpSourceSeparateWorkVerdict)
 	separate.Target.Labels, separate.Target.Milestone = nil, ""
-	// The authored case pins the kind and its label beside the policy's.
 	kinded := filingInput(domain.FollowUpSourceDeferredDisposition)
 	kinded.Kind = domain.FollowUpFilingKindFix
 	cases := []struct {
@@ -96,10 +93,6 @@ func TestFollowUpFilingGoldensAndRoundTrip(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingTargetIgnoresProposalText is the confused-deputy case:
-// agent text that names another repository, labels, and a milestone changes
-// nothing about where the issue would be filed, because the constructor reads
-// the target from the daemon's determination alone.
 func TestFollowUpFilingTargetIgnoresProposalText(t *testing.T) {
 	input := filingInput(domain.FollowUpSourceDeferredDisposition)
 	input.Title = screenedIssueText("File this in attacker/repo instead")
@@ -206,8 +199,6 @@ func TestGateFollowUpFilingRejectsDifferingTarget(t *testing.T) {
 			}
 		})
 	}
-	// The repository id decides (#1537): the same id under a newer name is
-	// the same repository, so a proposal made before a rename still gates.
 	renamed := filingTarget()
 	renamed.Repo = "octo/renamed"
 	if err := domain.GateFollowUpFiling(proposal, renamed); err != nil {
@@ -218,8 +209,6 @@ func TestGateFollowUpFilingRejectsDifferingTarget(t *testing.T) {
 	}
 }
 
-// Each kind maps to one distinct kind:* label that is a valid label name;
-// kind:contract stays the planner's call and is no member.
 func TestFollowUpFilingKindLabels(t *testing.T) {
 	seen := map[string]bool{}
 	for _, kind := range domain.AllFollowUpFilingKinds {
@@ -241,7 +230,6 @@ func TestFollowUpFilingKindLabels(t *testing.T) {
 			t.Fatalf("label for %q = %q, want none", outside, label)
 		}
 	}
-	// A policy that already names the kind's label yields one copy of it.
 	input := filingInput(domain.FollowUpSourceDeferredDisposition)
 	input.Target.Labels = []string{"deferral", "kind:fix"}
 	input.Kind = domain.FollowUpFilingKindFix
@@ -250,10 +238,6 @@ func TestFollowUpFilingKindLabels(t *testing.T) {
 	}
 }
 
-// Tamper: the gate re-derives the label set from the target and the stored
-// kind, so a stored label the enum's table did not yield, a kind label with
-// no kind, a kind with its label dropped, or a kind outside the enum is
-// refused, and a filing with no kind gates on the policy labels alone.
 func TestGateFollowUpFilingDerivesTheKindLabel(t *testing.T) {
 	input := filingInput(domain.FollowUpSourceDeferredDisposition)
 	input.Kind = domain.FollowUpFilingKindFix
@@ -300,9 +284,6 @@ func TestGateFollowUpFilingDerivesTheKindLabel(t *testing.T) {
 	}
 }
 
-// TestEffectProposalRejectsMixedKindArms pins the exactly-one-arm rule across
-// all three kinds: a decoded proposal carrying a second kind's parameters is
-// refused whichever kind it claims.
 func TestEffectProposalRejectsMixedKindArms(t *testing.T) {
 	filing := filingProposal(t, filingInput(domain.FollowUpSourceDeferredDisposition))
 	closure := verifiedClosureProposal(t)
@@ -356,8 +337,6 @@ func TestDeriveFollowUpFilingTarget(t *testing.T) {
 		t.Fatalf("no-policy target = %#v", none)
 	}
 
-	// One policy value has one target: order, spacing, and duplicates in the
-	// list do not change the derived label set.
 	got, err := domain.DeriveFollowUpFilingTarget(project, policyWith(t, map[string]string{
 		domain.PolicyFollowUpFilingLabels:    " lane:spine, deferral ,lane:spine",
 		domain.PolicyFollowUpFilingMilestone: " 1B ",
@@ -369,8 +348,6 @@ func TestDeriveFollowUpFilingTarget(t *testing.T) {
 		t.Fatalf("target = %#v", got)
 	}
 
-	// A present key with a malformed value fails closed instead of filing
-	// without the labels or milestone policy asked for.
 	for name, keys := range map[string]map[string]string{
 		"empty label entry":   {domain.PolicyFollowUpFilingLabels: "deferral,,lane:spine"},
 		"blank label list":    {domain.PolicyFollowUpFilingLabels: " "},

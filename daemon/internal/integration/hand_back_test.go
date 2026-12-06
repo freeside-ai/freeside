@@ -18,11 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// handBack does what the lander and the reconciler leave behind when the
-// lander hands a pull request back on head (issue #3160): the pull request
-// recorded open on that head, and reviewer's conversation comment on it. It
-// then runs the trigger as the reconciler does, with base as the merge base
-// the forge reports, and reports whether a cycle started.
 func (p *productionPublicationHarness) handBack(
 	t *testing.T, published domain.AttentionItem, comment int, reviewer domain.ExternalReviewer,
 	head, base, text string,
@@ -80,13 +75,6 @@ func (p *productionPublicationHarness) handBack(
 	return finding, true
 }
 
-// TestHandBackCycleHandsOffTheAdoptedHead drives issue #3160 end to end. The
-// lander pushes a head Freeside did not write and hands the pull request back
-// with a comment, and the target moves on. The cycle verifies and reviews that
-// head against its merge base, adjudication answers the comment, and before
-// the run is ready again the cycle hands the head off onto the moved tip: the
-// merge is verified under the cycle's own handoff key, the ready item names
-// it, and nothing is pushed.
 func TestHandBackCycleHandsOffTheAdoptedHead(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -155,12 +143,6 @@ func TestHandBackCycleHandsOffTheAdoptedHead(t *testing.T) {
 	}
 }
 
-// TestHandBackCycleContinuesARebaseThatEndedQuietly drives the common
-// hand-back (issue #3160): the lander's rebase ends the head_changed cycle it
-// causes quietly, with no ready item, then CI fails and the lander hands the
-// rebased head back. The hand-back's predecessor is that quiet cycle's item,
-// which was never written, so the cycle continues the pull request the last
-// published item bound, and re-earns readiness on the rebased head.
 func TestHandBackCycleContinuesARebaseThatEndedQuietly(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithBoundIssue(t, "", 443)
@@ -219,12 +201,6 @@ func TestHandBackCycleContinuesARebaseThatEndedQuietly(t *testing.T) {
 	}
 }
 
-// TestHandBackCycleRemediatesTheComment: the adjudicator judges the lander's
-// comment required, and the engine grants the comment `allowed` over the
-// run's declared paths though it names no location, so the cycle's first
-// round starts a remediation of the adopted head. The remediated head is
-// pushed over the lander's, the comment is recorded fixed, and the run is
-// ready again on the remediated head.
 func TestHandBackCycleRemediatesTheComment(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -248,9 +224,6 @@ func TestHandBackCycleRemediatesTheComment(t *testing.T) {
 	p.assertHandBackRemediated(t, comment, remediated.HeadSHA)
 }
 
-// TestHandBackCommentOffersAPersonAFix: when the adjudicator disputes the
-// lander's comment, the card offers a fix for it though it names no
-// location, and a person's fix route remediates the adopted head.
 func TestHandBackCommentOffersAPersonAFix(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -290,9 +263,6 @@ func TestHandBackCommentOffersAPersonAFix(t *testing.T) {
 	p.assertHandBackRemediated(t, comment, remediated.HeadSHA)
 }
 
-// assertHandBackRemediated checks a hand-back cycle that fixed its comment:
-// the remediated head is on the pull request and ready, and the comment is
-// recorded fixed in the cycle's first round.
 func (p *productionPublicationHarness) assertHandBackRemediated(t *testing.T, comment domain.Finding, remediated string) {
 	t.Helper()
 	pr := p.forge.PullRequests()[0]
@@ -316,7 +286,6 @@ func (p *productionPublicationHarness) assertHandBackRemediated(t *testing.T, co
 	}
 }
 
-// commentGap runs the hand-back notice's classifier for the run on head.
 func (p *productionPublicationHarness) commentGap(t *testing.T, head string) *engine.HandBackWait {
 	t.Helper()
 	var gap *engine.HandBackWait
@@ -330,9 +299,6 @@ func (p *productionPublicationHarness) commentGap(t *testing.T, head string) *en
 	return gap
 }
 
-// TestHandBackCommentGapWhileACycleOwnsTheHead: once a hand-back cycle
-// starts on a head, that head waits on no comment, even after the owner
-// takes the commenter off the allowlist (issue #3192).
 func TestHandBackCommentGapWhileACycleOwnsTheHead(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -351,8 +317,6 @@ func TestHandBackCommentGapWhileACycleOwnsTheHead(t *testing.T) {
 	}
 }
 
-// removalTransport stands in for GitHub's label endpoint and the token
-// source the remover uses.
 type removalTransport struct{ requests []string }
 
 func (*removalTransport) Token(context.Context, string) (publish.InstallationToken, error) {
@@ -366,11 +330,6 @@ func (r *removalTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return w.Result(), nil
 }
 
-// TestHandBackCommentGapWaitsOutFreesidesOwnLabel: a hand-back cycle that
-// made the run ready again on the head it pushed leaves the label for the
-// remover, and that label raises no notice. Once the remover records taking
-// it off, the label on the same head with no comment is a new hand-back
-// that waits for one (issue #3192).
 func TestHandBackCommentGapWaitsOutFreesidesOwnLabel(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -411,9 +370,6 @@ func TestHandBackCommentGapWaitsOutFreesidesOwnLabel(t *testing.T) {
 		t.Fatalf("gap = %#v, want none while the label is Freeside's to remove", gap)
 	}
 
-	// The label is the one the run's project names at the pass (#3209):
-	// while it names none, another project's label never reaches this pull
-	// request.
 	var project domain.ProjectID
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
 		run, err := tx.GetRun(p.ctx, p.runID)
@@ -446,8 +402,6 @@ func TestHandBackCommentGapWaitsOutFreesidesOwnLabel(t *testing.T) {
 	}
 }
 
-// leaveHandBackComment stores one conversation-thread comment by reviewer on
-// head as handBack builds it, without updating pull facts or running a trigger.
 func (p *productionPublicationHarness) leaveHandBackComment(
 	t *testing.T, comment int, reviewer domain.ExternalReviewer, head, text string,
 ) domain.Finding {
@@ -470,11 +424,6 @@ func (p *productionPublicationHarness) leaveHandBackComment(
 	return finding
 }
 
-// noPushHandBackToReady drives a no-push hand-back cycle on an adopted head
-// to an open ready item and returns that item and the adopted head. Any
-// extraComments stand on the head before the hand-back starts and are
-// declined alongside the triggering comment, so only their dispositions
-// answer them.
 func (p *productionPublicationHarness) noPushHandBackToReady(
 	t *testing.T, extraComments ...string,
 ) (domain.AttentionItem, string) {
@@ -528,8 +477,6 @@ func (p *productionPublicationHarness) noPushHandBackToReady(
 	return ready, head
 }
 
-// removeHandBackLabel runs one remover pass and requires it to record taking
-// off the project's hand-back label.
 func (p *productionPublicationHarness) removeHandBackLabel(t *testing.T) {
 	t.Helper()
 	transport := &removalTransport{}
@@ -545,13 +492,6 @@ func (p *productionPublicationHarness) removeHandBackLabel(t *testing.T) {
 	}
 }
 
-// TestHandBackCommentGapOnRelabeledAdoptedHead: a hand-back cycle that makes
-// the run ready again on the head it adopted without pushing keeps the
-// classifier quiet while its own label awaits removal, then reports a wait
-// with Answered set once the remover records taking that label off and every
-// admitted comment on the head is answered, including a second comment
-// answered only by its disposition, even after the ready card is dismissed
-// (issue #3387).
 func TestHandBackCommentGapOnRelabeledAdoptedHead(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -596,14 +536,6 @@ func TestHandBackCommentGapOnRelabeledAdoptedHead(t *testing.T) {
 	}
 }
 
-// TestHandBackCommentGapAfterLaterCycleEndsOnPerson: once a no-push
-// hand-back cycle makes the run ready again on the head it adopted and
-// removes its label, a later external-review cycle on that head triggered by
-// a conversation comment that supersedes the ready card and ends on a
-// person's item with its task finished does not undo the earlier readiness
-// and answers that comment through its authority alone without recording a
-// disposition, so relabeling the head still reports a wait with Answered set
-// (issue #3387).
 func TestHandBackCommentGapAfterLaterCycleEndsOnPerson(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
@@ -642,9 +574,6 @@ func TestHandBackCommentGapAfterLaterCycleEndsOnPerson(t *testing.T) {
 	}
 }
 
-// TestHandBackCommentGapQuietAfterCycleEndsOnPerson: a hand-back cycle that
-// adopted a head and ended on a person's item without making the run ready
-// again reports no comment wait even after its task finishes (issue #3387).
 func TestHandBackCommentGapQuietAfterCycleEndsOnPerson(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

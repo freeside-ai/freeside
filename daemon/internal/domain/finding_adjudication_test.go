@@ -61,8 +61,6 @@ func TestAcceptFindingAdjudication(t *testing.T) {
 	}
 }
 
-// TestAdjudicationEnumRegistrationReferences pins every new vocabulary's
-// registration slice so the enum-registration ratchet sees a test reference.
 func TestAdjudicationEnumRegistrationReferences(t *testing.T) {
 	t.Parallel()
 	if len(domain.AllGoalRelationships) != 4 ||
@@ -79,9 +77,6 @@ func TestAdjudicationEnumRegistrationReferences(t *testing.T) {
 	}
 }
 
-// validAdjudicationRows is the §7 validity table: the complete set of valid
-// (goal, compatibility, route) rows. Compatibility is the empty string where it
-// is absent (present exactly under `required`).
 var validAdjudicationRows = map[[3]string]struct{}{
 	{"required", "allowed", "remediate"}:                                {},
 	{"required", "work_unit_revision_required", "park_revision"}:        {},
@@ -94,23 +89,10 @@ var validAdjudicationRows = map[[3]string]struct{}{
 	{"unclear", "", "attention_unclear"}:                                {},
 }
 
-// engineFastPathRows is the single §7 row an engine fast-path fact may carry:
-// the presumptive-`allowed` remediation row. The no-model fast path is
-// one-directional toward remediation; every other valid row (including the
-// `unknown` park, which is a model not-accepted representation) is model
-// residue.
 var engineFastPathRows = map[[3]string]struct{}{
 	{"required", "allowed", "remediate"}: {},
 }
 
-// TestAdjudicationRowCrossProduct enumerates every (producer × goal ×
-// compatibility-option × route) cell and asserts exactly the valid combinations
-// pass. A cell is valid when it is one of the eight §7 axis/route rows AND its
-// producer may carry that row: an engine entry and an engine-model composition
-// only the deterministic allowed-remediation row, and a model entry every row
-// but that engine-authorized row. The rest of the cross product is rejected —
-// compatibility present exactly under `required`, the route a function of the
-// axes, and the producer/row trust boundary enforced.
 func TestAdjudicationRowCrossProduct(t *testing.T) {
 	t.Parallel()
 	compatOptions := []*domain.WorkUnitCompatibility{nil}
@@ -147,8 +129,6 @@ func TestAdjudicationRowCrossProduct(t *testing.T) {
 						GoalRelationship: goal, Compatibility: compat, Route: route,
 						Rationale: "because",
 					}
-					// A model-backed entry additionally requires proposal confidence;
-					// supply it so the row is judged on the axis/producer rules.
 					if producer == domain.AdjudicationProducerModel ||
 						producer == domain.AdjudicationProducerEngineModel {
 						entry.Confidence = ptr(domain.ConfidenceHigh)
@@ -167,7 +147,7 @@ func TestAdjudicationRowCrossProduct(t *testing.T) {
 		}
 		want := len(engineFastPathRows)
 		if producer == domain.AdjudicationProducerModel {
-			want = len(validAdjudicationRows) - 1 // every row but the engine-only allowed row
+			want = len(validAdjudicationRows) - 1
 		}
 		if producer == domain.AdjudicationProducerHuman {
 			want = 3
@@ -178,11 +158,6 @@ func TestAdjudicationRowCrossProduct(t *testing.T) {
 	}
 }
 
-// TestEngineEntryRestrictedToFastPath pins the engine trust boundary: an engine
-// label on any row but `required`/`allowed`/`remediate` is rejected, even a
-// valid §7 axis/route combination. The `unknown` park is included because it is
-// a model not-accepted representation, not an engine fast-path fact — the
-// no-model fast path is one-directional toward remediation (plan §7).
 func TestEngineEntryRestrictedToFastPath(t *testing.T) {
 	t.Parallel()
 	rejected := []struct {
@@ -211,7 +186,6 @@ func TestEngineEntryRestrictedToFastPath(t *testing.T) {
 			}
 		})
 	}
-	// The sole engine fast-path row remains valid.
 	remediate := domain.FindingAdjudicationEntry{
 		FindingID: "f", Producer: domain.AdjudicationProducerEngine,
 		GoalRelationship: domain.GoalRequired, Compatibility: ptr(domain.CompatibilityAllowed),
@@ -226,7 +200,6 @@ func TestAdjudicationProducerAndConfidenceRules(t *testing.T) {
 	t.Parallel()
 	required := ptr(domain.CompatibilityUnknown)
 
-	// A model entry carrying `allowed` is rejected at validation.
 	modelAllowed := domain.FindingAdjudicationEntry{
 		FindingID: "f", Producer: domain.AdjudicationProducerModel,
 		GoalRelationship: domain.GoalRequired, Compatibility: ptr(domain.CompatibilityAllowed),
@@ -236,8 +209,6 @@ func TestAdjudicationProducerAndConfidenceRules(t *testing.T) {
 		t.Errorf("model+allowed: got %v, want ErrModelEntryMintsAllowed", err)
 	}
 
-	// Confidence is present exactly on model-backed entries. Use the engine
-	// fast-path row so the confidence rule, not the engine-row rule, rejects it.
 	engineWithConfidence := domain.FindingAdjudicationEntry{
 		FindingID: "f", Producer: domain.AdjudicationProducerEngine,
 		GoalRelationship: domain.GoalRequired, Compatibility: ptr(domain.CompatibilityAllowed),
@@ -255,8 +226,6 @@ func TestAdjudicationProducerAndConfidenceRules(t *testing.T) {
 		t.Errorf("model-no-confidence: got %v, want ErrAdjudicationConfidenceMisplaced", err)
 	}
 
-	// The model constructor cannot mint `allowed`: ProposedCompatibility has no
-	// `allowed` member, and its widening yields the twin non-`allowed` value.
 	entry, err := domain.NewModelAdjudicationEntry(
 		"f", domain.GoalRequired, ptr(domain.ProposedWorkUnitRevision),
 		domain.RouteParkRevision, domain.ConfidenceHigh, "x", nil, nil, nil, nil, nil)
@@ -267,8 +236,6 @@ func TestAdjudicationProducerAndConfidenceRules(t *testing.T) {
 		t.Errorf("widened compatibility = %v, want work_unit_revision_required", entry.Compatibility)
 	}
 
-	// The mixed constructor fixes the engine half to allowed/remediate while
-	// retaining the model-produced goal and confidence.
 	mixed, err := domain.NewEngineModelAdjudicationEntry(
 		"f", domain.GoalRequired, domain.ConfidenceHigh, "x", nil, nil, nil, nil, nil)
 	if err != nil {
@@ -293,8 +260,6 @@ func TestAdjudicationProducerAndConfidenceRules(t *testing.T) {
 
 func TestAdjudicationEntryRejectsInvalidUTF8FreeText(t *testing.T) {
 	t.Parallel()
-	// json.Marshal would silently rewrite invalid UTF-8 to U+FFFD, so every
-	// free-text field must be rejected before it can be hashed or persisted.
 	base := domain.FindingAdjudicationEntry{
 		FindingID: "f", Producer: domain.AdjudicationProducerEngine,
 		GoalRelationship: domain.GoalRequired, Compatibility: ptr(domain.CompatibilityAllowed),
@@ -314,7 +279,6 @@ func TestAdjudicationEntryRejectsInvalidUTF8FreeText(t *testing.T) {
 
 func TestAdjudicationAcceptedAndNotAcceptedRepresentation(t *testing.T) {
 	t.Parallel()
-	// Engine entries are always accepted.
 	engine := domain.FindingAdjudicationEntry{
 		FindingID: "f", Producer: domain.AdjudicationProducerEngine,
 		GoalRelationship: domain.GoalRequired, Compatibility: ptr(domain.CompatibilityAllowed),
@@ -342,8 +306,6 @@ func TestAdjudicationAcceptedAndNotAcceptedRepresentation(t *testing.T) {
 		wantOK     bool
 		wantErr    error
 	}{
-		// Accepted validates first, so a model entry with absent or out-of-scale
-		// confidence fails closed with an error rather than a silent not-accepted.
 		{"absent under high", nil, domain.DispatchThresholdHigh, false, domain.ErrAdjudicationConfidenceMisplaced},
 		{"out of scale", ptr(domain.AdjudicationConfidence("elevated")), domain.DispatchThresholdMedium, false, domain.ErrInvalidAdjudicationConfidence},
 		{"below threshold", ptr(domain.ConfidenceLow), domain.DispatchThresholdMedium, false, nil},
@@ -373,10 +335,6 @@ func TestAdjudicationAcceptedAndNotAcceptedRepresentation(t *testing.T) {
 		})
 	}
 
-	// Accepted fails closed on a structurally invalid entry that bypassed a
-	// constructor, rather than routing it to dispatch. A model-minted `allowed`
-	// with meeting confidence is not accepted, and a forged engine row is not
-	// accepted, even though the naive producer switch would have returned true.
 	modelAllowed := domain.FindingAdjudicationEntry{
 		FindingID: "f", Producer: domain.AdjudicationProducerModel,
 		GoalRelationship: domain.GoalRequired, Compatibility: ptr(domain.CompatibilityAllowed),
@@ -393,7 +351,6 @@ func TestAdjudicationAcceptedAndNotAcceptedRepresentation(t *testing.T) {
 		t.Errorf("forged engine accepted = (%v, %v), want (false, ErrEngineEntryNonDeterministicRow)", ok, err)
 	}
 
-	// unknown is the not-accepted representation only where compatibility exists.
 	required := domain.FindingAdjudicationEntry{GoalRelationship: domain.GoalRequired}
 	if rep := required.NotAcceptedRepresentation(); rep == nil || *rep != domain.CompatibilityUnknown {
 		t.Errorf("required not-accepted representation = %v, want unknown", rep)
@@ -454,7 +411,6 @@ func TestDeriveRemediationSurfaceFailsClosed(t *testing.T) {
 		})
 	}
 
-	// A resolve error propagates.
 	boom := errors.New("resolve failed")
 	if _, err := domain.DeriveRemediationSurface(&domain.FindingLocation{Path: "daemon/x.go"},
 		func(string) (bool, bool, error) { return false, false, boom }); !errors.Is(err, boom) {
@@ -476,8 +432,6 @@ func TestEngineCompatibilityIsSoleAllowedProducer(t *testing.T) {
 		}
 		return surface
 	}
-	// A test-local prefix matcher stands in for the injected importer allowlist
-	// matcher; the glob semantics are pathfold's own tested concern.
 	match := func(prefixes []string, p string) bool {
 		for _, prefix := range prefixes {
 			if strings.HasPrefix(p, prefix) {
@@ -487,20 +441,15 @@ func TestEngineCompatibilityIsSoleAllowedProducer(t *testing.T) {
 		return false
 	}
 
-	// A nil surface never yields allowed, even with a matcher that would match.
 	if got := domain.EngineCompatibility(nil, declared, func([]string, string) bool { return true }); got != domain.CompatibilityUnknown {
 		t.Errorf("nil surface = %q, want unknown", got)
 	}
-	// The externally constructible zero value is not a derived capability and
-	// never yields allowed, even with a matcher that would match.
 	if got := domain.EngineCompatibility(&domain.RemediationSurface{}, declared, func([]string, string) bool { return true }); got != domain.CompatibilityUnknown {
 		t.Errorf("zero surface = %q, want unknown", got)
 	}
-	// A contained surface is allowed.
 	if got := domain.EngineCompatibility(derive("daemon/internal/domain/x.go"), declared, match); got != domain.CompatibilityAllowed {
 		t.Errorf("contained surface = %q, want allowed", got)
 	}
-	// A surface that exits the declared paths fails closed to unknown.
 	if got := domain.EngineCompatibility(derive("app/x.swift"), declared, match); got != domain.CompatibilityUnknown {
 		t.Errorf("out-of-scope surface = %q, want unknown", got)
 	}
@@ -532,7 +481,7 @@ func adjudicationFixture(
 	artifact, err := domain.NewFindingAdjudication(
 		"run-abc", 2,
 		adjDigest("approved-spec"), adjDigest("instruction-snapshot"), adjDigest("resolved-policy"),
-		[]domain.FindingAdjudicationEntry{model, engine}, // deliberately unsorted
+		[]domain.FindingAdjudicationEntry{model, engine},
 		decisionSurfaceDigest,
 		time.Date(2026, 8, 21, 15, 0, 0, 0, time.UTC),
 	)
@@ -631,7 +580,6 @@ func TestFindingAdjudicationRoundTripAndDigestStability(t *testing.T) {
 	t.Parallel()
 	artifact := validAdjudicationFixture(t)
 
-	// Constructor sorts entries by finding id.
 	if artifact.Entries[0].FindingID != "finding-0001" || artifact.Entries[1].FindingID != "finding-0002" {
 		t.Fatalf("entries not sorted: %v", artifact.Entries)
 	}
@@ -824,10 +772,6 @@ func TestFindingAdjudicationAuthorizesFinalDisposition(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationGolden pins the canonical encoding. The full-artifact
-// golden shows an engine entry with an explicit null confidence beside a model
-// entry with confidence present; entry goldens pin the model-only and composed
-// engine-model shapes.
 func TestFindingAdjudicationGolden(t *testing.T) {
 	t.Parallel()
 	fixture := validAdjudicationFixture(t)
@@ -884,7 +828,6 @@ func TestFindingAdjudicationDecodeRejects(t *testing.T) {
 		t.Fatalf("encode: %v", err)
 	}
 
-	// A tampered digest is rejected by revalidation on decode.
 	tampered := artifact
 	tampered.Digest = adjDigest("not-the-real-digest")
 	tamperedBody, err := json.Marshal(tampered)
@@ -895,8 +838,6 @@ func TestFindingAdjudicationDecodeRejects(t *testing.T) {
 		t.Fatalf("tampered digest decode = %v, want ErrFindingAdjudicationDigestMismatch", err)
 	}
 
-	// Re-sign forged producer tuples so digest validation cannot mask the
-	// returned-object trust-boundary checks.
 	for _, tc := range []struct {
 		name    string
 		mutate  func(*domain.FindingAdjudicationEntry)
@@ -939,14 +880,10 @@ func TestFindingAdjudicationDecodeRejects(t *testing.T) {
 		})
 	}
 
-	// Trailing data is rejected.
 	if _, err := domain.DecodeFindingAdjudication(append(body, '!')); err == nil {
 		t.Fatalf("trailing data: want error, got nil")
 	}
 
-	// The compatibility decoder uses raw messages to distinguish absent
-	// revision fields from explicit nulls. Nested feedback remains strict: an
-	// unknown member must not disappear before digest recomputation.
 	successorBody, err := successorAdjudicationFixture(t).Encode()
 	if err != nil {
 		t.Fatalf("encode successor: %v", err)
@@ -973,9 +910,6 @@ func TestFindingAdjudicationDecodeRejects(t *testing.T) {
 	}
 }
 
-// TestFindingAdjudicationEncodeEnforcesPersistedBound pins that Encode and
-// DecodeFindingAdjudication accept the same bodies at the persisted bound, and
-// that the provider-output bound sits below it (#961).
 func TestFindingAdjudicationEncodeEnforcesPersistedBound(t *testing.T) {
 	t.Parallel()
 	if domain.MaxFindingAdjudicationProposalBytes >= domain.MaxFindingAdjudicationBytes {
@@ -1008,10 +942,6 @@ func TestFindingAdjudicationEncodeEnforcesPersistedBound(t *testing.T) {
 	}
 }
 
-// adjudicationOfBodySize builds a one-entry artifact whose canonical body is
-// exactly size bytes by padding the entry's ASCII rationale, and returns it
-// with that body. The body comes from json.Marshal, not Encode, so a size above
-// the persisted bound is still observable.
 func adjudicationOfBodySize(t *testing.T, size int) (domain.FindingAdjudication, []byte) {
 	t.Helper()
 	build := func(rationale string) domain.FindingAdjudication {
@@ -1047,10 +977,6 @@ func adjudicationOfBodySize(t *testing.T, size int) (domain.FindingAdjudication,
 	return artifact, body
 }
 
-// TestFindingAdjudicationEntryOffersAlternatives locks the digest-bound offered
-// set as the authoritative representation (#893): the constructors derive it
-// from the (goal, route) row so it can be projected and re-gated, and a
-// reconstructed entry carrying a forged offered set fails Validate.
 func TestFindingAdjudicationEntryOffersAlternatives(t *testing.T) {
 	decline, err := domain.NewModelAdjudicationEntry(
 		"finding-a", domain.GoalContradictory, nil, domain.RouteDecline,
@@ -1082,7 +1008,6 @@ func TestFindingAdjudicationEntryOffersAlternatives(t *testing.T) {
 		t.Fatalf("dispute offered = %+v, want %+v", dispute.OfferedAlternatives, wantDispute)
 	}
 
-	// Every single-route row offers nothing.
 	adjacent, err := domain.NewModelAdjudicationEntry(
 		"finding-a", domain.GoalAdjacent, nil, domain.RouteDefer,
 		domain.ConfidenceHigh, "adjacent to the approved work unit",
@@ -1105,8 +1030,6 @@ func TestFindingAdjudicationEntryOffersAlternatives(t *testing.T) {
 		t.Fatalf("engine-model offered = %+v, want nil", engineModel.OfferedAlternatives)
 	}
 
-	// A reconstructed entry whose offered route repeats the recommendation is
-	// rejected by the entry's own validation, not only the binding's.
 	forged := decline
 	forged.OfferedAlternatives = []domain.OfferedAlternative{{
 		Route: domain.RouteDecline, Consequence: "repeats the recommendation",
@@ -1116,9 +1039,6 @@ func TestFindingAdjudicationEntryOffersAlternatives(t *testing.T) {
 	}
 }
 
-// TestAdjudicationRouteLabelsNameOutcomes holds the label rule the app mirrors
-// (#1551): every route has a label, and exactly the routes that park the run
-// start with "Park".
 func TestAdjudicationRouteLabelsNameOutcomes(t *testing.T) {
 	for _, route := range domain.AllAdjudicationRoutes {
 		label := domain.AdjudicationRouteLabel(route)
@@ -1146,9 +1066,6 @@ func demotedRemediationFixture(t *testing.T) domain.FindingAdjudicationEntry {
 	return demoted
 }
 
-// TestDemotedModelAdjudicationEntryKeepsLean pins the #2059 demotion: the
-// entry parks as `unknown` with the model's reasoning intact and records the
-// route the answer implied, unless the answer was itself `unknown`.
 func TestDemotedModelAdjudicationEntryKeepsLean(t *testing.T) {
 	t.Parallel()
 	demoted := demotedRemediationFixture(t)
@@ -1246,10 +1163,6 @@ func TestAdjudicationEntryRejectsMisplacedProposedRoute(t *testing.T) {
 	}
 }
 
-// TestDemotedEntryGoldenAndRoundTrip pins the demoted entry's encoding and
-// proves proposed_route is part of the artifact's content digest. The
-// pre-existing artifact goldens stay byte-identical because the field is
-// omitted when nil.
 func TestDemotedEntryGoldenAndRoundTrip(t *testing.T) {
 	t.Parallel()
 	demoted := demotedRemediationFixture(t)

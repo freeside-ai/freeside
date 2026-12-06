@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// twoDecisionQuestionItem is an open specification-stage agent_question with
-// two decisions, so a test can answer one and leave the other.
 func twoDecisionQuestionItem(t *testing.T) domain.AttentionItem {
 	t.Helper()
 	runID := domain.RunID("run-1")
@@ -52,11 +50,6 @@ func optionAnswer(index int, label string) domain.QuestionAnswer {
 	return domain.QuestionAnswer{DecisionIndex: index, OptionLabel: &label}
 }
 
-// TestSubmitQuestionAnswersPolicy: question_answers are accepted only on an
-// answer to an agent_question, only as a complete and exact set of that
-// question's options, and a decision answered in the note needs a note. An
-// accepted answer records the typed answers and renders them into the
-// message, and a retry under the same command id replays the stored record.
 func TestSubmitQuestionAnswersPolicy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -136,7 +129,6 @@ func TestSubmitQuestionAnswersPolicy(t *testing.T) {
 		})
 	}
 
-	// Listed out of decision order: the record keeps them in decision order.
 	answers := []domain.QuestionAnswer{{DecisionIndex: 1}, optionAnswer(0, "Current only")}
 	const note = "Use Redis; the cache is shared across hosts."
 	result, err := submit("cmd-answers", question, domain.ActionAnswerAndRetry, answers, note)
@@ -150,8 +142,6 @@ func TestSubmitQuestionAnswersPolicy(t *testing.T) {
 			result.Record.Message, result.Record.QuestionAnswers, wantMessage, wantAnswers)
 	}
 
-	// The answer superseded the item, so the replay must come from the
-	// stored record rather than a fresh acceptance.
 	command := f.command("cmd-answers", domain.ActionAnswerAndRetry)
 	command.Payload.ItemID = question.ID
 	command.Payload.PRHeadSHA = result.Record.PRHeadSHA

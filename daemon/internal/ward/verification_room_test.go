@@ -231,8 +231,6 @@ func TestProjectImageRoomRecipeCancellationStillReapsOwnedContainer(t *testing.T
 	}
 }
 
-// A verification command's output keeps its end, where a failing command
-// prints its diagnosis, and the truncation is reported.
 func TestVerificationOutputKeepsItsTail(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "runtime")
@@ -243,8 +241,6 @@ func TestVerificationOutputKeepsItsTail(t *testing.T) {
 	}
 }
 
-// Recipe extraction still fails closed on output past its cap, whichever
-// end the bound keeps.
 func TestRecipeReadCommandFailsClosedOnTruncation(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "runtime")
@@ -351,7 +347,6 @@ func TestProjectImageRoomRefusesForeignRuntimeIdentity(t *testing.T) {
 	}
 }
 
-// cidfileArg returns the --cidfile path a room passed to the runtime CLI.
 func cidfileArg(args []string) string {
 	for index := 0; index+1 < len(args); index++ {
 		if args[index] == "--cidfile" {
@@ -361,9 +356,6 @@ func cidfileArg(args []string) string {
 	return ""
 }
 
-// An unbound room's cidfile sits in a fresh private directory, not loose in
-// the shared temporary directory, where another local user could plant a
-// symlink at the name before the CLI writes it.
 func TestProjectImageRoomKeepsTheCIDFileInPrivateScratch(t *testing.T) {
 	shared := t.TempDir()
 	if err := os.Chmod(shared, 0o755); err != nil { //nolint:gosec // models a world-readable shared temp directory
@@ -416,8 +408,6 @@ func TestProjectImageRoomKeepsTheCIDFileInPrivateScratch(t *testing.T) {
 	}
 }
 
-// A cidfile swapped for a symlink is not read through: the call fails as an
-// identity error and the link's target keeps its bytes.
 func TestProjectImageRoomRefusesASubstitutedCIDFile(t *testing.T) {
 	t.Parallel()
 	outside := filepath.Join(t.TempDir(), "target")
@@ -448,10 +438,6 @@ func TestProjectImageRoomRefusesASubstitutedCIDFile(t *testing.T) {
 	}
 }
 
-// A project image rebuilt at a candidate's head (plan §5.7, the policy-gated
-// rebuild) is an image record like any other, and the room it verifies in
-// holds no route out: the rebuild fetched what the candidate declares, and
-// verification still fetches nothing.
 func TestProjectImageRoomIsNetworklessForARebuiltImage(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[["verify"]],"capture":"none"}`)
@@ -501,10 +487,6 @@ func TestProjectImageRoomIsNetworklessForARebuiltImage(t *testing.T) {
 	}
 }
 
-// TestProjectImageRoomPassesExtraEnvToTheRecipeCommandOnly pins RunEnv:
-// each extra entry reaches the recipe command's container as its own
-// --env pair after the room's HOME and LC_ALL, and the preparation
-// command gets none.
 func TestProjectImageRoomPassesExtraEnvToTheRecipeCommandOnly(t *testing.T) {
 	t.Parallel()
 	runtime := newFakeRuntime(t)
@@ -541,9 +523,6 @@ func TestProjectImageRoomPassesExtraEnvToTheRecipeCommandOnly(t *testing.T) {
 	}
 }
 
-// TestProjectImageRoomRefusesUnsafeExtraEnv pins that an entry the room
-// can't pass safely, or one that would replace the room's own HOME or
-// LC_ALL, refuses the command before any container starts.
 func TestProjectImageRoomRefusesUnsafeExtraEnv(t *testing.T) {
 	t.Parallel()
 	for _, entry := range []string{
@@ -590,10 +569,6 @@ func TestProjectImageRoomRefusesUnsafeExtraEnv(t *testing.T) {
 	})
 }
 
-// TestProjectImageRoomMountsABuildCacheForTheRecipeCommandOnly pins what a
-// seeded command gets on top of a cold one: the cache mount and the two
-// variables that name it. The preparation command and every other argument
-// are a cold run's.
 func TestProjectImageRoomMountsABuildCacheForTheRecipeCommandOnly(t *testing.T) {
 	t.Parallel()
 	runtime := newFakeRuntime(t)
@@ -616,7 +591,6 @@ func TestProjectImageRoomMountsABuildCacheForTheRecipeCommandOnly(t *testing.T) 
 	if len(calls) != 4 {
 		t.Fatalf("run calls = %d, want 4", len(calls))
 	}
-	// The container identity file and the ownership label differ per call.
 	fixed := func(call []string) []string {
 		call = slices.Clone(call)
 		for i := range call {
@@ -646,9 +620,6 @@ func TestProjectImageRoomMountsABuildCacheForTheRecipeCommandOnly(t *testing.T) 
 	}
 }
 
-// TestProjectImageRoomRefusesAnUnsafeBuildCache pins that a cache directory
-// the room can't mount safely, or an entry that would point the toolchain
-// elsewhere, refuses the command before any container starts.
 func TestProjectImageRoomRefusesAnUnsafeBuildCache(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

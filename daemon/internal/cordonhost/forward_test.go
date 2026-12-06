@@ -20,10 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// testForwardConfig is a forward to mini.lan:2222 whose files are under
-// dir and whose local socket is in a directory short enough for one. Its
-// paths hold a space, as an installed daemon's state directory under
-// "Application Support" does.
 func testForwardConfig(t *testing.T, dir, ssh string) ForwardConfig {
 	state := filepath.Join(dir, "App Support")
 	return ForwardConfig{
@@ -36,10 +32,6 @@ func testForwardConfig(t *testing.T, dir, ssh string) ForwardConfig {
 	}
 }
 
-// TestForwardArgvIsTheFixedSet runs the forward on a fake ssh that
-// records its argv and environment, and compares both with the whole
-// expected set: no configuration file, no agent, no remote command, and
-// strict checking against the pinned key alone.
 func TestForwardArgvIsTheFixedSet(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -57,7 +49,6 @@ func TestForwardArgvIsTheFixedSet(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		// One run is enough; the restart loop is TestForwardBackoff's.
 		return func() error { err := wait(); cancel(); return err }, nil
 	}
 	f.Run(ctx)
@@ -113,7 +104,6 @@ func TestForwardArgvIsTheFixedSet(t *testing.T) {
 	if !slices.Equal(argv, want) {
 		t.Fatalf("ssh argv =\n%q\nwant\n%q", argv, want)
 	}
-	// Nothing follows the host: no remote command.
 	if i := slices.Index(argv, "--"); i != len(argv)-2 {
 		t.Fatalf("ssh argv has %q after --, want the host alone", argv[i+1:])
 	}
@@ -154,10 +144,6 @@ func TestForwardConfigRefusals(t *testing.T) {
 	}
 }
 
-// TestForwardBackoff runs the restart loop on a fake ssh in a synctest
-// bubble: each exit restarts it after a backoff that starts at a second
-// and doubles to a minute, and a forward that stayed up a minute restarts
-// after a second again.
 func TestForwardBackoff(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -169,8 +155,6 @@ func TestForwardBackoff(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		begin := time.Now()
 		var starts []time.Duration
-		// Runs 1-8 exit at once; run 9 stays up 61 seconds; run 10 exits
-		// at once.
 		f.start = func(context.Context, string, []string, []string, io.Writer) (func() error, error) {
 			starts = append(starts, time.Since(begin))
 			n := len(starts)
@@ -200,13 +184,10 @@ func TestForwardBackoff(t *testing.T) {
 	})
 }
 
-// TestForwardReportsUpOnceItsSocketIsBound shows the forward is up only
-// once ssh has bound the local socket, and down again once ssh exits.
 func TestForwardReportsUpOnceItsSocketIsBound(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	cfg := testForwardConfig(t, dir, "/usr/bin/ssh")
-	// A socket an earlier forward left must not read as this one's.
 	stale, err := net.Listen("unix", cfg.LocalSocket)
 	if err != nil {
 		t.Fatal(err)
@@ -255,9 +236,6 @@ func TestForwardReportsUpOnceItsSocketIsBound(t *testing.T) {
 	}
 }
 
-// relay stands in for a forward: it carries each connection on its own
-// socket to target until drop, which closes every carried connection as
-// an ssh forward that exits does.
 type relay struct {
 	ln    net.Listener
 	mu    sync.Mutex
@@ -303,11 +281,6 @@ func (r *relay) drop() {
 	}
 }
 
-// TestADroppedForwardLeavesTheLaunchRunning runs a launch through a
-// stand-in forward and drops the forward mid-launch: the client's Launch
-// returns ErrDetached, so the daemon records no outcome, and the
-// launcher's run is not canceled. Once a forward is back, the client asks
-// the launcher whether the run started.
 func TestADroppedForwardLeavesTheLaunchRunning(t *testing.T) {
 	t.Parallel()
 	started := make(chan *connection, 1)
@@ -344,7 +317,6 @@ func TestADroppedForwardLeavesTheLaunchRunning(t *testing.T) {
 	if <-canceled {
 		t.Fatal("a dropped forward canceled the launcher's run")
 	}
-	// The forward comes back.
 	_, socket = newRelay(t, s.socket)
 	c2 := newTestClient(t, socket, "build", &countingSeeder{}, &collectingRecorder{})
 	if ok, err := c2.Started(t.Context(), "run-dropped"); err != nil || !ok {

@@ -12,10 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// A retained checkpoint proves authenticated publication history, not permission
-// to continue work. Only a current open ready binding proves current readiness.
-// A pre-publication checkpoint proves only that the admitted run has not
-// published; it carries no binding and grants nothing.
 type realRunCheckpoint struct {
 	State      string                     `json:"state"`
 	Binding    domain.ReadyItemPRBinding  `json:"binding"`
@@ -86,8 +82,6 @@ func readRealRunCheckpoint(ctx context.Context, tx *store.ReadTx, runID domain.R
 				return result, fmt.Errorf("retained ready item is neither dismissed nor awaiting feedback")
 			}
 		}
-		// A different current ID was obtained through the authenticated sealed
-		// successor chain. Its predecessor is history, never current readiness.
 		result.State = "retained"
 		return result, nil
 	}
@@ -106,14 +100,6 @@ func readRealRunCheckpoint(ctx context.Context, tx *store.ReadTx, runID domain.R
 	return result, nil
 }
 
-// A run interrupted after admission and before publication, such as at a
-// review_dispute gate, has no ready binding to select. The caller has already
-// anchored on the run's admission. Absence of a ready item is not proof: a
-// publish_blocked hold after publication records no ready binding. Proof is
-// the run's publication slot, which holds its reservation until the publisher
-// commits an intent; a committed intent, and so any successor chain, means
-// publication began. A ready item whose binding is missing, or a completion,
-// is damaged history either way.
 func realRunPrePublicationCheckpoint(ctx context.Context, tx *store.ReadTx, runID domain.RunID, missing error) (realRunCheckpoint, error) {
 	reservation, err := publish.NewReservation(domain.ProductionPublicationInvocationID(runID), runID)
 	if err != nil {
@@ -122,10 +108,6 @@ func realRunPrePublicationCheckpoint(ctx context.Context, tx *store.ReadTx, runI
 	if err := publish.CheckInvocationAvailable(ctx, tx, reservation); err != nil {
 		return realRunCheckpoint{}, fmt.Errorf("run publication began without a ready binding: %w", errors.Join(err, missing))
 	}
-	// Availability also passes a free slot. The run reserves its slot in the
-	// transaction that creates it and nothing frees it, so a free slot is
-	// damage that could equally have taken a committed intent. Only the
-	// reservation itself, which the check above matched to this run, proves it.
 	key, err := reservation.Key()
 	if err != nil {
 		return realRunCheckpoint{}, err
@@ -150,9 +132,6 @@ func realRunPrePublicationCheckpoint(ctx context.Context, tx *store.ReadTx, runI
 	return realRunCheckpoint{State: "pre-publication"}, nil
 }
 
-// A completion is historical authority for restoring access, never permission
-// to execute again. Reuse the store's full declaration/fact-timeline re-gate,
-// then bind its result to the publication this run actually produced.
 func realRunCompletedCheckpoint(ctx context.Context, tx *store.ReadTx, runID domain.RunID, ready domain.ReadyItemPRBinding) (*domain.WorkUnitCompletion, error) {
 	declaration, err := tx.GetWorkUnitDeclarationByRun(ctx, runID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -213,8 +192,6 @@ func realRunFeedbackContinuation(ctx context.Context, tx *store.ReadTx, publishe
 			invocation := domain.InvocationID("inv-operator-feedback-" + command.CommandID)
 			_, err := tx.GetOutbox(ctx, string(invocation))
 			if errors.Is(err, store.ErrNotFound) {
-				// Acceptance precedes engine dispatch. The authenticated command
-				// and still-preserved failure prove this short pending interval.
 				_, err = tx.GetExecutionOutcomeRecord(ctx, item.ExecutionFailure.InvocationID)
 				return err
 			}

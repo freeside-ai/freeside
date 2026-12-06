@@ -11,13 +11,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// supersedeConfigDigest is the running configuration a supersession admits
-// under; the fixture's stored admission binds seedBackendConformance's.
 const supersedeConfigDigest = domain.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
 
-// supersedeFixture is a store holding one recorded, never-started unattended
-// admission, and the admission of the same attempt under another
-// configuration.
 type supersedeFixture struct {
 	store *store.Store
 	path  string
@@ -36,15 +31,11 @@ func unattendedSupersedeOptions() store.Options {
 	}
 }
 
-// seedConformanceFor records a passed conformance record for digest, so an
-// admission bound to it passes the backend gate.
 func seedConformanceFor(t *testing.T, s *store.Store, digest domain.Digest) {
 	t.Helper()
 	seedConformanceOn(t, s, domain.DaemonHostID, digest)
 }
 
-// seedConformanceOn is seedConformanceFor on host, which admission gates an
-// admission naming that host against.
 func seedConformanceOn(t *testing.T, s *store.Store, host domain.ExecutionHostID, digest domain.Digest) {
 	t.Helper()
 	record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
@@ -62,8 +53,6 @@ func seedConformanceOn(t *testing.T, s *store.Store, host domain.ExecutionHostID
 	}
 }
 
-// seedHostConformance stores host, unless it is already stored, with a
-// passed ward proof of digest on it.
 func seedHostConformance(t *testing.T, s *store.Store, host domain.ExecutionHostID, digest domain.Digest) {
 	t.Helper()
 	if err := s.Write(context.Background(), func(tx *store.WriteTx) error {
@@ -85,9 +74,6 @@ func seedHostConformance(t *testing.T, s *store.Store, host domain.ExecutionHost
 	recordConformanceOn(t, s, host, record)
 }
 
-// newSupersedeFixture records the stale admission; staleMutate and
-// freshMutate adjust the two admissions' inputs, and freshConformant says
-// whether the fresh configuration has a passed conformance record.
 func newSupersedeFixture(
 	t *testing.T, staleMutate, freshMutate func(*domain.ExecutionAdmissionInput), freshConformant bool,
 ) supersedeFixture {
@@ -118,8 +104,6 @@ func newSupersedeFixture(
 	if freshConformant {
 		seedConformanceFor(t, s, supersedeConfigDigest)
 	}
-	// The conformance gate reads the proof of an admission's own host, so an
-	// admission placed elsewhere has its host stored and proved there too.
 	if host := f.admission.Host(); host != domain.DaemonHostID {
 		seedHostConformance(t, s, host, f.admission.BackendConfigurationDigest)
 	}
@@ -140,8 +124,6 @@ func (f supersedeFixture) supersede(t *testing.T) error {
 	})
 }
 
-// requireAdmissions fails t unless the invocation's stored admission is
-// current and its superseded history is exactly superseded.
 func (f supersedeFixture) requireAdmissions(
 	t *testing.T, current domain.ExecutionAdmission, superseded ...domain.ExecutionAdmission,
 ) {
@@ -173,10 +155,6 @@ func (f supersedeFixture) requireAdmissions(
 	}
 }
 
-// TestSupersedeUnstartedExecutionAdmission: a never-started unattended
-// attempt's admission is replaced by its admission under the running
-// configuration, the replaced record stays in the history, and the fresh
-// record is the one every later read and gate sees.
 func TestSupersedeUnstartedExecutionAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -197,8 +175,6 @@ func TestSupersedeUnstartedExecutionAdmission(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("re-gated read of the fresh admission: %v", err)
 	}
-	// The fresh record is write-once like any other: an exact replay
-	// converges and the superseded record no longer does.
 	if err := recordAdmission(t, f.store, f.fresh); err != nil {
 		t.Fatalf("replay of the fresh admission: %v", err)
 	}
@@ -207,8 +183,6 @@ func TestSupersedeUnstartedExecutionAdmission(t *testing.T) {
 	}
 }
 
-// storedHostColumn reads the invocation's execution_host_id column raw: no
-// reader reads it, so only a raw read shows what the store wrote.
 func (f supersedeFixture) storedHostColumn(t *testing.T) string {
 	t.Helper()
 	raw, err := sql.Open("sqlite", f.path)
@@ -225,9 +199,6 @@ func (f supersedeFixture) storedHostColumn(t *testing.T) string {
 	return host
 }
 
-// TestExecutionAdmissionHostColumn: the store writes the admission body's
-// host to execution_host_id when it records an admission and when it
-// supersedes one, and an admission that names no host gets the daemon's.
 func TestExecutionAdmissionHostColumn(t *testing.T) {
 	t.Parallel()
 	withHost := func(host domain.ExecutionHostID) func(*domain.ExecutionAdmissionInput) {
@@ -256,10 +227,6 @@ func TestExecutionAdmissionHostColumn(t *testing.T) {
 	}
 }
 
-// TestSupersedeAcceptsAnotherHostUnderTheSameConfiguration: placement may
-// move a re-admission to another host whose backend binds the stale
-// admission's own configuration, and that is a supersession, not a replay of
-// the same admission (#2166).
 func TestSupersedeAcceptsAnotherHostUnderTheSameConfiguration(t *testing.T) {
 	t.Parallel()
 	var staleDigest domain.Digest
@@ -277,8 +244,6 @@ func TestSupersedeAcceptsAnotherHostUnderTheSameConfiguration(t *testing.T) {
 	}
 }
 
-// TestSupersedeRefusesAFreshAdmissionNewAdmissionGatesRefuse: the fresh
-// admission passes the gates a new one does, and a refusal changes nothing.
 func TestSupersedeRefusesAFreshAdmissionNewAdmissionGatesRefuse(t *testing.T) {
 	t.Parallel()
 	f := newSupersedeFixture(t, nil, nil, false)
@@ -288,20 +253,14 @@ func TestSupersedeRefusesAFreshAdmissionNewAdmissionGatesRefuse(t *testing.T) {
 	f.requireAdmissions(t, f.stale)
 }
 
-// TestSupersedeRefusesAnythingButAnUnstartedReconfiguredAttempt: each case
-// breaks one condition of the one write-once exception, and each refusal
-// leaves the stored admission and its history as they were.
 func TestSupersedeRefusesAnythingButAnUnstartedReconfiguredAttempt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name  string
-		stale func(*domain.ExecutionAdmissionInput)
-		fresh func(*domain.ExecutionAdmissionInput)
-		// started records what the attempt left behind, against the
-		// stored admission.
-		started func(*testing.T, *store.Store, domain.ExecutionAdmission)
-		// mismatch passes a stale admission other than the stored one.
+		name     string
+		stale    func(*domain.ExecutionAdmissionInput)
+		fresh    func(*domain.ExecutionAdmissionInput)
+		started  func(*testing.T, *store.Store, domain.ExecutionAdmission)
 		mismatch bool
 	}{
 		{name: "attended stored admission", stale: func(in *domain.ExecutionAdmissionInput) {

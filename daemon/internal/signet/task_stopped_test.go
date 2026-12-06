@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestConfirmedCancellationProjectsTerminalTaskAndReleasesOnlyHeldSlot runs a
-// queued task and a started one: the phase only names the started run's
-// stage, so one started phase covers the rest.
 func TestConfirmedCancellationProjectsTerminalTaskAndReleasesOnlyHeldSlot(t *testing.T) {
 	t.Parallel()
 	for _, phase := range []string{"queued", "implementation"} {

@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// A session interrupted after admission and before publication resumes from a
-// pre-publication checkpoint, and the same run reports ready once it publishes.
 func TestRealRunPrePublicationCheckpoint(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -36,10 +34,6 @@ func TestRealRunPrePublicationCheckpoint(t *testing.T) {
 	assertRealRunCheckpoint(t, p, true, "ready")
 }
 
-// Once a run has published, neither a missing binding nor a missing ready item
-// makes it pre-publication. The second case models a publish_blocked hold after
-// publication, which records no ready item, so only the committed publication
-// intent refuses it.
 func TestRealRunPrePublicationCheckpointRejectsPublishedRun(t *testing.T) {
 	t.Parallel()
 	for _, damage := range []struct {
@@ -77,9 +71,6 @@ func TestRealRunPrePublicationCheckpointRejectsPublishedRun(t *testing.T) {
 	}
 }
 
-// An unpublished run whose publication slot lost its reservation is damaged
-// history: a free slot cannot prove that publication never began, because the
-// same damage could have taken the committed intent.
 func TestRealRunPrePublicationCheckpointRejectsFreeSlot(t *testing.T) {
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)

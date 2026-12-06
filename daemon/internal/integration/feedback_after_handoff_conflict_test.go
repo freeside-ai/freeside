@@ -20,18 +20,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// tipFeedback is a return to the agent started on an item a handoff
-// conflict remediation published: the feedback's invocation, its admission,
-// and the base its input names.
 type tipFeedback struct {
 	id        domain.InvocationID
 	admission domain.ExecutionAdmission
 	inputBase string
 }
 
-// publishThroughAHandoffConflict publishes the run's first pull request
-// through a handoff conflict remediated at the tip, and returns what that
-// conflict started.
 func publishThroughAHandoffConflict(t *testing.T) (*productionPublicationHarness, handoffConflictRemediation) {
 	t.Helper()
 	p := newProductionPublicationHarness(t, "")
@@ -44,11 +38,8 @@ func publishThroughAHandoffConflict(t *testing.T) (*productionPublicationHarness
 	return p, r
 }
 
-// feedbackDevice is the paired device the tests decide from.
 const feedbackDevice domain.DeviceID = "feedback-device"
 
-// submitReturnToAgent pairs the feedback device and returns the run's open
-// ready item to the agent under commandID, and names the feedback.
 func (p *productionPublicationHarness) submitReturnToAgent(t *testing.T, commandID string) domain.InvocationID {
 	t.Helper()
 	ready, err := p.attention.GetAttentionItem(p.ctx, p.currentReadyItem(t).ID)
@@ -70,7 +61,6 @@ func (p *productionPublicationHarness) submitReturnToAgent(t *testing.T, command
 	return domain.InvocationID("inv-operator-feedback-" + commandID)
 }
 
-// decide submits action on item from the feedback device.
 func (p *productionPublicationHarness) decide(
 	t *testing.T, item signet.AttentionItemSnapshot, commandID string, action domain.Action, message string,
 ) {
@@ -87,8 +77,6 @@ func (p *productionPublicationHarness) decide(
 	}
 }
 
-// dispatchFeedback runs lane passes until feedback id is admitted under
-// script, and reads its admission and the base its input names.
 func (p *productionPublicationHarness) dispatchFeedback(
 	t *testing.T, id domain.InvocationID, script fake.StageScript,
 ) tipFeedback {
@@ -145,15 +133,11 @@ func (p *productionPublicationHarness) dispatchFeedback(
 	return f
 }
 
-// feedbackCompletes is a feedback attempt whose export the test records.
 var feedbackCompletes = fake.StageScript{
 	PendingInspects: 1, Outcome: fake.OutcomeComplete,
 	Result: exec.StageResult{Summary: "Feedback export completed."},
 }
 
-// candidateAtAdmission records invocation's export as the pipeline would:
-// a candidate with content written on the base the invocation was admitted
-// at, which is the export's observed base. record writes the export.
 func (p *productionPublicationHarness) candidateAtAdmission(
 	t *testing.T, invocation domain.InvocationID, admission domain.ExecutionAdmission, content string,
 	record func(domain.ExecutionExport, engine.ProductionReplay) error,
@@ -167,7 +151,6 @@ func (p *productionPublicationHarness) candidateAtAdmission(
 		t.Fatal(err)
 	}
 	writeFile(t, workspace, "README.md", content)
-	// The import runs in the base checkout, which must be at that base.
 	if head := strings.TrimSpace(runGit(t, p.baseDir, "rev-parse", "HEAD")); head != base {
 		runGit(t, p.baseDir, "checkout", "-q", "--detach", base)
 		defer runGit(t, p.baseDir, "checkout", "-q", "-")
@@ -212,9 +195,6 @@ func (p *productionPublicationHarness) recordRemediationExport(
 	return engine.RecordProductionExecutionExport(p.ctx, p.store, exported, replay)
 }
 
-// assertFeedbackPublishedAtTheTip checks the run's current cycle is the
-// feedback successor, that its head met a handoff check at tip needing no
-// merge, and that it updated pull request number to that head.
 func (p *productionPublicationHarness) assertFeedbackPublishedAtTheTip(
 	t *testing.T, tip string, round, number int,
 ) {
@@ -257,8 +237,6 @@ func (p *productionPublicationHarness) assertFeedbackPublishedAtTheTip(
 	}
 }
 
-// assertAdmittedAtTheTip checks a feedback was admitted, seeded, and handed
-// its input at tip.
 func assertAdmittedAtTheTip(t *testing.T, f tipFeedback, tip string) {
 	t.Helper()
 	if f.admission.Base.BaseSHA != tip || f.inputBase != tip {
@@ -267,10 +245,6 @@ func assertAdmittedAtTheTip(t *testing.T, f tipFeedback, tip string) {
 	}
 }
 
-// TestReturnToAgentAfterAHandoffConflictPublishes: issue #2699. A return to
-// the agent on an item a handoff conflict remediation published starts at
-// the tip its candidate was written on, so the feedback's successor seals
-// and its head updates the same pull request.
 func TestReturnToAgentAfterAHandoffConflictPublishes(t *testing.T) {
 	t.Parallel()
 	p, r := publishThroughAHandoffConflict(t)
@@ -286,9 +260,6 @@ func TestReturnToAgentAfterAHandoffConflictPublishes(t *testing.T) {
 	p.assertFeedbackPublishedAtTheTip(t, tip, round, number)
 }
 
-// TestRemediationAfterAHandoffConflictFeedbackPublishes: the remediation of
-// a finding in that feedback cycle starts at the same tip, and its head
-// updates the same pull request.
 func TestRemediationAfterAHandoffConflictFeedbackPublishes(t *testing.T) {
 	t.Parallel()
 	p, r := publishThroughAHandoffConflict(t)
@@ -349,9 +320,6 @@ func TestRemediationAfterAHandoffConflictFeedbackPublishes(t *testing.T) {
 	p.assertFeedbackPublishedAtTheTip(t, tip, round+1, number)
 }
 
-// TestFeedbackRetryAfterAHandoffConflictStartsAtTheTip: a retry of a failed
-// return to the agent on that item resolves to the same published candidate
-// through its retry ancestry, so it starts at the same tip.
 func TestFeedbackRetryAfterAHandoffConflictStartsAtTheTip(t *testing.T) {
 	t.Parallel()
 	p, r := publishThroughAHandoffConflict(t)
@@ -382,12 +350,6 @@ func TestFeedbackRetryAfterAHandoffConflictStartsAtTheTip(t *testing.T) {
 	assertAdmittedAtTheTip(t, retry, tip)
 }
 
-// TestReturnToAgentWithoutAHandoffConflictStartsAtTheRunBase: a feedback
-// whose derived base has moved past the run's, with no handoff_conflict
-// authority naming a tip, starts at the run's base, the commit its returned
-// candidate was written on (#3203). Here the operator restarted the daemon
-// on a newer base after the run published; only a sealed authority moves the
-// feedback to another base.
 func TestReturnToAgentWithoutAHandoffConflictStartsAtTheRunBase(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -414,10 +376,6 @@ func TestReturnToAgentWithoutAHandoffConflictStartsAtTheRunBase(t *testing.T) {
 	}
 }
 
-// TestReturnToAgentAfterAHandoffConflictRefusesAnotherRepository: the tip's
-// repository coordinates are the run's production admission's, so a
-// feedback whose derived base names another repository, repository ID, or
-// branch is refused rather than admitted at the tip.
 func TestReturnToAgentAfterAHandoffConflictRefusesAnotherRepository(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(*domain.BaseRevision){

@@ -619,10 +619,6 @@ func TestMaterializingStageDriverSerializesDuplicateBeforeInputIO(t *testing.T) 
 	}
 }
 
-// withAttachments re-admits the fixture's snapshot with a small nested image,
-// a file larger than both prompt-role limits of newTestMaterializer, so the
-// test shows attachments are outside that budget, and an empty file. sizeDelta skews the
-// file's admitted size from its true length.
 func withAttachments(t *testing.T, fixture *materializeFixture, sizeDelta int64) []domain.StageInputAttachment {
 	t.Helper()
 	image := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 'a', 't', 't'}

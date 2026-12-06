@@ -41,9 +41,6 @@ func codexAccountSynthetic(t *testing.T, lifetime time.Duration) []byte {
 	return body
 }
 
-// All cases use made-up token claims: account/read answers from the snapshot,
-// so a real credential adds no evidence about this invocation's refresh behavior.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveCodexAccountProbe(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -122,8 +119,6 @@ func codexAccountRun(t *testing.T, rt *CLIRuntime, bin, image, mode string, body
 			t.Fatal(err)
 		}
 	}
-	// This directory contains no secrets. Unlike t.TempDir mounts, its
-	// ownership record must survive an incomplete cleanup or process exit.
 	t.Cleanup(func() {
 		if len(pending) != 0 {
 			t.Errorf("resources may remain; recovery manifest: %s", filepath.Join(recovery, "resources.json"))
@@ -134,8 +129,6 @@ func codexAccountRun(t *testing.T, rt *CLIRuntime, bin, image, mode string, body
 		}
 	})
 	save()
-	// A killed run skips every cleanup, so name the manifest before anything
-	// exists.
 	t.Logf("recovery manifest until cleanup: %s", filepath.Join(recovery, "resources.json"))
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -222,8 +215,6 @@ func codexAccountRun(t *testing.T, rt *CLIRuntime, bin, image, mode string, body
 		t.Fatal(err)
 	}
 	input, auth := t.TempDir(), t.TempDir()
-	// A killed run skips t.TempDir cleanup too, so the manifest names this
-	// copy before it exists and until it is removed.
 	manifest["host_snapshot_copy"] = filepath.Join(auth, "auth.json")
 	save()
 	if err := os.WriteFile(filepath.Join(auth, "auth.json"), body, 0o600); err != nil {
@@ -295,7 +286,6 @@ func codexAccountRun(t *testing.T, rt *CLIRuntime, bin, image, mode string, body
 	if err := seed.Run(); err != nil {
 		t.Fatal("snapshot seed failed")
 	}
-	// From here the only copy is the read-only volume the manifest names.
 	if err := os.Remove(filepath.Join(auth, "auth.json")); err != nil {
 		t.Fatal("remove private access-only input")
 	}
@@ -319,8 +309,6 @@ func codexAccountRun(t *testing.T, rt *CLIRuntime, bin, image, mode string, body
 	if err := rt.StartContainer(ctx, name); err != nil {
 		t.Fatal(err)
 	}
-	// The driver is synchronous, so no real-clock polling is needed. Never attach
-	// its stdout/stderr to test output: error paths can contain private data.
 	driver := exec.CommandContext(ctx, bin, "exec", name, "sh", "/probe/probe.sh") //nolint:gosec // fixed driver and test-owned container
 	if err := driver.Run(); err != nil {
 		t.Fatal("probe_failed: driver failed")

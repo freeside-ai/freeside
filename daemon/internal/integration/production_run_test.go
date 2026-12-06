@@ -33,12 +33,6 @@ func productionPublicationMetadata() engine.ProductionPublication {
 	}
 }
 
-// The production lane (#237): `freesided submit` persists a run whose
-// implement stage the engine dispatches from an artifact-bound invocation
-// (no conversation), and whose terminal result it records at most once,
-// surfacing failure as an execution_failure item instead of wedging the
-// reconcile loop.
-
 const productionTerminalKind = "production_stage_terminal"
 
 var derivedBase = domain.BaseRevision{
@@ -69,9 +63,6 @@ func (d selectiveStartRefusingDriver) Start(
 	return d.StageDriver.Start(ctx, id, spec)
 }
 
-// openProductionFixture composes a store, signet, fake driver, and an engine
-// whose admission is configured with per-attempt workspace/base derivation,
-// the shape the production composition uses.
 func openProductionFixture(t *testing.T) *workflowFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -145,18 +136,11 @@ func unattendedProductionOptionsForIdentity(
 	}
 }
 
-// submissionDigest derives a distinct canonical digest per run and role, so
-// retargeting tests exercise the run-level binding check rather than
-// colliding on shared fixture bytes.
 func submissionDigest(runID, role string) domain.Digest {
 	sum := sha256.Sum256([]byte(runID + "/" + role))
 	return domain.Digest("sha256:" + hex.EncodeToString(sum[:]))
 }
 
-// registerSubmissionArtifacts persists the digest-addressed specification and
-// policy artifacts submit binds a run to.
-// testRunEvidenceMetadata is valid run-sourced evidence metadata for the
-// integration package's artifact fixtures.
 func testRunEvidenceMetadata(sizeBytes int64) domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType:    domain.EvidenceMediaApplicationJSON,
@@ -291,7 +275,6 @@ func TestSubmitProductionRunConvergesAndRefusesRetargeting(t *testing.T) {
 		t.Fatalf("replay identities differ: %#v vs %#v", replay, first)
 	}
 
-	// A retry that would retarget the stored run's fixed bindings fails.
 	otherSpec, otherPolicy, otherResolved := registerSubmissionArtifacts(t, f.store, "run-prod-other")
 	otherResolved.RunID = "run-prod-submit"
 	_, err = engine.SubmitProductionRun(ctx, f.store, engine.ProductionRunSpec{
@@ -303,7 +286,6 @@ func TestSubmitProductionRunConvergesAndRefusesRetargeting(t *testing.T) {
 		t.Fatalf("retargeting submit error = %v, want ErrImmutableTransition", err)
 	}
 
-	// A submission for unregistered artifacts is refused outright.
 	unregisteredResolved := resolved
 	unregisteredResolved.RunID = "run-prod-unregistered"
 	_, err = engine.SubmitProductionRun(ctx, f.store, engine.ProductionRunSpec{
@@ -867,7 +849,6 @@ func TestProductionFailureSurfacesItemWithoutWedgingTheLoop(t *testing.T) {
 			if result.ResultsAccepted != 0 {
 				t.Fatalf("ResultsAccepted = %d, want 0 for %s", result.ResultsAccepted, tc.name)
 			}
-			// The loop stays healthy on replay and writes nothing twice.
 			if _, err := f.engine.Reconcile(ctx); err != nil {
 				t.Fatalf("replay reconcile: %v", err)
 			}
@@ -904,11 +885,6 @@ func TestProductionFailureSurfacesItemWithoutWedgingTheLoop(t *testing.T) {
 	}
 }
 
-// TestSubmitProductionRunCapturesWorkUnitDeclaration (§5.18, issue #443):
-// a declared submission persists the operator's work-unit declaration in
-// the run's transaction, a converged replay re-states it, a disagreeing
-// re-declaration is refused like any other fixed binding, and an
-// undeclared submission records nothing.
 func TestSubmitProductionRunCapturesWorkUnitDeclaration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -920,11 +896,8 @@ func TestSubmitProductionRunCapturesWorkUnitDeclaration(t *testing.T) {
 		CompletionCriterion: domain.CompletionBoundIssueClosedByMergedPR,
 		BoundIssue:          &boundIssue,
 		DependsOnIssues:     []int{440, 442},
-		// The engine records the input verbatim, and the store's read
-		// re-gate requires the declared scope to equal the resolved
-		// policy's paths key; the fixture policy declares daemon/**.
-		DeclaredPaths:      []string{"daemon/**"},
-		ContractSerialized: true,
+		DeclaredPaths:       []string{"daemon/**"},
+		ContractSerialized:  true,
 	}
 	submission := engine.ProductionRunSpec{
 		RunID: "run-prod-declared", ProjectID: "proj-prod",
@@ -986,10 +959,6 @@ func TestSubmitProductionRunCapturesWorkUnitDeclaration(t *testing.T) {
 		t.Fatalf("undeclared run's declaration read = %v, want ErrNotFound", err)
 	}
 
-	// Whether a run is declared is fixed at intake: re-submitting the
-	// stored undeclared run with a declaration is refused, so a run that
-	// may already be executing, published, or terminal can never gain a
-	// retroactive unit.
 	retroactive := engine.ProductionRunSpec{
 		RunID: "run-prod-undeclared", ProjectID: "proj-prod",
 		SpecArtifactID: otherSpec.ID, PolicyArtifactID: otherPolicy.ID,

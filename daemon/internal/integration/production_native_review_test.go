@@ -12,10 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// appendNativeObservation writes a native review observation directly to the
-// store, standing in for the cmd/freesided active-resource reconciler that
-// records native review activity in production (issue #497). The engine
-// readiness path never reads these rows.
 func (p *productionPublicationHarness) appendNativeObservation(t *testing.T, o domain.NativeReviewObservation) {
 	t.Helper()
 	if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
@@ -36,10 +32,6 @@ func (p *productionPublicationHarness) nativeCleanPass(nativeID int64) domain.Na
 	}
 }
 
-// TestProductionNativeCleanPassNeverSatisfiesReadiness proves a native clean-pass
-// signal in the store never yields readiness when the Freeside-invoked review
-// found findings: readiness stays gated on the exact Freeside pass (plan §6,
-// §7; issue #497), and the native observation coexists as extra evidence.
 func TestProductionNativeCleanPassNeverSatisfiesReadiness(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -61,7 +53,6 @@ func TestProductionNativeCleanPassNeverSatisfiesReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A native reviewer posts a clean-pass reaction on the PR.
 	p.appendNativeObservation(t, p.nativeCleanPass(700300))
 
 	result, err := p.reconcileLanes()
@@ -88,10 +79,6 @@ func TestProductionNativeCleanPassNeverSatisfiesReadiness(t *testing.T) {
 	}
 }
 
-// TestProductionReadyCoexistsWithNativeObservations proves a clean Freeside pass
-// yields exactly one ready item with native observations present: the native
-// evidence is additive, never a second or substitute readiness path, and a
-// later pass never re-derives readiness from it.
 func TestProductionReadyCoexistsWithNativeObservations(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

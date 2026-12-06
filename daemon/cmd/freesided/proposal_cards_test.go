@@ -18,9 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// TestProposalCardsGolden pins the read's shape. A change to these bytes is a
-// change to proposalCardsVersion, and to taskRecordVersion, which embeds the
-// card.
 func TestProposalCardsGolden(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
@@ -71,8 +68,6 @@ func TestProposalCardsGolden(t *testing.T) {
 	}
 	golden.Assert(t, "proposal_cards", append(got, '\n'))
 
-	// A decided card is closed, so only a task record's closure_cards show
-	// one; this pins the decision's shape there.
 	resolved, digest := domain.StatusResolved, domain.Digest("sha256:"+strings.Repeat("d", 64))
 	got, err = json.MarshalIndent(proposalCard{
 		ItemID: domain.ItemID(closureInstance) + "/effect/0a1b2c3d", Type: &effect, ProjectID: &project,
@@ -96,13 +91,6 @@ func TestProposalCardsGolden(t *testing.T) {
 	golden.Assert(t, "proposal_card_decided", append(got, '\n'))
 }
 
-// TestInspectProposalsServedEqualsDirect reads the root's cards through a
-// daemon launched with an approved recipe, stops it, and reads the file. With
-// the daemon's digest the read equals the served one. Without it the cards
-// are the same, because the store always approves the proposal carrier's
-// built-in recipe; only another item whose evidence names the daemon's
-// recipe is refused, listed under refused_rows with the stderr note. A
-// decided card is closed and not listed.
 func TestInspectProposalsServedEqualsDirect(t *testing.T) {
 	t.Parallel()
 	recipe := domain.Digest("sha256:" + strings.Repeat("e", 64))
@@ -172,9 +160,6 @@ func TestInspectProposalsServedEqualsDirect(t *testing.T) {
 	}
 }
 
-// TestTaskRecordListsRunClosureCards: a run's closure cards read beside its
-// publication, open or closed, with the decision that closed one. The run's
-// task-proposal card is not a closure card and stays out.
 func TestTaskRecordListsRunClosureCards(t *testing.T) {
 	t.Parallel()
 	st, _ := openSeededStore(t)
@@ -204,7 +189,6 @@ func TestTaskRecordListsRunClosureCards(t *testing.T) {
 		!equalPointers(decision.SelectedDigest, &seed.closure.Proposal.Digest) {
 		t.Fatalf("decision = %+v", decision)
 	}
-	// The root-wide read lists open cards only.
 	var cardsRead proposalCards
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
@@ -218,9 +202,6 @@ func TestTaskRecordListsRunClosureCards(t *testing.T) {
 	}
 }
 
-// TestProposalCardReportsUnreadBinding: a card whose binding the store
-// refuses keeps its place in both reads, with the item's fields, its error,
-// and null for everything the binding would have said.
 func TestProposalCardReportsUnreadBinding(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)
@@ -257,9 +238,6 @@ func TestProposalCardReportsUnreadBinding(t *testing.T) {
 		t.Fatalf("runs = %+v", record.Runs)
 	}
 
-	// A refused item row: the root read lists it under refused_rows, and the
-	// task record lists it as the run's closure card without counting it as
-	// unattributed.
 	execStoreSQL(t, dbPath, `UPDATE attention_items SET project_id = 'proj-elsewhere' WHERE id = '`+
 		string(seed.closureCard.ID)+`'`)
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
@@ -282,9 +260,6 @@ func TestProposalCardReportsUnreadBinding(t *testing.T) {
 	}
 }
 
-// proposalSeed is one run's work unit holding an open closure card and an
-// open task-proposal card, written through the store and the attention
-// service the way the daemon writes them.
 type proposalSeed struct {
 	service     *signet.Service
 	runID       domain.RunID
@@ -297,9 +272,6 @@ type proposalSeed struct {
 
 var proposalSeedAt = time.Date(2026, 10, 24, 11, 0, 0, 0, time.UTC)
 
-// seedProposalCards seeds a project, a task sourced from one of its issues,
-// and a run whose work unit admits both cards. name keeps several seeds in
-// one store apart.
 func seedProposalCards(t *testing.T, st *store.Store, name string) proposalSeed {
 	t.Helper()
 	ctx := t.Context()
@@ -389,8 +361,6 @@ func seedProposalCards(t *testing.T, st *store.Store, name string) proposalSeed 
 	return seed
 }
 
-// putTaskProposalCard admits a task proposal and opens its card, as proposal
-// admission does: the card's id is its instance's.
 func putTaskProposalCard(
 	ctx context.Context, tx *store.WriteTx, projectID domain.ProjectID, proposal domain.EffectProposal, name string,
 ) (domain.AttentionItem, error) {
@@ -427,7 +397,6 @@ func putTaskProposalCard(
 	return item, tx.BindProposalItem(ctx, item.ID, instance.ID, proposal.Digest, nil)
 }
 
-// decide submits action on card from a paired device, as the phone does.
 func (s proposalSeed) decide(t *testing.T, st *store.Store, card domain.AttentionItem, action domain.Action) {
 	t.Helper()
 	ctx := t.Context()
@@ -460,8 +429,6 @@ func listedCard(cards proposalCards, id domain.ItemID) *proposalCard {
 	return nil
 }
 
-// comparableCards is the read without its wall-clock stamp and revision,
-// which differ between two reads of unchanged state.
 func comparableCards(t *testing.T, cards proposalCards) []byte {
 	t.Helper()
 	cards.AsOf, cards.AsOfRevision = time.Time{}, 0

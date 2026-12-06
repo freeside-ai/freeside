@@ -273,9 +273,6 @@ func TestProductionTerminalFailureWritesAdvisoryDiagnosticOnce(t *testing.T) {
 	}
 }
 
-// newDiagnosticFixture builds an engine whose inference client answers the
-// diagnostic site through driver, with a seeded run and the failed terminal
-// its diagnosis is asked about.
 func newDiagnosticFixture(
 	t *testing.T, driver inference.Driver,
 ) (*Engine, domain.Run, productionTerminalRecord, *advisory.Store) {
@@ -487,10 +484,6 @@ func TestProductionReviewTransientCleanupFailureSchedulesSameInvocationRetry(t *
 	}
 }
 
-// TestProductionReviewWaitsOnARoutedReviewersMarkedWindow: a reviewer pinned
-// to a router line whose pool's window is marked waits under the quota-window
-// hold instead of failing the round, requests no review, and the admission
-// that follows once the window resets ends the hold (#2393).
 func TestProductionReviewWaitsOnARoutedReviewersMarkedWindow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -603,9 +596,6 @@ func TestProductionHoldRetryPruning(t *testing.T) {
 	}
 }
 
-// TestClosureMissingProjectIsNotAGateRejection pins #1535: a missing project
-// on the closure path escapes both closure steps instead of degrading to "no
-// proposal", so the publisher cannot quietly write Refs in place of Closes.
 func TestClosureMissingProjectIsNotAGateRejection(t *testing.T) {
 	t.Parallel()
 	err := fmt.Errorf("closable source: project %q: %w", "proj-1", store.ErrProjectAuthorityMissing)
@@ -694,8 +684,6 @@ func productionRequestJSON(fields string) string {
 	return `{` + fields + `,` + testProductionPublicationJSON + `}`
 }
 
-// productionV2RequestJSON is productionRequestJSON under the released version,
-// the only shape the decoder accepts.
 func productionV2RequestJSON(fields string) string {
 	return productionRequestJSON(`"version":"` + productionInvocationRequestVersion + `",` + fields)
 }
@@ -760,11 +748,6 @@ func terminalEntry(payload string) store.QueueEntry {
 	}
 }
 
-// TestDecodeProductionTerminalRejectsForgedRecords: a stored terminal record
-// is a reconstruction boundary. Trusting one by kind alone lets a corrupted
-// or fabricated row permanently suppress an attempt's collection, which
-// means neither an accepted result nor the execution_failure item that would
-// otherwise make the failure visible.
 func TestDecodeProductionTerminalRejectsForgedRecords(t *testing.T) {
 	t.Parallel()
 	run := domain.Run{ID: "run-1", ProjectID: "proj-1"}
@@ -805,8 +788,6 @@ func TestDecodeProductionTerminalRejectsForgedRecords(t *testing.T) {
 		})
 	}
 
-	// The lane's own records still round-trip, including the gone outcome it
-	// writes for a session lost without a result.
 	for _, status := range []exec.Status{exec.StatusCompleted, exec.StatusFailed, exec.StatusCanceled, exec.StatusGone} {
 		entry := terminalEntry(`{"invocation_id":"inv-implement-run-1","run_id":"run-1",` +
 			`"stage_id":"implement-run-1","status":"` + string(status) + `"}`)
@@ -829,9 +810,6 @@ func TestDecodeProductionRequestAcceptsCanonicalPayload(t *testing.T) {
 	}
 }
 
-// TestDecodeProductionRequestRefusesUnversionedPayload pins the removal of the
-// released v1 and unversioned preview shapes: both are unreadable, never a
-// newer version an upgrade would repair.
 func TestDecodeProductionRequestRefusesUnversionedPayload(t *testing.T) {
 	t.Parallel()
 	for name, payload := range map[string]string{
@@ -917,8 +895,6 @@ func TestProductionOwnershipReGatesTheMarkerPayload(t *testing.T) {
 				t.Fatal("quarantine item created_at is nil")
 			}
 
-			// A second pass (the restart case) converges on the one notice
-			// instead of failing or duplicating it.
 			owned, err = e.ownsProductionRun(ctx, run)
 			if owned || err != nil {
 				t.Fatalf("replayed ownership = %v, %v", owned, err)
@@ -928,10 +904,6 @@ func TestProductionOwnershipReGatesTheMarkerPayload(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineLeavesADecidedNoticeAlone pins the property that
-// makes the notice durable rather than merely repeated: a pass that finds the
-// item already recorded writes nothing, so an operator's decision on it
-// survives every later scan.
 func TestProductionQuarantineLeavesADecidedNoticeAlone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -963,10 +935,6 @@ func TestProductionQuarantineLeavesADecidedNoticeAlone(t *testing.T) {
 	}
 }
 
-// TestProductionDispatchQuarantinesUnreadableMarkers covers the dispatch half
-// of #424: a pending marker no daemon pass can decode leaves the loop instead
-// of ending it, while a row this lane could not have filed stays loud because
-// it names no run to quarantine.
 func TestProductionDispatchQuarantinesUnreadableMarkers(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1020,9 +988,6 @@ func TestProductionDispatchQuarantinesUnreadableMarkers(t *testing.T) {
 	})
 }
 
-// TestProductionQuarantineSkipsUnrelatedFailures keeps the classification
-// narrow: only a marker reconstruction failure quarantines, so a store fault
-// or any other cause still reaches the caller.
 func TestProductionQuarantineSkipsUnrelatedFailures(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1121,13 +1086,6 @@ func TestRemediationSourceSQLiteReadFailureRemainsRetryable(t *testing.T) {
 	}
 }
 
-// TestCheckpointArtifactVerifyRetryableUnlessDeterministic proves the #911
-// re-review fix: a transient open/read/close fault while verifying a
-// daemon-authored checkpoint blob stays retryable and untagged, while a digest
-// mismatch terminalizes with the caller's durable sentinel. Both the remediation
-// source-tree and durable production-checkpoint authenticators route their
-// verifyArtifactBlob failures through retryableOrTerminal, so a transient
-// I/O blip no longer converts an otherwise valid run into a permanent dispute.
 func TestCheckpointArtifactVerifyRetryableUnlessDeterministic(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1157,7 +1115,6 @@ func TestCheckpointArtifactVerifyRetryableUnlessDeterministic(t *testing.T) {
 		}
 	}
 
-	// A canceled context is preserved, never terminalized as a contradiction.
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	deterministic := verifyArtifactBlob(remediationArtifactStore{body: []byte("mismatched content")}, artifact)
@@ -1412,10 +1369,6 @@ func TestProductionAcceptanceRequiresDurableAdmission(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineRecursAfterRelease: a concluded notice is history,
-// not a record of the current hold. A second quarantine after a repair must
-// raise its own open notice, or the run is held behind nothing an operator
-// would read as current.
 func TestProductionQuarantineRecursAfterRelease(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1451,7 +1404,6 @@ func TestProductionQuarantineRecursAfterRelease(t *testing.T) {
 		t.Fatalf("second occurrence = %#v", second)
 	}
 
-	// A repeated pass converges on that open occurrence instead of opening a third.
 	if err := recordProductionQuarantine(
 		ctx, st, e.signet, base, runID, run.ProjectID, productionQuarantineUnsupportedVersion,
 	); err != nil {
@@ -1463,10 +1415,6 @@ func TestProductionQuarantineRecursAfterRelease(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineReleaseConvergesOnADecision: an operator concluding
-// the notice while a pass releases it is a race the pass must absorb. Turning
-// it into an error would end the reconcile loop this path exists to keep
-// running.
 func TestProductionQuarantineReleaseConvergesOnADecision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1481,7 +1429,6 @@ func TestProductionQuarantineReleaseConvergesOnADecision(t *testing.T) {
 	}
 	stale := requireQuarantineItem(t, ctx, st, runID)
 
-	// The operator's decision commits first.
 	decided := stale
 	decided.Status = domain.StatusResolved
 	decided.ItemVersion = 2
@@ -1492,7 +1439,6 @@ func TestProductionQuarantineReleaseConvergesOnADecision(t *testing.T) {
 		t.Fatalf("record decision: %v", err)
 	}
 
-	// The release pass is now holding the stale open copy.
 	if err := releaseProductionQuarantine(ctx, st, e.signet, base, runID); err != nil {
 		t.Fatalf("release under a concurrent decision: %v", err)
 	}
@@ -1502,8 +1448,6 @@ func TestProductionQuarantineReleaseConvergesOnADecision(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineRejectsADivergentConcurrentItem: a lost create race
-// is only converged when what is stored really is this run's notice.
 func TestProductionQuarantineRejectsADivergentConcurrentItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1537,9 +1481,6 @@ func TestProductionQuarantineRejectsADivergentConcurrentItem(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineConvergesOnConcurrentCreationTime: each contender
-// samples its own creation stamp, but the first durable notice owns that
-// lifecycle fact and the losing pass must accept it without rewriting it.
 func TestProductionQuarantineConvergesOnConcurrentCreationTime(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1577,10 +1518,6 @@ func TestProductionQuarantineConvergesOnConcurrentCreationTime(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineRefreshesTheOpenNotice: the open notice must
-// describe the hold that is current. A marker that changes class before the
-// notice is concluded would otherwise leave an operator reading that an
-// upgrade repairs a marker which has since become malformed instead.
 func TestProductionQuarantineRefreshesTheOpenNotice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1604,7 +1541,6 @@ func TestProductionQuarantineRefreshesTheOpenNotice(t *testing.T) {
 		t.Fatalf("refreshed notice = %#v", current)
 	}
 
-	// An unchanged condition writes nothing.
 	if err := recordProductionQuarantine(
 		ctx, st, e.signet, base, runID, "project-1", productionQuarantineUnreadable,
 	); err != nil {
@@ -1615,9 +1551,6 @@ func TestProductionQuarantineRefreshesTheOpenNotice(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineRejectsADivergentOpenNotice: the replay path
-// re-checks the stored row rather than trusting the identity it was found
-// under.
 func TestProductionQuarantineRejectsADivergentOpenNotice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1645,11 +1578,6 @@ func TestProductionQuarantineRejectsADivergentOpenNotice(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineOccurrenceIDsNeverCollide: a run id is validated
-// only as non-empty, so run "foo" and run "foo-2" are an ordinary pair. An
-// occurrence appended after the run id would give run "foo"'s second notice
-// run "foo-2"'s identity, and the mismatched subject that produces is an
-// error on the path whose whole purpose is to keep the loop running.
 func TestProductionQuarantineOccurrenceIDsNeverCollide(t *testing.T) {
 	t.Parallel()
 	seen := map[domain.ItemID]string{}
@@ -1669,10 +1597,6 @@ func TestProductionQuarantineOccurrenceIDsNeverCollide(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineSurvivesADeepNoticeHistory: a run repaired and
-// re-quarantined many times keeps getting a current open notice. A bounded
-// history would have to choose between erroring, which ends the loop, and
-// holding the run behind nothing an operator would read as current.
 func TestProductionQuarantineSurvivesADeepNoticeHistory(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1700,11 +1624,6 @@ func TestProductionQuarantineSurvivesADeepNoticeHistory(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineReleaseLeavesForeignItemsAlone: the release path
-// concludes only this hold's own notice. An unrelated item under the same
-// predictable id is left untouched, and left alone rather than turned into an
-// error, since failing to retire a notice this lane does not own is harmless
-// while erroring would end the reconcile loop.
 func TestProductionQuarantineReleaseLeavesForeignItemsAlone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1753,11 +1672,6 @@ func TestProductionQuarantineReleaseLeavesForeignItemsAlone(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineRepairsADriftedNotice: the stored row is a
-// reconstruction, so every operator-facing field is re-derived from the
-// current hold. A row carrying this run's bindings and reason but a drifted
-// priority, action set, or interruption class is repaired, not accepted: a
-// subset check can only authenticate the fields someone thought to list.
 func TestProductionQuarantineRepairsADriftedNotice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1824,11 +1738,6 @@ func TestProductionQuarantineRepairsADriftedNotice(t *testing.T) {
 	}
 }
 
-// TestProductionMarkerVersionClassifiedBeforeStrictDecode: a newer version
-// normally adds a field, and the strict decode would reject that before the
-// version was read, reporting the downgrade this lane exists to survive as a
-// malformed marker. The classifier runs first, and only ever changes which
-// refusal an operator reads.
 func TestProductionMarkerVersionClassifiedBeforeStrictDecode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1882,10 +1791,6 @@ func TestProductionMarkerVersionClassifiedBeforeStrictDecode(t *testing.T) {
 	}
 }
 
-// TestProductionMarkerVersionConstantsCompose pins the namespace, the release
-// number, and the released version string to one another: the classifier
-// decides the downgrade diagnosis from the first two, so a drift between them
-// would silently change which markers this binary claims to implement.
 func TestProductionMarkerVersionConstantsCompose(t *testing.T) {
 	t.Parallel()
 	composed := fmt.Sprintf("%s%d",
@@ -1895,9 +1800,6 @@ func TestProductionMarkerVersionConstantsCompose(t *testing.T) {
 	}
 }
 
-// TestProductionQuarantineDiagnosesADowngrade ties the classification to what
-// the operator actually reads: the notice for a newer marker names the
-// upgrade that repairs the hold.
 func TestProductionQuarantineDiagnosesADowngrade(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1918,9 +1820,6 @@ func TestProductionQuarantineDiagnosesADowngrade(t *testing.T) {
 	}
 }
 
-// validPublicationTask is the minimum durable task decodeProductionPublicationTask
-// accepts: it must survive full validation, because the acceptance scan reaches
-// the dispatched-row check only after the task reconstructs.
 func validPublicationTask(
 	t *testing.T, runID domain.RunID, projectID domain.ProjectID,
 ) productionPublicationTask {
@@ -1963,8 +1862,6 @@ func validPublicationTask(
 	}
 }
 
-// reevaluationBoundaryCase is one reevaluation intent and the records it
-// names, as seedReevaluationBoundary stores them.
 type reevaluationBoundaryCase struct {
 	name            string
 	action          domain.Action
@@ -1972,21 +1869,19 @@ type reevaluationBoundaryCase struct {
 	seedTask        bool
 	dispatchTask    bool
 	quarantineTask  bool
-	priorRerun      bool // an earlier rerun opened the answered card
+	priorRerun      bool
 	seedPrior       bool
 	dispatchPrior   bool
 	quarantinePrior bool
 	malformedSet    bool
 	tamperArtifacts bool
-	otherHead       bool // the card's head is not the task's
+	otherHead       bool
 	mutateRequest   func(*signet.PublicationReevaluationRequest)
 	wantValid       bool
 	wantWaiting     bool
 	wantMismatch    bool
 }
 
-// seedReevaluationBoundary stores the records tc names and returns the intent,
-// which it doesn't store.
 func seedReevaluationBoundary(
 	t *testing.T, st *store.Store, dbPath string, runID domain.RunID, projectID domain.ProjectID,
 	tc reevaluationBoundaryCase,
@@ -2004,7 +1899,6 @@ func seedReevaluationBoundary(
 			t.Fatal(err)
 		}
 	}
-	// seedRow stores one queue row in the status the flags pick.
 	seedRow := func(key, kind string, payload []byte, dispatched, quarantined bool) {
 		t.Helper()
 		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
@@ -2052,8 +1946,6 @@ func seedReevaluationBoundary(
 	if tc.otherHead {
 		headSHA = strings.Repeat("d", 40)
 	}
-	// card stores a block card and the command answering it, and returns both
-	// with the card as the answer left it.
 	card := func(
 		id domain.ItemID, commandID string, action domain.Action, resolve bool,
 	) (domain.AttentionItem, domain.Command) {
@@ -2178,7 +2070,6 @@ func TestReconstructProductionReevaluationTaskFailsClosed(t *testing.T) {
 		{name: "missing task", action: domain.ActionRerunTrustEvaluation, resolveItem: true},
 		{name: "pending task", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, wantWaiting: true},
 		{name: "quarantined task", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, quarantineTask: true, wantMismatch: true},
-		// Over an unfinished row a forgery must not become a wait.
 		{
 			name: "forged payload run over a pending task", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, wantMismatch: true,
 			mutateRequest: func(request *signet.PublicationReevaluationRequest) { request.RunID = "run-forged" },
@@ -2268,9 +2159,6 @@ func TestReconstructProductionReevaluationTaskFailsClosed(t *testing.T) {
 	}
 }
 
-// assertReevaluationWaits queues a genuine intent whose predecessor is
-// unfinished and runs both kinds of pass over it. The lane's goroutine for the
-// run is held, as it is while the predecessor's own work is under way.
 func assertReevaluationWaits(t *testing.T, st *store.Store, runID domain.RunID, entry store.QueueEntry) {
 	t.Helper()
 	ctx := t.Context()
@@ -2345,10 +2233,6 @@ func reevaluationBoundaryClaim(content string) domain.AgentClaim {
 	}
 }
 
-// TestDecodeProductionPublicationTaskRefusesRemovedFields: a task row from
-// before #3323 that carries a field the task no longer has fails to decode,
-// so the run's publication quarantine notice is raised instead of the row
-// reading as a current task.
 func TestDecodeProductionPublicationTaskRefusesRemovedFields(t *testing.T) {
 	t.Parallel()
 	runID := domain.RunID("run-removed-task-field")
@@ -2651,14 +2535,6 @@ func TestReviewAttentionReusesFirstClassifierRoutingDecision(t *testing.T) {
 	}
 }
 
-// TestQueuedCompletionToleratesAConcurrentPublicationDispatch: the publication
-// lane commits its terminal and dispatches its task in two transactions, and
-// since issue #425 it does so on its own loop. The acceptance scan can
-// therefore read the inbox before the terminal commits and the outbox after
-// the dispatch. That interleaving is a publication finishing beside the scan,
-// not the "dispatched without a terminal" violation; reading it as the
-// violation would stop Engine.Run at the successful end of a publication. The
-// real violation, a dispatched task with no terminal at all, must stay loud.
 func TestQueuedCompletionToleratesAConcurrentPublicationDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -2714,13 +2590,6 @@ func TestQueuedCompletionToleratesAConcurrentPublicationDispatch(t *testing.T) {
 	}
 }
 
-// TestQueuedCompletionToleratesAPendingRemediationDispatch: dispatch records a
-// remediation attempt before Start, and the first pass to reach the intent
-// leaves it undispatched while the start-authority check runs outside the
-// pass (#3224); acceptance runs in that same pass. An attempt whose request
-// is not yet dispatched is a remediation about to start, not a parent-key
-// mismatch; reading it as one stopped the #2382 exit run durably. A request
-// whose head disagrees with the task must still be refused.
 func TestQueuedCompletionToleratesAPendingRemediationDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -2793,10 +2662,6 @@ func TestQueuedCompletionToleratesAPendingRemediationDispatch(t *testing.T) {
 	}
 }
 
-// TestProductionStageNameResolvesToCanonicalRole ties the §5.4 stage-role
-// resolver's exhaustive legacy set to the engine's persisted spelling: the
-// lineup keys resolve per role through CanonicalStageRole, and this is the
-// one legacy name the engine writes.
 func TestProductionStageNameResolvesToCanonicalRole(t *testing.T) {
 	t.Parallel()
 	role, err := domain.CanonicalStageRole(productionStageName)

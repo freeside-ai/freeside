@@ -10,12 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Credential-integrity marks at the store boundary (plan §5.4 admission rule
-// 4, issue #1624): recording is first-observation-wins, a mark row is never
-// read back on its own authority, and re-enrollment's new generation is
-// unmarked. The admitting transaction's use of the gate is pinned beside the
-// agent-bound admission tests.
-
 var integrityMarkObservedAt = time.Date(2026, 1, 2, 3, 30, 0, 0, time.UTC)
 
 func integrityMarkFor(
@@ -41,8 +35,6 @@ func recordIntegrityMark(t *testing.T, s *Store, mark domain.GenerationIntegrity
 	return stored
 }
 
-// requireUnmarked runs the gate in a read transaction, as role resolution
-// does.
 func requireUnmarked(t *testing.T, s *Store, id domain.ClientEnrollmentID, ordinal int) error {
 	t.Helper()
 	ctx := context.Background()
@@ -51,8 +43,6 @@ func requireUnmarked(t *testing.T, s *Store, id domain.ClientEnrollmentID, ordin
 	})
 }
 
-// assertMarkedRefusal checks the typed refusal: the class through the
-// sentinel and the exact mark through the concrete type.
 func assertMarkedRefusal(t *testing.T, err error, want domain.GenerationIntegrityMark) {
 	t.Helper()
 	if !errors.Is(err, domain.ErrGenerationIntegrityMarked) {
@@ -64,9 +54,6 @@ func assertMarkedRefusal(t *testing.T, err error, want domain.GenerationIntegrit
 	}
 }
 
-// appendSecondGeneration re-enrolls the fixture enrollment seedAgentClosure
-// left at generation 1: release the consumed fence, re-acquire against the
-// current state, and append generation 2.
 func appendSecondGeneration(t *testing.T, s *Store) domain.EnrollmentGeneration {
 	t.Helper()
 	ctx := context.Background()
@@ -172,8 +159,6 @@ func TestRecordGenerationIntegrityMark(t *testing.T) {
 		corruption := integrityMarkFor(generation, domain.CredentialIntegrityCorruption)
 		recordIntegrityMark(t, s, truncation)
 		recordIntegrityMark(t, s, corruption)
-		// The refusal names the first mark in finding order, so it is
-		// deterministic whichever the probe recorded first.
 		assertMarkedRefusal(t, requireUnmarked(t, s, generation.EnrollmentID, generation.Ordinal), corruption)
 	})
 
@@ -215,9 +200,6 @@ func TestRecordGenerationIntegrityMark(t *testing.T) {
 	})
 }
 
-// TestGenerationIntegrityMarkReconstructionFailsClosed pins the read side: a
-// mark row that cannot be authenticated is an error, never an absent mark, so
-// tampering with a row cannot reopen admission.
 func TestGenerationIntegrityMarkReconstructionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -275,8 +257,6 @@ func TestGenerationIntegrityMarkReconstructionFailsClosed(t *testing.T) {
 	}
 }
 
-// TestReenrollmentClearsIntegrityMark pins how the refusal ends: generation
-// N+1 has no mark, and generation N's mark is history that nothing edits.
 func TestReenrollmentClearsIntegrityMark(t *testing.T) {
 	t.Parallel()
 	s := openAgentAdmissionStore(t)

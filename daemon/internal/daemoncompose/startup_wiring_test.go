@@ -28,18 +28,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// The tests in this file compose the daemon's parts with the functions Start
-// calls and drive what those functions return, so each pins the wiring
-// between two parts that their own package tests fake (#3797). Start itself
-// needs a container runtime, an agent tree, the App authority, and GitHub,
-// and runs in no test, so the fixtures stand in for these lines and nothing
-// here fails when one of them goes: the gate in Start's ControlRouteInputs,
-// ComposeClaudeWorkflow's late.ClaudeWiring assignment and its newClaudeEngine
-// call, and the readiness set composeClaudeDriver builds.
-
 const (
-	// wiringProject is reentryReadyItem's project, so every way work starts
-	// is for one project on one store.
 	wiringProject    = domain.ProjectID("project-1")
 	wiringDevice     = domain.DeviceID("device-wiring")
 	wiringIssue      = 7
@@ -47,8 +36,6 @@ const (
 	wiringReentryRun = domain.RunID("run-wiring-reentry")
 )
 
-// wiringFixture is the composed daemon around one project's real readiness
-// evaluator.
 type wiringFixture struct {
 	t         *testing.T
 	store     *store.Store
@@ -63,9 +50,6 @@ type wiringFixture struct {
 	readyItem domain.AttentionItem
 }
 
-// newWiringFixture composes the parts in Start's order: the attention
-// service before the Claude composition is bound to late, then the engine,
-// then the loops.
 func newWiringFixture(t *testing.T) *wiringFixture {
 	t.Helper()
 	intake := newIntakeFixture(t)
@@ -75,7 +59,6 @@ func newWiringFixture(t *testing.T) *wiringFixture {
 		initiator: intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5),
 		readyItem: reentryReadyItem(t, intake.store, wiringReentryRun),
 	}
-	// A project is bound to one repository, so intake reads the ready item's.
 	f.initiator.ProjectID, f.initiator.Repo, f.initiator.RepositoryID = wiringProject, testTipWatch.Repo, tipWatchRepositoryID
 	f.readiness.authority.ProjectID = wiringProject
 	f.evaluator = f.readiness.evaluator(nil)
@@ -111,8 +94,6 @@ func newWiringFixture(t *testing.T) *wiringFixture {
 	if f.engine, err = newClaudeEngine(f.store, f.attention, f.driver, wiring); err != nil {
 		t.Fatal(err)
 	}
-	// The loops get an engine with no gate, so only the intake loop's own
-	// gate can refuse an occurrence.
 	noop := func(context.Context) error { return nil }
 	f.loops, err = ComposeClaudeLoops(t.Context(), f.store, f.attention, intake.blobs, ClaudeStartupConfig{
 		Claude:           &ClaudeDriverConfig{OperatingMode: domain.ModeAttendedDev},
@@ -133,9 +114,6 @@ func newWiringFixture(t *testing.T) *wiringFixture {
 	return f
 }
 
-// queueEngineRun starts a fake run and walks it to a queued invocation, the
-// next engine pass's first start. Its cards are approved and answered while
-// the gate refuses or passes alike: only the start itself is gated.
 func (f *wiringFixture) queueEngineRun(t *testing.T) {
 	t.Helper()
 	run, err := f.engine.StartFakeRun(t.Context(), engine.FakeRunSpec{
@@ -170,8 +148,6 @@ func (f *wiringFixture) decide(t *testing.T, card domain.RunID, commandID string
 	}
 }
 
-// engineStarted runs one engine pass and reports whether the queued run's
-// invocation reached the driver.
 func (f *wiringFixture) engineStarted(t *testing.T) bool {
 	t.Helper()
 	if _, err := f.engine.Reconcile(t.Context()); err != nil {
@@ -190,7 +166,6 @@ func (f *wiringFixture) submit(t *testing.T, commandID string) error {
 	return err
 }
 
-// submitted reports whether commandID's submission was recorded.
 func (f *wiringFixture) submitted(t *testing.T, commandID string) bool {
 	t.Helper()
 	err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -203,8 +178,6 @@ func (f *wiringFixture) submitted(t *testing.T, commandID string) bool {
 	return err == nil
 }
 
-// controlGate runs the late-bound gate, which is the one Start gives the
-// control routes. The routes themselves are tested in cmd/freesided.
 func (f *wiringFixture) controlGate(t *testing.T) error {
 	t.Helper()
 	return f.store.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -217,7 +190,6 @@ func (f *wiringFixture) intake(t *testing.T) error {
 	return f.loops.IntakeReconcilerLoop.reconcilePresent(t.Context(), f.initiator, wiringIssue)
 }
 
-// admitted reports whether the labeled issue's occurrence was admitted.
 func (f *wiringFixture) admitted(t *testing.T) bool {
 	t.Helper()
 	var admitted bool
@@ -231,14 +203,6 @@ func (f *wiringFixture) admitted(t *testing.T) bool {
 	return admitted
 }
 
-// TestComposedDaemonAppliesTheReadinessGateWhereWorkStarts: through the
-// functions Start composes the daemon with, a project whose readiness breaks
-// in the store is refused new work at each way work starts, and takes it once
-// readiness is repaired. The engine, intake, and reconciler assertions each
-// fail alone when their own wiring drops the gate; client submission and the
-// control routes share the late-bound gate and fail together (#3797). The
-// reconciler's re-entries share one gate field, so one of them stands for
-// all four.
 func TestComposedDaemonAppliesTheReadinessGateWhereWorkStarts(t *testing.T) {
 	t.Parallel()
 	f := newWiringFixture(t)
@@ -246,7 +210,6 @@ func TestComposedDaemonAppliesTheReadinessGateWhereWorkStarts(t *testing.T) {
 
 	f.readiness.trust(readinessReviewDigest, selectorRepositoryID+1, "broken/**")
 	f.readiness.refresh(f.evaluator)
-	// Each check reports with Error, so one lost wiring hides no other.
 	if f.engineStarted(t) {
 		t.Error("the engine started a run while the project was not ready")
 	}
@@ -270,8 +233,6 @@ func TestComposedDaemonAppliesTheReadinessGateWhereWorkStarts(t *testing.T) {
 
 	f.readiness.trust(readinessReviewDigest, selectorRepositoryID, "repaired/**")
 	f.readiness.refresh(f.evaluator)
-	// The engine goes first: its pass would also pick up the work the other
-	// paths are about to start.
 	if !f.engineStarted(t) {
 		t.Error("the engine did not start the held run once the project was ready")
 	}
@@ -297,8 +258,6 @@ const (
 	wiringNewManifest  = `{"name":"app","dependencies":{"left":"^1.0.0","right":"^2.0.0"}}`
 )
 
-// wiringLock locks manifest's dependencies to pinned packages of the npm
-// registry, as npm writes them.
 func wiringLock(manifest string, packages ...string) string {
 	lock := `{"lockfileVersion":3,"packages":{"":` + manifest
 	for _, pkg := range packages {
@@ -315,8 +274,6 @@ func wiringSHA256(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// wiringBuilder records the commit of each build it is asked for and fails
-// it: the test ends where the builder receives the build.
 type wiringBuilder struct{ commits []string }
 
 func (b *wiringBuilder) Build(_ context.Context, request projectimage.Request) (domain.ProjectImage, error) {
@@ -324,7 +281,6 @@ func (b *wiringBuilder) Build(_ context.Context, request projectimage.Request) (
 	return domain.ProjectImage{}, errors.New("the wiring test builds nothing")
 }
 
-// wiringRoom is the image room upkeep reads the recipe in.
 type wiringRoom struct{}
 
 func (wiringRoom) Run(context.Context, string, []string) (verify.StepResult, error) {
@@ -333,11 +289,6 @@ func (wiringRoom) Run(context.Context, string, []string) (verify.StepResult, err
 
 func (wiringRoom) ReadRecipe(context.Context) ([]byte, error) { return []byte(wiringUpkeepRecipe), nil }
 
-// TestComposedDaemonBuildsTheImageForANewTip: through the functions Start
-// composes the daemon with, a reconciler pass that observes a new tip whose
-// checkout changes a locked dependency makes the image builder receive a
-// build for that tip (#3797). The trigger's start pass settles at the old tip
-// first, so the build can only come from the reconciler's handoff.
 func TestComposedDaemonBuildsTheImageForANewTip(t *testing.T) {
 	t.Parallel()
 	source := t.TempDir()
@@ -365,7 +316,6 @@ func TestComposedDaemonBuildsTheImageForANewTip(t *testing.T) {
 		"package.json": wiringNewManifest, "package-lock.json": wiringLock(wiringNewManifest, "left@1.0.0", "right@2.0.0"),
 	})
 
-	// The store's image is current at the old tip.
 	image, err := domain.NewProjectImage(domain.ProjectImageInput{
 		Repository: testTipWatch.Repo, RepositoryID: testTipWatch.RepositoryID, CommitSHA: oldTip,
 		RecipeDigest:       verify.RecipeDigest([]byte(wiringUpkeepRecipe)),
@@ -434,7 +384,6 @@ func TestComposedDaemonBuildsTheImageForANewTip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The composed room is a container's.
 		for _, upkeep := range upkeeps.all() {
 			upkeep.NewRoom = func(domain.ProjectImage, ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
 				return wiringRoom{}, nil

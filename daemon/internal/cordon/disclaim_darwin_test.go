@@ -14,12 +14,10 @@ import (
 )
 
 func init() {
-	// disclaim becomes the program its arguments name, disclaimed.
 	RegisterTestVerb("disclaim", func(args []string) int {
 		fmt.Fprintln(os.Stderr, execDisclaimed(args, os.Environ()))
 		return 1
 	})
-	// files prints the descriptor limit a program it starts has.
 	RegisterTestVerb("files", func([]string) int {
 		out, err := exec.Command("/bin/sh", "-c", "ulimit -n").CombinedOutput()
 		fmt.Printf("%s", out)
@@ -28,15 +26,12 @@ func init() {
 		}
 		return 0
 	})
-	// responsible prints its own pid and the process macOS charges it to.
 	RegisterTestVerb("responsible", func([]string) int {
 		fmt.Printf("%d %d\n", os.Getpid(), responsiblePid(os.Getpid()))
 		return 0
 	})
 }
 
-// TestExecDisclaimed covers the disclaimed start: it replaces the process in
-// place, and what it becomes is charged to itself.
 func TestExecDisclaimed(t *testing.T) {
 	t.Parallel()
 	self, err := os.Executable()
@@ -68,8 +63,6 @@ func TestExecDisclaimed(t *testing.T) {
 	}
 }
 
-// TestDisclaimedProgramsKeepTheirDescriptorLimit: Go raises its own limit and
-// gives a program it starts the one it had itself, and so does this start.
 func TestDisclaimedProgramsKeepTheirDescriptorLimit(t *testing.T) {
 	t.Parallel()
 	self, err := os.Executable()
@@ -95,8 +88,6 @@ func TestDisclaimedProgramsKeepTheirDescriptorLimit(t *testing.T) {
 	}
 }
 
-// TestRunDisclaimed: the verb refuses to run nothing, and one that can't
-// start its program says so rather than looking like the program's own end.
 func TestRunDisclaimed(t *testing.T) {
 	t.Parallel()
 	var stderr bytes.Buffer

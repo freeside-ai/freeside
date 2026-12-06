@@ -20,12 +20,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// authoredExplainOutput is a schema-valid publication-author answer: the five
-// fields recipe v2 stores, all non-empty and screen-clean.
 const authoredExplainOutput = `{"title":"Authored PR title","body":"Authored body prose from the recipe v2 author.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"All required checks passed."}`
 
-// newPublicV2MetadataHarness mirrors newPublicMetadataHarness but freezes recipe
-// v2, so the reviewed candidate is authored and its stored artifact rendered.
 func newPublicV2MetadataHarness(t *testing.T) *productionPublicationHarness {
 	t.Helper()
 	metadata := productionPublicationMetadata()
@@ -35,8 +31,6 @@ func newPublicV2MetadataHarness(t *testing.T) *productionPublicationHarness {
 	return newAuthoredMetadataHarness(t, metadata, nil)
 }
 
-// newAuthoredMetadataHarness builds a declared production harness for an
-// authored publication record under the given extra policy keys.
 func newAuthoredMetadataHarness(
 	t *testing.T, metadata engine.ProductionPublication, extraKeys []domain.PolicyKey,
 ) *productionPublicationHarness {
@@ -70,11 +64,6 @@ func newAuthoredMetadataHarnessFromBase(
 	return p
 }
 
-// TestPublicationAuthorOversizedRuntimeInputReasonsSurviveRestart proves an
-// oversized runtime input refuses each site it would reach with a fixed-text
-// reason that survives a restart. The default policy asks no propose site
-// (#3023), so only the author reason exists and the PR still closes; the human
-// gate asks it, so the closure refuses too and the PR closes nothing.
 func TestPublicationAuthorOversizedRuntimeInputReasonsSurviveRestart(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -175,7 +164,6 @@ func TestPublicationAuthorStoresTextAndPolicyApprovedClose(t *testing.T) {
 	metadata.Title, metadata.Body = "", ""
 	metadata.Recipe = "freeside.client-publication/v2"
 	metadata.SourceIssue = "https://github.com/" + fakePublicationRepo + "/issues/82"
-	// Public gh-imgup template at 5ad83e9b8e7fe096af323128d7af6d1d4020cfcc.
 	template, err := os.ReadFile("../publicationtext/testdata/gh-imgup-template.md")
 	if err != nil {
 		t.Fatal(err)
@@ -186,8 +174,6 @@ func TestPublicationAuthorStoresTextAndPolicyApprovedClose(t *testing.T) {
 	)
 	p := newAuthoredMetadataHarnessFromBase(t, base, metadata, nil,
 		map[string]string{".github/pull_request_template.md": string(template)})
-	// The author leaves out the template's Verification section and closing
-	// line without comment; the publisher supplies both.
 	const reviewNotes = "Watch the empty-input boundary."
 	const body = "## Why\n\nAuthored body prose from the recipe v2 author.\n\n## What\n\n- Handle empty input.\n\n## Review Notes\n\n" + reviewNotes
 	output, err := json.Marshal(map[string]any{"title": "Authored PR title", "body": body, "reviewer_notes": nil, "evidence_refs": []string{}, "outcome_summary": "Reported checks passed."})
@@ -239,7 +225,6 @@ func TestPublicationAuthorStoresTextAndPolicyApprovedClose(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The default policy closes without asking the propose site (#3023).
 	if p.forge.PullRequests()[0].Draft || authorCallCount(driver) != 1 || proposeCallCount(driver) != 0 {
 		t.Fatal("valid inputs did not reach the explain site alone and publish a ready PR")
 	}
@@ -268,10 +253,6 @@ func TestPublicationAuthorStoresTextAndPolicyApprovedClose(t *testing.T) {
 	}
 }
 
-// TestClientSubmissionPublishesPolicyApprovedClose is the #1535 end-to-end
-// proof: a real client submission whose source is a bare issue URL in the
-// daemon's own repository reaches the closure gate with no fixture-registered
-// project, records a policy-approved proposal, and publishes Closes.
 func TestClientSubmissionPublishesPolicyApprovedClose(t *testing.T) {
 	t.Parallel()
 	source := engine.ProductionPublication{SourceIssue: "https://github.com/" + fakePublicationRepo + "/issues/82"}
@@ -326,19 +307,10 @@ func TestClientSubmissionPublishesPolicyApprovedClose(t *testing.T) {
 	}
 }
 
-// cliPublicationSubmission is the operator's side of a `freesided submit`
-// task: a manual submission whose identity starts with "cli:" and whose
-// publication record is the operator's own file. Set on a publicationHarness,
-// it makes a fixture that submits a task do it that way instead of through the
-// client command.
 type cliPublicationSubmission struct {
-	// workUnit says whether the operator passed a work-unit file.
 	workUnit bool
 }
 
-// submitCLIForPublication records the task the way `freesided submit` applies
-// one: the publication record is the client record an operator writes for an
-// issue source, and a declaration exists only when a work-unit file was given.
 func submitCLIForPublication(t *testing.T, h *publicationHarness, project domain.ProjectID, source string, keys []domain.PolicyKey, submissionID string) domain.RunID {
 	t.Helper()
 	publication := engine.ProductionPublication{
@@ -420,11 +392,6 @@ func submitCLIForPublication(t *testing.T, h *publicationHarness, project domain
 	return specificationRunID
 }
 
-// TestCLISubmissionPublishesDeclaredSourceIssue is the #1928 end-to-end proof:
-// a `freesided submit` task whose publication record names its source issue
-// publishes the reference a client task would. With a work-unit declaration
-// the pull request closes the issue; without one the closure gate has no
-// subject, so the pull request carries the plain link and nothing waits.
 func TestCLISubmissionPublishesDeclaredSourceIssue(t *testing.T) {
 	t.Parallel()
 	const issue = "https://github.com/" + fakePublicationRepo + "/issues/82"
@@ -492,10 +459,6 @@ func TestCLISubmissionPublishesDeclaredSourceIssue(t *testing.T) {
 	}
 }
 
-// The fallback does not depend on which screen refused the body, so one screen
-// failure and a provider error cover it. The screens themselves are unit-tested
-// in internal/publicationtext/screen_test.go and
-// internal/inference/publication_author_test.go.
 func TestPublicationAuthorScreenFailureKeepsIndependentClosure(t *testing.T) {
 	secret := "ghp_" + strings.Repeat("x", 36)
 	for _, tc := range []struct {
@@ -588,16 +551,11 @@ func TestPublicationAuthorScreenFailureKeepsIndependentClosure(t *testing.T) {
 	}
 }
 
-// scriptPublicationAuthor builds the harness inference client with the
-// publication-author explain site scripted with one response. It returns the
-// fake driver so a test can count author calls.
 func scriptPublicationAuthor(t *testing.T, p *productionPublicationHarness, script inferencefake.Script) *inferencefake.Driver {
 	t.Helper()
 	return scriptPublicationSites(t, p, script, nil)
 }
 
-// scriptPublicationSites is scriptPublicationAuthor with the source-issue-closure
-// propose site also scripted when propose is non-nil.
 func scriptPublicationSites(
 	t *testing.T, p *productionPublicationHarness, explain inferencefake.Script, propose *inferencefake.Script,
 ) *inferencefake.Driver {
@@ -652,8 +610,6 @@ func siteCallCount(d *inferencefake.Driver, site string) int {
 	return n
 }
 
-// assertClosureOrigin asserts the publication's closure checkpoint admitted a
-// proposal with origin and recorded no fallback cause.
 func assertClosureOrigin(t *testing.T, p *productionPublicationHarness, origin domain.ClosureFlagOrigin) {
 	t.Helper()
 	key := "production-closure/" + string(p.runID) + "/publish-production-" + string(p.runID)
@@ -679,16 +635,11 @@ func assertClosureOrigin(t *testing.T, p *productionPublicationHarness, origin d
 	}
 }
 
-// assertAuthoredMetadata asserts the single PR renders the stored authored
-// artifact (recipe v2), not the v1 claim fallback, and returns the PR body.
 func assertAuthoredMetadata(t *testing.T, p *productionPublicationHarness) string {
 	t.Helper()
 	return assertAuthoredMetadataFor(t, p, "freeside.client-publication/v2")
 }
 
-// assertAuthoredMetadataFor checks the authored PR under a frozen recipe:
-// client v2 and intake v1 end the prose with the producer footer, and client v3
-// and intake v2 end it with the author's last section.
 func assertAuthoredMetadataFor(t *testing.T, p *productionPublicationHarness, recipe string) string {
 	t.Helper()
 	if refs, count := p.forge.Counts(); refs != 1 || count != 1 {
@@ -720,10 +671,6 @@ func assertAuthoredMetadataFor(t *testing.T, p *productionPublicationHarness, re
 	return body
 }
 
-// TestPublicationAuthorStoresAndReplays proves the author runs once for the
-// reviewed candidate, its stored artifact renders the PR, and retry, restart,
-// and external-drift repair replay identical bytes without calling the author
-// again.
 func TestPublicationAuthorStoresAndReplays(t *testing.T) {
 	t.Parallel()
 	p := newPublicV2MetadataHarness(t)
@@ -731,8 +678,6 @@ func TestPublicationAuthorStoresAndReplays(t *testing.T) {
 	driver := scriptPublicationAuthor(t, p, inferencefake.Script{Response: inference.Response{
 		Output: []byte(authoredExplainOutput), ComputeUnits: 5,
 	}})
-	// Interrupt after the ready item commits (the PR is already published),
-	// mirroring the v1 drift-repair fixture.
 	p.workflow = p.newEngine(t, productionCrashSeams{afterReady: func() error {
 		return errors.New("interrupt after ready")
 	}}, true)
@@ -745,8 +690,6 @@ func TestPublicationAuthorStoresAndReplays(t *testing.T) {
 		t.Fatalf("author call count after first publication = %d", got)
 	}
 
-	// External drift: someone edits the PR title and prose. Repair must restore
-	// the stored authored rendering byte-for-byte.
 	p.forge.Mu.Lock()
 	p.forge.PRs[0].Title = "external title"
 	p.forge.PRs[0].Body = strings.Replace(p.forge.PRs[0].Body, "Authored body prose", "Externally changed prose", 1)
@@ -764,10 +707,6 @@ func TestPublicationAuthorStoresAndReplays(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthorReplayToleratesVisibilityReadFailure proves a transient
-// GitHub visibility read failure during drift repair does not flip an already
-// published v2 PR to v1: the stored artifact was already screened for public
-// output, so the render keeps the stored class and replays identical bytes.
 func TestPublicationAuthorReplayToleratesVisibilityReadFailure(t *testing.T) {
 	t.Parallel()
 	p := newPublicV2MetadataHarness(t)
@@ -784,8 +723,6 @@ func TestPublicationAuthorReplayToleratesVisibilityReadFailure(t *testing.T) {
 	}
 	want := assertAuthoredMetadata(t, p)
 
-	// External edit plus a sustained visibility read outage. Repair must restore
-	// the stored v2 rendering, not fall back to v1 on the failed read.
 	p.forge.Mu.Lock()
 	p.forge.PRs[0].Body = strings.Replace(p.forge.PRs[0].Body, "Authored body prose", "Externally changed prose", 1)
 	p.forge.FailRepoRead = true
@@ -800,9 +737,6 @@ func TestPublicationAuthorReplayToleratesVisibilityReadFailure(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthorFallsBackToV1 proves an unavailable author and a
-// screen-failing answer both fall back to the deterministic v1 rendering, the
-// fallback is recorded, and a retry never calls the author again.
 func TestPublicationAuthorFallsBackToV1(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"unavailable", "screen failure", "multiline title"} {
@@ -814,16 +748,11 @@ func TestPublicationAuthorFallsBackToV1(t *testing.T) {
 			case "unavailable":
 				script = inferencefake.Script{Err: errors.New("provider unavailable")}
 			case "screen failure":
-				// Passes the JSON shape but carries a banned close directive, so
-				// the screen refuses the artifact and the candidate falls back.
 				script = inferencefake.Script{Response: inference.Response{
 					Output:       []byte(`{"title":"Authored PR title","body":"Body prose. Closes #82 on merge.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"Done."}`),
 					ComputeUnits: 5,
 				}}
 			case "multiline title":
-				// Passes the explain-site schema (non-empty, in-bound, screen-clean)
-				// but violates the single-line title contract, so the candidate
-				// falls back rather than emit malformed forge metadata.
 				script = inferencefake.Script{Response: inference.Response{
 					Output:       []byte(`{"title":"Authored PR title\nsecond line","body":"Authored body prose from the recipe v2 author.","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"All required checks passed."}`),
 					ComputeUnits: 5,
@@ -835,13 +764,11 @@ func TestPublicationAuthorFallsBackToV1(t *testing.T) {
 			if _, err := p.reconcileLanes(); err != nil {
 				t.Fatal(err)
 			}
-			// v1 rendering: the fallback path produces the v1 claim body.
 			want := assertPublicMetadata(t, p)
 			calls := authorCallCount(driver)
 			if calls != 1 {
 				t.Fatalf("author calls = %d, want 1", calls)
 			}
-			// Retry after a recorded fallback must not call the author again.
 			p.restartDurableState(t)
 			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 			if _, err := p.reconcileLanes(); err != nil {
@@ -857,21 +784,16 @@ func TestPublicationAuthorFallsBackToV1(t *testing.T) {
 	}
 }
 
-// TestPublicationAuthorTargetClassOpens proves the stored artifact's class comes
-// from the repository's visibility, and that a repository that later becomes
-// more open than the stored class allows renders v1 instead of the stored v2.
 func TestPublicationAuthorTargetClassOpens(t *testing.T) {
 	t.Parallel()
 	p := newPublicV2MetadataHarness(t)
 	p.replay = withPublicAccount(t, p, p.replay, publicAccount)
-	// The repository is private at author time, so the stored class is sensitive.
 	p.forge.Mu.Lock()
 	p.forge.Visibility = "private"
 	p.forge.Mu.Unlock()
 	scriptPublicationAuthor(t, p, inferencefake.Script{Response: inference.Response{
 		Output: []byte(authoredExplainOutput), ComputeUnits: 5,
 	}})
-	// Interrupt after the ready item commits so the drift-repair pass re-renders.
 	p.workflow = p.newEngine(t, productionCrashSeams{afterReady: func() error {
 		return errors.New("interrupt after ready")
 	}}, true)
@@ -881,8 +803,6 @@ func TestPublicationAuthorTargetClassOpens(t *testing.T) {
 	}
 	assertAuthoredMetadata(t, p)
 
-	// The repository becomes public: now more open than the stored sensitive
-	// class allows, so the repair pass re-renders v1 in place of the stored v2.
 	p.forge.Mu.Lock()
 	p.forge.Visibility = "public"
 	p.forge.Mu.Unlock()
@@ -894,26 +814,16 @@ func TestPublicationAuthorTargetClassOpens(t *testing.T) {
 	assertPublicMetadata(t, p)
 }
 
-// TestPublicationAuthorFailsClosedOnUnknownVisibility proves that when the
-// repository visibility read fails and the stored class is more restrictive than
-// public, the render fails closed to v1. An unknown current visibility cannot
-// confirm the repository is still as restricted as the stored sensitive class
-// assumes, so private-authored prose must not risk a now-public PR. The
-// normal-class companion (TestPublicationAuthorReplayToleratesVisibilityReadFailure)
-// keeps v2 on the same read failure, because public-grade content is safe under
-// any visibility.
 func TestPublicationAuthorFailsClosedOnUnknownVisibility(t *testing.T) {
 	t.Parallel()
 	p := newPublicV2MetadataHarness(t)
 	p.replay = withPublicAccount(t, p, p.replay, publicAccount)
-	// Private at author time, so the stored class is sensitive.
 	p.forge.Mu.Lock()
 	p.forge.Visibility = "private"
 	p.forge.Mu.Unlock()
 	scriptPublicationAuthor(t, p, inferencefake.Script{Response: inference.Response{
 		Output: []byte(authoredExplainOutput), ComputeUnits: 5,
 	}})
-	// Interrupt after the ready item commits so the drift-repair pass re-renders.
 	p.workflow = p.newEngine(t, productionCrashSeams{afterReady: func() error {
 		return errors.New("interrupt after ready")
 	}}, true)
@@ -921,11 +831,8 @@ func TestPublicationAuthorFailsClosedOnUnknownVisibility(t *testing.T) {
 	if _, err := p.reconcileLanes(); err == nil {
 		t.Fatal("ready crash seam did not fire")
 	}
-	// Published while private with a successful read: the stored v2 renders.
 	assertAuthoredMetadata(t, p)
 
-	// The visibility read now fails. The stored class is sensitive, so the repair
-	// pass cannot confirm the repository is still restricted and falls back to v1.
 	p.forge.Mu.Lock()
 	p.forge.FailRepoRead = true
 	p.forge.Mu.Unlock()

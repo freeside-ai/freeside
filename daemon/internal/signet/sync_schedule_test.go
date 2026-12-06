@@ -9,10 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestScheduleSyncSurface: §5.16 "schedule state is durable, queryable, and
-// synced" at the service boundary — a persisted schedule rides both the
-// bootstrap snapshot and the partial /schedules fetch with its store-stamped
-// metadata, and an empty collection encodes as [], never null.
 func TestScheduleSyncSurface(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

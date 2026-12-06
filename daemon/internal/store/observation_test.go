@@ -33,9 +33,6 @@ func observeRun(t *testing.T, s *store.Store, runID domain.RunID) domain.RunObse
 	return observation
 }
 
-// TestRunObservationRoundTrip: milestones, an invocation observation, and a
-// hold come back validated and in append order through the ObserveRun read
-// surface an operator client consumes.
 func TestRunObservationRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -77,16 +74,12 @@ func TestRunObservationRoundTrip(t *testing.T) {
 		t.Errorf("invocations = %+v", got.Invocations)
 	}
 
-	// An unknown run has an empty, valid observation: nothing observed is a
-	// legitimate state, not an error.
 	empty := observeRun(t, s, "run-unknown")
 	if len(empty.Milestones) != 0 || empty.Hold != nil || len(empty.Invocations) != 0 {
 		t.Errorf("unknown run observation = %+v, want empty", empty)
 	}
 }
 
-// TestRunMilestoneFirstObservationWins: a replayed append with a different
-// instant converges on the recorded row instead of duplicating or erroring.
 func TestRunMilestoneFirstObservationWins(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t, nil)
@@ -112,9 +105,6 @@ func TestRunMilestoneFirstObservationWins(t *testing.T) {
 	}
 }
 
-// TestRunHoldObservationLifecycle: same cause advances only the span's end,
-// a changed cause restarts the span, forward progress clears the hold, and
-// an explicit clear removes it.
 func TestRunHoldObservationLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -163,8 +153,6 @@ func TestRunHoldObservationLifecycle(t *testing.T) {
 		t.Errorf("forward progress left the hold in place: %+v", got.Hold)
 	}
 
-	// A converged milestone replay is not forward progress: replaying the
-	// already-recorded milestone must leave a standing hold alone.
 	recordHold(domain.HoldOperationStopped, admissionEpoch.Add(4*time.Minute))
 	appendMilestone(t, s, domain.RunMilestone{
 		RunID: f.run.ID, Kind: domain.MilestoneInvocationStarted,
@@ -173,8 +161,6 @@ func TestRunHoldObservationLifecycle(t *testing.T) {
 	if got = observeRun(t, s, f.run.ID); got.Hold == nil {
 		t.Error("a converged milestone replay cleared a standing hold")
 	}
-	// A verification milestone only shows the run verifying, so even a new
-	// one leaves the hold to its owner.
 	verification := domain.InvocationID("verify-1")
 	appendMilestone(t, s, domain.RunMilestone{
 		RunID: f.run.ID, Kind: domain.MilestoneVerificationStarted,
@@ -184,8 +170,6 @@ func TestRunHoldObservationLifecycle(t *testing.T) {
 		t.Error("a verification milestone cleared a standing hold")
 	}
 
-	// A clock stepped back below the recorded first instant restarts the
-	// span by overwrite instead of failing the pass that carries the write.
 	recordHold(domain.HoldOperationStopped, admissionEpoch.Add(2*time.Minute))
 	if got = observeRun(t, s, f.run.ID); got.Hold == nil ||
 		!got.Hold.FirstObservedAt.Equal(admissionEpoch.Add(2*time.Minute)) {
@@ -202,9 +186,6 @@ func TestRunHoldObservationLifecycle(t *testing.T) {
 	}
 }
 
-// TestClearRunHoldCause: the cause is a delete predicate, so a lane that
-// ends one cause leaves a hold another cause is keeping exactly as it
-// stands — span included.
 func TestClearRunHoldCause(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -240,8 +221,6 @@ func TestClearRunHoldCause(t *testing.T) {
 	if got = observeRun(t, s, f.run.ID); got.Hold != nil {
 		t.Errorf("matching cause left the hold in place: %+v", got.Hold)
 	}
-	// The closed vocabulary binds the predicate too: an unknown cause is a
-	// contract violation, not a delete that silently matches nothing.
 	if err := clearCause("vibes"); !errors.Is(err, domain.ErrInvalidRunHoldReason) {
 		t.Errorf("unknown cause: ClearRunHoldCause() = %v, want %v",
 			err, domain.ErrInvalidRunHoldReason)
@@ -253,9 +232,6 @@ func TestClearRunHoldCause(t *testing.T) {
 	}
 }
 
-// TestRunHoldAdmissionDetail: an admission refusal's detail round-trips, is
-// not part of the cause (a changed detail keeps the span and is overwritten),
-// and a detail-less write clears it.
 func TestRunHoldAdmissionDetail(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -289,8 +265,6 @@ func TestRunHoldAdmissionDetail(t *testing.T) {
 		t.Fatalf("hold = %+v, want detail %+v", got.Hold, full)
 	}
 
-	// Each unserved part round-trips with the held enrollment it names; the
-	// check-only write below clears it.
 	enrollment := domain.ClientEnrollmentID("claude-ig")
 	for _, unserved := range []domain.AdmissionUnserved{
 		{Part: domain.AgentSelectionPartEnrollment},
@@ -321,7 +295,6 @@ func TestRunHoldAdmissionDetail(t *testing.T) {
 		t.Errorf("detail-less write = %+v, want no detail", got.Hold)
 	}
 
-	// The write re-validates: a detail beside another reason is refused.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.RecordRunHold(ctx, domain.RunHoldObservation{
 			RunID: f.run.ID, Reason: domain.HoldOperationStopped, Detail: full,
@@ -333,10 +306,6 @@ func TestRunHoldAdmissionDetail(t *testing.T) {
 	}
 }
 
-// TestInvocationObservationUpsert: last write wins, including the run
-// binding — the stored row is projection, so a divergent binding is
-// repaired by overwrite, never trusted enough to refuse the write (the
-// refute-pass wedge).
 func TestInvocationObservationUpsert(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -382,10 +351,6 @@ func TestInvocationObservationUpsert(t *testing.T) {
 	}
 }
 
-// TestInvocationObservationKeepsConcludedInstant: re-observing an unchanged
-// concluded observation keeps its first instant, because only a refresh of a
-// status that can decay says anything new; any change, or a stored instant
-// the incoming one cannot follow, still overwrites (issue #3452).
 func TestInvocationObservationKeepsConcludedInstant(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -420,10 +385,6 @@ func TestInvocationObservationKeepsConcludedInstant(t *testing.T) {
 		t.Errorf("unchanged concluded refresh moved observed_at to %v, want %v", got.ObservedAt, admissionEpoch)
 	}
 
-	// Each change overwrites, time and all; every step starts from the
-	// stored row so it differs from it in exactly one field. A live-bit
-	// change has no case: Validate refuses a live concluded observation, so
-	// only a corrupt stored row could differ in it, and that row is replaced.
 	at := admissionEpoch
 	for _, change := range []struct {
 		name  string
@@ -443,8 +404,6 @@ func TestInvocationObservationKeepsConcludedInstant(t *testing.T) {
 		failed.RunID = next.RunID
 	}
 
-	// A stored instant after the incoming one (a stepped-back clock) is
-	// replaced rather than kept.
 	earlier := stored(failed.RunID)
 	earlier.ObservedAt = admissionEpoch
 	record(earlier)
@@ -453,10 +412,6 @@ func TestInvocationObservationKeepsConcludedInstant(t *testing.T) {
 	}
 }
 
-// TestExecutionRecordsProjectMilestones: the admission, export, and outcome
-// authorities carry their observation milestones atomically, whatever lane
-// commits them, and the outcome's summary text never crosses into the
-// projection.
 func TestExecutionRecordsProjectMilestones(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -496,8 +451,6 @@ func TestExecutionRecordsProjectMilestones(t *testing.T) {
 		t.Errorf("outcome milestone = %+v", last)
 	}
 
-	// The export path is exclusive with the outcome, so exercise it on a
-	// fresh store.
 	f2 := newAdmissionFixture(t, nil)
 	s2 := openWithFixture(t, f2, store.Options{AdmissionFloors: attendedFloors()})
 	if err := recordAdmission(t, s2, f2.admission); err != nil {

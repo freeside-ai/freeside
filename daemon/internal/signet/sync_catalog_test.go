@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// catalogSync reads the bootstrap's catalog and the heartbeat's lineup
-// revision from one service.
 func catalogSync(t *testing.T, service *signet.Service) (signet.AgentCatalog, *domain.Digest) {
 	t.Helper()
 	bootstrap, err := service.Bootstrap(context.Background())
@@ -28,11 +26,6 @@ func catalogSync(t *testing.T, service *signet.Service) (signet.AgentCatalog, *d
 	return bootstrap.AgentCatalog, heartbeat.LineupRevision
 }
 
-// TestSyncServesComposedAgentCatalog serves the composed catalog on the
-// bootstrap and its revision on the heartbeat, read at each call: the daemon
-// binds the tree's half after the service is built, once the tree is
-// loaded. The enrollments come from the store at the bootstrap's revision,
-// each with its discovery record once one is recorded.
 func TestSyncServesComposedAgentCatalog(t *testing.T) {
 	t.Parallel()
 	var current *signet.AgentCatalog
@@ -92,10 +85,6 @@ func TestSyncServesComposedAgentCatalog(t *testing.T) {
 	}
 }
 
-// TestSyncServesCatalogWithoutTree is the fake-driver and scenario
-// composition, which load no tree: the catalog is still present, with a
-// null lineup revision and empty lists, and the heartbeat's revision is
-// null.
 func TestSyncServesCatalogWithoutTree(t *testing.T) {
 	t.Parallel()
 	service := signet.NewService(storetest.Open(t, t.TempDir()+"/signet.db", store.Options{}))
@@ -122,7 +111,6 @@ func TestSyncServesCatalogWithoutTree(t *testing.T) {
 	if !strings.Contains(string(encodedBootstrap), catalog) {
 		t.Fatalf("bootstrap = %s, want %s", encodedBootstrap, catalog)
 	}
-	// Required on the wire: an explicit null, never absent.
 	if !strings.Contains(string(encodedHeartbeat), `"lineup_revision":null`) {
 		t.Fatalf("lineup_revision is not an explicit null in %s", encodedHeartbeat)
 	}

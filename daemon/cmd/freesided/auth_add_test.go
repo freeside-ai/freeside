@@ -24,9 +24,6 @@ import (
 
 const authAddTestToken = "sk-ant-" + "oat01-command-fixture-0123456789abcdef"
 
-// unavailableRuntime lists no volumes and then fails the volume create, the
-// first mutating call Claude enrollment makes; any other method would panic
-// on the nil embedded interface, proving the command went no further.
 type unavailableRuntime struct{ ward.Runtime }
 
 func (unavailableRuntime) ListVolumes(context.Context) ([]ward.VolumeSummary, error) {
@@ -37,15 +34,12 @@ func (unavailableRuntime) CreateVolume(context.Context, string, int64, []ward.La
 	return errors.New("runtime unavailable")
 }
 
-// unavailableAttachedRuntime is unavailableRuntime for the Antigravity
-// guests; it starts nothing, and enrollment fails before it would.
 type unavailableAttachedRuntime struct{ unavailableRuntime }
 
 func (unavailableAttachedRuntime) StartAttached(context.Context, string, io.Reader, io.Writer, io.Writer) (int, error) {
 	return 0, errors.New("runtime unavailable")
 }
 
-// fakeTerminal stands in for the operator's terminal and counts restores.
 type fakeTerminal struct{ restored int }
 
 func (f *fakeTerminal) claim(stdin io.Reader, stdout, stderr io.Writer) (ward.AntigravityTerminal, func() error, error) {
@@ -138,8 +132,6 @@ func TestAuthAddCodexEnrollsAndListsTheEnrollment(t *testing.T) {
 	}
 }
 
-// writeCodexLoginWithAccount writes an operator Codex login whose tokens name
-// the account an enrollment binds.
 func writeCodexLoginWithAccount(t *testing.T, path string) {
 	t.Helper()
 	var input map[string]any
@@ -156,11 +148,6 @@ func writeCodexLoginWithAccount(t *testing.T, path string) {
 	}
 }
 
-// TestAuthAddAdoptsTheStoreEnrollCodexEnrolled proves auth add on an identity
-// enroll-codex first enrolled records the client enrollment over the live
-// store as it stands: it spends no login, writes no store byte, and leaves no
-// hold, even given the login enroll-codex already spent. A rerun reuses the
-// enrollment and records nothing.
 func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -190,7 +177,6 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 		t.Fatal(err)
 	}
 	liveDigest := domain.Digest(contentaddr.Sum(live))
-	// enroll-codex records the store path resolved, and TempDir's may not be.
 	wantStorePath, err := filepath.EvalSymlinks(storePath)
 	if err != nil {
 		t.Fatal(err)
@@ -269,9 +255,6 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 	}
 }
 
-// TestAuthAddClaudeFailureLeavesARetryableEnrollment drives the command up
-// to the runtime: the identity and enrollment are recorded, no generation
-// is, and neither output stream nor the error carries the token.
 func TestAuthAddClaudeFailureLeavesARetryableEnrollment(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -300,9 +283,6 @@ func TestAuthAddClaudeFailureLeavesARetryableEnrollment(t *testing.T) {
 	}
 }
 
-// A failed Antigravity enrollment leaves the identity and an enrollment with
-// no generation, which auth list shows with its masked label, and the
-// operator's terminal is restored.
 func TestAuthAddAntigravityFailureLeavesARetryableEnrollment(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -332,7 +312,6 @@ func TestAuthAddAntigravityFailureLeavesARetryableEnrollment(t *testing.T) {
 	}
 }
 
-// Without a terminal the command refuses before it opens the store.
 func TestAuthAddAntigravityRequiresATerminal(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -505,9 +484,6 @@ func runAuthListForTest(t *testing.T, dbPath string) authListOutput {
 	return listed
 }
 
-// TestParseAntigravityCallApproval pins the -approve-calls answers auth add
-// and auth re-enroll share: none approves nothing, a list approves its
-// kinds, and none can't join a list.
 func TestParseAntigravityCallApproval(t *testing.T) {
 	t.Parallel()
 	for value, want := range map[string][]domain.AntigravityCallKind{

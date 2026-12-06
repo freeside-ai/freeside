@@ -18,14 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publicationtext"
 )
 
-// publicationUnsafeContentCorpus is the shared body-content escape corpus: text
-// that public output must refuse whatever recipe screens it. It is revision 63's
-// escape corpus plus the encoded and reserved-section variants. The v1 metadata
-// screen (TestPublicMetadataScreensFullArtifact) and the v2 authored-field screen
-// both run it, so a construct that escapes one screen cannot slip through the
-// other. Structurally-invalid-but-safe v1 inputs (empty, missing title,
-// oversize) stay inline in the v1 test: they exercise v1's title/description
-// shape, not content safety.
 var publicationUnsafeContentCorpus = []string{
 	"# Title\ninvalid\xff", "# Title\nTab\there", "# Title\r\nDescription", "# Title\nZero\u200bwidth",
 	"# Title\nFixes #82", "# Closes example/project#82\nDescription", "# Title\nresolves https://github.com/example/project/issues/82",
@@ -41,10 +33,6 @@ var publicationUnsafeContentCorpus = []string{
 	"# Title\n## V&#101;rifi&amp;#99;ation",
 }
 
-// authoredFixture builds a valid authoring artifact with the given body and
-// optional evidence references, for the renderer tests. The screen tests
-// hand-build structs instead, so they can exercise inputs (invalid UTF-8) the
-// constructor rejects.
 func authoredFixture(t *testing.T, body string, refs ...domain.PublicationEvidenceReference) domain.PublicationAuthoring {
 	t.Helper()
 	a, err := domain.NewPublicationAuthoring(domain.PublicationAuthoringInput{
@@ -65,8 +53,6 @@ func authoredFixture(t *testing.T, body string, refs ...domain.PublicationEviden
 
 func TestScreenAuthoredTextRejectsUnsafeContentInEveryField(t *testing.T) {
 	t.Parallel()
-	// Each unsafe string is refused wherever it sits, and no error repeats the
-	// refused bytes.
 	fields := []struct {
 		name string
 		set  func(a *domain.PublicationAuthoring, bad string)
@@ -109,9 +95,7 @@ func TestScreenAuthoredTextAcceptsSafeArtifact(t *testing.T) {
 	t.Parallel()
 	notes := "Reviewer context, all inert."
 	a := domain.PublicationAuthoring{
-		Title: "Outcome title",
-		// Benign emphasis and inline code must survive the delimiter-collapse pass:
-		// collapsing them yields plain prose, not an unsafe token.
+		Title:          "Outcome title",
 		Body:           "# Heading\n\nA paragraph mentioning @octocat and #123, with **bold**, _italic_, and `code`.",
 		OutcomeSummary: "The change is complete.",
 		ReviewerNotes:  &notes,
@@ -123,16 +107,6 @@ func TestScreenAuthoredTextAcceptsSafeArtifact(t *testing.T) {
 
 func TestScreenAuthoredTextRejectsDelimiterSplicedSecrets(t *testing.T) {
 	t.Parallel()
-	// Each body splits a valid-format GitHub token at the shared rule's floor
-	// (ghp_ + 16 chars, so neither piece alone is a token) with a
-	// construct GitHub collapses out of its visible text: emphasis, a code span,
-	// backslash escapes, entity-encoded emphasis, link/image syntax whose
-	// bracketed text the renderer keeps while dropping the target, and a code span
-	// whose padding GitHub strips (a leading/trailing space, or interior newlines
-	// that become spaces and are then padding-stripped). The raw source scan sees
-	// the interrupting punctuation and passes; the visible form GitHub renders is
-	// the intact token. The v2 field screen must refuse all of them, and must not
-	// echo the reconstructed secret.
 	lead, tail := strings.Repeat("z", 8), strings.Repeat("z", 6)
 	for name, spliced := range map[string]string{
 		"emphasis":          "ghp_" + lead + "**zz**" + tail,
@@ -159,11 +133,6 @@ func TestScreenAuthoredTextRejectsDelimiterSplicedSecrets(t *testing.T) {
 
 func TestScreenAuthoredTextAcceptsBenignInteriorNewlineSpan(t *testing.T) {
 	t.Parallel()
-	// Boundary counterpart to the code-span-newline reject case: a code span with
-	// an interior newline but no surrounding padding renders as "z z" (the newline
-	// becomes a single space that survives), so it does not reconstruct a
-	// contiguous token. The code-span normalization must strip padding only, not
-	// collapse the surviving separator, so this benign body stays accepted.
 	lead, tail := strings.Repeat("z", 8), strings.Repeat("z", 6)
 	a := domain.PublicationAuthoring{
 		Title:          "Safe title",
@@ -177,7 +146,6 @@ func TestScreenAuthoredTextAcceptsBenignInteriorNewlineSpan(t *testing.T) {
 
 func TestRenderAuthoredBodyProseNeutralizesGFMExtensions(t *testing.T) {
 	t.Parallel()
-	// Strikethrough and table pipes are GFM extensions outside the allowlist.
 	prose := renderAuthoredBodyProse("See ~~old~~ text in a | b table.")
 	if strings.Contains(prose, "~~") {
 		t.Errorf("strikethrough not neutralized:\n%s", prose)
@@ -185,15 +153,12 @@ func TestRenderAuthoredBodyProseNeutralizesGFMExtensions(t *testing.T) {
 	if !strings.Contains(prose, `\|`) {
 		t.Errorf("table pipe not escaped:\n%s", prose)
 	}
-	// A thematic break is not on the allowlist and must render as literal text,
-	// whether or not it is spaced (a spaced rule also matches a list marker).
 	for _, rule := range []string{"---", "***", "___", "- - -", "* * *"} {
 		got := renderAuthoredBodyProse("before\n\n" + rule + "\n\nafter")
 		if !strings.Contains(got, `\`+rule) {
 			t.Errorf("thematic break %q not neutralized:\n%s", rule, got)
 		}
 	}
-	// A real list item keeps its live marker; the rule pattern must not catch it.
 	list := renderAuthoredBodyProse("- a real item")
 	if strings.HasPrefix(list, `\`) {
 		t.Errorf("list item wrongly neutralized as a thematic break:\n%s", list)
@@ -202,9 +167,6 @@ func TestRenderAuthoredBodyProseNeutralizesGFMExtensions(t *testing.T) {
 
 func TestPublicationRecipeIdentifiers(t *testing.T) {
 	t.Parallel()
-	// The recipe identifiers are stored-record contract strings: a frozen record
-	// names its recipe and the engine dispatches on it. Pin them so a rename is a
-	// deliberate, reviewed change rather than a silent drift.
 	for got, want := range map[string]string{
 		clientPublicationRecipeV2: "freeside.client-publication/v2",
 		clientPublicationRecipeV3: "freeside.client-publication/v3",
@@ -237,7 +199,6 @@ func TestRenderAuthoredPublicationNeutralizesActiveConstructs(t *testing.T) {
 	if !strings.Contains(rendered, "www.example.test") || strings.Contains(rendered, " www.example.test ") {
 		t.Errorf("www host not code-wrapped:\n%s", rendered)
 	}
-	// Raw HTML shows as text, not markup.
 	for _, raw := range []string{"<b>", "<script>", "</script>"} {
 		if strings.Contains(rendered, raw) {
 			t.Errorf("raw HTML survived: %q\n%s", raw, rendered)
@@ -246,7 +207,6 @@ func TestRenderAuthoredPublicationNeutralizesActiveConstructs(t *testing.T) {
 	if !strings.Contains(rendered, "&lt;b&gt;bold&lt;/b&gt;") {
 		t.Errorf("HTML not escaped inert:\n%s", rendered)
 	}
-	// Link and image targets are dropped; their text survives.
 	for _, target := range []string{"example.test/link", "example.test/img"} {
 		if strings.Contains(rendered, target) {
 			t.Errorf("link/image target survived: %q\n%s", target, rendered)
@@ -276,8 +236,6 @@ func TestRenderAuthoredPublicationKeepsAllowedConstructsLive(t *testing.T) {
 			t.Errorf("allowed construct not kept live: %q\n%s", live, rendered)
 		}
 	}
-	// Inside a fenced block GitHub autolinks nothing, so the content is emitted
-	// verbatim rather than code-wrapped a second time.
 	if !strings.Contains(rendered, "code @notmention #999 https://example.test/inert") {
 		t.Errorf("fenced code content was rewritten:\n%s", rendered)
 	}
@@ -285,13 +243,10 @@ func TestRenderAuthoredPublicationKeepsAllowedConstructsLive(t *testing.T) {
 
 func TestRenderAuthoredBodyProseClosesOpenFence(t *testing.T) {
 	t.Parallel()
-	// An author who opens a fence and never closes it must not swallow the
-	// publisher's sections appended after the prose.
 	prose := renderAuthoredBodyProse("Intro.\n\n```go\nfmt.Println(\"x\")")
 	if !strings.HasSuffix(prose, "\n```") {
 		t.Errorf("open fence not closed:\n%s", prose)
 	}
-	// A well-formed fence is left with its own single closing delimiter.
 	closed := renderAuthoredBodyProse("```\nx\n```")
 	if strings.Count(closed, "```") != 2 {
 		t.Errorf("closed fence was altered:\n%s", closed)
@@ -300,28 +255,16 @@ func TestRenderAuthoredBodyProseClosesOpenFence(t *testing.T) {
 
 func TestRenderAuthoredBodyProseMatchesGFMFenceGrammar(t *testing.T) {
 	t.Parallel()
-	// A backtick run followed by a non-ASCII space (here NBSP) does not close a
-	// fence under GFM, so the renderer must keep the fence open and append its own
-	// closing delimiter; otherwise GitHub draws the appended publisher sections
-	// into the code block. strings.TrimSpace would wrongly treat the NBSP line as
-	// a close.
 	nbsp := renderAuthoredBodyProse("```\ncode\n``` ")
 	if !strings.HasSuffix(nbsp, "\n```") {
 		t.Errorf("NBSP after a backtick run wrongly closed the fence:\n%q", nbsp)
 	}
-	// A backtick fence whose info string contains a backtick does not open a fence
-	// under GFM, so the line after it must be neutralized as prose, not emitted
-	// verbatim. Here @octocat must be code-wrapped, not left as a live mention.
 	badInfo := renderAuthoredBodyProse("```foo`bar\n@octocat\n```")
 	if !strings.Contains(badInfo, "`@octocat`") {
 		t.Errorf("backtick in the info string wrongly opened a verbatim fence:\n%q", badInfo)
 	}
 }
 
-// assertFencesTopLevel checks rendered prose the way GitHub reads it: every
-// fence opener outside a fence sits at column 0, where it is always top-level,
-// and no fence is open at the end, so nothing appended after the prose renders
-// as code (#3053).
 func assertFencesTopLevel(t *testing.T, rendered string) {
 	t.Helper()
 	var fence string
@@ -344,11 +287,6 @@ func assertFencesTopLevel(t *testing.T, rendered string) {
 	}
 }
 
-// A fence inside a list item or blockquote ends on GitHub where the container
-// ends, so the renderer emits every fence at column 0 and decides closure on
-// the emitted line. Otherwise a later top-level fence reads as the list
-// fence's closer and leaves the publisher's sections in code, or a closer
-// GitHub accepts goes unseen and the prose after it is emitted raw (#3053).
 func TestRenderAuthoredBodyProseEmitsFencesAtColumnZero(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, body, want string }{
@@ -384,10 +322,6 @@ func TestRenderAuthoredBodyProseEmitsFencesAtColumnZero(t *testing.T) {
 	}
 }
 
-// A delimiter row with no pipe opens a one-column table on GitHub, and a | in
-// a code span below it then splits the span and leaves its text live (#3073).
-// The renderer escapes the row's first non-space character and keeps its
-// indentation; lines that open no table stay as they were.
 func TestRenderAuthoredBodyProseEscapesPipeFreeDelimiterRows(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, body, want string }{
@@ -463,8 +397,6 @@ func TestRenderAuthoredPublicationIsDeterministic(t *testing.T) {
 	golden.Assert(t, "publication_render_v2_body", []byte(first))
 }
 
-// v3RenderFixture is the determinism fixture with an evidence reference, so the
-// v3 tests prove the reference is dropped rather than merely absent.
 func v3RenderFixture(t *testing.T) domain.PublicationAuthoring {
 	t.Helper()
 	ref := domain.PublicationEvidenceReference{ArtifactID: "artifact-1", Digest: domain.Digest("sha256:" + strings.Repeat("c", 64))}
@@ -480,8 +412,6 @@ func v3RenderFixture(t *testing.T) domain.PublicationAuthoring {
 	return a
 }
 
-// Under client v3 the body ends with the author's last section: no rule, no
-// producer line, no evidence list, and no digest (#3022 criterion 3).
 func TestRenderAuthoredPublicationV3EndsWithTheProse(t *testing.T) {
 	t.Parallel()
 	a := v3RenderFixture(t)
@@ -501,8 +431,6 @@ func TestRenderAuthoredPublicationV3EndsWithTheProse(t *testing.T) {
 	golden.Assert(t, "publication_render_v3_body", []byte(body))
 }
 
-// Each intake recipe renders exactly like the client recipe of its generation,
-// so intake v1 keeps v2's frozen footer and intake v2 drops it.
 func TestRenderAuthoredPublicationIntakeRecipesMatchClientGenerations(t *testing.T) {
 	t.Parallel()
 	a := v3RenderFixture(t)
@@ -521,15 +449,10 @@ func TestRenderAuthoredPublicationIntakeRecipesMatchClientGenerations(t *testing
 	}
 }
 
-// liveMarkdownCorpus is the rendered-body fixture the opt-in live check sends
-// through GitHub's Markdown API. It exercises every active construct the screen
-// permits as prose (mentions, issue and cross references, a commit token, bare
-// URLs, raw HTML, links and images) so the API's own renderer proves them inert.
 const liveMarkdownCorpus = "Ping @octocat, see #123, owner/repo#5, GH-7 and commit deadbeefcafe.\n" +
 	"Docs at https://example.test/x and www.example.test.\n" +
 	"Raw <b>bold</b> and a [link](https://example.test/l) and ![image](https://example.test/i.png)."
 
-// liveMarkdownEnabled skips a live test unless the opt-in env var is set.
 func liveMarkdownEnabled(t *testing.T) {
 	t.Helper()
 	if os.Getenv("FREESIDE_MARKDOWN_LIVE_TEST") != "1" {
@@ -539,10 +462,6 @@ func liveMarkdownEnabled(t *testing.T) {
 	}
 }
 
-// renderMarkdownViaGitHub renders text through GitHub's own GFM Markdown API in
-// the configured repository context and returns the HTML. It is the external
-// oracle the opt-in live tests use: GitHub's renderer, not our model, decides
-// what the visible output is.
 func renderMarkdownViaGitHub(t *testing.T, text string) string {
 	t.Helper()
 	repo := os.Getenv("FREESIDE_MARKDOWN_LIVE_REPO")
@@ -577,9 +496,6 @@ func renderMarkdownViaGitHub(t *testing.T, text string) string {
 	return string(out)
 }
 
-// htmlTagRe strips HTML tags so the rendered HTML can be reduced to the visible
-// text a reader sees. renderedPATRe matches a valid-format GitHub token payload,
-// at the 16-character floor of the shared credentialpattern rule.
 var (
 	htmlTagRe     = regexp.MustCompile(`<[^>]*>`)
 	renderedPATRe = regexp.MustCompile(`ghp_[A-Za-z0-9]{16,}`)
@@ -595,8 +511,6 @@ func TestRenderAuthoredPublicationLiveMarkdownStaysInert(t *testing.T) {
 	}
 	_, rendered := renderAuthoredPublication(clientPublicationRecipeV2, a)
 	htmlOut := renderMarkdownViaGitHub(t, rendered)
-	// The author prose must never produce an active link, an image, a mention
-	// hovercard, or an issue/commit reference in GitHub's own renderer.
 	for _, forbidden := range []string{"<a ", "<a>", "<img", "user-mention", "issue-link", "commit-link", "team-mention"} {
 		if strings.Contains(htmlOut, forbidden) {
 			t.Errorf("author prose produced %q in GitHub-rendered HTML:\n%s", forbidden, htmlOut)
@@ -604,9 +518,6 @@ func TestRenderAuthoredPublicationLiveMarkdownStaysInert(t *testing.T) {
 	}
 }
 
-// GitHub's renderer is the oracle for the delimiter-row escape: without it,
-// each body opens a one-column table and the split code span leaves the
-// mention live (#3073).
 func TestRenderAuthoredBodyProseLiveDelimiterRowsStayInert(t *testing.T) {
 	t.Parallel()
 	liveMarkdownEnabled(t)
@@ -624,12 +535,6 @@ func TestRenderAuthoredBodyProseLiveDelimiterRowsStayInert(t *testing.T) {
 	}
 }
 
-// adversarialSecretCorpus builds authored bodies that split a valid-format PAT
-// with a construct GitHub collapses out of its visible text. Every entry is
-// designed to reconstruct once GitHub renders it; the screen must refuse them
-// all (pinned offline by TestScreenAuthoredTextRejectsDelimiterSplicedSecrets),
-// and the live oracle confirms the reconstruction is real against GitHub's own
-// renderer. The ref-link entry carries its definition so GitHub resolves it.
 func adversarialSecretCorpus() []string {
 	lead, tail := strings.Repeat("z", 8), strings.Repeat("z", 6)
 	return []string{
@@ -645,13 +550,6 @@ func adversarialSecretCorpus() []string {
 	}
 }
 
-// TestScreenRefusesWhatGitHubReconstructs is the completeness oracle for the
-// visible-text-reconstruction class. For each adversarial body it asks GitHub's
-// own renderer for the visible text; whenever that text reconstructs a valid PAT
-// payload, the screen must have refused the body. A GFM reduction the collapse
-// fails to model would surface here as a body GitHub reconstructs but the screen
-// accepted, turning "did I miss a GFM clause?" into a tested assertion rather
-// than hand-enumeration. Opt-in: it needs network access to the Markdown API.
 func TestScreenRefusesWhatGitHubReconstructs(t *testing.T) {
 	t.Parallel()
 	liveMarkdownEnabled(t)
@@ -666,8 +564,6 @@ func TestScreenRefusesWhatGitHubReconstructs(t *testing.T) {
 		case reconstructs && screened == nil:
 			t.Errorf("case %d: GitHub reconstructs a PAT but the screen accepted the body; an unmodeled GFM reduction leaks", i)
 		case !reconstructs:
-			// The fixture did not reconstruct in GitHub (for example a renderer
-			// change); not a leak, but flag it so a strawman fixture is noticed.
 			t.Logf("case %d: GitHub did not reconstruct a PAT for this fixture (screened=%v)", i, screened != nil)
 		}
 	}

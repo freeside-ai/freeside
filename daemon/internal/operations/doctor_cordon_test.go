@@ -23,9 +23,6 @@ func cordonedFinding(t *testing.T, report operations.DoctorReport) (operations.D
 	return report.Findings[i], true
 }
 
-// TestDoctorReportsTheCordonedClassWithoutConverging shows the finding
-// follows the newest record for the cordon's configuration and files no
-// health item, whatever it says.
 func TestDoctorReportsTheCordonedClassWithoutConverging(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{BackupHealthSource: &mutableBackupHealth{health: domain.BackupHealth{
@@ -68,7 +65,7 @@ func TestDoctorReportsTheCordonedClassWithoutConverging(t *testing.T) {
 		}
 	}
 	for _, step := range []struct {
-		outcome domain.ConformanceOutcome // "" records nothing
+		outcome domain.ConformanceOutcome
 		healthy bool
 		detail  string
 	}{
@@ -110,11 +107,6 @@ func openHealthItems(t *testing.T, ctx context.Context, attention *signet.Servic
 	return open
 }
 
-// TestDoctorReportsEachHostsCordonedProof is #2165's acceptance 6: one
-// cordoned_conformance finding per host, each naming the host, its newest
-// record's outcome, generation, configuration, and time, and its
-// conditions. The daemon's host must hold its pass for the running
-// configuration and is left out when the daemon runs no cordon.
 func TestDoctorReportsEachHostsCordonedProof(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{BackupHealthSource: &mutableBackupHealth{health: domain.BackupHealth{
@@ -207,8 +199,6 @@ func TestDoctorReportsEachHostsCordonedProof(t *testing.T) {
 	record(hostB, domain.ConformancePassed, running)
 	findings = cordoned()
 	check(findings[0], true, "host daemon:", "generation 3 is passed")
-	// A pass with the condition still set isn't healthy: the runner clears
-	// it when it settles the host.
 	check(findings[1], false, "host host-b:", "generation 4 is passed", "conditions: proof_not_current")
 
 	doctor.CordonConfigurationDigest = ""

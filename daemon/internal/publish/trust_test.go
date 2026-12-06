@@ -13,16 +13,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// testTrustRepo is the repository testCandidate publishes to; its trust
-// fixtures below are what the drift gate checks the candidate against.
 const (
 	testTrustRepo       = "freeside-ai/evidence-repo"
 	fixtureRepositoryID = int64(990011)
 )
 
-// trustProfileForRepo builds a conformant, human-approved trust profile for
-// repo via the trusted constructor: read_only tokens, no OIDC/secret/self-
-// hosted/pull_request_target allowance, bound to a fixed audit digest.
 func trustProfileForRepo(t *testing.T, repo string) domain.AutomationTrustProfile {
 	t.Helper()
 	return trustProfileForRepoID(t, repo, fixtureRepositoryID)
@@ -33,8 +28,6 @@ func trustProfileForRepoID(t *testing.T, repo string, repositoryID int64) domain
 	return trustProfileWithStance(t, repo, repositoryID, domain.AutomationChangesBlocked)
 }
 
-// trustProfileWithStance is trustProfileForRepoID under the given
-// candidate_automation_changes stance.
 func trustProfileWithStance(
 	t *testing.T, repo string, repositoryID int64, stance domain.AutomationChangePolicy,
 ) domain.AutomationTrustProfile {
@@ -57,9 +50,6 @@ func trustProfileWithStance(
 	return p
 }
 
-// workflowAuditForRepo builds the conformant audit that matches
-// trustProfileForRepo: the bound surface digest, read_only tokens, and no
-// privilege the profile does not allow.
 func workflowAuditForRepo(t *testing.T, repo string) domain.WorkflowAudit {
 	t.Helper()
 	evidence := workflowAuditEvidenceForRepo(t, repo)
@@ -89,8 +79,6 @@ func testTrustProfile(t *testing.T) domain.AutomationTrustProfile {
 	return trustProfileForRepo(t, testTrustRepo)
 }
 
-// testTrustProfileDigest is the digest testCandidate binds to; the
-// conformant trust source and seedTrust both resolve to the same profile.
 func testTrustProfileDigest(t *testing.T) domain.Digest {
 	t.Helper()
 	return testTrustProfile(t).ProfileDigest
@@ -101,10 +89,6 @@ func testWorkflowAudit(t *testing.T) domain.WorkflowAudit {
 	return workflowAuditForRepo(t, testTrustRepo)
 }
 
-// memoryTrustSource is the in-memory TrustSource fake, mirroring
-// memoryLedger: a fixed current profile/audit plus injectable failure. A nil
-// profile or audit models "none recorded", which the drift gate fails closed
-// on. The repo argument is ignored: a fixture is built for one repository.
 type memoryTrustSource struct {
 	profile *domain.AutomationTrustProfile
 	audit   *domain.WorkflowAudit
@@ -120,10 +104,6 @@ func (s memoryTrustSource) CurrentTrust(context.Context, string) (publish.Curren
 
 var _ publish.TrustSource = memoryTrustSource{}
 
-// sourceWorkflowAuditor adapts the pre-#182 trust fixtures into a fresh-audit
-// port for publisher tests. Production uses GitHubWorkflowAuditor; these tests
-// deliberately keep their existing fixed observation so each gate case stays
-// focused on one axis.
 type sourceWorkflowAuditor struct{ source publish.TrustSource }
 
 func (a sourceWorkflowAuditor) Audit(ctx context.Context, repo, _ string) (domain.WorkflowAudit, error) {
@@ -139,8 +119,6 @@ func (a sourceWorkflowAuditor) Audit(ctx context.Context, repo, _ string) (domai
 
 var _ publish.WorkflowAuditor = sourceWorkflowAuditor{}
 
-// conformantTrust is the memory trust source testCandidate passes the drift
-// gate against: the current profile it is bound to and a matching audit.
 func conformantTrust(t *testing.T) memoryTrustSource {
 	t.Helper()
 	p := testTrustProfile(t)
@@ -148,9 +126,6 @@ func conformantTrust(t *testing.T) memoryTrustSource {
 	return memoryTrustSource{profile: &p, audit: &a}
 }
 
-// seedTrust records a conformant profile and audit for repo into a store,
-// so a store-backed publisher (openKillHarness) passes the drift gate. It
-// returns the recorded profile's digest, which a candidate must bind to.
 func seedTrust(t *testing.T, s *store.Store, repo string) domain.Digest {
 	t.Helper()
 	profile := trustProfileForRepo(t, repo)
@@ -174,9 +149,6 @@ func seedTrustProfile(t *testing.T, s *store.Store, profile domain.AutomationTru
 	return profile.ProfileDigest
 }
 
-// TestStoreTrustSourceReturnsLatest: the store-backed source reports no
-// profile/audit for an unseeded repository (absence the gate fails closed
-// on) and the recorded profile/audit once seeded.
 func TestStoreTrustSourceReturnsLatest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -207,14 +179,6 @@ func TestStoreTrustSourceReturnsLatest(t *testing.T) {
 	}
 }
 
-// TestTrustCandidateAdoptionClaimNeedsTransition pins the adoption arm's
-// re-derivation (issue #611, Codex round 2): Candidate.
-// AdoptedTrustProfileDigest is a claim, so the drift gate accepts a
-// review-configuration-only supersession only when the run's command-backed
-// recovery transition names exactly that supersession. A claim with no
-// transition, a mismatched transition, a missing adoption capability, or no
-// run binding fails closed as ordinary drift; only the fully matching
-// transition passes.
 func TestTrustCandidateAdoptionClaimNeedsTransition(t *testing.T) {
 	t.Parallel()
 	authorized := testTrustProfile(t)

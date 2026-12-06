@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// TestAuditHandoffTipRequiresTheRequestedTarget pins that the handoff audit
-// is the auditor's observation of exactly the repository and ref the handoff
-// asked for, at a full commit: the store binds the sealed tip to that audit's
-// ref, so an audit of any other target is refused before it is recorded.
 func TestAuditHandoffTipRequiresTheRequestedTarget(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {

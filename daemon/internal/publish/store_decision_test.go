@@ -344,8 +344,6 @@ func assertDecisionRows(t *testing.T, s *store.Store, wantAudits, wantIntents in
 		if err != nil {
 			return err
 		}
-		// The decision's audits come from fixture auditors that report no
-		// ref; the handoff audits a sealing fixture seeded name theirs.
 		decisionAudits := 0
 		for _, audit := range audits {
 			if audit.Audit.AuditedRef == "" {
@@ -408,9 +406,6 @@ func TestStorePublicationDecisionCommitsFreshAuditWithIntent(t *testing.T) {
 	}
 }
 
-// TestPublishThenConvergeSaysTheSameAboutCI: convergence takes no audit before
-// it composes, so it must read the fact Publish's own audit recorded and
-// render the same bytes, or every recovery would edit the pull request.
 func TestPublishThenConvergeSaysTheSameAboutCI(t *testing.T) {
 	t.Parallel()
 	found, none := true, false
@@ -631,14 +626,8 @@ func TestPublishExecutionHoldsSourceHeadAgainstRecordedExport(t *testing.T) {
 	}
 }
 
-// testMergeSHA names the merge of testHeadSHA into the moved tip
-// testOtherSHA that the handoff gate tests verify.
 const testMergeSHA = "2222222222222222222222222222222222222222"
 
-// sealMovedHandoff seals the candidate's handoff at the moved tip
-// testOtherSHA. With prove set, it also records a passed clean-verification
-// proof of the merge into that tip as the handoff's merge, bound to the
-// candidate's repository and base ref after prove alters that revision.
 func sealMovedHandoff(
 	t *testing.T, s *store.Store, candidate *publish.Candidate, prove func(*domain.BaseRevision),
 ) {
@@ -696,22 +685,10 @@ func sealMovedHandoff(
 	candidate.HandoffCheck = &check
 }
 
-// TestPublishExecutionHandoffGate pins the publication decision's handoff
-// gate (issue #2644): a new execution publication publishes only under the
-// sealed handoff check of its own run and publication, and a tip that moved
-// past the evidence base only with a verified merge of the head into it. The
-// tip is never re-resolved: an advance after the seal publishes. The sealed
-// check must cite a recorded audit that observed its tip on the candidate's
-// repository and base ref (#2073).
 func TestPublishExecutionHandoffGate(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
-		prepare func(t *testing.T, s *store.Store, candidate *publish.Candidate)
-		// rebind, when set, repoints the sealed row (and the candidate's
-		// copy) at the audit it returns, zero for none, after prepare. The
-		// seal refuses each such audit, so the rows are written past it to
-		// prove the decision refuses them on its own; wantMessage names the
-		// audit refusal so an earlier refusal cannot satisfy the case.
+		prepare     func(t *testing.T, s *store.Store, candidate *publish.Candidate)
 		rebind      func(t *testing.T, tx *store.InternalTx, candidate publish.Candidate) (int64, error)
 		wantErr     error
 		wantMessage string
@@ -871,8 +848,6 @@ func TestPublishExecutionHandoffGate(t *testing.T) {
 			reservation := seedExecutionPublicationChain(
 				t, s, executionChainOptions{exportHead: &head},
 			)
-			// The live audit always reports a further advance: the decision
-			// must not re-resolve the sealed tip from it.
 			audit := executionWorkflowAudit(t)
 			audit.AuditedCommitSHA = "3333333333333333333333333333333333333333"
 			gh := newFakeGitHub(t)
@@ -920,9 +895,6 @@ func TestPublishExecutionHandoffGate(t *testing.T) {
 	}
 }
 
-// rebindHandoffAudit repoints a sealed handoff check, and the candidate's
-// copy of it, at the audit rebind records or names, writing the row directly
-// because the seal refuses most of the audits the decision must also refuse.
 func rebindHandoffAudit(
 	t *testing.T, s *store.Store, path string, candidate *publish.Candidate,
 	rebind func(t *testing.T, tx *store.InternalTx, candidate publish.Candidate) (int64, error),
@@ -1243,8 +1215,6 @@ func TestPublishExecutionRevalidatesReadinessProofsOnCommittedRetry(t *testing.T
 	}
 }
 
-// A format 3 payload under an outbox marker raised to 4 claims a format its
-// bytes don't carry, so the stored intent is refused before any effect.
 func TestPublishExecutionRejectsIntentFormatMismatch(t *testing.T) {
 	t.Parallel()
 	testPublishExecutionRejectsModernIntentMutation(

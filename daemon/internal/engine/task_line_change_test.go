@@ -13,10 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// Operator line changes (plan §5.4, issue #1601): a change writes a record and
-// a line version citing it, an admission after it honors the version only
-// against that record, and a role with an attempt running keeps its line.
-
 func (f *agentAdmissionFixture) changeLine(t *testing.T, role domain.RoleName, agent string, clear bool) TaskLineChangeResult {
 	t.Helper()
 	var selection *domain.TaskLineSelection
@@ -33,7 +29,6 @@ func (f *agentAdmissionFixture) changeLine(t *testing.T, role domain.RoleName, a
 	return result
 }
 
-// lineVersions returns every version of the role's line on the fixture task.
 func (f *agentAdmissionFixture) lineVersions(t *testing.T, role domain.RoleName) []domain.TaskLine {
 	t.Helper()
 	ctx := context.Background()
@@ -68,9 +63,6 @@ func (f *agentAdmissionFixture) taskRevision(t *testing.T) store.Snapshot {
 	return snapshot
 }
 
-// TestChangedLineSelectsAtTheNextAdmission is the acceptance fixture: a change
-// writes its record and a version citing it, and the next admission binds the
-// new agent and cites that version, which the store's gates accept.
 func TestChangedLineSelectsAtTheNextAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -108,8 +100,6 @@ func TestChangedLineSelectsAtTheNextAdmission(t *testing.T) {
 	f.record(t, admission)
 }
 
-// TestFirstChangeOfALinelessRole: a role with no line takes one the same way,
-// a first version that replaces nothing.
 func TestFirstChangeOfALinelessRole(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -124,10 +114,6 @@ func TestFirstChangeOfALinelessRole(t *testing.T) {
 	}
 }
 
-// TestTaskLineChangeRecoversAPreFieldLine: a submission recorded before task
-// lines were stored backs no line, so the line holds the attempt. Setting the
-// line, to another agent or to the one it already names, records a version
-// its own change backs. The role never goes through the lineup.
 func TestTaskLineChangeRecoversAPreFieldLine(t *testing.T) {
 	t.Parallel()
 	for name, agent := range map[string]string{
@@ -168,9 +154,6 @@ func TestTaskLineChangeRecoversAPreFieldLine(t *testing.T) {
 	}
 }
 
-// TestRecoveryIsRefusedWhileItsRoleRuns: a line that does not hold is still
-// the role's line, so the running attempt keeps it until it ends. Asking for
-// its agent is a change, and refused like any other, not a no-op.
 func TestRecoveryIsRefusedWhileItsRoleRuns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -200,9 +183,6 @@ func TestRecoveryIsRefusedWhileItsRoleRuns(t *testing.T) {
 	}
 }
 
-// TestClearReturnsARoleToTheLineup: a clear cites its record, the next
-// admission binds the lineup's selection, and a later change takes the role
-// off the lineup again.
 func TestClearReturnsARoleToTheLineup(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -231,8 +211,6 @@ func TestClearReturnsARoleToTheLineup(t *testing.T) {
 	}
 }
 
-// TestAskingForTheCurrentLineRecordsNothing: the same agent, or a clear of a
-// role with no line or a cleared one, writes nothing and moves no revision.
 func TestAskingForTheCurrentLineRecordsNothing(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -261,9 +239,6 @@ func TestAskingForTheCurrentLineRecordsNothing(t *testing.T) {
 	unchanged("a clear of a cleared role", domain.RoleImplementer, "", true)
 }
 
-// TestChangeIsRefusedWhileItsRoleRuns: a recorded admission holds its role's
-// line until the attempt's outcome, with its dispatch in any state, and no
-// other role's.
 func TestChangeIsRefusedWhileItsRoleRuns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -292,7 +267,6 @@ func TestChangeIsRefusedWhileItsRoleRuns(t *testing.T) {
 	if after := f.taskRevision(t); after != before {
 		t.Fatalf("task moved from %+v to %+v", before, after)
 	}
-	// The running line is what the role already has, so naming it is no change.
 	if result := f.changeLine(t, domain.RoleImplementer, agentTestWriterAgent, false); result.Recorded {
 		t.Fatalf("naming the running line recorded %+v", result.Line)
 	}
@@ -316,8 +290,6 @@ func TestChangeIsRefusedWhileItsRoleRuns(t *testing.T) {
 	}
 }
 
-// TestAReviewRequestHoldsTheReviewerLine: a review runs from its request until
-// its record or failure, and holds no writer's line.
 func TestAReviewRequestHoldsTheReviewerLine(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -377,9 +349,6 @@ func TestAReviewRequestHoldsTheReviewerLine(t *testing.T) {
 	}
 }
 
-// TestClosedWorkflowHoldsNoLine: an abandoned episode advances nothing, so its
-// open attempt and its open review may never record an end. The line stays
-// changeable, or the reattempt that recovers the task would run on it.
 func TestClosedWorkflowHoldsNoLine(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -434,17 +403,13 @@ func TestClosedWorkflowHoldsNoLine(t *testing.T) {
 	}
 }
 
-// TestChangeRequestRefusals: a request that can't be recorded fails before
-// writing, and no refusal repeats the text it refused.
 func TestChangeRequestRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newAgentAdmissionFixture(t)
 	task := f.task(t, f.run.ID)
-	// Fails the agent grammar and reads like a pasted credential.
 	const pasted = "sk-ant-oat01 fixture not a token"
 	pastedSelection := domain.TaskLineSelection{EnrollmentID: pasted, ModelID: pasted, Effort: pasted}
-	// A well-formed selection; a refusal never resolves it.
 	valid := &domain.TaskLineSelection{EnrollmentID: "enroll-1", ModelID: "model-1", Effort: "high"}
 	const cli = domain.TaskLineSourceCLILineChange
 	for name, request := range map[string]ChangeTaskLineRequest{
@@ -470,10 +435,6 @@ func TestChangeRequestRefusals(t *testing.T) {
 	}
 }
 
-// TestForgedLineChangesRefuseAdmission: a cli_line_change version holds only
-// against the record it cites. Each forgery starts from a real record, removes
-// the version it wrote, and appends one that disagrees in a single fact, so
-// the refusal can't come from a chain check instead.
 func TestForgedLineChangesRefuseAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -482,8 +443,6 @@ func TestForgedLineChangesRefuseAdmission(t *testing.T) {
 		setAt time.Time
 	}
 	const role = domain.RoleImplementer
-	// recordThenRemove records a change and removes its line, leaving the
-	// record as the role's only trace.
 	recordThenRemove := func(t *testing.T, f *agentAdmissionFixture, taskID domain.TaskID, role domain.RoleName) domain.Digest {
 		t.Helper()
 		result, err := ChangeTaskLine(ctx, f.store, ChangeTaskLineRequest{
@@ -613,9 +572,6 @@ func TestForgedLineChangesRefuseAdmission(t *testing.T) {
 	}
 }
 
-// TestReviewerLineChangeLeavesARefusal: the line a review refused is the one
-// operator's way out, because a refused review requested nothing and so
-// holds no line. The next review admission accepts the changed agent.
 func TestReviewerLineChangeLeavesARefusal(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -640,8 +596,6 @@ func TestReviewerLineChangeLeavesARefusal(t *testing.T) {
 	}
 }
 
-// TestClearedReviewerLineReviewsFromTheLineup: a clear returns the reviewer to
-// the lineup too, and a clear nothing backs refuses the review.
 func TestClearedReviewerLineReviewsFromTheLineup(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
@@ -657,10 +611,6 @@ func TestClearedReviewerLineReviewsFromTheLineup(t *testing.T) {
 	}
 }
 
-// TestASelectionSupersedesAV1Head: a v1 head, which names an agent, never
-// equals a requested selection, so asking for any selection records a v2
-// version over it. That is the way out the v1 refusal names: admission then
-// admits the new version.
 func TestASelectionSupersedesAV1Head(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)

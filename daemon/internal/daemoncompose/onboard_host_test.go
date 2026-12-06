@@ -148,7 +148,6 @@ func TestOnboardHostRequestJanitorPassThrottlesAndIsolatesRequestCancel(t *testi
 	})
 	t.Cleanup(func() { _ = host.Close(context.Background()) })
 
-	// First on-demand pass runs immediately; a second within minInterval is throttled.
 	before := listCalls.Load()
 	if err := host.RequestJanitorPass(t.Context(), 2*time.Second); err != nil {
 		t.Fatalf("first RequestJanitorPass: %v", err)
@@ -164,8 +163,6 @@ func TestOnboardHostRequestJanitorPassThrottlesAndIsolatesRequestCancel(t *testi
 		t.Fatalf("list calls during throttle window = %d, want still 1", got)
 	}
 
-	// Once minInterval passes, a canceled request returns immediately without
-	// canceling the daemon's janitor pass or withdrawing coverage.
 	clock = clock.Add(2 * time.Second)
 	blockPass.Store(true)
 	reqCtx, cancelReq := context.WithCancel(t.Context())
@@ -178,9 +175,6 @@ func TestOnboardHostRequestJanitorPassThrottlesAndIsolatesRequestCancel(t *testi
 	if err := <-reqErr; !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled RequestJanitorPass = %v, want context.Canceled", err)
 	}
-	// Release the in-flight pass and let a second caller coalesce onto it so we
-	// confirm the pass finishes cleanly and keeps janitor coverage active even
-	// after the first caller canceled its request context.
 	blockPass.Store(false)
 	close(releasePass)
 	if err := host.RequestJanitorPass(t.Context(), 2*time.Second); err != nil {
@@ -222,8 +216,6 @@ func TestOnboardHostBeginRefusesConcurrentCommand(t *testing.T) {
 	if _, _, err := host.Begin(t.Context()); !errors.Is(err, ErrOnboardBusy) {
 		t.Fatalf("concurrent Begin = %v, want ErrOnboardBusy", err)
 	}
-	// Even after the first request is canceled (e.g. Ctrl-C), a rerun stays
-	// refused until the first command finishes unwinding and calls done1.
 	cancel1()
 	<-cmd1Ctx.Done()
 	if _, _, err := host.Begin(t.Context()); !errors.Is(err, ErrOnboardBusy) {
@@ -305,8 +297,6 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 			t.Fatalf("sessions = %#v, want sessionGroup with host first", sessions)
 		}
 
-		// A failed start invokes closeStartupSessions with this same group:
-		// host must cancel and join running onboarding before claudeWiring.Closer runs.
 		cmdCtx, done, err := host.Begin(t.Context())
 		if err != nil {
 			t.Fatalf("Begin: %v", err)
@@ -333,7 +323,6 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 			t.Fatalf("claudeWiring.Closer calls = %d, want 1 after host joined", claudeCloser.calls)
 		}
 
-		// Without rebuild wiring, TempDir stays empty.
 		noRebuildHost, _ := composeOnboardSessions(
 			t.Context(), dbPath, st, ExecutionConfigured, wiring, nil, memory, running, time.Now,
 		)
@@ -342,7 +331,6 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 		}
 		_ = noRebuildHost.Close(context.Background())
 
-		// Non-configured execution returns no host and preserves claudeWiring.Closer.
 		if h, s := composeOnboardSessions(t.Context(), dbPath, st, ExecutionPaused, wiring, rebuild, memory, running, time.Now); h != nil || s == nil {
 			t.Fatalf("non-configured execution = (%v, %v), want (nil, closer)", h, s)
 		}
@@ -364,8 +352,6 @@ func TestOnboardHostNewImageBuilderConstructsRealProjectImageBuilder(t *testing.
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Stub executables satisfy exec.LookPath in projectimage.New without ever
-	// running git or container.
 	gitBin := filepath.Join(binDir, "git")
 	containerBin := filepath.Join(binDir, "container")
 	for _, bin := range []string{gitBin, containerBin} {

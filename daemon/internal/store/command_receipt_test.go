@@ -45,8 +45,6 @@ func readReceipt(t *testing.T, s *store.Store, commandID string) (domain.Command
 	return receipt, snap, err
 }
 
-// A receipt is a client-visible write: it commits at a new revision, reads
-// back as recorded with that revision, and is never rewritten.
 func TestCommandReceiptRoundTripsAtItsRevision(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, store.Options{})
@@ -85,8 +83,6 @@ func TestRecordCommandReceiptRefusesAnInvalidReceipt(t *testing.T) {
 	}
 }
 
-// A command_id names one command of any kind: each writer refuses an id
-// another kind recorded.
 func TestCommandReceiptCommandIDIsUniqueAcrossKinds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -148,9 +144,6 @@ func TestCommandReceiptCommandIDIsUniqueAcrossKinds(t *testing.T) {
 	}
 }
 
-// A receipt row is re-validated on read: a body that fails its arm's rule, a
-// body under another command_id, and a revision the store never reached all
-// fail closed.
 func TestGetCommandReceiptRefusesAnInconsistentRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

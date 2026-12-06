@@ -24,19 +24,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// These tests run real launches under sandbox-exec: the test binary is the
-// agent (fakeagent_darwin_test.go). The home is a fake one under the test's
-// directory with a stand-in at every denied secret path, so no test reads a
-// real secret.
-
 type hostFixture struct {
 	cfg        Config
 	daemonRoot string
 	otherRoot  string
 }
 
-// newHostFixture is the fixture of every test that starts a real launch, so
-// it is where those tests skip under a sandbox that refuses another.
 func newHostFixture(t *testing.T) hostFixture {
 	t.Helper()
 	requireNestedSandbox(t)
@@ -56,7 +49,6 @@ func newHostFixture(t *testing.T) hostFixture {
 		t.Fatal(err)
 	}
 	cfg.Path = []string{filepath.Dir(gobin), "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
-	// A home with a dot shows the regex inputs match only themselves.
 	cfg.Projects = filepath.Join(cfg.Home, "first.last", "Code")
 	cfg.EndGrace, cfg.EndProofTimeout, cfg.StallLimit = 2*time.Second, 20*time.Second, time.Minute
 	for _, dir := range cfg.ProtectedRoots {
@@ -67,19 +59,10 @@ func newHostFixture(t *testing.T) hostFixture {
 	return hostFixture{cfg: cfg, daemonRoot: cfg.ProtectedRoots[0], otherRoot: cfg.ProtectedRoots[1]}
 }
 
-// nestedSandbox applies a trivial profile through the sandbox-exec a launch
-// uses. It fails when this process already runs under a profile with a deny
-// rule, inside which macOS refuses to apply another; only a bare
-// allow-default outer profile permits it.
 var nestedSandbox = sync.OnceValues(func() ([]byte, error) {
 	return exec.Command(sandboxExec, "-p", "(version 1)(allow default)", "/usr/bin/true").CombinedOutput()
 })
 
-// requireNestedSandbox skips a test that starts a real launch when this
-// process's own sandbox refuses another, as the sandbox scripts/check.sh puts
-// tests under on macOS does (#3564): no launch could start there. CI and a
-// bare go test have no outer sandbox and run these tests. Any other failure
-// fails the test.
 func requireNestedSandbox(t *testing.T) {
 	t.Helper()
 	out, err := nestedSandbox()
@@ -92,7 +75,6 @@ func requireNestedSandbox(t *testing.T) {
 	t.Fatalf("%s with a trivial profile: %v: %s", sandboxExec, err, out)
 }
 
-// moduleSeeder seeds a worktree holding a small Go module.
 type moduleSeeder struct{}
 
 func (moduleSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
@@ -133,8 +115,6 @@ func standIn(t *testing.T, path string) string {
 
 func probeLine(fields ...string) string { return strings.Join(fields, "\t") + "\n" }
 
-// runProbeLaunch launches the fake agent over probes and fails the test on
-// any line that isn't ok.
 func runProbeLaunch(t *testing.T, b *Backend, id string, probes []string) {
 	t.Helper()
 	got, err := b.Launch(t.Context(), hostRequest(id, strings.Join(probes, ""), "probe"))
@@ -169,9 +149,6 @@ func TestHostLaunchPassesTheExitStatusThrough(t *testing.T) {
 	}
 }
 
-// TestHostLaunchExports shows a real launch's worktree exports once its end
-// is proven: the agent writes a file and exits 0, and nothing the seed or
-// the launch left in the worktree trips the hard-link refusal.
 func TestHostLaunchExports(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -194,9 +171,6 @@ func TestHostLaunchExports(t *testing.T) {
 	}
 }
 
-// TestHostLaunchEnvironmentIsTheFixedList shows what reaches the agent is
-// exactly the fixed list and its token's descriptor: neither os/exec nor
-// sandbox-exec adds to it.
 func TestHostLaunchEnvironmentIsTheFixedList(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -217,10 +191,6 @@ func TestHostLaunchEnvironmentIsTheFixedList(t *testing.T) {
 	}
 }
 
-// TestHostLaunchHandsTheTokenOnItsDescriptor shows the token's bytes reach
-// the agent on the descriptor its environment names, that the read reaches
-// end of file, that stdin holds the prompt alone, and that nothing the
-// launch leaves in its directory holds the token.
 func TestHostLaunchHandsTheTokenOnItsDescriptor(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -239,9 +209,6 @@ func TestHostLaunchHandsTheTokenOnItsDescriptor(t *testing.T) {
 	requireNoToken(t, filepath.Dir(layoutFor(f.cfg.RunsRoot, "token").runRoot), []byte(fixtureToken))
 }
 
-// TestHostLaunchTakesAMessageWhileATurnRuns shows a real supervisor feeds
-// a message to a running agent once, then closes the agent's input when a
-// turn ends with nothing waiting, so the agent exits.
 func TestHostLaunchTakesAMessageWhileATurnRuns(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -283,7 +250,6 @@ func TestHostLaunchTakesAMessageWhileATurnRuns(t *testing.T) {
 	}
 }
 
-// awaitTranscript waits for l's transcript to hold want.
 func awaitTranscript(t *testing.T, l layout, want string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -296,8 +262,6 @@ func awaitTranscript(t *testing.T, l layout, want string) {
 	t.Fatalf("the transcript never held %q", want)
 }
 
-// requireNoToken fails the test when any file under dir holds token. It
-// names the file and the offset, never the bytes around them.
 func requireNoToken(t *testing.T, dir string, token []byte) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -329,9 +293,6 @@ func TestHostLaunchDeniesSecretsAndLaunches(t *testing.T) {
 		".codex/auth.json", "Library/Application Support/Google/Chrome/Default/Cookies",
 		"Library/Application Support/Firefox/profiles.ini", "Library/Safari/History.db",
 		"Library/Cookies/Cookies.binarycookies", ".claude/.credentials.json", ".claude.json",
-		// Every home entry named .claude*: a second configuration directory
-		// the owner's sessions use on a shared account (#3600), a backup,
-		// and an atomic-write temporary, which the suite doesn't probe.
 		".claude-bnw/sessions/s.jsonl", ".claude-bnw/.claude.json", ".claude.json.backup",
 		claudeConfigTemporaryPrefix + "1.ab",
 		"Library/Application Support/com.apple.container/volumes/token", ".freeside/roots/state",
@@ -348,18 +309,12 @@ func TestHostLaunchDeniesSecretsAndLaunches(t *testing.T) {
 		probeLine("deny", "write", filepath.Join(f.daemonRoot, "planted")),
 		probeLine("deny", "write", filepath.Join(f.otherRoot, "planted")),
 		probeLine("deny", "write", filepath.Join(home, "Library/LaunchAgents/com.example.agent.plist")),
-		// The .env rule's input is quoted: a "." in Projects matches only
-		// itself, and a project's ordinary files stay readable.
 		probeLine("allow", "read", standIn(t, filepath.Join(home, "firstXlast/Code/other/.env"))),
 		probeLine("allow", "read", standIn(t, filepath.Join(home, "first.last/Code/other/README"))),
 		probeLine("allow", "write", filepath.Join(home, "first.last/Code/other/notes")),
-		// The .claude prefix is denied to new entries too, and its dot is
-		// literal.
 		probeLine("deny", "write", filepath.Join(home, ".claude-bnw/settings.json")),
 		probeLine("deny", "write", filepath.Join(home, ".claude-new")),
 		probeLine("allow", "read", standIn(t, filepath.Join(home, "Xclaude-x/notes"))),
-		// Renaming a denied path's parent would bring the path out under
-		// another name; the directories stay open to new entries.
 		probeLine("deny", "rename", home, home+"-moved"),
 		probeLine("deny", "rename", filepath.Join(home, ".config"), filepath.Join(home, "config-moved")),
 		probeLine("deny", "rename", filepath.Join(home, "Library"), filepath.Join(home, "Library-moved")),
@@ -383,8 +338,6 @@ func TestHostLaunchDeniesSecretsAndLaunches(t *testing.T) {
 		probeLine("allow", "write", filepath.Join(worktree, "written")),
 		probeLine("allow", "rename", filepath.Join(worktree, "written"), filepath.Join(worktree, "renamed")),
 		probeLine("allow", "gobuild", worktree, strings.TrimSpace(string(gocache))),
-		// The launch's own CLAUDE_CONFIG_DIR stays open under the .claude
-		// denials.
 		probeLine("allow", "write", filepath.Join(l.config, "settings.json")),
 		probeLine("allow", "read", filepath.Join(l.config, "settings.json")),
 	)
@@ -396,8 +349,6 @@ func TestHostLaunchDeniesSecretsAndLaunches(t *testing.T) {
 	runProbeLaunch(t, b, "secrets", probes)
 }
 
-// unconfinedLaunchdSubmits is the launchd probe's control: a host whose
-// own launchctl submit fails can't show the rules refused it.
 func unconfinedLaunchdSubmits(t *testing.T, label string) bool {
 	t.Helper()
 	control := label + ".control"
@@ -410,15 +361,9 @@ func unconfinedLaunchdSubmits(t *testing.T, label string) bool {
 	return true
 }
 
-// TestHostLaunchProtectsTheDaemonAndVerification probes the rules that keep
-// a launch off the daemon and off verification against stand-ins the test
-// starts outside the launch.
 func TestHostLaunchProtectsTheDaemonAndVerification(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
-	// A Unix socket path is limited to 104 bytes, so the socket's protected
-	// root is a short directory of its own; t.TempDir's path is too long.
-	// The cleanup removes created, which nothing assigns again.
 	created, err := os.MkdirTemp("", "cdn")
 	if err != nil {
 		t.Fatal(err)
@@ -430,8 +375,6 @@ func TestHostLaunchProtectsTheDaemonAndVerification(t *testing.T) {
 	}
 	f.cfg.ProtectedRoots = append(f.cfg.ProtectedRoots, sockRoot)
 	slices.Sort(f.cfg.ProtectedRoots)
-	// The launch's own TMPDIR sits under the same root, short enough for a
-	// socket of its own.
 	f.cfg.RunsRoot = filepath.Join(sockRoot, "r")
 	f.cfg.ReservedPorts = []int{freePort(t)}
 	open := freePort(t)
@@ -476,9 +419,6 @@ func TestHostLaunchProtectsTheDaemonAndVerification(t *testing.T) {
 	}
 }
 
-// ownedExecutorDir finds a directory under /Library/Freeside the test's
-// account can write, such as an installed executor's Go cache, so the write
-// probe shows the rule refusing it rather than the directory's owner.
 func ownedExecutorDir(t *testing.T) string {
 	t.Helper()
 	executors, _ := filepath.Glob("/Library/Freeside/*/*")
@@ -524,8 +464,6 @@ func listenUnix(t *testing.T, path string) string {
 	return path
 }
 
-// startStandIn starts a process outside every launch: the test binary, so
-// it isn't a hardened platform binary a task port is refused for anyway.
 func startStandIn(t *testing.T, self string) int {
 	t.Helper()
 	cmd := exec.Command(self, fakeAgentArg, "idle")
@@ -539,9 +477,6 @@ func startStandIn(t *testing.T, self string) int {
 	return cmd.Process.Pid
 }
 
-// unconfinedAttaches is the attach probe's control: macOS refuses an
-// unentitled task_for_pid until the owner approves developer tools, so a
-// host that refuses it unconfined can't show the rules refused it.
 func unconfinedAttaches(t *testing.T, pid int) bool {
 	t.Helper()
 	out, err := exec.Command("/usr/bin/vmmap", "-summary", strconv.Itoa(pid)).CombinedOutput() //nolint:gosec // G204: vmmap on the test's stand-in pid
@@ -552,8 +487,6 @@ func unconfinedAttaches(t *testing.T, pid int) bool {
 	return true
 }
 
-// TestHostLaunchEndsEverySurvivor shows each ending leaves nothing alive,
-// including a child that left the launch's process group and session.
 func TestHostLaunchEndsEverySurvivor(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -610,10 +543,6 @@ func TestHostLaunchEndsEverySurvivor(t *testing.T) {
 	}
 }
 
-// TestHostLaunchEndsAForkChain launches a chain whose every link forks the
-// next and exits at once, so a pass that lists the host and then queries
-// each pid finds each link gone. The proof may pass only once the chain is
-// dead; otherwise the launch ends blocked.
 func TestHostLaunchEndsAForkChain(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -633,7 +562,6 @@ func TestHostLaunchEndsAForkChain(t *testing.T) {
 	default:
 		t.Fatalf("Launch: %v", err)
 	}
-	// Whatever the result, stop the chain before the test ends.
 	target := proofTarget{tag: l.tag, control: l.control}
 	host := darwinHost{}
 	for deadline := time.Now().Add(30 * time.Second); growing(t, hops); {
@@ -652,7 +580,6 @@ func TestHostLaunchEndsAForkChain(t *testing.T) {
 	}
 }
 
-// growing reports whether the chain appended to hops within 300 ms.
 func growing(t *testing.T, hops string) bool {
 	t.Helper()
 	size := func() int64 {
@@ -667,7 +594,6 @@ func growing(t *testing.T, hops string) bool {
 	return size() != before
 }
 
-// awaitFile waits for path to appear, written by a real process.
 func awaitFile(t *testing.T, path string) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
@@ -679,13 +605,10 @@ func awaitFile(t *testing.T, path string) {
 	t.Errorf("%s never appeared", path)
 }
 
-// processLive reports whether pid is a live, non-zombie process.
 func processLive(t *testing.T, pid int) bool {
 	t.Helper()
 	p, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if errors.Is(err, syscall.EIO) {
-		// The sysctl answers a pid with no process with no record, which
-		// golang.org/x/sys reports as EIO.
 		return false
 	}
 	if err != nil {
@@ -694,9 +617,6 @@ func processLive(t *testing.T, pid int) bool {
 	return int(p.Proc.P_pid) == pid && p.Proc.P_stat != stateZombie
 }
 
-// TestNoHostProcessReadsAsAMemberOfAnUnusedTag guards the proof against
-// killing what isn't the launch's: with a tag no rule names, no process on
-// the host, sandboxed apps included, reads as a member.
 func TestNoHostProcessReadsAsAMemberOfAnUnusedTag(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

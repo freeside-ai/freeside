@@ -18,8 +18,6 @@ func TestTruncateFailureSummaryKeepsUnderCapInput(t *testing.T) {
 	}
 }
 
-// The detail an operator needs sits at the end of a wrapped error chain:
-// each layer that wraps with %w first pushes the cause further right.
 func TestTruncateFailureSummaryKeepsTheCauseAtTheEnd(t *testing.T) {
 	t.Parallel()
 	cause := "container ward-abc123: exit status 125: volume create: no space left on device"
@@ -45,9 +43,6 @@ func TestTruncateFailureSummaryKeepsTheCauseAtTheEnd(t *testing.T) {
 	}
 }
 
-// A multi-byte rune can straddle the head cut, the tail cut, or both. Each
-// shift of an ASCII prefix or suffix moves where the runes fall, so the
-// sweep covers every alignment of a 3-byte and a 4-byte rune at both cuts.
 func TestTruncateFailureSummaryCutsOnRuneBoundaries(t *testing.T) {
 	t.Parallel()
 	for _, r := range []string{"é", "€", "😀"} {
@@ -69,17 +64,12 @@ func TestTruncateFailureSummaryCutsOnRuneBoundaries(t *testing.T) {
 	}
 }
 
-// Invalid bytes are replaced before the length check, so the producer and a
-// re-deriving consumer see the same normalized text and the same cut.
 func TestTruncateFailureSummaryNormalizesBeforeMeasuring(t *testing.T) {
 	t.Parallel()
 	under := "bad byte \xff here"
 	if got, want := exec.TruncateFailureSummary(under), "bad byte � here"; got != want {
 		t.Errorf("TruncateFailureSummary(%q) = %q, want %q", under, got, want)
 	}
-	// Each invalid byte (separated, since a run becomes one replacement)
-	// grows from one byte to three: 264 raw bytes fit the cap, their
-	// 524-byte normalization does not, and the cut must apply to the latter.
 	over := strings.Repeat("\xffa", 130) + "tail"
 	got := exec.TruncateFailureSummary(over)
 	if !utf8.ValidString(got) || len(got) > exec.MaxSummaryBytes ||
@@ -88,7 +78,6 @@ func TestTruncateFailureSummaryNormalizesBeforeMeasuring(t *testing.T) {
 	}
 }
 
-// Questions lead with what they ask, so their bound keeps the head.
 func TestTruncateSummaryKeepsTheHead(t *testing.T) {
 	t.Parallel()
 	question := "Which migration should run first? " + strings.Repeat("context ", 100)

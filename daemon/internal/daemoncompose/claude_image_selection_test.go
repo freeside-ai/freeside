@@ -35,13 +35,10 @@ const (
 
 var selectorBase = strings.Repeat("b", 40)
 
-// selectorRevision is the run base the selector tests admit at.
 var selectorRevision = domain.BaseRevision{
 	Repo: selectorRepo, RepositoryID: selectorRepositoryID, BaseRef: "main", BaseSHA: selectorBase,
 }
 
-// selectorImage is a project image built at commit that bakes the npm
-// manifests whose hashes repeat manifest, under image reference fill.
 func selectorImage(t *testing.T, commit, manifest, fill string) domain.ProjectImage {
 	t.Helper()
 	image, err := domain.NewProjectImage(domain.ProjectImageInput{
@@ -61,7 +58,6 @@ func selectorImage(t *testing.T, commit, manifest, fill string) domain.ProjectIm
 	return image
 }
 
-// selectorStore records images in order and seeds the pointer at the first.
 func selectorStore(t *testing.T, images ...domain.ProjectImage) *store.Store {
 	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -69,7 +65,6 @@ func selectorStore(t *testing.T, images ...domain.ProjectImage) *store.Store {
 	return st
 }
 
-// seedSelectorImages is selectorStore on a store the test opened.
 func seedSelectorImages(t *testing.T, st *store.Store, images ...domain.ProjectImage) {
 	t.Helper()
 	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
@@ -87,16 +82,12 @@ func seedSelectorImages(t *testing.T, st *store.Store, images ...domain.ProjectI
 	}
 }
 
-// selectorTips is the start's tips when the fixture's repository is the only
-// one served, and selectorSeeds the images its pointer was seeded from.
 var selectorTips = map[int64]domain.BaseRevision{selectorRepositoryID: selectorRevision}
 
 func selectorSeeds(image domain.ProjectImage) map[int64]domain.ImageRef {
 	return map[int64]domain.ImageRef{selectorRepositoryID: image.ImageRef}
 }
 
-// selectorBaseInputs is a base holding the manifests selectorImage bakes for
-// manifest; a non-nil failure is returned instead.
 func selectorBaseInputs(manifest string, failure error) *baseInputsMemo {
 	return newBaseInputsMemo(func(_ context.Context, _ int64, baseSHA string, _ domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
 		if failure != nil {
@@ -109,9 +100,6 @@ func selectorBaseInputs(manifest string, failure error) *baseInputsMemo {
 	}, slog.New(slog.DiscardHandler))
 }
 
-// selectAfterFetch is selectImage as the engine's passes see it once the
-// base is fetched: a selection the memo answers as pending waits for its
-// fetch and selects again, once per layout the selection reads.
 func selectAfterFetch(
 	t *testing.T, selector *claudeImageSelector, invocationID domain.InvocationID, base domain.BaseRevision,
 	repair *domain.ImageUpkeepRefusal,
@@ -128,17 +116,12 @@ func selectAfterFetch(
 	return "", nil
 }
 
-// fakeWard holds a proof per writer image, as ward's backend does: proving
-// or retiring one image leaves every other image's proof as it was. tracked
-// maps each image ward holds proof state for to whether its proof is
-// published.
 type fakeWard struct {
 	mu      sync.Mutex
 	tracked map[string]bool
 	retired []domain.ImageRef
 }
 
-// newFakeWard publishes a proof for each of proven.
 func newFakeWard(proven ...domain.ImageRef) *fakeWard {
 	w := &fakeWard{tracked: map[string]bool{}}
 	for _, image := range proven {
@@ -182,7 +165,6 @@ func (w *fakeWard) RestoreConformance(image string, _ domain.BackendConformance)
 	return nil
 }
 
-// retire is ward's RetireConformance: ward stops tracking image.
 func (w *fakeWard) retire(_ context.Context, image domain.ImageRef) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -197,7 +179,6 @@ func (w *fakeWard) retiredImages() []domain.ImageRef {
 	return slices.Clone(w.retired)
 }
 
-// fakeClock is a follower's clock that moves only when the test advances it.
 type fakeClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -219,11 +200,6 @@ func (c *fakeClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// fakeSuite is a conformance suite whose passes the test ends one at a time.
-// A pass clears its image's published proof, as ward does when a pass
-// begins, and publishes it when the test ends the pass with a nil result.
-// Once results is closed, a pass the test did not expect fails at once
-// instead of hanging.
 type fakeSuite struct {
 	ward    *fakeWard
 	started chan domain.ImageRef
@@ -255,21 +231,18 @@ func (s *fakeSuite) prove(ctx context.Context, image domain.ImageRef) error {
 	}
 }
 
-// end waits for a pass to start, ends it with err, and returns its image.
 func (s *fakeSuite) end(err error) domain.ImageRef {
 	image := <-s.started
 	s.results <- err
 	return image
 }
 
-// passes lists the images the suite's passes proved, in order.
 func (s *fakeSuite) passes() []domain.ImageRef {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.proved)
 }
 
-// testFollower composes a follower over ward, closed at cleanup.
 func testFollower(
 	t *testing.T, ward *fakeWard, prove func(context.Context, domain.ImageRef) error, now func() time.Time,
 	start domain.ImageRef,
@@ -283,7 +256,6 @@ func testFollower(
 	return follower
 }
 
-// refuseProof is a prove function for a test in which no pass may run.
 func refuseProof(t *testing.T) func(context.Context, domain.ImageRef) error {
 	return func(_ context.Context, image domain.ImageRef) error {
 		t.Errorf("a conformance pass ran for %s", image)
@@ -295,8 +267,6 @@ func unproved(err error) bool {
 	return errors.Is(err, engine.ErrImageNotProved) && errors.Is(err, domain.ErrAdmissionConfigurationMismatch)
 }
 
-// recordConformance appends a conformance row with outcome for image's
-// configuration on ward.
 func recordConformance(t *testing.T, st *store.Store, ward *fakeWard, image domain.ImageRef, outcome domain.ConformanceOutcome) {
 	t.Helper()
 	in := domain.BackendConformanceInput{
@@ -320,23 +290,15 @@ func recordConformance(t *testing.T, st *store.Store, ward *fakeWard, image doma
 	}
 }
 
-// errProofFixture is a proof that failed on its merits.
 var errProofFixture = errors.New("the egress probe failed")
 
-// testAdapterProofOverran is the error a proof pass returns when its suite
-// passed and its adapter proof ran out its budget on every subscription.
 func testAdapterProofOverran() error {
 	return fmt.Errorf("adapter proof ran out its budget on every subscription it ran on: %w",
 		&adapterProofOverranError{elapsed: adapterProofBudget, err: errors.New("container start: signal: killed")})
 }
 
-// TestStartClaudeConformance covers the restore-all start: ward restores
-// every image whose configuration's newest row passed, the start's image is
-// the one selection picks among them, and only -run-conformance proves it.
 func TestStartClaudeConformance(t *testing.T) {
 	t.Parallel()
-	// pointed bakes manifest 2; rebuilt keeps what it binds and bakes 5 at
-	// the base; stale is an earlier record that serves neither base.
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
 	rebuilt := selectorImage(t, selectorBase, "5", "e")
 	stale := selectorImage(t, strings.Repeat("c", 40), "9", "f")
@@ -349,15 +311,12 @@ func TestStartClaudeConformance(t *testing.T) {
 		manifest       string
 		rows           []row
 		runConformance bool
-		// proveErr is what the start's proof returns after its suite
-		// published the image.
-		proveErr    error
-		wantStart   domain.ImageRef
-		wantProven  []domain.ImageRef
-		wantOverran bool
-		wantErr     error
+		proveErr       error
+		wantStart      domain.ImageRef
+		wantProven     []domain.ImageRef
+		wantOverran    bool
+		wantErr        error
 	}{
-		// The start does not refuse: attempts hold until upkeep acts.
 		"an unserved base starts on the pointed-to image": {
 			images: []domain.ProjectImage{pointed, stale}, manifest: "5", runConformance: true,
 			wantStart: pointed.ImageRef, wantProven: []domain.ImageRef{pointed.ImageRef},
@@ -366,8 +325,6 @@ func TestStartClaudeConformance(t *testing.T) {
 			images: []domain.ProjectImage{pointed, rebuilt}, manifest: "5", runConformance: true,
 			wantStart: rebuilt.ImageRef, wantProven: []domain.ImageRef{rebuilt.ImageRef},
 		},
-		// A restart that does not run the suite restores every image whose
-		// configuration last passed, the one the tip selects or not.
 		"a restoring start restores every passed configuration": {
 			images: []domain.ProjectImage{pointed, stale}, manifest: "2",
 			rows:      []row{{stale.ImageRef, domain.ConformancePassed}, {pointed.ImageRef, domain.ConformancePassed}},
@@ -378,7 +335,6 @@ func TestStartClaudeConformance(t *testing.T) {
 			rows:      []row{{stale.ImageRef, domain.ConformancePassed}},
 			wantStart: pointed.ImageRef, wantProven: []domain.ImageRef{pointed.ImageRef, stale.ImageRef},
 		},
-		// A retired configuration's newest row is its supersession marker.
 		"a failed or retired configuration is not restored": {
 			images: []domain.ProjectImage{pointed, stale}, manifest: "2",
 			rows: []row{
@@ -392,8 +348,6 @@ func TestStartClaudeConformance(t *testing.T) {
 		"an unattended start with no proof fails": {
 			images: []domain.ProjectImage{pointed}, manifest: "2", wantErr: errBackendConformanceUnavailable,
 		},
-		// The suite passed; only the adapter proof ran out of time, which
-		// the follower retries once the daemon has started (#3574).
 		"a start whose adapter proof ran out its budget still starts": {
 			images: []domain.ProjectImage{pointed}, manifest: "2", runConformance: true,
 			proveErr:  testAdapterProofOverran(),
@@ -456,8 +410,6 @@ func TestStartClaudeConformance(t *testing.T) {
 		}
 	})
 
-	// A project with no image may hold records an earlier onboarding left:
-	// the start reads none of them, and proves or restores its agent base.
 	t.Run("a project with no image proves only its agent base", func(t *testing.T) {
 		t.Parallel()
 		cfg := noImageClaudeConfig(ClaudeDriverConfig{
@@ -521,11 +473,6 @@ func TestStartClaudeConformance(t *testing.T) {
 	})
 }
 
-// TestStartProofLiftsAPriorBuildsDrain: the first start after an update
-// proves ward while the old build's drain is still in force (#3999). The
-// start lifts that drain just before its proof, so the proof runs and a
-// failure on its merits still fails the start; a drain the starting build
-// requested itself still refuses the proof.
 func TestStartProofLiftsAPriorBuildsDrain(t *testing.T) {
 	t.Parallel()
 	const (
@@ -560,8 +507,6 @@ func TestStartProofLiftsAPriorBuildsDrain(t *testing.T) {
 			}
 			ward := newFakeWard()
 			ran := false
-			// The new build's lift ahead of the daemon-owned proof pass, as
-			// composition runs them.
 			lift := func(ctx context.Context) error {
 				return liftUpdateDrainAtStart(ctx, engine.UpdateDrain{Store: st, Build: newBuild, Now: time.Now},
 					slog.New(slog.DiscardHandler))
@@ -605,9 +550,6 @@ func TestStartProofLiftsAPriorBuildsDrain(t *testing.T) {
 	}
 }
 
-// A start with an unserved base succeeds, and its attempts hold on what image
-// upkeep has pending: a rebuild, or nothing, which holds unserved. No pass
-// runs for an unserved base.
 func TestClaudeImageSelectorHoldsAnUnservedBase(t *testing.T) {
 	t.Parallel()
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
@@ -650,10 +592,6 @@ func TestClaudeImageSelectorHoldsAnUnservedBase(t *testing.T) {
 	}
 }
 
-// When selection picks an image ward has not proved, the follower proves it
-// once, attempts hold as unproved until that pass ends, and the next attempt
-// is admitted with the selected image. The other image's proof stands
-// throughout.
 func TestClaudeImageSelectorProvesTheSelectedImage(t *testing.T) {
 	t.Parallel()
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
@@ -694,10 +632,6 @@ func TestClaudeImageSelectorProvesTheSelectedImage(t *testing.T) {
 	}
 }
 
-// A maintenance task's run takes the image its refusal was measured from
-// while the pointer names it, even with no image serving the daemon's base
-// and upkeep holding other attempts on that task; it proves that image like
-// any selection, and holds unserved once the pointer moves.
 func TestClaudeImageSelectorRunsARepairOnItsRefusalsImage(t *testing.T) {
 	t.Parallel()
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
@@ -743,9 +677,6 @@ func TestClaudeImageSelectorRunsARepairOnItsRefusalsImage(t *testing.T) {
 	}
 }
 
-// After a failed follower pass the selected image has no published proof:
-// attempts hold as unproved, and once the backoff has passed the next one
-// retries the pass, after which the image is admitted.
 func TestClaudeImageSelectorRetriesAFailedPass(t *testing.T) {
 	t.Parallel()
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
@@ -793,10 +724,6 @@ func TestClaudeImageSelectorRetriesAFailedPass(t *testing.T) {
 	}
 }
 
-// The wait before a retry starts at followerRetryBackoff, doubles for each
-// consecutive failed pass up to followerRetryBackoffCap, and resets after a
-// success. Backoff is per image: an image in backoff delays no other image's
-// pass.
 func TestConformanceFollowerBacksOffFailedPasses(t *testing.T) {
 	t.Parallel()
 	image := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("d", 64))
@@ -827,7 +754,6 @@ func TestConformanceFollowerBacksOffFailedPasses(t *testing.T) {
 		follower.wg.Wait()
 	}
 
-	// image is in backoff; other has never failed, so its pass starts now.
 	follower.request(other)
 	if !follower.pendingFor(other) {
 		t.Fatal("another image's backoff delayed this image's pass")
@@ -861,8 +787,6 @@ func TestConformanceFollowerBacksOffFailedPasses(t *testing.T) {
 	}
 }
 
-// A pass that queued behind the doctor's scheduled re-proof of its image
-// runs no suite once that pass has proved the image.
 func TestConformanceFollowerPassSkipsAfterAScheduledProof(t *testing.T) {
 	t.Parallel()
 	image := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("d", 64))
@@ -888,9 +812,6 @@ func TestConformanceFollowerPassSkipsAfterAScheduledProof(t *testing.T) {
 	}
 }
 
-// A failed scheduled re-proof leaves the image with no published proof:
-// attempts hold as unproved, and the image is retried after its backoff like
-// a failed follower pass.
 func TestClaudeImageSelectorHoldsAfterAFailedScheduledPass(t *testing.T) {
 	t.Parallel()
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
@@ -932,8 +853,6 @@ func TestClaudeImageSelectorHoldsAfterAFailedScheduledPass(t *testing.T) {
 	}
 }
 
-// Close cancels a pass in flight and waits for it; the cancelled pass is not
-// a failure, and a closed follower starts nothing.
 func TestConformanceFollowerStopsOnClose(t *testing.T) {
 	t.Parallel()
 	image := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("d", 64))
@@ -962,19 +881,10 @@ func TestConformanceFollowerStopsOnClose(t *testing.T) {
 	}
 }
 
-// TestConformanceFollowerRetriesAnOverranAdapterProof pins #3574: an
-// adapter proof that ran out its budget is retried alone, after 5, 10, and
-// 20 minutes, and no more; a retry that passes, or another pass's adapter
-// proof, ends the series and runs AfterProof; a scheduled round whose
-// adapter proof ran out of time does not fail and starts a series; and
-// Close stops a waiting retry.
 func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 	t.Parallel()
 	image := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("d", 64))
 	other := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("e", 64))
-	// retries records when each adapter-proof retry ran, after the bubble's
-	// start, and answers each with the next of results, then an overrun. want
-	// is the image a retry must prove, image when unset.
 	type retries struct {
 		mu          sync.Mutex
 		start       time.Time
@@ -1042,8 +952,6 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 			check(t, r, []time.Duration{5 * time.Minute, 15 * time.Minute}, 1)
 		})
 	})
-	// The other pass's adapter proof returned nil: it passed or failed on its
-	// merits, and either way no retry would change it.
 	t.Run("another pass's adapter proof overtakes a waiting retry", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1100,9 +1008,6 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 			check(t, r, []time.Duration{5 * time.Minute}, 1)
 		})
 	})
-	// A budget kill can leave an *exec.ExitError under the overrun, which
-	// alone would read as a runtime command failure; the overrun takes the
-	// adapter-only retry, never the scheduled pass's rerun of the suite.
 	t.Run("a scheduled overrun over an exit takes the adapter-only retry", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1156,8 +1061,6 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 			check(t, r, []time.Duration{followerRetryBackoff + 5*time.Minute}, 1)
 		})
 	})
-	// A scheduled pass that returns nil ran its adapter proof to an end on
-	// its merits, so it settles: the waiting retry never runs.
 	t.Run("a scheduled pass that passes ends a waiting retry", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1175,8 +1078,6 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 			check(t, r, nil, 1)
 		})
 	})
-	// A pass the memory budget refuses for good runs no adapter proof, so it
-	// settles nothing and a waiting retry still runs.
 	t.Run("a scheduled pass refused for good leaves a waiting retry", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1211,9 +1112,6 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 	})
 }
 
-// With a pass for one image blocked, an attempt on another, proven image is
-// admitted; and attempts that alternate between two proven images run no
-// pass at all.
 func TestClaudeImageSelectorAdmitsAProvenImageWhileAnotherProves(t *testing.T) {
 	t.Parallel()
 	olderBase, newerBase := strings.Repeat("a", 40), strings.Repeat("e", 40)
@@ -1272,8 +1170,6 @@ func TestClaudeImageSelectorAdmitsAProvenImageWhileAnotherProves(t *testing.T) {
 	})
 }
 
-// A scheduled round re-proves each kept image in its own pass, one after
-// another, never two at once.
 func TestConformanceFollowerScheduledRoundProvesOneImageAtATime(t *testing.T) {
 	t.Parallel()
 	a := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
@@ -1309,10 +1205,6 @@ func TestConformanceFollowerScheduledRoundProvesOneImageAtATime(t *testing.T) {
 	}
 }
 
-// A failed scheduled pass closes only its own image: the round still
-// succeeds while another proof stands, the failed image waits out its
-// backoff, and the next round does not re-prove it before then even when it
-// is the most recently selected image. Once no proof stands, the round fails.
 func TestConformanceFollowerScheduledFailureClosesOnlyItsImage(t *testing.T) {
 	t.Parallel()
 	a := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
@@ -1337,7 +1229,6 @@ func TestConformanceFollowerScheduledFailureClosesOnlyItsImage(t *testing.T) {
 		t.Fatalf("proven = %v, want only %s", proven, a)
 	}
 
-	// b is still the latest selection, but its backoff has not passed.
 	follower.noteSelected(a)
 	follower.noteSelected(b)
 	go func() { scheduled <- follower.runScheduled(t.Context()) }()
@@ -1349,7 +1240,6 @@ func TestConformanceFollowerScheduledFailureClosesOnlyItsImage(t *testing.T) {
 		t.Fatalf("passes = %v, want b's re-proof held back by its backoff", passes)
 	}
 
-	// Once nothing stands, a failed round fails the doctor pass.
 	clock.advance(followerRetryBackoff)
 	follower.noteSelected(b)
 	go func() { scheduled <- follower.runScheduled(t.Context()) }()
@@ -1362,12 +1252,6 @@ func TestConformanceFollowerScheduledFailureClosesOnlyItsImage(t *testing.T) {
 	}
 }
 
-// A scheduled re-proof that failed only because a runtime command exited
-// nonzero runs once more after followerRetryBackoff. A retry that passes
-// leaves the round passing; one that fails the same way is marked transient
-// for the doctor's failure tracker. A real conformance regression is not
-// retried or marked, even when an exit caused it, and neither is an exit
-// joined with any other failure.
 func TestConformanceFollowerScheduledRetriesARuntimeCommandFailure(t *testing.T) {
 	t.Parallel()
 	image := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
@@ -1438,9 +1322,6 @@ func TestConformanceFollowerScheduledRetriesARuntimeCommandFailure(t *testing.T)
 	}
 }
 
-// The scheduled pass retires every proof no attempt selected since the
-// previous one, failed ones included, and keeps the most recently selected
-// image's proof even when the window selected nothing.
 func TestConformanceFollowerRetiresUnusedProofs(t *testing.T) {
 	t.Parallel()
 	a := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
@@ -1471,7 +1352,6 @@ func TestConformanceFollowerRetiresUnusedProofs(t *testing.T) {
 		t.Fatal("retiring an image kept its failure")
 	}
 
-	// Nothing selected since: b, the most recently selected, is re-proved.
 	go func() { scheduled <- follower.runScheduled(t.Context()) }()
 	if image := suite.end(nil); image != b {
 		t.Fatalf("re-proved %s, want the most recently selected %s", image, b)
@@ -1484,9 +1364,6 @@ func TestConformanceFollowerRetiresUnusedProofs(t *testing.T) {
 	}
 }
 
-// A start on an image with no proof asks for one, as a recorded attempt
-// waiting past its image's retirement must, and keeps the image's proof
-// through the next scheduled pass; a start on a proven image runs no pass.
 func TestConformanceFollowerStartAsksForItsImagesProof(t *testing.T) {
 	t.Parallel()
 	retired := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
@@ -1522,7 +1399,6 @@ func TestConformanceFollowerStartAsksForItsImagesProof(t *testing.T) {
 	}
 }
 
-// A retired image is proved again when an attempt next selects it.
 func TestClaudeImageSelectorProvesARetiredImageAgain(t *testing.T) {
 	t.Parallel()
 	olderBase, newerBase := strings.Repeat("a", 40), strings.Repeat("e", 40)
@@ -1569,8 +1445,6 @@ func TestClaudeImageSelectorProvesARetiredImageAgain(t *testing.T) {
 	}
 }
 
-// countedBaseInputs observes manifests[baseSHA] at each base and counts the
-// reads per base, so a test sees which commit each selection read.
 type countedBaseInputs struct {
 	mu        sync.Mutex
 	manifests map[string]string
@@ -1599,10 +1473,6 @@ func (c *countedBaseInputs) readsOf(baseSHA string) int {
 	return c.reads[baseSHA]
 }
 
-// After a tip advance that changes the image inputs, an attempt selects the
-// image that serves its own run's base: a new run's base selects the rebuilt
-// image and an older run's base still selects the image built for it, each
-// base read once however often it is selected at.
 func TestClaudeImageSelectorSelectsAtEachRunsBase(t *testing.T) {
 	t.Parallel()
 	olderBase, newerBase := strings.Repeat("a", 40), strings.Repeat("e", 40)
@@ -1640,8 +1510,6 @@ func TestClaudeImageSelectorSelectsAtEachRunsBase(t *testing.T) {
 			t.Fatalf("select at the new run's base = (%s, %v), want %s", got, err, rebuilt.ImageRef)
 		}
 	}
-	// The older run's image has no proof, so its attempt holds while the
-	// follower proves the image its base selects.
 	if _, err := selectAfterFetch(t, selector, "", at(olderBase), nil); !unproved(err) {
 		t.Fatalf("select at the older run's base = %v, want its own image held as unproved", err)
 	}
@@ -1656,8 +1524,6 @@ func TestClaudeImageSelectorSelectsAtEachRunsBase(t *testing.T) {
 	}
 }
 
-// The memo reads each base once, keeps baseInputsMemoBases commits, forgets
-// the oldest first-read commit past that, and keeps no failed read.
 func TestBaseInputsMemoIsBounded(t *testing.T) {
 	t.Parallel()
 	layout := domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}
@@ -1705,9 +1571,6 @@ func TestBaseInputsMemoIsBounded(t *testing.T) {
 	}
 }
 
-// stallingBaseInputs counts each fetch as it starts, signals started, and
-// holds the fetch until release closes or its context ends; ended receives
-// the error each fetch returned.
 type stallingBaseInputs struct {
 	inputs  *countedBaseInputs
 	started chan struct{}
@@ -1736,17 +1599,12 @@ func (s *stallingBaseInputs) observe(
 	return inputs, err
 }
 
-// closeAtCleanup closes memo when the test ends, so no fetch outlives it.
 func closeAtCleanup(t *testing.T, memo *baseInputsMemo) *baseInputsMemo {
 	t.Helper()
 	t.Cleanup(func() { _ = memo.Close(context.Background()) })
 	return memo
 }
 
-// While a base's fetch stalls, a selection answers pending at once and a
-// second selection starts no second fetch. Once the fetch lands, later
-// selections select from the memo without fetching again. A selection that
-// ran the fetch itself would wait on the stall and fail the deadline.
 func TestClaudeImageSelectorFetchesTheBaseOutsideTheSelection(t *testing.T) {
 	t.Parallel()
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
@@ -1803,10 +1661,6 @@ func TestClaudeImageSelectorFetchesTheBaseOutsideTheSelection(t *testing.T) {
 	}
 }
 
-// A failed fetch holds the selection with its own error, joined with
-// input_unavailable as a failed read always was, and is served without a new
-// fetch until baseFetchRetryBackoff has passed. The fetch after that reports
-// its own error, so a repository identity mismatch still reaches the caller.
 func TestClaudeImageSelectorBacksOffAFailedFetch(t *testing.T) {
 	t.Parallel()
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
@@ -1871,8 +1725,6 @@ func TestClaudeImageSelectorBacksOffAFailedFetch(t *testing.T) {
 		t.Fatalf("fetched %d times, want one retry after the backoff", got)
 	}
 
-	// A failure recorded after another's backoff has passed drops that one,
-	// so failures of bases no run looks up again don't accumulate.
 	now = now.Add(baseFetchRetryBackoff)
 	other := selectorRevision
 	other.BaseSHA = strings.Repeat("c", 40)
@@ -1888,9 +1740,6 @@ func TestClaudeImageSelectorBacksOffAFailedFetch(t *testing.T) {
 	}
 }
 
-// A fetch its deadline cut off is a plain failure even when the transport
-// read the killed git command as the base missing from its branch, so it
-// holds and retries rather than stopping a run.
 func TestBaseInputsMemoDeadlineIsNotABaseOffItsBranch(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1915,10 +1764,6 @@ func TestBaseInputsMemoDeadlineIsNotABaseOffItsBranch(t *testing.T) {
 	})
 }
 
-// A fetch that finds the base off its branch is engine.ErrRunBaseLeftBranch,
-// not input_unavailable, for as long as the memo serves the failure. The
-// transport's error stays out of the chain, since its text can carry git's
-// output and the chain becomes a stopped run's card summary.
 func TestClaudeImageSelectorReportsABaseOffItsBranch(t *testing.T) {
 	t.Parallel()
 	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
@@ -1956,9 +1801,6 @@ func TestClaudeImageSelectorReportsABaseOffItsBranch(t *testing.T) {
 	}
 }
 
-// A fetch that outlasts baseFetchTimeout fails with its deadline and is
-// served like any failed fetch, so a hung fetch becomes an input_unavailable
-// hold rather than a pending one that never ends.
 func TestBaseInputsMemoFetchDeadline(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1984,9 +1826,6 @@ func TestBaseInputsMemoFetchDeadline(t *testing.T) {
 	})
 }
 
-// Close cancels a fetch in flight and returns only once the fetch has, and a
-// canceled fetch stores nothing. A new memo, as after a restart, fetches the
-// base again.
 func TestBaseInputsMemoCloseJoinsItsFetch(t *testing.T) {
 	t.Parallel()
 	layout := domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}

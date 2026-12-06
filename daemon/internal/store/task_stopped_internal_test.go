@@ -34,8 +34,6 @@ func TestCancellationCompletionOrderAndHistoricalProjection(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			// Only the lifecycle reconstruction's authoritative completion binding
-			// is exercised here; full publication evidence has its own store tests.
 			if _, err := s.db.ExecContext(ctx, `INSERT INTO work_unit_declarations VALUES ('workunit-implementation', 'implementation', 'project', '{}', ?)`, formatTime(now)); err != nil {
 				t.Fatal(err)
 			}
@@ -96,8 +94,6 @@ func TestCancellationCompletionOrderAndHistoricalProjection(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// #1367 could persist helper-created confirmations before lifecycle
-				// release existed. Upgrade reads them without fabricating new facts.
 				if _, err := s.db.ExecContext(ctx, `INSERT INTO task_cancellation_acknowledgements VALUES (?, ?, ?, ?)`, ack.ID, ack.RequestID, c.FenceRevision, body); err != nil {
 					t.Fatal(err)
 				}

@@ -26,14 +26,10 @@ func (openIssueTestTokens) Token(context.Context, string) (publish.InstallationT
 	return publish.InstallationToken{Token: publish.Secret("issue-read-token")}, nil
 }
 
-// openIssueStub counts the listings the workflow asked for.
 type openIssueStub struct {
 	requests atomic.Int32
 }
 
-// stubOpenIssues points the workflow's lister at a server that answers the
-// filing target's (owner/repo, 123) open-issue listing with status and, on
-// 200, issues.
 func stubOpenIssues(
 	t *testing.T, f *findingAdjudicationFixture, status int, issues ...publish.OpenIssue,
 ) *openIssueStub {
@@ -98,10 +94,6 @@ func readDuplicateSearch(
 	return search, err
 }
 
-// A search that names an open issue records it and proposes no filing; the
-// disposition still commits, and a replay neither lists nor asks again. With
-// no trust profile accepting the repository's issue_comment workflows, no
-// comment is proposed either, and the run's notice says why.
 func TestDuplicateSearchMatchRecordsTheIssueAndProposesNoFiling(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
@@ -129,8 +121,6 @@ func TestDuplicateSearchMatchRecordsTheIssueAndProposesNoFiling(t *testing.T) {
 	if len(requests) != 1 || stub.requests.Load() != 1 {
 		t.Fatalf("site calls, listings = %d, %d, want 1, 1", len(requests), stub.requests.Load())
 	}
-	// The site sees handles and text, never an issue number, and the finding
-	// with the adjudicator's rationale.
 	if candidates := requests[0].Fields["candidates"]; strings.Contains(candidates, "41") ||
 		!strings.Contains(candidates, `"handle":"candidate-1"`) {
 		t.Fatalf("candidates = %s", candidates)
@@ -141,7 +131,6 @@ func TestDuplicateSearchMatchRecordsTheIssueAndProposesNoFiling(t *testing.T) {
 	}
 }
 
-// A search that answers "new" over listed candidates proposes the filing.
 func TestDuplicateSearchNewProposesTheFiling(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
@@ -158,7 +147,6 @@ func TestDuplicateSearchNewProposesTheFiling(t *testing.T) {
 	}
 }
 
-// An empty listing records "new" without asking the site.
 func TestDuplicateSearchWithNoCandidatesMakesNoSiteCall(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)
@@ -176,8 +164,6 @@ func TestDuplicateSearchWithNoCandidatesMakesNoSiteCall(t *testing.T) {
 	}
 }
 
-// A search that cannot run raises the run's notice and proposes nothing,
-// while the disposition commits. A replay neither lists nor asks again.
 func TestDuplicateSearchUnavailableRaisesTheNotice(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -234,8 +220,6 @@ func TestDuplicateSearchUnavailableRaisesTheNotice(t *testing.T) {
 	}
 }
 
-// A parked run whose separate-work finding duplicates an open issue proposes
-// nothing, and its later passes commit no write.
 func TestSeparateWorkDuplicateReplayWritesNothing(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteParkSeparateWork, nil)
@@ -271,8 +255,6 @@ func TestSeparateWorkDuplicateReplayWritesNothing(t *testing.T) {
 	}
 }
 
-// The run's bound issue is left out of the candidates: the run is closing it,
-// so it cannot already track the run's follow-up work.
 func TestDuplicateSearchLeavesOutTheBoundIssue(t *testing.T) {
 	t.Parallel()
 	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer, nil)

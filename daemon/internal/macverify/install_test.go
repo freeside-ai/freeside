@@ -70,8 +70,6 @@ func TestInstallSpecValidate(t *testing.T) {
 	if err := testSpec().validate(true); err != nil {
 		t.Fatalf("default spec: %v", err)
 	}
-	// Removal reads no port base, so one that breaks a rule, or none,
-	// still removes.
 	spec := testSpec()
 	spec.PortBase = 0
 	if err := spec.validate(false); err != nil {
@@ -126,11 +124,6 @@ func TestInstallFresh(t *testing.T) {
 	}
 }
 
-// TestInstallWaitsForTheBootJobsLoad has the boot job's pfctl load land
-// some polls after bootstrap, as launchd runs it, and checks install never
-// loads the anchor itself, which failed with "Resource busy" on the
-// reference host while the job's load was in flight (#3009). The wait
-// sleeps on the real clock, so it runs in a synctest bubble.
 func TestInstallWaitsForTheBootJobsLoad(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -220,8 +213,6 @@ func TestInstallCompletesPartialInstall(t *testing.T) {
 	requireAllPresent(t, spec, h)
 }
 
-// TestInstallAdoptsHandSetup seeds what daemon/README.md's hand setup made
-// before install existed and checks install completes it in place.
 func TestInstallAdoptsHandSetup(t *testing.T) {
 	t.Parallel()
 	h, spec := newFakeHost(), testSpec()
@@ -373,17 +364,12 @@ func TestInstallRefusesWithoutChanging(t *testing.T) {
 	}
 }
 
-// seedRoot gives the fake host an empty, root-owned executor root.
 func seedRoot(h *fakeHost) {
 	for _, dir := range []string{"/Library/Freeside", "/Library/Freeside/macverify"} {
 		h.files[dir] = fakeFile{info: FileInfo{Kind: FileDir, Mode: 0o755}}
 	}
 }
 
-// Install repairs the Swift cache to the operator's at 0755: a root-owned one
-// is what an install interrupted between creating it and handing it over
-// leaves, and slot-run refuses to seed from a group-writable one.
-// operatorCaches are the cache directories install hands to the operator.
 var operatorCaches = []string{swiftCacheDirName, goCacheDirName}
 
 func TestInstallRepairsOperatorCaches(t *testing.T) {
@@ -410,7 +396,6 @@ func TestInstallRepairsOperatorCaches(t *testing.T) {
 	}
 }
 
-// Install leaves what populate wrote in the operator's cache alone.
 func TestInstallKeepsOperatorCacheEntries(t *testing.T) {
 	t.Parallel()
 	h, spec := installed(t)
@@ -513,7 +498,6 @@ func TestRemoveDeletesTheInstall(t *testing.T) {
 	t.Parallel()
 	h, spec := installed(t)
 	h.live[461] = true
-	// Populated entries go with the caches: populate can fill them again.
 	for _, dir := range operatorCaches {
 		entry := spec.path(dir, strings.Repeat("a", 64))
 		h.files[entry] = fakeFile{info: FileInfo{Kind: FileDir, UID: 501, Mode: 0o755}}
@@ -537,12 +521,9 @@ func TestRemoveDeletesTheInstall(t *testing.T) {
 	if len(h.users) != 2 || len(h.groups) != 1 || len(h.services) != 0 || len(h.anchors) != 0 {
 		t.Errorf("users %v, groups %v, services %v, anchors %v remain", h.users, h.groups, h.services, h.anchors)
 	}
-	// The sudoers rule goes before any slot is touched.
 	if !strings.HasPrefix(h.changes[0], "remove "+spec.sudoersPath()) {
 		t.Errorf("first change %q, want the sudoers file removed", h.changes[0])
 	}
-	// The caches go before the helper, so a cache that will not delete
-	// leaves a root a rerun removal still recognizes.
 	for _, dir := range operatorCaches {
 		if cache, helper := slices.Index(h.changes, "remove "+spec.path(dir)),
 			slices.Index(h.changes, "remove "+spec.path("bin")); cache < 0 || cache > helper {
@@ -669,7 +650,6 @@ func TestInstallRefusesAPartialAccountItDidNotBegin(t *testing.T) {
 func TestInspectCountsAnchorRulesPerSlot(t *testing.T) {
 	t.Parallel()
 	h, spec := installed(t)
-	// Every rule names a slot, but each slot misses a direction.
 	h.anchors[spec.anchorPath()] = []string{
 		"block drop in quick on ! lo0 all user = 461", "block drop in quick on ! lo0 all user = fvslot1",
 		"block drop out quick on ! lo0 all user = 462", "block drop out quick on ! lo0 all user = fvslot2",
@@ -698,8 +678,6 @@ func TestRemoveStopsSlotsBeforeFlushingTheAnchor(t *testing.T) {
 	}
 }
 
-// Without a slots.conf or helper, remove has no evidence of an install, so
-// it leaves even an empty group with the given name and id.
 func TestRemoveLeavesGroupWithoutAnInstall(t *testing.T) {
 	t.Parallel()
 	h, spec := newFakeHost(), testSpec()
@@ -713,8 +691,6 @@ func TestRemoveLeavesGroupWithoutAnInstall(t *testing.T) {
 	}
 }
 
-// A partial install that stopped after its accounts still leaves slots.conf,
-// so removal finds and deletes them.
 func TestRemoveFindsAccountsOfAPartialInstall(t *testing.T) {
 	t.Parallel()
 	h, spec := installed(t)
@@ -752,9 +728,6 @@ func TestRemoveKeepsEntriesInstallDidNotWrite(t *testing.T) {
 	}
 }
 
-// TestInspectReportsTheAnchorBeforeTheLoopbackExemptionAsStale: rules
-// loaded before #3155 drop a slot's loopback traffic. Inspect names them
-// stale, and install reloads the anchor in the new shape.
 func TestInspectReportsTheAnchorBeforeTheLoopbackExemptionAsStale(t *testing.T) {
 	t.Parallel()
 	h, spec := installed(t)
@@ -786,8 +759,6 @@ func TestInspectReportsTheAnchorBeforeTheLoopbackExemptionAsStale(t *testing.T) 
 	}
 }
 
-// TestRemoveReadsNoPortBase: removal needs no port base, even one install
-// would refuse, and still deletes ports.conf with the tree.
 func TestRemoveReadsNoPortBase(t *testing.T) {
 	t.Parallel()
 	h, spec := installed(t)

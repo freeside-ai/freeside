@@ -30,18 +30,11 @@ type blockedImplementationFixture struct {
 	blockedRaw []byte
 }
 
-// newBlockedImplementationFixture drives an auto-approved specification into
-// an admitted, started implementation attempt whose fake driver ends blocked
-// with the given summary, and persists the blocked outcome the way the stage
-// driver does: the blob in the artifact store and one freeside.blocked claim
-// on the invocation.
 func newBlockedImplementationFixture(t *testing.T, kind domain.BlockedKind, summary string) blockedImplementationFixture {
 	t.Helper()
 	return newBlockedImplementationFixtureWith(t, kind, summary, decisionsFixture())
 }
 
-// newBlockedImplementationFixtureWithDecisions builds the fixture over an
-// edited decision list, with the terminal summary the driver would derive.
 func newBlockedImplementationFixtureWithDecisions(
 	t *testing.T, kind domain.BlockedKind, edit func([]domain.Decision),
 ) blockedImplementationFixture {
@@ -57,10 +50,6 @@ func newBlockedImplementationFixtureWith(
 	return newBlockedImplementationFixtureCore(t, kind, summary, decisions, false)
 }
 
-// newBlockedImplementationCampaignFixture is the campaign variant: the blocked
-// implementation run belongs to a §5.12 campaign with a recorded production
-// attempt and approved specification, which the specification-revision path
-// (#1083) requires. The ordinary variant submits a legacy (campaign-less) run.
 func newBlockedImplementationCampaignFixture(
 	t *testing.T, kind domain.BlockedKind, summary string,
 ) blockedImplementationFixture {
@@ -106,9 +95,6 @@ func newBlockedImplementationFixtureCore(
 		f.submit(t)
 	}
 	engine := f.newEngine(t, driver)
-	// Pass one accepts the auto-approved specification and submits the
-	// implementation run, which creates the invocation row the claim set
-	// references.
 	if result, err := engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 1 {
 		t.Fatalf("specification reconcile = %+v, %v", result, err)
 	}
@@ -144,9 +130,6 @@ func newBlockedImplementationFixtureCore(
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// An attended engine holds production dispatch, so admit, record, and
-	// start the attempt the way dispatchIntent does; the caller's next pass
-	// collects the blocked terminal.
 	var entry store.QueueEntry
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
@@ -209,10 +192,6 @@ func newBlockedImplementationFixtureCore(
 	}
 }
 
-// submitBlockedCampaign submits the fixture's specification run as attempt 1 of
-// a campaign (a resolved policy bound to the derived specification run id plus
-// the publication bytes the campaign attempt records), so the resulting
-// implementation run carries a production attempt and approved specification.
 func submitBlockedCampaign(t *testing.T, f specificationFixture, specRunID domain.RunID) {
 	t.Helper()
 	campaignID, err := ProductionCampaignIDForImplementation("implementation-run")
@@ -260,9 +239,6 @@ func (f blockedImplementationFixture) questionID() domain.ItemID {
 	return productionQuestionItemID(f.attempt.InvocationID)
 }
 
-// TestBlockedImplementationTerminalCreatesQuestionWithoutPublication runs one
-// blocked kind: the engine carries the kind into the question without
-// branching on it.
 func TestBlockedImplementationTerminalCreatesQuestionWithoutPublication(t *testing.T) {
 	t.Parallel()
 	f := newBlockedImplementationFixture(t, domain.BlockedKindOwnerDecision, decisionsFixture()[0].Question)
@@ -271,8 +247,6 @@ func TestBlockedImplementationTerminalCreatesQuestionWithoutPublication(t *testi
 	}
 	f.assertQuestion(t)
 
-	// A replayed pass, including one after a restart, converges without
-	// a second item, a changed one, or an implementation restart.
 	_, before := f.item(t, f.questionID())
 	if _, err := f.engine.Reconcile(t.Context()); err != nil {
 		t.Fatalf("replayed reconcile: %v", err)
@@ -287,12 +261,6 @@ func TestBlockedImplementationTerminalCreatesQuestionWithoutPublication(t *testi
 	}
 }
 
-// TestBlockedImplementationTerminalWithDriverOutcomeIsStillCollected: the
-// real stage driver records the blocked outcome before the engine collects,
-// and that record must not suppress the question.
-// TestBlockedImplementationTerminalBoundsItsSummary: a long leading question
-// reaches the item facts in full while the terminal carries the bounded
-// summary every stage result is held to.
 func TestBlockedImplementationTerminalBoundsItsSummary(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("Which retention period applies to exported logs? ", 20)
@@ -331,9 +299,6 @@ func TestBlockedImplementationTerminalWithDriverOutcomeIsStillCollected(t *testi
 	f.assertQuestion(t)
 }
 
-// TestBlockedImplementationTerminalRejectsMismatchedOutcome: a terminal whose
-// summary disagrees with the persisted decisions is refused, and no item or
-// publication task appears for it.
 func TestBlockedImplementationTerminalRejectsMismatchedOutcome(t *testing.T) {
 	t.Parallel()
 	f := newBlockedImplementationFixture(t, domain.BlockedKindOwnerDecision, "a different question")
@@ -396,9 +361,6 @@ func (f blockedImplementationFixture) assertQuestion(t *testing.T) {
 	}
 }
 
-// TestBlockedImplementationAnswerRetriesImplementer: answer_and_retry routed
-// to retry_implementation re-invokes the implementer on the same run with the
-// answer as operator feedback, against the unchanged specification digest.
 func TestBlockedImplementationAnswerRetriesImplementer(t *testing.T) {
 	t.Parallel()
 	f := newBlockedImplementationFixture(t, domain.BlockedKindOwnerDecision, decisionsFixture()[0].Question)
@@ -478,11 +440,6 @@ func TestBlockedImplementationAnswerRetriesImplementer(t *testing.T) {
 	}
 }
 
-// TestBlockedImplementationAnswerRevisesSpecification: answering a blocked
-// implementation question with revise_specification files the answer as
-// specification feedback and starts a fresh campaign under the same task, at a
-// specification run rooted at the revision (iteration 2), linked back to the
-// blocked run. The blocked run is untouched and a redelivery converges (#1083).
 func TestBlockedImplementationAnswerRevisesSpecification(t *testing.T) {
 	t.Parallel()
 	f := newBlockedImplementationCampaignFixture(t, domain.BlockedKindOwnerDecision, decisionsFixture()[0].Question)
@@ -497,7 +454,6 @@ func TestBlockedImplementationAnswerRevisesSpecification(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Recover the blocked campaign's source and task for later assertions.
 	var (
 		blockedMarker store.QueueEntry
 		blockedTask   domain.TaskID
@@ -588,8 +544,6 @@ func TestBlockedImplementationAnswerRevisesSpecification(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// D4 reverse link: the blocked run resolves to the revision specification
-	// run that supersedes it (the store half of the superseded_by projection).
 	var (
 		reverseSpec domain.RunID
 		revised     bool
@@ -605,14 +559,12 @@ func TestBlockedImplementationAnswerRevisesSpecification(t *testing.T) {
 		t.Fatalf("revision specification for blocked run = %q, %t, want %q", reverseSpec, revised, newSpec)
 	}
 
-	// The revision link and campaign identity.
 	if attempt.RevisesRunID == nil || *attempt.RevisesRunID != blockedRunID ||
 		attempt.RevisionCommandID == nil || *attempt.RevisionCommandID != commandID ||
 		attempt.SpecificationRunID != newSpec || attempt.ImplementationRunID != newImpl ||
 		attempt.Kind != domain.ProductionAttemptInitial {
 		t.Fatalf("revision attempt = %#v", attempt)
 	}
-	// The seeded first request roots the revision at iteration 2.
 	request, err := decodeSpecificationRequest(revisionMarker)
 	if err != nil {
 		t.Fatal(err)
@@ -623,35 +575,23 @@ func TestBlockedImplementationAnswerRevisesSpecification(t *testing.T) {
 		!slices.Equal(request.InputArtifactIDs, []domain.ArtifactID{sourceID, priorSpecID, feedbackID}) {
 		t.Fatalf("revision request = %#v", request)
 	}
-	// The feedback artifact is daemon-authored and carries the answer.
 	if feedback.Type != domain.ArtifactKindResearch || feedback.Provenance.ProducerClass != domain.ProducerDaemon {
 		t.Fatalf("feedback artifact = %#v", feedback)
 	}
-	// The new campaign hangs off the blocked run's task, after the prior one.
 	if !slices.Equal(task.CampaignIDs, []domain.CampaignID{oldCampaign, newCampaign}) {
 		t.Fatalf("task campaigns = %v, want [%s %s]", task.CampaignIDs, oldCampaign, newCampaign)
 	}
-	// The blocked run is untouched.
 	if blockedRun.SpecDigest != blockedSpecBefore || len(blockedRun.Stages) != len(f.run.Stages) {
 		t.Fatalf("blocked run changed: spec %s, stages %d", blockedRun.SpecDigest, len(blockedRun.Stages))
 	}
-	// A redelivery of the same command converges: no new run, campaign, or attempt.
 	if replay, err := f.engine.reconcileOperatorFeedback(t.Context()); err != nil || replay != 0 {
 		t.Fatalf("replayed revision reconciliation = %d, %v", replay, err)
 	}
 
-	// Drive the revised specification to acceptance: the specifier produces the
-	// revised spec at the run's first iteration (2), and the auto-approve
-	// reconcile must start a new implementation run under the new campaign. This
-	// is the central acceptance criterion; it is unreachable if any root-marker
-	// lookup on the acceptance path still assumes iteration 1 (#1083).
 	if err := specifyfake.Script(f.driver, specificationInvocationID(newSpec, 2), 0, 0,
 		specify.Output{Specification: &specify.Specification{
 			Summary: "The revised implementation plan is ready.",
 			Body:    "# Specification\n\nImplement the narrowed workflow.",
-			// The specifier addresses the operator's answer, whose comment id is
-			// the answering command; buildSpecRevision requires the addressal to
-			// name a prior comment.
 			Addressals: []specify.Addressal{
 				{CommentID: commandID, Response: "Narrowed the scope to the current adapter per the answer."},
 			},
@@ -676,10 +616,6 @@ func TestBlockedImplementationAnswerRevisesSpecification(t *testing.T) {
 	if _, ok := findProductionStage(newImplRun); !ok {
 		t.Fatalf("new implementation run has no production stage: %+v", newImplRun.Stages)
 	}
-	// A revision campaign's first iteration revises the approved
-	// specification, so it records as a revision, not a first draft.
 	requireAttemptPurposes(t, f.store, newSpec, domain.AttemptPurposeRevision)
-	// The blocked implementation's attempt, recorded under the production
-	// lane's binding, carries no purpose: only specification attempts do.
 	requireAttemptPurposes(t, f.store, blockedRunID, "")
 }

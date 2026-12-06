@@ -20,7 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// stubPrompts answers InvocationPrompt from fixed values.
 type stubPrompts struct {
 	prompt string
 	found  bool
@@ -31,7 +30,6 @@ func (s stubPrompts) InvocationPrompt(context.Context, domain.InvocationID) (str
 	return s.prompt, s.found, s.err
 }
 
-// stubLive answers LiveTranscript from fixed values and records each ask.
 type stubLive struct {
 	availability signet.InvocationTranscriptAvailability
 	live         *signet.LiveTranscript
@@ -55,8 +53,6 @@ func (s *stubLive) asked() []string {
 	return slices.Clone(s.asks)
 }
 
-// transcriptFixture is a corpus fixture with a blob store, a prompt reader,
-// and a live reader the test can swap between requests.
 type transcriptFixture struct {
 	corpusFixture
 	blobs   *signet.BlobStore
@@ -83,8 +79,6 @@ func newTranscriptFixture(t *testing.T) transcriptFixture {
 	}
 }
 
-// seedWriter records a writer invocation admitted for runID, with claims
-// when any are given.
 func (f transcriptFixture) seedWriter(t *testing.T, runID domain.RunID, invocation domain.InvocationID, claims ...domain.AgentClaim) {
 	t.Helper()
 	attempt := corpusAttempt(runID, invocation)
@@ -98,7 +92,6 @@ func (f transcriptFixture) seedWriter(t *testing.T, runID domain.RunID, invocati
 	})
 	f.seedAdmission(t, runID, corpusStageID(runID), attempt.ID, invocation)
 	f.mustWrite(t, func(tx *store.WriteTx) error {
-		// The claim set's foreign key needs the invocation row.
 		if err := tx.PutAgentInvocation(context.Background(), agentInvocation); err != nil {
 			return err
 		}
@@ -109,7 +102,6 @@ func (f transcriptFixture) seedWriter(t *testing.T, runID domain.RunID, invocati
 	})
 }
 
-// storeBytes puts content in the blob store and returns its digest.
 func (f transcriptFixture) storeBytes(t *testing.T, content []byte) domain.Digest {
 	t.Helper()
 	sum := sha256.Sum256(content)
@@ -166,9 +158,6 @@ func transcriptClaimFixture(
 
 var transcriptFixtureTime = time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 
-// The read serves a successful writer's transcript claim and a failed
-// writer's retained one, each available while its bytes are held, beside
-// the prompt the driver reads back.
 func TestInvocationTranscriptServesTheInvocationsClaim(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -197,8 +186,6 @@ func TestInvocationTranscriptServesTheInvocationsClaim(t *testing.T) {
 	}
 }
 
-// An invocation with no claim, or a claim whose bytes are gone, reads as
-// unavailable with no claim.
 func TestInvocationTranscriptUnavailable(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -218,8 +205,6 @@ func TestInvocationTranscriptUnavailable(t *testing.T) {
 	}
 }
 
-// The admission binds the invocation to its run: an unknown run, an unknown
-// invocation, and an invocation admitted for another run are all not found.
 func TestInvocationTranscriptNotFound(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -240,8 +225,6 @@ func TestInvocationTranscriptNotFound(t *testing.T) {
 	}
 }
 
-// A claim set that disagrees with the invocation fails the read with no
-// content: a transcript naming another producer, and two transcripts.
 func TestInvocationTranscriptRefusesADisagreeingClaimSet(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -262,8 +245,6 @@ func TestInvocationTranscriptRefusesADisagreeingClaimSet(t *testing.T) {
 	}
 }
 
-// The prompt is null with no reader, a not-found answer, or a reader error;
-// the error leaves the transcript readable.
 func TestInvocationTranscriptPromptIsNullUnlessServed(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -286,9 +267,6 @@ func TestInvocationTranscriptPromptIsNullUnlessServed(t *testing.T) {
 	}
 }
 
-// A running writer with no claim reads live: the reader is asked with the
-// client's offset, and its records and counts reach the client. A withheld
-// answer carries no records.
 func TestInvocationTranscriptServesARunningWriter(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -317,7 +295,6 @@ func TestInvocationTranscriptServesARunningWriter(t *testing.T) {
 		t.Fatalf("reader asked %q", asks)
 	}
 
-	// An empty window still serves records as an empty string, not null.
 	*f.live = &stubLive{availability: signet.InvocationTranscriptLive, live: &signet.LiveTranscript{}}
 	if _, body := f.get(t, "run-live", "writer-live"); !bytes.Contains(body, []byte(`"records":""`)) {
 		t.Errorf("empty live answer = %s", body)
@@ -335,10 +312,6 @@ func TestInvocationTranscriptServesARunningWriter(t *testing.T) {
 	}
 }
 
-// The live reader is never asked when a claim exists, so an ended writer
-// reads as before; nor for an invocation the run doesn't record as an
-// implementation attempt; nor for another run's invocation, which stays
-// not found.
 func TestInvocationTranscriptReadsOnlyARunningWriterLive(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -377,8 +350,6 @@ func TestInvocationTranscriptReadsOnlyARunningWriterLive(t *testing.T) {
 	}
 }
 
-// A malformed after, and one the reader refuses as off its records, are a
-// 400; a reader failure is a 500 with nothing served.
 func TestInvocationTranscriptRefusesABadOffset(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -403,8 +374,6 @@ func TestInvocationTranscriptRefusesABadOffset(t *testing.T) {
 	}
 }
 
-// seedStageInvocation records an admitted invocation as the one attempt of
-// a stage named stageName.
 func (f transcriptFixture) seedStageInvocation(t *testing.T, runID domain.RunID, stageName string, invocation domain.InvocationID) {
 	t.Helper()
 	run := corpusRun(runID, corpusAttempt(runID, invocation))

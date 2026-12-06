@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// fakeMessageDriver answers each offer by invocation and records the
-// offers it saw.
 type fakeMessageDriver struct {
 	answers map[domain.InvocationID]error
 	offers  []string
@@ -29,11 +27,6 @@ func (d *fakeMessageDriver) SendMessage(
 	return d.answers[id]
 }
 
-// TestSettleOperatorMessagesAfterRestart: a restart offers each recorded
-// message again under its own ordinal and command ID, settles what the run
-// answers, reads a run whose directory is gone as delivery_unknown, and
-// leaves a message whose offer errors recorded for the next start. A
-// settled message isn't offered again.
 func TestSettleOperatorMessagesAfterRestart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -108,9 +101,6 @@ func TestSettleOperatorMessagesAfterRestart(t *testing.T) {
 	}
 }
 
-// TestWriterMessageSenderReadsAGoneRunAsEnded: on the command path the
-// message was never offered before, so a run whose directory is gone had
-// ended, and a driver error is returned unsettled.
 func TestWriterMessageSenderReadsAGoneRunAsEnded(t *testing.T) {
 	t.Parallel()
 	m := domain.OperatorMessage{OperatorMessageRequest: domain.OperatorMessageRequest{InvocationID: "writer-1"}, Ordinal: 1}

@@ -11,12 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// TestEmitEvidenceSymlinkEscape proves the emitter never follows a symlink out
-// of the reserved subtree: neither a source that is itself a symlink, an
-// intermediate symlinked directory, nor a symlinked descriptor can hand the
-// helper a file outside .freeside-evidence/. Real symlinks require a real filesystem, so
-// this is unix-only, matching the walk's own symlink coverage. It reuses
-// mustWrite and oneSource from evidence_emit_test.go (same package).
 func TestEmitEvidenceSymlinkEscape(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -54,12 +48,6 @@ func TestEmitEvidenceSymlinkEscape(t *testing.T) {
 	}
 }
 
-// TestEmitEvidenceWriteFailureLeavesNoManifest proves the manifest-last commit
-// ordering: a source that passes resolution (lstat sees a regular file) but
-// fails the copy (open denied, modeling an infrastructure failure like ENOSPC
-// while emitting declared evidence after the repo blobs are written) leaves no
-// manifest.json, so the ward gate fails the whole handoff closed rather than
-// shipping a repo-only export that silently dropped the declared evidence.
 func TestEmitEvidenceWriteFailureLeavesNoManifest(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses the unreadable-source permission check")

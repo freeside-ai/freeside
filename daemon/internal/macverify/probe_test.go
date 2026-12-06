@@ -33,11 +33,6 @@ func TestRunProbeRefusesBadUsage(t *testing.T) {
 	}
 }
 
-// TestRunProbeUnconfinedFailsEverySandboxCheck runs the sandbox mode with no
-// sandbox: every network attempt and every outside write must fail its
-// check, and the parser must refuse the report. The writes it made succeed,
-// so the probe removes them.
-// freePorts returns n distinct ports nothing held on 127.0.0.1 a moment ago.
 func freePorts(t *testing.T, n int) []int {
 	t.Helper()
 	ports := make([]int, 0, n)
@@ -56,17 +51,12 @@ func freePorts(t *testing.T, n int) []int {
 }
 
 func TestRunProbeUnconfinedFailsEverySandboxCheck(t *testing.T) {
-	// The probe writes its marker in the working directory, which is the
-	// package directory in the checkout; a scratch directory keeps that
-	// write out of the checkout, where the local test sandbox refuses it.
-	// t.Chdir rules out t.Parallel.
 	t.Chdir(t.TempDir())
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = listener.Close() }()
-	// A closed port refuses at once, which is not the sandbox's EPERM.
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -96,12 +86,9 @@ func TestRunProbeUnconfinedFailsEverySandboxCheck(t *testing.T) {
 	}
 	for _, c := range spec.checks {
 		want := "FAIL " + c.name + ": "
-		// Unconfined, the job directory and the reserved ports still work.
 		if c.name == checkWriteJobDir || strings.HasPrefix(c.name, "reserved-port ") {
 			want = "ok " + c.name + "\n"
 		}
-		// A host without IPv6 loopback, such as a container, cannot pass
-		// a reserved-port check, which needs ::1 too.
 		if strings.HasPrefix(c.name, "reserved-port ") && !ipv6Loopback {
 			continue
 		}
@@ -118,8 +105,6 @@ func TestRunProbeUnconfinedFailsEverySandboxCheck(t *testing.T) {
 	}
 }
 
-// udpAnswerer is a DNS stand-in that echoes every datagram, which carries the
-// query's id back.
 func udpAnswerer(t *testing.T) string {
 	t.Helper()
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -140,8 +125,6 @@ func udpAnswerer(t *testing.T) string {
 	return conn.LocalAddr().String()
 }
 
-// TestRunProbeHomeModes sets HOME, which the home modes read, so it runs
-// serially.
 func TestRunProbeHomeModes(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -195,8 +178,6 @@ func (timeoutError) Error() string   { return "i/o timeout" }
 func (timeoutError) Timeout() bool   { return true }
 func (timeoutError) Temporary() bool { return true }
 
-// TestDialTimeoutReadsAsTimeout pins that a real dial timeout is what
-// isTimeout recognizes, since the packet filter's drop surfaces as one.
 func TestDialTimeoutReadsAsTimeout(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 0)

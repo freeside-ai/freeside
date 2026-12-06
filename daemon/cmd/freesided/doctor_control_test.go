@@ -51,9 +51,6 @@ func TestControlDoctorPreservesRequestedCheckpointRecipes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The first start must checkpoint the recipe-B artifact, so the store is
-	// the uncheckpointed template: the database behind the symlink, and the
-	// topic key beside the alias, where the daemon looks for it.
 	if _, err := loadOrCreateTopicKey(dbPath, false); err != nil {
 		t.Fatal(err)
 	}

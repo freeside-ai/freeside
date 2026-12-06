@@ -17,13 +17,6 @@ type execer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// seedDecisionSurface writes item's epoch-1 decision surface and its item-body
-// projection next to a raw-seeded attention_items row: the state the 0059
-// backfill leaves every
-// pre-existing item in, which the reconstruction re-gate requires. A tamper
-// test that rewrites an item's structural fields in place to exercise a later
-// gate uses it to forge the record consistently, since the re-gate refuses
-// the rewritten row first otherwise.
 func seedDecisionSurface(t *testing.T, ctx context.Context, db execer, item domain.AttentionItem) {
 	t.Helper()
 	bindRawItemTask(t, ctx, db, &item)
@@ -71,11 +64,8 @@ func decisionSurfaceItem(t *testing.T, id domain.ItemID) domain.AttentionItem {
 	return item
 }
 
-// evidenceMetaTime is the fixed timestamp every internal test's evidence
-// metadata is stamped with, matching the fixtures' other UTC-fixed times.
 var evidenceMetaTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// runMeta is valid run-source evidence metadata for an Artifact fixture.
 func runMeta() domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: 1, CreatedAt: evidenceMetaTime,
@@ -83,8 +73,6 @@ func runMeta() domain.EvidenceMetadata {
 	}
 }
 
-// claimMeta is valid claim-source evidence metadata for an AgentClaim fixture;
-// mt matches the claim's Text media type when it carries text.
 func claimMeta(mt domain.EvidenceMediaType) domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType: mt, SizeBytes: 1, CreatedAt: evidenceMetaTime,
@@ -92,16 +80,12 @@ func claimMeta(mt domain.EvidenceMediaType) domain.EvidenceMetadata {
 	}
 }
 
-// claimTextMeta is valid claim-source metadata for an inline text claim: it
-// derives both the media type and size_bytes from the content, so the fixture
-// satisfies AgentClaim.Validate's text/metadata bindings by construction.
 func claimTextMeta(text domain.ClaimText) domain.EvidenceMetadata {
 	m := claimMeta(domain.EvidenceMediaType(text.MediaType))
 	m.SizeBytes = int64(len(text.Content))
 	return m
 }
 
-// surfaceClaim is a text claim that fills the agent_claims presentation slot.
 func surfaceClaim() domain.AgentClaim {
 	text := domain.ClaimText{MediaType: domain.MediaTypeTextMarkdown, Content: "the diff touches only docs"}
 	return domain.AgentClaim{
@@ -160,12 +144,6 @@ func putItem(t *testing.T, ctx context.Context, st *Store, item *domain.Attentio
 	}
 }
 
-// TestPutAttentionItemMaintainsDecisionSurface covers the write path: creation
-// stores epoch 1; a telemetry transition (status, decided_at, item_version)
-// leaves the row byte-identical; a structural change advances the epoch by
-// exactly one; and the identity a producer computes for the prospective item
-// before the write equals the one the store derives (the non-cyclic
-// prepare-then-put case, plan §4).
 func TestPutAttentionItemMaintainsDecisionSurface(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -214,14 +192,12 @@ func TestPutAttentionItemMaintainsDecisionSurface(t *testing.T) {
 		t.Fatalf("epoch-1 commitment against epoch 2 = %v, want ErrDecisionSurfaceMismatch", err)
 	}
 
-	// A replay of the current body converges without touching the row.
 	_, _, before := rawSurfaceRow(t, ctx, st.db, item.ID)
 	putItem(t, ctx, st, &prospective)
 	if _, _, after := rawSurfaceRow(t, ctx, st.db, item.ID); after != before {
 		t.Fatal("idempotent replay rewrote the surface row")
 	}
 
-	// A presented-set-only change (a claim joins) opens the next epoch too.
 	claimed := prospective
 	claimed.ItemVersion = 4
 	claimed.AgentClaims = []domain.AgentClaim{surfaceClaim()}
@@ -235,10 +211,6 @@ func TestPutAttentionItemMaintainsDecisionSurface(t *testing.T) {
 	}
 }
 
-// TestDecisionSurfaceReconstructionFailsClosed is the returned-object trust
-// boundary: the persisted record is authority, so a missing row, a forged
-// digest, a column diverging from the body, and a record that disagrees with
-// the item's structural fields or presented set each refuse the item.
 func TestDecisionSurfaceReconstructionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -247,7 +219,6 @@ func TestDecisionSurfaceReconstructionFailsClosed(t *testing.T) {
 	putItem(t, ctx, st, &item)
 	_, _, honest := rawSurfaceRow(t, ctx, st.db, item.ID)
 
-	// Both the single-entity and the list reconstruction paths share the gate.
 	readItem := func() error {
 		if err := st.Read(ctx, func(tx *ReadTx) error {
 			_, err := tx.GetAttentionItem(ctx, item.ID)
@@ -266,10 +237,6 @@ func TestDecisionSurfaceReconstructionFailsClosed(t *testing.T) {
 			return err
 		})
 	}
-	// The record tier reconstructs the same row for terminal recovery and
-	// historical authentication, so it shares the identity gate: a corrupt
-	// surface must not reach validateReadyItemPRBinding, effect-proposal
-	// revision validation, or the production observer either.
 	readRecords := func() error {
 		if err := st.Read(ctx, func(tx *ReadTx) error {
 			_, err := tx.GetAttentionItemRecord(ctx, item.ID)
@@ -339,8 +306,6 @@ func TestDecisionSurfaceReconstructionFailsClosed(t *testing.T) {
 		})
 	}
 
-	// The presented set is checked too: a claim added to the item body without
-	// a matching epoch is a surface the record never described.
 	restore()
 	if _, err := st.db.ExecContext(ctx, `UPDATE attention_decision_surfaces
 		SET body = json_set(body, '$.presented_artifact_digests', json_array('sha256:phantom')) WHERE item_id = ?`,
@@ -354,9 +319,6 @@ func TestDecisionSurfaceReconstructionFailsClosed(t *testing.T) {
 		t.Fatalf("record read with a diverging presented set = %v, want %v", err, errRowInconsistent)
 	}
 
-	// A write against an existing item whose record vanished is refused, not
-	// repaired: the invariant item-row ⇔ surface-row belongs to the migration
-	// and the writer, never to a self-healing read.
 	restore()
 	if _, err := st.db.ExecContext(ctx, `DELETE FROM attention_decision_surfaces WHERE item_id = ?`, item.ID); err != nil {
 		t.Fatal(err)
@@ -370,11 +332,6 @@ func TestDecisionSurfaceReconstructionFailsClosed(t *testing.T) {
 		t.Fatalf("put over a missing surface = %v, want %v", err, errRowInconsistent)
 	}
 
-	// A self-consistent record planted on some other surface is refused by the
-	// read-modify-write too, not laundered. Reading the row proves only that it
-	// validates against itself; without the re-gate against the stored item the
-	// next put would bless the planted lineage with a fresh epoch and re-open
-	// every read the gate had failed closed.
 	restore()
 	if _, err := st.db.ExecContext(ctx, `UPDATE attention_decision_surfaces
 		SET body = ?, digest = ? WHERE item_id = ?`,

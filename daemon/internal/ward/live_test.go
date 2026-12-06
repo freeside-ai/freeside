@@ -1,20 +1,5 @@
 package ward
 
-// The full-lifecycle integration test against the reference runtime (Apple
-// container 1.1.0 on macOS). Opt-in, following the publish package's live
-// test pattern:
-//
-//	FREESIDE_WARD_LIVE_TEST=1 go test ./internal/ward -run TestLiveHandoffLifecycle -v
-//
-// Not run in CI: GitHub's macOS runners do not provide Apple container, so
-// this is a recorded verification gap; the PR/README documents it, and the
-// scripted fake covers every failure path deterministically.
-//
-// Requirements: macOS with Apple container 1.1.0 on PATH, `container system
-// start` done, and the pinned alpine:3.22 image pullable (or cached). The
-// test uses uniquely named, labeled volumes and containers, and sweeps its
-// own leftovers.
-
 import (
 	"bytes"
 	"context"
@@ -43,18 +28,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// liveImage is the spike's pinned agent/base image: alpine 3.22, by digest.
 const liveImage = "docker.io/library/alpine:3.22@sha256:2c9d26f410d032d5b1525aa8a873e238b05b90c4ae8618743d4311f0cc827e37"
 
-// liveMarker is the spike's inert credential marker; the §5.4 scanner hook
-// greps the verified output for it, and finding it fails the gate.
 const liveMarker = "FREESIDE_FAKE_PROVIDER_CREDENTIAL_DO_NOT_EXPORT"
 
-// liveExporterImage returns the digest-pinned exporter image the live tests run
-// the real freeside-export helper from, read from FREESIDE_WARD_EXPORTER_IMAGE.
-// Seed it with `scripts/build-exporter-image.sh --local-registry-port <port>`
-// (or push it to an external registry) and set the env to the printed reference.
-// The test skips when it is unset so the alpine-only members still run.
 func liveExporterImage(t *testing.T) string {
 	t.Helper()
 	ref := os.Getenv("FREESIDE_WARD_EXPORTER_IMAGE")
@@ -64,35 +41,13 @@ func liveExporterImage(t *testing.T) string {
 	return ref
 }
 
-// requireExporterGit fails fast when the exporter image cannot run git. The
-// seeded-base observer resolves HEAD with the image's own git, so an exporter
-// image built before that dependency existed fails only later, and only as
-// the gate's categorical observed_base_identity refusal (#349). Probing up
-// front turns an image/observer version skew into a failure that names its
-// cause and the rebuild that fixes it. A fatal failure, not a skip: skipping
-// would silently hollow out the seeded live lane. Presence only, no version
-// pin; images/exporter/Containerfile owns the pinned version. Networkless,
-// like every gate-owned execution of this image: the probe runs an
-// operator-supplied reference before New validates it, and must not hand it
-// a default-networked execution on the way.
 func requireExporterGit(t *testing.T, bin, ref string) {
 	t.Helper()
-	// Bounded: this probe exists to turn a broken image into a fast, nameable
-	// failure, so it must not itself hang the lane until the go test timeout
-	// when the image's entrypoint or git stalls. "--" terminates option
-	// parsing so a reference starting with "-" cannot be reinterpreted as a
-	// run option; this probe sees the reference before New validates its
-	// shape.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	//nolint:gosec // resolved CLI path, fixed args around the probed reference
 	cmd := osexec.CommandContext(ctx, bin,
 		"run", "--rm", "--network", "none", "--", ref, "sh", "-c", "git --version")
-	// The bounded output writer the runtime uses, for the same noisy-runtime
-	// case it exists for: a probe of a not-yet-validated image must bound
-	// what it retains, or a flooding entrypoint defeats the time bound
-	// through memory. One writer for both streams; os/exec serializes
-	// writes to an identical Stdout/Stderr value.
 	capped := procbound.NewTailBuffer(64 << 10)
 	cmd.Stdout = capped
 	cmd.Stderr = capped
@@ -109,10 +64,6 @@ func requireExporterGit(t *testing.T, bin, ref string) {
 		t.Logf("exporter image git preflight: %s", lines[len(lines)-1])
 		return
 	}
-	// Only the shell's command-not-found status, which `container run`
-	// propagates as its own exit code, convicts the image's contents; any
-	// other failure (runtime stopped, unresolvable reference, unsupported
-	// architecture) is a launch problem the rebuild advice would mask.
 	var exit *osexec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 127 {
 		t.Fatalf("exporter image cannot run git; rebuild it at this revision "+
@@ -122,10 +73,6 @@ func requireExporterGit(t *testing.T, bin, ref string) {
 	t.Fatalf("git preflight could not run in the exporter image: %v: %s", err, out)
 }
 
-// liveAgentControlStaging is appended to the agent command: it stages one
-// head-independent PNG evidence artifact and one valid commit-plan proposal so
-// the real helper emits every reserved member alongside the repo channel. The
-// PNG magic (octal) satisfies the importer's images-only magic check.
 const liveAgentControlStaging = `mkdir -p /workspace/.freeside-evidence && ` +
 	`printf '\211PNG\015\012\032\012agent-evidence' > /workspace/.freeside-evidence/shot.png && ` +
 	`printf '%s' '{"version":"freeside.export.evidence-source/v1","sources":[{"label":"shot","media_type":"image/png","path":".freeside-evidence/shot.png","head_binding":"head_independent","sensitivity_class":"normal","producer_invocation_id":"live-run"}]}' > /workspace/.freeside-evidence/evidence.json && ` +
@@ -152,14 +99,8 @@ func (p *liveFreesided) assertRunning(t *testing.T) {
 	}
 }
 
-// startLiveFreesided starts the actual production composition on its
-// loopback-only listener and returns that listener's port. The writer probes
-// the same port at its host-only gateway address: a successful TCP connect
-// would prove the daemon API escaped the loopback gate.
 func startLiveFreesided(t *testing.T) *liveFreesided {
 	t.Helper()
-	// go test runs a package with its directory as the working directory;
-	// under -trimpath, runtime.Caller returns import paths, not file paths.
 	packageDir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +217,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("container CLI not on PATH: %v", err)
 	}
-	// Best-effort pre-pull; a cached image makes this a fast no-op.
 	if out, err := osexec.Command(bin, "image", "pull", liveImage).CombinedOutput(); err != nil { //nolint:gosec // fixed args, resolved CLI path
 		t.Logf("image pull (continuing; may be cached): %v: %s", err, out)
 	}
@@ -286,10 +226,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 	runID := fmt.Sprintf("live-%d", time.Now().Unix())
 	names := namesFor(runID)
 
-	// Failsafe sweep so an aborted assertion cannot orphan runtime state;
-	// every call is best-effort on already-clean state. The seed container is
-	// swept too: a failure before its explicit delete would otherwise keep it
-	// attached to the credential volume and block that volume's deletion.
 	credVolume := "freeside-ward-live-cred-" + runID
 	seedName := "freeside-ward-live-seed-" + runID
 	t.Cleanup(func() {
@@ -302,13 +238,9 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 		_ = rt.DeleteVolume(ctx, credVolume)
 	})
 
-	// Seed the caller-owned credential volume with the inert marker.
 	if err := rt.CreateVolume(ctx, credVolume, 8, []Label{{Key: "freeside.ward-live", Value: runID}}); err != nil {
 		t.Fatalf("create credential volume: %v", err)
 	}
-	// The cleanup contract's evidence surface must be real on the reference
-	// runtime: per-object volume inspect exists and reports labels and a
-	// creation instant (the identity fingerprint cleanup compares).
 	credView, err := rt.InspectVolume(ctx, credVolume)
 	if err != nil {
 		t.Fatalf("inspect credential volume: %v", err)
@@ -329,8 +261,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create seed container: %v", err)
 	}
-	// Containers report the fingerprint through both inspect and the full
-	// listing, the two observation paths teardown evidence uses.
 	seedRep, err := rt.Inspect(ctx, seedName)
 	if err != nil {
 		t.Fatalf("inspect seed container: %v", err)
@@ -351,10 +281,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 		if c.CreationDate == "" {
 			t.Error("container list reported no creation instant for the seed")
 		}
-		// Cleanup compares fingerprints captured via inspect against listing
-		// rows raw (never parsed), so the two endpoints must agree
-		// byte-for-byte; a format drift would silently classify this run's
-		// own objects as foreign and leak them.
 		if c.CreationDate != seedRep.CreationDate {
 			t.Errorf("creation instant differs between inspect (%q) and list (%q)", seedRep.CreationDate, c.CreationDate)
 		}
@@ -370,8 +296,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 		t.Fatalf("delete seed container: %v", err)
 	}
 
-	// The scanner proves the marker never reaches the verified output, and
-	// that it actually saw the extracted files.
 	scannedFiles := 0
 	scanner := scannerFunc(func(_ context.Context, dir string) error {
 		return filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
@@ -391,8 +315,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 	})
 
 	cfg := Config{
-		// The exporter runs the REAL freeside-export helper from the pinned
-		// exporter image; the agent stays on the alpine base.
 		ProviderEndpoints: []string{"api.anthropic.com:443"},
 		ExporterImage:     liveExporterImage(t),
 		ExporterCommand:   export.HelperCommand(),
@@ -452,14 +374,10 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 	liveDaemon.assertRunning(t)
 	t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
 
-	// Admission snapshot (acceptance 4, on the reference runtime).
 	if res.Admission.Backend != BackendName {
 		t.Errorf("Admission.Backend = %q, want %q", res.Admission.Backend, BackendName)
 	}
 
-	// The real helper exports every regular file the agent wrote (the reserved
-	// evidence subtree excluded from the repo channel): result.txt plus
-	// nested/state.txt, bytewise-sorted.
 	repoPaths := map[string]bool{}
 	for _, e := range res.Manifest.Entries {
 		repoPaths[e.Path] = true
@@ -478,7 +396,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 		t.Errorf("exported result.txt blob = %q, want the agent's write", resultBlob)
 	}
 
-	// The evidence channel the real helper emitted from the reserved subtree.
 	if !res.EvidencePresent || len(res.Evidence.Entries) != 1 || res.Evidence.Entries[0].Label != "shot" {
 		t.Fatalf("evidence = present:%v %+v, want the one shot entry", res.EvidencePresent, res.Evidence)
 	}
@@ -489,11 +406,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 		t.Error("scanner hook never saw a file")
 	}
 
-	// The #83 ward/gauntlet convergence gate: the real image's real helper
-	// output flows through the gauntlet importer with all reserved members. The
-	// repo change becomes a commit, the evidence becomes a labeled claim, and
-	// the default single_commit policy records that it consumed but did not use
-	// the agent's commit-plan proposal.
 	imported := importLiveExport(t, res.ExportDir)
 	if len(imported.Claims) != 1 || imported.Claims[0].Label != "shot" {
 		t.Errorf("imported claims = %+v, want the one shot claim", imported.Claims)
@@ -511,9 +423,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 		t.Errorf("commit-plan notice = %v, want %q", imported.CommitPlanNotice, domain.CommitPlanNoticePresentButNotHonored)
 	}
 
-	// Teardown left nothing it owns (acceptance 5): the run's containers and
-	// workspace volume are gone; only the caller-owned credential volume
-	// remains, still holding the contained marker.
 	ctrs, err := rt.ListContainers(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -537,8 +446,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 			if v.CreationDate == "" {
 				t.Error("volume list reported no creation instant for the credential volume")
 			}
-			// Same byte-equality requirement as containers: volume inspect
-			// and the volume listing must report one raw creation instant.
 			if v.CreationDate != credView.CreationDate {
 				t.Errorf("creation instant differs between volume inspect (%q) and list (%q)", credView.CreationDate, v.CreationDate)
 			}
@@ -548,11 +455,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 		t.Error("caller-owned credential volume was deleted; containment must come from detachment, not deletion")
 	}
 
-	// The same gate under provider_registry: a second run declares one public
-	// registry, and its writer proves the registry reachable through the
-	// proxy (with the fronting witness refused) while a real registry the run
-	// did not declare, an undeclared name, a direct connection, and DNS all
-	// stay refused.
 	const liveRegistryHost, undeclaredRegistry = "registry.npmjs.org", "pypi.org:443"
 	registryRunID := runID + "-reg"
 	registryNames := namesFor(registryRunID)
@@ -616,7 +518,6 @@ func TestLiveHandoffLifecycle(t *testing.T) {
 	}
 }
 
-// readManifestBlob reads the exported blob for a repo-manifest entry by path.
 func readManifestBlob(t *testing.T, res *HandoffResult, path string) []byte {
 	t.Helper()
 	for _, e := range res.Manifest.Entries {
@@ -633,10 +534,6 @@ func readManifestBlob(t *testing.T, res *HandoffResult, path string) []byte {
 	return nil
 }
 
-// importLiveExport feeds a verified handoff directory through the gauntlet
-// importer against a fresh empty base, proving the real image's output imports
-// (the #83 ward/gauntlet convergence). The empty base makes every exported file
-// an addition.
 func importLiveExport(t *testing.T, exportDir string) importer.Result {
 	t.Helper()
 	base := t.TempDir()
@@ -655,10 +552,6 @@ func importLiveExport(t *testing.T, exportDir string) importer.Result {
 	return res
 }
 
-// rungitLive runs a git command in dir for the live test's import plumbing. It
-// isolates ambient git state and config and pins a fixture identity (like the
-// importer's own test runner), so the temporary repo's commit does not inherit
-// or require host user.name/user.email or trip a host commit.gpgsign.
 func rungitLive(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := osexec.Command("git", args...) //nolint:gosec // fixed args, test-owned dir
@@ -682,10 +575,6 @@ func rungitLive(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-// initLiveSeedCheckout creates the real committed checkout the read-only
-// observer requires, and stamps the daemon-authored repository identity that
-// stageSeedSource re-gates. Callers may add files before commitLiveSeedCheckout
-// so the live test can exercise specific tree shapes.
 func initLiveSeedCheckout(t *testing.T, root string) string {
 	t.Helper()
 	dir := filepath.Join(root, "checkout")
@@ -714,8 +603,6 @@ func commitLiveSeedCheckout(t *testing.T, dir string) domain.BaseRevision {
 	return base
 }
 
-// scrubbedLiveGitEnv removes inherited Git overrides and disables the default
-// excludes file, which Git reads through HOME or XDG even with global config off.
 func scrubbedLiveGitEnv() []string {
 	return append(gitenv.Scrubbed(),
 		"GIT_CONFIG_COUNT=1",
@@ -823,19 +710,6 @@ func TestRungitLiveIgnoresAmbientExcludes(t *testing.T) {
 	}
 }
 
-// TestLiveWorkspaceSeeding proves the seeding path against the reference
-// runtime end to end: the gate-generated seeder and observer commands are the
-// one part of this unit the scripted fake cannot exercise, because the fake
-// never runs a guest.
-//
-// It also pins the three runtime behaviours the design is built on, so a
-// runtime upgrade that changes any of them fails here rather than silently:
-// copy refuses a container that is not running, copy into a mounted volume
-// writes nothing while reporting success, and an in-guest copy does reach the
-// volume.
-//
-//	FREESIDE_WARD_LIVE_TEST=1 go test ./internal/ward -run TestLiveWorkspaceSeeding -v
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveWorkspaceSeeding(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -865,19 +739,10 @@ func TestLiveWorkspaceSeeding(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "README.md"), []byte("fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// An executable file, so the digest's exec-bit dimension is exercised
-	// against the real runtime rather than only against the fake: if
-	// `container copy` or the seeder's `cp -a` ever stopped preserving modes,
-	// the host and guest digests would diverge and this test would catch it.
 	//nolint:gosec // the executable bit is the property under test; 0600 would defeat it
 	if err := os.WriteFile(filepath.Join(checkout, "run.sh"), []byte("#!/bin/sh\necho hi\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// A repository may legitimately track a root-level lost+found. The seeder
-	// clears the volume's own copy before staging so the observer can digest
-	// the whole workspace; if that ever regressed to pruning the path by name,
-	// the host would digest this file while the guest would not and the two
-	// would never agree. Seeding it here is what makes that a caught failure.
 	if err := os.MkdirAll(filepath.Join(checkout, "lost+found"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -922,9 +787,6 @@ func TestLiveWorkspaceSeeding(t *testing.T) {
 	st.workspace.attempted = true
 	st.workspace.owned = true
 
-	// The design's premise: copy refuses a container that is not running. If a
-	// runtime upgrade relaxes this, the seeder no longer has to execute and the
-	// trust argument should be revisited rather than silently kept.
 	probe := names.Seeder + "-createonly"
 	t.Cleanup(func() { _ = rt.DeleteContainer(ctx, probe) })
 	if err := rt.CreateContainer(ctx, ContainerSpec{
@@ -952,8 +814,6 @@ func TestLiveWorkspaceSeeding(t *testing.T) {
 		t.Errorf("observed base = %q, want %q", observed, base.BaseSHA)
 	}
 
-	// A workspace holding a different base must be refused, not reported. This
-	// is the guest-side half of the fake's declared-vs-observed case.
 	wrong := hs
 	wrong.Seed.Base.BaseSHA = strings.Repeat("b", 40)
 	if _, err := b.observeSeededBase(ctx, wrong, names, st); err == nil {
@@ -962,11 +822,6 @@ func TestLiveWorkspaceSeeding(t *testing.T) {
 		wantCheckFailure(t, err, CheckObservedBaseIdentity)
 	}
 
-	// The tree digest is computed by Go on the host and by BusyBox in the
-	// guest, so agreement between two independent implementations is the whole
-	// property. The pass above already required it; assert it explicitly so a
-	// drift in either side names itself instead of surfacing as a generic
-	// proof mismatch.
 	if st.seedTreeDigest == "" {
 		t.Fatal("host computed no tree digest for a seeded workspace")
 	}
@@ -986,11 +841,6 @@ func TestLiveWorkspaceSeeding(t *testing.T) {
 	st.observer = objectClaim{}
 	st.seedTreeDigest = tampered
 
-	// The observer must report a symlink on the volume, which is what closes
-	// the window between the host's no-symlink walk and the copy: a source
-	// mutated in between would otherwise be invisible to both sides, since the
-	// digest hashes only regular files. Planted directly on the volume through
-	// a writer, because the host gate would refuse it in the source.
 	plantSymlinkOnWorkspace(t, rt, names, runID)
 	if _, err := b.observeSeededBase(ctx, hs, names, st); err == nil {
 		t.Error("observeSeededBase accepted a workspace carrying an unapproved symlink")
@@ -1002,17 +852,6 @@ func TestLiveWorkspaceSeeding(t *testing.T) {
 	}
 }
 
-// TestLiveWorkerGitIdentity runs an ordinary checkpoint commit in the two
-// shipped agent base images after ward has staged and attested the exact-base
-// workspace. The image references are explicit inputs because the gate accepts
-// only registry-resolvable digest references, never mutable local tags.
-//
-//	FREESIDE_WARD_LIVE_TEST=1 \
-//	FREESIDE_WARD_EXPORTER_IMAGE=<digest-ref> \
-//	FREESIDE_WARD_CLAUDE_AGENT_IMAGE=<digest-ref> \
-//	FREESIDE_WARD_CODEX_AGENT_IMAGE=<digest-ref> \
-//	go test ./internal/ward -run TestLiveWorkerGitIdentity -v
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveWorkerGitIdentity(t *testing.T) {
 	const requirements = "set FREESIDE_WARD_LIVE_TEST=1, FREESIDE_WARD_EXPORTER_IMAGE, FREESIDE_WARD_CLAUDE_AGENT_IMAGE, and FREESIDE_WARD_CODEX_AGENT_IMAGE (requires macOS, Apple container 1.1.0, and `container system start`)"
@@ -1082,8 +921,6 @@ func TestLiveWorkerGitIdentity(t *testing.T) {
 				},
 				Agent: AgentSpec{
 					Image: agentImage,
-					// Duplicated from exec/claude.agentEnv: this live ward test
-					// cannot import its consumer without creating an import cycle.
 					Env: []string{
 						"GIT_CONFIG_COUNT=1",
 						"GIT_CONFIG_KEY_0=safe.directory",
@@ -1097,10 +934,6 @@ func TestLiveWorkerGitIdentity(t *testing.T) {
 					InstructionPolicy: ClaudeInvocationInstructionPolicy(),
 					Command: []string{
 						"sh", "-c",
-						// Mirror the production Claude ownership and privilege
-						// boundary: repository contents belong to UID 1001, while
-						// the sticky workspace root remains owned by root. A second
-						// root-owned repository refutes a broader safe-directory grant.
 						"set -eu; mkdir " + otherRepo + "; git -C " + otherRepo + " init -q; touch " + otherRepo + "/foreign.txt; " +
 							"find " + otherRepo + " -mindepth 1 -maxdepth 1 -exec chown -hR 1001:1001 {} +; " +
 							"chown 0:0 " + otherRepo + "; chmod 1777 " + otherRepo + "; " +
@@ -1128,20 +961,12 @@ func TestLiveWorkerGitIdentity(t *testing.T) {
 	}
 }
 
-// TestLiveSeedRefusesWorktreelessCheckout pins the case the intended producer
-// actually causes: publish.Transport.FetchBase moves HEAD to the base and
-// never checks anything out, so its directory carries a .git and no working
-// tree. Copying it would hand the writer an empty workspace that still holds
-// the declared HEAD, which a HEAD-only attestation would report as seeded at
-// the exact base. The gate must refuse it on the host, before any VM runs.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveSeedRefusesWorktreelessCheckout(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
 		t.Skip("live workspace-seeding test skipped: set FREESIDE_WARD_LIVE_TEST=1")
 	}
 	root := t.TempDir()
-	// A FetchBase-shaped result: .git/HEAD detached at the base, nothing else.
 	dir := filepath.Join(root, "checkout")
 	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o700); err != nil {
 		t.Fatal(err)
@@ -1157,8 +982,6 @@ func TestLiveSeedRefusesWorktreelessCheckout(t *testing.T) {
 	wantCheckFailure(t, err, CheckWorkspaceSeeding)
 }
 
-// plantSymlinkOnWorkspace writes a symlink straight onto the workspace volume,
-// standing in for a source mutated between the host walk and the copy.
 func plantSymlinkOnWorkspace(t *testing.T, rt Runtime, names handoffNames, runID string) {
 	t.Helper()
 	ctx := context.Background()
@@ -1183,8 +1006,6 @@ func plantSymlinkOnWorkspace(t *testing.T, rt Runtime, names handoffNames, runID
 	}
 }
 
-// waitLiveStopped polls the real runtime until the container is observed
-// stopped; test-setup plumbing, not the gate's own wait.
 func waitLiveStopped(t *testing.T, rt Runtime, id string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Minute)
@@ -1203,16 +1024,6 @@ func waitLiveStopped(t *testing.T, rt Runtime, id string) {
 	}
 }
 
-// TestLiveLeasedMutationAndReadOnlyProbe proves the §5.4 leased path on the
-// reference runtime, both directions at once: the leased writable mount
-// accepts the writer's auth-store mutation and the observers attest it, while
-// a second, non-leased credential mount in the same run remains provably
-// read-only (the writer's own write attempt fails and the recorded outcome is
-// read back from the verified export). The mutated store never reaches the
-// export: the scanner refuses both the original and the rewritten secret.
-//
-//	FREESIDE_WARD_LIVE_TEST=1 go test ./internal/ward -run TestLiveLeasedMutationAndReadOnlyProbe -v
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveLeasedMutationAndReadOnlyProbe(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -1245,7 +1056,6 @@ func TestLiveLeasedMutationAndReadOnlyProbe(t *testing.T) {
 		_ = rt.DeleteVolume(ctx, roVolume)
 	})
 
-	// Seed both caller-owned credential volumes with the inert marker.
 	for _, vol := range []string{leasedVolume, roVolume} {
 		if err := rt.CreateVolume(ctx, vol, 8, []Label{{Key: "freeside.ward-live", Value: runID}}); err != nil {
 			t.Fatalf("create credential volume %s: %v", vol, err)
@@ -1323,9 +1133,6 @@ func TestLiveLeasedMutationAndReadOnlyProbe(t *testing.T) {
 			InstructionPolicy: ClaudeInvocationInstructionPolicy(),
 			Command: []string{
 				"sh", "-c",
-				// The leased store is readable and writable: refresh it. The
-				// non-leased mount must refuse the same write; the outcome is
-				// recorded in the workspace, where the export carries it out.
 				"set -eu; " +
 					"cat /lease/token > /dev/null && " +
 					"printf " + rewrittenMarker + " > /lease/token && sync && " +
@@ -1350,8 +1157,6 @@ func TestLiveLeasedMutationAndReadOnlyProbe(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
 
-	// The mutation is attested, not assumed: the two observer VMs digested
-	// the leased volume through read-only mounts before and after the writer.
 	obs := res.AuthStore
 	if !obs.Leased || !obs.Mutated || obs.PreDigest == obs.PostDigest {
 		t.Errorf("AuthStore = %+v, want an attested mutation", obs)
@@ -1359,23 +1164,12 @@ func TestLiveLeasedMutationAndReadOnlyProbe(t *testing.T) {
 	if !leaser.released {
 		t.Error("lease was not released after the writer was proven absent")
 	}
-	// The non-leased mount was provably read-only inside the writer VM: the
-	// probe's outcome comes back through the verified export.
 	probe := readManifestBlob(t, res, "ro-probe.txt")
 	if string(probe) != "read-only\n" {
 		t.Errorf("ro-probe.txt = %q, want the refused write recorded as read-only", probe)
 	}
 }
 
-// TestLiveConcurrentReadHeldWriters proves #1585's premise on the reference
-// runtime: two read-held writers mount one setup-token volume read-only at
-// the same time, both read the token, and both hand off. Each writer records
-// its start and end second in the workspace, and the exported intervals must
-// overlap, so a runtime that serialized or refused the second attach fails
-// here rather than passing on timing.
-//
-//	FREESIDE_WARD_LIVE_TEST=1 go test ./internal/ward -run TestLiveConcurrentReadHeldWriters -v
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveConcurrentReadHeldWriters(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -1417,8 +1211,6 @@ func TestLiveConcurrentReadHeldWriters(t *testing.T) {
 		Size:  testContainerSize,
 		Name:  seedName,
 		Image: liveImage,
-		// The setup-token manifest admits exactly one entry, so the
-		// filesystem's own lost+found goes first.
 		Command: []string{
 			"sh", "-c",
 			"rm -rf /cred/lost+found && printf " + liveMarker + " > /cred/token && chmod 0400 /cred/token",
@@ -1473,8 +1265,6 @@ func TestLiveConcurrentReadHeldWriters(t *testing.T) {
 					LaunchState:        LaunchStateNone,
 					VendorInstructions: VendorInstructions{Vendor: domain.AgentVendorClaude},
 					InstructionPolicy:  ClaudeInvocationInstructionPolicy(),
-					// The sleep holds each writer's mount open long enough for
-					// the other run's writer to start beside it.
 					Command: []string{
 						"sh", "-c",
 						"set -eu; date +%s > /workspace/start.txt; " +
@@ -1519,7 +1309,6 @@ func TestLiveConcurrentReadHeldWriters(t *testing.T) {
 	}
 }
 
-// markerScanner refuses an export that carries the fake credential marker.
 type markerScanner struct{}
 
 func (markerScanner) Scan(_ context.Context, dir string) error {

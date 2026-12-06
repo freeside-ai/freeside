@@ -19,9 +19,6 @@ func advisoryFinding(path string) domain.CandidateFinding {
 	}
 }
 
-// TestAdvisoryFindingsSelectsOnlyAdvisoryDispositions: the publisher
-// surfaces exactly the advisory stance; blocking and waived findings have
-// other owners.
 func TestAdvisoryFindingsSelectsOnlyAdvisoryDispositions(t *testing.T) {
 	t.Parallel()
 	blocking := advisoryFinding("CLAUDE.md")
@@ -35,10 +32,6 @@ func TestAdvisoryFindingsSelectsOnlyAdvisoryDispositions(t *testing.T) {
 	}
 }
 
-// TestDesiredPRContentRendersAdvisoriesBetweenProseAndHistory: the section
-// is publisher-owned, escapes candidate-derived text, renders a
-// non-representable path by its bytes, and sits before the disposition
-// history and identity marker.
 func TestDesiredPRContentRendersAdvisoriesBetweenProseAndHistory(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("a", 40)
@@ -82,10 +75,6 @@ func TestDesiredPRContentRendersAdvisoriesBetweenProseAndHistory(t *testing.T) {
 	}
 }
 
-// TestRenderAdvisoriesExplainsWorkflowEdits: a workflow-configuration
-// advisory (plan §5.5) renders under its own label and adds the sentence that
-// the workflow ran before review; a section with only reviewer-instruction
-// advisories keeps its earlier text.
 func TestRenderAdvisoriesExplainsWorkflowEdits(t *testing.T) {
 	t.Parallel()
 	workflow := advisoryFinding(".github/workflows/ci.yml")
@@ -107,18 +96,12 @@ func TestRenderAdvisoriesExplainsWorkflowEdits(t *testing.T) {
 	}
 }
 
-// TestRenderAdvisoriesBoundsTheSection: beyond the entry cap the remainder
-// is counted rather than rendered, every claim is byte-bounded, and the
-// whole section stays under its pinned ceiling even when each field is at
-// the importer's path limit and escapes five-to-one, so the composed body
-// cannot cross the forge limit through this section.
 func TestRenderAdvisoriesBoundsTheSection(t *testing.T) {
 	t.Parallel()
 	findings := make([]domain.CandidateFinding, maxRenderedAdvisories+5)
 	workflow := domain.ControlPlaneWorkflowConfiguration
 	for i := range findings {
 		hostile := advisoryFinding("")
-		// The longer label and the workflow sentence are the worst case.
 		hostile.Category = &workflow
 		hostile.PathHex = strings.Repeat("&", 4096)
 		hostile.Kind = strings.Repeat("&", 4096)
@@ -141,9 +124,6 @@ func TestRenderAdvisoriesBoundsTheSection(t *testing.T) {
 	}
 }
 
-// TestValidateCandidateBodyRejectsAdvisoriesMarker: candidate prose cannot
-// forge the publisher-owned section by marker or by heading, in any letter
-// case.
 func TestValidateCandidateBodyRejectsAdvisoriesMarker(t *testing.T) {
 	t.Parallel()
 	if err := ValidateCandidateBody("Fine body\n"); err != nil {
@@ -159,9 +139,6 @@ func TestValidateCandidateBodyRejectsAdvisoriesMarker(t *testing.T) {
 	}
 }
 
-// TestAuthorizationGateBindsAdvisoriesToTheRecord: the rendered set is a
-// claim about the authorization, so the gate rejects a candidate that hides
-// or invents an advisory, and accepts exactly the record's set.
 func TestAuthorizationGateBindsAdvisoriesToTheRecord(t *testing.T) {
 	t.Parallel()
 	recipe := domain.Digest("sha256:" + strings.Repeat("a", 64))

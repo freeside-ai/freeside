@@ -19,9 +19,6 @@ import (
 
 const jobLogPath = "/repos/o/r/actions/jobs/41/logs"
 
-// jobLogServers is GitHub's API, which redirects the job log read, and the
-// storage host the redirect names. download records every request the
-// storage host saw.
 type jobLogServers struct {
 	api      *httptest.Server
 	storage  *httptest.Server
@@ -60,9 +57,6 @@ func (s *jobLogServers) reconciler() *publish.Reconciler {
 
 func signedLogURL(storage string) string { return storage + "/logs/41?sig=signed-secret" }
 
-// TestReadJobLogTailFollowsTheRedirectWithoutTheToken: the token goes to
-// GitHub only. The signed URL is fetched once with no credential, and the
-// read keeps the log's tail.
 func TestReadJobLogTailFollowsTheRedirectWithoutTheToken(t *testing.T) {
 	t.Parallel()
 	log := append(bytes.Repeat([]byte("x"), publish.MaxJobLogTailBytes), []byte("\n--- FAIL: TestHandle\n")...)
@@ -92,9 +86,6 @@ func TestReadJobLogTailFollowsTheRedirectWithoutTheToken(t *testing.T) {
 	}
 }
 
-// TestReadJobLogTailHonorsTheRange: a storage host that answers the tail
-// request with the tail alone is read as is, and one that finds an empty log
-// to take no tail of reads as an empty log.
 func TestReadJobLogTailHonorsTheRange(t *testing.T) {
 	t.Parallel()
 	s := newJobLogServers(t, signedLogURL, func(w http.ResponseWriter, _ *http.Request) {
@@ -113,8 +104,6 @@ func TestReadJobLogTailHonorsTheRange(t *testing.T) {
 	}
 }
 
-// TestReadJobLogTailKeepsTheSignedURLOutOfErrors: the signed URL grants the
-// log to whoever holds it, so a failed download names only its host.
 func TestReadJobLogTailKeepsTheSignedURLOutOfErrors(t *testing.T) {
 	t.Parallel()
 	s := newJobLogServers(t, signedLogURL, func(w http.ResponseWriter, _ *http.Request) {
@@ -132,8 +121,6 @@ func TestReadJobLogTailKeepsTheSignedURLOutOfErrors(t *testing.T) {
 	}
 }
 
-// TestReadTail: the tail survives reads that split it, a body within the
-// limit is kept whole, and one past it is refused as too long.
 func TestReadTail(t *testing.T) {
 	t.Parallel()
 	body := bytes.Repeat([]byte("0123456789"), 20_000)
@@ -149,10 +136,6 @@ func TestReadTail(t *testing.T) {
 	}
 }
 
-// TestReadJobLogTailRefusesUntrustedRedirects: the Location is GitHub's
-// answer, so it is refused unless it is an https URL on a public name; a
-// refused target is never requested. The storage host's own redirect is not
-// followed.
 func TestReadJobLogTailRefusesUntrustedRedirects(t *testing.T) {
 	t.Parallel()
 	for name, location := range map[string]func(string) string{
@@ -208,8 +191,6 @@ func TestReadJobLogTailRefusesUntrustedRedirects(t *testing.T) {
 	})
 }
 
-// TestReadJobLogTailReportsAnExpiredLog: a 404 or 410 from either host is a
-// log GitHub no longer keeps, which no retry brings back.
 func TestReadJobLogTailReportsAnExpiredLog(t *testing.T) {
 	t.Parallel()
 	for _, status := range []int{http.StatusNotFound, http.StatusGone} {

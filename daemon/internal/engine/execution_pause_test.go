@@ -18,13 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// The tests here pin that an execution pause closes each kind of new work
-// the update drain closes, the same way, so prod's running work reaches zero
-// before it releases the App authority. Where the drain records update_drain
-// the pause records blocking_system_health, the hold its card names.
-
-// setExecutionPause appends an execution_pause revision in state, or one that
-// clears the section when state is empty.
 func setExecutionPause(t *testing.T, st *store.Store, state domain.ExecutionPauseState) {
 	t.Helper()
 	value := json.RawMessage("")
@@ -48,10 +41,6 @@ func requirePauseHold(t *testing.T, st *store.Store, runID domain.RunID, label s
 	}
 }
 
-// TestExecutionPauseHoldsANewWriterLaunch: in both operating modes and both
-// pause states a pause holds a writer attempt not yet recorded, and records
-// no attempt. Once the pause clears the next attended pass starts it, and
-// the start clears the hold.
 func TestExecutionPauseHoldsANewWriterLaunch(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []domain.OperatingMode{domain.ModeAttendedDev, domain.ModeUnattended} {
@@ -70,7 +59,6 @@ func TestExecutionPauseHoldsANewWriterLaunch(t *testing.T) {
 					t.Fatal("a paused dispatch recorded an attempt")
 				}
 				if mode == domain.ModeUnattended {
-					// The unattended gate has its own conditions.
 					return
 				}
 				setExecutionPause(t, h.fixture.store, "")
@@ -85,9 +73,6 @@ func TestExecutionPauseHoldsANewWriterLaunch(t *testing.T) {
 	}
 }
 
-// TestExecutionPauseStartsAnAttemptRecordedBeforeIt: an attempt recorded
-// before the pause is running work, so a pass under the pause still starts
-// it, while a new attempt's write is refused in its own transaction.
 func TestExecutionPauseStartsAnAttemptRecordedBeforeIt(t *testing.T) {
 	t.Parallel()
 	h := newDrainDispatchFixture(t, func(driver exec.StageDriver) exec.StageDriver {
@@ -131,8 +116,6 @@ func TestExecutionPauseBackstopsTheAttemptWrite(t *testing.T) {
 	}
 }
 
-// TestPublicationPassRunsUnderAPauseOnlyForAHeldReview: as under a drain, a
-// pass starts under a pause only while a launched review holds its slot.
 func TestPublicationPassRunsUnderAPauseOnlyForAHeldReview(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -160,9 +143,6 @@ func TestPublicationPassRunsUnderAPauseOnlyForAHeldReview(t *testing.T) {
 	begin("paused, a review held", true)
 }
 
-// TestExecutionPauseHoldsAVerificationJob: a pause refuses a verification
-// job as a retryable wait, with nothing counted, and the job reserves once
-// the pause clears.
 func TestExecutionPauseHoldsAVerificationJob(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -200,8 +180,6 @@ func TestExecutionPauseHoldsAVerificationJob(t *testing.T) {
 	end()
 }
 
-// TestImageUpkeepSkipsARebuildWhilePaused: under a pause an upkeep pass
-// starts no build and settles nothing.
 func TestImageUpkeepSkipsARebuildWhilePaused(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)
@@ -226,9 +204,6 @@ func TestImageUpkeepSkipsARebuildWhilePaused(t *testing.T) {
 	}
 }
 
-// TestExecutionPauseHoldsAReviewAdmission: a pause refuses a review admission
-// before its row is written. The routed and shadow arms both wait, and the
-// admission written once the pause clears ends the wait's hold.
 func TestExecutionPauseHoldsAReviewAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -272,8 +247,6 @@ func TestExecutionPauseHoldsAReviewAdmission(t *testing.T) {
 	}
 }
 
-// TestAttentionDiscussionWaitsOutAPause: a pause holds a new reply before any
-// provider call, in either operating mode.
 func TestAttentionDiscussionWaitsOutAPause(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []domain.OperatingMode{domain.ModeAttendedDev, domain.ModeUnattended} {

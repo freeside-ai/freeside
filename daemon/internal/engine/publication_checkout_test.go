@@ -19,8 +19,6 @@ func (c stubPublicationCheckout) BaseSHA() string { return c.baseSHA }
 func (c stubPublicationCheckout) BaseRef() string { return c.baseRef }
 func (c stubPublicationCheckout) Repo() string    { return c.repo }
 
-// fetchBaseTransport serves FetchBase only; any other call panics on the nil
-// embedded interface, which fails the test.
 type fetchBaseTransport struct {
 	PublicationTransport
 	fetch func(dir string) (PublicationCheckout, error)
@@ -42,9 +40,7 @@ func TestFetchAdmittedBaseMarksOnlyFetchFailures(t *testing.T) {
 	}
 	errTransport := errors.New("remote hung up")
 	tests := []struct {
-		name string
-		// fetch runs as FetchBase; it creates dir when the case needs a real
-		// checkout directory.
+		name           string
 		fetch          func(dir string) (PublicationCheckout, error)
 		scratchMissing bool
 		wantMarked     bool
@@ -63,8 +59,6 @@ func TestFetchAdmittedBaseMarksOnlyFetchFailures(t *testing.T) {
 			wantIs:     errTransport,
 		},
 		{
-			// The marker is the type, not the sentinel's absence: a transport
-			// error that wraps ErrParentKeyMismatch is still a fetch failure.
 			name: "fetch error wrapping the binding sentinel",
 			fetch: func(string) (PublicationCheckout, error) {
 				return nil, fmt.Errorf("fetch: %w", domain.ErrParentKeyMismatch)

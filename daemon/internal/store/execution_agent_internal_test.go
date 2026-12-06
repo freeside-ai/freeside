@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Valid content addresses shared by the run and admission fixtures: the v4
-// admission carries a stage-input snapshot, whose digests must be canonical
-// and must equal the admission's spec/policy/input bindings.
 const (
 	agentSpecDigest   = "sha256:" + "2222222222222222222222222222222222222222222222222222222222222222"
 	agentPolicyDigest = "sha256:" + "3333333333333333333333333333333333333333333333333333333333333333"
@@ -39,11 +36,6 @@ func agentStageInputs(t *testing.T) domain.StageInputSnapshot {
 	return snapshot
 }
 
-// The v4 agent-bound admission and the adapter-conformance log (plan §5.4,
-// issue #894), at the store boundary: the binding's referents are re-gated on
-// every write and read, the extracted columns are cross-checked, and the
-// legacy reader keeps pre-cutover admissions exactly as recorded.
-
 func openAgentAdmissionStore(t *testing.T) *Store {
 	t.Helper()
 	s := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{
@@ -55,9 +47,6 @@ func openAgentAdmissionStore(t *testing.T) *Store {
 	return s
 }
 
-// seedAgentClosure records the identity, enrollment, lease, and one store
-// generation an agent-bound admission binds, plus the run its attempt lives
-// on, and returns the appended generation.
 func seedAgentClosure(t *testing.T, s *Store) domain.EnrollmentGeneration {
 	t.Helper()
 	ctx := context.Background()
@@ -129,8 +118,6 @@ func agentBoundAdmission(t *testing.T, generation domain.EnrollmentGeneration) d
 	return admission
 }
 
-// legacyIdentityAdmission is the pre-cutover shape for the same attempt: an
-// identity and no agent binding.
 func legacyIdentityAdmission(t *testing.T) domain.ExecutionAdmission {
 	t.Helper()
 	identityID := domain.AuthIdentityID("auth-1")
@@ -153,9 +140,6 @@ func legacyIdentityAdmission(t *testing.T) domain.ExecutionAdmission {
 	return legacy
 }
 
-// TestAgentBoundAdmissionRoundTrips is the acceptance fixture: the new
-// encoding round-trips through the store with its binding re-gated against
-// the enrollment records it names.
 func TestAgentBoundAdmissionRoundTrips(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -181,8 +165,6 @@ func TestAgentBoundAdmissionRoundTrips(t *testing.T) {
 	}
 }
 
-// TestAgentBoundAdmissionGateFailsClosed pins the write-time re-gate: a
-// binding whose referents are absent or disagree is refused, never recorded.
 func TestAgentBoundAdmissionGateFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -217,8 +199,6 @@ func TestAgentBoundAdmissionGateFailsClosed(t *testing.T) {
 		s := openAgentAdmissionStore(t)
 		generation := seedAgentClosure(t, s)
 		admission := agentBoundAdmission(t, generation)
-		// Rebuild the admission with a divergent credential mode; the
-		// enrollment carries subscription_contained.
 		identityID := domain.AuthIdentityID("auth-1")
 		divergent, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
 			InvocationID: admission.InvocationID, RunID: admission.RunID,
@@ -248,8 +228,6 @@ func TestAgentBoundAdmissionGateFailsClosed(t *testing.T) {
 	})
 }
 
-// TestAgentBindingColumnsCrossChecked pins that the extracted agent columns
-// are authenticated like every other key column.
 func TestAgentBindingColumnsCrossChecked(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -274,10 +252,6 @@ func TestAgentBindingColumnsCrossChecked(t *testing.T) {
 	}
 }
 
-// TestLegacyAdmissionKeepsItsRecord pins the permanent legacy rule at the
-// store: an admission carrying an identity but no agent binding reconstructs
-// exactly as recorded — NULL agent columns, no enrollment resolution — even
-// while enrollments exist in the same store.
 func TestLegacyAdmissionKeepsItsRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -312,10 +286,6 @@ func TestLegacyAdmissionKeepsItsRecord(t *testing.T) {
 	}
 }
 
-// TestMarkedGenerationRefusesNewAdmission is the admitting transaction's half
-// of rule 4. The admission is built directly for the marked generation, the
-// way a caller that skipped role resolution would: it carries no marked or
-// unmarked claim, and the store reads the mark rows itself.
 func TestMarkedGenerationRefusesNewAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -338,8 +308,6 @@ func TestMarkedGenerationRefusesNewAdmission(t *testing.T) {
 		})
 	}
 
-	// The admitting transaction reads the same rows the gate does, so an
-	// unreadable mark fails it closed instead of admitting past the row.
 	t.Run("an unreadable mark row", func(t *testing.T) {
 		s := openAgentAdmissionStore(t)
 		generation := seedAgentClosure(t, s)
@@ -357,8 +325,6 @@ func TestMarkedGenerationRefusesNewAdmission(t *testing.T) {
 		}
 	})
 
-	// Re-enrollment clears the refusal: generation 2 has no mark, while an
-	// admission naming generation 1 is still refused.
 	t.Run("the re-enrolled generation admits", func(t *testing.T) {
 		s := openAgentAdmissionStore(t)
 		first := seedAgentClosure(t, s)
@@ -388,9 +354,6 @@ func TestMarkedGenerationRefusesNewAdmission(t *testing.T) {
 	})
 }
 
-// TestLaterMarkKeepsRecordedAdmissionReadable pins the boundary the mark
-// stops at: it refuses what starts next, and never makes an admission
-// recorded before it unreadable (the RequireBackendConformant rule).
 func TestLaterMarkKeepsRecordedAdmissionReadable(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -429,9 +392,6 @@ func TestLaterMarkKeepsRecordedAdmissionReadable(t *testing.T) {
 	}
 }
 
-// TestAdapterConformanceStore pins the append-only adapter log: the
-// store-assigned generation, the newest-row read, and fail-closed
-// reconstruction of a tampered row.
 func TestAdapterConformanceStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -519,8 +479,6 @@ func TestAdapterConformanceStore(t *testing.T) {
 		_, _, err := tx.LatestAdapterConformance(ctx, adapterDigest)
 		return err
 	})
-	// The tampered row is generation 2's predecessor; the latest read still
-	// reconstructs generation 2, so tamper the newest row instead.
 	if err != nil {
 		t.Fatalf("latest after tampering an older row = %v", err)
 	}
@@ -537,8 +495,6 @@ func TestAdapterConformanceStore(t *testing.T) {
 	}
 }
 
-// agentAdmissionCiting rebuilds the agent-bound admission with a binding that
-// names a task line as the selection that chose its agent.
 func agentAdmissionCiting(
 	t *testing.T, generation domain.EnrollmentGeneration, lineID domain.Digest,
 ) domain.ExecutionAdmission {
@@ -564,7 +520,6 @@ func agentAdmissionCiting(
 	return cited
 }
 
-// appendRunTaskLine records an implementer line on the run's task.
 func appendRunTaskLine(t *testing.T, s *Store, runID domain.RunID, agent string) domain.TaskLine {
 	t.Helper()
 	ctx := context.Background()
@@ -585,10 +540,6 @@ func appendRunTaskLine(t *testing.T, s *Store, runID domain.RunID, agent string)
 	return line
 }
 
-// TestTaskLineAdmissionResolvesTheLineItCites pins the re-gate of a binding
-// under task_line (plan §5.4): the binding's own validation accepts any
-// well-formed digest, so the store resolves the id to a recorded line of the
-// admission run's task, when the admission is recorded and on every read.
 func TestTaskLineAdmissionResolvesTheLineItCites(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -609,8 +560,6 @@ func TestTaskLineAdmissionResolvesTheLineItCites(t *testing.T) {
 		s := openAgentAdmissionStore(t)
 		generation := seedAgentClosure(t, s)
 		cited := appendRunTaskLine(t, s, "run-1", "codex")
-		// A later version does not unseat the line the attempt was admitted
-		// under.
 		appendRunTaskLine(t, s, "run-1", "claude-b")
 		admission := agentAdmissionCiting(t, generation, cited.ID)
 		if err := record(s, admission); err != nil {
@@ -620,8 +569,6 @@ func TestTaskLineAdmissionResolvesTheLineItCites(t *testing.T) {
 		if err != nil || got.ID != admission.ID || !reflect.DeepEqual(got.AgentBinding, admission.AgentBinding) {
 			t.Fatalf("read back = %+v, %v", got.AgentBinding, err)
 		}
-		// The line removed afterwards: the stored admission no longer
-		// reconstructs.
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM task_lines`); err != nil {
 			t.Fatal(err)
 		}
@@ -657,8 +604,6 @@ func TestTaskLineAdmissionResolvesTheLineItCites(t *testing.T) {
 		appendRunTaskLine(t, s, "run-1", "codex")
 		err := record(s, agentAdmissionCiting(t, generation,
 			"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"))
-		// Not ErrNotFound: a caller asking whether an admission exists must
-		// not read a refused one as absent.
 		if !errors.Is(err, domain.ErrAdmissionDerivationMismatch) || errors.Is(err, ErrNotFound) {
 			t.Fatalf("record = %v, want %v and not %v", err, domain.ErrAdmissionDerivationMismatch, ErrNotFound)
 		}

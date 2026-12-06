@@ -9,15 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// SeedApprovedCampaign writes, through the store's own write gates, the state
-// an approved specification leaves behind: a task holding a campaign's
-// completed specification run and the implementation run its approval
-// reserved, with the initial production attempt approved at the
-// specification's digest. Tests that need an authenticated campaign start
-// from it rather than from a frozen database. It is the smallest state the
-// store's reconstruction gates accept, not everything the engine writes: the
-// specification run has no stages, its request no policy artifact or work
-// unit, and its policy one key. It returns both runs as stored.
 func SeedApprovedCampaign(
 	t testing.TB, st *Store, projectID domain.ProjectID, implementationRunID domain.RunID,
 ) (specification, implementation domain.Run) {

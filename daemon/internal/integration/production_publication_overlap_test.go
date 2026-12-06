@@ -15,13 +15,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// newOverlapHarnesses returns two runs' exported publication tasks on one
-// store, both run by p's engine.
 func newOverlapHarnesses(t *testing.T) (p, q *productionPublicationHarness) {
 	t.Helper()
 	p = newProductionPublicationHarness(t, "")
-	// The second submission's daemon reconciles p's run too, so p's
-	// invocation must already have its publication task.
 	p.startAndRecordExport(t)
 	q = newProductionPublicationHarnessWithMetadata(
 		t, p.publicationHarness, "", nil, nil, nil, engine.ProductionPublication{}, p, "", "second-publication",
@@ -29,10 +25,8 @@ func newOverlapHarnesses(t *testing.T) (p, q *productionPublicationHarness) {
 	if q.runID == p.runID {
 		t.Fatal("the second submission reused the first run")
 	}
-	// A client submission publishes only the candidate's public account.
 	q.replay = withPublicAccount(t, q, q.replay, publicAccount)
 	q.startAndRecordExport(t)
-	// p's engine runs both tasks, so its reviewer answers both reviews.
 	p.reviewer.Script(engine.ProductionReviewInvocationID(q.runID, 1), fake.ReviewScript{
 		Outcome: fake.OutcomeComplete,
 		Result: exec.ReviewResult{
@@ -44,8 +38,6 @@ func newOverlapHarnesses(t *testing.T) (p, q *productionPublicationHarness) {
 	return p, q
 }
 
-// overlapPublished reports whether both runs have one pull request each and
-// no publication task left pending.
 func overlapPublished(t *testing.T, p, q *productionPublicationHarness) bool {
 	t.Helper()
 	if _, prs := p.forge.Counts(); prs != 2 {
@@ -67,8 +59,6 @@ func overlapPublished(t *testing.T, p, q *productionPublicationHarness) bool {
 	return true
 }
 
-// overlapState describes where each run's publication stands, for a
-// failure message: its hold, if any, and the pending tasks.
 func overlapState(t *testing.T, p, q *productionPublicationHarness) string {
 	t.Helper()
 	var b strings.Builder
@@ -96,10 +86,6 @@ func overlapState(t *testing.T, p, q *productionPublicationHarness) string {
 	return b.String()
 }
 
-// TestIndependentTasksPublishAtOnce (#3214): with two runs' tasks pending,
-// one task parks in its base fetch while the other fetches, verifies, is
-// reviewed, and opens its pull request; the parked task then finishes on
-// the same loop. Under the serial lane the second task waited for the first.
 func TestIndependentTasksPublishAtOnce(t *testing.T) {
 	t.Parallel()
 	p, q := newOverlapHarnesses(t)
@@ -147,10 +133,6 @@ func TestIndependentTasksPublishAtOnce(t *testing.T) {
 	}
 }
 
-// TestOverlappingVerificationsSurviveARestart (#3214): two runs' tasks are
-// in verification at once, which the serial lane never allowed, and a
-// shutdown in the middle cancels both; a fresh engine over the same store
-// then publishes both.
 func TestOverlappingVerificationsSurviveARestart(t *testing.T) {
 	t.Parallel()
 	p, q := newOverlapHarnesses(t)

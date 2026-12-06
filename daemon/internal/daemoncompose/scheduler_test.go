@@ -96,10 +96,6 @@ func readScheduleRow(t *testing.T, st *store.Store, id domain.ScheduleID) domain
 	return got
 }
 
-// TestClaudeSchedulerRegistersEveryKind: the union is closed, and the
-// production composition must own a handler for every member, so a kind
-// added without a consumer registration fails here instead of sitting
-// silently undriven.
 func TestClaudeSchedulerRegistersEveryKind(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -125,8 +121,6 @@ func TestClaudeSchedulerRegistersEveryKind(t *testing.T) {
 	}
 }
 
-// Image upkeep runs as a trusted-config schedule at the doctor's cadence. A
-// restart arms it again without resetting its clock.
 func TestArmTrustedConfigJobsArmsImageUpkeepAndKeepsItsClock(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -159,9 +153,6 @@ func TestArmTrustedConfigJobsArmsImageUpkeepAndKeepsItsClock(t *testing.T) {
 	}
 }
 
-// TestScheduledDoctorPassStartsUsageCollection: each scheduled doctor pass
-// starts usage collection (plan §10), and a collection that cannot start
-// fails nothing, because a failed doctor consumption stops the daemon.
 func TestScheduledDoctorPassStartsUsageCollection(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -201,12 +192,6 @@ func TestScheduledDoctorPassStartsUsageCollection(t *testing.T) {
 	}
 }
 
-// TestDeadlineReArmsOnStaleSubjectVersion is the §5.16 handler recheck for
-// the deadline kinds: an event whose expected item version is stale (the
-// base watch's fact write bumped it) re-arms under a new generation with
-// the corrected binding and the same nominal deadline, so the elapsed wall
-// time is never postponed, and the re-armed generation fires and terminates
-// on the very next pass.
 func TestDeadlineReArmsOnStaleSubjectVersion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -243,7 +228,6 @@ func TestDeadlineReArmsOnStaleSubjectVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The subject moved after arming (still open, higher version).
 	moved := item
 	moved.ItemVersion = 3
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
@@ -273,7 +257,6 @@ func TestDeadlineReArmsOnStaleSubjectVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The corrected generation fires immediately and terminates.
 	if err := s.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -284,8 +267,6 @@ func TestDeadlineReArmsOnStaleSubjectVersion(t *testing.T) {
 	}
 }
 
-// deadlineFixture is a scheduler over both publication deadline kinds with
-// an injected clock the test advances between passes.
 type deadlineFixture struct {
 	st   *store.Store
 	item domain.AttentionItem
@@ -311,8 +292,6 @@ func newDeadlineFixture(t *testing.T) *deadlineFixture {
 	return f
 }
 
-// arm arms kind against the item's version 1, as armPublicationWatches does
-// at start: the nominal deadline is start plus the kind's fixed duration.
 func (f *deadlineFixture) arm(t *testing.T, kind domain.ScheduleKind, start time.Time) domain.ScheduleID {
 	t.Helper()
 	deadline, ok := engine.PublicationWatchDeadline(kind)
@@ -362,9 +341,6 @@ func (f *deadlineFixture) readItem(t *testing.T) domain.AttentionItem {
 	return got
 }
 
-// TestDeadlineRecordsElapseOnOpenItem: a publication deadline firing on its
-// still-open ready item appends the elapse to the item at its next version
-// (#2752) and still terminates the schedule fired with deadline_elapsed.
 func TestDeadlineRecordsElapseOnOpenItem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -401,9 +377,6 @@ func TestDeadlineRecordsElapseOnOpenItem(t *testing.T) {
 	}
 }
 
-// TestChecksDeadlineFollowsTheRequiredCheck: the checks deadline records its
-// elapse while the card's required check is pending, and resolves without
-// touching the item once the check has concluded (#3598).
 func TestChecksDeadlineFollowsTheRequiredCheck(t *testing.T) {
 	t.Parallel()
 	infrastructure := domain.CheckFailureInfrastructure
@@ -452,10 +425,6 @@ func TestChecksDeadlineFollowsTheRequiredCheck(t *testing.T) {
 	}
 }
 
-// TestDeadlineRecordsBothElapsesInFiringOrder: the checks deadline fires
-// first and bumps the item, so the review threshold's binding goes stale and
-// re-arms under a new generation that keeps its nominal deadline. Its record
-// therefore carries the same armed_at the first generation would have.
 func TestDeadlineRecordsBothElapsesInFiringOrder(t *testing.T) {
 	t.Parallel()
 	f := newDeadlineFixture(t)
@@ -466,11 +435,11 @@ func TestDeadlineRecordsBothElapsesInFiringOrder(t *testing.T) {
 	checksAt := start.Add(31 * time.Minute)
 	f.runAt(t, checksAt)
 	reviewAt := start.Add(24*time.Hour + time.Minute)
-	f.runAt(t, reviewAt) // the stale review binding re-arms
+	f.runAt(t, reviewAt)
 	if got := readScheduleRow(t, f.st, reviewID); got.Generation != 2 {
 		t.Fatalf("review threshold generation = %d, want the re-armed 2", got.Generation)
 	}
-	f.runAt(t, reviewAt) // the re-armed generation fires
+	f.runAt(t, reviewAt)
 
 	got := f.readItem(t)
 	want := []domain.ElapsedDeadline{
@@ -485,9 +454,6 @@ func TestDeadlineRecordsBothElapsesInFiringOrder(t *testing.T) {
 	}
 }
 
-// TestDeadlineLeavesConcludedItemUnchanged: a deadline whose item concluded
-// before it fired records the conclusion on the schedule and writes nothing
-// to the item.
 func TestDeadlineLeavesConcludedItemUnchanged(t *testing.T) {
 	t.Parallel()
 	f := newDeadlineFixture(t)
@@ -515,11 +481,6 @@ func TestDeadlineLeavesConcludedItemUnchanged(t *testing.T) {
 	}
 }
 
-// TestDeadlineOnClosedWorkflowConcludesWithoutTheItem: an abandoned task's
-// closed episode refuses every item put, and its retirement can lag. A
-// deadline firing on its still-open ready item records the elapse on the
-// schedule alone instead of failing the handler, which would stop the
-// scheduler.
 func TestDeadlineOnClosedWorkflowConcludesWithoutTheItem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -565,11 +526,6 @@ func TestDeadlineOnClosedWorkflowConcludesWithoutTheItem(t *testing.T) {
 	}
 }
 
-// TestDeadlineFiredBeforeItsDeadlineRedelivers: a redelivery after the wall
-// clock stepped back can carry a fire instant before the nominal deadline.
-// The consumption abandons itself to redeliver later rather than write a
-// record the item would refuse. The scheduler never fires early on its own
-// clock, so the handler is driven directly.
 func TestDeadlineFiredBeforeItsDeadlineRedelivers(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -595,16 +551,11 @@ func TestDeadlineFiredBeforeItsDeadlineRedelivers(t *testing.T) {
 	}
 }
 
-// seedCaptureRun persists the run and resolved policy the declaration
-// re-gate re-derives from (an empty declared scope pairs with a policy
-// declaring no paths key), so capture fixtures satisfy the reconstruction
-// gates the production flow satisfies by construction.
 func seedCaptureRun(t *testing.T, st *store.Store, runID domain.RunID) {
 	t.Helper()
 	seedCaptureRunIn(t, st, runID, "project-1")
 }
 
-// seedCaptureRunIn is seedCaptureRun under another project.
 func seedCaptureRunIn(t *testing.T, st *store.Store, runID domain.RunID, project domain.ProjectID) {
 	t.Helper()
 	ctx := context.Background()
@@ -641,8 +592,6 @@ func seedReadyBindingAuthority(
 	return seedReadyBindingAuthorityFor(t, st, runID, headSHA, 450)
 }
 
-// seedReadyBindingAuthorityFor is seedReadyBindingAuthority for another pull
-// request number.
 func seedReadyBindingAuthorityFor(
 	t *testing.T, st *store.Store, runID domain.RunID, headSHA string, prNumber int,
 ) readyBindingAuthority {
@@ -746,9 +695,6 @@ func seedReadyBindingAuthorityFor(
 	}
 }
 
-// capturedRun seeds the store with a declared, PR-bound work unit and
-// returns the ready item whose subject names its run, so the
-// active-resource reconciler's §5.18 completion pass has a unit to settle.
 func capturedRun(t *testing.T, st *store.Store) domain.AttentionItem {
 	return capturedRunNamed(t, st, "run-cap", "item-ready-cap")
 }
@@ -770,8 +716,6 @@ func capturedRunWithCriterion(
 	return capturedRunAtHead(t, st, runID, itemID, criterion, boundIssue, "cafed00d")
 }
 
-// capturedRunAtHead is capturedRunWithCriterion publishing head, for a test
-// whose coordinates must validate as full SHAs.
 func capturedRunAtHead(
 	t *testing.T, st *store.Store, runID domain.RunID, itemID domain.ItemID,
 	criterion domain.CompletionCriterionKind, boundIssue *int, head string,
@@ -806,11 +750,9 @@ func capturedRunAtHead(
 		Type:    domain.AttentionReadyForFinalReview, Priority: domain.PriorityNormal,
 		Reason:            "published and verified",
 		RequestedDecision: []domain.Action{domain.ActionOpenPR, domain.ActionMarkSeen},
-		// PRHeadSHA is the head anchor the capture pass verifies the
-		// binding against.
-		PRHeadSHA:   head,
-		PRReference: &domain.PRReference{Repo: "owner/repo", Number: 450},
-		ItemVersion: 1, InterruptionClass: domain.InterruptionPlannedGate,
+		PRHeadSHA:         head,
+		PRReference:       &domain.PRReference{Repo: "owner/repo", Number: 450},
+		ItemVersion:       1, InterruptionClass: domain.InterruptionPlannedGate,
 		Status: domain.StatusOpen,
 	}, nil)
 	if err != nil {
@@ -834,8 +776,6 @@ func capturedRunAtHead(
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Publication convergence records the ready milestone alongside the ready
-	// item; the completion mirror is written only over a standing ready.
 	publicationInvocation := authority.publicationInvocationID
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.AppendRunMilestone(ctx, domain.RunMilestone{

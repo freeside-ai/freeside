@@ -24,13 +24,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/commitplancheck"
 )
 
-// fakeAgentArg makes the test binary the fake agent CLI a darwin test
-// launches: the launch runs os.Executable() under the rule file with this as
-// its first argument.
 const fakeAgentArg = "cordon-fake-agent"
 
 func TestMain(m *testing.M) {
-	// First, so the daemon stand-in below builds its backend with it too.
 	askNoPrograms()
 	args := os.Args[1:]
 	if len(args) > 0 {
@@ -38,28 +34,21 @@ func TestMain(m *testing.M) {
 			os.Exit(verb(args[1:]))
 		}
 	}
-	// A launch's supervisor runs from the daemon's executable, which in a
-	// test is this binary.
 	if len(args) >= len(superviseVerb) && slices.Equal(args[:len(superviseVerb)], superviseVerb) {
 		os.Exit(RunSupervisor(args[len(superviseVerb):]))
 	}
 	if len(args) >= len(disclaimVerb) && slices.Equal(args[:len(disclaimVerb)], disclaimVerb) {
 		os.Exit(RunDisclaimed(args[len(disclaimVerb):], os.Stderr))
 	}
-	// A launch's freeside-commit-plan shim execs this binary with "commit-plan".
 	if len(args) > 0 && args[0] == "commit-plan" {
 		os.Exit(commitplancheck.Run(context.Background(), args[1:], os.Stdout, os.Stderr))
 	}
-	// A launch passes the CLI's fixed settings and input format first
-	// (agentArgs).
 	if fixed := agentArgs(nil); len(args) >= len(fixed) && slices.Equal(args[:len(fixed)], fixed) {
 		args = args[len(fixed):]
 	}
-	// A desktop class's suite runs this binary as its stand-in.
 	if len(args) >= len(standInVerb) && slices.Equal(args[:len(standInVerb)], standInVerb) {
 		os.Exit(RunStandIn(args[len(standInVerb):], os.Stdin))
 	}
-	// A probe launch runs the staged copy of this binary as the daemon.
 	if len(args) > len(probeVerb) && slices.Equal(args[:len(probeVerb)], probeVerb) {
 		probeDesktopActions = newLaunchedActions()
 		probeReachActions = &landingReach{refuse: true}
@@ -74,31 +63,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeAgent is the agent CLI's stand-in.
-//
-//	exit CODE WORDS  print WORDS, if any, then exit with CODE
-//	write FILE LINE  write LINE to ./FILE, print it, and exit 0
-//	idle             sleep until killed (a stand-in outside a launch)
-//	env              print the environment, one variable a line
-//	token            read the descriptor CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR
-//	                 names to end of file and print its length and SHA-256,
-//	                 never its bytes; then print the first message on stdin
-//	witness          print each argument and each environment variable,
-//	                 one a line, then do what token does
-//	probe [file]     run each probe line, from ./probes with file and the
-//	                 first message on stdin otherwise; print ok or FAIL
-//	fd3              print whether descriptor 3 is a pipe and the value of
-//	                 CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR
-//	steer            print each message on stdin as "got TEXT", and after
-//	                 one whose text is "end turn" a result record; print eof
-//	                 once stdin closes and exit 0
-//	hop              start a chain of processes that each fork the next and
-//	                 exit at once, appending to ./hops as it goes; exit
-//	spawn THEN       write its own pid to ./agent.pid, start three detached
-//	                 children, write their pids to ./pids, then THEN: exit,
-//	                 chatter (print until killed), silent (print nothing
-//	                 until killed), or release [CODE] (print until
-//	                 ./release exists, then exit CODE, or 0)
 func fakeAgent(args []string) int {
 	if len(args) == 0 {
 		return 2
@@ -151,7 +115,6 @@ func fakeAgent(args []string) int {
 		return readToken()
 	case "probe":
 		if len(args) > 1 && args[1] == "file" {
-			// A check's stdin is /dev/null, so its seeder writes the lines.
 			lines, err := os.Open("probes")
 			if err != nil {
 				fmt.Println("FAIL probes:", err)
@@ -214,9 +177,6 @@ func fakeAgent(args []string) int {
 	return 2
 }
 
-// readToken reads the token the way the CLI does: the named descriptor, to
-// end of file. A write end left open anywhere would hang it until the stall
-// limit ends the launch.
 func readToken() int {
 	fd, err := strconv.Atoi(os.Getenv("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"))
 	if err != nil {
@@ -237,8 +197,6 @@ func readToken() int {
 	return 0
 }
 
-// steer stands in for a CLI that runs every message it reads. Its result
-// record puts "type" after another member, as the CLI's does.
 func steer() int {
 	in := bufio.NewReader(os.Stdin)
 	for {
@@ -258,9 +216,6 @@ func steer() int {
 	}
 }
 
-// spawnSurvivors starts the three children #3463 found outlive a CLI: one
-// under nohup in the agent's group, one double-forked out of its parent, and
-// one that called setsid and so left the group and the session.
 func spawnSurvivors() error {
 	nohup := exec.Command("/usr/bin/nohup", "/bin/sleep", "600")
 	if err := nohup.Start(); err != nil {
@@ -279,9 +234,6 @@ func spawnSurvivors() error {
 	return writeByRename("pids", fmt.Sprintf("%d\n%s\n%d\n", nohup.Process.Pid, doubleFork, setsid.Process.Pid))
 }
 
-// writeByRename writes body to name through a rename: a test acts once
-// name appears, and a kill between creating and writing it would leave it
-// empty.
 func writeByRename(name, body string) error {
 	if err := os.WriteFile(name+".tmp", []byte(body), 0o600); err != nil {
 		return err
@@ -289,19 +241,12 @@ func writeByRename(name, body string) error {
 	return os.Rename(name+".tmp", name)
 }
 
-// startHopChain starts a process that is never alive for long: each link
-// forks the next and exits at once, so one link, briefly two, runs at a
-// time. perl forks without exec, a few hundred microseconds a link; every
-// 200 links one appends its pid to ./hops, so a test can see it run.
 func startHopChain() error {
 	const chain = `for (my $n = 0; ; $n++) { exit 0 if fork; ` +
 		`if ($n % 200 == 0) { open(my $f, ">>", "hops") or die; print $f "$$\n"; close $f } }`
 	return exec.Command("/usr/bin/perl", "-e", chain).Run()
 }
 
-// runProbes reads tab-separated probe lines, "deny|allow|any KIND ARG...",
-// and prints "ok LINE" when the outcome matches or "FAIL LINE: DETAIL" when
-// it doesn't. "any" is for a probe whose effect the test checks itself.
 func runProbes(lines io.Reader) int {
 	status := 0
 	scanner := bufio.NewScanner(lines)
@@ -323,8 +268,6 @@ func runProbes(lines io.Reader) int {
 	return status
 }
 
-// errDenied marks a probe the rules refused, as opposed to one that failed
-// for another reason, so a missing stand-in never reads as a denial.
 var errDenied = errors.New("denied")
 
 func fakeProbe(kind string, args []string) error {
@@ -337,7 +280,6 @@ func fakeProbe(kind string, args []string) error {
 	case "rename":
 		return denial(os.Rename(args[0], args[1]))
 	case "selfsocket":
-		// A socket the launch serves and dials in its own TMPDIR.
 		path := filepath.Join(os.Getenv("TMPDIR"), "s.sock")
 		ln, err := net.Listen("unix", path)
 		if err != nil {
@@ -350,7 +292,6 @@ func fakeProbe(kind string, args []string) error {
 		}
 		return denial(err)
 	case "launchd":
-		// A launchd job runs outside the rules; job-creation refuses it.
 		return commandDenial(exec.Command("/bin/launchctl", "submit", "-l", args[0], "--", "/usr/bin/true")) //nolint:gosec // G204: launchctl with the test's own job label
 	case "signal":
 		pid, err := strconv.Atoi(args[0])
@@ -366,7 +307,6 @@ func fakeProbe(kind string, args []string) error {
 		defer func() { _ = child.Wait() }()
 		return denial(child.Process.Signal(syscall.SIGKILL))
 	case "attach":
-		// vmmap reads another process's memory through its task port.
 		return commandDenial(exec.Command("/usr/bin/vmmap", "-summary", args[0])) //nolint:gosec // G204: vmmap on the test's stand-in pid
 	case "connect":
 		conn, err := net.Dial("unix", args[0])
@@ -411,14 +351,8 @@ func fakeProbe(kind string, args []string) error {
 	return fmt.Errorf("unknown probe %q", kind)
 }
 
-// miseTool is the tool the mise probe installs, the one the shared-host
-// spike installed (#3596).
 const miseTool, miseToolVersion = "jq", "1.7.1"
 
-// sharedMiseEnv points mise's data, cache, and config directories under
-// root: the directories later runs share, kept out of the owner's real
-// installs, with the owner's global config left out of the install. mise's
-// state directory, which holds its trust, is left to the environment.
 func sharedMiseEnv(root string) []string {
 	return []string{
 		"MISE_DATA_DIR=" + filepath.Join(root, "data"), "MISE_CACHE_DIR=" + filepath.Join(root, "cache"),
@@ -426,15 +360,10 @@ func sharedMiseEnv(root string) []string {
 	}
 }
 
-// isolatedMiseEnv puts all of mise's directories under root and trusts
-// project from the environment, so a mise install leaves nothing in the
-// real home.
 func isolatedMiseEnv(root, project string) []string {
 	return append(sharedMiseEnv(root), "MISE_STATE_DIR="+filepath.Join(root, "state"), "MISE_TRUSTED_CONFIG_PATHS="+project)
 }
 
-// miseInstall writes a mise.toml naming miseTool into project, then installs
-// the tool with mise and runs it there under env.
 func miseInstall(mise, project string, env []string) error {
 	if err := os.MkdirAll(project, 0o700); err != nil { //nolint:gosec // G703: the launch's TMPDIR or worktree, or the test's temporary directory
 		return err
@@ -472,9 +401,6 @@ func denial(err error) error {
 	return err
 }
 
-// commandDenial reads a command's failure as a denial. The test runs each
-// such probe unconfined first, so a command that fails everywhere is
-// reported rather than counted.
 func commandDenial(cmd *exec.Cmd) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%w: %w: %s", errDenied, err, strings.TrimSpace(string(out)))

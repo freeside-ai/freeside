@@ -27,7 +27,6 @@ import (
 func TestPairingCodeRenewsRunningDaemon(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	// This valid state path cannot itself hold a macOS Unix socket address.
 	stateDir := filepath.Join(root, strings.Repeat("long-state-", 12))
 	if err := os.Mkdir(stateDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -62,15 +61,9 @@ func TestPairingCodeRenewsRunningDaemon(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	// Go's transport can park a spare connection that never sends a request,
-	// and http.Server.Shutdown counts such a connection as busy for five
-	// seconds, the whole ServerShutdownBudget. Cleanups run last-registered
-	// first, so this client's idle connections close before h.Close.
 	transport := &http.Transport{}
 	t.Cleanup(transport.CloseIdleConnections)
 	client := &http.Client{Transport: transport}
-	// The production control and Signet handlers are real. Only the parked
-	// workflow is a fixture; this test is not live campaign acceptance.
 	if _, err := h.Workflow.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -378,8 +371,6 @@ func TestPairingCodeRefusesUnavailableDaemon(t *testing.T) {
 			t.Fatalf("normal shutdown retained a control resource: %v", err)
 		}
 	}
-	// A crash may leave an advertisement. It cannot mint and a replacement
-	// daemon may publish its fresh socket after acquiring the released lock.
 	if err := os.WriteFile(addressPath, address, 0o600); err != nil { //nolint:gosec // restore the test-owned stale advertisement
 		t.Fatal(err)
 	}
@@ -398,10 +389,6 @@ func TestPairingCodeRefusesUnavailableDaemon(t *testing.T) {
 	}
 }
 
-// TestPairingCodeExplainsAbsentControl: before a daemon publishes its
-// pairing control address, the command says whether one is starting (it
-// holds the pairing control lock) or none serves the directory, and the
-// probe creates nothing in the state directory.
 func TestPairingCodeExplainsAbsentControl(t *testing.T) {
 	t.Parallel()
 	stateDir := t.TempDir()
@@ -484,7 +471,6 @@ func TestPairingControlCleanupPreservesReplacements(t *testing.T) {
 	if err := os.WriteFile(addressPath, []byte("replacement advertisement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The owned directory remains nonempty. No recursive cleanup is allowed.
 	if err := p.Close(); err == nil {
 		t.Fatal("expected refusal to remove a nonempty runtime directory")
 	}

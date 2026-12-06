@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestTaskSlotVerification sets a task's setting, replaces it, reads it back,
-// and clears it, and refuses a task that doesn't exist and one whose project
-// has no project image.
 func TestTaskSlotVerification(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

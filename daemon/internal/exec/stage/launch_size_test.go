@@ -37,8 +37,6 @@ func handoffSpecWithProfileAndPolicy(
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Record the set a start records; a policy whose set a start refuses
-	// records none, and the handoff refuses it on its own read.
 	hosts, _ := d.startRegistryHosts(context.Background(), spec, []byte(policyBody))
 	return d.handoffSpec(context.Background(), intent{
 		InvocationID: testInvoke, RunID: testRunIDFor(testInvoke), Phase: phaseRunning,
@@ -109,10 +107,6 @@ func TestHandoffSpecIgnoresAProviderChosenSize(t *testing.T) {
 	}
 }
 
-// A writer killed at its memory limit records the memory_limit cause and a
-// summary naming the limit, the size, and the status, both on the live path
-// and after a restart before the result commits: ward's journal, not the
-// live handoff error, carries the kill to the recovered result.
 func TestWriterMemoryLimitKillNamesTheFailedResult(t *testing.T) {
 	size := ward.DefaultLaunchSize(ward.LaunchWriter)
 	killed := func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
@@ -158,7 +152,6 @@ func TestWriterMemoryLimitKillNamesTheFailedResult(t *testing.T) {
 	}
 }
 
-// A writer failure ward recovered without a kill keeps no cause of its own.
 func TestWriterFailureWithoutAKillRecordsNoMemoryLimit(t *testing.T) {
 	ctx := context.Background()
 	outcomes := newStubExports()

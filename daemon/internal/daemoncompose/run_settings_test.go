@@ -25,8 +25,6 @@ func runSettingsImage(name string) string {
 	return "registry.local/" + name + "@sha256:" + strings.Repeat("a", 64)
 }
 
-// storedInstanceSections and storedProjectSections are a complete, valid
-// value for every required section.
 func storedInstanceSections() map[domain.InstanceSettingsSection]string {
 	return map[domain.InstanceSettingsSection]string{
 		domain.InstanceSectionHostTools: `{"container":"/usr/local/bin/container"}`,
@@ -52,8 +50,6 @@ func storedProjectSections() map[domain.ProjectSettingsSection]string {
 	}
 }
 
-// seedRunSettings stores every section given, in registration order, and
-// returns the store.
 func seedRunSettings(
 	t *testing.T, instance map[domain.InstanceSettingsSection]string, project map[domain.ProjectSettingsSection]string,
 ) *store.Store {
@@ -61,8 +57,6 @@ func seedRunSettings(
 	return seedRunSettingsAt(t, filepath.Join(t.TempDir(), "freeside.db"), instance, project)
 }
 
-// seedRunSettingsAt is seedRunSettings on a database at a path the caller
-// knows.
 func seedRunSettingsAt(
 	t *testing.T, path string,
 	instance map[domain.InstanceSettingsSection]string, project map[domain.ProjectSettingsSection]string,
@@ -116,8 +110,6 @@ func TestLoadRunSettingsReadsCompleteRecords(t *testing.T) {
 	}
 }
 
-// TestNewClaudeDriverConfigCarriesTheSettingsRevisions: a composition from
-// stored settings names their revisions, and one from a file names none.
 func TestNewClaudeDriverConfigCarriesTheSettingsRevisions(t *testing.T) {
 	t.Parallel()
 	st := seedRunSettings(t, storedInstanceSections(), storedProjectSections())
@@ -136,9 +128,6 @@ func TestNewClaudeDriverConfigCarriesTheSettingsRevisions(t *testing.T) {
 	}
 }
 
-// TestNewClaudeDriverConfigCarriesTheImageBuildLimit: the image_builds
-// setting reaches the composition, and a configuration without it, such
-// as the deputy's settings file, builds one image at a time.
 func TestNewClaudeDriverConfigCarriesTheImageBuildLimit(t *testing.T) {
 	t.Parallel()
 	var settings daemoncompose.RunSettings
@@ -151,10 +140,6 @@ func TestNewClaudeDriverConfigCarriesTheImageBuildLimit(t *testing.T) {
 	}
 }
 
-// TestNewClaudeDriverConfigComposesTheCordonFromSettings maps the cordon
-// and execution_host_launcher sections: unset, each half configures
-// nothing, as the empty flags do; set, the cordon carries the stored values
-// and the flags' default durations, and the named hosts the launch's build.
 func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
 	t.Parallel()
 	var settings daemoncompose.RunSettings
@@ -188,10 +173,6 @@ func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
 	}
 }
 
-// TestNewClaudeDriverConfigCarriesTheAgentBaseImage stores images with and
-// without agent_base and loads each through the store: a set key reaches
-// AgentBaseImage, and a value without it, as one stored before the key
-// existed, reads as unset and composes an empty field (#3705).
 func TestNewClaudeDriverConfigCarriesTheAgentBaseImage(t *testing.T) {
 	t.Parallel()
 	withBase := storedInstanceSections()
@@ -221,9 +202,6 @@ func TestNewClaudeDriverConfigCarriesTheAgentBaseImage(t *testing.T) {
 	}
 }
 
-// TestLoadRunSettingsRefusesWhatCurrentPolicyRefuses stores values that
-// domain validation accepts and the settings gate refuses; the loader
-// returns no settings.
 func TestLoadRunSettingsRefusesWhatCurrentPolicyRefuses(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -269,10 +247,6 @@ func TestLoadRunSettingsRefusesWhatCurrentPolicyRefuses(t *testing.T) {
 	}
 }
 
-// TestLoadRunSettingsRefusesAStoredWriterClassNoWriterRunsOn rewrites a
-// stored writer_class to the host verification class, which no append
-// accepts: the loader re-checks the stored value and refuses it before a
-// run composes from it.
 func TestLoadRunSettingsRefusesAStoredWriterClassNoWriterRunsOn(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -303,9 +277,6 @@ func TestLoadRunSettingsRefusesAStoredWriterClassNoWriterRunsOn(t *testing.T) {
 	}
 }
 
-// TestLoadRunSettingsRefusesAStoredCordonCurrentRulesRefuse rewrites a
-// stored cordon section's digest to one no set accepts: the loader re-checks
-// the stored value before a run composes a cordon from it.
 func TestLoadRunSettingsRefusesAStoredCordonCurrentRulesRefuse(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -333,9 +304,6 @@ func TestLoadRunSettingsRefusesAStoredCordonCurrentRulesRefuse(t *testing.T) {
 	}
 }
 
-// TestLoadRunSettingsRefusesARepositoryTheProjectIsNotBoundTo stores a
-// repository section, then binds the project to another repository: the
-// binding is current state the stored section no longer agrees with.
 func TestLoadRunSettingsRefusesARepositoryTheProjectIsNotBoundTo(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -370,8 +338,6 @@ func TestLoadRunSettingsNamesAMissingSection(t *testing.T) {
 	}
 }
 
-// TestSettingsGateChecksOneSection runs the gate on one set section, as an
-// operator set does, without the rest of the settings.
 func TestSettingsGateChecksOneSection(t *testing.T) {
 	t.Parallel()
 	settings, _, err := domain.DecodeProjectSection(domain.ProjectSectionAllowedPaths, json.RawMessage(`["**"]`))
@@ -391,8 +357,6 @@ func TestSettingsGateChecksOneSection(t *testing.T) {
 	}
 }
 
-// noImageProjectSections is storedProjectSections with the image replaced
-// by a recipe binding at the approved recipe.
 func noImageProjectSections() map[domain.ProjectSettingsSection]string {
 	project := storedProjectSections()
 	delete(project, domain.ProjectSectionAgentImage)
@@ -401,9 +365,6 @@ func noImageProjectSections() map[domain.ProjectSettingsSection]string {
 	return project
 }
 
-// TestLoadRunSettingsReadsANoImageProject: a project with a recipe binding
-// and no image loads with its binding, and the loader refuses a binding that
-// names another repository or a recipe other than approved_recipe.
 func TestLoadRunSettingsReadsANoImageProject(t *testing.T) {
 	t.Parallel()
 	st := seedRunSettings(t, storedInstanceSections(), noImageProjectSections())
@@ -447,8 +408,6 @@ func TestLoadRunSettingsReadsANoImageProject(t *testing.T) {
 	}
 }
 
-// TestSettingsGateRefusesAnAmbiguousOrWardedNoImageProject: the gate runs
-// the cross-section rules a stored record can't be relied on to hold.
 func TestSettingsGateRefusesAnAmbiguousOrWardedNoImageProject(t *testing.T) {
 	t.Parallel()
 	st := seedRunSettings(t, storedInstanceSections(), noImageProjectSections())

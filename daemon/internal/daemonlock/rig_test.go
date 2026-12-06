@@ -288,9 +288,6 @@ func TestRigLeaseRejectsEphemeralListener(t *testing.T) {
 	}
 }
 
-// TestRigManifestPresentTracksLeaseLifecycle: the global manifest is visible
-// while a lease is held and after a crash leaves it stale, and gone only after
-// a clean release.
 func TestRigManifestPresentTracksLeaseLifecycle(t *testing.T) {
 	root := t.TempDir()
 	cfg := rigTestConfig(t, filepath.Join(root, "state"), filepath.Join(root, "seed"))
@@ -420,9 +417,6 @@ func TestRigLeasePreservesAuthoritativeManifestWhenSeedPublishFails(t *testing.T
 		t.Fatal(err)
 	}
 	if os.Geteuid() == 0 {
-		// AcquireRig reads both manifests before writing either, and the
-		// seed root must stay a real directory, so only a kernel-enforced
-		// permission can fail the seed publish (#2140).
 		t.Skip("root bypasses the missing owner write bit on the seed root, which is the seed publish failure under test")
 	}
 	if err := os.Chmod(seedRoot, 0o500); err != nil { //nolint:gosec // directory fixture must refuse new files.
@@ -690,12 +684,6 @@ func TestRigBindRejectsContainerOutsideOwnedNamespace(t *testing.T) {
 	}
 }
 
-// TestRigBindAdmitsPreflightCredentialNamespace proves the preflight
-// credential-observer name (ward's networkless setup-token probe, named from a
-// 12-hex slice of its ownership label) is inside the owned namespace, so an
-// interrupted preflight that bound the name leaves a container rig cleanup can
-// enumerate. Near-misses stay rejected so the admission does not widen past the
-// exact probe name.
 func TestRigBindAdmitsPreflightCredentialNamespace(t *testing.T) {
 	root := t.TempDir()
 	cfg := rigTestConfig(t, filepath.Join(root, "state"), filepath.Join(root, "seed"))

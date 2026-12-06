@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// TestRunSmoke drives the command end-to-end against a real workspace and
-// output directory; the export semantics themselves are covered in
-// internal/export.
 func TestRunSmoke(t *testing.T) {
 	ws, out := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(ws, "file.txt"), []byte("content\n"), 0o600); err != nil {

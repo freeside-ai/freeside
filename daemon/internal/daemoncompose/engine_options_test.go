@@ -19,14 +19,8 @@ func (stubClaudeUsageSink) ClaudeUsageCaptured(
 	return nil
 }
 
-// TestProductionEngineOptionsInstallOptionalPartsOnlyWhenSet pins the
-// builder's nil contract: required parts always become an option (here
-// every one is zero, so the engine's own checks would refuse them), and
-// each optional part adds exactly one option only when set.
 func TestProductionEngineOptionsInstallOptionalPartsOnlyWhenSet(t *testing.T) {
 	t.Parallel()
-	// Lock, capacity, admission, derivation, project authority, delivery
-	// validation, specification, cancellation, publication.
 	const required = 9
 	if got := len(ProductionEngine{}.Options()); got != required {
 		t.Fatalf("options with no optional part = %d, want %d", got, required)

@@ -10,14 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestLiveCodexModelDiscovery pins that the pinned image's Codex CLI answers
-// the app-server's model/list with at least one model under an access-only
-// credential. The CLI lists a bundled set even without a credential (a hand
-// run of 0.162.1 with an empty CODEX_HOME), so the test logs whether the
-// provider was reached; whether the list then reflects the account is read
-// from the logged models. The auth.json is copied into a private root and
-// never logged.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveCodexModelDiscovery(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {

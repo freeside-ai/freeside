@@ -10,12 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestTrustRowsTamperedBodyFailsClosed is the #52 re-gate for the trust
-// shapes at the persistence boundary: a row whose body was altered around
-// the store (raw SQL past the Record boundary) is rejected on read, because
-// decode re-runs Validate and the domain shapes recompute their own digest,
-// id, and trust bit. Internal test: writing the tampered row requires raw
-// SQL.
 func TestTrustRowsTamperedBodyFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -62,15 +56,10 @@ func TestTrustRowsTamperedBodyFailsClosed(t *testing.T) {
 		t.Fatalf("encode authorization: %v", err)
 	}
 
-	// A profile body whose posture was loosened under the stored (bound)
-	// digest: the §5.5 drift the digest binding exists to catch.
 	tamperedProfile := strings.Replace(profileBody, `"allow_self_hosted_ci":false`, `"allow_self_hosted_ci":true`, 1)
 	if tamperedProfile == profileBody {
 		t.Fatal("profile tamper did not apply")
 	}
-	// An authorization body whose computed trust bit was flipped: a failed
-	// verification claiming to authorize publication (the forged bit #168's
-	// gate must never trust).
 	tamperedAuth := strings.Replace(authBody, `"authorizes_publication":false`, `"authorizes_publication":true`, 1)
 	if tamperedAuth == authBody {
 		t.Fatal("authorization tamper did not apply")
@@ -119,9 +108,6 @@ func TestTrustRowsTamperedBodyFailsClosed(t *testing.T) {
 	}
 }
 
-// TestTrustProfileStanceFlipFailsClosed: a stored block profile whose body
-// was flipped to advisory under its bound digest fails the read, so no gate
-// can recompute an advisory stance from it (plan §5.5).
 func TestTrustProfileStanceFlipFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -166,18 +152,11 @@ func TestTrustProfileStanceFlipFailsClosed(t *testing.T) {
 	}
 }
 
-// Captured verbatim from the v4 build: encode() of a valid profile before the
-// canonical repository ID became part of the owner-approved content.
 const (
 	staleV4ProfileDigest = "sha256:7b0fccb74a2bd610c66339968470160a2e7f6fb17cb087ab73ce7c61916c393f"
 	staleV4ProfileBody   = `{"repo":"freeside-ai/demo","pr_execution":"audited_same_repo","candidate_automation_changes":"block","pr_github_token_permissions":"read_only","allow_oidc":false,"allow_environment_secrets":false,"allow_secret_bearing_pr_jobs":false,"allow_self_hosted_ci":false,"allow_pull_request_target":false,"allow_reusable_workflows":false,"allow_package_publishing":false,"allow_artifact_consumers":false,"commit_plan":"single_commit","message_ruleset":"github/1","workflow_audit_digest":"sha256:workflow-audit","review":{"mode":"auto","config_digest":"sha256:review-config"},"protected_paths":{"extra_automation_control_patterns":["ci/*.sh","deploy/**"],"extra_reviewer_instruction_patterns":null,"extra_git_metadata_patterns":null,"extra_verification_control_patterns":["Makefile"],"extra_prompts_and_policy_patterns":["policy/**","prompts/**"],"extra_egress_and_trust_patterns":null,"extra_materiality_rules_patterns":["docs/plan.md"]},"profile_digest":"sha256:7b0fccb74a2bd610c66339968470160a2e7f6fb17cb087ab73ce7c61916c393f"}`
 )
 
-// TestTrustProfilePreRepositoryIDRowFailsClosed proves that a persisted v4
-// profile cannot silently acquire a guessed repository ID after the v5
-// encoding bump. JSON decoding leaves the absent field at zero, and the
-// persistence-boundary re-gate rejects it before the profile can authorize
-// publication or token minting.
 func TestTrustProfilePreRepositoryIDRowFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -213,23 +192,11 @@ func TestTrustProfilePreRepositoryIDRowFailsClosed(t *testing.T) {
 	}
 }
 
-// Captured verbatim from the v2 build: encode() of a minimal valid profile
-// (no commit_plan or message_ruleset members existed). The digest is
-// authentic for this content under the v2 encoding.
 const (
 	staleV2ProfileDigest = "sha256:2a6ed3b4091ca53f6b23a0af9153d3710a91611ee19d6ea2c21d3fe4c0a9b032"
 	staleV2ProfileBody   = `{"repo":"freeside-ai/candidate-repo","pr_execution":"audited_same_repo","candidate_automation_changes":"block","pr_github_token_permissions":"read_only","allow_oidc":false,"allow_environment_secrets":false,"allow_secret_bearing_pr_jobs":false,"allow_self_hosted_ci":false,"allow_pull_request_target":false,"workflow_audit_digest":"sha256:workflow-audit","review":{"mode":"auto","config_digest":"sha256:review-config"},"protected_paths":{"extra_automation_control_patterns":null,"extra_reviewer_instruction_patterns":null,"extra_git_metadata_patterns":null,"extra_verification_control_patterns":null,"extra_prompts_and_policy_patterns":null,"extra_egress_and_trust_patterns":null,"extra_materiality_rules_patterns":null},"profile_digest":"sha256:2a6ed3b4091ca53f6b23a0af9153d3710a91611ee19d6ea2c21d3fe4c0a9b032"}`
 )
 
-// TestTrustProfileStaleEncodingRowFailsClosed is the migration-path proof
-// for trust-profile encoding bumps at the persistence boundary: a row recorded under
-// the v2 encoding (this literal body and digest were captured from the v2
-// build, so the digest is authentic for its content under v2) fails decode's
-// Validate under v5 and surfaces as a hard error, never ErrNotFound
-// and never a silently defaulted profile. The only path back to a readable
-// profile is a human re-recording an owner-approved current profile, which is how
-// the conservative single_commit default arrives (plan §5.5 drift recovery;
-// the v2 precedent is the protected-path widening bump).
 func TestTrustProfileStaleEncodingRowFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -249,11 +216,6 @@ func TestTrustProfileStaleEncodingRowFailsClosed(t *testing.T) {
 		t.Fatalf("insert v2 row: %v", err)
 	}
 
-	// decode's Validate rejects the row on its first post-v2 invariant: the
-	// positive repository_id a v2 body cannot carry. Later missing policy
-	// members and the digest recompute would reject it too; the first error
-	// is enough to prove no v2 row is silently defaulted into a current
-	// profile.
 	err := s.Read(ctx, func(tx *ReadTx) error {
 		_, err := tx.GetTrustProfile(ctx, domain.Digest(v2Digest))
 		return err
@@ -261,8 +223,6 @@ func TestTrustProfileStaleEncodingRowFailsClosed(t *testing.T) {
 	if !errors.Is(err, domain.ErrNonPositive) {
 		t.Fatalf("stale v2 row read error = %v, want ErrNonPositive", err)
 	}
-	// The publication lane turns this sentinel into a per-run trust block
-	// (#3171), so a stale row must carry it and a miss must not.
 	if !errors.Is(err, ErrTrustProfileUnreadable) {
 		t.Fatalf("stale v2 row read error = %v, want ErrTrustProfileUnreadable", err)
 	}
@@ -285,18 +245,11 @@ func TestTrustProfileStaleEncodingRowFailsClosed(t *testing.T) {
 	}
 }
 
-// The domain trust_profile golden as it stood before the external_reviewers
-// allowlist existed, compacted: the body and digest a build without the field
-// stored for that profile.
 const (
 	preAllowlistProfileDigest = "sha256:bed60edca142c75b455ddd75668afdd452cfb5bfe6dfe5bf847815cb816ec436"
 	preAllowlistProfileBody   = `{"repo":"freeside-ai/demo","repository_id":123456789,"pr_execution":"audited_same_repo","candidate_automation_changes":"block","pr_github_token_permissions":"read_only","allow_oidc":false,"allow_environment_secrets":false,"allow_secret_bearing_pr_jobs":false,"allow_self_hosted_ci":false,"allow_pull_request_target":false,"allow_reusable_workflows":false,"allow_package_publishing":false,"allow_artifact_consumers":false,"commit_plan":"single_commit","message_ruleset":"github/1","workflow_audit_digest":"sha256:workflow-audit","review":{"mode":"freeside_invoked","config_digest":"sha256:review-config"},"protected_paths":{"extra_automation_control_patterns":["ci/*.sh","deploy/**"],"extra_reviewer_instruction_patterns":null,"extra_git_metadata_patterns":null,"extra_verification_control_patterns":["Makefile"],"extra_prompts_and_policy_patterns":["policy/**","prompts/**"],"extra_egress_and_trust_patterns":null,"extra_materiality_rules_patterns":["docs/plan.md"]},"profile_digest":"sha256:bed60edca142c75b455ddd75668afdd452cfb5bfe6dfe5bf847815cb816ec436"}`
 )
 
-// TestTrustProfilePreAllowlistRowReconstructs: the allowlist joined the
-// profile without an encoding bump, so a row recorded before it existed must
-// still read, under its approved digest, as a profile that admits nobody. A
-// failure here means every onboarded repository needs re-approval.
 func TestTrustProfilePreAllowlistRowReconstructs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -327,8 +280,6 @@ func TestTrustProfilePreAllowlistRowReconstructs(t *testing.T) {
 	if _, ok := profile.ExternalReviewAuthorityFor(domain.ExternalReviewForgeGitHub, 41, "codex[bot]"); ok {
 		t.Fatal("pre-allowlist profile admitted an external reviewer")
 	}
-	// The stored bytes are also what this build would write for the profile,
-	// so a replayed record converges instead of conflicting.
 	body, err := encode(profile)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
@@ -338,9 +289,6 @@ func TestTrustProfilePreAllowlistRowReconstructs(t *testing.T) {
 	}
 }
 
-// TestTrustRowsInconsistentColumnsFailClosed: a row whose extracted key
-// columns disagree with a valid body is corrupt, not trusted data — the
-// scanner cross-check rejects it even though the body itself validates.
 func TestTrustRowsInconsistentColumnsFailClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -369,7 +317,6 @@ func TestTrustRowsInconsistentColumnsFailClosed(t *testing.T) {
 		t.Fatalf("encode: %v", err)
 	}
 
-	// The repo column claims a different repository than the (valid) body.
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO trust_profiles (profile_digest, repo, recorded_at, body) VALUES (?, ?, ?, ?)`,
 		profile.ProfileDigest, "freeside-ai/other-repo",
@@ -395,7 +342,6 @@ func TestTrustRowsInconsistentColumnsFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode audit: %v", err)
 	}
-	// The digest column disagrees with the body's attested digest.
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO workflow_audits (repo, audited_commit_sha, audited_at, workflow_audit_digest, body) VALUES (?, ?, ?, ?, ?)`,
 		audit.Repo, audit.AuditedCommitSHA, formatTime(audit.AuditedAt),
@@ -732,12 +678,6 @@ func TestWorkflowAuditEvidencePruningRejectsUnauthenticatedBindings(t *testing.T
 	}
 }
 
-// TestLatestTrustProfileSurvivesStaleHistory is the recovery half of the
-// migration path (#222 review): once the owner records a re-approved current
-// profile, the current-binding read returns it even though the stale v2 row
-// remains in history; before that re-approval the newest row is the stale
-// one and the read still fails closed. The validating full-history list
-// keeps failing either way, so stale history is never silently readable.
 func TestLatestTrustProfileSurvivesStaleHistory(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -780,7 +720,6 @@ func TestLatestTrustProfileSurvivesStaleHistory(t *testing.T) {
 		t.Fatalf("record fresh audit over stale active profile: %v", err)
 	}
 
-	// Before re-approval the stale row is the newest: still fail closed.
 	var inspections []CurrentTrustProfileInspection
 	if err := s.Read(ctx, func(tx *ReadTx) error {
 		var err error
@@ -801,8 +740,6 @@ func TestLatestTrustProfileSurvivesStaleHistory(t *testing.T) {
 		t.Fatalf("latest over only a stale row error = %v, want ErrNonPositive and ErrTrustProfileUnreadable", err)
 	}
 
-	// The owner records the re-approved current profile: same content plus the
-	// explicit policy keys, a new digest, a new row.
 	reapproved, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
 		Repo:                       "freeside-ai/candidate-repo",
 		RepositoryID:               123456789,
@@ -823,7 +760,6 @@ func TestLatestTrustProfileSurvivesStaleHistory(t *testing.T) {
 		t.Fatalf("record re-approved profile: %v", err)
 	}
 
-	// The current-binding read recovers the moment the re-approval lands.
 	var current domain.AutomationTrustProfile
 	if err := s.Read(ctx, func(tx *ReadTx) error {
 		p, err := tx.LatestTrustProfile(ctx, "freeside-ai/candidate-repo")
@@ -871,7 +807,6 @@ func TestLatestTrustProfileSurvivesStaleHistory(t *testing.T) {
 		t.Fatalf("orphaned current activation inspection = %#v", inspections)
 	}
 
-	// The validating full-history read still fails closed on the stale row.
 	err = s.Read(ctx, func(tx *ReadTx) error {
 		_, err := tx.ListTrustProfiles(ctx, "freeside-ai/candidate-repo")
 		return err

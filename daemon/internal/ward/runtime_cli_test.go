@@ -29,17 +29,8 @@ func readFixture(t *testing.T, name string) []byte {
 	return data
 }
 
-// pinnedImageReference is the fixture's image reference: the full pinned
-// reference Apple container 1.1.0 reports (the tag dropped, the pinned digest
-// kept). The sibling descriptor.digest in the fixture is a different, resolved
-// digest that must never reach the report or the allowlist comparison.
 const pinnedImageReference = "docker.io/library/alpine@sha256:2c9d26f410d032d5b1525aa8a873e238b05b90c4ae8618743d4311f0cc827e37"
 
-// TestDecodeInspectVolume pins the 1.1.0 inspect shape for the conforming
-// exporter: the full pinned image reference (not the resolved descriptor
-// digest), one named-volume mount decoded with its volume name (not the
-// host block-image path), options ["ro"] mapped to ReadOnly, image PATH
-// environment, no SSH, no publications.
 func TestDecodeInspectVolume(t *testing.T) {
 	t.Parallel()
 	rep, err := decodeInspect(readFixture(t, "cli-inspect-volume.json"), "freeside-handoff-run-1-exporter")
@@ -62,24 +53,17 @@ func TestDecodeInspectVolume(t *testing.T) {
 			Target:   "/workspace",
 			ReadOnly: true,
 		}},
-		Env:            []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
-		Labels:         []Label{{Key: "freeside.handoff", Value: "run-1"}},
-		LabelsObserved: true,
-		// The fixture was created unsized, so it reports the runtime's
-		// default of 4 CPUs and 1 GiB.
+		Env:               []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+		Labels:            []Label{{Key: "freeside.handoff", Value: "run-1"}},
+		LabelsObserved:    true,
 		CPUs:              4,
 		MemoryBytes:       1 << 30,
 		ResourcesObserved: true,
-		// The fixture's init process reports "terminal": false.
-		TerminalObserved: true,
+		TerminalObserved:  true,
 	}
 	if !reflect.DeepEqual(rep, want) {
 		t.Errorf("decoded report = %+v, want %+v", rep, want)
 	}
-	// This exact report passes check 4 against its allowlist: the decode and
-	// the verifier agree on the conforming shape, and the verifier binds to the
-	// reference's pinned digest, ignoring the fixture's different descriptor
-	// digest entirely.
 	cfg := testConfig()
 	cfg.ExporterImage = want.ImageReference
 	cfg.ExporterCommand = want.Command
@@ -127,9 +111,6 @@ func TestDecodeNetworkRejectsInconsistentIdentity(t *testing.T) {
 	}
 }
 
-// TestDecodeRuntimeListsRejectNull pins that a null list never reads as an
-// empty one: teardown's absence proof and the rig name release both treat a
-// name missing from a list as proof its object is gone.
 func TestDecodeRuntimeListsRejectNull(t *testing.T) {
 	t.Parallel()
 	if _, err := decodeContainerList([]byte("null")); err == nil {
@@ -146,10 +127,6 @@ func TestDecodeRuntimeListsRejectNull(t *testing.T) {
 	}
 }
 
-// TestDecodeInspectHostile pins the mappings verification depends on to
-// reject a hostile configuration: virtiofs decodes to the bind type, an
-// unknown mount kind and an unnamed volume decode to invalid types (never
-// silently dropped), and ssh/publications/extra env survive decoding.
 func TestDecodeInspectHostile(t *testing.T) {
 	t.Parallel()
 	rep, err := decodeInspect(readFixture(t, "cli-inspect-bind.json"), "hostile-fixture")
@@ -181,17 +158,12 @@ func TestDecodeInspectHostile(t *testing.T) {
 	if len(rep.Env) != 2 {
 		t.Errorf("environment lost: %v", rep.Env)
 	}
-	// And the allowlist rejects it.
 	cfg := testConfig()
 	if err := verifyExporterAllowlist(cfg, rep, "hostile-fixture", "any"); err == nil {
 		t.Error("hostile fixture passed the allowlist")
 	}
 }
 
-// TestToMountAccessOptions pins the access mapping the allowlist depends on:
-// ro alone is read-only, rw alone (or neither) is not, and a mount claiming
-// both is contradictory and flagged so verification fails closed rather than
-// trusting ro's mere presence.
 func TestToMountAccessOptions(t *testing.T) {
 	t.Parallel()
 	vol := map[string]json.RawMessage{"volume": json.RawMessage(`{"name":"ws"}`)}
@@ -228,9 +200,6 @@ func TestDecodeInspectCardinality(t *testing.T) {
 	}
 }
 
-// TestRuntimeDecodersRejectDuplicateKeys proves contradictory JSON object
-// members never collapse through encoding/json's last-value-wins behavior
-// before inspect/list evidence reaches a gate check or teardown decision.
 func TestRuntimeDecodersRejectDuplicateKeys(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -282,41 +251,25 @@ func TestRuntimeDecodersRejectDuplicateKeys(t *testing.T) {
 	}
 }
 
-// TestDecodeInspectIdentity: the report must be for the requested container.
-// A missing or mismatched id fails closed, so checks 3/4 never act on the
-// wrong (or unidentified) object's state and mounts.
 func TestDecodeInspectIdentity(t *testing.T) {
 	t.Parallel()
-	// The captured fixture is for the exporter; requesting a different name
-	// must fail rather than trust the report.
 	if _, err := decodeInspect(readFixture(t, "cli-inspect-volume.json"), "some-other-container"); err == nil {
 		t.Error("inspect report for a different container was trusted")
 	}
-	// An object with no id fails closed.
 	if _, err := decodeInspect([]byte(`[{"status":{"state":"stopped"}}]`), "wanted"); err == nil {
 		t.Error("inspect report with no id was trusted")
 	}
-	// A matching top-level id but a different configuration id fails closed:
-	// mounts/env/ssh all come from configuration.
 	mismatch := `[{"id":"c","configuration":{"id":"other","initProcess":{"environment":[]},"ssh":false,"publishedPorts":[],"publishedSockets":[]},"status":{"state":"stopped"}}]`
 	if _, err := decodeInspect([]byte(mismatch), "c"); err == nil {
 		t.Error("inspect with a mismatched configuration id was trusted")
 	}
-	// The matching identity still decodes.
 	if _, err := decodeInspect(readFixture(t, "cli-inspect-volume.json"), "freeside-handoff-run-1-exporter"); err != nil {
 		t.Errorf("matching-identity inspect failed: %v", err)
 	}
 }
 
-// TestDecodeInspectAllowlistFieldPresence: a report that omits any of check
-// 4's allowlist inputs (image reference, command, environment, ssh, and
-// publications) is marked incomplete and rejected by check 4 rather than
-// reading as clean. The fixtures keep the runtime's descriptor object, which
-// the decoder ignores; only the reference is a required presence field.
 func TestDecodeInspectAllowlistFieldPresence(t *testing.T) {
 	t.Parallel()
-	// A report with the correct id and state but each allowlist field omitted
-	// in turn must preserve identity while remaining unapprovable.
 	fields := map[string]string{
 		"image":             `"initProcess":{"executable":"sh","arguments":[],"environment":[],"workingDirectory":"/"},"ssh":false,"publishedPorts":[],"publishedSockets":[]`,
 		"image reference":   `"image":{"descriptor":{"digest":"sha256:abc"}},"initProcess":{"executable":"sh","arguments":[],"environment":[],"workingDirectory":"/"},"ssh":false,"publishedPorts":[],"publishedSockets":[]`,
@@ -347,7 +300,6 @@ func TestDecodeInspectAllowlistFieldPresence(t *testing.T) {
 			}
 		})
 	}
-	// Every required field present decodes cleanly.
 	out := []byte(`[{"id":"c","configuration":{"id":"c","image":{"reference":"example.test/exporter","descriptor":{"digest":"sha256:abc"}},"initProcess":{"executable":"sh","arguments":[],"environment":[],"workingDirectory":"/"},"ssh":false,"publishedPorts":[],"publishedSockets":[],"networks":[]},"status":{"state":"stopped"}}]`)
 	rep, err := decodeInspect(out, "c")
 	if err != nil {
@@ -365,8 +317,6 @@ func TestDecodeContainerList(t *testing.T) {
 	}
 	want := []ContainerSummary{
 		{ID: "freeside-handoff-run-1-agent", State: StateStopped, CreationDate: "2026-07-16T21:08:15Z"},
-		// The second fixture entry omits creationDate, pinning that an
-		// unreported fingerprint decodes as unobserved, never invented.
 		{ID: "unrelated-container", State: StateRunning},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -382,9 +332,6 @@ func TestDecodeContainerList(t *testing.T) {
 	}
 }
 
-// TestDecodeListFailsClosedOnMissingIdentity: a list entry without an id
-// (containers) or name (volumes) is a decode error, never a silently
-// unidentified entry the absence proofs would treat as absent.
 func TestDecodeListFailsClosedOnMissingIdentity(t *testing.T) {
 	t.Parallel()
 	if _, err := decodeContainerList([]byte(`null`)); err == nil {
@@ -396,15 +343,12 @@ func TestDecodeListFailsClosedOnMissingIdentity(t *testing.T) {
 	if _, err := decodeContainerList([]byte(`[{"status":{"state":"running"}}]`)); err == nil {
 		t.Error("container list entry with no id decoded without error")
 	}
-	// A well-formed entry alongside a broken one still fails closed.
 	if _, err := decodeContainerList([]byte(`[{"id":"ok","status":{"state":"stopped"}},{"status":{"state":"running"}}]`)); err == nil {
 		t.Error("container list with one unidentified entry decoded without error")
 	}
 	if _, err := decodeVolumeList([]byte(`[{"id":"v","configuration":{"labels":{}}}]`)); err == nil {
 		t.Error("volume list entry with no name decoded without error")
 	}
-	// A volume whose top-level id disagrees with its configuration name fails
-	// closed: teardown matches on the name, so a drifted pair is ambiguous.
 	if _, err := decodeContainerList([]byte(`[{"id":"c","configuration":{"id":"other"},"status":{"state":"stopped"}}]`)); err == nil {
 		t.Error("container list entry with a mismatched configuration id was trusted")
 	}
@@ -429,11 +373,6 @@ func TestRuntimeResourceNameLimitRejectsOversizedObserver(t *testing.T) {
 	}
 }
 
-// TestIdentityMismatchErrorsRedactObservedIDs proves the identity-disagreement
-// failures across all three decoders never echo the untrusted CLI-observed
-// identity: a foreign row's id or name can carry a copied credential, and these
-// errors are wrapped into ConformanceFailure.Reason, which must hold no
-// credential material. The trusted requested id and entry index stay.
 func TestIdentityMismatchErrorsRedactObservedIDs(t *testing.T) {
 	t.Parallel()
 	const token = "copied-secret-TOKEN"
@@ -503,8 +442,6 @@ func TestDecodeVolumeList(t *testing.T) {
 	}
 	want := []VolumeSummary{
 		{Name: "freeside-handoff-run-1-ws", Labels: []Label{{Key: "freeside.handoff", Value: "run-1"}}, LabelsObserved: true, CreationDate: "2026-07-16T21:08:15Z"},
-		// The second fixture entry omits creationDate, pinning that an
-		// unreported fingerprint decodes as unobserved, never invented.
 		{Name: "unlabeled-volume", Labels: []Label{}, LabelsObserved: true},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -519,10 +456,6 @@ func TestDecodeVolumeList(t *testing.T) {
 	}
 }
 
-// TestDecodeVolumeInspect pins the 1.1.0 volume inspect shape (captured from
-// `container volume inspect`) and its identity rules: the single report is
-// evidence only for the requested name, so ownership recovery can never act
-// on another volume's labels or fingerprint.
 func TestDecodeVolumeInspect(t *testing.T) {
 	t.Parallel()
 	got, err := decodeVolumeInspect(readFixture(t, "cli-volume-inspect.json"), "freeside-handoff-run-1-ws")
@@ -542,16 +475,12 @@ func TestDecodeVolumeInspect(t *testing.T) {
 		t.Errorf("decoded volume = %+v, want %+v", got, want)
 	}
 
-	// Requesting a different name must fail rather than trust the report.
 	if _, err := decodeVolumeInspect(readFixture(t, "cli-volume-inspect.json"), "some-other-volume"); err == nil {
 		t.Error("volume inspect report for a different volume was trusted")
 	}
-	// A top-level id that matches but a configuration name that drifts fails
-	// closed: labels and the fingerprint come from configuration.
 	if _, err := decodeVolumeInspect([]byte(`[{"id":"v","configuration":{"name":"other"}}]`), "v"); err == nil {
 		t.Error("volume inspect with a mismatched configuration name was trusted")
 	}
-	// Exactly one report: zero or several is ambiguous evidence.
 	if _, err := decodeVolumeInspect([]byte(`[]`), "v"); err == nil {
 		t.Error("empty volume inspect output was trusted")
 	}
@@ -559,7 +488,6 @@ func TestDecodeVolumeInspect(t *testing.T) {
 	if _, err := decodeVolumeInspect([]byte(two), "v"); err == nil {
 		t.Error("volume inspect with two reports was trusted")
 	}
-	// Omitted labels decode as unobserved, never as an empty label set.
 	missing, err := decodeVolumeInspect([]byte(`[{"id":"v","configuration":{"name":"v"}}]`), "v")
 	if err != nil {
 		t.Fatal(err)
@@ -572,9 +500,6 @@ func TestDecodeVolumeInspect(t *testing.T) {
 	}
 }
 
-// TestCreateContainerArgs pins the CLI phrasing of the generated exporter
-// spec, readonly flag included, and the narrow read-only bind phrasing used
-// by the Codex review topology.
 func TestCreateContainerArgs(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -618,9 +543,6 @@ func TestCreateContainerArgs(t *testing.T) {
 		t.Errorf("writer provider network missing or mis-phrased: %q", joined)
 	}
 
-	// After #591 the gate emits only volume mounts; a host bind of any shape is
-	// refused outright, including the clean read-only regular-file source the old
-	// single-file-bind path would have phrased.
 	bindSource := filepath.Join(t.TempDir(), "snapshot")
 	if err := os.WriteFile(bindSource, []byte("snapshot"), 0o600); err != nil {
 		t.Fatal(err)
@@ -649,20 +571,12 @@ func TestCopyArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The canonical subcommand, not the `cp` alias: the phrasing must not
-	// depend on an alias surviving a runtime upgrade.
 	want := []string{"copy", "/seeds/checkout", "freeside-handoff-golden-run-seeder:/seed"}
 	if !reflect.DeepEqual(args, want) {
 		t.Errorf("args = %q, want %q", args, want)
 	}
 }
 
-// TestCopyArgsRefusesInjection is the copy boundary's fail-closed guard. The
-// CLI addresses the container side as <container>:<path>, so a ':' anywhere
-// could reparse the call against a different container's filesystem, and a
-// leading '-' would be parsed as an option. Both are refused at phrasing time
-// rather than escaped, so a direct Runtime caller cannot bypass the
-// spec-level checks.
 func TestCopyArgsRefusesInjection(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -694,11 +608,6 @@ func TestCopyArgsRefusesInjection(t *testing.T) {
 	}
 }
 
-// TestCreateContainerArgsRefusesInjection is the CLI boundary's fail-closed
-// guard for the two review findings: a bare-key env entry (which the CLI
-// would inherit from the host) and a comma-bearing mount field (which the
-// CLI would parse as an injected mount option) are both refused at phrasing
-// time, so a direct Runtime caller cannot bypass the spec-level checks.
 func TestCreateContainerArgsRefusesInjection(t *testing.T) {
 	t.Parallel()
 	base := ContainerSpec{
@@ -734,7 +643,6 @@ func TestCreateContainerArgsRefusesInjection(t *testing.T) {
 	if _, err := createContainerArgs(secretSpec); err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("bare-entry refusal leaked or accepted the environment value: %v", err)
 	}
-	// An explicit key=value env and clean mounts still pass.
 	ok := base
 	ok.Env = []string{"AGENT_MODE=fixture"}
 	if _, err := createContainerArgs(ok); err != nil {
@@ -742,9 +650,6 @@ func TestCreateContainerArgsRefusesInjection(t *testing.T) {
 	}
 }
 
-// TestCreateContainerRedactsStderr proves an external CLI failure cannot
-// echo an accepted explicit environment credential through the Runtime
-// error. The exit status remains available for operational classification.
 func TestCreateContainerRedactsStderr(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
@@ -768,10 +673,6 @@ func TestCreateContainerRedactsStderr(t *testing.T) {
 	}
 }
 
-// TestListInspectExportWithholdStderr proves the calls that touch objects
-// beyond the gate's own deterministic names (list, inspect, export) never fold
-// the runtime's stderr into their error: a runtime/XPC message can name a
-// foreign user-created object, and these errors reach ConformanceFailure.Reason.
 func TestListInspectExportWithholdStderr(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
@@ -805,9 +706,6 @@ func TestListInspectExportWithholdStderr(t *testing.T) {
 	}
 }
 
-// TestRuntimeStderrKeepsItsTail proves the stderr a mutation reports is
-// bounded and keeps its end, where the runtime prints why the call failed,
-// marking the dropped head.
 func TestRuntimeStderrKeepsItsTail(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
@@ -838,9 +736,6 @@ func TestRuntimeStderrKeepsItsTail(t *testing.T) {
 	}
 }
 
-// cancelOnWrite ends its context with cause on the first write, so a test
-// can end a runtime call's context while the process is running, with no
-// timer.
 type cancelOnWrite struct {
 	cancel context.CancelCauseFunc
 	cause  error
@@ -851,18 +746,10 @@ func (w cancelOnWrite) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// TestRuntimeCallNamesTheContextThatEndedIt pins #3337: a runtime call that
-// fails after its context ended says how long it ran and the context's cause,
-// in both the redacted and the stderr-reporting branch, while the error chain
-// keeps only what it held before. Callers classify a runtime failure by
-// context.DeadlineExceeded, so the cause must never join the chain.
 func TestRuntimeCallNamesTheContextThatEndedIt(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
-	// Announces itself on stdout, then outlives any test unless killed.
 	execfixture.Write(t, bin, []byte("#!/bin/sh\necho started\necho runtime-stderr >&2\nexec sleep 60\n"), 0o700)
-	// Shaped as the real budgets' causes are, wrapping the deadline class
-	// that must still stay out of the call's chain.
 	budget := fmt.Errorf("adapter proof passed its adapterProofBudget of 3m0s: %w", context.DeadlineExceeded)
 	for _, reportStderr := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reportStderr=%t", reportStderr), func(t *testing.T) {
@@ -895,8 +782,6 @@ func TestRuntimeCallNamesTheContextThatEndedIt(t *testing.T) {
 				if !strings.Contains(fmt.Sprint(err), "before its context ended ("+budget.Error()+")") {
 					t.Fatalf("error %v does not name why its context ended", err)
 				}
-				// Start reports the done context itself, as it did before;
-				// the cause stays out of the chain.
 				if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, budget) {
 					t.Fatalf("error %v: want Start's deadline error and no cause in the chain", err)
 				}
@@ -905,9 +790,6 @@ func TestRuntimeCallNamesTheContextThatEndedIt(t *testing.T) {
 	}
 }
 
-// TestRuntimeCallUnderALiveContextKeepsItsMessage pins that a call killed
-// while its context is live (by the OS, say) gets no deadline wording: the
-// message stays exactly what it was before #3337.
 func TestRuntimeCallUnderALiveContextKeepsItsMessage(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
@@ -926,14 +808,9 @@ func TestRuntimeCallUnderALiveContextKeepsItsMessage(t *testing.T) {
 	}
 }
 
-// TestRuntimeStdoutBounds proves a wedged runtime flooding stdout cannot
-// exhaust daemon memory: a JSON-producing call caps stdout and fails closed
-// rather than buffering the whole stream, while a no-output call drains it to
-// io.Discard and still succeeds.
 func TestRuntimeStdoutBounds(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
-	// Emit more than maxRuntimeOutput (16 MiB) regardless of the subcommand.
 	script := "#!/bin/sh\ndd if=/dev/zero bs=1048576 count=17 2>/dev/null\n"
 	execfixture.Write(t, bin, []byte(script), 0o700)
 	rt := NewCLIRuntime(bin)
@@ -946,8 +823,6 @@ func TestRuntimeStdoutBounds(t *testing.T) {
 	}
 }
 
-// TestExportRootFSStreamsStdout pins the boundary CLIRuntime can enforce: the
-// CLI emits its default stdout stream into the caller-owned bounded Writer.
 func TestExportRootFSStreamsStdout(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
@@ -965,10 +840,6 @@ func TestExportRootFSStreamsStdout(t *testing.T) {
 	}
 }
 
-// TestCreateContainerArgsTerminatesOptions proves a dash-prefixed image or
-// command word cannot be reparsed as a create option: "--" precedes the
-// image, so everything after it is positional. Without this, an image of
-// "--mount" would let the next word realize a host bind outside the spec.
 func TestCreateContainerArgsTerminatesOptions(t *testing.T) {
 	t.Parallel()
 	spec := ContainerSpec{
@@ -983,7 +854,6 @@ func TestCreateContainerArgsTerminatesOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The image must appear immediately after a "--" terminator.
 	term := -1
 	for i, a := range args {
 		if a == "--" {
@@ -994,14 +864,11 @@ func TestCreateContainerArgsTerminatesOptions(t *testing.T) {
 	if term < 0 || term+1 >= len(args) || args[term+1] != "--mount" {
 		t.Fatalf("image not positioned after a -- terminator: %q", args)
 	}
-	// The image and command sit in the positional tail, after the terminator.
 	if got := args[term+1:]; got[0] != spec.Image || got[1] != spec.Command[0] {
 		t.Errorf("positional tail = %q, want image then command", got)
 	}
 }
 
-// TestExecReadArgv pins the exec form: root, no environment, no stdin or
-// terminal, the container, then the caller's argv verbatim.
 func TestExecReadArgv(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
@@ -1018,9 +885,6 @@ func TestExecReadArgv(t *testing.T) {
 	}
 }
 
-// TestExecReadRefusesOutputPastItsCap: output past the cap fails the call
-// and returns no prefix, so a caller never mistakes a truncated read for a
-// whole one.
 func TestExecReadRefusesOutputPastItsCap(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
@@ -1036,8 +900,6 @@ func TestExecReadRefusesOutputPastItsCap(t *testing.T) {
 	}
 }
 
-// TestCreateContainerArgsTerminal: a Terminal spec adds --tty, the one
-// create flag the sign-in guest needs, before the option terminator.
 func TestCreateContainerArgsTerminal(t *testing.T) {
 	t.Parallel()
 	spec := ContainerSpec{Name: "x", Image: "img", NetworkDisabled: true, Size: testContainerSize, Command: []string{"agy"}}
@@ -1059,8 +921,6 @@ func TestCreateContainerArgsTerminal(t *testing.T) {
 	}
 }
 
-// TestDecodeInspectTerminal: the terminal setting is observed only when the
-// report carries it.
 func TestDecodeInspectTerminal(t *testing.T) {
 	t.Parallel()
 	report := func(initProcess string) string {
@@ -1085,8 +945,6 @@ func TestDecodeInspectTerminal(t *testing.T) {
 	}
 }
 
-// TestStartAttached runs the CLI's attached start against a fixture that
-// echoes its arguments, relays stdin, and exits with a chosen status.
 func TestStartAttached(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")

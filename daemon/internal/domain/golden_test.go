@@ -15,14 +15,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// validator is implemented by every domain type; the golden fixtures below are
-// each a valid value, so they double as validation-positive cases.
 type validator interface{ Validate() error }
 
-// TestGolden is acceptance criterion 9: golden-file coverage of the serialized
-// shape of every exported type. Each fixture is a fixed, valid value; its
-// json.MarshalIndent bytes are compared against testdata/<name>.golden.
-// Regenerate with: go test ./internal/domain -run TestGolden -update.
 func TestGolden(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	recipe := domain.Digest("sha256:recipe-approved")
@@ -32,7 +26,7 @@ func TestGolden(t *testing.T) {
 		ProducerClass:            domain.ProducerVerifier,
 		ProducerInvocationID:     "inv-1",
 		HeadBinding:              domain.HeadBound,
-		SourceHeadSHA:            "cafebabe", // matches the item's pr_head_sha (evidence head-binding)
+		SourceHeadSHA:            "cafebabe",
 		VerificationRecipeDigest: &recipe,
 		SensitivityClass:         domain.SensitivityNormal,
 	}
@@ -47,10 +41,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Head-independent provenance (plan §5.15 rule 2): evidence intentionally
-	// decoupled from repository head carries no source_head_sha and survives a
-	// remediation head. Both modes appear in the goldens so the api examples
-	// lifted from them exercise both discriminator branches.
 	indepProvenance := domain.Provenance{
 		ProducerClass:            domain.ProducerVerifier,
 		ProducerInvocationID:     "inv-1",
@@ -60,8 +50,6 @@ func TestGolden(t *testing.T) {
 	}
 	indepArtifact, err := domain.NewArtifact(domain.ArtifactInput{
 		ID: "art-3", Type: domain.ArtifactKindLicenseScan, Digest: "sha256:lic", Provenance: indepProvenance,
-		// Availability bytes_absent so a standalone golden pins that member: the
-		// digest is held but its bytes are not currently in the blob store.
 		Metadata: domain.EvidenceMetadata{
 			MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: 128, CreatedAt: ts,
 			Source: domain.EvidenceSourceRun, Availability: domain.EvidenceBytesAbsent,
@@ -97,9 +85,6 @@ func TestGolden(t *testing.T) {
 			Source: domain.EvidenceSourceClaim, Availability: domain.EvidenceAvailable,
 		},
 	}
-	// A text claim's digest is computed, never hand-written: Validate
-	// recomputes it over the content bytes, so a placeholder would make the
-	// fixture validation-negative.
 	claimText := domain.ClaimText{
 		MediaType: domain.MediaTypeTextMarkdown,
 		Content:   "All checks green; the diff touches only docs.",
@@ -114,7 +99,6 @@ func TestGolden(t *testing.T) {
 			SourceHeadSHA:        "cafebabe",
 			SensitivityClass:     domain.SensitivityNormal,
 		},
-		// The metadata media type must equal the inline text's (text/markdown).
 		Metadata: domain.EvidenceMetadata{
 			MediaType: domain.EvidenceMediaTextMarkdown, SizeBytes: int64(len(claimText.Content)), CreatedAt: ts,
 			Source: domain.EvidenceSourceClaim, Availability: domain.EvidenceAvailable,
@@ -122,16 +106,10 @@ func TestGolden(t *testing.T) {
 	}
 	subject := domain.Subject{Type: domain.SubjectRun, ID: "run-1", RunID: &runID}
 
-	// The base item carries a present commit-plan notice so the goldens pin
-	// both renders: present here (and on the decided fixture derived from
-	// it), explicit null on the blocked fixture.
 	noticeReason := domain.CommitPlanNoticePresentButNotHonored
 	readiness := domain.ReadinessSummary{
 		Class: domain.ReadinessReadyClean, EvaluationSetDigest: "sha256:evaluation-clean",
 	}
-	// The detail behind the summary (issue #982): the production set's two
-	// required checks, both passed against the published head and admitted
-	// base, so the card can list every requirement and its bound coordinates.
 	verificationRecipe := domain.Digest("sha256:recipe")
 	reviewRecipe := domain.Digest("sha256:review-config")
 	readinessDetail := domain.ReadinessDetail{
@@ -164,9 +142,6 @@ func TestGolden(t *testing.T) {
 		},
 		TerminalOutcome: domain.ReviewClean,
 	}
-	// The metrics fixture is separate so review_yield_history keeps pinning the
-	// bytes of a history stored before the field existed. Round 2 carries no
-	// metrics: an unrecorded round is omitted, never rendered as null.
 	firstRoundDiff := domain.DiffStats{
 		FilesChanged: 4, Additions: 120, Deletions: 8, BaseSHA: "deadbeef", HeadSHA: "0a1b2c3d",
 	}
@@ -197,8 +172,6 @@ func TestGolden(t *testing.T) {
 		},
 		TerminalOutcome: domain.ReviewClean,
 	}
-	// The verdict fixture is separate for the same reason. Round 2 was not
-	// audited and the last round never shows a verdict: both are omitted.
 	yieldHistoryDriftVerdict := domain.ReviewYieldHistory{
 		Rounds: []domain.ReviewYieldRound{
 			{
@@ -248,8 +221,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The same ready item carrying a review guide and the reserved claim it
-	// was parsed from, so the guide's every field is pinned on an item.
 	guide := reviewGuideFixture(readyInput.PRHeadSHA)
 	guideInput := readyInput
 	guideInput.ID = "item-review-guide"
@@ -259,9 +230,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The guide item again with the notice the importer records when it
-	// trims a guide to its caps, and the ready item whose guide was too
-	// large to read, so both notice shapes are pinned on an item.
 	trimmedNotice := trimmedReviewGuideNotice()
 	trimmedInput := guideInput
 	trimmedInput.ID = "item-review-guide-trimmed"
@@ -280,9 +248,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The decision-surface identity of the base item at creation (plan §4):
-	// the persisted record the store derives, kept off the item body until
-	// #917 projects {epoch, digest} onto the wire.
 	decisionSurface, err := domain.NewDecisionSurface(item)
 	if err != nil {
 		t.Fatal(err)
@@ -306,8 +271,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One diminishing item per new stop cause, and per verdict under
-	// drift_audit, so the card facts' every shape is pinned.
 	diminishingFactsItem := func(suffix string, facts domain.ReviewDiminishingFacts) domain.AttentionItem {
 		t.Helper()
 		in := domain.AttentionItemInput{
@@ -344,9 +307,6 @@ func TestGolden(t *testing.T) {
 	degradedItem.Readiness = &domain.ReadinessSummary{
 		Class: domain.ReadinessReadyDegraded, EvaluationSetDigest: "sha256:evaluation-degraded",
 	}
-	// Degraded: the same two passes plus a waived required policy failure and
-	// an optional check that never ran, so the goldens pin the waiver's
-	// identity and granting authority beside the advisory entry.
 	degradedDetail := readinessDetail
 	degradedDetail.EvaluationSetDigest = degradedItem.Readiness.EvaluationSetDigest
 	degradedDetail.Requirements = append(slices.Clone(readinessDetail.Requirements),
@@ -372,10 +332,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The retired blocked type offered no action (relaxed by #96) and is
-	// valid only closed: this fixture pins that actionless shape, with every
-	// collection rendering as the required non-null empty array the wire
-	// contract declares.
 	blockedOnItemID := domain.ItemID("item-spec-approval")
 	blockedItem, err := domain.NewAttentionItem(domain.AttentionItemInput{
 		ID: "item-2", ProjectID: "proj-1",
@@ -414,8 +370,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A quota failure whose card offers two enrollments on other pools, at
-	// the role's lineup model (#2735).
 	alternateAgentOffers := []domain.AlternateAgentOffer{
 		{
 			Enrollment: "claude-max-b/claude_code", Pool: "claude-max-b", Harness: domain.HarnessClientClaudeCode,
@@ -465,9 +419,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each record above as stored before #2735, naming its tree agent: no
-	// writer builds one now, so the fixture computes the id itself. Their
-	// goldens keep the v1 bytes and ids, which still decode and admit.
 	retryAsV1 := func(record domain.AlternateAgentRetry) domain.AlternateAgentRetry {
 		t.Helper()
 		record.Selection, record.Agent = nil, "claude-b"
@@ -600,8 +551,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The hold on a run whose pull request already exists: the present render
-	// of pr_reference on publish_blocked, beside the explicit null above.
 	publishBlockedPRReferenceItem, err := domain.NewAttentionItem(domain.AttentionItemInput{
 		ID: "item-publish-blocked-pr", ProjectID: "proj-1", Subject: subject,
 		Type: domain.AttentionPublishBlocked, Priority: domain.PriorityHigh,
@@ -632,9 +581,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The decided fixture pins the present render of decided_at (issue #171):
-	// the item above, concluded by its offered dismiss decision, stamped at a
-	// UTC-fixed instant. The base fixture keeps the explicit-null render.
 	decidedItem := item
 	decidedItem.ItemVersion = 2
 	decidedItem.Status = domain.StatusDismissed
@@ -652,18 +598,10 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The viewed fixture pins the present render of surface_first_opened_at
-	// (issue #2930): the open item above as the signet read projection serves
-	// it once a device has opened its current decision surface. Every other
-	// fixture keeps the explicit-null render.
 	surfaceViewedItem := item
 	surfaceOpenedAt := ts.Add(time.Hour)
 	surfaceViewedItem.SurfaceFirstOpenedAt = &surfaceOpenedAt
 
-	// The waived-posture shape (issues #319/#321): a system_health notice
-	// carrying the typed condition that supersedes its blocking effect, so the
-	// goldens pin the present render of blocking_supersession beside the
-	// explicit null the fixtures above keep.
 	blockingPosture := domain.HealthPostureBlocking
 	supersededItem, err := domain.NewAttentionItem(domain.AttentionItemInput{
 		ID: "item-3", ProjectID: "proj-1",
@@ -710,8 +648,6 @@ func TestGolden(t *testing.T) {
 		ID: "device-1", DisplayName: "Ben's iPhone",
 		Status: domain.DeviceActive, PairedAt: ts,
 	}
-	// The credential fixture carries only verifier material (the digest of an
-	// issued token), per the §5.14 no-reusable-plaintext contract.
 	credential := domain.DeviceCredential{ //nolint:gosec // fixture digest of a fixture string, not a credential
 		DeviceID: "device-1", Kind: domain.CredentialHash, Credential: "sha256:4d1566a1d7df42a8517456d60ea06ed284e535cfe4c956aa6ee172dbcdf945f7",
 	}
@@ -731,15 +667,11 @@ func TestGolden(t *testing.T) {
 		Attachments: []domain.Digest{"sha256:img"}, CreatedAt: ts,
 	}
 	conversation := domain.Conversation{ID: "conv-1", Status: domain.ConversationAwaitingAgent, Messages: []domain.Message{msg}}
-	// The invocation fixture binds both immutable input classes: artifact IDs
-	// and a conversation prefix (the discuss shape, §5.14).
 	invocationConv := domain.ConversationID("conv-1")
 	invocation, err := domain.NewAgentInvocation("inv-1", []domain.ArtifactID{"art-1", "art-2"}, &invocationConv, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An artifact-bound invocation renders the conversation binding's explicit
-	// null (pointer-for-optional), pinning the pre-discuss shape.
 	artifactInvocation, err := domain.NewAgentInvocation("inv-2", []domain.ArtifactID{"art-1"}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -974,8 +906,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The protected-path extras are passed unsorted with a duplicate to
-	// exercise NewAutomationTrustProfile's canonicalization.
 	trustProfileInput := domain.AutomationTrustProfileInput{
 		Repo:                       "freeside-ai/demo",
 		RepositoryID:               123456789,
@@ -999,9 +929,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The allowlist is passed unsorted with a duplicate, for the same
-	// reason; the fixture is otherwise the profile above, so the two goldens
-	// differ only in the member and the digest.
 	reviewersInput := trustProfileInput
 	reviewersInput.ExternalReviewers = []domain.ExternalReviewer{
 		{Forge: domain.ExternalReviewForgeGitHub, AccountID: 900, Login: "maintainer", Authority: domain.ExternalReviewDriveRound},
@@ -1012,8 +939,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The issue_comment set is passed unsorted with a duplicate, for the
-	// same reason; a listed set needs the key.
 	issueCommentInput := trustProfileInput
 	issueCommentInput.AllowIssueCommentWorkflows = true
 	issueCommentInput.IssueCommentWorkflows = []domain.IssueCommentWorkflow{
@@ -1057,11 +982,6 @@ func TestGolden(t *testing.T) {
 		ReviewDecisionRef: "decision-1",
 	}
 
-	// The findings are passed out of canonical order to exercise
-	// NewCandidateAuthorization's canonicalization; the waived
-	// repo-change-policy finding carries the full waiver shape, and the
-	// authorizing variant below shows the computed bit flipping with the
-	// finding set.
 	controlPlaneCategory := domain.ControlPlaneReviewerInstructions
 	blockedAuthorization, err := domain.NewCandidateAuthorization(domain.CandidateAuthorizationInput{
 		Repo: "freeside-ai/demo", BaseSHA: "beefcafe", HeadSHA: "cafebabe",
@@ -1119,9 +1039,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The advisory variant carries the one advisory category (reviewer
-	// instructions, plan §5.8 revision 42): surfaced, never waived, and
-	// authorizing on its own.
 	advisoryAuthorization, err := domain.NewCandidateAuthorization(domain.CandidateAuthorizationInput{
 		Repo: "freeside-ai/demo", BaseSHA: "beefcafe", HeadSHA: "cafebabe",
 		ImportResultDigest:       "sha256:import-result",
@@ -1153,10 +1070,6 @@ func TestGolden(t *testing.T) {
 		SpecificationRunID: "run-specification-1", ImplementationRunID: "run-1",
 	}
 
-	// A fresh campaign's initial attempt that revises a blocked implementation
-	// run: the typed link back to the blocked run and the answering command
-	// (#1083 D2). ParentRunID stays empty because a revision is a new campaign,
-	// not a retry.
 	revisesRunID := domain.RunID("run-blocked")
 	revisionCommandID := "cmd-answer-1"
 	productionRevisionAttempt := domain.ProductionAttempt{
@@ -1166,10 +1079,6 @@ func TestGolden(t *testing.T) {
 		RevisesRunID: &revisesRunID, RevisionCommandID: &revisionCommandID,
 	}
 
-	// The provider identity the stage below runs under, and a live lease on
-	// its auth store. The identity carries the narrowed §5.4 shape: account
-	// and operator fields on the identity, the interim client facts under
-	// Interim until the #867 adoption moves them onto an enrollment.
 	identity := domaintest.AuthIdentity()
 	mutationLease := domain.AuthStoreMutationLease{
 		AuthIdentityID: identity.ID, Holder: "inv-1", Fence: 1,
@@ -1180,10 +1089,6 @@ func TestGolden(t *testing.T) {
 		AcquiredAt: ts, ExpiresAt: ts.Add(5 * time.Minute),
 	}
 
-	// One enrolled harness client on that identity, with the newest entry of
-	// its append-only store history. The Claude setup token observes no
-	// expiry, so the generation's token_expiry is the explicit null §5.4
-	// admits by design; the lease above carries the binding its fence guards.
 	enrollment := domain.ClientEnrollment{
 		ID: "enroll-claude-owner-cli", AuthIdentityID: identity.ID,
 		HarnessClient: domain.HarnessClientClaudeCode, Route: "anthropic_claude_subscription",
@@ -1200,18 +1105,11 @@ func TestGolden(t *testing.T) {
 		AccountBinding:      identity.AccountBinding,
 		RecordedAt:          ts,
 	}
-	// A generation of a sign-in the Antigravity CLI holds: the daemon never
-	// reads that store, so it records no manifest digest, and no expiry.
 	cliHeldGeneration := domain.EnrollmentGeneration{
 		EnrollmentID: "enroll-google-owner-agy", Ordinal: 1,
 		AuthStoreVolume: "agy-owner-store", LeaseFence: 1,
 		AccountBinding: "acct-google-owner", RecordedAt: ts,
 	}
-	// The usage record of the pool that identity meters against. The model id
-	// is a fixture value, not a provider claim. The five-hour reading carries a
-	// status and reset alone, the shape #1713 proved. The refusal mark on that
-	// window shares its instant, so the reading doesn't clear it and both windows
-	// are exhausted at ts: the exhausted_mark golden is the reading's, the second.
 	poolUsageObservation := domain.PoolUsageObservation{
 		Pool: "claude-owner-subscription", Plan: new("max"), Collector: enrollment.ID,
 		LastAttempt: &domain.CollectionAttempt{Status: domain.CollectionAttemptSucceeded, At: ts},
@@ -1256,9 +1154,6 @@ func TestGolden(t *testing.T) {
 			ObservedAt: ts.Add(-time.Hour),
 		}},
 	}
-	// The credential-integrity probe's mark on that generation (issue #1624):
-	// a record beside the generation, so the generation's own golden above
-	// stays as it was.
 	generationIntegrityMark := domain.GenerationIntegrityMark{
 		EnrollmentID: enrollment.ID, Ordinal: enrollmentGeneration.Ordinal,
 		Finding: domain.CredentialIntegrityTruncation, ObservedAt: ts,
@@ -1270,9 +1165,6 @@ func TestGolden(t *testing.T) {
 		StoreManifestDigest: enrollmentGeneration.StoreManifestDigest,
 	}
 
-	// The admitted-agent configuration objects (§5.4): fragments and the
-	// stage-owned launch. The digests inside these goldens pin the canonical
-	// encodings — a field-order or encoding change moves them visibly.
 	goldenRoute := routeFragment(t)
 	goldenAdapter := adapterFragment(t)
 	goldenLaunch := launchSpec(t)
@@ -1288,18 +1180,11 @@ func TestGolden(t *testing.T) {
 		RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
 		AccountBinding: agentIdentity.AccountBinding,
 	}
-	// A binding admitted under an agent document, before #2599 removed the
-	// documents, recorded that agent's digest and its offer's pricing
-	// revision. These literals are the ones the removed agent_definition and
-	// offer_fragment goldens held, so the stored-binding goldens below keep
-	// their bytes.
 	const (
 		legacyAgentDigest     domain.Digest = "sha256:fba2e91b81488102b4193bb2a7730f4ec9e5198a98b9baa6c0f2fc6ee60c3b8a"
 		legacyPricingRevision string        = "2026-08"
 	)
 
-	// The stage inputs of the durable execution record for that attempt; the
-	// base admission itself comes from domaintest.ExecutionAdmission.
 	authIdentity := identity.ID
 	conversationDigest := stageDigest("7")
 	vendorDigest := stageDigest("8")
@@ -1331,8 +1216,6 @@ func TestGolden(t *testing.T) {
 	if err := codexStageInput.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	// The same inputs with a named image and a nested file, in presentation
-	// order: the only shape whose encoding carries the attachments key.
 	attachmentsStageInput := stageInputs
 	attachmentsStageInput.Attachments = []domain.StageInputAttachment{
 		{
@@ -1352,10 +1235,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	admission := domaintest.ExecutionAdmission()
-	// The project readiness record: a project whose trust profile is
-	// missing and whose GitHub base could not be read on a first
-	// evaluation, under stored settings, and the same project ready under
-	// file settings, whose revisions render as an explicit null.
 	notReady := domain.ProjectReadiness{
 		ProjectID: "proj-1", Settings: &domain.SettingsRevisions{Instance: 3, Project: 2}, EvaluatedAt: ts,
 		Results: []domain.ProjectReadinessResult{
@@ -1384,13 +1263,9 @@ func TestGolden(t *testing.T) {
 	if err := ready.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	// The settings-bound (v7) variant: the base admission composed from
-	// stored settings, naming the revisions it was admitted under.
 	settingsAdmission := domaintest.ExecutionAdmission(func(in *domain.ExecutionAdmissionInput) {
 		in.SettingsRevisions = &domain.SettingsRevisions{Instance: 3, Project: 2}
 	})
-	// The recipe-bound (v8) variant: a project with no project image pins
-	// its recipe binding by value.
 	recipeBindingAdmission := domaintest.ExecutionAdmission(func(in *domain.ExecutionAdmissionInput) {
 		in.SettingsRevisions = &domain.SettingsRevisions{Instance: 3, Project: 2}
 		in.RecipeBinding = &domain.RecipeBinding{
@@ -1398,15 +1273,11 @@ func TestGolden(t *testing.T) {
 			RecipeDigest: domain.Digest("sha256:" + strings.Repeat("e", 64)),
 		}
 	})
-	// The host-bound (v9) variant: the settings-bound admission naming the
-	// host its launch runs on.
 	executionHostAdmission := domaintest.ExecutionAdmission(func(in *domain.ExecutionAdmissionInput) {
 		in.SettingsRevisions = &domain.SettingsRevisions{Instance: 3, Project: 2}
 		in.ExecutionHostID = domain.DaemonHostID
 	})
 
-	// An uncordoned writer (#3629): a Simulator project's cordoned launch,
-	// on a host whose run account isn't the daemon owner's.
 	uncordonedAdmission := domaintest.ExecutionAdmission(func(in *domain.ExecutionAdmissionInput) {
 		in.Backend = string(domain.BackendUncordonedSimulatorHostProcess)
 		in.Capabilities = nil
@@ -1415,9 +1286,6 @@ func TestGolden(t *testing.T) {
 		in.ExecutionHostID = "studio"
 	})
 
-	// The provider_registry variant: the profile is the only field that
-	// differs from the base admission. The declared registry set is not a
-	// field here; policy_digest binds it.
 	registryAdmission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
 		InvocationID: "inv-1", RunID: "run-1", StageID: "stage-1", AttemptID: "attempt-1",
 		Backend: "fresh_vm_read_only_volume_handoff",
@@ -1439,9 +1307,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The plan §5.4 initial registry set. The golden pins the canonical
-	// encoding together with the content address it resolves to and the
-	// policy value that declares it.
 	registrySet, err := domain.NewRegistrySet(initialRegistryHosts)
 	if err != nil {
 		t.Fatal(err)
@@ -1457,8 +1322,6 @@ func TestGolden(t *testing.T) {
 		Digest      domain.Digest      `json:"digest"`
 	}{domain.RegistrySetPolicyKey, initialRegistryPolicyValue, registrySet, registrySetDigest}
 
-	// A task line and the version that supersedes it: version 1 has no
-	// predecessor (explicit null) and version 2 names version 1 by id.
 	taskLine, err := domain.NewTaskLine(domain.TaskLineInput{
 		TaskID: "task-1", Role: domain.RoleImplementer, Agent: "codex",
 		Source: domain.TaskLineSourceSubmitTask, SetBy: "cmd-1",
@@ -1473,9 +1336,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A v1 line change and its clear, as stored before v2: no writer builds
-	// one now, so the fixture computes the id itself. Their goldens keep the
-	// v1 bytes and ids.
 	v1Change := func(agent string, cleared bool, replaces *domain.Digest) domain.TaskLineChange {
 		t.Helper()
 		change := domain.TaskLineChange{
@@ -1499,7 +1359,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskLineClear := v1Change("", true, &v1ChangedTaskLine.ID)
-	// The selections v2 lines carry: an enrollment, a model, and an effort.
 	selectionA := &domain.TaskLineSelection{EnrollmentID: "claude-max-a", ModelID: "claude-opus-4-5", Effort: "high"}
 	selectionB := &domain.TaskLineSelection{EnrollmentID: "claude-max-b", ModelID: "claude-sonnet-4-5", Effort: "medium"}
 	taskLineV2, err := domain.NewTaskLine(domain.TaskLineInput{
@@ -1509,8 +1368,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A v2 line change and the line that cites it, and the clear that
-	// follows: a cleared line names no agent and selects nothing.
 	taskLineChangeV2, err := domain.NewTaskLineChange("task-1", domain.RoleImplementer, selectionB, &taskLineV2.ID, ts)
 	if err != nil {
 		t.Fatal(err)
@@ -1533,13 +1390,10 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Router lines, one per tier (plan §5.4, revision 107). The readings rank
-	// two pools by their weekly resets: claude-max-b resets first.
 	rankedBy := []domain.TaskLineRankingReading{
 		{Pool: "claude-max-b", Window: "seven_day", ResetsAt: ts.Add(30 * time.Hour), ObservedAt: ts.Add(-time.Hour)},
 		{Pool: "claude-max-a", Window: "seven_day", ResetsAt: ts.Add(80 * time.Hour), ObservedAt: ts.Add(-2 * time.Hour)},
 	}
-	// The drain-first account takes the task whatever the resets.
 	routerDrainFirstTaskLine, err := domain.NewTaskLine(domain.TaskLineInput{
 		TaskID: "task-1", Role: domain.RoleImplementer, Selection: selectionA,
 		Source: domain.TaskLineSourceRouter, SetBy: "router:task-1",
@@ -1550,7 +1404,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// With no account, the pool that resets soonest takes it.
 	routerSoonestResetTaskLine, err := domain.NewTaskLine(domain.TaskLineInput{
 		TaskID: "task-1", Role: domain.RoleImplementer, Selection: selectionB,
 		Source: domain.TaskLineSourceRouter, SetBy: "router:task-1",
@@ -1572,8 +1425,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The same orders with a drain-first account: the pool that takes every
-	// new task ahead of reset order (revision 107).
 	drainFirstRoutingPolicy, err := domain.NewRoutingPolicy(domain.RoutingPolicyInput{
 		Roles: []domain.RoutingPolicyRole{
 			{Role: domain.RoleImplementer, Enrollments: []domain.ClientEnrollmentID{"claude-max-a", "claude-max-b"}},
@@ -1586,9 +1437,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No reset is known and the policy's first enrollment's window is marked,
-	// so the router passes over claude-max-a and takes the next pool in the
-	// order.
 	routerPolicyOrderTaskLine, err := domain.NewTaskLine(domain.TaskLineInput{
 		TaskID: "task-1", Role: domain.RoleImplementer, Selection: selectionB,
 		Source: domain.TaskLineSourceRouter, SetBy: "router:task-1",
@@ -1604,9 +1452,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The operator moved the parked task off claude-a's exhausted pool: the
-	// implementer's router line gains a second version on claude-b's pool,
-	// citing the move's record, here one stored before #2735.
 	alternateAgentMoveTaskLine, err := domain.NewTaskLine(domain.TaskLineInput{
 		TaskID: "task-1", Role: domain.RoleImplementer, Selection: selectionB,
 		Source: domain.TaskLineSourceAlternateAgentMove, SetBy: string(v1ParkedMoveRetry.ID),
@@ -1622,9 +1467,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each line above as stored before v2, naming its agent: no writer
-	// builds one now, so the fixture computes the id itself. Their goldens
-	// keep the v1 bytes and ids that migration 0130 copies unchanged.
 	asV1 := func(line domain.TaskLine, agent string, predecessor *domain.Digest, setBy string) domain.TaskLine {
 		t.Helper()
 		line.Encoding, line.Agent, line.Selection = domain.TaskLineEncodingV1, agent, nil
@@ -1640,8 +1482,6 @@ func TestGolden(t *testing.T) {
 	v1ClearedTaskLine := asV1(clearedTaskLine, "", &v1ChangedTaskLine.ID, string(taskLineClear.ID))
 	v1RouterDrainFirstTaskLine := asV1(routerDrainFirstTaskLine, "claude-a", nil, routerDrainFirstTaskLine.SetBy)
 	v1RouterSoonestResetTaskLine := asV1(routerSoonestResetTaskLine, "claude-b", nil, routerSoonestResetTaskLine.SetBy)
-	// A line stored before routing policy ordered enrollments names the
-	// agent it passed over.
 	agentMarked := func(line domain.TaskLine) domain.TaskLine {
 		provenance, mark := *line.Provenance, *line.Provenance.PassedOver
 		mark.Agent, mark.Enrollment = "claude-a", ""
@@ -1654,9 +1494,6 @@ func TestGolden(t *testing.T) {
 	v1AlternateAgentMoveTaskLine := asV1(agentMarked(alternateAgentMoveTaskLine), "claude-b",
 		&v1RouterPolicyOrderTaskLine.ID, alternateAgentMoveTaskLine.SetBy)
 
-	// The agent-bound (v4) variant: the §5.4 admission step 5 snapshot rides
-	// beside the existing fields, and its presence selects the new encoding
-	// version, which this golden pins through the changed content address.
 	agentIdentityID := agentIdentity.ID
 	agentAdmission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
 		InvocationID: "inv-3", RunID: "run-1", StageID: "stage-1", AttemptID: "attempt-3",
@@ -1690,10 +1527,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Before the selection source, a binding carried "attended": true, and
-	// this golden pinned the id such a body was stored under. The flag is no
-	// longer read: the decoded body resolves to another id, so the stored
-	// record is refused rather than read as a current one.
 	const attendedFlagAdmissionID = "sha256:30c98a416a17ac8c357accdf8cfca31370765dad9e6dafab9a4e427ad647822c"
 	attendedAdmission := agentAdmission
 	attendedBinding := *agentAdmission.AgentBinding
@@ -1720,9 +1553,6 @@ func TestGolden(t *testing.T) {
 		t.Fatalf("admission stored with the attended flag: Validate() = %v, want %v",
 			err, domain.ErrAdmissionInconsistent)
 	}
-	// The hydration-skipping (v6) variant: the agent-bound admission with a
-	// backend configuration, a capability manifest, and the skip set, so the
-	// golden pins v6 winning over every earlier label (v2 through v5).
 	noHydrationManifest := stageDigest("e")
 	noHydrationAdmission := agentAdmission
 	noHydrationAdmission.BackendConfigurationDigest = stageDigest("f")
@@ -1735,8 +1565,6 @@ func TestGolden(t *testing.T) {
 	if err := noHydrationAdmission.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	// The task-line variant: the same agent chosen by a task line, which the
-	// binding names by the line's id.
 	taskLineBinding := *agentAdmission.AgentBinding
 	taskLineBinding.SelectionSource = domain.AgentSelectionSourceTaskLine
 	taskLineBinding.SelectionRecordID = taskLine.ID
@@ -1754,9 +1582,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A Claude agent-bound variant whose launch passes an explicit model and
-	// effort: pins the optional route_model_id, requested_effort, and
-	// native_effort fields, which every binding above omits.
 	claudeIdentityID := domain.AuthIdentityID("auth-anthropic-A")
 	claudeAdmission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
 		InvocationID: "inv-4", RunID: "run-1", StageID: "stage-1", AttemptID: "attempt-4",
@@ -1793,9 +1618,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The review snapshot: the agent binding a routed review was admitted
-	// under, unattended and lineup-chosen, with the model and effort the
-	// review launch passed.
 	reviewAdmission, err := domain.NewReviewAdmission(domain.ReviewAdmission{
 		InvocationID: "review-run-1-1", RunID: "run-1", Role: domain.RoleReviewer,
 		AuthIdentityID: agentIdentityID, LineageGroup: "openai",
@@ -1819,9 +1641,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The run facts #979 records on a binding: the Claude variant again, with
-	// the harness, lineage group, and cost owner its closure held. Every
-	// binding above omits them and keeps the id it had before they existed.
 	recordedFactsBinding := *claudeAdmission.AgentBinding
 	recordedFactsBinding.HarnessClient = domain.HarnessClientClaudeCode
 	recordedFactsBinding.LineageGroup = "anthropic"
@@ -1846,12 +1665,6 @@ func TestGolden(t *testing.T) {
 	recordedFactsReviewBinding.CostOwner = "platform-team"
 	recordedFactsReview := reviewAdmission
 	recordedFactsReview.AgentBinding = recordedFactsReviewBinding
-	// The binding #2734 admits under a selection: the four admission goldens
-	// carry it, with the selection digest as the agent digest, a treatment
-	// grouped by the launched model and effort, the lineage group derived
-	// from the client and model, and neither an offer's pricing revision
-	// nor a Freeside effort level. Every fixture derived from the agent
-	// bindings above keeps the bytes it had before selections existed.
 	goldenSelection := domain.AgentSelection{
 		EncodingVersion: domain.AgentSelectionEncodingVersion, EnrollmentID: agentEnrollment.ID,
 		ModelID: "gpt-5.6-sol", Effort: "xhigh", AdapterDigest: goldenAdapter.Digest,
@@ -1916,16 +1729,10 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The facts each kind of admission projects: a writer with every fact
-	// recorded, a binding from before #979 (no harness, lineage, or cost
-	// owner), a legacy admission with no binding, and a reviewer that
-	// differs from the implementer and has no remediator to compare with.
 	writerFacts := domain.AdmittedFactsOfExecution(recordedFactsAdmission, domain.RoleImplementer)
 	preFactsWriterFacts := domain.AdmittedFactsOfExecution(claudeAdmission, domain.RoleImplementer)
 	uncordonedWriterFacts := domain.AdmittedFactsOfExecution(uncordonedAdmission, domain.RoleImplementer)
 	legacyWriterFacts := domain.AdmittedFactsOfExecution(admission, "")
-	// A writer admitted since #2596 also carries its selection; every facts
-	// fixture above predates it and keeps the four selection fields null.
 	selectedWriterFacts := domain.AdmittedFactsOfExecution(
 		selectedExecution(recordedFactsAdmission, domain.HarnessClientClaudeCode, "claude-opus-5-5", "max"), domain.RoleImplementer)
 	reviewerFacts := domain.AdmittedFactsOfReview(recordedFactsReview, map[domain.RoleName]string{
@@ -1950,9 +1757,6 @@ func TestGolden(t *testing.T) {
 	adapterConformance := adapterConformanceRecord(t)
 
 	waivedProfileDigest := domain.Digest("sha256:trust-profile-v1")
-	// The waived, unattended variant: both pointer-for-optional branches
-	// (waiver present, auth identity absent under clean verification) render
-	// explicitly, so neither discriminator goes unpinned.
 	waivedAdmission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
 		InvocationID: "inv-2", RunID: "run-1", StageID: "stage-1", AttemptID: "attempt-2",
 		Backend:                    "fresh_vm_read_only_volume_handoff",
@@ -1993,9 +1797,6 @@ func TestGolden(t *testing.T) {
 		AdmissionID:  admission.ID,
 	}
 
-	// The command binds the item above: its accepted version, head, and the
-	// item's derived binding set (union of the evidence and claim digests). The
-	// digests are passed out of order to exercise NewCommand's canonicalization.
 	command, err := domain.NewCommand(domain.CommandInput{
 		CommandID: "cmd-1", DeviceID: "device-1", ItemID: "item-1",
 		ItemVersion: 1, PRHeadSHA: "cafebabe",
@@ -2005,8 +1806,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The discuss shape carries conversation content: the message body and its
-	// attachment digests, which stay in authored order (no canonicalization).
 	discussCommand, err := domain.NewCommand(domain.CommandInput{
 		CommandID: "cmd-2", DeviceID: "device-1", ItemID: "item-1",
 		ItemVersion: 1, PRHeadSHA: "cafebabe",
@@ -2018,10 +1817,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An answer that chose options on the card: the record keeps the typed
-	// answers, and its message is the daemon-rendered answer, pinned here for
-	// a mixed answer (chosen options, one decision answered in the note, and
-	// the note).
 	chosenTarget, chosenStore := "Current and previous", "SQLite"
 	questionAnswers := []domain.QuestionAnswer{
 		{DecisionIndex: 2, OptionLabel: &chosenStore},
@@ -2042,10 +1837,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Comprehension telemetry (plan §8, §9): the capability contract a device
-	// registers, the daemon-derived action surface, one plain and one
-	// action-bearing event, an operator-recorded defect, and a command carrying
-	// the daemon-stamped decision evidence.
 	clientCapabilityContract, err := domain.NewClientCapabilityContract("device-1",
 		[]domain.Action{domain.ActionOpenPR, domain.ActionReturnToAgent, domain.ActionDismiss, domain.ActionApprove})
 	if err != nil {
@@ -2248,8 +2039,6 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The store stamps the generation at append; the golden pins the
-	// reconstructed render.
 	backendConformance.Host = domain.DaemonHostID
 	backendConformance.Generation = 7
 	failedConformance, err := domain.NewBackendConformance(domain.BackendConformanceInput{
@@ -2286,11 +2075,6 @@ func TestGolden(t *testing.T) {
 		RestoreTestedAt:        &restoreTestedAt,
 	}
 
-	// Run observation fixtures (#394): the milestone timeline, hold, and
-	// liveness shapes an operator client consumes. The blocked milestone and
-	// the hold observation pin the closed reason-code render; the plain
-	// milestone pins the explicit-null render of every kind-scoped detail
-	// pointer.
 	obsInvocationID := domain.InvocationID("inv-1")
 	submittedMilestone := domain.RunMilestone{
 		RunID: "run-1", Kind: domain.MilestoneRunSubmitted,
@@ -2342,8 +2126,6 @@ func TestGolden(t *testing.T) {
 	openHoldSpan := holdSpan
 	openHoldSpan.InvocationID = nil
 	openHoldSpan.ClearedAt = nil
-	// Clocks derive from milestones, so the fixtures pin what RunClocksOf
-	// serves: a finished run, and one still working at the read.
 	clockInvocation := domain.InvocationID("inv-clock")
 	clockMilestones := []domain.RunMilestone{
 		{RunID: "run-1", Kind: domain.MilestoneRunSubmitted, InvocationID: &clockInvocation, RecordedAt: ts},
@@ -2352,9 +2134,6 @@ func TestGolden(t *testing.T) {
 	}
 	runClocks := *domain.RunClocksOf(clockMilestones, true, ts.Add(time.Hour))
 	runClocksOpen := *domain.RunClocksOf(clockMilestones[:2], false, ts.Add(10*time.Minute))
-	// Work hours (#3241) over the clock fixtures' run: an empty period, the
-	// finished run held before it started, a run that crosses midnight, and
-	// the run still working while a card waited before it started.
 	workHours := func(t *testing.T, period domain.WorkHoursPeriod, asOf time.Time, project *domain.ProjectID,
 		runs []domain.WorkHoursRun, items []domain.AttentionItem,
 	) domain.WorkHours {
@@ -2401,9 +2180,6 @@ func TestGolden(t *testing.T) {
 	usagePoolHold := holdObservation
 	usagePoolHold.Reason = domain.HoldUsagePoolExhausted
 	usagePoolHold.UsagePool = &exhaustedPool
-	// An unattended specification attempt whose task line names an agent
-	// refused after it resolved: the attempt runs a prompt the line does not
-	// select.
 	refusedAgent := "implementer-agent"
 	refusedStage := domain.StageNameSpecification
 	refusedLaunch := domain.Digest("sha256:specification-launch")
@@ -2417,8 +2193,6 @@ func TestGolden(t *testing.T) {
 		FirstObservedAt: ts.Add(time.Minute),
 		LastObservedAt:  ts.Add(2 * time.Minute),
 	}
-	// A task line whose enrollment does not serve the model it names: the
-	// refusal names the part and the held enrollment, never the typed model.
 	unservedEnrollment := domain.ClientEnrollmentID("claude-ig")
 	unservedStage := domain.StageNameImplementation
 	unservedLaunch := domain.Digest("sha256:implementation-launch")
@@ -2507,10 +2281,6 @@ func TestGolden(t *testing.T) {
 		},
 	}
 
-	// A ready item superseded because its earned-against head moved (§7, issue
-	// #496): the daemon records the readiness_invalidation fact in the same
-	// transition that supersedes it, so the api example's
-	// readiness_invalidation branch is pinned beside the superseded status.
 	invalidatedItem := item
 	invalidatedItem.ItemVersion = item.ItemVersion + 1
 	invalidatedItem.Status = domain.StatusSuperseded
@@ -2522,9 +2292,6 @@ func TestGolden(t *testing.T) {
 	if err := invalidatedItem.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	// The same ready item, still open, after both publication deadlines its
-	// watch armed elapsed (#2752), in firing order: each records its nominal
-	// deadline's arming instant and elapses a minute after the deadline.
 	elapsedDeadlinesItem := item
 	elapsedDeadlinesItem.ItemVersion = item.ItemVersion + 2
 	elapsedDeadlinesItem.ElapsedDeadlines = []domain.ElapsedDeadline{
@@ -2563,11 +2330,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Durable-scheduler fixtures (§5.16, #442): one schedule per shape class
-	// (a one-shot deadline, the base-advance watch with its kind-scoped
-	// detail, the expiring installation poll, a permanent trusted-config job,
-	// and a concluded deadline), plus an occurrence pair and the trusted
-	// event. The api/openapi.yaml examples are lifted from these.
 	itemID := domain.ItemID("item-1")
 	itemVersion := 1
 	scheduleRunID := domain.RunID("run-1")
@@ -2720,9 +2482,6 @@ func TestGolden(t *testing.T) {
 		RecordedAt:      ts.Add(2 * time.Hour),
 	}
 
-	// Label-intake occurrence fixtures (issue #720). The admitted occurrence
-	// derives its admission key from its own coordinates, so a valid fixture
-	// sets it from ProposalAdmissionKey rather than a hand-written literal.
 	intakeFreshOccurrence, err := domain.NewIntakeOccurrence("owner/repo", 42, 7, "freeside", 1, ts)
 	if err != nil {
 		t.Fatal(err)
@@ -2775,10 +2534,6 @@ func TestGolden(t *testing.T) {
 	}
 	specRevisionItem := mustItem(t, specRevisionInput(t))
 
-	// Closed-card conclusions (#2097): a dispute concluded by its adjudication
-	// with both findings' routes, an item the daemon expired, and a ready item
-	// superseded with its replacement named. The open fixtures above keep the
-	// explicit-null render.
 	adjudicatedDispute := reviewDisputeItem
 	adjudicatedDispute.ItemVersion = 2
 	adjudicatedDispute.Status = domain.StatusResolved
@@ -2821,8 +2576,6 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An extra host with every optional value set and two conditions; the
-	// daemon's host fixture below renders each absent value as null.
 	hostAccount := "runner"
 	hostOverride := 2
 	executionHost := domain.ExecutionHost{
@@ -3280,18 +3033,12 @@ func TestReadinessGoldenContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The same requirement proved on the prospective merge of the head into
-	// the base (a base-advance re-entry). The plain proof above must keep its
-	// bytes: it stands for every proof stored before merge_sha existed.
 	mergeIdentity := domain.ProspectiveMergeIdentity{BaseSHA: base.BaseSHA, HeadSHA: "head-sha", MergeSHA: "merge-sha"}
 	mergeProof, err := domain.NewProspectiveMergeCheckProof(proofResolution, mergeIdentity, base, "sha256:review-config")
 	if err != nil {
 		t.Fatal(err)
 	}
 	mergeTarget := domain.EvaluationTarget{CandidateHead: "head-sha", Base: &base, MergeSHA: mergeIdentity.MergeSHA}
-	// The card-facing detail (issue #982) projected from the same target,
-	// verdict, and states as the verdict itself: clean from the passed review
-	// alone, degraded from the review beside the waived policy failure.
 	passedState, err := domain.NewPassedCheckState(proofResolution, proof)
 	if err != nil {
 		t.Fatal(err)
@@ -3305,8 +3052,6 @@ func TestReadinessGoldenContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The handoff found the target tip moved past the evidence base and
-	// verified the head's merge into it (#1735).
 	movedTipDetail, err := domain.NewReadinessDetail(target, cleanVerdict, []domain.CheckState{passedState}, "tip-sha", "handoff-merge-sha")
 	if err != nil {
 		t.Fatal(err)
@@ -3321,9 +3066,6 @@ func TestReadinessGoldenContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Blocked is representable in the detail shape (a required non-pass with
-	// no waiver) but never on a ready item, which the summary's ready-only
-	// classes enforce; the golden pins the shape and the item pins the refusal.
 	blockedDetail := cleanDetail
 	blockedDetail.Requirements = append(slices.Clone(cleanDetail.Requirements), domain.ReadinessRequirement{
 		RequirementKey: "unwaived-policy", CheckClass: domain.CheckClassRepoChangePolicy,

@@ -30,7 +30,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// parseTestPEM parses the PKCS#1 PEM GitHub issues for App keys.
 func parseTestPEM(raw []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(raw)
 	if block == nil {
@@ -39,10 +38,6 @@ func parseTestPEM(raw []byte) (*rsa.PrivateKey, error) {
 	return x509.ParsePKCS1PrivateKey(block.Bytes)
 }
 
-// newLiveMinter builds a Minter against the real GitHub API from the
-// opt-in live-test environment, skipping when it is not set (issue #80
-// acceptance 1: CI documents these as Not run). It needs an
-// already-registered App (registration requires a browser).
 func newLiveMinter(t *testing.T) (m *publish.Minter, repo string, profile domain.AutomationTrustProfile) {
 	t.Helper()
 	m, repo, profile, _ = newLiveMinterWithKeystore(t)
@@ -71,8 +66,6 @@ func newLiveMinterWithKeystore(t *testing.T) (m *publish.Minter, repo string, pr
 		t.Fatalf("FREESIDE_PUBLISH_LIVE_REPO: %v", err)
 	}
 
-	// G304: the key path is supplied by the operator running the opt-in
-	// test against their own App.
 	keyPEM, err := os.ReadFile(os.Getenv("FREESIDE_PUBLISH_LIVE_KEY_PATH")) //nolint:gosec // operator-supplied path for the opt-in live test
 	if err != nil {
 		t.Fatalf("read live key: %v", err)
@@ -82,11 +75,6 @@ func newLiveMinterWithKeystore(t *testing.T) (m *publish.Minter, repo string, pr
 		t.Fatalf("parse live key: %v", err)
 	}
 
-	// The registration's true shape: by default the legacy assumption
-	// (a private App owned by the account it is installed on), overridden
-	// by the optional shape variables for a real registration like the
-	// live App, which is public and owned by a different account than
-	// the installation's.
 	appOwner := os.Getenv("FREESIDE_PUBLISH_LIVE_APP_OWNER")
 	if appOwner == "" {
 		appOwner = strings.SplitN(repo, "/", 2)[0]
@@ -115,8 +103,6 @@ func newLiveMinterWithKeystore(t *testing.T) (m *publish.Minter, repo string, pr
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The live mint audits through the production store-backed path, so
-	// the opt-in run exercises the same recorder the daemon composes.
 	rec, err := publish.NewStoreRecorder(newTestStore(t))
 	if err != nil {
 		t.Fatal(err)
@@ -127,8 +113,6 @@ func newLiveMinterWithKeystore(t *testing.T) (m *publish.Minter, repo string, pr
 	return newCoveredMinter(ks, client, "https://api.github.com", rec, trust, time.Now), repo, profile, ks
 }
 
-// TestLiveMintInstallationToken exercises the App JWT and
-// installation-token lifecycle against the real GitHub API.
 func TestLiveMintInstallationToken(t *testing.T) {
 	t.Parallel()
 	m, repo, _ := newLiveMinter(t)
@@ -144,14 +128,6 @@ func TestLiveMintInstallationToken(t *testing.T) {
 	}
 }
 
-// TestLivePublishEffectivelyOnce runs the after-publish-before-acceptance
-// and after-acceptance kill boundaries (issue #82 acceptance 1) against
-// the real GitHub API: publish, simulate a daemon death by reopening the
-// store, drain to convergence with no second external effect, then drain
-// again to prove the accepted publication does not re-advance. It needs a
-// commit that already exists in the live repo (the publisher creates
-// refs, it does not upload objects) and cleans up the branch and PR it
-// creates.
 func TestLivePublishEffectivelyOnce(t *testing.T) {
 	t.Parallel()
 	m, repo, liveProfile := newLiveMinter(t)
@@ -168,13 +144,8 @@ func TestLivePublishEffectivelyOnce(t *testing.T) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	ts := publish.NewCachedTokenSource(m, time.Now)
 
-	// A unique nonce per run gives a fresh publication identity, so a
-	// leftover branch or PR from an earlier run never collides with this
-	// one.
 	nonce := strconv.FormatInt(time.Now().UnixNano(), 10)
 	recipe := liveDigest("freeside-live-recipe-" + nonce)
-	// This forge-convergence fixture executes no verification commands.
-	// Its synthetic report must not invent any when the body is rendered.
 	report, err := json.MarshalIndent(verify.Report{
 		HeadSHA: headSHA, BaseSHA: headSHA, RecipeDigest: recipe,
 		RecipePath: "live-test-fixture", Outcome: verify.OutcomePassed,
@@ -207,10 +178,6 @@ func TestLivePublishEffectivelyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ComputeEvidenceSnapshotDigest: %v", err)
 	}
-	// The authorization gate (#168) requires a daemon-authored record that
-	// authorizes this candidate: a passed verification with no blocking
-	// finding, bound to the candidate's repo/head/recipe/trust profile. It is
-	// seeded below alongside trust so Publish reaches the real GitHub path.
 	liveAuth := newAuthorization(t, domain.CandidateAuthorizationInput{
 		Repo:                     repo,
 		BaseSHA:                  headSHA,
@@ -239,11 +206,6 @@ func TestLivePublishEffectivelyOnce(t *testing.T) {
 		AuthorizationID:    &authID,
 		TrustProfileDigest: &liveProfileDigest,
 	}
-	// The drain refuses a recovered candidate without a head transport.
-	// This test's premise is a head commit that already exists in the
-	// live repo (the publisher creates refs, it does not upload
-	// objects), so there is nothing to push and a no-op capability is
-	// the live equivalent of the engine's transport-backed one.
 	resolver := fakeResolver{
 		cand: cand, approved: approved,
 		publishHead: func(context.Context, publish.GatedHead) error { return nil },
@@ -261,12 +223,8 @@ func TestLivePublishEffectivelyOnce(t *testing.T) {
 
 	dbPath := filepath.Join(t.TempDir(), "store.db")
 	s1, p1 := openKillHarness(t, dbPath, client, baseURL, ts)
-	seedTrustProfile(t, s1, liveProfile) // conformant trust so the drift gate passes; persists across the restart
-	seedAuthz(t, s1, liveAuth)           // authorizing record for the live candidate; persists across the restart
-	// Register before Publish: it can create the deterministic branch or
-	// PR and then fail returned-object validation without returning a
-	// Result. The identity supplies the branch up front; a zero PR number
-	// makes cleanup discover any partial PR by that unique head branch.
+	seedTrustProfile(t, s1, liveProfile)
+	seedAuthz(t, s1, liveAuth)
 	cleanupPRNumber := 0
 	t.Cleanup(func() {
 		cleanupLivePublication(t, client, baseURL, ts, repo, cand.Branch, cleanupPRNumber)
@@ -281,7 +239,6 @@ func TestLivePublishEffectivelyOnce(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 
-	// Boundary b2: reopen (daemon death) and drain to convergence.
 	s2, p2 := openKillHarness(t, dbPath, client, baseURL, ts)
 	defer func() { _ = s2.Close() }()
 	n, err := publish.DrainPendingPublications(ctx, s2, p2, resolver)
@@ -302,7 +259,6 @@ func TestLivePublishEffectivelyOnce(t *testing.T) {
 		EvidenceEligible: true,
 	})
 
-	// Boundary c: a re-drain after acceptance is a clean no-op.
 	if n, err := publish.DrainPendingPublications(ctx, s2, p2, resolver); err != nil || n != 0 {
 		t.Errorf("re-drain after acceptance = (%d, %v), want (0, nil)", n, err)
 	}
@@ -313,10 +269,6 @@ func liveDigest(seed string) domain.Digest {
 	return domain.Digest("sha256:" + hex.EncodeToString(sum[:]))
 }
 
-// bareRepoName is the repository name without its owner: the form the
-// minter grants by and the token source caches under. FREESIDE_PUBLISH_
-// LIVE_REPO is owner/name (the publish test needs it as Candidate.Repo),
-// so every direct mint/token call extracts the name here.
 func bareRepoName(repo string) (string, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
@@ -325,8 +277,6 @@ func bareRepoName(repo string) (string, error) {
 	return name, nil
 }
 
-// cleanupLivePublication best-effort deletes the branch and closes the PR
-// the live test created, so opt-in runs leave no residue.
 func cleanupLivePublication(t *testing.T, client *http.Client, baseURL string, ts publish.TokenSource, repo, branch string, prNumber int) {
 	t.Helper()
 	tok, err := ts.Token(context.Background(), repo)
@@ -359,7 +309,7 @@ func cleanupLivePublication(t *testing.T, client *http.Client, baseURL string, t
 }
 
 func findLivePublicationPRs(ctx context.Context, client *http.Client, baseURL, repo, branch, auth string) ([]int, error) {
-	owner, _, _ := strings.Cut(repo, "/") // repo was validated by bareRepoName
+	owner, _, _ := strings.Cut(repo, "/")
 	endpoint, err := url.Parse(fmt.Sprintf("%s/repos/%s/pulls", baseURL, repo))
 	if err != nil {
 		return nil, fmt.Errorf("build list URL: %w", err)
@@ -491,19 +441,6 @@ func liveAuthed(req *http.Request, auth string) {
 	req.Header.Set("Accept", "application/vnd.github+json")
 }
 
-// liveGuardRecorder makes the opt-in live janitor pass non-destructive, with no
-// way to opt back in. The janitor commits an audit barrier before it suspends or
-// deletes anything and abandons the pass when that fails, so refusing here turns
-// an unexpected drift on the operator's real App into a failed test rather than
-// a deleted installation.
-//
-// There is deliberately no escape hatch. This fixture builds a keystore and a
-// state directory under t.TempDir(), which the framework removes when the test
-// ends: a genuinely destructive pass out of it would suspend and delete a real
-// installation and then discard the audit record and the durable withdrawal that
-// justified doing so, leaving the operator's own daemon to re-trust whatever
-// survived. Exercising removal against a live App needs the operator's real
-// state directory, which is not a thing a test fixture may borrow.
 type liveGuardRecorder struct{}
 
 func (liveGuardRecorder) RecordInstallationRemoval(record publish.InstallationRemovalRecord) error {
@@ -514,12 +451,6 @@ func (liveGuardRecorder) RecordInstallationQuarantine(record publish.Installatio
 	return fmt.Errorf("live guard: refusing to quarantine installation %d", record.InstallationID)
 }
 
-// TestLiveInstallationJanitorPublishesCoverage runs the always-on janitor against
-// the real GitHub API with its authority read from a state-directory snapshot
-// (issue #276 acceptance 6). It proves the gate every mint depends on can
-// actually be opened by a standalone host: the janitor reconciles the operator's
-// authored bindings against the App's real installations and publishes coverage
-// for the exact repository.
 func TestLiveInstallationJanitorPublishesCoverage(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("FREESIDE_PUBLISH_LIVE_TEST") != "1" {
@@ -539,8 +470,6 @@ func TestLiveInstallationJanitorPublishesCoverage(t *testing.T) {
 	if _, err := bareRepoName(repo); err != nil {
 		t.Fatalf("FREESIDE_PUBLISH_LIVE_REPO: %v", err)
 	}
-	// The installation's account is the repository's owner: an installation can
-	// only grant repositories the account it is installed on holds.
 	account := strings.SplitN(repo, "/", 2)[0]
 	var visibility publish.AppVisibility
 	switch os.Getenv("FREESIDE_PUBLISH_LIVE_APP_VISIBILITY") {
@@ -561,8 +490,6 @@ func TestLiveInstallationJanitorPublishesCoverage(t *testing.T) {
 		t.Fatalf("parse live key: %v", err)
 	}
 
-	// Credentials and state are siblings, the arrangement the keystore enforces
-	// and the one freesided will compose.
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "state")
 	if err := os.Mkdir(stateDir, 0o700); err != nil {
@@ -583,8 +510,6 @@ func TestLiveInstallationJanitorPublishesCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A public registration must trust its own owner as well as the account it
-	// is installed on; when they are the same account, one entry says both.
 	owners := []publish.TrustedOwnerRecord{{Login: appOwner, ID: ownerID}}
 	if accountID != ownerID {
 		owners = append(owners, publish.TrustedOwnerRecord{Login: account, ID: accountID})
@@ -652,8 +577,6 @@ func TestLiveInstallationJanitorPublishesCoverage(t *testing.T) {
 	if !allowed {
 		t.Fatalf("coverage does not authorize repository %d under installation %d", repositoryID, installationID)
 	}
-	// Nothing was recorded, so nothing was suspended or deleted: the journal is
-	// only ever written by the audit barrier.
 	if _, err := os.Lstat(filepath.Join(stateDir, "installation-janitor-journal.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the live pass recorded a destructive request (%v)", err)
 	}
@@ -668,10 +591,6 @@ func liveInt64(t *testing.T, name string) int64 {
 	return value
 }
 
-// TestLiveFollowUpFilingEffectivelyOnce files two approved proposals in the
-// opt-in repository. The second create commits at GitHub but loses its reply;
-// reopening the store must adopt it without another POST. No labels or
-// milestone are assigned, and cleanup closes only issues this test created.
 func TestLiveFollowUpFilingEffectivelyOnce(t *testing.T) {
 	t.Parallel()
 	m, repo, profile, ks := newLiveMinterWithKeystore(t)
@@ -679,8 +598,6 @@ func TestLiveFollowUpFilingEffectivelyOnce(t *testing.T) {
 	const baseURL = "https://api.github.com"
 	tokens := publish.NewFollowUpFilingTokenSource(m, time.Now)
 	client := &http.Client{Timeout: 30 * time.Second}
-	// The older publication fixture did not need the App slug. Resolve it
-	// from the authenticated registration for the filer's real identity source.
 	apps, err := ks.ListApps()
 	if err != nil || len(apps) != 1 {
 		t.Fatalf("live registration: %v", err)
@@ -809,8 +726,6 @@ func TestLiveFollowUpFilingEffectivelyOnce(t *testing.T) {
 	}
 }
 
-// liveFilingTransport retains cleanup identities before dropping the response.
-// It never retries: recovery must discover the committed issue through GitHub.
 type liveFilingTransport struct {
 	next    http.RoundTripper
 	path    string

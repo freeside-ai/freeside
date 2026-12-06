@@ -75,9 +75,6 @@ func TestNewRefusesInvalidConfig(t *testing.T) {
 	}
 }
 
-// TestFreshBackendDeclaresNothing pins the empty base declaration: the
-// executor proves nothing before its pass, so a fresh backend cannot clear
-// an unattended minimum.
 func TestFreshBackendDeclaresNothing(t *testing.T) {
 	t.Parallel()
 	b := newBackend(t, testConfig())
@@ -121,8 +118,6 @@ func TestConfigurationDigestTracksEveryField(t *testing.T) {
 	}
 }
 
-// TestNewDetachesCallerConfig proves a caller cannot change the proven
-// configuration after New by mutating the slices it passed in.
 func TestNewDetachesCallerConfig(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
@@ -178,7 +173,6 @@ func TestRestoreConformance(t *testing.T) {
 		record := passedRecord(t, domain.BackendCredentialFreeHostVerification, b.ConfigurationDigest(), declared)
 		err := b.RestoreConformance(record)
 		if runtime.GOOS != "darwin" {
-			// Off macOS no record can vouch for the confinements.
 			if !errors.Is(err, macverify.ErrHostUnsupported) {
 				t.Fatalf("RestoreConformance off macOS = %v, want ErrHostUnsupported", err)
 			}

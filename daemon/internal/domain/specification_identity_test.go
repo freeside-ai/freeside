@@ -2,9 +2,6 @@ package domain
 
 import "testing"
 
-// The expected IDs are written out rather than built from the prefix
-// constants, so a changed prefix fails here instead of silently minting
-// different stored IDs.
 func TestSpecificationArtifactAndApprovalIDs(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -14,7 +11,6 @@ func TestSpecificationArtifactAndApprovalIDs(t *testing.T) {
 		{"discussion artifact", string(SpecificationDiscussionArtifactID("c")), "spec-discussion-c"},
 		{"approval item", string(SpecificationApprovalItemID("run-1", 2)), "spec-approval-run-1-2"},
 		{"approval item prefix", SpecificationApprovalItemIDPrefix("run-1"), "spec-approval-run-1-"},
-		// The spec revision gate refuses this empty-run ID by comparing with it.
 		{"approval item, empty run", string(SpecificationApprovalItemID("", 2)), "spec-approval--2"},
 	} {
 		if tc.got != tc.want {
@@ -35,7 +31,6 @@ func TestSpecificationArtifactAndApprovalIDMatching(t *testing.T) {
 		approvalCutOK bool
 	}{
 		{id: "spec-feedback-c", feedback: true, commandID: "c", commandOK: true},
-		// The predicates accept the bare prefix; the cut helpers reject it.
 		{id: "spec-feedback-", feedback: true},
 		{id: "spec-discussion-c", discussion: true},
 		{id: "spec-discussion-", discussion: true},
@@ -58,9 +53,6 @@ func TestSpecificationArtifactAndApprovalIDMatching(t *testing.T) {
 	}
 }
 
-// The run, stage, and invocation identities are stored and parsed back, so
-// the parser's refusals are pinned on the current prefix: host verification
-// admission trusts the run it recovers.
 func TestSpecificationRunAndInvocationIdentity(t *testing.T) {
 	t.Parallel()
 	if got := SpecificationStageID("specification-run"); got != "specify-specification-run" {

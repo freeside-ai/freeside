@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// parkedDisputeRow reconciles one review round with the given adjudicator
-// answer and returns the round's dispute row and stored artifact.
 func parkedDisputeRow(
 	t *testing.T, f *findingAdjudicationFixture, answer *domain.FindingAdjudicationEntry,
 ) (domain.DisputedFinding, *domain.FindingAdjudication) {
@@ -50,10 +48,6 @@ func parkedDisputeRow(
 	return item.ReviewDispute.Findings[0], artifact
 }
 
-// TestReviewDisputeCarriesAdjudicatorLean pins the #2059 block on each case a
-// dispute is raised from: a demoted answer shows its lean below the
-// threshold, a ceiling-held answer shows its accepted lean, and a batch with
-// no adjudication shows none.
 func TestReviewDisputeCarriesAdjudicatorLean(t *testing.T) {
 	t.Parallel()
 	inScope := &domain.FindingLocation{Path: "daemon/a.go", StartLine: 1, EndLine: 1}
@@ -76,8 +70,6 @@ func TestReviewDisputeCarriesAdjudicatorLean(t *testing.T) {
 		if !reflect.DeepEqual(row.Adjudication, want) {
 			t.Fatalf("block = %+v, want %+v", row.Adjudication, want)
 		}
-		// The lean is shown, never routed: the stored entry still parks, and the
-		// accepted routes dispatch no remediation.
 		routes, err := findingRoutesFromDecision(*artifact, nil)
 		if err != nil || routes[f.finding.ID] != domain.RouteParkUnknown {
 			t.Fatalf("routes = %v, %v; want park_unknown", routes, err)
@@ -138,17 +130,13 @@ func TestReviewDisputeCarriesAdjudicatorLean(t *testing.T) {
 	})
 }
 
-// TestLatestModelAdjudicationChecksSkippedHumanRow proves the read that skips
-// a human revision still checks that row's stored columns, so a corrupt one
-// fails closed instead of exposing the model revision before it.
 func TestLatestModelAdjudicationChecksSkippedHumanRow(t *testing.T) {
 	t.Parallel()
 	for name, tamper := range map[string]string{
 		"predecessor column": `UPDATE finding_adjudications SET predecessor_digest = 'forged' WHERE revision = 2`,
 		"spec column":        `UPDATE finding_adjudications SET approved_spec_digest = 'forged' WHERE revision = 2`,
-		// A corrupted key column would hide the row from a keyed read.
-		"round column": `UPDATE finding_adjudications SET round = 7 WHERE revision = 2`,
-		"run column":   `UPDATE finding_adjudications SET run_id = 'run-elsewhere' WHERE revision = 2`,
+		"round column":       `UPDATE finding_adjudications SET round = 7 WHERE revision = 2`,
+		"run column":         `UPDATE finding_adjudications SET run_id = 'run-elsewhere' WHERE revision = 2`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, command := parkedReviewDispute(t, true)
@@ -167,8 +155,6 @@ func TestLatestModelAdjudicationChecksSkippedHumanRow(t *testing.T) {
 				})
 				return artifact, err
 			}
-			// The intact round reads through the human revision 2 to the
-			// model's revision 1, so the failure below is the tamper.
 			if artifact, err := latest(); err != nil || artifact.Revision != 1 || artifact.Decision != nil {
 				t.Fatalf("intact read = revision %d, decision %v, %v; want model revision 1",
 					artifact.Revision, artifact.Decision, err)
@@ -188,9 +174,6 @@ func TestLatestModelAdjudicationChecksSkippedHumanRow(t *testing.T) {
 	}
 }
 
-// TestReviewDisputeLeanNeverWidensChoices proves the signet gate still takes
-// only an offered route: the row's lean names a route the row does not
-// offer, and choosing it is refused.
 func TestReviewDisputeLeanNeverWidensChoices(t *testing.T) {
 	t.Parallel()
 	f := newFindingAdjudicationFixture(t, domain.FindingSeverityP2,
@@ -224,16 +207,11 @@ func TestReviewDisputeLeanNeverWidensChoices(t *testing.T) {
 			t.Fatalf("route %s outside offered_routes accepted", route)
 		}
 	}
-	// The same command with an offered route succeeds, so the refusals above
-	// were the route, not the command's other coordinates.
 	if err := submit(domain.RouteDecline); err != nil {
 		t.Fatalf("offered route refused: %v", err)
 	}
 }
 
-// TestReviewDisputeGateRederivesAdjudication proves the store gate re-derives
-// each stored block on write and on reconstruction: any change to it fails
-// closed, and only a row with no block at all passes, as a pre-#2059 row.
 func TestReviewDisputeGateRederivesAdjudication(t *testing.T) {
 	t.Parallel()
 	put := func(f *findingAdjudicationFixture, itemID domain.ItemID, mutate func(*domain.DisputedFinding)) error {
@@ -315,8 +293,6 @@ func TestReviewDisputeGateRederivesAdjudication(t *testing.T) {
 	})
 	t.Run("legacy row", func(t *testing.T) {
 		f, command := parkedReviewDispute(t, true)
-		// The binding is immutable once written, so a pre-#2059 row is
-		// reproduced in place: its stored body has no block at all.
 		db, err := sql.Open("sqlite", f.dbPath)
 		if err != nil {
 			t.Fatal(err)
@@ -340,8 +316,6 @@ func TestReviewDisputeGateRederivesAdjudication(t *testing.T) {
 			return item
 		}
 		version = read().ItemVersion
-		// Reconciling again keeps the legacy item as it is rather than
-		// rebuilding it under the person deciding it.
 		if _, err := f.workflow.reconcileFindingAdjudication(f.ctx, f.task, f.binding, f.record, f.baseRoot, f.headRoot); err != nil {
 			t.Fatal(err)
 		}

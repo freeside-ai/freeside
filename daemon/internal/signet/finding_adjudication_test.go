@@ -147,15 +147,6 @@ func TestSubmitFindingAdjudicationAcceptAndReplay(t *testing.T) {
 	}
 }
 
-// TestSubmitFindingAdjudicationReplayIdentityMatrix retries a decision with
-// its alternative choices and attachments each absent, empty, or present.
-// Choice and attachment are independent fields, so the rows cover each mode
-// of each rather than every pairing: per action, three replay rows span the
-// choice modes and the absent and empty attachments, and conflict rows cover
-// a present attachment and, for choose, a different choice. A retry whose
-// choices don't rebuild a decision message keeps its structural command and
-// relies on PutCommand for the conflict, so one conflict row (accept's) takes
-// that path and the others take the canonical one.
 func TestSubmitFindingAdjudicationReplayIdentityMatrix(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -250,8 +241,6 @@ func TestSubmitFindingAdjudicationAlternativeChoice(t *testing.T) {
 	if decided.Status != domain.StatusResolved || decided.DecidedAt == nil {
 		t.Fatalf("decided item = status %q at %v", decided.Status, decided.DecidedAt)
 	}
-	// The conclusion copies the device's name at decision time and the typed
-	// routes in finding order, so a closed card reads them without the thread.
 	want := domain.Conclusion{
 		Cause: domain.ConcludedByDecision, ConcludedAt: *decided.DecidedAt,
 		Decision: &domain.ConclusionDecision{
@@ -286,13 +275,6 @@ func TestSubmitFindingAdjudicationRejectsUnofferedChoice(t *testing.T) {
 	}
 }
 
-// TestSubmitFindingAdjudicationRejectsRawRowForgedOffer proves raw-row tampering
-// cannot make a non-offered route choosable (#893). The stored item is rewritten
-// so finding-a recommends dispute and appears to offer decline — a
-// self-consistent payload the digest-bound artifact never authorized — then a
-// choose command for that forged route is submitted. Submit loads the item
-// through the re-gating snapshot read, which binds the offered set to the
-// artifact and rejects the divergence before the choice is evaluated.
 func TestSubmitFindingAdjudicationRejectsRawRowForgedOffer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

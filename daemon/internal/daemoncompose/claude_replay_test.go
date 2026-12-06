@@ -12,11 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// TestProductionReplayCarriesEveryDriverField pins that the export recorder
-// hands the engine every field of the driver's replay, under the same name.
-// The Claude usage capture was once set by the driver and dropped here
-// silently (#2716). A field added to either struct fails this test until the
-// mapping and the fixture below carry it.
 func TestProductionReplayCarriesEveryDriverField(t *testing.T) {
 	t.Parallel()
 	evidenceDigest := domain.Digest("sha256:evidence")

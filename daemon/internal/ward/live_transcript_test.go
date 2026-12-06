@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// liveFixture is a backend with one writer container in the fake runtime,
-// running and carrying owner, for the live read's own checks.
 type liveFixture struct {
 	rt        *fakeRuntime
 	b         *Backend
@@ -57,9 +55,6 @@ func (lf *liveFixture) execReads() int {
 	return n
 }
 
-// TestReadLiveTranscriptReadsTheRegisteredWriter: a registered, running,
-// owned writer is read with the fixed argv, from the daemon's offset, under
-// the daemon's cap.
 func TestReadLiveTranscriptReadsTheRegisteredWriter(t *testing.T) {
 	t.Parallel()
 	lf := newLiveFixture(t)
@@ -89,9 +84,6 @@ func TestReadLiveTranscriptReadsTheRegisteredWriter(t *testing.T) {
 	}
 }
 
-// TestReadLiveTranscriptRefusesWithoutProof: the read execs nothing for a
-// run no handoff registered, a container that no longer carries this
-// handoff's ownership evidence, or a stopped one.
 func TestReadLiveTranscriptRefusesWithoutProof(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(*liveFixture) func(){
@@ -136,9 +128,6 @@ func TestReadLiveTranscriptRefusesWithoutProof(t *testing.T) {
 	}
 }
 
-// TestUnregisterDoesNotWaitForARead: removal returns while a read is wedged
-// inside exec, and the wedged read ends at once as ErrNoLiveWriter, not at
-// its timeout.
 func TestUnregisterDoesNotWaitForARead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -171,8 +160,6 @@ func TestUnregisterDoesNotWaitForARead(t *testing.T) {
 	})
 }
 
-// TestReadLiveTranscriptTimesOut: an exec that never returns is cut at
-// liveReadTimeout and reported as a failure, not as the end of the writer.
 func TestReadLiveTranscriptTimesOut(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -193,8 +180,6 @@ func TestReadLiveTranscriptTimesOut(t *testing.T) {
 	})
 }
 
-// TestRegisterRemovesOnlyItsOwnEntry: a stale removal never removes a later
-// registration of the same run.
 func TestRegisterRemovesOnlyItsOwnEntry(t *testing.T) {
 	t.Parallel()
 	lf := newLiveFixture(t)
@@ -210,9 +195,6 @@ func TestRegisterRemovesOnlyItsOwnEntry(t *testing.T) {
 	}
 }
 
-// TestHandoffRegistersTheWriterOnlyWhileItRuns: a live read during the
-// writer wait reaches the writer, and the registration is gone before the
-// writer's delete, on the success path and when the wait fails.
 func TestHandoffRegistersTheWriterOnlyWhileItRuns(t *testing.T) {
 	t.Parallel()
 	for _, waitFails := range []bool{false, true} {
@@ -225,8 +207,6 @@ func TestHandoffRegistersTheWriterOnlyWhileItRuns(t *testing.T) {
 			fx := newHandoffFixture(t)
 			hs := testHandoffSpec()
 			agent := namesFor(hs.RunID).Agent
-			// Each wait poll and each live read inspects once: the writer
-			// reads running to two waits and two reads, then stops.
 			fx.rt.runningInspects[agent] = 4
 			var b *Backend
 			var mu sync.Mutex

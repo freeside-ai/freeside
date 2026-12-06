@@ -128,8 +128,6 @@ func TestEvaluateReadinessPreservesCleanAndDegraded(t *testing.T) {
 		t.Fatalf("degraded = %+v, clean = %+v", degraded, clean)
 	}
 
-	// The card-facing projection reproduces each verdict's class and carries
-	// its digest, head, and base without re-evaluating anything.
 	cleanDetail, err := domain.NewReadinessDetail(readinessTarget(readinessBase("base")), clean, []domain.CheckState{passed, optionalPassed}, "base", "")
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +140,6 @@ func TestEvaluateReadinessPreservesCleanAndDegraded(t *testing.T) {
 		cleanDetail.HandoffTip != "base" || cleanDetail.HandoffMerge != nil {
 		t.Fatalf("clean detail = %+v", cleanDetail)
 	}
-	// A handoff at a moved tip names the merge of the candidate head into it.
 	movedDetail, err := domain.NewReadinessDetail(readinessTarget(readinessBase("base")), clean, []domain.CheckState{passed, optionalPassed}, "tip", "merge")
 	if err != nil {
 		t.Fatal(err)
@@ -159,8 +156,6 @@ func TestEvaluateReadinessPreservesCleanAndDegraded(t *testing.T) {
 		degradedDetail.Requirements[0].State != domain.ReadinessRequirementFailed || degradedDetail.Requirements[0].Waiver != nil {
 		t.Fatalf("degraded detail = %+v", degradedDetail)
 	}
-	// Recorded states that imply another class than the verdict are refused,
-	// so the projection cannot contradict the summary it explains.
 	if _, err := domain.NewReadinessDetail(readinessTarget(readinessBase("base")), clean, []domain.CheckState{optionalFailed, passed}, "base", ""); !errors.Is(err, domain.ErrReadinessDetailInconsistent) {
 		t.Fatalf("NewReadinessDetail() with a degrading state under a clean verdict error = %v, want ErrReadinessDetailInconsistent", err)
 	}
@@ -280,9 +275,6 @@ func TestBaseAdvanceChangesProofAndEvaluationIdentity(t *testing.T) {
 	}
 }
 
-// TestProspectiveMergeProofCoversOnlyItsMerge is the §6 re-gate for a
-// base-advance re-entry: evidence gathered on the merge of the head into the
-// new base is evidence for that base with that merge, and for nothing else.
 func TestProspectiveMergeProofCoversOnlyItsMerge(t *testing.T) {
 	t.Parallel()
 	verification := readinessResolution(t, "verification", domain.CheckClassCleanVerification, domain.RequirementRequired, true)
@@ -342,15 +334,12 @@ func TestProspectiveMergeProofCoversOnlyItsMerge(t *testing.T) {
 		})
 	}
 
-	// Evidence that depends on the head alone names no merge and still covers
-	// the head of a merge target.
 	headProof, err := domain.NewCheckProof(headOnly, "head", nil, "sha256:policy")
 	if _, err := domain.EvaluateReadiness(mergeTarget, []domain.RequirementResolution{headOnly},
 		[]domain.CheckState{passed(headOnly, headProof, err)}, nil); err != nil {
 		t.Fatalf("head-only proof against a merge target: %v", err)
 	}
 
-	// The merge is part of the proof's and the evaluation's identity.
 	mergeState, headState := onMerge(merge), onHead("base-new")
 	if mergeState.Applicable.Proof.Digest == headState.Applicable.Proof.Digest {
 		t.Fatal("prospective merge did not change the proof digest")
@@ -368,8 +357,6 @@ func TestProspectiveMergeProofCoversOnlyItsMerge(t *testing.T) {
 	}
 }
 
-// TestCheckProofRejectsUnboundMerge enumerates the ways a proof could name a
-// merge it is not bound to.
 func TestCheckProofRejectsUnboundMerge(t *testing.T) {
 	t.Parallel()
 	verification := readinessResolution(t, "verification", domain.CheckClassCleanVerification, domain.RequirementRequired, true)
@@ -411,8 +398,6 @@ func TestCheckProofRejectsUnboundMerge(t *testing.T) {
 	if err := decoded.Validate(); err != nil || decoded.MergeSHA != merge.MergeSHA {
 		t.Fatalf("round trip = %#v, %v", decoded, err)
 	}
-	// A decoded proof cannot gain, lose, or change its merge and keep its
-	// digest, and cannot carry one that repeats its own head or base.
 	for name, mutate := range map[string]func(*domain.CheckProof){
 		"merge dropped":   func(p *domain.CheckProof) { p.MergeSHA = "" },
 		"merge replaced":  func(p *domain.CheckProof) { p.MergeSHA = "another-merge" },
@@ -437,10 +422,6 @@ func TestCheckProofRejectsUnboundMerge(t *testing.T) {
 	}
 }
 
-// TestEvaluateReadinessRejectsUnboundTargets enumerates the target-binding
-// axes: an empty requirement set, an unnamed target, and evidence whose head
-// or base does not cover the evaluated candidate all fail closed instead of
-// combining into readiness.
 func TestEvaluateReadinessRejectsUnboundTargets(t *testing.T) {
 	t.Parallel()
 	r := readinessResolution(t, "verification", domain.CheckClassCleanVerification, domain.RequirementRequired, true)

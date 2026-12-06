@@ -5,16 +5,13 @@ import (
 	"testing"
 )
 
-// TestReconcileLabelIssuesConditional proves the labeled open-issue list is
-// read, rides If-None-Match with no churn while unchanged, and re-reads when
-// the labeled set changes.
 func TestReconcileLabelIssuesConditional(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
 	gh.issues[7] = fakeIssue{State: "open", Labels: []string{"freeside", "bug"}}
 	gh.issues[9] = fakeIssue{State: "open", Labels: []string{"freeside"}}
-	gh.issues[11] = fakeIssue{State: "open", Labels: []string{"docs"}}       // wrong label
-	gh.issues[13] = fakeIssue{State: "closed", Labels: []string{"freeside"}} // closed
+	gh.issues[11] = fakeIssue{State: "open", Labels: []string{"docs"}}
+	gh.issues[13] = fakeIssue{State: "closed", Labels: []string{"freeside"}}
 	r := newTestReconciler(t, gh)
 
 	first, err := r.ReconcileLabelIssues(context.Background(), testRepo, "freeside")
@@ -51,7 +48,6 @@ func TestReconcileLabelIssuesConditional(t *testing.T) {
 		t.Errorf("second poll did not ride If-None-Match: %v", gh.requestLog())
 	}
 
-	// The label is removed from issue 7 and added to a new issue 15.
 	gh.issues[7] = fakeIssue{State: "open", Labels: []string{"bug"}}
 	gh.issues[15] = fakeIssue{State: "open", Labels: []string{"freeside"}}
 	gh.labelIssueRevs["freeside"]++
@@ -67,12 +63,6 @@ func TestReconcileLabelIssuesConditional(t *testing.T) {
 	}
 }
 
-// TestReconcileLabelIssuesMultiPageDropsValidator proves a labeled-open set that
-// spans pages is never trusted through a first-page 304: the validator is
-// dropped so every poll re-reads all pages unconditionally. A first-page ETag
-// cannot detect a change on a later page (a departed or newly-labeled older
-// issue), so for the correctness-critical intake scan the conditional shortcut
-// is disabled once the list paginates.
 func TestReconcileLabelIssuesMultiPageDropsValidator(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -104,9 +94,6 @@ func TestReconcileLabelIssuesMultiPageDropsValidator(t *testing.T) {
 		t.Errorf("multi-page poll sent a first-page validator: %v", gh.requestLog())
 	}
 
-	// A later-page departure (issue 11 loses the label) is observed on the next
-	// poll even though the first page (7, 9) is unchanged and its rev is not
-	// bumped -- exactly the change a first-page 304 would have hidden.
 	gh.issues[11] = fakeIssue{State: "open", Labels: []string{"bug"}}
 	third, err := r.ReconcileLabelIssues(context.Background(), testRepo, "freeside")
 	if err != nil {
@@ -118,10 +105,6 @@ func TestReconcileLabelIssuesMultiPageDropsValidator(t *testing.T) {
 	}
 }
 
-// TestReconcileLabelIssuesRefusesPullRequests proves a pull request carrying
-// the initiator label is dropped from the observation: the issues API serves
-// both, and admitting a PR as an intake subject would let a PR impersonate an
-// issue on the intake path (§5.13).
 func TestReconcileLabelIssuesRefusesPullRequests(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -138,8 +121,6 @@ func TestReconcileLabelIssuesRefusesPullRequests(t *testing.T) {
 	}
 }
 
-// TestReconcileLabelIssuesEmpty proves a label with no matching open issues is
-// a legitimate empty observation, not an error.
 func TestReconcileLabelIssuesEmpty(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)
@@ -154,9 +135,6 @@ func TestReconcileLabelIssuesEmpty(t *testing.T) {
 	}
 }
 
-// TestEvictLabelIssuesForcesUnconditionalRefetch proves eviction defeats the
-// 304 suppression that would otherwise strand an un-persisted observation after
-// a durable intake write fails.
 func TestEvictLabelIssuesForcesUnconditionalRefetch(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)

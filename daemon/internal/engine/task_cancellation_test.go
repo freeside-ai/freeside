@@ -160,7 +160,6 @@ func TestTaskCancellationRestartRetainsWIPForMissingShadowAdapter(t *testing.T) 
 			return nil
 		}}
 		for _, source := range []exec.ReviewSource{nil, nil, shadow} {
-			// A fresh coordinator models restart with only durable ownership.
 			e := &Engine{store: st}
 			e.cancellation.runtime = TaskCancellationRuntime{Timeout: time.Second, StopRun: func(ctx context.Context, _ domain.Run, _ []domain.ReviewRequestRecord) ([]string, error) {
 				return nil, StopTaskReviews(ctx, st, review, primary, source)
@@ -311,8 +310,6 @@ func TestTaskCancellationRetryAfterMissingProofReleasesOnlyBoundWIP(t *testing.T
 	})
 }
 
-// reconcileTaskStopPasses drives the loop at its production interval and lets
-// an attempt a pass started finish before the next pass.
 func reconcileTaskStopPasses(t *testing.T, e *Engine, passes int) {
 	t.Helper()
 	for range passes {
@@ -324,8 +321,6 @@ func reconcileTaskStopPasses(t *testing.T, e *Engine, passes int) {
 	}
 }
 
-// taskStopLogEngine is a fresh coordinator on st, which models a restart with
-// only durable ownership, and the buffer its log lines land in.
 func taskStopLogEngine(st *store.Store, runtime TaskCancellationRuntime) (*Engine, *bytes.Buffer) {
 	var logs bytes.Buffer
 	e := &Engine{store: st, logger: slog.New(slog.NewTextHandler(&logs, nil))}
@@ -350,8 +345,6 @@ func TestTaskCancellationUnprovableStopIsAttemptedOnce(t *testing.T) {
 		}
 		for _, process := range []string{"first", "restarted"} {
 			e, logs := taskStopLogEngine(st, runtime)
-			// Ten seconds of passes spans several backoff delays, so a stop
-			// that was only paced, not settled, would be attempted again.
 			reconcileTaskStopPasses(t, e, 100)
 			if calls != 1 {
 				t.Fatalf("%s process: unprovable stop attempted %d times", process, calls)
@@ -373,7 +366,6 @@ func TestTaskCancellationClearableFailureBacksOff(t *testing.T) {
 		st := watchTestStore(t)
 		c := cancelledTaskFixture(t, st, 1, true)
 		stage, review := errors.New("fixture stage still running"), errors.New("fixture review still running")
-		// Children join in completion order, so the first two are one failure.
 		failures := []error{
 			errors.Join(stage, review),
 			errors.Join(review, stage),
@@ -413,11 +405,9 @@ func TestTaskCancellationClearableFailureBacksOff(t *testing.T) {
 			time.Sleep(time.Nanosecond)
 			attempt()
 		}
-		// The proving attempt observes each run twice.
 		if got := cancellationTask(t, st, c.Target.TaskID); calls != len(failures)+2 || got.Cancellation.State != domain.TaskCancellationConfirmed || domain.TaskWIP(got) {
 			t.Fatalf("retry did not confirm and release: calls=%d task=%+v", calls, got)
 		}
-		// Three failures carry two distinct errors, so two lines.
 		if got := logs.String(); strings.Count(got, "\n") != 2 || strings.Count(got, "task stop proof failed") != 2 {
 			t.Fatalf("want one line per distinct failure, got:\n%s", got)
 		}
@@ -443,14 +433,12 @@ func TestTaskCancellationFailedUnprovableCheckKeepsTheStopRetryable(t *testing.T
 				calls++
 				return nil, errors.New("fixture task outside runtime coverage")
 			},
-			// A check that cannot answer must never end retries for good.
 			Unprovable: func(context.Context, domain.TaskID) (string, error) {
 				return "", errors.New("fixture epoch read failed")
 			},
 		}
 		for i, process := range []string{"first", "restarted"} {
 			e, logs := taskStopLogEngine(st, runtime)
-			// Attempts at 0s, 1s, 3s, and 7s fit in ten seconds of passes.
 			reconcileTaskStopPasses(t, e, 100)
 			if want := (i + 1) * 4; calls != want {
 				t.Fatalf("%s process: want %d backed-off attempts, got %d", process, want, calls)
@@ -466,8 +454,6 @@ func TestTaskCancellationFailedUnprovableCheckKeepsTheStopRetryable(t *testing.T
 	})
 }
 
-// TestTaskCancellationUnprovableChildSettlesTheStop: a child no attempt can
-// prove records failed_to_stop and one line, and is attempted once per process.
 func TestTaskCancellationUnprovableChildSettlesTheStop(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -485,7 +471,6 @@ func TestTaskCancellationUnprovableChildSettlesTheStop(t *testing.T) {
 		for i, process := range []string{"first", "restarted"} {
 			e, logs := taskStopLogEngine(st, runtime)
 			reconcileTaskStopPasses(t, e, 100)
-			// A settling attempt observes the run twice, as a proving one does.
 			if want := (i + 1) * 2; calls != want {
 				t.Fatalf("%s process: want %d StopRun calls, got %d", process, want, calls)
 			}
@@ -502,9 +487,6 @@ func TestTaskCancellationUnprovableChildSettlesTheStop(t *testing.T) {
 	})
 }
 
-// TestTaskCancellationClearableChildKeepsAnUnprovableStopOpen: a Stop that also
-// has a clearable failure backs off, so its other children still get stopped,
-// and settles only once nothing clearable remains.
 func TestTaskCancellationClearableChildKeepsAnUnprovableStopOpen(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -515,8 +497,6 @@ func TestTaskCancellationClearableChildKeepsAnUnprovableStopOpen(t *testing.T) {
 			Timeout: time.Second,
 			StopRun: func(context.Context, domain.Run, []domain.ReviewRequestRecord) ([]string, error) {
 				calls++
-				// Two attempts fail in their first inventory, and a third in
-				// its second.
 				if calls <= 2 || calls == 4 {
 					return []string{"fixture unprovable child"}, errors.New("fixture child still running")
 				}
@@ -529,7 +509,6 @@ func TestTaskCancellationClearableChildKeepsAnUnprovableStopOpen(t *testing.T) {
 			!strings.Contains(got, "fixture child still running") || !strings.Contains(got, "fixture unprovable child") {
 			t.Fatalf("mixed failure: calls=%d logs:\n%s", calls, got)
 		}
-		// Attempts at 0s, 1s, 3s, and 7s; the last settles.
 		reconcileTaskStopPasses(t, e, 200)
 		if got := logs.String(); calls != 6 || strings.Count(got, "\n") != 2 ||
 			strings.Count(got, "task stop cannot be proven; not retrying") != 1 {
@@ -542,9 +521,6 @@ func TestTaskCancellationClearableChildKeepsAnUnprovableStopOpen(t *testing.T) {
 	})
 }
 
-// TestTaskCancellationSecondInventoryDecidesUnprovable: the inventory taken
-// after the local launch paths joined is the one that counts, in both
-// directions.
 func TestTaskCancellationSecondInventoryDecidesUnprovable(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -594,7 +570,6 @@ func TestTaskCancellationRefusedAcknowledgementSettlesTheRequest(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				st := watchTestStore(t)
 				c := cancelledTaskFixture(t, st, 1, true)
-				// A new epoch moves the task's target off the one the Stop bound.
 				if _, err := st.NewEpoch(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -611,7 +586,6 @@ func TestTaskCancellationRefusedAcknowledgementSettlesTheRequest(t *testing.T) {
 						return nil, tc.stopErr
 					},
 				}
-				// One attempt per process; a proving attempt observes each run twice.
 				perProcess := 2
 				if tc.stopErr != nil {
 					perProcess = 1

@@ -63,8 +63,6 @@ func TestSweepUnnamedExports(t *testing.T) {
 	loss := HandoffLoss
 	journal := newFakeJournal()
 
-	// Create the replaced pair with os.MkdirTemp and ward's own prefix so this
-	// test fails if ward's suffix shape ever stops matching the sweep parser.
 	replacedOldPath, err := os.MkdirTemp(exportRoot, handoffExportDirPrefix+"run-replaced"+handoffExportDirMarker)
 	if err != nil {
 		t.Fatalf("MkdirTemp(replacedOld): %v", err)
@@ -87,17 +85,12 @@ func TestSweepUnnamedExports(t *testing.T) {
 	plantSweepDir(t, filepath.Join(exportRoot, dashOutKept))
 	journal.put(sweepTestRecord("run-out-mid", &completed, filepath.Join(exportRoot, dashOutKept)))
 
-	// A closed record whose ExportDir points outside ExportRoot must never
-	// cause that outside directory to be removed, while an unnamed in-root
-	// directory for the same run is still swept.
 	outsideExportDir := filepath.Join(outside, "freeside-handoff-run-outside-out-111")
 	plantSweepDir(t, outsideExportDir)
 	outsideRunStray := "freeside-handoff-run-outside-out-112"
 	plantSweepDir(t, filepath.Join(exportRoot, outsideRunStray))
 	journal.put(sweepTestRecord("run-outside", &completed, outsideExportDir))
 
-	// Base-name comparison keeps a named export protected if the state root
-	// moved or is spelled through a different path.
 	movedRootKept := "freeside-handoff-run-moved-out-401"
 	plantSweepDir(t, filepath.Join(exportRoot, movedRootKept))
 	journal.put(sweepTestRecord("run-moved", &completed, filepath.Join("/other/state/ward-exports", movedRootKept)))
@@ -230,8 +223,6 @@ func TestSweepUnnamedExports(t *testing.T) {
 		t.Errorf("expected journal-named directory outside export root to be untouched: %v", statErr)
 	}
 
-	// Failed: readFailDir, invalidRecordDir, wrongRunIDDir, completedNoDir.
-	// Kept: 6 kept journal-checked dirs + regularFile + symlinkEntry + len(unrelatedNames).
 	const wantFailed = 4
 	wantKept := 6 + 2 + len(unrelatedNames)
 	if report.Failed != wantFailed || report.Kept != wantKept {
@@ -278,7 +269,6 @@ func TestSweepUnnamedExportsPreconditionsAndMissingRoot(t *testing.T) {
 		t.Errorf("missing root was created (err=%v)", statErr)
 	}
 
-	// A symlinked export root must be refused without touching its target.
 	base := t.TempDir()
 	realTarget := filepath.Join(base, "real-target")
 	loss := HandoffLoss
@@ -297,7 +287,6 @@ func TestSweepUnnamedExportsPreconditionsAndMissingRoot(t *testing.T) {
 		t.Errorf("target inside symlinked export root was modified: %v", statErr)
 	}
 
-	// A non-directory export root is refused.
 	fileRoot := filepath.Join(base, "not-a-dir")
 	if err := os.WriteFile(fileRoot, []byte("file\n"), 0o600); err != nil {
 		t.Fatalf("write file root: %v", err)

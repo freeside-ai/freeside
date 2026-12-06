@@ -12,8 +12,6 @@ import (
 
 const taskSubmissionDigest = domain.Digest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
 
-// seedTaskSubmissionTarget creates the task and specification run a submission
-// record's foreign keys reference, so a PutTaskSubmission has real rows to bind.
 func seedTaskSubmissionTarget(t *testing.T, ctx context.Context, s *store.Store) (domain.TaskID, domain.RunID) {
 	t.Helper()
 	var taskID domain.TaskID
@@ -65,11 +63,9 @@ func TestPutTaskSubmissionWriteOnceAndConvergence(t *testing.T) {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 
-	// A byte-identical replay converges without error and no second write.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutTaskSubmission(ctx, submission) }); err != nil {
 		t.Fatalf("idempotent replay: %v", err)
 	}
-	// A changed body under the same command id is an immutable conflict.
 	changed := submission
 	changed.Name = domain.DisplayName{Text: "Second name", Source: domain.DisplayNameSourceOperator}
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutTaskSubmission(ctx, changed) }); !errors.Is(err, store.ErrImmutableConflict) {
@@ -77,15 +73,6 @@ func TestPutTaskSubmissionWriteOnceAndConvergence(t *testing.T) {
 	}
 }
 
-// TestPutCommandRejectsTaskSubmissionCommandID covers the cross-kind rule from
-// the decision side: a command id already recorded as a task submission cannot
-// be reused for a decision command. PutCommand's cross-kind probe rejects it
-// before the attention-item lookup, so no item scaffolding is needed. The
-// reverse direction (a submission reusing a decision id) is covered end to end
-// by the signet acceptance tests.
-// TestTaskSubmissionLinesRoundTrip: a submission's lines live in its body. A
-// body whose lines are out of form reads as inconsistent, so a line that cites
-// it refuses rather than binding to a list no writer stored.
 func TestTaskSubmissionLinesRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -153,10 +140,6 @@ func TestPutCommandRejectsTaskSubmissionCommandID(t *testing.T) {
 	}
 }
 
-// TestPutTaskSubmissionRejectsDecisionCommandID covers the cross-kind rule from
-// the submission side: a command id already recorded as a decision command
-// cannot be reused for a task submission. It reuses the shared fixtures to seed
-// a real decision command under that id.
 func TestPutTaskSubmissionRejectsDecisionCommandID(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

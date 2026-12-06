@@ -10,7 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// validCommandInput is a minimal, valid CommandInput a test mutates one field of.
 func validCommandInput() domain.CommandInput {
 	return domain.CommandInput{
 		CommandID:       "cmd-1",
@@ -23,9 +22,6 @@ func validCommandInput() domain.CommandInput {
 	}
 }
 
-// TestNewCommandCanonicalizes checks the constructor sorts and deduplicates the
-// bound digest set, so the write-once record has one byte-form per binding and a
-// reordered retry converges instead of colliding.
 func TestNewCommandCanonicalizes(t *testing.T) {
 	in := validCommandInput()
 	in.ArtifactDigests = []domain.Digest{"sha256:c", "sha256:a", "sha256:c", "sha256:b"}
@@ -39,10 +35,6 @@ func TestNewCommandCanonicalizes(t *testing.T) {
 	}
 }
 
-// TestNewCommandEmptyDigestsIsArray checks an empty binding set (an item that
-// renders no artifacts) canonicalizes to a non-nil empty slice, so it
-// serializes as "[]" rather than null and matches the required, non-null
-// artifact_digests array the wire contract declares.
 func TestNewCommandEmptyDigestsIsArray(t *testing.T) {
 	in := validCommandInput()
 	in.ArtifactDigests = nil
@@ -86,9 +78,6 @@ func TestNewCommandRejects(t *testing.T) {
 	}
 }
 
-// TestCommandValidateBackstop covers the reconstruction path (store decode,
-// struct literal) that bypasses NewCommand's canonicalization: a non-canonical
-// or duplicate-bearing body must not validate.
 func TestCommandValidateBackstop(t *testing.T) {
 	base := func() domain.Command {
 		c, err := domain.NewCommand(validCommandInput())
@@ -116,13 +105,10 @@ func TestCommandValidateBackstop(t *testing.T) {
 	}
 }
 
-// TestCommandBindsSameAs checks the staleness predicate: a command still binds
-// the item when its accepted version, head, and digest set all match, and stops
-// binding when any of the three drifts (plan §4 lifecycle, §5.14 test 2).
 func TestCommandBindsSameAs(t *testing.T) {
 	recipe := approvedRecipe
 	in := validItemInput(domain.AttentionReadyForFinalReview)
-	in.PRHeadSHA = "abc123" // matches provenance() head
+	in.PRHeadSHA = "abc123"
 	in.EvidenceSnapshot = []domain.Artifact{{ID: "e1", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:log", Provenance: provenance(domain.ProducerVerifier, &recipe), Metadata: runMeta()}}
 	item, err := domain.NewAttentionItem(in, approvedRecipes())
 	if err != nil {
@@ -174,7 +160,6 @@ func TestCommandAnswerRoute(t *testing.T) {
 		if command.AnswerRoute == nil || *command.AnswerRoute != route {
 			t.Fatalf("answer route = %v, want %s", command.AnswerRoute, route)
 		}
-		// The recorded route is detached from the caller's pointer.
 		route = "mutated"
 		if *command.AnswerRoute == "mutated" {
 			t.Fatal("answer route remained caller-owned")

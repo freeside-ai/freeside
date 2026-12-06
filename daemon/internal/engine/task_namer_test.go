@@ -139,8 +139,6 @@ func TestSubmitSpecificationRunOperatorName(t *testing.T) {
 		if _, err := SubmitSpecificationRun(t.Context(), f.store, spec); !errors.Is(err, errInvalidOperatorName) {
 			t.Fatalf("err = %v, want errInvalidOperatorName", err)
 		}
-		// The name is set inside the accepting transaction before PutRun, so the
-		// rejection rolls the whole submission back: no run or task remains.
 		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
 			_, err := tx.GetRun(t.Context(), spec.SpecificationRunID)
 			return err
@@ -155,7 +153,7 @@ func TestOperatorTaskName(t *testing.T) {
 	for _, tc := range []struct {
 		label string
 		raw   string
-		want  string // empty want means the name must be rejected
+		want  string
 	}{
 		{"trims surrounding whitespace", "  Health endpoint  ", "Health endpoint"},
 		{"rejects whitespace only", "   ", ""},
@@ -389,8 +387,6 @@ func TestTaskNameQueueDoesNotWaitWithoutWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Distinct tasks, because the queue dedupes copies of one task. The
-	// worker never runs, so the extra tasks need not exist in the store.
 	e.enqueueTaskName(run)
 	for i := range taskNameQueueCapacity + 2 {
 		other := run
@@ -460,8 +456,6 @@ func TestTaskNameQueueRequeuesTaskAfterNaming(t *testing.T) {
 		for range taskNameQueueCapacity + 1 {
 			e.enqueueTaskName(run)
 		}
-		// Read before releasing the worker; assert after stopping it, so a
-		// failure never leaves the bubble with a blocked goroutine.
 		queuedWhileNaming := len(e.taskNames)
 		close(release)
 		synctest.Wait()
@@ -540,8 +534,6 @@ func TestTaskNamerFetchesIssueEvidence(t *testing.T) {
 			fetcher, err := specify.NewFetcher(r.store, r.blobs, specificationRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 				fetches++
 				if tc.label == "reused repository name" && request.URL.Path == "/repos/freeasinbird/freeside/issues/7" {
-					// The stored display name now belongs to another repository;
-					// only numeric repository 42 still names the admitted subject.
 					return &http.Response{
 						StatusCode: http.StatusOK, Request: request,
 						Header: http.Header{"Content-Type": []string{"application/json"}},
@@ -698,8 +690,6 @@ func TestTaskHeadingNameBoundsRunes(t *testing.T) {
 	}
 }
 
-// TestHeadingTaskNamesAreBounded checks that both call sites name the task
-// through taskHeadingName; TestTaskHeadingNameBoundsRunes covers the bound.
 func TestHeadingTaskNamesAreBounded(t *testing.T) {
 	t.Parallel()
 	bounded := strings.Repeat("界", 60)
@@ -796,8 +786,6 @@ func TestSpecificationRevisionKeepsRefinedTaskName(t *testing.T) {
 	}
 }
 
-// issueTitleFetcher is a research fetcher that answers every request with an
-// issue titled title, counting the requests.
 func issueTitleFetcher(t *testing.T, st *store.Store, blobs *signet.BlobStore, title string) (*specify.Fetcher, *int) {
 	t.Helper()
 	response, err := json.Marshal(map[string]any{"title": title, "body": "Enforce the request body limit."})
@@ -819,9 +807,6 @@ func issueTitleFetcher(t *testing.T, st *store.Store, blobs *signet.BlobStore, t
 	return fetcher, fetches
 }
 
-// Two submissions of one issue URL are two tasks that carry the same issue
-// and, once named, the issue's title, without the namer model and with the
-// namer site unconfigured.
 func TestIssueURLSubmissionsShareTheIssueTitle(t *testing.T) {
 	t.Parallel()
 	const url = "https://github.com/freeasinbird/freeside/issues/7"
@@ -849,8 +834,6 @@ func TestIssueURLSubmissionsShareTheIssueTitle(t *testing.T) {
 	}
 }
 
-// An issue title replaces an agent or specification name whenever it lands,
-// and never an operator's.
 func TestIssueTitleReplacesAllButOperatorName(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -890,8 +873,6 @@ func TestIssueTitleReplacesAllButOperatorName(t *testing.T) {
 	}
 }
 
-// An unusable issue title falls back to the agent namer, which reads the
-// issue the title read already stored rather than fetching it again.
 func TestUnusableIssueTitleFallsBackToAgentName(t *testing.T) {
 	t.Parallel()
 	for name, title := range map[string]string{
@@ -924,9 +905,6 @@ func TestUnusableIssueTitleFallsBackToAgentName(t *testing.T) {
 	}
 }
 
-// A failed issue read leaves a submitted-URL task to the agent namer, which
-// names it from its text; the issue title replaces that name once a later
-// dispatch reads the issue.
 func TestFailedIssueReadFallsBackToAgentName(t *testing.T) {
 	t.Parallel()
 	st, blobs, runs := submitClientTasks(t, "https://github.com/freeasinbird/freeside/issues/7")

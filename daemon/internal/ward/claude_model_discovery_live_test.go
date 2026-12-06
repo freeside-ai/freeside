@@ -12,14 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestLiveClaudeModelDiscovery pins that the pinned image's CLI answers the
-// initialize request with its models without running a turn. The CLI does
-// contact the provider while it starts, even with nonessential traffic off,
-// so the test logs that contact and asserts no result record instead
-// (owner decision, issue #2594). An invalid token is enough for an answer; a
-// valid one in CLAUDE_CODE_OAUTH_TOKEN is used instead when set, and is never
-// logged.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveClaudeModelDiscovery(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {

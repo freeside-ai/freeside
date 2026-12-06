@@ -16,7 +16,6 @@ func span(reason, run string, start, end float64) HoldSpan {
 	return HoldSpan{Reason: reason, RunID: domain.RunID(run), Start: at(start), End: timePtr(at(end))}
 }
 
-// holdCount builds a count with both windows filled.
 func holdCount(reason string, known bool, holds, runs int, held int64, prevHolds, prevRuns int, prevHeld int64) HoldCount {
 	return HoldCount{
 		Reason: reason, Known: known,
@@ -53,21 +52,14 @@ func TestCoverageOf(t *testing.T) {
 
 func TestComputeHolds(t *testing.T) {
 	t.Parallel()
-	// The period is [at(7), at(0)) and the previous period [at(14), at(7)).
 	spans := []HoldSpan{
-		// One reason in several runs: three holds in two runs, 2.5 days held.
 		span("machine_capacity", "run-1", 6, 5),
 		span("machine_capacity", "run-2", 4, 3.5),
 		span("machine_capacity", "run-1", 2, 1),
-		// Across the period boundary: one hold in each window, a day in each.
 		span("quota_window_exhausted", "run-3", 8, 6),
-		// Still open: counted from at(1) to now.
 		{Reason: "scope_conflict", RunID: "run-4", Start: at(1)},
-		// A reason this build doesn't know, in the previous period only.
 		span("solar_flare", "run-5", 10, 9),
-		// An instant hold at the period's start counts there, with no time.
 		span("update_drain", "run-6", 7, 7),
-		// Ended where the previous period starts: in neither window.
 		span("base_advanced", "run-7", 16, 14),
 	}
 	now := at(0.5)
@@ -89,8 +81,6 @@ func TestComputeHolds(t *testing.T) {
 				},
 			},
 		},
-		// The previous period straddles recorded_since: its figures count what
-		// was recorded, a lower bound.
 		"previous period partial": {
 			recordedSince: at(10),
 			want: Holds{
@@ -104,8 +94,6 @@ func TestComputeHolds(t *testing.T) {
 				},
 			},
 		},
-		// Recorded from the period's start: the previous period's figures are
-		// null, and a reason held only then isn't listed.
 		"previous period not recorded": {
 			recordedSince: period.Start,
 			want: Holds{
@@ -140,8 +128,6 @@ func TestComputeHolds(t *testing.T) {
 	}
 }
 
-// TestComputeHoldsClipsOpenHoldToWindow pins an open hold's time when the
-// period ended before now, and when it was first observed after now.
 func TestComputeHoldsClipsOpenHoldToWindow(t *testing.T) {
 	t.Parallel()
 	spans := []HoldSpan{

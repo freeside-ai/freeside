@@ -17,11 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestScheduledPassCollectsEveryPool covers the doctor's trigger: one
-// collection per pool through its default collector, each a client-visible
-// write that advances the sync revision. Collection changes no enrollment's
-// generation, and a pool whose collector has no registered harness collector
-// gets no record.
 func TestScheduledPassCollectsEveryPool(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -68,8 +63,6 @@ func TestScheduledPassCollectsEveryPool(t *testing.T) {
 	})
 }
 
-// TestRateLimitEventCollects covers a run's rate-limit event: one collection
-// for its pool alone.
 func TestRateLimitEventCollects(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -86,9 +79,6 @@ func TestRateLimitEventCollects(t *testing.T) {
 	})
 }
 
-// TestRefreshJoinsTheCollectionInFlight covers a manual refresh and the join:
-// two refreshes and an event during one collection make one collector call,
-// and both refreshes return its record.
 func TestRefreshJoinsTheCollectionInFlight(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -117,8 +107,6 @@ func TestRefreshJoinsTheCollectionInFlight(t *testing.T) {
 	})
 }
 
-// TestRefreshWithoutAHarnessCollectorFails covers a pool whose collector's
-// harness client has no collector: the refresh says so and writes nothing.
 func TestRefreshWithoutAHarnessCollectorFails(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -132,9 +120,6 @@ func TestRefreshWithoutAHarnessCollectorFails(t *testing.T) {
 	})
 }
 
-// TestCollectsOnceAfterAWindowReset covers the reset trigger: one collection
-// after the next reset, never a second for the same reset, and a restarted
-// coordinator rearms from the stored record.
 func TestCollectsOnceAfterAWindowReset(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -156,7 +141,6 @@ func TestCollectsOnceAfterAWindowReset(t *testing.T) {
 			t.Fatalf("collected %d times a day later, want 2", calls)
 		}
 
-		// A restart arms the timer from what the store holds.
 		f.collector.set(resetting)
 		f.refresh(sharedPool)
 		f.collector.set(reports("five_hour"))
@@ -169,9 +153,6 @@ func TestCollectsOnceAfterAWindowReset(t *testing.T) {
 	})
 }
 
-// TestFailedRefreshKeepsReadingsAndBacksOff covers a failure: the readings and
-// their times stay, the failure is the refresh status, and every trigger waits
-// out a doubling backoff, or a longer throttle, until a success clears it.
 func TestFailedRefreshKeepsReadingsAndBacksOff(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -239,8 +220,6 @@ func TestFailedRefreshKeepsReadingsAndBacksOff(t *testing.T) {
 	})
 }
 
-// TestFullReportReplacesTheWindowSet covers a full response dropping a window
-// it no longer reports.
 func TestFullReportReplacesTheWindowSet(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -256,9 +235,6 @@ func TestFullReportReplacesTheWindowSet(t *testing.T) {
 	})
 }
 
-// TestPartialUpdateTouchesOneWindow covers a partial update: it replaces the
-// window it names and leaves the rest. One from another enrollment, or before
-// a success, is dropped for a full collection.
 func TestPartialUpdateTouchesOneWindow(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -295,9 +271,6 @@ func TestPartialUpdateTouchesOneWindow(t *testing.T) {
 	})
 }
 
-// TestReplacedGenerationDiscardsTheReading covers a reading taken under a
-// generation replaced before it is written: a full report and a partial
-// update are both discarded, and the record is unchanged.
 func TestReplacedGenerationDiscardsTheReading(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -325,9 +298,6 @@ func TestReplacedGenerationDiscardsTheReading(t *testing.T) {
 	})
 }
 
-// TestSetCollectorReassigns covers reassignment: the old collector's readings
-// go, the availability answers stay, the new collector collects, and an
-// enrollment on another pool is refused.
 func TestSetCollectorReassigns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -372,9 +342,6 @@ func TestSetCollectorReassigns(t *testing.T) {
 	})
 }
 
-// TestRequestRefreshDoesNotWait covers a client's refresh: it returns at
-// once, a collection in flight gets another after it, since that one may
-// have read the pool before the request, and a backoff starts nothing.
 func TestRequestRefreshDoesNotWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -407,9 +374,6 @@ func TestRequestRefreshDoesNotWait(t *testing.T) {
 	})
 }
 
-// TestReassignTxWritesInTheCallersTransaction covers the reassignment a
-// client command makes: the record commits or rolls back with the caller's
-// transaction, as Reassign's own write would.
 func TestReassignTxWritesInTheCallersTransaction(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -463,10 +427,6 @@ func TestReassignTxWritesInTheCallersTransaction(t *testing.T) {
 	})
 }
 
-// TestReassignOffThePoolIsRefusedBeforeTheRevisionCheck covers an
-// enrollment on another pool named with a stamp older than the stored
-// record: the refusal names the pool, not a stale write, and the record
-// stays as it was.
 func TestReassignOffThePoolIsRefusedBeforeTheRevisionCheck(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -483,15 +443,12 @@ func TestReassignOffThePoolIsRefusedBeforeTheRevisionCheck(t *testing.T) {
 	})
 }
 
-// TestReassignmentDuringACollectionDiscardsIt covers a collector changed while
-// the old one was asked: its answer is discarded and the new one collects.
 func TestReassignmentDuringACollectionDiscardsIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)
 		f.collector.set(func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
 			if request.Enrollment.ID == enrollSecond {
-				// The new collector answers after the reassignment's write.
 				time.Sleep(time.Second)
 			}
 			return reports("five_hour")(request)
@@ -538,16 +495,12 @@ func (f *fixture) generations() map[domain.ClientEnrollmentID]int {
 	return generations
 }
 
-// resetting answers supported with one window that resets in an hour.
 func resetting(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
 	window := reading(request, "five_hour")
 	window.ResetsAt = new(time.Now().UTC().Add(time.Hour))
 	return ward.UsageCollection{Availability: domain.AvailabilitySupported, Windows: []domain.WindowReading{window}}, nil
 }
 
-// TestLaterPartialSupersedesACollection covers a partial update committed
-// during a collection's call: its later reading wins, and the collection is
-// discarded rather than recorded as a failure with a backoff.
 func TestLaterPartialSupersedesACollection(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -562,7 +515,6 @@ func TestLaterPartialSupersedesACollection(t *testing.T) {
 			if applied, err := f.coord.ApplyPartial(context.Background(), sharedPool, partial); err != nil || !applied {
 				t.Errorf("partial during the call = %v, %v", applied, err)
 			}
-			// The full write then lands at a later instant than the partial.
 			time.Sleep(time.Second)
 			return answer, err
 		})
@@ -582,8 +534,6 @@ func TestLaterPartialSupersedesACollection(t *testing.T) {
 	})
 }
 
-// TestReplacedGenerationDiscardsAnAnswerWithoutReadings covers an answer that
-// carries no new reading, which the store's reading gate never sees.
 func TestReplacedGenerationDiscardsAnAnswerWithoutReadings(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -604,9 +554,6 @@ func TestReplacedGenerationDiscardsAnAnswerWithoutReadings(t *testing.T) {
 	})
 }
 
-// TestMisstampedReadingFailsTheAttempt covers a collector that stamps a
-// reading with a generation it was not asked under: the stamp is refused as
-// a failed attempt, not trusted or silently discarded.
 func TestMisstampedReadingFailsTheAttempt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -623,8 +570,6 @@ func TestMisstampedReadingFailsTheAttempt(t *testing.T) {
 	})
 }
 
-// TestResetDuringACollectionCollectsAgain covers a reset that fires while a
-// collection that read the pool before it is in flight.
 func TestResetDuringACollectionCollectsAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -644,8 +589,6 @@ func TestResetDuringACollectionCollectsAgain(t *testing.T) {
 	})
 }
 
-// TestResetDuringBackoffCollectsWhenItEnds covers a reset that fires during a
-// backoff: it collects when the backoff ends.
 func TestResetDuringBackoffCollectsWhenItEnds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -669,8 +612,6 @@ func TestResetDuringBackoffCollectsWhenItEnds(t *testing.T) {
 	})
 }
 
-// TestStartCollectsAResetMissedWhileStopped covers a reset that passed while
-// the daemon was down: the next start collects at once.
 func TestStartCollectsAResetMissedWhileStopped(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -694,9 +635,6 @@ func TestStartCollectsAResetMissedWhileStopped(t *testing.T) {
 	})
 }
 
-// TestFailedRerunAfterAResetCollectsWhenTheBackoffEnds covers a reset that
-// joins a collection in flight which then fails: the reset is still owed, so
-// it collects once the backoff ends.
 func TestFailedRerunAfterAResetCollectsWhenTheBackoffEnds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -723,9 +661,6 @@ func TestFailedRerunAfterAResetCollectsWhenTheBackoffEnds(t *testing.T) {
 	})
 }
 
-// TestDiscardedResetCollectionRetries covers a reset's collection discarded
-// because its generation was replaced during the call: the reset is still
-// owed, and the retry asks under the new generation.
 func TestDiscardedResetCollectionRetries(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -755,8 +690,6 @@ func TestDiscardedResetCollectionRetries(t *testing.T) {
 	})
 }
 
-// TestPartialWindowDuringACollectionSurvivesIt covers a partial update that
-// adds a window the full answer, taken before it, does not name.
 func TestPartialWindowDuringACollectionSurvivesIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -769,7 +702,6 @@ func TestPartialWindowDuringACollectionSurvivesIt(t *testing.T) {
 			if applied, err := f.coord.ApplyPartial(context.Background(), sharedPool, reading(request, "weekly")); err != nil || !applied {
 				t.Errorf("partial during the call = %v, %v", applied, err)
 			}
-			// The full write then lands at a later instant than the partial.
 			time.Sleep(time.Second)
 			return answer, err
 		})
@@ -782,9 +714,6 @@ func TestPartialWindowDuringACollectionSurvivesIt(t *testing.T) {
 	})
 }
 
-// TestSettleAfterAReassignmentLeavesTheNewCollector covers a collection that
-// settles after a reassignment: its failure is the old collector's, so it
-// sets no backoff on the pool.
 func TestSettleAfterAReassignmentLeavesTheNewCollector(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -807,8 +736,6 @@ func TestSettleAfterAReassignmentLeavesTheNewCollector(t *testing.T) {
 	})
 }
 
-// TestStartCollectsARefusalResetMissedWhileStopped covers a refusal mark
-// whose reset passed while the daemon was down.
 func TestStartCollectsARefusalResetMissedWhileStopped(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

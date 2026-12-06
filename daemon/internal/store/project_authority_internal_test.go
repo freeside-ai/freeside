@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// recordProjectAdmission records one more attended admission, cloned from
-// template, for a fresh run under projectID against base. Each run gets its
-// own auth identity, so the template's identity capacity does not refuse it.
 func recordProjectAdmission(
 	t *testing.T, s *Store, template domain.ExecutionAdmission,
 	runID domain.RunID, projectID domain.ProjectID, base domain.BaseRevision,
@@ -77,10 +74,6 @@ func countAdmissions(t *testing.T, s *Store, invocationID domain.InvocationID) i
 	return n
 }
 
-// TestExecutionAdmissionRegistersProject pins the #1535 invariant: recording
-// an admission binds the run's project to the admission's base repository, an
-// exact replay converges, and a second project on the same repository gets
-// its own row.
 func TestExecutionAdmissionRegistersProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -113,9 +106,6 @@ func TestExecutionAdmissionRegistersProject(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionReplayHealsMissingProject shows the replay path
-// registers too, so a store that recorded the admission before #1535 gains
-// its row on the next exact replay.
 func TestExecutionAdmissionReplayHealsMissingProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -133,11 +123,6 @@ func TestExecutionAdmissionReplayHealsMissingProject(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionRefusesProjectRebinding: a daemon pointed at another
-// repository cannot run a task whose project is bound elsewhere. The
-// admission fails whole, so no work is admitted.
-// The repository id decides, so a different id under the same name is a
-// rebinding too.
 func TestExecutionAdmissionRefusesProjectRebinding(t *testing.T) {
 	t.Parallel()
 	for name, repo := range map[string]string{
@@ -168,11 +153,6 @@ func TestExecutionAdmissionRefusesProjectRebinding(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionFollowsRepositoryRename pins the #1537 rule: the
-// repository id is the project's identity, so an admission under a renamed
-// repository (same id) succeeds and moves the row to the new name, and an
-// exact replay of an admission recorded under the old name verifies the id
-// without renaming the row back.
 func TestExecutionAdmissionFollowsRepositoryRename(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -198,9 +178,6 @@ func TestExecutionAdmissionFollowsRepositoryRename(t *testing.T) {
 	}
 }
 
-// TestClosableSourceReportsMissingProject: after #1535 a missing project on
-// the closure path is corruption, reported as ErrProjectAuthorityMissing and
-// not as ErrNotFound, which the closure gate would read as "not closable".
 func TestClosableSourceReportsMissingProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -15,11 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestRunOutcomesReadTheDispatchersCappedNotices drives the real filer and
-// comment dispatcher to a filed issue, a posted comment, and a cap of each,
-// and shows the run outcome list reads every one, with a declined finding
-// beside them. signet repeats the notice IDs and codes these components
-// write, so this test fails if the two drift apart.
 func TestRunOutcomesReadTheDispatchersCappedNotices(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -84,17 +79,11 @@ func TestRunOutcomesReadTheDispatchersCappedNotices(t *testing.T) {
 		listed.External || listed.Message != declinedFinding.Message || listed.Reason != "The caller bounds it." {
 		t.Fatalf("declined finding = %+v in %+v", listed, outcomes.Findings)
 	}
-	// Round 2 lists only the declined finding, so the round 1 deferrals
-	// stand as the latest disposition of the others.
 	if len(outcomes.Findings) != filingFindingsPerRun+1 {
 		t.Fatalf("findings = %d, want %d: %+v", len(outcomes.Findings), filingFindingsPerRun+1, outcomes.Findings)
 	}
 }
 
-// TestRunOutcomesShowAutonomousFilingsWaitingForFilerAsPending: a cardless
-// follow-up filing waiting for the filer's first recheck, and one that already
-// carries a policy approval before its intent opens, both show as pending
-// rather than withdrawn, until the run's workflow closes.
 func TestRunOutcomesShowAutonomousFilingsWaitingForFilerAsPending(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -115,7 +104,6 @@ func TestRunOutcomesShowAutonomousFilingsWaitingForFilerAsPending(t *testing.T) 
 	assertPost(t, posts[waitingRecheck.ID], domain.EffectFollowUpFiling, signet.RunOutcomePending)
 	assertPost(t, posts[policyApproved.ID], domain.EffectFollowUpFiling, signet.RunOutcomePending)
 
-	// Once the workflow closes with no intent opened, both become withdrawn.
 	publish.CloseWorkflowForTest(t, h.store, run.id, h.now)
 	closedOutcomes := h.runOutcomes(run.id)
 	closedPosts := postsByInstance(t, closedOutcomes, waitingRecheck, policyApproved)
@@ -123,10 +111,6 @@ func TestRunOutcomesShowAutonomousFilingsWaitingForFilerAsPending(t *testing.T) 
 	assertPost(t, closedPosts[policyApproved.ID], domain.EffectFollowUpFiling, signet.RunOutcomeWithdrawn)
 }
 
-// TestRunOutcomesReadEachRefusedAndAmbiguousNotice drives the filer and the
-// comment dispatcher to a refusal and an ambiguous create of each, and shows
-// the list carries each notice. With the capped test, it pins every notice
-// code signet repeats.
 func TestRunOutcomesReadEachRefusedAndAmbiguousNotice(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -156,7 +140,6 @@ func TestRunOutcomesReadEachRefusedAndAmbiguousNotice(t *testing.T) {
 			},
 		},
 		"comment refused": {
-			// No trust profile reads, so the dispatcher refuses the post.
 			kind: domain.EffectIssueComment, state: signet.RunOutcomeRefused, code: "issue_comment_refused",
 			drive: func(h *filingHarness, run filingRun) domain.ProposalInstance {
 				instance := h.proposeComment(run, 0, 41, domain.ActionApprove)
@@ -212,10 +195,6 @@ func TestRunOutcomesReadEachRefusedAndAmbiguousNotice(t *testing.T) {
 	}
 }
 
-// TestRunOutcomesReadUnfinishedAndClosedPosts shows a post with nothing
-// final reads pending, whether approved and not yet dispatched or sent and
-// waiting on a retry, and that once the run's workflow closes, a proposal
-// with no intent reads withdrawn, approved or not.
 func TestRunOutcomesReadUnfinishedAndClosedPosts(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -248,10 +227,6 @@ func TestRunOutcomesReadUnfinishedAndClosedPosts(t *testing.T) {
 	}
 }
 
-// TestRunOutcomesReadPolicyApprovedComments shows a comment approved by
-// policy, which has neither a card nor a decision, reads pending until its
-// dispatcher posts it and completed after, and withdrawn when the run's
-// workflow closes before any intent opens.
 func TestRunOutcomesReadPolicyApprovedComments(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -275,7 +250,6 @@ func TestRunOutcomesReadPolicyApprovedComments(t *testing.T) {
 		domain.EffectIssueComment, signet.RunOutcomeWithdrawn)
 }
 
-// refusalReasonFor is the terminal's refusal reason, or "" for none.
 func refusalReasonFor[I interface {
 	*domain.FollowUpFilingIntent | *domain.IssueCommentIntent
 }](intent I) domain.FollowUpFilingRefusalReason {
@@ -296,10 +270,6 @@ func refusalReasonFor[I interface {
 	return *terminal.Reason
 }
 
-// TestRunOutcomesReadACapWithNoNoticeAsRefused shows a cap whose notice is
-// missing, as when the proposal's workflow closed before the filer raised
-// it, reads as refused with the ledger's reason: only the notice says
-// capped.
 func TestRunOutcomesReadACapWithNoNoticeAsRefused(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -320,9 +290,6 @@ func TestRunOutcomesReadACapWithNoNoticeAsRefused(t *testing.T) {
 	}
 }
 
-// TestRunOutcomesListAnUnreadableInstance shows an instance whose rows no
-// longer pass the store's checks reads as unreadable, beside the instances
-// that still read, and marks the list incomplete.
 func TestRunOutcomesListAnUnreadableInstance(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -367,8 +334,6 @@ func (h *filingHarness) runOutcomes(runID domain.RunID) signet.RunOutcomes {
 	return outcomes
 }
 
-// postsByInstance keys the list's posts by the instance whose finding each
-// names, failing on a post that names no listed instance's finding.
 func postsByInstance(
 	t *testing.T, outcomes signet.RunOutcomes, instances ...domain.ProposalInstance,
 ) map[domain.ProposalInstanceID]signet.RunOutcomePost {
@@ -408,8 +373,6 @@ func assertPost(t *testing.T, got signet.RunOutcomePost, kind domain.EffectKind,
 	}
 }
 
-// declineInRoundTwo records a second review round that lists one new finding
-// and an adjudication that declines it, with its declined disposition.
 func (h *filingHarness) declineInRoundTwo(run filingRun) domain.Finding {
 	h.t.Helper()
 	ctx := context.Background()
@@ -461,8 +424,6 @@ func (h *filingHarness) declineInRoundTwo(run filingRun) domain.Finding {
 	return finding
 }
 
-// supersedeCard closes a proposal's open card with no decision, as a newer
-// proposal for the same finding would.
 func (h *filingHarness) supersedeCard(id domain.ProposalInstanceID) {
 	h.t.Helper()
 	ctx := context.Background()

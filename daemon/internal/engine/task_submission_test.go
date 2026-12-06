@@ -19,9 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// initiatorHolder is a mutable, concurrency-safe per-project initiator lookup so
-// a test can change a project's configured policy between submissions and drive
-// concurrent submissions.
 type initiatorHolder struct {
 	mu        sync.Mutex
 	byProject map[domain.ProjectID]engine.ManualInitiator
@@ -118,10 +115,6 @@ func TestSubmitTaskPublicationSourceRequiresBareURL(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskReplaysRecordedV1Command pins the recipe switch's replay
-// contract: a command recorded while submissions froze v1 replays to its
-// unchanged v1 record under the current submitter, which freezes v3 only for a
-// new command.
 func TestSubmitTaskReplaysRecordedV1Command(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -227,8 +220,6 @@ func newSubmitTaskHarness(t *testing.T) (*signet.Service, *store.Store, *initiat
 	return newGatedSubmitTaskHarness(t, nil)
 }
 
-// newGatedSubmitTaskHarness is newSubmitTaskHarness with a project
-// readiness gate on the submitter.
 func newGatedSubmitTaskHarness(
 	t *testing.T, gate engine.ProjectReadinessGate,
 ) (*signet.Service, *store.Store, *initiatorHolder) {
@@ -299,7 +290,6 @@ func TestSubmitTaskCreatesTaskRunAndRecord(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// The heading names the task with source operator (the namer never runs).
 		if task.Name != (domain.DisplayName{Text: "Add a health endpoint", Source: domain.DisplayNameSourceOperator}) {
 			t.Fatalf("task name = %+v", task.Name)
 		}
@@ -320,9 +310,6 @@ func TestSubmitTaskCreatesTaskRunAndRecord(t *testing.T) {
 		if byKey.ID != sub.TaskID {
 			t.Fatalf("intake key task = %s, want %s", byKey.ID, sub.TaskID)
 		}
-		// The attempt-1 record carries the campaign's initial specification and
-		// implementation runs; the work-unit declaration it carries is recorded
-		// downstream when implementation begins, not at submission.
 		attempt, err := tx.GetProductionAttempt(ctx, task.CampaignIDs[0], 1)
 		if err != nil {
 			return err
@@ -361,7 +348,6 @@ func TestSubmitTaskReplayAndDistinctNewTasks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first: %v", err)
 	}
-	// A retried command_id returns the recorded result and starts no second run.
 	replay, err := service.Submit(ctx, submitCmd("cmd-1", "project-1", source, ""))
 	if err != nil {
 		t.Fatalf("replay: %v", err)
@@ -369,7 +355,6 @@ func TestSubmitTaskReplayAndDistinctNewTasks(t *testing.T) {
 	if !reflect.DeepEqual(*replay.Submission, *first.Submission) || replay.Revision != first.Revision {
 		t.Fatalf("replay = %+v, want %+v", replay, first)
 	}
-	// A distinct command is deliberate new work, even with identical input.
 	second, err := service.Submit(ctx, submitCmd("cmd-2", "project-1", source, ""))
 	if err != nil {
 		t.Fatalf("second: %v", err)
@@ -381,7 +366,6 @@ func TestSubmitTaskReplayAndDistinctNewTasks(t *testing.T) {
 	if got := taskRunCount(t, s, first.Submission.TaskID); got != 1 {
 		t.Fatalf("task runs after two submissions = %d, want 1", got)
 	}
-	// The same source in another project creates a distinct task.
 	other, err := service.Submit(ctx, submitCmd("cmd-3", "project-2", source, ""))
 	if err != nil {
 		t.Fatalf("other project: %v", err)
@@ -433,7 +417,6 @@ func TestSubmitTaskOperatorNamesBelongToSeparateTasks(t *testing.T) {
 	if first.Submission.Name != (domain.DisplayName{Text: "Operator chose this", Source: domain.DisplayNameSourceOperator}) {
 		t.Fatalf("name = %+v, want the operator name", first.Submission.Name)
 	}
-	// The next submission owns its own name.
 	second, err := service.Submit(ctx, submitCmd("cmd-2", "project-1", source, "A different name"))
 	if err != nil {
 		t.Fatalf("second: %v", err)
@@ -452,8 +435,6 @@ func TestSubmitTaskConfigChangeMovesNoExistingIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first: %v", err)
 	}
-	// Change the project's configured policy: a fresh derivation would produce a
-	// different run id, but the intake-key fetch reuses the recorded task and run.
 	holder.set("project-1", submissionInitiator("app/**"))
 	second, err := service.Submit(ctx, submitCmd("cmd-1", "project-1", source, ""))
 	if err != nil {
@@ -482,8 +463,6 @@ func TestSubmitTaskRejectsInvalidOperatorName(t *testing.T) {
 				if _, err := service.Submit(ctx, submitCmd("cmd-1", "project-1", source, bad.name)); !errors.Is(err, signet.ErrInvalidSubmitTaskPayload) {
 					t.Fatalf("error = %v, want signet.ErrInvalidSubmitTaskPayload", err)
 				}
-				// The name is refused before the intake-key fetch and every write, so
-				// nothing persisted: no submission record, source artifact, or task.
 				digest := domain.Digest(contentaddr.Sum([]byte(source)))
 				if err := s.Read(ctx, func(tx *store.ReadTx) error {
 					if _, err := tx.GetTaskSubmission(ctx, "cmd-1"); !errors.Is(err, store.ErrNotFound) {
@@ -508,8 +487,6 @@ func TestSubmitTaskRejectsInvalidOperatorName(t *testing.T) {
 		if _, err := service.Submit(ctx, submitCmd("cmd-1", "project-1", source, "")); err != nil {
 			t.Fatalf("seed submit: %v", err)
 		}
-		// The same source now fetches the existing task, but the bad name is refused
-		// before the fetch, so the command fails and does not return the task.
 		if _, err := service.Submit(ctx, submitCmd("cmd-2", "project-1", source, strings.Repeat("é", 61))); !errors.Is(err, signet.ErrInvalidSubmitTaskPayload) {
 			t.Fatalf("error = %v, want signet.ErrInvalidSubmitTaskPayload", err)
 		}
@@ -521,7 +498,6 @@ func TestSubmitTaskRejectsInvalidOperatorName(t *testing.T) {
 		if err != nil {
 			t.Fatalf("submit: %v", err)
 		}
-		// Task naming remains independent of candidate-authored PR metadata.
 		want := domain.DisplayName{Text: "Padded name", Source: domain.DisplayNameSourceOperator}
 		if res.Submission.Name != want {
 			t.Fatalf("result name = %+v, want %+v", res.Submission.Name, want)
@@ -559,8 +535,6 @@ func TestSubmitTaskUnconfiguredProjectRefusedBeforeWrite(t *testing.T) {
 	if _, err := service.Submit(ctx, submitCmd("cmd-1", "project-unknown", source, "")); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("unconfigured project error = %v, want store.ErrNotFound", err)
 	}
-	// The transaction rolled back, so nothing persisted: no submission record and
-	// no source artifact for the refused command.
 	digest := domain.Digest(contentaddr.Sum([]byte(source)))
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		if _, err := tx.GetTaskSubmission(ctx, "cmd-1"); !errors.Is(err, store.ErrNotFound) {

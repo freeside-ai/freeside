@@ -23,9 +23,6 @@ func externalTestMaintainer() domain.ExternalReviewer {
 	}
 }
 
-// activateExternalTestProfile records and activates a trust profile for the
-// bound repository whose allowlist is reviewers. The digest differs by
-// allowlist, so a test can activate one profile after another.
 func activateExternalTestProfile(
 	t *testing.T, st *store.Store, at time.Time, reviewers ...domain.ExternalReviewer,
 ) domain.AutomationTrustProfile {
@@ -56,9 +53,6 @@ func activateExternalTestProfile(
 	return profile
 }
 
-// externalReentryActivity is two inline comments by the maintainer on the
-// published head, the second a minute after the first, and one by a bot no
-// test lists.
 func externalReentryActivity() publish.PullReviewObservation {
 	comment := func(id, author int64, login, body string, at time.Time) publish.PullReviewComment {
 		return publish.PullReviewComment{
@@ -76,8 +70,6 @@ func externalReentryActivity() publish.PullReviewObservation {
 	}}
 }
 
-// externalReentryReconciler reconciles the open pull request reentryReadyItem
-// binds, at its bound head, with review observing its activity.
 func externalReentryReconciler(st *store.Store, review daemoncompose.NativeReviewObserver) daemoncompose.ActiveResourceReconciler {
 	return daemoncompose.ActiveResourceReconciler{
 		Store: st,

@@ -167,8 +167,6 @@ func TestResolveReviewThreadSuccessAndPagination(t *testing.T) {
 				if req.Variables["after"] != "cursor-1" {
 					t.Errorf("page 2 after = %v", req.Variables["after"])
 				}
-				// Even though hasNextPage is true, the page carries the match
-				// so the loop must stop without requesting page 3.
 				_ = json.NewEncoder(w).Encode(reviewThreadsPageResponse("owner/repo", 7, true, "cursor-2", []map[string]any{
 					reviewThreadNode("PRRT_p2", false, "4380186748"),
 				}))

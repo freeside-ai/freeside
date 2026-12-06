@@ -9,12 +9,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
 )
 
-// stubArtifactsHarness binds the in-memory stubArtifacts fake to the shared
-// Artifacts.RecordClaims contract, so the fake the stage-driver tests lean on is
-// held to the same write-once semantics as the production store adapter.
 type stubArtifactsHarness struct{ artifacts *stubArtifacts }
 
-// PrepareInvocation is a no-op: the fake has no foreign key to satisfy.
 func (h *stubArtifactsHarness) PrepareInvocation(*testing.T, domain.InvocationID) {}
 
 func (h *stubArtifactsHarness) RecordClaims(

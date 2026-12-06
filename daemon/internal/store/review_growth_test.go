@@ -14,11 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// TestGrowthWithoutBlockersDecisionReconstructsAndContinueOpensAWindow drives
-// the growth stop through stored rows: three growing rounds of medium findings
-// stop at a streak of two, the item created under that cause loads again after
-// a restart, and continue_under_policy lets the next growing round pass before
-// the fresh window fills.
 func TestGrowthWithoutBlockersDecisionReconstructsAndContinueOpensAWindow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -51,8 +46,6 @@ func TestGrowthWithoutBlockersDecisionReconstructsAndContinueOpensAWindow(t *tes
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Each round finds one new medium finding on its own path, so neither
-	// fixed_recurrence nor the low-value streak can claim the stop.
 	putRound := func(round int) (domain.ReviewRecord, domain.FindingAdjudication) {
 		t.Helper()
 		completedAt := at.Add(time.Duration(round) * time.Minute)

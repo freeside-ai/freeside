@@ -20,14 +20,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// fakeNtfy records what the pipeline actually publishes and answers with a
-// scriptable status, so tests can assert both the honest receipt timestamps
-// and that only the generic hint ever reaches the provider.
 type fakeNtfy struct {
-	mu     sync.Mutex
-	status int
-	// location, when set, is the response's Location header, which turns a
-	// 3xx status into a redirect a client could follow.
+	mu        sync.Mutex
+	status    int
 	location  string
 	onPublish func()
 	requests  []publishRequest
@@ -44,12 +39,9 @@ func (f *fakeNtfy) recorded(t *testing.T) []publishRequest {
 	return append([]publishRequest(nil), f.requests...)
 }
 
-// deliveryFixture is the §5.14 fixture plus a service composed with the ntfy
-// channel pointed at the fake provider.
 type deliveryFixture struct {
 	fixture
-	ntfy *fakeNtfy
-	// server is the fake provider, for a test that takes it away.
+	ntfy   *fakeNtfy
 	server *httptest.Server
 }
 
@@ -99,9 +91,6 @@ func newDeliveryFixture(t *testing.T) deliveryFixture {
 	}
 }
 
-// seedSubmittedDelivery plants a submitted-only delivery row directly in the
-// store, bypassing the pipeline: the item's persisted timing is deliberately
-// left stale so tests can observe exactly which pipeline event recomputes it.
 func seedSubmittedDelivery(t *testing.T, f fixture, deviceID domain.DeviceID, attempt int, at time.Time) domain.AttentionDelivery {
 	t.Helper()
 	row := domain.AttentionDelivery{
@@ -116,8 +105,6 @@ func seedSubmittedDelivery(t *testing.T, f fixture, deviceID domain.DeviceID, at
 	return row
 }
 
-// readItem is itemSnapshot for the fake provider's handler goroutine, which
-// must not call t.Fatalf.
 func readItem(f fixture) (domain.AttentionItem, store.Snapshot, error) {
 	var (
 		item domain.AttentionItem
@@ -131,9 +118,6 @@ func readItem(f fixture) (domain.AttentionItem, store.Snapshot, error) {
 	return item, snap, err
 }
 
-// assertTimingWrite checks one delivery event's effect on the item: its
-// item_version is wantVersion, its entity_version moved past before, and its
-// stored timing is exactly what the delivery rows aggregate to.
 func assertTimingWrite(t *testing.T, f fixture, event string, wantVersion int, before store.Snapshot) store.Snapshot {
 	t.Helper()
 	item, after := f.itemSnapshot(t)
@@ -149,10 +133,6 @@ func assertTimingWrite(t *testing.T, f fixture, event string, wantVersion int, b
 	return after
 }
 
-// TestDeliveryTimingKeepsItemVersion is #1946's signet acceptance: a
-// submission, its acceptance, and its opened receipt each change the item's
-// timing and raise its entity_version, and none of them moves item_version,
-// which engine, store, and signet records compare exactly.
 func TestDeliveryTimingKeepsItemVersion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -166,16 +146,12 @@ func TestDeliveryTimingKeepsItemVersion(t *testing.T) {
 			submitReadErr error
 		)
 		f.ntfy.onPublish = func() {
-			// The submission committed before the provider call, so this
-			// reads the item between the two delivery transactions.
 			submitted, afterSubmit, submitReadErr = readItem(f.fixture)
 			*f.now = f.now.Add(30 * time.Second)
 		}
 		if _, err := f.service.SubmitDelivery(ctx, f.item.ID, f.device.ID); err != nil {
 			t.Fatalf("SubmitDelivery: %v", err)
 		}
-		// recorded takes the handler's lock, which orders its writes above
-		// before the reads below.
 		f.ntfy.recorded(t)
 		if submitReadErr != nil {
 			t.Fatalf("read item after submission: %v", submitReadErr)
@@ -198,10 +174,6 @@ func TestDeliveryTimingKeepsItemVersion(t *testing.T) {
 		assertTimingWrite(t, f.fixture, "opened receipt", f.item.ItemVersion, afterAccept)
 	})
 
-	// Neither the acceptance write nor the receipt has an open-item gate, so
-	// both can land on an item the operator already decided. The decided
-	// item's version is the command's plus one, and records that expect
-	// exactly that must still find it.
 	t.Run("decided item", func(t *testing.T) {
 		f := newDeliveryFixture(t)
 		var (
@@ -210,8 +182,6 @@ func TestDeliveryTimingKeepsItemVersion(t *testing.T) {
 			decideErr   error
 		)
 		f.ntfy.onPublish = func() {
-			// Decide between the submission and its acceptance, so the
-			// acceptance is the late write.
 			item, snap, err := readItem(f.fixture)
 			if err != nil {
 				decideErr = err
@@ -255,9 +225,6 @@ func TestDeliveryTimingKeepsItemVersion(t *testing.T) {
 	})
 }
 
-// TestRecordDeliveryOpenedReplayNoNewEffect: opening an already-opened attempt
-// returns the recorded row and consumes no revision, mirroring the command
-// path's idempotent-replay posture.
 func TestRecordDeliveryOpenedReplayNoNewEffect(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -284,9 +251,6 @@ func TestRecordDeliveryOpenedReplayNoNewEffect(t *testing.T) {
 	}
 }
 
-// TestRecordDeliveryOpenedGatesDevice: a revoked device produces no new
-// server effect (the §5.14 test 15 posture applied to receipts), and an
-// unknown delivery row is a loud not-found, never an implicit create.
 func TestRecordDeliveryOpenedGatesDevice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -309,11 +273,6 @@ func TestRecordDeliveryOpenedGatesDevice(t *testing.T) {
 	}
 }
 
-// TestReportDeliveryOpenedSnapshot: the wire boundary (#130) returns the
-// recorded row wrapped in the same resource snapshot the deliveries listing
-// carries, and a replay returns the identical snapshot without consuming
-// revision — the read after a rolled-back replay write sees exactly the
-// recorded state.
 func TestReportDeliveryOpenedSnapshot(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -353,14 +312,6 @@ func TestReportDeliveryOpenedSnapshot(t *testing.T) {
 	}
 }
 
-// TestReportDeliveryOpenedRegatesItemOnReplay: the replay read-back re-gates
-// the parent item at the reconstruction boundary. The replay path returns
-// errReplay before recomputeItemTiming, so unlike the write path this read
-// never reconstructs the item; without the re-gate a receipt whose item now
-// fails the approved-recipe evidence gate would return a snapshot here while
-// the sibling ListAttentionItemDeliveries and Bootstrap reject the same state.
-// The item is seeded and opened under an approving policy, then read back after
-// the recipe is unapproved (the store reopened with nothing approved).
 func TestReportDeliveryOpenedRegatesItemOnReplay(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -433,7 +384,6 @@ func TestReportDeliveryOpenedRegatesItemOnReplay(t *testing.T) {
 		)
 	}
 
-	// Seed the item and open the receipt while the recipe is approved.
 	approving := storetest.Open(t, path, store.Options{ApprovedRecipes: approved})
 	device := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone",
@@ -464,7 +414,6 @@ func TestReportDeliveryOpenedRegatesItemOnReplay(t *testing.T) {
 		t.Fatalf("Close approving: %v", err)
 	}
 
-	// Reopen with nothing approved: the item's evidence now fails closed.
 	closed := storetest.Open(t, path, store.Options{})
 	t.Cleanup(func() {
 		if err := closed.Close(); err != nil {
@@ -477,7 +426,6 @@ func TestReportDeliveryOpenedRegatesItemOnReplay(t *testing.T) {
 	if _, err := svc.ReportDeliveryOpened(ctx, item.ID, device.ID, "ntfy", 1); !errors.Is(err, domain.ErrUnapprovedRecipe) {
 		t.Fatalf("ReportDeliveryOpened(replay) under empty policy error = %v, want ErrUnapprovedRecipe", err)
 	}
-	// Parity: the sibling listing re-gates the same item and rejects it too.
 	if _, err := svc.ListAttentionItemDeliveries(ctx, item.ID); !errors.Is(err, domain.ErrUnapprovedRecipe) {
 		t.Fatalf("ListAttentionItemDeliveries under empty policy error = %v, want ErrUnapprovedRecipe", err)
 	}
@@ -492,10 +440,6 @@ func mustMarshal(t *testing.T, value any) string {
 	return string(encoded)
 }
 
-// TestTimingReputSkippedWhenUnchanged: a receipt that moves no aggregate (a
-// second device's later open, when the first open already set every first_*
-// instant) writes the delivery row but leaves the item untouched — no
-// entity_version churn, no staleness-invalidation of prepared commands.
 func TestTimingReputSkippedWhenUnchanged(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -530,15 +474,6 @@ func TestTimingReputSkippedWhenUnchanged(t *testing.T) {
 	}
 }
 
-// TestOpenToDecisionDerivableFromDeliveries is issue #69's acceptance 3: the
-// §8 headline attention-latency metric, open-to-decision time (the §1
-// per-unit measure governs), is computable from the delivery rows'
-// opened_at and the decision that concluded the item — no dashboard, just
-// the honest endpoints. Both endpoints are read back from persisted state
-// (the delivery row's opened_at and the item's stamped decided_at), never the
-// test clock: #164 replaces the earlier arithmetic that subtracted the local
-// decidedAt, which proved computation rather than derivability from durable
-// records. The item field is stamped by the accepting transaction (#171).
 func TestOpenToDecisionDerivableFromDeliveries(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -561,7 +496,6 @@ func TestOpenToDecisionDerivableFromDeliveries(t *testing.T) {
 		t.Fatalf("Submit: %v", err)
 	}
 
-	// Opened endpoint: the persisted delivery row.
 	rows, err := f.service.ListAttentionItemDeliveries(ctx, f.item.ID)
 	if err != nil {
 		t.Fatalf("ListAttentionItemDeliveries: %v", err)
@@ -574,8 +508,6 @@ func TestOpenToDecisionDerivableFromDeliveries(t *testing.T) {
 		t.Fatalf("opened_at = %v, want %v", opened, openedAt)
 	}
 
-	// Decided endpoint: the item's stamped decided_at, read back through the
-	// production read path — not the test's local decidedAt.
 	got, err := f.service.GetAttentionItem(ctx, f.item.ID)
 	if err != nil {
 		t.Fatalf("GetAttentionItem: %v", err)
@@ -585,19 +517,11 @@ func TestOpenToDecisionDerivableFromDeliveries(t *testing.T) {
 		t.Fatalf("persisted decided_at = %v, want %v", decided, decidedAt)
 	}
 
-	// The metric derives from the two durable endpoints alone.
 	if openToDecision := decided.Sub(*opened); openToDecision != 5*time.Minute {
 		t.Errorf("open-to-decision = %v, want 5m", openToDecision)
 	}
 }
 
-// TestSubmitDeliveryRecordsHonestReceipts is issue #69's acceptance 2 for the
-// happy path: the submitted and channel-accepted instants are recorded
-// distinctly (the provider's acceptance populates channel_accepted_at only,
-// never anything stronger), opened_at stays null, and the item's timing
-// aggregates move with the row. The published payload is the generic
-// read-only hint: topic derived from the device, the link that opens the
-// item in the app, and no item subject or reason text.
 func TestSubmitDeliveryRecordsHonestReceipts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -667,9 +591,6 @@ func TestSubmitDeliveryRecordsHonestReceipts(t *testing.T) {
 	}
 }
 
-// TestSubmitDeliveryTopicIsDeterministicPerDevice: one device always maps to
-// one topic (the client must be able to subscribe once), and two devices
-// never share one (a topic is a capability URL).
 func TestSubmitDeliveryTopicIsDeterministicPerDevice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -692,10 +613,6 @@ func TestSubmitDeliveryTopicIsDeterministicPerDevice(t *testing.T) {
 	}
 }
 
-// TestPairingTopicMatchesDeliveryTopic is issue #131's round trip: the topic
-// handed to a newly paired device is exactly the topic the delivery pipeline
-// later publishes to for that device, not a duplicated client-facing
-// derivation that can drift.
 func TestPairingTopicMatchesDeliveryTopic(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -720,11 +637,6 @@ func TestPairingTopicMatchesDeliveryTopic(t *testing.T) {
 	}
 }
 
-// TestSubmitDeliverySurvivesCallerCancellation: once the submitted row is
-// durable, the provider call and the acceptance record run under a
-// daemon-owned context, so a caller abandoning its request mid-publish (an
-// HTTP client dropping the control route's connection) cannot strand the
-// committed attempt half-advanced or lose the real acceptance instant.
 func TestSubmitDeliverySurvivesCallerCancellation(t *testing.T) {
 	t.Parallel()
 	f := newDeliveryFixture(t)
@@ -748,11 +660,6 @@ func TestSubmitDeliverySurvivesCallerCancellation(t *testing.T) {
 	}
 }
 
-// TestSubmitDeliveryErrorsNeverNameTheTopic: a device's topic is a capability
-// and the publish URL ends in it, so no error the pipeline returns may carry
-// either, whatever way the publish failed. net/http quotes the request URL in
-// its transport errors, which is the case this pins: the error keeps the
-// failure's class and drops the rest.
 func TestSubmitDeliveryErrorsNeverNameTheTopic(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -784,7 +691,6 @@ func TestSubmitDeliveryErrorsNeverNameTheTopic(t *testing.T) {
 	}
 	assertSilent(t, err)
 
-	// The provider goes away: the transport fails before any response.
 	f.server.Close()
 	_, err = f.service.SubmitDelivery(ctx, f.item.ID, f.device.ID)
 	if !errors.Is(err, signet.ErrChannelUnreachable) {
@@ -797,11 +703,6 @@ func TestSubmitDeliveryErrorsNeverNameTheTopic(t *testing.T) {
 	assertSilent(t, err)
 }
 
-// TestSubmitDeliveryFollowsNoRedirect: a redirect from the channel is a
-// rejection, never followed. Following it would send the next host the
-// publish URL, which ends in the device's topic, as a Referer; and for 301,
-// 302, and 303 the POST would become a GET whose 200 from a landing or
-// sign-in page reads as the provider accepting a notification it never got.
 func TestSubmitDeliveryFollowsNoRedirect(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -819,8 +720,6 @@ func TestSubmitDeliveryFollowsNoRedirect(t *testing.T) {
 	t.Cleanup(landing.Close)
 	f.ntfy.location = landing.URL + "/sign-in"
 
-	// The daemon configures no client and gets the channel's private one;
-	// the fixture supplies its own. Neither may follow.
 	private := signet.NewService(f.store,
 		signet.WithPairingKey(testPairingKey),
 		signet.WithHostFacts(testHostFacts),
@@ -852,10 +751,6 @@ func TestSubmitDeliveryFollowsNoRedirect(t *testing.T) {
 	}
 }
 
-// TestSubmitDeliveryChannelFailureStaysSubmitted: a provider rejection leaves
-// the honest submitted-only row (only submitted_at is claimed, which is
-// true), surfaces a typed error carrying the status and never the response
-// body, and the retry is the next attempt number.
 func TestSubmitDeliveryChannelFailureStaysSubmitted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -901,9 +796,6 @@ func TestSubmitDeliveryChannelFailureStaysSubmitted(t *testing.T) {
 	}
 }
 
-// TestSubmitDeliveryFailsClosed: no channel configured, a revoked device, and
-// a concluded item are each refused before any effect — no delivery row, no
-// revision movement, and nothing published.
 func TestSubmitDeliveryFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -36,10 +36,6 @@ func policyKeyNamed(keys []domain.PolicyKey, key domain.WorkflowPolicyKey) (doma
 	return domain.PolicyKey{}, false
 }
 
-// TestIntakeResolvesTheWorkflowPolicyLayers: a label-intake task's policy
-// takes each exposed key from the layers, with the winning layer as its
-// provenance, and admission re-run after a crash keeps the workflow keys the
-// reserved run was resolved with even when a setting changed in between.
 func TestIntakeResolvesTheWorkflowPolicyLayers(t *testing.T) {
 	t.Parallel()
 	f := newIntakeFixture(t)

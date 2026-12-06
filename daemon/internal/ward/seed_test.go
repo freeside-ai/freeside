@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// testBaseSHA is a syntactically valid resolved commit; the fixtures never
-// need a real one, only one the gate's shape rules accept.
 const testBaseSHA = "0123456789abcdef0123456789abcdef01234567"
 
 func testBaseRevision() domain.BaseRevision {
@@ -28,19 +26,11 @@ func testBaseRevision() domain.BaseRevision {
 	}
 }
 
-// writeSeedCheckout materializes the minimal checkout shape the scripted fake
-// needs under root and returns its path: a detached .git/HEAD holding sha, plus
-// one ordinary file. The reference-runtime tests use a real Git repository,
-// because the observer now asks Git to compare HEAD with the worktree.
 func writeSeedCheckout(t *testing.T, root, sha string) string {
 	t.Helper()
 	return writeSeedCheckoutFor(t, root, sha, testBaseRevision().Repo, testBaseRevision().RepositoryID)
 }
 
-// writeSeedCheckoutFor is writeSeedCheckout bound to a named repository, so a
-// test can build the cross-repository source the binding check exists to
-// refuse. The config carries FetchBase's repository mark plus the trusted
-// canonical repository ID.
 func writeSeedCheckoutFor(t *testing.T, root, sha, repo string, repositoryID int64) string {
 	t.Helper()
 	dir := filepath.Join(root, "checkout")
@@ -78,8 +68,6 @@ func seedBindingConfig(repo string) string {
 		"[freeside \"transport\"]\n\trepo = " + repo + "\n"
 }
 
-// writeGitConfig replaces a fixture checkout's config, so a test can shape the
-// daemon-authored repository binding the gate re-gates against.
 func writeGitConfig(t *testing.T, dir, contents string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(contents), 0o600); err != nil {
@@ -103,9 +91,6 @@ func TestWorkspaceSeedValidate(t *testing.T) {
 	}{
 		{"zero value", WorkspaceSeed{}},
 		{"unknown mode", WorkspaceSeed{Mode: SeedMode("base-checkout")}},
-		// A blank seed carrying seeding inputs is ambiguous, not harmless: the
-		// caller either named the wrong mode or is passing a base nothing will
-		// ever verify.
 		{"blank with source", WorkspaceSeed{Mode: SeedBlank, SourceDir: "/seeds/checkout"}},
 		{"blank with base", WorkspaceSeed{Mode: SeedBlank, Base: testBaseRevision()}},
 		{"missing source", WorkspaceSeed{Mode: SeedBaseCheckout, Base: testBaseRevision()}},
@@ -113,17 +98,12 @@ func TestWorkspaceSeedValidate(t *testing.T) {
 		{"root source", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/", Base: testBaseRevision()}},
 		{"uncleaned source", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/../seeds/checkout", Base: testBaseRevision()}},
 		{"traversal source", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/../../etc", Base: testBaseRevision()}},
-		// ':' separates <container>:<path> in the copy CLI, so it is refused
-		// rather than escaped.
 		{"source with container delimiter", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/other:/etc", Base: testBaseRevision()}},
 		{"source with control character", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/check\nout", Base: testBaseRevision()}},
 		{"missing base", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout"}},
 		{"base without repo", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{RepositoryID: 42, BaseRef: "main", BaseSHA: testBaseSHA}}},
 		{"base without repository id", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", BaseRef: "main", BaseSHA: testBaseSHA}}},
 		{"base without ref", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", RepositoryID: 42, BaseSHA: testBaseSHA}}},
-		// domain.BaseRevision requires only a non-empty SHA; the gate compares
-		// this value byte for byte against an observed HEAD, so it pins the
-		// exact shape as well.
 		{"abbreviated base sha", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", RepositoryID: 42, BaseRef: "main", BaseSHA: testBaseSHA[:12]}}},
 		{"uppercase base sha", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", RepositoryID: 42, BaseRef: "main", BaseSHA: strings.ToUpper(testBaseSHA)}}},
 		{"ref-shaped base sha", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", RepositoryID: 42, BaseRef: "main", BaseSHA: "refs/heads/main"}}},
@@ -156,8 +136,6 @@ func TestAllSeedModesValid(t *testing.T) {
 	}
 }
 
-// dropField marks a proof field the fixture should omit entirely, as distinct
-// from one carrying a wrong value.
 const dropField = "\x00drop"
 
 func TestVerifyBaseProof(t *testing.T) {
@@ -174,17 +152,12 @@ func TestVerifyBaseProof(t *testing.T) {
 	if got != testBaseSHA {
 		t.Errorf("observed base = %q, want %q", got, testBaseSHA)
 	}
-	// An extra expectation may extend the proof contract, never replace a
-	// base authentication key: a colliding map would silently overwrite the
-	// nonce or tree expectation.
 	for _, colliding := range []string{baseProofNonceKey, baseProofTreeKey, baseProofSHAKey} {
 		if _, err := verifyBaseProof(good, nonce, tree, map[string]string{colliding: "x"}); err == nil {
 			t.Errorf("colliding extra expectation %q accepted", colliding)
 		}
 	}
 
-	// proofWith renders a full proof with one field replaced, so each case
-	// differs from the conforming fixture only in the thing under test.
 	proofWith := func(overrides map[string]string) string {
 		fields := []struct{ key, val string }{
 			{baseProofNonceKey, nonce},
@@ -222,28 +195,18 @@ func TestVerifyBaseProof(t *testing.T) {
 		{"omits worktree", proofWith(map[string]string{baseProofWorktreeKey: dropField})},
 		{"omits replacements", proofWith(map[string]string{baseProofReplacementsKey: dropField})},
 		{"omits irregular", proofWith(map[string]string{baseProofIrregularKey: dropField})},
-		// A symlink slipped into the source between the walk and the copy.
 		{"irregular entry present", proofWith(map[string]string{baseProofIrregularKey: "present"})},
 		{"omits tree digest", proofWith(map[string]string{baseProofTreeKey: dropField})},
-		// The nonce is what binds the proof to this invocation; without the
-		// check, a file the image shipped with would satisfy the gate.
 		{"foreign nonce", proofWith(map[string]string{baseProofNonceKey: strings.Repeat("f", 32)})},
 		{"empty nonce", proofWith(map[string]string{baseProofNonceKey: ""})},
 		{"no git dir", proofWith(map[string]string{baseProofGitDirKey: "absent"})},
 		{"symbolic head", proofWith(map[string]string{baseProofDetachedKey: "no"})},
-		// A non-empty commit whose worktree was never materialized reports
-		// every tracked path missing.
 		{"dirty working tree", proofWith(map[string]string{baseProofWorktreeKey: "dirty"})},
 		{"git comparison failed", proofWith(map[string]string{baseProofWorktreeKey: "error"})},
 		{"replacement object present", proofWith(map[string]string{baseProofReplacementsKey: "present"})},
 		{"replacement scan failed", proofWith(map[string]string{baseProofReplacementsKey: "error"})},
-		// Content that is not the content the host verified: a partial or
-		// altered copy that still carries the right HEAD.
 		{"tree digest mismatch", proofWith(map[string]string{baseProofTreeKey: strings.Repeat("a", 64)})},
 		{"tree digest unset", proofWith(map[string]string{baseProofTreeKey: "none"})},
-		// The observer initializes base_sha to none and only a successful git
-		// resolution overwrites it, so "none" is the exact wire value an image
-		// that cannot run git reports (#349's live failure).
 		{"unresolved sha", proofWith(map[string]string{baseProofSHAKey: "none"})},
 		{"abbreviated sha", proofWith(map[string]string{baseProofSHAKey: testBaseSHA[:12]})},
 		{"uppercase sha", proofWith(map[string]string{baseProofSHAKey: strings.ToUpper(testBaseSHA)})},
@@ -264,9 +227,6 @@ func TestVerifyBaseProof(t *testing.T) {
 	}
 }
 
-// TestVerifyBaseProofNeverEchoesContent holds the proof parser to the same
-// rule as check 5's: the bytes come out of an archive nothing has scanned, so
-// a refusal names the violation and never repeats what it read.
 func TestVerifyBaseProofNeverEchoesContent(t *testing.T) {
 	t.Parallel()
 	const nonce = "0123456789abcdef0123456789abcdef"
@@ -279,17 +239,11 @@ func TestVerifyBaseProofNeverEchoesContent(t *testing.T) {
 	if strings.Contains(err.Error(), planted) {
 		t.Errorf("failure echoes proof content: %v", err)
 	}
-	// The nonce is likewise withheld: naming it would confirm a guess.
 	if strings.Contains(err.Error(), nonce) {
 		t.Errorf("failure echoes the invocation nonce: %v", err)
 	}
 }
 
-// TestCopySeedFileRefusesSymlink pins the substitution race directly: the walk
-// classifies an entry, and by the time the copy opens it the entry may be a
-// symlink pointing anywhere on the host. Following it would store the target's
-// bytes as a regular file whose digest and irregular=absent report agree with
-// each other about the wrong thing.
 func TestCopySeedFileRefusesSymlink(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -319,8 +273,6 @@ func TestCopySeedFileRefusesSymlink(t *testing.T) {
 	}
 }
 
-// TestCopySeedFileTakesModeFromTheDescriptor proves the executable bit is read
-// from what was opened, not from a walk entry that may since have changed.
 func TestCopySeedFileTakesModeFromTheDescriptor(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -359,20 +311,15 @@ func TestVerifySeedSourceAcceptsDaemonOwnedCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stageSeedSource() = %v, want nil", err)
 	}
-	// The snapshot is what gets staged, so it must actually hold the tree.
 	if _, err := os.Stat(filepath.Join(snap, ".git", "HEAD")); err != nil {
 		t.Errorf("snapshot does not carry the checkout: %v", err)
 	}
-	// The digest is the expectation the observer is held to, so it must cover
-	// the tree the host just walked, deterministically.
 	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(digest) {
 		t.Errorf("tree digest = %q, want a sha256 hex digest", digest)
 	}
 	if again := digestOfDir(t, snap); again != digest {
 		t.Errorf("tree digest is not deterministic: %q then %q", digest, again)
 	}
-	// A single changed byte anywhere in the tree must change it, or a partial
-	// or altered copy would attest as the verified one.
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("tampered\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -386,8 +333,6 @@ func TestVerifySeedSourceAcceptsDaemonOwnedCheckout(t *testing.T) {
 		t.Error("tree digest is unchanged after altering a file's content")
 	}
 
-	// A git tree records the executable bit, so a workspace whose scripts lost
-	// it is not the approved tree even with identical bytes.
 	script := filepath.Join(dir, "run.sh")
 	//nolint:gosec // the pair of modes is the property under test
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho hi\n"), 0o644); err != nil {
@@ -413,8 +358,6 @@ func TestVerifySeedSourceAcceptsDaemonOwnedCheckout(t *testing.T) {
 		t.Error("tree digest is unchanged after a file gains the executable bit")
 	}
 
-	// Git folds section and key names but not a quoted subsection. The ward
-	// parser must accept the same daemon-authored binding Git reads.
 	writeGitConfig(t, dir, "[FREESIDE \"transport\"]\n\tRePo = "+testBaseRevision().Repo+
 		"\n")
 	if _, err := stageSeedSource(
@@ -423,9 +366,6 @@ func TestVerifySeedSourceAcceptsDaemonOwnedCheckout(t *testing.T) {
 		t.Errorf("case-varied Git-equivalent binding: stageSeedSource() = %v, want nil", err)
 	}
 
-	// Ignored text is not part of the daemon-authored facts. It may contain
-	// credential material after corruption, so the snapshot must hold only the
-	// validated canonical config and its digest must describe that rewrite.
 	const ignoredSensitiveText = "inert-sensitive-comment"
 	writeGitConfig(t, dir, "# "+ignoredSensitiveText+"\n[core] # "+ignoredSensitiveText+
 		"\n\tbare = false\n[freeside \"transport\"]\n\trepo = "+testBaseRevision().Repo+
@@ -715,10 +655,7 @@ func TestVerifySeedSourceAllowsEmptyCommitCandidate(t *testing.T) {
 func TestVerifySeedSourceFailsClosed(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name string
-		// build returns the source directory to verify and may adjust cfg; both
-		// the checkout and the seed root are real files, because containment is
-		// the property under test and a fake path cannot exercise it.
+		name  string
 		build func(t *testing.T, root string, cfg *Config) string
 	}{
 		{"unconfigured seed root", func(t *testing.T, root string, cfg *Config) string {
@@ -802,11 +739,6 @@ func TestVerifySeedSourceFailsClosed(t *testing.T) {
 			}
 			return dir
 		}},
-		// The cross-repository case: a seed root holds every managed
-		// repository's checkout, and forks share commits, so another
-		// repository's checkout can carry the declared SHA and satisfy every
-		// tree-shaped check here. Only the daemon-authored binding separates
-		// them.
 		{"bound to a different repository", func(t *testing.T, root string, _ *Config) string {
 			return writeSeedCheckoutFor(t, root, testBaseSHA, "example/fork", testBaseRevision().RepositoryID)
 		}},
@@ -836,8 +768,6 @@ func TestVerifySeedSourceFailsClosed(t *testing.T) {
 			}
 			return dir
 		}},
-		// An include could define the binding in a file this check never reads,
-		// so the config cannot be evaluated here at all.
 		{"config carries an include", func(t *testing.T, root string, _ *Config) string {
 			dir := writeSeedCheckout(t, root, testBaseSHA)
 			writeGitConfig(t, dir, "[include]\n\tpath = other\n"+seedBindingConfig(testBaseRevision().Repo))
@@ -956,8 +886,6 @@ func TestVerifySeedSourceFailsClosed(t *testing.T) {
 			}
 			return dir
 		}},
-		// git treats a subsection name case-sensitively, so a differently-cased
-		// header is a different section and carries no binding at all.
 		{"binding under a differently cased subsection", func(t *testing.T, root string, _ *Config) string {
 			dir := writeSeedCheckout(t, root, testBaseSHA)
 			writeGitConfig(t, dir, "[freeside \"Transport\"]\n\trepo = "+testBaseRevision().Repo+"\n")

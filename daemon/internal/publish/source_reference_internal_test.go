@@ -12,8 +12,6 @@ func testDigest(b byte) domain.Digest {
 	return domain.Digest("sha256:" + strings.Repeat(string(rune('a'+b%16)), 64))
 }
 
-// validClosureProposal builds a valid resolving source-issue-closure proposal and
-// a matching policy approval for a given merge, so AuthorizesClose accepts it.
 func validClosureProposal(t *testing.T, merge domain.ProspectiveMerge, resolves bool) (domain.EffectProposal, domain.ClosureApproval) {
 	t.Helper()
 	policy, err := domain.NewResolvedPolicy("run-closure", []domain.PolicyKey{{
@@ -91,8 +89,6 @@ func TestContainsSourceReferenceMarker(t *testing.T) {
 			t.Errorf("marker not detected in %q", body)
 		}
 	}
-	// A v1 record keeps its prose "Source issue:" line; that must not be
-	// mistaken for the publisher-owned heading.
 	accept := []string{
 		"Source issue: https://github.com/owner/name/issues/7",
 		"prose about the source issue and closing it",
@@ -163,7 +159,6 @@ func TestRenderSourceReference(t *testing.T) {
 				}
 				return
 			}
-			// The section is an unheaded lead paragraph (#1553).
 			if strings.Contains(section, "## ") {
 				t.Errorf("section carries a heading:\n%s", section)
 			}
@@ -181,9 +176,6 @@ func TestRenderSourceReference(t *testing.T) {
 	}
 }
 
-// TestSourceReferenceGolden pins each rendered form byte for byte: the
-// reference keyword starts its own line, outside any heading or code fence,
-// where GitHub reads a Closes as closing the issue (#1553).
 func TestSourceReferenceGolden(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -215,10 +207,6 @@ func TestSourceReferenceGolden(t *testing.T) {
 	}
 }
 
-// TestDesiredPRContentPlacesSourceReference: the source-reference section
-// closes an opening Why section (#3022) and otherwise heads the body (#1540),
-// above Verification either way; its first paragraph is the close reference,
-// with no heading between them (#1553). With no reference the prose leads.
 func TestDesiredPRContentPlacesSourceReference(t *testing.T) {
 	t.Parallel()
 	c, _ := verificationFixture(t)
@@ -266,9 +254,6 @@ func TestDesiredPRContentPlacesSourceReference(t *testing.T) {
 	}
 }
 
-// TestDesiredPRContentReferenceChangesOnlyTheSection: switching a held Refs to
-// a Closes rewrites only the text between the section markers, so the rest of
-// the body the person merging has read stays put.
 func TestDesiredPRContentReferenceChangesOnlyTheSection(t *testing.T) {
 	t.Parallel()
 	c, _ := verificationFixture(t)
@@ -331,8 +316,6 @@ func TestReduceClosureApproval(t *testing.T) {
 		}
 	})
 	t.Run("stale approval with an open item is undecided", func(t *testing.T) {
-		// AuthorizesClose rejects the approval against the moved merge; the open
-		// item bound to the current merge means the decision is still pending.
 		got := reduceClosureApproval(&approval, proposal, other, true, &other)
 		if got != domain.ClosureApprovalStateNone {
 			t.Fatalf("got %q, want none", got)

@@ -19,9 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// tempDBPath returns a database path in a per-test directory. SQLite needs a
-// real file here: with a connection pool, :memory: would give every
-// connection its own database, and WAL needs the -wal/-shm sidecar files.
 func tempDBPath(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "store.db")
@@ -32,16 +29,11 @@ func openStore(t *testing.T, opts store.Options) *store.Store {
 	return openStoreAt(t, tempDBPath(t), opts)
 }
 
-// openStoreAt opens a store at a caller-chosen path, so a test can reopen the
-// same database under different Options: a row persisted under one approved
-// recipe set can be read back under another to exercise the reconstruction gate.
 func openStoreAt(t *testing.T, path string, opts store.Options) *store.Store {
 	t.Helper()
 	return storetest.Open(t, path, opts)
 }
 
-// Open-contract tests build their own databases from scratch, because Open
-// on an empty file is their subject; other tests start from the template.
 func openRawStore(t *testing.T, opts store.Options) *store.Store {
 	t.Helper()
 	s, err := store.Open(t.Context(), tempDBPath(t), opts)
@@ -70,8 +62,6 @@ func backupHealthContext(t *testing.T, s *store.Store) store.BackupHealthContext
 	return store.BackupHealthContext{ServerState: state, SchemaVersion: schemaVersion}
 }
 
-// TestOpenPragmas is acceptance fixture 1: a freshly opened store reports the
-// §5.2 pragma configuration.
 func TestOpenPragmas(t *testing.T) {
 	t.Parallel()
 	s := openRawStore(t, store.Options{BusyTimeout: 2 * time.Second})
@@ -85,7 +75,7 @@ func TestOpenPragmas(t *testing.T) {
 		want any
 	}{
 		{"journal_mode", got.JournalMode, "wal"},
-		{"synchronous", got.Synchronous, 2}, // 2 is FULL
+		{"synchronous", got.Synchronous, 2},
 		{"foreign_keys", got.ForeignKeys, true},
 		{"busy_timeout", got.BusyTimeout, 2 * time.Second},
 		{"locking_mode", got.LockingMode, "normal"},
@@ -99,8 +89,6 @@ func TestOpenPragmas(t *testing.T) {
 	}
 }
 
-// TestOpenDefaultBusyTimeout pins the default applied when Options.BusyTimeout
-// is zero.
 func TestOpenDefaultBusyTimeout(t *testing.T) {
 	t.Parallel()
 	s := openRawStore(t, store.Options{})
@@ -113,9 +101,6 @@ func TestOpenDefaultBusyTimeout(t *testing.T) {
 	}
 }
 
-// TestOpenRejectsInvalidBusyTimeout: a negative or below-resolution timeout
-// would truncate to busy_timeout(0), silently disabling waiting; Open must
-// refuse it instead.
 func TestOpenRejectsInvalidBusyTimeout(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -136,9 +121,6 @@ func TestOpenRejectsInvalidBusyTimeout(t *testing.T) {
 	}
 }
 
-// TestOpenPathWithSpecialCharacters: the path rides a file: URI, so URI
-// metacharacters in a legal path must be escaped or Open silently uses a
-// different file (everything after an unescaped '?' parses as query).
 func TestOpenPathWithSpecialCharacters(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -155,14 +137,10 @@ func TestOpenPathWithSpecialCharacters(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	// The migrated database file must exist at exactly the requested path:
-	// an unescaped '?' would have opened (and created) a truncated path
-	// instead, and this Stat would fail.
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("database file not at the requested path: %v", err)
 	}
 
-	// Reopening the same path must find the migrated database again.
 	s, err = store.Open(ctx, path, store.Options{})
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -302,9 +280,6 @@ func TestOpenExistingRejectsStaleSchemaWithoutMigrating(t *testing.T) {
 	}
 }
 
-// olderSchemaImage builds the image one schema version behind this binary
-// once per process. It uses context.Background because the first caller's
-// t.Context ends with that test while later callers still read the image.
 var olderSchemaImage = sync.OnceValues(func() ([]byte, error) {
 	head, err := store.CurrentSchemaVersion()
 	if err != nil {
@@ -313,8 +288,6 @@ var olderSchemaImage = sync.OnceValues(func() ([]byte, error) {
 	return store.TemplateDatabaseAt(context.Background(), head-1)
 })
 
-// writeOlderSchemaDatabase writes a database one schema version behind this
-// binary, as an older build would have left it, to a new file per caller.
 func writeOlderSchemaDatabase(t *testing.T) (path string, head int) {
 	t.Helper()
 	head, err := store.CurrentSchemaVersion()
@@ -367,7 +340,6 @@ func TestMigrateExistingMigratesAnOlderDatabaseToHeadAndNeverCreatesOne(t *testi
 
 	path, head := writeOlderSchemaDatabase(t)
 	var epochs [2]string
-	// The second pass finds the database at head: a no-op that keeps its epoch.
 	for i := range epochs {
 		migrated, err := store.MigrateExisting(t.Context(), path, store.Options{})
 		if err != nil {
@@ -414,14 +386,6 @@ func TestTemplateDatabaseAtRejectsVersionsOutsideHistory(t *testing.T) {
 	}
 }
 
-// TestOpenExclusiveLockingRefusesSecondHandle: a store opened with
-// ExclusiveLocking holds its file from the moment Open returns, before any
-// later write, so a second handle fails busy on its first query. The raw
-// handle stands in for another process (a sqlite3 shell or an older binary);
-// the read-only store stands in for a direct-store command.
-//
-// The file already exists at head, as it does when a supervised daemon
-// restarts, so Open has no migration to write.
 func TestOpenExclusiveLockingRefusesSecondHandle(t *testing.T) {
 	t.Parallel()
 	path := tempDBPath(t)
@@ -453,8 +417,6 @@ func TestOpenExclusiveLockingRefusesSecondHandle(t *testing.T) {
 	}
 }
 
-// TestOpenNormalLockingAllowsSecondHandle is the ephemeral and test path:
-// without ExclusiveLocking a second handle reads the live file.
 func TestOpenNormalLockingAllowsSecondHandle(t *testing.T) {
 	t.Parallel()
 	path := tempDBPath(t)

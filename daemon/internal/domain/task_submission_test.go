@@ -61,8 +61,6 @@ func TestTaskSubmissionOriginValidate(t *testing.T) {
 	}
 }
 
-// A body recorded before origins existed carries no origin; it decodes as
-// the device submission it was.
 func TestTaskSubmissionCanonicalizesPreOriginBody(t *testing.T) {
 	t.Parallel()
 	body := `{"command_id":"cmd-1","device_id":"device-1","project_id":"proj-1",` +
@@ -102,9 +100,6 @@ func TestImageUpkeepSubmissionIdentityIsAManualIdentity(t *testing.T) {
 	}
 }
 
-// TestSubmissionRecordsHoldTheirLinesInRecordedForm: both records accept no
-// lines or a canonical set, and refuse what no writer stores. A body or row
-// out of form fails at the store's decode, because this is its backstop.
 func TestSubmissionRecordsHoldTheirLinesInRecordedForm(t *testing.T) {
 	t.Parallel()
 	implementer := domain.TaskLineChoice{Role: domain.RoleImplementer, Agent: "claude-b"}
@@ -142,9 +137,6 @@ func TestSubmissionRecordsHoldTheirLinesInRecordedForm(t *testing.T) {
 	}
 }
 
-// TestManualSubmissionSameRequest: the request digest stands for the lines, so
-// a record from before they were stored is still the request that carried
-// them. Every other field still tells two requests apart.
 func TestManualSubmissionSameRequest(t *testing.T) {
 	t.Parallel()
 	digest := domain.Digest("sha256:" + strings.Repeat("e1", 32))

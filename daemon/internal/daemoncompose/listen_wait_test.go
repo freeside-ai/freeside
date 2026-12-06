@@ -12,11 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
 )
 
-// TestListenWaitingWaitsForTailscaleThenServesLoopback pins the wait's
-// real-time loop: an address Tailscale never reports is asked about once a
-// second until the wait ends and then served on loopback at the same port; an
-// address Tailscale starts reporting ends the wait; and a failure that is not
-// about Tailscale fails at once.
 func TestListenWaitingWaitsForTailscaleThenServesLoopback(t *testing.T) {
 	t.Parallel()
 	const tailscale = "100.64.0.7:0"
@@ -57,8 +52,6 @@ func TestListenWaitingWaitsForTailscaleThenServesLoopback(t *testing.T) {
 				return []netip.Addr{netip.MustParseAddr("100.64.0.7")}, nil
 			},
 		})
-		// This host does not hold the address, so the bind itself fails:
-		// the wait ended because Tailscale reported it.
 		if err == nil || errors.Is(err, daemonshell.ErrTailscaleAddressAbsent) || absent != nil || asked.Load() != 3 {
 			t.Fatalf("err = %v, absent = %v, asked %d times; want the bind's failure on the third ask",
 				err, absent, asked.Load())

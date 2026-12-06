@@ -100,7 +100,7 @@ func TestHTTPRunDoctorSurvivesRestartAndReplayDoesNotRunAgain(t *testing.T) {
 	t.Cleanup(func() { _ = f.store.Close() })
 	f.service = signet.NewService(f.store, signet.WithClock(func() time.Time { return *f.now }),
 		signet.WithDoctorSchedule(testDoctorScheduleID, func() bool { return true }))
-	sched = doctorScheduler(t, f, &calls) // Startup preserves the already-due clock.
+	sched = doctorScheduler(t, f, &calls)
 	if err := sched.RunOnce(ctx); err != nil || calls != 1 {
 		t.Fatalf("after restart: calls=%d err=%v", calls, err)
 	}
@@ -147,7 +147,7 @@ func TestHTTPRunDoctorRejectsAnArmedJobWithoutARunningConsumer(t *testing.T) {
 	f := doctorFixture(t)
 	calls := 0
 	sched := doctorScheduler(t, f, &calls)
-	available := false // A retained schedule in a mode without diagnostics.
+	available := false
 	f.service = signet.NewService(f.store, signet.WithClock(func() time.Time { return *f.now }),
 		signet.WithDoctorSchedule(testDoctorScheduleID, func() bool { return available }))
 	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
@@ -173,6 +173,6 @@ func TestHTTPRunDoctorRejectsAnArmedJobWithoutARunningConsumer(t *testing.T) {
 		if err := sched.RunOnce(ctx); err != nil {
 			t.Fatal(err)
 		}
-		available = false // The consumer stopped while HTTP remained available.
+		available = false
 	}
 }

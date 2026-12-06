@@ -36,8 +36,6 @@ const (
 	adoptCodexAccount  = "acct-fixture-codex"
 )
 
-// authAdoptFixture is a store holding the two flag-era identities the daemon
-// runs on before the cutover, with the Codex identity's live store on disk.
 type authAdoptFixture struct {
 	dbPath, storeRoot, storePath, promptDir string
 	observed                                int
@@ -45,7 +43,6 @@ type authAdoptFixture struct {
 
 func newAuthAdoptFixture(t *testing.T) *authAdoptFixture {
 	t.Helper()
-	// The Codex store path is recorded resolved, as enroll-codex records it.
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -85,8 +82,6 @@ func newAuthAdoptFixture(t *testing.T) *authAdoptFixture {
 	return f
 }
 
-// writeCodexStore writes the live store; an empty account leaves the tokens
-// naming none.
 func (f *authAdoptFixture) writeCodexStore(t *testing.T, account string) {
 	t.Helper()
 	var auth map[string]any
@@ -130,7 +125,6 @@ func (f *authAdoptFixture) recordIdentity(t *testing.T, identity domain.AuthIden
 	})
 }
 
-// authAdoptSnapshot is everything adoption may write for the two identities.
 type authAdoptSnapshot struct {
 	Identities  []domain.AuthIdentity
 	Enrollments []domain.ClientEnrollment
@@ -193,13 +187,8 @@ func (f *authAdoptFixture) deps() authAdoptDeps {
 	}
 }
 
-// adoptAntigravityHome is the one Antigravity home the fixture's runtime
-// holds; any other volume fails inspection.
 const adoptAntigravityHome = "freeside-google-agy-home"
 
-// adoptHomeRuntime holds only adoptAntigravityHome; any method but
-// InspectVolume panics on the nil embedded interface, proving adoption ran
-// no guest.
 type adoptHomeRuntime struct{ ward.Runtime }
 
 func (adoptHomeRuntime) InspectVolume(_ context.Context, name string) (ward.VolumeSummary, error) {
@@ -209,8 +198,6 @@ func (adoptHomeRuntime) InspectVolume(_ context.Context, name string) (ward.Volu
 	return ward.VolumeSummary{Name: name}, nil
 }
 
-// antigravityArgs are the flags that adopt an Antigravity home under a new
-// Google identity.
 func antigravityArgs(volume string) []string {
 	return []string{
 		"-antigravity-auth-identity", "google-agy", "-antigravity-cost-owner", "operator",
@@ -219,17 +206,12 @@ func antigravityArgs(volume string) []string {
 	}
 }
 
-// adoptJudgmentModel is the model the fixture's adoption gives the call
-// offer; adoptSpecifierModel and adoptImplementerModel are the writers',
-// the implementer's shared with the remediator.
 const (
 	adoptJudgmentModel    = "claude-judgment-fixture-1"
 	adoptSpecifierModel   = "claude-specifier-fixture-1"
 	adoptImplementerModel = "claude-implementer-fixture-1"
 )
 
-// adoptWriterArgs are the writer flags every adoption passes: the specifier
-// on its own model, the implementer and remediator on one.
 func adoptWriterArgs() []string {
 	return []string{
 		"-specifier-model", adoptSpecifierModel, "-specifier-effort", "high",
@@ -238,15 +220,10 @@ func adoptWriterArgs() []string {
 	}
 }
 
-// adoptEscalatedArgs give the specifier an escalated counterpart, which is
-// what asks for the triager's work: a test that expects every judgment role
-// admitted adopts with them.
 func adoptEscalatedArgs() []string {
 	return []string{"-specifier-escalated-model", "claude-specifier-escalated", "-specifier-escalated-effort", "max"}
 }
 
-// adoptWriterLines are the lineup lines the writer flags produce: the
-// remediator shares the implementer's agent.
 func adoptWriterLines() []string {
 	return []string{
 		"specifier=" + adoptClaudeEnrollment + "/" + adoptSpecifierModel + "/high",
@@ -255,16 +232,10 @@ func adoptWriterLines() []string {
 	}
 }
 
-// adoptClaudeEnrollment is the writer identity's enrollment, which every
-// writer and judgment line selects.
 const adoptClaudeEnrollment = "claude-main/claude_code"
 
-// adoptCodexReviewLine is the reviewer line adoption emits for the Codex
-// review identity.
 const adoptCodexReviewLine = "reviewer=codex-review/codex_cli/gpt-fixture-1/high"
 
-// args is the adoption of both identities with the shadow arm off; extra
-// flags append, and a later flag overrides an earlier one.
 func (f *authAdoptFixture) args(extra ...string) []string {
 	args := []string{
 		"-db", f.dbPath, "-auth-identity", "claude-main", "-review-auth-identity", "codex-review",
@@ -280,8 +251,6 @@ func (f *authAdoptFixture) args(extra ...string) []string {
 	return append(append(args, adoptWriterArgs()...), extra...)
 }
 
-// shadowArgs is args with the shadow arm on: the cost owner that turns it on
-// and the model and effort its reviewer agent then needs.
 func (f *authAdoptFixture) shadowArgs(extra ...string) []string {
 	return f.args(append([]string{
 		"-shadow-review-cost-owner", "operator",
@@ -289,7 +258,6 @@ func (f *authAdoptFixture) shadowArgs(extra ...string) []string {
 	}, extra...)...)
 }
 
-// run runs the command with the patch on stdout and the report on stderr.
 func (f *authAdoptFixture) run(t *testing.T, args []string) (authAdoptReport, []byte, error) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -319,9 +287,6 @@ func gitForAdoptTest(t *testing.T, dir string, stdin []byte, args ...string) str
 	return strings.TrimSpace(string(out))
 }
 
-// commitAdoptedPatch commits the emitted patch in a fresh checkout and
-// returns the checkout and the commit, as the operator hands them to the
-// daemon.
 func commitAdoptedPatch(t *testing.T, patch []byte) (checkout, commit string) {
 	t.Helper()
 	checkout = t.TempDir()
@@ -331,8 +296,6 @@ func commitAdoptedPatch(t *testing.T, patch []byte) (checkout, commit string) {
 	return checkout, gitForAdoptTest(t, checkout, nil, "rev-parse", "HEAD")
 }
 
-// loadAdoptedPatch commits the emitted patch in a fresh checkout and reads
-// it back through the loader the daemon uses.
 func loadAdoptedPatch(t *testing.T, patch []byte) agenttree.Tree {
 	t.Helper()
 	checkout, commit := commitAdoptedPatch(t, patch)
@@ -355,8 +318,6 @@ func lineupRoles(tree agenttree.Tree) []string {
 	return roles
 }
 
-// judgmentLines is the lineup lines adoption emits for the judgment roles
-// whose prompt the daemon owns, in lineup order.
 func judgmentLines() []string {
 	var lines []string
 	for _, role := range agentbaseline.JudgmentRoles() {
@@ -367,9 +328,6 @@ func judgmentLines() []string {
 	return lines
 }
 
-// TestAuthAdoptEnrollsBothIdentitiesAndEmitsAResolvingTree covers the two
-// adoptions, the interim facts the flag path still reads, and the round trip
-// of the emitted patch through the loader.
 func TestAuthAdoptEnrollsBothIdentitiesAndEmitsAResolvingTree(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -397,8 +355,6 @@ func TestAuthAdoptEnrollsBothIdentitiesAndEmitsAResolvingTree(t *testing.T) {
 	}
 	for _, id := range []domain.AuthIdentityID{"claude-main", "codex-review"} {
 		was, is := before.identity(t, id), after.identity(t, id)
-		// The daemon still runs on the flags until the cutover, and they read
-		// exactly these: the interim facts and the enabled bit.
 		if !is.SameFixedBindings(was) || !is.Enabled || is.AccountBinding == "" {
 			t.Fatalf("identity %s after adoption = %+v", id, is)
 		}
@@ -438,8 +394,6 @@ func TestAuthAdoptEnrollsBothIdentitiesAndEmitsAResolvingTree(t *testing.T) {
 	if got := lineupRoles(tree); !reflect.DeepEqual(got, wantRoles) {
 		t.Fatalf("lineup = %v, want %v", got, wantRoles)
 	}
-	// Each writer's line runs on the Claude enrollment with the model and
-	// effort its flags gave it, and the reviewer's on the Codex enrollment.
 	for role, want := range map[domain.RoleName]domain.TaskLineSelection{
 		domain.RoleSpecifier:   {EnrollmentID: after.Enrollments[0].ID, ModelID: adoptSpecifierModel, Effort: "high"},
 		domain.RoleImplementer: {EnrollmentID: after.Enrollments[0].ID, ModelID: adoptImplementerModel, Effort: "high"},
@@ -453,8 +407,6 @@ func TestAuthAdoptEnrollsBothIdentitiesAndEmitsAResolvingTree(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptTwiceChangesNothing reruns adoption: each identity keeps its
-// enrollment, no generation is appended, and no volume is observed again.
 func TestAuthAdoptTwiceChangesNothing(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -474,14 +426,12 @@ func TestAuthAdoptTwiceChangesNothing(t *testing.T) {
 	if second := f.snapshot(t); !reflect.DeepEqual(first, second) || f.observed != observed {
 		t.Fatalf("second adopt changed the store or observed the volume:\n%+v\n%+v", first, second)
 	}
-	// A reused enrollment still refuses a cost owner that is not the stored one.
 	if _, _, err := f.run(t, f.args("-review-cost-owner", "someone-else")); err == nil ||
 		!strings.Contains(err.Error(), `has cost owner "review-operator"`) {
 		t.Fatalf("adopt with another cost owner = %v", err)
 	}
 }
 
-// TestAuthAdoptOneIdentityIsOneAdoption names one identity under both flags.
 func TestAuthAdoptOneIdentityIsOneAdoption(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -517,11 +467,6 @@ func TestAuthAdoptOneIdentityIsOneAdoption(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptKeepsAnEnrolledIdentityDisabled covers the ordering rule:
-// adoption enables only in its first-enrollment write. An identity disabled
-// after it was enrolled (the write here stands in for `auth disable`) is
-// reused as it stands, and the report says so, because the emitted tree
-// refuses to resolve it.
 func TestAuthAdoptKeepsAnEnrolledIdentityDisabled(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -567,9 +512,6 @@ func setIdentityEnabled(t *testing.T, st *store.Store, id domain.AuthIdentityID,
 	}
 }
 
-// TestAuthAdoptShadowArm records the shadow reviewer line while the shadow
-// arm is on, and refuses a shadow cost owner that is not the implementation
-// identity's.
 func TestAuthAdoptShadowArm(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -586,16 +528,12 @@ func TestAuthAdoptShadowArm(t *testing.T) {
 	}
 	tree := loadAdoptedPatch(t, patch)
 	roles := lineupRoles(tree)
-	// The shadow reviewer's line names the model and effort adoption was
-	// given.
 	if len(roles) != 5+len(judgmentLines()) ||
 		roles[4] != "shadow_reviewer="+adoptClaudeEnrollment+"/claude-opus/high" {
 		t.Fatalf("lineup = %v", roles)
 	}
 }
 
-// With the escalated specifier pair, adoption emits the escalated line right
-// after the specifier's, on the specifier's enrollment.
 func TestAuthAdoptEscalatedSpecifier(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -606,16 +544,12 @@ func TestAuthAdoptEscalatedSpecifier(t *testing.T) {
 	}
 	tree := loadAdoptedPatch(t, patch)
 	roles := lineupRoles(tree)
-	// The escalated line is keyed by the enrollment it escalates on and
-	// moves only the model and effort.
 	if len(roles) < 2 || roles[0] != adoptWriterLines()[0] ||
 		roles[1] != "specifier.escalated."+adoptClaudeEnrollment+"="+adoptClaudeEnrollment+"/claude-specifier-escalated/max" {
 		t.Fatalf("lineup = %v", roles)
 	}
 }
 
-// An escalated pair with one flag, or equal to the specifier's own pair, is
-// refused before anything is recorded.
 func TestAuthAdoptRefusesAnEscalatedSpecifierItCannotWrite(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -659,11 +593,6 @@ func TestAuthAdoptRefusesAnEscalatedSpecifierItCannotWrite(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptRefusesAWriterSelectionItCannotWrite covers the refusals that
-// keep adoption from writing a writer agent that would run on the CLI's own
-// default or that the daemon would refuse to launch: a writer launch passes
-// the model and the effort, so every writer role names both. Each is
-// refused before anything is recorded.
 func TestAuthAdoptRefusesAWriterSelectionItCannotWrite(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -704,10 +633,6 @@ func TestAuthAdoptRefusesAWriterSelectionItCannotWrite(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptRefusesAReviewSelectionItCannotWrite covers the refusals that
-// keep adoption from writing a review agent the daemon would refuse to
-// launch: a review launch always passes a model and an effort. Each is
-// refused before anything is recorded.
 func TestAuthAdoptRefusesAReviewSelectionItCannotWrite(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -775,10 +700,6 @@ func TestAuthAdoptRefusesAReviewSelectionItCannotWrite(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptJudgmentLines covers the judgment roles' lines: every role
-// with a built site gets one on the Claude enrollment at the model and
-// effort adoption was given, the publication author only when its prompt
-// file is named, and that line records the file's digest.
 func TestAuthAdoptJudgmentLines(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -823,9 +744,6 @@ func TestAuthAdoptJudgmentLines(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptWithoutAJudgmentModelWritesNoJudgmentLines covers adoption
-// with no -judgment-model: the tree has no call adapter and no judgment
-// line, so nothing in it could launch a call with no model.
 func TestAuthAdoptWithoutAJudgmentModelWritesNoJudgmentLines(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -845,10 +763,6 @@ func TestAuthAdoptWithoutAJudgmentModelWritesNoJudgmentLines(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptRefusesAJudgmentModelItCannotWrite covers the refusals that
-// keep adoption from writing judgment lines that could never admit, or that
-// would launch at an effort the call agent never asked. Each is refused
-// before anything is recorded.
 func TestAuthAdoptRefusesAJudgmentModelItCannotWrite(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -892,9 +806,6 @@ func TestAuthAdoptRefusesAJudgmentModelItCannotWrite(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptRefusesACostOwnerMismatchBeforeRecording gives the review
-// identity a stored cost owner the flags disagree with: nothing is recorded
-// for either identity.
 func TestAuthAdoptRefusesACostOwnerMismatchBeforeRecording(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -921,12 +832,6 @@ func TestAuthAdoptRefusesACostOwnerMismatchBeforeRecording(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptReportsAnUnadoptableReviewIdentity covers both unadoptable
-// shapes for the review identity: nothing is recorded for it, the Claude
-// identity is still adopted, and the tree carries no review agent. Each shape
-// also runs with the identity stored disabled: an adoption that records no
-// enrollment enables nothing, including the one refused inside the
-// first-enrollment transaction.
 func TestAuthAdoptReportsAnUnadoptableReviewIdentity(t *testing.T) {
 	t.Parallel()
 	for name, arrange := range map[string]func(*testing.T, *authAdoptFixture){
@@ -970,9 +875,6 @@ func TestAuthAdoptReportsAnUnadoptableReviewIdentity(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptUnadoptableClaudeIdentityEmitsNoPatch leaves the Claude
-// account unattested: the identity is reported, nothing is recorded for it,
-// and no tree is emitted because every writer role runs the Claude agent.
 func TestAuthAdoptUnadoptableClaudeIdentityEmitsNoPatch(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -983,8 +885,6 @@ func TestAuthAdoptUnadoptableClaudeIdentityEmitsNoPatch(t *testing.T) {
 		t.Fatalf("auth adopt = %v", err)
 	}
 	var report authAdoptReport
-	// The patch would have owned stdout, so the report is on stderr and
-	// stdout stays empty for the pipe into git apply.
 	if err := json.Unmarshal(stderr.Bytes(), &report); err != nil || stdout.Len() != 0 {
 		t.Fatalf("decode %q: %v; stdout = %q", stderr.String(), err, stdout.String())
 	}
@@ -996,7 +896,6 @@ func TestAuthAdoptUnadoptableClaudeIdentityEmitsNoPatch(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptWritesThePatchToAFileOutsideAnyCheckout covers -patch.
 func TestAuthAdoptWritesThePatchToAFileOutsideAnyCheckout(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -1048,9 +947,6 @@ func TestAuthAdoptRefusesAMissingIdentity(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptReportsTheFirstAdoptionWhenTheSecondFails removes the Codex
-// store: the Claude adoption is already recorded, so the report says so
-// beside the error, and a rerun reuses it.
 func TestAuthAdoptReportsTheFirstAdoptionWhenTheSecondFails(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -1071,9 +967,6 @@ func TestAuthAdoptReportsTheFirstAdoptionWhenTheSecondFails(t *testing.T) {
 	}
 }
 
-// TestDaemonLoadsTheAdoptedTreeAtItsCommit covers the daemon's side of the
-// hand-off: the tree flags read the committed patch, cite the revision adopt
-// reported, and ignore the checkout's working tree.
 func TestDaemonLoadsTheAdoptedTreeAtItsCommit(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -1082,7 +975,6 @@ func TestDaemonLoadsTheAdoptedTreeAtItsCommit(t *testing.T) {
 		t.Fatalf("auth adopt: %v", err)
 	}
 	checkout, commit := commitAdoptedPatch(t, patch)
-	// An uncommitted edit must not reach admission.
 	if err := os.WriteFile(filepath.Join(checkout, "policy", "lineup"), []byte("edited\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1108,13 +1000,6 @@ func TestDaemonLoadsTheAdoptedTreeAtItsCommit(t *testing.T) {
 	}
 }
 
-// TestAdoptedPatchResolvesAndAdmitsEveryRole is the cutover's admission
-// proof: against the store adoption wrote, the committed patch resolves all
-// five roles, and each writer role passes the five admission steps for the
-// prompt the daemon runs it with, attended and unattended. It runs from both
-// starting stores: identities stored enabled, and the upgrade case, the rows
-// the pre-#867 harness seed step wrote (disabled, with no account binding and
-// no cost owner), which adoption enables.
 func TestAdoptedPatchResolvesAndAdmitsEveryRole(t *testing.T) {
 	t.Parallel()
 	for name, seedDisabled := range map[string]bool{
@@ -1185,9 +1070,6 @@ func assertAdoptedPatchResolvesAndAdmitsEveryRole(t *testing.T, f *authAdoptFixt
 			}
 			prompt, writer := prompts[role]
 			if !writer {
-				// The review roles have no ward stage to admit: a review is
-				// admitted by the review check, which records a snapshot and
-				// does not enforce launch coverage yet (#1980).
 				if _, err := selection.CheckRole(
 					ctx, st, role, agent.Line.PromptDigest, now,
 				); !errors.Is(err, engine.ErrAgentNotAdmissible) {
@@ -1204,7 +1086,6 @@ func assertAdoptedPatchResolvesAndAdmitsEveryRole(t *testing.T, f *authAdoptFixt
 				t.Fatalf("role %s binding = %+v", role, binding)
 			}
 		}
-		// A lineup without the role refuses, naming it.
 		_, err := engine.ResolveRole(ctx, st, agenttree.Tree{}, domain.RoleReviewer)
 		if !errors.Is(err, engine.ErrAgentNotAdmissible) || !strings.Contains(err.Error(), "role reviewer") {
 			t.Fatalf("resolve against an empty tree = %v", err)
@@ -1212,11 +1093,8 @@ func assertAdoptedPatchResolvesAndAdmitsEveryRole(t *testing.T, f *authAdoptFixt
 	})
 }
 
-// adoptClaudeReviewModel is the model the fixture's Claude reviewer offer names.
 const adoptClaudeReviewModel = "claude-review-fixture-1"
 
-// claudeReviewArgs adopts claude-review as a Claude reviewer beside the
-// claude-main writer: no Codex store, and a Claude review model.
 func (f *authAdoptFixture) claudeReviewArgs(extra ...string) []string {
 	return f.args(append([]string{
 		"-review-auth-identity", "claude-review", "-review-harness", "claude_code",
@@ -1224,8 +1102,6 @@ func (f *authAdoptFixture) claudeReviewArgs(extra ...string) []string {
 	}, extra...)...)
 }
 
-// recordClaudeReviewIdentity records claude-review, a Claude identity with a
-// setup-token volume and no enrollment.
 func (f *authAdoptFixture) recordClaudeReviewIdentity(t *testing.T) {
 	t.Helper()
 	f.recordIdentity(t, domain.AuthIdentity{
@@ -1237,8 +1113,6 @@ func (f *authAdoptFixture) recordClaudeReviewIdentity(t *testing.T) {
 	})
 }
 
-// enrollClaudeReviewIdentity enrolls claude-review the way an attested Claude
-// adoption does, standing in for auth add's setup-token enrollment.
 func (f *authAdoptFixture) enrollClaudeReviewIdentity(t *testing.T) {
 	t.Helper()
 	if _, _, err := f.run(t, f.args(
@@ -1249,11 +1123,6 @@ func (f *authAdoptFixture) enrollClaudeReviewIdentity(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptClaudeReviewer covers -review-harness claude_code (#397). A
-// review identity auth add has not enrolled is reported unadoptable, because
-// no account is attested for it; once enrolled, adoption reuses its
-// enrollment and the tree's reviewer line names a Claude review agent on it,
-// which the routed review resolution admits under setup_token only.
 func TestAuthAdoptClaudeReviewer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1313,14 +1182,12 @@ func TestAuthAdoptClaudeReviewer(t *testing.T) {
 			got.ReviewModel != adoptClaudeReviewModel || got.ReviewReasoningEffort != "high" {
 			t.Fatalf("Claude reviewer selection = %+v", got)
 		}
-		// The daemon resolves the same reviewer from the line.
 		cfg := daemoncompose.ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, ReviewAuthMode: ward.CodexAuthSetupToken}
 		daemon, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now)
 		if err != nil || daemon.ReviewProvider != got.ReviewProvider ||
 			daemon.ReviewAuthIdentityID != "claude-review" || daemon.ReviewModel != adoptClaudeReviewModel {
 			t.Fatalf("daemon review selection = %+v, %v", daemon, err)
 		}
-		// A Codex auth mode is not one the Claude reviewer accepts.
 		for _, mode := range []ward.CodexAuthMode{ward.CodexAuthSubscription, ward.CodexAuthAPIKey} {
 			_, err := resolvePreflightAgents(ctx, st, tree, revision, mode, false, now)
 			var mismatch *daemoncompose.ReviewProviderMismatch
@@ -1335,8 +1202,6 @@ func TestAuthAdoptClaudeReviewer(t *testing.T) {
 	})
 }
 
-// TestAuthAdoptOneIdentityClaudeReviewer names the writer identity as a
-// Claude reviewer: one adoption, and the reviewer agent on its enrollment.
 func TestAuthAdoptOneIdentityClaudeReviewer(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -1403,8 +1268,6 @@ const (
 	adoptSecondAccount = "acct-fixture-claude-second"
 )
 
-// recordSecondWriter records the second writer subscription's flag-era
-// identity, as the deputy records it over its existing volume.
 func (f *authAdoptFixture) recordSecondWriter(t *testing.T, volume string) {
 	t.Helper()
 	f.recordIdentity(t, domain.AuthIdentity{
@@ -1413,7 +1276,6 @@ func (f *authAdoptFixture) recordSecondWriter(t *testing.T, volume string) {
 	})
 }
 
-// secondWriterArgs is args with the second writer subscription.
 func (f *authAdoptFixture) secondWriterArgs(extra ...string) []string {
 	return f.args(append([]string{
 		"-second-auth-identity", "claude-second", "-second-cost-owner", "second-operator",
@@ -1421,12 +1283,6 @@ func (f *authAdoptFixture) secondWriterArgs(extra ...string) []string {
 	}, extra...)...)
 }
 
-// The second writer is adopted over its own volume with its own account and
-// reported third. The tree gains a -second copy of each writer agent on its
-// enrollment and keeps the one-writer tree's lineup lines, each -second
-// agent resolves to the second volume, a rerun reuses all three
-// enrollments, and the routing policy accepts an order across both
-// identities' implementers.
 func TestAuthAdoptSecondWriter(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1460,8 +1316,6 @@ func TestAuthAdoptSecondWriter(t *testing.T) {
 		t.Fatalf("lineup = %v, want the one-writer lineup %v", got, want)
 	}
 	f.withStore(t, func(st *store.Store) {
-		// The second writer's enrollment mounts the second identity's
-		// volume.
 		if volume, err := resolvePreflightSecondWriter(ctx, st, "claude-second"); err != nil || volume != adoptSecondVolume {
 			t.Fatalf("second writer volume = %q, %v; want %q", volume, err, adoptSecondVolume)
 		}
@@ -1482,7 +1336,6 @@ func TestAuthAdoptSecondWriter(t *testing.T) {
 	}
 
 	checkout, commit := commitAdoptedPatch(t, patch)
-	// The policy orders the two writers' enrollments.
 	order := "implementer=" + adoptClaudeEnrollment + ",claude-second/claude_code"
 	output, err := runRouting(ctx, "set", "-db", f.dbPath, "-agent-tree", checkout, "-agent-tree-commit", commit,
 		"-order", order, "-drain-first", string(snap.identity(t, "claude-second").EffectiveUsagePool()))
@@ -1494,8 +1347,6 @@ func TestAuthAdoptSecondWriter(t *testing.T) {
 	}
 }
 
-// Second writer flags that are not a second subscription are refused before
-// anything is recorded.
 func TestAuthAdoptRefusesASecondWriterThatIsNotASecondSubscription(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -1524,7 +1375,6 @@ func TestAuthAdoptRefusesASecondWriterThatIsNotASecondSubscription(t *testing.T)
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAuthAdoptFixture(t)
-			// A Claude reviewer recorded by auth add, on a volume of its own.
 			f.recordIdentity(t, domain.AuthIdentity{
 				ID: "claude-review", Provider: "claude", AuthStoreMutationLease: true, Enabled: true,
 				Interim: domain.InterimClientFacts{
@@ -1543,8 +1393,6 @@ func TestAuthAdoptRefusesASecondWriterThatIsNotASecondSubscription(t *testing.T)
 	}
 }
 
-// A second writer that cannot be adopted, here because its account is the
-// reviewer's, is reported third and emits no patch, as the first does.
 func TestAuthAdoptUnadoptableSecondWriterEmitsNoPatch(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -1559,12 +1407,6 @@ func TestAuthAdoptUnadoptableSecondWriterEmitsNoPatch(t *testing.T) {
 	}
 }
 
-// TestAuthAdoptRunsInADriverlessDaemon pins adoption on a running prod
-// (#2083). Through the control socket of a daemon that runs no driver it
-// adopts as on a stopped root and writes the patch where -patch says; the
-// same daemon running a driver refuses with one line and records nothing;
-// and the command refuses before forwarding what the daemon, which reads and
-// writes the files from its own working directory, cannot honor.
 func TestAuthAdoptRunsInADriverlessDaemon(t *testing.T) {
 	t.Parallel()
 	for _, state := range []daemoncompose.ExecutionState{
@@ -1610,9 +1452,6 @@ func TestAuthAdoptRunsInADriverlessDaemon(t *testing.T) {
 	}
 }
 
-// serveAdoptControl serves f's store on a control socket as a running prod
-// in state would, holding the database's daemon lock so commands forward to
-// it, with the fixture's volume observation in place of the container CLI.
 func serveAdoptControl(t *testing.T, f *authAdoptFixture, state daemoncompose.ExecutionState) {
 	t.Helper()
 	st, _, err := openStoreWithTopicKey(t.Context(), f.dbPath, store.Options{})
@@ -1646,9 +1485,6 @@ func serveAdoptControl(t *testing.T, f *authAdoptFixture, state daemoncompose.Ex
 	}
 }
 
-// An Antigravity home is adopted under a new Google identity and reported
-// last, with a generation that has no store digest and no expiry. The tree
-// gains no line for it, and a rerun reuses the enrollment.
 func TestAuthAdoptAntigravityHome(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -1699,8 +1535,6 @@ func TestAuthAdoptAntigravityHome(t *testing.T) {
 	}
 }
 
-// A home the runtime does not hold fails the run with no patch, after the
-// identities adopted before it are reported.
 func TestAuthAdoptMissingAntigravityHomeEmitsNoPatch(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -1713,8 +1547,6 @@ func TestAuthAdoptMissingAntigravityHomeEmitsNoPatch(t *testing.T) {
 	}
 }
 
-// A volume another identity holds, by its interim facts or its current
-// generation, is refused as a home before anything is recorded.
 func TestAuthAdoptRefusesAnotherIdentitysVolumeAsAnAntigravityHome(t *testing.T) {
 	t.Parallel()
 	for name, volume := range map[string]string{
@@ -1725,8 +1557,6 @@ func TestAuthAdoptRefusesAnotherIdentitysVolumeAsAnAntigravityHome(t *testing.T)
 			t.Parallel()
 			f := newAuthAdoptFixture(t)
 			if volume == "" {
-				// The Codex identity's store, once adoption records its
-				// generation.
 				if _, _, err := f.run(t, f.args()); err != nil {
 					t.Fatalf("first adopt: %v", err)
 				}

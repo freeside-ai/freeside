@@ -24,9 +24,6 @@ func withAttachments(in intent, list []domain.StageInputAttachment) intent {
 	return in
 }
 
-// The prompt's attachment list comes from the admitted spec, so a stored
-// intent re-renders the same prompt at regate, and the provider cannot
-// mutate the intent through it.
 func TestPromptInputsCarryAdmittedAttachments(t *testing.T) {
 	t.Parallel()
 	list := testAttachments()

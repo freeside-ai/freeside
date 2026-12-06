@@ -195,9 +195,6 @@ func TestEnrollCodexAuthKeepsCodex0167TokenMembers(t *testing.T) {
 	assertCodex0167TokenMembers(t, written)
 }
 
-// TestEnrollCodexAuthAcceptsResolvedInitialProjection proves a first
-// enrollment reports its daemon-resolved item, on the fresh path and on the
-// retry that recovers a verified operation whose projection never ran.
 func TestEnrollCodexAuthAcceptsResolvedInitialProjection(t *testing.T) {
 	t.Parallel()
 	t.Run("fresh", func(t *testing.T) {
@@ -324,10 +321,6 @@ func TestEnrollCodexAuthRecoversVerifiedProjectionWithoutInput(t *testing.T) {
 	}
 }
 
-// TestCodexAuthAddLeavesPendingRecoveryToEnrollCodex proves auth add never
-// finishes an earlier verified replacement whose marker is still open. It
-// sends the operator to enroll-codex and back to auth add, and to auth list,
-// since an earlier auth add may already have committed the enrollment.
 func TestCodexAuthAddLeavesPendingRecoveryToEnrollCodex(t *testing.T) {
 	t.Parallel()
 	cfg, journal, _, refresher, _, _ := codexAuthEnrollmentFixture(t)
@@ -351,10 +344,6 @@ func TestCodexAuthAddLeavesPendingRecoveryToEnrollCodex(t *testing.T) {
 	}
 }
 
-// TestCodexAuthAddHandsFinishedFirstEnrollmentToAdoption proves auth add on
-// an identity whose first enrollment finished returns the adoption sentinel
-// before it reads the input login, which that enrollment already spent, and
-// begins, refreshes, and projects nothing.
 func TestCodexAuthAddHandsFinishedFirstEnrollmentToAdoption(t *testing.T) {
 	t.Parallel()
 	cfg, journal, _, refresher, inputPath, _ := codexAuthEnrollmentFixture(t)
@@ -639,8 +628,6 @@ func TestEnrollCodexAuthRecordsCredentialFreeVerificationFailure(t *testing.T) {
 
 func TestEnrollCodexAuthRejectsMismatchedProjectedItem(t *testing.T) {
 	t.Parallel()
-	// initial selects the first-enrollment projection, which must come back
-	// resolved by the daemon; any other must come back open.
 	tests := map[string]struct {
 		initial bool
 		mutate  func(*domain.AttentionItem)

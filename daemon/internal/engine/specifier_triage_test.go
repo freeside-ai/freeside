@@ -19,8 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// triageClient is an inference client with only the triager's site, whose
-// budget allows calls calls.
 func triageClient(t *testing.T, driver inference.Driver, calls int) *inference.Client {
 	t.Helper()
 	root := t.TempDir()
@@ -43,9 +41,6 @@ func triageClient(t *testing.T, driver inference.Driver, calls int) *inference.C
 	return client
 }
 
-// addTriagerLine rebuilds the fixture's tree with the call agent and a
-// triager line on it, as adoption does when it is given a judgment model.
-// Call it before the other tree helpers: it starts from the baseline.
 func (f *agentAdmissionFixture) addTriagerLine(t *testing.T) {
 	t.Helper()
 	prompts := maps.Clone(agentTestPrompts)
@@ -60,14 +55,11 @@ func (f *agentAdmissionFixture) addTriagerLine(t *testing.T) {
 	f.useTree(t, tree)
 }
 
-// triageFixture is the admission fixture with an escalated specifier line, a
-// triager line, and a triager client whose driver answers with output.
 func triageFixture(t *testing.T, output string) (*agentAdmissionFixture, *inferencefake.Driver) {
 	t.Helper()
 	return triageFixtureOn(t, output, agentTestEscalatedModel)
 }
 
-// triageFixtureOn is triageFixture with the escalated counterpart on model.
 func triageFixtureOn(t *testing.T, output, model string) (*agentAdmissionFixture, *inferencefake.Driver) {
 	t.Helper()
 	f, driver := unregisteredTriageFixtureOn(t, output, model)
@@ -79,9 +71,6 @@ func triageFixtureOn(t *testing.T, output, model string) (*agentAdmissionFixture
 	return f, driver
 }
 
-// unregisteredTriageFixture is triageFixture for a run whose project was
-// never registered, as for a task submitted for a repository label intake
-// has not seen.
 func unregisteredTriageFixture(t *testing.T, output string) (*agentAdmissionFixture, *inferencefake.Driver) {
 	t.Helper()
 	return unregisteredTriageFixtureOn(t, output, agentTestEscalatedModel)
@@ -99,10 +88,6 @@ func unregisteredTriageFixtureOn(t *testing.T, output, model string) (*agentAdmi
 	return f, driver
 }
 
-// admitSpecifier runs the engine's admission of the fixture run's
-// specification stage under invocation. Admission holds while the task's
-// triage call runs outside it, so this waits for that call and admits again,
-// as the next pass would.
 func (f *agentAdmissionFixture) admitSpecifier(
 	t *testing.T, invocation domain.InvocationID,
 ) (domain.ExecutionAdmission, error) {
@@ -118,8 +103,6 @@ func (f *agentAdmissionFixture) admitSpecifier(
 	return admission, err
 }
 
-// admitSpecifierOnce is one admission of the fixture run's specification
-// stage under invocation, as one pass makes it.
 func (f *agentAdmissionFixture) admitSpecifierOnce(
 	t *testing.T, invocation domain.InvocationID,
 ) (domain.ExecutionAdmission, bool, error) {
@@ -139,7 +122,6 @@ func (f *agentAdmissionFixture) admitSpecifierOnce(
 	return admission, admitted, err
 }
 
-// triageState reads the fixture task's triage record and lines.
 func (f *agentAdmissionFixture) triageState(t *testing.T) (*domain.TaskTriage, []domain.TaskLine) {
 	t.Helper()
 	task := f.task(t, f.run.ID)
@@ -163,8 +145,6 @@ func (f *agentAdmissionFixture) triageState(t *testing.T) (*domain.TaskTriage, [
 	return record, lines
 }
 
-// bindingRuns reports whether binding was admitted on the named selection
-// (nameSelection): the enrollment, model, and effort it ran.
 func (f *agentAdmissionFixture) bindingRuns(t *testing.T, binding *domain.AdmissionAgentBinding, name string) bool {
 	t.Helper()
 	return binding != nil && binding.SelectionAdmitted() && *f.lineSelection(t, name) == (domain.TaskLineSelection{
@@ -172,8 +152,6 @@ func (f *agentAdmissionFixture) bindingRuns(t *testing.T, binding *domain.Admiss
 	})
 }
 
-// A standard answer records the tier, writes no line, and leaves the
-// specifier on its lineup agent; a reattempt never calls again.
 func TestTriageStandardKeepsTheLineupSpecifier(t *testing.T) {
 	t.Parallel()
 	f, driver := triageFixture(t, `{"tier":"standard","reason":"A small fix."}`)
@@ -202,8 +180,6 @@ func TestTriageStandardKeepsTheLineupSpecifier(t *testing.T) {
 	}
 }
 
-// An escalated answer writes the specifier's triage line at the record's
-// instant, and admission runs the escalated counterpart under that line.
 func TestTriageEscalatedAdmitsTheCounterpart(t *testing.T) {
 	t.Parallel()
 	f, driver := triageFixture(t, `{"tier":"escalated","reason":"Changes the API schema."}`)
@@ -219,8 +195,6 @@ func TestTriageEscalatedAdmitsTheCounterpart(t *testing.T) {
 		f.lineAgent(lines[0]) != agentTestEscalatedAgent || !lines[0].SetAt.Equal(record.RecordedAt) {
 		t.Fatalf("lines = %+v, want one triage line on %s", lines, agentTestEscalatedAgent)
 	}
-	// Escalation moves the model and never the credential: the line keeps
-	// the specifier's enrollment and effort and takes the escalated model.
 	specifier, err := lineupLine(f.selection.Tree, domain.RoleSpecifier)
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +207,6 @@ func TestTriageEscalatedAdmitsTheCounterpart(t *testing.T) {
 		!f.bindingRuns(t, admission.AgentBinding, agentTestEscalatedAgent) {
 		t.Fatalf("binding = %+v, want the triage line on the counterpart", admission.AgentBinding)
 	}
-	// The fixture task has no source to read: the call names the project.
 	if fields := driver.Requests()[0].Fields; fields["project_name"] != "owner/repo" || fields["issue_title"] != "" {
 		t.Fatalf("fields = %v", fields)
 	}
@@ -245,10 +218,6 @@ func TestTriageEscalatedAdmitsTheCounterpart(t *testing.T) {
 	}
 }
 
-// An escalated specifier on the implementer's model and effort is one
-// selection under two names, as the baseline tree writes it when settings
-// pick that pair. The triage line's selection is the implementer's too, and
-// it still runs the counterpart.
 func TestTriageEscalatesToTheImplementersSelection(t *testing.T) {
 	t.Parallel()
 	f, _ := triageFixtureOn(t, `{"tier":"escalated","reason":"Changes the API schema."}`, "claude-implementer-test")
@@ -270,8 +239,6 @@ func TestTriageEscalatesToTheImplementersSelection(t *testing.T) {
 	}
 }
 
-// A run whose project was never registered still triages: the call names no
-// project, and the answer decides as for any other task.
 func TestTriageUnregisteredProject(t *testing.T) {
 	t.Parallel()
 	f, driver := unregisteredTriageFixture(t, `{"tier":"escalated","reason":"Changes the API schema."}`)
@@ -289,15 +256,13 @@ func TestTriageUnregisteredProject(t *testing.T) {
 	}
 }
 
-// Every way the triager fails to answer escalates, with its own outcome, so
-// an unavailable triager never puts a task on the smaller model.
 func TestTriageFailuresEscalate(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		setup   func(*testing.T, *agentAdmissionFixture, *inferencefake.Driver)
 		outcome domain.TriageOutcome
-		reason  string // empty: no reason
+		reason  string
 		calls   int
 	}{
 		{
@@ -318,7 +283,6 @@ func TestTriageFailuresEscalate(t *testing.T) {
 		},
 		{
 			name: "budget spent",
-			// The budget allows one call, which another task spent.
 			setup: func(t *testing.T, f *agentAdmissionFixture, d *inferencefake.Driver) {
 				f.engine.inference = triageClient(t, d, 1)
 				if _, reason, err := f.engine.inference.TriageSpecifier(t.Context(), inference.TriagerInput{
@@ -369,9 +333,6 @@ func TestTriageFailuresEscalate(t *testing.T) {
 	}
 }
 
-// Triage applies only to a task the lineup can escalate whose specifier has
-// neither an operator's line nor an admitted attempt: otherwise there is no
-// call and no record.
 func TestTriageSkips(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -420,8 +381,6 @@ func TestTriageSkips(t *testing.T) {
 	}
 }
 
-// An operator's change after triage supersedes the triage line: admission
-// runs the agent the change names.
 func TestTaskLineChangeSupersedesTriage(t *testing.T) {
 	t.Parallel()
 	f, _ := triageFixture(t, `{"tier":"escalated","reason":"Changes the API schema."}`)
@@ -440,9 +399,6 @@ func TestTaskLineChangeSupersedesTriage(t *testing.T) {
 	}
 }
 
-// recordSpecificationAdmission admits and records the fixture run's
-// specifier on a tree with no escalated line, then restores the tree: a task
-// whose specifier ran before triage could apply to it.
 func (f *agentAdmissionFixture) recordSpecificationAdmission(t *testing.T) {
 	t.Helper()
 	tree := f.selection.Tree
@@ -468,8 +424,6 @@ func (f *agentAdmissionFixture) recordSpecificationAdmission(t *testing.T) {
 	}
 }
 
-// escalatedSpecifierKey is the tree's key of the specifier agent's escalated
-// line.
 func escalatedSpecifierKey(t *testing.T) string {
 	t.Helper()
 	key, err := domain.LineupEscalatedKey(domain.RoleSpecifier, agentTestEnrollment)
@@ -479,7 +433,6 @@ func escalatedSpecifierKey(t *testing.T) string {
 	return strings.TrimPrefix(key, domain.LineupRoleKeyPrefix)
 }
 
-// withoutLineupLine returns tree without its lineup line under key.
 func withoutLineupLine(t *testing.T, tree agenttree.Tree, key string) agenttree.Tree {
 	t.Helper()
 	i := slices.IndexFunc(tree.Lineup, func(l agenttree.LineupLine) bool { return l.Key == key })

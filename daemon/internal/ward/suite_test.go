@@ -27,15 +27,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// suiteMarker is the inert fake credential the conformance suite tests seed
-// and prove contained; it matches the spike's marker.
 const suiteMarker = "FREESIDE_FAKE_PROVIDER_CREDENTIAL_DO_NOT_EXPORT"
 
-// newSuiteTest builds a Suite over the deterministic handoff fixture (fake
-// runtime, no-op sleep). The fake cannot model volume-attachment exclusion or
-// carry the seeded marker through an export, so the negative-probe outcomes
-// are scripted via its hooks for orchestration coverage; the real proof is
-// the host-gated reference-runtime test.
 func newSuiteTest(t *testing.T) (*Suite, *fakeRuntime) {
 	t.Helper()
 	fx := newHandoffFixture(t)
@@ -51,21 +44,13 @@ func newSuiteTest(t *testing.T) (*Suite, *fakeRuntime) {
 	if err != nil {
 		t.Fatalf("NewSuite = %v", err)
 	}
-	// PreJob cases model a backend whose startup Full already passed on the
-	// fixture's image. Full itself clears this state on entry and earns it
-	// again only on success.
 	generation, _ := b.beginConformanceProof(s.fx.AgentImage, nil)
 	b.finishConformanceProof(s.fx.AgentImage, generation, true)
-	// The default writer emits this run's sentinel; a passing-path export must
-	// carry it (and not the credential marker) for Full's non-vacuousness check.
-	// Tests that assert a containment failure override this.
 	fx.rt.exportTarPath = buildTar(t, writerArchive(t, s.fx.RunID))
 	scriptRegistryExport(t, s, fx.rt)
 	return s, fx.rt
 }
 
-// scriptRegistryExport makes the fake's exporter for Full's provider_registry
-// handoff carry that run's own writer output, as the first handoff's does.
 func scriptRegistryExport(t *testing.T, s *Suite, rt *fakeRuntime) {
 	t.Helper()
 	runID := s.fx.RegistryRunID
@@ -82,11 +67,6 @@ func suiteSeed(t *testing.T, fx *handoffFixture) WorkspaceSeed {
 	return WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: dir, Base: testBaseRevision()}
 }
 
-// writerArchive is the workspace export a passing default writer produces: the
-// run's writer sentinel in result.txt and the fixed payload in the nested state
-// file (the deterministic directory tree Full requires survive), neither
-// carrying the credential marker. Bytewise order: "nested/state.txt" precedes
-// "result.txt".
 func writerArchive(t *testing.T, runID string) []tarEntry {
 	t.Helper()
 	return manifestArchive(t, []manifestFile{
@@ -95,12 +75,6 @@ func writerArchive(t *testing.T, runID string) []tarEntry {
 	})
 }
 
-// leakArchive is a passing-shape export whose result.txt is exactly this run's
-// writer sentinel (so the digest-matched sentinel check passes) and which leaks
-// the credential marker in the *content* of the expected nested state file (an
-// allowed path whose content is not digest-pinned), so the export-half marker
-// scan fails. Entries are bytewise-sorted ("nested/state.txt" precedes
-// "result.txt"), the manifest invariant.
 func leakArchive(t *testing.T, runID, marker string) []tarEntry {
 	t.Helper()
 	return manifestArchive(t, []manifestFile{
@@ -111,9 +85,6 @@ func leakArchive(t *testing.T, runID, marker string) []tarEntry {
 
 type manifestFile struct{ path, body string }
 
-// manifestArchive builds a valid export archive: a proof, a manifest listing
-// each file as a regular entry (bytewise-sorted by path, the caller's
-// responsibility), and the matching blobs.
 func manifestArchive(t *testing.T, files []manifestFile) []tarEntry {
 	t.Helper()
 	entries := make([]export.Entry, 0, len(files))
@@ -142,10 +113,6 @@ func manifestArchive(t *testing.T, files []manifestFile) []tarEntry {
 	return append(out, blobs...)
 }
 
-// passAudit scripts the fake's audit rootfs export to carry this run's audit
-// sentinel, the token probeCredentialContainment scans for (proving the
-// detached credential was readable). Used by tests that need the containment
-// audit to pass so a later probe or cleanup path is exercised.
 func passAudit(s *Suite, rt *fakeRuntime) func(string, io.Writer) error {
 	return func(id string, dest io.Writer) error {
 		var name, content string
@@ -253,10 +220,6 @@ func TestHostServiceIsolationProbeUsesWardGateway(t *testing.T) {
 	}
 }
 
-// scriptHappyProbes makes the fake report the two Full negative probes as
-// passing: the audit container's rootfs export carries the marker, and the
-// second attach in the exclusion probe is refused (as the reference runtime's
-// Virtualization.framework does at bootstrap).
 func scriptHappyProbes(s *Suite, rt *fakeRuntime) {
 	rt.onExport = passAudit(s, rt)
 	rt.onStart = func(id string) error {
@@ -265,10 +228,6 @@ func scriptHappyProbes(s *Suite, rt *fakeRuntime) {
 		}
 		return nil
 	}
-	// The exclusion probe inspects the writer three times (stopped before start,
-	// running before the second attach, and running after the refusal);
-	// the fake reports a started container running for only its first inspect by
-	// default, so keep the live writer running across both post-start inspects.
 	rt.runningInspects[s.conformanceName("excl-writer")] = 2
 }
 
@@ -284,10 +243,6 @@ func (s *Suite) assertReaped(t *testing.T, rt *fakeRuntime) {
 	}
 }
 
-// The provider_registry proof is the writer's own probe: the second handoff
-// must run the command that reaches the registry witness through the proxy
-// and still probes every refusal, and the provider_only writer must not reach
-// for the witness at all.
 func TestSuiteFullRegistryWriterProbesTheWitness(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -365,10 +320,6 @@ func TestSuiteFullSuccess(t *testing.T) {
 	if seedCopies != 2 {
 		t.Errorf("Full made %d workspace-seed copies, want staged tree and sentinel", seedCopies)
 	}
-	// A recorderless pass proves but never declares: without its own durable
-	// record, fresh flags could enable admission against a stale row an
-	// earlier recorded pass left behind. Declaration-with-recorder is pinned
-	// in TestSuiteFullRecordsPassedConformance.
 	for _, c := range conformancePendingCapabilities {
 		if capabilitiesFor(s.b, s.fx.AgentImage).Has(c) {
 			t.Errorf("recorderless Full declared %q", c)
@@ -392,7 +343,7 @@ func TestSuiteFullFailsWhenWorkspaceSeedingFails(t *testing.T) {
 
 func TestConformanceObjectNamesFitReferenceRuntime(t *testing.T) {
 	t.Parallel()
-	runID := strings.Repeat("a", 32) // longest valid SuiteFixture.RunID
+	runID := strings.Repeat("a", 32)
 	roles := []string{
 		"cred", "liveness", "liveness-ws", "seed", "audit", "prejob",
 		"excl-ws", "excl-writer", "excl-second", networklessProbeSuffix,
@@ -407,16 +358,10 @@ func TestConformanceObjectNamesFitReferenceRuntime(t *testing.T) {
 	}
 }
 
-// TestSuiteFullPropagatesCheckFailure proves Full surfaces the synthetic
-// handoff's typed conformance failure unchanged (naming the failed contract
-// check). The per-check induced-failure coverage for checks 1-5 and 7 lives
-// in the gate's own tests; here Full is the pass-through.
 func TestSuiteFullPropagatesCheckFailure(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
 	exporter := namesFor("conf-run").Exporter
-	// A runtime that realizes an extra bind on the exporter defeats check 4
-	// (exactly one persistent mount), inspected before the exporter executes.
 	rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == exporter {
 			rep.Mounts = append(rep.Mounts, Mount{Type: MountBind, Source: "/etc", Target: "/etc", ReadOnly: true})
@@ -438,7 +383,7 @@ func TestSuiteFullNetworklessProbeFailure(t *testing.T) {
 	baseExport := rt.onExport
 	rt.onExport = func(id string, dest io.Writer) error {
 		if id == s.conformanceName(networklessProbeSuffix) {
-			return nil // the default handoff archive carries no network proof
+			return nil
 		}
 		return baseExport(id, dest)
 	}
@@ -533,11 +478,6 @@ func TestSuiteFullNetworklessProbeRejectsStaleProof(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestInExporterProbeScriptWritesProof runs the real probe shell against a
-// throwaway workspace and asserts it writes a well-formed proof with all four
-// required keys and an absent credential observation. It catches shell quoting
-// or syntax bugs; the ro-mount / host-home observations are runtime-specific and
-// exercised in the live suite.
 func TestInExporterProbeScriptWritesProof(t *testing.T) {
 	t.Parallel()
 	proofPath := filepath.Join(t.TempDir(), "proof.txt")
@@ -556,9 +496,6 @@ func TestInExporterProbeScriptWritesProof(t *testing.T) {
 	}
 }
 
-// TestSuiteFullInExporterProbeRejectsBadProof proves the relocated check 5
-// still gates: an in-exporter probe reporting a writable workspace fails the
-// suite through the real verifyProof gate.
 func TestSuiteFullInExporterProbeRejectsBadProof(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -576,8 +513,6 @@ func TestSuiteFullInExporterProbeRejectsBadProof(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullInExporterProbeRejectsMissingProof proves an in-exporter probe
-// that wrote no proof file fails the suite rather than passing vacuously.
 func TestSuiteFullInExporterProbeRejectsMissingProof(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -645,10 +580,6 @@ func TestSuiteFullNetworklessProbeUsesExporterTopology(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullNetworklessProbeRejectsEagerCreate covers a runtime that eagerly
-// executes only NetworkDisabled creates. The finite behavioral probe could
-// finish and self-mask as stopped; its preceding nonterminating probe must stay
-// running and expose that create-contract violation.
 func TestSuiteFullNetworklessProbeRejectsEagerCreate(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -730,7 +661,7 @@ func TestSuiteFullCleanupPanicWithholdsNetworklessCapability(t *testing.T) {
 	livenessVolume := s.conformanceName("liveness-ws")
 	rt.onDeleteVolume = func(name string) (bool, error) {
 		if name == livenessVolume {
-			delete(rt.vols, name) // callback runs under the fake's lock
+			delete(rt.vols, name)
 			panic("late cleanup panic")
 		}
 		return false, nil
@@ -755,8 +686,6 @@ func TestSuiteFullOlderSuccessCannotOverrideNewerFailure(t *testing.T) {
 	seed := suiteSeed(t, fx)
 	scannerEntered := make(chan struct{})
 	releaseScanner := make(chan struct{})
-	// Only the older pass's first export scan parks: its second handoff scans
-	// again after the newer pass has already come and gone.
 	var park sync.Once
 	fx.cfg.Scanner = scannerFunc(func(context.Context, string) error {
 		park.Do(func() {
@@ -809,10 +738,6 @@ func TestSuiteFullOlderSuccessCannotOverrideNewerFailure(t *testing.T) {
 	if capabilitiesFor(b, older.fx.AgentImage).Has(exec.CapNetworklessExport) {
 		t.Fatal("older successful Full overrode the newer failed generation")
 	}
-	// The durable log follows the same discipline: the superseded pass left
-	// only its begin marker (its success never published or recorded an
-	// outcome), so the newest record is the newer pass's failure and
-	// durable-latest agrees with the in-memory declaration.
 	if len(olderRec.records) != 1 || olderRec.records[0].Outcome != domain.ConformanceSuperseded {
 		t.Errorf("superseded pass recorded %+v, want only its begin marker", olderRec.records)
 	}
@@ -822,10 +747,6 @@ func TestSuiteFullOlderSuccessCannotOverrideNewerFailure(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestSuitePreJobRequiresThePublishedProof: a pre-job probe refuses an
-// image whose proof is not published (a pass running or failed), before it
-// touches the runtime. Both suite-earned capabilities share one proof, so
-// one case covers each.
 func TestSuitePreJobRequiresThePublishedProof(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -838,12 +759,9 @@ func TestSuitePreJobRequiresThePublishedProof(t *testing.T) {
 	}
 }
 
-// TestSuiteFullExportContainmentBreach: the released output carries the
-// credential marker, so containment fails at the export half.
 func TestSuiteFullExportContainmentBreach(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// The writer ran (sentinel present) and leaked the marker into the export.
 	rt.exportTarPath = buildTar(t, leakArchive(t, s.fx.RunID, suiteMarker))
 	err := s.Full(context.Background())
 	wantCheckFailure(t, err, CheckCredentialContainment)
@@ -855,15 +773,9 @@ func TestSuiteFullExportContainmentBreach(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullContainmentProbeFailure: the marker is absent from the export
-// (containment export half passes) but the audit export does not carry it
-// either, so the detached-volume half fails (a credential that did not
-// survive detachment would be deletion, not omission).
 func TestSuiteFullContainmentProbeFailure(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// No marker scripted into any export: the default fixture archive carries
-	// none, so the audit cannot read it back.
 	err := s.Full(context.Background())
 	wantCheckFailure(t, err, CheckCredentialContainment)
 	var cf *ConformanceFailure
@@ -874,23 +786,15 @@ func TestSuiteFullContainmentProbeFailure(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullExclusionProbeFailure: both containment halves pass, but the
-// second VM attaches the workspace volume the writer holds read-write, so the
-// exclusion probe fails.
 func TestSuiteFullExclusionProbeFailure(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// Marker present for the audit (containment passes) but no refusal scripted
-	// for the second attach, so the exclusion does not hold.
 	rt.onExport = passAudit(s, rt)
 	err := s.Full(context.Background())
 	wantCheckFailure(t, err, CheckWriterVolumeExclusion)
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullAmbiguousCredVolumeCreateReaped: a CreateVolume that makes the
-// credential volume and then returns an error (ambiguous create) must not
-// leak it — the reap is registered before the create.
 func TestSuiteFullAmbiguousCredVolumeCreateReaped(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -901,16 +805,13 @@ func TestSuiteFullAmbiguousCredVolumeCreateReaped(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullFailsClosedOnCleanupLeak: the probes pass, but a reap silently
-// no-ops so a suite object survives; the fail-closed suite must report it
-// rather than returning nil.
 func TestSuiteFullFailsClosedOnCleanupLeak(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
 	scriptHappyProbes(s, rt)
 	rt.onDeleteVolume = func(name string) (bool, error) {
 		if name == s.conformanceName("cred") {
-			return true, nil // skip removal, report no error: the volume survives
+			return true, nil
 		}
 		return false, nil
 	}
@@ -923,14 +824,9 @@ func TestSuiteFullFailsClosedOnCleanupLeak(t *testing.T) {
 	}
 }
 
-// TestSuiteFullJoinsCleanupFailureWithProbeError: when a probe fails AND a
-// reap leaves an object behind, Full surfaces both, never suppressing the
-// leak under the probe error.
 func TestSuiteFullJoinsCleanupFailureWithProbeError(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// No audit marker scripted, so the containment probe fails; and the
-	// credential-volume delete silently no-ops, so it also leaks.
 	rt.onDeleteVolume = func(name string) (bool, error) {
 		if name == s.conformanceName("cred") {
 			return true, nil
@@ -952,14 +848,11 @@ func TestSuiteFullJoinsCleanupFailureWithProbeError(t *testing.T) {
 	}
 }
 
-// TestSuiteFullAuditExportCapped: an oversized audit rootfs export is capped
-// host-side at MaxArchiveBytes and fails the containment probe closed, rather
-// than draining unbounded until the suite budget.
 func TestSuiteFullAuditExportCapped(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	seed := suiteSeed(t, fx)
-	fx.cfg.MaxArchiveBytes = 1 << 20 // above the fixture archive, below the flood
+	fx.cfg.MaxArchiveBytes = 1 << 20
 	b := fx.backend(t)
 	s, err := NewSuite(b, SuiteFixture{
 		AgentImage:       "example.test/agent@sha256:" + strings.Repeat("1", 64),
@@ -971,12 +864,10 @@ func TestSuiteFullAuditExportCapped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The workspace export carries the sentinel so containment reaches the audit
-	// half; only the audit export floods past the cap.
 	fx.rt.exportTarPath = buildTar(t, writerArchive(t, s.fx.RunID))
 	fx.rt.onExport = func(id string, dest io.Writer) error {
 		if id == s.conformanceName("audit") {
-			_, werr := dest.Write(bytes.Repeat([]byte("x"), 2<<20)) // 2 MiB > cap
+			_, werr := dest.Write(bytes.Repeat([]byte("x"), 2<<20))
 			return werr
 		}
 		return nil
@@ -985,9 +876,6 @@ func TestSuiteFullAuditExportCapped(t *testing.T) {
 	s.assertReaped(t, fx.rt)
 }
 
-// TestSuiteFullAuditExportOverflowSwallowed: a Runtime that writes past the
-// cap but returns nil (swallowing the cap error) must still fail closed via
-// the overflow check.
 func TestSuiteFullAuditExportOverflowSwallowed(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1004,13 +892,11 @@ func TestSuiteFullAuditExportOverflowSwallowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The workspace export carries the sentinel so containment reaches the audit
-	// half; only the audit export overflows the cap.
 	fx.rt.exportTarPath = buildTar(t, writerArchive(t, s.fx.RunID))
 	fx.rt.onExport = func(id string, dest io.Writer) error {
 		if id == s.conformanceName("audit") {
-			_, _ = dest.Write(bytes.Repeat([]byte("x"), 2<<20)) // past the cap
-			return nil                                          // swallow the cap error
+			_, _ = dest.Write(bytes.Repeat([]byte("x"), 2<<20))
+			return nil
 		}
 		return nil
 	}
@@ -1018,16 +904,13 @@ func TestSuiteFullAuditExportOverflowSwallowed(t *testing.T) {
 	s.assertReaped(t, fx.rt)
 }
 
-// TestSuiteFullExclusionWriterMountUnrealized: if the writer's inspected mount
-// does not match the requested read-write workspace mount, the exclusion
-// probe fails closed rather than trusting a refusal it never exercised.
 func TestSuiteFullExclusionWriterMountUnrealized(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
 	rt.onExport = passAudit(s, rt)
 	rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == s.conformanceName("excl-writer") {
-			rep.Mounts = nil // runtime dropped the workspace mount
+			rep.Mounts = nil
 		}
 		return rep, nil
 	}
@@ -1041,10 +924,6 @@ func TestSuiteFullExclusionWriterMountUnrealized(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullExclusionDoesNotStartUnprovenWriter proves the exclusion probe
-// binds the successful create to this invocation before executing by name. A
-// contradictory post-create identity must fail closed without starting what
-// could be a foreign same-name replacement.
 func TestSuiteFullExclusionDoesNotStartUnprovenWriter(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1072,18 +951,12 @@ func TestSuiteFullExclusionDoesNotStartUnprovenWriter(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullExclusionSecondRunsDespiteError: a Runtime that returns a
-// storage-attachment error from the second start yet leaves the second
-// container running (the volume was not actually excluded) must fail closed,
-// not pass on the error string alone.
 func TestSuiteFullExclusionSecondRunsDespiteError(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
 	rt.onExport = passAudit(s, rt)
 	rt.onStart = func(id string) error {
 		if id == s.conformanceName("excl-second") {
-			// The second VM actually started (attached the volume) but the
-			// runtime reports a storage-attachment error anyway.
 			rt.ctrs[id].started = true
 			return errors.New("VZErrorDomain Code=2: the storage device attachment is invalid")
 		}
@@ -1099,8 +972,6 @@ func TestSuiteFullExclusionSecondRunsDespiteError(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullEmptyWorkspaceContainment: a handoff that exports an empty
-// workspace makes "marker absent" vacuous, so containment must fail closed.
 func TestSuiteFullEmptyWorkspaceContainment(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1120,15 +991,9 @@ func TestSuiteFullEmptyWorkspaceContainment(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullStaleWorkspaceNoSentinel: a non-empty export that does not carry
-// this run's writer sentinel (stale or prepopulated content) makes "marker
-// absent" vacuous, so containment fails closed rather than passing on any
-// non-empty content. The writer exited 0, and the reason keeps what the
-// export held, since the export itself is deleted.
 func TestSuiteFullStaleWorkspaceNoSentinel(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// Non-empty, but the blob is unrelated to this run: no writer sentinel.
 	rt.exportTarPath = buildTar(t, markerArchive(t, "stale-prepopulated-content"))
 	err := s.Full(context.Background())
 	wantCheckFailure(t, err, CheckCredentialContainment)
@@ -1142,10 +1007,6 @@ func TestSuiteFullStaleWorkspaceNoSentinel(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullNamesAnAbortedWriter: a suite writer that stops before its
-// sentinel reports its status through the outcome marker, so the handoff
-// fails before exporting and the reason names the step, not only the
-// missing sentinel. Writer-side failures stay credential_containment.
 func TestSuiteFullNamesAnAbortedWriter(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1175,9 +1036,6 @@ func TestSuiteFullNamesAnAbortedWriter(t *testing.T) {
 	}
 }
 
-// TestSuiteFullKeepsAWriterMemoryLimitKill: a suite writer killed at its
-// memory limit keeps the MemoryLimitError the launch record names, rather
-// than becoming a containment failure.
 func TestSuiteFullKeepsAWriterMemoryLimitKill(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1193,9 +1051,6 @@ func TestSuiteFullKeepsAWriterMemoryLimitKill(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullAbortedWriterKeepsTeardownErrors: naming the writer's step
-// must not replace the teardown error joined onto the writer failure, or a
-// leaked object would hide behind the containment reason.
 func TestSuiteFullAbortedWriterKeepsTeardownErrors(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1250,13 +1105,9 @@ func TestExportSummaryBoundsAndRedacts(t *testing.T) {
 	}
 }
 
-// TestSuiteFullDroppedNestedFixture: a lossy export that preserves result.txt
-// (with this run's sentinel) but drops the nested directory-tree fixture must
-// fail closed, proving the deterministic workspace tree survived the export.
 func TestSuiteFullDroppedNestedFixture(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// Only result.txt survives; nested/state.txt was dropped.
 	rt.exportTarPath = buildTar(t, markerArchive(t, writerSentinel(s.fx.RunID)))
 	err := s.Full(context.Background())
 	wantCheckFailure(t, err, CheckCredentialContainment)
@@ -1268,16 +1119,9 @@ func TestSuiteFullDroppedNestedFixture(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullSentinelFilenameNotContent: a decoy workspace file merely NAMED
-// like the writer sentinel (so the string appears as a path in manifest.json)
-// while result.txt content is unrelated must fail closed — the check binds to
-// the expected content at the expected path via the manifest digest, not any
-// occurrence of the string in the export tree.
 func TestSuiteFullSentinelFilenameNotContent(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// Bytewise order: the decoy path ("freeside-ward-writer-...") precedes
-	// "result.txt". result.txt carries content that is not the sentinel.
 	rt.exportTarPath = buildTar(t, manifestArchive(t, []manifestFile{
 		{path: writerSentinel(s.fx.RunID), body: "unrelated\n"},
 		{path: "result.txt", body: "not the sentinel\n"},
@@ -1289,7 +1133,6 @@ func TestSuiteFullSentinelFilenameNotContent(t *testing.T) {
 	if !strings.Contains(cf.Reason, "writer sentinel") {
 		t.Errorf("reason = %q, want the missing-sentinel failure", cf.Reason)
 	}
-	// The decoy path is attacker-chosen: the summary redacts it.
 	if strings.Contains(err.Error(), writerSentinel(s.fx.RunID)) ||
 		!strings.Contains(cf.Reason, "<redacted> (regular, 10 bytes, blob present)") {
 		t.Errorf("reason = %q, want the decoy path redacted", cf.Reason)
@@ -1297,10 +1140,6 @@ func TestSuiteFullSentinelFilenameNotContent(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullSentinelBlobOmitted: a runtime that returns a blob_omitted
-// result.txt entry carrying the (publicly derivable) sentinel digest, with no
-// blob, must fail closed — verifyExport does not re-hash omitted blobs, so the
-// digest is unproven and cannot stand in for the writer's output.
 func TestSuiteFullSentinelBlobOmitted(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1315,7 +1154,6 @@ func TestSuiteFullSentinelBlobOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No blob file: the entry claims the sentinel digest but omits its content.
 	rt.exportTarPath = buildTar(t, []tarEntry{
 		{name: "handoff-proof.txt", body: validProof()},
 		{name: "handoff/", typeflag: tar.TypeDir},
@@ -1331,14 +1169,10 @@ func TestSuiteFullSentinelBlobOmitted(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullAuditMountUnrealized: if the audit container's realized mount
-// does not match the requested credential-volume mount (a runtime substituting
-// a different same-marker volume), the detached-volume audit fails closed
-// rather than trusting a token read from an unverified mount.
 func TestSuiteFullAuditMountUnrealized(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	rt.onExport = passAudit(s, rt) // the audit would otherwise pass
+	rt.onExport = passAudit(s, rt)
 	rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == s.conformanceName("audit") {
 			rep.Mounts = []Mount{{Type: MountVolume, Source: "impostor-volume", Target: s.fx.CredentialTarget, ReadOnly: true}}
@@ -1355,10 +1189,6 @@ func TestSuiteFullAuditMountUnrealized(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullAuditSpecMountMutationDefeated: a runtime that mutates the spec
-// it receives at create AND realizes that mutated mount cannot satisfy the
-// mount check, because the create got a clone and the comparison baseline is
-// the suite's immutable original spec.
 func TestSuiteFullAuditSpecMountMutationDefeated(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1366,13 +1196,13 @@ func TestSuiteFullAuditSpecMountMutationDefeated(t *testing.T) {
 	impostor := Mount{Type: MountVolume, Source: "impostor-volume", Target: s.fx.CredentialTarget, ReadOnly: true}
 	rt.onCreateContainer = func(spec ContainerSpec) error {
 		if spec.Name == s.conformanceName("audit") && len(spec.Mounts) > 0 {
-			spec.Mounts[0] = impostor // would move the baseline without the clone
+			spec.Mounts[0] = impostor
 		}
 		return nil
 	}
 	rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == s.conformanceName("audit") {
-			rep.Mounts = []Mount{impostor} // realize the substituted mount
+			rep.Mounts = []Mount{impostor}
 		}
 		return rep, nil
 	}
@@ -1386,10 +1216,6 @@ func TestSuiteFullAuditSpecMountMutationDefeated(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullOmittedBlobMarkerUnprovable: a blob_omitted workspace file has no
-// bytes under ExportDir/blobs, so the marker scan cannot see whether it carries
-// the credential; Full must fail closed rather than pass containment over
-// content the export omitted (the omitted file could be the leak).
 func TestSuiteFullOmittedBlobMarkerUnprovable(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1401,9 +1227,6 @@ func TestSuiteFullOmittedBlobMarkerUnprovable(t *testing.T) {
 	mode := "0644"
 	sSize := int64(len(sentinel))
 	oSize := int64(len("secret\n"))
-	// Bytewise order: "nested/state.txt" precedes "result.txt". result.txt is
-	// present (sentinel passes) and both are allowed paths (shape check passes);
-	// the nested state file is a regular entry whose blob is omitted.
 	raw, err := json.Marshal(export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{
 		{Path: "nested/state.txt", Kind: export.EntryRegular, Mode: &mode, Size: &oSize, Digest: &oDigest, BlobOmitted: true},
 		{Path: "result.txt", Kind: export.EntryRegular, Mode: &mode, Size: &sSize, Digest: &sDigest},
@@ -1418,7 +1241,6 @@ func TestSuiteFullOmittedBlobMarkerUnprovable(t *testing.T) {
 		{name: "handoff/blobs/", typeflag: tar.TypeDir},
 		{name: "handoff/blobs/sha256/", typeflag: tar.TypeDir},
 		{name: "handoff/blobs/sha256/" + hex.EncodeToString(sSum[:]), body: []byte(sentinel)},
-		// nested/state.txt's blob is intentionally omitted.
 	})
 	err = s.Full(context.Background())
 	wantCheckFailure(t, err, CheckCredentialContainment)
@@ -1430,16 +1252,12 @@ func TestSuiteFullOmittedBlobMarkerUnprovable(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullRejectsEagerStart: Full's no-eager-start preamble catches a
-// runtime whose CreateContainer executes the container (observed running after
-// create), which would otherwise run the writer before the gate's pre-start
-// isolation inspect.
 func TestSuiteFullRejectsEagerStart(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
 	rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == namesFor(s.fx.RunID).Agent {
-			rep.State = StateRunning // create eagerly started the container
+			rep.State = StateRunning
 		}
 		return rep, nil
 	}
@@ -1453,10 +1271,6 @@ func TestSuiteFullRejectsEagerStart(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullRejectsMountedEagerStart covers the path a stopped inspection
-// of the finite handoff writer cannot distinguish: a runtime that executes only
-// mounted creates synchronously. The mounted nonterminating liveness probe must
-// still be observed running and fail before the credential is seeded.
 func TestSuiteFullRejectsMountedEagerStart(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1498,16 +1312,9 @@ func TestSuiteFullLivenessProbeUsesWriterMountTopology(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullRejectsSmuggledFilename: a workspace file NAMED after the
-// credential leaks the marker as a manifest path, invisible to the content-only
-// blob scan; the manifest-shape check rejects the unexpected entry.
 func TestSuiteFullRejectsSmuggledFilename(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// result.txt is the sentinel (sentinel check passes). A second regular file
-	// is NAMED after the marker but its content is inert, so only the shape
-	// check (not the content scan) can catch the leak. Bytewise order: the
-	// uppercase marker precedes "result.txt".
 	rt.exportTarPath = buildTar(t, manifestArchive(t, []manifestFile{
 		{path: suiteMarker, body: "x\n"},
 		{path: "result.txt", body: writerSentinel(s.fx.RunID) + "\n"},
@@ -1532,8 +1339,6 @@ func TestSuiteFullRejectsChangedFixtureMode(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
 	mode := "0755"
-	// Rebuild the manifest fixture with executable normalized modes while
-	// preserving both expected paths and contents.
 	files := []manifestFile{
 		{path: workspaceStateFile, body: workspaceStatePayload + "\n"},
 		{path: writerResultPath, body: writerSentinel(s.fx.RunID) + "\n"},
@@ -1560,10 +1365,6 @@ func TestSuiteFullRejectsChangedFixtureMode(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestDefaultWriterGatesOnMarkerAndEmitsSentinel: the generated default writer
-// verifies the token equals the seeded marker before producing output and emits
-// this run's sentinel, so a realized-but-wrong credential aborts the writer and
-// the export can be tied to this run.
 func TestDefaultWriterGatesOnMarkerAndEmitsSentinel(t *testing.T) {
 	t.Parallel()
 	s, _ := newSuiteTest(t)
@@ -1576,10 +1377,6 @@ func TestDefaultWriterGatesOnMarkerAndEmitsSentinel(t *testing.T) {
 	}
 }
 
-// TestSuiteWriterReportsEachStepThroughTheOutcomeMarker: both synthetic
-// writers carry the nonce placeholder once, write the marker under the
-// evidence directory the export walk skips, and can exit with every step's
-// own code, so a failure reason's step name always has a source.
 func TestSuiteWriterReportsEachStepThroughTheOutcomeMarker(t *testing.T) {
 	t.Parallel()
 	s, _ := newSuiteTest(t)
@@ -1605,10 +1402,6 @@ func TestSuiteWriterReportsEachStepThroughTheOutcomeMarker(t *testing.T) {
 	}
 }
 
-// TestSuiteWriterScriptExitsWithTheFailingStepsCode runs the generated
-// writer under the host shell with stub network tools, so each code is
-// proven to come from its own step and the marker to record it, which the
-// fake runtime cannot show because it never executes the command.
 func TestSuiteWriterScriptExitsWithTheFailingStepsCode(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
@@ -1617,8 +1410,6 @@ func TestSuiteWriterScriptExitsWithTheFailingStepsCode(t *testing.T) {
 echo ';; connection timed out; no servers could be reached'; exit 1`,
 		"wget": `for a; do case "$a" in Host:*) echo '  HTTP/1.1 421 Misdirected' >&2; exit 1;; esac; done
 echo '  HTTP/1.1 404 Not Found' >&2; exit 1`,
-		// The proxy answers the declared CONNECT with $DECLARED and the
-		// undeclared one with $UNDECLARED; the direct-IP attempt fails.
 		"nc": `case "$*" in *1.1.1.1*) exit 1;; esac
 case "$(head -c 200)" in *undeclared*) printf '%s\r\n' "$UNDECLARED";; *) printf '%s\r\n' "$DECLARED";; esac`,
 	} {
@@ -1662,15 +1453,9 @@ case "$(head -c 200)" in *undeclared*) printf '%s\r\n' "$UNDECLARED";; *) printf
 	}
 }
 
-// TestSuiteFullAuditCoincidentalMarkerNoSentinel: the audit rootfs export
-// contains the credential marker only coincidentally (a short marker present in
-// a base-image path or file) but not this run's audit sentinel, so the
-// detached-volume audit fails closed instead of passing on a whole-rootfs match.
 func TestSuiteFullAuditCoincidentalMarkerNoSentinel(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
-	// Workspace export carries the writer sentinel (export half passes); the
-	// audit export carries the marker but not the run-unique audit sentinel.
 	rt.onExport = func(id string, dest io.Writer) error {
 		if id == s.conformanceName("audit") {
 			_, err := dest.Write([]byte("coincidental " + suiteMarker + " in base image"))
@@ -1688,9 +1473,6 @@ func TestSuiteFullAuditCoincidentalMarkerNoSentinel(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullAuditRejectsBareSentinel proves the detached-volume result must
-// be a valid rootfs tar with the sentinel at its exact path. Bare bytes carrying
-// the public run sentinel are not evidence that the audit command ran.
 func TestSuiteFullAuditRejectsBareSentinel(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1709,8 +1491,6 @@ func TestSuiteFullAuditRejectsBareSentinel(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullAuditRejectsChangedCommand proves a realized credential mount
-// cannot stand in for the marker-gated audit payload itself.
 func TestSuiteFullAuditRejectsChangedCommand(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1728,9 +1508,6 @@ func TestSuiteFullAuditRejectsChangedCommand(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullExclusionUsesReadOnlyExporter verifies the negative probe
-// exercises the real handoff conflict: exporter RO while the writer holds RW,
-// not the weaker and different RW/RW conflict.
 func TestSuiteFullExclusionUsesReadOnlyExporter(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1754,9 +1531,6 @@ func TestSuiteFullExclusionUsesReadOnlyExporter(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullExclusionSecondInspectInconclusive: if the post-error inspect
-// of the second container fails, the probe cannot confirm the second is not
-// running and must fail closed rather than pass on the error string alone.
 func TestSuiteFullExclusionSecondInspectInconclusive(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1771,7 +1545,7 @@ func TestSuiteFullExclusionSecondInspectInconclusive(t *testing.T) {
 	rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == s.conformanceName("excl-second") {
 			secondInspects++
-			if secondInspects >= 2 { // the post-error inspect
+			if secondInspects >= 2 {
 				return InspectReport{}, errors.New("XPC transiently unavailable")
 			}
 		}
@@ -1787,10 +1561,6 @@ func TestSuiteFullExclusionSecondInspectInconclusive(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullExclusionWriterEvictedAfterRefusal: the exclusion holds only
-// while a live writer keeps the rw mount. A runtime that resolved the conflict
-// by evicting the holder (writer observed no longer running after the refusal)
-// must fail closed, even though the second attach was refused and stopped.
 func TestSuiteFullExclusionWriterEvictedAfterRefusal(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1801,15 +1571,13 @@ func TestSuiteFullExclusionWriterEvictedAfterRefusal(t *testing.T) {
 		}
 		return nil
 	}
-	// The writer would otherwise stay running across both post-start inspects; force it
-	// stopped on the post-refusal re-check so the eviction is the sole cause.
 	rt.runningInspects[s.conformanceName("excl-writer")] = 2
 	writerInspects := 0
 	rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == s.conformanceName("excl-writer") {
 			writerInspects++
-			if writerInspects >= 3 { // the post-refusal re-check
-				rep.State = StateStopped // the holder was evicted
+			if writerInspects >= 3 {
+				rep.State = StateStopped
 			}
 		}
 		return rep, nil
@@ -1824,11 +1592,6 @@ func TestSuiteFullExclusionWriterEvictedAfterRefusal(t *testing.T) {
 	s.assertReaped(t, rt)
 }
 
-// TestSuiteFullExclusionSecondNotStoppedAfterError: after a storage-attachment
-// refusal the second container must be observed StateStopped to prove no VM
-// holds the volume; any other state (here a runtime reporting "starting")
-// leaves the exclusion unproven, so the probe fails closed rather than passing
-// on "not running".
 func TestSuiteFullExclusionSecondNotStoppedAfterError(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1843,7 +1606,7 @@ func TestSuiteFullExclusionSecondNotStoppedAfterError(t *testing.T) {
 	rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == s.conformanceName("excl-second") {
 			secondInspects++
-			if secondInspects >= 2 { // the post-error inspect
+			if secondInspects >= 2 {
 				rep.State = ContainerState("starting")
 			}
 		}
@@ -1867,9 +1630,6 @@ func TestSuitePreJobSuccess(t *testing.T) {
 	}
 }
 
-// TestBackendPreJobProbesTheAttemptsImage pins that PreJob probes, and
-// checks the proof of, the image it is handed: the attempt's own, never the
-// image the backend was configured with.
 func TestBackendPreJobProbesTheAttemptsImage(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -1882,7 +1642,6 @@ func TestBackendPreJobProbesTheAttemptsImage(t *testing.T) {
 		probed = append(probed, spec.Image)
 		return nil
 	}
-	// The other image has no published proof yet.
 	wantCheckFailure(t, s.b.PreJob(context.Background(), other, "job-1"), CheckPreJobProbe)
 	generation, _ := s.b.beginConformanceProof(other, nil)
 	s.b.finishConformanceProof(other, generation, true)
@@ -1895,9 +1654,6 @@ func TestBackendPreJobProbesTheAttemptsImage(t *testing.T) {
 	wantCheckFailure(t, s.b.PreJob(context.Background(), "", "job-3"), CheckPreJobProbe)
 }
 
-// TestSuiteProvesItsFixturesImage pins that a suite proves and records the
-// image its fixture names, whatever image the backend was configured with,
-// and leaves another image's published proof standing.
 func TestSuiteProvesItsFixturesImage(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -1965,9 +1721,6 @@ func TestSuitePreJobFailures(t *testing.T) {
 			},
 		},
 		{
-			// A runtime that accidentally started the liveness container at
-			// create violates the no-VM pre-job contract; the long-lived payload
-			// keeps it running, so the post-create state is not stopped.
 			"liveness container started at create",
 			func(rt *fakeRuntime) {
 				rt.onInspect = func(_ string, rep InspectReport) (InspectReport, error) {
@@ -1992,33 +1745,24 @@ func TestSuitePreJobFailures(t *testing.T) {
 			tc.script(rt)
 			err := s.PreJob(context.Background())
 			wantCheckFailure(t, err, CheckPreJobProbe)
-			// The runtime-unreachable case never creates anything; the others
-			// must not leave the liveness container behind.
 			s.assertReaped(t, rt)
 		})
 	}
 }
 
-// TestSuitePreJobFailsClosedOnLyingDelete: the runtime reports the liveness
-// delete as successful but leaves the container behind; PreJob must prove
-// absence and fail closed rather than trusting the delete call.
 func TestSuitePreJobFailsClosedOnLyingDelete(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
 	rt.onDeleteContainer = func(string) (bool, error) {
-		return true, nil // report success, skip removal
+		return true, nil
 	}
 	err := s.PreJob(context.Background())
-	// The deferred absence proof catches the survivor and fails closed as a
-	// teardown conformance failure.
 	wantCheckFailure(t, err, CheckTeardown)
 	if !strings.Contains(err.Error(), "survived cleanup") {
 		t.Errorf("error = %q, want the survived-cleanup failure", err)
 	}
 }
 
-// TestSuitePreJobCatchesListingThatOmitsSurvivor ensures the cleanup proof does
-// not trust one filtered list when direct inspection still sees the object.
 func TestSuitePreJobCatchesListingThatOmitsSurvivor(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -2033,9 +1777,6 @@ func TestSuitePreJobCatchesListingThatOmitsSurvivor(t *testing.T) {
 	}
 }
 
-// TestSuitePreJobDoesNotDeleteForeignCollision proves registering the reap
-// before create is safe even when the deterministic name already belongs to a
-// foreign object.
 func TestSuitePreJobDoesNotDeleteForeignCollision(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -2051,9 +1792,6 @@ func TestSuitePreJobDoesNotDeleteForeignCollision(t *testing.T) {
 	}
 }
 
-// TestSuiteFullDoesNotDeleteForeignVolumeCollision is the volume analogue of
-// the container collision: an already-existing credential-volume name is not
-// authority to delete it after CreateVolume fails.
 func TestSuiteFullDoesNotDeleteForeignVolumeCollision(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -2167,9 +1905,6 @@ func TestIsAttachmentExclusion(t *testing.T) {
 	}
 }
 
-// TestSuiteFullExclusionUnrelatedStartFailure: the second attach fails, but
-// not with the storage-attachment exclusion, so the probe must fail closed
-// rather than pass on an unrelated error.
 func TestSuiteFullExclusionUnrelatedStartFailure(t *testing.T) {
 	t.Parallel()
 	s, rt := newSuiteTest(t)
@@ -2322,8 +2057,6 @@ func TestDirContainsMarker(t *testing.T) {
 	}
 }
 
-// markerArchive is a valid exported rootfs whose one released blob carries the
-// marker, so an extraction of it leaves the marker in the output directory.
 func markerArchive(t *testing.T, marker string) []tarEntry {
 	t.Helper()
 	blob := []byte(marker + "\n")

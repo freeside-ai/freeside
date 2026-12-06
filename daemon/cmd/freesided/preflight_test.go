@@ -32,11 +32,9 @@ import (
 )
 
 type fakePreflightEnvironment struct {
-	rig         daemonlock.RigManifest
-	database    databaseInspection
-	imageErrors map[string]error
-	// imageMissing makes a role's inspect fail before any tool probe, as
-	// when the local container store has no entry under the pin.
+	rig                  daemonlock.RigManifest
+	database             databaseInspection
+	imageErrors          map[string]error
 	imageMissing         map[string]bool
 	imageVersions        map[string]string
 	imageCalls           map[string]int
@@ -55,28 +53,21 @@ type fakePreflightEnvironment struct {
 	prodError            error
 	prodProbed           []string
 	live                 bool
-	liveByAddr           map[string]bool // when set, overrides live per probed address
+	liveByAddr           map[string]bool
 	probed               []string
 	codexError           error
 	codexExpiresAt       *time.Time
 	codexCalls           int
 	publicationAuthor    engine.ProductionCommitAuthor
 	agentsError          error
-	// reviewModel replaces the model the fixture's reviewer agent names.
-	reviewModel string
-	// reviewHarness, when set, is the harness the fixture's reviewer line
-	// runs, in place of codex_cli.
-	reviewHarness      domain.HarnessClientKind
-	judgmentRoles      []inference.RoleCheck
-	judgmentRolesError error
-	judgmentRolesCalls int
+	reviewModel          string
+	reviewHarness        domain.HarnessClientKind
+	judgmentRoles        []inference.RoleCheck
+	judgmentRolesError   error
+	judgmentRolesCalls   int
 
-	// authVolumes are the volumes CheckAuthVolume probed, in order, and
-	// authVolumeErrors fail a probe of the named volume.
 	authVolumes      []string
 	authVolumeErrors map[string]error
-	// secondAuthVolume and secondAuthError are what the second writer's
-	// agents resolve to when the configuration names a second writer.
 	secondAuthVolume string
 	secondAuthError  error
 }
@@ -88,9 +79,6 @@ func (e *fakePreflightEnvironment) CheckJudgmentRoles(
 	return e.judgmentRoles, e.judgmentRolesError
 }
 
-// preflightFixtureAgents is what the fixture's lineup resolves to: the
-// identities, cost owners, models, and efforts the removed flags used to
-// carry.
 var preflightFixtureAgents = preflightAgentSelection{
 	LineupRevision: domain.Digest("sha256:" + strings.Repeat("9", 64)),
 	AuthIdentityID: "claude-1", AuthVolume: "claude-auth-volume",
@@ -155,8 +143,6 @@ func (e *fakePreflightEnvironment) InspectImage(
 	return imageInspection{Digest: imageDigestFromRef(ref), Version: version, Error: e.imageErrors[role]}
 }
 
-// pinnedVersionLine is the --version line a CLI built at the daemon's pin
-// prints, so a fixture that names no version passes the build comparison.
 func pinnedVersionLine(cli string) string {
 	switch cli {
 	case "claude":
@@ -293,7 +279,7 @@ func TestEvaluateProdExecution(t *testing.T) {
 		env             fakePreflightEnvironment
 		wantPass        bool
 		wantEvidence    string
-		wantDetail      string // the probe's own error, carried into evidence
+		wantDetail      string
 		wantRemediation string
 	}{
 		{name: "not running", wantPass: true, wantEvidence: "prod is not running"},
@@ -322,8 +308,6 @@ func TestEvaluateProdExecution(t *testing.T) {
 			wantRemediation: "update the installed build",
 		},
 		{
-			// An overloaded machine starves prod past the probe's budget; the
-			// check still fails, but points at load rather than at prod.
 			name: "probe timed out", env: fakePreflightEnvironment{
 				prodRunning: true,
 				prodError:   fmt.Errorf("read prod's execution mode: contact running daemon: %w", errProdExecutionUnanswered),
@@ -382,9 +366,6 @@ func TestPreflightManifestGolden(t *testing.T) {
 	}
 }
 
-// TestPreflightLaunchManifestGolden pins the manifest deputy writes for a
-// run: no submission identity, the settings revision, and the App bot
-// identity the registration resolved, recorded rather than compared.
 func TestPreflightLaunchManifestGolden(t *testing.T) {
 	t.Parallel()
 	args, environment := preflightFixture(t)
@@ -619,7 +600,6 @@ func TestPreflightShadowApprovalPrecedesProtectedAccess(t *testing.T) {
 		t.Fatalf("protected access calls: repository=%d auth-volume=%d codex=%d",
 			environment.repositoryCalls, environment.authVolumeCalls, environment.codexCalls)
 	}
-	// The judgment role check reads a stored credential too.
 	if checkStatus(manifest, "judgment_configuration") != compositionPassed ||
 		checkStatus(manifest, "judgment_roles") != compositionNotRun || environment.judgmentRolesCalls != 0 {
 		t.Fatalf("judgment roles before shadow approval: calls=%d checks=%+v",
@@ -819,10 +799,6 @@ func enableShadowReviewFixture(t *testing.T, args *[]string) string {
 	return setupToken
 }
 
-// TestPreflightCredentialCheckReceivesRigAuthorizer proves the credential check
-// is handed a real rig authorizer (not nil), so the observer name is bound into
-// the held manifest before creation. The authorizer's binding behavior is
-// proven in TestProductionRigRuntimeAuthorizerBindsCredentialObserver.
 func TestPreflightCredentialCheckReceivesRigAuthorizer(t *testing.T) {
 	t.Parallel()
 	args, environment := preflightFixture(t)
@@ -1002,8 +978,6 @@ func TestPreflightFailureFixtures(t *testing.T) {
 			}
 			for cli, reported := range environment.imageVersions {
 				assertVersionMismatch(t, manifest, tt.check, reported, pinnedHarnessBuild(cli))
-				// Only the image whose CLI mismatched fails; the exporter carries
-				// no CLI and the other role's CLI still matches its pin.
 				other := "reviewer_image"
 				if tt.check == "reviewer_image" {
 					other = "implementer_image"
@@ -1034,8 +1008,6 @@ func TestPreflightFailureFixtures(t *testing.T) {
 	}
 }
 
-// assertVersionMismatch checks that the named image check failed with
-// evidence naming the version line the image reported and the pinned build.
 func assertVersionMismatch(t *testing.T, manifest compositionManifest, name, reported, pinned string) {
 	t.Helper()
 	shown := strconv.Quote(reported)
@@ -1054,7 +1026,6 @@ func assertVersionMismatch(t *testing.T, manifest compositionManifest, name, rep
 	t.Fatalf("%s check missing", name)
 }
 
-// A Claude reviewer image is held to the Claude build, not the Codex one.
 func TestPreflightChecksAClaudeReviewerImageAgainstTheClaudeBuild(t *testing.T) {
 	t.Parallel()
 	args, environment := claudeReviewerPreflightFixture(t)
@@ -1066,14 +1037,10 @@ func TestPreflightChecksAClaudeReviewerImageAgainstTheClaudeBuild(t *testing.T) 
 	assertVersionMismatch(t, manifest, "reviewer_image", "2.1.220 (Claude Code)", agentbaseline.ClaudeCodeHarnessBuild)
 }
 
-// probeImageTools reads the version line from the probe's stdout alone. The
-// fake runtime runs the probe script on the host, so the script, the stream
-// split, and the line parsing are exercised as production runs them.
 func TestProbeImageToolsReturnsTheVersionLine(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	runtime := filepath.Join(dir, "container")
-	// Drop "run --rm --network none -- <ref>" and run the rest on the host.
 	execfixture.Write(t, runtime, []byte("#!/bin/sh\nPATH="+dir+"/bin:/usr/bin:/bin\nexport PATH\nshift 6\nexec \"$@\"\n"), 0o700)
 	if err := os.Mkdir(filepath.Join(dir, "bin"), 0o700); err != nil {
 		t.Fatal(err)
@@ -1122,8 +1089,6 @@ func TestReportedHarnessBuild(t *testing.T) {
 			t.Errorf("reportedHarnessBuild(%q, %q) = %q, %v; want %q, %v", tt.cli, tt.line, got, ok, tt.want, tt.ok)
 		}
 	}
-	// The pinned build follows the CLI, not the role: a Claude reviewer image
-	// is held to the Claude build.
 	for cli, want := range map[string]string{
 		"claude": agentbaseline.ClaudeCodeHarnessBuild,
 		"codex":  agentbaseline.CodexHarnessBuild,
@@ -1226,12 +1191,6 @@ func TestGitHubRemoteMatchesRepository(t *testing.T) {
 	}
 }
 
-// TestPreflightChecksTheSecondWriterVolume pins #2653's preflight: with a
-// second writer the composition probes both writer volumes, names the
-// second in the manifest, and fails second_claude_credentials, naming the
-// volume, when the volume is missing, no tree agent resolves on the second
-// identity, or the identity's agents mount another volume. Without one the
-// check is absent.
 func TestPreflightChecksTheSecondWriterVolume(t *testing.T) {
 	t.Parallel()
 	const second = "claude-auth-second"
@@ -1327,12 +1286,6 @@ func TestPreflightChecksTheSecondWriterVolume(t *testing.T) {
 	}
 }
 
-// TestProductionPreflightResolvesTheAdoptedSecondWriter runs the production
-// second-writer path against an adopted two-writer store: the second
-// identity's enrollment resolves to its own volume with no agent document
-// read, an identity with no enrollment is refused, and the database
-// inspection fails when the resolved volume is not the configured one or the
-// identity is unknown.
 func TestProductionPreflightResolvesTheAdoptedSecondWriter(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1420,9 +1373,6 @@ func TestPreflightDatabaseFailureDoesNotPassDependentChecks(t *testing.T) {
 	}
 }
 
-// TestPreflightRequiresSubmissionID pins that preflight outside -launch binds
-// a saved submission identity. The empty-identity mode inspected a retained
-// legacy run, which no current submission creates, so it is refused.
 func TestPreflightRequiresSubmissionID(t *testing.T) {
 	t.Parallel()
 	args, _ := preflightFixture(t)
@@ -1475,8 +1425,6 @@ func preflightFixture(t *testing.T) ([]string, *fakePreflightEnvironment) {
 		RecipeDigest: reviewDigest, PreparationCommand: []string{projectimage.PreparationPath},
 		BaseImageRef: domain.ImageRef("registry.test/base@" + digest),
 		ImageRef:     domain.ImageRef("registry.test/agent@" + digest),
-		// Writer selection refuses an image with no environment from this
-		// binary's preparation sources, even at its build commit.
 		Environment: &domain.ProjectImageEnvironment{
 			PackageJSONSHA256: strings.Repeat("1", 64), PackageLockSHA256: strings.Repeat("2", 64),
 			PreparationDigest: projectimage.PreparationDigest(),
@@ -1531,9 +1479,6 @@ func preflightFixture(t *testing.T) ([]string, *fakePreflightEnvironment) {
 	return args, environment
 }
 
-// TestPreflightImageFailureNamesTheFix splits an image the local store
-// cannot inspect, which a reseed fixes, from an image that inspects but is
-// stale, which a rebuild fixes (#2309).
 func TestPreflightImageFailureNamesTheFix(t *testing.T) {
 	t.Parallel()
 	const ref = "127.0.0.1:5005/freeside-exporter@sha256:" +
@@ -1601,9 +1546,6 @@ func checkStatus(manifest compositionManifest, name string) compositionStatus {
 	return ""
 }
 
-// TestPreflightRefusesProdAppDirectoriesWithoutAuthority: a run pointed at
-// prod's App directories (#1583) can't start when they hold no credentials,
-// or credentials with no authority entry for the registration.
 func TestPreflightRefusesProdAppDirectoriesWithoutAuthority(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1648,8 +1590,6 @@ func TestPreflightRefusesProdAppDirectoriesWithoutAuthority(t *testing.T) {
 	}
 }
 
-// mustRoutedReviewProvider is the routed review provider a fixture reviewer
-// line's harness selects.
 func mustRoutedReviewProvider(client domain.HarnessClientKind) ward.RoutedReviewProvider {
 	provider, ok := ward.LookupRoutedReviewProvider(client)
 	if !ok {
@@ -1658,9 +1598,6 @@ func mustRoutedReviewProvider(client domain.HarnessClientKind) ward.RoutedReview
 	return provider
 }
 
-// claudeReviewerPreflightFixture is the preflight fixture with the reviewer
-// line on claude_code (#397): -review-auth-mode setup_token, and a setup-token
-// snapshot under the review input root as -review-auth-snapshot.
 func claudeReviewerPreflightFixture(t *testing.T) ([]string, *fakePreflightEnvironment) {
 	t.Helper()
 	args, environment := preflightFixture(t)
@@ -1687,9 +1624,6 @@ func claudeReviewerPreflightFixture(t *testing.T) ([]string, *fakePreflightEnvir
 	return args, environment
 }
 
-// A Claude reviewer's preflight probes its image for the claude CLI and
-// checks its setup-token credential in place of the Codex one, which is not
-// probed and not listed.
 func TestPreflightCoversAClaudeReviewer(t *testing.T) {
 	t.Parallel()
 	args, environment := claudeReviewerPreflightFixture(t)
@@ -1701,7 +1635,6 @@ func TestPreflightCoversAClaudeReviewer(t *testing.T) {
 		checkStatus(manifest, "codex_credentials") != "" || environment.codexCalls != 0 {
 		t.Fatalf("credential checks = %+v, codex probes %d", manifest.Checks, environment.codexCalls)
 	}
-	// The implementer and the reviewer images each carry claude.
 	if environment.imageCalls["claude"] != 2 || environment.imageCalls["codex"] != 0 ||
 		checkStatus(manifest, "reviewer_image") != compositionPassed {
 		t.Fatalf("image probes = %v; checks %+v", environment.imageCalls, manifest.Checks)
@@ -1737,9 +1670,6 @@ func TestPreflightRefusesAClaudeReviewerCredential(t *testing.T) {
 	}
 }
 
-// Preflight refuses an unknown -review-auth-mode while parsing, and never
-// echoes the value: a credential pasted into the flag stays out of the
-// manifest and the error.
 func TestPreflightRefusesAnUnknownReviewAuthMode(t *testing.T) {
 	t.Parallel()
 	args, _ := preflightFixture(t)
@@ -1755,8 +1685,6 @@ func TestPreflightRefusesAnUnknownReviewAuthMode(t *testing.T) {
 	}
 }
 
-// A Claude reviewer's setup-token snapshot is never readable as review
-// instructions, as the Codex and shadow snapshots are not.
 func TestPreflightRejectsAClaudeReviewCredentialAsReviewInstructions(t *testing.T) {
 	t.Parallel()
 	args, environment := claudeReviewerPreflightFixture(t)
@@ -1814,8 +1742,6 @@ func TestPreflightNamesAMarkedGeneration(t *testing.T) {
 	}
 }
 
-// A reviewer line whose harness has no routed provider, or whose provider
-// does not accept -review-auth-mode, fails agent selection naming why.
 func TestPreflightNamesAReviewProviderMismatch(t *testing.T) {
 	t.Parallel()
 	for name, mismatch := range map[string]*daemoncompose.ReviewProviderMismatch{
@@ -1843,9 +1769,6 @@ func TestPreflightNamesAReviewProviderMismatch(t *testing.T) {
 	}
 }
 
-// Under setup_token the production database inspection holds the review
-// identity to a lease-enabled Claude identity, as it holds a Codex reviewer's
-// to a lease-enabled OpenAI one.
 func TestProductionPreflightDatabaseChecksAClaudeReviewIdentity(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

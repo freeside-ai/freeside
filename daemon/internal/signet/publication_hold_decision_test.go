@@ -6,10 +6,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// A hold is told apart from a definitive block by its exact action list, so
-// the list the engine writes for a hold that carries a pull request has to be
-// recognized here and nowhere wider: any other list must keep reading as a
-// different item.
 func TestPublicationHoldDecision(t *testing.T) {
 	t.Parallel()
 	reference := &domain.PRReference{Repo: "owner/repo", Number: 450}

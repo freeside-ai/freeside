@@ -8,20 +8,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestTaskMarkerMismatchHoldsUnderOneNotice: a publication task that
-// disagrees with its run's remediation record, while the record itself
-// authenticates, is refused by the publication lane alone. The production
-// lane accepts the record every pass, so a shared notice was retired and
-// re-raised each pass: the Wave 8 exit run minted 89 notices in two minutes
-// and notified every device each time (#2102). The refusal keeps one notice
-// of its own, and repairing the task retires it.
 func TestTaskMarkerMismatchHoldsUnderOneNotice(t *testing.T) {
 	t.Parallel()
 	p, _ := prepareDispatchedRemediationPublicationTask(t)
 	key := "production-publication/" + string(p.runID)
 	original := readOutboxPayload(t, p, key)
-	// A title the remediation never recorded decodes cleanly, so only the
-	// publication lane's comparison with the remediation record refuses it.
 	title := []byte(`"title":"`)
 	if bytes.Count(original, title) != 1 {
 		t.Fatalf("publication task carries %d titles, want one", bytes.Count(original, title))

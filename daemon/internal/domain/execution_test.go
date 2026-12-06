@@ -60,10 +60,6 @@ func mustAdmission(t *testing.T, in domain.ExecutionAdmissionInput) domain.Execu
 	return a
 }
 
-// TestNewExecutionAdmissionCanonicalizes pins the write-once replay contract:
-// the same admitted facts, however the caller ordered or located them, produce
-// one body. A retried admission must converge on the stored row instead of
-// colliding under a false immutable conflict (the #33 lesson).
 func TestNewExecutionAdmissionCanonicalizes(t *testing.T) {
 	in := admissionInput()
 	first := mustAdmission(t, in)
@@ -91,13 +87,8 @@ func TestNewExecutionAdmissionCanonicalizes(t *testing.T) {
 	}
 }
 
-// TestNewExecutionAdmissionDetachesCallerState proves the record cannot be
-// rewritten through the values the caller passed in: an admitted class that
-// followed its caller's later edits would not be a spawn-time snapshot.
 func TestNewExecutionAdmissionDetachesCallerState(t *testing.T) {
 	in := admissionInput()
-	// A waiver only belongs to an unattended admission, which must also name
-	// the trust profile revision it was admitted under.
 	in.OperatingMode = domain.ModeUnattended
 	caps := domain.CapabilitySnapshot{domain.CapDetachableWorkspace, domain.CapPostExitExport}
 	identity := domain.AuthIdentityID("auth-1")
@@ -135,9 +126,6 @@ func TestNewExecutionAdmissionDetachesCallerState(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionTamperFailsClosed is the reconstruction backstop: the
-// identity is a content address, so a row edited in place resolves to a
-// different address and fails on every boundary that re-runs Validate.
 func TestExecutionAdmissionTamperFailsClosed(t *testing.T) {
 	a := mustAdmission(t, admissionInput())
 	cases := []struct {
@@ -149,9 +137,6 @@ func TestExecutionAdmissionTamperFailsClosed(t *testing.T) {
 			a.Capabilities = domain.NewCapabilitySnapshot(domain.AllRunnerCapabilities...)
 		}, domain.ErrAdmissionInconsistent},
 		{
-			// Upgrading the mode in place leaves the record structurally
-			// invalid before the digest is even recomputed: unattended
-			// running must name the trust profile it was admitted under.
 			"upgraded operating mode", func(a *domain.ExecutionAdmission) {
 				a.OperatingMode = domain.ModeUnattended
 			}, domain.ErrEmptyField,
@@ -166,14 +151,11 @@ func TestExecutionAdmissionTamperFailsClosed(t *testing.T) {
 			a.StageInputs.PromptPackageDigest = stageDigest("f")
 		}, domain.ErrStageInputDigestMismatch},
 		{
-			// A waiver pasted onto an attended record is refused by the mode
-			// rule; the digest never gets a chance to disagree.
 			"forged waiver", func(a *domain.ExecutionAdmission) {
 				a.BackupEncryptionWaiver = &domain.BackupEncryptionWaiver{RepositoryID: 1, Reason: "forged"}
 			}, domain.ErrWaiverModeMismatch,
 		},
 		{
-			// A profile digest pasted onto a record that needs none.
 			"forged trust profile", func(a *domain.ExecutionAdmission) {
 				digest := domain.Digest("sha256:profile-v9")
 				a.TrustProfileDigest = &digest
@@ -211,8 +193,6 @@ func TestExecutionAdmissionValidate(t *testing.T) {
 		in.EgressProfile = domain.EgressCleanVerification
 		in.AuthIdentityID = nil
 	}
-	// The egress-class rule reads no mode, so each of its cases runs under
-	// both: the attended default and this unattended record.
 	unattended := func(in *domain.ExecutionAdmissionInput) {
 		profile := domain.Digest("sha256:profile-v1")
 		in.OperatingMode = domain.ModeUnattended
@@ -230,8 +210,6 @@ func TestExecutionAdmissionValidate(t *testing.T) {
 		{"valid", func(*domain.ExecutionAdmissionInput) {}, nil},
 		{"clean verification without an identity", cleanVerification, nil},
 		{
-			// §5.7's exception is about unattended backup health; a dev-loop
-			// record may not claim it.
 			"waiver under attended_dev", func(in *domain.ExecutionAdmissionInput) {
 				in.BackupEncryptionWaiver = &domain.BackupEncryptionWaiver{RepositoryID: 424242, Reason: "1a.2"}
 			}, domain.ErrWaiverModeMismatch,
@@ -340,9 +318,6 @@ func TestExecutionAdmissionValidate(t *testing.T) {
 	}
 }
 
-// A hydration skip is a bound fact: it moves the identity, survives the
-// store's JSON round trip, and leaves every admission without it encoded
-// exactly as before, so no stored ID changes.
 func TestAdmissionWorkspaceHydrationEncoding(t *testing.T) {
 	unset := mustAdmission(t, admissionInput())
 	in := admissionInput()
@@ -375,8 +350,6 @@ func TestAdmissionWorkspaceHydrationEncoding(t *testing.T) {
 		t.Fatalf("round trip = %q/%s, want none/%s", decoded.WorkspaceHydration, decoded.ID, skipping.ID)
 	}
 
-	// A row edited to drop the skip resolves to a different address, so the
-	// decode gate refuses it rather than replaying a hydrating start.
 	stripped := decoded
 	stripped.WorkspaceHydration = ""
 	if err := stripped.Validate(); !errors.Is(err, domain.ErrAdmissionInconsistent) {
@@ -384,9 +357,6 @@ func TestAdmissionWorkspaceHydrationEncoding(t *testing.T) {
 	}
 }
 
-// Settings revisions are a bound fact: they move the identity, survive the
-// store's JSON round trip, and leave every admission without them encoded
-// exactly as before. A half-set or non-positive pair is refused.
 func TestAdmissionSettingsRevisionsEncoding(t *testing.T) {
 	t.Parallel()
 	unset := mustAdmission(t, admissionInput())
@@ -404,8 +374,6 @@ func TestAdmissionSettingsRevisionsEncoding(t *testing.T) {
 		t.Fatalf("unset settings revisions reached the body: %s", unsetBody)
 	}
 
-	// The caller's pointer is detached: editing it after admission changes
-	// nothing the admission recorded.
 	in.SettingsRevisions.Instance = 9
 	if bound.SettingsRevisions.Instance != 3 {
 		t.Fatalf("admission followed the caller's pointer: %+v", *bound.SettingsRevisions)
@@ -426,15 +394,12 @@ func TestAdmissionSettingsRevisionsEncoding(t *testing.T) {
 		t.Fatalf("round trip = %+v/%s, want {3 2}/%s", *decoded.SettingsRevisions, decoded.ID, bound.ID)
 	}
 
-	// A row edited to name other revisions resolves to a different address.
 	edited := decoded
 	edited.SettingsRevisions = &domain.SettingsRevisions{Instance: 4, Project: 2}
 	if err := edited.Validate(); !errors.Is(err, domain.ErrAdmissionInconsistent) {
 		t.Fatalf("edited revisions Validate() = %v, want ErrAdmissionInconsistent", err)
 	}
 
-	// A hydration-skipping start that also names its revisions takes the
-	// v7 label, so the two facts don't share an encoding with either alone.
 	skipping := admissionInput()
 	skipping.WorkspaceHydration = domain.WorkspaceHydrationNone
 	skipping.SettingsRevisions = &domain.SettingsRevisions{Instance: 3, Project: 2}
@@ -451,10 +416,6 @@ func TestAdmissionSettingsRevisionsEncoding(t *testing.T) {
 	}
 }
 
-// A recorded host is a bound fact: it moves the identity onto the v9 label
-// over every earlier one. An admission written before hosts existed keeps
-// its bytes and id and reads as the daemon's host; the v8 golden is such a
-// body.
 func TestAdmissionExecutionHostEncoding(t *testing.T) {
 	t.Parallel()
 	in := admissionInput()
@@ -504,10 +465,6 @@ func admissionRecipeBinding() domain.RecipeBinding {
 	}
 }
 
-// A pinned recipe binding is a bound fact: it moves the identity onto the
-// v8 label over the settings-bound v7 one, survives the store's JSON round
-// trip, and leaves every admission without one encoded as before. A binding
-// for another repository than the base is refused.
 func TestAdmissionRecipeBindingEncoding(t *testing.T) {
 	t.Parallel()
 	settingsOnly := admissionInput()
@@ -571,9 +528,6 @@ func TestAdmissionRecipeBindingEncoding(t *testing.T) {
 	}
 }
 
-// TestUnboundUnattendedAdmissionIsRefused covers the decode path the
-// constructor refuses: an unattended admission with no backend-configuration
-// digest, the shape written before that binding, no longer validates.
 func TestUnboundUnattendedAdmissionIsRefused(t *testing.T) {
 	t.Parallel()
 	in := admissionInput()
@@ -593,9 +547,6 @@ func TestUnboundUnattendedAdmissionIsRefused(t *testing.T) {
 	}
 }
 
-// TestExecutionAdmissionRejectsNonUTC covers the decode path the constructor
-// normalizes away: a literal or decoded record in another zone would give one
-// instant two valid identities.
 func TestExecutionAdmissionRejectsNonUTC(t *testing.T) {
 	a := mustAdmission(t, admissionInput())
 	a.AdmittedAt = a.AdmittedAt.In(time.FixedZone("UTC+2", 2*60*60))
@@ -634,7 +585,6 @@ func TestAdmittedUnder(t *testing.T) {
 	unattendedInput.TrustProfileDigest = &profile
 	unattended := mustAdmission(t, unattendedInput)
 
-	// The same run evaluated without backup-health evidence.
 	unbackedInput := admissionInput()
 	unbackedInput.OperatingMode = domain.ModeUnattended
 	unbackedInput.Capabilities = domain.NewCapabilitySnapshot(domain.AllRunnerCapabilities...)
@@ -648,8 +598,6 @@ func TestAdmittedUnder(t *testing.T) {
 	waivedInput.BackupEncryptionWaiver = &domain.BackupEncryptionWaiver{RepositoryID: 424242, Reason: "1a.2"}
 	waived := mustAdmission(t, waivedInput)
 
-	// A run against a different repository, carrying the waiver the operator
-	// did configure: the number matches, the target does not.
 	foreignInput := admissionInput()
 	foreignInput.OperatingMode = domain.ModeUnattended
 	foreignInput.Capabilities = domain.NewCapabilitySnapshot(domain.AllRunnerCapabilities...)
@@ -674,7 +622,6 @@ func TestAdmittedUnder(t *testing.T) {
 	}{
 		{"admitted", attended, domain.AdmissionPolicy{Floors: floor, ApprovedCredentialModes: approved}, nil},
 		{
-			// An unconfigured floor is not an empty floor.
 			"nil floors admit nothing", attended,
 			domain.AdmissionPolicy{},
 			domain.ErrUnknownAdmissionFloor,
@@ -687,7 +634,6 @@ func TestAdmittedUnder(t *testing.T) {
 			domain.ErrUnknownAdmissionFloor,
 		},
 		{
-			// The floor policy states now, not the floor at spawn.
 			"floor raised since admission", attended,
 			domain.AdmissionPolicy{Floors: map[domain.OperatingMode]domain.CapabilitySnapshot{
 				domain.ModeAttendedDev: domain.NewCapabilitySnapshot(domain.CapWorkspaceSnapshot),
@@ -708,8 +654,6 @@ func TestAdmittedUnder(t *testing.T) {
 			domain.ErrBackupHealthUnavailable,
 		},
 		{
-			// §5.7 requires networkless export of an unattended run, whatever
-			// the configured floor says.
 			"unattended without networkless export",
 			mustAdmission(t, func() domain.ExecutionAdmissionInput {
 				in := admissionInput()
@@ -721,9 +665,6 @@ func TestAdmittedUnder(t *testing.T) {
 			domain.ErrCapabilityBelowFloor,
 		},
 		{
-			// §5.7 likewise requires the enforced provider-egress proof of an
-			// unattended run (issue #327): a snapshot carrying everything but
-			// it fails closed, whatever the configured floor says.
 			"unattended without enforced provider egress",
 			mustAdmission(t, func() domain.ExecutionAdmissionInput {
 				in := admissionInput()
@@ -755,30 +696,21 @@ func TestAdmittedUnder(t *testing.T) {
 			nil,
 		},
 		{
-			// The operator waived repository 424242, and this run targets 999:
-			// the waiver must cover the repository the run actually runs
-			// against, not merely exist.
 			"waiver covering another target", foreignTarget,
 			domain.AdmissionPolicy{Floors: floor, ApprovedCredentialModes: approved, BackupEncryptionWaiverRepositoryID: &waiverID},
 			domain.ErrWaiverRepositoryMismatch,
 		},
 		{
-			// §5.7 requires an approved containment of an unattended run, and
-			// a correctly spelled mode is not an approved one.
 			"unattended under an unapproved credential mode", unattended,
 			domain.AdmissionPolicy{Floors: floor},
 			domain.ErrCredentialModeNotApproved,
 		},
 		{
-			// attended_dev is deliberately not held to the approved set: §5.7
-			// admits the weaker class there.
 			"attended under an unapproved credential mode", attended,
 			domain.AdmissionPolicy{Floors: floor},
 			nil,
 		},
 		{
-			// The gate re-runs Validate first, so a malformed record cannot
-			// slip through a caller that only asked about policy.
 			"malformed record",
 			domain.ExecutionAdmission{},
 			domain.AdmissionPolicy{Floors: floor, ApprovedCredentialModes: approved},
@@ -794,11 +726,6 @@ func TestAdmittedUnder(t *testing.T) {
 	}
 }
 
-// TestRequiredCapabilitiesPerClass pins the class-aware minimum (§5.7): under
-// unattended the ward class keeps its configured floor plus the plan's two
-// proofs, the host-verification executor needs exactly its own declaration and
-// the cordoned class exactly its four, whatever the configured floor says, and
-// an unregistered class is refused.
 func TestRequiredCapabilitiesPerClass(t *testing.T) {
 	floor := domain.NewCapabilitySnapshot(domain.CapPostExitExport)
 	cases := []struct {
@@ -886,10 +813,6 @@ func TestRequiredCapabilitiesPerClass(t *testing.T) {
 	}
 }
 
-// TestAdmittedUnderHostVerification proves the re-gate holds an unattended
-// executor admission to the executor's own declaration: it admits one that
-// declares it, refuses one that does not by naming it, and refuses an
-// unattended record whose backend is no registered class.
 func TestAdmittedUnderHostVerification(t *testing.T) {
 	profile := domain.Digest("sha256:profile-v1")
 	backupHealth := healthyBackupHealth()
@@ -925,12 +848,6 @@ func TestAdmittedUnderHostVerification(t *testing.T) {
 	}
 }
 
-// TestAdmittedUnderCordoned proves the re-gate holds an unattended cordoned
-// admission to the cordon's four capabilities rather than the configured
-// floor: it admits one that declares the four, and refuses one missing any of
-// them by naming it. One absent capability stands for all four, since
-// MissingCapabilities treats every capability alike and
-// TestRequiredCapabilitiesPerClass pins the four.
 func TestAdmittedUnderCordoned(t *testing.T) {
 	profile := domain.Digest("sha256:profile-v1")
 	backupHealth := healthyBackupHealth()
@@ -969,11 +886,6 @@ func TestAdmittedUnderCordoned(t *testing.T) {
 	}
 }
 
-// TestUncordonedAdmissionNeverOnTheDaemonsHost pins the record's half of
-// keeping an uncordoned launch off the daemon's host: an uncordoned admission
-// that names the daemon's host, or names none and so reads as it, is
-// refused, and one on another host is accepted. Whether that host's run
-// account is the daemon owner's is the store's check, against its record.
 func TestUncordonedAdmissionNeverOnTheDaemonsHost(t *testing.T) {
 	uncordoned := func(host domain.ExecutionHostID) domain.ExecutionAdmissionInput {
 		in := admissionInput()
@@ -990,7 +902,6 @@ func TestUncordonedAdmissionNeverOnTheDaemonsHost(t *testing.T) {
 	if _, err := domain.NewExecutionAdmission(uncordoned("studio")); err != nil {
 		t.Errorf("uncordoned admission on another host = %v, want accepted", err)
 	}
-	// An uncordoned writer has the host's network, as a cordoned one does.
 	ward := uncordoned("studio")
 	ward.EgressProfile = domain.EgressProviderOnly
 	if _, err := domain.NewExecutionAdmission(ward); !errors.Is(err, domain.ErrInvalidEgressProfile) {
@@ -998,9 +909,6 @@ func TestUncordonedAdmissionNeverOnTheDaemonsHost(t *testing.T) {
 	}
 }
 
-// TestAdmittedUnderDoesNotMutateTheFloor pins that the plan-mandated
-// unattended addition is applied to a copy: appending to a caller's snapshot
-// in place could grow the stored policy map's slice.
 func TestAdmittedUnderDoesNotMutateTheFloor(t *testing.T) {
 	in := admissionInput()
 	in.OperatingMode = domain.ModeUnattended
@@ -1067,9 +975,6 @@ func TestExecutionExportValidate(t *testing.T) {
 	}
 }
 
-// TestValidateExportBinding covers the join a foreign export would have to
-// pass: same invocation, that admission's exact identity, and the base the
-// workspace was observed at equal to the admitted base.
 func TestValidateExportBinding(t *testing.T) {
 	a := mustAdmission(t, admissionInput())
 	valid, err := domain.NewExecutionExport(exportInput(a))
@@ -1095,8 +1000,6 @@ func TestValidateExportBinding(t *testing.T) {
 			in.ObservedBaseSHA = "0ther"
 		}, domain.ErrExportBaseMismatch},
 		{
-			// An export is what the attempt handed back, so a record dated
-			// before the admission reads the audit trail backwards.
 			"recorded before admission", func(in *domain.ExecutionExportInput) {
 				in.RecordedAt = a.AdmittedAt.Add(-time.Second)
 			}, domain.ErrTimestampOutOfOrder,
@@ -1160,9 +1063,6 @@ func validExportRejectionInput(a domain.ExecutionAdmission) domain.ExportRejecti
 	}
 }
 
-// TestNewExportRejectionValidates covers the record's own well-formedness: a
-// findings-free rejection is meaningless, a finding needs a kind, path and
-// path_hex are mutually exclusive, and the timestamp is a UTC instant.
 func TestNewExportRejectionValidates(t *testing.T) {
 	a := mustAdmission(t, admissionInput())
 	cases := []struct {
@@ -1194,9 +1094,6 @@ func TestNewExportRejectionValidates(t *testing.T) {
 	}
 }
 
-// TestExportRejectionValidateRejectsNonUTC covers the decode backstop: the
-// constructor renders UTC, but a stored body carrying a zoned instant would
-// address two identities for one moment, so Validate refuses it directly.
 func TestExportRejectionValidateRejectsNonUTC(t *testing.T) {
 	a := mustAdmission(t, admissionInput())
 	in := validExportRejectionInput(a)
@@ -1210,8 +1107,6 @@ func TestExportRejectionValidateRejectsNonUTC(t *testing.T) {
 	}
 }
 
-// TestNewExportRejectionNormalizesTime pins that the constructor renders the
-// instant UTC, so a caller-supplied zoned instant still converges on one body.
 func TestNewExportRejectionNormalizesTime(t *testing.T) {
 	a := mustAdmission(t, admissionInput())
 	in := validExportRejectionInput(a)

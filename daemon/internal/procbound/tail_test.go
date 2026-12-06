@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// writeAll writes each chunk and fails unless every write reports full
-// consumption: a short write would block the child on its pipe.
 func writeAll(t *testing.T, b *TailBuffer, chunks ...[]byte) {
 	t.Helper()
 	for _, chunk := range chunks {
@@ -40,8 +38,6 @@ func TestTailBufferKeepsAnExactlyFullStreamUntruncated(t *testing.T) {
 	}
 }
 
-// Many small writes wrap the ring repeatedly; the result must equal the
-// tail of the concatenated stream at every point, whatever the chunk sizes.
 func TestTailBufferMatchesTheStreamTailAcrossWraps(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // G404: deterministic chunk sizes for a test, not security-sensitive

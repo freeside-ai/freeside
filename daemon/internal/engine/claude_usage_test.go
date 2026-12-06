@@ -21,8 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// claudeUsageObservedAt is the fixture capture's export stamp: before the
-// pinned loopback fixture's resets, so its weekly reset is ahead.
 var claudeUsageObservedAt = time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 
 func loopbackClaudeUsage(t *testing.T) *exec.ClaudeUsageCapture {
@@ -45,7 +43,6 @@ type capturedUsage struct {
 	capture    exec.ClaudeUsageCapture
 }
 
-// recordingClaudeUsageSink records every capture and answers err.
 type recordingClaudeUsageSink struct {
 	mu       sync.Mutex
 	captured []capturedUsage
@@ -62,8 +59,6 @@ func (s *recordingClaudeUsageSink) ClaudeUsageCaptured(
 	return s.err
 }
 
-// usageWarnings returns a logger over a buffer and a reader of the
-// warnings it has logged so far.
 func usageWarnings() (*slog.Logger, func() []string) {
 	var logs bytes.Buffer
 	return slog.New(slog.NewTextHandler(&logs, nil)), func() []string {
@@ -77,7 +72,6 @@ func usageWarnings() (*slog.Logger, func() []string) {
 	}
 }
 
-// assertOneDropWarning requires exactly one warning, naming the invocation.
 func assertOneDropWarning(t *testing.T, warnings []string, invocationID domain.InvocationID) {
 	t.Helper()
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "invocation="+string(invocationID)) {
@@ -85,11 +79,6 @@ func assertOneDropWarning(t *testing.T, warnings []string, invocationID domain.I
 	}
 }
 
-// TestTerminalReportsClaudeUsage covers the terminal-path hook: a capture
-// reaches the sink under the admission's enrollment, generation, and pool;
-// with no capture or no agent binding nothing does; and a sink error leaves
-// the terminal as collected. Every lost capture logs a warning; a delivered
-// one, or no capture at all, logs none.
 func TestTerminalReportsClaudeUsage(t *testing.T) {
 	t.Parallel()
 	capture := loopbackClaudeUsage(t)
@@ -137,10 +126,6 @@ func TestTerminalReportsClaudeUsage(t *testing.T) {
 	}
 }
 
-// TestTerminalWithoutAClaudeUsageSinkDropsTheCapture covers an engine with no
-// sink installed, such as every test engine and a daemon without the Claude
-// collector: the capture is dropped with a warning naming the invocation,
-// and the terminal is collected.
 func TestTerminalWithoutAClaudeUsageSinkDropsTheCapture(t *testing.T) {
 	t.Parallel()
 	engine, run, attempt := usageEngineFixtureWith(t, usageFixtureConfig{
@@ -154,9 +139,6 @@ func TestTerminalWithoutAClaudeUsageSinkDropsTheCapture(t *testing.T) {
 	assertOneDropWarning(t, warnings(), attempt.InvocationID)
 }
 
-// TestExportOnlyRecordReportsNoClaudeUsage pins that an export-only arm (here
-// attended) reports nothing when its export is recorded, even with a capture
-// on the replay: its terminal is collected later and reports it then.
 func TestExportOnlyRecordReportsNoClaudeUsage(t *testing.T) {
 	t.Parallel()
 	engine, _, attempt := usageEngineFixtureWith(t, usageFixtureConfig{bound: true, claude: true})
@@ -191,9 +173,6 @@ func TestExportOnlyRecordReportsNoClaudeUsage(t *testing.T) {
 	}
 }
 
-// chainClaudeUsageSink is the daemon's sink shape over the real collector and
-// coordinator: hold the capture, then start a collection only when it was
-// kept.
 type chainClaudeUsageSink struct {
 	collector *ward.ClaudeUsageCollector
 	coord     *usagecollect.Coordinator
@@ -209,10 +188,6 @@ func (s chainClaudeUsageSink) ClaudeUsageCaptured(
 	return s.coord.CaptureArrived(ctx, pool, enrollment, generation)
 }
 
-// TestClaudeUsageReachesWeeklyRouting drives a capture parsed from the pinned
-// 2.1.282 fixture through the terminal hook, the Claude collector, the
-// coordinator, and the store, and checks that the router's weeklyReading
-// then finds the pool's weekly reset.
 func TestClaudeUsageReachesWeeklyRouting(t *testing.T) {
 	t.Parallel()
 	capture := loopbackClaudeUsage(t)
@@ -231,8 +206,6 @@ func TestClaudeUsageReachesWeeklyRouting(t *testing.T) {
 	engine.claudeUsage, engine.logger = chainClaudeUsageSink{collector, coord}, slog.New(slog.DiscardHandler)
 
 	const pool = domain.UsagePoolID("pool-usage-1")
-	// Before any writer turn the collector's memory is empty: the attempt
-	// fails and nothing reaches the record's windows.
 	if report, err := coord.Refresh(ctx, pool); err != nil || report.Outcome != usagecollect.OutcomeFailed {
 		t.Fatalf("refresh before the turn = %+v, %v; want failed", report, err)
 	}
@@ -241,8 +214,6 @@ func TestClaudeUsageReachesWeeklyRouting(t *testing.T) {
 	if _, ready, err := engine.collectTerminal(ctx, run.ID, attempt); err != nil || !ready {
 		t.Fatalf("collectTerminal = ready %t, err %v", ready, err)
 	}
-	// Refresh joins the capture's collection, which the empty-memory backoff
-	// did not hold, or reports the record it left.
 	report, err := coord.Refresh(ctx, pool)
 	if err != nil || report.Outcome != usagecollect.OutcomeCollected {
 		t.Fatalf("refresh after the turn = %+v, %v; want collected", report, err)
@@ -265,8 +236,6 @@ func TestClaudeUsageReachesWeeklyRouting(t *testing.T) {
 		t.Fatalf("weeklyReading = %+v (found %t), want seven_day resetting at %s", weekly, found, weeklyReset)
 	}
 
-	// A replayed terminal collection holds nothing newer, so it starts no
-	// collection and leaves the record as it was.
 	before := record
 	if _, _, err := engine.collectTerminal(ctx, run.ID, attempt); err != nil {
 		t.Fatal(err)

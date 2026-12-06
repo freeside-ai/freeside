@@ -31,11 +31,6 @@ func stageIntentItems(t *testing.T, st *store.Store) []domain.AttentionItem {
 	return items
 }
 
-// TestConvergeStageIntentItems checks the quarantine item's life (#386): one
-// advisory item per quarantined intent that names the file, the invocation,
-// and the cause but never the error; the same item kept by a start that
-// still quarantines the intent; and the item resolved by a start that no
-// longer does.
 func TestConvergeStageIntentItems(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -86,16 +81,12 @@ func TestConvergeStageIntentItems(t *testing.T) {
 		t.Fatalf("conflicting intent's reason = %q", reason)
 	}
 
-	// A start that still quarantines the conflict keeps its item; the
-	// corrupt intent, no longer quarantined, has its item resolved.
 	if err := convergeStageIntentItems(ctx, st, []claude.IntentFailure{conflict}, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := stageIntentItems(t, st); len(got) != 1 || got[0].ID != byEntry[conflict.Entry].ID {
 		t.Fatalf("items after the corrupt intent is repaired = %+v", got)
 	}
-	// A start that quarantines the same file for another class replaces the
-	// item, so its class and repair text are current.
 	reclassified := conflict
 	reclassified.Cause = claude.QuarantineUnreadable
 	if err := convergeStageIntentItems(ctx, st, []claude.IntentFailure{reclassified}, now.Add(90*time.Minute)); err != nil {

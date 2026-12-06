@@ -69,7 +69,6 @@ func TestAdmittedImagePointerAdvancesToRecordedImage(t *testing.T) {
 		t.Fatalf("read = %+v image %s found=%v err=%v, want %+v", got, gotImage.ID, found, err, pointer)
 	}
 
-	// A second advance replaces the pointer for the same key.
 	next, err := domain.NewProjectImage(domain.ProjectImageInput{
 		Repository: image.Repository, RepositoryID: image.RepositoryID,
 		CommitSHA: strings.Repeat("e", 40), RecipeDigest: image.RecipeDigest,
@@ -116,9 +115,7 @@ func TestAdmittedImagePointerRefusesUnrecordedImage(t *testing.T) {
 	foreignForOurs := testAdmittedImagePointer(foreign)
 	foreignForOurs.RepositoryID, foreignForOurs.Repository = image.RepositoryID, image.Repository
 	for name, pointer := range map[string]domain.AdmittedImagePointer{
-		// The builder never recorded this image at all.
-		"unrecorded": testAdmittedImagePointer(image),
-		// Recorded, but for another repository.
+		"unrecorded":         testAdmittedImagePointer(image),
 		"foreign repository": foreignForOurs,
 	} {
 		err := s.WriteInternal(ctx, func(tx *InternalTx) error {

@@ -18,9 +18,6 @@ var (
 	reentryTestReviewID = domain.InvocationID("review-reentry-round-1")
 )
 
-// reentryReadyItem seeds what a published production run leaves behind and the
-// re-entry authority's gate reads: the run's production ready item, its pull
-// request binding, and a clean review of the bound head.
 func reentryReadyItem(t *testing.T, st *store.Store, runID domain.RunID) domain.AttentionItem {
 	t.Helper()
 	ctx := context.Background()
@@ -76,8 +73,6 @@ func reentryReadyItem(t *testing.T, st *store.Store, runID domain.RunID) domain.
 	return item
 }
 
-// readReentry returns the run's current re-entry authority and whether the
-// production lane has a pending task under that authority's key.
 func readReentry(t *testing.T, st *store.Store, runID domain.RunID) (*domain.PublicationSuccessor, bool) {
 	t.Helper()
 	ctx := context.Background()

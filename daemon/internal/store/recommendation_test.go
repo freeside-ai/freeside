@@ -78,8 +78,6 @@ func TestRecommendationSourceDerivesAtCreationAndSuppressesOnCollision(t *testin
 		if err := tx.PutFindingAdjudication(ctx, artifact); err != nil {
 			return err
 		}
-		// The deferred foreign key permits the source to precede its new item,
-		// so PutAttentionItem sees the complete eligible set at creation.
 		if err := tx.PutRecommendationSource(ctx, record); err != nil {
 			return err
 		}

@@ -35,7 +35,6 @@ func TestHTTPOnlyRunDoctorRejectsRetainedArmedSchedule(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	// ComponentExited returns once the durable stop is recorded.
 	h.ComponentExited(ctx, ctx, daemonshell.ComponentScheduler, errors.New("prior diagnostic scheduler stopped"))
 	now := time.Now().UTC()
 	next := now.Add(time.Hour)

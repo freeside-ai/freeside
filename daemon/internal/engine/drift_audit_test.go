@@ -21,33 +21,18 @@ import (
 )
 
 const (
-	// driftAuditBatchReversal cites the audited round's own finding, which the
-	// site accepts (the round's adjudication names it) and the route gate
-	// refuses.
 	driftAuditBatchReversal = `{"verdict":"over_hardened","confidence":"high","reversals":[{"finding_id":"finding-b","undo":"drop the new guard","rationale":"the specification does not need it"}],"explanation":"review added defensive work the specification does not need"}`
 )
 
 type driftAuditFixtureOptions struct {
-	// policy is merged over the default, which turns the audit on from round 2.
-	policy map[string]string
-	// batchRoute is the audited round's one route. The zero value is the
-	// engine's remediate route; any other leaves the batch without a routed fix.
-	batchRoute domain.AdjudicationRoute
-	// recur makes the audited round's finding recur the fixed round-1 finding,
-	// so the round stops on fixed_recurrence before any audit.
-	recur bool
-	// noRoundOneInput leaves out round 1's stored remediation input, the only
-	// retained copy of the candidate round 1 reviewed.
-	noRoundOneInput bool
-	// earlierOverHardened stores an over_hardened audit for round 1.
+	policy              map[string]string
+	batchRoute          domain.AdjudicationRoute
+	recur               bool
+	noRoundOneInput     bool
 	earlierOverHardened bool
 	secondRemedy        bool
 }
 
-// driftAuditFixture is a run at review round 2 over a git-backed candidate.
-// Round 1 reviewed an earlier head and reported finding-1; its remediation
-// produced the current head, which fixed it. Round 2 reports finding-b. The
-// fake auditor's over_hardened body reverses finding-1.
 type driftAuditFixture struct {
 	*findingAdjudicationFixture
 	current       domain.ReviewRecord
@@ -243,8 +228,6 @@ func newDriftAuditFixture(t *testing.T, options driftAuditFixtureOptions) *drift
 	return f
 }
 
-// roundOnePatch is the candidate round 1 reviewed, as its remediation input
-// carried it.
 func (f *driftAuditFixture) roundOnePatch(t *testing.T) []byte {
 	t.Helper()
 	return runRemediationGit(t, f.candidateRoot, nil,
@@ -276,7 +259,6 @@ func (f *driftAuditFixture) auditRequests() []inference.Request {
 	return requests
 }
 
-// driftRoundState is everything a drift test asserts on, read in one pass.
 type driftRoundState struct {
 	item          *domain.AttentionItem
 	itemSnapshot  store.Snapshot
@@ -353,8 +335,6 @@ func (f *driftAuditFixture) decide(t *testing.T, action domain.Action) {
 	}
 }
 
-// requireOrdinaryRound asserts the round dispatched a remediation that carries
-// no reversal and superseded nothing.
 func requireOrdinaryRound(t *testing.T, state driftRoundState) {
 	t.Helper()
 	if state.input == nil {
@@ -367,9 +347,6 @@ func requireOrdinaryRound(t *testing.T, state driftRoundState) {
 	}
 }
 
-// requireSimplificationRound asserts the round dispatched one remediation that
-// carries the audit's reversal with its engine-derived path, routed only the
-// batch's own fix, and superseded the reversed fix under the given authority.
 func requireSimplificationRound(
 	t *testing.T, f *driftAuditFixture, state driftRoundState,
 	kind domain.DispositionSupersessionAuthorityKind,
@@ -416,9 +393,6 @@ func requireSimplificationRound(
 	}
 }
 
-// TestDriftAuditRunsOnlyWhenTriggered pins the trigger (plan §7 "The audit"):
-// no audit with the knob unset, below the trigger round, on a reevaluation, or
-// on a round a deterministic cause stopped.
 func TestDriftAuditRunsOnlyWhenTriggered(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -453,9 +427,6 @@ func TestDriftAuditRunsOnlyWhenTriggered(t *testing.T) {
 	}
 }
 
-// TestDriftAuditSkipsADeterministicallyStoppedRound shows a round that
-// fixed_recurrence stopped runs no audit, before or after the human decides,
-// and that its item carries the typed cause.
 func TestDriftAuditSkipsADeterministicallyStoppedRound(t *testing.T) {
 	t.Parallel()
 	f := newDriftAuditFixture(t, driftAuditFixtureOptions{recur: true})
@@ -478,9 +449,6 @@ func TestDriftAuditSkipsADeterministicallyStoppedRound(t *testing.T) {
 	}
 }
 
-// TestDriftAuditFailureIsRecordedOnce shows the fail-safe default: a failed
-// audit records one fact, parks nothing, lets the round continue as it would
-// with the audit off, and is not retried on a later reconcile of the round.
 func TestDriftAuditFailureIsRecordedOnce(t *testing.T) {
 	t.Parallel()
 	f := newDriftAuditFixture(t, driftAuditFixtureOptions{})
@@ -514,8 +482,6 @@ func TestDriftAuditFailureIsRecordedOnce(t *testing.T) {
 	requireOrdinaryRound(t, state)
 }
 
-// TestDriftAuditConvergedRecordsOnlyTheArtifact shows converged changes
-// nothing about the round.
 func TestDriftAuditConvergedRecordsOnlyTheArtifact(t *testing.T) {
 	t.Parallel()
 	f := newDriftAuditFixture(t, driftAuditFixtureOptions{})
@@ -529,9 +495,6 @@ func TestDriftAuditConvergedRecordsOnlyTheArtifact(t *testing.T) {
 	requireOrdinaryRound(t, state)
 }
 
-// TestDriftAuditInputCarriesBothDiffs shows the audit receives the round-1
-// candidate from round 1's stored remediation input, and fails safe when
-// nothing retained that candidate.
 func TestDriftAuditInputCarriesBothDiffs(t *testing.T) {
 	t.Parallel()
 	t.Run("stored round-1 input", func(t *testing.T) {
@@ -593,9 +556,6 @@ func (f *driftAuditFixture) putEvidence(
 	return artifact
 }
 
-// TestDriftAuditStuckParks shows stuck raises the round's one
-// review_diminishing_returns item with the drift facts, and that a replay
-// neither audits again nor parks twice nor starts a remediation.
 func TestDriftAuditStuckParks(t *testing.T) {
 	t.Parallel()
 	f := newDriftAuditFixture(t, driftAuditFixtureOptions{})
@@ -626,12 +586,6 @@ func TestDriftAuditStuckParks(t *testing.T) {
 	}
 }
 
-// TestDriftAuditAutoRoutesOneSimplificationRound is the automatic route end to
-// end: the first over_hardened verdict that passes the gate becomes the
-// round's remediation, with the reversal list in its input and an auto_route
-// supersession record in the same write. The re-emitted finding then reads as
-// a known decline, not a recurrence, and the stored input re-authenticates
-// against the records.
 func TestDriftAuditAutoRoutesOneSimplificationRound(t *testing.T) {
 	t.Parallel()
 	f := newDriftAuditFixture(t, driftAuditFixtureOptions{})
@@ -645,8 +599,6 @@ func TestDriftAuditAutoRoutesOneSimplificationRound(t *testing.T) {
 	}
 	requireSimplificationRound(t, f, state, domain.DispositionSupersessionAutoRoute)
 
-	// The input's reversal list is re-derived from the supersession records,
-	// so a stored input that drops or adds one fails authentication.
 	verified := authenticatedRemediationTransition{request: state.request}
 	if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -670,7 +622,6 @@ func TestDriftAuditAutoRoutesOneSimplificationRound(t *testing.T) {
 		t.Fatalf("an input with unrecorded reversals authenticated: %v", err)
 	}
 
-	// A later reconcile of the dispatched round changes nothing.
 	f.reconcile(t)
 	if got := len(f.auditRequests()); got != 1 {
 		t.Fatalf("audit requests = %d, want 1", got)
@@ -679,7 +630,6 @@ func TestDriftAuditAutoRoutesOneSimplificationRound(t *testing.T) {
 		t.Fatalf("replay changed the round: %+v", replay)
 	}
 
-	// The next round re-emits the reversed finding.
 	reemitted := f.finding
 	reemitted.ID = "finding-c"
 	reemitted.CreatedAt = f.current.CompletedAt.Add(time.Minute)
@@ -725,8 +675,6 @@ func TestDriftAuditAutoRoutesOneSimplificationRound(t *testing.T) {
 		t.Fatal("a reversed fix's re-emission stopped the loop as a recurrence")
 	}
 
-	// Yield history shows the audited round's verdict once a later round
-	// follows it, and never the last round's.
 	history, err := f.workflow.reviewYieldHistory(f.ctx, f.task.RunID)
 	if err != nil {
 		t.Fatal(err)
@@ -743,21 +691,12 @@ func TestDriftAuditAutoRoutesOneSimplificationRound(t *testing.T) {
 	}
 }
 
-// TestDriftAuditOverHardenedParks wires the store's route gate into the parked
-// card: the promise it makes and the decisions it requests. Each reason the
-// gate parks is a row of TestEvaluateDriftAuditRoute in
-// internal/store/drift_route_test.go, so one parked route stands for them here.
-// A second over_hardened verdict stays because only this fixture stores the
-// earlier audit the gate derives that row's input from. The two promise-free
-// cases are the engine's own: the round limit's finish_now decision, and a
-// batch that routes no fix, which the gate does not read.
 func TestDriftAuditOverHardenedParks(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		options driftAuditFixtureOptions
 		body    string
-		// promise is simplification_on_continue.
 		promise bool
 		actions []domain.Action
 	}{
@@ -814,13 +753,6 @@ func TestDriftAuditOverHardenedParks(t *testing.T) {
 	}
 }
 
-// TestDriftAuditContinueUnderPolicy shows what the human's decision on a
-// drift_audit item runs: the simplification round under human authority only
-// when the card promised one and the action is continue_under_policy, and the
-// action's landed meaning otherwise. One case stands for each (promise, action)
-// outcome: a promise the gate made for any parking reason runs the same way,
-// and a card with no promise, from an invalid list or a stuck verdict, runs an
-// ordinary round.
 func TestDriftAuditContinueUnderPolicy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -872,9 +804,6 @@ func TestDriftAuditContinueUnderPolicy(t *testing.T) {
 	}
 }
 
-// TestDriftAuditRouteSurvivesAnInterruptedWrite stops the transition on each
-// side of the write that commits the simplification round and reconciles
-// again: one audit call, one remediation, one supersession record, no item.
 func TestDriftAuditRouteSurvivesAnInterruptedWrite(t *testing.T) {
 	t.Parallel()
 	for _, side := range []DurableTransitionSide{DurableTransitionBefore, DurableTransitionAfter} {

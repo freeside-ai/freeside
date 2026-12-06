@@ -36,7 +36,7 @@ type fakeRigHost struct {
 	prodErr        error
 	prodProbed     []string
 	live           bool
-	liveByAddr     map[string]bool // when set, overrides live per probed address
+	liveByAddr     map[string]bool
 	description    string
 	containers     map[string]bool
 	volumes        map[string]bool
@@ -45,14 +45,12 @@ type fakeRigHost struct {
 	inspected      []string
 	deleted        []string
 	probed         []string
-	migrates       []bool // the migrate argument of each review-journal recovery
+	migrates       []bool
 	recoverReviews func(context.Context, string, daemonlock.RigManifest) error
 	reapedProbes   []string
 	reapErr        error
 }
 
-// ReapLineupProbeNetworks deletes each present network of the lineup probe
-// shape, as the real reap does for one whose labels bind it to its name.
 func (h *fakeRigHost) ReapLineupProbeNetworks(_ context.Context, _ string, networks []string) error {
 	if h.reapErr != nil {
 		return h.reapErr
@@ -183,10 +181,6 @@ func TestRigHoldRefusesListeningDaemonsBeforeReturningLease(t *testing.T) {
 	}
 }
 
-// TestRigHoldLeavesALoadedProdAlone pins #2080: prod serves its own database
-// and listener, so a loaded prod, even one with a driver, is no conflict for
-// the lease. The deputy's composition preflight checks prod's driver.
-//
 //nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
 func TestRigHoldLeavesALoadedProdAlone(t *testing.T) {
 	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
@@ -609,12 +603,6 @@ func TestRigCleanupTouchesOnlyManifestContainers(t *testing.T) {
 	}
 }
 
-// TestRigCleanupReapsPreflightCredentialObserver is acceptance 1 for #832: once
-// the preflight binds its credential-observer name into the held rig manifest,
-// rig cleanup enumerates and deletes it and the absence proof reports it while
-// present, so a preflight interrupted after creating the observer strands
-// nothing rig cleanup cannot see.
-//
 //nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
 func TestRigCleanupReapsPreflightCredentialObserver(t *testing.T) {
 	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
@@ -669,8 +657,6 @@ func TestRigRecoverRequiresDeadListenerAndExplicitConfirmation(t *testing.T) {
 	if err := lease.Abandon(); err != nil {
 		t.Fatal(err)
 	}
-	// A loaded prod, even one with a driver, does not block recovery (#2080):
-	// prod never holds the run's database or listener.
 	host := &fakeRigHost{containers: map[string]bool{names[0]: true}, prodRunning: true, prodMode: executionClaude}
 	var inspection bytes.Buffer
 	err := runRigRecover(context.Background(), []string{
@@ -758,11 +744,6 @@ func TestRigRecoverRequiresDeadListenerAndExplicitConfirmation(t *testing.T) {
 	}
 }
 
-// TestRigRecoverProbesOnlyTheRecordedListener pins that recovery never probes
-// the loopback twin, even for a Tailscale lease: a live daemon always holds the
-// recorded address, so a stray process on the loopback port must not block
-// recovery (#1449).
-//
 //nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
 func TestRigRecoverProbesOnlyTheRecordedListener(t *testing.T) {
 	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
@@ -848,8 +829,6 @@ func TestRigRecoverJournalsAfterContainersAndBeforeRelease(t *testing.T) {
 	}
 }
 
-// staleRigWithNetworks leaves an abandoned lease whose manifest records the
-// given containers and networks.
 func staleRigWithNetworks(t *testing.T, containers, networks []string) string {
 	t.Helper()
 	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
@@ -871,11 +850,6 @@ func staleRigWithNetworks(t *testing.T, containers, networks []string) string {
 	return stateRoot
 }
 
-// TestRigRecoverReapsRecordedLineupProbeNetworks is #3447's F8: a killed
-// lineup probe leaves its network, which no journal owns. Recovery reaps it
-// and closes the lease, opening the review journal only for a recorded
-// network the reap leaves.
-//
 //nolint:paralleltest // Serial: staleRigWithNetworks sets HOME with t.Setenv through rigCommandRoots.
 func TestRigRecoverReapsRecordedLineupProbeNetworks(t *testing.T) {
 	slice := strings.Repeat("a", 12)
@@ -920,8 +894,6 @@ func TestRigRecoverReapsRecordedLineupProbeNetworks(t *testing.T) {
 		})
 	}
 
-	// A refused reap still lets the review journal recover its own network,
-	// keeps the lease, and names both the refusal and the hand delete.
 	t.Run("a refused reap", func(t *testing.T) {
 		stateRoot := staleRigWithNetworks(t, []string{probeContainer}, []string{probeNetwork, reviewNetwork})
 		refusal := errors.New("injected label refusal")
@@ -950,10 +922,6 @@ func TestRigRecoverReapsRecordedLineupProbeNetworks(t *testing.T) {
 	})
 }
 
-// TestRigCleanupRefusalNamesRigRecover pins the advice a held rig's cleanup
-// gives when a recorded resource survives it: rig recover clears it once the
-// hold ends.
-//
 //nolint:paralleltest // Serial: acquireBoundRig sets HOME with t.Setenv through rigCommandRoots.
 func TestRigCleanupRefusalNamesRigRecover(t *testing.T) {
 	stateRoot, lease, tokenFile, _ := acquireBoundRig(t, "inv-implement")
@@ -1024,9 +992,6 @@ func TestRigReviewJournalNeverCreatesMissingDatabase(t *testing.T) {
 	}
 }
 
-// TestRigReviewJournalMigratesAnOlderBuildsDatabaseOnlyWhenAsked pins #2201:
-// a lease an older build left, with recorded review volumes, refuses with
-// both schemas and the ways out, and recovers through -migrate.
 func TestRigReviewJournalMigratesAnOlderBuildsDatabaseOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 	head, err := store.CurrentSchemaVersion()
@@ -1050,7 +1015,6 @@ func TestRigReviewJournalMigratesAnOlderBuildsDatabaseOnlyWhenAsked(t *testing.T
 	manifest := daemonlock.RigManifest{Resources: daemonlock.RigResources{
 		StateRoot: root, DatabasePath: path, Volumes: resources.Volumes, Networks: resources.Networks,
 	}}
-	// The journal is empty, so its teardown touches no runtime.
 	host := newProductionRigHost()
 
 	err = host.RecoverReviewResources(t.Context(), "must-not-run", manifest, false)
@@ -1088,8 +1052,6 @@ type ioDiscard struct{}
 
 func (ioDiscard) Write(body []byte) (int, error) { return len(body), nil }
 
-// droppedDial models a host firewall that drops a machine's traffic to its
-// own non-loopback address: the dial gets no answer instead of a refusal.
 func droppedDial(context.Context, string, string) (net.Conn, error) {
 	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
 }
@@ -1116,9 +1078,6 @@ func TestProbeDaemonAnswersByBindingWhenTheDialIsDropped(t *testing.T) {
 	}
 }
 
-// TestProbeDaemonNamesAnOccupantOfAnyBuild: the occupant's version shows
-// whether it is this build, whose /health lists features, or a newer one
-// that adds a field this build doesn't name.
 func TestProbeDaemonNamesAnOccupantOfAnyBuild(t *testing.T) {
 	t.Parallel()
 	startedAt := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
@@ -1154,7 +1113,6 @@ func TestProbeDaemonStillFailsClosedWhenItCannotAnswer(t *testing.T) {
 			func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no route to host") },
 			"127.0.0.1:8729",
 		},
-		// TEST-NET-1 is never assigned to this host, so the bind cannot succeed.
 		"dropped dial to an address this host does not own": {droppedDial, "192.0.2.1:8729"},
 	} {
 		t.Run(name, func(t *testing.T) {

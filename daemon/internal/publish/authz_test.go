@@ -11,24 +11,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// testBaseSHA is the base commit the authorization binds. The candidate
-// targets a base *ref* ("main"); the authorization binds the resolved base
-// *sha*, a distinct coordinate the gate does not cross-check (publisher.go).
 const testBaseSHA = "1111111111111111111111111111111111111111"
 
-// authorizingInput is the caller-supplied side of the conformant
-// authorization testCandidate binds to: the same repo/head/recipe/trust
-// profile the candidate publishes under, a passed verification, and no
-// finding. The producing (verification) invocation is deliberately distinct
-// from the publishing invocation the candidate carries.
 func authorizingInput(t *testing.T) domain.CandidateAuthorizationInput {
 	t.Helper()
 	return authorizingInputAtHead(t, testHeadSHA)
 }
 
-// authorizingInputAtHead is authorizingInput over a caller-chosen
-// candidate head, for tests that publish a head which must really exist
-// in a git fixture rather than the fixed one.
 func authorizingInputAtHead(t *testing.T, headSHA string) domain.CandidateAuthorizationInput {
 	t.Helper()
 	evidenceDigest, err := domain.ComputeEvidenceSnapshotDigest(
@@ -52,8 +41,6 @@ func authorizingInputAtHead(t *testing.T, headSHA string) domain.CandidateAuthor
 	}
 }
 
-// newAuthorization builds a validated authorization from in, failing the test
-// on any malformed fixture.
 func newAuthorization(t *testing.T, in domain.CandidateAuthorizationInput) domain.CandidateAuthorization {
 	t.Helper()
 	a, err := domain.NewCandidateAuthorization(in)
@@ -63,24 +50,16 @@ func newAuthorization(t *testing.T, in domain.CandidateAuthorizationInput) domai
 	return a
 }
 
-// testCandidateAuthorization is the conformant, publication-authorizing record
-// testCandidate names. Its content id is the candidate's AuthorizationID.
 func testCandidateAuthorization(t *testing.T) domain.CandidateAuthorization {
 	t.Helper()
 	return newAuthorization(t, authorizingInput(t))
 }
 
-// testCandidateAuthorizationAtHead is the conformant record for a
-// candidate published at a caller-chosen head.
 func testCandidateAuthorizationAtHead(t *testing.T, headSHA string) domain.CandidateAuthorization {
 	t.Helper()
 	return newAuthorization(t, authorizingInputAtHead(t, headSHA))
 }
 
-// memoryAuthorizationSource is the in-memory AuthorizationSource fake,
-// mirroring memoryTrustSource: a fixed id→record map plus an injectable
-// failure. An id absent from the map models "none recorded", which the gate
-// fails closed on.
 type memoryAuthorizationSource struct {
 	auths map[domain.Digest]domain.CandidateAuthorization
 	err   error
@@ -96,7 +75,6 @@ func (s memoryAuthorizationSource) Authorization(_ context.Context, id domain.Di
 
 var _ publish.AuthorizationSource = memoryAuthorizationSource{}
 
-// authzWith is a memory source holding exactly the given authorizations.
 func authzWith(auths ...domain.CandidateAuthorization) memoryAuthorizationSource {
 	m := make(map[domain.Digest]domain.CandidateAuthorization, len(auths))
 	for _, a := range auths {
@@ -105,16 +83,11 @@ func authzWith(auths ...domain.CandidateAuthorization) memoryAuthorizationSource
 	return memoryAuthorizationSource{auths: m}
 }
 
-// conformantAuthz is the memory source testCandidate passes the authorization
-// gate against: it holds the record the candidate's AuthorizationID names.
 func conformantAuthz(t *testing.T) memoryAuthorizationSource {
 	t.Helper()
 	return authzWith(testCandidateAuthorization(t))
 }
 
-// seedAuthz records a into a store so a store-backed authorization source
-// (openKillHarness) resolves it. The (repo, trust-profile) pair must already
-// be recorded (seedTrust), so call it after seedTrust.
 func seedAuthz(t *testing.T, s *store.Store, a domain.CandidateAuthorization) {
 	t.Helper()
 	ctx := context.Background()
@@ -125,9 +98,6 @@ func seedAuthz(t *testing.T, s *store.Store, a domain.CandidateAuthorization) {
 	}
 }
 
-// TestStoreAuthorizationSourceResolves: the store-backed source reports
-// found=false for an unrecorded id (absence the gate fails closed on) and the
-// recorded authorization once seeded.
 func TestStoreAuthorizationSourceResolves(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

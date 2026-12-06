@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// checkReconciler is an active-resource reconciler over activeReadyItem whose
-// required-check read returns *check (or *checkErr) and counts its calls.
 func checkReconciler(
 	t *testing.T, pull *publish.PullObservation, check *publish.RequiredCheckObservation, checkErr *error, reads *int,
 ) (*ActiveResourceReconciler, domain.AttentionItem) {
@@ -36,9 +34,6 @@ func checkReconciler(
 	}, item
 }
 
-// TestActiveResourceRecordsRequiredCheckChanges: each changed reading is
-// written at the item's next version, an unchanged one writes nothing, and a
-// failed read is reported and changes nothing.
 func TestActiveResourceRecordsRequiredCheckChanges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -66,7 +61,7 @@ func TestActiveResourceRecordsRequiredCheckChanges(t *testing.T) {
 	if !reflect.DeepEqual(got.RequiredCheck, want) {
 		t.Fatalf("pending reading = %+v, want %+v", got.RequiredCheck, want)
 	}
-	pass(2, 0) // unchanged: no write
+	pass(2, 0)
 
 	infrastructure := domain.CheckFailureInfrastructure
 	check = publish.RequiredCheckObservation{
@@ -93,8 +88,6 @@ func TestActiveResourceRecordsRequiredCheckChanges(t *testing.T) {
 	}
 }
 
-// TestActiveResourceReadsNoCheckOffTheBoundHead: a moved head invalidates the
-// item and is never read; a base that requires no check writes nothing.
 func TestActiveResourceReadsNoCheckOffTheBoundHead(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -124,7 +117,6 @@ func TestActiveResourceReadsNoCheckOffTheBoundHead(t *testing.T) {
 	}
 }
 
-// pendingReruns lists the rerun intents' keys in insertion order.
 func pendingReruns(t *testing.T, st *store.Store) []string {
 	t.Helper()
 	var keys []string
@@ -149,10 +141,6 @@ func infrastructureFailure(attempt int) publish.RequiredCheckObservation {
 	}
 }
 
-// TestActiveResourceRerunsInfrastructureTwice: each infrastructure failure
-// on a new attempt enqueues one rerun and raises the card's count, a
-// repeated reading of the same attempt enqueues nothing, and a third failure
-// is left on the card.
 func TestActiveResourceRerunsInfrastructureTwice(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -187,8 +175,6 @@ func TestActiveResourceRerunsInfrastructureTwice(t *testing.T) {
 	}
 }
 
-// TestActiveResourceRerunsNothingElse: a code failure, and an infrastructure
-// failure on a handed-back pull request, enqueue no rerun.
 func TestActiveResourceRerunsNothingElse(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

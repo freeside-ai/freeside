@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 )
 
-// failureTransport answers each docs.example path with one outcome a
-// specifier's research can meet.
 func failureTransport(calls *atomic.Int64) http.RoundTripper {
 	return roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		calls.Add(1)
@@ -78,9 +76,6 @@ func recordFailure(t *testing.T, fetcher *specify.Fetcher, id, path string) (spe
 		specify.ManagedRepository{}, []string{"https://docs.example"}, 100)
 }
 
-// TestFetchOrRecordFailureStoresAFailureArtifact covers the outcomes that
-// hand back to the specifier: an error status and a transport error each
-// become a replayable research artifact with no body and a named cause.
 func TestFetchOrRecordFailureStoresAFailureArtifact(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -123,8 +118,6 @@ func TestFetchOrRecordFailureStoresAFailureArtifact(t *testing.T) {
 	}
 }
 
-// TestFetchKeepsFailingOnAFailedFetch pins the task namer's contract: Fetch
-// still fails on what FetchOrRecordFailure records.
 func TestFetchKeepsFailingOnAFailedFetch(t *testing.T) {
 	t.Parallel()
 	fetcher, _, _ := newFailureFetcher(t)
@@ -138,9 +131,6 @@ func TestFetchKeepsFailingOnAFailedFetch(t *testing.T) {
 	}
 }
 
-// TestFetchOrRecordFailureStillFailsOnPolicyAndLimits covers the outcomes
-// that are not a fetch the specifier can learn from: they fail the run
-// exactly as Fetch does.
 func TestFetchOrRecordFailureStillFailsOnPolicyAndLimits(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -177,8 +167,6 @@ func TestFetchOrRecordFailureStillFailsOnPolicyAndLimits(t *testing.T) {
 	}
 }
 
-// TestFetchOrRecordFailureRefusesANonPublicAddress drives the production
-// transport: a host that resolves to loopback is refused, not recorded.
 func TestFetchOrRecordFailureRefusesANonPublicAddress(t *testing.T) {
 	t.Parallel()
 	blobs, err := signet.NewBlobStore(t.TempDir())
@@ -243,9 +231,6 @@ func TestDecodeResearchEvidenceRejectsMixedOutcomes(t *testing.T) {
 	}
 }
 
-// TestDecodeResearchEvidenceAcceptsAPreFailureEnvelope pins the bytes of an
-// envelope stored before the failure field existed: it still decodes, so its
-// digest still names valid research.
 func TestDecodeResearchEvidenceAcceptsAPreFailureEnvelope(t *testing.T) {
 	t.Parallel()
 	const stored = `{"url":"https://docs.example/a","purpose":"test","final_url":"https://docs.example/a",` +

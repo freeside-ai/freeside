@@ -17,8 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// protectingTrustProfile widens each repository-specific class by one pattern,
-// so the import policy covers every control-plane class.
 func protectingTrustProfile(t *testing.T) domain.AutomationTrustProfile {
 	t.Helper()
 	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
@@ -46,12 +44,6 @@ func protectingTrustProfile(t *testing.T) domain.AutomationTrustProfile {
 	return profile
 }
 
-// TestProtectedPathEditFailsRunAtImport drives a released candidate through
-// the real importer under publish_strict. An edit in any non-advisory class,
-// the built-in automation-control and git-metadata defaults included, fails
-// the run with a failed outcome and records no export, so nothing reaches
-// verification, review, or publication. A reviewer-instruction edit is
-// tolerated and the candidate completes.
 func TestProtectedPathEditFailsRunAtImport(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -131,10 +123,6 @@ func TestProtectedPathEditFailsRunAtImport(t *testing.T) {
 	}
 }
 
-// TestStartRecordsProtectedPathsAndReconstructs: a new start renders the
-// authority's list into the prompt and records it in the intent, which then
-// reconstructs; an intent recorded before the list existed carries no field
-// and reconstructs its original prompt.
 func TestStartRecordsProtectedPathsAndReconstructs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -9,14 +9,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// catalogFixtureRevision is the lineup revision routingPolicyFixture records,
-// so the bootstrap golden's policy and catalog name one tree.
 const catalogFixtureRevision domain.Digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
-// catalogFixtureTree is a small tree with computed fragment digests, as a
-// parsed tree carries them: one route and adapter, and lineup lines for the
-// implementer and reviewer only, authored reviewer first, so the specifier
-// and remediator stay unbound.
 func catalogFixtureTree(t *testing.T) agenttree.Tree {
 	t.Helper()
 	route := domain.RouteFragment{
@@ -48,8 +42,6 @@ func catalogFixtureTree(t *testing.T) agenttree.Tree {
 			PromptName: string(role), PromptDigest: domain.Digest("sha256:" + strings.Repeat("d", 64)),
 		}}
 	}
-	// Authored reviewer first: the catalog lists the lineup in TaskLineRole
-	// order, not the file's.
 	tree.Lineup = []agenttree.LineupLine{
 		line(domain.RoleReviewer, "anthropic-b/claude_code", "claude-preview", domain.EffortHarnessDefault),
 		line(domain.RoleImplementer, "anthropic-a/claude_code", "claude-opus-5-5", domain.EffortHigh),
@@ -57,7 +49,6 @@ func catalogFixtureTree(t *testing.T) agenttree.Tree {
 	return tree
 }
 
-// agentCatalogFixture is catalogFixtureTree's catalog at the fixture revision.
 func agentCatalogFixture(t *testing.T) *AgentCatalog {
 	t.Helper()
 	catalog, err := AgentCatalogOf(catalogFixtureTree(t), catalogFixtureRevision)
@@ -67,7 +58,6 @@ func agentCatalogFixture(t *testing.T) *AgentCatalog {
 	return &catalog
 }
 
-// fixtureDigest fails the test on a digest the fixture could not compute.
 func fixtureDigest(t *testing.T) func(domain.Digest, error) domain.Digest {
 	t.Helper()
 	return func(digest domain.Digest, err error) domain.Digest {
@@ -79,8 +69,6 @@ func fixtureDigest(t *testing.T) func(domain.Digest, error) domain.Digest {
 	}
 }
 
-// TestAgentCatalogOf pins the projection's ordering: the lineup in
-// TaskLineRole order with unbound roles absent.
 func TestAgentCatalogOf(t *testing.T) {
 	t.Parallel()
 	got := agentCatalogFixture(t)
@@ -101,8 +89,6 @@ func TestAgentCatalogOf(t *testing.T) {
 	}
 }
 
-// TestAgentCatalogOfEmptyLineup renders an empty list, never null, for a tree
-// with no lineup lines.
 func TestAgentCatalogOfEmptyLineup(t *testing.T) {
 	t.Parallel()
 	catalog, err := AgentCatalogOf(agenttree.Tree{}, catalogFixtureRevision)

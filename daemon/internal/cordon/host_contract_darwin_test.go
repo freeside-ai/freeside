@@ -29,24 +29,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// The host launcher's contract suite: the same launch, check,
-// cancellation, recovery, and export cases run at the backend seam against *cordon.Backend in this
-// process and against a cordonhost.Client talking to a served backend over
-// a Unix socket, so a launch behind the launcher ends, fails, and recovers
-// as a local one does. It sits in this package's tests, not cordonhost's,
-// because a real launch runs the test binary as its agent and supervisor,
-// which this package's TestMain dispatches (fakeagent_darwin_test.go).
-
 const (
 	testBuild = "contract-test-build"
-	// serveVerb makes the test binary a launcher in a process of its own,
-	// which the restart test kills.
 	serveVerb = "cordonhost-serve"
 )
 
 func init() { cordon.RegisterTestVerb(serveVerb, serveForTest) }
 
-// seam is the part of the backend seam the shared cases drive.
 type seam interface {
 	Launch(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
 	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
@@ -59,9 +48,6 @@ type seam interface {
 	Detach()
 }
 
-// opener readies a seam over cfg's runs root, seeding on the daemon's side
-// with seeder, and returns how to open one; a second open is a restarted
-// daemon's.
 type opener func(t *testing.T, cfg cordon.Config, seeder cordon.Seeder) func() seam
 
 func inProcess(t *testing.T, cfg cordon.Config, seeder cordon.Seeder) func() seam {
@@ -79,9 +65,6 @@ func served(t *testing.T, cfg cordon.Config, seeder cordon.Seeder) func() seam {
 	return func() seam { return h.client(t, &records{}) }
 }
 
-// TestTheSeamsKeepOneContract runs each case at both seams. In both, a
-// launch reports its end only once the end proof has passed, so every
-// process it started is dead when it returns.
 func TestTheSeamsKeepOneContract(t *testing.T) {
 	t.Parallel()
 	for name, open := range map[string]opener{"in process": inProcess, "served": served} {
@@ -121,7 +104,6 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 					launched <- err
 				}()
 				startedAgent(t, cfg, "live")
-				// The agent prints a line every 100ms until released.
 				deadline := time.Now().Add(30 * time.Second)
 				var got []byte
 				for len(got) < len("working\nworking\n") && time.Now().Before(deadline) {
@@ -207,8 +189,6 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 				cfg := cordon.HostConfig(t)
 				base, baseSHA := gitBase(t)
 				s := open(t, cfg, cordon.GitSeeder(base))()
-				// The line is the change the import carries and, printed, a
-				// transcript the importer reads as JSONL.
 				req := cordon.HostRequest("exported", "", "write", "result.json", `{"type":"result"}`)
 				req.BaseSHA = baseSHA
 				if got, err := s.Launch(t.Context(), req); err != nil || got.ExitCode != 0 {
@@ -224,8 +204,6 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 				if err := s.AuthenticateReleasedExport(t.Context(), "exported", res.Dir); err != nil {
 					t.Fatalf("AuthenticateReleasedExport: %v", err)
 				}
-				// The backend's own export of the worktree, which on the served
-				// seam stays on the launcher's side.
 				want := importedTree(t, base, cordon.ExportDir(cfg, "exported"), baseSHA)
 				if got := importedTree(t, base, res.Dir, baseSHA); got != want {
 					t.Fatalf("imported tree %s, want the in-process export's %s", got, want)
@@ -271,8 +249,6 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 					done <- outcome{got, err}
 				}()
 				awaitContent(t, cordon.Transcript(cfg, "steer"), `got "the prompt"`)
-				// The second seam is a restarted daemon offering the same
-				// message again, which settles from the run's files.
 				for _, s := range []seam{first, seams()} {
 					if err := s.SendMessage(t.Context(), "steer", 1, "cmd-1", "keep going"); err != nil {
 						t.Fatalf("SendMessage 1: %v", err)
@@ -285,8 +261,6 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 				if r.err != nil || r.got.EndedBy != cordon.EndedByExited || r.got.ExitCode != 0 {
 					t.Fatalf("Launch = %+v, %v; want a clean exit", r.got, r.err)
 				}
-				// A clean run's transcript stays on the launcher's side, so
-				// it's read from the runs root both seams share.
 				transcript, err := os.ReadFile(cordon.Transcript(cfg, "steer"))
 				if err != nil {
 					t.Fatal(err)
@@ -366,11 +340,6 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 	}
 }
 
-// TestAServedExportWaitsForTheEndAndLastsUntilRelease asks a launcher to
-// export a run still running and a run it never launched: each is refused
-// as the backend's ErrNoEndRecord and the launcher writes no export. Once
-// the run ends clean it exports, and its directory on the launcher and the
-// client's receipt both last until ReleaseFinished removes them.
 func TestAServedExportWaitsForTheEndAndLastsUntilRelease(t *testing.T) {
 	t.Parallel()
 	cfg := cordon.HostConfig(t)
@@ -421,7 +390,6 @@ func TestAServedExportWaitsForTheEndAndLastsUntilRelease(t *testing.T) {
 	}
 }
 
-// gitBase is a repository holding one commit, and that commit.
 func gitBase(t *testing.T) (string, string) {
 	t.Helper()
 	base := t.TempDir()
@@ -434,8 +402,6 @@ func gitBase(t *testing.T) (string, string) {
 	return base, cordon.Git(t, base, "rev-parse", "HEAD")
 }
 
-// importedTree imports the export in dir into a fresh clone of base and
-// returns the tree the importer committed, which must change something.
 func importedTree(t *testing.T, base, dir, baseSHA string) string {
 	t.Helper()
 	checkout := filepath.Join(t.TempDir(), "checkout")
@@ -450,12 +416,6 @@ func importedTree(t *testing.T, base, dir, baseSHA string) string {
 	return cordon.Git(t, checkout, "rev-parse", got.CommitSHA+"^{tree}")
 }
 
-// TestAServedLaunchSeedsTheExactBaseAndCarriesNoToken launches through the
-// launcher with the base seeded on the client's side: the run starts at
-// the exact base commit, the serving backend's own seeder is never called,
-// the token reaches the agent on its descriptor, and neither the agent's
-// argv and environment nor any file the launch or the launcher leaves, nor
-// the launcher's log, holds it.
 func TestAServedLaunchSeedsTheExactBaseAndCarriesNoToken(t *testing.T) {
 	t.Parallel()
 	cfg := cordon.HostConfig(t)
@@ -480,7 +440,6 @@ func TestAServedLaunchSeedsTheExactBaseAndCarriesNoToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	// A clean exit's transcript stays on the launcher's side.
 	transcript, err := os.ReadFile(cordon.Transcript(cfg, "witness"))
 	if err != nil {
 		t.Fatal(err)
@@ -512,10 +471,6 @@ func TestAServedLaunchSeedsTheExactBaseAndCarriesNoToken(t *testing.T) {
 	}
 }
 
-// TestAServedRefusalIsTheBackendsTypedFailure holds an approval on the
-// launcher's side: the hello says so, and a launch, a check, and a full
-// pass come back as the backend's own *cordon.ConformanceFailure, its
-// check named, with no run directory claimed.
 func TestAServedRefusalIsTheBackendsTypedFailure(t *testing.T) {
 	t.Parallel()
 	cfg := cordon.PinnedConfig(t)
@@ -551,11 +506,6 @@ func requireApprovalRefusal(t *testing.T, op string, err error) {
 	}
 }
 
-// TestAServedPassRecordsBoundToTheHello runs a full pass on the launcher:
-// each record its suite writes reaches the client's recorder, bound to the
-// hello's configuration digest, and the class is declared there. A record
-// the client can't keep fails the next pass and leaves the class
-// undeclared on the launcher.
 func TestAServedPassRecordsBoundToTheHello(t *testing.T) {
 	t.Parallel()
 	cfg := cordon.SuiteConfig(t)
@@ -592,12 +542,6 @@ func TestAServedPassRecordsBoundToTheHello(t *testing.T) {
 	}
 }
 
-// TestAKilledLauncherLeavesItsRunForTheNext kills a launcher in its own
-// process with SIGKILL mid-launch: the client's launch reads as detached,
-// the run keeps running, and a restarted launcher recovers it and reports
-// its failed end with its transcript. The kill is direct, not through
-// launchctl, so it does not show what launchd does to a job's processes;
-// the README's AbandonProcessGroup is what keeps them.
 func TestAKilledLauncherLeavesItsRunForTheNext(t *testing.T) {
 	t.Parallel()
 	cfg := cordon.HostConfig(t)
@@ -633,8 +577,6 @@ func TestAKilledLauncherLeavesItsRunForTheNext(t *testing.T) {
 	requireSurvivorsDead(t, cfg, "restart")
 }
 
-// startLauncher runs serveVerb in its own process and waits until it
-// accepts; the test's cleanup kills it.
 func startLauncher(t *testing.T, cfgPath, socket, seedRoot string) *exec.Cmd {
 	t.Helper()
 	self, err := os.Executable()
@@ -665,9 +607,6 @@ func startLauncher(t *testing.T, cfgPath, socket, seedRoot string) *exec.Cmd {
 	}
 }
 
-// serveForTest serves a backend over the configuration at args[0] on the
-// socket args[1], staging seeds under args[2], until it is killed. Its
-// backend's own seeder is the launcher's, which refuses.
 func serveForTest(args []string) int {
 	if len(args) != 3 {
 		return 2
@@ -700,7 +639,6 @@ func serveForTest(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	// The killed launcher's socket is still there.
 	if err := os.Remove(args[1]); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fail(err)
 	}
@@ -711,17 +649,14 @@ func serveForTest(args []string) int {
 	return fail(server.Serve(ln))
 }
 
-// servedHost is a launcher served in this process.
 type servedHost struct {
 	backend           *cordon.Backend
 	socket            string
 	seedRoot, scratch string
-	// exports is every client's ExportRoot, so a fresh client finds the
-	// receipts an earlier one kept.
-	exports      string
-	clientSeeder cordon.Seeder
-	log          *syncBuffer
-	ownSeeds     *countingSeeder
+	exports           string
+	clientSeeder      cordon.Seeder
+	log               *syncBuffer
+	ownSeeds          *countingSeeder
 }
 
 func newServedHost(t *testing.T, cfg cordon.Config, clientSeeder cordon.Seeder, configure ...func(*cordon.Backend)) *servedHost {
@@ -761,8 +696,6 @@ func newServedHost(t *testing.T, cfg cordon.Config, clientSeeder cordon.Seeder, 
 	return h
 }
 
-// client is a fresh client of h, as a restarted daemon would make; each
-// keeps its failed runs' transcripts under h's one scratch root.
 func (h *servedHost) client(t *testing.T, rec cordon.ConformanceRecorder) *cordonhost.Client {
 	t.Helper()
 	c, err := cordonhost.NewClient(cordonhost.ClientConfig{
@@ -789,7 +722,6 @@ func newClient(t *testing.T, socket string, seeder cordon.Seeder, rec cordon.Con
 	return c
 }
 
-// moduleSeeder seeds a worktree holding one file.
 type moduleSeeder struct{}
 
 func (moduleSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
@@ -799,8 +731,6 @@ func (moduleSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) er
 	return os.WriteFile(filepath.Join(dir, "README"), []byte("seeded\n"), 0o600)
 }
 
-// countingSeeder is a served backend's own seeder, which a launch behind
-// the launcher must never call.
 type countingSeeder struct{ calls atomic.Int64 }
 
 func (s *countingSeeder) FetchBaseWorktree(context.Context, string, string, string, string) error {
@@ -808,7 +738,6 @@ func (s *countingSeeder) FetchBaseWorktree(context.Context, string, string, stri
 	return errors.New("the serving backend's own seeder was called")
 }
 
-// records is a client's recorder.
 type records struct {
 	mu      sync.Mutex
 	records []domain.BackendConformance
@@ -841,8 +770,6 @@ func declares(b *cordon.Backend) bool {
 	return slices.Equal(b.Capabilities().Snapshot(), domain.NewCapabilitySnapshot(domain.CordonedCapabilities()...))
 }
 
-// startedAgent waits for runID's fake agent to start its survivors and
-// returns the agent's pid.
 func startedAgent(t *testing.T, cfg cordon.Config, runID string) int {
 	t.Helper()
 	worktree := cordon.Worktree(cfg, runID)
@@ -850,8 +777,6 @@ func startedAgent(t *testing.T, cfg cordon.Config, runID string) int {
 	return readPids(t, filepath.Join(worktree, "agent.pid"))[0]
 }
 
-// recoverReleased recovers runID through s while its agent, started with
-// spawn release 3, is released to exit.
 func recoverReleased(t *testing.T, s seam, cfg cordon.Config, runID string) cordon.RecoveryResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -875,8 +800,6 @@ func recoverReleased(t *testing.T, s seam, cfg cordon.Config, runID string) cord
 	return got.res
 }
 
-// recoverReleasedCheck recovers runID's check through s while its
-// command, started with spawn release 3, is released to exit.
 func recoverReleasedCheck(t *testing.T, s seam, cfg cordon.Config, runID string) cordon.CheckResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -925,8 +848,6 @@ func requireTranscript(t *testing.T, path, want string) {
 	}
 }
 
-// requireSurvivorsDead reads the pids runID's fake agent wrote and fails
-// on any still alive.
 func requireSurvivorsDead(t *testing.T, cfg cordon.Config, runID string) {
 	t.Helper()
 	pids := readPids(t, filepath.Join(cordon.Worktree(cfg, runID), "pids"))
@@ -957,7 +878,6 @@ func readPids(t *testing.T, path string) []int {
 	return pids
 }
 
-// awaitContent waits for the file at path to hold want.
 func awaitContent(t *testing.T, path, want string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -985,8 +905,6 @@ func awaitFile(t *testing.T, path string) {
 	}
 }
 
-// requireNoToken fails the test when any file under dir holds token. It
-// names the file and the offset, never the bytes around them.
 func requireNoToken(t *testing.T, dir string, token []byte) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -1007,7 +925,6 @@ func requireNoToken(t *testing.T, dir string, token []byte) {
 	}
 }
 
-// shortDir is a directory short enough to hold a Unix socket.
 func shortDir(t *testing.T) string {
 	t.Helper()
 	created, err := os.MkdirTemp("", "cc")

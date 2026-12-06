@@ -19,8 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// supervisionJanitorPorts keeps mint holds in memory: these tests exercise
-// one janitor, so durability across a restart is not under test here.
 type supervisionJanitorPorts struct {
 	mu    sync.Mutex
 	holds map[int64]publish.InstallationMintHold

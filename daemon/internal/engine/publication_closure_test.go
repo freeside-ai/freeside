@@ -108,17 +108,13 @@ func TestValidateClosureCheckpoint(t *testing.T) {
 		valid(func(c *productionClosureCheckpoint) { c.Version = "9" }),
 		valid(func(c *productionClosureCheckpoint) { c.RunID = "run-other" }),
 		valid(func(c *productionClosureCheckpoint) { c.PublicationID = "pub-other" }),
-		// HasProposal without an instance id.
 		valid(func(c *productionClosureCheckpoint) { c.HasProposal = true }),
-		// An instance id without HasProposal.
 		valid(func(c *productionClosureCheckpoint) { c.InstanceID = "proposal-1" }),
-		// A proposal with an invalid origin.
 		valid(func(c *productionClosureCheckpoint) {
 			c.HasProposal = true
 			c.InstanceID = "proposal-1"
 			c.Origin = "sideways"
 		}),
-		// An origin without a proposal.
 		valid(func(c *productionClosureCheckpoint) { c.Origin = domain.ClosureFlagOriginProposeSite }),
 	}
 	for i, got := range bad {

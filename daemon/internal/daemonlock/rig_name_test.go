@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// rigNameID is one run-ID or owner-slice shape the rig patterns admit: a
-// literal lead followed by a fixed count of lowercase hex digits.
 type rigNameID struct {
 	lead   string
 	digits int
@@ -18,9 +16,6 @@ func (id rigNameID) sample() string {
 	return id.lead + strings.Repeat("0123456789abcdef", 2)[:id.digits]
 }
 
-// rigNameShape pins, independently of the production definition, one prefix
-// and ID shape with the roles each resource class admits for it. bare marks
-// a container named by prefix and ID alone.
 type rigNameShape struct {
 	prefix     string
 	id         rigNameID
@@ -38,9 +33,6 @@ var (
 	rigOwnerSlice       = rigNameID{digits: 12}
 )
 
-// rigAdmittedNameShapes is the namespace the rig patterns admitted when this
-// table was written. It is a copy on purpose: it proves a change to how the
-// patterns are built leaves the admitted names exactly as they were.
 var rigAdmittedNameShapes = []rigNameShape{
 	{
 		prefix: "freeside-handoff-", id: rigProductionRunID,
@@ -122,12 +114,6 @@ func rigShapeName(prefix, id, role string) string {
 	return prefix + id + "-" + role
 }
 
-// TestRigNamePatternsAdmitExactlyTheOwnedNamespace checks every combination of
-// a known prefix, ID shape, and role (the empty role is a bare name) against
-// each class: a name is admitted exactly when the pinned table lists that
-// role for that prefix, ID shape, and class. A role from another shape or
-// class, an unknown role, and a prefix paired with another prefix's ID all
-// land on the refused side of the same loop.
 func TestRigNamePatternsAdmitExactlyTheOwnedNamespace(t *testing.T) {
 	t.Parallel()
 	var prefixes []string
@@ -164,8 +150,6 @@ func TestRigNamePatternsAdmitExactlyTheOwnedNamespace(t *testing.T) {
 	}
 }
 
-// TestRigNamePatternsRefuseNearMisses mutates every admitted name: its ID one
-// digit short or long, in uppercase or non-hex, or with text before or after.
 func TestRigNamePatternsRefuseNearMisses(t *testing.T) {
 	t.Parallel()
 	for _, class := range rigNameClasses() {

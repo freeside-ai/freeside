@@ -64,8 +64,6 @@ func TestDriftAuditorContractDeclaresCeilingBoundedVerdictLattice(t *testing.T) 
 		!slices.Equal(contract.SecondAdjudicationRules, classifier.SecondAdjudicationRules) {
 		t.Fatal("drift auditor severity ceilings diverge from classifier")
 	}
-	// The limits are the adjudicator's, which the composition's per-root
-	// allowance is sized to.
 	if site.Timeout != adjudicator.Timeout || site.MaxInputBytes != adjudicator.MaxInputBytes ||
 		site.MaxComputeUnits != adjudicator.MaxComputeUnits || site.AuditEvery != adjudicator.AuditEvery ||
 		site.Retention != adjudicator.Retention || site.MaxOutputBytes != domain.MaxDriftAuditBytes {
@@ -191,8 +189,6 @@ func TestDriftAuditorVerdictFixturesReturnBoundArtifacts(t *testing.T) {
 	}
 }
 
-// A low-confidence verdict is a real verdict: the site returns the artifact
-// and the routing unit decides to park it.
 func TestDriftAuditorReturnsLowConfidenceVerdict(t *testing.T) {
 	driver := fake.New()
 	scriptDriftAudit(driver, strings.Replace(
@@ -205,8 +201,6 @@ func TestDriftAuditorReturnsLowConfidenceVerdict(t *testing.T) {
 	}
 }
 
-// A finding from the round's own batch can have an adjudication entry and no
-// disposition yet; the route gate parks that citation as a real verdict.
 func TestDriftAuditorAcceptsCitationFoundOnlyInAdjudicationEntries(t *testing.T) {
 	entry, err := domain.NewModelAdjudicationEntry(
 		fake.DriftAuditFindingID, domain.GoalAdjacent, nil, domain.RouteDefer, domain.ConfidenceHigh,
@@ -235,8 +229,6 @@ func TestDriftAuditorExtremeOutputsReturnTypedUnavailable(t *testing.T) {
 			`,"reversals":` + reversals + `,"explanation":` + explanation + `}`)
 	}
 	one := "[" + reversal("finding-1", "remove it", "not needed") + "]"
-	// Under the output bound as a response, over the artifact bound once the
-	// binding fields are added.
 	nearBound := body(`"converged"`, `"high"`, `[]`, `"`+strings.Repeat("x", domain.MaxDriftAuditBytes-80)+`"`)
 	if len(nearBound) > domain.MaxDriftAuditBytes {
 		t.Fatalf("near-bound response is %d bytes, over the output bound", len(nearBound))
@@ -268,8 +260,6 @@ func TestDriftAuditorExtremeOutputsReturnTypedUnavailable(t *testing.T) {
 			`[{"finding_id":"finding-1","rationale":"b"}]`, `"x"`),
 		"unknown reversal field": body(`"over_hardened"`, `"high"`,
 			`[{"finding_id":"finding-1","undo":"a","rationale":"b","surface":"main.go"}]`, `"x"`),
-		// encoding/json folds key case, so these are neither unknown fields nor
-		// byte-exact duplicates to the strict decoder.
 		"case-folded duplicate": []byte(`{"verdict":"converged","Verdict":"stuck","confidence":"high","reversals":[],"explanation":"x"}`),
 		"case-folded override":  []byte(`{"verdict":"converged","confidence":"high","reversals":[],"explanation":"x","VERDICT":"over_hardened","REVERSALS":` + one + `}`),
 		"non-canonical key":     []byte(`{"VERDICT":"converged","confidence":"high","reversals":[],"explanation":"x"}`),
@@ -292,8 +282,6 @@ func TestDriftAuditorExtremeOutputsReturnTypedUnavailable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			driver := fake.New()
 			driver.Script(inference.DriftAuditorSiteID, fake.Script{Response: inference.Response{Output: output}})
-			// Whole samples, so the oversized artifact fails at the artifact
-			// bound and not at recording its audit sample.
 			client, _, _ := testClientWholeSamples(t, driver, 10)
 			audit, err := client.AuditDrift(context.Background(), "project-1", "run-1", driftAuditorInput())
 			if !errors.Is(err, inference.ErrDriftAuditNotAvailable) || !reflect.DeepEqual(audit, domain.DriftAudit{}) {
@@ -303,10 +291,6 @@ func TestDriftAuditorExtremeOutputsReturnTypedUnavailable(t *testing.T) {
 	}
 }
 
-// A sampled drift audit records its whole output as the sample (#2482), so
-// whether a large answer is usable never depends on the call being sampled. An
-// output at the site's cap still fails at the artifact bound, which shares the
-// cap; the sample is recorded before the artifact is built.
 func TestDriftAuditorSampledLargeOutputRecordsWholeSample(t *testing.T) {
 	outputOfSize := func(size int) []byte {
 		const prefix, suffix = `{"verdict":"converged","confidence":"high","reversals":[],"explanation":"`, `"}`
@@ -371,10 +355,8 @@ func TestDriftAuditorCallFailuresReturnTypedUnavailable(t *testing.T) {
 			}})
 			return driver
 		}(), driftAuditorInput(), 1},
-		// An input over the limit is never shortened to fit.
 		"input over limit": {fake.New(), overLimit, 0},
 		"diff not utf8":    {fake.New(), binaryDiff, 0},
-		// The artifact cannot bind a round the input does not name.
 		"unbound round": {func() inference.Driver {
 			driver := fake.New()
 			scriptDriftAudit(driver, fake.DriftAuditConverged)
@@ -406,8 +388,6 @@ func TestDriftAuditorUnscopedCallReturnsTypedUnavailable(t *testing.T) {
 	}
 }
 
-// The site's deadline is a real context timer in Client.Call, so the test
-// runs in a synctest bubble instead of waiting out 120 seconds.
 func TestDriftAuditorTimeoutReturnsTypedUnavailable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		driver := fake.New()
@@ -421,7 +401,6 @@ func TestDriftAuditorTimeoutReturnsTypedUnavailable(t *testing.T) {
 		if waited := time.Since(started); waited != 120*time.Second {
 			t.Fatalf("waited %v, want the site's 120s deadline", waited)
 		}
-		// Let the abandoned driver call observe its cancellation and exit.
 		synctest.Wait()
 	})
 }

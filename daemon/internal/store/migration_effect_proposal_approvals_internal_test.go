@@ -5,13 +5,6 @@ import (
 	"testing"
 )
 
-// TestEffectProposalItemsCheckEnforcesAllOrNoneMerge proves the
-// effect_proposal_items merge CHECK is all-or-none for real: a fully-null merge
-// (task proposal) and a fully-populated merge (closure) are accepted, and a
-// partially-null merge is rejected rather than slipping through because SQLite
-// treats a NULL CHECK result as satisfied. Foreign keys are disabled on the
-// probe connection so only the CHECK, not a missing parent row, can reject the
-// insert.
 func TestEffectProposalItemsCheckEnforcesAllOrNoneMerge(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

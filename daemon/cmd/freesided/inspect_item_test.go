@@ -9,14 +9,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// seededQuestionRunID and seededQuestionItemID are the representative seed's
-// agent_question run and item (seedfixture.seedAgentQuestion).
 const seededQuestionRunID domain.RunID = "run-freeside-question"
 
 var seededQuestionItemID = domain.ItemID("question-" + string(domain.SpecificationInvocationID(seededQuestionRunID, 1)))
 
-// TestInspectItemGolden pins the read's shape over the seeded question. A
-// change to these bytes is a change to attentionItemReadVersion.
 func TestInspectItemGolden(t *testing.T) {
 	t.Parallel()
 	st, _ := openSeededStore(t)
@@ -33,7 +29,6 @@ func TestInspectItemGolden(t *testing.T) {
 	}
 	golden.Assert(t, "inspect_item", append(got, '\n'))
 
-	// The task record lists the item and never carries the question.
 	record := readRecord(t, st, taskOfRun(t, st, seededQuestionRunID))
 	if recordItem(record, seededQuestionItemID) == nil {
 		t.Fatalf("record does not list %s", seededQuestionItemID)

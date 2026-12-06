@@ -48,7 +48,6 @@ func TestImagePolicyAdoptionGoldenAndRoundTrip(t *testing.T) {
 		t.Fatalf("decoded = %#v", decoded)
 	}
 
-	// Another kind's parameters beside the adoption arm break the union.
 	mixed := decoded
 	mixed.FilingProposal = &domain.FollowUpFilingParameters{}
 	if err := mixed.Validate(); !errors.Is(err, domain.ErrEffectProposalInconsistent) {
@@ -56,8 +55,6 @@ func TestImagePolicyAdoptionGoldenAndRoundTrip(t *testing.T) {
 	}
 }
 
-// The card binds no resolved policy, at construction, in its body, and at
-// the policy gate.
 func TestImagePolicyAdoptionBindsNoResolvedPolicy(t *testing.T) {
 	t.Parallel()
 	if _, err := domain.NewEffectProposal(
@@ -89,7 +86,6 @@ func TestImagePolicyAdoptionBindsNoResolvedPolicy(t *testing.T) {
 		}
 	}
 
-	// Every other kind still requires both policy fields.
 	task := validEffectProposal(t)
 	task.ResolvedPolicyRunID = ""
 	if err := task.Validate(); !errors.Is(err, domain.ErrEmptyID) {
@@ -162,8 +158,6 @@ func TestImagePolicyAdoptionParametersValidate(t *testing.T) {
 	}
 }
 
-// adoptionGateFixture returns a project, a policy-class refusal for its
-// repository naming both policy clauses, and a card for both.
 func adoptionGateFixture(t *testing.T) (domain.Project, domain.ImageUpkeepRefusal, domain.ImagePolicyAdoptionParameters) {
 	t.Helper()
 	project, err := domain.NewProject("project-alpha", "freeasinbird/gh-imgup", 1278475858)
@@ -189,7 +183,6 @@ func adoptionGateFixture(t *testing.T) (domain.Project, domain.ImageUpkeepRefusa
 	return project, refusal, params
 }
 
-// refusalWith rebuilds base with another class and findings.
 func refusalWith(
 	t *testing.T, base domain.ImageUpkeepRefusal, class domain.ImageUpkeepRefusalClass,
 	findings ...domain.ImageUpkeepClauseFinding,
@@ -220,7 +213,6 @@ func TestGateImagePolicyAdoption(t *testing.T) {
 	if err := gate(params, project, refusal); err != nil {
 		t.Fatalf("backed card: %v", err)
 	}
-	// no_registry_set backs hosts as undeclared_authority does.
 	noSet := refusalWith(t, refusal, domain.ImageUpkeepRefusalPolicy,
 		domain.ImageUpkeepClauseFinding{Clause: domain.RebuildRefusalNoRegistrySet, Detail: "none declared"})
 	hostsOnly := params
@@ -292,7 +284,6 @@ func TestImagePolicyAdoptionRecord(t *testing.T) {
 		len(adoption.RegistryAuthorities) != 2 {
 		t.Fatalf("adoption = %#v", adoption)
 	}
-	// The ID addresses every fact but RecordedAt.
 	later, err := domain.NewImagePolicyAdoption(card, project, at.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)

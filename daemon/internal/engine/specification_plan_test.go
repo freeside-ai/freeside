@@ -88,9 +88,6 @@ func TestCurrentPlanCommentID(t *testing.T) {
 	}
 }
 
-// plannedIssueTransport plays GitHub for repository 1: an authenticated read
-// of issue 7 returns its body, and of its comments returns comments. Any other
-// URL is 404.
 type plannedIssueTransport struct {
 	comments string
 }
@@ -112,10 +109,6 @@ func (tr *plannedIssueTransport) RoundTrip(request *http.Request) (*http.Respons
 	}, nil
 }
 
-// plannedIssueRun submits a task bound to issue 7, as `freesided submit` does
-// for a bare issue URL, whose first specifier invocation asks for the issue
-// and its comments and whose second returns second. It runs two passes and
-// returns the second invocation's captured prior-artifact envelopes.
 func plannedIssueRun(t *testing.T, comments string, second specify.Output) (specificationFixture, [][]byte) {
 	t.Helper()
 	f := newSpecificationFixtureAllowing(t, false, 3, "https://api.github.com")
@@ -172,9 +165,6 @@ var plannedSpecification = specify.Output{Specification: &specify.Specification{
 	Addressals: []specify.Addressal{},
 }}
 
-// A bound issue whose comments hold its one current plan reaches its
-// specification in two invocations, research then specification, and the
-// comments block tells the specifier which comment is the plan.
 func TestSpecificationOfAPlannedIssueCarriesThePlanComment(t *testing.T) {
 	t.Parallel()
 	comments := commentsPage(t,
@@ -199,9 +189,6 @@ func TestSpecificationOfAPlannedIssueCarriesThePlanComment(t *testing.T) {
 	}
 }
 
-// The plan comment never suppresses a question: a specifier that finds the
-// plan names something the base lacks returns decisions, and the owner is
-// asked as before.
 func TestSpecificationOfAPlannedIssueStillAsksWhenTheSpecifierDoes(t *testing.T) {
 	t.Parallel()
 	comments := commentsPage(t, planComment(11, "OWNER", implementationPlanMarker+"\nRename missing.go."))
@@ -218,8 +205,6 @@ func TestSpecificationOfAPlannedIssueStillAsksWhenTheSpecifierDoes(t *testing.T)
 	}
 }
 
-// An issue with no current plan renders every block without the field, so
-// the envelopes are the bytes they were before plan_comment_id existed.
 func TestSpecificationOfAnUnplannedIssueRendersAsBefore(t *testing.T) {
 	t.Parallel()
 	comments := commentsPage(t, planComment(11, "CONTRIBUTOR", implementationPlanMarker+"\nPlan for #7."))

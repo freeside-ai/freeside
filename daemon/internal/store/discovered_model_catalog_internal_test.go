@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// rewindDiscoveredModelCatalogs returns a store at head to the shape a daemon
-// at 0126 holds.
 func rewindDiscoveredModelCatalogs(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindRetireBaseAdvanceWatch(t, ctx, db)
@@ -129,8 +127,6 @@ func TestDiscoveredModelCatalogReadFailsOnABadRow(t *testing.T) {
 	}
 }
 
-// A client reads the catalogs in its bootstrap's agent catalog, so a record
-// must move the sync revision, or a client would keep a stale model list.
 func TestDiscoveredModelCatalogRecordMovesTheRevision(t *testing.T) {
 	t.Parallel()
 	st := openEnrollmentStore(t)

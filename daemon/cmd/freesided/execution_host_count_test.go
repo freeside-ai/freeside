@@ -24,9 +24,6 @@ func runExecutionHostCount(t *testing.T, args ...string) (executionHostCountResu
 	return result, err
 }
 
-// TestExecutionHostCountCommandSetsAndClears: set overrides one host's
-// cordoned count and applies at the next admission, a repeat changes
-// nothing, and clear returns the host to the default (#2166).
 func TestExecutionHostCountCommandSetsAndClears(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -51,8 +48,6 @@ func TestExecutionHostCountCommandSetsAndClears(t *testing.T) {
 	}
 }
 
-// TestExecutionHostCountCommandRefusesAnUnknownHostAndACountBelowOne: an
-// unknown host and a count below 1 are refused, each with its reason.
 func TestExecutionHostCountCommandRefusesAnUnknownHostAndACountBelowOne(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

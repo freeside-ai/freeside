@@ -66,8 +66,6 @@ func TestFailureEvidenceDispositionSurvivesStoreReopen(t *testing.T) {
 	}
 }
 
-// The memory-limit kill rides the journal body, amended before the status,
-// so a recovery after a restart still names it once the container is gone.
 func TestWriterMemoryLimitKillSurvivesStoreReopen(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "freeside.db")

@@ -17,8 +17,6 @@ func dismissDecision() domain.ConclusionDecision {
 	}
 }
 
-// closedItem is the spec_approval fixture at version 2 with status, decided at
-// conclusionAt when decided is set.
 func closedItem(t *testing.T, status domain.ItemStatus, decided bool) domain.AttentionItem {
 	t.Helper()
 	in := validItemInput(domain.AttentionSpecApproval)
@@ -34,9 +32,6 @@ func closedItem(t *testing.T, status domain.ItemStatus, decided bool) domain.Att
 	return item
 }
 
-// TestConclusionCauseAdmitsStatus pins which closed statuses each cause may
-// carry: a decision closes to its action's outcome, and each daemon cause to
-// exactly one status.
 func TestConclusionCauseAdmitsStatus(t *testing.T) {
 	admitted := map[domain.ConclusionCause][]domain.ItemStatus{
 		domain.ConcludedByDecision:     {domain.StatusResolved, domain.StatusDismissed, domain.StatusSuperseded},
@@ -157,9 +152,6 @@ func TestConclusionShape(t *testing.T) {
 	}
 }
 
-// TestAttentionItemConclusionAgreesWithItem covers the structural gate the
-// store re-runs on every decode: a conclusion that disagrees with its item is
-// refused, and a closed item without one (a row from before the field) passes.
 func TestAttentionItemConclusionAgreesWithItem(t *testing.T) {
 	if err := closedItem(t, domain.StatusResolved, true).Validate(); err != nil {
 		t.Fatalf("legacy closed item without a conclusion = %v, want accepted", err)
@@ -211,9 +203,6 @@ func TestAttentionItemConclusionAgreesWithItem(t *testing.T) {
 	}
 }
 
-// TestValidateAttentionItemConclusionTransition covers the lifecycle rule: a
-// close carries its conclusion, a recorded one never changes, and a legacy
-// closed item is never backfilled.
 func TestValidateAttentionItemConclusionTransition(t *testing.T) {
 	open := mustItem(t, validItemInput(domain.AttentionSpecApproval))
 	expiry, err := domain.NewDaemonConclusion(domain.ConcludedByExpiry, conclusionAt, "Expired.", nil)
@@ -254,9 +243,6 @@ func TestValidateAttentionItemConclusionTransition(t *testing.T) {
 	}
 }
 
-// TestAttentionItemConclusionDecodesLegacyBody pins that a stored body from
-// before the field, with no conclusion key, decodes to a nil conclusion and
-// validates.
 func TestAttentionItemConclusionDecodesLegacyBody(t *testing.T) {
 	body, err := json.Marshal(closedItem(t, domain.StatusResolved, true))
 	if err != nil {

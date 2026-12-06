@@ -20,20 +20,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// The issue-#869 scenario: an implementation fails on its agent's expired
-// credential, the engine's failure card offers a second enrollment on its
-// own identity, the operator picks it, and the retry attempt runs it. The
-// proof is the stored admission of the retry under the second agent's
-// enrollment, and an attempt that cites any record but the operator's is
-// refused where it is written.
-
 const (
 	alternateRetryCommandID = "command-alternate-agent"
 	alternateRetryModel     = "claude-alternate-test"
 )
 
-// alternateAgentIdentity is one adopted Claude identity: its own pool, one
-// claude_code enrollment, and a current generation.
 type alternateAgentIdentity struct {
 	identity   domain.AuthIdentity
 	enrollment domain.ClientEnrollment
@@ -85,10 +76,6 @@ func (a alternateAgentIdentity) seed(t *testing.T, st *store.Store) {
 	}
 }
 
-// alternateAgentSelection is the baseline lineup on main's enrollment. The
-// alternate is the implementer's selection on second's enrollment, on the
-// same route (alternateSelection): only the identity, and so the pool and the
-// credential, differs.
 func alternateAgentSelection(
 	t *testing.T, main, second alternateAgentIdentity, implementerPrompt domain.Digest,
 ) engine.AgentSelection {
@@ -97,8 +84,6 @@ func alternateAgentSelection(
 	tree, err := agentbaseline.Tree(agentbaseline.TreeInput{
 		ClaudeEnrollment: main.enrollment,
 		Writers: map[domain.RoleName]agentbaseline.Selection{
-			// The specifier asks its own model, so its lineup line differs
-			// from the implementer's.
 			domain.RoleSpecifier:   {Model: "claude-specifier-test", Effort: domain.EffortHigh},
 			domain.RoleImplementer: model, domain.RoleRemediator: model,
 		},
@@ -129,8 +114,6 @@ func alternateAgentSelection(
 	}
 }
 
-// alternateSelection is the selection the operator chooses for the
-// implementer: the lineup's model and effort on second's enrollment.
 func alternateSelection(
 	t *testing.T, selection engine.AgentSelection, second alternateAgentIdentity,
 ) domain.TaskLineSelection {
@@ -148,10 +131,6 @@ func alternateSelection(
 	return chosen
 }
 
-// openAlternateAgentFixture is the capability-retry composition admitting
-// through selection instead of one identity, with both identities, the Claude
-// adapter's conformance, and a routing policy that orders both agents for the
-// implementer seeded.
 func openAlternateAgentFixture(
 	t *testing.T, main, second alternateAgentIdentity,
 ) (*workflowFixture, engine.AgentSelection) {
@@ -215,19 +194,11 @@ func openAlternateAgentFixtureWithEgress(
 	return f, selection
 }
 
-// TestAlternateAgentRetryAdmitsTheChosenAgent is the acceptance proof: the
-// engine's own card offers the second agent under valid_generation, the
-// operator's decision records the choice, and the retry attempt is admitted
-// under the second agent's enrollment and identity. Before the engine
-// allocates it, an attempt citing a record the decision did not make, or
-// retrying another invocation, is refused where it is written.
 func TestAlternateAgentRetryAdmitsTheChosenAgent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	main := newAlternateAgentIdentity("claude-main", "acct-alternate-0001")
 	second := newAlternateAgentIdentity("claude-second", "acct-alternate-0002")
-	// Its own cost owner shows the retry's admission records the chosen
-	// agent's identity, not the failed one's.
 	second.identity.CostOwner = "second-owner"
 	f, selection := openAlternateAgentFixture(t, main, second)
 	failure := driveImplementationFailure(t, f, capabilityRetryManifest(t), fake.StageScript{
@@ -254,8 +225,7 @@ func TestAlternateAgentRetryAdmitsTheChosenAgent(t *testing.T) {
 		CommandID: alternateRetryCommandID, DeviceID: deviceA, ExpectedEntityVersion: card.EntityVersion,
 		Payload: signet.DecisionPayload{
 			ItemID: card.Item.ID, Action: domain.ActionRetryWithAlternateAgent,
-			ItemVersion: card.Item.ItemVersion,
-			// The enrollment alone runs the lineup's model and effort on it.
+			ItemVersion:          card.Item.ItemVersion,
 			AlternateAgentChoice: &signet.AlternateAgentChoice{EnrollmentID: second.enrollment.ID},
 		},
 	}); err != nil {
@@ -307,7 +277,6 @@ func TestAlternateAgentRetryAdmitsTheChosenAgent(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// Both agents share one offer, so one lineage group.
 		if binding := admission.AgentBinding; binding.SelectionSource != domain.AgentSelectionSourceCard ||
 			binding.SelectionRecordID != record.ID || binding.CostOwner != "second-owner" ||
 			failed.AgentBinding == nil || binding.LineageGroup != failed.AgentBinding.LineageGroup {
@@ -321,9 +290,6 @@ func TestAlternateAgentRetryAdmitsTheChosenAgent(t *testing.T) {
 	}
 }
 
-// TestTaskStopPreventsAcceptedAlternateAgentRetry: a Stop recorded after an
-// alternate-agent retry is accepted fences attempt allocation without failing
-// Engine.Reconcile.
 func TestTaskStopPreventsAcceptedAlternateAgentRetry(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -405,20 +371,13 @@ func TestTaskStopPreventsAcceptedAlternateAgentRetry(t *testing.T) {
 	}
 }
 
-// TestStoppedTaskImplementationCardOmitsAllRetries: an implementer failure that
-// would otherwise offer plain Retry, a capability retry, or an alternate agent
-// raises a card with only Discuss and Stop, no offered_manifests, and no
-// alternate offers when its task already has a Stop, while keeping failure
-// facts unchanged.
 func TestStoppedTaskImplementationCardOmitsAllRetries(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name  string
 		cause domain.FailureCause
 	}{
-		// Unknown cause on a wide-egress campaign would offer plain Retry and capability retry.
 		{name: "plain and capability retry", cause: domain.FailureCauseUnknown},
-		// Credential expired would offer alternate-agent retry and capability retry.
 		{name: "alternate agent and capability retry", cause: domain.FailureCauseCredentialExpired},
 	}
 	for _, tc := range cases {
@@ -429,9 +388,6 @@ func TestStoppedTaskImplementationCardOmitsAllRetries(t *testing.T) {
 			second := newAlternateAgentIdentity("claude-second", "acct-alternate-0002")
 			f, _ := openAlternateAgentFixtureWithEgress(t, main, second,
 				domain.EgressProviderOnly, domain.EgressProviderWebRead)
-			// RunningInspects: 2 keeps the implementation invocation live through
-			// driveImplementationTerminal's dispatch and third pass so we can stop
-			// the task before the failure is collected and its card is raised.
 			failure := driveImplementationTerminal(t, f, capabilityRetryManifest(t), fake.StageScript{
 				RunningInspects: 2,
 				Outcome:         fake.OutcomeFail,
@@ -494,10 +450,6 @@ func TestStoppedTaskImplementationCardOmitsAllRetries(t *testing.T) {
 	}
 }
 
-// assertForgedRetriesRefused writes, in turn, the retry attempt the
-// operator's command asked for, but citing a record its decision did not
-// make or retrying another invocation. Each is refused as a parent-key
-// mismatch, and none allocates the retry run.
 func assertForgedRetriesRefused(
 	t *testing.T, f *workflowFixture, failure implementationFailure, record domain.AlternateAgentRetry,
 ) {
@@ -539,12 +491,6 @@ func assertForgedRetriesRefused(
 	}
 }
 
-// TestParkedTaskMovesToTheChosenAgent is the parked path's acceptance proof:
-// a quota refusal with a reset parks the retry attempt with no card, the
-// hold offers the second agent on its own pool, the operator's move re-pins
-// the implementer there, naming the agent it left, and releases the hold,
-// and the parked attempt then starts under the second agent's enrollment
-// without waiting for the refused window's reset.
 func TestParkedTaskMovesToTheChosenAgent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -603,9 +549,6 @@ func TestParkedTaskMovesToTheChosenAgent(t *testing.T) {
 	}
 }
 
-// TestParkedTaskMoveRefusesAStoppedTask: once Stop is recorded, a move of the
-// still-parked attempt is refused as not parked, before its workflow closes,
-// and records nothing: no line, and the hold stays.
 func TestParkedTaskMoveRefusesAStoppedTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -652,16 +595,12 @@ func TestParkedTaskMoveRefusesAStoppedTask(t *testing.T) {
 	}
 }
 
-// parkedTaskMover is the operator service with the engine's move wired, on
-// the real clock the parked hold's reset is read against.
 func parkedTaskMover(f *workflowFixture, selection engine.AgentSelection) *signet.Service {
 	return signet.NewService(f.store, signet.WithBlobStore(f.blobs),
 		signet.WithClock(func() time.Time { return time.Now().UTC() }),
 		signet.WithParkedTaskMover(selection.MoveParkedTaskTx))
 }
 
-// moveParkedTaskCommand moves the task to enrollment at the lineup's model
-// and effort.
 func moveParkedTaskCommand(commandID string, taskID domain.TaskID, enrollment domain.ClientEnrollmentID) signet.ClientCommand {
 	return signet.ClientCommand{
 		CommandID: commandID, DeviceID: deviceA, Kind: domain.CommandKindMoveParkedTask,
@@ -671,15 +610,11 @@ func moveParkedTaskCommand(commandID string, taskID domain.TaskID, enrollment do
 	}
 }
 
-// driveParkedImplementer fails the implementation attempt on a quota refusal
-// with a known reset and checks the engine parked its retry with no card,
-// under a hold offering the second agent on its own pool.
 func driveParkedImplementer(
 	t *testing.T, f *workflowFixture, second alternateAgentIdentity,
 ) (implementationFailure, domain.TaskID) {
 	t.Helper()
 	ctx := context.Background()
-	// The park reads the reset against the engine's real clock.
 	resetsAt := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	failure := driveImplementationTerminal(t, f, capabilityRetryManifest(t), fake.StageScript{
 		Outcome: fake.OutcomeFail,
@@ -717,7 +652,6 @@ func driveParkedImplementer(
 	}); err != nil {
 		t.Fatalf("read the parked run: %v", err)
 	}
-	// Both timelines carry the hold's offer as stored.
 	wire := []domain.AlternateAgentOffer{{
 		Enrollment: second.enrollment.ID, Pool: second.identity.EffectiveUsagePool(),
 		Harness: domain.HarnessClientClaudeCode, Model: alternateRetryModel,

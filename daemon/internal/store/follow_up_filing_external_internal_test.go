@@ -11,11 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// externalFilingFixture is the external review cycle with what a follow-up
-// filing needs (issue #1787): a registered project, a work-unit declaration,
-// and an adjudication of the cycle's first round that defers the admitted
-// finding, declines second, and defers third without a disposition row.
-// finding has its deferred row and second its declined row.
 type externalFilingFixture struct {
 	externalCycleFixture
 	third       domain.Finding
@@ -112,9 +107,6 @@ func (f externalFilingFixture) allocate(
 	proposal := f.proposal(t, source)
 	var instance domain.ProposalInstance
 	err := f.st.Write(ctx, func(tx *WriteTx) error {
-		// The source was searched and found no open issue, so only the
-		// source's own backing decides admission. A source its adjudication
-		// does not route has no search to bind; admission refuses it alone.
 		search, err := domain.NewDuplicateSearch(domain.DuplicateSearchInput{
 			RunID: f.run.ID, AdjudicationDigest: source.AdjudicationDigest, FindingID: source.FindingID,
 			Kind: source.Kind, CandidateLimit: domain.MaxDuplicateSearchCandidates,
@@ -135,9 +127,6 @@ func (f externalFilingFixture) allocate(
 	return instance, err
 }
 
-// rewriteSource replaces a stored instance's source with a self-consistent
-// body and content address, past every write gate, so only the gate the read
-// re-runs can refuse it.
 func (f externalFilingFixture) rewriteSource(
 	t *testing.T, instance domain.ProposalInstance, source domain.FollowUpFilingSource,
 ) {
@@ -170,15 +159,10 @@ func (f externalFilingFixture) read(id domain.ProposalInstanceID) error {
 func (f externalFilingFixture) current(source domain.FollowUpFilingSource) error {
 	ctx := context.Background()
 	return f.st.Read(ctx, func(tx *ReadTx) error {
-		// The backing half alone: whether the source was searched is the
-		// duplicate-search gate's question, tested on its own.
 		return tx.gateFollowUpFilingSourceBacked(ctx, f.declaration, source)
 	})
 }
 
-// appendRevision appends a successor revision of the fixture's adjudication,
-// with the same routes, behind the feedback a discussion of its card
-// returned: the authority a revision's read re-proves.
 func (f externalFilingFixture) appendRevision(t *testing.T) domain.FindingAdjudication {
 	t.Helper()
 	ctx := context.Background()
@@ -295,9 +279,6 @@ func (f externalFilingFixture) appendRevision(t *testing.T) domain.FindingAdjudi
 	return successor
 }
 
-// TestExternalFollowUpFilingSourceAccepted: a deferred external finding's
-// source is admitted, reads back, and is current while its deferred row is
-// the finding's latest external disposition.
 func TestExternalFollowUpFilingSourceAccepted(t *testing.T) {
 	t.Parallel()
 	f := seedExternalFiling(t)
@@ -314,17 +295,6 @@ func TestExternalFollowUpFilingSourceAccepted(t *testing.T) {
 	}
 }
 
-// TestExternalFollowUpFilingSourceRefused: the source gate refuses each
-// external source no deferred external disposition backs, at admission and
-// when a stored proposal's source is rewritten to it, and each refusal is a
-// source mismatch. The rows it reads decide that the finding is external;
-// the proposal says nothing about it.
-//
-// Two cases reach the external disposition check: a deferral with no row,
-// and a row under another revision. The other three are refused earlier, by
-// the entry check, because a declined row needs a decline entry and an
-// adjudication cannot name a finding its cycle does not admit; they pin that
-// the external branch opened no way around it.
 func TestExternalFollowUpFilingSourceRefused(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(*testing.T, externalFilingFixture) domain.FollowUpFilingSource{
@@ -370,9 +340,6 @@ func TestExternalFollowUpFilingSourceRefused(t *testing.T) {
 	}
 }
 
-// TestExternalFollowUpFilingSourceStale: the current gate reports a deferred
-// external source stale unless the finding's latest external disposition is
-// deferred under the source's adjudication.
 func TestExternalFollowUpFilingSourceStale(t *testing.T) {
 	t.Parallel()
 	f := seedExternalFiling(t)

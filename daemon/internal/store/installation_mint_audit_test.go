@@ -10,11 +10,6 @@ import (
 )
 
 func installationMintAuditFixture() store.InstallationMintAudit {
-	// The janitor mints only metadata:read, but the store surface is
-	// scope-agnostic, so the round-trip fixture populates every scope column
-	// with a distinguishing value (requested differs from granted; read
-	// differs from write): a field-to-wrong-column misbinding then fails the
-	// round-trip instead of surviving as two empty strings.
 	expiresAt := time.Date(2026, 7, 17, 13, 0, 0, 0, time.UTC)
 	return store.InstallationMintAudit{
 		MintedAt:                time.Date(2026, 7, 17, 12, 0, 0, 123456789, time.UTC),
@@ -37,9 +32,6 @@ func installationMintAuditFixture() store.InstallationMintAudit {
 	}
 }
 
-// installationMintAuditEqual compares two records for value equality, comparing
-// the time fields as instants (so UTC and a shifted zone match) and the
-// ExpiresAt pointers as their pointed-to instants (nil == nil).
 func installationMintAuditEqual(a, b store.InstallationMintAudit) bool {
 	if !a.MintedAt.Equal(b.MintedAt) {
 		return false
@@ -57,9 +49,6 @@ func installationMintAuditEqual(a, b store.InstallationMintAudit) bool {
 	return a == b
 }
 
-// TestRecordInstallationMintAuditRoundTrip: recorded installation-scope mints
-// read back field-identical and in insertion order, with times normalized to
-// UTC instants and a rejected mint's nil expiry surviving as NULL.
 func TestRecordInstallationMintAuditRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -68,12 +57,9 @@ func TestRecordInstallationMintAuditRoundTrip(t *testing.T) {
 	first := installationMintAuditFixture()
 	second := installationMintAuditFixture()
 	second.InstallationID = 525252
-	// A non-UTC wall clock must round-trip as the same instant.
 	shifted := second.ExpiresAt.In(time.FixedZone("PDT", -7*60*60))
 	second.ExpiresAt = &shifted
 	second.MintedAt = second.MintedAt.In(time.FixedZone("PDT", -7*60*60))
-	// A rejected grant carries no validated expiry: nil must persist as NULL,
-	// and the granted scopes the daemon does not vouch for stay empty.
 	third := installationMintAuditFixture()
 	third.InstallationID = 626262
 	third.Outcome = "grant_rejected"
@@ -133,8 +119,6 @@ func TestRecordInstallationMintAuditRoundTrip(t *testing.T) {
 	}
 }
 
-// TestRecordInstallationMintAuditAppendOnly: two byte-identical mints are two
-// real events; the ledger has no idempotency key and must not dedup them.
 func TestRecordInstallationMintAuditAppendOnly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -165,8 +149,6 @@ func TestRecordInstallationMintAuditAppendOnly(t *testing.T) {
 	}
 }
 
-// TestRecordInstallationMintAuditRejections: the write method names invalid
-// records before the schema CHECKs surface a bare constraint error.
 func TestRecordInstallationMintAuditRejections(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

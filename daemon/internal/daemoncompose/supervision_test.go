@@ -49,9 +49,6 @@ func TestScheduledExternalFailureThresholdRecordsTheRun(t *testing.T) {
 	}
 }
 
-// A doctor pass that failed only on a re-proof whose retry failed on a
-// runtime command is transient: it records observe_failed and retries at the
-// next fire.
 func TestScheduledRuntimeCommandReproveFailureIsTransient(t *testing.T) {
 	t.Parallel()
 	tracker := newScheduledFailureTracker(time.Now, nil)

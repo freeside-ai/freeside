@@ -6,8 +6,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestUncordonedClass pins the one class each combination of settings maps
-// to, and that a launch with neither stays cordoned.
 func TestUncordonedClass(t *testing.T) {
 	cases := []struct {
 		simulator, desktop bool

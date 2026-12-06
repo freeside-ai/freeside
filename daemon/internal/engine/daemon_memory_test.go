@@ -35,8 +35,6 @@ func daemonWork(id domain.InvocationID, memoryMiB int) DaemonWork {
 	}
 }
 
-// storedOpen is every daemon reservation the store holds open, held by this
-// process or not.
 func storedOpen(t *testing.T, m *DaemonMemory) []domain.LaunchReservation {
 	t.Helper()
 	var open []domain.LaunchReservation
@@ -76,10 +74,6 @@ func waiting(t *testing.T, m *DaemonMemory, id domain.InvocationID) (bool, time.
 	return found, refusedAt
 }
 
-// TestDaemonMemoryWaitsUntilTheHolderReleases: a waiting reservation that
-// does not fit beside a holder waits, refreshes its wait inside the lease for
-// as long as the holder keeps its memory, and is granted once the holder
-// proves its containers gone, leaving no wait behind.
 func TestDaemonMemoryWaitsUntilTheHolderReleases(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -125,8 +119,6 @@ func TestDaemonMemoryWaitsUntilTheHolderReleases(t *testing.T) {
 	})
 }
 
-// TestDaemonMemoryTryReserveNeverWaits: a reservation refused at once joins
-// no order, so a launch that asks next is not held behind it.
 func TestDaemonMemoryTryReserveNeverWaits(t *testing.T) {
 	t.Parallel()
 	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
@@ -142,9 +134,6 @@ func TestDaemonMemoryTryReserveNeverWaits(t *testing.T) {
 	}
 }
 
-// TestDaemonMemoryRefusesAReservationThatCanNeverFit: a waiting reservation
-// larger than the whole budget is refused at once rather than waiting for
-// memory that cannot free.
 func TestDaemonMemoryRefusesAReservationThatCanNeverFit(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -174,8 +163,6 @@ func TestDaemonMemoryWaitRefusesARuntimeWithNoRecordedOverhead(t *testing.T) {
 	})
 }
 
-// TestDaemonMemoryWaitLeavesTheOrderWhenCanceled: a waiter whose context ends
-// returns its cause and removes its wait, so it holds back no launch.
 func TestDaemonMemoryWaitLeavesTheOrderWhenCanceled(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -205,9 +192,6 @@ func TestDaemonMemoryWaitLeavesTheOrderWhenCanceled(t *testing.T) {
 	})
 }
 
-// TestDaemonMemoryKeepsAnUnprovenReservation: a release whose proof failed
-// keeps the reservation open, so the budget still counts the memory an
-// unproven container may hold; a release with proof ends it.
 func TestDaemonMemoryKeepsAnUnprovenReservation(t *testing.T) {
 	t.Parallel()
 	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
@@ -246,24 +230,14 @@ func daemonMemoryHeldAlerts(t *testing.T, st *store.Store) []domain.AttentionIte
 	return found
 }
 
-// TestDaemonMemoryHeldAlertLifecycle: a failed proof files one
-// daemon_memory_held item naming kind, id, MiB (memory plus overhead),
-// flattened proof error, and release command; keeping the same reservation
-// again files no second item even after acknowledgement; a passing release
-// concludes it; a canceled context files none; a reused registry id alerts
-// again after release and re-reservation; and a reservation that is not open
-// files nothing.
 func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	m := &DaemonMemory{
 		Store: storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{}),
-		// Apple container 1.1.0 adds 256 MiB overhead per VM, verifying
-		// TotalMiB (memory + overhead) in the alert reason.
 		Bound: ward.LaunchBound{BudgetMiB: 8192, RuntimeVersion: "apple-container 1.1.0"},
 		Now:   func() time.Time { return now },
 	}
-	// A failed proof on a reservation that is not open files nothing.
 	if err := m.Recovered("unknown-probe").Release(t.Context(), errors.New("still running")); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +252,6 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A canceled context, as at shutdown, files no alert.
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err := probe.Release(canceled, errors.New("proof canceled")); err != nil {
@@ -289,7 +262,6 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 			openReservation(t, m, "probe-kept"), len(daemonMemoryHeldAlerts(t, m.Store)))
 	}
 
-	// Keeping with a live context files one open daemon_memory_held item.
 	now = now.Add(time.Minute)
 	if err := m.Recovered("probe-kept").Release(t.Context(), errors.New("line one\nline two")); err != nil {
 		t.Fatal(err)
@@ -314,7 +286,6 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 		}
 	}
 
-	// Keeping the same reservation again files no second item.
 	now = now.Add(time.Minute)
 	if err := m.Recovered("probe-kept").Release(t.Context(), errors.New("still held")); err != nil {
 		t.Fatal(err)
@@ -323,7 +294,6 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 		t.Fatalf("alerts after second keep = %d, want 1", len(alerts))
 	}
 
-	// Acknowledging the item and keeping the same reservation still files no second item.
 	now = now.Add(time.Minute)
 	acked, err := alert.ConcludeByCommand(domain.StatusResolved, now, domain.ConclusionDecision{
 		CommandID: "cmd-ack-1", Action: domain.ActionAcknowledge, DeviceID: "dev-1", DeviceDisplayName: "Operator",
@@ -345,7 +315,6 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 		t.Fatalf("alerts after keep post-ack = %d, want 1", len(alerts))
 	}
 
-	// A passing release concludes an open item.
 	pass, err := m.TryReserve(t.Context(), DaemonWork{
 		Kind: domain.ReservationProofPass, ID: "proof-pass-1",
 		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 2,
@@ -371,7 +340,6 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 		t.Fatalf("proof-pass-1 alerts after release = %+v, want one resolved item", passAlerts)
 	}
 
-	// A reused registry id (ending in digits) alerts again after release and re-reservation.
 	regID := domain.InvocationID("image-registry-5000")
 	regWork := DaemonWork{
 		Kind: domain.ReservationImageRegistry, ID: regID,
@@ -417,15 +385,11 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 	if openCount != 1 {
 		t.Fatalf("open registry alerts = %d, want 1 (first resolved, second open); alerts = %+v", openCount, regAlerts)
 	}
-	// Verify item id parsing exactness for digit-suffixed registry ids.
 	if got, ok := daemonMemoryHeldReservation(domain.ItemID(fmt.Sprintf("daemon-memory-held-%s-17", regID))); !ok || got != regID {
 		t.Fatalf("parse registry item id = %q, %t; want %q, true", got, ok, regID)
 	}
 }
 
-// TestDaemonMemoryWithoutABudgetReservesNothing: with no budget, and with no
-// DaemonMemory at all, work reserves nothing and its context carries no
-// reservation.
 func TestDaemonMemoryWithoutABudgetReservesNothing(t *testing.T) {
 	t.Parallel()
 	m := newDaemonMemory(t, 0)
@@ -566,10 +530,6 @@ func TestDaemonMemoryClearWaitsRemovesAnEarlierProcesssWaits(t *testing.T) {
 	}
 }
 
-// TestDaemonMemoryWaitLeavesTheOrderWhenRefusedForGood: a waiter the budget
-// later refuses for good, lowered below its size while it waits, returns the
-// refusal and removes its wait, which would otherwise hold back every task
-// launch until its lease lapsed.
 func TestDaemonMemoryWaitLeavesTheOrderWhenRefusedForGood(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

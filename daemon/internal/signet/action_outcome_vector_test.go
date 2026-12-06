@@ -1,10 +1,5 @@
 package signet
 
-// The app's ActionOutcomeTests reads testdata/action-outcomes.golden and
-// checks its hand-written ActionOutcome table against it
-// (app/Tests/FreesideAPITests/ActionOutcomeTests.swift). A change to this
-// file's output needs that test's mapping checked in the same unit.
-
 import (
 	"encoding/json"
 	"testing"
@@ -13,11 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-// actionOutcomeVector is one action's row of the outcome table. Status is
-// the status half of actionOutcome's result, "" for no status change; it is
-// the table's value, not always what a handler writes (the revise handler
-// supersedes the item whatever the table says). ByItemType lists only the
-// item types whose decisionOutcome differs from the action-only one.
 type actionOutcomeVector struct {
 	Action     string                        `json:"action"`
 	Status     string                        `json:"status"`
@@ -62,9 +52,6 @@ func TestActionOutcomeVector(t *testing.T) {
 	golden.Assert(t, "action-outcomes", b)
 }
 
-// outcomeKindName names a kind for the vector. A behaviour switch with no
-// default, so the exhaustive linter fails when a kind is added without a
-// name.
 func outcomeKindName(t *testing.T, kind outcomeKind) string {
 	t.Helper()
 	switch kind {

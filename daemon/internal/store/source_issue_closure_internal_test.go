@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// closureScaffold seeds the durable rows the closure gate re-derives its
-// closable-source fact from: a project, a resolved policy, a run bound to a
-// task (with the given source), and the work-unit declaration the opaque
-// handle resolves to. It returns the policy and the proposal subject handle.
 func closureScaffold(
 	t *testing.T, ctx context.Context, st *Store, projectID domain.ProjectID, source *domain.SpecificationSource,
 ) (domain.ResolvedPolicy, domain.OpaqueSubjectHandle) {
@@ -33,9 +29,6 @@ func closureScaffold(
 		if err := tx.RegisterProject(ctx, domain.Project{ID: projectID, Repo: "owner/repo", RepositoryID: 123}); err != nil {
 			return err
 		}
-		// A sourced task must register under its source's canonical intake key,
-		// which GetOrCreateTask derives; a sourceless task (the recommended case)
-		// takes any non-submission key.
 		var task domain.Task
 		var err error
 		if source != nil {
@@ -87,11 +80,6 @@ func allocateClosure(
 	return instance
 }
 
-// TestClosureVerifiedSourceMustNameProjectRepository fails a verified closure
-// closed when the task's issue-subject source names a repository other than the
-// project's own. A daemon-bound subject is verified only within the project
-// repository (plan §5.13); a cross-repository source row, corrupted or
-// mistakenly created, must not yield a verified close to a foreign repository.
 func TestClosureVerifiedSourceMustNameProjectRepository(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -101,8 +89,6 @@ func TestClosureVerifiedSourceMustNameProjectRepository(t *testing.T) {
 		Kind:         domain.SpecificationSourceIssueSubject,
 		IssueSubject: &domain.IssueSubjectRef{Repo: "other/repo", RepositoryID: 999, IssueNumber: 42},
 	}
-	// closureScaffold registers the project as owner/repo (RepositoryID 123),
-	// so the seeded task source names a foreign repository.
 	policy, handle := closureScaffold(t, ctx, st, "project-cross-repo", &crossRepoSource)
 
 	proposal, err := domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
@@ -176,7 +162,6 @@ func TestClosureProposalStoreRoundTripAndReGate(t *testing.T) {
 	recommendedInstance := allocateClosure(t, ctx, st, recommended, "event-recommended")
 	fallbackInstance := allocateClosure(t, ctx, st, fallback, "event-fallback")
 
-	// Every kind round-trips through the kind-aware reconstruction and re-gate.
 	for _, tc := range []struct {
 		name       string
 		instance   domain.ProposalInstance
@@ -205,10 +190,6 @@ func TestClosureProposalStoreRoundTripAndReGate(t *testing.T) {
 		})
 	}
 
-	// Fail-closed: a self-consistent stored proposal (valid digest) whose target
-	// or provenance current state does not grant is rejected on reconstruction.
-	// Build alternatives against the same policy and handle, then swap the row's
-	// content_digest and body together, mirroring a coordinated tamper.
 	verifiedWrongIssue, err := domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
 		SubjectHandle: verifiedHandle,
 		Source: domain.ClosableSource{
@@ -230,8 +211,6 @@ func TestClosureProposalStoreRoundTripAndReGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A stored daemon_fallback whose resolves flag was flipped true is caught by
-	// the structural invariant even though its content address is self-consistent.
 	forgedFallback := domain.EffectProposal{
 		EncodingVersion: 1, Kind: domain.EffectSourceIssueClosure,
 		ResolvedPolicyRunID: verifiedPolicy.RunID, ResolvedPolicyDigest: verifiedPolicy.Digest,
@@ -273,7 +252,6 @@ func TestClosureProposalStoreRoundTripAndReGate(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("reconstruction error = %v, want %v", err, tc.want)
 			}
-			// Restore the canonical row for the next case.
 			restore, err := marshalProposalInstance(verifiedInstance)
 			if err != nil {
 				t.Fatal(err)
@@ -286,11 +264,6 @@ func TestClosureProposalStoreRoundTripAndReGate(t *testing.T) {
 	}
 }
 
-// TestClosureFollowsRepositoryRename pins the #1537 rule on the closure path:
-// the repository id decides, so after a rename (same id, new name) a task
-// bound under the old name still earns a verified closure, proposals admitted
-// under the new name pass the store re-gate, and proposals admitted before the
-// rename still reconstruct.
 func TestClosureFollowsRepositoryRename(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -379,10 +352,6 @@ func TestClosureFollowsRepositoryRename(t *testing.T) {
 	}
 }
 
-// TestBindProposalItemRefusesClosureWithoutMerge pins the closure half of the
-// per-kind merge rule on an effect_proposal item: a closure approval binds a
-// prospective merge, so the bind refuses one that is absent or whose candidate
-// head differs from the item's.
 func TestBindProposalItemRefusesClosureWithoutMerge(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

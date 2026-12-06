@@ -47,8 +47,6 @@ func recommendationItem(t *testing.T) (domain.AttentionItem, domain.DecisionSurf
 	return item, surface
 }
 
-// agentRecommendationReason stands in for the reason the store derives from the
-// bound artifact's entries; the fake authority returns it verbatim.
 var agentRecommendationReason = domain.FindingAdjudicatorRecommendationReason(
 	[]domain.FindingAdjudicationEntry{{FindingID: "finding-1", Route: domain.RouteParkRevision}})
 

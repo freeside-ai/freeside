@@ -49,9 +49,6 @@ func TestLogEffectiveReviewConfigurationEmitsTheRecoveryPinOnce(t *testing.T) {
 	}
 }
 
-// TestReconcilerLogsAPassFailureAtError is the operability case #543 names:
-// a recurring GitHub failure in the quarter-hour loop has to arrive with a
-// severity an operator can filter on, not as a bare stderr line.
 func TestReconcilerLogsAPassFailureAtError(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -59,8 +56,6 @@ func TestReconcilerLogsAPassFailureAtError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newLogger: %v", err)
 	}
-	// An unconfigured reconciler fails its first pass, which is the loop
-	// boundary under test; what the pass failed at is Reconcile's business.
 	if err := (daemoncompose.ActiveResourceReconciler{}).Run(
 		t.Context(), time.Minute, time.Minute, logger,
 	); err == nil {
@@ -79,11 +74,6 @@ func TestReconcilerLogsAPassFailureAtError(t *testing.T) {
 	}
 }
 
-// TestNoCredentialReachesALogRecord covers the leak that a logging change
-// introduces if nothing pins it: publish.Secret redacts every fmt verb and
-// text marshalling, and this asserts slog's rendering goes through those
-// rather than around them. Both shapes are checked, since slog treats an
-// error value and an attribute value by different paths.
 func TestNoCredentialReachesALogRecord(t *testing.T) {
 	t.Parallel()
 	const token = "ghs_" + "liveinstallationtokenvalue"
@@ -110,9 +100,6 @@ func TestNoCredentialReachesALogRecord(t *testing.T) {
 	}
 }
 
-// logRecords parses the text handler's key=value output into one map per
-// record, which is enough to assert on severity and stable keys without
-// pinning the exact rendering.
 func logRecords(t *testing.T, output string) []map[string]string {
 	t.Helper()
 	var records []map[string]string
@@ -133,8 +120,6 @@ func logRecords(t *testing.T, output string) []map[string]string {
 	return records
 }
 
-// splitLogFields splits on spaces outside quoted values, since the text
-// handler quotes any value containing a space.
 func splitLogFields(line string) []string {
 	var fields []string
 	var current strings.Builder

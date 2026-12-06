@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
-// coveredJanitorStatus reports coverage per registration, the state a real
-// always-on janitor reaches whenever one registration faults and its siblings
-// keep passing (#281). Every other janitor stub in this package is uniform, so
-// none of them can exercise the gate's scope.
 type coveredJanitorStatus struct {
 	covered    map[int64]bool
 	faults     []publish.JanitorRegistrationFault
@@ -47,9 +43,6 @@ func (s coveredJanitorStatus) IncompleteRegistrations() []publish.JanitorRegistr
 	return s.incomplete
 }
 
-// twoRegistrationForge answers /app/installations for both registrations of
-// twoRegistrationKeystore, counting which ones were contacted so a test can
-// assert what reached GitHub rather than infer it from the outcome.
 func twoRegistrationForge(t *testing.T) (*publish.Keystore, *httptest.Server, func(int64) int) {
 	t.Helper()
 	ks := twoRegistrationKeystore(t)
@@ -78,11 +71,6 @@ func twoRegistrationForge(t *testing.T) (*publish.Keystore, *httptest.Server, fu
 	}
 }
 
-// TestResolutionSurvivesAnInactiveNonMatchingRegistration drives #281's
-// recorded consequence at its harm site: registration 601 faulted while 501
-// kept passing, and the owner 501 serves could no longer mint at all. The gate
-// proves cleanup ran for the registration a token is minted through, and 601
-// never provides that token (#291).
 func TestResolutionSurvivesAnInactiveNonMatchingRegistration(t *testing.T) {
 	t.Parallel()
 	ks, srv, contacted := twoRegistrationForge(t)
@@ -98,9 +86,6 @@ func TestResolutionSurvivesAnInactiveNonMatchingRegistration(t *testing.T) {
 	if got.RegistrationID != 501 || got.InstallationID != 701 {
 		t.Errorf("binding = %+v, want installation 701 of registration 501", got)
 	}
-	// The uncovered registration is still listed, deliberately: its accounts
-	// are only knowable from the forge, and the match set has to be complete
-	// for the ambiguity check below to be sound.
 	if contacted(601) == 0 {
 		t.Error("the uncovered registration was skipped, so its installations never entered the match set")
 	}
@@ -220,11 +205,6 @@ func TestMintNamesEveryCompletedPassWithdrawal(t *testing.T) {
 	}
 }
 
-// TestResolutionSurvivesARealJanitorFault closes the loop #281 left open. Its
-// isolation tests prove the always-on loop keeps covering the healthy
-// registration when a sibling's authority entry is missing, but none of them
-// resolved anything, so the coverage they restored still could not mint. This
-// drives the same fault through the resolver the minter uses.
 func TestResolutionSurvivesARealJanitorFault(t *testing.T) {
 	t.Parallel()
 	ks := twoRegistrationKeystore(t)
@@ -243,8 +223,6 @@ func TestResolutionSurvivesARealJanitorFault(t *testing.T) {
 	})))
 	defer srv.Close()
 
-	// The onboarding order #276 describes: the keystore record for 601 exists
-	// before the operator has authored its authority-snapshot entry.
 	authority := &faultyAuthoritySource{
 		entries: twoRegistrationAuthority(),
 		errs:    map[int64]error{601: errAuthorityUnavailable},
@@ -253,8 +231,6 @@ func TestResolutionSurvivesARealJanitorFault(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	// One pass, then a wait long enough that coverage cannot be withdrawn for
-	// the next one underneath the resolution below.
 	go func() { done <- janitor.Run(ctx, time.Hour) }()
 
 	awaitActive(t, janitor, 501)
@@ -274,9 +250,6 @@ func TestResolutionSurvivesARealJanitorFault(t *testing.T) {
 	assertShutdown(t, cancel, done)
 }
 
-// TestResolutionDeniesWhenTheMatchingRegistrationIsInactive is the inverse of
-// the isolation above: coverage of a sibling never substitutes for coverage of
-// the registration the binding comes from.
 func TestResolutionDeniesWhenTheMatchingRegistrationIsInactive(t *testing.T) {
 	t.Parallel()
 	ks, srv, _ := twoRegistrationForge(t)
@@ -294,17 +267,8 @@ func TestResolutionDeniesWhenTheMatchingRegistrationIsInactive(t *testing.T) {
 	}
 }
 
-// TestResolutionDeniesAnAmbiguousMatchWithOneInactiveRegistration is the
-// safety property the narrowing had to preserve: an owner installed under two
-// registrations must never resolve to whichever one the janitor happens to
-// cover. Skipping the uncovered candidate would turn this denial into a
-// confident single match under 501 (keystore.go's enumeration rule, #279).
 func TestResolutionDeniesAnAmbiguousMatchWithOneInactiveRegistration(t *testing.T) {
 	t.Parallel()
-	// Both orders run: the uncovered registration is reached last in one and
-	// first in the other. Only asserting the last one lets a gate that checks
-	// just the final match pass, and a multi-match denial would still look
-	// right, because it falls through to ErrAmbiguousInstallation.
 	for _, active := range []int64{501, 502} {
 		t.Run("covers-"+strconv.FormatInt(active, 10), func(t *testing.T) {
 			ks := newTestKeystore(t)

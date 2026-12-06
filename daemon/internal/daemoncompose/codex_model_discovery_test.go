@@ -30,10 +30,6 @@ func codexDiscoveredReport(ids ...string) ward.ModelReport {
 	return report
 }
 
-// TestModelCatalogRefreshDiscoversCodexEnrollmentsForACodexReviewer: with a
-// Codex reviewer, the refresh reads each enabled Codex OAuth enrollment's
-// credential, discovers it in the review image after the Claude
-// enrollments, and records the catalog; a failed read keeps the last one.
 func TestModelCatalogRefreshDiscoversCodexEnrollmentsForACodexReviewer(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -95,11 +91,6 @@ func TestModelCatalogRefreshDiscoversCodexEnrollmentsForACodexReviewer(t *testin
 	}
 }
 
-// TestModelCatalogRefreshSkipsCodexEnrollmentsNotOnOAuth: Codex discovery
-// targets only Codex CLI enrollments on OAuth. The store accepts a Codex CLI
-// enrollment on a setup token, so the refresh's own auth-method filter is
-// all that keeps discovery from reading that enrollment's credential; the
-// OAuth enrollment beside it is still discovered.
 func TestModelCatalogRefreshSkipsCodexEnrollmentsNotOnOAuth(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -143,9 +134,6 @@ func TestModelCatalogRefreshSkipsCodexEnrollmentsNotOnOAuth(t *testing.T) {
 	}
 }
 
-// TestModelCatalogRefreshSkipsCodexWithoutACodexReviewer: a Claude reviewer,
-// an API-key Codex reviewer, whose input root holds no OAuth store, or an
-// attended daemon reads no Codex credential and logs one line.
 func TestModelCatalogRefreshSkipsCodexWithoutACodexReviewer(t *testing.T) {
 	t.Parallel()
 	codexReviewer := ClaudeDriverConfig{

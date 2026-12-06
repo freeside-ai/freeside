@@ -13,17 +13,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// openAPIEnumExemptions names the enum schemas that have no domain
-// registration to compare against, each with the reason it has none.
 var openAPIEnumExemptions = map[string]string{
 	"NullRecipeDigest": "null-only marker for an absent recipe digest; no domain type",
 }
 
-// TestOpenAPIEnumsMatchDomain pins the cross-language registration seam:
-// Swift's generated CaseIterable enums come from this OpenAPI set, so any Go
-// vocabulary change must update the wire contract and regenerated client in
-// the same unit. It covers every enum schema in the spec, so a new one fails
-// until it is mapped to its domain registration or exempted with a reason.
 func TestOpenAPIEnumsMatchDomain(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile("../../../api/openapi.yaml")
@@ -156,12 +149,9 @@ func TestOpenAPIEnumsMatchDomain(t *testing.T) {
 		"OperatorMessageState":        enumStrings(domain.AllOperatorMessageStates),
 		"OperatorMessageRefusal":      enumStrings(domain.AllOperatorMessageRefusals),
 
-		// Signet-owned wire vocabularies.
 		"InvocationTranscriptAvailability": enumStrings(signet.AllInvocationTranscriptAvailabilities),
 		"DeviceTestNotificationOutcome":    enumStrings(signet.AllDeviceTestNotificationOutcomes),
 	}
-	// A schema with an enum key decodes to a non-nil slice; enum: [null]
-	// decodes to [""].
 	spec := map[string][]string{}
 	for name, schema := range document.Components.Schemas {
 		if schema.Enum != nil {
@@ -173,15 +163,6 @@ func TestOpenAPIEnumsMatchDomain(t *testing.T) {
 	}
 }
 
-// openAPIEnumMismatches compares each enum schema in spec with its domain
-// registration in want, skipping the names only in exempt, and returns one
-// message per problem in schema-name order. A spec's unknown member that
-// the domain doesn't register is left out of the comparison: it is the
-// value an older client decodes a member it doesn't know as, which the
-// daemon never sends (api/README.md, Response Tolerance). The API lint,
-// not this test, requires it in every enum a response reaches. A want or exempt entry whose
-// schema is absent from spec is a problem too, so a renamed or removed
-// schema can't leave an entry behind that checks nothing.
 func openAPIEnumMismatches(spec, want map[string][]string, exempt map[string]string) []string {
 	names := slices.Concat(
 		slices.Collect(maps.Keys(spec)),
@@ -227,18 +208,15 @@ func openAPIEnumMismatches(spec, want map[string][]string, exempt map[string]str
 	return problems
 }
 
-// openAPIUnknownMember is the member every response enum lists for a value
-// a client doesn't know.
 const openAPIUnknownMember = "unknown"
 
 func TestOpenAPIEnumMismatches(t *testing.T) {
 	t.Parallel()
 	exempt := map[string]string{"Marker": "fixture"}
 	tests := []struct {
-		name string
-		spec map[string][]string
-		want map[string][]string
-		// One substring per expected message, in order.
+		name     string
+		spec     map[string][]string
+		want     map[string][]string
 		problems []string
 	}{
 		{

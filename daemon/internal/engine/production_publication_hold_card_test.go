@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestHeldCardWaits: a hold over a card that belongs to its task waits on a
-// definitive block at any status and updates any other open card. Any other
-// card under the hold's identity fails closed.
 func TestHeldCardWaits(t *testing.T) {
 	t.Parallel()
 	runID, otherRun := domain.RunID("run-held-card"), domain.RunID("run-other")
@@ -20,9 +17,7 @@ func TestHeldCardWaits(t *testing.T) {
 		},
 		Type: domain.AttentionPublishBlocked, PRHeadSHA: "head",
 		RequestedDecision: []domain.Action{domain.ActionInspectTrustFailure},
-		// A transport refusal's hold and the definitive trust block share a
-		// reason, so only the decision list tells those two cards apart.
-		Reason: productionBlockTrust, Status: domain.StatusOpen,
+		Reason:            productionBlockTrust, Status: domain.StatusOpen,
 	}
 	block := hold
 	block.RequestedDecision = productionRerunnableBlockActions

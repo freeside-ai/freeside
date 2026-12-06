@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// TestEnrollmentGenerationDigestMigrationKeepsRows: a generation and its
-// integrity mark recorded at 0159 survive 0160's rebuild unchanged, the
-// mark's reference to the generation still holds, and the rebuilt column
-// then takes NULL but still refuses an empty digest.
 func TestEnrollmentGenerationDigestMigrationKeepsRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -112,7 +108,6 @@ func TestEnrollmentGenerationDigestMigrationKeepsRows(t *testing.T) {
 		Scan(&violations); err != nil || violations != 0 {
 		t.Fatalf("foreign key violations = %d, %v; want 0", violations, err)
 	}
-	// The mark's reference still binds: a mark naming no generation refuses.
 	if _, err := db.ExecContext(ctx, `INSERT INTO generation_integrity_marks
 		(enrollment_id, ordinal, finding, observed_at, body)
 		VALUES ('enroll-1', 9, 'truncation', '`+at+`', '{}')`); err == nil {

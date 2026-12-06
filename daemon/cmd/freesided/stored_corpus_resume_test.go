@@ -16,15 +16,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// storedCorpusDir is the committed corpus.
 const storedCorpusDir = "testdata/stored-corpus"
 
-// TestStoredCorpusResumes starts the current scenario daemon on a copy of
-// every corpus fixture. The start migrates the copy and runs every start
-// pass; a sweep then reads every task timeline, run, run timeline, and
-// attention item through the signet service; and the case's resume carries
-// its in-flight work to a published pull request. The committed fixture is
-// never opened for writing.
 func TestStoredCorpusResumes(t *testing.T) {
 	t.Parallel()
 	fixtures := storedCorpusFixtureDirs(t)
@@ -59,9 +52,6 @@ func TestStoredCorpusResumes(t *testing.T) {
 	}
 }
 
-// storedCorpusFixtureDirs lists every <build>/<case> directory in the corpus.
-// A build directory with no case, or a stray file, fails the test, so nothing
-// sits in the corpus unchecked.
 func storedCorpusFixtureDirs(t *testing.T) []string {
 	t.Helper()
 	builds, err := os.ReadDir(storedCorpusDir)
@@ -95,8 +85,6 @@ var (
 	storedCorpusCommit    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
-// readStoredCorpusFixture decodes and checks the fixture's manifest against
-// the directory that holds it.
 func readStoredCorpusFixture(t *testing.T, dir string) storedCorpusFixture {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, storedCorpusManifest)) //nolint:gosec // a committed corpus path
@@ -122,11 +110,6 @@ func readStoredCorpusFixture(t *testing.T, dir string) storedCorpusFixture {
 	return fixture
 }
 
-// copyStoredCorpusFixture lays the fixture down at dbPath: a fresh topic
-// key first, as a first start would write it, then the decompressed
-// database and a copy of each tree the fixture carries. No key or
-// checkpoint is committed, so the start produces its own backup key and
-// checkpoint.
 func copyStoredCorpusFixture(t *testing.T, dir, dbPath string) {
 	t.Helper()
 	if _, err := loadOrCreateTopicKey(dbPath, false); err != nil {
@@ -160,9 +143,6 @@ func copyStoredCorpusFixture(t *testing.T, dir, dbPath string) {
 	}
 }
 
-// assertStoredCorpusCopy checks, before any start touches the copy, that it
-// holds no pairing code or device credential and that its schema version
-// matches the manifest.
 func assertStoredCorpusCopy(t *testing.T, dbPath string, fixture storedCorpusFixture) {
 	t.Helper()
 	db, err := sql.Open("sqlite", dbPath)
@@ -188,13 +168,6 @@ func assertStoredCorpusCopy(t *testing.T, dbPath string, fixture storedCorpusFix
 	}
 }
 
-// sweepStoredHistory reads every task timeline, run, run timeline, and
-// attention item through the signet service, as a client would. It takes
-// the IDs from the store, not from the service's listings, because a
-// listing leaves out a run it can't project (signet's ListRuns) and the
-// sweep must reach exactly those. It fails on the first read that errors,
-// and on a store with no task or run, which would make the sweep prove
-// nothing.
 func sweepStoredHistory(t *testing.T, h *daemon) {
 	t.Helper()
 	ctx := t.Context()

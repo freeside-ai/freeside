@@ -26,11 +26,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// testEvidenceTime is the fixed UTC creation time for the package's
-// evidence-metadata fixtures.
 var testEvidenceTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// testRunEvidenceMetadata is valid run-sourced evidence metadata.
 func testRunEvidenceMetadata(sizeBytes int64) domain.EvidenceMetadata {
 	return domain.EvidenceMetadata{
 		MediaType:    domain.EvidenceMediaApplicationJSON,
@@ -219,11 +216,6 @@ func TestRunServesSignetAndStops(t *testing.T) {
 	}
 }
 
-// A durable row this binary cannot reconstruct, the shape a downgrade leaves
-// behind, must not stop the daemon from starting: startup is the one pass an
-// operator cannot retry past, and a daemon that will not start cannot be
-// upgraded in place (#430). Every attempt starts, and backup health carries
-// the refusal that holds unattended work.
 func TestRunStartsWithADurableRowItCannotReconstruct(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -256,9 +248,6 @@ func TestRunStartsWithADurableRowItCannotReconstruct(t *testing.T) {
 		}
 	}
 
-	// Establish the state a newer daemon leaves behind: a complete store, a
-	// proven checkpoint, and then a durable row of a kind this binary has no
-	// extractor for.
 	h, ctx, cancel := start(t, "clean start")
 	stop(t, "clean start", h, ctx, cancel)
 	seed := storetest.Open(t, dbPath, store.Options{})
@@ -290,9 +279,6 @@ func TestRunStartsWithADurableRowItCannotReconstruct(t *testing.T) {
 	}
 }
 
-// A policy carrying no enforceable boundary is refused at the door. The start
-// gate can only hold on it, and no -allowed-paths value satisfies a policy
-// with no paths key, so a durable run built from one would be held forever.
 func TestSubmittedPathBoundaryRefusesAnUnenforceablePolicy(t *testing.T) {
 	t.Parallel()
 	key := func(t *testing.T, name, value string) domain.ResolvedPolicy {
@@ -649,8 +635,6 @@ func TestRepositoryIDFlag(t *testing.T) {
 func TestRunDrivesFakeWorkflow(t *testing.T) {
 	root := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	// Uncheckpointed: the health read below proves the checkpoint this start
-	// produces.
 	seedUncheckpointedTemplateStore(t, filepath.Join(root, "freeside.db"))
 	h, err := run(ctx, nil, config{
 		Environment:   environmentEphemeral,
@@ -738,9 +722,6 @@ func TestRunDrivesFakeWorkflow(t *testing.T) {
 	t.Fatal("freesided did not accept the fake result within 2s")
 }
 
-// TestRunWithoutSeedFlagLeavesTheStoreEmpty is the #1127 half of the
-// walking-skeleton seed gate: an explicitly selected fake driver seeds no demo
-// work without the seed flag. The default disabled mode is tested separately.
 func TestRunWithoutSeedFlagLeavesTheStoreEmpty(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -776,13 +757,6 @@ func TestRunWithoutSeedFlagLeavesTheStoreEmpty(t *testing.T) {
 	}
 }
 
-// daemonWaitBound bounds a whole-daemon test's wait for the daemon's own
-// work, so it catches a hang, not a slow run. That work is CPU-bound in the
-// engine and the pure-Go SQLite store, which the race detector slows several
-// times: the discuss reply in
-// TestDaemonAnswersADiscussAskedWhileItsNotificationIsInFlight takes about
-// 0.1s without -race, 0.9-2.2s with it, and up to 5.3s with it on a heavily
-// loaded host.
 const daemonWaitBound = 60 * time.Second
 
 func waitForItem(t *testing.T, attention *signet.Service, id domain.ItemID) signet.AttentionItemSnapshot {

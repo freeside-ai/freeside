@@ -22,10 +22,6 @@ func intakeRecipeMetadata(recipe string) engine.ProductionPublication {
 	return metadata
 }
 
-// TestIntakeRecipeAuthorsWithLiteralFallback proves a record that froze the
-// intake recipe runs the publication-author role, and that an unavailable
-// author renders the record's literal title and body rather than the agent's
-// publication claim.
 func TestIntakeRecipeAuthorsWithLiteralFallback(t *testing.T) {
 	t.Parallel()
 	for _, recipe := range []string{engine.IntakePublicationRecipeV1, engine.IntakePublicationRecipeV2} {

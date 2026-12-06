@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindHandoffChecks returns a store at head to the shape a daemon at 0125
-// holds: no handoff checks.
 func rewindHandoffChecks(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindDiscoveredModelCatalogs(t, ctx, db)
@@ -27,8 +25,6 @@ func rewindHandoffChecks(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestHandoffChecksMigration: a daemon at 0125 migrates to a store that
-// seals handoff tips.
 func TestHandoffChecksMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -38,8 +34,6 @@ func TestHandoffChecksMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertAtHead(t, st.db)
-	// The rewind dropped the fixture audit's ref column, so the tip seals
-	// from an audit recorded on the migrated store.
 	check.WorkflowAuditID = recordHandoffAudit(t, st, "o/r", "main", check.TipSHA)
 	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
 		return tx.SealHandoffTip(ctx, check, time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC))
@@ -48,10 +42,6 @@ func TestHandoffChecksMigration(t *testing.T) {
 	}
 }
 
-// handoffCheckFixture opens a store holding one run admitted on o/r at
-// base-1, a recorded audit of its main that observed base-2, which the
-// returned check names, and a recorded proof that the merge of head-1 into
-// base-2 passed verification.
 func handoffCheckFixture(t *testing.T) (*Store, domain.HandoffCheck, domain.CheckProof) {
 	t.Helper()
 	ctx := context.Background()
@@ -140,8 +130,6 @@ func handoffCheckFixture(t *testing.T) (*Store, domain.HandoffCheck, domain.Chec
 	return st, check, proof
 }
 
-// recordHandoffAudit records an audit of repo that resolved ref to tip and
-// returns its row id.
 func recordHandoffAudit(t *testing.T, st *Store, repo, ref, tip string) int64 {
 	t.Helper()
 	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
@@ -166,10 +154,6 @@ func recordHandoffAudit(t *testing.T, st *Store, repo, ref, tip string) int64 {
 	return id
 }
 
-// TestHandoffTipSealsOnce pins that a publication's tip is resolved once: a
-// replay converges, and another tip or audit is refused rather than
-// re-resolved. A tip seals only from a recorded audit that resolved the
-// run's admitted repository and ref to that tip (#2073).
 func TestHandoffTipSealsOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -232,8 +216,6 @@ func TestHandoffTipSealsOnce(t *testing.T) {
 	}
 }
 
-// TestHandoffMergeProvesOnce pins that a moved tip's merge is recorded once,
-// only with a recorded proof of exactly that head, tip, and merge.
 func TestHandoffMergeProvesOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -273,7 +255,6 @@ func TestHandoffMergeProvesOnce(t *testing.T) {
 	if err := prove(domain.HandoffMerge{MergeSHA: "merge-2", VerificationProofDigest: proof.Digest}); !errors.Is(err, ErrImmutableConflict) {
 		t.Fatalf("proving another merge error = %v, want ErrImmutableConflict", err)
 	}
-	// The tip stays sealed once the merge is recorded.
 	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
 		return tx.SealHandoffTip(ctx, check, at)
 	}); err != nil {
@@ -293,8 +274,6 @@ func TestHandoffMergeProvesOnce(t *testing.T) {
 	}
 }
 
-// TestHandoffCheckUnchangedTipTakesNoMerge pins that an unchanged tip is
-// complete on its seal and refuses a merge.
 func TestHandoffCheckUnchangedTipTakesNoMerge(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

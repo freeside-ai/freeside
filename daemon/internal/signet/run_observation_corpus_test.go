@@ -20,39 +20,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// This file is the returned-object boundary's forge corpus: the single place
-// that enumerates every projected fact authenticateRunObservation proves,
-// against every binding field an adversary could forge. Each milestone, item,
-// and observation kind has one valid baseline (the projection the daemon
-// actually writes) and a set of forge cases that mutate one binding field and
-// require the read to fail closed. The fixture list, not prose, is the spec of
-// what "inside the returned-object boundary" means; the standing disposition in
-// devlog/2026-08-12-0710-run-observation-projection.md governs anything a
-// later finding claims is missing.
-//
-// The line the corpus draws (per that note's "Returned-Object Boundary
-// Contract"): a single-record fetch plus field-equality binding is inside the
-// boundary and appears here; a multi-record reconstruction or engine-recovery
-// derivation (recoverDefinitiveBlockedTask, compatibleTerminalItem) is outside
-// it and is deliberately absent.
-
 const (
 	corpusRepositoryID = int64(424242)
 	corpusBaseSHA      = "deadbeef"
 )
 
-// corpusFixture is a signet service over an admission-capable store: the
-// attended-dev admission floor and approved credential mode let the corpus
-// build the real durable-authority records (admissions, exports, outcomes)
-// that back the terminal milestones, rather than only the missing-authority
-// forges the bare fixture can reach.
 type corpusFixture struct {
 	store   *store.Store
 	service *signet.Service
 	at      time.Time
-	// path is the store file, so a forge that has to bypass the write
-	// boundary can reach the rows the way tampering or a damaged disk would.
-	path string
+	path    string
 }
 
 func newCorpusFixture(t *testing.T, opts ...signet.Option) corpusFixture {
@@ -77,9 +54,6 @@ func newCorpusFixture(t *testing.T, opts ...signet.Option) corpusFixture {
 	return corpusFixture{store: s, service: svc, at: at, path: path}
 }
 
-// read exercises the full authenticated projection the same way ListRuns,
-// GetRun, and GetRunTimeline do; every corpus assertion goes through it so a
-// forge that only one accessor catches would still be caught here.
 func (f corpusFixture) read(ctx context.Context, runID domain.RunID) error {
 	if _, err := f.service.GetRunTimeline(ctx, runID); err != nil {
 		return err
@@ -110,9 +84,6 @@ func (f corpusFixture) mustWriteInternal(t *testing.T, mutate func(tx *store.Int
 func (f corpusFixture) seedPublicationReevaluationAuthority(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	// The corpus admits every run against owner/repo, and recording an
-	// admission binds the project to its base repository, so the project and
-	// its trust profile must name that same repository.
 	profile := trustTestProfile(t, "owner/repo", corpusRepositoryID, "sha256:corpus-publication-reevaluation")
 	project, err := domain.NewProject("proj-1", profile.Repo, profile.RepositoryID)
 	if err != nil {
@@ -154,8 +125,6 @@ func (f corpusFixture) seedAuthIdentity(t *testing.T) {
 	})
 }
 
-// seedAdmission records a real attended-dev admission for one attempt, which
-// also appends the invocation_admitted milestone the run projects.
 func (f corpusFixture) seedAdmission(
 	t *testing.T, runID domain.RunID, stageID domain.StageID, attemptID domain.AttemptID, invocation domain.InvocationID,
 ) domain.ExecutionAdmission {
@@ -163,9 +132,6 @@ func (f corpusFixture) seedAdmission(
 	return f.seedAdmissionWithPolicy(t, runID, stageID, attemptID, invocation, "sha256:policy")
 }
 
-// seedAdmissionWithPolicy records the attempt's admission under an explicit
-// policy digest, for a run whose policy digest is a stored resolved policy's
-// content digest rather than the corpus default label.
 func (f corpusFixture) seedAdmissionWithPolicy(
 	t *testing.T, runID domain.RunID, stageID domain.StageID, attemptID domain.AttemptID,
 	invocation domain.InvocationID, policyDigest domain.Digest,
@@ -183,8 +149,6 @@ func (f corpusFixture) seedAdmissionWithPolicy(
 	return admission
 }
 
-// corpusAdmissionInput is an attended-dev admission of one attempt to the
-// warded backend, under the corpus policy label.
 func corpusAdmissionInput(
 	runID domain.RunID, stageID domain.StageID, attemptID domain.AttemptID, invocation domain.InvocationID,
 	at time.Time,
@@ -277,11 +241,6 @@ func publicationInvocation(runID domain.RunID) domain.InvocationID {
 	return domain.InvocationID("publish-production-" + string(runID))
 }
 
-// seedConversationStart records the durable authority a conversation-lane
-// invocation_started milestone binds to: a dispatched agent_invocation_requested
-// outbox entry, the agent invocation that carries the conversation id, and the
-// conversation-bound attention item the intent names. Its run/stage/attempt
-// half comes from the admission the caller seeds separately.
 func (f corpusFixture) seedConversationStart(
 	t *testing.T, runID domain.RunID, invocation domain.InvocationID, conversation domain.ConversationID, itemID domain.ItemID,
 ) {
@@ -338,16 +297,8 @@ func (f corpusFixture) readyItem(runID domain.RunID) (domain.AttentionItem, erro
 	}, nil)
 }
 
-// corpusPublicationIdentity is the content-addressed publication identity every
-// ready-binding fixture shares; its branch name is derived, not free-form.
 var corpusPublicationIdentity = domain.Digest("sha256:" + strings.Repeat("a", 64))
 
-// seedReadyBinding records the full durable publication record set a ready item
-// binds to: the producing admission and export, the dispatched publication
-// intent, and the converged publication outcome, then the binding itself. Both
-// the write gate and GetReadyItemPRBinding re-anchor the binding to every one
-// of those records, so a valid ready baseline needs them all present and
-// field-consistent.
 func (f corpusFixture) seedReadyBinding(
 	t *testing.T, runID domain.RunID, producing, publication domain.InvocationID,
 ) {
@@ -542,11 +493,6 @@ func (f corpusFixture) storeProfile(
 	return profile, err
 }
 
-// TestRunObservationCorpusValidBaselines is the corpus's positive half: each
-// milestone, item, and observation kind, built the way the daemon writes it,
-// authenticates. A forge case is only meaningful if its baseline passes, so a
-// regression that broke a baseline (rather than the boundary) surfaces here
-// instead of hiding as a green forge.
 func TestRunObservationCorpusValidBaselines(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -587,10 +533,6 @@ func TestRunObservationCorpusValidBaselines(t *testing.T) {
 		f := newCorpusFixture(t)
 		runID := domain.RunID("run-started")
 		invocation := domain.InvocationID("inv-started")
-		// A conversation (discuss) invocation is dispatched unbound: it is a
-		// run attempt with a started milestone but no execution admission, so
-		// the baseline seeds none. Its deterministic attempt identity is the
-		// only run/stage/attempt binding the boundary can re-derive.
 		f.mustWrite(t, func(tx *store.WriteTx) error {
 			return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, invocation)))
 		})
@@ -986,9 +928,6 @@ func TestRunObservationCorpusValidBaselines(t *testing.T) {
 		f := newCorpusFixture(t)
 		runID := domain.RunID("run-held")
 		invocation := domain.InvocationID("inv-held")
-		// A run submitted but refused admission (here an identity-parallelism
-		// limit) holds its reserved invocation before any attempt exists. The
-		// hold binds under the reserved outbox intent, not an attempt.
 		f.mustWrite(t, func(tx *store.WriteTx) error { return tx.PutRun(ctx, corpusRun(runID)) })
 		f.mustWriteInternal(t, func(tx *store.InternalTx) error {
 			_, _, err := tx.EnqueueOutbox(ctx, string(invocation), string(domain.ProductionInvocationRequestedKind),
@@ -1010,11 +949,6 @@ func TestRunObservationCorpusValidBaselines(t *testing.T) {
 	})
 }
 
-// TestRunHoldNamesItsPoolInTheAPI: the projection carries a pool hold's pool,
-// a quota window hold's window, and a machine capacity hold's memory figures
-// to the wire, and a hold stored under the retired reason still reads, with
-// no pool. The synced run names the same pool in hold_usage_pool, and null
-// beside every other reason.
 func TestRunHoldNamesItsPoolInTheAPI(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1110,11 +1044,6 @@ func TestRunHoldNamesItsPoolInTheAPI(t *testing.T) {
 	}
 }
 
-// seedForeignRunAdmission records a valid admission for invocation, bound to a
-// separate real run. A milestone on the run under test that names that same
-// invocation then fails authenticateAdmissionRun's run/stage/attempt equality
-// while every backing record still exists: the forge is the retargeting, not a
-// missing authority.
 func (f corpusFixture) seedForeignRunAdmission(t *testing.T, invocation domain.InvocationID) domain.ExecutionAdmission {
 	t.Helper()
 	foreign := domain.RunID("run-foreign-" + string(invocation))
@@ -1124,9 +1053,6 @@ func (f corpusFixture) seedForeignRunAdmission(t *testing.T, invocation domain.I
 	return f.seedAdmission(t, foreign, corpusStageID(foreign), corpusAttempt(foreign, invocation).ID, invocation)
 }
 
-// assertFailClosed requires the projection to reject the forge with a
-// fail-closed sentinel, never a nil error and never an unrelated failure that
-// would let a forge pass for the wrong reason.
 func assertFailClosed(t *testing.T, name string, err error) {
 	t.Helper()
 	if err == nil {
@@ -1138,29 +1064,14 @@ func assertFailClosed(t *testing.T, name string, err error) {
 }
 
 type forgeCase struct {
-	// name is "<kind>/<forged binding field>".
-	name string
-	// build assembles a fixture valid except for one forged binding and
-	// returns the run under test.
+	name  string
 	build func(t *testing.T, f corpusFixture) domain.RunID
 }
 
-// TestRunObservationCorpusForges is the adversarial half: every binding field
-// authenticateRunObservation proves, forged independently against an otherwise
-// valid fixture, must fail the read closed. The case list is the enumeration of
-// what the boundary defends; a check not represented here is a coverage gap by
-// construction. Cases that would require reconstructing a second durable record
-// to forge (an execution-record status corrupted below the writer that couples
-// it to its milestone, a snapshot revision rewritten under the store) are
-// deliberately absent: they sit on the recovery-owned side of the note's
-// boundary line, or are pinned by the store package's own tamper tests
-// (internal/store/observation_internal_test.go).
 func TestRunObservationCorpusForges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	cases := []forgeCase{
-		// run_submitted: reserved outbox production intent bound to a declared
-		// run stage, before any attempt exists.
 		{"run_submitted/missing_intent", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			invocation := domain.InvocationID("inv-1")
@@ -1199,8 +1110,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// invocation_admitted: durable admission binding invocation to
-		// run/stage/attempt.
 		{"invocation_admitted/missing_admission", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			invocation := domain.InvocationID("inv-1")
@@ -1226,10 +1135,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// invocation_started: attempt membership, a dispatched outbox entry,
-		// the recognized dispatch intent, the conversation-item binding, and,
-		// for an unbound conversation invocation (no admission, no run/stage in
-		// the intent), its deterministic attempt identity.
 		{"invocation_started/undispatched_entry", func(t *testing.T, f corpusFixture) domain.RunID {
 			f.seedAuthIdentity(t)
 			runID := domain.RunID("run-1")
@@ -1269,12 +1174,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			})
 			return runID
 		}},
-		// The 815 case: a run graph corrupted so an existing conversation
-		// invocation is attached to an attempt that is not its own. A
-		// conversation invocation is dispatched unbound (no admission), and its
-		// dispatch intent carries no run/stage, so the dispatch-intent and
-		// conversation-item checks pass; only the deterministic attempt identity
-		// (attempt-<invocation>) catches the retargeting.
 		{"invocation_started/conversation_attempt_retargeted", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			invocation := domain.InvocationID("inv-1")
@@ -1291,8 +1190,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// execution_export_recorded: an export record plus the admission
-		// binding.
 		{"execution_export_recorded/missing_record", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			invocation := domain.InvocationID("inv-1")
@@ -1319,8 +1216,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// execution_outcome_recorded: an outcome record whose status equals the
-		// milestone's, plus the admission binding.
 		{"execution_outcome_recorded/missing_record", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			invocation := domain.InvocationID("inv-1")
@@ -1341,10 +1236,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 				return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, invocation)))
 			})
 			admission := f.seedAdmission(t, runID, corpusStageID(runID), corpusAttempt(runID, invocation).ID, invocation)
-			// Record the milestone as canceled first so first-observation-wins
-			// keeps it, then record a failed outcome whose auto-milestone is
-			// deduplicated; the projected milestone now disagrees with its
-			// record.
 			f.appendMilestone(t, domain.RunMilestone{
 				RunID: runID, Kind: domain.MilestoneExecutionOutcomeRecorded, InvocationID: &invocation,
 				Outcome: ptr(domain.ExecutionOutcomeCanceled), RecordedAt: f.at,
@@ -1368,8 +1259,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// terminal_recorded: authenticateTerminal against run/stage/attempt and
-		// terminal-value agreement with the export or outcome authority.
 		{"terminal_recorded/unbound_invocation", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			invocation := domain.InvocationID("inv-1")
@@ -1398,9 +1287,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// publication_ready: the dedicated publish invocation, a workflow-owned
-		// ready item, and a ready PR binding whose publication invocation
-		// matches.
 		{"publication_ready/substituted_invocation", func(t *testing.T, f corpusFixture) domain.RunID {
 			f.seedAuthIdentity(t)
 			runID := domain.RunID("run-1")
@@ -1416,8 +1302,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			}
 			f.seedItem(t, item)
 			f.seedReadyBinding(t, runID, attempt, publicationInvocation(runID))
-			// The milestone names the implementation attempt, not the dedicated
-			// publish invocation.
 			f.appendMilestone(t, domain.RunMilestone{
 				RunID: runID, Kind: domain.MilestonePublicationReady, InvocationID: &attempt, RecordedAt: f.at.Add(3 * time.Hour),
 			})
@@ -1444,8 +1328,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			f.mustWrite(t, func(tx *store.WriteTx) error {
 				return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, "inv-attempt")))
 			})
-			// A ready item whose ID is not the workflow-owned production-ready
-			// ID is not run authority; the milestone then has no ready binding.
 			item, err := domain.NewAttentionItem(domain.AttentionItemInput{
 				ID: "generic-ready", ProjectID: "proj-1",
 				Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID},
@@ -1466,9 +1348,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// publication_blocked: the dedicated publish invocation and a
-		// definitive, workflow-owned blocked item (exact ID, definitive reason,
-		// exact requested-decision shape) whose reason the milestone names.
 		{"publication_blocked/reason_mismatch", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			f.mustWrite(t, func(tx *store.WriteTx) error {
@@ -1480,8 +1359,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 				t.Fatalf("blockedItem: %v", err)
 			}
 			f.seedItem(t, item)
-			// The item authenticates HoldTrustBlocked; the milestone claims a
-			// different definitive reason.
 			f.appendMilestone(t, domain.RunMilestone{
 				RunID: runID, Kind: domain.MilestonePublicationBlocked, InvocationID: ptr(publicationInvocation(runID)),
 				Reason: ptr(domain.HoldRecipeRevoked), RecordedAt: f.at.Add(3 * time.Hour),
@@ -1493,8 +1370,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			f.mustWrite(t, func(tx *store.WriteTx) error {
 				return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, "inv-attempt")))
 			})
-			// A transient publication hold's prose is not in the definitive
-			// reason map, so the item cannot authenticate any blocked outcome.
 			item, err := blockedItem(runID, "A transient environmental failure held publication for a bounded retry.",
 				[]domain.Action{domain.ActionInspectTrustFailure, domain.ActionStop})
 			if err != nil {
@@ -1512,10 +1387,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			f.mustWrite(t, func(tx *store.WriteTx) error {
 				return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, "inv-attempt")))
 			})
-			// The block an earlier daemon wrote, from 567421d46 to f736f2e9b,
-			// for a task queued under a retired v5 or v6 re-entry. Its reason
-			// is no longer definitive (issue #3341), so the base-advanced
-			// milestone the engine recorded with it has no accepted item.
 			item, err := blockedItem(runID, "The target base advanced after admission, and this run was queued to re-enter under a rule Freeside has retired; start a new run against the current base.",
 				[]domain.Action{domain.ActionInspectTrustFailure, domain.ActionStop})
 			if err != nil {
@@ -1533,8 +1404,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			f.mustWrite(t, func(tx *store.WriteTx) error {
 				return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, "inv-attempt")))
 			})
-			// The definitive block shape requires exactly inspect-trust-failure
-			// then stop; a single action is a transient item.
 			item, err := blockedItem(runID, domain.PublicationBlockTrust,
 				[]domain.Action{domain.ActionInspectTrustFailure})
 			if err != nil {
@@ -1573,8 +1442,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 
 		{"publication_blocked/invocation_reused_by_attempt", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
-			// The dedicated publish invocation is also an implementation
-			// attempt: a publication decision cannot be an ordinary attempt.
 			f.mustWrite(t, func(tx *store.WriteTx) error {
 				return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, publicationInvocation(runID))))
 			})
@@ -1591,16 +1458,11 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// Item-level: every attention item weighed as run authority re-binds
-		// its project, run subject, and subject id before its type-specific
-		// evidence can authenticate an outcome.
 		{"item_binding/mismatched_run_subject", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			f.mustWrite(t, func(tx *store.WriteTx) error {
 				return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, "inv-attempt")))
 			})
-			// The workflow-owned blocked ID and RunID, but a subject id naming a
-			// different run: the run-binding recheck rejects it.
 			item, err := domain.NewAttentionItem(domain.AttentionItemInput{
 				ID: domain.ProductionBlockedItemID(runID), ProjectID: "proj-1",
 				Subject: domain.Subject{Type: domain.SubjectRun, ID: "run-other", RunID: &runID},
@@ -1625,9 +1487,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			f.mustWrite(t, func(tx *store.WriteTx) error {
 				return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, "inv-attempt")))
 			})
-			// The workflow-owned blocked item, correctly subject-bound, but in a
-			// different project than the run it claims: the project recheck
-			// rejects it.
 			item, err := domain.NewAttentionItem(domain.AttentionItemInput{
 				ID: domain.ProductionBlockedItemID(runID), ProjectID: "proj-1",
 				Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID},
@@ -1655,10 +1514,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 			return runID
 		}},
 
-		// Observation-level: every invocation observation is an attempt, the
-		// hold binds a run-owned invocation, and ready and blocked publication
-		// authority never coexist. A status that lags terminal authority is a
-		// valid baseline above; the authenticated authority wins when served.
 		{"observation/invocation_not_an_attempt", func(t *testing.T, f corpusFixture) domain.RunID {
 			runID := domain.RunID("run-1")
 			f.mustWrite(t, func(tx *store.WriteTx) error {
@@ -1858,10 +1713,6 @@ func TestRunObservationCorpusForges(t *testing.T) {
 	}
 }
 
-// TestRunObservationCorpusIgnoresUnrelatedItems pins the projection's
-// indifference to an attention item that is not run authority: an arbitrary
-// other-kind item bound to the run neither authenticates nor blocks the
-// projection.
 func TestRunObservationCorpusIgnoresUnrelatedItems(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1873,8 +1724,6 @@ func TestRunObservationCorpusIgnoresUnrelatedItems(t *testing.T) {
 		return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, invocation)))
 	})
 	f.seedAdmission(t, runID, corpusStageID(runID), corpusAttempt(runID, invocation).ID, invocation)
-	// An unrelated attention item bound to the same run must not change the
-	// authenticated projection.
 	item, err := domain.NewAttentionItem(domain.AttentionItemInput{
 		ID: "unrelated-question", ProjectID: "proj-1",
 		Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID},

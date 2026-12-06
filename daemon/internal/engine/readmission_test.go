@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reconfigurableBackend is a ward-like backend whose configuration, and so
-// the digest each image yields, the test changes the way a daemon upgrade
-// does. It proves the images in proved.
 type reconfigurableBackend struct {
 	exec.RunnerBackend
 	configuration *string
@@ -44,12 +41,6 @@ func (b reconfigurableBackend) ConformanceFor(image string) (domain.Digest, exec
 	return b.digestFor(image), caps, proved
 }
 
-// startAuthorityDriver refuses to start an invocation whose stored admission
-// binds another configuration than the backend now yields for its image, as
-// the production start authority does before the driver commits an intent
-// (admissionauth.Authority.requireRunnableConfiguration). It answers a replay
-// of an invocation it knows from its own record first, as the stage driver
-// answers one whose intent it can recover, unless cantRecover.
 type startAuthorityDriver struct {
 	exec.StageDriver
 	store       *store.Store
@@ -81,9 +72,6 @@ func (d startAuthorityDriver) Start(ctx context.Context, id domain.InvocationID,
 	return d.StageDriver.Start(ctx, id, spec)
 }
 
-// startedThenFailed starts its first invocation and then reports a failure,
-// as a daemon that crashed after the driver committed its intent and before
-// the dispatch was recorded would.
 type startedThenFailed struct {
 	exec.StageDriver
 	failed bool
@@ -97,9 +85,6 @@ func (d *startedThenFailed) Start(ctx context.Context, id domain.InvocationID, s
 	return errors.New("injected failure after the driver started")
 }
 
-// readmissionFixture is an unattended specification run whose attempt is
-// recorded under configuration "A" and left unstarted or started as the
-// driver wrapper decides.
 type readmissionFixture struct {
 	*selectionHoldFixture
 	backend       reconfigurableBackend
@@ -133,14 +118,10 @@ func newReadmissionFixture(t *testing.T, wrap func(exec.StageDriver) exec.StageD
 	return h
 }
 
-// digest is the configuration digest the backend now yields for the
-// attempt's image.
 func (h *readmissionFixture) digest() domain.Digest {
 	return h.backend.digestFor(string(selectionTestImage))
 }
 
-// prove publishes ward's proof of the image under the current
-// configuration and records its passed conformance.
 func (h *readmissionFixture) prove(t *testing.T) {
 	t.Helper()
 	h.proved = []string{string(selectionTestImage)}
@@ -204,10 +185,6 @@ func (h *readmissionFixture) notice(t *testing.T, occurrence int) (domain.Attent
 	return item, found
 }
 
-// A recorded attempt the driver never started is admitted again under the
-// configuration the upgraded daemon yields, and starts. A fresh admission
-// the gates refuse holds as a new one would and keeps the stored admission,
-// and a later pass retries (#3433).
 func TestReadmissionStartsAnAttemptTheDriverNeverStarted(t *testing.T) {
 	t.Parallel()
 	h := newReadmissionFixture(t, func(driver exec.StageDriver) exec.StageDriver {
@@ -215,8 +192,6 @@ func TestReadmissionStartsAnAttemptTheDriverNeverStarted(t *testing.T) {
 	})
 	stale := h.storedAdmission(t)
 
-	// The daemon stopped while the credentialed attempt held its dispatch
-	// reservation.
 	if stale.AuthIdentityID == nil {
 		t.Fatal("the fixture's admission holds no credential, so it takes no reservation")
 	}
@@ -226,9 +201,6 @@ func TestReadmissionStartsAnAttemptTheDriverNeverStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The upgrade changes the digest, and ward holds no proof of the image
-	// under it yet: the fresh admission is refused, nothing changes, and the
-	// held attempt keeps no pool slot.
 	h.configuration = "B"
 	h.proved = nil
 	if started := h.dispatch(t); started != 0 {
@@ -270,8 +242,6 @@ func TestReadmissionStartsAnAttemptTheDriverNeverStarted(t *testing.T) {
 	}
 }
 
-// configuredOnInspect yields configuration A from its first Inspect on, as a
-// host that names its configuration during a pass does.
 type configuredOnInspect struct {
 	exec.StageDriver
 	configuration *string
@@ -282,9 +252,6 @@ func (d configuredOnInspect) Inspect(ctx context.Context, id domain.InvocationID
 	return d.StageDriver.Inspect(ctx, id)
 }
 
-// A recorded attempt whose configuration is yielded again between a pass's
-// first read of it and the fresh admission starts under its stored
-// admission, rather than stopping the pass.
 func TestReadmissionKeepsAnAdmissionThatIsCurrentAgain(t *testing.T) {
 	t.Parallel()
 	h := newReadmissionFixture(t, func(driver exec.StageDriver) exec.StageDriver {
@@ -301,8 +268,6 @@ func TestReadmissionKeepsAnAdmissionThatIsCurrentAgain(t *testing.T) {
 	}
 }
 
-// requireNotReadmitted checks the attempt keeps the admission it started
-// under, with none superseded, and the state its dispatch intent is in.
 func (h *readmissionFixture) requireNotReadmitted(t *testing.T, stale domain.ExecutionAdmission, intent string) {
 	t.Helper()
 	if got := h.storedAdmission(t); got.ID != stale.ID {
@@ -322,10 +287,6 @@ func (h *readmissionFixture) requireNotReadmitted(t *testing.T, stale domain.Exe
 	}
 }
 
-// A recorded attempt the driver already started may have run its writer, so
-// it is never admitted again. The driver answers its replay, and one it still
-// holds settles on that pass with nothing started and no notice, whether its
-// run is under way or has ended (#3893).
 func TestReadmissionSettlesAStartedAttemptTheDriverHolds(t *testing.T) {
 	t.Parallel()
 	for status, live := range map[exec.Status]bool{exec.StatusRunning: true, exec.StatusCompleted: false} {
@@ -368,7 +329,6 @@ func TestReadmissionSettlesAStartedAttemptTheDriverHolds(t *testing.T) {
 	}
 }
 
-// inspectedAs answers inspection for every invocation its driver knows.
 type inspectedAs struct {
 	exec.StageDriver
 	inspection exec.Inspection
@@ -381,11 +341,6 @@ func (d inspectedAs) Inspect(ctx context.Context, id domain.InvocationID) (exec.
 	return d.inspection, nil
 }
 
-// A started attempt the driver can't recover under the moved configuration
-// keeps its backend_not_conformant hold and its dispatch reservation, and
-// raises one notice, which later passes converge on and the start releases.
-// The check made outside the pass and the start itself refuse it alike, and
-// Inspect's own refusal doesn't keep the replay from being made.
 func TestReadmissionLeavesAStartedAttemptHeldWithANotice(t *testing.T) {
 	t.Parallel()
 	for _, refuser := range []string{"start", "check", "inspect"} {
@@ -444,8 +399,6 @@ func testStartedAttemptHeldWithANotice(t *testing.T, refuser string) {
 	}
 	h.engine.driver, h.engine.startAuthority = driver, nil
 
-	// Back on the configuration it started under, the attempt starts and
-	// the notice is released.
 	h.configuration = "A"
 	if started := dispatch(); started != 0 {
 		t.Fatalf("started %d; the driver had already started the attempt", started)
@@ -459,8 +412,6 @@ func testStartedAttemptHeldWithANotice(t *testing.T, refuser string) {
 	}
 }
 
-// proveHost records that host passed class's proof under digest, declaring
-// capabilities.
 func proveHost(
 	t *testing.T, st *store.Store, host domain.ExecutionHostID, class domain.RunnerBackendClass,
 	digest domain.Digest, capabilities domain.CapabilitySnapshot,
@@ -481,9 +432,6 @@ func proveHost(
 	}
 }
 
-// namedHostAttempt is an unattended writer attempt under the cordon recorded
-// on the named host studio, whose first start the driver wrapper failed, and
-// whose dispatch reservation still stands. The daemon's host can't take it.
 type namedHostAttempt struct {
 	cordonedImplementer
 	class   domain.RunnerBackendClass
@@ -535,8 +483,6 @@ func newNamedHostAttempt(
 	return h
 }
 
-// addHost adds a named host in conditions whose gate is composed and whose
-// proof of the attempt's class passed.
 func (h *namedHostAttempt) addHost(
 	t *testing.T, host domain.ExecutionHostID, conditions ...domain.ExecutionHostCondition,
 ) {
@@ -581,8 +527,6 @@ func (h *namedHostAttempt) admission(t *testing.T) domain.ExecutionAdmission {
 	return admission
 }
 
-// requireStays checks the attempt keeps its stored admission, with none
-// superseded and no notice raised, and the state its dispatch intent is in.
 func (h *namedHostAttempt) requireStays(t *testing.T, intent string) {
 	t.Helper()
 	if got := h.admission(t); got.ID != h.stale.ID {
@@ -614,9 +558,6 @@ func (h *namedHostAttempt) requireNoNotice(t *testing.T) {
 
 func failFirst(driver exec.StageDriver) exec.StageDriver { return &failFirstStart{StageDriver: driver} }
 
-// An attempt the driver never started whose host turns unreachable, or whose
-// host's launcher is another build, is placed again on an open host and starts
-// there, though its own host sorts first and its configuration stands (#3784).
 func TestReadmissionMovesAnAttemptOffAHostThatIsAway(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{
@@ -646,9 +587,6 @@ func TestReadmissionMovesAnAttemptOffAHostThatIsAway(t *testing.T) {
 	}
 }
 
-// With no other host open to it, an attempt whose host is away gives back its
-// dispatch reservation, waits under cordoned_launch_cap, and starts on its own
-// host under its stored admission when that one is the first back.
 func TestReadmissionWaitsWhenNoOtherHostIsOpen(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{
@@ -694,8 +632,6 @@ func TestReadmissionWaitsWhenNoOtherHostIsOpen(t *testing.T) {
 	}
 }
 
-// A host that is lost, full, pressured, or unproven keeps its launches, though
-// another host is open: the attempt starts under its stored admission.
 func TestReadmissionKeepsAnAttemptOnAHostThatServes(t *testing.T) {
 	t.Parallel()
 	const full, lostAndAway = "full", "lost and unreachable"
@@ -708,7 +644,6 @@ func TestReadmissionKeepsAnAttemptOnAHostThatServes(t *testing.T) {
 			h.addHost(t, "yew")
 			switch condition {
 			case full:
-				// The attempt itself takes the host's one place.
 				if err := h.store.Write(t.Context(), func(tx *store.WriteTx) error {
 					one := 1
 					_, err := tx.SetExecutionHostCordonedCountOverride(t.Context(), "studio", &one)
@@ -733,10 +668,6 @@ func TestReadmissionKeepsAnAttemptOnAHostThatServes(t *testing.T) {
 	}
 }
 
-// An attempt the driver knows, or that it can't answer for, is never placed
-// again, because its writer may be running on the host that is away. Neither
-// raises the configuration notice, and one the driver can't answer for keeps
-// its dispatch reservation.
 func TestReadmissionNeverMovesAnAttemptThatMayBeRunning(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{
@@ -766,7 +697,6 @@ func TestReadmissionNeverMovesAnAttemptThatMayBeRunning(t *testing.T) {
 			}
 			h.requireStays(t, "dispatching")
 
-			// Nor is its reservation released where its configuration moved.
 			for _, digest := range []domain.Digest{"", agentTestDigest("7")} {
 				h.digests["studio"] = digest
 				if _, err := h.engine.dispatchPendingInvocations(t.Context()); !errors.Is(err, unreadable) {
@@ -778,10 +708,6 @@ func TestReadmissionNeverMovesAnAttemptThatMayBeRunning(t *testing.T) {
 	}
 }
 
-// A started cordoned attempt whose named host has named no configuration
-// since this daemon started holds only itself, under its host and with no
-// notice (#3784). Once the host names another configuration the driver answers
-// the replay, and the attempt it holds settles (#3893).
 func TestStartedCordonedAttemptWaitsForItsHostToNameAConfiguration(t *testing.T) {
 	t.Parallel()
 	h := newNamedHostAttempt(t, domain.BackendCordonedHostProcess, func(driver exec.StageDriver) exec.StageDriver {
@@ -791,8 +717,6 @@ func TestStartedCordonedAttemptWaitsForItsHostToNameAConfiguration(t *testing.T)
 	driver := h.engine.driver
 	for pass, inspect := range []exec.StageDriver{
 		driver,
-		// What the stage driver answers once its own re-check of the started
-		// attempt finds no configuration to match.
 		inspectDriver{driver, fmt.Errorf("authenticate current intent: %w", domain.ErrAdmissionConfigurationMismatch)},
 	} {
 		h.engine.driver = inspect
@@ -813,14 +737,8 @@ func TestStartedCordonedAttemptWaitsForItsHostToNameAConfiguration(t *testing.T)
 	h.requireStays(t, "dispatched")
 }
 
-// A replay of a started attempt that the driver refuses for another cause than
-// the moved configuration raises no configuration notice and keeps its dispatch
-// reservation, because the writer may be running. One with no hold for it
-// surfaces, as any start's does.
 func TestRefusedReplayOfAStartedAttempt(t *testing.T) {
 	t.Parallel()
-	// What the stage driver answers while the running configuration has no
-	// passed proof, and while the authority can't be reached.
 	unproved := fmt.Errorf("authenticate current intent: %w", store.ErrBackendNotConformant)
 	unreadable := errors.New("the intent can't be authenticated")
 	unreachable := fmt.Errorf("authenticate current intent: %w", stage.ErrRecoveryRetryable)
@@ -867,11 +785,6 @@ func TestRefusedReplayOfAStartedAttempt(t *testing.T) {
 	}
 }
 
-// An attempt on a lost host that has named no configuration, as after a
-// daemon restart, isn't placed again through the changed digest either: it
-// goes to the driver under its stored admission, which ends it (#2167).
-// Re-admission, which a host declared lost since dispatch read it still
-// reaches, holds it for that host and gives back its place.
 func TestReadmissionKeepsASilentLostHostsAttempt(t *testing.T) {
 	t.Parallel()
 	silentAndLost := func(t *testing.T) *namedHostAttempt {
@@ -896,7 +809,6 @@ func TestReadmissionKeepsASilentLostHostsAttempt(t *testing.T) {
 	t.Run("readmission", func(t *testing.T) {
 		t.Parallel()
 		h := silentAndLost(t)
-		// A host is declared lost while it can't be reached, and lost decides.
 		h.set(t, "studio", domain.ExecutionHostUnreachable)
 		var entry store.QueueEntry
 		if err := h.store.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -928,9 +840,6 @@ func TestReadmissionKeepsASilentLostHostsAttempt(t *testing.T) {
 	})
 }
 
-// A host removed between the read that offered it and the write that places
-// the attempt holds that attempt alone. Any other missing record, and an offer
-// the store refuses for a host that is still recorded, ends the pass.
 func TestRemovedHostHoldsOnlyTheAttemptItWasOfferedTo(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -955,9 +864,6 @@ func TestRemovedHostHoldsOnlyTheAttemptItWasOfferedTo(t *testing.T) {
 	}
 }
 
-// A start check refused for the host an attempt has left doesn't answer for
-// the admission that replaced it: the attempt starts on the daemon's host, and
-// the refusal never ends that pass.
 func TestMovedAttemptIsCheckedUnderItsNewAdmission(t *testing.T) {
 	t.Parallel()
 	h := newNamedHostAttempt(t, domain.BackendCordonedHostProcess, failFirst)

@@ -14,12 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The selection leg of admission (#2596): a ward role's agent must stand for
-// the selection its enrollment's catalog and the launch shape resolve, and
-// the binding records that selection.
-
-// recordCatalog stores a discovered catalog for the enrollment listing one
-// model with the given effort levels.
 func (f *agentAdmissionFixture) recordCatalog(
 	t *testing.T, enrollment domain.ClientEnrollmentID, model string, efforts ...string,
 ) {
@@ -116,9 +110,6 @@ func TestStageAdmissionRecordsTheSelection(t *testing.T) {
 		})
 	}
 
-	// The route's models/<name> list binds wherever Select runs (#2599): an
-	// allow list refuses a model it omits, a deny list refuses one it names,
-	// and a route with no list admits any model.
 	allow := func(models ...string) *domain.RouteModelList {
 		return &domain.RouteModelList{Mode: domain.ModelListAllow, Models: models}
 	}
@@ -128,7 +119,7 @@ func TestStageAdmissionRecordsTheSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		list *domain.RouteModelList
-		want string // empty: admitted
+		want string
 	}{
 		{"a route with no model list admits", nil, ""},
 		{"an allow list naming the model admits", allow("claude-implementer-test"), ""},
@@ -215,7 +206,6 @@ func TestStageAdmissionRecordsTheSelection(t *testing.T) {
 			b.SelectionEffort != "high" {
 			t.Fatalf("admitted binding = %+v", *b)
 		}
-		// The store's write gate accepts it.
 		f.record(t, admission)
 	})
 }
@@ -248,15 +238,11 @@ func TestReviewAdmissionRecordsTheSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Codex sends max as xhigh, and the selection records what it sends.
 		if b := admission.AgentBinding; b.SelectionDigest == "" || b.SelectionModelID != "gpt-review-test" ||
 			b.SelectionEffort != "xhigh" || b.NativeEffort != "xhigh" {
 			t.Fatalf("codex review binding = %+v", b)
 		}
 	})
-	// The README's review upgrade lets codex_review_v1 stay beside v2. It
-	// sends only harness_default, so it never competes for the reviewer's
-	// effort.
 	t.Run("codex reviewer on a tree keeping codex_review_v1", func(t *testing.T) {
 		t.Parallel()
 		f := newAgentAdmissionFixture(t)
@@ -273,8 +259,6 @@ func TestReviewAdmissionRecordsTheSelection(t *testing.T) {
 	})
 }
 
-// codexReviewTree seeds a Codex review identity and gives the fixture the
-// baseline tree with its Codex reviewer, returning the reviewer's role.
 func (f *agentAdmissionFixture) codexReviewTree(t *testing.T) ReviewRole {
 	t.Helper()
 	ctx := context.Background()

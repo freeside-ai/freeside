@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// The fixtures in testdata/npm are the output of `npm ci --ignore-scripts`
-// from npm 11.16.0, the npm the image's pinned Node 24.18.0 ships. The
-// buildkit-*.txt pair ran inside a real `container build`, so it keeps
-// BuildKit's line prefixes; the rest ran npm directly against a local server
-// or an unreachable address. eai-again.txt is enotfound.txt with the code
-// replaced, because a temporary resolver failure can't be produced on demand.
 func readNPMFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("testdata", "npm", name)) //nolint:gosec // G304: test-named fixture under testdata.
@@ -52,8 +46,6 @@ func TestInstallFailureMatchesOnlyCandidateCausedNPMFailures(t *testing.T) {
 		{name: "registry 404", output: readNPMFixture(t, "e404.txt")},
 		{name: "no matching version", output: readNPMFixture(t, "etarget.txt")},
 		{
-			// A lockfile's deprecation message is the candidate's text; npm
-			// prefixes each of its lines, so it can't pass for npm's own code.
 			name:   "candidate deprecation text before a network failure",
 			output: append(append([]byte{}, deprecated...), readNPMFixture(t, "econnreset.txt")...),
 		},
@@ -102,16 +94,6 @@ func TestInstallFailureBoundsLongEntryLists(t *testing.T) {
 	}
 }
 
-// The fixtures in testdata/go are the output of `go mod download` from Go
-// 1.27.3, run with the warm step's environment against proxy.golang.org: a
-// go.sum with one zip or go.mod hash altered, a version the proxy does not
-// serve, a godebug setting Go does not know or has removed, and the build
-// proxy refusing or failing to resolve. Go 1.27.4, the Go a Go image pins,
-// changes cmd/go only in its build-flag checks (internal/work), not in the
-// module fetch that writes these lines. Go 1.26.10 wrote the same bytes for
-// every fixture but godebug-removed.txt, whose setting it still accepted.
-// proxy-410.txt is proxy-404.txt with the status replaced, since the proxy's
-// 410 can't be produced on demand.
 func readGoFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("testdata", "go", name)) //nolint:gosec // G304: test-named fixture under testdata.
@@ -121,7 +103,6 @@ func readGoFixture(t *testing.T, name string) []byte {
 	return body
 }
 
-// buildKitPrefixed gives every line BuildKit's plain-progress prefix.
 func buildKitPrefixed(output []byte) []byte {
 	var prefixed strings.Builder
 	for line := range strings.Lines(string(output)) {
@@ -199,7 +180,6 @@ func TestInstallFailureMatchesOnlyCandidateCausedGoFailures(t *testing.T) {
 			wantHas: []string{"go.mod:8: unknown godebug"},
 		},
 		{
-			// One fetch failure makes the whole refusal the host's.
 			name: "removed godebug beside a failed query",
 			output: []byte("go: errors parsing go.mod:\n" +
 				"go.mod:7: removed GODEBUG \"tlsrsakex\" set to old value \"1\" (https://go.dev/doc/godebug#go-127)\n" +
@@ -219,8 +199,6 @@ func TestInstallFailureMatchesOnlyCandidateCausedGoFailures(t *testing.T) {
 				"Get \"https://proxy.golang.org/x\": EOF\n"),
 		},
 		{
-			// Go 1.26's wording for any removed setting. The image pins a Go
-			// that no longer writes it, so it keeps the URL rule's verdict.
 			name: "earlier Go's removed godebug wording",
 			output: []byte("go: error loading go.mod:\n" +
 				"go.mod:7: use of removed godebug \"x509sha1\", see https://go.dev/doc/godebug#go-124\n"),
@@ -244,8 +222,6 @@ func TestInstallFailureMatchesOnlyCandidateCausedGoFailures(t *testing.T) {
 				"(https://go.dev/doc/godebug#go-127)\" invalid: Get \"https://proxy.golang.org/x\": EOF\n"),
 		},
 		{
-			// Go resolves a non-canonical version through the proxy while
-			// it reads go.mod, so a fetch can fail inside its refusal.
 			name:   "go.mod query the build proxy could not answer",
 			output: readGoFixture(t, "retract-query-no-such-host.txt"),
 		},
@@ -257,9 +233,6 @@ func TestInstallFailureMatchesOnlyCandidateCausedGoFailures(t *testing.T) {
 		{name: "build proxy refused", output: readGoFixture(t, "proxyconnect-refused.txt")},
 		{name: "build proxy not resolved", output: readGoFixture(t, "proxy-no-such-host.txt")},
 		{
-			// A disagreement with the checksum database names no go.sum
-			// line, so nothing the candidate wrote caused it. The text is
-			// the format cmd/go/internal/modfetch writes for it.
 			name: "checksum database mismatch",
 			output: []byte("go: github.com/google/uuid@v1.6.0: verifying module: checksum mismatch\n" +
 				"\tdownloaded: h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=\n" +

@@ -23,7 +23,6 @@ const (
 	checkBase = "main"
 )
 
-// checkJob builds a completed job as the classifier sees it.
 func checkJob(id, run int64, name, conclusion string, runner int64, steps ...string) publish.CheckJob {
 	return publish.CheckJob{
 		ID: id, RunID: run, RunAttempt: 1, Name: name, Status: "completed",
@@ -32,9 +31,6 @@ func checkJob(id, run int64, name, conclusion string, runner int64, steps ...str
 	}
 }
 
-// issue3591Jobs is #3591's first attempt: the macOS test job was cancelled
-// with no runner and no steps, and the jobs that waited on it failed with
-// steps that ran.
 func issue3591Jobs() []publish.CheckJob {
 	return []publish.CheckJob{
 		checkJob(10, 7, "daemon / linux (build, test)", "success", 4, "success", "success"),
@@ -161,8 +157,6 @@ func TestClassifyRequiredCheck(t *testing.T) {
 	}
 }
 
-// TestClassifyRequiredCheckBoundsAndScreensNames holds the card's failed job
-// list to its bound and screens each name.
 func TestClassifyRequiredCheckBoundsAndScreensNames(t *testing.T) {
 	t.Parallel()
 	jobs := []publish.CheckJob{checkJob(100, 7, "required", "failure", 6, "failure")}
@@ -179,15 +173,12 @@ func TestClassifyRequiredCheckBoundsAndScreensNames(t *testing.T) {
 	}
 }
 
-// checkResponse is one canned response; an etag makes a matching
-// If-None-Match answer 304.
 type checkResponse struct {
 	status int
 	body   string
 	etag   string
 }
 
-// checkForge serves canned responses by request URI and counts 304s.
 type checkForge struct {
 	t         *testing.T
 	mu        sync.Mutex
@@ -252,7 +243,6 @@ func runsBody(t *testing.T, head string, runs ...int64) string {
 	return mustJSON(t, map[string]any{"total_count": len(list), "workflow_runs": list})
 }
 
-// jobsBody renders jobs as the jobs endpoint does, with total as its count.
 func jobsBody(t *testing.T, head string, total int, jobs ...publish.CheckJob) string {
 	t.Helper()
 	list := []map[string]any{}
@@ -274,8 +264,6 @@ func jobsBody(t *testing.T, head string, total int, jobs ...publish.CheckJob) st
 	return mustJSON(t, map[string]any{"total_count": total, "jobs": list})
 }
 
-// newCheckForge serves #3591's first attempt: classic protection requires
-// "required", and a ruleset adds nothing.
 func newCheckForge(t *testing.T) (*checkForge, *publish.Reconciler) {
 	t.Helper()
 	f := &checkForge{t: t, responses: map[string]checkResponse{
@@ -313,7 +301,6 @@ func TestReconcileRequiredCheckReadsAndRevalidates(t *testing.T) {
 		t.Errorf("revalidated observation = %+v with %d 304s, want the first with 4", second, f.notMod)
 	}
 
-	// After eviction every read is unconditional again.
 	r.EvictRequiredCheck(testRepo)
 	if _, err := r.ReconcileRequiredCheck(ctx, testRepo, checkBase, checkHead); err != nil {
 		t.Fatal(err)
@@ -381,9 +368,6 @@ func TestReconcileRequiredCheckPaginatesJobs(t *testing.T) {
 	}
 }
 
-// TestReconcileRequiredCheckRefusesUntrustedResponses: a response that names
-// another head or run, hides part of a list, or exceeds a bound is an error,
-// never a reading.
 func TestReconcileRequiredCheckRefusesUntrustedResponses(t *testing.T) {
 	t.Parallel()
 	otherHead := strings.Repeat("2", 40)

@@ -31,9 +31,6 @@ func externalMaintainer() domain.ExternalReviewer {
 	}
 }
 
-// listExternalReviewers records and activates the repository's trust profile
-// again with reviewers as its allowlist and everything else unchanged, as a
-// second onboarding pass does when the owner lists a reviewer.
 func (p *productionPublicationHarness) listExternalReviewers(
 	t *testing.T, reviewers ...domain.ExternalReviewer,
 ) domain.AutomationTrustProfile {
@@ -70,8 +67,6 @@ func (p *productionPublicationHarness) listExternalReviewers(
 	return revised
 }
 
-// leaveExternalFinding stores one inline comment by reviewer on head as the
-// reconciler's intake stores it. Comments are ordered by their number.
 func (p *productionPublicationHarness) leaveExternalFinding(
 	t *testing.T, comment int, reviewer domain.ExternalReviewer, head, text string,
 ) domain.Finding {
@@ -95,13 +90,8 @@ func (p *productionPublicationHarness) leaveExternalFinding(
 	return finding
 }
 
-// startExternalReview runs the trigger for the run's current ready item as the
-// active-resource reconciler does: the read-only probe, then the writer only
-// when a cycle is due. It reports whether a cycle started.
 func (p *productionPublicationHarness) startExternalReview(t *testing.T) bool {
 	t.Helper()
-	// The newest cycle's ready item may not exist yet; the trigger then finds
-	// nothing to start, as the reconciler's would for an item it never lists.
 	var (
 		itemID domain.ItemID
 		due    bool
@@ -135,9 +125,6 @@ func (p *productionPublicationHarness) startExternalReview(t *testing.T) bool {
 	return true
 }
 
-// externalReviewEnd reads what an external review cycle leaves behind: the
-// review items the run has open, and whether its cycle wrote a ready item or
-// left a task pending.
 type externalReviewEnd struct {
 	reviewItems []domain.AttentionItem
 	readyItem   bool
@@ -184,11 +171,6 @@ func (p *productionPublicationHarness) externalReviewEnd(t *testing.T) externalR
 	return end
 }
 
-// TestExternalReviewCycleEndsOnAPerson drives issue #524's second part end to
-// end: an admitted reviewer's finding on the published head withdraws
-// readiness, the cycle verifies and reviews the unchanged head against the
-// base its last review used, and the cycle waits on a review-dispute item
-// that names every admitted finding and no other reviewer's.
 func TestExternalReviewCycleEndsOnAPerson(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -201,7 +183,6 @@ func TestExternalReviewCycleEndsOnAPerson(t *testing.T) {
 		Forge: domain.ExternalReviewForgeGitHub, AccountID: 4102, Login: "passer-by",
 		Authority: domain.ExternalReviewDriveRound,
 	}
-	// Stored while nobody is listed, the findings start nothing.
 	earliest := p.leaveExternalFinding(t, 1, maintainer, head, "this leaks the handle")
 	p.leaveExternalFinding(t, 2, maintainer, head, "and this one races")
 	p.leaveExternalFinding(t, 3, stranger, head, "an unlisted remark")
@@ -243,10 +224,6 @@ func TestExternalReviewCycleEndsOnAPerson(t *testing.T) {
 	if err != nil || result.ReadyItemsCreated != 0 || result.BlockedItemsCreated != 0 {
 		t.Fatalf("cycle result = %#v, %v", result, err)
 	}
-	// The pull request did not move, so the cycle reviews its head itself
-	// against the base the last review used: no merge, nothing pushed. It
-	// reuses the first cycle's verification of that same head and base
-	// instead of running it again (issue #3445).
 	if len(reviews.requests) != 1 || reviews.requests[0].Round != 2 ||
 		reviews.requests[0].BaseSHA != p.baseSHA || reviews.requests[0].HeadSHA != head {
 		t.Fatalf("review requests = %#v", reviews.requests)
@@ -283,7 +260,6 @@ func TestExternalReviewCycleEndsOnAPerson(t *testing.T) {
 		t.Errorf("review item names an unlisted reviewer's finding:\n%s", item.Reason)
 	}
 
-	// A later pass changes nothing, and nothing is left for a trigger to start.
 	if result, err := p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 0 {
 		t.Fatalf("converged replay = %#v, %v", result, err)
 	}
@@ -301,9 +277,6 @@ func TestExternalReviewCycleEndsOnAPerson(t *testing.T) {
 	assertObservedReentryConclusion(t, p, domain.RunConclusion{Outcome: domain.RunOutcomePending})
 }
 
-// TestExternalReviewCycleReportsFreesideFindings: when Freeside's own review
-// of the head also finds something, the cycle still ends on the one item, and
-// the item says so beside the external finding.
 func TestExternalReviewCycleReportsFreesideFindings(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -342,9 +315,6 @@ func TestExternalReviewCycleReportsFreesideFindings(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleConvergesAcrossRestarts interrupts the cycle at each
-// durable boundary it crosses, restarts, and requires the same card: one
-// review item, each review requested once, and no ready item.
 func TestExternalReviewCycleConvergesAcrossRestarts(t *testing.T) {
 	t.Parallel()
 	for _, transition := range []engine.DurableTransition{
@@ -363,8 +333,6 @@ func TestExternalReviewCycleConvergesAcrossRestarts(t *testing.T) {
 				if !p.startExternalReview(t) {
 					t.Fatal("an admitted finding started no cycle")
 				}
-				// A restart between the trigger and the cycle's first pass: the
-				// task row alone carries it.
 				p.restartDurableState(t)
 				reviewCalls := &faultReviewSource{ReviewSource: p.reviewer}
 				p.reviewSource = reviewCalls
@@ -388,8 +356,6 @@ func TestExternalReviewCycleConvergesAcrossRestarts(t *testing.T) {
 				round := 2
 				if transition == engine.DurableTransitionReviewRequest &&
 					side == engine.DurableTransitionAfter {
-					// The interrupted request is abandoned for the next round,
-					// as on every other cycle.
 					round = 3
 				}
 				p.scriptCleanReview(2, p.baseSHA, head)
@@ -435,9 +401,6 @@ func TestExternalReviewCycleConvergesAcrossRestarts(t *testing.T) {
 						t.Fatalf("restart requested review %s %d times, want 1", id, count)
 					}
 				}
-				// The cycle reuses the first head's verification, so an
-				// interrupted reuse is recorded again and nothing verifies
-				// twice (issue #3445).
 				if p.room.runs != 1 {
 					t.Fatalf("verification runs = %d, want 1", p.room.runs)
 				}
@@ -446,10 +409,6 @@ func TestExternalReviewCycleConvergesAcrossRestarts(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleStopsAtTheRoundLimit: an external cycle spends a
-// review round like any other. A run already at its resolved hard limit ends
-// on the existing exhaustion item, which names the reviewer's finding, and no
-// review is requested.
 func TestExternalReviewCycleStopsAtTheRoundLimit(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
@@ -485,10 +444,6 @@ func TestExternalReviewCycleStopsAtTheRoundLimit(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleAtTheRoundLimitKeepsItsOwnItem: the first cycle may
-// have resolved an item under the round-limit identity on its way to ready.
-// The external cycle's exhaustion item has its own identity, so it is raised
-// open beside that item and never refused or dropped because of it.
 func TestExternalReviewCycleAtTheRoundLimitKeepsItsOwnItem(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
@@ -541,10 +496,6 @@ func TestExternalReviewCycleAtTheRoundLimitKeepsItsOwnItem(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleIsNotReadyWhileItsReviewRuns is the quarantine: an
-// admitted finding withdraws readiness at once, and nothing gives it back
-// while the cycle's review has not returned. The run has no open ready item,
-// no review item, and one review request outstanding, on every pass.
 func TestExternalReviewCycleIsNotReadyWhileItsReviewRuns(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -603,10 +554,6 @@ func TestExternalReviewCycleIsNotReadyWhileItsReviewRuns(t *testing.T) {
 	}
 }
 
-// TestExternalReviewStartsNothingOnAForeignHead: a head someone else pushed
-// was re-earned through a head-change cycle, and the store refuses an external
-// review authority on it. The trigger decides that from reads, so the ready
-// item stays open instead of failing the pass.
 func TestExternalReviewStartsNothingOnAForeignHead(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -635,9 +582,6 @@ func TestExternalReviewStartsNothingOnAForeignHead(t *testing.T) {
 	}
 }
 
-// TestExternalReviewCycleNamesFindingsWhenItsReviewFails: a cycle whose review
-// stops on a quota failure ends on the existing review item. The cycle
-// withdrew readiness for a reviewer's finding, so that item names it too.
 func TestExternalReviewCycleNamesFindingsWhenItsReviewFails(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

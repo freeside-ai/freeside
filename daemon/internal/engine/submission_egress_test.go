@@ -106,8 +106,6 @@ func TestSubmitTaskEgressPolicyBeforePersistence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// With no workflow settings stored, submission adds each exposed
-			// key at its default.
 			layers, err := domain.NewWorkflowPolicyLayers(nil)
 			if err != nil {
 				t.Fatal(err)

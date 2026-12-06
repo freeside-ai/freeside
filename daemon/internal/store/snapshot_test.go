@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// seedItem writes the fixture conversation and item so command tests start
-// from the same referential state TestCommandIdempotentAndStale uses.
 func seedItem(t *testing.T, s *store.Store, f *fixtures) {
 	t.Helper()
 	err := s.Write(context.Background(), func(tx *store.WriteTx) error {
@@ -25,10 +23,6 @@ func seedItem(t *testing.T, s *store.Store, f *fixtures) {
 	}
 }
 
-// TestAttentionItemSnapshotMetadata: the snapshot read returns the item with
-// the store-stamped metadata the command-acceptance boundary checks (#91
-// acceptance 1): entity_version counts Puts from 1, and as_of_revision is the
-// revision the writing transaction committed as.
 func TestAttentionItemSnapshotMetadata(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -87,11 +81,6 @@ func TestAttentionItemSnapshotMetadata(t *testing.T) {
 	}
 }
 
-// TestItemSnapshotDistinguishesEntityVersionFromBindings (#91 acceptance 4):
-// the domain binding fields cannot stand in for the store's version counter.
-// An item born at item_version 2 sits at entity_version 1, so a command whose
-// bindings match the live item exactly still diverges from the counter an
-// expected_entity_version equal to the item_version would claim.
 func TestItemSnapshotDistinguishesEntityVersionFromBindings(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -99,7 +88,7 @@ func TestItemSnapshotDistinguishesEntityVersionFromBindings(t *testing.T) {
 	f := newFixtures(t)
 
 	born := f.item
-	born.ItemVersion = 2 // first persisted write: entity_version starts at 1 regardless
+	born.ItemVersion = 2
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.PutConversation(ctx, f.conversation); err != nil {
 			return err
@@ -142,11 +131,6 @@ func TestItemSnapshotDistinguishesEntityVersionFromBindings(t *testing.T) {
 	}
 }
 
-// TestCommandSnapshotOriginalRevision (#91 acceptance 2): the command row is
-// write-once, so its as_of_revision is the original committed result. Inside
-// the accepting transaction the read already returns the revision that
-// transaction commits as (the same-tx path Submit's fresh accept uses), and
-// later client-visible writes leave the recorded value untouched.
 func TestCommandSnapshotOriginalRevision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -175,8 +159,6 @@ func TestCommandSnapshotOriginalRevision(t *testing.T) {
 			inTx.AsOfRevision, committed.Revision)
 	}
 
-	// An unrelated client-visible write advances the server revision; the
-	// command's recorded result must not move with it.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDevice(ctx, f.device) }); err != nil {
 		t.Fatalf("unrelated write: %v", err)
 	}
@@ -219,11 +201,6 @@ func TestCommandSnapshotOriginalRevision(t *testing.T) {
 	}
 }
 
-// TestDeviceSnapshotMetadata (#106 acceptance 1-3): the device snapshot read
-// returns the store-stamped metadata the pairing and revocation responses
-// render. Devices are mutable, so a revocation write advances entity_version
-// to 2, unlike the write-once command rows; GetDevice reads through the same
-// path, so its behaviour is pinned by the same assertions.
 func TestDeviceSnapshotMetadata(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -324,16 +301,8 @@ func TestIdenticalDeviceReplayLeavesItsSnapshotUnchanged(t *testing.T) {
 	}
 }
 
-// errAbandonReplay stands in for the sentinel a command-acceptance service
-// returns to abandon a Write whose command turned out to be a replay.
 var errAbandonReplay = errors.New("abandon replay")
 
-// TestCommandSnapshotReplayInsideWrite: the exact retry path the acceptance
-// boundary runs. A byte-identical PutCommand replay inside a later Write is a
-// no-op, so an in-tx GetCommandSnapshot still returns the original committed
-// revision, not the retrying transaction's; and abandoning that Write with an
-// error leaves the server revision unmoved, which is how a service returns
-// the original result without burning a revision on the replay.
 func TestCommandSnapshotReplayInsideWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindLaunchWaitKeepalive returns a store at head to the shape a daemon at
-// 0132 holds: launch waits with no keepalive column.
 func rewindLaunchWaitKeepalive(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindRunHoldUnservedDetail(t, ctx, db)
@@ -23,8 +21,6 @@ func rewindLaunchWaitKeepalive(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestLaunchWaitKeepaliveMigration: a wait recorded at 0132 reads back after
-// 0133 with no keepalive, and the column refuses an empty time.
 func TestLaunchWaitKeepaliveMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

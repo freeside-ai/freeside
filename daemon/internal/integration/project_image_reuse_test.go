@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// earlierBuildCommit stands for a commit the run's base has moved on from. The
-// publication lane never reads the build commit's tree: an image built there
-// serves another base only through the environment its record carries.
 const earlierBuildCommit = "abababababababababababababababababababab"
 
 func newProjectImageReuseHarness(
@@ -25,8 +22,6 @@ func newProjectImageReuseHarness(
 	h := newPublicationHarnessWithBaseFiles(
 		t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`), files)
 	h.projectImageInput = edit
-	// The candidate's export is its whole tree, so it carries the extra base
-	// files unchanged.
 	return newProductionPublicationHarnessFromBase(t, h, "", nil, nil, baseFiles)
 }
 
@@ -45,9 +40,6 @@ func requireIncompatibleImageRefusal(t *testing.T, err error, names string) {
 	}
 }
 
-// An image built at an earlier commit serves a base whose environment inputs
-// are unchanged, and the run is still verified on its own base: the record
-// keeps the build commit, the admission keeps the run's base.
 func TestProductionPublicationReusesProjectImageAtCompatibleBase(t *testing.T) {
 	t.Parallel()
 	p := newProjectImageReuseHarness(t, nil, builtAtEarlierCommit)
@@ -72,8 +64,6 @@ func TestProductionPublicationReusesProjectImageAtCompatibleBase(t *testing.T) {
 	}
 }
 
-// Every input the image baked must be unchanged at the base, and the refusal
-// lands before a verification room exists or anything is published.
 func TestProductionPublicationRefusesIncompatibleProjectImage(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -127,11 +117,6 @@ func TestProductionPublicationRefusesIncompatibleProjectImage(t *testing.T) {
 	}
 }
 
-// The preparation clause follows the running binary, so the verdict is taken
-// where a verification room is about to be built and nowhere else. A cycle
-// that lost its process after verification finishes on the evidence it holds,
-// even under a daemon whose builder sources have since changed; judging it
-// again would refuse finished work after every such upgrade.
 func TestProjectImageVerdictIsNotTakenAgainAfterVerification(t *testing.T) {
 	t.Parallel()
 	upgraded := domain.Digest("sha256:" + strings.Repeat("cd", 32))
@@ -187,8 +172,6 @@ func TestProjectImageVerdictIsNotTakenAgainAfterVerification(t *testing.T) {
 		}
 	})
 
-	// The same upgrade, met before verification, is refused: the control that
-	// shows the digest above is one the image was not built with.
 	t.Run("an unverified cycle is still judged", func(t *testing.T) {
 		t.Parallel()
 		p := newProjectImageReuseHarness(t, nil, builtAtEarlierCommit)

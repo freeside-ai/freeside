@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestCommitAuthorCacheServesOtherInvocationWhileOneStalls: while one
-// invocation's author check hangs on GitHub, another invocation's check runs
-// and is cached, and the stalled check still caches when it ends.
 func TestCommitAuthorCacheServesOtherInvocationWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	cache := NewCommitAuthorCache()

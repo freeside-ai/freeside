@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// closureReferenceFixture builds a workflow, task, binding, and checkpoint
-// that compose an authored candidate over st, seeded by seedClosureChain. The
-// imported account carries a valid v1 publication claim, so the candidate's
-// metadata renders whether or not the authoring checkpoint is readable.
 func closureReferenceFixture(
 	st *store.Store, policy domain.ResolvedPolicy, taskID domain.TaskID,
 ) (*productionPublicationWorkflow, productionPublicationTask, productionBinding, productionVerificationCheckpoint) {
@@ -43,8 +39,6 @@ func closureReferenceFixture(
 	return w, task, closureStoreBinding(policy, taskID), checkpoint
 }
 
-// composeClosureReference runs composePublicationCandidate with no handoff
-// check, the shape both callers share once a candidate's inputs are bound.
 func composeClosureReference(
 	ctx context.Context, w *productionPublicationWorkflow, task productionPublicationTask,
 	binding productionBinding, checkpoint productionVerificationCheckpoint,
@@ -55,10 +49,6 @@ func composeClosureReference(
 	return held, err
 }
 
-// assertNoClosureReferenceHold checks that composition left no
-// public-metadata hold behind: no publish_blocked item and no durable run
-// hold. Under the test's lock a hold write would fail too, so the nil
-// outcome, not this check, is what proves the retry.
 func assertNoClosureReferenceHold(t *testing.T, st *store.Store, task productionPublicationTask) {
 	t.Helper()
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -78,9 +68,6 @@ func assertNoClosureReferenceHold(t *testing.T, st *store.Store, task production
 	}
 }
 
-// TestComposeRetriesTransientClosureCheckpointRead proves a busy store read of
-// the closure checkpoint reaches the run loop as a retryable error with no
-// hold, and that the next pass composes the stored closure reference (#3001).
 func TestComposeRetriesTransientClosureCheckpointRead(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -135,9 +122,6 @@ func TestComposeRetriesTransientClosureCheckpointRead(t *testing.T) {
 	}
 }
 
-// TestComposeHoldsMismatchedClosureCheckpoint proves a closure row that fails
-// its identity re-check still fails closed into the public-metadata hold: it
-// is a state contradiction, not an environmental fault, so it never retries.
 func TestComposeHoldsMismatchedClosureCheckpoint(t *testing.T) {
 	t.Parallel()
 	for name, write := range map[string]func(*testing.T, productionPublicationTask) (string, []byte){

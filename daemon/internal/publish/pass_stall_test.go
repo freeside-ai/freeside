@@ -12,12 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// stalledProject is a second project whose repository the fake forge does not
-// serve: its token request stalls before any request reaches the forge.
 var stalledProject = domain.Project{ID: "project-stalled", Repo: "example/stalled", RepositoryID: testRepoID + 1}
 
-// stallingTokens holds every token request for repo until release closes,
-// and closes reached on the first. Other repositories' requests pass through.
 type stallingTokens struct {
 	inner            publish.TokenSource
 	repo             string
@@ -34,9 +30,6 @@ func (s *stallingTokens) Token(ctx context.Context, repo string) (publish.Instal
 	return publish.InstallationToken{}, errors.New("stalled token request released")
 }
 
-// stallOtherRepository registers stalledProject, seeds a run in it, and makes
-// its token requests stall. A test proposes the stalled run's item first, so
-// it is the older one and a pass that visits items in turn meets it first.
 func (h *filingHarness) stallOtherRepository() (filingRun, *stallingTokens) {
 	h.t.Helper()
 	if err := h.store.Write(context.Background(), func(tx *store.WriteTx) error {
@@ -53,9 +46,6 @@ func (h *filingHarness) stallOtherRepository() (filingRun, *stallingTokens) {
 	return run, stall
 }
 
-// whileStalled runs pass in the background, waits until the stalled
-// repository's token request is in flight, and then until done reports true.
-// It releases the stall and waits for pass before returning.
 func whileStalled(t *testing.T, stall *stallingTokens, pass func() error, done func() bool) {
 	t.Helper()
 	passed := make(chan struct{})
@@ -79,9 +69,6 @@ func whileStalled(t *testing.T, stall *stallingTokens, pass func() error, done f
 	}
 }
 
-// TestFollowUpFilerServesOtherRepositoryWhileOneStalls: while one
-// repository's GitHub calls hang, the pass still files another repository's
-// approved filing (#3215).
 func TestFollowUpFilerServesOtherRepositoryWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)
@@ -92,9 +79,6 @@ func TestFollowUpFilerServesOtherRepositoryWhileOneStalls(t *testing.T) {
 		func() bool { return h.filed(approved.ID) != nil })
 }
 
-// TestIssueCommentDispatcherServesOtherRepositoryWhileOneStalls: while one
-// repository's GitHub calls hang, the pass still posts another repository's
-// approved comment (#3215).
 func TestIssueCommentDispatcherServesOtherRepositoryWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	h := newFilingHarness(t)

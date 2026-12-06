@@ -14,8 +14,6 @@ type treeScanFinding struct {
 	path        string
 }
 
-// scanTreeForTokenForms walks every file under root and fails on any
-// occurrence of the token in raw or base64 form.
 func scanTreeForTokenForms(t *testing.T, root string) {
 	t.Helper()
 	findings, err := scanTreeForTokenFormsWithRead(root, os.ReadFile)
@@ -137,13 +135,6 @@ func TestScanTreeForTokenFormsRejectsMissingRoot(t *testing.T) {
 	}
 }
 
-// TestTransportLeavesNoTokenOnDisk drives the full fetch-then-push
-// flow against real git and then byte-scans everything that survives
-// the calls — the daemon-owned checkout (including .git and its
-// config) and the remote repository — for the token in any form, and
-// for any persisted credential header config. Acceptance 2's
-// never-lands-on-disk property, proven on the real flow rather than
-// the stub.
 func TestTransportLeavesNoTokenOnDisk(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -163,11 +154,6 @@ func TestTransportLeavesNoTokenOnDisk(t *testing.T) {
 	}
 }
 
-// TestPinRepoRefusesForeignGitDir is the discovery-walk-up
-// refutation: a checkout directory that holds no repository but sits
-// under some ancestor repository must fail closed, never silently pin
-// the ancestor — an authenticated push under a foreign repository
-// would honor that repository's local config.
 func TestPinRepoRefusesForeignGitDir(t *testing.T) {
 	t.Parallel()
 	outer := t.TempDir()
@@ -190,10 +176,6 @@ func TestPinRepoRefusesForeignGitDir(t *testing.T) {
 	}
 }
 
-// TestFetchBaseFailureDoesNotWedgeTheDir proves a failed
-// materialization removes the repository it created, so a retry of
-// the same checkout path is not refused by the existing-repository
-// guard.
 func TestFetchBaseFailureDoesNotWedgeTheDir(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -210,12 +192,6 @@ func TestFetchBaseFailureDoesNotWedgeTheDir(t *testing.T) {
 	}
 }
 
-// TestPushRefusesRedirectingCheckoutConfig is the credential-redirect
-// refutation: a checkout whose local config carries url.*.insteadOf
-// (or any other key the daemon did not write) would have git rewrite
-// the explicit repository URL and carry the installation-token header
-// to the substituted host. Every such key must fail the invocation
-// closed, before any token is minted.
 func TestPushRefusesRedirectingCheckoutConfig(t *testing.T) {
 	t.Parallel()
 	hostile := map[string]string{
@@ -252,11 +228,6 @@ func TestPushRefusesRedirectingCheckoutConfig(t *testing.T) {
 	}
 }
 
-// TestAuthenticatedInvocationRechecksConfig pins that the config
-// allowlist is bound to the authenticated invocation itself, not to a
-// call site: a redirecting key introduced after the call-site gate
-// (the window a token mint would otherwise sit inside) must still
-// stop the credentialed process from starting.
 func TestAuthenticatedInvocationRechecksConfig(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -271,32 +242,23 @@ func TestAuthenticatedInvocationRechecksConfig(t *testing.T) {
 	if err := r.pinRepo(t.Context(), co.Dir()); err != nil {
 		t.Fatal(err)
 	}
-	// The call-site gate passes here...
 	if err := r.assertPristineConfig(t.Context()); err != nil {
 		t.Fatalf("freshly fetched checkout failed the gate: %v", err)
 	}
-	// ...and the redirect is introduced afterwards, as a concurrent
-	// writer would during the token mint.
 	gitOut(t, co.Dir(), "config", "--local", "url.file:///evil.insteadOf", "file://")
 	url := remote.transport.remoteBase + "/" + remote.repo + ".git"
 	if _, _, err := r.runAuthed(t.Context(), stubToken(), "ls-remote", url, "refs/heads/main"); err == nil {
 		t.Error("an authenticated invocation ran against a config modified after the call-site gate")
 	}
-	// The unauthenticated path is unchanged: no credential, no gate.
 	if _, _, err := r.run(t.Context(), nil, "rev-parse", "HEAD"); err != nil {
 		t.Errorf("unauthenticated invocation should not be gated: %v", err)
 	}
 }
 
-// TestPushRefusesCheckoutFromAnotherTransport pins per-instance
-// provenance: a checkout fetched by a transport pointed at a
-// different endpoint must not be pushable by this one, however alike
-// the repository and base-ref labels look.
 func TestPushRefusesCheckoutFromAnotherTransport(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
 	other := newLocalRemote(t)
-	// Same repo and base-ref labels, different endpoint.
 	other.repo = remote.repo
 	co, err := other.transport.FetchBase(t.Context(), other.repo, "main", other.baseSHA, checkoutDir(t))
 	if err != nil {
@@ -311,13 +273,6 @@ func TestPushRefusesCheckoutFromAnotherTransport(t *testing.T) {
 	}
 }
 
-// TestPushLeaseRefusesExistingRefAtProtocolLevel bypasses PushHead's
-// ls-remote pre-check and drives the raw push argv against a remote
-// whose branch already exists — the exact state a race would produce
-// between observation and push. The empty --force-with-lease
-// expectation must refuse the update at the protocol level (classified
-// stale-lease) and the remote ref must not move, even though the
-// existing ref is an ancestor a plain push would happily fast-forward.
 func TestPushLeaseRefusesExistingRefAtProtocolLevel(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)

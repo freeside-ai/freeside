@@ -20,7 +20,6 @@ func testAuthIdentity() domain.AuthIdentity {
 	}
 }
 
-// openWithIdentity opens a store carrying one lease-guarded identity.
 func openWithIdentity(t *testing.T, identity domain.AuthIdentity) *store.Store {
 	t.Helper()
 	ctx := context.Background()
@@ -51,7 +50,6 @@ func TestAuthIdentityRoundTrip(t *testing.T) {
 		t.Fatalf("identity = %+v, want %+v", got, identity)
 	}
 
-	// A changed provider or a dropped lease requirement is no legal successor.
 	retired := identity
 	retired.AuthStoreMutationLease = false
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
@@ -71,9 +69,6 @@ func TestAuthIdentityRoundTrip(t *testing.T) {
 	}
 }
 
-// TestAuthIdentityRevisionsOnlyMoveForward refuses a declaration stamped
-// before the stored one, so a delayed older declaration landing after a newer
-// one cannot reinstate superseded operator fields.
 func TestAuthIdentityRevisionsOnlyMoveForward(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -109,16 +104,12 @@ func TestAuthIdentityRevisionsOnlyMoveForward(t *testing.T) {
 		t.Fatalf("cost owner = %q, want the newer revision's %q", got.CostOwner, newer.CostOwner)
 	}
 
-	// The same instant is a retry of the recorded revision, not a regression.
 	if err := s.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.RecordAuthIdentity(ctx, newer, leaseEpoch.Add(time.Hour))
 	}); err != nil {
 		t.Fatalf("idempotent replay: %v", err)
 	}
 
-	// A divergent declaration sharing that instant is a conflict, not an
-	// update: an equal timestamp is no ordering evidence, so it must not be
-	// the gap a superseded declaration comes back through.
 	conflicting := newer
 	conflicting.CostOwner = "conflicting-owner"
 	err = s.Write(ctx, func(tx *store.WriteTx) error {
@@ -129,9 +120,6 @@ func TestAuthIdentityRevisionsOnlyMoveForward(t *testing.T) {
 	}
 }
 
-// TestAcquireLeaseSingleWinner is the §5.4 serialization point: one holder per
-// identity, and a second acquirer is refused with the current holder named
-// rather than queued behind a lock nobody can see.
 func TestAcquireLeaseSingleWinner(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -165,8 +153,6 @@ func TestAcquireLeaseSingleWinner(t *testing.T) {
 		t.Errorf("refusal names %q (fence %d), want inv-1 (fence 1)", held.Holder, held.Fence)
 	}
 
-	// The same holder re-acquiring converges on the lease it already has,
-	// without extending the window a retry did not earn.
 	var again domain.AuthStoreMutationLease
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		var err error
@@ -181,9 +167,6 @@ func TestAcquireLeaseSingleWinner(t *testing.T) {
 	}
 }
 
-// TestLeaseTakeoverBumpsTheFence covers the process that died holding a lease:
-// nothing releases it, so expiry is the only recovery, and the fence is what
-// keeps the zombie from acting on a lease it no longer has.
 func TestLeaseTakeoverBumpsTheFence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -215,7 +198,6 @@ func TestLeaseTakeoverBumpsTheFence(t *testing.T) {
 		t.Errorf("taken lease carries the previous release: %+v", taken)
 	}
 
-	// The stalled first holder wakes up and tries to act on its lease.
 	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, err := tx.RenewAuthStoreMutationLease(ctx, "auth-1", "inv-1", stale.Fence,
 			after.Add(time.Second), after.Add(time.Hour))
@@ -247,8 +229,6 @@ func TestRenewAndReleaseLease(t *testing.T) {
 		t.Fatalf("acquire: %v", err)
 	}
 
-	// Renewal extends the window and does not bump the fence: renewing is not
-	// a change of ownership, so an outstanding fence stays valid.
 	var renewed domain.AuthStoreMutationLease
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		var err error
@@ -265,7 +245,6 @@ func TestRenewAndReleaseLease(t *testing.T) {
 		t.Errorf("renewed expiry = %s, want %s", renewed.ExpiresAt, expires.Add(time.Minute))
 	}
 
-	// A non-holder can neither renew nor release.
 	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, err := tx.RenewAuthStoreMutationLease(ctx, "auth-1", "inv-2", lease.Fence,
 			leaseEpoch.Add(31*time.Second), expires.Add(2*time.Minute))
@@ -281,9 +260,6 @@ func TestRenewAndReleaseLease(t *testing.T) {
 		t.Fatalf("foreign release = %v, want %v", err, store.ErrLeaseNotHeld)
 	}
 
-	// A release stamped past the window is not a release: the lease was
-	// already over, and recording it would poison later acquisitions, whose
-	// instants must follow the current generation's release.
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.ReleaseAuthStoreMutationLease(ctx, "auth-1", "inv-1", lease.Fence,
 			renewed.ExpiresAt.Add(24*time.Hour))
@@ -297,15 +273,12 @@ func TestRenewAndReleaseLease(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("release: %v", err)
 	}
-	// A repeated release of the same lease converges rather than failing a
-	// crash-retry that already did its job.
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.ReleaseAuthStoreMutationLease(ctx, "auth-1", "inv-1", lease.Fence, releasedAt)
 	}); err != nil {
 		t.Fatalf("repeated release: %v", err)
 	}
 
-	// Released early, the lease is free before its expiry.
 	var next domain.AuthStoreMutationLease
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		var err error
@@ -320,17 +293,12 @@ func TestRenewAndReleaseLease(t *testing.T) {
 	}
 }
 
-// TestLeaseWindowOnlyExtends refuses the windows a delayed or reordered call
-// would otherwise record: one that has already passed, and one that moves an
-// existing expiry earlier. Either would report a held lease the holder does
-// not really have for as long as it thinks.
 func TestLeaseWindowOnlyExtends(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openWithIdentity(t, testAuthIdentity())
 	expires := leaseEpoch.Add(time.Minute)
 
-	// An acquisition whose window has already closed grants nothing.
 	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, err := tx.AcquireAuthStoreMutationLease(ctx, "auth-1", "inv-1",
 			leaseEpoch, leaseEpoch.Add(-time.Second))
@@ -355,8 +323,6 @@ func TestLeaseWindowOnlyExtends(t *testing.T) {
 		expiresAt time.Time
 	}{
 		{
-			// A regressed clock names an instant before this generation
-			// existed: renewing there would extend it without a takeover.
 			"clock regressed before acquisition",
 			leaseEpoch.Add(-time.Second), expires.Add(time.Hour),
 		},
@@ -370,16 +336,12 @@ func TestLeaseWindowOnlyExtends(t *testing.T) {
 				_, err := tx.RenewAuthStoreMutationLease(ctx, "auth-1", "inv-1", lease.Fence, tc.now, tc.expiresAt)
 				return err
 			})
-			// A pre-acquisition instant is refused as not-held; the others
-			// are refused as a window that would not extend.
 			if !errors.Is(err, store.ErrLeaseWindowRegresses) && !errors.Is(err, store.ErrLeaseNotHeld) {
 				t.Fatalf("renew = %v, want a refusal", err)
 			}
 		})
 	}
 
-	// The stored window is untouched by the refusals, and an exact replay of
-	// the current expiry is idempotent rather than an error.
 	var after domain.AuthStoreMutationLease
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		var err error
@@ -394,10 +356,6 @@ func TestLeaseWindowOnlyExtends(t *testing.T) {
 	}
 }
 
-// TestStaleAcquisitionAfterReleaseIsRefused covers the delayed acquirer whose
-// instant predates the generation it would take over: a released lease is not
-// held at any instant, so nothing else stops such a call from installing its
-// own (still future-dated) window and blocking the holders that come after it.
 func TestStaleAcquisitionAfterReleaseIsRefused(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -413,7 +371,6 @@ func TestStaleAcquisitionAfterReleaseIsRefused(t *testing.T) {
 		t.Fatalf("acquire: %v", err)
 	}
 
-	// A later generation takes over and is released.
 	takeover := leaseEpoch.Add(2 * time.Minute)
 	var second domain.AuthStoreMutationLease
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
@@ -431,7 +388,6 @@ func TestStaleAcquisitionAfterReleaseIsRefused(t *testing.T) {
 		t.Fatalf("release: %v", err)
 	}
 
-	// A request stamped before that generation even began now arrives.
 	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, err := tx.AcquireAuthStoreMutationLease(ctx, "auth-1", "inv-3",
 			leaseEpoch.Add(30*time.Second), leaseEpoch.Add(10*time.Minute))
@@ -441,7 +397,6 @@ func TestStaleAcquisitionAfterReleaseIsRefused(t *testing.T) {
 		t.Fatalf("stale acquisition after release = %v, want %v", err, store.ErrLeaseWindowRegresses)
 	}
 
-	// One stamped after the release is ordinary and still succeeds.
 	var third domain.AuthStoreMutationLease
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		var err error
@@ -459,9 +414,6 @@ func TestStaleAcquisitionAfterReleaseIsRefused(t *testing.T) {
 	}
 }
 
-// TestLeaseLivenessUsesTheCallersClock pins the reconstruction contract: the
-// stored row reports what it says, and whether the window is open is decided
-// against the caller's instant, never read out of the row as a verdict.
 func TestLeaseLivenessUsesTheCallersClock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -490,10 +442,6 @@ func TestLeaseLivenessUsesTheCallersClock(t *testing.T) {
 	}
 }
 
-// TestLeaseRequiresADeclaringIdentity is the trust-boundary re-gate: the
-// identity's own declaration is the live authority, so a lease can neither be
-// taken nor reconstructed for an identity that does not require one, and an
-// unknown identity is not found rather than implicitly created.
 func TestLeaseRequiresADeclaringIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -527,8 +475,6 @@ func TestLeaseRequiresADeclaringIdentity(t *testing.T) {
 	}
 }
 
-// TestLeaseSurvivesReopen proves the lease is durable state, not process
-// state: a restarted daemon still sees the window it must wait out.
 func TestLeaseSurvivesReopen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

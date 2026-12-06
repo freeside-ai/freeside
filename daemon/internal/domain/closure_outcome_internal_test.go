@@ -2,10 +2,6 @@ package domain
 
 import "testing"
 
-// TestClosureOutcomeEnumValidity exercises the validity predicate of each
-// outcome enum: every registered member is valid and the zero value is not.
-// ClosureOutcomeFor produces these values rather than decoding them, so this
-// internal test is their valid() caller, keeping the predicates honest.
 func TestClosureOutcomeEnumValidity(t *testing.T) {
 	for _, r := range AllClosureReferences {
 		if !r.valid() {

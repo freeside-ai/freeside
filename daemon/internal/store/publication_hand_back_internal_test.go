@@ -11,25 +11,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 )
 
-// handBackHead is the head the lander pushed before it handed the pull
-// request back: no Freeside invocation produced it.
 var handBackHead = strings.Repeat("c", 40)
 
-// handBackFixture is a published ready item whose pull request the lander
-// handed back on a head it pushed, with an admitted reviewer's conversation
-// comment on that head, and the hand_back authority that state proves.
 type handBackFixture struct {
 	externalReviewFixture
 	comment domain.Finding
 }
 
 type handBackOptions struct {
-	// leaveOpen skips superseding the predecessor.
 	leaveOpen bool
-	// pull edits the recorded pull fact before it is appended.
-	pull func(*domain.PullMergeFact)
-	// paths is the run's declared paths; "" declares none.
-	paths string
+	pull      func(*domain.PullMergeFact)
+	paths     string
 }
 
 func conversationFinding(t *testing.T, runID domain.RunID, head string, comment int, raw string) domain.Finding {
@@ -97,13 +89,6 @@ func seedHandBack(t *testing.T, opts handBackOptions) handBackFixture {
 	return f
 }
 
-// TestHandBackAuthorityAccepted: an admitted account's conversation comment on
-// the head the lander pushed seals a cycle that adopts that head. Its base is
-// the head's merge base with the target, which need not be the base the last
-// review used: the lander rebased the head, and the cycle proves the base with
-// git, not the store. The pull request carries the adopted head, so that is
-// the head its push leases against, and the authority keeps reading after the
-// cycle's own push moves the latest recorded head.
 func TestHandBackAuthorityAccepted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -134,9 +119,6 @@ func TestHandBackAuthorityAccepted(t *testing.T) {
 	}
 }
 
-// TestHandBackAuthorityRejectsEachMismatch offers a record that disagrees
-// with current state on one fact at a time. The gate itself refuses each, so
-// the same record is refused on every read.
 func TestHandBackAuthorityRejectsEachMismatch(t *testing.T) {
 	t.Parallel()
 	mismatch, notAdmitted := domain.ErrParentKeyMismatch, domain.ErrExternalReviewNotAdmitted
@@ -202,8 +184,6 @@ func TestHandBackAuthorityRejectsEachMismatch(t *testing.T) {
 	}
 }
 
-// TestHandBackSealOnlyChecks: what holds only when a cycle starts. The gate
-// alone admits each record below, so each refusal is the seal's.
 func TestHandBackSealOnlyChecks(t *testing.T) {
 	t.Parallel()
 	t.Run("profile no longer active", func(t *testing.T) {
@@ -227,8 +207,6 @@ func TestHandBackSealOnlyChecks(t *testing.T) {
 			t.Fatalf("seal on a head the pull request left: %v, want ErrParentKeyMismatch", err)
 		}
 	})
-	// An item that is no longer current already has the successor that
-	// replaced it, and one item admits one commandless successor.
 	t.Run("predecessor no longer current", func(t *testing.T) {
 		f := seedHandBack(t, handBackOptions{})
 		if err := f.record(t, f.authority); err != nil {
@@ -247,9 +225,6 @@ func TestHandBackSealOnlyChecks(t *testing.T) {
 	})
 }
 
-// earlierHandBack seals one hand-back cycle, lets it re-earn readiness in
-// place on the adopted head, and returns the review a second cycle would
-// follow, with that ready item superseded.
 func earlierHandBack(t *testing.T, f handBackFixture) (domain.AttentionItem, domain.ReviewRecord) {
 	t.Helper()
 	if err := f.record(t, f.authority); err != nil {
@@ -265,9 +240,6 @@ func earlierHandBack(t *testing.T, f handBackFixture) (domain.AttentionItem, dom
 	return item, prior
 }
 
-// TestHandBackOneCyclePerComment: a cycle that re-earned readiness on the
-// adopted head leaves its comment there, where the gate alone would admit it
-// again. Sealing refuses a comment an earlier cycle named.
 func TestHandBackOneCyclePerComment(t *testing.T) {
 	t.Parallel()
 	f := seedHandBack(t, handBackOptions{})
@@ -279,7 +251,6 @@ func TestHandBackOneCyclePerComment(t *testing.T) {
 	if err := f.record(t, again); !errors.Is(err, domain.ErrParentKeyMismatch) {
 		t.Fatalf("second cycle from one comment: %v, want ErrParentKeyMismatch", err)
 	}
-	// A new comment on the same head starts the next cycle.
 	next := conversationFinding(t, f.run.ID, handBackHead, 2, "Handed back again")
 	putExternalFinding(t, f.st, next)
 	if err := f.record(t, handBackAuthority(f.run.ID, item.ID, prior, next, f.admitting)); err != nil {
@@ -287,9 +258,6 @@ func TestHandBackOneCyclePerComment(t *testing.T) {
 	}
 }
 
-// TestHandBackRefusedOverAnOpenEnding: an earlier hand-back cycle that ended
-// on a person leaves that person's item open; a new comment does not start
-// another cycle over it.
 func TestHandBackRefusedOverAnOpenEnding(t *testing.T) {
 	t.Parallel()
 	f := seedHandBack(t, handBackOptions{})
@@ -306,9 +274,6 @@ func TestHandBackRefusedOverAnOpenEnding(t *testing.T) {
 	}
 }
 
-// TestHandBackHeadIsAdopted: an external review of the head a hand-back
-// cycle re-earned readiness on is admitted, though no Freeside invocation
-// produced that head: the hand-back authority adopted it.
 func TestHandBackHeadIsAdopted(t *testing.T) {
 	t.Parallel()
 	f := seedHandBack(t, handBackOptions{})
@@ -327,10 +292,6 @@ func TestHandBackHeadIsAdopted(t *testing.T) {
 	}
 }
 
-// TestHandoffConflictOnAHandedBackHead: a hand-back cycle hands its adopted
-// head off under its own key before it re-earns readiness. A conflict there
-// seals a handoff conflict authority over that check, and the remediated
-// head's push leases against the adopted head.
 func TestHandoffConflictOnAHandedBackHead(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -359,8 +320,6 @@ func TestHandoffConflictOnAHandedBackHead(t *testing.T) {
 		Reentry:              &domain.PublicationSuccessorReentry{BaseSHA: reentryBase3, HeadSHA: handBackHead},
 		HandoffConflictCause: domain.HandoffConflictTextual,
 	}
-	// A check under the cycle's publication ID is a fix's handoff, not the
-	// adopted head's.
 	sealCheck(f.authority.PublicationID())
 	if err := f.gate(conflict); !errors.Is(err, domain.ErrParentKeyMismatch) {
 		t.Fatalf("conflict over the publication's check: %v, want ErrParentKeyMismatch", err)
@@ -369,8 +328,6 @@ func TestHandoffConflictOnAHandedBackHead(t *testing.T) {
 	if err := f.record(t, conflict); err != nil {
 		t.Fatalf("conflict over the in-place handoff: %v", err)
 	}
-	// The pull request still carries the adopted head, so the remediated
-	// head's push leases against it, not against the published ancestor's.
 	var target publicationrecord.SuccessorTarget
 	if err := f.st.Read(ctx, func(tx *ReadTx) (err error) {
 		target, err = tx.PublicationSuccessorTarget(ctx, f.run.ID, conflict.PublicationID())
@@ -380,11 +337,6 @@ func TestHandoffConflictOnAHandedBackHead(t *testing.T) {
 	}
 }
 
-// TestHandBackReadyBinding: the label remover's work list. The root ready
-// item is never due; the ready item a hand-back cycle earned is due while it
-// is open, and is not once it is superseded. A later cycle's ready item
-// whose predecessor already published is not due: that predecessor's own
-// readiness took the label off.
 func TestHandBackReadyBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

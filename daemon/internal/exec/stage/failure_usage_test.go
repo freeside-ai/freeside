@@ -11,25 +11,18 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// usageReadingProvider is testProvider with the Claude provider's
-// failure-usage hook.
 type usageReadingProvider struct{ testProvider }
 
 func (usageReadingProvider) ExtractFailureUsage(transcript []byte, observedAt time.Time) []exec.UsageMeasurement {
 	return exec.ExtractClaudeUsage(transcript, observedAt, domain.UsageSourceAdapterTranscript, ward.RejectDuplicateJSONKeys)
 }
 
-// killedTranscript is a writer turn killed mid-run: one message split over
-// two lines, a second message, and no result.
 const killedTranscript = `{"type":"system","subtype":"init"}
 {"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":3,"cache_read_input_tokens":100,"output_tokens":1}}}
 {"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":3,"cache_read_input_tokens":100,"output_tokens":1}}}
 {"type":"assistant","message":{"id":"msg_2","usage":{"input_tokens":4,"cache_read_input_tokens":200,"output_tokens":1}}}
 {"type":"assistant","message":{"id":"msg_3","usa`
 
-// A killed writer's retained transcript commits its partial usage, observed
-// at the intent's recorded instant on the live handoff and on restart
-// recovery alike, whatever the driver's clock reads by then.
 func TestFailedWriterRecordsPartialUsage(t *testing.T) {
 	partial := func(metric string, quantity int64) exec.UsageMeasurement {
 		return exec.UsageMeasurement{
@@ -76,7 +69,6 @@ func TestFailedWriterRecordsPartialUsage(t *testing.T) {
 	}
 }
 
-// With no transcript to read, a provider with the hook commits no usage.
 func TestFailedWriterWithoutTranscriptRecordsNoUsage(t *testing.T) {
 	unavailable := func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
 		return &ward.RecoveryResult{

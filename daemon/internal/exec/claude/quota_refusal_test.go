@@ -11,16 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestClassifyQuotaRefusalRecorded reads the pinned CLI's own refused turn:
-// 2.1.319 under the file_v8 agent line with a synthetic setup token, against
-// a loopback mock whose one POST /v1/messages answered 429 with unified
-// headers rejecting five_hour (reset 1794400000) and allowing seven_day. The
-// CLI made that one request, wrote one rejected rate_limit_event and an error
-// result, and exited 1, with nothing on stderr. As in the other loopback
-// fixtures, the init answer (local paths) is emptied, the system init and
-// assistant lines (local time zone) are dropped, and the result keeps only
-// its type, subtype, and is_error; the event and get_usage answer are as
-// written.
 func TestClassifyQuotaRefusalRecorded(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile(filepath.Join("testdata", "claude_quota_refusal_loopback_2_1_319.jsonl"))
@@ -37,15 +27,11 @@ func TestClassifyQuotaRefusalRecorded(t *testing.T) {
 	}
 }
 
-// rejectedEvent is one rate_limit_event line in the pinned CLI's shape.
 func rejectedEvent(window, status, resetsAt string) string {
 	return `{"type":"rate_limit_event","rate_limit_info":{"status":"` + status + `",` + resetsAt +
 		`"rateLimitType":"` + window + `","isUsingOverage":false},"uuid":"u","session_id":"s"}`
 }
 
-// TestClassifyQuotaRefusal pins that only one readable rejected window
-// classifies, and that every doubt gives nil rather than a guessed window or
-// reset.
 func TestClassifyQuotaRefusal(t *testing.T) {
 	t.Parallel()
 	reset := `"resetsAt":1794400000,`

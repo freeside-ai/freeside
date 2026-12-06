@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// rewindConformanceHost returns a migrated store to the schema 0151 leaves:
-// it drops the host index and column 0152 adds, restores the index by
-// backend, and forgets 0152. The migration is add-only, so it has no test
-// of its own (daemon/README.md, Testing conventions); the rewind keeps the
-// earlier migrations' tests at head.
 func rewindConformanceHost(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindLaunchHost(t, ctx, db)

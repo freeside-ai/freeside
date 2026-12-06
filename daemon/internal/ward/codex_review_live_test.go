@@ -1,17 +1,5 @@
 package ward
 
-// Host-gated live regression for the #591 credential snapshot volume. It proves
-// on the reference runtime (Apple container 1.1.0) what the scripted fake cannot
-// fully guarantee: that the two admitted files are delivered on one read-only
-// named volume, that the networkless observer proves exactly those two files
-// with their digests, and that the review container reads them through symlinks
-// inside its writable CODEX_HOME while the snapshot bytes stay read-only and no
-// sibling host content leaks in.
-//
-// Opt-in and CI-blind, following live_test.go: it needs macOS, the `container`
-// CLI, `container system start`, and the pinned alpine image. It is skipped by
-// default like every other FREESIDE_WARD_LIVE_TEST suite.
-
 import (
 	"bytes"
 	"context"
@@ -27,19 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestLiveCodexReviewLifecycleCrossesReconstructionStartBoundary drives the
-// complete production launch topology on Apple container, once for a
-// candidate carrying a repository-local .agents directory and once for a
-// candidate without one. The strict journal is deliberate: before #605's
-// ordering fix its preparing-only resource guard rejects the final
-// reconstruction observations before Start.
-//
-// The without-.agents case is the production errno 30 regression the earlier
-// fixture masked by always pre-creating .agents: Apple's runtime cannot
-// create a missing nested mountpoint under the read-only workspace, so the
-// launch must omit exactly the workspace-local shadow, bind the reduced
-// topology durably, cross reconstruction, and actually start.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveCodexReviewLifecycleCrossesReconstructionStartBoundary(t *testing.T) {
 	for _, tc := range []struct {
@@ -246,8 +221,6 @@ func TestLiveCodexReviewSnapshotDeliversExactlyTwoFilesReadOnly(t *testing.T) {
 	}
 	cfg := testConfig()
 
-	// Fixed, distinct byte contents so the review container's exact-bytes check
-	// and the observer's digest are both deterministic.
 	authBody := []byte(`{"auth_mode":"api_key","OPENAI_API_KEY":"live-fixture-key","tokens":null}`)
 	instructionBody := []byte("# Review instructions\nlive fixture\n")
 	authSum := sha256.Sum256(authBody)
@@ -269,8 +242,6 @@ func TestLiveCodexReviewSnapshotDeliversExactlyTwoFilesReadOnly(t *testing.T) {
 		t.Fatalf("create snapshot volume: %v", err)
 	}
 
-	// Seed: a networkless running seeder receives the two files by copy and moves
-	// them onto the read-write-mounted volume, then is deleted.
 	if err := rt.CreateContainer(ctx, ContainerSpec{
 		Size:  testContainerSize,
 		Name:  seeder,
@@ -298,8 +269,6 @@ func TestLiveCodexReviewSnapshotDeliversExactlyTwoFilesReadOnly(t *testing.T) {
 		t.Fatalf("delete snapshot seeder: %v", err)
 	}
 
-	// Observe: a separate read-only VM proves exactly the two files and their
-	// digests. This is the trust boundary; the writer never vouches for itself.
 	if err := rt.CreateContainer(ctx, ContainerSpec{
 		Size:  testContainerSize,
 		Name:  observer,
@@ -327,11 +296,6 @@ func TestLiveCodexReviewSnapshotDeliversExactlyTwoFilesReadOnly(t *testing.T) {
 		t.Fatalf("delete snapshot observer: %v", err)
 	}
 
-	// Review: mount the snapshot read-only, run the production symlink preamble,
-	// then verify the container reads exactly the two files through the links,
-	// the snapshot mount is read-only, and CODEX_HOME carries no sibling content
-	// beyond the two links. Copy the dereferenced links into the container rootfs
-	// so the host can compare their complete bytes without shell normalization.
 	const (
 		authProofPath        = "/live-review-auth.bin"
 		instructionProofPath = "/live-review-instruction.bin"
@@ -411,19 +375,6 @@ func compareCodexReviewSnapshotBytes(name string, got, want []byte) error {
 	return nil
 }
 
-// TestLiveCodexReviewSnapshotPreambleFailsClosedWhenImageShadowsCredential is
-// the #591 fail-closed regression for the launch prologue. A derived or updated
-// review image that already ships a file at a fixed CODEX_HOME path must not let
-// the review proceed: the `set -e` prologue's `ln -s` hits "File exists" and
-// aborts before `codex exec` runs, so the schema/output artifacts never appear
-// and the image-provided credential is left untouched (never read by codex).
-// Under the prior `set +e` prologue the ln failure was swallowed, so the
-// schema.json probe is the discriminator between fail-open and fail-closed.
-//
-// It runs the exact production launch command from codexReviewCommand, so it
-// cannot drift from the code under test. Like the sibling live test it is opt-in
-// and CI-blind (needs macOS, the `container` CLI, and the pinned alpine image).
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestLiveCodexReviewSnapshotPreambleFailsClosedWhenImageShadowsCredential(t *testing.T) {
 	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
@@ -450,10 +401,6 @@ func TestLiveCodexReviewSnapshotPreambleFailsClosedWhenImageShadowsCredential(t 
 		t.Fatal(err)
 	}
 
-	// Simulate the derived image: pre-create a regular file at the fixed auth
-	// path, then hand off to the unmodified production command. No snapshot volume
-	// is mounted because the abort is triggered by the pre-existing target, not by
-	// the link source; this isolates the prologue's fail-closed property.
 	prod := codexReviewCommand("/workspace/project", "gpt-5.2-codex", "high", "unused", "base", "head")
 	command := "mkdir -p " + shellQuote(CodexHomeTarget) + "; " +
 		"printf 'image-shadow' > " + shellQuote(CodexAuthFileTarget) + "; " + prod[2]
@@ -486,8 +433,6 @@ func TestLiveCodexReviewSnapshotPreambleFailsClosedWhenImageShadowsCredential(t 
 	}
 }
 
-// liveReadContainerFile exports a stopped container's rootfs and returns the
-// bytes of one regular file, under the same byte cap the proof paths use.
 func liveReadContainerFile(t *testing.T, rt Runtime, id, path string) []byte {
 	t.Helper()
 	data, found := liveContainerFileOptional(t, rt, id, path)
@@ -497,9 +442,6 @@ func liveReadContainerFile(t *testing.T, rt Runtime, id, path string) []byte {
 	return data
 }
 
-// liveContainerFileOptional is liveReadContainerFile without the must-exist
-// assertion: it reports whether the regular file was present, so a test can
-// assert an artifact's absence (e.g. a fail-closed abort leaving no output).
 func liveContainerFileOptional(t *testing.T, rt Runtime, id, path string) ([]byte, bool) {
 	t.Helper()
 	var buf bytes.Buffer

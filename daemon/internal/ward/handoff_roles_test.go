@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
-// TestHandoffRoleTableCoversEveryField fails when a runState objectClaim or
-// a handoffNames field has no handoffRoles row, or more than one, so a role
-// added to either struct cannot be missed by teardown, recovery, or the
-// runtime namespace.
 func TestHandoffRoleTableCoversEveryField(t *testing.T) {
 	t.Parallel()
 	var st runState
@@ -20,8 +16,6 @@ func TestHandoffRoleTableCoversEveryField(t *testing.T) {
 		func(r handoffRole) any { return r.claim(&st) })
 	nameRows := rowsByField(t, reflect.ValueOf(&names).Elem(), reflect.TypeFor[string](),
 		func(r handoffRole) any { return r.name(&names) })
-	// A row binds the claim and the name of the same role: the two structs
-	// spell each role's field alike apart from case.
 	for i := range handoffRoles {
 		if !strings.EqualFold(claimRows[i], nameRows[i]) {
 			t.Errorf("row %d (%s) binds claim %q to name %q", i, handoffRoles[i].role, claimRows[i], nameRows[i])
@@ -29,9 +23,6 @@ func TestHandoffRoleTableCoversEveryField(t *testing.T) {
 	}
 }
 
-// rowsByField maps each handoffRoles row index to the field of v its
-// accessor returns, failing when a field of type want has no row or more
-// than one.
 func rowsByField(
 	t *testing.T, v reflect.Value, want reflect.Type, accessor func(handoffRole) any,
 ) map[int]string {
@@ -60,9 +51,6 @@ func rowsByField(
 	return rows
 }
 
-// TestHandoffRoleTableRows checks each row's own fields: a unique role, a
-// registered kind and feature, and recovery's reap order as exactly the
-// places 1 through n over containers other than the agent.
 func TestHandoffRoleTableRows(t *testing.T) {
 	t.Parallel()
 	roles := map[string]bool{}
@@ -78,9 +66,6 @@ func TestHandoffRoleTableRows(t *testing.T) {
 		if r.recoveryReap == 0 {
 			continue
 		}
-		// Adoption proves the writer absent and reaps it, when a failure
-		// path does, only through reapRecoveredAgent, which journals a
-		// memory-limit kill first; the plain adoption reap would skip that.
 		if r.role == wardname.Agent {
 			t.Errorf("the agent has recovery reap place %d, want none", r.recoveryReap)
 		}

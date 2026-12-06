@@ -15,8 +15,6 @@ const (
 	originTestRepository   = "freeasinbird/gh-imgup"
 )
 
-// seedOriginTestTarget registers the project a daemon-origin submission's
-// refusal must name and the task and specification run its row references.
 func seedOriginTestTarget(t *testing.T, ctx context.Context, st *Store) (domain.TaskID, domain.RunID) {
 	t.Helper()
 	var taskID domain.TaskID
@@ -67,10 +65,6 @@ func originTestRefusal(
 	return refusal
 }
 
-// TestDaemonSubmissionRequiresRepairRefusal: only project-image upkeep
-// submits a daemon-origin task, and only for a repair-class refusal on the
-// project's own repository, so the store refuses any other daemon-origin
-// write and fails closed on a stored one whose refusal no longer backs it.
 func TestDaemonSubmissionRequiresRepairRefusal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -113,9 +107,6 @@ func TestDaemonSubmissionRequiresRepairRefusal(t *testing.T) {
 		}
 	}
 
-	// The command ID's namespace says which kind of source the row names, so
-	// a daemon command outside both namespaces is refused even when its
-	// source is a repair refusal.
 	outside := submission(repair.ID)
 	outside.CommandID = "daemon-cmd-1"
 	if err := put(outside); !errors.Is(err, ErrDaemonSubmissionUnsourced) {
@@ -141,8 +132,6 @@ func TestDaemonSubmissionRequiresRepairRefusal(t *testing.T) {
 		t.Fatalf("read = %+v err=%v, want the daemon-origin submission", got, err)
 	}
 
-	// The refusal row is the authority, re-read on decode: a stored row whose
-	// refusal is gone reads as inconsistent, not as a submission.
 	if _, err := st.db.ExecContext(ctx, `DELETE FROM image_upkeep_refusals WHERE id = ?`, repair.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -151,11 +140,6 @@ func TestDaemonSubmissionRequiresRepairRefusal(t *testing.T) {
 	}
 }
 
-// TestDaemonSubmissionRequiresBumpOccurrence: an agent-base bump submission
-// names the agent_base_bump occurrence that opened it and carries the
-// daemon's fixed task text, so the store refuses one naming any other
-// occurrence or text, and fails closed on a stored one whose occurrence is
-// gone.
 func TestDaemonSubmissionRequiresBumpOccurrence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -229,9 +213,6 @@ func TestDaemonSubmissionRequiresBumpOccurrence(t *testing.T) {
 		t.Fatalf("another project's list = %+v err=%v, want none", got, err)
 	}
 
-	// A row keeps the text of the build that wrote it: one an earlier build
-	// worded differently still decodes, so rewording the text never strands
-	// a recorded bump.
 	earlier := domain.Digest("sha256:" + strings.Repeat("1", 64))
 	if _, err := st.db.ExecContext(ctx, `UPDATE task_submission_commands SET body = replace(body, ?, ?)
 		WHERE command_id = ?`, string(fixed), string(earlier), want.CommandID); err != nil {
@@ -241,7 +222,6 @@ func TestDaemonSubmissionRequiresBumpOccurrence(t *testing.T) {
 		t.Fatalf("list of an earlier build's bump = %+v err=%v, want it decoded", got, err)
 	}
 
-	// The occurrence is the authority, re-read on decode.
 	if _, err := st.db.ExecContext(ctx, `DELETE FROM schedule_occurrences WHERE schedule_id = ?`, bump); err != nil {
 		t.Fatal(err)
 	}

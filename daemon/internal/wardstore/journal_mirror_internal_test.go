@@ -10,15 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// The handoff journal is copied field by field between ward's record and the
-// store's, and journal records are ward's recovery authority: a field one
-// copy misses reads back as zero. These tests fill every field of each side
-// and require the round trip to return it unchanged, so a field added to
-// either record, or to one of its nested structs, fails here until the
-// conversion copies it. MarkStatePrepared and MarkInstructionsPrepared build
-// their store values through the same helpers toStoreRecord uses, so the
-// round trip covers their conversions too.
-
 func TestHandoffJournalRecordRoundTripsFromWard(t *testing.T) {
 	assertMirrorRoundTrip(t, func(f *mirrorFiller) bool {
 		var rec ward.HandoffJournalRecord
@@ -35,10 +26,6 @@ func TestHandoffJournalRecordRoundTripsFromStore(t *testing.T) {
 	})
 }
 
-// assertMirrorRoundTrip runs one round trip per bit of the bool ordinals,
-// until every bool has been true in some pass and every pair of bools has
-// differed in some pass. One pass with every bool true couldn't tell a
-// copy that swaps two bools from a correct one.
 func assertMirrorRoundTrip(t *testing.T, roundTrip func(*mirrorFiller) bool) {
 	t.Helper()
 	for bit := uint(0); ; bit++ {
@@ -66,12 +53,6 @@ func assertSameRecord[T any](t *testing.T, bit uint, want, got T) bool {
 	return false
 }
 
-// mirrorFiller sets every field it reaches to a non-zero value. Strings,
-// integers, and times get values distinct from every other field's, so a
-// copy that reads the wrong source field fails. The bool at ordinal n
-// (counted from 1) is set to bit `bit` of n. A field kind it doesn't know
-// fails the test, so a new slice, map, or unexported field can't slip
-// through as zero.
 type mirrorFiller struct {
 	t     *testing.T
 	bit   uint
@@ -114,8 +95,6 @@ func (f *mirrorFiller) fill(v reflect.Value, path string) {
 	f.t.Fatalf("%s: mirror test cannot fill kind %s; extend mirrorFiller.fill", path, v.Kind())
 }
 
-// diffMirrorValues names each leaf path where want and got differ, walking
-// the same kinds mirrorFiller fills.
 func diffMirrorValues(want, got reflect.Value, path string, diffs *[]string) {
 	switch {
 	case want.Type() != timeType && want.Kind() == reflect.Struct:

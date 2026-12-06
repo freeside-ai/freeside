@@ -10,13 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestLiveProgramQuestions asks the real programs, the agent CLI that
-// FREESIDE_CORDON_LIVE_CLI names and the three shells. On a host where none
-// holds an approval, each answers that it holds neither, outside any launch
-// and from a probe launch under the rule file. It makes no model call: the
-// CLI has no credential, and ends at "Not logged in" once its hook has run.
-// It puts no prompt up. Run it on every CLI version bump, since the CLI's
-// answer depends on its hook running without a login.
 func TestLiveProgramQuestions(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("FREESIDE_CORDON_PROGRAMS_LIVE_TEST") != "1" {

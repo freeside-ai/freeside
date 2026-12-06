@@ -16,9 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// fakeResolver stands in for the Wave 2 engine: it hands the drain back
-// a fixed candidate (and approved-recipe set), the way the engine would
-// reload it from workflow state. err injects a resolution failure.
 type fakeResolver struct {
 	cand        publish.Candidate
 	producing   domain.InvocationID
@@ -38,7 +35,6 @@ func (r fakeResolver) Resolve(context.Context, publish.Intent) (publish.Recovery
 
 var _ publish.CandidateResolver = fakeResolver{}
 
-// drainHarness bundles a store-backed publisher over one fakeGitHub.
 type drainHarness struct {
 	store  *store.Store
 	gh     *fakeGitHub
@@ -58,9 +54,6 @@ func newDrainHarness(t *testing.T) drainHarness {
 	return newDrainHarnessWithTrust(t, conformantTrust(t))
 }
 
-// newDrainHarnessWithTrust builds a drain harness whose publisher reads
-// automation trust from the given source, so a test can drive the drift
-// gate during recovery.
 func newDrainHarnessWithTrust(t *testing.T, trust publish.TrustSource) drainHarness {
 	t.Helper()
 	s := newTestStore(t)
@@ -80,9 +73,6 @@ func resolverFor(t *testing.T, c publish.Candidate) fakeResolver {
 	}
 }
 
-// testCandidateIdentity derives the identity a clean publish of
-// testCandidate converges to, using the same exported derivation an
-// external caller would.
 func testCandidateIdentity(t *testing.T) publish.Identity {
 	t.Helper()
 	recipe := testRecipe
@@ -122,10 +112,6 @@ func pendingPublications(t *testing.T, s *store.Store) []store.QueueEntry {
 	return pending
 }
 
-// assertOutcomeRecorded probes the inbox by idempotent re-insert: exactly
-// one outcome must already be committed under key, carrying the expected
-// payload. A probe that inserts (nothing was there) or finds a different
-// payload fails.
 func assertOutcomeRecorded(t *testing.T, s *store.Store, key string, want publish.Outcome) {
 	t.Helper()
 	payload, err := want.Encode()
@@ -149,19 +135,12 @@ func assertOutcomeRecorded(t *testing.T, s *store.Store, key string, want publis
 	}
 }
 
-// TestDrainConvergesPendingIntent: a recorded-but-unfinalized intent (a
-// clean publish whose finalize never ran) drains to exactly one branch,
-// one PR, one recorded outcome, and a dispatched row — with no second
-// external effect.
 func TestDrainConvergesPendingIntent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	h := newDrainHarness(t)
 	cand := testCandidate(t)
 
-	// Publish records the intent and creates the branch + PR, but nothing
-	// finalizes it: the outbox row is left pending, as after a crash
-	// between the external effect and local acceptance.
 	if _, err := h.pub.Publish(ctx, cand, testApprovedRecipes()); err != nil {
 		t.Fatalf("seed publish: %v", err)
 	}
@@ -275,9 +254,6 @@ func TestDrainExecutionIntentReauthenticatesRecordedExport(t *testing.T) {
 		t.Fatalf("pending after run-binding refusal = %d, want 1", got)
 	}
 
-	// Refute recovery with the terminal authority removed after the intent
-	// committed. The drain must read the persisted producing invocation and
-	// re-run its export gate before calling the transport or forge.
 	raw, err := sql.Open("sqlite", storePath)
 	if err != nil {
 		t.Fatalf("open raw test database: %v", err)
@@ -384,8 +360,6 @@ func TestPublishAfterGateAndFinalizeDoesNotRegateReturnedResult(t *testing.T) {
 			gh.mu.Lock()
 			gh.refs[gated.Identity().BranchName()] = cand.HeadSHA
 			gh.mu.Unlock()
-			// The external head now exists. A second pre-effect audit would
-			// reject this drift and strand the returned PR result.
 			audit.OIDCAvailable = true
 			return nil
 		},
@@ -411,8 +385,6 @@ func TestPublishAfterGateAndFinalizeDoesNotRegateReturnedResult(t *testing.T) {
 	})
 }
 
-// TestDrainNoPending: an empty outbox drains to zero with no GitHub
-// traffic.
 func TestDrainNoPending(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -467,10 +439,6 @@ func TestDrainPublicationIntentScopesRecoveryToInvocation(t *testing.T) {
 	}
 }
 
-// TestDrainRejectsCorruptIntent: a pending row whose payload names a
-// different invocation than its idempotency key is never published and
-// never dispatched; it stays pending as loud evidence (mirrors signet's
-// TestDispatchRejectsCorruptIntent).
 func TestDrainRejectsCorruptIntent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -481,7 +449,7 @@ func TestDrainRejectsCorruptIntent(t *testing.T) {
 		FormatVersion:   publish.IntentFormatCurrent,
 		Identity:        testCandidateIdentity(t).Digest(),
 		Branch:          testCandidateIdentity(t).BranchName(),
-		InvocationID:    "inv-other", // disagrees with the key
+		InvocationID:    "inv-other",
 		Repo:            "freeside-ai/evidence-repo",
 		BaseRef:         "main",
 		SourceHeadSHA:   testHeadSHA,
@@ -509,18 +477,11 @@ func TestDrainRejectsCorruptIntent(t *testing.T) {
 	}
 }
 
-// TestDrainRejectsDivergedResolver: a resolver that returns a candidate
-// deriving a different identity than the committed intent is refused
-// before any external effect — zero branches, zero PRs, row stays
-// pending. This is the returned-object trust boundary: the drain trusts
-// the engine to reload a candidate, never to reload the wrong one.
 func TestDrainRejectsDivergedResolver(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	h := newDrainHarness(t)
 
-	// Seed a self-consistent intent for the real candidate directly on
-	// the ledger (no external effect yet).
 	id := testCandidateIdentity(t)
 	key, err := publish.IntentKey("inv-0001", publish.IntentKindPublication)
 	if err != nil {
@@ -543,8 +504,6 @@ func TestDrainRejectsDivergedResolver(t *testing.T) {
 		t.Fatalf("seed intent: %v", err)
 	}
 
-	// The resolver returns a divergent candidate: a different head yields
-	// a different identity.
 	recipe := testRecipe
 	diverged := publish.Candidate{
 		Repo:         "freeside-ai/evidence-repo",
@@ -571,13 +530,6 @@ func TestDrainRejectsDivergedResolver(t *testing.T) {
 	}
 }
 
-// TestDrainRejectsInvocationMismatch: a resolver that returns the right
-// content (same identity) but a different InvocationID is refused before
-// any external effect. The content identity excludes the invocation, so
-// the content-axis check alone would pass; without the attempt-axis check
-// Publish would record a SECOND outbox row under the resolver's key,
-// leaving the original intent to re-drive forever. Zero effect, exactly
-// one pending row (the original), no second intent recorded.
 func TestDrainRejectsInvocationMismatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -605,7 +557,6 @@ func TestDrainRejectsInvocationMismatch(t *testing.T) {
 		t.Fatalf("seed intent: %v", err)
 	}
 
-	// Same content (same identity), different invocation.
 	mismatched := testCandidate(t)
 	mismatched.InvocationID = "inv-other"
 
@@ -621,13 +572,6 @@ func TestDrainRejectsInvocationMismatch(t *testing.T) {
 	}
 }
 
-// TestDrainRejectsAuthorizationMismatch (#168): a resolver that returns the
-// right content (same identity) and the same invocation, but a candidate
-// bound to a different authorization than the intent committed, is refused
-// before any external effect. The identity excludes the authorization
-// binding, so the content and attempt axes both pass; without the
-// authorization-axis check recovery would silently retarget to a different
-// authorizing record. Zero effect, the original row stays pending.
 func TestDrainRejectsAuthorizationMismatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -655,9 +599,6 @@ func TestDrainRejectsAuthorizationMismatch(t *testing.T) {
 		t.Fatalf("seed intent: %v", err)
 	}
 
-	// A distinct authorizing record for the same candidate (a re-run under a
-	// different producing invocation mints a different content id). Same
-	// identity and publishing invocation, different authorization.
 	otherIn := authorizingInput(t)
 	otherIn.InvocationID = "inv-verify-other"
 	otherID := newAuthorization(t, otherIn).ID
@@ -676,24 +617,15 @@ func TestDrainRejectsAuthorizationMismatch(t *testing.T) {
 	}
 }
 
-// TestDrainRefusesForeignOutcomeRow (refute-first: returned-inbox-row
-// trust boundary): the inbox is unique by idempotency key alone, so if
-// the outcome key is already occupied by a different record, the finalize
-// must not mark the intent dispatched with no valid outcome recorded. It
-// fails closed and the intent stays pending (the finalize transaction
-// rolls back the mark too).
 func TestDrainRefusesForeignOutcomeRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	h := newDrainHarness(t)
 	cand := testCandidate(t)
 
-	// A pending intent whose branch and PR already exist (publish left it
-	// unfinalized), so the drain reaches the finalize.
 	if _, err := h.pub.Publish(ctx, cand, testApprovedRecipes()); err != nil {
 		t.Fatalf("seed publish: %v", err)
 	}
-	// Pre-occupy the outcome key with a foreign record.
 	id := testCandidateIdentity(t)
 	if err := h.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, _, err := tx.RecordInbox(ctx, publish.OutcomeKey(id), publish.IntentKindOutcome, []byte(`{"foreign":true}`))
@@ -710,10 +642,6 @@ func TestDrainRefusesForeignOutcomeRow(t *testing.T) {
 	}
 }
 
-// TestDrainRefusesForeignOutcomeKind widens the returned-row refute pass:
-// matching payload bytes are not enough when the inbox is unique by key
-// alone. A row of another kind under the outcome key must roll back the
-// dispatched mark and remain loud, even if it copied the expected payload.
 func TestDrainRefusesForeignOutcomeKind(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -752,11 +680,6 @@ func TestDrainRefusesForeignOutcomeKind(t *testing.T) {
 	}
 }
 
-// TestPublishIdentityMatchesDerivation pins the drain's pre-publish
-// identity derivation against Publisher.Publish: a clean publish's
-// Result.Identity must equal the identity derived from the same
-// candidate coordinates, so the drain's divergence guard (which derives
-// the same way) can never disagree with a real publish.
 func TestPublishIdentityMatchesDerivation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -8,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindSettingsRevisions returns a migrated store to the schema 0141
-// leaves: it drops the tables 0142 creates and forgets 0142.
 func rewindSettingsRevisions(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindUsagePoolCallLimit(t, ctx, db)
@@ -24,9 +22,6 @@ func rewindSettingsRevisions(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestSettingsRevisionsMigrationCreatesTables proves migration 0142 creates
-// both settings tables keyed as the records need: one row per instance
-// revision, one per project and revision, and every column non-empty.
 func TestSettingsRevisionsMigrationCreatesTables(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

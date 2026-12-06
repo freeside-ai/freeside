@@ -156,8 +156,6 @@ func TestFollowUpFilingTokenSourceRevalidatesInstallationBeforeCacheHit(t *testi
 	}
 }
 
-// issueReadGrant is the exact scope set a conformant installation answers
-// an issue-read mint with.
 var issueReadGrant = map[string]string{"issues": "read", "pull_requests": "read", "metadata": "read"}
 
 func TestIssueReadTokenSourceScopesCacheAndAudit(t *testing.T) {
@@ -204,9 +202,6 @@ func TestIssueReadTokenSourceScopesCacheAndAudit(t *testing.T) {
 	}
 }
 
-// TestIssueReadTokenSourceRejectsDifferentGrants pins the exact grant: an
-// installation that answers with issue write access, or any extra scope, is
-// refused rather than handed to the research fetcher.
 func TestIssueReadTokenSourceRejectsDifferentGrants(t *testing.T) {
 	t.Parallel()
 	for name, scopes := range map[string]map[string]string{
@@ -263,10 +258,6 @@ func TestIssueReadTokenSourceRevalidatesInstallationBeforeCacheHit(t *testing.T)
 	}
 }
 
-// newMintCountingSource stands up a fixture-backed mint endpoint and a
-// CachedTokenSource over it, returning the source and a pointer to the
-// mint count. The fixture token expires at 13:00; now starts at
-// fixtureTime (12:00) and is advanced through the clock pointer.
 func newMintCountingSource(t *testing.T, clock *time.Time) (*publish.CachedTokenSource, *int) {
 	t.Helper()
 	mints := 0
@@ -285,9 +276,6 @@ func newMintCountingSource(t *testing.T, clock *time.Time) (*publish.CachedToken
 	return publish.NewCachedTokenSource(m, func() time.Time { return *clock }), &mints
 }
 
-// TestCachedTokenSourceReusesUntilExpiry: repeated Token calls inside
-// the token's lifetime mint exactly once (one audit row per mint, not
-// per request).
 func TestCachedTokenSourceReusesUntilExpiry(t *testing.T) {
 	t.Parallel()
 	clock := fixtureTime
@@ -310,9 +298,6 @@ func TestCachedTokenSourceReusesUntilExpiry(t *testing.T) {
 	}
 }
 
-// TestCachedTokenSourceRemintsNearExpiry: once inside the expiry skew
-// the cached token is no longer handed out — a token about to lapse
-// mid-publication would fail the path halfway.
 func TestCachedTokenSourceRemintsNearExpiry(t *testing.T) {
 	t.Parallel()
 	clock := fixtureTime
@@ -321,8 +306,6 @@ func TestCachedTokenSourceRemintsNearExpiry(t *testing.T) {
 	if _, err := src.Token(context.Background(), testTrustRepo); err != nil {
 		t.Fatalf("Token: %v", err)
 	}
-	// 12:59, one minute from the fixture's 13:00 expiry: inside the
-	// two-minute skew.
 	clock = fixtureTime.Add(59 * time.Minute)
 	if _, err := src.Token(context.Background(), testTrustRepo); err != nil {
 		t.Fatalf("Token near expiry: %v", err)
@@ -332,9 +315,6 @@ func TestCachedTokenSourceRemintsNearExpiry(t *testing.T) {
 	}
 }
 
-// TestCachedTokenSourceRevalidatesInstallationBeforeCacheHit proves a cached
-// credential is not handed out after the registration no longer reports the
-// owner installation.
 func TestCachedTokenSourceRevalidatesInstallationBeforeCacheHit(t *testing.T) {
 	t.Parallel()
 	discoveries := 0
@@ -380,9 +360,6 @@ func (s repositoryTrustSource) CurrentTrust(_ context.Context, repo string) (pub
 	return publish.CurrentTrust{Profile: &profile}, nil
 }
 
-// TestCachedTokenSourceIsolatesRegistrations covers the cache identity with two
-// private registrations whose installations deliberately share a synthetic
-// installation ID. Each registration mints and caches independently.
 func TestCachedTokenSourceIsolatesRegistrations(t *testing.T) {
 	t.Parallel()
 	const (
@@ -471,7 +448,6 @@ func TestCachedTokenSourceIsolatesRegistrations(t *testing.T) {
 	}
 }
 
-// TestCachedTokenSourceValidation covers the fail-fast argument check.
 func TestCachedTokenSourceValidation(t *testing.T) {
 	t.Parallel()
 	clock := fixtureTime
@@ -481,10 +457,6 @@ func TestCachedTokenSourceValidation(t *testing.T) {
 	}
 }
 
-// TestCheckRerunTokenSourceMintsOnlyRerun: the rerunner's token carries
-// actions:write and metadata:read and nothing else (#3598); a narrower or
-// broader grant, such as the actions:read an App registered before #3598
-// holds, is refused before it is cached or audited.
 func TestCheckRerunTokenSourceMintsOnlyRerun(t *testing.T) {
 	t.Parallel()
 	want := publish.Permissions{Actions: "write", Metadata: "read"}
@@ -528,9 +500,6 @@ func TestCheckRerunTokenSourceMintsOnlyRerun(t *testing.T) {
 	}
 }
 
-// TestHandBackLabelTokenSourceMintsOnlyLabelRemoval: the label remover's
-// token carries pull_requests:write and metadata:read and nothing else; any
-// other grant is refused before it is cached or audited.
 func TestHandBackLabelTokenSourceMintsOnlyLabelRemoval(t *testing.T) {
 	t.Parallel()
 	want := publish.Permissions{PullRequests: "write", Metadata: "read"}

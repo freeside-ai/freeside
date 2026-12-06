@@ -18,12 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestExporterInputScriptsLive runs TestInputScriptsDeliverManifestTreeAndRejectChanges
-// as root inside the exporter image, so the input seeder and observer scripts
-// meet the BusyBox tar, stat, find, and sha256sum they run with in
-// production, on a case-sensitive filesystem. Register its single container
-// with the caller's held rig; never acquire a second rig.
-//
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestExporterInputScriptsLive(t *testing.T) {
 	if os.Getenv("FREESIDE_INPUT_SCRIPT_LIVE") != "1" {
@@ -61,8 +55,6 @@ func TestExporterInputScriptsLive(t *testing.T) {
 	if err != nil {
 		t.Fatal("hold probe authorization:", err)
 	}
-	// Registered before the resource cleanup so LIFO cleanup releases the rig
-	// gate only after the probe is gone.
 	t.Cleanup(func() {
 		if err := authorization.Close(); err != nil {
 			t.Error(err)
@@ -121,7 +113,6 @@ func TestExporterInputScriptsLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Real time only bounds this opt-in I/O probe.
 	poll := time.NewTicker(250 * time.Millisecond)
 	defer poll.Stop()
 	for {

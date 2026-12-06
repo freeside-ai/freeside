@@ -30,7 +30,6 @@ func openStoreAt(t *testing.T, path string) *store.Store {
 	return storetest.Open(t, path, store.Options{})
 }
 
-// clock is a settable test clock.
 type clock struct{ now atomic.Value }
 
 func newClock(start time.Time) *clock {
@@ -162,10 +161,6 @@ func readOccurrence(
 	return got
 }
 
-// TestOneShotFiresAndTerminates is the §5.16 one-shot bullet under both
-// operating modes: the deadline fires once its instant passes, the handler
-// receives a trusted event carrying the expected generation and subject
-// version, and the consumption terminates the schedule fired-and-handled.
 func TestOneShotFiresAndTerminates(t *testing.T) {
 	for _, mode := range domain.AllOperatingModes {
 		t.Run(string(mode), func(t *testing.T) {
@@ -192,7 +187,6 @@ func TestOneShotFiresAndTerminates(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Not due yet: nothing fires.
 			if err := s.RunOnce(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +216,6 @@ func TestOneShotFiresAndTerminates(t *testing.T) {
 				t.Fatalf("occurrence = %+v", occ)
 			}
 
-			// Terminal schedules never fire again.
 			c.Set(epoch.Add(2 * time.Hour))
 			if err := s.RunOnce(ctx); err != nil {
 				t.Fatal(err)
@@ -234,9 +227,6 @@ func TestOneShotFiresAndTerminates(t *testing.T) {
 	}
 }
 
-// TestOneShotConsumptionMustTerminate enforces the §5.16 termination bullet
-// mechanically: a handler that leaves a one-shot armed in place is a
-// correctness error, not a silent leak.
 func TestOneShotConsumptionMustTerminate(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -257,18 +247,12 @@ func TestOneShotConsumptionMustTerminate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "must conclude or re-arm") {
 		t.Fatalf("RunOnce = %v", err)
 	}
-	// The refused consumption left the occurrence pending: durably
-	// redeliverable, never silently dropped.
 	occ := readOccurrence(t, st, sched.ID, 1, *sched.FireAt)
 	if occ.Status != domain.OccurrencePending {
 		t.Fatalf("occurrence = %+v", occ)
 	}
 }
 
-// TestRecurringCoalescesMissedFires is the §5.16 coalescing bullet: a
-// recurring schedule that missed fires delivers one occurrence at the
-// latest nominal instant with the gap recorded, and the clock advances past
-// it.
 func TestRecurringCoalescesMissedFires(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -288,8 +272,6 @@ func TestRecurringCoalescesMissedFires(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Ten intervals elapse unobserved (a stopped daemon): one fire, at the
-	// latest nominal instant, carrying the nine missed occurrences.
 	c.Set(epoch.Add(330 * time.Second))
 	if err := s.RunOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -307,7 +289,6 @@ func TestRecurringCoalescesMissedFires(t *testing.T) {
 		t.Fatalf("gap = %+v", ev.Gap)
 	}
 
-	// The next interval fires cleanly with no gap.
 	c.Set(wantNominal.Add(30 * time.Second))
 	if err := s.RunOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -318,9 +299,6 @@ func TestRecurringCoalescesMissedFires(t *testing.T) {
 	}
 }
 
-// TestPendingOccurrenceRedelivers is the §5.16 transactional bullet from
-// the scheduler's side: an occurrence left pending (a crash after the fire
-// committed, before consumption) is redelivered on the next pass.
 func TestPendingOccurrenceRedelivers(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -349,9 +327,6 @@ func TestPendingOccurrenceRedelivers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// First pass: the fire commits its pending occurrence, then the handler
-	// fails; the scheduler surfaces the correctness error and the
-	// occurrence stays pending.
 	if err := s.RunOnce(ctx); !errors.Is(err, handlerErr) {
 		t.Fatalf("RunOnce = %v", err)
 	}
@@ -360,7 +335,6 @@ func TestPendingOccurrenceRedelivers(t *testing.T) {
 		t.Fatalf("occurrence after failure = %+v", occ)
 	}
 
-	// Second pass (a restarted scheduler): the same identity redelivers.
 	fail = false
 	s2 := newScheduler(t, st, c, domain.ModeUnattended, map[domain.ScheduleKind]scheduler.Registration{
 		domain.SchedulePRChecksDeadline: {Handle: handle},
@@ -376,10 +350,6 @@ func TestPendingOccurrenceRedelivers(t *testing.T) {
 	}
 }
 
-// TestStaleEventReArms is the §5.16 stale-event fixture: a handler that
-// finds its expectation stale re-arms under a new generation with the
-// corrected binding, the stale pending occurrence is settled as
-// stale_generation, and the next fire carries the new expectation.
 func TestStaleEventReArms(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -387,8 +357,6 @@ func TestStaleEventReArms(t *testing.T) {
 	item := openItem(t, st, "item-1", "project-1")
 	sched := deadlineSchedule(item, epoch.Add(30*time.Minute))
 
-	// The subject moved after arming: bump the item's version so the
-	// event's expectation (version 1) is stale at consumption.
 	moved := item
 	moved.ItemVersion = 2
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
@@ -412,8 +380,6 @@ func TestStaleEventReArms(t *testing.T) {
 				return scheduler.Consumption{}, err
 			}
 			if current.ItemVersion != *ev.Subject.ItemVersion {
-				// Stale expectation: recompute and re-arm with the corrected
-				// binding and a fresh deadline.
 				subject := sc.Subject
 				subject.ItemVersion = ptr(current.ItemVersion)
 				reArmed, err := sc.ReArmed(subject, ptr(ev.FiredAt.Add(30*time.Minute)), ev.FiredAt)
@@ -444,7 +410,6 @@ func TestStaleEventReArms(t *testing.T) {
 		t.Fatalf("re-armed = %+v", got)
 	}
 
-	// The re-armed deadline fires under the new generation and terminates.
 	c.Set(got.FireAt.Add(time.Minute))
 	if err := s.RunOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -457,9 +422,6 @@ func TestStaleEventReArms(t *testing.T) {
 	}
 }
 
-// TestExpiryTerminatesBeforeEventConstruction is the fire-time validation
-// bullet's expiry leg: an expired schedule never constructs an event; it
-// terminates durably with the recorded reason and its clock removed.
 func TestExpiryTerminatesBeforeEventConstruction(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -504,11 +466,6 @@ func TestExpiryTerminatesBeforeEventConstruction(t *testing.T) {
 	}
 }
 
-// TestResolvedPolicyValidatedBeforeEventConstruction covers #461's full
-// fire-time authority matrix for workload schedules. Corruptions are written
-// past the normal store boundary to model damaged or adversarial persisted
-// state; every invalid case must fail before the trusted event reaches its
-// handler.
 func TestResolvedPolicyValidatedBeforeEventConstruction(t *testing.T) {
 	type mutateFunc func(*testing.T, *store.Store, *sql.DB, domain.AttentionItem)
 	cases := []struct {
@@ -727,9 +684,6 @@ func TestResolvedPolicyValidatedBeforeEventConstruction(t *testing.T) {
 	}
 }
 
-// TestSubjectConclusionRecordsProof is the fire-time subject-existence leg:
-// a watch over a concluded item resolves with recorded proof instead of
-// firing or silently disappearing.
 func TestSubjectConclusionRecordsProof(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -770,9 +724,6 @@ func TestSubjectConclusionRecordsProof(t *testing.T) {
 	}
 }
 
-// TestObserveFailedKeepsRecurringAlive: a transient observation failure is
-// an outcome, not an error — the occurrence settles, the schedule stays
-// armed, and the next nominal fire retries.
 func TestObserveFailedKeepsRecurringAlive(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -811,12 +762,6 @@ func TestObserveFailedKeepsRecurringAlive(t *testing.T) {
 	}
 }
 
-// TestStaleScanConcludesNothing: a concurrent re-arm between the due scan
-// and the conclusion (an onboarding CLI replacing an expired installation
-// intent while the daemon scheduler runs) must settle as a stale fire, not
-// as an attempted transition from the superseded snapshot — which would be
-// rejected as stale and stop the scheduler. The interleave is driven
-// through the SubjectLive hook, which runs exactly in that window.
 func TestStaleScanConcludesNothing(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -838,8 +783,6 @@ func TestStaleScanConcludesNothing(t *testing.T) {
 	fired := 0
 	var s *scheduler.Scheduler
 	reArmDuringValidation := func(context.Context, domain.Schedule) (bool, error) {
-		// The concurrent process replaces the intent: a fresh envelope under
-		// the next revision, re-armed as the next generation.
 		replacement := poll
 		replacement.Subject.DurableIntentRevision = ptr(int64(3))
 		replacement.ExpiresAt = ptr(c.Now().Add(10 * time.Minute))
@@ -847,8 +790,6 @@ func TestStaleScanConcludesNothing(t *testing.T) {
 		if err := s.Arm(ctx, replacement, c.Now().Add(2*time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		// Report the scanned subject dead so the fire path attempts its
-		// conclusion against the superseded snapshot.
 		return false, nil
 	}
 	s = newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
@@ -877,12 +818,6 @@ func TestStaleScanConcludesNothing(t *testing.T) {
 	}
 }
 
-// TestAdvancedClockIsNotFiredEarly: when another scheduler process advances
-// the shared clock between this process's due scan and its fire, the moved
-// timer must read as not-due — firing from it would deliver the next
-// nominal occurrence early and batch the cadence. The interleave is driven
-// through the SubjectLive hook, which runs between the scan and the clock
-// read.
 func TestAdvancedClockIsNotFiredEarly(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -904,8 +839,6 @@ func TestAdvancedClockIsNotFiredEarly(t *testing.T) {
 	fired := 0
 	advanced := epoch.Add(5 * time.Second)
 	advanceDuringValidation := func(context.Context, domain.Schedule) (bool, error) {
-		// The other process consumed this nominal fire and advanced the
-		// shared clock past now.
 		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			return tx.SetScheduleTimer(ctx, poll.ID, poll.Generation, advanced)
 		}); err != nil {
@@ -932,7 +865,6 @@ func TestAdvancedClockIsNotFiredEarly(t *testing.T) {
 	if fired != 0 {
 		t.Fatalf("advanced clock fired %d times", fired)
 	}
-	// The other process's clock is untouched.
 	var next time.Time
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -946,11 +878,6 @@ func TestAdvancedClockIsNotFiredEarly(t *testing.T) {
 	}
 }
 
-// TestStaleConsumptionRedelivers: a Commit that returns
-// ErrStaleConsumption abandons the whole consumption — the transaction
-// rolls back, the occurrence stays durably pending, the schedule is
-// untouched, and no error surfaces — so the next pass revalidates the fire
-// against the state that won the serialization.
 func TestStaleConsumptionRedelivers(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -992,7 +919,6 @@ func TestStaleConsumptionRedelivers(t *testing.T) {
 	if got := readSchedule(t, st, sched.ID); got.Status != domain.ScheduleArmed {
 		t.Fatalf("abandoned schedule = %+v", got)
 	}
-	// The redelivered fire consumes once the state agrees.
 	stale = false
 	if err := s.RunOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -1005,11 +931,6 @@ func TestStaleConsumptionRedelivers(t *testing.T) {
 	}
 }
 
-// TestConcurrentReArmMakesConsumptionStale: a re-arm that serializes
-// between the handler's return and its consuming transaction (onboarding
-// replacing an installation intent while the fire's handler runs) must
-// settle the fire as stale — never write the handler's old-generation
-// snapshot, whose rejected transition would stop the scheduler.
 func TestConcurrentReArmMakesConsumptionStale(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -1032,9 +953,6 @@ func TestConcurrentReArmMakesConsumptionStale(t *testing.T) {
 	s = newScheduler(t, st, c, domain.ModeAttendedDev, map[domain.ScheduleKind]scheduler.Registration{
 		domain.ScheduleInstallationPoll: {
 			Handle: func(_ context.Context, ev domain.ScheduleEvent, sc domain.Schedule) (scheduler.Consumption, error) {
-				// The concurrent process replaces the intent while this
-				// handler holds the old snapshot, then the handler concludes
-				// that old snapshot.
 				replacement := poll
 				replacement.Subject.DurableIntentRevision = ptr(int64(3))
 				replacement.ExpiresAt = ptr(c.Now().Add(10 * time.Minute))
@@ -1070,9 +988,6 @@ func TestConcurrentReArmMakesConsumptionStale(t *testing.T) {
 	}
 }
 
-// TestArmConvergence: absent creates; an unchanged armed schedule keeps its
-// generation and clock across restarts; a reconfigured shape re-arms under
-// the next generation.
 func TestArmConvergence(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
@@ -1089,8 +1004,6 @@ func TestArmConvergence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Restart with the same shape: generation 1 survives, and the clock is
-	// not reset (the timer still aims at the original first fire).
 	restarted := janitorSchedule(30)
 	restarted.CreatedAt = epoch.Add(time.Hour)
 	if err := s.Arm(ctx, restarted, epoch.Add(2*time.Hour)); err != nil {
@@ -1100,7 +1013,6 @@ func TestArmConvergence(t *testing.T) {
 		t.Fatalf("unchanged re-arm = %+v", got)
 	}
 
-	// A reconfigured cadence is a new generation.
 	widened := janitorSchedule(60)
 	widened.CreatedAt = epoch.Add(2 * time.Hour)
 	if err := s.Arm(ctx, widened, epoch.Add(2*time.Hour+time.Minute)); err != nil {

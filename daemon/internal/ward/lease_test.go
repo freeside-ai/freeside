@@ -15,23 +15,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// fakeLeaser is a scripted AuthStoreLeaser. Its default behaviour grants
-// exactly what is asked (fence 1) and accepts a matching release; per-method
-// overrides script refusals and takeovers. It records its calls into the
-// fake runtime's shared call log so tests can assert ordering against
-// runtime operations.
 type fakeLeaser struct {
-	rt       *fakeRuntime
-	lease    domain.AuthStoreMutationLease
-	released bool
-	volume   string
-	identity domain.AuthIdentity
-	holders  []domain.InvocationID
-	// volumeHolders records the holder each volume lookup named: the store
-	// resolves the mounted generation from it.
+	rt            *fakeRuntime
+	lease         domain.AuthStoreMutationLease
+	released      bool
+	volume        string
+	identity      domain.AuthIdentity
+	holders       []domain.InvocationID
 	volumeHolders []domain.InvocationID
-	// releaseCtxErr records the context state Release observed, so tests can
-	// prove the release ran detached from an already-cancelled run context.
 	releaseCtxErr error
 
 	onAcquire func(id domain.AuthIdentityID, holder domain.InvocationID, now, expiresAt time.Time) (domain.AuthStoreMutationLease, error)
@@ -40,9 +31,6 @@ type fakeLeaser struct {
 	onRelease func(id domain.AuthIdentityID, holder domain.InvocationID, fence int64, releasedAt time.Time) error
 	onVolume  func(id domain.AuthIdentityID) (string, error)
 
-	// Read-hold state (#1585). readMu guards it, since concurrent
-	// read-held handoffs share one leaser. Every hold ever granted stays in
-	// readHolds, keyed by holder; readReleased marks the ended ones.
 	readMu        sync.Mutex
 	readHolds     map[domain.InvocationID]domain.AuthStoreReadHold
 	readReleased  map[domain.InvocationID]bool
@@ -51,9 +39,6 @@ type fakeLeaser struct {
 	onReleaseRead func(id domain.AuthIdentityID, holder domain.InvocationID, acquiredAt, releasedAt time.Time) error
 }
 
-// grantRead models the store's read-hold rule: refused while the exclusive
-// lease is live or the holder already holds a live window; otherwise
-// exactly the requested window.
 func (l *fakeLeaser) grantRead(
 	id domain.AuthIdentityID, holder domain.InvocationID, now, expiresAt time.Time,
 ) (domain.AuthStoreReadHold, error) {
@@ -75,7 +60,6 @@ func (l *fakeLeaser) grantRead(
 	return hold, nil
 }
 
-// liveReadHolds counts the read windows granted and not released.
 func (l *fakeLeaser) liveReadHolds() int {
 	l.readMu.Lock()
 	defer l.readMu.Unlock()
@@ -158,7 +142,6 @@ func (l *fakeLeaser) GetIdentity(
 
 func (l *fakeLeaser) recordCall(s string) {
 	if l.rt == nil {
-		// Live tests drive a real runtime; there is no shared call log.
 		return
 	}
 	l.rt.mu.Lock()
@@ -260,8 +243,6 @@ func (l *fakeLeaser) Release(ctx context.Context, id domain.AuthIdentityID, hold
 	return nil
 }
 
-// leased wires a fixed clock and a fake leaser into the fixture and returns
-// the leased spec.
 func (fx *handoffFixture) leased(t *testing.T) (HandoffSpec, *fakeLeaser) {
 	t.Helper()
 	base := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
@@ -283,10 +264,6 @@ func (fx *handoffFixture) runSpec(t *testing.T, hs HandoffSpec) (*HandoffResult,
 	return res, err
 }
 
-// TestHandoffLeasedLifecycle pins the §5.4 window around the writer's whole
-// runtime: acquired before any runtime object exists, re-verified after the
-// last pre-start inspection, and released only after the writer is provably
-// gone.
 func TestHandoffLeasedLifecycle(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -317,8 +294,6 @@ func TestHandoffLeasedLifecycle(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffLeasedNilLeaserFailsClosed: a leased spec under a backend with
-// no leaser refuses before any runtime object exists.
 func TestHandoffLeasedNilLeaserFailsClosed(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -332,9 +307,6 @@ func TestHandoffLeasedNilLeaserFailsClosed(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedAcquireRefusalStopsRun: a store refusal (e.g. a live
-// lease held elsewhere) stops the run before any runtime object and keeps
-// its typed cause reachable.
 func TestHandoffLeasedAcquireRefusalStopsRun(t *testing.T) {
 	t.Parallel()
 	errHeld := errors.New("fixture: lease held by another holder")
@@ -359,8 +331,6 @@ func TestHandoffLeasedAcquireRefusalStopsRun(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedWrongBoundVolumeRefused proves the writable mount is gated
-// by trusted identity state, not by agreement between two caller fields.
 func TestHandoffLeasedWrongBoundVolumeRefused(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -383,10 +353,6 @@ func TestHandoffLeasedWrongBoundVolumeRefused(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedShortWindowRefused: a granted window that ends before the
-// run's budget is refused up front. A same-holder re-acquire converges on an
-// existing window without extending it, so this is the reused-holder case as
-// well as a misbehaving adapter.
 func TestHandoffLeasedShortWindowRefused(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -404,17 +370,11 @@ func TestHandoffLeasedShortWindowRefused(t *testing.T) {
 	if i := fx.rt.callIndex("create-volume " + names.Workspace); i != -1 {
 		t.Error("workspace volume was created despite the short lease window")
 	}
-	// The short window is provably this run's (fresh at acquisition), so
-	// the refusal releases it rather than abandoning it held to expiry.
 	if fx.rt.callIndex("lease-release identity-fixture") == -1 {
 		t.Error("the refused short window was never released")
 	}
 }
 
-// TestHandoffLeasedConvergedWindowRefused: a same-holder re-acquire converges
-// on a still-live window this run did not open (a crashed run's, or a
-// concurrent run under a reused holder ID). The gate refuses to ride it:
-// recovery or expiry ends the old window first.
 func TestHandoffLeasedConvergedWindowRefused(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -434,10 +394,6 @@ func TestHandoffLeasedConvergedWindowRefused(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedInProcessSlotSerializesIdentity: two concurrent leased
-// runs on one identity in one process cannot both hold the window, even when
-// a reused holder ID would make the store converge them: the backend's
-// per-identity slot refuses the second and frees when the run ends.
 func TestHandoffLeasedInProcessSlotSerializesIdentity(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -462,9 +418,6 @@ func TestHandoffLeasedInProcessSlotSerializesIdentity(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedWrongIdentityRefused: an adapter answering with some other
-// identity's lease is store output, not gate state; it is refused rather
-// than trusted.
 func TestHandoffLeasedWrongIdentityRefused(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -479,9 +432,6 @@ func TestHandoffLeasedWrongIdentityRefused(t *testing.T) {
 	wantCheckFailure(t, err, CheckAuthStoreMutationLease)
 }
 
-// TestHandoffLeasedTakeoverRefusesWriterStart: a bumped fence observed at the
-// pre-start re-verification means another holder owns the window; the
-// credential-bearing writer must never start.
 func TestHandoffLeasedTakeoverRefusesWriterStart(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -501,10 +451,6 @@ func TestHandoffLeasedTakeoverRefusesWriterStart(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffLeasedReVerifyRowRegated: the pre-start re-read crosses the
-// same trust boundary as acquisition, so a row that would pass the old
-// holder-and-fence check but is malformed, names another identity, or
-// carries a moved window must refuse the writer start.
 func TestHandoffLeasedReVerifyRowRegated(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(domain.AuthStoreMutationLease) domain.AuthStoreMutationLease{
@@ -540,10 +486,6 @@ func TestHandoffLeasedReVerifyRowRegated(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedExpiredBeforeStartRefused: a window observed lapsed at the
-// pre-start re-verification refuses the start even when holder and fence
-// still match (an incoherent store row, not an expected lapse — the window
-// was sized past the budget).
 func TestHandoffLeasedExpiredBeforeStartRefused(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -563,10 +505,6 @@ func TestHandoffLeasedExpiredBeforeStartRefused(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestReleaseAuthStoreLeaseDetachesFromCancelledContext: the one call that
-// ends the window must reach the store even when the run's context is
-// already cancelled — a window outliving the run blocks the identity until
-// expiry.
 func TestReleaseAuthStoreLeaseDetachesFromCancelledContext(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -592,9 +530,6 @@ func TestReleaseAuthStoreLeaseDetachesFromCancelledContext(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedReleaseFailureFailsGate: teardown's release failure is a
-// teardown problem — the identity stays serialized until expiry, and the gate
-// must say so rather than deliver a result that looks fully cleaned up.
 func TestHandoffLeasedReleaseFailureFailsGate(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -611,14 +546,10 @@ func TestHandoffLeasedReleaseFailureFailsGate(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffLeasedPreflightRefusalOpensNoWindow: caller-controlled shape
-// refusals run before the mutation window, so no lease needs cleanup.
 func TestHandoffLeasedPreflightRefusalOpensNoWindow(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	hs, l := fx.leased(t)
-	// An extra read-only mount colliding with the workspace target fails
-	// validateAgentSpec.
 	hs.Agent.CredentialMounts = append(hs.Agent.CredentialMounts,
 		CredentialMount{
 			Volume: "collide", Target: fx.cfg.withDefaults().WorkspaceTarget,
@@ -634,9 +565,6 @@ func TestHandoffLeasedPreflightRefusalOpensNoWindow(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedMutationAttested: the writer mutates its store inside the
-// window, and the result attests it — digests differ, Mutated is true, and
-// the record carries the lease's identity, holder, fence, and window.
 func TestHandoffLeasedMutationAttested(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -670,9 +598,6 @@ func TestHandoffLeasedMutationAttested(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffLeasedUnchangedStoreAttestedUnmutated: a leased writer that
-// never touches its store yields equal digests and Mutated false — the
-// observation reports what happened, not what the lease allowed.
 func TestHandoffLeasedUnchangedStoreAttestedUnmutated(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -692,8 +617,6 @@ func TestHandoffLeasedUnchangedStoreAttestedUnmutated(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffNonLeasedZeroAuthStoreObservation: a run with no lease claim
-// reports the zero observation, distinguishable by Leased.
 func TestHandoffNonLeasedZeroAuthStoreObservation(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -712,8 +635,6 @@ func TestHandoffNonLeasedZeroAuthStoreObservation(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedTamperedCredProofRefused: a proof carrying a wrong nonce
-// is a file anyone could have left; the observation is refused, categorically.
 func TestHandoffLeasedTamperedCredProofRefused(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -731,9 +652,6 @@ func TestHandoffLeasedTamperedCredProofRefused(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffLeasedRuntimeReadOnlyLeasedMountRefused: the runtime realizing
-// the leased mount read-only would deliver a writer that cannot refresh; the
-// mount-topology comparison catches the divergence before the writer starts.
 func TestHandoffLeasedRuntimeReadOnlyLeasedMountRefused(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -759,18 +677,11 @@ func TestHandoffLeasedRuntimeReadOnlyLeasedMountRefused(t *testing.T) {
 	fx.assertReaped(t)
 }
 
-// TestHandoffLeasedWriterSurvivalKeepsLease: when teardown cannot prove the
-// writer absent, releasing the window would invite a second holder to mutate
-// beside a possibly-live writer. The lease stays held and the gate says so.
 func TestHandoffLeasedWriterSurvivalKeepsLease(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	hs, l := fx.leased(t)
 	names := namesFor(hs.RunID)
-	// The writer refuses to stop: waitStopped times out mid-run, and
-	// teardown's delete reports success while the survivor stays listed. The
-	// running state is faked only once the writer actually started, so the
-	// pre-start inspect-while-stopped gate still passes.
 	started := false
 	fx.rt.onStart = func(id string) error {
 		if id == names.Agent {
@@ -792,14 +703,12 @@ func TestHandoffLeasedWriterSurvivalKeepsLease(t *testing.T) {
 	}
 	fx.rt.onDeleteContainer = func(id string) (bool, error) {
 		if id == names.Agent {
-			return true, nil // lie: report success, keep the survivor
+			return true, nil
 		}
 		return false, nil
 	}
 
 	_, err := fx.runSpec(t, hs)
-	// The mid-run stop timeout is the primary failure; teardown's kept-held
-	// record joins it rather than replacing it.
 	wantCheckFailure(t, err, CheckWriterTermination)
 	if err == nil || !strings.Contains(err.Error(), "kept held") {
 		t.Errorf("error does not record the kept-held lease: %v", err)
@@ -812,12 +721,6 @@ func TestHandoffLeasedWriterSurvivalKeepsLease(t *testing.T) {
 	}
 }
 
-// TestHandoffLeasedTargetCoveringProofPathRefused: a writable credential
-// target overlapping the configured credential proof path in either
-// direction fails every leased handoff mid-run — covering it shadows the
-// proof write; nested beneath it, the proof path is forced to be a
-// directory the observer's file redirect can never land on. Both are
-// refused up front, before the lease or any object.
 func TestHandoffLeasedTargetCoveringProofPathRefused(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"/handoff-cred.txt", "/handoff-cred.txt/store", "/handoff-cred.txt/nested-under-proof"} {
@@ -826,12 +729,9 @@ func TestHandoffLeasedTargetCoveringProofPathRefused(t *testing.T) {
 			hs, _ := fx.leased(t)
 			switch target {
 			case "/handoff-cred.txt/store":
-				// The covering direction: the proof path sits under the target.
 				fx.cfg.CredProofPath = "/handoff-cred.txt/store/proof.txt"
 				hs.Agent.CredentialMounts[0].Target = "/handoff-cred.txt/store"
 			default:
-				// Equal, and the inverse direction: the target sits under the
-				// configured proof path.
 				hs.Agent.CredentialMounts[0].Target = target
 			}
 

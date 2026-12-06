@@ -13,10 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// TestProductionAuthoringCheckpointKeyBindsCandidate proves the authoring key
-// binds the run, head, and base, so a new head or a base advance selects a
-// distinct key. That is what makes the next clean review get its own author run
-// and never render an artifact written for a different candidate.
 func TestProductionAuthoringCheckpointKeyBindsCandidate(t *testing.T) {
 	t.Parallel()
 	base := productionAuthoringCheckpointKey("run-1", "head-a", "base-a")
@@ -39,9 +35,6 @@ func TestProductionAuthoringCheckpointKeyBindsCandidate(t *testing.T) {
 	}
 }
 
-// TestValidateAuthoringCheckpoint proves the reconstruction boundary fails
-// closed: only a checkpoint whose identity matches the expected candidate and
-// whose fallback/artifact state is internally consistent is accepted.
 func TestValidateAuthoringCheckpoint(t *testing.T) {
 	t.Parallel()
 	want := productionAuthoringCheckpoint{
@@ -81,9 +74,6 @@ func TestValidateAuthoringCheckpoint(t *testing.T) {
 	}
 }
 
-// TestValidAuthoredPublicationTitle proves the authored-title contract matches
-// the single-line contract literal and v1 titles hold: non-empty, trimmed, and
-// free of embedded carriage returns or newlines.
 func TestValidAuthoredPublicationTitle(t *testing.T) {
 	t.Parallel()
 	valid := []string{"Authored PR title", "Fix the pane focus race"}
@@ -107,9 +97,6 @@ func TestValidAuthoredPublicationTitle(t *testing.T) {
 	}
 }
 
-// TestReadArtifactTextVerifiesDigest proves the instruction-snapshot read fails
-// closed when the store returns bytes that do not hash to the requested digest,
-// so corrupted or incorrectly restored control-plane text cannot be substituted.
 func TestReadArtifactTextVerifiesDigest(t *testing.T) {
 	t.Parallel()
 	body := []byte("trusted instruction snapshot")
@@ -121,7 +108,6 @@ func TestReadArtifactTextVerifiesDigest(t *testing.T) {
 	if got, err := w.readArtifactText(domain.Digest(contentaddr.Sum(body))); err != nil || got != string(body) {
 		t.Fatalf("matching digest: got %q err %v", got, err)
 	}
-	// The store returns `body`, which does not hash to this requested digest.
 	_, err := w.readArtifactText(domain.Digest(contentaddr.Sum([]byte("different"))))
 	if err == nil || !errors.Is(err, domain.ErrParentKeyMismatch) {
 		t.Fatalf("mismatch: err = %v, want ErrParentKeyMismatch", err)
@@ -165,20 +151,14 @@ func TestBoundValidText(t *testing.T) {
 	if got := boundValidText("abcdefghij", 4); got != "abcd" {
 		t.Fatalf("truncation = %q, want abcd", got)
 	}
-	// Invalid UTF-8 bytes are dropped, keeping the field valid UTF-8.
 	if got := boundValidText("a\xffb", 16); got != "ab" {
 		t.Fatalf("invalid UTF-8 not dropped: %q", got)
 	}
-	// A multibyte rune is not split at the cap.
-	if got := boundValidText("é"+"éé", 3); got != "é" { // each é is 2 bytes
+	if got := boundValidText("é"+"éé", 3); got != "é" {
 		t.Fatalf("truncation split a rune: %q", got)
 	}
 }
 
-// TestReadPRTemplate proves the template is read from the base commit's objects,
-// not a working tree. The production FetchBase checkout has no working-tree
-// files, so the test removes the worktree copy before reading to confirm the
-// read resolves the committed blob rather than the filesystem.
 func TestReadPRTemplate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -207,21 +187,16 @@ func TestReadPRTemplate(t *testing.T) {
 	runRemediationGit(t, repo, nil, "commit", "-q", "-m", "add template")
 	base := strings.TrimSpace(string(runRemediationGit(t, repo, nil, "rev-parse", "HEAD")))
 
-	// Remove the working-tree copy: the production checkout has none, so a read
-	// that still succeeds must resolve the base commit's blob.
 	if err := os.Remove(filepath.Join(github, "PULL_REQUEST_TEMPLATE.md")); err != nil {
 		t.Fatal(err)
 	}
 	if got := readPRTemplate(ctx, work, repo, base); got != body {
 		t.Fatalf("template = %q, want %q", got, body)
 	}
-	// The earlier base still predates the template.
 	if got := readPRTemplate(ctx, work, repo, emptyBase); got != "" {
 		t.Fatalf("pre-template base returned %q", got)
 	}
 
-	// docs/ is a supported GitHub template location: a template stored only there
-	// is resolved too.
 	docsRepo := t.TempDir()
 	runRemediationGit(t, docsRepo, nil, "init", "-q")
 	if err := os.MkdirAll(filepath.Join(docsRepo, "docs"), 0o750); err != nil {

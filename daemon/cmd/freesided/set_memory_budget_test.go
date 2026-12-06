@@ -42,11 +42,6 @@ func recordedMemoryBudget(t *testing.T, st *store.Store) (int, bool) {
 	return budgetMiB, recorded
 }
 
-// TestSetMemoryBudgetRecordsOnlyTheBudget: the first budget reports no
-// previous one, a change reports the one it replaces, a repeat writes
-// nothing, and a budget below 1 MiB or a missing flag is refused and leaves
-// the recorded one. No client syncs the budget, so none of it moves the
-// revision.
 func TestSetMemoryBudgetRecordsOnlyTheBudget(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

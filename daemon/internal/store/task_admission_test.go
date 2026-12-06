@@ -91,9 +91,6 @@ func TestTaskAdmissionRejectsLateMilestoneAfterSlotIsTaken(t *testing.T) {
 	}
 }
 
-// releasedRunFixture opens a store holding one task with the runs "released"
-// and "other", then admits and releases "released": the state label intake
-// leaves when it releases an undecided admitted start (#1770).
 func releasedRunFixture(t *testing.T, path string) (*store.Store, domain.TaskID) {
 	t.Helper()
 	s := openStoreAt(t, path, store.Options{})
@@ -135,10 +132,6 @@ func readTask(t *testing.T, s *store.Store, id domain.TaskID) domain.Task {
 	return task
 }
 
-// TestRecordTaskStartAfterReleaseRestartsReleasedRun covers the restart and
-// its episode: the run takes its slot again under a fresh source id, a replay
-// records nothing, the restart owns the run's workflow episode, and a
-// completion of the run releases the restarted slot.
 func TestRecordTaskStartAfterReleaseRestartsReleasedRun(t *testing.T) {
 	t.Parallel()
 	path := tempDBPath(t)
@@ -174,8 +167,6 @@ func TestRecordTaskStartAfterReleaseRestartsReleasedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Only the completion binding is exercised here; publication evidence has
-	// its own tests.
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -199,10 +190,6 @@ func TestRecordTaskStartAfterReleaseRestartsReleasedRun(t *testing.T) {
 	}
 }
 
-// TestRecordTaskStartAfterReleaseRefusesOtherStates covers the refusals: a
-// restart needs the run's own newest start followed by that start's bound
-// release and no operator abandonment of it, an open workflow episode, and no
-// cancellation fence.
 func TestRecordTaskStartAfterReleaseRefusesOtherStates(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
@@ -224,14 +211,10 @@ func TestRecordTaskStartAfterReleaseRefusesOtherStates(t *testing.T) {
 			if err := tx.RecordTaskStartAfterRelease(ctx, "released", now); err != nil {
 				return err
 			}
-			// An abandonment not bound to the restart still ends the slot,
-			// but it is not the released state a restart follows.
 			return tx.RecordTaskLifecycleFact(ctx, taskID, domain.TaskLifecycleFact{
 				Kind: domain.TaskLifecycleAbandoned, RunID: "released", SourceID: "abandon:unbound", RecordedAt: now,
 			})
 		}, "released", store.ErrTaskAdmissionRequired},
-		// An operator abandon of a decided start whose closure has not yet
-		// committed (#2696): the start's only end is the operator's.
 		{"operator abandoned the newest start", func(ctx context.Context, tx *store.WriteTx, taskID domain.TaskID) error {
 			if err := tx.RecordTaskStartAfterRelease(ctx, "released", now); err != nil {
 				return err
@@ -243,8 +226,6 @@ func TestRecordTaskStartAfterReleaseRefusesOtherStates(t *testing.T) {
 			_, err := tx.AbandonTask(ctx, taskID, now)
 			return err
 		}, "released", store.ErrTaskAdmissionRequired},
-		// What `freesided abandon` does on a released task: its own abandonment,
-		// then the closure that binds to it.
 		{"operator closed the released episode", func(ctx context.Context, tx *store.WriteTx, taskID domain.TaskID) error {
 			if _, err := tx.AbandonTask(ctx, taskID, now); err != nil {
 				return err
@@ -287,9 +268,6 @@ func TestRecordTaskStartAfterReleaseRefusesOtherStates(t *testing.T) {
 	}
 }
 
-// TestReleaseTaskStart covers label intake's release: one abandoned fact under
-// the release source id that ends the slot, a no-op replay, and nothing for a
-// task with no start.
 func TestReleaseTaskStart(t *testing.T) {
 	t.Parallel()
 	s, taskID := releasedRunFixture(t, tempDBPath(t))

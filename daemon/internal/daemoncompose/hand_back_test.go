@@ -17,18 +17,12 @@ import (
 
 const handBackTestLabel = "needs rework"
 
-// staticHandBackLabel names label for every project.
 func staticHandBackLabel(label string) publish.HandBackLabelLookup {
 	return func(context.Context, *store.ReadTx, domain.ProjectID) (string, error) { return label, nil }
 }
 
-// handBackTestMergeBase is the merge base the fake forge reports for the
-// handed-back head: not the base the last review used, as after a rebase.
 var handBackTestMergeBase = strings.Repeat("e", 40)
 
-// handBackReconciler observes reentryReadyItem's pull request open on the
-// head the lander pushed, with labels, and the maintainer's conversation
-// comment on that head when comment is set.
 func handBackReconciler(st *store.Store, labels []string, comment bool) (*ActiveResourceReconciler, *[]string) {
 	activity := publish.PullReviewObservation{}
 	if comment {
@@ -53,12 +47,6 @@ func handBackReconciler(st *store.Store, labels []string, comment bool) (*Active
 	return &reconciler, &reads
 }
 
-// TestActiveResourceStartsHandBackCycle proves a labeled pull request's new
-// head supersedes the ready item without starting a head_changed re-entry,
-// and the maintainer's comment on that head, read on the next pass, seals a
-// hand_back authority that adopts the head at its merge base with the target,
-// read from the forge once, and queues the cycle's task. A later pass starts
-// no second cycle (issue #3160).
 func TestActiveResourceStartsHandBackCycle(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -102,10 +90,6 @@ func TestActiveResourceStartsHandBackCycle(t *testing.T) {
 	}
 }
 
-// TestActiveResourceHandBackReadsTheRunsProjectLabel: the label that marks
-// a hand-back is the one the run's project names (#3209). While only another
-// project names the label on the pull request, its head change is an
-// ordinary one: no hand-back cycle starts and no merge base is read.
 func TestActiveResourceHandBackReadsTheRunsProjectLabel(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -130,10 +114,6 @@ func TestActiveResourceHandBackReadsTheRunsProjectLabel(t *testing.T) {
 	}
 }
 
-// TestActiveResourceHandBackWaitsForAComment proves a labeled pull request
-// whose head moved starts nothing until an admitted account comments: the
-// head change supersedes the ready item, as any head change does, but starts
-// no head_changed re-entry, which the hand-back cycle would replace.
 func TestActiveResourceHandBackWaitsForAComment(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -153,9 +133,6 @@ func TestActiveResourceHandBackWaitsForAComment(t *testing.T) {
 	}
 }
 
-// TestActiveResourceHandBackNeedsTheLabel proves the same comment on an
-// unlabeled pull request starts no hand-back cycle: the moved head starts
-// the ordinary head_changed re-entry instead.
 func TestActiveResourceHandBackNeedsTheLabel(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -173,8 +150,6 @@ func TestActiveResourceHandBackNeedsTheLabel(t *testing.T) {
 	}
 }
 
-// handBackNotices returns every hand_back_comment_missing notice, in any
-// status.
 func handBackNotices(t *testing.T, st *store.Store) []domain.AttentionItem {
 	t.Helper()
 	var snapshots []store.Snapshotted[domain.AttentionItem]
@@ -193,9 +168,6 @@ func handBackNotices(t *testing.T, st *store.Store) []domain.AttentionItem {
 	return notices
 }
 
-// assertHandBackNotice requires exactly one notice and that it is open on
-// head, observed through ready, with a reason that names the pull request,
-// the head, and what is missing.
 func assertHandBackNotice(t *testing.T, st *store.Store, ready domain.ItemID, head, missing string) {
 	t.Helper()
 	notices := handBackNotices(t, st)
@@ -223,11 +195,6 @@ func assertHandBackNoticeResolved(t *testing.T, st *store.Store, id domain.ItemI
 	}
 }
 
-// TestActiveResourceHandBackRaisesCommentNotice proves a labeled pull
-// request whose moved head no one commented on raises one advisory notice
-// on the second pass that sees it wait, through the concluded ready item,
-// raises nothing more while it still waits, and resolves it when the label
-// comes off (issue #3192).
 func TestActiveResourceHandBackRaisesCommentNotice(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -259,9 +226,6 @@ func TestActiveResourceHandBackRaisesCommentNotice(t *testing.T) {
 	assertHandBackNoticeResolved(t, st, handBackWaitItemID(item.ID, reentryTestNewHead))
 	assertNoReentry(t, st, *item.Subject.RunID)
 
-	// After the daemon resolves an unacknowledged notice, the label put back
-	// on the same head raises a repeat notice under "-2" on the second pass
-	// and keeps it open without further writes (issue #3387).
 	relabeled, _ := handBackReconciler(st, []string{handBackTestLabel}, false)
 	relabeled.projects = reconciler.projects
 	reconcileClean(t, relabeled, "first pass with the label back")
@@ -287,10 +251,6 @@ func TestActiveResourceHandBackRaisesCommentNotice(t *testing.T) {
 	}
 }
 
-// TestActiveResourceHandBackNoNoticeWhileACycleRuns proves a labeled head
-// with no comment raises no notice while another cycle's task still acts
-// for the run: here an external review cycle the maintainer's inline
-// comments on the published head started before the lander pushed.
 func TestActiveResourceHandBackNoNoticeWhileACycleRuns(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -313,9 +273,6 @@ func TestActiveResourceHandBackNoNoticeWhileACycleRuns(t *testing.T) {
 	}
 }
 
-// TestActiveResourceHandBackNoticeNamesUnlistedCommenters proves the notice
-// names an account that commented but is not on the allowlist, and that
-// the admitted maintainer's comment, which starts the cycle, resolves it.
 func TestActiveResourceHandBackNoticeNamesUnlistedCommenters(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -348,10 +305,6 @@ func TestActiveResourceHandBackNoticeNamesUnlistedCommenters(t *testing.T) {
 	assertHandBackNoticeResolved(t, st, handBackWaitItemID(item.ID, reentryTestNewHead))
 }
 
-// TestActiveResourceHandBackNoticeOnTheReadyHead proves a labeled pull
-// request whose head did not move raises the notice through its open ready
-// item, that the head moving on resolves it, and that the pull request
-// closing resolves the new head's notice.
 func TestActiveResourceHandBackNoticeOnTheReadyHead(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -391,9 +344,6 @@ func TestActiveResourceHandBackNoticeOnTheReadyHead(t *testing.T) {
 	assertHandBackNoticeResolved(t, st, newHead)
 }
 
-// TestActiveResourceHandBackAdmittedCommentRaisesNoNotice proves an admitted
-// comment on the head raises no notice though the cycle it makes due cannot
-// start: the comment is there, and the refusal is reported on its own.
 func TestActiveResourceHandBackAdmittedCommentRaisesNoNotice(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -418,10 +368,6 @@ func TestActiveResourceHandBackAdmittedCommentRaisesNoNotice(t *testing.T) {
 	assertNoReentry(t, st, *item.Subject.RunID)
 }
 
-// TestActiveResourceHandBackAcknowledgedNoticeSuppressesRepeat proves an
-// acknowledge command stored on an open notice before the daemon resolves it
-// keeps a later relabel of the same head from raising a repeat notice
-// (issue #3387).
 func TestActiveResourceHandBackAcknowledgedNoticeSuppressesRepeat(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
@@ -485,10 +431,6 @@ func TestActiveResourceHandBackAcknowledgedNoticeSuppressesRepeat(t *testing.T) 
 	}
 }
 
-// TestConvergeHandBackWaitAnsweredReason proves a gap whose comments an
-// earlier cycle already answered explains that a new comment from an
-// admitted account is needed instead of saying no one commented, both alone
-// and alongside unlisted commenters (issue #3387).
 func TestConvergeHandBackWaitAnsweredReason(t *testing.T) {
 	t.Parallel()
 	const answeredSentence = "An earlier cycle already answered comments on this head; a new comment from an admitted account is needed to start another."

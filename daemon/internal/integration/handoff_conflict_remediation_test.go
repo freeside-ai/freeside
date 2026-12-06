@@ -18,8 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// handoffConflictInputForTest is the part of a remediation input a handoff
-// conflict's first round adds or empties.
 type handoffConflictInputForTest struct {
 	BaseSHA              string           `json:"base_sha"`
 	HeadSHA              string           `json:"head_sha"`
@@ -39,8 +37,6 @@ type handoffConflictAccountForTest struct {
 	VerificationTranscript string                      `json:"verification_transcript"`
 }
 
-// handoffConflictRemediation is what a conflict at handoff started: the
-// authority it sealed, and the remediation's admission and input.
 type handoffConflictRemediation struct {
 	authority domain.PublicationSuccessor
 	check     domain.HandoffCheck
@@ -50,9 +46,6 @@ type handoffConflictRemediation struct {
 	account   handoffConflictAccountForTest
 }
 
-// startHandoffConflictRemediation reconciles until a conflict at the current
-// publication's handoff sealed its authority and the remediation of round
-// started, restarting the engine between the seal and the dispatch.
 func (p *productionPublicationHarness) startHandoffConflictRemediation(
 	t *testing.T, round int,
 ) handoffConflictRemediation {
@@ -63,8 +56,6 @@ func (p *productionPublicationHarness) startHandoffConflictRemediation(
 	})
 }
 
-// startHandoffConflictRemediationWith is startHandoffConflictRemediation with
-// the remediation's driver script.
 func (p *productionPublicationHarness) startHandoffConflictRemediationWith(
 	t *testing.T, round int, script fake.StageScript,
 ) handoffConflictRemediation {
@@ -86,11 +77,7 @@ func (p *productionPublicationHarness) startHandoffConflictRemediationWith(
 		}
 		return found
 	}
-	// The conflicted publication is current until the authority seals; its
-	// handoff check is the one that sealed the tip.
 	conflicted := p.handoffCheckPublication(t)
-	// The publication lane seals the authority, and the dispatch lane runs
-	// only before it does, so the remediation starts after the restart.
 	for pass := 0; ; pass++ {
 		if pass == 8 {
 			t.Fatalf("no handoff conflict authority for round %d within %d passes", round+1, pass)
@@ -106,8 +93,6 @@ func (p *productionPublicationHarness) startHandoffConflictRemediationWith(
 			t.Fatal(err)
 		}
 	}
-	// The seal, the task's end, and the remediation's intent are one write:
-	// a restart here dispatches the remediation and audits nothing again.
 	var check domain.HandoffCheck
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -169,9 +154,6 @@ func (p *productionPublicationHarness) startHandoffConflictRemediationWith(
 	return r
 }
 
-// finishHandoffConflictRemediation records the remediation's export, its
-// candidate built on the sealed tip with content, and scripts the clean review
-// of the cycle's first round there.
 func (p *productionPublicationHarness) finishHandoffConflictRemediation(
 	t *testing.T, r handoffConflictRemediation, content string,
 ) {
@@ -212,8 +194,6 @@ func (p *productionPublicationHarness) finishHandoffConflictRemediation(
 	p.scriptCleanReview(r.authority.ReviewRound, tip, remediated.HeadSHA)
 }
 
-// handoffCheckPublication is the run's current publication, whose handoff
-// check a conflict would seal.
 func (p *productionPublicationHarness) handoffCheckPublication(t *testing.T) domain.InvocationID {
 	t.Helper()
 	var publication domain.InvocationID
@@ -227,9 +207,6 @@ func (p *productionPublicationHarness) handoffCheckPublication(t *testing.T) dom
 	return publication
 }
 
-// restartHandoffConflict restarts the engine and checks the run still holds
-// r's authority and the handoff check that sealed its tip, unchanged; the
-// caller's next pass runs on the restarted engine.
 func (p *productionPublicationHarness) restartHandoffConflict(t *testing.T, r handoffConflictRemediation) {
 	t.Helper()
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
@@ -252,9 +229,6 @@ func (p *productionPublicationHarness) restartHandoffConflict(t *testing.T, r ha
 	}
 }
 
-// assertHandoffConflictPublished checks the remediated head met a fresh
-// handoff check at the tip it was written on, needing no merge, and is the
-// head the run's one pull request carries.
 func (p *productionPublicationHarness) assertHandoffConflictPublished(
 	t *testing.T, r handoffConflictRemediation,
 ) {
@@ -296,10 +270,6 @@ func (p *productionPublicationHarness) assertHandoffConflictPublished(
 	}
 }
 
-// TestHandoffConflictRemediatesAtTheTip: plan §7, revision 110. A head that
-// conflicts with the tip is remediated at that tip, and the new head is
-// verified, reviewed, handed off, and published as the run's first pull
-// request. The conflicted head is never published.
 func TestHandoffConflictRemediatesAtTheTip(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -318,8 +288,6 @@ func TestHandoffConflictRemediatesAtTheTip(t *testing.T) {
 	if refs, prs := p.forge.Counts(); refs != 0 || prs != 0 {
 		t.Fatalf("conflicted head reached the forge: %d refs, %d prs", refs, prs)
 	}
-	// A restart after the remediation's admission, and another after its
-	// import, resume the same authority and sealed tip.
 	p.restartHandoffConflict(t, r)
 	p.finishHandoffConflictRemediation(t, r, "conflicting upstream change\nproduction change\n")
 	if _, err := p.reconcileLanes(); err != nil {
@@ -335,9 +303,6 @@ func TestHandoffConflictRemediatesAtTheTip(t *testing.T) {
 	if refs, prs := p.forge.Counts(); refs != 1 || prs != 1 {
 		t.Fatalf("publication effects = %d refs, %d prs, want one of each", refs, prs)
 	}
-	// The run's timeline shows the conflict's remediation on the round whose
-	// head conflicted, though it is at the tip and no finding was routed to
-	// it, and the tip's review reviews that remediation (issue #3609).
 	timeline, err := p.attention.GetRunTimeline(p.ctx, p.runID)
 	if err != nil {
 		t.Fatalf("run timeline after publication: %v", err)
@@ -353,9 +318,6 @@ func TestHandoffConflictRemediatesAtTheTip(t *testing.T) {
 	}
 }
 
-// TestHandoffVerificationFailureRemediatesAtTheTip: a merge into the tip that
-// fails verification is remediated like a textual conflict, and the input
-// carries the failed verification's steps and transcript.
 func TestHandoffVerificationFailureRemediatesAtTheTip(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -381,10 +343,6 @@ func TestHandoffVerificationFailureRemediatesAtTheTip(t *testing.T) {
 	p.assertHandoffConflictPublished(t, r)
 }
 
-// TestHandoffConflictRemediationWithoutAChangeEscalates: a remediation whose
-// candidate is the tip's own tree dropped the conflicted change, so it ends as
-// any unchanged remediation does, on a review-dispute item, and nothing
-// reaches the forge.
 func TestHandoffConflictRemediationWithoutAChangeEscalates(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -407,9 +365,6 @@ func TestHandoffConflictRemediationWithoutAChangeEscalates(t *testing.T) {
 	}
 }
 
-// TestHandoffConflictRemediationFailureRaisesTheFailureCard: a remediation
-// that fails ends as any failed invocation does, on its execution-failure
-// card, and the conflicted head never reaches the forge.
 func TestHandoffConflictRemediationFailureRaisesTheFailureCard(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -437,9 +392,6 @@ func TestHandoffConflictRemediationFailureRaisesTheFailureCard(t *testing.T) {
 	}
 }
 
-// TestHandoffConflictWithoutRoomForAReviewBlocks: a remediation whose review
-// the hard round limit has no room for never starts; the run ends on today's
-// publish_blocked item naming the conflict.
 func TestHandoffConflictWithoutRoomForAReviewBlocks(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
@@ -464,9 +416,6 @@ func TestHandoffConflictWithoutRoomForAReviewBlocks(t *testing.T) {
 	}
 }
 
-// TestHandoffConflictRemediatesAgainAtANewerTip: the remediated head meets a
-// fresh handoff check under its own publication. A tip that moved again into
-// a second conflict starts a second remediation within the same bound.
 func TestHandoffConflictRemediatesAgainAtANewerTip(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -488,9 +437,6 @@ func TestHandoffConflictRemediatesAgainAtANewerTip(t *testing.T) {
 	p.assertHandoffConflictPublished(t, second)
 }
 
-// TestHandoffConflictOnAFeedbackSuccessorUpdatesThePullRequest: a feedback
-// return whose head conflicts with the tip at its handoff is remediated there
-// and updates the run's one pull request, never opening a second.
 func TestHandoffConflictOnAFeedbackSuccessorUpdatesThePullRequest(t *testing.T) {
 	t.Parallel()
 	p, _, round, _ := returnToAgentAfterRemediation(t, false)

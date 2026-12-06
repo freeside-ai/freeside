@@ -16,44 +16,31 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// reuseRecipe is the recipe the fixture's image binds and current trust
-// approves.
 var reuseRecipe = domain.Digest("sha256:" + strings.Repeat("a", 64))
 
-// reusedInvocation is the verification the predecessor's ready item holds.
 const reusedInvocation = domain.InvocationID("verify-run-reentry-first")
 
-// predecessorVerification is the verification the predecessor's ready item
-// holds, which a cycle may reuse.
 type predecessorVerification struct {
 	head, base, evaluated string
-	// reportHead, when set, is the head the report names in place of head,
-	// which the ready item and its binding still name.
-	reportHead string
-	outcome    verify.Outcome
-	findings   []verify.Finding
-	steps      []verify.Step
-	// secondReport adds another verification report to the evidence.
-	secondReport bool
+	reportHead            string
+	outcome               verify.Outcome
+	findings              []verify.Finding
+	steps                 []verify.Step
+	secondReport          bool
 }
 
-// reentryReuseFixture is an external review cycle over a real head and base,
-// whose predecessor ready item holds a verification of them.
 type reentryReuseFixture struct {
-	repo    upkeepRepo
-	st      *store.Store
-	blobs   *findingAdjudicationArtifactStore
-	lane    *productionPublicationWorkflow
-	task    productionPublicationTask
-	binding productionBinding
-	// evidence is the predecessor ready item's evidence snapshot.
+	repo     upkeepRepo
+	st       *store.Store
+	blobs    *findingAdjudicationArtifactStore
+	lane     *productionPublicationWorkflow
+	task     productionPublicationTask
+	binding  productionBinding
 	evidence []domain.Artifact
 	base     string
 	head     string
 }
 
-// newReentryReuseFixture records the predecessor's ready item with the
-// verification edit makes of a clean one of the cycle's head and base.
 func newReentryReuseFixture(t *testing.T, edit func(*predecessorVerification)) reentryReuseFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -202,12 +189,6 @@ func (f reentryReuseFixture) load(t *testing.T, key string) (productionReentryCh
 	return f.lane.loadReentryCheckpoint(t.Context(), key, f.task, f.binding)
 }
 
-// A cycle whose predecessor ready item holds a clean verification of the
-// same head on the same base under the same recipe records a checkpoint
-// that names that verification and runs none of its own: the lane has no
-// room, verifier, or memory reservation to run one with. The tree and diff
-// are this cycle's, resolved in its checkout, and a later pass reloads the
-// checkpoint by reading the reused report.
 func TestReentryReusesItsPredecessorsCleanVerification(t *testing.T) {
 	t.Parallel()
 	f := newReentryReuseFixture(t, nil)
@@ -229,7 +210,6 @@ func TestReentryReusesItsPredecessorsCleanVerification(t *testing.T) {
 		stats.FilesChanged != 1 || stats.Additions != 1 {
 		t.Fatalf("reused diff stats = %+v, want this cycle's diff of the head", stats)
 	}
-	// It ran no verifier, so it records no verification of its own.
 	if err := f.st.Read(t.Context(), func(tx *store.ReadTx) error {
 		milestones, err := tx.ListRunMilestones(t.Context(), f.task.RunID)
 		for _, m := range milestones {
@@ -249,8 +229,6 @@ func TestReentryReusesItsPredecessorsCleanVerification(t *testing.T) {
 	}
 }
 
-// The build cache a verification started with is evidence and no part of
-// what was verified: a predecessor's report is reused whichever it names.
 func TestReentryReusesAVerificationUnderAnyBuildCache(t *testing.T) {
 	t.Parallel()
 	for name, cache := range map[string]*verify.StepBuildCache{
@@ -270,10 +248,6 @@ func TestReentryReusesAVerificationUnderAnyBuildCache(t *testing.T) {
 	}
 }
 
-// Every single difference from the predecessor's input, and every
-// verification that was not clean, verifies again: nothing is recorded and
-// the caller runs verification as before. The repair path is excluded in
-// TestImageRepairExternalReviewVerifiesAgain, which needs a repair run.
 func TestReentryVerifiesAgainUnlessThePredecessorVerifiedTheSameInput(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -307,13 +281,9 @@ func TestReentryVerifiesAgainUnlessThePredecessorVerifiedTheSameInput(t *testing
 		"a merge the cycle verifies": {cycle: func(f *reentryReuseFixture) {
 			f.binding.evaluatedSHA = strings.Repeat("e", 40)
 		}},
-		// The verifier's control patterns come from the trust profile, which
-		// only a pinned admission holds fixed across cycles.
 		"an unpinned trust profile": {cycle: func(f *reentryReuseFixture) {
 			f.binding.admission.TrustProfileDigest = nil
 		}},
-		// A hand-back's predecessor binding is the latest published ready
-		// item, which need not be the cycle's own predecessor.
 		"a hand-back": {cycle: func(f *reentryReuseFixture) {
 			successor := *f.task.Successor
 			successor.Origin = domain.PublicationSuccessorHandBack
@@ -336,8 +306,6 @@ func TestReentryVerifiesAgainUnlessThePredecessorVerifiedTheSameInput(t *testing
 	}
 }
 
-// A predecessor blob that no longer matches its digest fails closed at
-// reuse, rather than falling back to verifying again, and records nothing.
 func TestReentryReuseFailsClosedOnAPredecessorBlobMismatch(t *testing.T) {
 	t.Parallel()
 	f := newReentryReuseFixture(t, nil)
@@ -351,14 +319,8 @@ func TestReentryReuseFailsClosedOnAPredecessorBlobMismatch(t *testing.T) {
 	}
 }
 
-// A reused checkpoint is held to the reused report as a cycle's own is to
-// its own: a blob that no longer matches, or a row whose head, base,
-// outcome, findings, version, or reused invocation disagrees with the
-// report, fails closed.
 func TestReusedReentryCheckpointFailsClosedOnDisagreement(t *testing.T) {
 	t.Parallel()
-	// The row the reuse records, built by hand so each case can record a
-	// variant of it.
 	row := func(t *testing.T, f reentryReuseFixture) productionReentryCheckpoint {
 		t.Helper()
 		digest, err := domain.ComputeEvidenceSnapshotDigest(f.evidence)

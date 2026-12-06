@@ -24,8 +24,6 @@ import (
 
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 
-// newAttachmentSubmitService is newSubmitTaskService that also hands back the
-// blob store, so a test can upload what its commands reference.
 func newAttachmentSubmitService(t *testing.T, submitter signet.TaskSubmitter) (*signet.Service, *store.Store, *signet.BlobStore) {
 	t.Helper()
 	ctx := context.Background()
@@ -45,7 +43,6 @@ func newAttachmentSubmitService(t *testing.T, submitter signet.TaskSubmitter) (*
 	return signet.NewService(s, signet.WithBlobStore(blobs), signet.WithTaskSubmitter(submitter)), s, blobs
 }
 
-// putBlob stores body and returns its digest.
 func putBlob(t *testing.T, blobs *signet.BlobStore, body []byte) domain.Digest {
 	t.Helper()
 	digest := domain.Digest(contentaddr.Sum(body))
@@ -55,8 +52,6 @@ func putBlob(t *testing.T, blobs *signet.BlobStore, body []byte) domain.Digest {
 	return digest
 }
 
-// putZeroBlob stores size bytes that start with head and are zero after it,
-// streamed so a large blob never sits in memory twice.
 func putZeroBlob(t *testing.T, blobs *signet.BlobStore, head []byte, size int64) domain.Digest {
 	t.Helper()
 	body := func() io.Reader {
@@ -86,9 +81,6 @@ func submitTaskCommandWithAttachments(commandID string, attachments ...signet.Ta
 	return cmd
 }
 
-// TestSubmitTaskCommandResolvesAttachmentsInOrder: the submitter receives the
-// attachments in submitted order, each with the stored size and the media
-// type the daemon sniffs, whatever the client claimed.
 func TestSubmitTaskCommandResolvesAttachmentsInOrder(t *testing.T) {
 	t.Parallel()
 	submitter := &fakeTaskSubmitter{}
@@ -97,7 +89,6 @@ func TestSubmitTaskCommandResolvesAttachmentsInOrder(t *testing.T) {
 	text := []byte(`{"color":"#fff"}`)
 	cmd := submitTaskCommandWithAttachments("cmd-1",
 		signet.TaskAttachmentInput{Digest: putBlob(t, blobs, text), Name: "tokens/colors.json", MediaType: "application/json"},
-		// The claim says text; the bytes say PNG, and the bytes decide.
 		signet.TaskAttachmentInput{Digest: putBlob(t, blobs, png), Name: "a.png", MediaType: "text/plain"},
 	)
 	if _, err := service.Submit(context.Background(), cmd); err != nil {
@@ -118,9 +109,6 @@ func TestSubmitTaskCommandResolvesAttachmentsInOrder(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskCommandBindsAttachmentsToItsIdentity covers the replay rule:
-// the same list under the same command_id returns the recorded result, and
-// any other list, including the same entries reordered, is refused.
 func TestSubmitTaskCommandBindsAttachmentsToItsIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -158,8 +146,6 @@ func TestSubmitTaskCommandBindsAttachmentsToItsIdentity(t *testing.T) {
 			t.Fatalf("%s: error = %v, want ErrImmutableConflict", name, err)
 		}
 	}
-	// The reverse: a submission recorded without attachments does not
-	// replay for a retry that adds one.
 	if _, err := service.Submit(ctx, submitTaskCommandWithAttachments("cmd-2")); err != nil {
 		t.Fatalf("submit without attachments: %v", err)
 	}
@@ -171,10 +157,6 @@ func TestSubmitTaskCommandBindsAttachmentsToItsIdentity(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskRequestDigestWithAttachmentsIsPinned pins the bytes a
-// submission with attachments is digested over: the references as sent, in
-// order, under their wire names. A change here strands every recorded
-// submission that carries one.
 func TestSubmitTaskRequestDigestWithAttachmentsIsPinned(t *testing.T) {
 	t.Parallel()
 	submitter := &fakeTaskSubmitter{}
@@ -192,8 +174,6 @@ func TestSubmitTaskRequestDigestWithAttachmentsIsPinned(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskCommandRejectsMalformedAttachments: every rule refuses the
-// command before the submitter runs, so nothing is written.
 func TestSubmitTaskCommandRejectsMalformedAttachments(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -204,12 +184,8 @@ func TestSubmitTaskCommandRejectsMalformedAttachments(t *testing.T) {
 		return signet.TaskAttachmentInput{Digest: stored, Name: domain.TaskAttachmentName(name), MediaType: "text/plain"}
 	}
 	unstored := domain.Digest(contentaddr.Sum([]byte("never uploaded")))
-	// A PNG one byte over the image limit, and a non-image one byte over
-	// the per-file limit.
 	bigImage := putZeroBlob(t, blobs, pngSignature, domain.MaxTaskAttachmentImageBytes+1)
 	bigFile := putZeroBlob(t, blobs, []byte("not an image"), domain.MaxTaskAttachmentFileBytes+1)
-	// A non-image at the image limit's size plus one is fine: the smaller
-	// limit is for images only.
 	fileOverImageLimit := putZeroBlob(t, blobs, []byte("not an image"), domain.MaxTaskAttachmentImageBytes+1)
 	if _, err := service.Submit(ctx, submitTaskCommandWithAttachments("cmd-file-ok",
 		signet.TaskAttachmentInput{Digest: fileOverImageLimit, Name: "big.bin", MediaType: "application/octet-stream"})); err != nil {
@@ -245,7 +221,6 @@ func TestSubmitTaskCommandRejectsMalformedAttachments(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("%s: error = %v, want %v", name, err, tc.want)
 		}
-		// Each refusal is a request error the HTTP boundary answers 400.
 		if !errors.Is(err, signet.ErrInvalidSubmitTaskPayload) && !errors.Is(err, signet.ErrAttachmentNotStored) {
 			t.Fatalf("%s: error = %v is not a submit_task request error", name, err)
 		}
@@ -261,9 +236,6 @@ func TestSubmitTaskCommandRejectsMalformedAttachments(t *testing.T) {
 	}
 }
 
-// TestLegacyTaskSubmissionRefusesAttachments: a historical record holds no
-// request digest to compare and predates attachments, so a retry that
-// carries one is a different request.
 func TestLegacyTaskSubmissionRefusesAttachments(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -295,10 +267,6 @@ func TestLegacyTaskSubmissionRefusesAttachments(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskCommandHTTPRecordsAttachments runs the engine-backed
-// submitter behind the HTTP handler: the attachments land with the task, the
-// bootstrap shows them in order, a retry writes no second set, and a task
-// without any shows an empty list.
 func TestSubmitTaskCommandHTTPRecordsAttachments(t *testing.T) {
 	t.Parallel()
 	handler, _ := newRealSubmitTaskHandlerAndStore(t)
@@ -360,9 +328,6 @@ func TestSubmitTaskCommandHTTPRecordsAttachments(t *testing.T) {
 	}
 }
 
-// TestSubmitTaskCommandHTTPRejectsMalformedAttachments covers the wire shapes
-// the contract forbids. Each answers 400, writes nothing, and never echoes
-// the refused text, which may be something pasted into the wrong field.
 func TestSubmitTaskCommandHTTPRejectsMalformedAttachments(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -58,8 +58,6 @@ func TestTaskValidation(t *testing.T) {
 func campaign(id domain.CampaignID) *domain.CampaignID { return &id }
 func binding(id domain.WorkUnitID) *domain.WorkUnitID  { return &id }
 
-// wipFacts builds an ordinal-ordered log from kind/campaign/binding tuples so
-// each case reads as the recorded history it represents.
 func startedFact(ord int, run domain.RunID, camp domain.CampaignID) domain.TaskLifecycleFact {
 	return domain.TaskLifecycleFact{Ordinal: ord, Kind: domain.TaskLifecycleStarted, RunID: run, CampaignID: campaign(camp), SourceID: "start:" + string(run) + ":" + string(camp), RecordedAt: time.Date(2026, 9, 12, 12, ord, 0, 0, time.UTC)}
 }
@@ -99,13 +97,8 @@ func TestTaskWIP(t *testing.T) {
 		{"abandonment releases", []domain.CampaignID{"c1"}, []domain.TaskLifecycleFact{startedFact(1, "r1", "c1"), abandonedFact(2, "r1")}, false},
 		{"restart after completion restores slot", []domain.CampaignID{"c1"}, []domain.TaskLifecycleFact{startedFact(1, "r1", "c1"), completedFact(2, "r1", "c1"), startedFact(3, "r2", "c1")}, true},
 		{"restart after abandonment restores slot", []domain.CampaignID{"c1"}, []domain.TaskLifecycleFact{startedFact(1, "r1", "c1"), abandonedFact(2, "r1"), startedFact(3, "r2", "c1")}, true},
-		// A revision appends a new campaign; a late completion on the prior
-		// campaign's binding is history and does not release the slot.
 		{"superseded completion does not release", []domain.CampaignID{"c1", "c2"}, []domain.TaskLifecycleFact{startedFact(1, "r1", "c1"), startedFact(2, "r2", "c2"), completedFact(3, "r1", "c1")}, true},
 		{"current completion after revision releases", []domain.CampaignID{"c1", "c2"}, []domain.TaskLifecycleFact{startedFact(1, "r1", "c1"), startedFact(2, "r2", "c2"), completedFact(3, "r2", "c2")}, false},
-		// A reserved-but-unstarted proposal appends c2 to CampaignIDs but records
-		// no start; currency is the newest start's campaign (c1), so the c1
-		// completion still releases the slot (issue #1318 G2; docs/plan.md §5.11).
 		{"reserved campaign does not shift currency", []domain.CampaignID{"c1", "c2"}, []domain.TaskLifecycleFact{startedFact(1, "r1", "c1"), completedFact(2, "r1", "c1")}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

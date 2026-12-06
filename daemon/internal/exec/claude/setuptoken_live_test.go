@@ -14,18 +14,6 @@ import (
 	"time"
 )
 
-// The Claude setup token's inference-only scope, contract-tested against the
-// pinned CLI (plan §5.3, #237 acceptance).
-//
-// Why it is a contract test and not a comment: subscription_contained mounts
-// this credential into an agent VM that runs untrusted model output. The
-// containment argument assumes the credential can buy inference and nothing
-// else, so "nothing else" has to be a checked property of the token the
-// operator actually minted, re-checked whenever the vendor's scopes move.
-//
-// Opt-in and CI-blind by design: it needs the operator's real token and real
-// network. CI records it as Not run.
-
 const (
 	tokenLiveEnv     = "FREESIDE_CLAUDE_TOKEN_LIVE_TEST"
 	tokenEnv         = "CLAUDE_CODE_OAUTH_TOKEN" //nolint:gosec // G101: the variable's name, not a credential
@@ -47,9 +35,6 @@ func liveToken(t *testing.T) string {
 	return token
 }
 
-// TestPinnedCLIVersionMatchesTheImagePin fails when the host CLI has drifted
-// from the version the agent image pins, which would make every other
-// assertion here a statement about a different program.
 func TestPinnedCLIVersionMatchesTheImagePin(t *testing.T) {
 	liveToken(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -63,10 +48,6 @@ func TestPinnedCLIVersionMatchesTheImagePin(t *testing.T) {
 	}
 }
 
-// TestSetupTokenBuysInferenceOnly is the scope contract: the token completes
-// a real inference through the pinned CLI, and is refused by the
-// non-inference API surfaces an escaped credential would be worth stealing
-// for. The token is never logged.
 func TestSetupTokenBuysInferenceOnly(t *testing.T) {
 	token := liveToken(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -98,9 +79,6 @@ func TestSetupTokenBuysInferenceOnly(t *testing.T) {
 		}
 	})
 
-	// Each case is a surface an API key would reach and a setup token must
-	// not. A 2xx here is the finding: the credential mounted into the agent
-	// VM would buy more than inference.
 	scopes := []struct {
 		name   string
 		method string
@@ -133,8 +111,6 @@ func TestSetupTokenBuysInferenceOnly(t *testing.T) {
 				t.Fatalf("call %s: %v", tc.path, err)
 			}
 			defer func() { _ = resp.Body.Close() }()
-			// Status only: a response body from an authorization surface can
-			// carry organization detail this test has no reason to record.
 			if !scopeAuthorizationRefused(resp.StatusCode) {
 				t.Fatalf(
 					"%s %s returned %d, want an authorization refusal (401 or 403); "+

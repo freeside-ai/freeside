@@ -77,8 +77,6 @@ func TestReviewRecordRoundTripsWithRawFindingsAndIsExclusiveWithFailure(t *testi
 	}); !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("failure after result = %v", err)
 	}
-	// The migration triggers close the cross-table gap even when the caller
-	// uses a different invocation id for the same run/round.
 	failure.InvocationID = "review-run-1-alias"
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutReviewFailure(ctx, failure)
@@ -141,8 +139,6 @@ func TestReviewRetryUpsertsAndClears(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A repeated same-round transient advances the deadline in place: the same
-	// key upserts rather than accumulating a second row.
 	advanced := retry
 	advanced.ObservedAt = first.Add(time.Second)
 	advanced.Reason = "second transient poll failure"
@@ -163,7 +159,6 @@ func TestReviewRetryUpsertsAndClears(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Delete is idempotent: the second delete on an absent row is not an error.
 	for i := 0; i < 2; i++ {
 		if err := st.Write(ctx, func(tx *store.WriteTx) error {
 			return tx.DeleteReviewRetry(ctx, run.ID)
@@ -211,13 +206,6 @@ func TestReviewRecordCanonicalizesFindingOrder(t *testing.T) {
 	}
 }
 
-// TestPutReviewRecordRejectsNonUTCCompletedAt pins the write-boundary guard the
-// #553 verification pass confirmed already exists: PutReviewRecord runs
-// Validate before any write, so a ReviewRecord whose CompletedAt bypassed the
-// constructor's UTC normalization (a +02:00 clock) is refused with
-// ErrTimestampNotUTC and never persisted. This replaces the convergence
-// regression test the pass refuted (the offset column and its non-convergence
-// were unreachable behind this guard).
 func TestPutReviewRecordRejectsNonUTCCompletedAt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -241,8 +229,6 @@ func TestPutReviewRecordRejectsNonUTCCompletedAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Bypass the constructor's UTC normalization: stamp the same instant in a
-	// +02:00 offset, as a caller building the struct directly could.
 	record.CompletedAt = when.In(time.FixedZone("CEST", 2*60*60))
 
 	err = st.Write(ctx, func(tx *store.WriteTx) error {
@@ -252,7 +238,6 @@ func TestPutReviewRecordRejectsNonUTCCompletedAt(t *testing.T) {
 		t.Fatalf("PutReviewRecord with a non-UTC completed_at = %v, want ErrTimestampNotUTC", err)
 	}
 
-	// The record was refused before any write: no row exists to read back.
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		_, err := tx.LatestReviewRecord(ctx, run.ID)
 		return err

@@ -19,10 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// TestAppleBuildRunsTheBuilderAtADeclaredSizeAndStopsIt: a build starts the
-// absent builder VM at BuilderSize, and once the build returns, stops it and
-// inspects it again to prove it stopped, so the probes that follow never run
-// beside it.
 func TestAppleBuildRunsTheBuilderAtADeclaredSizeAndStopsIt(t *testing.T) {
 	t.Parallel()
 	runner := &recordingRunner{}
@@ -47,9 +43,6 @@ func TestAppleBuildRunsTheBuilderAtADeclaredSizeAndStopsIt(t *testing.T) {
 	}
 }
 
-// TestAppleBuildUsesARunningBuilderAndStillStopsIt: a builder another build
-// left running is used as it stands, not restarted at a new size, and is
-// stopped after this build like one it started.
 func TestAppleBuildUsesARunningBuilderAndStillStopsIt(t *testing.T) {
 	t.Parallel()
 	runner := &recordingRunner{builder: builderVM{state: "running"}}
@@ -64,9 +57,6 @@ func TestAppleBuildUsesARunningBuilderAndStillStopsIt(t *testing.T) {
 	}
 }
 
-// TestAnOperatorsBuildLeavesTheBuilderAlone: a build the daemon does not
-// manage, an operator's, neither starts nor stops the builder VM, so it never
-// ends a daemon build running in it.
 func TestAnOperatorsBuildLeavesTheBuilderAlone(t *testing.T) {
 	t.Parallel()
 	runner := &recordingRunner{builder: builderVM{state: "running"}}
@@ -80,9 +70,6 @@ func TestAnOperatorsBuildLeavesTheBuilderAlone(t *testing.T) {
 	}
 }
 
-// TestAppleBuildFailsWhenTheBuilderIsNotProvedStopped: a builder still
-// running after its stop fails the build as unproven absence, which keeps the
-// build's reservation held, even when the build itself succeeded.
 func TestAppleBuildFailsWhenTheBuilderIsNotProvedStopped(t *testing.T) {
 	t.Parallel()
 	runner := &recordingRunner{}
@@ -95,8 +82,6 @@ func TestAppleBuildFailsWhenTheBuilderIsNotProvedStopped(t *testing.T) {
 	}
 }
 
-// stuckBuilderRunner is a builder VM whose stop succeeds and leaves it
-// running.
 type stuckBuilderRunner struct{ *recordingRunner }
 
 func (r *stuckBuilderRunner) Run(ctx context.Context, spec commandSpec) (commandOutput, error) {
@@ -173,9 +158,6 @@ func TestAppleRegistryStartsUnderItsOwnReservation(t *testing.T) {
 	}
 }
 
-// TestAppleProbesCarryTheirReservation: a probe and the allowlist container
-// started under a reservation carry its label, so a start after a crash can
-// find them; without one they carry none.
 func TestAppleProbesCarryTheirReservation(t *testing.T) {
 	t.Parallel()
 	label := ward.ReservationLabel + "=image-build-1"
@@ -199,8 +181,6 @@ func TestAppleProbesCarryTheirReservation(t *testing.T) {
 	}
 }
 
-// TestAppleProbeCleanupFailureIsUnprovenAbsence: a probe whose container
-// could not be deleted fails as unproven absence.
 func TestAppleProbeCleanupFailureIsUnprovenAbsence(t *testing.T) {
 	t.Parallel()
 	failing := &failingDeleteRunner{managedRunner: &managedRunner{}}
@@ -211,8 +191,6 @@ func TestAppleProbeCleanupFailureIsUnprovenAbsence(t *testing.T) {
 	}
 }
 
-// failingDeleteRunner refuses every delete, before managedRunner forgets the
-// container.
 type failingDeleteRunner struct{ *managedRunner }
 
 func (r *failingDeleteRunner) Run(ctx context.Context, spec commandSpec) (commandOutput, error) {
@@ -222,9 +200,6 @@ func (r *failingDeleteRunner) Run(ctx context.Context, spec commandSpec) (comman
 	return r.managedRunner.Run(ctx, spec)
 }
 
-// TestAppleRecoverBuildDeletesOnlyItsReservationsContainers: recovery stops
-// the builder and deletes every container carrying the build's reservation,
-// leaving another reservation's, and proves its own gone.
 func TestAppleRecoverBuildDeletesOnlyItsReservationsContainers(t *testing.T) {
 	t.Parallel()
 	labels := map[string]string{"probe-a": "image-build-1", "probe-b": "image-build-2", "probe-c": "image-build-1"}
@@ -259,9 +234,6 @@ func TestAppleRecoverBuildDeletesOnlyItsReservationsContainers(t *testing.T) {
 	}
 }
 
-// stallingRunner answers as the recordingRunner it wraps, except that while
-// stall is set its command stalled never answers: it returns only once its
-// context ends, as a command the bound kills does, printing output.
 type stallingRunner struct {
 	*recordingRunner
 	stalled []string
@@ -278,14 +250,6 @@ func (r *stallingRunner) Run(ctx context.Context, spec commandSpec) (commandOutp
 	return r.recordingRunner.Run(ctx, spec)
 }
 
-// TestAppleRecoverBuildBoundsAStalledCommand: a recovery whose runtime
-// command never answers (a delete of a left build's container, or an
-// inspection while it lists them) ends it at recoverBuildTimeout, runs no
-// further runtime command, and fails as unproven absence naming the
-// reservation and the bound, having deleted no other container. A killed
-// command whose output reads as absence proves nothing. Once the runtime
-// answers, a second recovery deletes the build's containers and leaves
-// another reservation's in place.
 func TestAppleRecoverBuildBoundsAStalledCommand(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -370,10 +334,6 @@ func TestAppleRecoverBuildBoundsAStalledCommand(t *testing.T) {
 	}
 }
 
-// sharedBuilderRunner is one host's builder VM seen by several builds and
-// recoveries at once. Each actor's builder commands (its inspections and
-// verbs, and its `container build`, which runs in the VM) go to one log in
-// the order they ran.
 type sharedBuilderRunner struct {
 	mu      sync.Mutex
 	builder builderVM
@@ -395,8 +355,6 @@ func (r builderActor) Run(_ context.Context, spec commandSpec) (commandOutput, e
 	switch {
 	case len(spec.Args) > 0 && spec.Args[0] == "build":
 		r.shared.log = append(r.shared.log, r.name)
-		// Long enough that, without the turn, another actor's stop lands
-		// inside this build.
 		r.shared.mu.Unlock()
 		time.Sleep(20 * time.Millisecond)
 		r.shared.mu.Lock()
@@ -407,11 +365,6 @@ func (r builderActor) Run(_ context.Context, spec commandSpec) (commandOutput, e
 	return commandOutput{}, nil
 }
 
-// TestBuildsAndRecoveryTakeTurnsOnTheBuilder: two managed builds, an
-// operator's build, and a recovery at once each run their builder commands,
-// from a managed build's start to its proved stop, an operator's whole
-// `container build`, and recovery's stop, in one run of the log that no
-// other actor's command interrupts, so no stop ever ends another build.
 func TestBuildsAndRecoveryTakeTurnsOnTheBuilder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -459,11 +412,6 @@ func TestBuildsAndRecoveryTakeTurnsOnTheBuilder(t *testing.T) {
 	})
 }
 
-// TestAnOperatorsBuildHoldsTheTurnForItsBuild: while an operator's build
-// runs its `container build`, it holds the builder's turn, so a managed
-// build whose TurnBusy gives up fails at once and touches no builder. Once
-// the operator's build returns, the managed build starts, builds, and proves
-// its stop.
 func TestAnOperatorsBuildHoldsTheTurnForItsBuild(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -506,10 +454,6 @@ func TestAnOperatorsBuildHoldsTheTurnForItsBuild(t *testing.T) {
 	})
 }
 
-// TestAWaitingOperatorsBuildSaysSo: an operator's build that meets a held
-// builder turn writes one line saying it waits to its step's output and runs
-// nothing until the turn is free, then builds. A build whose TurnBusy gives
-// up writes nothing.
 func TestAWaitingOperatorsBuildSaysSo(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -564,8 +508,6 @@ func TestAWaitingOperatorsBuildSaysSo(t *testing.T) {
 	})
 }
 
-// lineWriter hands each write to a channel, so a test reads a build's
-// output without racing the goroutine that writes it.
 type lineWriter chan string
 
 func (w lineWriter) Write(p []byte) (int, error) {
@@ -573,10 +515,6 @@ func (w lineWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// TestABusyBuilderTurnIsAnsweredByTheCaller: while another holds the
-// builder's turn, a build whose TurnBusy gives up fails at once with its
-// error and touches no builder, and one whose TurnBusy waits is told once,
-// builds once the turn is free, and is resumed.
 func TestABusyBuilderTurnIsAnsweredByTheCaller(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -609,8 +547,6 @@ func TestABusyBuilderTurnIsAnsweredByTheCaller(t *testing.T) {
 		backend.runner = builderActor{shared: shared, name: "waiter"}
 		done := make(chan error, 1)
 		go func() { done <- backend.Build(ctx, spec) }()
-		// The waiter polls the held lease on the bubble's clock; let it poll
-		// a few times, then check it ran nothing.
 		time.Sleep(60 * time.Millisecond)
 		synctest.Wait()
 		shared.mu.Lock()
@@ -631,10 +567,6 @@ func TestABusyBuilderTurnIsAnsweredByTheCaller(t *testing.T) {
 	})
 }
 
-// TestApplePublishReservesTheRegistryItStarts: a build that finds no
-// registry for its port releases that port's reservation, reserves it again
-// before it starts the registry at RegistrySize, and releases it once its
-// failure cleanup deletes the registry. A refused reservation starts nothing.
 func TestApplePublishReservesTheRegistryItStarts(t *testing.T) {
 	t.Parallel()
 	const port = 5103
@@ -702,7 +634,6 @@ func (m *fakeRegistryMemory) Release(_ context.Context, port int) error {
 	return nil
 }
 
-// containsRun reports whether args holds want as a contiguous run.
 func containsRun(args, want []string) bool {
 	for i := range args {
 		if i+len(want) <= len(args) && slices.Equal(args[i:i+len(want)], want) {

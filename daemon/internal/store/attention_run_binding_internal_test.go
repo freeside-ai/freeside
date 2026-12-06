@@ -344,8 +344,6 @@ func TestListOpenAttentionItemRecordsForRunRejectsSQLiteInvalidBodyRetargetedFro
 	if err != nil {
 		t.Fatalf("encode item: %v", err)
 	}
-	// SQLite JSON1 rejects more than 1,000 nested values, but encoding/json
-	// accepts this unknown field and therefore still reconstructs the item.
 	body = strings.TrimSuffix(body, "}") + `,"padding":` +
 		strings.Repeat("[", 1_001) + "null" + strings.Repeat("]", 1_001) + "}"
 	if _, err := st.db.ExecContext(ctx, `

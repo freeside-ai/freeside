@@ -22,10 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// This opt-in check executes the pinned native CLI against a local provider
-// that never completes its response. A test-only exec shim selects that
-// endpoint; both the shim and the native executable are verified private
-// copies. Production gains no endpoint override or credential exposure.
 func TestTaskCancellationPinnedNativeCLI(t *testing.T) {
 	if os.Getenv("FREESIDE_TASK_CANCELLATION_LIVE_TEST") != "1" {
 		t.Skip("set FREESIDE_TASK_CANCELLATION_LIVE_TEST=1 with FREESIDE_JUDGMENT_CLI and FREESIDE_JUDGMENT_CLI_SHA256 for the no-spend native cancellation check")

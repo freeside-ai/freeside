@@ -284,10 +284,6 @@ func TestGitHubWorkflowAuditorAcceptsDynamicWorkflowRows(t *testing.T) {
 	audit := runAuditFixture(t, &auditFixtureServer{t: t, extraWorkflowRows: []string{
 		`{"path":"dynamic/dependabot/dependabot-updates","state":"active"}`,
 	}})
-	// The synthetic row is digest-bound evidence, never analyzed content:
-	// every derived fact matches the baseline while the digest moves, so its
-	// appearance forces a human re-review instead of either aborting the
-	// audit or silently widening the derived authority.
 	if audit.WorkflowAuditDigest == baseline.WorkflowAuditDigest {
 		t.Fatalf("dynamic row retained digest %q", audit.WorkflowAuditDigest)
 	}
@@ -367,13 +363,6 @@ func TestGitHubWorkflowAuditorDigestCoversLiveSettings(t *testing.T) {
 	}
 }
 
-// TestGitHubWorkflowAuditorListsIssueCommentWorkflows: a repository with one
-// issue_comment workflow yields an audit whose set lists it with a closure
-// digest that covers the local action it uses, and a repository with none
-// lists nothing.
-// TestGitHubWorkflowAuditorRecordsPullRequestChecks: every audit says whether
-// it found CI, reading the workflow files and the live protection, and a
-// platform-managed workflow is not CI.
 func TestGitHubWorkflowAuditorRecordsPullRequestChecks(t *testing.T) {
 	t.Parallel()
 	const manual = "on: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
@@ -424,11 +413,6 @@ func TestGitHubWorkflowAuditorListsIssueCommentWorkflows(t *testing.T) {
 	}
 }
 
-// TestGitHubWorkflowAuditorListsIssueWorkflows: a repository with an issues
-// workflow that calls a local reusable workflow and uses a composite action
-// yields an audit whose issues set carries its closure digest, an unparsable
-// listed workflow fails the audit closed, and a workflow on both events gets
-// the same closure digest in both sets.
 func TestGitHubWorkflowAuditorListsIssueWorkflows(t *testing.T) {
 	t.Parallel()
 	baseline := runAuditFixture(t, &auditFixtureServer{t: t})
@@ -481,15 +465,12 @@ jobs:
 		t.Fatal("editing the reusable workflow left the issues closure digest unchanged")
 	}
 
-	// One workflow triggered by both events carries the same closure digest in
-	// both sets.
 	both := audited("on: [issue_comment, issues]\n"+issuesWorkflow[len("on: issues\n"):], reusableV1, actionV1)
 	if len(both.IssueCommentWorkflows) != 1 || len(both.IssueWorkflows) != 1 ||
 		both.IssueCommentWorkflows[0] != both.IssueWorkflows[0] {
 		t.Fatalf("shared workflow diverged: issue_comment=%+v issues=%+v", both.IssueCommentWorkflows, both.IssueWorkflows)
 	}
 
-	// An unparsable listed workflow fails the audit closed.
 	broken := &auditFixtureServer{
 		t:                 t,
 		baseOnlyWorkflow:  "on: issues\njobs: [unclosed\n",

@@ -9,12 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// submitRepairRun submits the fixture's specification run with the
-// refusal's preimage as its source, on a project registered to the
-// refusal's repository. When daemonTask is set, the daemon submission
-// recorded under the refusal's identity names that run's task, as for a
-// maintenance task. Otherwise it names another task, so the run is what a
-// device task submitting the same bytes would be.
 func submitRepairRun(refusal domain.ImageUpkeepRefusal, daemonTask bool) func(specificationFixture, *testing.T) {
 	return func(f specificationFixture, t *testing.T) {
 		t.Helper()
@@ -86,12 +80,9 @@ func submitRepairRun(refusal domain.ImageUpkeepRefusal, daemonTask bool) func(sp
 	}
 }
 
-// Every invocation of a maintenance task is admitted at its refusal's tip
-// with no hydration, and its selection is told the refusal.
 func TestRepairTaskAdmitsAtTheRefusalTipWithoutHydration(t *testing.T) {
 	t.Parallel()
 	tip := strings.Repeat("c", 40)
-	// The fixture's static base is repository 1.
 	refusal := repairTestRefusal(t, domain.ImageUpkeepRefusalRepair, 1, tip)
 	h := newSelectionHoldFixtureSubmitting(t, submitRepairRun(refusal, true))
 	h.selected = selectionTestImage
@@ -111,8 +102,6 @@ func TestRepairTaskAdmitsAtTheRefusalTipWithoutHydration(t *testing.T) {
 			admission.Base, admission.WorkspaceHydration, admission.ImageRef)
 	}
 
-	// Implementation and remediation runs share the task, so they qualify
-	// the same way.
 	var run domain.Run
 	if err := h.fixture.store.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
@@ -128,8 +117,6 @@ func TestRepairTaskAdmitsAtTheRefusalTipWithoutHydration(t *testing.T) {
 	}
 }
 
-// A task whose source bytes equal a refusal's preimage, but that is not the
-// task the daemon submitted for it, is admitted like any other.
 func TestDeviceTaskWithARefusalSourceGetsTheOrdinaryAdmission(t *testing.T) {
 	t.Parallel()
 	refusal := repairTestRefusal(t, domain.ImageUpkeepRefusalRepair, 1, strings.Repeat("c", 40))

@@ -12,10 +12,6 @@ import (
 
 func at(i int) *int { return &i }
 
-// TestImportReviewGuideTrimsSizeCaps: a guide whose only faults are size
-// caps imports, its stored guide cut down to every cap in the agent's order,
-// and the result records one trim per breach in reading order. The engine's
-// decode of the same bytes derives the same guide and trims.
 func TestImportReviewGuideTrimsSizeCaps(t *testing.T) {
 	t.Parallel()
 	stops := func(n int) []any {
@@ -44,7 +40,6 @@ func TestImportReviewGuideTrimsSizeCaps(t *testing.T) {
 		want   []domain.ReviewGuideTrim
 		check  func(*testing.T, domain.ReviewGuide)
 	}{
-		// The #2753 exit run's guide: stop 1's first excerpt covered 75-190.
 		"excerpt over 80 lines": {
 			mutate: func(g map[string]any) {
 				g["stops"] = append(g["stops"].([]any), map[string]any{
@@ -131,7 +126,6 @@ func TestImportReviewGuideTrimsSizeCaps(t *testing.T) {
 				wantCut(t, *g.Notes, strings.Repeat("n", 1999), 2000)
 			},
 		},
-		// Several breaches are each recorded once, in reading order.
 		"several in reading order": {
 			mutate: func(g map[string]any) {
 				g["notes"] = strings.Repeat("n", 2001)
@@ -148,8 +142,6 @@ func TestImportReviewGuideTrimsSizeCaps(t *testing.T) {
 				{Cap: domain.ReviewGuideCapNotes, Limit: 2000, Found: 2001},
 			},
 		},
-		// A breach inside a stop the count cap drops is covered by that one
-		// trim; a trim never names a place the stored guide lacks.
 		"breach in a dropped stop": {
 			mutate: func(g map[string]any) {
 				all := stops(13)
@@ -196,8 +188,6 @@ func TestImportReviewGuideTrimsSizeCaps(t *testing.T) {
 	}
 }
 
-// wantCut checks a string cut to its cap: the kept prefix, then an
-// ellipsis, limit code points in all.
 func wantCut(t *testing.T, got, prefix string, limit int) {
 	t.Helper()
 	if got != prefix+"…" || utf8.RuneCountInString(got) != limit {
@@ -206,9 +196,6 @@ func wantCut(t *testing.T, got, prefix string, limit int) {
 	}
 }
 
-// TestImportReviewGuideWithinCapsHasNoNotice: a guide that fits every cap
-// imports whole, with no notice, so its result encodes as it did before the
-// notice existed.
 func TestImportReviewGuideWithinCapsHasNoNotice(t *testing.T) {
 	t.Parallel()
 	content := marshalGuide(t, reviewGuideFixture())
@@ -221,9 +208,6 @@ func TestImportReviewGuideWithinCapsHasNoNotice(t *testing.T) {
 	}
 }
 
-// TestImportReviewGuideOverReadBoundIsOmitted: a guide over
-// MaxReviewGuideBytes cannot be decoded within the read bound, so the import
-// goes on without it: no claim names it, and the notice says why.
 func TestImportReviewGuideOverReadBoundIsOmitted(t *testing.T) {
 	t.Parallel()
 	valid := marshalGuide(t, reviewGuideFixture())
@@ -245,8 +229,6 @@ func TestImportReviewGuideOverReadBoundIsOmitted(t *testing.T) {
 		t.Fatalf("notice.Validate: %v", err)
 	}
 
-	// The left-out body is still stored, so it is scanned like any entry
-	// within the scan bound: a credential in it is still a finding.
 	secret := valid[:len(valid)-1] + strings.Repeat(" ", MaxReviewGuideBytes) +
 		`,"x":"ghp_` + strings.Repeat("A", 36) + `"}`
 	res, err = importReviewGuide(t, reviewGuideEntry(secret), secret, false)
@@ -258,10 +240,6 @@ func TestImportReviewGuideOverReadBoundIsOmitted(t *testing.T) {
 	}
 }
 
-// TestImportReviewGuideScansWhatATrimCuts: the secret scan reads the guide
-// as written, so a credential in text a trim cuts, or in a stop a count cap
-// drops, is still a finding. Each token is spelled with a JSON escape, so
-// only the decoded-string scan can see it.
 func TestImportReviewGuideScansWhatATrimCuts(t *testing.T) {
 	t.Parallel()
 	escaped := "ghp_" + strings.Repeat("A", 8) + `\` + "u0041" + strings.Repeat("A", 30)

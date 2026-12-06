@@ -53,7 +53,6 @@ func TestShadowReviewConfigurationApprovalTwoPassAndReplay(t *testing.T) {
 	assertShadowConfigurationOperationGolden(
 		t, "shadow-review-configuration-complete", complete,
 	)
-	// Exact command replay is semantically inert and remains complete.
 	if replay, err := approver.Run(ctx, req); err != nil || replay != complete {
 		t.Fatalf("replay = %#v, err=%v; want %#v", replay, err, complete)
 	}
@@ -81,7 +80,6 @@ func TestShadowReviewConfigurationApprovalRejectsChangedProposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The active profile now names a different canonical repository identity.
 	rotated := shadowConfigurationOperationProfile(t, profile.Repo, 45)
 	seedShadowConfigurationOperationProfile(t, st, rotated)
 	req.ApprovalDigest = review.ApprovalDigest

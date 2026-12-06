@@ -11,10 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestAttentionItemViewPutGet covers the view row (issue #2930): absent until
-// put, insert-only so a second put keeps the first time, written on the
-// synchronized path so the write bumps the revision and the row carries it,
-// and keyed by digest so another surface of the same item stays unviewed.
 func TestAttentionItemViewPutGet(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

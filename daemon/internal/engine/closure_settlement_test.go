@@ -15,8 +15,6 @@ const closureSettlementPR = 17
 
 var closureSettlementObservedAt = closureSequenceAt.Add(time.Hour)
 
-// bindPR records the work unit's PR binding, as the publisher does once the
-// pull request exists.
 func (f *closureSequenceFixture) bindPR(t *testing.T) {
 	t.Helper()
 	if err := f.st.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
@@ -30,7 +28,6 @@ func (f *closureSequenceFixture) bindPR(t *testing.T) {
 	}
 }
 
-// pullFact is the observers' pull request fact for the unit's PR.
 func pullFact(state domain.PullRequestState, merged bool) domain.PullMergeFact {
 	fact := domain.PullMergeFact{
 		Repo: closureStoreRepo, RepositoryID: closureStoreRepoID, PRNumber: closureSettlementPR,
@@ -43,7 +40,6 @@ func pullFact(state domain.PullRequestState, merged bool) domain.PullMergeFact {
 	return fact
 }
 
-// observe appends the observers' facts.
 func (f *closureSequenceFixture) observe(t *testing.T, pull *domain.PullMergeFact, issue *domain.IssueStateFact) {
 	t.Helper()
 	ctx := context.Background()
@@ -90,10 +86,6 @@ func (f *closureSequenceFixture) card(t *testing.T, publication int) domain.Atte
 	return item
 }
 
-// TestSettledClosureCardsRetire proves each settling fact retires the unit's
-// open closure card with its own sentence, stamped at the fact's
-// observed_at, with no task completion recorded, and that a second call
-// retires nothing.
 func TestSettledClosureCardsRetire(t *testing.T) {
 	t.Parallel()
 	boundIssue := closureStoreIssue
@@ -148,11 +140,6 @@ func TestSettledClosureCardsRetire(t *testing.T) {
 	}
 }
 
-// TestUnsettledClosureCardsStayOpen proves a card whose unit has no PR
-// binding, only an open pull request fact, or only a closed fact for its
-// bound issue observed before the unit's PR existed (an earlier unit's, on an
-// issue since reopened) keeps its state and version, and that a decided card
-// stays decided after its merge is observed.
 func TestUnsettledClosureCardsStayOpen(t *testing.T) {
 	t.Parallel()
 	requireUntouched := func(t *testing.T, f *closureSequenceFixture, status domain.ItemStatus, version int) {
@@ -212,9 +199,6 @@ func TestUnsettledClosureCardsStayOpen(t *testing.T) {
 	})
 }
 
-// TestReconcileRetiresSettledClosureCardsOnce proves the engine's reconcile
-// pass runs the sweep once the merge is observed, and that a pass over a held
-// card or an already retired one bumps no revision.
 func TestReconcileRetiresSettledClosureCardsOnce(t *testing.T) {
 	t.Parallel()
 	f := seedClosureSequence(t)

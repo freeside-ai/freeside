@@ -14,9 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// commitOn writes content to path on the fixture work tree's branch
-// (created from the current HEAD when absent), pushes it, and returns
-// the new commit.
 func (r *localRemote) commitOn(t *testing.T, branch, path, content string) string {
 	t.Helper()
 	if gitOut(t, r.work, "branch", "--list", branch) == "" {
@@ -58,16 +55,11 @@ func TestFetchHeadProvesHeadOnBranch(t *testing.T) {
 	if ref := gitOut(t, co.Dir(), "rev-parse", transportHeadRef); ref != head {
 		t.Errorf("head ref = %s, want %s", ref, head)
 	}
-	// The checkout keeps the shape every later re-gate expects.
 	if at := gitOut(t, co.Dir(), "rev-parse", "HEAD"); at != remote.baseSHA {
 		t.Errorf("HEAD = %s, want the base %s", at, remote.baseSHA)
 	}
 }
 
-// TestFetchHeadReportsTipPastTheHead pins the two answers the caller
-// needs apart: the requested commit is on the branch, and the branch
-// has moved past it. The caller evaluates the commit it named, never
-// the tip.
 func TestFetchHeadReportsTipPastTheHead(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -84,9 +76,6 @@ func TestFetchHeadReportsTipPastTheHead(t *testing.T) {
 	}
 }
 
-// TestFetchHeadReportsHeadBuiltOnAnOlderBase is the base-advance shape:
-// the head is on its branch but does not descend from the checkout's
-// newer base. That is reported, not refused; the caller decides.
 func TestFetchHeadReportsHeadBuiltOnAnOlderBase(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -113,8 +102,6 @@ func TestFetchHeadRefusesHeadTheBranchDoesNotContain(t *testing.T) {
 	co := remote.fetchBase(t, advanced)
 
 	for name, head := range map[string]string{
-		// Present in the checkout through the base branch's history, so
-		// only the reachability proof can refuse it.
 		"on the base branch only":   advanced,
 		"on a branch never fetched": side,
 		"absent from the remote":    strings.Repeat("deadbeef", 5),
@@ -134,11 +121,6 @@ func TestFetchHeadRefusesMissingBranch(t *testing.T) {
 	}
 }
 
-// TestFetchHeadFollowsRewrittenBranch covers a branch force-pushed
-// between two calls on one checkout: the second fetch must land (the
-// refspec is forced), and the first head, whose objects the checkout
-// still holds, must then be refused because the branch no longer
-// contains it.
 func TestFetchHeadFollowsRewrittenBranch(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -170,9 +152,6 @@ func TestFetchHeadFollowsRewrittenBranch(t *testing.T) {
 	}
 }
 
-// TestFetchHeadDoesNotInferMissingHeadFromFailure mirrors the base
-// fetch's rule: a fetch that fails while the branch demonstrably exists
-// stays a retryable transport failure, never the definitive verdict.
 func TestFetchHeadDoesNotInferMissingHeadFromFailure(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -189,9 +168,6 @@ func TestFetchHeadDoesNotInferMissingHeadFromFailure(t *testing.T) {
 	}
 }
 
-// failingGit writes a git wrapper that exits with status (after printing
-// stdout) when any argument matches the shell pattern, and runs the real
-// git otherwise. It stands in for a git process that dies mid-call.
 func failingGit(t *testing.T, pattern, stdout string, status int) string {
 	t.Helper()
 	real, err := exec.LookPath("git")
@@ -205,11 +181,6 @@ func failingGit(t *testing.T, pattern, stdout string, status int) string {
 	return path
 }
 
-// TestFetchHeadDoesNotInferVerdictFromLocalFailure pins that the two
-// local observations behind ErrRemoteMissingHead read an exit status,
-// not a failure: a git process that dies while answering either one
-// leaves a transport failure the drain retries, never a definitive
-// verdict about a head the branch does hold.
 func TestFetchHeadDoesNotInferVerdictFromLocalFailure(t *testing.T) {
 	t.Parallel()
 	for name, pattern := range map[string]string{
@@ -236,9 +207,6 @@ func TestFetchHeadDoesNotInferVerdictFromLocalFailure(t *testing.T) {
 	}
 }
 
-// TestFetchHeadRejectedCallsMintNoToken pins the token-after-gates
-// ordering for the head fetch: a call refused on its arguments or on
-// the checkout's own state never reaches the token source.
 func TestFetchHeadRejectedCallsMintNoToken(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -300,9 +268,6 @@ func TestFetchHeadRejectedCallsMintNoToken(t *testing.T) {
 	}
 }
 
-// TestFetchHeadRefusesRebindTrustedRepositoryID is the reused-name
-// scenario on the fetch side: the name now resolves to another
-// repository, whose branch must not be fetched into this checkout.
 func TestFetchHeadRefusesRebindTrustedRepositoryID(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -319,8 +284,6 @@ func TestFetchHeadRefusesRebindTrustedRepositoryID(t *testing.T) {
 	}
 }
 
-// baseAdvance builds the fixture a base-advance re-entry sees: a head
-// built on the first base, and a base branch that has since moved.
 func baseAdvance(t *testing.T, headContent, baseContent string) (remote *localRemote, head, advanced string) {
 	t.Helper()
 	remote = newLocalRemote(t)
@@ -351,7 +314,6 @@ func TestProspectiveMergeBuildsDeterministicMerge(t *testing.T) {
 	if got := gitOut(t, co.Dir(), "rev-list", "--parents", "-n", "1", merge); got != merge+" "+advanced+" "+head {
 		t.Errorf("merge parents = %q, want base %s then head %s", got, advanced, head)
 	}
-	// The merged tree carries both sides' changes.
 	if got := gitOut(t, co.Dir(), "ls-tree", "-r", "--name-only", merge); got != "a.txt\nmain.txt\npr.txt" {
 		t.Errorf("merged tree = %q", got)
 	}
@@ -367,8 +329,6 @@ func TestProspectiveMergeBuildsDeterministicMerge(t *testing.T) {
 		t.Errorf("HEAD = %s, want the base %s", at, advanced)
 	}
 
-	// The SHA depends only on the two parents and the merge result: a
-	// rebuild in the same checkout and one in a fresh checkout agree.
 	again, err := remote.transport.ProspectiveMerge(t.Context(), co, head)
 	if err != nil || again != merge {
 		t.Errorf("rebuild = %s, %v; want %s", again, err, merge)
@@ -379,9 +339,6 @@ func TestProspectiveMergeBuildsDeterministicMerge(t *testing.T) {
 	}
 }
 
-// A run whose base advanced before its first publication keeps the checkout
-// it was imported over and merges into the newer tip that checkout's fetch
-// of the base branch already holds (issue #2058).
 func TestProspectiveMergeOntoTheAdvancedBase(t *testing.T) {
 	t.Parallel()
 	remote, head, advanced := baseAdvance(t, "pr\n", "main\n")
@@ -391,7 +348,6 @@ func TestProspectiveMergeOntoTheAdvancedBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProspectiveMergeOnto: %v", err)
 	}
-	// The commit is the one a checkout of the advanced base builds.
 	want, err := remote.transport.ProspectiveMerge(t.Context(), mergeFixtureCheckout(t, remote, head, advanced), head)
 	if err != nil || merge != want {
 		t.Errorf("merge onto the advanced base = %s, want %s (%v)", merge, want, err)
@@ -410,8 +366,6 @@ func TestProspectiveMergeOntoRefusesABaseTheBranchNeverHeld(t *testing.T) {
 	if _, err := remote.transport.ProspectiveMergeOnto(t.Context(), co, strings.Repeat("e", 40), next); !errors.Is(err, ErrRemoteMissingBase) {
 		t.Errorf("merge onto a commit the checkout lacks: %v, want ErrRemoteMissingBase", err)
 	}
-	// The head's parent is in the checkout but only on the pull request's
-	// branch: it was never a tip of the base branch.
 	if _, err := remote.transport.ProspectiveMergeOnto(t.Context(), co, head, next); !errors.Is(err, ErrRemoteMissingBase) {
 		t.Errorf("merge onto a commit off the base branch: %v, want ErrRemoteMissingBase", err)
 	}
@@ -452,7 +406,6 @@ func TestProspectiveMergeReportsConflictWithoutCommit(t *testing.T) {
 	if after := commits(); after != before {
 		t.Errorf("a conflicted merge wrote a commit:\nbefore %s\nafter  %s", before, after)
 	}
-	// Tree paths are candidate-controlled text and never ride the error.
 	if strings.Contains(err.Error(), "a.txt") {
 		t.Errorf("conflict error renders a path: %v", err)
 	}
@@ -466,7 +419,6 @@ func TestProspectiveMergeRefusals(t *testing.T) {
 
 	co := remote.fetchBase(t, advanced)
 	remote.transport.tokens = counter
-	// The head was never fetched into this checkout.
 	if _, err := remote.transport.ProspectiveMerge(t.Context(), co, head); err == nil || errors.Is(err, ErrMergeConflict) {
 		t.Errorf("merge of an absent head: %v", err)
 	}
@@ -476,7 +428,6 @@ func TestProspectiveMergeRefusals(t *testing.T) {
 	if _, err := remote.transport.ProspectiveMerge(t.Context(), other.fetchBase(t, other.baseSHA), other.baseSHA); err == nil {
 		t.Error("merge accepted a checkout another transport materialized")
 	}
-	// A head equal to the base would come back as a one-parent commit.
 	if merge, err := remote.transport.ProspectiveMerge(t.Context(), co, advanced); err == nil {
 		t.Errorf("merge of the base into itself returned %s", merge)
 	}
@@ -484,16 +435,11 @@ func TestProspectiveMergeRefusals(t *testing.T) {
 	if _, err := remote.transport.ProspectiveMerge(t.Context(), co, head); !errors.Is(err, ErrGitTransport) {
 		t.Errorf("merge in a checkout with a configured merge driver: %v", err)
 	}
-	// Local only: a merge, built or refused, mints no token.
 	if counter.mints != 0 {
 		t.Errorf("ProspectiveMerge minted %d tokens, want 0", counter.mints)
 	}
 }
 
-// TestProspectiveMergeRefusesLocalAttributes pins the one attribute
-// source merge-tree reads without a working tree. A union driver named
-// there would turn a real conflict into a clean merge, so the checkout
-// is refused before any merge runs.
 func TestProspectiveMergeRefusesLocalAttributes(t *testing.T) {
 	t.Parallel()
 	remote := newLocalRemote(t)
@@ -513,9 +459,6 @@ func TestProspectiveMergeRefusesLocalAttributes(t *testing.T) {
 	}
 }
 
-// TestProspectiveMergeReadsConflictFromExitStatusOne pins that only
-// merge-tree's exit status 1 is a conflict verdict: another failing
-// status that still printed a tree name stays a transport failure.
 func TestProspectiveMergeReadsConflictFromExitStatusOne(t *testing.T) {
 	t.Parallel()
 	remote, head, advanced := baseAdvance(t, "pr\n", "main\n")

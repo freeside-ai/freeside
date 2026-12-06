@@ -41,9 +41,6 @@ func TestAnnotateSiteCarriesExactlyOneAuthorityContract(t *testing.T) {
 	}
 }
 
-// TestNormalizedSeverityMappings pins the shared P0-P3 normalization used to
-// compare the production and shadow review arms. P0 is deliberately unmapped
-// and therefore fails protective to the UnknownSeverityFallback ceiling.
 func TestNormalizedSeverityMappings(t *testing.T) {
 	contract := ClassifierSite(Budget{Window: time.Hour}).Annotation
 	tests := []struct {

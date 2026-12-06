@@ -50,10 +50,6 @@ func TestConversationPrefixContentBindsExactMessageBytes(t *testing.T) {
 	}
 }
 
-// TestMessageSequenceDaemonAssigned is acceptance criterion 6: message sequence
-// is daemon-assigned. NewMessage takes no sequence (a fresh message is
-// unsequenced, sequence 0), and Conversation.Append stamps a monotonic sequence
-// starting at 1 without mutating the receiver.
 func TestMessageSequenceDaemonAssigned(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	m1, err := domain.NewMessage("m1", "conv-1", domain.AuthorUser, "hello", nil, at)
@@ -66,7 +62,6 @@ func TestMessageSequenceDaemonAssigned(t *testing.T) {
 	if m1.Attachments == nil {
 		t.Error("NewMessage left attachments nil; the stored body must carry an array-shaped field")
 	}
-	// An unsequenced message is not yet a valid stored message.
 	if err := m1.Validate(); err == nil {
 		t.Error("unsequenced message validated; a stored message needs a daemon-assigned sequence")
 	}
@@ -82,11 +77,9 @@ func TestMessageSequenceDaemonAssigned(t *testing.T) {
 	if stamped2.Sequence != 2 {
 		t.Fatalf("second appended sequence = %d, want 2", stamped2.Sequence)
 	}
-	// Append returns a copy: the earlier conversation value is unchanged.
 	if len(conv.Messages) != 1 {
 		t.Errorf("Append mutated the receiver; len = %d, want 1", len(conv.Messages))
 	}
-	// Append carries the conversation's status onto the copy.
 	if convAfter.Status != domain.ConversationIdle {
 		t.Errorf("Append dropped status; got %q, want %q", convAfter.Status, domain.ConversationIdle)
 	}
@@ -112,16 +105,11 @@ func TestNewMessageRejects(t *testing.T) {
 	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", []domain.Digest{"sha256:a", "sha256:a"}, at); !errors.Is(err, domain.ErrDuplicate) {
 		t.Error("duplicate attachment digest accepted")
 	}
-	// Attachment order is authored content: an unsorted set is valid.
 	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", []domain.Digest{"sha256:b", "sha256:a"}, at); err != nil {
 		t.Errorf("unsorted attachments rejected: %v", err)
 	}
 }
 
-// TestAppendDetachesAttachmentBackingArrays: Append's copy must be deep
-// through each message's Attachments, or the stored prefix, the receiver, and
-// the caller's message value share backing arrays and a later mutation of any
-// of them rewrites the supposedly immutable thread.
 func TestAppendDetachesAttachmentBackingArrays(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	caller := []domain.Digest{"sha256:a"}
@@ -131,8 +119,6 @@ func TestAppendDetachesAttachmentBackingArrays(t *testing.T) {
 	}
 	conv, stamped1 := domain.Conversation{ID: "conv-1", Status: domain.ConversationIdle}.Append(m1)
 
-	// Mutating the caller's slice, the message value NewMessage returned, and
-	// the stamped copy must not reach the conversation's stored thread.
 	caller[0] = "sha256:tampered"
 	m1.Attachments[0] = "sha256:tampered"
 	stamped1.Attachments[0] = "sha256:tampered"
@@ -140,7 +126,6 @@ func TestAppendDetachesAttachmentBackingArrays(t *testing.T) {
 		t.Fatalf("stored attachment = %q, want sha256:a (backing array shared)", got)
 	}
 
-	// The receiver's stored prefix must be detached from the appended copy's.
 	m2, err := domain.NewMessage("m2", "conv-1", domain.AuthorAgent, "y", nil, at.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +137,6 @@ func TestAppendDetachesAttachmentBackingArrays(t *testing.T) {
 	}
 }
 
-// TestConversationRejectsDuplicateMessageID checks message identity is unique
-// within a conversation, so retries converge on one immutable message.
 func TestConversationRejectsDuplicateMessageID(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	conv := domain.Conversation{ID: "c", Status: domain.ConversationIdle, Messages: []domain.Message{
@@ -165,9 +148,6 @@ func TestConversationRejectsDuplicateMessageID(t *testing.T) {
 	}
 }
 
-// TestConversationStatusRequired checks the status enum gate: the zero value
-// and an unknown member are invalid, every registered member is valid (§5.14
-// test 12 needs a status to change).
 func TestConversationStatusRequired(t *testing.T) {
 	if err := (domain.Conversation{ID: "c"}).Validate(); !errors.Is(err, domain.ErrInvalidConversationStatus) {
 		t.Errorf("zero-status conversation accepted: %v", err)
@@ -182,11 +162,6 @@ func TestConversationStatusRequired(t *testing.T) {
 	}
 }
 
-// TestNewAgentInvocationCanonicalInputs: the write-once record's byte-form
-// must not depend on whether the caller passed nil or an empty slice; the
-// constructor renders input_ids array-shaped either way, so a retried
-// construction converges on the stored body (store.PutAgentInvocation
-// compares bytes).
 func TestNewAgentInvocationCanonicalInputs(t *testing.T) {
 	conv := domain.ConversationID("conv-1")
 	fromNil, err := domain.NewAgentInvocation("inv-1", nil, &conv, 2)
@@ -219,7 +194,7 @@ func TestAgentInvocationValidate(t *testing.T) {
 	cases := []struct {
 		name string
 		inv  domain.AgentInvocation
-		want error // nil means valid
+		want error
 	}{
 		{"inputs only", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{"a", "b"}}, nil},
 		{"conversation only", domain.AgentInvocation{ID: "inv-1", ConversationID: &conv, ThroughSequence: 1}, nil},
@@ -245,10 +220,6 @@ func TestAgentInvocationValidate(t *testing.T) {
 	}
 }
 
-// TestComputeInputDigestAddressesInputsNotTheRecord pins what the digest is
-// for: two invocations of identical inputs share it, so an audit comparison
-// across runs is about the inputs rather than about which daemon-assigned id
-// happened to carry them. Changing a bound input still changes it.
 func TestComputeInputDigestAddressesInputsNotTheRecord(t *testing.T) {
 	conversation := domain.ConversationID("conv-1")
 	first, err := domain.NewAgentInvocation("inv-1", []domain.ArtifactID{"art-1"}, &conversation, 2)

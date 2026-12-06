@@ -47,9 +47,6 @@ func TestPublicResearchIPRejectsSpecialUseSpace(t *testing.T) {
 	}
 }
 
-// TestRecoverRejectsAMixedResearchEnvelope plants an envelope that carries
-// both a body and a failure under a fetch ordinal: replay refuses it rather
-// than handing either reading to the specifier, and never refetches.
 func TestRecoverRejectsAMixedResearchEnvelope(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, t.TempDir()+"/state.db", store.Options{})

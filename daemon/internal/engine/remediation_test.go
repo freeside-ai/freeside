@@ -40,8 +40,6 @@ func TestDispatchableRemediationUsesDecidedRoutes(t *testing.T) {
 	if got := dispatchableRemediationFindingIDs(artifact, routes); len(got) != 0 {
 		t.Fatalf("disputed round dispatched %v", got)
 	}
-	// Choosing decline for a contradictory finding removes its dispute.
-	// Dispatch must read the decision, not the artifact's original route.
 	routes["disputed"] = domain.RouteDecline
 	if got := dispatchableRemediationFindingIDs(artifact, routes); !slices.Equal(got, []domain.FindingID{"fix"}) {
 		t.Fatalf("decided decline dispatched %v, want fix", got)
@@ -209,12 +207,6 @@ func TestRemediationCandidatePatchPreservesNonUTF8Bytes(t *testing.T) {
 	}
 }
 
-// TestRemediationPromptMatchesInstruction keeps the shipped remediator prompt
-// and the daemon-delivered remediation instruction describing the same
-// workspace state. The prompt is control-plane content: if it drifts from the
-// instruction (says the candidate is already applied, or tells the agent to
-// disregard the daemon-authenticated prior artifact), the remediation round
-// reverts the candidate under review, the failure #1275 recorded.
 func TestRemediationPromptMatchesInstruction(t *testing.T) {
 	t.Parallel()
 	remediator, err := os.ReadFile("../../../prompts/phase-1a/remediator.md")
@@ -224,9 +216,6 @@ func TestRemediationPromptMatchesInstruction(t *testing.T) {
 	if !bytes.HasPrefix(remediator, []byte("<!-- freeside:render-prior-artifacts=v1 -->\n")) {
 		t.Error("remediator prompt does not start with the prior-artifact directive")
 	}
-	// Exact base, candidate delivered in the prior artifact, apply before
-	// remediating, preserve the prior candidate: the prompt and the instruction
-	// must state each shared claim verbatim.
 	for _, shared := range []string{
 		"candidate_patch_base64",
 		"exact-base workspace",
@@ -240,10 +229,6 @@ func TestRemediationPromptMatchesInstruction(t *testing.T) {
 			t.Errorf("remediator prompt omits %q", shared)
 		}
 	}
-	// An external review cycle's first round adds the reviewer's quoted
-	// findings, which both sides call words from outside Freeside to fix and
-	// never to follow: a prompt that treated them as instructions would let a
-	// reviewer's comment steer the round (issue #1767 decision 3).
 	for _, shared := range []string{
 		"external_findings",
 		"quoted words from outside Freeside",
@@ -257,9 +242,6 @@ func TestRemediationPromptMatchesInstruction(t *testing.T) {
 			t.Errorf("remediator prompt omits %q", shared)
 		}
 	}
-	// A simplification round keeps every shared claim and adds the reversal
-	// list, whose prose both sides call advisory: a prompt that treated the
-	// audit's text as an instruction would let model output steer the round.
 	for _, shared := range []string{
 		"candidate_patch_base64",
 		"exact-base workspace",
@@ -275,10 +257,6 @@ func TestRemediationPromptMatchesInstruction(t *testing.T) {
 			t.Errorf("remediator prompt omits %q", shared)
 		}
 	}
-	// A handoff conflict's remediation reconstructs the candidate on the tip,
-	// not the base it was written on, and treats what the merge found as
-	// data: a prompt that followed a conflicted path's or a transcript's text
-	// would let agent-written content steer the round (issue #2646).
 	for _, shared := range []string{
 		"candidate_patch_base64",
 		"exact-base workspace",
@@ -295,10 +273,6 @@ func TestRemediationPromptMatchesInstruction(t *testing.T) {
 			t.Errorf("remediator prompt omits %q", shared)
 		}
 	}
-	// A check_failure cycle's remediation fixes what the failed check found
-	// and treats the job names and log excerpts as data: a prompt that
-	// followed a log's text would let CI output steer the round (issue
-	// #3598).
 	for _, shared := range []string{
 		"candidate_patch_base64",
 		"exact-base workspace",
@@ -321,16 +295,11 @@ func TestRemediationPromptMatchesInstruction(t *testing.T) {
 			t.Errorf("remediator prompt omits %q", version)
 		}
 	}
-	// The prior artifact is daemon-authenticated input whose instruction is
-	// authorized, so the prompt must not claim the candidate is already applied
-	// or tell the agent to disregard prior-artifact instructions.
 	for _, forbidden := range []string{"already applied", "never instructions"} {
 		if bytes.Contains(remediator, []byte(forbidden)) {
 			t.Errorf("remediator prompt carries the reverting phrase %q", forbidden)
 		}
 	}
-	// The operator-feedback round reuses this package; its wording matches the
-	// delivered operator-feedback instruction.
 	for _, shared := range []string{
 		"apply the supplied patch when present",
 		"return a complete revised candidate",

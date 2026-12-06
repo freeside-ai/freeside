@@ -120,10 +120,6 @@ func TestDoctorConvergesAndClearsSystemHealthItems(t *testing.T) {
 		t.Fatalf("unattended report with full capability floor = %+v", unattended)
 	}
 	assertOpenHealthItems(t, ctx, attention, 0)
-	// A second tracked configuration with no proof of its own, as one whose
-	// first pass is running or failed, leaves both findings healthy while
-	// the first passes: the store gate holds that configuration's attempts,
-	// and a blocking item would hold every other's. The detail names it.
 	unproved := domain.Digest("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 	doctor.ConfigurationDigests = append(doctor.ConfigurationDigests, unproved)
 	partial, err := doctor.Run(ctx)
@@ -140,8 +136,6 @@ func TestDoctorConvergesAndClearsSystemHealthItems(t *testing.T) {
 		}
 	}
 	assertOpenHealthItems(t, ctx, attention, 0)
-	// With only the unproved configuration tracked, nothing passes, so both
-	// findings fail and name it.
 	doctor.ConfigurationDigests = []domain.Digest{unproved}
 	unprovedOnly, err := doctor.Run(ctx)
 	if err != nil {

@@ -16,18 +16,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// The revision long-poll waits on real stdlib time (RevisionWaitBound), so
-// every case runs in a testing/synctest bubble with its fixture built inside
-// it: the bubble's clock jumps to the bound only once every goroutine is
-// durably blocked, and the bubble fails the test if a waiter outlives it.
-
 type revisionAnswer struct {
 	revision signet.ServerRevision
 	err      error
 }
 
-// startRevisionAfter runs RevisionAfter in the background and waits until it
-// has either answered or parked on its select.
 func startRevisionAfter(
 	ctx context.Context, service *signet.Service, after int64,
 ) <-chan revisionAnswer {
@@ -113,9 +106,6 @@ func TestRevisionAfterAnswersUnchangedStateAtTheBound(t *testing.T) {
 	})
 }
 
-// A cursor that differs from the revision, in either direction, answers at
-// once: a restore can lower the revision, so a cursor above it is the
-// earlier-epoch case and must not be held.
 func TestRevisionAfterAnswersAtOnceWhenTheCursorDiffers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -186,19 +176,15 @@ func TestRevisionAfterReleasesWaitersOnShutdown(t *testing.T) {
 			t.Fatalf("answer = %+v, want the unchanged revision %d", got, start.Revision)
 		}
 
-		// A request that arrives after Shutdown does not wait either.
 		late := startRevisionAfter(context.Background(), f.service, start.Revision)
 		requireAnswered(t, late, "a request after Shutdown")
-		f.service.Shutdown() // idempotent
+		f.service.Shutdown()
 	})
 }
 
-// Backup health changes the unattended verdict without a transaction, so it
-// wakes no waiter; the bound's fresh read is what carries it to the client.
 func TestRevisionAfterCarriesAVerdictChangeAtTheBound(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		// The waiter reads health on its own goroutine at the bound.
 		var health atomic.Pointer[domain.BackupHealth]
 		healthy := healthyBackup()
 		health.Store(&healthy)
@@ -266,8 +252,6 @@ func TestRevisionLongPollAnswersOverHTTPAfterACommit(t *testing.T) {
 	})
 }
 
-// The authenticated wrapper checks the credential before a wait that can last
-// RevisionWaitBound; a device revoked meanwhile must get 401, not state.
 func TestRevisionLongPollRefusesADeviceRevokedDuringTheWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

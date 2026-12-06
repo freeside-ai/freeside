@@ -14,17 +14,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runProjectionHealthPrefix mirrors the production const: the item id is
-// operator-visible and stable, so the tests pin its format directly rather than
-// reaching into the package.
 const runProjectionHealthPrefix = "system-health-run-projection-"
 
 func runProjectionHealthItemID(runID domain.RunID) domain.ItemID {
 	return domain.ItemID(runProjectionHealthPrefix + string(runID))
 }
 
-// listSystemHealth returns every system_health item (any status), so a resolve
-// is observable after the item leaves the open set.
 func (f corpusFixture) listSystemHealth(t *testing.T) []domain.AttentionItem {
 	t.Helper()
 	ctx := context.Background()
@@ -84,11 +79,6 @@ func (f corpusFixture) seedOpenRunProjectionHealthItem(t *testing.T, runID domai
 	f.seedItem(t, item)
 }
 
-// TestRunProjectionHealthMintedOnExclusion is #770's core acceptance: a run
-// excluded for a projection integrity contradiction produces exactly one open
-// advisory AttentionSystemHealth item, bound to the run so it passes the same
-// gate a real observation does, and it rides out on the bootstrap snapshot the
-// operator sees.
 func TestRunProjectionHealthMintedOnExclusion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -96,9 +86,6 @@ func TestRunProjectionHealthMintedOnExclusion(t *testing.T) {
 	damaged := domain.RunID("run-damaged")
 	f.seedObservationBindingFailureRun(t, damaged)
 
-	// The converge runs after the read builds its snapshot, so the item is
-	// minted post-read and surfaces on the next poll, not the read that dropped
-	// the run. A polling client sees it one cycle later.
 	if _, err := f.service.Bootstrap(ctx); err != nil {
 		t.Fatalf("Bootstrap (mint) over a damaged run = %v", err)
 	}
@@ -130,8 +117,6 @@ func TestRunProjectionHealthMintedOnExclusion(t *testing.T) {
 		t.Fatalf("item created_at = %v, want injected clock %v", item.CreatedAt, wantCreatedAt)
 	}
 
-	// The operator sees the item in the next bootstrap snapshot, not only a log
-	// line.
 	snapshot, err := f.service.Bootstrap(ctx)
 	if err != nil {
 		t.Fatalf("Bootstrap (surface) = %v", err)
@@ -147,9 +132,6 @@ func TestRunProjectionHealthMintedOnExclusion(t *testing.T) {
 	}
 }
 
-// TestRunProjectionHealthIdempotent pins that repeated listing reads converge on
-// one item with no item_version churn: the open-item pre-check skips the mint
-// once the item exists.
 func TestRunProjectionHealthIdempotent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -175,10 +157,6 @@ func TestRunProjectionHealthIdempotent(t *testing.T) {
 	}
 }
 
-// TestRunProjectionHealthResolvesOnRepair pins issue #785's repair path: a
-// health item minted under the old status-equality rule resolves once terminal
-// authority wins over the legitimately lagging observation row. Serving the
-// run also proves the item's binding passes authenticateRunObservation.
 func TestRunProjectionHealthResolvesOnRepair(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -215,11 +193,6 @@ func TestRunProjectionHealthResolvesOnRepair(t *testing.T) {
 	}
 }
 
-// TestRunProjectionHealthWriteFailureDoesNotFailRead pins #767's isolation
-// objective under a mint write failure: a pre-existing resolved item with the
-// run's deterministic id makes the version-1 mint an illegal backward
-// transition, so PutAttentionItem rejects it, yet the read still serves the
-// healthy run and leaves the existing item untouched.
 func TestRunProjectionHealthWriteFailureDoesNotFailRead(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -232,8 +205,6 @@ func TestRunProjectionHealthWriteFailureDoesNotFailRead(t *testing.T) {
 	f.seedTerminalRun(t, healthy, "inv-healthy", domain.ObservedStatusCompleted, domain.ObservedStatusCompleted)
 	f.seedObservationBindingFailureRun(t, damaged)
 
-	// Seed a resolved v2 item at the damaged run's deterministic id. The next
-	// mint attempt (v1, open) cannot advance past it and fails closed.
 	runID := damaged
 	posture := domain.HealthPostureAdvisory
 	blocker, err := domain.NewAttentionItem(domain.AttentionItemInput{
@@ -266,7 +237,6 @@ func TestRunProjectionHealthWriteFailureDoesNotFailRead(t *testing.T) {
 		t.Fatalf("served runs = %+v, want only %q", snapshot.Runs, healthy)
 	}
 
-	// The pre-existing item is unchanged and the failure was logged, not raised.
 	item := f.getItem(t, runProjectionHealthItemID(damaged))
 	if item.Status != domain.StatusResolved || item.ItemVersion != 2 {
 		t.Fatalf("blocker item = {%q, v%d}, want resolved v2 untouched", item.Status, item.ItemVersion)

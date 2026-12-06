@@ -20,8 +20,6 @@ func testSourceReference(t *testing.T, kind domain.ClosureReference) string {
 	return section
 }
 
-// TestPlaceSourceReferenceEndsTheWhySection covers criterion 9 of #3022: each
-// reference kind closes an opening Why section, before the next section.
 func TestPlaceSourceReferenceEndsTheWhySection(t *testing.T) {
 	t.Parallel()
 	prose := "## Why\n\nThe parser crashed on empty input.\n\n## What\n\nHandle the nil case."
@@ -47,9 +45,6 @@ func TestPlaceSourceReferenceEndsAWhyOnlyBody(t *testing.T) {
 	}
 }
 
-// TestPlaceSourceReferenceSkipsFencedSectionHeadings places the reference
-// after a fence that closes inside Why, and never at a "## " line inside one:
-// that line is code, not the next section.
 func TestPlaceSourceReferenceSkipsFencedSectionHeadings(t *testing.T) {
 	t.Parallel()
 	reference := testSourceReference(t, domain.ClosureReferenceCloses)
@@ -70,24 +65,19 @@ func TestPlaceSourceReferenceSkipsFencedSectionHeadings(t *testing.T) {
 	}
 }
 
-// TestPlaceSourceReferenceFallsBackToTheHead keeps the reference at the head
-// whenever the rule can't show a placement inside Why safe.
 func TestPlaceSourceReferenceFallsBackToTheHead(t *testing.T) {
 	t.Parallel()
 	reference := testSourceReference(t, domain.ClosureReferenceCloses)
 	for name, prose := range map[string]string{
-		"no Why heading":         "## What\n\nHandle the nil case.",
-		"Why not first":          "Intro.\n\n## Why\n\nReason.",
-		"other heading level":    "# Why\n\nReason.",
-		"Why with suffix":        "## Why this matters\n\nReason.",
-		"fence open at the end":  "## Why\n\n```\nunclosed\n## What",
-		"raw HTML line":          "## Why\n\n<details>\n\nReason.\n\n</details>\n\n## What\n\nFix.",
-		"indented raw HTML":      "## Why\n\n   <!-- note\n\n## What\n\nFix.",
-		"HTML comment in Why":    "## Why\n\nReason.\n<!-- unclosed\n\n## What",
-		"carriage-return header": "## Why\r\n\r\nReason.",
-		// From review of #3022: GitHub ends the list item's
-		// fence at "## How", so the bare fence after it opens a new block
-		// that would hold the reference.
+		"no Why heading":           "## What\n\nHandle the nil case.",
+		"Why not first":            "Intro.\n\n## Why\n\nReason.",
+		"other heading level":      "# Why\n\nReason.",
+		"Why with suffix":          "## Why this matters\n\nReason.",
+		"fence open at the end":    "## Why\n\n```\nunclosed\n## What",
+		"raw HTML line":            "## Why\n\n<details>\n\nReason.\n\n</details>\n\n## What\n\nFix.",
+		"indented raw HTML":        "## Why\n\n   <!-- note\n\n## What\n\nFix.",
+		"HTML comment in Why":      "## Why\n\nReason.\n<!-- unclosed\n\n## What",
+		"carriage-return header":   "## Why\r\n\r\nReason.",
 		"fence inside a list item": "## Why\n\n- Run:\n  ```sh\n  go test\n## How\n```\nx\n## What\n\nFix.",
 		"indented fence opener":    "## Why\n\n   ```\ncode\n   ```\n\n## What",
 		"carriage-return closer":   "## Why\n\n```\ncode\n```\r\n## How\n```\n## What",
@@ -98,9 +88,6 @@ func TestPlaceSourceReferenceFallsBackToTheHead(t *testing.T) {
 	}
 }
 
-// TestPlaceSourceReferenceTreatsBacktickInfoAsProse pins that a backtick
-// line whose info string holds a backtick opens no fence under GFM, so the
-// "## " line after it ends the section as GitHub renders it.
 func TestPlaceSourceReferenceTreatsBacktickInfoAsProse(t *testing.T) {
 	t.Parallel()
 	reference := testSourceReference(t, domain.ClosureReferenceRefs)
@@ -125,11 +112,6 @@ func TestPlaceSourceReferenceWithoutReferenceOrProse(t *testing.T) {
 	}
 }
 
-// TestDesiredPRContentFitsTheWhyPlacement composes the placement's worst
-// case: a full-size reference closing a full-size Why section that has no
-// blank line before the next heading, so placement adds a byte over heading
-// the body, beside every bounded publisher section. Joining the reference and
-// the prose also removes a separator, so the reserve still covers it.
 func TestDesiredPRContentFitsTheWhyPlacement(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("b", 40)

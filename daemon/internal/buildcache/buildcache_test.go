@@ -33,13 +33,10 @@ func testBinding() Binding {
 	}
 }
 
-// writeWork writes what a build room leaves: both caches, an executable,
-// and a file beside them that a cache never takes.
 func writeWork(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, GoBuildDir, "00", "entry-a"), "action\n", 0o600)
-	// Left out of every cache, and deeper than one may be.
 	writeFile(t, filepath.Join(dir, GoBuildDir, "Fuzz/example.test/o/r/m/internal/p/FuzzIt/input"), "found\n", 0o600)
 	writeFile(t, filepath.Join(dir, GoBuildDir, "00", "tool-d", "tool"), "binary\n", 0o700)
 	writeFile(t, filepath.Join(dir, GoBuildDir, "testexpire.txt"), "1\n", 0o600)
@@ -89,7 +86,6 @@ func only(t *testing.T, s *Store) Record {
 	return records[0]
 }
 
-// tree reads every file under dir, as path to content.
 func tree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -145,8 +141,6 @@ func TestStoreUnpacksWhatItSealed(t *testing.T) {
 		}
 	}
 
-	// The copy is a command's own: writing all over it leaves the stored
-	// cache's bytes as they were.
 	writeFile(t, filepath.Join(dst, "go-build/00/entry-a"), "poisoned\n", 0o600)
 	if err := os.RemoveAll(filepath.Join(dst, LintDir)); err != nil {
 		t.Fatal(err)
@@ -170,8 +164,6 @@ func TestSealIsDeterministic(t *testing.T) {
 	}
 }
 
-// Sealing takes a room's directory as it is, so anything but the files a
-// cache holds refuses the whole build and stores nothing.
 func TestPutRefusesWhatACacheNeverHolds(t *testing.T) {
 	t.Parallel()
 	outside := filepath.Join(t.TempDir(), "secret")
@@ -212,8 +204,6 @@ func TestPutRefusesWhatACacheNeverHolds(t *testing.T) {
 				writeFile(t, filepath.Join(dir, GoBuildDir, strconv.Itoa(i), "entry-d"), "", 0o600)
 			}
 		}, max: limits{bytes: 8 << 10, entries: 100}, want: ErrCacheRefused},
-		// The archive fits until its trailer is written, so the limit is checked
-		// again once the tar is closed.
 		"a trailer over the byte limit": {max: limits{bytes: sealedBytes(t) - 1, entries: 100}, want: ErrCacheRefused},
 		"too many bytes":                {max: limits{bytes: 4, entries: 100}, want: ErrCacheRefused},
 		"too many entries":              {max: limits{bytes: 1 << 20, entries: 3}, want: ErrCacheRefused},
@@ -237,7 +227,6 @@ func TestPutRefusesWhatACacheNeverHolds(t *testing.T) {
 	}
 }
 
-// sealedBytes is the length of the archive of writeWork's directory.
 func sealedBytes(t *testing.T) int64 {
 	t.Helper()
 	return put(t, openStore(t, nil), testBinding(), builtAt).ArchiveBytes
@@ -250,8 +239,6 @@ func symlink(t *testing.T, target, path string) {
 	}
 }
 
-// A stored cache changed after it was sealed is refused: as an unlisted
-// record, or as an archive that unpacks to nothing.
 func TestTamperedCacheIsRefused(t *testing.T) {
 	t.Parallel()
 	appendTo := func(t *testing.T, path, content string) {
@@ -306,7 +293,6 @@ func TestTamperedCacheIsRefused(t *testing.T) {
 	})
 	t.Run("record", func(t *testing.T) {
 		for name, tamper := range map[string]func(body string) string{
-			// Every binding is inside the digest, so one edit stands for all.
 			"commit edited":  func(body string) string { return strings.Replace(body, "aaaa", "bbbb", 1) },
 			"bytes appended": func(body string) string { return body + "\n" },
 			"emptied":        func(string) string { return "" },
@@ -333,8 +319,6 @@ func TestTamperedCacheIsRefused(t *testing.T) {
 	})
 }
 
-// A record whose bytes do match its name is still refused when they aren't
-// what this package writes.
 func TestDecodeRecordRefusesForeignBodies(t *testing.T) {
 	t.Parallel()
 	valid, _, err := Record{
@@ -364,8 +348,6 @@ func TestDecodeRecordRefusesForeignBodies(t *testing.T) {
 	}
 }
 
-// An archive is hashed as it is unpacked, so what it names must be safe to
-// write before its hash is known.
 func TestUnpackRefusesUnsafeEntries(t *testing.T) {
 	t.Parallel()
 	parents := []tar.Header{{Typeflag: tar.TypeDir, Name: "go-build/", Mode: 0o755}}
@@ -408,8 +390,6 @@ func TestUnpackRefusesUnsafeEntries(t *testing.T) {
 	}
 }
 
-// Unpack removes only a directory it made: one already there is refused
-// and keeps what it holds.
 func TestUnpackKeepsAnExistingDirectory(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, nil)
@@ -424,8 +404,6 @@ func TestUnpackKeepsAnExistingDirectory(t *testing.T) {
 	}
 }
 
-// Prune keeps a fixed number of one repository's caches and touches nothing
-// else under the store.
 func TestPruneRemovesOnlyOldCachesOfTheRepository(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, nil)
@@ -437,7 +415,6 @@ func TestPruneRemovesOnlyOldCachesOfTheRepository(t *testing.T) {
 	other.RepositoryID = 43
 	elsewhere := put(t, s, other, builtAt.Add(-time.Hour))
 
-	// What the store didn't make, named as a cache and as anything else.
 	outside := t.TempDir()
 	writeFile(t, filepath.Join(outside, archiveName), "kept\n", 0o600)
 	symlink(t, outside, filepath.Join(s.dir, strings.Repeat("a", 64)))
@@ -445,7 +422,6 @@ func TestPruneRemovesOnlyOldCachesOfTheRepository(t *testing.T) {
 	writeFile(t, filepath.Join(s.dir, strings.Repeat("c", 64), archiveName), "no record\n", 0o600)
 	writeFile(t, filepath.Join(s.dir, "notes", "mine"), "kept\n", 0o600)
 	kept := tree(t, s.dir)
-	// What macOS leaves in a directory it shows goes with the cache.
 	writeFile(t, filepath.Join(cachePath(s, records[0]), ".DS_Store"), "", 0o600)
 
 	if err := s.Prune(42, 2); err != nil {
@@ -480,7 +456,6 @@ func TestPruneRemovesOnlyOldCachesOfTheRepository(t *testing.T) {
 	}
 }
 
-// A cache directory that gained something the store didn't write keeps it.
 func TestPruneKeepsWhatTheStoreDidNotWrite(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, nil)
@@ -543,19 +518,12 @@ func TestOpenSweepsOnlyItsOwnLeftovers(t *testing.T) {
 	}
 }
 
-// The real toolchain's promise the store relies on: nothing a test run left
-// in a cache, its result or its coverage profile, reaches a run in a copy of
-// it, with the expiry mark or without. What the test covers depends on a
-// marker no toolchain hashes, so a reused profile shows. The controls show
-// the check can fail.
 func TestUnpackedCacheReusesNoTestResult(t *testing.T) {
 	t.Parallel()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Not t.TempDir, whose one try at removing these large trees fails the
-	// test when macOS writes a .DS_Store into one meanwhile.
 	base, err := os.MkdirTemp("", "build-cache-reuse-")
 	if err != nil {
 		t.Fatal(err)
@@ -657,13 +625,10 @@ func Marked() bool {
 	}
 	check("a copy without the mark", filepath.Join(unmarked, GoBuildDir))
 
-	// A run with no profile writes the input list back, and the run after it
-	// then looks a profile up.
 	relisted := filepath.Join(copyOf(), GoBuildDir)
 	run(relisted, "-cover", ".")
 	check("a copy with a new input list", relisted)
 
-	// The mark alone: Go merges the profile of a result it calls expired.
 	if err := expireTestResults(work); err != nil {
 		t.Fatal(err)
 	}

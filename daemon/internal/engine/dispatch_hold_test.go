@@ -2,9 +2,6 @@ package engine
 
 import "testing"
 
-// TestDispatchHoldKeepsTheFirstLaunchUntilItCloses: while the hold is open a
-// pass starts nothing and records no attempt; the first pass after it closes
-// starts the pending intent (#3447).
 func TestDispatchHoldKeepsTheFirstLaunchUntilItCloses(t *testing.T) {
 	t.Parallel()
 	h := newDrainDispatchFixture(t, nil)

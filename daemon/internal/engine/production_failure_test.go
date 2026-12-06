@@ -25,13 +25,6 @@ type failedImplementationFixture struct {
 	attempt domain.Attempt
 }
 
-// newFailedImplementationFixture drives an auto-approved specification into an
-// admitted, started implementation attempt whose fake driver ends with the
-// given non-blocked outcome. It models the real stage driver's ordering: a
-// caller pre-records the ExecutionOutcome (as recordOutcome/recordLost do)
-// before reconciling, so a test can prove the engine still collects the
-// terminal and raises the execution_failure item. It carries none of the
-// blocked fixture's decision, blob, artifact, or claim seeding.
 func newFailedImplementationFixture(t *testing.T, outcome execfake.Outcome, summary string) failedImplementationFixture {
 	t.Helper()
 	return newFailedImplementationFixtureScript(t, execfake.StageScript{
@@ -40,18 +33,11 @@ func newFailedImplementationFixture(t *testing.T, outcome execfake.Outcome, summ
 	})
 }
 
-// newFailedImplementationFixtureScript is newFailedImplementationFixture with
-// the implementation invocation's full driver script, so a caller can add
-// RunningInspects to model the driver reporting running before the terminal.
 func newFailedImplementationFixtureScript(t *testing.T, script execfake.StageScript) failedImplementationFixture {
 	t.Helper()
 	return newFailedImplementationFixtureCore(t, script, false, failedImplementationSpecification)
 }
 
-// newUntitledFailedImplementationFixture is newFailedImplementationFixture
-// with a specification body that has no leading title. Such a body gives the
-// task no permanent specification-sourced name, so SetTaskName can still
-// rename it.
 func newUntitledFailedImplementationFixture(t *testing.T, outcome execfake.Outcome, summary string) failedImplementationFixture {
 	t.Helper()
 	return newFailedImplementationFixtureCore(t, execfake.StageScript{
@@ -60,16 +46,11 @@ func newUntitledFailedImplementationFixture(t *testing.T, outcome execfake.Outco
 	}, false, "Implement the bounded workflow.")
 }
 
-// newFailedImplementationCampaignFixtureScript is the campaign variant: the
-// implementation run is attempt 1 of a campaign, as a task submission makes
-// it, so the run can have a next attempt.
 func newFailedImplementationCampaignFixtureScript(t *testing.T, script execfake.StageScript) failedImplementationFixture {
 	t.Helper()
 	return newFailedImplementationFixtureCore(t, script, true, failedImplementationSpecification)
 }
 
-// failedImplementationSpecification is the fixtures' default specification
-// body. Its leading heading names the task permanently.
 const failedImplementationSpecification = "# Specification\n\nImplement the bounded workflow."
 
 func newFailedImplementationFixtureCore(
@@ -101,17 +82,12 @@ func newFailedImplementationFixtureCore(
 		f.submit(t)
 	}
 	engine := f.newEngine(t, driver)
-	// Pass one accepts the auto-approved specification and submits the
-	// implementation run, creating its invocation row and dispatch intent.
 	if result, err := engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 1 {
 		t.Fatalf("specification reconcile = %+v, %v", result, err)
 	}
 	for _, prepare := range beforeAdmission {
 		prepare(f, engine)
 	}
-	// An attended engine holds production dispatch, so admit, record, and start
-	// the attempt the way dispatchIntent does; the caller's next pass collects
-	// the terminal.
 	var entry store.QueueEntry
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
@@ -178,8 +154,6 @@ func (f failedImplementationFixture) failureItemID() domain.ItemID {
 	return domain.ItemID("execution-failure-" + string(f.attempt.InvocationID))
 }
 
-// preRecordOutcome writes the ExecutionOutcome the real driver records before
-// the engine collects, keyed to the attempt's admission.
 func (f failedImplementationFixture) preRecordOutcome(
 	t *testing.T, status domain.ExecutionOutcomeStatus, summary string,
 ) domain.ExecutionOutcome {
@@ -202,8 +176,6 @@ func (f failedImplementationFixture) preRecordOutcome(
 	return outcome
 }
 
-// assertFailure checks the collected terminal, the execution_failure item and
-// its facts, and that the pre-recorded outcome record is untouched.
 func (f failedImplementationFixture) assertFailure(
 	t *testing.T, wantTerminal exec.Status, wantOutcome domain.ExecutionOutcomeStatus, pre domain.ExecutionOutcome,
 ) {
@@ -243,10 +215,6 @@ func (f failedImplementationFixture) assertFailure(
 	}
 }
 
-// TestProductionFailedOutcomeConverges: a driver-recorded failed outcome no
-// longer suppresses collection. The engine records the terminal, raises the
-// execution_failure item, and converges on the pre-recorded outcome. A replay
-// and a restart change nothing.
 func TestProductionFailedOutcomeConverges(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "the implementation could not be produced")
@@ -256,9 +224,6 @@ func TestProductionFailedOutcomeConverges(t *testing.T) {
 	}
 	f.assertFailure(t, exec.StatusFailed, domain.ExecutionOutcomeFailed, pre)
 
-	// A replayed pass and a restarted engine converge without a second item or
-	// a changed one; the collected terminal was settled as it was recorded, so
-	// the recorded path skips it without collecting again.
 	_, before := f.item(t, f.failureItemID())
 	if _, err := f.engine.Reconcile(t.Context()); err != nil {
 		t.Fatalf("replayed reconcile: %v", err)
@@ -273,9 +238,6 @@ func TestProductionFailedOutcomeConverges(t *testing.T) {
 	}
 }
 
-// TestProductionFailedItemCarriesDriverCause: with no pre-recorded outcome the
-// engine records the driver's cause on the outcome and copies it onto the
-// item's facts (#2210); a replayed pass converges on the item it wrote.
 func TestProductionFailedItemCarriesDriverCause(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixtureScript(t, execfake.StageScript{
@@ -297,8 +259,6 @@ func TestProductionFailedItemCarriesDriverCause(t *testing.T) {
 	}
 }
 
-// TestProductionLostOutcomeConverges: a session lost before any result, with a
-// pre-recorded lost outcome, records a gone terminal and a lost failure item.
 func TestProductionLostOutcomeConverges(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeCrashBeforeResult, "")
@@ -309,9 +269,6 @@ func TestProductionLostOutcomeConverges(t *testing.T) {
 	f.assertFailure(t, exec.StatusGone, domain.ExecutionOutcomeLost, pre)
 }
 
-// TestProductionCanceledOutcomeConverges: a canceled stage (the daemon's own
-// shutdown), with a pre-recorded canceled outcome, records a canceled terminal
-// and a canceled failure item.
 func TestProductionCanceledOutcomeConverges(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeCancel, "the daemon shut down mid-stage")
@@ -322,9 +279,6 @@ func TestProductionCanceledOutcomeConverges(t *testing.T) {
 	f.assertFailure(t, exec.StatusCanceled, domain.ExecutionOutcomeCanceled, pre)
 }
 
-// TestProductionOutcomeStatusMismatchFailsClosed: a pre-recorded canceled
-// outcome under a driver that fails makes the collected terminal disagree with
-// the stored outcome, so the pass fails closed and raises no item.
 func TestProductionOutcomeStatusMismatchFailsClosed(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "the implementation could not be produced")
@@ -342,10 +296,6 @@ func TestProductionOutcomeStatusMismatchFailsClosed(t *testing.T) {
 	}
 }
 
-// TestProductionSettledTerminalSurvivesLostDriverState (#388): a terminal the
-// engine recorded from its own collection is settled, so a later pass over a
-// driver that has lost the invocation's state (a pruned or reset driver state
-// directory) neither re-collects it nor fails the reconcile pass.
 func TestProductionSettledTerminalSurvivesLostDriverState(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "the implementation could not be produced")
@@ -367,10 +317,6 @@ func TestProductionSettledTerminalSurvivesLostDriverState(t *testing.T) {
 	}
 }
 
-// TestProductionPendingTerminalSettlesOnceAuthenticated (#388): a pending
-// terminal row (one written before rows were settled, or by publication
-// re-evaluation) is authenticated against the driver once and settled, after
-// which losing the driver's state no longer fails the pass.
 func TestProductionPendingTerminalSettlesOnceAuthenticated(t *testing.T) {
 	t.Parallel()
 	const summary = "the implementation could not be produced"
@@ -387,9 +333,6 @@ func TestProductionPendingTerminalSettlesOnceAuthenticated(t *testing.T) {
 	}
 }
 
-// TestProductionPendingTerminalDisagreementStaysUnsettled (#388): a pending
-// terminal row that disagrees with the driver fails closed and is not
-// settled, so every later pass keeps failing closed.
 func TestProductionPendingTerminalDisagreementStaysUnsettled(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "the implementation could not be produced")
@@ -402,8 +345,6 @@ func TestProductionPendingTerminalDisagreementStaysUnsettled(t *testing.T) {
 	}
 }
 
-// seedPendingTerminal records the attempt's failed terminal row as pending,
-// the way a row written before settling existed is stored.
 func (f failedImplementationFixture) seedPendingTerminal(t *testing.T, summary string) {
 	t.Helper()
 	payload, err := json.Marshal(productionTerminalRecord{
@@ -435,11 +376,6 @@ func (f failedImplementationFixture) terminalSettled(t *testing.T) bool {
 	return entry.Settled()
 }
 
-// TestProductionDeliveryRefusalReplayStaysInert: the #842 delivery refusal
-// records a failed outcome and its execution_failure item without a terminal
-// row. acceptProductionAttempt must skip on that pair without calling the
-// driver, so a driver that knows nothing about the invocation still yields
-// (false, nil) rather than an ErrUnknownInvocation collection error.
 func TestProductionDeliveryRefusalReplayStaysInert(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -459,9 +395,6 @@ func TestProductionDeliveryRefusalReplayStaysInert(t *testing.T) {
 	}
 }
 
-// TestProductionDeliveryRefusalReplayConvergesAfterDelivery: a delivery
-// receipt rewrites the stored item's timing without a new item version, so a
-// replay that follows it must still converge and keep that timing.
 func TestProductionDeliveryRefusalReplayConvergesAfterDelivery(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -493,9 +426,6 @@ func TestProductionDeliveryRefusalReplayConvergesAfterDelivery(t *testing.T) {
 	assertSameItemJSON(t, before, after)
 }
 
-// TestProductionDeliveryRefusalReplayRefusesItemWithoutAdmittedFacts: an
-// admitted delivery refusal has recorded its admitted facts since #979, so a
-// stored item without them is not the replay's and the replay refuses (#3323).
 func TestProductionDeliveryRefusalReplayRefusesItemWithoutAdmittedFacts(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -511,8 +441,6 @@ func TestProductionDeliveryRefusalReplayRefusesItemWithoutAdmittedFacts(t *testi
 		Status:       exec.StatusFailed,
 		Summary:      "Input delivery was refused before driver start: " + summary,
 	}
-	// The store accepts an execution_failure item only once its outcome is
-	// recorded, so write the outcome the refusal itself would record first.
 	f.preRecordOutcome(t, domain.ExecutionOutcomeFailed, terminal.Summary)
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 		names, err := tx.DisplayNamesFor(t.Context(), f.run.ProjectID, domain.Subject{
@@ -543,10 +471,6 @@ func TestProductionDeliveryRefusalReplayRefusesItemWithoutAdmittedFacts(t *testi
 	}
 }
 
-// TestProductionDeliveryRefusalReplayConvergesAfterProjectRename: the store
-// keeps an item's stored project label when a repository rename changes the
-// projects row (#1537), so a replay that rebuilds the item under the new name
-// must still converge on the stored body (#2495).
 func TestProductionDeliveryRefusalReplayConvergesAfterProjectRename(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -571,9 +495,6 @@ func TestProductionDeliveryRefusalReplayConvergesAfterProjectRename(t *testing.T
 	assertSameItemJSON(t, before, after)
 }
 
-// TestProductionDeliveryRefusalReplayConvergesAfterTaskRename: a task rename
-// changes the derived task label after the item is written. The store
-// projects the current name on read, so a replay must still converge (#2495).
 func TestProductionDeliveryRefusalReplayConvergesAfterTaskRename(t *testing.T) {
 	t.Parallel()
 	f := newUntitledFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -598,10 +519,6 @@ func TestProductionDeliveryRefusalReplayConvergesAfterTaskRename(t *testing.T) {
 	assertSameItemJSON(t, before, after)
 }
 
-// TestProductionDeliveryRefusalReplayFailsClosedOnChangedReason: normalizing
-// the derived labels must not hide a difference in any other field. A stored
-// item whose reason differs from the replay's still refuses the replay, even
-// when its project label differs too.
 func TestProductionDeliveryRefusalReplayFailsClosedOnChangedReason(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -617,8 +534,6 @@ func TestProductionDeliveryRefusalReplayFailsClosedOnChangedReason(t *testing.T)
 		Status:       exec.StatusFailed,
 		Summary:      "Input delivery was refused before driver start: " + summary,
 	}
-	// Record the outcome the replay itself would record, so the replay passes
-	// the outcome comparison and reaches the item comparison.
 	f.preRecordOutcome(t, domain.ExecutionOutcomeFailed, terminal.Summary)
 	stale := terminal
 	stale.Summary = "Input delivery was refused before driver start: a different reason"
@@ -629,8 +544,6 @@ func TestProductionDeliveryRefusalReplayFailsClosedOnChangedReason(t *testing.T)
 		if err != nil {
 			return err
 		}
-		// No admitted facts, which the replay drops to match, so the reason is
-		// the only field that differs.
 		item, err := productionDeliveryRefusalItem(f.run, stale, f.now.UTC(), &domain.ExecutionFailureFacts{
 			Outcome: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseUnknown,
 			Stage: domain.StageNameImplementation, InvocationID: f.attempt.InvocationID,
@@ -654,9 +567,6 @@ func TestProductionDeliveryRefusalReplayFailsClosedOnChangedReason(t *testing.T)
 	assertSameItemJSON(t, before, after)
 }
 
-// renameRunProject renames the run's repository under the same repository id,
-// the way a GitHub rename reaches the projects row, and fails the test unless
-// the new name took.
 func renameRunProject(t *testing.T, f failedImplementationFixture) {
 	t.Helper()
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
@@ -678,8 +588,6 @@ func renameRunProject(t *testing.T, f failedImplementationFixture) {
 	}
 }
 
-// assertSameItemJSON compares two items through their JSON encoding, so every
-// serialized field takes part in the comparison and a diff reads as text.
 func assertSameItemJSON(t *testing.T, want, got domain.AttentionItem) {
 	t.Helper()
 	wantJSON, err := json.Marshal(want)
@@ -695,7 +603,6 @@ func assertSameItemJSON(t *testing.T, want, got domain.AttentionItem) {
 	}
 }
 
-// activeExecutionCount reads the active execution count of the identity's pool.
 func (f failedImplementationFixture) activeExecutionCount(t *testing.T, id domain.AuthIdentityID) int {
 	t.Helper()
 	var got int
@@ -709,9 +616,6 @@ func (f failedImplementationFixture) activeExecutionCount(t *testing.T, id domai
 	return got
 }
 
-// invocationObservation reads the current mirrored observation for the run's
-// implementation invocation. The mirror is upsert-per-invocation, so it holds
-// the latest state, which is what the sequential timeline checks compare.
 func (f failedImplementationFixture) invocationObservation(t *testing.T) domain.ObservedInvocationStatus {
 	t.Helper()
 	var status domain.ObservedInvocationStatus
@@ -732,8 +636,6 @@ func (f failedImplementationFixture) invocationObservation(t *testing.T) domain.
 	return status
 }
 
-// outboxDispatched reports whether the implementation invocation's outbox row
-// is still dispatched.
 func (f failedImplementationFixture) outboxDispatched(t *testing.T) bool {
 	t.Helper()
 	var dispatched bool
@@ -750,13 +652,6 @@ func (f failedImplementationFixture) outboxDispatched(t *testing.T) bool {
 	return dispatched
 }
 
-// TestStrandedFailureConvergesWithVisibleTimeline is the engine half of the
-// stranded-dispatch fix (issue #1181): once the driver reports running and then
-// a failed terminal (what the stage driver's bounded recovery grace produces),
-// the engine raises the execution_failure card offering discuss and stop,
-// frees the identity's execution slot, and leaves a coherent timeline. The
-// observation mirror is upsert-per-invocation, so the running-then-failed
-// timeline is proved by reading it between passes rather than as a stored list.
 func TestStrandedFailureConvergesWithVisibleTimeline(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixtureScript(t, execfake.StageScript{
@@ -766,7 +661,6 @@ func TestStrandedFailureConvergesWithVisibleTimeline(t *testing.T) {
 	})
 	identity := domain.AuthIdentityID("auth-1")
 
-	// While the driver still reports running the slot is held and no card exists.
 	if _, err := f.engine.Reconcile(t.Context()); err != nil {
 		t.Fatalf("running-pass reconcile: %v", err)
 	}
@@ -789,8 +683,6 @@ func TestStrandedFailureConvergesWithVisibleTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The failed terminal converges: the card is raised, the slot is freed, the
-	// outbox row is untouched, and the observation mirror shows the failure.
 	if _, err := f.engine.Reconcile(t.Context()); err != nil {
 		t.Fatalf("terminal-pass reconcile: %v", err)
 	}
@@ -802,9 +694,6 @@ func TestStrandedFailureConvergesWithVisibleTimeline(t *testing.T) {
 		!slices.Contains(item.RequestedDecision, domain.ActionStop) {
 		t.Fatalf("requested decision = %v, want discuss and stop", item.RequestedDecision)
 	}
-	// The failed outcome frees exactly this attempt's slot. The count is a
-	// delta because the specification invocation on the same identity holds a
-	// slot of its own; the store test pins the absolute 1-to-0 transition.
 	if got := f.activeExecutionCount(t, identity); got != runningCount-1 {
 		t.Fatalf("active execution count after failure = %d, want %d (one slot freed)", got, runningCount-1)
 	}
@@ -819,10 +708,6 @@ func TestStrandedFailureConvergesWithVisibleTimeline(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// invocation_admitted is a defined-but-unrecorded milestone kind in the
-		// current engine, so the timeline's recorded start marker is
-		// invocation_started (the issue contract's admitted marker has no writer
-		// yet; recorded here as the mismatch surfaced in the PR).
 		started := false
 		for _, m := range milestones {
 			if m.Kind == domain.MilestoneInvocationStarted && m.InvocationID != nil &&
@@ -839,8 +724,6 @@ func TestStrandedFailureConvergesWithVisibleTimeline(t *testing.T) {
 	}
 }
 
-// inspectErrorDriver is a StageDriver whose Inspect always fails; only Inspect
-// is exercised on the acceptProductionAttempt refusal path.
 type inspectErrorDriver struct {
 	exec.StageDriver
 	err error
@@ -850,10 +733,6 @@ func (d inspectErrorDriver) Inspect(context.Context, domain.InvocationID) (exec.
 	return exec.Inspection{}, d.err
 }
 
-// TestPolicyRefusalRecordsRunHold covers the second silent path the fix closes
-// (issue #1181): when acceptProductionAttempt skips an attempt on a mutable
-// admission-policy refusal, it now records a run hold with the classified
-// reason instead of skipping silently.
 func TestPolicyRefusalRecordsRunHold(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -882,14 +761,6 @@ func TestPolicyRefusalRecordsRunHold(t *testing.T) {
 	}
 }
 
-// TestTerminalWriteRefusalClassifiesAsRunHold covers the second production
-// refusal exit: the admission re-read inside the terminal write transaction.
-// In production it refuses only when policy drifts between the
-// productionAdmission re-gate and that transaction, a window no harness hook
-// reaches, so this drives the write directly under a raised floor. It pins
-// that the write returns the refusal unwrapped and classified, which is what
-// lets acceptProductionAttempt's one refusal branch record the hold for it;
-// TestPolicyRefusalRecordsRunHold covers that branch.
 func TestTerminalWriteRefusalClassifiesAsRunHold(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeComplete, "completed before the floor rose")
@@ -908,12 +779,6 @@ func TestTerminalWriteRefusalClassifiesAsRunHold(t *testing.T) {
 	}
 }
 
-// switchableInspectDriver is an inspectErrorDriver whose Inspect error can be
-// switched off between passes on one engine: with an error set it refuses the
-// way a mutable-policy refusal surfaces from collectTerminal; once cleared it
-// reports the attempt still running, the healthy inspection acceptProductionAttempt
-// clears a stale refusal hold on. The tests drive it single-threaded, so it
-// needs no lock.
 type switchableInspectDriver struct {
 	exec.StageDriver
 	err error
@@ -926,7 +791,6 @@ func (d *switchableInspectDriver) Inspect(context.Context, domain.InvocationID) 
 	return exec.Inspection{Status: exec.StatusRunning, Live: true}, nil
 }
 
-// runHold reads the run's current hold observation.
 func (f failedImplementationFixture) runHold(t *testing.T) (domain.RunHoldObservation, bool) {
 	t.Helper()
 	var (
@@ -943,11 +807,6 @@ func (f failedImplementationFixture) runHold(t *testing.T) (domain.RunHoldObserv
 	return hold, found
 }
 
-// TestPolicyRefusalRecoveryClearsRunHold: a transient mutable-policy refusal
-// records a hold; the next acceptance pass that inspects a still-running
-// attempt (the policy having recovered) clears it, so the operator sees no hold
-// instead of the stale reason (issue #1194). One engine sees both passes, so
-// the healthy pass really clears what the refusing pass recorded.
 func TestPolicyRefusalRecoveryClearsRunHold(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -964,7 +823,6 @@ func TestPolicyRefusalRecoveryClearsRunHold(t *testing.T) {
 			driver := &switchableInspectDriver{err: fmt.Errorf("inspect: %w", tc.err)}
 			engine := f.newEngine(t, driver)
 
-			// Pass one refuses and records the classified hold.
 			accepted, err := engine.acceptProductionAttempt(t.Context(), f.run, f.attempt)
 			if err != nil || accepted {
 				t.Fatalf("refusing pass = accepted %t, %v; want false, nil", accepted, err)
@@ -973,8 +831,6 @@ func TestPolicyRefusalRecoveryClearsRunHold(t *testing.T) {
 				t.Fatalf("hold after refusal = (%+v, found %t), want %s", hold, found, tc.reason)
 			}
 
-			// Pass two inspects a still-running attempt (the policy recovered)
-			// and clears the hold.
 			driver.err = nil
 			accepted, err = engine.acceptProductionAttempt(t.Context(), f.run, f.attempt)
 			if err != nil || accepted {
@@ -987,10 +843,6 @@ func TestPolicyRefusalRecoveryClearsRunHold(t *testing.T) {
 	}
 }
 
-// TestPolicyRefusalRecoveryPreservesOtherHold: the class-scoped clear leaves a
-// hold outside the refusal class untouched, keeping its reason and its span. A
-// dispatch capacity hold recorded between the refusal and the healthy pass
-// survives with its first-observed instant.
 func TestPolicyRefusalRecoveryPreservesOtherHold(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
@@ -1001,8 +853,6 @@ func TestPolicyRefusalRecoveryPreservesOtherHold(t *testing.T) {
 		t.Fatalf("refusing pass = accepted %t, %v; want false, nil", accepted, err)
 	}
 
-	// A different lane replaces the hold with a capacity hold outside the
-	// refusal class. Record it directly with a distinct first-observed instant.
 	otherFirst := f.now.Add(2 * time.Minute).UTC()
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.RecordRunHold(t.Context(), domain.RunHoldObservation{
@@ -1025,16 +875,12 @@ func TestPolicyRefusalRecoveryPreservesOtherHold(t *testing.T) {
 	}
 }
 
-// TestPolicyRefusalAfterRecoveryIsRecorded: a refusal that returns right after
-// a recovery is re-recorded on the same engine. The sentinel pace state the
-// clear stamps on the hold key must not suppress the next real reason.
 func TestPolicyRefusalAfterRecoveryIsRecorded(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "unused")
 	driver := &switchableInspectDriver{err: fmt.Errorf("inspect: %w", store.ErrBackendNotConformant)}
 	engine := f.newEngine(t, driver)
 
-	// Refuse, recover, refuse again.
 	if _, err := engine.acceptProductionAttempt(t.Context(), f.run, f.attempt); err != nil {
 		t.Fatalf("refusing pass: %v", err)
 	}
@@ -1054,19 +900,10 @@ func TestPolicyRefusalAfterRecoveryIsRecorded(t *testing.T) {
 	}
 }
 
-// TestPolicyRefusalRecoveryClearsRunHoldOnTerminal: a stale refusal hold is
-// cleared when the recovering attempt reaches a terminal, not only when it is
-// still running. The terminal's milestone clears the run hold inside the
-// recording transaction, so acceptProductionAttempt deliberately skips its own
-// clearRefusalHold write on this path; recording the terminal must still leave
-// the run with no hold (issue #1194). Skipping that redundant write is what
-// keeps a transient clear failure from surfacing as an error that would strand
-// a completion the recording transaction already committed.
 func TestPolicyRefusalRecoveryClearsRunHoldOnTerminal(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "the implementation could not be produced")
 
-	// An earlier transient refusal left a classified hold on the run.
 	first := f.now.Add(time.Minute).UTC()
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.RecordRunHold(t.Context(), domain.RunHoldObservation{
@@ -1077,8 +914,6 @@ func TestPolicyRefusalRecoveryClearsRunHoldOnTerminal(t *testing.T) {
 		t.Fatalf("seed refusal hold: %v", err)
 	}
 
-	// The attempt recovers and reaches a failed terminal; recording it clears
-	// the hold through the terminal milestone.
 	f.preRecordOutcome(t, domain.ExecutionOutcomeFailed, "driver-recorded failure")
 	if _, err := f.engine.Reconcile(t.Context()); err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -1088,9 +923,6 @@ func TestPolicyRefusalRecoveryClearsRunHoldOnTerminal(t *testing.T) {
 	}
 }
 
-// TestImplementationRetryNeedsACampaign: Retry starts a campaign attempt,
-// so a lost implementation run outside a campaign offers none, where the
-// same loss inside one does (#3440).
 func TestImplementationRetryNeedsACampaign(t *testing.T) {
 	t.Parallel()
 	role := domain.RoleImplementer
@@ -1117,9 +949,6 @@ func TestImplementationRetryNeedsACampaign(t *testing.T) {
 	}
 }
 
-// TestProductionBaseLeftBranchOffersRetryInCampaign: an implementer failure
-// with cause base_left_branch keeps outlook may_succeed and offers Retry in a
-// campaign run, because retrying starts a new run at the current tip (#3515).
 func TestProductionBaseLeftBranchOffersRetryInCampaign(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationCampaignFixtureScript(t, execfake.StageScript{

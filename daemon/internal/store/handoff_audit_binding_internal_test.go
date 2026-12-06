@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// rewindHandoffAuditBinding returns a store at head to the shape a daemon at
-// 0128 holds: audits record no ref and handoff checks name no audit.
 func rewindHandoffAuditBinding(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	rewindTaskLineSelection(t, ctx, db)
@@ -26,17 +24,11 @@ func rewindHandoffAuditBinding(t *testing.T, ctx context.Context, db *sql.DB) {
 	}
 }
 
-// TestHandoffAuditBindingMigration: a daemon at 0128 holding an audit and a
-// sealed handoff check migrates to a store that still reads both, the audit
-// with no ref and the check naming no audit, which the publication decision
-// then refuses.
 func TestHandoffAuditBindingMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st, check, _ := handoffCheckFixture(t)
 	rewindHandoffAuditBinding(t, ctx, st.db)
-	// The fixture's audit body names a ref; a body written at 0128 has no
-	// such key, so strip it to hold what a real legacy row holds.
 	var (
 		raw  []byte
 		body map[string]any
@@ -94,9 +86,6 @@ func TestHandoffAuditBindingMigration(t *testing.T) {
 	}
 }
 
-// TestWorkflowAuditRefRoundTrips: every audit reader returns the ref an
-// audit was recorded with, and refuses a row whose ref column disagrees with
-// its body, as it refuses a disagreeing repository, commit, or digest.
 func TestWorkflowAuditRefRoundTrips(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

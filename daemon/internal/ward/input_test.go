@@ -21,8 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// fakeInputBlobs serves stored bytes by digest; a test stores bytes under a
-// digest they do not hash to, or omits one, to model a corrupt store.
 type fakeInputBlobs map[domain.Digest][]byte
 
 func (b fakeInputBlobs) OpenContext(_ context.Context, digest domain.Digest) (io.ReadCloser, error) {
@@ -33,7 +31,6 @@ func (b fakeInputBlobs) OpenContext(_ context.Context, digest domain.Digest) (io
 	return io.NopCloser(bytes.NewReader(body)), nil
 }
 
-// testInputs builds a manifest and its blob store from name/content pairs.
 func testInputs(pairs ...string) ([]InputFile, fakeInputBlobs) {
 	blobs := fakeInputBlobs{}
 	var files []InputFile
@@ -47,7 +44,6 @@ func testInputs(pairs ...string) ([]InputFile, fakeInputBlobs) {
 	return files, blobs
 }
 
-// caseSensitive reports whether dir's filesystem keeps "A" and "a" apart.
 func caseSensitive(t *testing.T, dir string) bool {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "A"), nil, 0o600); err != nil {
@@ -58,13 +54,6 @@ func caseSensitive(t *testing.T, dir string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-// TestInputScriptsDeliverManifestTreeAndRejectChanges runs the generated
-// seeder and observer against real files: the manifest's tree must prove
-// exactly, and any change between seeding and observation must not. CI runs
-// it with GNU tools; the exporter image's BusyBox is proved by running this
-// test's binary inside that image (daemon/README.md). On macOS the stat and
-// hash commands are translated, and the case pair is skipped on a
-// case-insensitive temp directory.
 func TestInputScriptsDeliverManifestTreeAndRejectChanges(t *testing.T) {
 	t.Parallel()
 	segment := strings.Repeat("s", domain.MaxTaskAttachmentSegmentBytes)
@@ -112,9 +101,6 @@ func TestInputScriptsDeliverManifestTreeAndRejectChanges(t *testing.T) {
 	for _, change := range []string{"none", "changed_byte", "missing_file", "extra_entry", "symlink", "writable_file", "writable_dir"} {
 		t.Run(change, func(t *testing.T) {
 			root, input, ready := t.TempDir(), t.TempDir(), t.TempDir()
-			// BSD filesystems give a new entry its parent's group, which
-			// under /tmp is wheel; the seeder checks lost+found's owner and
-			// group, so give the tree the test's own.
 			if err := os.Chown(root, os.Getuid(), os.Getgid()); err != nil {
 				t.Fatal(err)
 			}
@@ -319,8 +305,6 @@ func TestInputPreparationFailuresNeverCreateWriter(t *testing.T) {
 	}
 }
 
-// rewriteArchiveFile replaces one regular file's bytes in a staged archive,
-// keeping its size so only the content differs.
 func rewriteArchiveFile(path, name string, body []byte) error {
 	in, err := os.ReadFile(path) //nolint:gosec // test-owned snapshot
 	if err != nil {

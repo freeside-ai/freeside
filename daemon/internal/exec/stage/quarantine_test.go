@@ -17,12 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// testIntentEntry is testInvoke's intent file name in the driver directory.
 var testIntentEntry = testRunIDFor(testInvoke) + ".json"
 
-// reconcileClean runs Reconcile and fails the test unless the pass held and
-// quarantined nothing, the outcome a nil Reconcile error meant before
-// recovery isolated each intent (#386).
 func reconcileClean(t *testing.T, ctx context.Context, d *Driver) {
 	t.Helper()
 	report, err := d.Reconcile(ctx, nil)
@@ -31,9 +27,6 @@ func reconcileClean(t *testing.T, ctx context.Context, d *Driver) {
 	}
 }
 
-// reconcileHeld runs Reconcile and returns the error of the one intent the
-// pass held, failing the test unless it held exactly one and quarantined
-// none.
 func reconcileHeld(t *testing.T, ctx context.Context, d *Driver) error {
 	t.Helper()
 	report, err := d.Reconcile(ctx, nil)
@@ -43,9 +36,6 @@ func reconcileHeld(t *testing.T, ctx context.Context, d *Driver) error {
 	return report.Held[0].Err
 }
 
-// reconcileQuarantined runs Reconcile and returns the one intent the pass
-// quarantined, failing the test unless it quarantined exactly one and held
-// none.
 func reconcileQuarantined(t *testing.T, ctx context.Context, d *Driver) IntentFailure {
 	t.Helper()
 	report, err := d.Reconcile(ctx, nil)
@@ -55,7 +45,6 @@ func reconcileQuarantined(t *testing.T, ctx context.Context, d *Driver) IntentFa
 	return report.Quarantined[0]
 }
 
-// listClean lists the driver's intents and fails the test on any failure.
 func listClean(t *testing.T, ctx context.Context, d *Driver) {
 	t.Helper()
 	if _, failures, err := d.listIntents(ctx); err != nil || len(failures) != 0 {
@@ -63,9 +52,6 @@ func listClean(t *testing.T, ctx context.Context, d *Driver) {
 	}
 }
 
-// listFailure lists the driver's intents and returns the one failure the
-// listing reports for entry, failing the test unless there is exactly one
-// failure, it names entry, and no intent was enumerated from entry.
 func listFailure(t *testing.T, ctx context.Context, d *Driver, entry string) intentListingFailure {
 	t.Helper()
 	intents, failures, err := d.listIntents(ctx)
@@ -80,16 +66,10 @@ func listFailure(t *testing.T, ctx context.Context, d *Driver, entry string) int
 	return failures[0]
 }
 
-// quarantineSecond is the second invocation the quarantine tests leave in the
-// driver directory beside testInvoke.
 const quarantineSecond = domain.InvocationID("inv-implement-run-2")
 
-// quarantineOrders names each directory order the bad intent can take, so a
-// test proves isolation whatever position the bad entry has.
 var quarantineOrders = []string{"bad first", "bad last"}
 
-// quarantinePair returns the bad and the good invocation for order, by the
-// order os.ReadDir lists their intent files.
 func quarantinePair(order string) (bad, good domain.InvocationID) {
 	first, last := testInvoke, quarantineSecond
 	if testRunIDFor(last) < testRunIDFor(first) {
@@ -108,8 +88,6 @@ func specFor(id domain.InvocationID) exec.StartSpec {
 	return spec
 }
 
-// lostRecoveryGate proves the loss of every run except the one in failRun,
-// for which it returns failErr.
 func lostRecoveryGate(failRun string, failErr error) *stubGate {
 	return &stubGate{recoverFn: func(runID string, _ ward.HandoffSpec) (*ward.RecoveryResult, error) {
 		if runID == failRun {
@@ -119,8 +97,6 @@ func lostRecoveryGate(failRun string, failErr error) *stubGate {
 	}}
 }
 
-// requireAdopted checks that recovery ran for id's orphan: the scripted loss
-// is now its durable terminal.
 func requireAdopted(t *testing.T, ctx context.Context, d *Driver, id domain.InvocationID) {
 	t.Helper()
 	if status, err := d.Inspect(ctx, id); err != nil || status.Status != exec.StatusGone {
@@ -131,8 +107,6 @@ func requireAdopted(t *testing.T, ctx context.Context, d *Driver, id domain.Invo
 	}
 }
 
-// requireQuarantinedRunning checks Inspect answers running, not live, for a
-// quarantined invocation, without an error that would abort the engine pass.
 func requireQuarantinedRunning(t *testing.T, ctx context.Context, d *Driver, id domain.InvocationID) {
 	t.Helper()
 	if status, err := d.Inspect(ctx, id); err != nil || status != (exec.Inspection{Status: exec.StatusRunning}) {
@@ -140,9 +114,6 @@ func requireQuarantinedRunning(t *testing.T, ctx context.Context, d *Driver, id 
 	}
 }
 
-// TestReconcileQuarantinesACorruptIntentAndAdoptsTheRest is the regression
-// for one unreadable intent costing every other orphan its recovery pass and
-// stopping the daemon from starting (#386).
 func TestReconcileQuarantinesACorruptIntentAndAdoptsTheRest(t *testing.T) {
 	t.Parallel()
 	for _, order := range quarantineOrders {
@@ -194,10 +165,6 @@ func TestReconcileAdoptsARepairedIntent(t *testing.T) {
 	requireAdopted(t, ctx, d, testInvoke)
 }
 
-// TestReconcileQuarantinesAnExportConflictAndAdoptsTheRest is the regression
-// for errExportAuthorityConflict stopping every intent after it (#386). The
-// conflicting intent, its export directory, and its export record stay as
-// they were, and no outcome is committed for it.
 func TestReconcileQuarantinesAnExportConflictAndAdoptsTheRest(t *testing.T) {
 	t.Parallel()
 	for _, order := range quarantineOrders {
@@ -265,8 +232,6 @@ func TestReconcileQuarantinesAnExportConflictAndAdoptsTheRest(t *testing.T) {
 	}
 }
 
-// startRefusingAuthority refuses the current-policy start check for one
-// invocation only, so a test can hold or quarantine it beside a valid orphan.
 type startRefusingAuthority struct {
 	stubAuthority
 	refused domain.InvocationID
@@ -282,11 +247,6 @@ func (a startRefusingAuthority) AuthenticateStart(
 	return a.stubAuthority.AuthenticateStart(ctx, id, spec)
 }
 
-// TestReconcileHeldFailuresNoLongerStopThePass covers both held shapes: a
-// retryable recovery and a failure the injected classifier accepts. Each
-// stays held, unquarantined, while the pass still adopts the other orphan.
-// The same refusal with no classifier is quarantined, so the classifier is
-// what holds it.
 func TestReconcileHeldFailuresNoLongerStopThePass(t *testing.T) {
 	t.Parallel()
 	policyRefusal := errors.New("mutable admission policy changed")
@@ -350,8 +310,6 @@ func TestReconcileHeldFailuresNoLongerStopThePass(t *testing.T) {
 						t.Fatal(err)
 					}
 					requireQuarantinedRunning(t, ctx, d, bad)
-					// Admission alone would authenticate this intent, so a
-					// stop must be refused rather than commit an outcome.
 					if err := d.CancelAndConfirm(ctx, bad); !errors.Is(err, errIntentQuarantined) {
 						t.Fatalf("stop of the quarantined invocation = %v, want refused", err)
 					}
@@ -365,9 +323,6 @@ func TestReconcileHeldFailuresNoLongerStopThePass(t *testing.T) {
 	}
 }
 
-// TestQuarantineNamesOnlyTheEntrysOwnInvocation checks that a stale copy
-// naming a healthy invocation is quarantined without naming that
-// invocation, which is adopted from its own file and never held.
 func TestQuarantineNamesOnlyTheEntrysOwnInvocation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -389,8 +344,6 @@ func TestQuarantineNamesOnlyTheEntrysOwnInvocation(t *testing.T) {
 	requireAdopted(t, ctx, d, testInvoke)
 }
 
-// TestReconcileFailsWhenTheIntentDirectoryCannotBeListed keeps the one
-// whole-pass failure startup still refuses on.
 func TestReconcileFailsWhenTheIntentDirectoryCannotBeListed(t *testing.T) {
 	t.Parallel()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
@@ -414,11 +367,6 @@ func TestQuarantineCausesAreRegistered(t *testing.T) {
 	}
 }
 
-// TestReconcileHoldsAnUnreachableAuthority: a restarted intent whose
-// current-policy check couldn't reach its authority is held, not
-// quarantined, and Inspect reports it running (#3381). Seeding and running
-// intents re-check their start; an exported intent with a current import
-// start re-checks its import.
 func TestReconcileHoldsAnUnreachableAuthority(t *testing.T) {
 	t.Parallel()
 	unavailable := fmt.Errorf("resolve App bot identity: %w", ErrAuthorityUnavailable)

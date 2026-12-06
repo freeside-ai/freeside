@@ -20,17 +20,11 @@ const (
 	goldenConversationReply                       = "agent reply text that only the conversations read prints"
 )
 
-// addRecordV15Facts adds to the representative task what the seed lacks and
-// v15 reads: two versions of the reviewer's line, a review admission that
-// cites the second, and an execution-failure card that offers an alternate
-// agent and carries a two-message conversation.
 func addRecordV15Facts(ctx context.Context, tx *store.WriteTx, id domain.TaskID) error {
 	run, err := tx.GetRun(ctx, fixtureActiveRunID)
 	if err != nil {
 		return err
 	}
-	// The seeded failure card's facts bind to a recorded outcome, which a
-	// card's facts must.
 	failure, err := tx.GetAttentionItem(ctx, "execution-failure-"+fixtureActiveRunID)
 	if err != nil {
 		return err
@@ -134,8 +128,6 @@ func readConversations(t *testing.T, st *store.Store, id domain.TaskID) taskConv
 	return conversations
 }
 
-// TestTaskConversationsGolden pins the read's shape. A change to these bytes
-// is a change to taskConversationsVersion.
 func TestTaskConversationsGolden(t *testing.T) {
 	t.Parallel()
 	st, _ := openSeededStore(t)
@@ -159,7 +151,6 @@ func TestTaskConversationsGolden(t *testing.T) {
 	got = bytes.ReplaceAll(got, []byte(id), []byte("task-GOLDEN"))
 	golden.Assert(t, "task_conversations", append(got, '\n'))
 
-	// The record names the conversation and never carries its text.
 	record := readRecord(t, st, id)
 	item := recordItem(record, goldenOfferItemID)
 	if item == nil || item.ConversationID == nil || *item.ConversationID != goldenConversationID {
@@ -170,9 +161,6 @@ func TestTaskConversationsGolden(t *testing.T) {
 	}
 }
 
-// TestTaskConversationsReportsAnUnreadableConversation breaks the
-// conversation row: the item keeps its ids and carries the error, and the
-// read itself succeeds.
 func TestTaskConversationsReportsAnUnreadableConversation(t *testing.T) {
 	t.Parallel()
 	st, dbPath := openSeededStore(t)

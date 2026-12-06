@@ -7,10 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestChoiceEncoding: a v1 choice goes out as its agent name with a null
-// selection, and a v2 choice as its selection with a null agent, so no
-// projection needs the tree and a tree edit never changes what a recorded
-// line reads as.
 func TestChoiceEncoding(t *testing.T) {
 	t.Parallel()
 	selection := domain.TaskLineSelection{EnrollmentID: "claude-a/claude_code", ModelID: "claude-opus-test", Effort: "high"}

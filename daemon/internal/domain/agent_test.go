@@ -62,9 +62,6 @@ func TestLaunchSpecValidate(t *testing.T) {
 	})
 }
 
-// TestLaunchRequiredCapabilities pins the launch-to-capability derivation
-// admission step 3 consumes: every session mode and auxiliary policy decides
-// its stance here.
 func TestLaunchRequiredCapabilities(t *testing.T) {
 	base := []domain.LaunchCapability{
 		domain.LaunchCapInstructionDelivery, domain.LaunchCapRouteStoreContract,
@@ -111,9 +108,6 @@ func TestLaunchRequiredCapabilities(t *testing.T) {
 	}
 }
 
-// TestAgentNameValidation pins the name rule a v1 task line's agent, a
-// lineup shadow name, and a lineup prompt name share. A shadow key carries
-// the name with no other parsing, so it reaches the rule for every byte.
 func TestAgentNameValidation(t *testing.T) {
 	shadowKey := func(name string) error {
 		_, err := domain.LineupShadowKey(domain.RoleTaskNamer, name)
@@ -134,8 +128,6 @@ func TestAgentNameValidation(t *testing.T) {
 		}
 	}
 
-	// Enumerate the byte vocabulary at both name positions. Bytes outside
-	// ASCII are included, so every UTF-8 multibyte name is rejected too.
 	for value := range 256 {
 		char := byte(value)
 		alphanumeric := ('a' <= char && char <= 'z') || ('0' <= char && char <= '9')
@@ -165,7 +157,6 @@ func TestAgentNameValidation(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("length %d", len(tc.name)), func(t *testing.T) {
 			assertAgentNameError(t, "LineupShadowKey", shadowKey(tc.name), tc.wantErr)
-			// A lineup line's prompt name follows the agent name rule.
 			_, err := domain.ParseLineupSelection(lineupSelection + "/" + tc.name + "@" + lineupPromptDigest)
 			assertAgentNameError(t, "ParseLineupSelection prompt", err, tc.wantErr)
 		})
@@ -208,8 +199,6 @@ func TestParseLineupSelection(t *testing.T) {
 	if got := selection.TaskLineSelection().Text(); got != lineupSelection {
 		t.Fatalf("TaskLineSelection().Text() = %q, want %q", got, lineupSelection)
 	}
-	// A model id may carry an '@' of its own: only the last one starts the
-	// prompt digest.
 	pinned, err := domain.ParseLineupSelection(lineupEnrollment + "/claude-opus-4-1@20250805/max/role-prompt@" + lineupPromptDigest)
 	if err != nil || pinned.Names.Model != "claude-opus-4-1@20250805" {
 		t.Fatalf("model with an @ = %+v, %v", pinned, err)
@@ -220,8 +209,6 @@ func TestParseLineupSelection(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"", "sol", prompt, "/" + prompt, lineupSelection, lineupSelection + "/",
-		// The old agent-and-prompt value names an agent where the selection
-		// belongs.
 		"sol-via-codex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/" + prompt,
 		"claude-sonnet-4-5/high/" + prompt, "high/" + prompt,
 		"/claude-sonnet-4-5/high/" + prompt, lineupEnrollment + "//high/" + prompt, lineupEnrollment + "/claude-sonnet-4-5//" + prompt,
@@ -234,8 +221,6 @@ func TestParseLineupSelection(t *testing.T) {
 	}
 }
 
-// TestLineupPolicyKeys is the lineup key contract's acceptance fixture: every
-// role in the closed list is a key, and nothing else under the namespace is.
 func TestLineupPolicyKeys(t *testing.T) {
 	keys := []domain.PolicyKey{{Key: "driver", Value: "claude"}, {Key: "lineup.roles", Value: "not a lineup key"}}
 	for _, role := range domain.AllRoleNames {
@@ -276,15 +261,11 @@ func TestLineupPolicyKeys(t *testing.T) {
 	}{
 		{"unknown role", []domain.PolicyKey{lineupKey("lineup.role.deployer")}, domain.ErrInvalidRoleName},
 		{"empty role", []domain.PolicyKey{lineupKey("lineup.role.")}, domain.ErrInvalidRoleName},
-		// Stage names are not role names: the specification, implementation,
-		// and review stages each hold roles under other names.
 		{"stage specification", []domain.PolicyKey{lineupKey("lineup.role.specification")}, domain.ErrInvalidRoleName},
 		{"stage implementation", []domain.PolicyKey{lineupKey("lineup.role.implementation")}, domain.ErrInvalidRoleName},
 		{"stage review", []domain.PolicyKey{lineupKey("lineup.role.review")}, domain.ErrInvalidRoleName},
 		{"legacy stage spelling", []domain.PolicyKey{lineupKey("lineup.role.implement")}, domain.ErrInvalidRoleName},
-		// Verification is an engine job and never a role (plan §5.13).
 		{"verification", []domain.PolicyKey{lineupKey("lineup.role.verification")}, domain.ErrInvalidRoleName},
-		// Plan revision 76's role joins through #1656.
 		{"researcher before #1656", []domain.PolicyKey{lineupKey("lineup.role.researcher")}, domain.ErrInvalidRoleName},
 		{"line missing its prompt", []domain.PolicyKey{missingPrompt}, domain.ErrInvalidLineupKey},
 		{"line missing its agent", []domain.PolicyKey{missingAgent}, domain.ErrInvalidLineupKey},
@@ -306,8 +287,6 @@ func TestLineupPolicyKeys(t *testing.T) {
 	}
 }
 
-// TestLineupHasNoFallback proves a role is bound only by its own primary
-// line, and that a role policy does not ask work from is never missing.
 func TestLineupHasNoFallback(t *testing.T) {
 	lineup, err := domain.ResolveLineup([]domain.PolicyKey{
 		lineupKey("lineup.role.implementer"),
@@ -331,8 +310,6 @@ func TestLineupHasNoFallback(t *testing.T) {
 	if unbound := lineup.UnboundRoles(asked); !slices.Equal(unbound, want) {
 		t.Fatalf("UnboundRoles = %v, want %v", unbound, want)
 	}
-	// The shadow reviewer at a zero rate and the drift auditor with its key
-	// unset are off: no line, and nothing reported missing.
 	if unbound := lineup.UnboundRoles([]domain.RoleName{domain.RoleImplementer, domain.RoleReviewer}); len(unbound) != 0 {
 		t.Fatalf("roles outside the asked set reported missing: %v", unbound)
 	}
@@ -421,9 +398,6 @@ func TestLineupShadowLines(t *testing.T) {
 
 const escalatedPromptDigest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 
-// escalatedKey is the specifier's escalated line for the enrollment, keyed
-// by keyEnrollment and escalating to model at effort on valueEnrollment, with
-// the prompt lineupValue's primary line carries.
 func escalatedKey(keyEnrollment, valueEnrollment, model, effort string) domain.PolicyKey {
 	key := lineupKey("lineup.role.specifier.escalated." + keyEnrollment)
 	key.Value = valueEnrollment + "/" + model + "/" + effort + "/role-prompt@" + lineupPromptDigest
@@ -460,13 +434,10 @@ func TestLineupEscalatedLines(t *testing.T) {
 	if line, _ := lineup.Line(domain.RoleSpecifier); line.Names.Model != "claude-sonnet-4-5" {
 		t.Fatalf("an escalated line replaced the specifier's line: %+v", line)
 	}
-	// A second enrollment escalates on its own line, to the same model the
-	// first does: the key, not the value's model, tells them apart.
 	second := escalatedKey("claude-b/claude_code", "claude-b/claude_code", "claude-opus-4-5", "max")
 	if _, err := domain.ResolveLineup([]domain.PolicyKey{lineupKey("lineup.role.specifier"), opus, second}); err != nil {
 		t.Fatalf("two enrollments' escalated lines = %v", err)
 	}
-	// An effort change alone is an escalation.
 	if _, err := domain.ResolveLineup([]domain.PolicyKey{
 		lineupKey("lineup.role.specifier"), escalatedKey(lineupEnrollment, lineupEnrollment, "claude-sonnet-4-5", "max"),
 	}); err != nil {
@@ -503,7 +474,6 @@ func TestLineupEscalatedLines(t *testing.T) {
 			},
 			domain.ErrDuplicate,
 		},
-		// Escalation changes the model and effort, never the credential.
 		{
 			"key names another enrollment than its value",
 			[]domain.PolicyKey{lineupKey("lineup.role.specifier"), escalatedKey(lineupEnrollment, "claude-b/claude_code", "claude-opus-4-5", "max")},
@@ -526,9 +496,6 @@ func TestLineupEscalatedLines(t *testing.T) {
 	}
 }
 
-// TestCanonicalStageRole is the exhaustive stage-role resolver fixture: every
-// canonical name maps to itself, the engine's persisted legacy spelling maps
-// to its canonical member, and anything else fails closed.
 func TestCanonicalStageRole(t *testing.T) {
 	for _, canonical := range domain.AllStageNames {
 		got, err := domain.CanonicalStageRole(string(canonical))
@@ -545,9 +512,6 @@ func TestCanonicalStageRole(t *testing.T) {
 	}
 }
 
-// TestComputeTreatmentDigest pins the grouping: commercial facts (billing,
-// terms) stay out, behavioural facts (model, requested and effective effort)
-// land in.
 func TestComputeTreatmentDigest(t *testing.T) {
 	route := routeFragment(t)
 	launch := launchSpec(t)

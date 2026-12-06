@@ -10,11 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// agentClaimFixtures builds an invocation and a two-claim set (an image claim
-// and a text claim, the latter with its digest bound to its content) for the
-// agent-claims store tests. The claims are content-valid, so a rewrite variant
-// that mutates one still passes AgentClaim.Validate and reaches putImmutable's
-// byte-identity check rather than failing validation first.
 func agentClaimFixtures() (domain.AgentInvocation, []domain.AgentClaim, domain.ClaimText) {
 	invocation := domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{"art-1"}}
 	claimText := domain.ClaimText{
@@ -43,11 +38,6 @@ func agentClaimFixtures() (domain.AgentInvocation, []domain.AgentClaim, domain.C
 	return invocation, claims, claimText
 }
 
-// TestAgentClaimsRoundTripAcrossReopen: PutAgentClaims then GetAgentClaims
-// returns the content-identical claim set bound to the correct invocation, and
-// the binding survives a store reopen (durable state is all the reconstruction
-// may rely on). Two invocations with distinct claim sets prove the record keys
-// by invocation, not a global bag.
 func TestAgentClaimsRoundTripAcrossReopen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -67,7 +57,6 @@ func TestAgentClaimsRoundTripAcrossReopen(t *testing.T) {
 
 	s := storetest.Open(t, path, store.Options{})
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
-		// The invocation rows come first: PutAgentClaims foreign-keys to them.
 		if err := tx.PutAgentInvocation(ctx, invA); err != nil {
 			return err
 		}
@@ -113,11 +102,6 @@ func TestAgentClaimsRoundTripAcrossReopen(t *testing.T) {
 	}
 }
 
-// TestAgentClaimsIdempotentAndConflict: a byte-identical replay converges on the
-// existing row, while any differing set is refused as an ErrImmutableConflict.
-// The canonical encoding is order-sensitive by identity (#381), so each axis a
-// claim set can differ on (label, digest, membership, text content, order) is a
-// distinct conflict, never a silent overwrite.
 func TestAgentClaimsIdempotentAndConflict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -131,9 +115,6 @@ func TestAgentClaimsIdempotentAndConflict(t *testing.T) {
 		return tx.PutAgentClaims(ctx, invocation.ID, claims)
 	}
 
-	// A text claim that displays different content under a matching digest, for
-	// the text-content axis: the digest is recomputed so the claim stays valid
-	// and the difference is a genuine body difference, not a validation failure.
 	rewrittenText := domain.ClaimText{MediaType: domain.MediaTypeTextMarkdown, Content: "Different summary."}
 
 	cases := []struct {
@@ -166,7 +147,6 @@ func TestAgentClaimsIdempotentAndConflict(t *testing.T) {
 			if err := s.Write(ctx, seed); err != nil {
 				t.Fatalf("seed: %v", err)
 			}
-			// Byte-identical replay converges without error.
 			if err := s.Write(ctx, func(tx *store.WriteTx) error {
 				return tx.PutAgentClaims(ctx, invocation.ID, claims)
 			}); err != nil {
@@ -182,9 +162,6 @@ func TestAgentClaimsIdempotentAndConflict(t *testing.T) {
 	}
 }
 
-// TestAgentClaimsForeignKeyRequiresInvocation: the record foreign-keys to the
-// invocation, so writing claims for an invocation that was never persisted is
-// refused rather than orphaned.
 func TestAgentClaimsForeignKeyRequiresInvocation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -199,8 +176,6 @@ func TestAgentClaimsForeignKeyRequiresInvocation(t *testing.T) {
 	}
 }
 
-// TestAgentClaimsNotFound: a Get for an invocation with no claims row surfaces
-// the store's not-found sentinel, not an empty success.
 func TestAgentClaimsNotFound(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

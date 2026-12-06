@@ -216,8 +216,6 @@ func TestTaskCancellationRealStageAndJournaledWard(t *testing.T) {
 	if err := d.CancelAndConfirm(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	// The coordinator runs StopRun again for its final inventory. The second
-	// call must accept the already closed canceled journal.
 	if err := d.CancelAndConfirm(t.Context(), id); err != nil {
 		t.Fatalf("coordinator second StopRun: %v", err)
 	}

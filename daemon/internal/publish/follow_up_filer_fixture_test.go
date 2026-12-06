@@ -25,28 +25,23 @@ import (
 )
 
 const (
-	filingBotID   int64 = 4242
-	filingBotSlug       = "freeside-test"
-	filingRepo          = "freeside-ai/evidence-repo"
-	// A second GitHub App, for a repository registered to another App while a
-	// filing is outstanding.
+	filingBotID        int64 = 4242
+	filingBotSlug            = "freeside-test"
+	filingRepo               = "freeside-ai/evidence-repo"
 	otherFilingBotID   int64 = 5151
 	otherFilingBotSlug       = "freeside-other"
 )
 
 var filingAt = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
-// fakeFiledIssue is one issue the fake serves on the creator listing.
 type fakeFiledIssue struct {
-	Number    int
-	Login     string
-	UserID    int64
-	UserType  string
-	CreatedAt time.Time
-	// UpdatedAt is what the since filter compares; zero means CreatedAt.
-	UpdatedAt time.Time
-	IsPR      bool
-	// Membership overrides response URLs, including explicitly empty values.
+	Number     int
+	Login      string
+	UserID     int64
+	UserType   string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	IsPR       bool
 	Membership map[string]string
 
 	Title     string
@@ -55,34 +50,24 @@ type fakeFiledIssue struct {
 	Milestone *int
 }
 
-// fakeCreateResponse overrides one create response. The zero value is a
-// plain 201.
 type fakeCreateResponse struct {
-	Status int
-	Header map[string]string
-	// Commit creates the issue whatever the response says: a create that
-	// committed and whose response was lost or mangled.
-	Commit bool
-	// Body, when non-empty, replaces the 201 body.
+	Status     int
+	Header     map[string]string
+	Commit     bool
 	Body       string
 	Membership map[string]string
-	// Drop fails the request at the transport after the handler ran.
-	Drop bool
+	Drop       bool
 }
 
-// fakeFiling is the fake's follow-up filing state.
 type fakeFiling struct {
-	issues     []fakeFiledIssue
-	milestones map[string]int
-	// responses are consumed one per create; none left answers a plain 201.
-	responses []fakeCreateResponse
-	// listFailures makes the next n creator listings answer 500.
-	listFailures int
-	pageSize     int
-	now          func() time.Time
-	creates      int
-	dropNext     bool
-	// nextPath overrides a listing link, even when this page is empty.
+	issues         []fakeFiledIssue
+	milestones     map[string]int
+	responses      []fakeCreateResponse
+	listFailures   int
+	pageSize       int
+	now            func() time.Time
+	creates        int
+	dropNext       bool
 	nextPath       string
 	rawLink        string
 	namedNext      bool
@@ -91,8 +76,7 @@ type fakeFiling struct {
 	listRequests   int
 	canonicalReads int
 	foreignReads   int
-	// repoStatus, when non-zero, answers GET /repos/{repo} with that HTTP status.
-	repoStatus int
+	repoStatus     int
 }
 
 func (f *fakeFiling) clock() time.Time {
@@ -219,12 +203,6 @@ func (f *fakeFiling) listMilestones(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(rows)
 }
 
-// fakeTransport serves requests from the fake in process. A real listener
-// would park its connection goroutines in network reads, which a synctest
-// bubble never counts as idle; in-process calls let the same harness run
-// inside and outside a bubble. A request whose context ended before the send
-// never reaches the fake, and one whose context ended during it loses its
-// response, as a killed process would.
 type fakeTransport struct{ h *filingHarness }
 
 func (t fakeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -234,13 +212,10 @@ func (t fakeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	recorder := httptest.NewRecorder()
 	if t.h.serveIssueComments(recorder, req) {
-		// The issue comment endpoints, which only the comment dispatcher calls.
 	} else if req.Method == http.MethodGet && req.URL.Path == testRepoPath && t.h.gh.filing.repoStatus != 0 {
 		recorder.WriteHeader(t.h.gh.filing.repoStatus)
 	} else if next := t.h.gh.filing.nextPath; next != "" && req.URL.Path == strings.SplitN(next, "?", 2)[0] &&
 		(!strings.Contains(next, "?") || strings.TrimPrefix(next, req.URL.Path+"?") == req.URL.RawQuery) {
-		// The foreign collection is empty: checking rows after following the
-		// link would miss the incomplete-listing boundary violation.
 		t.h.gh.filing.foreignReads++
 		_, _ = recorder.WriteString("[]")
 	} else if req.Method == http.MethodGet && req.URL.Path == testRepoPath+"/issues" && t.h.gh.filing.reboundIssues != nil {
@@ -270,7 +245,6 @@ func (t fakeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return recorder.Result(), nil
 }
 
-// steppedTokens reports each token request as a step before answering it.
 type steppedTokens struct{ h *filingHarness }
 
 func (s steppedTokens) Token(ctx context.Context, repo string) (publish.InstallationToken, error) {
@@ -281,48 +255,35 @@ func (s steppedTokens) Token(ctx context.Context, repo string) (publish.Installa
 	return s.h.tokens.Token(ctx, repo)
 }
 
-// harnessBotIdentity resolves the harness's current App identity on every
-// call, as the production resolver revalidates the registration each time.
 type harnessBotIdentity struct{ h *filingHarness }
 
 func (s harnessBotIdentity) Resolve(context.Context, string) (publish.AppBotIdentity, error) {
 	return s.h.bot, nil
 }
 
-// errTokenSource fails every token request with a fixed error.
 type errTokenSource struct{ err error }
 
 func (s errTokenSource) Token(context.Context, string) (publish.InstallationToken, error) {
 	return publish.InstallationToken{}, s.err
 }
 
-// filingHarness is one store, one fake forge, and a filer over both, with a
-// clock the test moves.
 type filingHarness struct {
-	t      *testing.T
-	path   string
-	store  *store.Store
-	blobs  *signet.BlobStore
-	gh     *fakeGitHub
-	now    time.Time
-	tokens publish.TokenSource
-	// bot is the App the repository is registered to now.
-	bot   publish.AppBotIdentity
-	filer *publish.FollowUpFiler
-	// comments is the issue comment dispatcher over the same store and forge,
-	// and issueComments the fake's issue comment state.
+	t             *testing.T
+	path          string
+	store         *store.Store
+	blobs         *signet.BlobStore
+	gh            *fakeGitHub
+	now           time.Time
+	tokens        publish.TokenSource
+	bot           publish.AppBotIdentity
+	filer         *publish.FollowUpFiler
 	comments      *publish.IssueCommentDispatcher
 	issueComments fakeIssueComments
-	// audit is what the dispatcher's workflow auditor answers; auditFn, when
-	// set, overrides it per call; audits counts its calls and auditedRefs
-	// records the ref each read.
-	audit       domain.WorkflowAudit
-	auditFn     func(repo, baseRef string) (domain.WorkflowAudit, error)
-	audits      int
-	auditedRefs []string
-	// step, when set, sees every point at which the filer reaches outside the
-	// store: each token request and each side of each forge request.
-	step func(name string)
+	audit         domain.WorkflowAudit
+	auditFn       func(repo, baseRef string) (domain.WorkflowAudit, error)
+	audits        int
+	auditedRefs   []string
+	step          func(name string)
 }
 
 func (h *filingHarness) stepped(name string) {
@@ -356,8 +317,6 @@ func newFilingHarness(t *testing.T) *filingHarness {
 	return h
 }
 
-// open opens the store at the harness path and builds a fresh filer over it:
-// the daemon after a restart, with nothing carried over in memory.
 func (h *filingHarness) open() {
 	h.t.Helper()
 	s := storetest.Open(h.t, h.path, store.Options{})
@@ -390,7 +349,6 @@ func (h *filingHarness) restart() {
 	h.open()
 }
 
-// pass runs one pass. No pass error may carry the installation token.
 func (h *filingHarness) pass() error {
 	h.t.Helper()
 	err := h.filer.Pass(context.Background())
@@ -407,8 +365,6 @@ func (h *filingHarness) mustPass() {
 	}
 }
 
-// filingRun is one seeded run whose review round defers several findings, so
-// a test can approve several filings from it.
 type filingRun struct {
 	id           domain.RunID
 	policy       domain.ResolvedPolicy
@@ -423,8 +379,6 @@ func filingDigest(fill string) domain.Digest {
 	return domain.Digest("sha256:" + strings.Repeat(fill, 64))
 }
 
-// seedRun registers a run in the filing project with the given extra policy
-// keys and, when boundIssue is set, a declaration bound to that issue.
 func (h *filingHarness) seedRun(name string, extra map[string]string, boundIssue *int) filingRun {
 	h.t.Helper()
 	keys := map[string]string{
@@ -544,9 +498,6 @@ func filingTitle(run filingRun, finding int) string {
 
 const filingBody = "The sync client retries without a budget.\n\nDeferred from review round 1."
 
-// proposal builds the filing proposal for one of the run's findings. The
-// body's screening verdict is recorded as passed whatever the text, as a
-// forged row would claim; the store's gate re-screens it.
 func (h *filingHarness) proposal(run filingRun, finding int, body string) domain.EffectProposal {
 	h.t.Helper()
 	passed := func(text string) domain.ScreenedIssueText {
@@ -570,8 +521,6 @@ func (h *filingHarness) proposal(run filingRun, finding int, body string) domain
 	return proposal
 }
 
-// rewriteBody replaces the stored instance's body text behind the store's
-// back, keeping the row's digests consistent so only the screen can refuse.
 func (h *filingHarness) rewriteBody(instance domain.ProposalInstance, run filingRun, finding int, body string) {
 	h.t.Helper()
 	forged := instance
@@ -584,10 +533,6 @@ func (h *filingHarness) rewriteBody(instance domain.ProposalInstance, run filing
 		string(forged.Proposal.Digest), string(row), string(instance.ID))
 }
 
-// propose admits a filing for one of the run's findings and opens its card,
-// as the producer does. A decision of "" leaves the card open; approve or
-// decline records the decision and concludes the card the way the attention
-// service does.
 func (h *filingHarness) propose(run filingRun, finding int, decision domain.Action) domain.ProposalInstance {
 	h.t.Helper()
 	ctx := context.Background()
@@ -595,7 +540,6 @@ func (h *filingHarness) propose(run filingRun, finding int, decision domain.Acti
 	created := filingAt.Add(time.Hour + time.Duration(finding)*time.Minute)
 	var instance domain.ProposalInstance
 	if err := h.store.Write(ctx, func(tx *store.WriteTx) error {
-		// The finding was searched and no open issue tracks it.
 		err := storetest.PutNewDuplicateSearch(ctx, tx, run.id, proposal.FilingProposal.Source,
 			domain.FollowUpFilingRepository{Repo: run.target.Repo, RepositoryID: run.target.RepositoryID}, created)
 		if err != nil {
@@ -621,8 +565,6 @@ func (h *filingHarness) propose(run filingRun, finding int, decision domain.Acti
 	return instance
 }
 
-// decideCard records decision on a proposal's open card and concludes the
-// card the way the attention service does. A decision of "" leaves it open.
 func decideCard(
 	ctx context.Context, tx *store.WriteTx, instance domain.ProposalInstance, item domain.AttentionItem,
 	decision domain.Action, created time.Time,
@@ -662,7 +604,6 @@ func (h *filingHarness) approve(run filingRun, finding int) domain.ProposalInsta
 	return h.propose(run, finding, domain.ActionApprove)
 }
 
-// intent reads the filing's intent, or nil when none is open.
 func (h *filingHarness) intent(id domain.ProposalInstanceID) *domain.FollowUpFilingIntent {
 	h.t.Helper()
 	var intent *domain.FollowUpFilingIntent
@@ -679,7 +620,6 @@ func (h *filingHarness) intent(id domain.ProposalInstanceID) *domain.FollowUpFil
 	return intent
 }
 
-// filed reads the ledger row for the filing, or nil.
 func (h *filingHarness) filed(id domain.ProposalInstanceID) *domain.FiledFollowUpIssue {
 	h.t.Helper()
 	var filed *domain.FiledFollowUpIssue
@@ -693,7 +633,6 @@ func (h *filingHarness) filed(id domain.ProposalInstanceID) *domain.FiledFollowU
 	return filed
 }
 
-// healthItem reads the filer's notice for the filing under code, or nil.
 func (h *filingHarness) healthItem(id domain.ProposalInstanceID, code string) *domain.AttentionItem {
 	h.t.Helper()
 	var item *domain.AttentionItem
@@ -711,8 +650,6 @@ func (h *filingHarness) healthItem(id domain.ProposalInstanceID, code string) *d
 	return item
 }
 
-// assertNotice fails unless the filing's notice under code has the status. A
-// transient notice raised again after it was resolved is code + "/2".
 func (h *filingHarness) assertNotice(id domain.ProposalInstanceID, code string, want domain.ItemStatus) {
 	h.t.Helper()
 	item := h.healthItem(id, code)
@@ -721,8 +658,6 @@ func (h *filingHarness) assertNotice(id domain.ProposalInstanceID, code string, 
 	}
 }
 
-// assertLedgered fails unless the filing ended with one ledger row naming
-// issue number.
 func (h *filingHarness) assertLedgered(id domain.ProposalInstanceID, number int) {
 	h.t.Helper()
 	intent, filed := h.intent(id), h.filed(id)
@@ -732,8 +667,6 @@ func (h *filingHarness) assertLedgered(id domain.ProposalInstanceID, number int)
 	}
 }
 
-// assertTerminal fails unless the filing ended with the outcome and reason,
-// no ledger row, and the notice under code.
 func (h *filingHarness) assertTerminal(
 	id domain.ProposalInstanceID, outcome domain.FollowUpFilingOutcome,
 	reason domain.FollowUpFilingRefusalReason, code string,
@@ -762,7 +695,6 @@ func (h *filingHarness) assertTerminal(
 	return *item
 }
 
-// tamper rewrites rows behind the store's back, then reopens the store.
 func (h *filingHarness) tamper(statement string, args ...any) {
 	h.t.Helper()
 	h.raw(func(raw *sql.DB) {
@@ -776,8 +708,6 @@ func (h *filingHarness) tamper(statement string, args ...any) {
 	})
 }
 
-// raw closes the store, runs fn on a direct connection to its file, and
-// reopens it.
 func (h *filingHarness) raw(fn func(raw *sql.DB)) {
 	h.t.Helper()
 	if err := h.store.Close(); err != nil {
@@ -794,10 +724,6 @@ func (h *filingHarness) raw(fn func(raw *sql.DB)) {
 	h.open()
 }
 
-// forgetIdentity leaves the filing's intent as a row written before
-// migration 0093 reads back: a recorded pre-dispatch set that names no
-// dispatching identity. The schema refuses that change to a live row, so the
-// trigger that fixes the identity is dropped first.
 func (h *filingHarness) forgetIdentity(id domain.ProposalInstanceID) {
 	h.t.Helper()
 	h.raw(func(raw *sql.DB) {
@@ -809,19 +735,13 @@ func (h *filingHarness) forgetIdentity(id domain.ProposalInstanceID) {
 		WHERE instance_id = ? AND pre_dispatch_bot_user_id IS NOT NULL`, string(id))
 }
 
-// reregister points the repository at the second App, as a changed trusted
-// registration would. The filer sees it on its next identity read.
 func (h *filingHarness) reregister() {
 	h.bot = publish.AppBotIdentity{AppSlug: otherFilingBotSlug, BotUserID: otherFilingBotID}
 }
 
-// atCreateToken arms a step that runs do when the filer asks for the create
-// request's token in a pass that lists the pre-dispatch set. The caller clears
-// h.step afterwards.
 func (h *filingHarness) atCreateToken(do func()) {
 	previous := ""
 	h.step = func(name string) {
-		// The pre-dispatch listing is the last read before the create's token.
 		if name == "token" && previous == fmt.Sprintf("receive GET /repositories/%d/issues", testRepoID) {
 			do()
 		}
@@ -829,9 +749,6 @@ func (h *filingHarness) atCreateToken(do func()) {
 	}
 }
 
-// passUntilCreateToken runs a pass and stops it at the create request's
-// token: after the pre-dispatch set is recorded and before the dispatch
-// marker, so the filing has listed the repository's issues and sent nothing.
 func (h *filingHarness) passUntilCreateToken(id domain.ProposalInstanceID) {
 	h.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -848,28 +765,24 @@ func (h *filingHarness) passUntilCreateToken(id domain.ProposalInstanceID) {
 	}
 }
 
-// creates is how many create requests reached the forge.
 func (h *filingHarness) creates() int {
 	h.gh.mu.Lock()
 	defer h.gh.mu.Unlock()
 	return h.gh.filing.creates
 }
 
-// forgeIssues is a copy of the issues the forge holds.
 func (h *filingHarness) forgeIssues() []fakeFiledIssue {
 	h.gh.mu.Lock()
 	defer h.gh.mu.Unlock()
 	return slices.Clone(h.gh.filing.issues)
 }
 
-// respond queues create responses, consumed one per create request.
 func (h *filingHarness) respond(responses ...fakeCreateResponse) {
 	h.gh.mu.Lock()
 	defer h.gh.mu.Unlock()
 	h.gh.filing.responses = append(h.gh.filing.responses, responses...)
 }
 
-// plant adds an issue to the forge as if something else created it.
 func (h *filingHarness) plant(issue fakeFiledIssue) {
 	h.gh.mu.Lock()
 	defer h.gh.mu.Unlock()
@@ -879,8 +792,6 @@ func (h *filingHarness) plant(issue fakeFiledIssue) {
 	h.gh.filing.issues = append(h.gh.filing.issues, issue)
 }
 
-// otherBotIssue is a planted issue the second App's bot account authored at
-// the harness's current time.
 func (h *filingHarness) otherBotIssue(number int) fakeFiledIssue {
 	return fakeFiledIssue{
 		Number: number, Login: otherFilingBotSlug + "[bot]", UserID: otherFilingBotID, UserType: "Bot",
@@ -888,8 +799,6 @@ func (h *filingHarness) otherBotIssue(number int) fakeFiledIssue {
 	}
 }
 
-// botIssue is a planted issue the App's bot account authored at the
-// harness's current time.
 func (h *filingHarness) botIssue(number int) fakeFiledIssue {
 	return fakeFiledIssue{
 		Number: number, UserID: filingBotID, UserType: "Bot", CreatedAt: h.now.UTC().Truncate(time.Second),

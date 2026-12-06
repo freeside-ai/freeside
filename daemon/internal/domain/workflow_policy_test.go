@@ -24,8 +24,6 @@ func workflowRevision(
 	return r
 }
 
-// TestWorkflowPolicyRevisionGolden pins a revision's stored body; each
-// fixture is also a validation-positive case.
 func TestWorkflowPolicyRevisionGolden(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -131,8 +129,6 @@ func TestWorkflowPolicyRevisionRefusals(t *testing.T) {
 	}
 }
 
-// TestWorkflowPolicyLayersPrecedence checks project over general over
-// default, a nil value clearing a layer, and each key's provenance.
 func TestWorkflowPolicyLayersPrecedence(t *testing.T) {
 	proj := domain.ProjectID("proj-1")
 	other := domain.ProjectID("proj-2")
@@ -194,8 +190,6 @@ func TestWorkflowPolicyLayersPrecedence(t *testing.T) {
 	}
 }
 
-// TestWorkflowPolicyOverlay checks that an exposed key never resolves from
-// the base keys and every other base key passes through.
 func TestWorkflowPolicyOverlay(t *testing.T) {
 	provenance := domain.KeyProvenance{Source: domain.ProvenanceOverride, Digest: "sha256:file"}
 	base := []domain.PolicyKey{

@@ -11,10 +11,8 @@ import (
 
 var filingLedgerAt = time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 
-// filingBotUserID is the App bot account every test history lists under.
 const filingBotUserID int64 = 4100
 
-// filingStep is one ledger transition, so a test names the history it needs.
 type filingStep func(domain.FollowUpFilingIntent) (domain.FollowUpFilingIntent, error)
 
 func filingPreDispatch(numbers ...int) filingStep {
@@ -23,8 +21,6 @@ func filingPreDispatch(numbers ...int) filingStep {
 	}
 }
 
-// filingForgetIdentity leaves the intent as a row written before the
-// dispatching identity was recorded reads back: its set names no account.
 func filingForgetIdentity(i domain.FollowUpFilingIntent) (domain.FollowUpFilingIntent, error) {
 	set := *i.PreDispatch
 	set.BotUserID = nil
@@ -64,8 +60,6 @@ func filingAmbiguous(i domain.FollowUpFilingIntent) (domain.FollowUpFilingIntent
 	return i.RecordAmbiguous(filingLedgerAt.Add(4 * time.Minute))
 }
 
-// filingIntentAfter opens an intent and applies steps, each of which must
-// succeed and leave a valid intent.
 func filingIntentAfter(t *testing.T, steps ...filingStep) domain.FollowUpFilingIntent {
 	t.Helper()
 	intent, err := domain.NewFollowUpFilingIntent("instance-1", 123, filingLedgerAt)
@@ -83,8 +77,6 @@ func filingIntentAfter(t *testing.T, steps ...filingStep) domain.FollowUpFilingI
 	return intent
 }
 
-// TestFollowUpFilingAttemptRule pins the §5.17 evidence rule: a create needs
-// evidence that no earlier create for the instance committed.
 func TestFollowUpFilingAttemptRule(t *testing.T) {
 	t.Parallel()
 	set := filingPreDispatch()
@@ -251,9 +243,6 @@ func TestFollowUpFilingLedgeringRule(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingOutcomeRule pins which terminal outcomes each history
-// supports. A refusal reason must match the last attempt, no refusal is
-// available while that attempt is unproven, and ambiguous needs a dispatch.
 func TestFollowUpFilingOutcomeRule(t *testing.T) {
 	t.Parallel()
 	set := filingPreDispatch()
@@ -291,7 +280,6 @@ func TestFollowUpFilingOutcomeRule(t *testing.T) {
 			if err != nil {
 				continue
 			}
-			// A terminal outcome is permanent: every later write is refused.
 			for name, later := range map[string]filingStep{
 				"ambiguous": filingAmbiguous, "attempt": filingAttempt, "adopt": filingAdopt(40, false),
 				"refuse": filingRefuse(domain.FollowUpFilingRefusalPreconditionFailed),
@@ -339,9 +327,6 @@ func TestFollowUpFilingMayHaveCreated(t *testing.T) {
 	}
 }
 
-// TestFollowUpFilingIntentValidateRejectsUnreachableStates pins the
-// reconstruction backstop: an intent no transition sequence produces fails
-// validation, so rows changed outside the store are never read as history.
 func TestFollowUpFilingIntentValidateRejectsUnreachableStates(t *testing.T) {
 	t.Parallel()
 	set := filingPreDispatch(7)
@@ -484,8 +469,6 @@ func TestFiledFollowUpIssueBackedBy(t *testing.T) {
 	}
 }
 
-// filingLedgerGoldens builds one fixture per ledger state the store persists
-// or returns, each reached through the transitions so it is a valid history.
 func filingLedgerGoldens(t *testing.T) []struct {
 	name  string
 	value any

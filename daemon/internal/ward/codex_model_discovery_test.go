@@ -24,10 +24,6 @@ func codexModelListCredential() LineupProbeCredential {
 	}
 }
 
-// codexModelListTranscript is an app-server session as the probe sees it:
-// the initialize answer, a notification, a server-sent request that reuses
-// a page's id, and two model/list pages answered out of order. The models
-// are cut from a hand run of codex-cli 0.162.1.
 var codexModelListTranscript = strings.Join([]string{
 	`{"id":1,"result":{"userAgent":"freeside-model-discovery/0.162.1","platformFamily":"unix","platformOs":"linux"}}`,
 	`{"method":"remoteControl/status/changed","params":{"status":"disabled"}}`,
@@ -93,7 +89,6 @@ func TestDecodeCodexModelReportRefusals(t *testing.T) {
 	tokenInVersion.Version = []byte(codexModelListTestAccessToken + "\n")
 	nonzero := session(initialize, one)
 	nonzero.ExitStatus = 1
-	// Bad values carry MARKER, which no error may quote.
 	for _, tc := range []struct {
 		name string
 		out  LineupProbeOutput
@@ -165,9 +160,6 @@ func TestDecodeCodexModelReportRefusesACredentialWithoutASecret(t *testing.T) {
 	}
 }
 
-// TestDiscoverCodexModelsRunsOneContainedCall drives discovery through the
-// fake runtime: the container receives the access-only credential, runs the
-// app-server, and leaves nothing behind.
 func TestDiscoverCodexModelsRunsOneContainedCall(t *testing.T) {
 	t.Parallel()
 	rt := newLineupProbeFakeRuntime(t, lineupProbeOutputFiles("codex-cli 0.162.1\n", codexModelListTranscript, "", "0\n")...)

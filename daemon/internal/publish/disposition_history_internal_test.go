@@ -122,9 +122,6 @@ func TestDesiredPRContentFitsEveryReservedPublisherSection(t *testing.T) {
 	}
 }
 
-// TestDesiredPRContentOmitsDispositionHistory pins #3022 criterion 5's body
-// half: no composed body carries the history section, while the canonical
-// rendering the intent binds is still produced unchanged.
 func TestDesiredPRContentOmitsDispositionHistory(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("b", 40)

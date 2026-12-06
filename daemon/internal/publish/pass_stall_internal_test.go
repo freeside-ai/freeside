@@ -13,10 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestExternalReviewReplierServesOtherRepositoryWhileOneStalls: while one
-// repository's token request hangs, the pass still replies on another
-// repository's pull request (#3215). The stalled run sorts first, so a pass
-// that visits runs in turn meets it first and never returns.
 func TestExternalReviewReplierServesOtherRepositoryWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	served := seedReplyBinding(t, "feat/test-replies", strings.Repeat("1", 40), strings.Repeat("a", 40))
@@ -59,8 +55,6 @@ func TestExternalReviewReplierServesOtherRepositoryWhileOneStalls(t *testing.T) 
 		})
 		return found
 	}
-	// A reply's outcome lands on the pass after its post. Later passes skip
-	// the stalled project, whose run has not returned, as the Run loop's do.
 	deadline := time.After(10 * time.Second)
 	for !replied() {
 		later := make(chan error, 1)
@@ -76,11 +70,6 @@ func TestExternalReviewReplierServesOtherRepositoryWhileOneStalls(t *testing.T) 
 	}
 }
 
-// TestHandBackLabelPassServesOtherProjectWhileOneStalls: while one project's
-// removal hangs on GitHub, the pass still removes another project's label
-// (#3215). Seeding a due hand-back cycle needs the store's own fixtures, so
-// this drives the pass's fan-out with a stand-in removal; the removal itself
-// is TestHandBackLabelRemoval's.
 func TestHandBackLabelPassServesOtherProjectWhileOneStalls(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -118,10 +107,6 @@ func TestHandBackLabelPassServesOtherProjectWhileOneStalls(t *testing.T) {
 	})
 }
 
-// TestProposalNoticesKeepAStalledDrivesHolds: a notice the last finished
-// drive held stays held while the next drive of the same proposal runs, even
-// across a pass that no longer finds the proposal, so an overlapping pass
-// never resolves it. The drive's own finish decides.
 func TestProposalNoticesKeepAStalledDrivesHolds(t *testing.T) {
 	t.Parallel()
 	n := newProposalNotices("test/", []string{"stalled"}, "cleared", time.Now)

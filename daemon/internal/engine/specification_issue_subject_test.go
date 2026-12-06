@@ -16,11 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// issueSubjectReservation mirrors what the label-intake admission persists
-// before a start: the reserved specification run (bare, no markers), its resolved
-// policy, the policy artifact, and the daemon-authored coordinates-only
-// work-item Specification artifact whose digest is the run's SpecDigest. The
-// issue-subject arm of SubmitSpecificationRun adopts exactly this state.
 type issueSubjectReservation struct {
 	blobs              *signet.BlobStore
 	store              *store.Store
@@ -62,8 +57,6 @@ func newIssueSubjectReservation(t *testing.T, stageAttempts ...domain.Attempt) i
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The work-item document is daemon-authored coordinates only — no issue
-	// content — delivered in the specification role from run.SpecDigest.
 	workItemBody := []byte("# Label-intake work item\nrepository_id: 42\nissue: 7\nlabel: freeside\n")
 	workItemDigest := domain.Digest(contentaddr.Sum(workItemBody))
 	workItem := testSpecificationArtifact(t, "work-item-label-intake-1", domain.ArtifactKindSpecification,
@@ -86,8 +79,6 @@ func newIssueSubjectReservation(t *testing.T, stageAttempts ...domain.Attempt) i
 	if len(stageAttempts) > 0 {
 		reservedRun.Stages[0].Attempts = stageAttempts
 	}
-	// The admission mints a work-unit declaration for the reserved run bound to
-	// the occurrence's issue; the adopter binds the caller's WorkUnit to it.
 	issue := 7
 	workUnitInput := domain.WorkUnitDeclarationInput{
 		CompletionCriterion: domain.CompletionBoundPRMerged,
@@ -151,11 +142,6 @@ func newIssueSubjectReservation(t *testing.T, stageAttempts ...domain.Attempt) i
 	}
 }
 
-// TestSubmitIssueSubjectSpecificationRunAdoptsReservedRun proves the issue-subject
-// arm adopts the reserved run the admission persisted (rather than creating a
-// new one), materializing exactly the iteration-1 invocation, dispatch marker,
-// dispatched implementation claim, and run-submitted milestone that make the
-// specification reconciler own it.
 func TestSubmitIssueSubjectSpecificationRunAdoptsReservedRun(t *testing.T) {
 	t.Parallel()
 	r := newIssueSubjectReservation(t)
@@ -232,9 +218,6 @@ func TestSubmitIssueSubjectSpecificationRunAdoptsReservedRun(t *testing.T) {
 	}
 }
 
-// TestSubmitIssueSubjectSpecificationRunConvergesOnReplay proves a crash-recovery
-// replay of the same start converges on the adopted run and creates no second
-// invocation, rather than conflicting on the write-once marker.
 func TestSubmitIssueSubjectSpecificationRunConvergesOnReplay(t *testing.T) {
 	t.Parallel()
 	r := newIssueSubjectReservation(t)
@@ -252,13 +235,9 @@ func TestSubmitIssueSubjectSpecificationRunConvergesOnReplay(t *testing.T) {
 	}
 }
 
-// TestSubmitIssueSubjectSpecificationRunRequiresReservedRun proves the arm adopts
-// rather than creates: with no reserved run persisted, the start fails closed
-// instead of fabricating one.
 func TestSubmitIssueSubjectSpecificationRunRequiresReservedRun(t *testing.T) {
 	t.Parallel()
 	r := newIssueSubjectReservation(t)
-	// Point the submission at a run the admission never reserved.
 	other, err := SpecificationRunIDForImplementation("run-unreserved")
 	if err != nil {
 		t.Fatal(err)
@@ -281,9 +260,6 @@ func TestSubmitIssueSubjectSpecificationRunRequiresReservedRun(t *testing.T) {
 	}
 }
 
-// TestSubmitIssueSubjectSpecificationRunRejectsForeignWorkItem proves the arm
-// binds the work-item artifact to the reserved run's own SpecDigest: a
-// specification artifact whose digest is not the run's is refused.
 func TestSubmitIssueSubjectSpecificationRunRejectsForeignWorkItem(t *testing.T) {
 	t.Parallel()
 	r := newIssueSubjectReservation(t)
@@ -304,11 +280,6 @@ func TestSubmitIssueSubjectSpecificationRunRejectsForeignWorkItem(t *testing.T) 
 	}
 }
 
-// TestSubmitIssueSubjectSpecificationRunRejectsNonBareStage proves the adoption
-// gate fails closed when the reserved run's specification stage already carries an
-// attempt (corruption or tampering between admission and start), rather than
-// wrapping ownership markers around a rogue attempt the reconciler would stall
-// on.
 func TestSubmitIssueSubjectSpecificationRunRejectsNonBareStage(t *testing.T) {
 	t.Parallel()
 	specificationRunID, err := SpecificationRunIDForImplementation("run-label-intake-1")
@@ -327,15 +298,11 @@ func TestSubmitIssueSubjectSpecificationRunRejectsNonBareStage(t *testing.T) {
 	}
 }
 
-// TestSubmitIssueSubjectSpecificationRunBindsWorkUnitToDeclaration proves the
-// adopter binds the caller's work unit to the declaration the admission minted:
-// a wider declared-path scope, or a dropped declaration, is refused rather than
-// flowing unchanged to the implementation run at spec approval.
 func TestSubmitIssueSubjectSpecificationRunBindsWorkUnitToDeclaration(t *testing.T) {
 	t.Parallel()
 	r := newIssueSubjectReservation(t)
 	wider := *r.spec.WorkUnit
-	wider.DeclaredPaths = []string{"docs/", "src/"} // canonical, but wider than the minted ["src/"]
+	wider.DeclaredPaths = []string{"docs/", "src/"}
 	spec := r.spec
 	spec.WorkUnit = &wider
 	if _, err := SubmitSpecificationRun(t.Context(), r.store, spec); !errors.Is(err, domain.ErrParentKeyMismatch) {
@@ -350,15 +317,11 @@ func TestSubmitIssueSubjectSpecificationRunBindsWorkUnitToDeclaration(t *testing
 	}
 }
 
-// TestSubmitIssueSubjectSpecificationRunBindsIssueToDeclaration proves the adopter
-// authenticates the initial issue subject against the minted declaration: a
-// caller that supplies the correct run, artifacts, policy, and work unit but a
-// foreign issue number is refused, not trusted.
 func TestSubmitIssueSubjectSpecificationRunBindsIssueToDeclaration(t *testing.T) {
 	t.Parallel()
 	r := newIssueSubjectReservation(t)
 	altered := *r.spec.Source.IssueSubject
-	altered.IssueNumber = 999 // a foreign issue, not the minted declaration's bound issue
+	altered.IssueNumber = 999
 	spec := r.spec
 	spec.Source = domain.SpecificationSource{
 		Kind: domain.SpecificationSourceIssueSubject, IssueSubject: &altered,
@@ -368,10 +331,6 @@ func TestSubmitIssueSubjectSpecificationRunBindsIssueToDeclaration(t *testing.T)
 	}
 }
 
-// TestSpecificationRequestPinsIssueSubject proves the canonical encode/decode
-// round-trips the issue-subject reference and that authenticateSpecificationRoot
-// rejects a later-iteration request whose subject was swapped: a retargeted
-// request cannot adopt a foreign occurrence's issue.
 func TestSpecificationRequestPinsIssueSubject(t *testing.T) {
 	t.Parallel()
 	subject := &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 9, IssueNumber: 3}
@@ -399,7 +358,6 @@ func TestSpecificationRequestPinsIssueSubject(t *testing.T) {
 	if decoded.IssueSubject == nil || *decoded.IssueSubject != *subject {
 		t.Fatalf("decoded subject = %+v, want %+v", decoded.IssueSubject, subject)
 	}
-	// A request whose subject was swapped is not the same arm as the root.
 	swapped := base
 	swapped.IssueSubject = &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 9, IssueNumber: 99}
 	if sameIssueSubject(base.IssueSubject, swapped.IssueSubject) {

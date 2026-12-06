@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// enumValidity is the internal-package half of the enum tests: it needs the
-// unexported valid() predicate. Every registered member is valid, and the zero
-// value (empty string) is always invalid.
 func TestEnumValidity(t *testing.T) {
 	valids := map[string][]func() bool{}
 	invalids := map[string]func() bool{}
@@ -665,10 +662,6 @@ func TestEnumValidity(t *testing.T) {
 	}
 }
 
-// TestDeliveryStatusVocabulary is acceptance criterion 3: the delivery-status
-// vocabulary never calls a channel provider's acceptance "delivered". No member
-// is or contains that word, and the vocabulary is exactly the three honest
-// statuses.
 func TestDeliveryStatusVocabulary(t *testing.T) {
 	want := map[DeliveryStatus]bool{
 		DeliverySubmitted:       true,
@@ -686,16 +679,11 @@ func TestDeliveryStatusVocabulary(t *testing.T) {
 			t.Errorf("delivery status %q implies delivery; channel acceptance is never called delivered", s)
 		}
 	}
-	// No status maps acceptance to "delivered": the accepted status is a
-	// distinct, weaker word.
 	if DeliveryChannelAccepted == "delivered" {
 		t.Error("channel acceptance must not be represented as delivered")
 	}
 }
 
-// TestSensitivityClassMoreRestrictiveThan covers every ordered pair and the
-// invalid empty value, which must rank as more restrictive than any valid class
-// so a gate written as "no more restrictive than" fails closed.
 func TestSensitivityClassMoreRestrictiveThan(t *testing.T) {
 	invalid := SensitivityClass("")
 	order := []SensitivityClass{SensitivityNormal, SensitivitySensitive, SensitivityHigh}

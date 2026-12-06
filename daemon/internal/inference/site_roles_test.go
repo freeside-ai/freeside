@@ -14,9 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// declaredSiteIDs reads every string constant named *SiteID from this
-// package's non-test source, so a site added later is checked without anyone
-// remembering to list it here.
 func declaredSiteIDs(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(".")
@@ -62,9 +59,6 @@ func declaredSiteIDs(t *testing.T) []string {
 	return ids
 }
 
-// TestEverySiteBelongsToExactlyOneRole holds domain's role-to-site map and
-// this package's site ids together (plan §5.13: every site belongs to exactly
-// one role). domain cannot import this package, so it names sites as strings.
 func TestEverySiteBelongsToExactlyOneRole(t *testing.T) {
 	t.Parallel()
 	registered := []string{
@@ -88,8 +82,6 @@ func TestEverySiteBelongsToExactlyOneRole(t *testing.T) {
 		}
 	}
 	slices.Sort(named)
-	// Equal sorted lists prove both directions at once: each registered site
-	// has a role, each site a role names exists, and none appears twice.
 	if !slices.Equal(named, registered) {
 		t.Fatalf("roles name sites %v, registered sites are %v", named, registered)
 	}

@@ -143,9 +143,6 @@ func TestTaskCancellationCoverageSurvivesRestartAndEpochChange(t *testing.T) {
 	}
 }
 
-// An earlier room's unproven container blocks the invocation's proof after a
-// later room of the same invocation runs clean, until a retried cleanup
-// removes it; the proof leaves other invocations alone and fences nothing.
 func TestVerificationInvocationAbsenceCoversEveryRoom(t *testing.T) {
 	t.Parallel()
 	runtime := newFakeRuntime(t)
@@ -207,9 +204,7 @@ func TestVerificationInvocationAbsenceCoversEveryRoom(t *testing.T) {
 func TestVerificationInvocationAbsenceFailsClosed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		// arrange leaves the run in the state under test and returns what
-		// makes the proof pass afterwards, or nil when nothing should.
+		name    string
 		arrange func(t *testing.T, owned *VerificationOwnership, runtime *fakeRuntime, dir string) func()
 	}{
 		{"live-call", func(t *testing.T, owned *VerificationOwnership, runtime *fakeRuntime, _ string) func() {
@@ -261,8 +256,6 @@ func TestVerificationInvocationAbsenceFailsClosed(t *testing.T) {
 			if err := begin()(true); err != nil {
 				t.Fatal(err)
 			}
-			// The proof lists containers for the snapshot's record; a call that
-			// begins and ends then is one the snapshot missed.
 			runtime.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
 				runtime.onListContainers = nil
 				if err := begin()(true); err != nil {
@@ -330,10 +323,6 @@ func TestVerificationInvocationAbsenceFailsClosed(t *testing.T) {
 	}
 }
 
-// TestVerificationInvocationContainersAbsence: the operator-confirmed proof
-// passes an unjoined record once its containers are gone, where the strict
-// proof refuses it as unjoined, and fails closed on everything else the
-// strict proof does.
 func TestVerificationInvocationContainersAbsence(t *testing.T) {
 	t.Parallel()
 	unjoined := func(t *testing.T, owned *VerificationOwnership) Label {
@@ -433,9 +422,6 @@ func TestVerificationInvocationAbsenceWithoutRecords(t *testing.T) {
 	}
 }
 
-// begin refuses a run whose cidfile name is already taken, here by a symlink
-// to an outside file, before it writes a record, so the CLI is never handed a
-// name someone else chose the target of.
 func TestVerificationOwnershipRefusesAPreexistingCIDFile(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "owned")

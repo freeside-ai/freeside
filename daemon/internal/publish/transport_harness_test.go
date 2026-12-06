@@ -14,13 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// stubGit writes a fake git binary that appends every invocation's
-// argument vector, full environment, and working directory to recPath,
-// copies the file GIT_CONFIG_GLOBAL names, mode included, to
-// recPath+".config" when it names a regular file, then exits with the
-// given code. The record path is baked into the script body because the
-// runner replaces the child environment entirely — which is itself one
-// of the properties under test.
 func stubGit(t *testing.T, recPath string, extra string, exit int) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "git")
@@ -33,16 +26,12 @@ func stubGit(t *testing.T, recPath string, extra string, exit int) string {
 
 const stubTokenValue = "stub-installation-token-bytes"
 
-// stubRepositoryID is the canonical numeric identity the stub trusted
-// binding resolves every fixture repository to.
 const stubRepositoryID int64 = 8675309
 
 func stubToken() InstallationToken {
 	return InstallationToken{Token: Secret(stubTokenValue), RepositoryID: stubRepositoryID}
 }
 
-// stubTokenForms are every rendering of the token that could leak: the
-// raw value and the basic-auth base64 the header carries.
 func stubTokenForms() []string {
 	return []string{
 		stubTokenValue,
@@ -50,8 +39,6 @@ func stubTokenForms() []string {
 	}
 }
 
-// stubRecord is one stub invocation's recorded argv, environment, and
-// working directory.
 type stubRecord struct {
 	args, envs []string
 	cwd        string
@@ -80,17 +67,7 @@ func readStubRecord(t *testing.T, rec string) stubRecord {
 	return out
 }
 
-// TestRunAuthedTokenPlacement proves the token's one crossing at the
-// runner boundary: git receives it only in the header file its
-// GIT_CONFIG_GLOBAL names, mode 0600 inside the credential directory,
-// in a fully replaced child environment — never as an argument, never
-// in any environment entry, never inherited from the daemon's own
-// environment, and never retained by the runner between invocations.
-// The file is gone once the invocation returns, whether git succeeded
-// or failed.
 func TestRunAuthedTokenPlacement(t *testing.T) {
-	// Serial: t.Setenv mutates the process-global environment, which the
-	// Go test runner forbids in a parallel test (it panics).
 	for _, exit := range []int{0, 3} {
 		t.Run(fmt.Sprintf("git exits %d", exit), func(t *testing.T) {
 			rec := filepath.Join(t.TempDir(), "record")
@@ -99,8 +76,6 @@ func TestRunAuthedTokenPlacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A canary in the daemon's environment: a leaked os.Environ()
-			// would carry it into the child.
 			t.Setenv("FREESIDE_TRANSPORT_CANARY", "canary-value")
 
 			_, _, runErr := r.runAuthed(t.Context(), stubToken(), "ls-remote", "https://example.invalid/o/r.git", "refs/heads/b")
@@ -167,9 +142,6 @@ func TestRunAuthedTokenPlacement(t *testing.T) {
 	}
 }
 
-// TestRunAuthedWithoutCredentialDirStartsNoGit proves the crossing fails
-// closed: a runner with no credential directory never starts git with a
-// token.
 func TestRunAuthedWithoutCredentialDirStartsNoGit(t *testing.T) {
 	t.Parallel()
 	rec := filepath.Join(t.TempDir(), "record")
@@ -185,8 +157,6 @@ func TestRunAuthedWithoutCredentialDirStartsNoGit(t *testing.T) {
 	}
 }
 
-// TestRunUnauthenticatedCarriesNoCredentialEnv proves the header file
-// exists only for authenticated invocations.
 func TestRunUnauthenticatedCarriesNoCredentialEnv(t *testing.T) {
 	t.Parallel()
 	rec := filepath.Join(t.TempDir(), "record")
@@ -215,21 +185,12 @@ func TestRunUnauthenticatedCarriesNoCredentialEnv(t *testing.T) {
 	}
 }
 
-// credentialConfigEnv reports whether an environment entry is a
-// GIT_CONFIG_{COUNT,KEY,VALUE} entry, the environment config channel no
-// transport invocation may use (as opposed to the permanent
-// GIT_CONFIG_GLOBAL/SYSTEM/NOSYSTEM entries, which are expected).
 func credentialConfigEnv(e string) bool {
 	return strings.HasPrefix(e, "GIT_CONFIG_COUNT=") ||
 		strings.HasPrefix(e, "GIT_CONFIG_KEY_") ||
 		strings.HasPrefix(e, "GIT_CONFIG_VALUE_")
 }
 
-// TestTransportErrorRedactsFailureStreams is the stderr-leak
-// refutation: the stub prints the whole credential header to stderr
-// (the worst realistic leak — git echoing a request or URL), fails,
-// and every rendering of the resulting error must still be free of
-// the token in any form.
 func TestTransportErrorRedactsFailureStreams(t *testing.T) {
 	t.Parallel()
 	leak := "printf 'fatal: leaked %s\\n' \"$(cat \"$GIT_CONFIG_GLOBAL\")\" >&2\n"

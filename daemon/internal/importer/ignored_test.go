@@ -50,11 +50,6 @@ func TestImportExcludesBaseIgnoredBuildOutput(t *testing.T) {
 	}
 }
 
-// TestImportBudgetedExportKeepsTheChange: ignored build output that
-// outnumbers the exporter's blob budget, and sorts before the real change,
-// still leaves a clean candidate holding that change (#3347). The exporter
-// spends its budget on unignored files first, and import excludes the
-// blob-omitted build output the base ignores.
 func TestImportBudgetedExportKeepsTheChange(t *testing.T) {
 	t.Parallel()
 	baseFiles := map[string]string{"app/.gitignore": ".build/\n", "app/Sources/x.swift": "old\n"}
@@ -177,8 +172,6 @@ func TestImportIgnoredOutputPreservesTrackedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An in-scope ignored addition is excluded like out-of-scope debris; the
-	// tracked modification and deletion stay.
 	if len(result.Changes) != 2 || slices.ContainsFunc(result.Changes, func(c Change) bool { return c.Path == "dist/debris.js" || c.Path == "dist/allowed.js" }) {
 		t.Fatalf("changes = %+v", result.Changes)
 	}
@@ -376,10 +369,6 @@ func TestIgnoreMatcherRejectsMalformedOutput(t *testing.T) {
 	}
 }
 
-// The run behind #3319: hydrating a Swift package leaves nested repositories,
-// withheld oversized packs, and unscannable blobs under an ignored build
-// directory. Under the publication and specification profiles alike, the
-// exclusion drops them and the findings that only describe their content.
 func TestImportExcludesIgnoredHydrationDebris(t *testing.T) {
 	t.Parallel()
 	for _, specification := range []bool{false, true} {
@@ -387,7 +376,6 @@ func TestImportExcludesIgnoredHydrationDebris(t *testing.T) {
 			files := map[string]string{".gitignore": "/vendor/\n", "app/.gitignore": ".build/\n", "app/main.swift": "old"}
 			checkout, base := initBaseRepo(t, files)
 			pack, unscanned := strings.Repeat("p", 100), strings.Repeat("u", 40)
-			// SwiftPM links .build/debug to the triple's build directory.
 			debug := "arm64-apple-macosx/debug"
 			entries := []export.Entry{
 				regularEntryFor(".gitignore", files[".gitignore"], false),
@@ -431,8 +419,6 @@ func TestImportExcludedAdditionKeepsSecretAndTotalSize(t *testing.T) {
 		regularEntryFor(".gitignore", files[".gitignore"], false),
 		regularEntryFor("src/main.ts", "new", false),
 		regularEntryFor("dist/out.js", secret, false),
-		// The withheld blob passes intake's stored-byte cap but still counts
-		// toward the change set's total, which exclusion must not shrink.
 		regularEntryFor("dist/big.bin", strings.Repeat("b", 100), true),
 	}
 	opts := testImportOptions(base)
@@ -451,8 +437,6 @@ func TestImportExcludedAdditionKeepsSecretAndTotalSize(t *testing.T) {
 	}
 }
 
-// An excludable non-regular addition keeps its gate when the base doesn't
-// ignore it, or when it sits over tracked content the ignore rule covers.
 func TestImportIgnoredNonRegularAdditionStillBlocks(t *testing.T) {
 	t.Parallel()
 	target := "elsewhere"
@@ -466,8 +450,6 @@ func TestImportIgnoredNonRegularAdditionStillBlocks(t *testing.T) {
 			tracked string
 		}{
 			{name: "not ignored", files: map[string]string{".gitignore": "dist/\n", "a.txt": "old"}},
-			// "sub" without a slash matches a symlink and a directory alike,
-			// so only the tracked-content guard keeps either candidate.
 			{name: "over tracked content", files: map[string]string{".gitignore": "sub\n", "a.txt": "old", "sub/inner.txt": "data"}, tracked: "sub/inner.txt"},
 		} {
 			t.Run(string(entry.Kind)+"/"+tc.name, func(t *testing.T) {
@@ -494,9 +476,6 @@ func TestImportIgnoredNonRegularAdditionStillBlocks(t *testing.T) {
 	}
 }
 
-// Git decides a directory's ignore status by its own name as a directory. A
-// trailing-slash query instead tests an empty basename, which "*" matches even
-// when "!sub/" re-includes the directory.
 func TestIgnoreMatcherHonorsReincludedNestedRepository(t *testing.T) {
 	t.Parallel()
 	for _, rules := range []string{"*\n!sub/\n!.gitignore\n!a.txt\n", "*\n!*/\n!.gitignore\n!a.txt\n"} {
@@ -517,9 +496,6 @@ func TestIgnoreMatcherHonorsReincludedNestedRepository(t *testing.T) {
 	}
 }
 
-// check-ignore reads its input as pathspecs, so a candidate spelled with
-// pathspec magic would be matched as a different path. Such a name is never
-// excluded.
 func TestIgnoreMatcherRefusesPathspecMagic(t *testing.T) {
 	t.Parallel()
 	rules := "/vendor/\ndist/\n"

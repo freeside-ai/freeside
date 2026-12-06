@@ -86,8 +86,6 @@ func TestAbandonPartialResultsAndExactEpisodeRepair(t *testing.T) {
 					!strings.Contains(err.Error(), "-episode 1") {
 					t.Fatalf("partial result = %+v, %v", result, err)
 				}
-				// A newer admission can occur before a delayed repair. The
-				// explicit selector must neither release nor close that start.
 				st := h.Store
 				if !live {
 					st, err = store.OpenExisting(ctx, dbPath, store.Options{})
@@ -367,8 +365,6 @@ func TestAbandonKeepsReleaseWhenRetirementFails(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// The offline command opens with current policy, which no longer approves
-	// the second card's recipe. The first card must roll back with the second.
 	result, err := runAbandonCommand(ctx, abandonCommandConfig{DBPath: dbPath, TaskID: taskID})
 	if err == nil || !result.Released || !result.WorkflowClosed || result.CleanupComplete ||
 		!strings.Contains(err.Error(), "-episode 1") || !strings.Contains(err.Error(), "execution-failure-z") {

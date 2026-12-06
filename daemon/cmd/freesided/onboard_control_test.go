@@ -57,9 +57,6 @@ const (
 	onboardTestRecipeBody   = `{"commands":[["go","test","./..."]],"capture":"none"}`
 )
 
-// onboardGitHubFixture stands in for GitHub's App, installation-grant, token,
-// and workflow-audit endpoints so in-daemon and stopped-daemon onboarding can
-// execute full flows with no external network calls.
 type onboardGitHubFixture struct {
 	mu          sync.Mutex
 	grantedIDs  []int64
@@ -255,9 +252,6 @@ func (b fakeOnboardImageBuilder) Build(ctx context.Context, req projectimage.Req
 	return image, nil
 }
 
-// daemonOnboardFixture composes an executing prod's control socket, database
-// lock, App authority writer lock, store, janitor, scheduler, rebuild gate,
-// and OnboardHost against a local fake GitHub server.
 type daemonOnboardFixture struct {
 	root       string
 	dbPath     string
@@ -297,7 +291,7 @@ type daemonOnboardOptions struct {
 	extraRepos    []onboardGitHubRepo
 	readinessGate engine.ProjectReadinessGate
 	onboardDeps   onboardControlDeps
-	wrapControl   func(http.Handler) http.Handler // wraps every control-socket request
+	wrapControl   func(http.Handler) http.Handler
 	sourceDir     string
 	commitSHA     string
 	recipePath    string
@@ -618,9 +612,6 @@ func (f *daemonOnboardFixture) recoverArgs(repo string, repoID int64) []string {
 	}
 }
 
-// runStopped executes args against a stopped-daemon store/authority using the
-// real stopped-daemon onboard environment wired to the local fake GitHub server
-// and fake image builder.
 func runStoppedOnboard(
 	ctx context.Context,
 	st *store.Store,
@@ -691,8 +682,6 @@ func decodeNormalizedOnboardResult(t *testing.T, raw []byte) (rawResult, normali
 		pending := *normalized.Installation.Pending
 		pending.ExpiresAt = time.Time{}
 		normalized.Installation.Pending = &pending
-		// ApprovalDigest hashes Installation.Pending.ExpiresAt, so normalize
-		// it alongside the timestamp when a pending envelope is bound.
 		normalized.ApprovalDigest = ""
 	}
 	normalized.Review.Approved.Audit.Audit.AuditedAt = time.Time{}
@@ -714,18 +703,8 @@ func normalizedAuthority(t *testing.T, authority *publish.InstallationAuthorityS
 	return snap
 }
 
-// TestOnboardRunsInExecutingProdMatchesStoppedDaemon exercises every form of
-// freesided onboard over a live executing prod's control socket (intent,
-// -replace-intent, -resume, -approve with image build, -no-image, and
-// -recover-installation), running the exact same sequence from the same
-// starting state against a stopped daemon and comparing each form's decoded
-// stdout plus the resulting authority entry, active trust profiles, admitted
-// image, and recipe binding (normalizing only timestamps).
 func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 	t.Parallel()
-	// Use a daemon-opened store carrying ApprovedRecipes, AdmissionFloors, and
-	// ApprovedCredentialModes to confirm onboarding writes succeed on the
-	// daemon's real store options.
 	approvedRecipe := verify.RecipeDigest([]byte(onboardTestRecipeBody))
 	live := newDaemonOnboardFixture(t, daemonOnboardOptions{
 		storeOpts: store.Options{
@@ -777,7 +756,6 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		return rawLive, rawStopped, liveErr.String()
 	}
 
-	// 1. First run records an intent on both sides.
 	liveArgs := live.baseArgs("example/second", onboardTestNewRepoID)
 	stoppedArgs := stopped.baseArgs("example/second", onboardTestNewRepoID)
 	intent1 := runBothIntent("first intent", liveArgs, stoppedArgs)
@@ -787,7 +765,6 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		t.Fatalf("first intent = %+v", intent1)
 	}
 
-	// 2. -replace-intent bumps the revision identically on both sides.
 	intent2 := runBothIntent("-replace-intent",
 		append(slices.Clone(liveArgs), "-replace-intent"),
 		append(slices.Clone(stoppedArgs), "-replace-intent"),
@@ -797,8 +774,6 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		t.Fatalf("replace-intent = %+v, want revision %d", intent2, intent1.Pending.DurableIntentRevision+1)
 	}
 
-	// 3. Grant lands on both GitHub stand-ins; -resume resolves through the
-	// daemon's scheduler + janitor and matches the stopped-daemon review.
 	live.github.setGranted(onboardTestServedRepoID, onboardTestNewRepoID)
 	stopped.github.setGranted(onboardTestServedRepoID, onboardTestNewRepoID)
 	reviewResult, stoppedReviewResult, liveReviewErr := runBothResult("-resume review",
@@ -813,8 +788,6 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		t.Fatalf("review stderr = %q, want wait and intent expiry notices", liveReviewErr)
 	}
 
-	// 4. -approve (flags-first order) promotes the installation, runs the gated
-	// image build, and activates the trust profile identically on both sides.
 	liveFlagsFirst := append(slices.Clone(liveArgs[1:]), "-resume", "-approve", string(reviewResult.ApprovalDigest), liveArgs[0])
 	stoppedFlagsFirst := append(slices.Clone(stoppedArgs[1:]), "-resume", "-approve", string(stoppedReviewResult.ApprovalDigest), stoppedArgs[0])
 	approveResult, _, liveApproveErr := runBothResult("-approve", liveFlagsFirst, stoppedFlagsFirst)
@@ -826,8 +799,6 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		t.Fatalf("approve stderr = %q, want streamed build notice", liveApproveErr)
 	}
 
-	// 5. -no-image review + approve on a trusted repository matches on both
-	// sides and writes the same recipe_binding setting with no image built.
 	for _, f := range []*daemonOnboardFixture{live, stopped} {
 		f.github.setGranted(onboardTestServedRepoID, onboardTestNewRepoID, onboardTestNoImgRepoID)
 		if err := f.authority.UpdateDocument(t.Context(), func(doc *publish.InstallationAuthorityDocument) error {
@@ -851,8 +822,6 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		t.Fatalf("-no-image approve = %+v", noImgApprove)
 	}
 
-	// Compare final durable records: authority entry, active trust profiles,
-	// admitted image, and recipe binding.
 	liveAuth := normalizedAuthority(t, live.authority)
 	stoppedAuth := normalizedAuthority(t, stopped.authority)
 	if !reflect.DeepEqual(liveAuth, stoppedAuth) {
@@ -918,7 +887,6 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		t.Fatalf("recipe_binding differs:\nin-daemon: %+v\nstopped:   %+v", liveBinding, stoppedBinding)
 	}
 
-	// 6. -recover-installation on a quarantined installation matches on both sides.
 	t.Run("recover-installation", func(t *testing.T) {
 		t.Parallel()
 		liveRec := newDaemonOnboardFixture(t, daemonOnboardOptions{
@@ -1047,9 +1015,6 @@ func assertOnboardWroteNothing(
 	}
 }
 
-// TestOnboardInDaemonRefusalsWriteNothing proves every pre-flight refusal on
-// /onboard writes nothing to the store, authority directory, or credentials
-// directory and tells the operator what to do.
 func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 	t.Parallel()
 	altDir := t.TempDir()
@@ -1252,7 +1217,6 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 		})
 	}
 
-	// Confirm that when Rebuild == nil, review and -no-image still succeed.
 	t.Run("no image-build wiring still allows intent recording", func(t *testing.T) {
 		t.Parallel()
 		f := newDaemonOnboardFixture(t, daemonOnboardOptions{noRebuild: true})
@@ -1266,13 +1230,6 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 	})
 }
 
-// TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject proves that while
-// an in-daemon onboarding approval is running its image build:
-//   - a served project's task keeps running;
-//   - new work for a served project starts;
-//   - RestartReadiness sees the onboarding build as an image_build blocker;
-//   - the running daemon refuses/holds submissions for the newly onboarded
-//     project until a start serves it.
 func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 	t.Parallel()
 	const (
@@ -1302,7 +1259,6 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 			}
 		},
 	})
-	// Pre-trust repo 55 so we go straight to review -> approve -> blocked image build.
 	f.github.setGranted(onboardTestServedRepoID, onboardTestNewRepoID)
 	if err := f.authority.UpdateDocument(t.Context(), func(doc *publish.InstallationAuthorityDocument) error {
 		doc.Registrations[0].TrustedInstallations[0].RepositoryIDs = []int64{onboardTestServedRepoID, onboardTestNewRepoID}
@@ -1400,7 +1356,6 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 		return "", false
 	}
 
-	// Submit and start Task A on the served project.
 	runA := domain.RunID("run-served-a")
 	submitWork(t, servedProject, runA)
 	if _, err := workflow.Reconcile(t.Context()); err != nil {
@@ -1415,7 +1370,6 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 		t.Fatalf("Task A invocation %s did not start in driver", invA)
 	}
 
-	// Run review, then launch -approve whose build blocks on releaseBuild.
 	args := f.baseArgs("example/second", onboardTestNewRepoID)
 	var reviewOut bytes.Buffer
 	if err := runOnboardCommand(t.Context(), args, &reviewOut, io.Discard); err != nil {
@@ -1434,8 +1388,6 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 	}()
 	<-buildEntered
 
-	// While onboarding's image build is in progress:
-	// 1. RestartReadiness counts image_build so a pause or update drain waits.
 	readiness, err := attention.RestartReadiness(t.Context())
 	if err != nil {
 		t.Fatalf("RestartReadiness: %v", err)
@@ -1446,7 +1398,6 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 		t.Fatalf("RestartReadiness during onboarding build = %+v, want image_build count 1", readiness)
 	}
 
-	// 2. Task A keeps running and NEW Task B for the served project starts.
 	runB := domain.RunID("run-served-b")
 	submitWork(t, servedProject, runB)
 	if _, err := workflow.Reconcile(t.Context()); err != nil {
@@ -1464,8 +1415,6 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 		t.Fatalf("Task A status during onboarding build = %+v, %v; want running", inspA, err)
 	}
 
-	// 3. Submitting work for the unserved new project is held before AND after
-	// onboarding completes (until a restart serves it).
 	runNew := domain.RunID("run-new-early")
 	submitWork(t, newProject, runNew)
 	if _, err := workflow.Reconcile(t.Context()); err != nil {
@@ -1487,9 +1436,6 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 	}
 }
 
-// TestOnboardInDaemonStreamsStderrAndCancelsOnInterrupt proves stderr notices
-// reach the CLI while onboarding is still running and canceling the CLI
-// cancels the in-daemon command.
 func TestOnboardInDaemonStreamsStderrAndCancelsOnInterrupt(t *testing.T) {
 	t.Parallel()
 	buildEntered := make(chan struct{})
@@ -1529,7 +1475,6 @@ func TestOnboardInDaemonStreamsStderrAndCancelsOnInterrupt(t *testing.T) {
 	}()
 
 	<-buildEntered
-	// The build notice must arrive on CLI stderr while the build is still blocked.
 	var gotNotice string
 	for !strings.Contains(gotNotice, "project-image: building example/second") {
 		gotNotice += <-stderrCh
@@ -1542,10 +1487,6 @@ func TestOnboardInDaemonStreamsStderrAndCancelsOnInterrupt(t *testing.T) {
 	}
 }
 
-// TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock proves that stopping
-// or restarting the daemon mid-command cancels the onboarding command and
-// waits for it to return before releasing the App authority writer lock, and
-// that a rerun afterwards completes cleanly.
 func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 	t.Parallel()
 	buildEntered := make(chan struct{})
@@ -1601,14 +1542,11 @@ func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 	}()
 	<-buildEntered
 
-	// Trigger daemon shutdown (identical to a stop or pause-triggered restart).
 	closeDone := make(chan error, 1)
 	go func() {
 		closeDone <- shell.Close()
 	}()
 
-	// The running command is canceled, yet the writer lock stays held until
-	// the command actually returns.
 	<-handlerSawCancel
 	if _, err := publish.AcquireAuthorityWriterLock(f.stateDir); !errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
 		t.Fatalf("AcquireAuthorityWriterLock while command still unwinding = %v, want ErrAuthorityWriterLockHeld", err)
@@ -1627,8 +1565,6 @@ func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 		t.Fatal("command canceled by daemon shutdown unexpectedly succeeded")
 	}
 
-	// Once shell.Close returns, both locks are released and rerunning the
-	// interrupted approval on the stopped store/authority completes cleanly.
 	reacquiredDBLock, err := daemonlock.Acquire(f.dbPath)
 	if err != nil {
 		t.Fatalf("daemonlock.Acquire after shell.Close: %v", err)
@@ -1678,11 +1614,6 @@ func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 	}
 }
 
-// TestOnboardInDaemonShutdownUnblocksStoppedReaderClient proves that when a
-// client sends /onboard and stops reading (filling the socket buffer),
-// OnboardHost.Close bounds the stalled socket write and returns cleanly
-// instead of hanging shutdown behind the client, and that a failed stream
-// write cancels the running command.
 func TestOnboardInDaemonShutdownUnblocksStoppedReaderClient(t *testing.T) {
 	t.Parallel()
 	buildEntered := make(chan struct{})
@@ -1691,9 +1622,6 @@ func TestOnboardInDaemonShutdownUnblocksStoppedReaderClient(t *testing.T) {
 	f := newDaemonOnboardFixture(t, daemonOnboardOptions{
 		builderHook: func(ctx context.Context, stderr io.Writer) error {
 			close(buildEntered)
-			// Write more stderr than a Unix socket buffer holds; with a client
-			// that never reads, this blocks inside the kernel write until
-			// Close sets the write deadline.
 			_, wErr := stderr.Write(bytes.Repeat([]byte("x"), 4<<20))
 			writeErrCh <- wErr
 			ctxErrCh <- ctx.Err()
@@ -1747,8 +1675,6 @@ func TestOnboardInDaemonShutdownUnblocksStoppedReaderClient(t *testing.T) {
 		t.Fatalf("write raw request: %v", err)
 	}
 
-	// Never read from conn. Once the builder enters its >socket-buffer write,
-	// Close must cancel, enforce the write deadline, and return.
 	<-buildEntered
 	if err := f.host.Close(context.Background()); err != nil {
 		t.Fatalf("host.Close: %v", err)
@@ -1760,8 +1686,6 @@ func TestOnboardInDaemonShutdownUnblocksStoppedReaderClient(t *testing.T) {
 		t.Fatal("command context was not canceled after failed stderr write / Close")
 	}
 
-	// Also prove directly that any failed stream write cancels the command even
-	// before daemon shutdown runs.
 	t.Run("failed write cancels command", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
@@ -1783,11 +1707,6 @@ type failingWriter struct{ err error }
 
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
-// TestOnboardInDaemonCancelSlowUnwindDeliversFinalError proves a canceled
-// command whose builder unwinds past the initial cancellation write grace still
-// delivers its final error (both when it writes post-cancel stderr and when it
-// writes nothing to stderr before returning) instead of dropping the stream
-// with unexpected EOF.
 func TestOnboardInDaemonCancelSlowUnwindDeliversFinalError(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1868,8 +1787,6 @@ func TestOnboardInDaemonCancelSlowUnwindDeliversFinalError(t *testing.T) {
 			}()
 			<-sawCancel
 
-			// Observe the AfterFunc's exact write deadline and hold the builder until
-			// it has passed on the socket clock before releasing teardown.
 			afterFuncDeadline := <-deadlineCh
 			for {
 				rem := time.Until(afterFuncDeadline)
@@ -1923,7 +1840,6 @@ func TestOnboardWriteDeadlineSerializesCancelAndClose(t *testing.T) {
 		func() time.Time { return now },
 	)
 
-	// Before cancellation, each beforeWrite refreshes to now + onboardStreamWriteTimeout.
 	d.beforeWrite()
 	now = base.Add(10 * time.Second)
 	d.beforeWrite()
@@ -1934,8 +1850,6 @@ func TestOnboardWriteDeadlineSerializesCancelAndClose(t *testing.T) {
 			recorded, base.Add(onboardStreamWriteTimeout), base.Add(10*time.Second+onboardStreamWriteTimeout))
 	}
 
-	// Once canceled, a post-cancel beforeWrite sets a fresh grace deadline and a
-	// late onCancel does not overwrite it.
 	recorded = nil
 	canceled.Store(true)
 	now = base.Add(200 * time.Millisecond)
@@ -1946,7 +1860,6 @@ func TestOnboardWriteDeadlineSerializesCancelAndClose(t *testing.T) {
 		t.Fatalf("recorded deadlines = %v, want single [%v]", recorded, base.Add(250*time.Millisecond))
 	}
 
-	// Closing blocks any further updates from onCancel or beforeWrite.
 	d.close()
 	now = base.Add(400 * time.Millisecond)
 	d.onCancel()
@@ -1955,8 +1868,6 @@ func TestOnboardWriteDeadlineSerializesCancelAndClose(t *testing.T) {
 		t.Fatalf("deadlines after close = %v, want unchanged length 1", recorded)
 	}
 
-	// A pre-cancel beforeWrite must not prevent onCancel from shortening the
-	// deadline to the cancel grace, and a subsequent write stays on grace.
 	var shortened []time.Time
 	var canceled2 atomic.Bool
 	now2 := base
@@ -1986,9 +1897,6 @@ func TestOnboardWriteDeadlineSerializesCancelAndClose(t *testing.T) {
 	}
 }
 
-// TestOnboardInDaemonRefusesConcurrentCommand proves at most one onboarding
-// command runs in the daemon at a time, including while a canceled command is
-// still unwinding, and that refused concurrent commands write nothing.
 func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	t.Parallel()
 	buildEntered := make(chan struct{})
@@ -2040,7 +1948,6 @@ func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	}()
 	<-buildEntered
 
-	// While command 1 runs, a second command is refused and writes nothing.
 	secondArgs := f.baseArgs("example/noimg", onboardTestNoImgRepoID)
 	before := captureOnboardWriteSnapshot(t, f, "example/noimg", onboardTestNoImgRepoID, "")
 	err := runOnboardCommand(t.Context(), secondArgs, io.Discard, io.Discard)
@@ -2050,7 +1957,6 @@ func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	}
 	assertOnboardWroteNothing(t, f, before, "example/noimg", onboardTestNoImgRepoID, "")
 
-	// Interrupting command 1 still refuses a rerun until command 1 unwinds.
 	cancelCLI1()
 	<-sawCancel
 	err = runOnboardCommand(t.Context(), secondArgs, io.Discard, io.Discard)
@@ -2059,13 +1965,10 @@ func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	}
 	assertOnboardWroteNothing(t, f, before, "example/noimg", onboardTestNoImgRepoID, "")
 
-	// Once command 1 finishes unwinding, a new command runs cleanly.
 	close(releaseUnwind)
 	if err := <-cmd1Done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled command 1 = %v, want context.Canceled", err)
 	}
-	// A canceled client returns without waiting for the daemon, which frees the
-	// onboarding slot only as command 1's handler returns.
 	controlRequests.Wait()
 	var outAfter bytes.Buffer
 	if err := runOnboardCommand(t.Context(), secondArgs, &outAfter, io.Discard); err != nil {
@@ -2080,9 +1983,6 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// TestAwaitDaemonTrustedInstallationBoundsBlockedPass proves -install-wait
-// bounds the daemon's trusted-installation wait even while an in-flight
-// janitor pass is blocked on a slow GitHub call.
 func TestAwaitDaemonTrustedInstallationBoundsBlockedPass(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -2183,10 +2083,6 @@ func TestAwaitDaemonTrustedInstallationBoundsBlockedPass(t *testing.T) {
 	})
 }
 
-// TestOnboardInDaemonPendingWaitExpiresWithoutScheduler proves the daemon's
-// pending-installation wait ends itself with expiredWaitError once the pending
-// envelope's ExpiresAt passes, even when nothing drives the daemon's scheduler
-// loop so the schedule row stays armed.
 func TestOnboardInDaemonPendingWaitExpiresWithoutScheduler(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -2264,8 +2160,6 @@ func TestOnboardInDaemonPendingWaitExpiresWithoutScheduler(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Construct a real scheduler so ArmInstallationPoll writes the armed
-		// schedule row, but never run its loop so nothing marks it expired.
 		sched, err := scheduler.New(st, domain.ModeUnattended, func() time.Time { return time.Now().UTC() },
 			map[domain.ScheduleKind]scheduler.Registration{
 				domain.ScheduleInstallationPoll: daemoncompose.InstallPollRegistration(authority, janitor),
@@ -2284,8 +2178,6 @@ func TestOnboardInDaemonPendingWaitExpiresWithoutScheduler(t *testing.T) {
 		defer func() { _ = host.Close(context.Background()) }()
 
 		env := newDaemonOnboardEnv(host, io.Discard, io.Discard)
-		// Safety outer timeout ensures an unbounded wait fails quickly instead
-		// of spinning through the test timeout.
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		started := time.Now()
@@ -2432,11 +2324,6 @@ func newOnboardWaitTransport(
 	}
 }
 
-// TestOnboardInDaemonTrustedWaitThrottlesPasses proves the daemon's trusted
-// wait requests its first janitor pass immediately (throttled at
-// installPollInterval), spaces every later pass by at least
-// onboardDaemonPassRetryInterval, and finishes without another pass when
-// readiness arrives between passes.
 func TestOnboardInDaemonTrustedWaitThrottlesPasses(t *testing.T) {
 	t.Parallel()
 	t.Run("long wait spaces later passes", func(t *testing.T) {
@@ -2469,9 +2356,6 @@ func TestOnboardInDaemonTrustedWaitThrottlesPasses(t *testing.T) {
 			})
 			defer func() { _ = host.Close(context.Background()) }()
 
-			// Run a prior pass and sleep past installPollInterval but under
-			// onboardDaemonPassRetryInterval so the wait's first pass proves it
-			// keeps installPollInterval throttling instead of waiting 15s.
 			if err := host.RequestJanitorPass(t.Context(), installPollInterval); err != nil {
 				t.Fatalf("warm-up pass: %v", err)
 			}
@@ -2602,11 +2486,6 @@ func TestOnboardInDaemonTrustedWaitThrottlesPasses(t *testing.T) {
 	})
 }
 
-// TestOnboardInDaemonPendingWaitThrottlesPasses proves the daemon's
-// pending-installation wait requests its first janitor pass immediately
-// (throttled at installPollInterval), spaces every later pass by at least
-// onboardDaemonPassRetryInterval, and finishes without another pass when the
-// daemon's own janitor and scheduler resolve the schedule between passes.
 func TestOnboardInDaemonPendingWaitThrottlesPasses(t *testing.T) {
 	t.Parallel()
 	t.Run("long wait spaces later passes", func(t *testing.T) {
@@ -2647,9 +2526,6 @@ func TestOnboardInDaemonPendingWaitThrottlesPasses(t *testing.T) {
 			host.SetScheduler(sched)
 			defer func() { _ = host.Close(context.Background()) }()
 
-			// Warm up and sleep between installPollInterval and
-			// onboardDaemonPassRetryInterval so the wait's first pass proves it
-			// stays at installPollInterval.
 			if err := host.RequestJanitorPass(t.Context(), installPollInterval); err != nil {
 				t.Fatalf("warm-up pass: %v", err)
 			}
@@ -3111,12 +2987,6 @@ func newPreTrustedStoppedFixture(t *testing.T) (*daemonOnboardFixture, *publish.
 	return f, recorder
 }
 
-// TestOnboardInDaemonStreamWriteDeadline proves every pre-cancel stream write
-// (stderr and the final Result frame) carries a per-write 30-second deadline:
-// a client that stops reading has its blocked write fail at 30 seconds, its
-// command canceled, and the onboarding slot released, while a client that
-// reads slowly within the per-write deadline keeps its stream across writes
-// lasting well past 30 seconds total.
 func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 	t.Parallel()
 
@@ -3151,7 +3021,6 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 				_ = conn.Close()
 			}()
 
-			// Read the first stderr frame so we are mid-command, then stop reading.
 			firstLine, err := reader.ReadBytes('\n')
 			if err != nil || !strings.Contains(string(firstLine), "project-image: building example/second") {
 				t.Fatalf("first stderr frame = (%q, %v), want build start notice", firstLine, err)
@@ -3196,8 +3065,6 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 				_ = conn.Close()
 			}()
 
-			// Review emits no stderr and blocks inside stream.writeResult when
-			// the client stops reading after response headers.
 			synctest.Wait()
 			time.Sleep(onboardStreamWriteTimeout - time.Second)
 			if _, _, err := h.host.Begin(t.Context()); !errors.Is(err, daemoncompose.ErrOnboardBusy) {
@@ -3238,7 +3105,7 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 				_ = conn.Close()
 			}()
 
-			const readPause = onboardStreamWriteTimeout * 2 / 3 // 20s per frame (< 30s), > 30s total
+			const readPause = onboardStreamWriteTimeout * 2 / 3
 			var stderrText strings.Builder
 			var result *commandOutput
 			for {
@@ -3287,10 +3154,6 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 	})
 }
 
-// TestOnboardRefusesStaleControlFileWithHeldLock proves that when the daemon
-// lock is held and a stale .control.json points to an unreachable socket,
-// freesided onboard includes the "stop the daemon first" instruction around
-// the dial error, while a canceled context still returns that context's error.
 func TestOnboardRefusesStaleControlFileWithHeldLock(t *testing.T) {
 	t.Parallel()
 	f := newDaemonOnboardFixture(t, daemonOnboardOptions{stopped: true})

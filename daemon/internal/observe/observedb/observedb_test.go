@@ -31,12 +31,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
 )
 
-// wantSurface is every exported name this package may have. The follow view's
-// containment proof (internal/observe/containment_test.go) bounds which
-// packages it can name, never which methods of a permitted package it calls,
-// so it stops here and rests on this surface staying small. That makes the
-// surface the load-bearing claim, and a claim in a comment is one a later
-// edit walks past; this pins it.
 var wantSurface = map[string]bool{
 	"AdjudicationDispatch":                        true,
 	"AdjudicationDispatch.AdjudicationConfidence": true,
@@ -566,8 +560,6 @@ func TestObserveSnapshotProjectsLineageAdmissionAndActionableAttention(t *testin
 		}); err != nil {
 			return err
 		}
-		// The snapshot shows the invocation's authenticated terminal, so the
-		// completed terminal needs the export that backs it.
 		export, err := domain.NewExecutionExport(domain.ExecutionExportInput{
 			InvocationID: invocationID, AdmissionID: admission.ID,
 			ObservedBaseSHA: admission.Base.BaseSHA, HeadSHA: "cafebabe",
@@ -752,13 +744,10 @@ func observedShadowDigest(seed string) domain.Digest {
 	return domain.Digest("sha256:" + strings.Repeat(seed, 64))
 }
 
-// adjDigest builds a 64-hex content-address digest from a single-character seed.
 func adjDigest(seed string) domain.Digest {
 	return domain.Digest("sha256:" + strings.Repeat(seed, 64))
 }
 
-// adjResolvedPolicy builds a run-scoped resolved policy declaring one paths glob,
-// so the run's declared surface is reachable to ObserveSnapshot's in-surface join.
 func adjResolvedPolicy(t *testing.T, runID domain.RunID, pathsGlob string) domain.ResolvedPolicy {
 	t.Helper()
 	policy, err := domain.NewResolvedPolicy(runID, []domain.PolicyKey{{
@@ -771,8 +760,6 @@ func adjResolvedPolicy(t *testing.T, runID domain.RunID, pathsGlob string) domai
 	return policy
 }
 
-// adjReviewRecord builds the round's review record binding the exact finding set
-// the adjudication artifact must match.
 func adjReviewRecord(
 	t *testing.T, runID domain.RunID, round int, instructionDigest domain.Digest,
 	findingIDs []domain.FindingID, at time.Time,
@@ -842,12 +829,6 @@ func adjModelSeparateEntry(t *testing.T, id domain.FindingID, confidence domain.
 	return entry
 }
 
-// seedAdjudicationRun seeds one run with a resolved policy, one review round, an
-// adjudication artifact over the given entries, and one classification per
-// finding, so ObserveSnapshot can project the dispatch telemetry. The seed keeps
-// artifact.ResolvedPolicyDigest == run.PolicyDigest == the resolved policy digest,
-// which the store's binding gate requires and which also makes the run's declared
-// paths the authentic surface the in-surface join reads.
 func seedAdjudicationRun(
 	t *testing.T, ctx context.Context, st *store.Store,
 	runID domain.RunID, pathsGlob string,
@@ -894,14 +875,6 @@ func seedAdjudicationRun(
 	return policy.Digest
 }
 
-// TestObserveSnapshotProjectsAdjudicationDispatch proves the bounded dispatch
-// projection carries the authenticated axes that answer the revision-31
-// calibration question — how often critical/high severity (P0/P1), material, in-surface
-// findings reach deterministic engine dispatch versus model residue — across the
-// five fixtures the unit specifies: fast-path (engine), model-residue
-// (engine_model), low-confidence, out-of-surface, and configuration-change. The
-// computed calibration numerator and denominator are asserted from the projection
-// alone, with no raw SQLite access.
 func TestObserveSnapshotProjectsAdjudicationDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -909,9 +882,6 @@ func TestObserveSnapshotProjectsAdjudicationDispatch(t *testing.T) {
 	st := storetest.Open(t, path, store.Options{})
 	at := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
 
-	// Run 1 carries the fast-path, model-residue, low-confidence, and
-	// out-of-surface fixtures in one round. Declared scope is daemon/**, so a
-	// daemon/ location is in-surface and an app/ location is not.
 	const run1 = domain.RunID("run-adjudication-calibration")
 	fastID := domain.FindingID("finding-fastpath")
 	residueID := domain.FindingID("finding-residue")
@@ -926,8 +896,6 @@ func TestObserveSnapshotProjectsAdjudicationDispatch(t *testing.T) {
 	run1Classifications := []domain.Classification{
 		adjClassification(fastID, 1, "high", "high"),
 		adjClassification(residueID, 1, "high", "high"),
-		// The classifier's confidence (medium) differs from the adjudication
-		// proposal's confidence (low), proving the two axes are never conflated.
 		adjClassification(lowConfID, 1, "high", "medium"),
 		adjClassification(outSurfaceID, 1, "high", "high"),
 	}
@@ -939,9 +907,6 @@ func TestObserveSnapshotProjectsAdjudicationDispatch(t *testing.T) {
 	}
 	run1PolicyDigest := seedAdjudicationRun(t, ctx, st, run1, "daemon/**", run1Findings, run1Classifications, run1Entries, at)
 
-	// Run 2 is the configuration-change fixture: a different declared scope
-	// (api/**) resolves to a different policy digest, which the projection
-	// surfaces so a consumer detects the change without raw SQLite.
 	const run2 = domain.RunID("run-adjudication-configchange")
 	configID := domain.FindingID("finding-config")
 	run2PolicyDigest := seedAdjudicationRun(t, ctx, st, run2, "api/**",
@@ -995,9 +960,6 @@ func TestObserveSnapshotProjectsAdjudicationDispatch(t *testing.T) {
 		t.Fatalf("out-of-surface dispatch = %+v", outSurface)
 	}
 
-	// Calibration: among critical/high severity (P0/P1), material, in-surface findings, the
-	// numerator reached deterministic engine dispatch; the denominator reached
-	// engine or engine_model. Both are computed from the projection alone.
 	numerator, denominator := 0, 0
 	for _, dispatch := range snapshot.Adjudications {
 		criticalHigh := dispatch.FindingSeverity == domain.FindingSeverityP0 || dispatch.FindingSeverity == domain.FindingSeverityP1
@@ -1012,8 +974,6 @@ func TestObserveSnapshotProjectsAdjudicationDispatch(t *testing.T) {
 		case domain.AdjudicationProducerEngineModel:
 			denominator++
 		case domain.AdjudicationProducerModel, domain.AdjudicationProducerHuman:
-			// Model and human decisions are visible in the projection but sit outside
-			// this ratio's engine-versus-engine_model contrast.
 		}
 	}
 	if numerator != 1 || denominator != 3 {
@@ -1032,14 +992,6 @@ func TestObserveSnapshotProjectsAdjudicationDispatch(t *testing.T) {
 	}
 }
 
-// TestFindingInSurfaceRejectsNonCanonicalPaths pins the declared-scope
-// containment half of the engine's allowed-compatibility check: the telemetry
-// axis applies the same canonical-repository-path gate EngineCompatibility runs
-// before containment, so a boundary-exiting path (traversal, absolute,
-// backslash, control character, or a `.`/empty segment) never reads in-surface
-// even against a match-all glob, while a canonical in-scope path still does. It
-// does not re-derive tree existence: a canonical in-scope path reads in-surface
-// whether or not it exists in a tree.
 func TestFindingInSurfaceRejectsNonCanonicalPaths(t *testing.T) {
 	t.Parallel()
 	matchAll := []string{"**"}
@@ -1074,10 +1026,6 @@ func TestFindingInSurfaceRejectsNonCanonicalPaths(t *testing.T) {
 	}
 }
 
-// TestExportedSurfaceStaysNarrow fails when this package grows an exported
-// name. Adding one is not forbidden, but it widens what the follow path can
-// reach, so it is a deliberate edit to wantSurface with the containment
-// reasoning in view, never a silent addition.
 func TestExportedSurfaceStaysNarrow(t *testing.T) {
 	t.Parallel()
 	got := map[string]bool{}
@@ -1111,9 +1059,6 @@ func TestExportedSurfaceStaysNarrow(t *testing.T) {
 	}
 }
 
-// collectExported records path's exported surface into `into`. src is nil for
-// a real file and non-nil only for the synthetic sources that prove this
-// collector sees what it claims to.
 func collectExported(
 	t *testing.T, fset *token.FileSet, path string, src any, into map[string]bool,
 ) {
@@ -1141,13 +1086,6 @@ func collectExported(
 	}
 }
 
-// collectSpec records an exported type, var, or const, and then everything
-// that type itself exposes. A name alone is not the surface: an exported
-// field (`Raw *store.Store`) hands a caller the wrapped API directly, an
-// embedded type promotes its whole method set onto this one, and an exported
-// interface's methods are callable the same way. Each is a route to the
-// store's write, checkpoint, and restore methods that changes no import, so
-// each is enumerated rather than assumed away.
 func collectSpec(spec ast.Spec, into map[string]bool) {
 	for _, name := range specNames(spec) {
 		if name.IsExported() {
@@ -1166,10 +1104,6 @@ func collectSpec(spec ast.Spec, into map[string]bool) {
 	}
 }
 
-// collectFields records the exported members a type exposes. An anonymous
-// member is an embedding, so it is recorded under the embedded type's name
-// with an explicit marker: its promoted methods are reachable without ever
-// naming them here, which is exactly the case a name-only pin would miss.
 func collectFields(owner string, fields *ast.FieldList, into map[string]bool) {
 	if fields == nil {
 		return
@@ -1187,8 +1121,6 @@ func collectFields(owner string, fields *ast.FieldList, into map[string]bool) {
 	}
 }
 
-// typeName renders an embedded type's name for the surface record, following
-// pointers and qualified names so `*store.Store` reads as store.Store.
 func typeName(expr ast.Expr) string {
 	switch t := expr.(type) {
 	case *ast.StarExpr:
@@ -1227,12 +1159,6 @@ func specNames(spec ast.Spec) []*ast.Ident {
 	}
 }
 
-// TestSurfaceCollectorSeesFieldsAndEmbedding proves the collector above
-// actually catches the routes it claims to. Without this, the surface pin
-// would be another unverified assertion, which is the exact mistake that made
-// three review rounds necessary: a check that looks like a boundary and holds
-// nothing. Each case is a way to hand a caller the wrapped store's write,
-// checkpoint, and restore methods while changing no import.
 func TestSurfaceCollectorSeesFieldsAndEmbedding(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1273,8 +1199,6 @@ func TestSurfaceCollectorSeesFieldsAndEmbedding(t *testing.T) {
 		})
 	}
 
-	// An unexported field is not a route: a caller outside this package
-	// cannot name it, so recording one would only make the pin noisy.
 	got := map[string]bool{}
 	collectExported(t, token.NewFileSet(), "synthetic.go",
 		"package p\ntype Store struct {\n\traw *store.Store\n}\n", got)
@@ -1292,13 +1216,6 @@ func keys(m map[string]bool) []string {
 	return out
 }
 
-// TestObserveConclusionRefusesUnauthenticatedCompletion: run_milestones
-// carries no run foreign key, so an observation-only timeline can present a
-// work_unit_completed milestone with no run behind it. The legacy fallback
-// keeps the milestone-only conclusion for every other outcome, but a
-// completion is a powerless mirror of a completion record, and with no run
-// there is nothing to bind it to: the read fails closed instead of reporting
-// a final completed outcome no gate ever authenticated.
 func TestObserveConclusionRefusesUnauthenticatedCompletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1333,10 +1250,6 @@ func TestObserveConclusionRefusesUnauthenticatedCompletion(t *testing.T) {
 	}
 }
 
-// seedTopicStore lays down a topic key and then the migrated template at
-// path, in the order topicstore.Open's store-birth rule needs: a store that
-// exists without its key fails closed. The topicstore.Open that follows
-// opens an existing store with its key and runs no migrations.
 func seedTopicStore(t *testing.T, path string) {
 	t.Helper()
 	if _, err := topicstore.LoadOrCreateKey(path, false); err != nil {
@@ -1345,9 +1258,6 @@ func seedTopicStore(t *testing.T, path string) {
 	storetest.Copy(t, path)
 }
 
-// openRunningSeed opens a store holding the representative fixture, with the
-// attended_dev floor its admissions were recorded under, and returns its
-// running retry attempt: one invocation whose row is running and live.
 func openRunningSeed(t *testing.T) (*store.Store, domain.ExecutionAdmission, domain.InvocationObservation) {
 	t.Helper()
 	ctx := context.Background()
@@ -1393,9 +1303,6 @@ func openRunningSeed(t *testing.T) (*store.Store, domain.ExecutionAdmission, dom
 	return st, admission, observation.Invocations[0]
 }
 
-// recordTerminal records an invocation's durable terminal without touching
-// its observation row, the state the engine's terminal path leaves (#785):
-// an export for completed, an outcome for failed, then terminal_recorded.
 func recordTerminal(
 	t *testing.T, st *store.Store, admission domain.ExecutionAdmission,
 	terminal domain.ObservedInvocationStatus, at time.Time,
@@ -1431,10 +1338,6 @@ func recordTerminal(
 	}
 }
 
-// TestObserveConclusionShowsRecordedTerminal pins #2355: an invocation whose
-// terminal is recorded reads with that status, not its stale running row,
-// and keeps the row's observed-at. The conclusion is the one computed from
-// the stored observation, so the overlay changes only invocation values.
 func TestObserveConclusionShowsRecordedTerminal(t *testing.T) {
 	t.Parallel()
 	for _, terminal := range []domain.ObservedInvocationStatus{
@@ -1477,8 +1380,6 @@ func TestObserveConclusionShowsRecordedTerminal(t *testing.T) {
 	}
 }
 
-// observationReads are the observedb reads that return a run's observation
-// besides ObserveConclusion, which has its own tests above and below.
 var observationReads = map[string]func(*Store, context.Context, domain.RunID) (domain.RunObservation, error){
 	"ObserveRun": (*Store).ObserveRun,
 	"ObserveSnapshot": func(s *Store, ctx context.Context, runID domain.RunID) (domain.RunObservation, error) {
@@ -1487,9 +1388,6 @@ var observationReads = map[string]func(*Store, context.Context, domain.RunID) (d
 	},
 }
 
-// TestObservationReadsShowRecordedTerminal pins that the run route and the
-// supervision snapshot show an invocation's recorded terminal over its paced
-// last-look row, as ObserveConclusion does.
 func TestObservationReadsShowRecordedTerminal(t *testing.T) {
 	t.Parallel()
 	for name, read := range observationReads {
@@ -1512,9 +1410,6 @@ func TestObservationReadsShowRecordedTerminal(t *testing.T) {
 	}
 }
 
-// TestObservationReadsRefuseUnbackedTerminal pins that the run route and the
-// supervision snapshot fail on a terminal milestone nothing backs instead of
-// showing the forged status or the row's.
 func TestObservationReadsRefuseUnbackedTerminal(t *testing.T) {
 	t.Parallel()
 	for name, read := range observationReads {
@@ -1540,9 +1435,6 @@ func TestObservationReadsRefuseUnbackedTerminal(t *testing.T) {
 	}
 }
 
-// TestObserveConclusionRefusesUnbackedTerminal appends a terminal milestone
-// no outcome or export backs. The read fails as an integrity fault instead
-// of returning either the forged status or the row's.
 func TestObserveConclusionRefusesUnbackedTerminal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

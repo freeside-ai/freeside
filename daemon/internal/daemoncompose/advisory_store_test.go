@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// The daemon's advisory store admits an audit sample as large as any judgment
-// site's whole output, and nothing larger (#2482). It is opened through the
-// helper main uses, over the sites main registers.
 func TestAdvisoryStoreAdmitsEverySiteWholeOutput(t *testing.T) {
 	t.Parallel()
 	sites := judgmentTestSites()

@@ -13,17 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The kill-boundary harness proves recovery against the states a real crash
-// actually leaves, not hand-modeled approximations: a full leased, seeded
-// Handoff runs over the fake runtime, and at each boundary a hook snapshots
-// the world (runtime objects and journal rows) exactly as they stand — for
-// runtime hooks that is before the triggering call's own mutation, and for
-// journal hooks before the write becomes durable, which is precisely what a
-// process death at that instant leaves behind. The snapshot is then replayed
-// into a fresh runtime, journal, and backend (nothing carried in memory,
-// like a restarted daemon), and Recover must land the documented outcome. A
-// kill cannot be simulated by aborting Handoff in-process, because its
-// deferred teardown always runs and would clean the world the crash leaves.
 type killSnapshot struct {
 	nets      map[string]fakeNetwork
 	vols      map[string]fakeVol
@@ -34,9 +23,6 @@ type killSnapshot struct {
 	journal   map[string]HandoffJournalRecord
 }
 
-// takeSnapshot deep-copies the fake world and journal. It runs from hooks on
-// the handoff goroutine, where unlocked reads of the fakes' state are safe
-// (every mutation happens on that same goroutine).
 func takeSnapshot(rt *fakeRuntime, j *fakeJournal) *killSnapshot {
 	s := &killSnapshot{
 		nets:      map[string]fakeNetwork{},
@@ -73,9 +59,6 @@ func takeSnapshot(rt *fakeRuntime, j *fakeJournal) *killSnapshot {
 	return s
 }
 
-// restoreInto fills a fresh fake runtime and journal from the snapshot; the
-// sequence counter starts high so fresh creates cannot collide with restored
-// fingerprints.
 func restoreInto(rt *fakeRuntime, s *killSnapshot) *fakeJournal {
 	for name, n := range s.nets {
 		cp := n
@@ -105,7 +88,6 @@ func TestRecoverKillBoundaries(t *testing.T) {
 	t.Parallel()
 	type killPoint struct {
 		name string
-		// arm installs the hook that captures the snapshot at this boundary.
 		arm  func(fx *handoffFixture, j *fakeJournal, names handoffNames, capture func())
 		want RecoveryOutcome
 	}
@@ -195,8 +177,6 @@ func TestRecoverKillBoundaries(t *testing.T) {
 
 	for _, kp := range points {
 		t.Run(kp.name, func(t *testing.T) {
-			// The original run: leased and seeded, so every journal
-			// amendment and observer role is in play.
 			fx := newHandoffFixture(t)
 			j := fx.journalled()
 			hs, _ := fx.leased(t)
@@ -215,8 +195,6 @@ func TestRecoverKillBoundaries(t *testing.T) {
 				t.Fatal("kill point never fired")
 			}
 
-			// The restarted daemon: fresh runtime, journal, leaser, and
-			// backend; only the snapshot crosses the boundary.
 			fx2 := newHandoffFixture(t)
 			j2 := restoreInto(fx2.rt, snap)
 			j2.rt = fx2.rt
@@ -230,8 +208,6 @@ func TestRecoverKillBoundaries(t *testing.T) {
 				t.Fatal("snapshot carries no journal record")
 			}
 			if rec.Lease != nil {
-				// The store outlives the crash: prime the fresh leaser with
-				// the persisted row so the release finds the holder.
 				l2.lease = domain.AuthStoreMutationLease{
 					AuthIdentityID: rec.Lease.AuthIdentityID,
 					Holder:         rec.Lease.Holder,
@@ -282,20 +258,11 @@ func TestRecoverKillBoundaries(t *testing.T) {
 			case RecoveryCanceled:
 				t.Fatal("kill-boundary fixture unexpectedly requested canceled recovery")
 			}
-			// No orphan survives recovery, whichever way it ended.
 			fx2.assertReaped(t)
 		})
 	}
 }
 
-// TestRecoverKillBoundaryForeignSurvivors: the replayed world also carries
-// foreign same-name objects (another operator's run, no token) and a
-// container another invocation started under an open launch reservation;
-// recovery commits its loss around them and leaves them standing, and what
-// it leaves is accounted for (assertAccountedFor). Nothing here reads the
-// rig's name registry: ownership comes from the journal and the labels, so
-// the installed daemon, which holds no rig lease, recovers the same way
-// (#2083).
 func TestRecoverKillBoundaryForeignSurvivors(t *testing.T) {
 	t.Parallel()
 	fx := newHandoffFixture(t)
@@ -325,16 +292,11 @@ func TestRecoverKillBoundaryForeignSurvivors(t *testing.T) {
 	if rec == nil {
 		t.Fatal("snapshot carries no journal record")
 	}
-	// The store still holds the crashed run's row, lapsed by the time
-	// recovery runs; a partial or zero row would be an incoherent store and
-	// fail the re-gate closed instead of modeling this boundary.
 	l2.lease = domain.AuthStoreMutationLease{
 		AuthIdentityID: rec.Lease.AuthIdentityID, Holder: rec.Lease.Holder, Fence: rec.Lease.Fence,
 		AcquiredAt: time.Date(2026, 7, 1, 11, 0, 0, 0, time.UTC),
 		ExpiresAt:  time.Date(2026, 7, 1, 13, 0, 0, 0, time.UTC),
 	}
-	// A foreign exporter squatting one of this run's deterministic names,
-	// with someone else's token.
 	foreign := []Label{
 		{Key: labelKey, Value: hs.RunID},
 		{Key: ownershipLabelKey, Value: "ffffffffffffffffffffffffffffffff"},
@@ -373,13 +335,6 @@ func TestRecoverKillBoundaryForeignSurvivors(t *testing.T) {
 	assertAccountedFor(t, fx2.rt, j2, map[string]bool{reservation: true})
 }
 
-// assertAccountedFor is what "accounted for" means after a restart's
-// recovery: each container and volume the runtime lists carries the
-// ownership token of a run the journal still holds open, carries the
-// reservation label of a launch reservation still open, or carries no token
-// any journal record issued, so it is not Freeside's run to reap. An object
-// carrying a closed run's token is a leak, and fails. Everything else a
-// recovered run owned is gone.
 func assertAccountedFor(t *testing.T, rt *fakeRuntime, j *fakeJournal, openReservations map[string]bool) {
 	t.Helper()
 	openTokens, issued := map[string]bool{}, map[string]bool{}

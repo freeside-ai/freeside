@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// elapsedChecks and elapsedReview are the two publication deadlines elapsing
-// in firing order: each records its nominal deadline's arming instant and
-// elapses a minute after the deadline.
 func elapsedChecks() domain.ElapsedDeadline {
 	return domain.ElapsedDeadline{
 		Kind:            domain.SchedulePRChecksDeadline,
@@ -82,8 +79,6 @@ func TestElapsedDeadlineValidation(t *testing.T) {
 	}
 }
 
-// TestElapsedDeadlineTransitions pins the append-only rule: a successor keeps
-// every stored entry as its prefix, in order.
 func TestElapsedDeadlineTransitions(t *testing.T) {
 	none := mustItem(t, validItemInput(domain.AttentionReadyForFinalReview))
 	one := none

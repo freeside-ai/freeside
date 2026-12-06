@@ -68,9 +68,6 @@ func TestRequiredCheckFailureRecord(t *testing.T) {
 	}
 }
 
-// The excerpt keeps the log's tail, bounded, valid UTF-8, and screened: a
-// token anywhere in it, including one that straddles the cut, never
-// survives as a fragment.
 func TestScreenCheckFailureExcerpt(t *testing.T) {
 	token := "ghp_" + strings.Repeat("b", 36)
 	long := strings.Repeat("ok line\n", 4096) + "FAIL TestThing\n"

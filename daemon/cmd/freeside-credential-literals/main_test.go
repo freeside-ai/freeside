@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// The fixtures below are split so this file passes the check it tests.
 const (
 	anthropicFixture = "sk-ant-" + "oat01-fixture-not-a-token-0123"
 	pemHeader        = "-----BEGIN " + "RSA PRIVATE KEY-----"
@@ -50,8 +49,6 @@ func TestReportsEachMatchByFileLineAndRuleWithoutTheMatch(t *testing.T) {
 	}
 }
 
-// The GCP key-id rule's \s* spans a newline. Matching line by line would miss
-// what the export scan, which matches whole chunks, refuses.
 func TestMatchesARuleThatSpansLinesAtItsFirstLine(t *testing.T) {
 	t.Parallel()
 	path := writeFile(t, t.TempDir(), "key.json", "{\n  "+gcpKeyIDSplit+"\n}\n")
@@ -74,7 +71,6 @@ func TestPassesCleanFilesAndAnEmptyList(t *testing.T) {
 	}
 }
 
-// A file that can't be read fails the check rather than passing it unscanned.
 func TestFailsOnAnUnreadableFile(t *testing.T) {
 	t.Parallel()
 	code, stdout, stderr := runWith(t, filepath.Join(t.TempDir(), "missing.go"))

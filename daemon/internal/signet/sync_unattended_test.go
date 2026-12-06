@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// currentCommandOn builds a command against an item's stored entity version,
-// for a decision that follows an earlier write to the same item.
 func currentCommandOn(
 	t *testing.T, f fixture, itemID domain.ItemID, commandID string, action domain.Action,
 ) signet.ClientCommand {
@@ -50,10 +48,6 @@ func healthyBackup() domain.BackupHealth {
 	}
 }
 
-// newBackupHealthService opens a service whose live backup health is health()
-// at every gate evaluation, with a blocking backup-encryption waiver notice
-// open, so an unhealthy encryption reading stops unattended admission without
-// any transaction.
 func newBackupHealthService(t *testing.T, health func() domain.BackupHealth) (*signet.Service, domain.AttentionItem) {
 	t.Helper()
 	s := storetest.Open(t, t.TempDir()+"/signet.db", store.Options{
@@ -142,18 +136,12 @@ func requireOpen(t *testing.T, when string, got signet.UnattendedOperationSnapsh
 	}
 }
 
-// TestUnattendedOperationSyncSurface is #980's projection contract at the
-// service boundary: the bootstrap carries the gate's verdict and what stopped
-// it, the state survives a sync rebuild and an acknowledge, and only resume
-// reopens it. Each step moves the server revision, which is what makes a
-// client's heartbeat re-bootstrap without polling.
 func TestUnattendedOperationSyncSurface(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
 	requireOpen(t, "fresh daemon", bootstrapUnattended(t, f.service))
 
-	// An open blocking finding closes the gate before any operator decision.
 	health := seedHealthItem(t, f, "health-1")
 	blocked := bootstrapUnattended(t, f.service)
 	if blocked.Admission != domain.UnattendedAdmissionStopped || len(blocked.Stops) != 1 {
@@ -179,8 +167,6 @@ func TestUnattendedOperationSyncSurface(t *testing.T) {
 
 	requireOperatorStop := func(when string, got signet.UnattendedOperationSnapshot) {
 		t.Helper()
-		// One record, not two: the notice is the operator stop's item, never
-		// a second blocking finding.
 		if got.Admission != domain.UnattendedAdmissionStopped || len(got.Stops) != 1 {
 			t.Fatalf("%s: unattended_operation = %+v, want exactly the operator stop", when, got)
 		}
@@ -195,13 +181,9 @@ func TestUnattendedOperationSyncSurface(t *testing.T) {
 	}
 	requireOperatorStop("after stop", bootstrapUnattended(t, f.service))
 
-	// Sync rebuild: a new service over the same store holds no memory of the
-	// stop, so the state it reports is the durable one.
 	rebuilt := signet.NewService(f.store, signet.WithClock(func() time.Time { return *f.now }))
 	requireOperatorStop("after rebuild", bootstrapUnattended(t, rebuilt))
 
-	// Acknowledge is seen, never resolved (plan §4): it must not clear the
-	// stop.
 	if _, err := f.service.Submit(ctx,
 		currentCommandOn(t, f, notice.ID, "cmd-ack", domain.ActionAcknowledge)); err != nil {
 		t.Fatalf("Submit(acknowledge): %v", err)
@@ -219,10 +201,6 @@ func TestUnattendedOperationSyncSurface(t *testing.T) {
 	requireOpen(t, "after resume", bootstrapUnattended(t, f.service))
 }
 
-// TestUnattendedOperationSyncDurableStop: the daemon's own durable stop
-// (cmd/freesided fileDurableStop) projects as a blocking-item stop, so a
-// client never words it as an operator's decision, and it clears when the
-// daemon resolves the item.
 func TestUnattendedOperationSyncDurableStop(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

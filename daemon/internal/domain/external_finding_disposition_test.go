@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TestExternalFindingDispositionValidate: the record takes the review
-// disposition's rules, so each outcome carries exactly the binding that
-// decided it, and the other binding is null, never empty.
 func TestExternalFindingDispositionValidate(t *testing.T) {
 	t.Parallel()
 	adjudicationDigest := domain.Digest("sha256:" + strings.Repeat("a", 64))

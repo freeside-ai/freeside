@@ -16,34 +16,23 @@ type fakeFile struct {
 	data []byte
 }
 
-// fakeHost keeps the directory service, filesystem, launchd, and pf in
-// memory and logs every change, so a test can assert a run changed nothing.
 type fakeHost struct {
-	root     bool
-	users    map[string]Account
-	groups   map[string]Group
-	files    map[string]fakeFile
-	services map[string]bool
-	anchors  map[string][]string
-	pf       bool
-	// live is the uids that own a process; stuck uids survive a reap.
+	root        bool
+	users       map[string]Account
+	groups      map[string]Group
+	files       map[string]fakeFile
+	services    map[string]bool
+	anchors     map[string][]string
+	pf          bool
 	live, stuck map[int]bool
 	changes     []string
 
-	// bootPolls makes the boot job's pfctl load asynchronous: it lands
-	// only after that many reads of the job's state. Zero loads at
-	// bootstrap, as before.
-	bootPolls int
-	// bootExit is the boot job's exit code; bootNever keeps it running.
-	bootExit       int
-	bootNever      bool
-	sudoersRefused error
-	// pending is the boot job's load still in flight.
-	pending *[2]string
-	// runs counts each loaded job's runs.
-	runs map[string]int
-	// anchorLoads counts LoadAnchor calls; inFlightLoads those made while
-	// the boot job's own load was pending.
+	bootPolls                  int
+	bootExit                   int
+	bootNever                  bool
+	sudoersRefused             error
+	pending                    *[2]string
+	runs                       map[string]int
 	anchorLoads, inFlightLoads int
 }
 
@@ -256,7 +245,6 @@ func (h *fakeHost) ServiceLoaded(label string) (bool, error) { return h.services
 
 var plistString = regexp.MustCompile(`<string>([^<]*)</string>`)
 
-// BootstrapService loads the job and, as RunAtLoad does, runs its pfctl.
 func (h *fakeHost) BootstrapService(plistPath string) error {
 	h.change("bootstrap %s", plistPath)
 	f, ok := h.files[plistPath]
@@ -280,7 +268,6 @@ func (h *fakeHost) BootstrapService(plistPath string) error {
 	return nil
 }
 
-// ServiceRunState reports the job running until its pending load lands.
 func (h *fakeHost) ServiceRunState(label string) (ServiceRun, error) {
 	if !h.services[label] {
 		return ServiceRun{}, errors.New("launchctl print: service not found")
@@ -307,8 +294,6 @@ func (h *fakeHost) BootoutService(label string) error {
 
 func (h *fakeHost) AnchorRules(anchor string) ([]string, error) { return h.anchors[anchor], nil }
 
-// LoadAnchor resolves each rule's user to a uid, as pf does, and prints it
-// as pfctl -s rules would.
 func (h *fakeHost) LoadAnchor(anchor, path string) error {
 	h.anchorLoads++
 	if h.pending != nil {
@@ -333,7 +318,6 @@ func (h *fakeHost) loadAnchor(anchor, path string) error {
 		if !ok {
 			return fmt.Errorf("unknown user %s", fields[len(fields)-1])
 		}
-		// pfctl prints "<rule> user <name>" as "<rule> all user = <uid>".
 		rules = append(rules, strings.Join(fields[:len(fields)-2], " ")+" all user = "+strconv.Itoa(a.UID))
 	}
 	h.anchors[anchor] = rules

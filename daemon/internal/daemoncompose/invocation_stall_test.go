@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// A stall files one advisory notice however often it is reported, recovery
-// resolves it, a new stall files a new one, another invocation's notice is
-// left alone, and the startup sweep resolves whatever a restart left open.
 func TestInvocationStallNoticeLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

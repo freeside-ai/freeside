@@ -14,18 +14,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// cycleRemediationProducer is the remediator an external review cycle's first
-// round dispatched, seeded as the engine records it: a dispatched intent
-// bound to the cycle's authority, its admission, invocation, and input
-// artifact, and the adjudication that routed the findings.
 type cycleRemediationProducer struct {
 	id      domain.InvocationID
 	request domain.RemediationInvocationIntent
 }
 
-// seedCycleRemediationProducer records the producer's rows for the given
-// review record and finding IDs. mutate edits the intent before it is
-// enqueued, so a test can bind the producer to the wrong round or head.
 func seedCycleRemediationProducer(
 	t *testing.T, f externalReviewFixture, review domain.ReviewRecord,
 	adjudication domain.FindingAdjudication, findingIDs []domain.FindingID,
@@ -120,7 +113,6 @@ func seedCycleRemediationProducer(
 	return cycleRemediationProducer{id: producer, request: request}
 }
 
-// authenticateProducer runs the producer gate for the cycle's authority.
 func (f externalReviewFixture) authenticateProducer(t *testing.T, producer domain.InvocationID) error {
 	t.Helper()
 	ctx := context.Background()
@@ -129,7 +121,6 @@ func (f externalReviewFixture) authenticateProducer(t *testing.T, producer domai
 	})
 }
 
-// cycleReview reads the record putCycleReview wrote for a round.
 func cycleReview(t *testing.T, st *Store, round int) domain.ReviewRecord {
 	t.Helper()
 	ctx := context.Background()
@@ -144,10 +135,6 @@ func cycleReview(t *testing.T, st *Store, round int) domain.ReviewRecord {
 	return review
 }
 
-// seedCleanExternalCycle is an external review cycle whose first-round review
-// record is clean: on the authority's base and head, listing no finding.
-// Round 3 is a remediation round of the same cycle, listing a finding of
-// its own.
 func seedCleanExternalCycle(t *testing.T) (externalCycleFixture, domain.ReviewRecord) {
 	t.Helper()
 	f := externalCycleFixture{externalReviewFixture: seedExternalReview(t, externalReviewOptions{})}
@@ -160,11 +147,6 @@ func seedCleanExternalCycle(t *testing.T) (externalCycleFixture, domain.ReviewRe
 	return f, review
 }
 
-// TestSuccessorProducerAdmitsTheCycleFindingsItRemediates: the producer gate
-// admits, under the cycle's own round, a remediation of the cycle's admitted
-// external findings on a clean record, and a mixed one beside the record's
-// own finding. Each refusal is one fact away from the admitted shape (issue
-// #1767 decision 2).
 func TestSuccessorProducerAdmitsTheCycleFindingsItRemediates(t *testing.T) {
 	t.Parallel()
 	t.Run("external findings on a clean record", func(t *testing.T) {
@@ -199,15 +181,6 @@ func TestSuccessorProducerAdmitsTheCycleFindingsItRemediates(t *testing.T) {
 	})
 }
 
-// TestSuccessorProducerRefusesAFindingTheCycleDoesNotAnswer: on a clean
-// record, every ID must be an external finding the cycle answers: of its run,
-// on its head, by a reviewer its profile admits. A review-finding ID on a
-// clean record is refused, and a round other than the cycle's own keeps the
-// ordinary gate, which lists no external finding. The adjudication always
-// routes the admitted finding: the store refuses an adjudication over the
-// others before any producer exists, so the gate's own check is what each
-// case reaches. A finding the cycle does answer is refused when the request's
-// adjudication does not hold it on a remediate route.
 func TestSuccessorProducerRefusesAFindingTheCycleDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	stranger := int64(externalReviewerID + 100)
@@ -263,8 +236,6 @@ func TestSuccessorProducerRefusesAFindingTheCycleDoesNotAnswer(t *testing.T) {
 			}
 		})
 	}
-	// The cycle answers both findings. Only the request's adjudication says
-	// which of them it sent to a fix.
 	for _, tc := range []struct {
 		name  string
 		route domain.AdjudicationRoute

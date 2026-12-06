@@ -10,12 +10,6 @@ import (
 //nolint:gosec // G101 false positive: a fixture volume name, not a credential value.
 const preflightCredentialVolume = "freeside-preflight-credential-volume-fixture"
 
-// TestInspectCredentialVolumeManifestAuthorizesBeforeCreate proves the probe
-// records its observer container's exact name in the runtime authority before
-// it touches the runtime, so a preflight killed after creation leaves a name
-// the authority's cleanup can enumerate. The setup-token proof the fake renders
-// omits the manifest line, so the probe itself fails; the authorization
-// ordering is what this test pins.
 func TestInspectCredentialVolumeManifestAuthorizesBeforeCreate(t *testing.T) {
 	t.Parallel()
 	f := newFakeRuntime(t)
@@ -55,9 +49,6 @@ func TestInspectCredentialVolumeManifestAuthorizesBeforeCreate(t *testing.T) {
 	}
 }
 
-// TestInspectCredentialVolumeManifestStopsOnAuthorizationFailure proves a
-// refused authorization creates nothing: the probe returns the refusal before
-// any container exists, so there is no unrecorded observer to strand.
 func TestInspectCredentialVolumeManifestStopsOnAuthorizationFailure(t *testing.T) {
 	t.Parallel()
 	f := newFakeRuntime(t)
@@ -75,10 +66,6 @@ func TestInspectCredentialVolumeManifestStopsOnAuthorizationFailure(t *testing.T
 	}
 }
 
-// TestInspectCredentialVolumeManifestReapsAfterFailedProbe proves the
-// in-process cleanup still deletes the observer container when the probe fails
-// after creation, so a completed (non-interrupted) failed probe strands
-// nothing.
 func TestInspectCredentialVolumeManifestReapsAfterFailedProbe(t *testing.T) {
 	t.Parallel()
 	f := newFakeRuntime(t)

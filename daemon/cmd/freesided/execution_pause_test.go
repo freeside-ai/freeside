@@ -19,8 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// pausableProd is one prod started with a driver: its database, App state
-// directory, and the lease root its gated order reads.
 type pausableProd struct {
 	dbPath, stateDir, leaseRoot string
 }
@@ -38,8 +36,6 @@ func newPausableProd(t *testing.T, leaseRoot string) pausableProd {
 	return p
 }
 
-// start runs prod as main does in Claude mode. A test can't compose a real
-// driver, so every start here is one the gated order or the pause declines.
 func (p pausableProd) start(t *testing.T) *daemon {
 	t.Helper()
 	h, err := run(t.Context(), nil, config{
@@ -56,7 +52,6 @@ func (p pausableProd) start(t *testing.T) *daemon {
 	return h
 }
 
-// openCodes returns the codes of the open system_health cards.
 func openCodes(t *testing.T, h *daemon) []string {
 	t.Helper()
 	items, err := h.Attention.ListAttentionItems(t.Context())
@@ -72,8 +67,6 @@ func openCodes(t *testing.T, h *daemon) []string {
 	return codes
 }
 
-// requireOnlyDriverlessCard checks the one driverless card open is want, and
-// whether the pause card is open.
 func requireOnlyDriverlessCard(t *testing.T, h *daemon, want string, pauseCard bool) {
 	t.Helper()
 	codes := openCodes(t, h)
@@ -128,13 +121,6 @@ func execution(t *testing.T, dbPath string, action executionPauseAction) (stdout
 	return out.String(), errOut.String()
 }
 
-// TestExecutionPauseHandsTheAuthorityToADeputy walks one pause through the
-// CLI: prod, here driverless beside a lease, takes the request, releases it
-// at once with nothing running, and asks for a restart; the restarted prod
-// serves driverless as paused even with the lease gone, holding no lock;
-// resume clears the pause online and asks for a restart again; and the next
-// start runs the gated order, starts app_authority_in_use beside a held lock,
-// and asks for a restart on its own once that lock is released.
 func TestExecutionPauseHandsTheAuthorityToADeputy(t *testing.T) {
 	t.Parallel()
 	lease, leaseRoot, _ := acquireTestRig(t)
@@ -168,8 +154,6 @@ func TestExecutionPauseHandsTheAuthorityToADeputy(t *testing.T) {
 	requireRestartRequested(t, h)
 	closeDaemon(t, h)
 
-	// The gated order runs again; a "deputy" holding the lock keeps this
-	// start driverless, and once it lets go prod asks to restart on its own.
 	deputy, err := publish.AcquireAuthorityWriterLock(p.stateDir)
 	if err != nil {
 		t.Fatal(err)
@@ -185,11 +169,6 @@ func TestExecutionPauseHandsTheAuthorityToADeputy(t *testing.T) {
 	requireLockFree(t, p.stateDir)
 }
 
-// TestExecutionPauseResumesOffline: with no daemon running, resume clears a
-// released pause and concludes its card, and the next start, still beside a
-// lease, comes back driverless for the lease rather than the pause, and leaves
-// the authority retry off even after the lease is released with the lock free.
-// pause and status need a running prod.
 func TestExecutionPauseResumesOffline(t *testing.T) {
 	t.Parallel()
 	lease, leaseRoot, _ := acquireTestRig(t)
@@ -224,9 +203,6 @@ func TestExecutionPauseResumesOffline(t *testing.T) {
 	h := p.start(t)
 	defer closeDaemon(t, h)
 	requireOnlyDriverlessCard(t, h, "rig_lease_present", false)
-	// Start arms the authority retry only for app_authority_in_use; releasing
-	// the lease with the lock free must not ask for a restart across a full
-	// waiter tick (executionPauseInterval is 5s).
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -234,8 +210,6 @@ func TestExecutionPauseResumesOffline(t *testing.T) {
 	requireNoRestartRequested(t, h, 7*time.Second)
 }
 
-// TestExecutionPauseRouteServesOnlyAGatedProd: a prod started without a
-// driver answers that it has nothing to pause.
 func TestExecutionPauseRouteServesOnlyAGatedProd(t *testing.T) {
 	t.Parallel()
 	_, err := executionPauseInDaemon(t.Context(), nil, executionPauseRequest)
@@ -255,10 +229,6 @@ func TestExecutionPauseRouteServesOnlyAGatedProd(t *testing.T) {
 	}
 }
 
-// TestExecutionPauseHandsOverOnlyFromADriverlessProd: the pause command's
-// wait ends only when a prod without execution, which holds no writer lock,
-// reports the release, never when the prod that released it does while it
-// tears down.
 func TestExecutionPauseHandsOverOnlyFromADriverlessProd(t *testing.T) {
 	t.Parallel()
 	released := &domain.ExecutionPauseSettings{State: domain.ExecutionPauseReleased}
@@ -287,9 +257,6 @@ func requireLockFree(t *testing.T, stateDir string) {
 	_ = lock.Close()
 }
 
-// TestExecutionPauseFailedStartReleasesTheLock: a prod whose gated order
-// takes the writer lock but whose start then fails, here because a test
-// can't compose a driver, leaves the lock free for a deputy.
 func TestExecutionPauseFailedStartReleasesTheLock(t *testing.T) {
 	t.Parallel()
 	p := newPausableProd(t, t.TempDir())

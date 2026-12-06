@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// Every role with a built site has exactly one prompt source: the daemon's,
-// or the operator's file for the publication author. A role with no site has
-// neither. Only the triager's code-owned body carries text: its default
-// criteria.
 func TestRolePromptSources(t *testing.T) {
 	for _, role := range domain.AllRoleNames {
 		prompt, owned := inference.CodeOwnedRolePrompt(role)

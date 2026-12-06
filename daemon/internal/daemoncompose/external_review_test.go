@@ -22,9 +22,6 @@ func externalTestBinding() domain.ReadyItemPRBinding {
 	}
 }
 
-// externalReviewActivity is review activity by two identities on the bound
-// head "cafed00d": a maintainer's changes-requested review with one inline
-// comment, and a bot's single comment.
 func externalReviewActivity() publish.PullReviewObservation {
 	return publish.PullReviewObservation{
 		Reviews: []publish.PullReview{{
@@ -57,7 +54,7 @@ func TestBuildExternalFindings(t *testing.T) {
 		login     string
 		threadID  string
 		head      string
-		location  string // "" is a nil location
+		location  string
 		severity  domain.FindingSeverity
 		rawText   string
 		createdAt time.Time
@@ -77,8 +74,6 @@ func TestBuildExternalFindings(t *testing.T) {
 			},
 		},
 		{
-			// A dismissed review no longer says whether it approved, so the
-			// same approval must not turn into a finding once it is dismissed.
 			name: "approving and dismissed reviews and empty bodies are not findings",
 			obs: publish.PullReviewObservation{
 				Reviews: []publish.PullReview{
@@ -106,16 +101,11 @@ func TestBuildExternalFindings(t *testing.T) {
 			},
 		},
 		{
-			// The forge moved the comment to the new head "feedface" and to a
-			// new line there, or dropped its current range. The finding stays
-			// on the commit and range the reviewer commented on.
 			name: "a re-anchored comment keeps its original commit and range",
 			obs: publish.PullReviewObservation{Comments: []publish.PullReviewComment{
 				{ID: 20, AuthorID: 4101, AuthorLogin: "maintainer", Path: "a.go", StartLine: 50, Line: 52, OriginalStartLine: 40, OriginalLine: 42, Body: "moved", CommitID: "feedface", OriginalCommitID: "0ldc0de", CreatedAt: at},
 				{ID: 21, AuthorID: 4101, AuthorLogin: "maintainer", Path: "a.go", OriginalLine: 9, Body: "outdated", CommitID: "feedface", OriginalCommitID: "0ldc0de", CreatedAt: at},
 				{ID: 22, AuthorID: 4101, AuthorLogin: "maintainer", Path: "a.go", Body: "whole file", CommitID: "cafed00d", OriginalCommitID: "cafed00d", CreatedAt: at},
-				// A range that starts on the other side of the diff: the start
-				// line is from the old file and past the end line.
 				{ID: 23, AuthorID: 4101, AuthorLogin: "maintainer", Path: "a.go", OriginalStartLine: 50, OriginalLine: 10, Body: "both sides", OriginalCommitID: "cafed00d", CreatedAt: at},
 			}},
 			want: []want{
@@ -130,7 +120,6 @@ func TestBuildExternalFindings(t *testing.T) {
 			obs: publish.PullReviewObservation{Comments: []publish.PullReviewComment{
 				{ID: 32, InReplyToID: 30, AuthorID: 4101, AuthorLogin: "maintainer", Path: "a.go", OriginalLine: 3, Body: "ping", OriginalCommitID: "cafed00d", CreatedAt: at.Add(2 * time.Minute)},
 				{ID: 31, InReplyToID: 30, AuthorID: 4101, AuthorLogin: "maintainer", Path: "a.go", OriginalLine: 3, Body: "ping", OriginalCommitID: "cafed00d", CreatedAt: at.Add(time.Minute)},
-				// Another account's identical text is its own finding.
 				{ID: 33, InReplyToID: 30, AuthorID: 4102, AuthorLogin: "author", Path: "a.go", OriginalLine: 3, Body: "ping", OriginalCommitID: "cafed00d", CreatedAt: at.Add(3 * time.Minute)},
 			}},
 			want: []want{
@@ -190,9 +179,6 @@ func TestBuildExternalFindings(t *testing.T) {
 	}
 }
 
-// TestBuildExternalFindingsIsOrderIndependent proves a later pass that reads
-// the same activity in another order rebuilds the same findings, so the
-// stored rows converge.
 func TestBuildExternalFindingsIsOrderIndependent(t *testing.T) {
 	t.Parallel()
 	obs := externalReviewActivity()
@@ -258,11 +244,6 @@ func readRevision(t *testing.T, st *store.Store) int64 {
 	return state.Revision
 }
 
-// TestActiveResourceStoresExternalFindings proves a pass over a ready pull
-// request stores one external finding per counted review body and inline
-// comment, whoever wrote it, and that storing them changes nothing else: no
-// profile lists either reviewer here, so the ready item stays open, no
-// authority is sealed, and no attention item appears.
 func TestActiveResourceStoresExternalFindings(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -318,10 +299,6 @@ func TestActiveResourceStoresExternalFindings(t *testing.T) {
 	}
 }
 
-// TestActiveResourceExternalFindingsConverge proves a later pass over the same
-// activity stores nothing, fails nothing, and leaves the client-visible
-// revision alone, and that the reviewer's identical text re-read with another
-// timestamp is a duplicate of the stored finding, not an error.
 func TestActiveResourceExternalFindingsConverge(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -351,8 +328,6 @@ func TestActiveResourceExternalFindingsConverge(t *testing.T) {
 		t.Fatalf("an unchanged pass moved the revision %d to %d", stored, got)
 	}
 
-	// The reviewer deletes the comment and posts the same words again: same
-	// thread, head, and text, so the same finding ID with a later timestamp.
 	first, _ := buildExternalFindings(activity, externalTestBinding(), externalTestBinding().HeadSHA, 0)
 	activity.Comments[0].CreatedAt = activity.Comments[0].CreatedAt.Add(time.Hour)
 	reconcile("reposted comment")
@@ -370,7 +345,6 @@ func TestActiveResourceExternalFindingsConverge(t *testing.T) {
 		t.Fatalf("stored finding = %+v, %v; want it as first stored at %s", got, err, comment.CreatedAt)
 	}
 
-	// New activity is stored, and only it.
 	activity.Comments = append(activity.Comments, publish.PullReviewComment{
 		ID: 800300, AuthorID: 4101, AuthorLogin: "maintainer", Path: "daemon/main.go", OriginalLine: 9,
 		Body: "one more", OriginalCommitID: "cafed00d", CreatedAt: activeResourceTestTime.Add(2 * time.Hour),
@@ -381,9 +355,6 @@ func TestActiveResourceExternalFindingsConverge(t *testing.T) {
 	}
 }
 
-// TestActiveResourceExternalIntakeSkipsUnusableActivity proves activity that
-// cannot be a valid finding is reported and stored nowhere, while the rest of
-// the same pass is stored and nothing fails.
 func TestActiveResourceExternalIntakeSkipsUnusableActivity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -415,8 +386,6 @@ func TestActiveResourceExternalIntakeSkipsUnusableActivity(t *testing.T) {
 	}
 }
 
-// externalIntakeStore opens a store at a path the test can also reach through
-// a second connection, with one open ready item on the bound pull request.
 func externalIntakeStore(t *testing.T) (*store.Store, string, domain.AttentionItem) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "store.db")
@@ -430,21 +399,13 @@ func externalIntakeStore(t *testing.T) (*store.Store, string, domain.AttentionIt
 	return st, dbPath, item
 }
 
-// TestActiveResourceExternalIntakeFailureIsolated proves a failed external
-// intake never blocks the pass's pull fact: the failure is collected, and the
-// review cache is evicted so the next pass fetches the activity again and
-// stores the findings instead of riding a 304 past them.
 func TestActiveResourceExternalIntakeFailureIsolated(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st, dbPath, item := externalIntakeStore(t)
-	// The pre-read succeeds and the write fails, which is the failure the
-	// write's own transaction has to contain.
 	execStoreSQL(t, dbPath, `CREATE TRIGGER refuse_findings BEFORE INSERT ON findings
 		BEGIN SELECT RAISE(ABORT, 'findings are refused'); END`)
 
-	// The observer answers "not modified" until its cache is evicted, as the
-	// real one does once a fetch has advanced its validators.
 	fetched, evicted := false, 0
 	reconciler := ActiveResourceReconciler{
 		Store: st, Pull: openExactPull,
@@ -498,10 +459,6 @@ func TestActiveResourceExternalIntakeFailureIsolated(t *testing.T) {
 	}
 }
 
-// TestActiveResourceDiscardedObservationEvictsReviewCache proves a pass that
-// fetches review activity and then discards its observation evicts the review
-// cache: the fetch advanced the observer's validators, so the next pass would
-// otherwise be answered "not modified" and never store what this one read.
 func TestActiveResourceDiscardedObservationEvictsReviewCache(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -510,8 +467,6 @@ func TestActiveResourceDiscardedObservationEvictsReviewCache(t *testing.T) {
 	reconciler := ActiveResourceReconciler{
 		Store: st, Pull: openExactPull,
 		Review: func(context.Context, string, int) (publish.PullReviewObservation, error) {
-			// The store breaks after the fetch and before the pass reads its
-			// latest pull fact.
 			dropStoreTable(t, dbPath, "pull_merge_facts")
 			return externalReviewActivity(), nil
 		},
@@ -531,10 +486,6 @@ func TestActiveResourceDiscardedObservationEvictsReviewCache(t *testing.T) {
 	}
 }
 
-// TestActiveResourceExternalIntakeNeedsTheBoundOpenPull proves review activity
-// is stored only while the pull request is open and still the bound one. A
-// finding names no pull request, so activity read for any other state of it
-// is never fetched.
 func TestActiveResourceExternalIntakeNeedsTheBoundOpenPull(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(*publish.PullObservation){
@@ -580,9 +531,6 @@ func TestActiveResourceExternalIntakeNeedsTheBoundOpenPull(t *testing.T) {
 	}
 }
 
-// TestCommitExternalFindingsRefusesChangedBinding proves findings fetched for
-// one binding are never stored once the item's binding reads differently: the
-// run is a finding's only tie to a pull request.
 func TestCommitExternalFindingsRefusesChangedBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

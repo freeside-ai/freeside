@@ -16,10 +16,6 @@ import (
 
 const heldTestRun = domain.RunID("run-cap")
 
-// heldRun seeds a run whose publication is held after its pull request was
-// opened: an open publish_blocked item that carries the pull request and, when
-// bound is set, the held binding the engine records next to it. The run has no
-// ready item. boundIssue declares a bound-issue work unit for the run.
 func heldRun(t *testing.T, st *store.Store, bound bool, boundIssue *int) domain.AttentionItem {
 	t.Helper()
 	ctx := context.Background()
@@ -99,9 +95,7 @@ func TestActiveResourceRecordsHeldPullRequestEndAndLeavesHoldOpen(t *testing.T) 
 		merged    bool
 		wantPolls int
 	}{
-		// A merge is final, so one recorded merge ends the polling.
 		{name: "merged", merged: true, wantPolls: 1},
-		// A closed pull request can reopen, so it stays watched.
 		{name: "closed unmerged", merged: false, wantPolls: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -182,11 +176,10 @@ func TestActiveResourceCompletesDeclaredHeldRun(t *testing.T) {
 	}
 	assertHoldUntouched(t, st, item)
 
-	// Completion is recorded, so nothing is left to observe.
 	if failures, err := reconcileActiveResource(&reconciler, ctx); err != nil || len(failures) != 0 {
 		t.Fatalf("settled Reconcile = %v, %v", failures, err)
 	}
-	if pullCalls != 4 { // two passes, each with a repository-identity recheck
+	if pullCalls != 4 {
 		t.Fatalf("pull calls = %d, want 4", pullCalls)
 	}
 }
@@ -268,9 +261,6 @@ func TestActiveResourceObservesHeldRunWithReadyItemOnce(t *testing.T) {
 	assertHoldUntouched(t, st, held)
 }
 
-// The store proves a held binding whenever its item is read, so a binding it
-// can no longer prove fails the pass at the item listing, before any hold is
-// observed. Nothing is polled through it.
 func TestActiveResourceRefusesUnprovableHeldBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -283,8 +273,6 @@ func TestActiveResourceRefusesUnprovableHeldBinding(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	heldRun(t, st, true, nil)
 
-	// The binding row survives, but the outcome it is proven against now
-	// names another pull request.
 	identity := heldTestIdentity(t)
 	forged, err := (publish.Outcome{
 		Identity: identity.Digest(), Repo: "owner/repo", BaseRef: "main", HeadSHA: "cafed00d",

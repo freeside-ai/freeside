@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
 )
 
-// recordingRoom is the scripted in-test room: deterministic canned
-// results keyed by the space-joined argv, every run recorded, and an
-// optional inspect hook that observes the materialized workspace while
-// it still exists (Verify's scratch is removed on return).
 type recordingRoom struct {
 	results map[string]StepResult
 	inspect func(workdir string)
@@ -43,8 +39,6 @@ type fixtureHeads struct {
 
 var candidateRepoTemplates repotemplate.Cache[fixtureHeads]
 
-// verifyFixture is the shared end-to-end fixture: a base repository
-// carrying the trusted recipe, a candidate commit, and ready options.
 func verifyFixture(t *testing.T, changes map[string]string, changeList []importer.Change) (checkout string, opts Options, room *recordingRoom) {
 	t.Helper()
 	dir, heads := candidateRepoTemplates.Copy(t, repotemplate.FilesKey(changes), func() (string, fixtureHeads) {
@@ -67,11 +61,6 @@ func verifyFixture(t *testing.T, changes map[string]string, changeList []importe
 	}, room
 }
 
-// TestVerifyExecutesTrustedRecipeNotWorkspaceCopy is acceptance 1: the
-// candidate rewrites the recipe to a trivial pass, yet the executed
-// argv is exactly the trusted recipe's, the hostile copy is present in
-// the materialized workspace (so it demonstrably existed and was
-// ignored), and the divergence is flagged.
 func TestVerifyExecutesTrustedRecipeNotWorkspaceCopy(t *testing.T) {
 	t.Parallel()
 	hostile := `{"commands": [["true"]], "capture": "none"}`
@@ -120,9 +109,6 @@ func TestVerifyExecutesTrustedRecipeNotWorkspaceCopy(t *testing.T) {
 	}
 }
 
-// TestVerifyMismatchedHeadFailsClosed is acceptance 2's fail-closed
-// half: a head the checkout does not hold is a typed error, no command
-// runs, and no evidence exists.
 func TestVerifyMismatchedHeadFailsClosed(t *testing.T) {
 	t.Parallel()
 	checkout, opts, room := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -139,8 +125,6 @@ func TestVerifyMismatchedHeadFailsClosed(t *testing.T) {
 	}
 }
 
-// TestVerifyFailedCommandFailsFast pins the outcome semantics: a
-// non-zero exit fails the verification and later commands do not run.
 func TestVerifyFailedCommandFailsFast(t *testing.T) {
 	t.Parallel()
 	checkout, opts, room := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -181,8 +165,6 @@ func TestVerifyRecordsAStepsTruncatedOutput(t *testing.T) {
 	}
 }
 
-// TestVerifyRoomFailureFailsClosed: a room that cannot execute at all
-// is an infrastructure failure, not a verification outcome.
 func TestVerifyRoomFailureFailsClosed(t *testing.T) {
 	t.Parallel()
 	checkout, opts, _ := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -194,23 +176,16 @@ func TestVerifyRoomFailureFailsClosed(t *testing.T) {
 
 type failingRoom struct{}
 
-// imageRooms supplies one room for the project image, the only class
-// the shared fixture's recipe names.
 func imageRooms(room Room) map[ExecutionClass]Room {
 	return map[ExecutionClass]Room{ClassProjectImage: room}
 }
 
-// mixedRecipeBytes names both classes, interleaved, so a test can tell
-// which room ran which command.
 const mixedRecipeBytes = `{"commands": [` +
 	`["go", "test", "./..."], ` +
 	`{"argv": ["bash", "scripts/check.sh", "app", "test"], "room": "macos_host"}, ` +
 	`["go", "vet", "./..."]` +
 	`], "capture": "none"}`
 
-// TestVerifyRunsEachCommandInItsClassRoom pins that the recipe, not the
-// caller, chooses each command's room: every command reaches exactly
-// its class's room, in recipe order, and each step records the class.
 func TestVerifyRunsEachCommandInItsClassRoom(t *testing.T) {
 	t.Parallel()
 	checkout, opts, image := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -245,10 +220,6 @@ func TestVerifyRunsEachCommandInItsClassRoom(t *testing.T) {
 	}
 }
 
-// TestVerifyMissingRoomFailsClosed pins that a class with no room stops
-// the verification before anything runs: the typed error names the
-// class, no room runs (the project image room included, though its
-// commands come first), and no Result or evidence is returned.
 func TestVerifyMissingRoomFailsClosed(t *testing.T) {
 	t.Parallel()
 	checkout, opts, image := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -273,7 +244,6 @@ func (failingRoom) Run(context.Context, string, []string) (StepResult, error) {
 	return StepResult{}, errors.New("room exploded")
 }
 
-// TestVerifyInvalidOptions enumerates the fail-loud option boundary.
 func TestVerifyInvalidOptions(t *testing.T) {
 	t.Parallel()
 	checkout, valid, _ := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -316,10 +286,6 @@ func TestVerifyInvalidOptions(t *testing.T) {
 	}
 }
 
-// TestVerifyReportGolden pins the report and transcript contract shapes
-// (acceptance 2's binding half): the account binds the exact head SHA
-// and recipe digest. The fixture's SHAs are deterministic (pinned
-// dates, identity, and content), so the golden holds real values.
 func TestVerifyReportGolden(t *testing.T) {
 	t.Parallel()
 	checkout, opts, room := verifyFixture(
@@ -352,12 +318,6 @@ func TestVerifyReportGolden(t *testing.T) {
 	}
 }
 
-// TestRenderArgvQuotesUnsafeTokens enumerates the transcript-rendering
-// input space: a shell-safe literal renders bare, but anything that
-// could read as more than one element or inject a terminal-control
-// sequence (whitespace, a shell metacharacter, a control character, an
-// empty token) is quoted, since an argument is an opaque execve token,
-// not shell text.
 func TestRenderArgvQuotesUnsafeTokens(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -393,8 +353,6 @@ func TestOutcomeValidity(t *testing.T) {
 	}
 }
 
-// TestVerifyTranscriptCapIsHonest pins that hitting the transcript cap
-// is recorded on the result and in the report, not silently dropped.
 func TestVerifyTranscriptCapIsHonest(t *testing.T) {
 	t.Parallel()
 	checkout, opts, room := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -414,9 +372,6 @@ func TestVerifyTranscriptCapIsHonest(t *testing.T) {
 	}
 }
 
-// TestVerifyTranscriptKeepsTheFailingStep pins which end of an over-cap
-// transcript survives: a noisy first step must not push a later failing
-// step's output and exit line out of the record.
 func TestVerifyTranscriptKeepsTheFailingStep(t *testing.T) {
 	t.Parallel()
 	checkout, opts, room := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -445,12 +400,6 @@ func TestVerifyTranscriptKeepsTheFailingStep(t *testing.T) {
 	}
 }
 
-// TestVerifyFreshWorkspacePerCommand is the Codex-review (P1)
-// regression: an earlier command's candidate code that mutates the
-// workspace must not affect a later command, which runs against a fresh
-// head checkout. The room mutates the workspace on the first command
-// and reads it on the second, asserting the mutation did not carry over
-// and the two commands used different workspaces.
 func TestVerifyFreshWorkspacePerCommand(t *testing.T) {
 	t.Parallel()
 	checkout, opts, _ := verifyFixture(t, map[string]string{"src.go": "package main\n"}, nil)
@@ -459,7 +408,6 @@ func TestVerifyFreshWorkspacePerCommand(t *testing.T) {
 		switch n {
 		case 0:
 			firstDir = workdir
-			// Candidate code rewrites a source file mid-run.
 			_ = os.WriteFile(filepath.Join(workdir, "src.go"), []byte("SABOTAGE"), 0o644) //nolint:gosec // G306: test-owned workspace
 		case 1:
 			secondDir = workdir
@@ -479,8 +427,6 @@ func TestVerifyFreshWorkspacePerCommand(t *testing.T) {
 	}
 }
 
-// sequencedRoom invokes onRun(index, workdir) for each command and
-// always reports success.
 type sequencedRoom struct {
 	onRun func(n int, workdir string)
 	n     int
@@ -492,10 +438,6 @@ func (r *sequencedRoom) Run(_ context.Context, workdir string, _ []string) (Step
 	return StepResult{Output: []byte("ok\n")}, nil
 }
 
-// TestVerifyBaseMustBeACommit is the Codex-review regression: ls-tree
-// accepts any tree-ish, so a 40-hex tree object passed as BaseSHA would
-// silently serve as the recipe source while the report claims it as the
-// enforced base commit. It must fail closed instead.
 func TestVerifyBaseMustBeACommit(t *testing.T) {
 	t.Parallel()
 	checkout, opts, room := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
@@ -510,11 +452,6 @@ func TestVerifyBaseMustBeACommit(t *testing.T) {
 	}
 }
 
-// TestVerifyRejectsSymlinkEntrypoint is the Codex-review regression: a
-// recipe entrypoint that is a repo-local symlink is executed by
-// following it to its target, so the target (not the lexical link) is
-// the real control surface; verification fails closed rather than
-// silently flagging only the link.
 func TestVerifyRejectsSymlinkEntrypoint(t *testing.T) {
 	t.Parallel()
 	dir, _ := initRepo(t, map[string]string{"scripts/verify.sh": "#!/bin/sh\ntrue\n"})
@@ -529,8 +466,7 @@ func TestVerifyRejectsSymlinkEntrypoint(t *testing.T) {
 	room := &recordingRoom{}
 	opts := Options{
 		HeadSHA: head, BaseSHA: base,
-		InvocationID: domain.InvocationID("inv-1"),
-		// A config recipe whose entrypoint is the repo-local symlink.
+		InvocationID:  domain.InvocationID("inv-1"),
 		RecipeSource:  ConfigRecipe([]byte(`{"commands": [["./run-check"]], "capture": "none"}`)),
 		Rooms:         imageRooms(room),
 		ScratchParent: t.TempDir(),
@@ -544,11 +480,6 @@ func TestVerifyRejectsSymlinkEntrypoint(t *testing.T) {
 	}
 }
 
-// TestVerifyRejectsSymlinkPrefixEntrypoint is the Codex-review
-// regression: a recipe entrypoint that traverses a symlinked directory
-// prefix (`./run-check/verify.sh` with `run-check` -> `scripts`) runs a
-// target the lexical path does not name, so it fails closed like a
-// direct symlink entrypoint.
 func TestVerifyRejectsSymlinkPrefixEntrypoint(t *testing.T) {
 	t.Parallel()
 	dir, _ := initRepo(t, map[string]string{"scripts/verify.sh": "#!/bin/sh\ntrue\n"})
@@ -576,10 +507,6 @@ func TestVerifyRejectsSymlinkPrefixEntrypoint(t *testing.T) {
 	}
 }
 
-// TestVerifyRejectsShellCommandString is the end-to-end #154
-// regression: a candidate change to the script named inside sh -c can
-// no longer evade the verification-control-path account because the
-// trusted recipe fails closed before any command runs.
 func TestVerifyRejectsShellCommandString(t *testing.T) {
 	t.Parallel()
 	checkout, opts, room := verifyFixture(t, map[string]string{
@@ -596,16 +523,6 @@ func TestVerifyRejectsShellCommandString(t *testing.T) {
 	}
 }
 
-// TestVerifyOperandWithSymlinkPrefixNotEntrypoint is #149 acceptance 1:
-// a multi-word argv operand that merely contains a slash
-// (`xcodebuild -destination "generic/platform=iOS Simulator"`) is not a
-// repo path, so even when the repo carries a top-level `generic`
-// symlink whose name the operand's first segment shares, verification
-// does not trip the symlink-entrypoint guard and does not flag the
-// operand as a verification-control surface. The whitespace in the
-// operand is what distinguishes it from a real entrypoint like
-// `run-check/verify.sh` (TestVerifyRejectsSymlinkPrefixEntrypoint),
-// which stays guarded.
 func TestVerifyOperandWithSymlinkPrefixNotEntrypoint(t *testing.T) {
 	t.Parallel()
 	dir, _ := initRepo(t, map[string]string{"scripts/verify.sh": "#!/bin/sh\ntrue\n"})
@@ -624,9 +541,7 @@ func TestVerifyOperandWithSymlinkPrefixNotEntrypoint(t *testing.T) {
 		RecipeSource:  ConfigRecipe([]byte(`{"commands": [["xcodebuild", "-destination", "generic/platform=iOS Simulator"]], "capture": "none"}`)),
 		Rooms:         imageRooms(room),
 		ScratchParent: t.TempDir(),
-		// A candidate change at the operand path proves the operand is
-		// not treated as a verification-control entrypoint.
-		Changes: []importer.Change{changed(operand)},
+		Changes:       []importer.Change{changed(operand)},
 	}
 	res, err := Verify(context.Background(), dir, opts)
 	if err != nil {
@@ -642,11 +557,6 @@ func TestVerifyOperandWithSymlinkPrefixNotEntrypoint(t *testing.T) {
 	}
 }
 
-// TestVerifySkipsCommandsNoChangeCanAffect pins the skip end to end: with
-// a daemon-only change, the app command reaches no room (none is supplied
-// for its class, and none is needed), keeps its place in the report with
-// its proof, and the transcript says it didn't run. The report golden
-// pins the new step shape, and the report parses back unchanged.
 func TestVerifySkipsCommandsNoChangeCanAffect(t *testing.T) {
 	t.Parallel()
 	changes := []importer.Change{{Path: "daemon/main.go", Kind: importer.ChangeAdded, Mode: "100644", Digest: "sha256:bb"}}
@@ -686,9 +596,6 @@ func TestVerifySkipsCommandsNoChangeCanAffect(t *testing.T) {
 	}
 }
 
-// TestVerifyFailureAfterSkipFails pins that a skip never masks a failure:
-// with an app-only change the daemon command is skipped, and the app
-// command that runs after it and exits nonzero fails the verification.
 func TestVerifyFailureAfterSkipFails(t *testing.T) {
 	t.Parallel()
 	changes := []importer.Change{{Path: "app/View.swift", Kind: importer.ChangeAdded, Mode: "100644", Digest: "sha256:bb"}}
@@ -713,7 +620,6 @@ func TestVerifyFailureAfterSkipFails(t *testing.T) {
 	}
 }
 
-// mustParseRecipe parses a test recipe or fails the test.
 func mustParseRecipe(t *testing.T, raw string) Recipe {
 	t.Helper()
 	r, err := ParseRecipe([]byte(raw))

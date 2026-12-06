@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-// unattendedAdmissionFixture is the encrypted-backup unattended admission the
-// §5.7 operating-state tests start from.
 func unattendedAdmissionFixture(t *testing.T, mutate ...func(*domain.ExecutionAdmissionInput)) admissionFixture {
 	t.Helper()
 	activeProfile := testTrustProfile(t, "owner/repo", 424242).ProfileDigest
@@ -29,9 +27,6 @@ func unattendedAdmissionFixture(t *testing.T, mutate ...func(*domain.ExecutionAd
 	})
 }
 
-// unattendedOptions is the operator configuration under which the fixture
-// admission is valid on its own merits, so a refusal in these tests isolates
-// the operating-state gate rather than missing backup evidence.
 func unattendedOptions() store.Options {
 	return store.Options{
 		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
@@ -43,9 +38,6 @@ func unattendedOptions() store.Options {
 	}
 }
 
-// recordTransition appends one transition through the full trust binding:
-// the accepted command that authorizes it is seeded first (a transition is
-// never written unbacked), against an open decisions item created on demand.
 func recordTransition(t *testing.T, s *store.Store, transition domain.UnattendedOperationTransition) {
 	t.Helper()
 	ctx := context.Background()
@@ -68,9 +60,6 @@ func recordTransition(t *testing.T, s *store.Store, transition domain.Unattended
 		if err := tx.PutCommand(ctx, command); err != nil {
 			return err
 		}
-		// Conclude the carrier as signet's accepting transaction would, so
-		// it does not linger as an open unconditional blocker of the very
-		// admissions these tests exercise.
 		concluded := decisionsItem(t, itemID)
 		concluded.ItemVersion = 2
 		concluded.Status = domain.StatusResolved
@@ -87,8 +76,6 @@ func recordTransition(t *testing.T, s *store.Store, transition domain.Unattended
 	}
 }
 
-// decisionsItem is an open system_health item offering both operating-state
-// actions, the carrier the test commands decide against.
 func decisionsItem(t *testing.T, id domain.ItemID) domain.AttentionItem {
 	t.Helper()
 	posture := domain.HealthPostureBlocking
@@ -126,8 +113,6 @@ func resumedAt(at time.Time, commandID string) domain.UnattendedOperationTransit
 	}
 }
 
-// healthItem builds an open system_health item, optionally carrying the typed
-// supersession condition (issue #321).
 func healthItem(
 	t *testing.T,
 	id domain.ItemID,
@@ -164,9 +149,6 @@ func putItem(t *testing.T, s *store.Store, item domain.AttentionItem) {
 	}
 }
 
-// TestUnattendedOperationTransitionLog is the append-only latest-wins
-// contract: an empty log reports absence, each append becomes the current
-// state, and a repeated state is a recorded decision, not a conflict.
 func TestUnattendedOperationTransitionLog(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -193,8 +175,6 @@ func TestUnattendedOperationTransitionLog(t *testing.T) {
 		t.Fatal("empty log reported a transition")
 	}
 	recordTransition(t, s, stoppedAt(admissionEpoch, "cmd-stop-1"))
-	// A second stop is a real operator decision on another item; the log
-	// records it and the state is unchanged.
 	recordTransition(t, s, stoppedAt(admissionEpoch.Add(time.Minute), "cmd-stop-2"))
 	if tr, found := latest(); !found || tr.State != domain.UnattendedStopped {
 		t.Fatalf("latest after two stops = %+v (found %v), want stopped", tr, found)
@@ -209,10 +189,6 @@ func TestUnattendedOperationTransitionLog(t *testing.T) {
 	}
 }
 
-// TestStopClosesUnattendedAdmission is #319's admission half: a recorded stop
-// refuses a new unattended admission in the admitting transaction, survives a
-// daemon restart structurally (nothing writes "resumed" at open), and only an
-// explicit resume reopens admission. attended_dev is untouched throughout.
 func TestStopClosesUnattendedAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -236,8 +212,6 @@ func TestStopClosesUnattendedAdmission(t *testing.T) {
 		t.Fatalf("unattended admission while stopped = %v, want %v", err, domain.ErrUnattendedOperationStopped)
 	}
 
-	// Restart: reopen the same database. The stop is durable state, not
-	// configuration, so admission stays closed.
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -251,9 +225,6 @@ func TestStopClosesUnattendedAdmission(t *testing.T) {
 		t.Fatalf("unattended admission after resume: %v", err)
 	}
 
-	// attended_dev admission is unaffected by a stop. A separate store: the
-	// attended fixture reuses the same run and invocation, so it needs its
-	// own database to occupy them.
 	attended := newAdmissionFixture(t, nil)
 	stoppedStore := openWithFixture(t, attended, unattendedOptions())
 	recordTransition(t, stoppedStore, stoppedAt(admissionEpoch, "cmd-stop-b"))
@@ -262,9 +233,6 @@ func TestStopClosesUnattendedAdmission(t *testing.T) {
 	}
 }
 
-// TestStopDoesNotPoisonRecordedHistory pins the gate-placement decision: the
-// operating-state checks run when an admission is recorded, never when one is
-// reconstructed, so an operator stop leaves recorded history readable.
 func TestStopDoesNotPoisonRecordedHistory(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -294,11 +262,6 @@ func TestStopDoesNotPoisonRecordedHistory(t *testing.T) {
 	}
 }
 
-// TestBlockingSystemHealthRefusesUnattendedAdmission is #321's core rule in
-// the admitting transaction: an open system_health item with no supersession
-// condition blocks unattended admission; an old waiver-posture notice is
-// superseded by healthy encrypted backup evidence. attended_dev never consults
-// the rule.
 func TestBlockingSystemHealthRefusesUnattendedAdmission(t *testing.T) {
 	t.Parallel()
 	f := unattendedAdmissionFixture(t)
@@ -311,7 +274,6 @@ func TestBlockingSystemHealthRefusesUnattendedAdmission(t *testing.T) {
 			t.Fatalf("admission under open health item = %v, want %v", err, domain.ErrBlockingSystemHealth)
 		}
 
-		// The same open item never gates attended_dev.
 		attended := newAdmissionFixture(t, nil)
 		if err := recordAdmission(t, s, attended.admission); err != nil {
 			t.Fatalf("attended admission under open health item: %v", err)
@@ -328,8 +290,6 @@ func TestBlockingSystemHealthRefusesUnattendedAdmission(t *testing.T) {
 			t.Fatalf("admission under superseded notice: %v", err)
 		}
 
-		// The notice is still open and visible; supersession changed only its
-		// blocking effect, not its lifecycle.
 		ctx := context.Background()
 		var notice domain.AttentionItem
 		if err := s.Read(ctx, func(tx *store.ReadTx) error {
@@ -390,9 +350,6 @@ func TestBlockingSystemHealthRefusesUnattendedAdmission(t *testing.T) {
 	})
 }
 
-// TestUnattendedOperationGateVerdicts pins the gate as data: the verdict names
-// what closes admission, and its predicate is what the admission gate
-// returns, so the sync projection and the refusal cannot disagree.
 func TestUnattendedOperationGateVerdicts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -459,8 +416,6 @@ func TestUnattendedOperationGateVerdicts(t *testing.T) {
 		if gate.OperatorStop != nil {
 			t.Fatalf("operator stop = %+v, want none", gate.OperatorStop)
 		}
-		// Every blocking item is named, not only the first the predicate
-		// refuses on.
 		if len(gate.Blocking) != 2 || gate.Blocking[0].Item.ID != "health-a" || gate.Blocking[1].Item.ID != "health-b" {
 			t.Fatalf("blocking = %+v, want health-a then health-b", gate.Blocking)
 		}

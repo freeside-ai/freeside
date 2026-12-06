@@ -13,10 +13,6 @@ func changed(path string) importer.Change {
 	return importer.Change{Path: path, Kind: importer.ChangeModified, Mode: "100644", Digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
 }
 
-// TestFlagControlPathsDefaults exercises every default pattern plus the
-// adversarial alias space (case, Unicode folding, trailing dot/space,
-// ADS suffix, HFS-ignorables): the class must fire on the name a
-// downstream checkout would materialize.
 func TestFlagControlPathsDefaults(t *testing.T) {
 	t.Parallel()
 	flagged := []string{
@@ -38,7 +34,6 @@ func TestFlagControlPathsDefaults(t *testing.T) {
 		".golangci.yaml",
 		".golangci.json",
 		".golangci.toml",
-		// Swift/Xcode verification-control surfaces (app lane, #140).
 		"Package.swift",
 		"app/Package.swift",
 		"Package@swift-6.0.swift",
@@ -57,7 +52,6 @@ func TestFlagControlPathsDefaults(t *testing.T) {
 		".gitattributes",
 		"pkg/.gitattributes",
 		testRecipePath,
-		// Alias space: each must fold or normalize onto a class member.
 		"GO.MOD",
 		"MAKEFILE",
 		"Makefile.",
@@ -76,15 +70,10 @@ func TestFlagControlPathsDefaults(t *testing.T) {
 		"Makefile.md",
 		"internal/verify/verify.go",
 		".golangci.yml.bak",
-		// The Swift/Xcode class is name/extension-specific: a regular
-		// Swift source, a manifest-lookalike suffix, and prose about the
-		// project files must stay clean.
 		"app/Sources/Freeside/App.swift",
 		"Package.swift.md",
 		"Package@swift-6.0.swift.md",
 		"docs/pbxproj-notes.md",
-		// The .swiftpm config patterns are specific to the two redirect
-		// files, not the whole directory.
 		".swiftpm/configuration/other.json",
 		".swiftpm/xcode/package.xcworkspace/xcuserdata/x.plist",
 		"Config/Debug.xcconfig.bak",
@@ -101,9 +90,6 @@ func TestFlagControlPathsDefaults(t *testing.T) {
 	}
 }
 
-// TestFlagControlPathsDeletions pins that deletions are flagged:
-// removing a Makefile or the recipe steers verification exactly as
-// rewriting one does.
 func TestFlagControlPathsDeletions(t *testing.T) {
 	t.Parallel()
 	del := importer.Change{Path: "Makefile", Kind: importer.ChangeDeleted}
@@ -113,8 +99,6 @@ func TestFlagControlPathsDeletions(t *testing.T) {
 	}
 }
 
-// TestFlagControlPathsNonUTF8 pins that a non-canonical path is flagged
-// unconditionally: an unmatchable name must not bypass the class.
 func TestFlagControlPathsNonUTF8(t *testing.T) {
 	t.Parallel()
 	raw := importer.Change{PathHex: "676f2e6d6f64ff", Kind: importer.ChangeAdded}
@@ -124,9 +108,6 @@ func TestFlagControlPathsNonUTF8(t *testing.T) {
 	}
 }
 
-// TestVerificationControlWidenOnly is the immutability rule: caller
-// widening is added, and no extra set can drop a default or the recipe
-// path from the class.
 func TestVerificationControlWidenOnly(t *testing.T) {
 	t.Parallel()
 	for _, extra := range [][]string{nil, {}, {"**/scripts/verify.sh"}} {
@@ -163,10 +144,6 @@ func TestFlagControlPathsGolden(t *testing.T) {
 	golden.Assert(t, "flag_control_paths", append(got, '\n'))
 }
 
-// TestFlagControlPathsCommandEntrypoints is the Codex-review
-// regression: a recipe that runs a repo-local script makes that script
-// a verification-control surface, so a candidate change to it is
-// flagged without the recipe author duplicating it in policy.
 func TestFlagControlPathsCommandEntrypoints(t *testing.T) {
 	t.Parallel()
 	commandPaths := imageRecipe([][]string{{"bash", "scripts/verify.sh"}, {"./tools/lint"}}).CommandPaths()
@@ -178,7 +155,6 @@ func TestFlagControlPathsCommandEntrypoints(t *testing.T) {
 	if len(flagged) != 2 {
 		t.Fatalf("findings = %v, want the script and the deleted entrypoint flagged", flagged)
 	}
-	// The unreferenced README stays clean.
 	for _, f := range flagged {
 		if f.Path == "README.md" {
 			t.Errorf("unreferenced README flagged as a control path")
@@ -186,23 +162,16 @@ func TestFlagControlPathsCommandEntrypoints(t *testing.T) {
 	}
 }
 
-// TestCommandEntrypointFilenameEnumeration is the adversarial
-// enumeration of the entrypoint-filename input space (run once as
-// tests, not a widening of a cited pattern): a recipe entrypoint is
-// executed by its literal name, so every character class that the
-// glob/alias machinery would mangle must still match its own bytes and
-// never over-match a pattern expansion. Each name is used as a recipe
-// entrypoint; a candidate change to that exact name must be flagged.
 func TestCommandEntrypointFilenameEnumeration(t *testing.T) {
 	t.Parallel()
 	names := []string{
-		"scripts/verify.sh",        // ordinary
-		"scripts/check[fast].sh",   // glob char class
-		"scripts/check*.sh",        // glob star
-		"scripts/check?.sh",        // glob question
-		"scripts/check...sh",       // three embedded dots (not the ... segment)
-		"scripts/check:fast.sh",    // colon (alias/ADS separator on NTFS)
-		"deep/nested/dir/build.py", // deeper path
+		"scripts/verify.sh",
+		"scripts/check[fast].sh",
+		"scripts/check*.sh",
+		"scripts/check?.sh",
+		"scripts/check...sh",
+		"scripts/check:fast.sh",
+		"deep/nested/dir/build.py",
 	}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
@@ -213,13 +182,6 @@ func TestCommandEntrypointFilenameEnumeration(t *testing.T) {
 		})
 	}
 
-	// Whitespace-bearing entrypoint carve-out (#149): opaque argv packs
-	// multi-word operands into one token, so a token with any whitespace
-	// is treated as an operand, not a filename, and is not classified as
-	// an entrypoint. A candidate change to such a path therefore raises
-	// no entrypoint finding. This is the accepted limitation of the
-	// whitespace rule: a verification entrypoint with an embedded space
-	// is unsupported and the recipe author names it without spaces.
 	if cp := imageRecipe([][]string{{"./scripts/weird .sh"}}).CommandPaths(); len(cp) != 0 {
 		t.Errorf("whitespace-bearing entrypoint classified: %v", cp)
 	}
@@ -228,16 +190,11 @@ func TestCommandEntrypointFilenameEnumeration(t *testing.T) {
 		t.Errorf("whitespace-bearing entrypoint change flagged: %v", got)
 	}
 
-	// Literal match, never a glob expansion: a char-class entrypoint
-	// must not flag a name the class would have matched.
 	cp := imageRecipe([][]string{{"./scripts/check[fast].sh"}}).CommandPaths()
 	if got := flagControlPaths([]importer.Change{changed("scripts/checkf.sh")}, nil, cp, testRecipePath); len(got) != 0 {
 		t.Errorf("literal entrypoint over-matched a glob expansion: %v", got)
 	}
 
-	// The Go recursive package pattern is not a file and is not an
-	// entrypoint; a change to a literal `...` name it would clean to is
-	// not flagged via the entrypoint path.
 	if paths := imageRecipe([][]string{{"go", "test", "./..."}, {"go", "build", "./internal/..."}}).CommandPaths(); len(paths) != 0 {
 		t.Errorf("Go package patterns leaked into command paths: %v", paths)
 	}

@@ -40,10 +40,6 @@ func duplicateSearchFixture(t *testing.T, duplicateOf string) domain.DuplicateSe
 	return search
 }
 
-// TestDuplicateSearchGolden pins the canonical encoding: a duplicate answer,
-// a "new" answer over candidates, and an empty search, which carries no
-// judgment. Each fixture is built by the validating constructor, so it
-// doubles as a validation-positive case.
 func TestDuplicateSearchGolden(t *testing.T) {
 	t.Parallel()
 	empty := duplicateSearchInput("")
@@ -91,7 +87,6 @@ func TestDuplicateSearchRoundTripAndAnswer(t *testing.T) {
 	}
 }
 
-// TestNewDuplicateSearchRejects is the handle rule and its neighbours.
 func TestNewDuplicateSearchRejects(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -175,9 +170,6 @@ func TestNewDuplicateSearchRejects(t *testing.T) {
 	}
 }
 
-// TestDecodeDuplicateSearchRejectsTamper: a stored body whose duplicate_of
-// names no candidate is refused even when its digest is recomputed to match,
-// and a body edited without recomputing the digest is refused by the address.
 func TestDecodeDuplicateSearchRejectsTamper(t *testing.T) {
 	t.Parallel()
 	search := duplicateSearchFixture(t, "candidate-1")

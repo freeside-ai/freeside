@@ -24,18 +24,14 @@ var (
 	reentryAt    = time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
 )
 
-// reentryFixture is a published ready item the daemon invalidated, with the
-// clean review pass that earned it and the authority current state proves.
 type reentryFixture struct {
 	readyBindingFixture
 	authority domain.PublicationSuccessor
 }
 
 type reentryOptions struct {
-	// skipInvalidation leaves the predecessor open.
 	skipInvalidation bool
-	// reviewHead overrides the prior clean pass's head.
-	reviewHead string
+	reviewHead       string
 }
 
 func putReentryReview(t *testing.T, st *Store, runID domain.RunID, round int, base, head string) domain.ReviewRecord {
@@ -60,8 +56,6 @@ func putReentryReview(t *testing.T, st *Store, runID domain.RunID, round int, ba
 	return record
 }
 
-// invalidateReadyItem supersedes an open ready item the way the daemon's
-// observers do: the fact and the terminal status land in one item version.
 func invalidateReadyItem(t *testing.T, st *Store, id domain.ItemID, fact domain.ReadinessInvalidation) {
 	t.Helper()
 	ctx := context.Background()
@@ -123,9 +117,6 @@ func (f reentryFixture) read(t *testing.T, authority domain.PublicationSuccessor
 	})
 }
 
-// reenteredItemAndBinding builds the ready item and binding a re-entered cycle
-// records once it re-earns readiness: the authority's head, every other
-// coordinate the predecessor's.
 func (f reentryFixture) reenteredItemAndBinding(
 	t *testing.T, authority domain.PublicationSuccessor, published domain.ReadyItemPRBinding,
 ) (domain.AttentionItem, domain.ReadyItemPRBinding) {
@@ -173,7 +164,6 @@ func TestReentryAuthorityAcceptedForEachReason(t *testing.T) {
 			if err := f.record(t, f.authority); err != nil {
 				t.Fatal(err)
 			}
-			// A byte-identical replay converges.
 			if err := f.record(t, f.authority); err != nil {
 				t.Fatalf("replay: %v", err)
 			}
@@ -192,8 +182,6 @@ func TestReentryAuthorityAcceptedForEachReason(t *testing.T) {
 				if current != f.authority.ReadyItemID() {
 					t.Fatalf("current ready item = %q, want the re-entered cycle's %q", current, f.authority.ReadyItemID())
 				}
-				// The cycle has re-earned nothing yet: the published head stays
-				// with the superseded item.
 				published, err := tx.PublishedProductionReadyItemID(ctx, f.run.ID)
 				if err != nil {
 					return err
@@ -208,9 +196,6 @@ func TestReentryAuthorityAcceptedForEachReason(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			// Current state fixes every field of the record (a run has one
-			// review per round), so no differing second authority for the item
-			// passes the gate to reach its shared key.
 			second := f.authority
 			second.ReviewRound = 3
 			if err := f.record(t, second); !errors.Is(err, domain.ErrParentKeyMismatch) {
@@ -220,8 +205,6 @@ func TestReentryAuthorityAcceptedForEachReason(t *testing.T) {
 	}
 }
 
-// TestReentryAuthorityRejectsEachMismatch offers a caller-supplied record that
-// disagrees with current state on one fact at a time.
 func TestReentryAuthorityRejectsEachMismatch(t *testing.T) {
 	t.Parallel()
 	type mutation struct {
@@ -268,9 +251,6 @@ func TestReentryAuthorityRejectsEachMismatch(t *testing.T) {
 	}
 }
 
-// TestReentryAuthorityRegatesCurrentState proves the gate reads state, not the
-// record: a predecessor that does not carry the invalidation, binding and
-// review the record claims is refused at record time and again on every read.
 func TestReentryAuthorityRegatesCurrentState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -319,7 +299,6 @@ func TestReentryAuthorityRegatesCurrentState(t *testing.T) {
 		if err := f.st.Write(ctx, func(tx *WriteTx) error { return tx.PutRun(ctx, other) }); err != nil {
 			t.Fatal(err)
 		}
-		// The same clean pass on the same head, recorded for the other run.
 		if _, err := f.st.db.ExecContext(ctx, `DELETE FROM review_records`); err != nil {
 			t.Fatal(err)
 		}
@@ -333,7 +312,6 @@ func TestReentryAuthorityRegatesCurrentState(t *testing.T) {
 		if err := f.record(t, f.authority); err != nil {
 			t.Fatal(err)
 		}
-		// The rewrite keeps the payload canonical, so only the gate can refuse it.
 		if _, err := f.st.db.ExecContext(ctx, `UPDATE outbox
 			SET payload = CAST(replace(CAST(payload AS TEXT), ?, ?) AS BLOB) WHERE idempotency_key = ?`,
 			reentryBase2, reentryBase3, f.authority.Key()); err != nil {
@@ -375,8 +353,6 @@ func TestReentryAuthorityRegatesCurrentState(t *testing.T) {
 			if _, err := f.st.db.ExecContext(ctx, tc.sql, f.item.ID); err != nil {
 				t.Fatal(err)
 			}
-			// A reopened or retyped item fails its own reconstruction first, so
-			// those two report the item's error rather than the gate's.
 			err := f.read(t, f.authority)
 			if err == nil || (!tc.itemInvalid && !errors.Is(err, domain.ErrParentKeyMismatch)) {
 				t.Fatalf("read error = %v, want ErrParentKeyMismatch", err)
@@ -385,8 +361,6 @@ func TestReentryAuthorityRegatesCurrentState(t *testing.T) {
 	}
 }
 
-// TestOnlyReentryNamesAnInvalidatedPredecessor pins that a superseded item
-// never counts as the current ready item for another authority.
 func TestOnlyReentryNamesAnInvalidatedPredecessor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -402,8 +376,6 @@ func TestOnlyReentryNamesAnInvalidatedPredecessor(t *testing.T) {
 		PriorReviewInvocationID: f.authority.PriorReviewInvocationID, ReviewRound: 2,
 	}
 	for name, successor := range map[string]domain.PublicationSuccessor{"feedback": feedback, "remediation_continuation": continuation} {
-		// Without the refusal these fail later on their missing command records,
-		// which reports ErrNotFound; the refusal itself is the bare mismatch.
 		if err := f.record(t, successor); !errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, ErrNotFound) {
 			t.Fatalf("%s on an invalidated predecessor: %v", name, err)
 		}
@@ -412,7 +384,6 @@ func TestOnlyReentryNamesAnInvalidatedPredecessor(t *testing.T) {
 		if err := tx.requireUninvalidatedPredecessor(ctx, feedback); !errors.Is(err, domain.ErrParentKeyMismatch) {
 			t.Fatalf("invalidated predecessor error = %v", err)
 		}
-		// A cycle that stopped before publication has no ready item row.
 		unpublished := continuation
 		unpublished.PredecessorItemID = "production-ready-feedback-never-published"
 		return tx.requireUninvalidatedPredecessor(ctx, unpublished)
@@ -486,8 +457,6 @@ func TestReenteredReadyBinding(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			// The stored row is re-gated on read: retargeting it at another head
-			// leaves both the item and the authority disagreeing with it.
 			if _, err := f.st.db.ExecContext(ctx, `UPDATE ready_item_pr_bindings
 				SET body = json_set(body, '$.head_sha', ?) WHERE item_id = ?`, reentryBase3, item.ID); err != nil {
 				t.Fatal(err)
@@ -502,10 +471,6 @@ func TestReenteredReadyBinding(t *testing.T) {
 	}
 }
 
-// TestReenteredReadyBindingNeedsItsAuthority covers the forgeries the
-// re-entry path must not open: a head the authority did not re-enter for, a
-// re-entry claim with no authority behind it, and an ordinary binding naming a
-// head no export produced.
 func TestReenteredReadyBindingNeedsItsAuthority(t *testing.T) {
 	t.Parallel()
 	f := seedReentry(t, domain.ReadinessInvalidationHeadChanged, reentryOptions{})
@@ -545,8 +510,6 @@ func TestReenteredReadyBindingNeedsItsAuthority(t *testing.T) {
 		}
 	})
 	t.Run("no re-entry authority still needs export and outcome", func(t *testing.T) {
-		// The inherited producer's export recorded the old head, and no
-		// publication intent or outcome exists for this publication.
 		binding := foreign(t, "item-foreign-head", "publish-production-foreign")
 		if err := f.recordBinding(binding); !errors.Is(err, errRowInconsistent) {
 			t.Fatalf("error = %v, want errRowInconsistent from the producing export", err)
@@ -572,8 +535,6 @@ func TestReentrySuccessorTarget(t *testing.T) {
 		}
 		return got
 	}
-	// The head now on the PR is the observed one; the PR, branch and identity
-	// are still the first publication's.
 	want := publicationrecord.SuccessorTarget{
 		ItemID: f.item.ID, Identity: f.binding.PublicationIdentity, HeadSHA: reentryHead2,
 		PRNumber: f.binding.PRNumber, Branch: "feat/meaningful-task",
@@ -582,9 +543,6 @@ func TestReentrySuccessorTarget(t *testing.T) {
 		t.Fatalf("re-entry target = %#v, want %#v", got, want)
 	}
 
-	// The cycle re-earns readiness on the observed head, then the base
-	// advances under it: the next cycle's predecessor is a re-entered item
-	// whose inherited outcome still records the first publication's head.
 	item, binding := f.reenteredItemAndBinding(t, f.authority, f.binding)
 	f.putItem(t, item)
 	if err := f.recordBinding(binding); err != nil {
@@ -620,10 +578,6 @@ func TestReentrySuccessorTarget(t *testing.T) {
 	}
 }
 
-// TestReentryChainReadsEachAncestorOnce re-enters the same pull request
-// several times over. Each level's binding is proved by its predecessor's, so a
-// gate that authenticated the predecessor twice per level would double the cost
-// of a read with every re-entry. The read counter catches that at any depth.
 func TestReentryChainReadsEachAncestorOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -663,8 +617,6 @@ func TestReentryChainReadsEachAncestorOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A fresh read, so the count covers only this binding's proof: the deepest
-	// item plus one read per ancestor down to the published binding.
 	if err := f.st.Read(ctx, func(tx *ReadTx) error {
 		if _, err := tx.GetReadyItemPRBinding(ctx, item.ID); err != nil {
 			return err
@@ -678,10 +630,6 @@ func TestReentryChainReadsEachAncestorOnce(t *testing.T) {
 	}
 }
 
-// TestRemediatedReentryBindingNeedsExportAndOutcome covers the re-entered
-// cycle that does publish: after a base advance its remediation pushes a new
-// head under the authority's publication ID. That binding names a head the
-// authority never did, so it is proved the way every published successor is.
 func TestRemediatedReentryBindingNeedsExportAndOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -758,8 +706,6 @@ func TestRemediatedReentryBindingNeedsExportAndOutcome(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Before the cycle's publication exists the binding is an in-place claim
-	// for a head the authority does not name.
 	if err := f.recordBinding(binding); !errors.Is(err, domain.ErrParentKeyMismatch) {
 		t.Fatalf("unpublished remediated binding: %v, want ErrParentKeyMismatch", err)
 	}
@@ -776,8 +722,6 @@ func TestRemediatedReentryBindingNeedsExportAndOutcome(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Once it published, the in-place shape (the predecessor's producer and
-	// identity on the authority's head) is no longer accepted for it.
 	_, inPlace := f.reenteredItemAndBinding(t, f.authority, f.binding)
 	inPlace.HeadSHA = reentryHead2
 	if err := f.recordBinding(inPlace); !errors.Is(err, errRowInconsistent) {

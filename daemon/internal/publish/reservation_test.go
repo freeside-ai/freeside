@@ -20,9 +20,6 @@ func fixtureReservation(t *testing.T) publish.Reservation {
 	return r
 }
 
-// TestReservationGolden pins the encoded reservation payload. The row outlives
-// any single daemon build, and a build that cannot decode a reservation an
-// older build wrote would read the invocation as free.
 func TestReservationGolden(t *testing.T) {
 	t.Parallel()
 	payload, err := fixtureReservation(t).Encode()
@@ -32,8 +29,6 @@ func TestReservationGolden(t *testing.T) {
 	golden.Assert(t, "publication-reservation", append(payload, '\n'))
 }
 
-// TestReservationRoundTrip: Encode then DecodeReservation returns the same
-// claim, so the ownership comparison is over the value that was committed.
 func TestReservationRoundTrip(t *testing.T) {
 	t.Parallel()
 	want := fixtureReservation(t)
@@ -50,8 +45,6 @@ func TestReservationRoundTrip(t *testing.T) {
 	}
 }
 
-// TestReservationRejectsIncompleteClaim: an empty run id would make every
-// claim match every reservation, and an empty invocation id names no key.
 func TestReservationRejectsIncompleteClaim(t *testing.T) {
 	t.Parallel()
 	if _, err := publish.NewReservation("", "run-0001"); err == nil {
@@ -62,10 +55,6 @@ func TestReservationRejectsIncompleteClaim(t *testing.T) {
 	}
 }
 
-// TestDecodeReservationFailsClosed: a payload this build cannot fully
-// interpret must not decode. The alternative reading of an undecodable
-// reservation is "the invocation is free", which is exactly the state the
-// reservation exists to deny.
 func TestDecodeReservationFailsClosed(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -88,8 +77,6 @@ func TestDecodeReservationFailsClosed(t *testing.T) {
 	}
 }
 
-// seedOutbox puts one row at the reservation's key so the gates can be driven
-// against every state the key can be in.
 func seedOutbox(t *testing.T, s *store.Store, key, kind string, payload []byte) {
 	t.Helper()
 	if err := s.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
@@ -109,9 +96,6 @@ func reservationKey(t *testing.T, r publish.Reservation) string {
 	return key
 }
 
-// TestReservationKeyIsThePublicationIntentKey is the design in one assertion:
-// the reservation holds the intent's own key, which is what makes an unaware
-// writer collide with it instead of racing past it.
 func TestReservationKeyIsThePublicationIntentKey(t *testing.T) {
 	t.Parallel()
 	claim := fixtureReservation(t)
@@ -124,9 +108,6 @@ func TestReservationKeyIsThePublicationIntentKey(t *testing.T) {
 	}
 }
 
-// TestCheckInvocationAvailableAdmitsFreeAndOwnedInvocations: admission may
-// commit to an untouched invocation, and re-admitting the same request finds
-// its own reservation and converges rather than refusing itself.
 func TestCheckInvocationAvailableAdmitsFreeAndOwnedInvocations(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -151,9 +132,6 @@ func TestCheckInvocationAvailableAdmitsFreeAndOwnedInvocations(t *testing.T) {
 	}
 }
 
-// TestCheckInvocationAvailableRefusesOccupiedInvocations: every way the key can
-// already be spoken for. A committed intent means somebody published under this
-// invocation; the rest are rows this build must not interpret as free.
 func TestCheckInvocationAvailableRefusesOccupiedInvocations(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -189,9 +167,6 @@ func TestCheckInvocationAvailableRefusesOccupiedInvocations(t *testing.T) {
 		{"committed publication intent", publish.IntentKindPublication, intentPayload, domain.ErrParentKeyMismatch},
 		{"intent naming another invocation", publish.IntentKindPublication, otherIntentPayload, domain.ErrParentKeyMismatch},
 		{"foreign kind", "engine.something_else", []byte(`{}`), domain.ErrParentKeyMismatch},
-		// A row this build cannot read is not the reservation or intent the key
-		// should hold, so it carries the same mismatch class rather than
-		// letting the caller read the invocation as free.
 		{"undecodable reservation", publish.IntentKindReservation, []byte(`{"version":"v0"}`), domain.ErrParentKeyMismatch},
 		{"undecodable intent", publish.IntentKindPublication, []byte(`{"foreign":true}`), domain.ErrParentKeyMismatch},
 	}
@@ -212,10 +187,6 @@ func TestCheckInvocationAvailableRefusesOccupiedInvocations(t *testing.T) {
 	}
 }
 
-// TestClaimInvocationConverges: the claim is committed once and every later
-// pass over the same request finds it. Reclaiming after the workflow already
-// published finds its own promoted intent, which is what lets a replay of a
-// finished task re-run admission instead of failing on its own work.
 func TestClaimInvocationConverges(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -249,8 +220,6 @@ func TestClaimInvocationConverges(t *testing.T) {
 		t.Fatalf("reserved row = %+v, want %+v", held, claim)
 	}
 
-	// A replay arriving after the reservation was promoted must converge on the
-	// task's own intent rather than reading it as somebody else's.
 	promoted := newTestStore(t)
 	intentPayload, err := fixtureIntent().Encode()
 	if err != nil {
@@ -264,8 +233,6 @@ func TestClaimInvocationConverges(t *testing.T) {
 	}
 }
 
-// TestClaimInvocationRefusesAnotherOwner: two runs cannot hold one publication
-// invocation, and the loser must find out before it commits anything.
 func TestClaimInvocationRefusesAnotherOwner(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

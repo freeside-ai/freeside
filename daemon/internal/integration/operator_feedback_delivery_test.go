@@ -68,8 +68,6 @@ func TestProductionReturnToAgentPreflightsCompletePrompt(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			// The package fits by itself; the approved spec, policy and complete
-			// candidate patch make the rendered continuation exceed transport limits.
 			body := []byte("<!-- freeside:render-prior-artifacts=v1 -->\n" + strings.Repeat("x", 1<<20))
 			p.remediationPromptPackage = productionDigest(body)
 			if _, err := p.blobs.Put(p.remediationPromptPackage, strings.NewReader(string(body))); err != nil {
@@ -106,7 +104,6 @@ func TestProductionReturnToAgentPreflightsCompletePrompt(t *testing.T) {
 			invocation := domain.InvocationID("inv-operator-feedback-" + commandID)
 			failureID := domain.ItemID("operator-feedback-undeliverable-" + commandID)
 			if persisted {
-				// Model durable work queued before validation was wired correctly.
 				p.productionDelivery = validate
 				p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 				if result, err := p.workflow.Reconcile(p.ctx); err != nil || result.InvocationsStarted != 0 {
@@ -125,9 +122,6 @@ func TestProductionReturnToAgentPreflightsCompletePrompt(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				// The fresh refusal reads the shared undeliverable notice, now a
-				// system_health advisory (#1342). The persisted branch reads an
-				// execution-failure-<invocation> item written by another creator.
 				expectedType := domain.AttentionSystemHealth
 				if persisted {
 					expectedType = domain.AttentionExecutionFailure

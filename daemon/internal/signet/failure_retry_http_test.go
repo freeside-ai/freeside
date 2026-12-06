@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestStoppedTaskRetryAnswers400 verifies that POST /commands answers 400 with
-// the Stop refusal message (not 409 and not 500), leaves the card open at its
-// original version, records no command, and moves no server revision.
 func TestStoppedTaskRetryAnswers400(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

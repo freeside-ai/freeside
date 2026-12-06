@@ -59,7 +59,6 @@ func TestRenderPromptListsInputFiles(t *testing.T) {
 	}
 }
 
-// mapSource serves stage-input bodies by digest.
 type mapSource map[domain.Digest][]byte
 
 func (s mapSource) OpenContext(_ context.Context, digest domain.Digest) (io.ReadCloser, error) {
@@ -70,8 +69,6 @@ func (s mapSource) OpenContext(_ context.Context, digest domain.Digest) (io.Read
 	return io.NopCloser(bytes.NewReader(body)), nil
 }
 
-// The pre-commit delivery check renders the attachment list too, so a list
-// that pushes the prompt over its limit fails before the intent is committed.
 func TestValidatePromptInputsCountsInputFiles(t *testing.T) {
 	t.Parallel()
 	attachment := []byte("\x89PNG\r\n\x1a\n")
@@ -114,7 +111,6 @@ func TestValidatePromptInputsCountsInputFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The largest specification that fits on its own.
 	specBody := bytes.Repeat([]byte("s"), ward.MaxPromptFileBytes-len(without))
 	if err := validate(t, specBody, false); err != nil {
 		t.Fatalf("specification at the limit refused: %v", err)

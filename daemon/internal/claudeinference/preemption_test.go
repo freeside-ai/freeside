@@ -25,8 +25,6 @@ func siteRequest(site inference.Site) inference.Request {
 	}
 }
 
-// A real CLI namer blocks on a FIFO. Every later workflow CLI checks that the
-// namer's process is gone and its private scratch was removed before it started.
 func blockedNamer(t *testing.T, workflowOutput string) (*Driver, <-chan error, *os.File) {
 	t.Helper()
 	root := t.TempDir()
@@ -192,8 +190,6 @@ func TestPreemptionWaitKeepsSlotUntilCleanup(t *testing.T) {
 					if _, err := d.acquire(t.Context(), inference.TaskNamerSiteID, func() {}); err == nil {
 						t.Fatal("namer reused the slot before cleanup")
 					}
-					// A fresh workflow call may reserve the same retiring call,
-					// but it too must wait until cleanup completes.
 					go func() {
 						call, err := d.acquire(t.Context(), inference.AdjudicatorSiteID, func() {})
 						finished <- acquired{call, err}

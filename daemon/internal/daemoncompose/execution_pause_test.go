@@ -45,8 +45,6 @@ func requirePauseState(t *testing.T, st *store.Store, want domain.ExecutionPause
 	}
 }
 
-// pauseCards counts the advisory system_health cards whose IDs start with
-// prefix and carry code, open or concluded.
 func pauseCards(t *testing.T, st *store.Store, prefix, code string) (open, concluded int) {
 	t.Helper()
 	ctx := t.Context()
@@ -77,10 +75,6 @@ func pauseCards(t *testing.T, st *store.Store, prefix, code string) (open, concl
 	return open, concluded
 }
 
-// TestExecutionPauseRequestAndResume: a request records the pause and one
-// advisory card; a repeated request changes nothing; resume clears both and
-// reports it did; a resume with nothing in force reports nothing; and a
-// release never overwrites a resume that committed first.
 func TestExecutionPauseRequestAndResume(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -94,7 +88,6 @@ func TestExecutionPauseRequestAndResume(t *testing.T) {
 			t.Fatalf("cards: %d open, %d concluded; want 1 open", open, concluded)
 		}
 	}
-	// A pause already released is kept as it is too.
 	if released, err := releaseExecutionPause(ctx, st, pauseEpoch); err != nil || !released {
 		t.Fatalf("release = %t, %v", released, err)
 	}
@@ -119,9 +112,6 @@ func TestExecutionPauseRequestAndResume(t *testing.T) {
 	requirePauseState(t, st, "")
 }
 
-// TestExecutionPauseResumeRestartsOnlyADriverlessDaemon: resume clears a
-// requested pause either way, but restarts only a daemon without a driver,
-// so cancelling a pause never interrupts the work it was waiting on.
 func TestExecutionPauseResumeRestartsOnlyADriverlessDaemon(t *testing.T) {
 	t.Parallel()
 	for _, executes := range []bool{true, false} {
@@ -155,10 +145,6 @@ func TestExecutionPauseResumeRestartsOnlyADriverlessDaemon(t *testing.T) {
 	}
 }
 
-// TestExecutionPauseWaiterReleasesOnceNothingRuns: the waiter ignores a store
-// with no pause, holds a requested pause while any restart blocker kind is
-// counted, and once none is records the pause released and asks for one
-// restart, then waits for the restart's cancel.
 func TestExecutionPauseWaiterReleasesOnceNothingRuns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -215,11 +201,6 @@ func TestExecutionPauseWaiterReleasesOnceNothingRuns(t *testing.T) {
 	})
 }
 
-// TestExecutionPauseWaiterRaisesTheUnusedCard: with the pause released, the
-// waiter raises the unused-pause card once no rig lease manifest has existed
-// for an hour, concludes it when a manifest appears, counts the hour again
-// from the manifest's last sighting, and leaves no card once resume clears
-// the pause. It never asks for a restart.
 func TestExecutionPauseWaiterRaisesTheUnusedCard(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -287,13 +268,6 @@ func TestExecutionPauseWaiterRaisesTheUnusedCard(t *testing.T) {
 	})
 }
 
-// TestExecutionPauseWaiterRetriesFreedAuthority pins the retry path in
-// executionPauseWaiter inside synctest bubbles: a held lock, a rig lease
-// manifest, a released pause, a blocked requested pause, or an empty
-// retryStateDir produces no restart; freeing the lock asks for one restart on
-// the next tick and leaves the lock free; a ready requested pause with a free
-// lock still releases and restarts as paused; and a check error logs a warning
-// and leaves the waiter running.
 func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 	t.Parallel()
 	newWaiter := func(
@@ -507,9 +481,6 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatalf("waiter = %v, want nil on cancel", err)
 			}
-			// Without the retryStateDir guard, prodAuthorityFree("") fails and
-			// logs a warning while still requesting no restart; asserting no
-			// retry warning proves the check never ran.
 			if strings.Contains(logs.String(), "app authority retry") {
 				t.Fatalf("logs %q recorded a retry check with retry off", logs.String())
 			}
@@ -539,8 +510,6 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 				t.Fatalf("waiter exited early on check error: %v", err)
 			default:
 			}
-			// Restoring the directory proves the waiter kept running and
-			// still handles the next tick.
 			if err := os.Mkdir(missingDir, 0o700); err != nil {
 				t.Fatal(err)
 			}

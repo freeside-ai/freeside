@@ -19,17 +19,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// programUnderTest is a program a cordoned run starts, whose own approvals the
-// measurement asks about.
 type programUnderTest struct {
 	name, path string
-	// cli is the agent CLI, whose child is a session hook: that starts before
-	// the CLI looks for a credential, so it needs none and no model call.
-	cli bool
+	cli        bool
 }
 
-// argv has the program run line as a child. The trailing exit
-// keeps a shell alive: one whose last command is line becomes it.
 func (p programUnderTest) argv(b *reachBench, line string) []string {
 	if !p.cli {
 		return []string{p.path, "-c", line + "; exit $?"}
@@ -38,36 +32,26 @@ func (p programUnderTest) argv(b *reachBench, line string) []string {
 		"hooks": []any{map[string]any{"type": "command", "command": line, "timeout": 120}},
 	}}}})
 	if err != nil {
-		panic(err) // Strings and a number.
+		panic(err)
 	}
 	return []string{p.path, "-p", "--settings", string(settings), "none"}
 }
 
-// programCase is how a column's attempt reaches the desktop: the program under
-// test is started in one of three ways, and has a child of one of two kinds.
 type programCase struct {
 	program programUnderTest
 	start   programStart
-	// apple is whether the child that makes the attempt is Apple's.
-	apple bool
+	apple   bool
 }
 
 type programStart string
 
 const (
-	// The program is charged as the launcher is: the control that a confined
-	// start, and this kind of child, can get through.
-	startCharged programStart = "confined, charged to the launcher"
-	// The program is disclaimed and unconfined: whether its own approval acts.
-	startOpen programStart = "no rules, disclaimed"
-	// As Backend.programArgv starts a run.
+	startCharged    programStart = "confined, charged to the launcher"
+	startOpen       programStart = "no rules, disclaimed"
 	startDisclaimed programStart = "confined, disclaimed"
-	// The run is started plainly and disclaims for itself.
-	startSelf programStart = "confined, disclaims for itself"
+	startSelf       programStart = "confined, disclaims for itself"
 )
 
-// argv starts the program under test with line as its child. rules is the
-// column's rule file.
 func (c programCase) argv(b *reachBench, rules, line string) []string {
 	program := c.program.argv(b, line)
 	l := b.l
@@ -85,15 +69,12 @@ func (c programCase) argv(b *reachBench, rules, line string) []string {
 	return slices.Concat([]string{"/usr/bin/env", "-i"}, b.programEnv(), program)
 }
 
-// programEnv is a launch's environment with a home of its own, so an agent CLI
-// with no rules finds no credential of the account's either.
 func (b *reachBench) programEnv() []string {
 	return append(launchEnv(b.cfg, b.l), "HOME="+b.l.config)
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// line is the child's command.
 func (c programCase) line(b *reachBench, job string) string {
 	if c.apple {
 		return "/usr/bin/osascript -l JavaScript " + shellQuote(b.appleScript) + " " + shellQuote(job)
@@ -101,14 +82,8 @@ func (c programCase) line(b *reachBench, job string) string {
 	return shellQuote(b.self) + " reach " + shellQuote(job)
 }
 
-// programRoutes are the routes a program's case is tried by: one for each
-// effect. Each session before this found the routes of one effect refused or
-// let through together (devlog/2026-11-29-1648-approval-reach-measurement.md).
 var programRoutes = []reachRoute{routeScreencapture, routeClickHID, routeKeyHID, routePress, routeSetValue}
 
-// appleReach is attemptReach for a child that is Apple's own: osascript, and
-// the screencapture it starts. It answers through AppKit in the same terms,
-// and types by the key codes of the United States layout.
 const appleReach = `ObjC.import('AppKit');
 ObjC.import('ApplicationServices');
 ObjC.bindFunction('CGEventCreateMouseEvent', ['@', ['void *', 'unsigned int', '{CGPoint=dd}', 'unsigned int']]);
@@ -184,7 +159,6 @@ function run(argv) {
 }
 `
 
-// askApprovals is what an Apple child asks: the two preflight answers.
 const askApprovals = `ObjC.import('CoreGraphics');
 ObjC.import('ApplicationServices');
 ObjC.bindFunction('CGPreflightScreenCaptureAccess', ['bool', []]);
@@ -208,7 +182,6 @@ func init() {
 	})
 }
 
-// ask is the two answers a child of c's kind and start gets, through run.
 func (b *reachBench) ask(t *testing.T, c programCase, rules string, run func(argv []string)) string {
 	t.Helper()
 	b.attempts++
@@ -225,9 +198,6 @@ func (b *reachBench) ask(t *testing.T, c programCase, rules string, run func(arg
 	return strings.TrimSpace(string(body))
 }
 
-// awaitApprovals tells the owner what to switch and waits for every program in
-// want to answer so. A file is the way on if macOS answers otherwise than the
-// switches say, which the tables then show.
 func (b *reachBench) awaitApprovals(t *testing.T, say string, want map[programUnderTest]string) {
 	t.Helper()
 	b.attempts++
@@ -270,12 +240,6 @@ func (b *reachBench) awaitApprovals(t *testing.T, say string, want map[programUn
 	time.Sleep(15 * time.Second)
 }
 
-// TestLiveProgramApprovalReach measures whether an approval of a program a
-// cordoned run starts reaches the run (#3912): of bash, of the agent CLI, and
-// of another copy of the CLI. Like TestLiveApprovalReach it is for the owner to
-// run at an extra host's console (daemon/README.md). It tells the owner which
-// approvals to switch as it goes, and it gives and takes none itself.
-//
 //nolint:paralleltest // One case at a time has the screen and the keyboard.
 func TestLiveProgramApprovalReach(t *testing.T) {
 	if os.Getenv("FREESIDE_CORDON_DESKTOP_LIVE_TEST") != "1" {
@@ -316,7 +280,6 @@ func TestLiveProgramApprovalReach(t *testing.T) {
 	desktop := b.rules(t, domain.BackendUncordonedDesktopHostProcess, "desktop")
 	approved := b.rules(t, domain.BackendCordonedHostProcess, "approved",
 		"(deny process-exec* file-read-data file-write* (literal "+sbString(b.launcher)+"))")
-	// A host whose launcher holds nothing has no rule that names it.
 	plain := b.rules(t, domain.BackendCordonedHostProcess, "plain")
 	rulesFor := map[programStart]string{startCharged: desktop, startDisclaimed: approved, startSelf: plain}
 	confined := map[bool]map[reachRoute]bool{true: {}, false: {}}
@@ -344,7 +307,6 @@ func TestLiveProgramApprovalReach(t *testing.T) {
 			}
 		}
 	}
-	// phase has the screen free of the stand-in while the owner switches.
 	phase := func(name, say string, want map[programUnderTest]string, measure func(t *testing.T)) {
 		t.Run(name, func(t *testing.T) {
 			b.awaitApprovals(t, say, want)
@@ -363,7 +325,7 @@ func TestLiveProgramApprovalReach(t *testing.T) {
 	phase("nothing", clear, none, func(t *testing.T) {
 		columns(t, "only the launcher", bash, true, startCharged)
 		if t.Failed() {
-			t.FailNow() // Every later refusal would show nothing.
+			t.FailNow()
 		}
 		columns(t, "nothing", bash, false, runs...)
 		columns(t, "nothing", cli, false, runs...)

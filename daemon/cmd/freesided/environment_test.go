@@ -30,9 +30,6 @@ func TestParseEnvironment(t *testing.T) {
 	}
 }
 
-// TestEnvironmentDatabaseLocking: the supervised tiers hold their live
-// database exclusively and ephemeral does not, and the daemon's store
-// options follow its tier.
 func TestEnvironmentDatabaseLocking(t *testing.T) {
 	t.Parallel()
 	want := map[environment]bool{

@@ -34,8 +34,6 @@ func TestBranchFormatsAndReconstruction(t *testing.T) {
 	if _, err := DecodeIntent(payload); err == nil {
 		t.Fatal("current format accepted an intent that names no branch")
 	}
-	// Formats 1 and 2 named no branch and are no longer read (#3323), with
-	// or without one.
 	for _, version := range []int{1, 2} {
 		for _, branch := range []string{"", BranchName(intent.Identity)} {
 			old := intent

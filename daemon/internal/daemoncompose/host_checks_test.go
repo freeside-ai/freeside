@@ -11,8 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
-// TestCheckHostNamesTheFirstFailure: a host where every start check passes
-// composes, and each check that fails stops the start under its own name.
 func TestCheckHostNamesTheFirstFailure(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

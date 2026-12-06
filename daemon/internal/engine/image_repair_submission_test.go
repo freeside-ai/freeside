@@ -24,8 +24,6 @@ const (
 	repairTestRepositoryID int64            = 7
 )
 
-// repairTestRefusal builds a recorded-shape refusal at tip for the test
-// repository unless repositoryID says otherwise.
 func repairTestRefusal(
 	t *testing.T, class domain.ImageUpkeepRefusalClass, repositoryID int64, tip string,
 ) domain.ImageUpkeepRefusal {
@@ -33,8 +31,6 @@ func repairTestRefusal(
 	return repairTestRefusalFrom(t, class, repositoryID, tip, "pointed image", "lockfile root disagrees")
 }
 
-// repairTestRefusalFrom builds a refusal measured from the image image names,
-// whose finding carries detail.
 func repairTestRefusalFrom(
 	t *testing.T, class domain.ImageUpkeepRefusalClass, repositoryID int64, tip, image, detail string,
 ) domain.ImageUpkeepRefusal {
@@ -73,9 +69,6 @@ func repairTestInitiator() ManualInitiator {
 	}
 }
 
-// newImageRepairHarness opens a store with the test project registered on
-// its repository, the given refusals recorded, and a signet service whose
-// submitter is configured for configured projects only.
 func newImageRepairHarness(
 	t *testing.T, configured []domain.ProjectID, refusals ...domain.ImageUpkeepRefusal,
 ) (*signet.Service, *store.Store) {
@@ -83,8 +76,6 @@ func newImageRepairHarness(
 	return newGatedImageRepairHarness(t, nil, configured, refusals...)
 }
 
-// newGatedImageRepairHarness is newImageRepairHarness with a project
-// readiness gate on the submitter.
 func newGatedImageRepairHarness(
 	t *testing.T, gate ProjectReadinessGate, configured []domain.ProjectID, refusals ...domain.ImageUpkeepRefusal,
 ) (*signet.Service, *store.Store) {
@@ -124,9 +115,6 @@ func newGatedImageRepairHarness(
 	return signet.NewService(st, signet.WithBlobStore(blobs), signet.WithTaskSubmitter(submitter)), st
 }
 
-// TestSubmitImageRepairTaskOpensOneTask: a repair refusal opens one task with
-// a daemon origin, no device, the refusal as its source, no bound issue, and
-// bound_pr_merged completion, and submitting it again converges on it.
 func TestSubmitImageRepairTaskOpensOneTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -216,9 +204,6 @@ func TestSubmitImageRepairTaskOpensOneTask(t *testing.T) {
 	}
 }
 
-// TestSubmitImageRepairTaskRefusesOtherRefusals: only a recorded repair
-// refusal on the project's repository opens a task, and a project with no
-// submission policy returns the error and writes nothing.
 func TestSubmitImageRepairTaskRefusesOtherRefusals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -264,9 +249,6 @@ func TestSubmitImageRepairTaskRefusesOtherRefusals(t *testing.T) {
 	}
 }
 
-// TestDeviceSubmissionCannotTakeTheDaemonIdentity: a device submitting a
-// refusal's preimage keys its task under client:, never the daemon identity,
-// so it is a different task from the repair task.
 func TestDeviceSubmissionCannotTakeTheDaemonIdentity(t *testing.T) {
 	t.Parallel()
 	if _, err := submissionIdentity(domain.TaskSubmissionOriginDaemon, "cmd-1"); !errors.Is(err, domain.ErrTaskSubmissionOriginMismatch) {
@@ -281,8 +263,6 @@ func TestDeviceSubmissionCannotTakeTheDaemonIdentity(t *testing.T) {
 	}
 }
 
-// requireNoRepairSubmission fails unless no submission and no task are
-// recorded under refusal's identity.
 func requireNoRepairSubmission(t *testing.T, st *store.Store, refusal domain.ImageUpkeepRefusal) {
 	t.Helper()
 	ctx := context.Background()
@@ -300,11 +280,6 @@ func requireNoRepairSubmission(t *testing.T, st *store.Store, refusal domain.Ima
 	}
 }
 
-// TestSubmitImageRepairTaskOpensOneTaskPerImage: while a repair task is open,
-// a later refusal measured from the same image returns that task's
-// submission and records nothing, whether the tip moved (an unrelated merge)
-// or only the findings' detail changed (a restart that measured again). A
-// refusal measured from another image opens its own task.
 func TestSubmitImageRepairTaskOpensOneTaskPerImage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -339,10 +314,6 @@ func TestSubmitImageRepairTaskOpensOneTaskPerImage(t *testing.T) {
 	}
 }
 
-// TestSubmitImageRepairTaskReopensAfterTheTaskCloses: a started task still
-// holds its image, but once it is stopped, completed, or abandoned, a later
-// refusal measured from the same image opens a new task, and submitting the
-// closed task's own refusal still replays it.
 func TestSubmitImageRepairTaskReopensAfterTheTaskCloses(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
@@ -367,9 +338,6 @@ func TestSubmitImageRepairTaskReopensAfterTheTaskCloses(t *testing.T) {
 				return err
 			})
 		},
-		// A completion needs a recorded work-unit completion behind it, so
-		// this reuses the completion tests' bound-PR-merged chain on the
-		// task's specification run.
 		"completed": func(t *testing.T, st *store.Store, submission domain.TaskSubmission) error {
 			ctx := t.Context()
 			var (
@@ -436,11 +404,6 @@ func TestSubmitImageRepairTaskReopensAfterTheTaskCloses(t *testing.T) {
 	}
 }
 
-// TestSubmitImageRepairTaskConcurrentSubmitsOpenOneTask: two upkeep passes
-// submitting refusals measured from the same image at once open one task.
-// It pins the outcome; the race window is small, so it would not reliably
-// catch a check moved out of the write transaction, which is what store
-// write serialization makes atomic.
 func TestSubmitImageRepairTaskConcurrentSubmitsOpenOneTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

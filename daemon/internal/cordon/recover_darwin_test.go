@@ -21,13 +21,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// daemonStandInArg makes the test binary a daemon a restart test kills
-// (daemonStandIn).
 const daemonStandInArg = "cordon-daemon-stand-in"
 
-// daemonStandIn launches the fake agent as run runID under the
-// configuration at cfgPath, as a writer or, with check, as a check's
-// command, and waits for the launch, as the daemon would.
 func daemonStandIn(cfgPath, runID string, check bool) int {
 	body, err := os.ReadFile(cfgPath) //nolint:gosec // G304: the test's own configuration file
 	if err != nil {
@@ -54,7 +49,6 @@ func daemonStandIn(cfgPath, runID string, check bool) int {
 	return 0
 }
 
-// readPids reads the pids, one a line, the fake agent wrote at path.
 func readPids(t *testing.T, path string) []int {
 	t.Helper()
 	body, err := os.ReadFile(path) //nolint:gosec // G304: the fake agent's file in the test's worktree
@@ -72,7 +66,6 @@ func readPids(t *testing.T, path string) []int {
 	return pids
 }
 
-// claimedSupervisor returns the pid run id's claim names.
 func claimedSupervisor(t *testing.T, l layout, id string) int {
 	t.Helper()
 	claim, err := readClaim(l, id)
@@ -85,7 +78,6 @@ func claimedSupervisor(t *testing.T, l layout, id string) int {
 	return claim.Supervisor.PID
 }
 
-// awaitDead waits for pid to be dead or a zombie.
 func awaitDead(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -97,8 +89,6 @@ func awaitDead(t *testing.T, pid int) {
 	}
 }
 
-// startedAgent waits for the fake agent of run l to have spawned its
-// survivors, and returns its pid and theirs.
 func startedAgent(t *testing.T, l layout) (agent int, survivors []int) {
 	t.Helper()
 	pidsFile := filepath.Join(l.worktree, "pids")
@@ -118,11 +108,6 @@ func requireDead(t *testing.T, pids []int) {
 	}
 }
 
-// killDaemonMidLaunch starts a daemon stand-in that launches run id under
-// cfg, waits for the run's agent to spawn its survivors, and kills the
-// stand-in with SIGKILL, as a crash or launchd would. It fails the test
-// unless the run's supervisor and agent outlive the stand-in, and returns
-// their pids and the survivors'.
 func killDaemonMidLaunch(t *testing.T, cfg Config, id string) (supervisor, agent int, survivors []int) {
 	t.Helper()
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
@@ -156,9 +141,6 @@ func killDaemonMidLaunch(t *testing.T, cfg Config, id string) (supervisor, agent
 	return supervisor, agent, survivors
 }
 
-// TestHostLaunchOutlivesItsDaemon kills the daemon mid-launch with SIGKILL,
-// as a crash or launchd would: the supervisor keeps the agent running, and
-// a fresh backend adopts the run, waits for it, and exports it.
 func TestHostLaunchOutlivesItsDaemon(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)
@@ -191,9 +173,6 @@ func TestHostLaunchOutlivesItsDaemon(t *testing.T) {
 	requireDead(t, append([]int{supervisor, agent}, survivors...))
 }
 
-// TestHostLaunchThatDiedWhileTheDaemonWasDownEndsLost kills a run's
-// supervisor and agent while no daemon watches: recovery proves the
-// survivors ended and ends the run lost, never exported.
 func TestHostLaunchThatDiedWhileTheDaemonWasDownEndsLost(t *testing.T) {
 	t.Parallel()
 	f := newHostFixture(t)

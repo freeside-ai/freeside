@@ -94,26 +94,16 @@ func TestAdjudicatorComposesModelGoalWithEngineAllowedCompatibility(t *testing.T
 	}
 }
 
-// TestAdjudicatorInstructionNamesInScopeRoute pins the rules that tell the
-// model when required work takes the engine's route. Without them a run's
-// model parked a missing decision note that its declared paths covered
-// (#1550): it read the note as work beyond the remediation surface.
 func TestAdjudicatorInstructionNamesInScopeRoute(t *testing.T) {
 	instruction := inference.AdjudicatorSite(inference.Budget{}).Instruction
 	for _, rule := range []string{
-		// What an allowed input means, and that the remediator's reach is the
-		// declared paths rather than the surface.
 		"Compatibility allowed means remediation_surface is inside declared_paths",
 		"may edit any path declared_paths matches, not only remediation_surface",
-		// In-scope required work, including a repository-required file, takes
-		// the engine's route.
 		"For required work whose fix stays inside declared_paths",
 		"adding a file the repository's instructions require",
 		"use compatibility:null and route:null",
-		// The park compatibilities are for a fix outside the declared paths.
 		"Use work_unit_revision_required or separate_work_required only when the fix must write a path outside declared_paths",
 		"name that path in rationale",
-		// The engine route needs an allowed input.
 		"Use compatibility:null with route:null only when that finding's input compatibility is allowed",
 	} {
 		if !strings.Contains(instruction, rule) {
@@ -186,10 +176,6 @@ func externalAdjudicationFinding() inference.ExternalAdjudicationFinding {
 	}
 }
 
-// TestAdjudicatorAllowlistCarriesExternalFindings pins that an external
-// finding crosses the allowlist only as external_findings, exactly as
-// supplied, and that the adjudicator's entry for it is accepted like one for a
-// finding of Freeside's own.
 func TestAdjudicatorAllowlistCarriesExternalFindings(t *testing.T) {
 	const output = `{"entries":[` +
 		`{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"route":"defer","confidence":"high","rationale":"outside the accepted outcome","evidence":["main.go:1"],"cited_rules":[],"assumptions":[],"alternatives":[],"open_questions":[]},` +
@@ -218,9 +204,6 @@ func TestAdjudicatorAllowlistCarriesExternalFindings(t *testing.T) {
 	}
 }
 
-// TestAdjudicatorRefusesExternalFindingAmongFindings pins that a reviewer's
-// raw words cannot ride in findings: a finding with external provenance, or
-// one named in both lists, is refused before anything reaches the model.
 func TestAdjudicatorRefusesExternalFindingAmongFindings(t *testing.T) {
 	external := finding("medium")
 	external.External = &domain.ExternalFindingProvenance{ReviewerLogin: "maintainer"}
@@ -257,8 +240,6 @@ func TestAdjudicatorRefusesExternalFindingAmongFindings(t *testing.T) {
 	}
 }
 
-// TestAdjudicatorAllowlistCarriesDiffMetrics pins that the round's recorded
-// diff metrics cross the allowlist as supplied; the nil case above is the gap.
 func TestAdjudicatorAllowlistCarriesDiffMetrics(t *testing.T) {
 	driver := fake.New()
 	driver.Script(inference.AdjudicatorSiteID, fake.Script{Response: inference.Response{
@@ -388,10 +369,6 @@ func TestAdjudicatorExtremeOutputsReturnTypedUnavailable(t *testing.T) {
 	}
 }
 
-// TestAdjudicatorLargestAcceptedOutputRoundTripsPersisted pins the two size
-// bounds together (#961): the largest provider output the site accepts, plus an
-// engine fast-path entry, builds an artifact that encodes and decodes within the
-// persisted bound, and the measured growth stays inside the reserved headroom.
 func TestAdjudicatorLargestAcceptedOutputRoundTripsPersisted(t *testing.T) {
 	const (
 		prefix = `{"entries":[{"finding_id":"finding-1","goal_relationship":"adjacent","compatibility":null,"route":"defer","confidence":"high","rationale":"`
@@ -417,7 +394,6 @@ func TestAdjudicatorLargestAcceptedOutputRoundTripsPersisted(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("AdjudicateFindings at proposal bound = %d entries, %v", len(entries), err)
 	}
-	// The call is sampled, and the sample is the whole output (#2482).
 	recorded, err := samples.List(context.Background())
 	if err != nil || len(recorded) != 1 || recorded[0].Kind != "audit_sample" || recorded[0].Body != string(output) {
 		t.Fatalf("audit samples at proposal bound = %d entries, %v", len(recorded), err)

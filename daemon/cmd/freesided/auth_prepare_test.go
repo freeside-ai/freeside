@@ -21,9 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// authPrepareFixture is a stopped daemon's fresh database and a settings
-// file whose Claude reviewer runs on the writer identity, so a run needs no
-// Codex enrollment, over an agent-tree checkout holding one empty commit.
 type authPrepareFixture struct {
 	db, out, checkout string
 	settings          map[string]any
@@ -98,7 +95,6 @@ func (f *authPrepareFixture) run(t *testing.T) (authPrepareResult, error) {
 	return result, err
 }
 
-// commitPatch commits the emitted tree and points the settings at it.
 func (f *authPrepareFixture) commitPatch(t *testing.T, patch string) {
 	t.Helper()
 	deputyTestGit(t, f.checkout, "apply", patch)
@@ -107,10 +103,6 @@ func (f *authPrepareFixture) commitPatch(t *testing.T, patch string) {
 	f.settings["agent_tree"].(map[string]any)["commit"] = deputyTestGit(t, f.checkout, "rev-parse", "HEAD")
 }
 
-// TestAuthPrepareTakesAFreshStoreToItsDigestAndThenChangesNothing pins
-// #3711's resume points: a fresh store gets the writer identity and a patch
-// with no digest while the tree is uncommitted, the digest once it is, and
-// a further run changes nothing in the store or the result.
 func TestAuthPrepareTakesAFreshStoreToItsDigestAndThenChangesNothing(t *testing.T) {
 	t.Parallel()
 	f := newAuthPrepareFixture(t)
@@ -163,10 +155,6 @@ func TestAuthPrepareRefusesADatabaseADaemonHolds(t *testing.T) {
 	}
 }
 
-// TestAuthPrepareDigestIsTheOneProdsStartRequires pins the digest to prod's
-// start: the same settings file imported into the store and read back
-// through daemoncompose.LoadRunSettings, under the launch storedExecution
-// gives the installed daemon, yields the digest auth prepare printed.
 func TestAuthPrepareDigestIsTheOneProdsStartRequires(t *testing.T) {
 	t.Parallel()
 	f := newAuthPrepareFixture(t)

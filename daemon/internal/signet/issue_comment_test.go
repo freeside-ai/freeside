@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// TestOpenIssueCommentItemOpensTheCommentCard pins the item the comment opener
-// writes: the filing card's shape with the comment's fixed reason.
 func TestOpenIssueCommentItemOpensTheCommentCard(t *testing.T) {
 	t.Parallel()
 	f := newCommentFixture(t)
@@ -33,8 +31,6 @@ func TestOpenIssueCommentItemOpensTheCommentCard(t *testing.T) {
 	}
 }
 
-// TestProposalCardOpenersRefuseTheOtherKind pins the kind check on both
-// openers, so a comment never takes the filing card or the reverse.
 func TestProposalCardOpenersRefuseTheOtherKind(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -60,10 +56,6 @@ func TestProposalCardOpenersRefuseTheOtherKind(t *testing.T) {
 	}
 }
 
-// TestEffectProposalFactsServeTheCommentArm proves the facts read serves the
-// comment arm: the project's repository, the target issue the search
-// answered, the screened body, and the source link, with the other arms null
-// and no subject handle or policy identity on the wire.
 func TestEffectProposalFactsServeTheCommentArm(t *testing.T) {
 	t.Parallel()
 	f := newCommentFixture(t)
@@ -95,9 +87,6 @@ func TestEffectProposalFactsServeTheCommentArm(t *testing.T) {
 	}
 }
 
-// TestApprovingACommentWakesTheFiler pins that a committed comment approve
-// wakes the follow-up posters, as a filing approve does, and records the
-// approval the dispatcher reads.
 func TestApprovingACommentWakesTheFiler(t *testing.T) {
 	t.Parallel()
 	f := newCommentFixture(t)

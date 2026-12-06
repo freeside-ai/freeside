@@ -12,7 +12,6 @@ import (
 
 const uncordonedDigest domain.Digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 
-// uncordonedAdmission rebuilds admission as a Simulator writer on host.
 func uncordonedAdmission(t *testing.T, admission domain.ExecutionAdmission, host domain.ExecutionHostID) domain.ExecutionAdmission {
 	t.Helper()
 	admission.Backend = string(domain.BackendUncordonedSimulatorHostProcess)
@@ -42,11 +41,6 @@ func addHost(t *testing.T, s *store.Store, host domain.ExecutionHost) {
 	}
 }
 
-// TestUncordonedAdmissionNeedsAHostWithAnotherRunAccount is the store's
-// layer of keeping an uncordoned launch off the daemon owner's account: the
-// write refuses an uncordoned admission on a host that has no record and on
-// one whose run account is the daemon owner's, and the gate passes one on a
-// host with another account. The start authority runs the same gate.
 func TestUncordonedAdmissionNeedsAHostWithAnotherRunAccount(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -79,11 +73,6 @@ func TestUncordonedAdmissionNeedsAHostWithAnotherRunAccount(t *testing.T) {
 	}
 }
 
-// TestUnattendedUncordonedAdmissionNeedsItsHostsOwnProof: under unattended an
-// uncordoned admission is judged by the proof of its own class on the host it
-// names. A cordoned proof on that host, or a proof of its class on the
-// daemon's host, doesn't count; a passed proof of its class and digest on its
-// host does.
 func TestUnattendedUncordonedAdmissionNeedsItsHostsOwnProof(t *testing.T) {
 	t.Parallel()
 	s, f := openUnattendedNoConformance(t)
