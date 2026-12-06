@@ -163,4 +163,56 @@
 // program to itself, but charges a program started from a terminal to that
 // terminal, and it may know a program inside an app by its bundle's
 // identifier and not by its path.
+//
+// # Probe, Approval, and Host Tool Facts
+//
+// macOS reports a host's memory pressure level in the sysctl
+// kern.memorystatus_vm_pressure_level, and a launch under the rule file
+// reads the same level as a process outside it
+// (docs/spikes/cordoned-shared-host.md, item 9).
+//
+// Homebrew moves the /opt/homebrew/opt/rustup/bin link on every rustup
+// upgrade, so a resolved PATH entry would change with each upgrade.
+//
+// launchctl print exits nonzero for a label nothing loaded. xcrun exits
+// nonzero when no Xcode is installed for it to find, so simctl can't run on
+// such a host.
+//
+// sandbox_check answers every missing path as denied, unconfined too, so it
+// can't stand in for an attempt to read a path. The bootstrap server's
+// refusals, from <servers/bootstrap.h>, are 1100 (BOOTSTRAP_NOT_PRIVILEGED)
+// for a lookup the sandbox denies and 1102 (BOOTSTRAP_UNKNOWN_SERVICE) for a
+// name nothing registered. cfprefsd makes a preference write outside the
+// writing process, and obtaining an authorization right from authd can put a
+// prompt on the owner's screen; neither has a safe live target.
+//
+// macOS charges a process started with responsibility disclaimed to its own
+// program, so an approval the owner gave the agent CLI or a shell reaches
+// every run that starts it. It charges a disclaimed shell's child to the
+// shell only when the child is Apple's, such as osascript, and a shell that
+// execs its last command becomes that program, charged to itself. The agent
+// CLI passes its identity to every child. These were read from which process
+// macOS charges, not measured (devlog/2026-12-03-1055-program-approvals.md).
+// CGPreflightScreenCaptureAccess and AXIsProcessTrusted answer for the
+// process macOS charges and put no prompt up. The agent CLI with no
+// credential ends at "Not logged in" after its SessionStart hook has run.
+//
+// System Events can put an Automation prompt on the screen, and asking it a
+// question that touches no app raises the prompt and waits for its answer.
+// While a window of an app with no Dock icon had the keyboard, System Events
+// named another app as in front. System Events may press an element instead
+// of clicking the point. osascript reports a refusal with one of the codes
+// -1743 (no consent to automate), -25211 (no accessibility), 1002 (no
+// accessibility for keystrokes), and -10004 (no privilege). AppleScript reads
+// a string of lowercase letters the way Go's %q quotes it. An app handles a
+// click posted straight to it by whether it is active. A session that
+// doesn't hold the console, or whose screen is locked, has no front window to
+// read.
+//
+// Go doesn't die of SIGPIPE on a write to a pipe other than stdout or stderr
+// whose readers are dead; the write fails with EPIPE. os.Pipe sets
+// close-on-exec on both ends, so only the process that gets an end in
+// exec.Cmd's ExtraFiles inherits it. A macOS pipe buffers at least 16 KiB,
+// so writing a setup token, at most ward.MaxSetupTokenBytes (4096), before
+// its reader starts can't block.
 package cordon
