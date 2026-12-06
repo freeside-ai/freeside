@@ -118,3 +118,6 @@ c1a0373dfd04ef4be42203b6cc0f463256e8ea9d
 
 # Strip comments from the importer (#4029)
 212999af66c2b0d3f550d4567045e77a06abca73
+
+# Strip comments from the remaining daemon packages (#4081)
+cebe26d2bccdd6882afb63d7b37cbc0099c4c94a
