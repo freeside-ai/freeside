@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -328,5 +329,41 @@ func TestCheckResultRefusesAnImplausibleReport(t *testing.T) {
 	reply := replyBody{End: &endBody{EndedBy: cordon.EndedByExited}, CheckEnd: &checkEndBody{EndedBy: cordon.EndedByExited}}
 	if _, err := checkEnd(&reply, false); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("a launch end with a check end = %v, want ErrProtocol", err)
+	}
+}
+
+func TestBoundTextCutsToValidUTF8WithinMaxText(t *testing.T) {
+	t.Parallel()
+	for name, s := range map[string]string{
+		"multibyte past the bound": "a" + strings.Repeat("é", maxText),
+		"invalid bytes":            "run \xff\xfe failed",
+	} {
+		got := boundText(s)
+		if len(got) > maxText || !utf8.ValidString(got) {
+			t.Errorf("%s: boundText gave %d bytes, valid UTF-8 %v", name, len(got), utf8.ValidString(got))
+		}
+	}
+}
+
+func TestEachBoundedReplyAtItsBoundFitsAFrame(t *testing.T) {
+	t.Parallel()
+	full := bytes.Repeat([]byte{0xff}, ward.MaxFailureTranscriptBytes)
+	replies := map[string]replyBody{
+		"failed end": {End: &endBody{
+			EndedBy: cordon.EndedByExited, ExitCode: 1,
+			Transcript: &failureBody{Bytes: full}, Stderr: &failureBody{Bytes: full},
+		}},
+		"check end":       {CheckEnd: &checkEndBody{EndedBy: cordon.EndedByExited, ExitCode: 1, Output: full[:MaxCheckOutputBytes]}},
+		"live transcript": {LiveTranscript: &liveTranscriptBody{Bytes: full[:MaxLiveTranscriptReadBytes]}},
+	}
+	for name, reply := range replies {
+		var buf bytes.Buffer
+		if err := writeFrame(&buf, frame{Kind: kindReply, Reply: &reply}); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if _, err := readFrame(&buf, false); err != nil {
+			t.Errorf("%s: read back: %v", name, err)
+		}
 	}
 }
