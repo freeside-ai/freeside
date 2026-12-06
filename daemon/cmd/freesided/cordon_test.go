@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
@@ -169,4 +170,98 @@ func framesSocket(t *testing.T, frames []map[string]any) string {
 		}
 	}()
 	return socket
+}
+
+func TestCordonServeRequiresControlRootSocketAndPlist(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	all := map[string]string{
+		"-control-root": dir, "-socket": filepath.Join(dir, "l.sock"), "-launch-agent-plist": filepath.Join(dir, "agent.plist"),
+	}
+	for missing := range all {
+		var args []string
+		for name, value := range all {
+			if name != missing {
+				args = append(args, name, value)
+			}
+		}
+		if code := runCordonServe(args); code != 2 {
+			t.Errorf("cordon serve without %s = %d, want 2", missing, code)
+		}
+	}
+}
+
+func TestListenCordonSocketReplacesOnlyASocket(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "cs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	socket := filepath.Join(dir, "l.sock")
+	earlier, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier.(*net.UnixListener).SetUnlinkOnClose(false)
+	_ = earlier.Close()
+	ln, err := listenCordonSocket(socket)
+	if err != nil {
+		t.Fatalf("listen over an earlier launcher's socket: %v", err)
+	}
+	_ = ln.Close()
+
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ln, err := listenCordonSocket(file); err == nil {
+		_ = ln.Close()
+		t.Fatal("listenCordonSocket replaced a regular file")
+	}
+	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || info.Size() != int64(len("kept")) {
+		t.Fatalf("the regular file = %v, %v; want it untouched", info, err)
+	}
+}
+
+func TestServedClassesServesEveryClassCordonedFirst(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	cfg := cordon.Config{
+		RunsRoot:          filepath.Join(root, "daemon", "cordon"),
+		Home:              home,
+		OwnerClaudeConfig: filepath.Join(home, ".config", "claude"),
+		Projects:          filepath.Join(home, "Code"),
+		ProtectedRoots:    []string{filepath.Join(root, "daemon")},
+		UserTemp:          filepath.Join(root, "user", "T"),
+		UserCache:         filepath.Join(root, "user", "C"),
+		AgentCLI:          filepath.Join(root, "bin", "agent"),
+		AgentCLISHA256:    strings.Repeat("ab", 32),
+		Path:              []string{"/usr/bin", "/bin"},
+		StallLimit:        time.Minute,
+		EndGrace:          time.Second,
+		EndProofTimeout:   10 * time.Second,
+	}
+	classes, err := servedClasses(cfg, cordon.Launcher{
+		Socket: filepath.Join(root, "l.sock"), Binary: filepath.Join(root, "bin", "freesided"), Plist: filepath.Join(root, "agent.plist"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []domain.RunnerBackendClass
+	for _, class := range classes {
+		got = append(got, class.Backend.Class())
+	}
+	want := []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+		domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("served classes = %v, want every class, the cordoned one first: %v", got, want)
+	}
 }

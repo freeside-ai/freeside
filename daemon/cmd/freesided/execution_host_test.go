@@ -159,3 +159,22 @@ func TestExecutionHostPublicKeyPrintsTheDaemonKey(t *testing.T) {
 		t.Fatalf("a second public-key = %q, %v; want %q", second, err, first)
 	}
 }
+
+func TestNewExecutionHostIDIsAFreshHostKeyAlias(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	seen := map[domain.ExecutionHostID]bool{}
+	for range 2 {
+		id, err := newExecutionHostID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen[id] {
+			t.Fatalf("newExecutionHostID repeated %q", id)
+		}
+		seen[id] = true
+		if err := cordonhost.WriteKnownHosts(filepath.Join(dir, string(id)), string(id), executionHostTestKey); err != nil {
+			t.Fatalf("the id %q is no host key alias: %v", id, err)
+		}
+	}
+}
