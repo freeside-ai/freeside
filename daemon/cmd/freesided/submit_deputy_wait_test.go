@@ -96,3 +96,25 @@ func TestWaitForStartingDeputyEndsWhenAFailedStartServes(t *testing.T) {
 		}
 	})
 }
+
+func TestWaitForStartingDeputyEndsWhenAStartStops(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		db, _ := deputyWaitRoot(t)
+		acquisition := newDeputyPaths(filepath.Dir(db)).Acquisition
+		writeWaitFile(t, acquisition)
+		go func() {
+			time.Sleep(2 * time.Second)
+			if err := os.Remove(acquisition); err != nil {
+				t.Error(err)
+			}
+		}()
+		start := time.Now()
+		if err := waitForStartingDeputy(t.Context(), db, time.Minute, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		if waited := time.Since(start); waited < 2*time.Second || waited > 2*time.Second+deputyStartPoll {
+			t.Fatalf("waited %s, want until the acquisition went at 2s", waited)
+		}
+	})
+}

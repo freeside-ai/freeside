@@ -490,3 +490,27 @@ func TestHeldWorkNoticeSkipsAStoppedTask(t *testing.T) {
 		t.Fatalf("a stopped task's hold raised a notice: %v", err)
 	}
 }
+
+func TestReconcileHeldWorkNoticesWithNoneOpenLeavesTheRevision(t *testing.T) {
+	t.Parallel()
+	engine, st := newQuarantineEngine(t, t.Context())
+	revision := func() int64 {
+		t.Helper()
+		var state store.ServerState
+		if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			state, err = tx.ServerState(t.Context())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return state.Revision
+	}
+	before := revision()
+	if err := engine.reconcileHeldWorkNotices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if after := revision(); after != before {
+		t.Fatalf("a pass with no held-work notice open moved the revision %d to %d", before, after)
+	}
+}

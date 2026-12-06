@@ -18,9 +18,6 @@ const productionSourceIssueCheckpointKind = "production_source_issue_checkpoint"
 
 var errSourceIssueCheckpoint = errors.New("source issue checkpoint unavailable")
 
-// The two author sites share one durable observation, including a failed read.
-// This engine-private inbox row binds advisory prose to the candidate and source;
-// it never grants closure authority or changes the source's sensitivity class.
 type productionSourceIssueCheckpoint struct {
 	Version      string             `json:"version"`
 	RunID        domain.RunID       `json:"run_id"`

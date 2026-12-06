@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -105,5 +106,35 @@ func TestCheckSubmissionRefusesThePolicyThatReachedTheCheckpoint(t *testing.T) {
 		!strings.Contains(stderr, "inputs submission: validate specification policy: "+
 			"specification policy key is missing: specification.max_iterations") {
 		t.Fatalf("err %v\nstdout %s\nstderr %s", err, stdout, stderr)
+	}
+}
+
+func TestCheckSubmissionSeparatesUsageErrorsFromRefusals(t *testing.T) {
+	t.Parallel()
+	r := newCheckSubmissionRoot(t)
+	inputs := []string{"-task", r.task, "-policy", r.policy, "-publication", r.publication}
+	missingRoot := filepath.Join(filepath.Dir(r.root), "missing")
+	unreadableSettings := filepath.Join(filepath.Dir(r.root), "no-settings")
+	if err := os.MkdirAll(filepath.Join(unreadableSettings, "daemon"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		args  []string
+		usage bool
+	}{
+		"unknown flag":       {[]string{"-bogus"}, true},
+		"positional":         {append([]string{"-root", r.root, "extra"}, inputs...), true},
+		"relative root":      {append([]string{"-root", "root"}, inputs...), true},
+		"missing input":      {[]string{"-root", r.root, "-task", r.task}, true},
+		"unresolvable root":  {append([]string{"-root", missingRoot}, inputs...), true},
+		"settings not found": {append([]string{"-root", unreadableSettings}, inputs...), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := runCheckSubmissionCommand(t.Context(), tc.args, io.Discard, io.Discard)
+			if err == nil || errors.Is(err, errCheckSubmissionUsage) != tc.usage {
+				t.Fatalf("err %v, want usage %t", err, tc.usage)
+			}
+		})
 	}
 }

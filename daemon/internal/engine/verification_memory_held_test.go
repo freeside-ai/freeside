@@ -406,3 +406,84 @@ func TestEndOfTaskProofSkipsAReservationReleasedSinceTheRead(t *testing.T) {
 		t.Fatalf("proofs %d, alerts %d after the stale proof; want the release's proof alone", len(hf.asked), len(hf.alerts(t)))
 	}
 }
+
+func TestEndOfTaskProofSkipsAShutdownAndRetriesLater(t *testing.T) {
+	t.Parallel()
+	hf := newHeldFixture(t)
+	var read []domain.LaunchReservation
+	if err := hf.w.store.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		read, err = tx.ListOpenVerificationReservations(t.Context())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != 1 {
+		t.Fatalf("open reservations = %d, want 1", len(read))
+	}
+	shutdown, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := hf.w.reproveEndedVerification(shutdown, read[0]); err != nil || len(hf.asked) != 0 || !hf.held(t) {
+		t.Fatalf("proof at shutdown = %v, proofs %d, held = %v; want nothing proved", err, len(hf.asked), hf.held(t))
+	}
+	hf.pass(t)
+	if len(hf.asked) != 1 || hf.held(t) {
+		t.Fatalf("pass after a shutdown-skipped proof: proofs %d, held = %v; want one release", len(hf.asked), hf.held(t))
+	}
+}
+
+func TestEndOfTaskProofRetriesAfterABusyBuilder(t *testing.T) {
+	t.Parallel()
+	hf := newHeldFixture(t)
+	hf.w.rebuild = &ProjectImageRebuild{RecoverBuild: func(context.Context, domain.InvocationID) error { return nil }}
+	if err := hf.w.rebuild.MarkLeftLaneBuilds(t.Context(), hf.w.store); err != nil {
+		t.Fatal(err)
+	}
+	if !hf.w.rebuild.gate.tryAcquire(hf.w.rebuild.BuildLimit) {
+		t.Fatal("gate busy")
+	}
+	hf.pass(t)
+	hf.w.rebuild.gate.release()
+	if len(hf.asked) != 1 || !hf.held(t) || len(hf.alerts(t)) != 0 {
+		t.Fatalf("proof beside another build: proofs %d, held = %v, alerts %d; want held with no alert",
+			len(hf.asked), hf.held(t), len(hf.alerts(t)))
+	}
+	hf.pass(t)
+	if len(hf.asked) != 2 || hf.held(t) {
+		t.Fatalf("pass after the builder freed: proofs %d, held = %v; want a second proof that releases", len(hf.asked), hf.held(t))
+	}
+}
+
+func TestHeldVerificationProofOutlivesItsCaller(t *testing.T) {
+	t.Parallel()
+	hf := newHeldFixture(t)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := hf.w.proveHeldVerification(canceled, hf.run, hf.task.verificationInvocationID(), false); err != nil || len(hf.asked) != 1 {
+		t.Fatalf("proof under a canceled caller = %v, proofs %d; want one proof that passes", err, len(hf.asked))
+	}
+}
+
+func TestHeldVerificationFilesNoSecondAlertAfterAResolvedOne(t *testing.T) {
+	t.Parallel()
+	hf := newHeldFixture(t)
+	hf.proved = unjoinedProof
+	hf.pass(t)
+	hf.wantOneAlert(t, domain.StatusOpen)
+	if err := hf.w.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		return concludeVerificationMemoryHeld(t.Context(), tx, hf.task.verificationInvocationID(), hf.at, "Resolved by the test.")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := &productionPublicationWorkflow{
+		store: hf.w.store, attention: hf.w.attention, now: hf.w.now, launchBound: hf.w.launchBound,
+		proveVerificationAbsent: hf.w.proveVerificationAbsent,
+	}
+	if _, err := restarted.reconcile(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if len(hf.asked) != 2 || !hf.held(t) {
+		t.Fatalf("restarted proof count = %d, held = %v; want one more and held", len(hf.asked), hf.held(t))
+	}
+	hf.wantOneAlert(t, domain.StatusResolved)
+}

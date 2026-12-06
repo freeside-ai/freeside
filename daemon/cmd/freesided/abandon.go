@@ -17,15 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runAbandonMain implements `freesided abandon --task <id>` (issue #1318 D6):
-// it releases the task's WIP slot, durably closes that workflow episode, then
-// retires its decisions. Each step commits independently; -episode repairs
-// exactly the captured episode after a partial failure.
-//
-// It does not stop an in-flight provider execution or certify quiescence.
-// Routine submission milestones cannot reopen the released episode. A later
-// explicit, uncancelled reattempt needs cap-checked admission in the same write
-// as its new start; a cancellation fence always refuses it.
 func runAbandonMain(args []string) {
 	cfg, err := parseAbandonCommand(args, os.Stderr)
 	if err != nil {
@@ -74,9 +65,7 @@ type abandonCommandConfig struct {
 }
 
 type abandonResult struct {
-	TaskID domain.TaskID `json:"task_id"`
-	// Released is true when this call released a held WIP slot, false when the
-	// task held none (already abandoned, completed, or never started).
+	TaskID          domain.TaskID   `json:"task_id"`
 	Released        bool            `json:"released"`
 	RetiredItems    []domain.ItemID `json:"retired_items"`
 	Episode         int             `json:"episode"`
@@ -140,11 +129,6 @@ func runAbandonCommand(ctx context.Context, cfg abandonCommandConfig) (abandonRe
 	return result, finishAbandonedEpisode(ctx, st, &result)
 }
 
-// finishAbandonedEpisode runs what follows an abandonment's slot release:
-// it durably closes the episode's workflow, then retires its decisions.
-// Each step commits on its own and repeats as a no-op, so `abandon -task X
-// -episode N` and a retried `submit --replace` rerun it safely. On failure
-// result.Error carries the returned error, which names that repair command.
 func finishAbandonedEpisode(ctx context.Context, st *store.Store, result *abandonResult) error {
 	partial := func(step string, cause error) error {
 		err := fmt.Errorf("abandon: task %q episode %d: released_by_this_call=%t; workflow_closed=%t; %s: %w; repair with abandon -task %s -episode %d",
@@ -174,7 +158,6 @@ func finishAbandonedEpisode(ctx context.Context, st *store.Store, result *abando
 		return partial("close workflow", closureErr)
 	}
 	result.WorkflowClosed = true
-	// Retirement policy cannot undo either the slot release or the closure.
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		var err error
 		result.RetiredItems, err = engine.RetireClosedTaskWorkflowItems(ctx, tx, result.TaskID, result.Episode)

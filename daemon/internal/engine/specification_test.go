@@ -4426,3 +4426,84 @@ func TestSubmissionRecordsSubmittedIssue(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecificationSubmissionReadinessGatesOnlyNewWork(t *testing.T) {
+	t.Parallel()
+	f := newSpecificationFixture(t, true, 2)
+	spec := f.specWithSource(domain.SpecificationSource{})
+	notReady := func(_ context.Context, _ *store.ReadTx, project domain.ProjectID) error {
+		return &domain.ProjectNotReadyError{ProjectID: project, NotPassed: []domain.ProjectReadinessResult{{
+			Check: domain.ProjectReadinessTrustProfile, Status: domain.ProjectReadinessFailed, Detail: "no approved trust profile",
+		}}}
+	}
+	submit := func(spec SpecificationRunSpec, gate ProjectReadinessGate) error {
+		return f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			_, err := SubmitSpecificationRunTx(t.Context(), tx, spec, gate)
+			return err
+		})
+	}
+	if err := submit(spec, notReady); !errors.Is(err, domain.ErrProjectNotReady) {
+		t.Fatalf("new work on a project that is not ready = %v, want ErrProjectNotReady", err)
+	}
+	if err := submit(spec, nil); err != nil {
+		t.Fatalf("new work on a ready project: %v", err)
+	}
+	if err := submit(spec, notReady); err != nil {
+		t.Fatalf("replay of a recorded submission on a project that is not ready = %v, want convergence", err)
+	}
+	issueSubject := f.specWithSource(domain.SpecificationSource{
+		Kind:         domain.SpecificationSourceIssueSubject,
+		IssueSubject: &domain.IssueSubjectRef{Repo: "freeside-ai/freeside", RepositoryID: 1, IssueNumber: 659},
+	})
+	if err := submit(issueSubject, nil); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("issue-subject source in the transaction-scoped entry = %v, want ErrParentKeyMismatch", err)
+	}
+}
+
+func TestProductionAttemptRunIDDerivesRetriesOnly(t *testing.T) {
+	t.Parallel()
+	campaignID, err := ProductionCampaignIDForImplementation("implementation-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runID, err := ProductionAttemptRunID(campaignID, 1); err == nil {
+		t.Fatalf("attempt 1 derived %q, want a refusal: attempt 1 keeps its content-addressed identity", runID)
+	}
+	if runID, err := ProductionAttemptRunID(campaignID, 2); err != nil || runID == "implementation-run" {
+		t.Fatalf("attempt 2 run = %q, %v", runID, err)
+	}
+}
+
+func TestSpecificationRevisionFeedbackBodyDropsFramingOverTheBound(t *testing.T) {
+	t.Parallel()
+	question := domain.AgentQuestionFacts{Decisions: []domain.Decision{{
+		Question: "Which adapter?", WhyBlocking: "The scope depends on it.",
+	}}}
+	const short = "Narrow the scope to the current adapter only."
+	framed := specificationRevisionFeedbackBody(question, short)
+	if !strings.Contains(framed, "Decision 1: Which adapter?") || !strings.HasSuffix(framed, short) {
+		t.Fatalf("short answer body = %q, want the decision framing then the answer", framed)
+	}
+	full := strings.Repeat("x", domain.MaxSpecRevisionCommentBytes)
+	if got := specificationRevisionFeedbackBody(question, full); got != full {
+		t.Fatalf("bound-filling answer body is %d bytes, want the answer alone (%d bytes)", len(got), len(full))
+	}
+}
+
+func TestIsSpecificationInvocationIdentityBindsRunAndStage(t *testing.T) {
+	t.Parallel()
+	const runID = domain.RunID("specification-run")
+	id := specificationInvocationID(runID, 2)
+	if !IsSpecificationInvocationIdentity(id, runID, specificationStageID(runID)) {
+		t.Fatal("the run's own specification invocation and stage were not one identity")
+	}
+	if IsSpecificationInvocationIdentity(id, "foreign-run", specificationStageID("foreign-run")) {
+		t.Fatal("a foreign run matched the specification invocation")
+	}
+	if IsSpecificationInvocationIdentity(id, runID, "foreign-stage") {
+		t.Fatal("a foreign stage matched the specification invocation")
+	}
+	if IsSpecificationInvocationIdentity(productionInvocationID("implementation-run"), runID, specificationStageID(runID)) {
+		t.Fatal("a production invocation matched a specification identity")
+	}
+}

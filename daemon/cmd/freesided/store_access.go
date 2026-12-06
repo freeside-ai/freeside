@@ -26,8 +26,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/usagecollect"
 )
 
-// storeAccess selects the direct store only while holding the daemon's lock.
-// A live daemon always owns its store; clients never open that database.
 type storeAccess struct {
 	lock   *daemonlock.Lock
 	client *controlClient
@@ -84,8 +82,6 @@ func openStoreOrControl(dbPath string) (_ storeAccess, err error) {
 	}
 	client, err := newControlClient(canonical)
 	if errors.Is(err, fs.ErrNotExist) {
-		// A starting daemon holds the lock before it serves, so a missing
-		// address isn't proof of an old daemon.
 		return storeAccess{}, fmt.Errorf("%s.daemon.lock is held, but its daemon has published no control address yet: "+
 			"a daemon that is starting publishes it once it serves, so wait and rerun; "+
 			"a daemon too old to publish one needs a stop or an upgrade: %w", canonical, err)
@@ -114,44 +110,22 @@ func (a storeAccess) Close() error {
 type (
 	daemonStoreContextKey struct{}
 	daemonStoreContext    struct {
-		store           *store.Store
-		blobs           *signet.BlobStore
-		backupFiles     *store.LocalBackupFiles
-		dbPath          string
-		approvedRecipes map[domain.Digest]bool
-		// repositoryIDs are the repositories the daemon serves, whose adopted
-		// recipes (plan §5.7, Project-image upkeep) the daemon approves too.
-		repositoryIDs []int64
-		// credentialIntegrityProbe is the running daemon's live probe, nil
-		// when the daemon has no runtime to observe with. A command that
-		// opens the store itself never has one.
-		credentialIntegrityProbe daemoncompose.CredentialIntegrityProbe
-		commitWorkflowClosure    func(context.Context, domain.TaskID, func() error) error
-		// commitTaskStop orders a Stop against invocation launch, the guard
-		// a client's Stop runs under.
-		commitTaskStop func(context.Context, domain.TaskID, func() error) error
-		// releaseVerificationMemory is the running daemon's engine release
-		// (release-verification-memory), nil when no engine runs.
+		store                     *store.Store
+		blobs                     *signet.BlobStore
+		backupFiles               *store.LocalBackupFiles
+		dbPath                    string
+		approvedRecipes           map[domain.Digest]bool
+		repositoryIDs             []int64
+		credentialIntegrityProbe  daemoncompose.CredentialIntegrityProbe
+		commitWorkflowClosure     func(context.Context, domain.TaskID, func() error) error
+		commitTaskStop            func(context.Context, domain.TaskID, func() error) error
 		releaseVerificationMemory func(context.Context, domain.TaskID, bool) (engine.VerificationMemoryRelease, error)
-		// releaseDaemonMemory is the running daemon's release for held daemon
-		// reservations (release-daemon-memory), nil when no container driver runs.
-		releaseDaemonMemory func(context.Context, domain.InvocationID) (daemoncompose.DaemonMemoryRelease, error)
-		// usageCollection is the running daemon's usage collection. A
-		// command that opens the store itself never has one.
-		usageCollection *usagecollect.Coordinator
-		// running is the running daemon's count of in-process work, where
-		// the doctor command counts its probe.
-		running *engine.RunningWork
+		releaseDaemonMemory       func(context.Context, domain.InvocationID) (daemoncompose.DaemonMemoryRelease, error)
+		usageCollection           *usagecollect.Coordinator
+		running                   *engine.RunningWork
 	}
 )
 
-// requireApproved refuses any of recipes the running daemon does not
-// approve. The daemon approves the operator's set, every stored project's
-// recipe, and every recipe adopted for a repository it serves, and no recipe
-// adopted for one it does not; the effect-proposal recipe is the store's own,
-// so it always passes. Passing only lets a command read or use the daemon's
-// store: which project's work a recipe verifies is decided per project
-// (engine.ProjectAuthority).
 func (d daemonStoreContext) requireApproved(ctx context.Context, recipes map[domain.Digest]bool) error {
 	var effective map[domain.Digest]bool
 	for digest := range recipes {
@@ -161,9 +135,6 @@ func (d daemonStoreContext) requireApproved(ctx context.Context, recipes map[dom
 		if effective == nil {
 			effective = map[domain.Digest]bool{}
 			if err := d.store.Read(ctx, func(tx *store.ReadTx) error {
-				// Repository 0 has no adoptions, so it adds the operator's
-				// set and every stored project's recipe, also when the
-				// daemon serves no repository.
 				for _, repositoryID := range append([]int64{0}, d.repositoryIDs...) {
 					recipes, err := tx.EffectiveApprovedRecipes(ctx, repositoryID)
 					if err != nil {
@@ -321,8 +292,6 @@ func callCommand(ctx context.Context, client *controlClient, route string, paylo
 }
 
 func canonicalControlArgs(args []string, dbPath string) []string {
-	// Each command has already parsed successfully, so its final -db wins.
-	// Appending avoids changing a user value that happens to look like a flag.
 	canonical := append([]string(nil), args...)
 	if len(canonical) > 0 && canonical[len(canonical)-1] == "--" {
 		canonical = canonical[:len(canonical)-1]
@@ -354,13 +323,6 @@ type controlEnvelope struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
-// maxControlRequestBytes accommodates the aggregate prepared submission, not
-// just its input files. Two 4 MiB byte slices need 11 MiB after base64 encoding;
-// Keys and ResolvedPolicy repeat up to 8 MiB of canonical policy JSON. Derived
-// paths can add 8 MiB (splitting a comma adds two quotes), and the numeric
-// work-unit declaration adds 4 MiB. Publication's bounded strings fit within
-// 1 MiB even with six-byte JSON escapes. Round that 32 MiB subtotal up by two
-// input-file budgets for CLI identities, database path, and envelope fields.
 const maxControlRequestBytes = 10 * maxSubmissionFileBytes
 
 func newControlClient(dbPath string) (*controlClient, error) {

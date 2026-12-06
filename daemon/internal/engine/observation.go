@@ -13,39 +13,18 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The engine writes the run-observation projection (issue #394): milestones
-// in the transactions that commit workflow facts, plus paced hold and
-// liveness observations from its reconcile passes. Everything here is
-// projection: no engine, recovery, or publication decision reads it back.
-
-// observationRefreshInterval paces the per-pass observation upserts: an
-// unchanged observation is rewritten at most this often, so the 100 ms
-// reconcile cadence does not turn into constant WAL churn while a run
-// executes. It is deliberately far inside the reader-side
-// domain.DefaultObservationFreshnessWindow, so a paced write is never
-// mistaken for an observation gap.
 const observationRefreshInterval = 10 * time.Second
 
-// observationStamp is the last written observation state for one key, used
-// only for pacing (never as authority).
 type observationStamp struct {
 	state string
 	at    time.Time
 }
 
-// observationPace decides whether a changed-or-stale write is due and
-// remembers what was written. It is engine-process state: a restart forgets
-// it, which is correct, because the first pass after a restart should
-// re-observe everything.
 type observationPace struct {
 	mu    sync.Mutex
 	stamp map[string]observationStamp
 }
 
-// observationPaceSweepSize bounds the pacing map for the daemon lifetime: a
-// concluded run stops being observed, so its stamp only goes stale, and the
-// sweep drops stale stamps once the map is large enough to matter. Dropping
-// a live stamp is harmless — the next pass rewrites it (one extra upsert).
 const observationPaceSweepSize = 256
 
 func (p *observationPace) due(key, state string, now time.Time) bool {
@@ -53,21 +32,12 @@ func (p *observationPace) due(key, state string, now time.Time) bool {
 	return due
 }
 
-// dueChanged reports whether a changed-or-stale write is due and, when it is,
-// whether the state changed since the last written stamp (a first observation
-// counts as a change). The change bit lets a caller log once per real
-// transition while the periodic freshness refresh (a due write with the same
-// state) stays silent.
 func (p *observationPace) dueChanged(key, state string, now time.Time) (due, changed bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.stamp == nil {
 		p.stamp = make(map[string]observationStamp)
 	}
-	// A negative age means the clock stepped back past the stamp; suppressing
-	// until wall time caught up would leave a future-dated observation
-	// standing (which readers derive as a gap), so a rolled-back clock is
-	// immediately due and the stamp is replaced.
 	last, ok := p.stamp[key]
 	if ok && last.state == state {
 		if age := now.Sub(last.at); age >= 0 && age < observationRefreshInterval {
@@ -85,17 +55,12 @@ func (p *observationPace) dueChanged(key, state string, now time.Time) (due, cha
 	return true, !ok || last.state != state
 }
 
-// forget drops one stamp so a write that failed after due() said yes is not
-// suppressed on the retrying pass.
 func (p *observationPace) forget(key string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.stamp, key)
 }
 
-// observedStatus maps the driver vocabulary onto the observation mirror.
-// Behaviour dispatch, so no default: a new driver status must declare its
-// observed form; the trailing return rejects the invalid zero value.
 func observedStatus(s exec.Status) (domain.ObservedInvocationStatus, bool) {
 	switch s {
 	case exec.StatusPending:
@@ -116,13 +81,8 @@ func observedStatus(s exec.Status) (domain.ObservedInvocationStatus, bool) {
 	return "", false
 }
 
-// ErrImageUpkeepPending holds a writer attempt whose base no admitted image
-// serves yet while image upkeep has a resolution pending. Errors carrying it
-// are ImageUpkeepPendingError, which names what the hold waits on.
 var ErrImageUpkeepPending = errors.New("image upkeep is pending for the run's base")
 
-// ImageUpkeepPendingError is an ErrImageUpkeepPending hold with the typed
-// fact the run's image_upkeep_pending hold records.
 type ImageUpkeepPendingError struct {
 	Hold domain.ImageUpkeepHold
 }
@@ -131,17 +91,10 @@ func (e *ImageUpkeepPendingError) Error() string {
 	return fmt.Sprintf("%s: waiting on %s", ErrImageUpkeepPending, e.Hold.Pending)
 }
 
-// Is matches ErrImageUpkeepPending.
 func (e *ImageUpkeepPendingError) Is(target error) bool { return target == ErrImageUpkeepPending }
 
-// ErrQuotaWindowExhausted holds a parked attempt: the provider refused the
-// attempt before it for quota, and the pool's record still marks the refused
-// window exhausted. Errors carrying it are QuotaWindowExhaustedError, which
-// names the window and its reset.
 var ErrQuotaWindowExhausted = errors.New("the refused quota window has not reset")
 
-// QuotaWindowExhaustedError is an ErrQuotaWindowExhausted hold with the typed
-// fact the run's quota_window_exhausted hold records.
 type QuotaWindowExhaustedError struct {
 	Hold domain.QuotaWindowHold
 }
@@ -151,15 +104,8 @@ func (e *QuotaWindowExhaustedError) Error() string {
 		e.Hold.Window, e.Hold.Pool, e.Hold.ResetsAt.Format(time.RFC3339))
 }
 
-// Is matches ErrQuotaWindowExhausted.
 func (e *QuotaWindowExhaustedError) Is(target error) bool { return target == ErrQuotaWindowExhausted }
 
-// holdDetail is the typed fact beside a hold reason: an admission refusal
-// beside admission_policy_refused, what image upkeep waits on beside
-// image_upkeep_pending, the full pool beside usage_pool_exhausted, the
-// exhausted window beside quota_window_exhausted, the memory arithmetic
-// beside machine_capacity, the hosts considered beside cordoned_launch_cap,
-// and none of them otherwise.
 type holdDetail struct {
 	refusal         *domain.AdmissionRefusal
 	imageUpkeep     *domain.ImageUpkeepHold
@@ -169,7 +115,6 @@ type holdDetail struct {
 	cordonedLaunch  *domain.CordonedLaunchHold
 }
 
-// holdDetailFor derives the detail an error's hold records.
 func holdDetailFor(err error) holdDetail {
 	detail := holdDetail{refusal: admissionRefusalDetail(err)}
 	var pending *ImageUpkeepPendingError
@@ -200,10 +145,6 @@ func holdDetailFor(err error) holdDetail {
 	return detail
 }
 
-// productionBlockReason maps a definitive publication block reason onto its
-// closed code. The vocabulary is exactly the daemon's own definitive
-// reasons; recovery already fails closed on any other string, so an
-// unmatched reason here is the same contract violation.
 func productionBlockReason(reason string) (domain.RunHoldReason, bool) {
 	if mapped, ok := domain.DefinitivePublicationBlockReason(reason); ok {
 		return mapped, true
@@ -214,17 +155,12 @@ func productionBlockReason(reason string) (domain.RunHoldReason, bool) {
 	return "", false
 }
 
-// observeInvocation records one paced liveness observation from a driver
-// inspection. The observation carries only the mirrored status and the live
-// bit: never the driver's summary, transcript, or any other payload.
 func (e *Engine) observeInvocation(
 	ctx context.Context, runID domain.RunID,
 	invocationID domain.InvocationID, inspection exec.Inspection,
 ) error {
 	status, ok := observedStatus(inspection.Status)
 	if !ok {
-		// The caller validates the inspection on its own path; an
-		// unclassifiable status records nothing here.
 		return nil
 	}
 	now := time.Now().UTC()
@@ -248,10 +184,6 @@ func (e *Engine) observeInvocation(
 	return nil
 }
 
-// observeRunHold records one paced hold observation for a run. detail is
-// empty except beside admission_policy_refused, image_upkeep_pending,
-// usage_pool_exhausted, quota_window_exhausted, machine_capacity, and
-// cordoned_launch_cap (holdDetailFor).
 func (e *Engine) observeRunHold(
 	ctx context.Context, runID domain.RunID,
 	invocationID domain.InvocationID, reason domain.RunHoldReason, detail holdDetail,
@@ -271,10 +203,6 @@ func (e *Engine) observeRunHold(
 		e.pace.forget(key)
 		return err
 	}
-	// Log only on a reason change, not on the periodic freshness refresh the
-	// pace gate also lets through: a long-lived hold otherwise emits an Info
-	// record every observationRefreshInterval, which buries the operational
-	// signal this line adds.
 	if changed {
 		attrs := []any{"run", string(runID), "invocation", string(invocationID), "reason", string(reason)}
 		if detail.refusal != nil {
@@ -302,8 +230,6 @@ func (e *Engine) observeRunHold(
 	return nil
 }
 
-// holdPaceState is the pacer's state for a hold: a changed detail is a
-// changed state, so it is written at once rather than at the next refresh.
 func holdPaceState(reason domain.RunHoldReason, detail holdDetail) string {
 	state := string(reason)
 	if refusal := detail.refusal; refusal != nil {
@@ -344,16 +270,12 @@ func holdPaceState(reason domain.RunHoldReason, detail holdDetail) string {
 			capacity.ReservationMiB, capacity.ReservedMiB, capacity.BudgetMiB, capacity.Ahead)
 	}
 	if cordoned := detail.cordonedLaunch; cordoned != nil {
-		// The fact holds only strings, numbers, and lists, so its encoding
-		// can't fail and is the same for the same fact.
 		body, _ := json.Marshal(cordoned)
 		state += "+" + string(body)
 	}
 	return state
 }
 
-// recordRunHold is the shared write: the publication workflow uses it
-// directly because its retry window already paces it.
 func recordRunHold(
 	ctx context.Context, tx *store.WriteTx, runID domain.RunID,
 	invocationID domain.InvocationID, reason domain.RunHoldReason,
@@ -370,13 +292,6 @@ func recordRunHold(
 	return tx.RecordRunHold(ctx, hold)
 }
 
-// observeRefusalHold records a paced hold observation for an attempt that an
-// acceptance pass skips on a mutable admission-policy refusal, so the operator
-// sees why work stopped instead of a silent skip (issues #1181, #435). A
-// refusal that classifies onto no hold reason records nothing and keeps its
-// ordinary skip. The other half of the lifecycle is clearRefusalHold, which
-// removes the hold on the next acceptance pass that ends without a refusal
-// (issue #1194).
 func (e *Engine) observeRefusalHold(
 	ctx context.Context, runID domain.RunID, invocationID domain.InvocationID, err error,
 ) error {
@@ -387,22 +302,8 @@ func (e *Engine) observeRefusalHold(
 	return e.observeRunHold(ctx, runID, invocationID, reason, holdDetailFor(err))
 }
 
-// refusalRecoveredPaceState paces clearRefusalHold on the run's hold key
-// without ever naming a hold reason, mirroring publicationAttemptPaceState: it
-// is the pacer's record that this run's refusal holds were already cleared,
-// not an observation of a hold. A later real refusal stamps its reason on the
-// same key, which makes the next clear immediately due again.
 const refusalRecoveredPaceState = "refusal-recovered"
 
-// clearRefusalHold removes any hold an earlier mutable admission-policy refusal
-// recorded for the run, once an acceptance pass ends without a refusal. The
-// clear is cause-scoped over the refusal class (a delete predicate per reason),
-// so a hold naming any other cause (a dispatch capacity hold, an operator stop)
-// keeps its row and its span; and it is paced on the run's hold key like the
-// hold writes, so a run whose holds are already cleared does not issue a delete
-// per reconcile. The hold is observability-only: the held-work notice
-// (held_work_notice.go) reads it back to raise and resolve itself, and no
-// workflow, recovery, or publication decision does.
 func (e *Engine) clearRefusalHold(ctx context.Context, runID domain.RunID) error {
 	key := "hold:" + string(runID)
 	if !e.pace.due(key, refusalRecoveredPaceState, time.Now().UTC()) {

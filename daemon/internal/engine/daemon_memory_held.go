@@ -19,10 +19,6 @@ func daemonMemoryHeldPrefix(id domain.InvocationID) string {
 	return daemonMemoryHeldItemPrefix + string(id) + "-"
 }
 
-// daemonMemoryHeldReservation returns the reservation id an alert's item id
-// names. The remainder after the reservation id is the filing revision alone,
-// so the alert of "image-registry-5000" never reads as one for
-// "image-registry" or another id sharing a prefix.
 func daemonMemoryHeldReservation(itemID domain.ItemID) (domain.InvocationID, bool) {
 	rest, ok := strings.CutPrefix(string(itemID), daemonMemoryHeldItemPrefix)
 	if !ok {
@@ -39,11 +35,6 @@ func daemonMemoryHeldReservation(itemID domain.ItemID) (domain.InvocationID, boo
 	return domain.InvocationID(rest[:cut]), true
 }
 
-// fileDaemonMemoryHeld files the alert for a kept daemon reservation unless an
-// alert for this reservation id already exists, in any status, created at or
-// after reservedAt: keeping the same reservation again, even after the
-// operator acknowledged the first item, files none, while a reused id
-// (image-registry-<port>) reserved again after a release alerts again if kept.
 func fileDaemonMemoryHeld(
 	ctx context.Context, tx *store.WriteTx, reservation domain.LaunchReservation, reservedAt time.Time,
 	proof error, createdAt time.Time,
@@ -57,8 +48,6 @@ func fileDaemonMemoryHeld(
 		if !ok || id != reservation.InvocationID {
 			continue
 		}
-		// A refused row's id is its own column; without a decoded CreatedAt
-		// treat it as an existing alert so repeated keeps never pile up items.
 		if row.Err != nil || row.Item == nil || row.Item.CreatedAt == nil || !row.Item.CreatedAt.Before(reservedAt) {
 			return nil
 		}
@@ -70,8 +59,6 @@ func fileDaemonMemoryHeld(
 	return tx.PutAttentionItem(ctx, item)
 }
 
-// concludeDaemonMemoryHeld concludes any open daemon_memory_held item for id.
-// When no item is open for id it writes nothing.
 func concludeDaemonMemoryHeld(
 	ctx context.Context, tx *store.WriteTx, id domain.InvocationID, now time.Time, reason string,
 ) error {

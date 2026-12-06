@@ -32,11 +32,6 @@ type attentionDiscussionCardFacts struct {
 	ReviewDisputeClaims         []domain.AgentClaim                        `json:"review_dispute_claims,omitempty"`
 }
 
-// reconcileAttentionDiscussions consumes the conversation intents that do not
-// belong to a workspace workflow. One malformed or foreign intent stays
-// pending and cannot stop unrelated reconciliation work. A reply's model call
-// and its acceptance run outside the pass (#3215), so the count this returns
-// is the replies accepted since the previous pass.
 func (e *Engine) reconcileAttentionDiscussions(ctx context.Context) (int, error) {
 	var pending []store.QueueEntry
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -92,15 +87,7 @@ func (e *Engine) reconcileAttentionDiscussions(ctx context.Context) (int, error)
 		if held {
 			continue
 		}
-		// The model call and the acceptance of its reply run outside the
-		// pass, one per intent (#3215). answerAttentionDiscussion accepts
-		// through a pre-commit gate that re-checks the card the call
-		// answered, so a reply that won its claim lands even when the
-		// workflow closes while the model answers.
 		e.discussions.Go(entry.IdempotencyKey, func() {
-			// A worker for this intent that finished after the pass loaded
-			// it may have answered already, so read the discussion again
-			// and never ask the model twice for one reply.
 			asked, err := e.loadAttentionDiscussion(ctx, entry)
 			if err != nil || asked == nil || asked.reply != nil {
 				return
@@ -115,11 +102,6 @@ func (e *Engine) reconcileAttentionDiscussions(ctx context.Context) (int, error)
 	return accepted, nil
 }
 
-// answerAttentionDiscussion asks the model for discussion's reply and
-// accepts it, reporting whether it accepted one. It runs outside the pass
-// (#3215). An error it returns stops the next pass, as it stopped the pass
-// that answered before the call moved out; a reply that stays pending is
-// logged and a later pass asks again.
 func (e *Engine) answerAttentionDiscussion(ctx context.Context, discussion attentionDiscussion) (bool, error) {
 	entry := discussion.entry
 	reply, err := e.produceAttentionDiscussionReply(ctx, discussion)
@@ -152,13 +134,6 @@ func (e *Engine) answerAttentionDiscussion(ctx context.Context, discussion atten
 	return true, e.retireAttentionDiscussion(ctx, entry.IdempotencyKey)
 }
 
-// attentionDiscussionHeld applies the same fail-closed operating-state rule
-// as invocation dispatch before starting a new external inference call, and
-// holds every call, in any operating mode, while an update drain or an
-// execution pause is in force (issue #3104). Unattended, it also holds a call
-// for a card of a project that is not ready, as dispatch holds that
-// project's launches (#3212). A completion authenticated above is retirement
-// work, not new work, and never reaches this gate.
 func (e *Engine) attentionDiscussionHeld(ctx context.Context, project domain.ProjectID) (bool, error) {
 	attended := e.admission != nil && e.admission.environment.OperatingMode == domain.ModeAttendedDev
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {

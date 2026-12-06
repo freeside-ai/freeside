@@ -5,9 +5,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// summaryClaimForInvocation returns the one renderable summary claim produced
-// by the named stage invocation. A duplicate, malformed, artifact-only, or
-// misbound reserved claim has no summary authority.
 func summaryClaimForInvocation(
 	claims []domain.AgentClaim, invocationID domain.InvocationID,
 ) (domain.AgentClaim, bool) {
@@ -33,11 +30,6 @@ func summaryClaimForInvocation(
 	return claim, true
 }
 
-// normalizeSummaryClaims preserves every claim and digest row, but removes
-// inline prose from reserved claims that cannot hold the one summary role for
-// this invocation. Clients route only a reserved inline claim into layer 2, so
-// the remaining artifact reference stays visible as an ordinary claim without
-// rendering unauthenticated summary prose.
 func normalizeSummaryClaims(
 	claims []domain.AgentClaim, invocationID domain.InvocationID,
 ) []domain.AgentClaim {

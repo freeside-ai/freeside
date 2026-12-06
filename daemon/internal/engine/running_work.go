@@ -9,23 +9,15 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// RunningWork counts the work a restart would cut short that exists only in
-// this process: verification jobs, image builds, probes, and publication
-// passes (issue #3104). The restart readiness read adds these counts to the
-// kinds the store records. Share one value per daemon. A nil *RunningWork
-// counts nothing, for compositions and tests that serve no readiness read.
 type RunningWork struct {
 	mu     sync.Mutex
 	counts map[domain.RestartBlockerKind]int
 }
 
-// NewRunningWork returns an empty counter.
 func NewRunningWork() *RunningWork {
 	return &RunningWork{counts: make(map[domain.RestartBlockerKind]int)}
 }
 
-// Begin counts one unit of kind as running until the returned end is called.
-// end is safe to call more than once; only the first call counts.
 func (r *RunningWork) Begin(kind domain.RestartBlockerKind) (end func()) {
 	if r == nil {
 		return func() {}
@@ -46,7 +38,6 @@ func (r *RunningWork) Begin(kind domain.RestartBlockerKind) (end func()) {
 	}
 }
 
-// Counts returns a copy of the running count of each kind.
 func (r *RunningWork) Counts() map[domain.RestartBlockerKind]int {
 	if r == nil {
 		return nil
@@ -56,11 +47,6 @@ func (r *RunningWork) Counts() map[domain.RestartBlockerKind]int {
 	return maps.Clone(r.counts)
 }
 
-// BeginUnlessDraining starts one unit of in-process work of kind: it counts
-// the work as running, then refuses while an update drain or an execution
-// pause is in force (store.RequireNewWorkOpen). The count comes first so a readiness read that lands
-// between the check and the launch still sees the work; a refusal, or a
-// failed read, ends the count before returning.
 func (r *RunningWork) BeginUnlessDraining(
 	ctx context.Context, st *store.Store, kind domain.RestartBlockerKind,
 ) (end func(), err error) {

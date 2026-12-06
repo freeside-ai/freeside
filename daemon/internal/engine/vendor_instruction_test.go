@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -240,5 +242,29 @@ func TestSnapshotVendorInstructionsHonorsCancellation(t *testing.T) {
 	)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("snapshot = %v, want %v", err, context.Canceled)
+	}
+}
+
+func TestSnapshotVendorInstructionsRefusesAFIFOWithoutBlocking(t *testing.T) {
+	t.Parallel()
+	fifo := filepath.Join(t.TempDir(), "CLAUDE.md")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := snapshotVendorInstructions(t.Context(), claudeInstructions(fifo))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("snapshot accepted a FIFO")
+		}
+	case <-time.After(10 * time.Second):
+		if writer, err := syscall.Open(fifo, syscall.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = syscall.Close(writer)
+		}
+		t.Fatalf("snapshot blocked opening a FIFO with no writer, then returned %v", <-done)
 	}
 }

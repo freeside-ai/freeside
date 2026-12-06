@@ -30,10 +30,6 @@ const (
 	maxAdjudicationAttachmentTotal = 1 << 20
 )
 
-// findingAdjudicator is the engine-side judgment seam for the residue that the
-// exact classifier/containment fast path cannot decide. Production installs the
-// inference adapter when the adjudicator site is configured; tests may install
-// a deterministic fake.
 type findingAdjudicator interface {
 	Adjudicate(context.Context, findingAdjudicationRequest) ([]domain.FindingAdjudicationEntry, error)
 }
@@ -80,8 +76,6 @@ const (
 	findingDissentRemediationReemitted findingAdjudicationDissentKind = "remediation_reemitted"
 )
 
-// findingAdjudicationDissent is the typed re-entry carrier reserved for #842
-// and #843. Dissent never widens scope itself; it forces a fresh adjudication.
 type findingAdjudicationDissent struct {
 	Kind       findingAdjudicationDissentKind
 	FindingIDs []domain.FindingID
@@ -114,8 +108,6 @@ func pathExists(root, path string) (bool, error) {
 		case err != nil:
 			return false, err
 		case i < len(parts)-1 && info.Mode()&os.ModeSymlink != 0:
-			// A Git tree cannot contain a descendant beneath a symlink blob.
-			// Do not follow the worktree link and accidentally resolve a host path.
 			return false, nil
 		}
 	}
@@ -193,8 +185,6 @@ func (w *productionPublicationWorkflow) reconcileFindingAdjudicationWithDissent(
 		return productionReviewPending, err
 	}
 	if parked != nil {
-		// A human decision was consumed above. Stop and legacy cards without
-		// an executable decision retain the external cycle's terminal ending.
 		if task.externalReviewFirstRound(record) &&
 			(parked.Status != domain.StatusOpen || !parked.Offers(domain.ActionAdjudicateFindings)) {
 			return productionReviewEscalated, nil
@@ -202,8 +192,6 @@ func (w *productionPublicationWorkflow) reconcileFindingAdjudicationWithDissent(
 		return productionReviewPending, nil
 	}
 
-	// Classification is advisory availability: a missing or failed annotation
-	// becomes model residue and parks, never a workflow-wide outage.
 	_, _ = w.classifyReviewFindings(ctx, task, record)
 	materialityThreshold := resolvedFindingThreshold(
 		binding.resolvedPolicy, findingMaterialityThresholdKey)
@@ -268,10 +256,6 @@ func (w *productionPublicationWorkflow) reconcileFindingAdjudicationWithDissent(
 			Surface: surfacePath, Compatibility: compatibility,
 		})
 	}
-	// An external review cycle's first round also judges the open findings the
-	// cycle admits. A reviewer outside Freeside wrote them: nothing classifies
-	// one and the fast path never routes one, so each is residue for the
-	// adjudicator, which reads it quoted (issue #1767 decision 3).
 	external, err := w.openExternalFindings(ctx, task, record)
 	if err != nil {
 		return productionReviewPending, err
@@ -330,8 +314,6 @@ func (w *productionPublicationWorkflow) reconcileFindingAdjudicationWithDissent(
 	if err != nil {
 		return productionReviewPending, err
 	}
-	// A batch that cannot fit the persisted bound parks the round rather than
-	// failing the lane at PutFindingAdjudication (#961).
 	if _, err := artifact.Encode(); errors.Is(err, domain.ErrFindingAdjudicationOversized) {
 		return w.parkUnacceptedFindingBatch(ctx, task, record, parkBatchOversized, "")
 	} else if err != nil {
@@ -370,10 +352,6 @@ type findingAdjudicationDiscussion struct {
 	reply        *domain.Message
 }
 
-// reviseFindingAdjudication consumes only an authenticated Discuss turn bound
-// to the current artifact. Each prior entry is reconsidered while engine facts
-// are re-derived from the bound trees. The successor remains behind a new human
-// decision item, so conversation text cannot execute a route.
 func (w *productionPublicationWorkflow) reviseFindingAdjudication(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -458,9 +436,6 @@ func (w *productionPublicationWorkflow) reviseFindingAdjudication(
 	if err != nil {
 		return prior, err
 	}
-	// The size check precedes acceptance because a completion is accepted
-	// once: a successor that cannot fit the persisted bound ends the
-	// discussion as unavailable with prior still the round head (#961).
 	if _, err := successor.Encode(); errors.Is(err, domain.ErrFindingAdjudicationOversized) {
 		w.logAdjudicationRefusal(ctx, task, record, parkBatchOversized, "")
 		if discussion.reply != nil {
@@ -519,8 +494,6 @@ func (w *productionPublicationWorkflow) reviseFindingAdjudication(
 		if err != nil {
 			return err
 		}
-		// The replacement is built first so the predecessor's conclusion can
-		// name it; the predecessor is still written first.
 		predecessor.ItemVersion++
 		predecessor, err = predecessor.ConcludeByDaemon(domain.ConcludedBySupersession, w.now().UTC(),
 			"Superseded by the adjudicator's revised recommendation after discussion.", &replacement.ID)
@@ -809,8 +782,6 @@ func (w *productionPublicationWorkflow) findingAdjudicationRevisionInputs(
 			if err != nil {
 				return err
 			}
-			// A revision keeps the compatibility the first adjudication gave
-			// the hand-back comment, read from the round's authority.
 			if !slices.Contains(record.FindingIDs, finding.ID) {
 				authority, found, err := tx.ExternalReviewAuthorityForRound(ctx, record)
 				if err != nil {
@@ -852,10 +823,6 @@ func (w *productionPublicationWorkflow) findingAdjudicationRevisionInputs(
 	return residue, nil
 }
 
-// findingRemediationSurface derives the two engine facts an adjudication reads
-// for one finding from its stored location and the round's trees: the path a
-// fix would touch ("" when the location names none in either tree) and whether
-// the run's declared paths contain it.
 func findingRemediationSurface(
 	finding domain.Finding, declaredPaths []string, baseRoot, candidateRoot string,
 ) (string, domain.WorkUnitCompatibility, error) {
@@ -895,8 +862,6 @@ func validateModelAdjudicationEntries(
 	return nil
 }
 
-// Preserve valid answers independently. Required answers below threshold must
-// lose their remediation route before any consumer can select work to fix.
 func acceptedModelAdjudicationEntries(
 	residue []findingAdjudicationInput, entries []domain.FindingAdjudicationEntry,
 	threshold domain.DispatchThreshold,
@@ -1043,8 +1008,6 @@ func (w *productionPublicationWorkflow) parkUnacceptedFindingBatch(
 	cause adjudicationParkCause, fallback inference.FallbackReason,
 ) (productionReviewGateState, error) {
 	w.logAdjudicationRefusal(ctx, task, record, cause, fallback)
-	// The first round stays pending so reconciliation can consume the
-	// person's authenticated routes, including after a restart.
 	if task.externalReviewFirstRound(record) {
 		return w.awaitExternalReviewDecision(ctx, task, record, externalReviewVerdict(record))
 	}
@@ -1105,12 +1068,6 @@ func (w *productionPublicationWorkflow) reserveFindingAdjudicationRevisionAttent
 	)
 }
 
-// reviewRoundDispositionComplete reports whether every finding the round has
-// to answer holds an outcome: each finding the review record lists and, in an
-// external review cycle's first round, each open external finding the cycle
-// admits. The second set is not in the record, so a clean record there is
-// complete only once those findings are answered. Readiness reads this too,
-// so an unanswered external finding withholds it.
 func (w *productionPublicationWorkflow) reviewRoundDispositionComplete(
 	ctx context.Context, task productionPublicationTask, record domain.ReviewRecord,
 ) (bool, error) {
@@ -1154,20 +1111,10 @@ func (w *productionPublicationWorkflow) reviewRoundDispositionComplete(
 	return true, nil
 }
 
-// findingLookup reads a stored Finding by ID. Both *store.ReadTx and
-// *store.WriteTx satisfy it (WriteTx promotes the ReadTx method), so the
-// producer loads the daemon-authenticated finding coordinates from whichever
-// transaction handle the caller already holds, never opening a nested one.
 type findingLookup interface {
 	GetFinding(ctx context.Context, id domain.FindingID) (domain.Finding, error)
 }
 
-// loadAdjudicationFindings loads the immutable stored Finding for each artifact
-// entry, keyed by finding ID, so findingAdjudicationBinding can project the
-// daemon-authenticated message and location the store re-gate authenticates
-// (#892). Every entry's finding was loaded when the artifact was produced, so a
-// missing one is a store-integrity fault surfaced (GetFinding fails closed)
-// rather than a silently blank projection.
 func loadAdjudicationFindings(
 	ctx context.Context, lookup findingLookup, artifact domain.FindingAdjudication,
 ) (map[domain.FindingID]domain.Finding, error) {
@@ -1191,12 +1138,6 @@ func findingAdjudicationBinding(
 	proposals := make([]domain.FindingAdjudicationProposal, 0, len(artifact.Entries))
 	for _, entry := range artifact.Entries {
 		finding := findings[entry.FindingID]
-		// Copy the digest-bound offered set and evidence from the artifact entry,
-		// and the daemon-authenticated message and location from the stored
-		// Finding. The store re-gates every copied field against these same
-		// sources, so projecting anything they do not carry fails closed (#893,
-		// #892). The message is whitespace-normalized through the one shared
-		// derivation the re-gate also uses, so the two cannot diverge.
 		proposal := domain.FindingAdjudicationProposal{
 			FindingID:        entry.FindingID,
 			FindingMessage:   domain.NormalizeFindingMessage(finding.Message),
@@ -1255,10 +1196,6 @@ func prospectiveFindingAdjudicationSurfaceDigest(
 	return surface.Digest, nil
 }
 
-// newFindingAdjudicationAttentionItem builds the card for artifact. predecessor
-// is the revision a Discuss superseded, nil on revision 1; allowedPaths are the
-// run's declared paths, the only paths a remediator may change; external is
-// set only in an external review cycle's first round.
 func (w *productionPublicationWorkflow) newFindingAdjudicationAttentionItem(
 	task productionPublicationTask, taskID domain.TaskID, artifact domain.FindingAdjudication,
 	predecessor *domain.FindingAdjudication, findings map[domain.FindingID]domain.Finding,
@@ -1282,29 +1219,8 @@ func (w *productionPublicationWorkflow) newFindingAdjudicationAttentionItem(
 	}, w.operatorRecipes)
 }
 
-// maxReasonAllowedPaths caps the allowed paths the card lists; the rest are
-// counted, so a wide policy can't push the findings off the first screen.
 const maxReasonAllowedPaths = 5
 
-// findingAdjudicationReason is the card's Context: what accepting the
-// recommendation does, first for the run and then for each finding (#1551).
-// It renders as a daemon fact, so it carries no model text: route labels,
-// finding IDs, each stored finding's location (the reviewer's, which the card
-// already shows as a daemon fact, #892), and the run's allowed paths. The
-// model's rationale shows in its own proposal register and is never quoted
-// here. On a revision it opens with the routes the Discuss changed.
-//
-// An external finding is the exception to "location only": no review of
-// Freeside's own produced it, so its line also names the reviewer and thread
-// and quotes their words.
-//
-// external is set only in an external review cycle's first round, where
-// accepting does less: the cycle acts on a card only when every route is a
-// decline, a defer, or a remediation, so any other card ends the cycle on a
-// person with no route acted on (externalReviewRoutesHandoff). The card says
-// that in place of the ordinary lead and per-finding outcomes. It also names
-// the findings an earlier cycle already answered in one closing line, so a
-// reader does not take them for open (issue #1767 decision 6).
 func findingAdjudicationReason(
 	artifact domain.FindingAdjudication, predecessor *domain.FindingAdjudication,
 	findings map[domain.FindingID]domain.Finding, allowedPaths []string,
@@ -1338,8 +1254,6 @@ func findingAdjudicationReason(
 			describeFindingLocation(finding.Location),
 			domain.AdjudicationRouteLabel(entry.Route))
 		if finding.External != nil {
-			// The reviewer's words come from outside Freeside, so the card
-			// says whose they are and shows them quoted and cut.
 			line = fmt.Sprintf("%s (external finding, %s on %s, %s; the reviewer wrote %s): %s.",
 				entry.FindingID, finding.External.ReviewerLogin, finding.External.ThreadID,
 				describeFindingLocation(finding.Location), reentryQuoted(finding.Message),
@@ -1347,7 +1261,6 @@ func findingAdjudicationReason(
 		}
 		switch {
 		case handsOff:
-			// The lead already says no route on this card is acted on.
 		case entry.Route.ParksRun():
 			line += " It isn't fixed in this run. Use Discuss to argue for fixing it in this PR."
 		case outcome.Halted || (outcome.ParksRun && entry.Route == domain.RouteRemediate):
@@ -1367,8 +1280,6 @@ func findingAdjudicationReason(
 	return strings.Join(lines, "\n")
 }
 
-// findingAdjudicationRouteChanges names each finding whose route differs from
-// the predecessor revision's, or says that none did.
 func findingAdjudicationRouteChanges(prior, current []domain.FindingAdjudicationEntry) []string {
 	priorRoutes := findingAdjudicationRoutes(prior)
 	var changes []string
@@ -1516,21 +1427,10 @@ func (w *productionPublicationWorkflow) putFindingAdjudicationAttention(
 	})
 }
 
-// productionRemediationUndeliverableItemID identifies the durable escalation
-// raised when a remediation candidate cannot be prepared for delivery. It is
-// deterministic per run and round and deliberately distinct from the round's
-// review item, whose type is immutably bound to the routing decision, so the
-// escalation never collides with a review-dispute or finding-adjudication item.
 func productionRemediationUndeliverableItemID(runID domain.RunID, round int) domain.ItemID {
 	return domain.ItemID(fmt.Sprintf("remediation-undeliverable-%s-%d", runID, round))
 }
 
-// remediationUndeliverableRecorded reports whether a prior reconcile already
-// terminalized a deterministic undeliverable-input refusal for this round. When
-// it has, the caller parks the run rather than re-attempting a preparation that
-// deterministically re-refuses.
-// remediationDispatched reports whether this round's remediation invocation
-// is already queued, which is the durable fact that its intent was committed.
 func (w *productionPublicationWorkflow) remediationDispatched(
 	ctx context.Context, task productionPublicationTask, record domain.ReviewRecord,
 ) (bool, error) {
@@ -1578,15 +1478,6 @@ func (w *productionPublicationWorkflow) remediationUndeliverableRecorded(
 	return recorded, nil
 }
 
-// recordRemediationUndeliverable raises the durable per-run notice for a
-// deterministic pre-invocation preparation refusal. It records a system_health
-// advisory offering acknowledge, the shape of the undeliverable
-// operator-feedback notice (#1342): the signet policy table excludes
-// acknowledge from execution_failure, so an execution_failure notice offering
-// only acknowledge would be an item no command can answer (#1354).
-// Acknowledging records the decision and leaves the run parked:
-// remediationUndeliverableRecorded keeps parking it on every later reconcile.
-// The get-or-put is idempotent across reconciliations.
 func (w *productionPublicationWorkflow) recordRemediationUndeliverable(
 	ctx context.Context, task productionPublicationTask, record domain.ReviewRecord, cause error,
 ) error {
@@ -1618,9 +1509,6 @@ func (w *productionPublicationWorkflow) recordRemediationUndeliverable(
 			Priority:          domain.PriorityHigh,
 			Reason:            reason,
 			RequestedDecision: []domain.Action{domain.ActionAcknowledge},
-			// Advisory: only this run is parked, so no operator capability is
-			// degraded; the notice reports that the run's remediation input
-			// cannot be delivered.
 			HealthDiagnostic: &domain.HealthDiagnostic{
 				Code: "remediation_undeliverable", Impairs: domain.ImpairedCapabilityNone,
 			},
@@ -1638,16 +1526,12 @@ func (w *productionPublicationWorkflow) recordRemediationUndeliverable(
 	})
 }
 
-// verifyRemediationUndeliverableItem fails closed when an existing item at the
-// deterministic identity disagrees with the run it must escalate, matching the
-// parent-key discipline the other production attention writers enforce.
 func verifyRemediationUndeliverableItem(
 	item domain.AttentionItem, task productionPublicationTask, itemID domain.ItemID,
 ) error {
 	validSubject := item.Subject.Type == domain.SubjectRun &&
 		item.Subject.ID == domain.SubjectID(task.RunID) &&
 		item.Subject.RunID != nil && *item.Subject.RunID == task.RunID
-	// The write path creates the notice as a system_health advisory.
 	validType := item.Type == domain.AttentionSystemHealth &&
 		item.Posture != nil && *item.Posture == domain.HealthPostureAdvisory
 	if !validType || item.ProjectID != task.ProjectID || !validSubject {
@@ -1778,9 +1662,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 		return productionReviewPending, err
 	}
 	if command != nil {
-		// The operator accepted the routes, which concludes a separate-work
-		// verdict. An undecided item proposes nothing: a discuss reply can
-		// still revise the adjudication.
 		if err := w.proposeSeparateWorkFilings(ctx, task, artifact, routes); err != nil {
 			return productionReviewPending, err
 		}
@@ -1800,7 +1681,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 		route := routes[entry.FindingID]
 		switch route {
 		case domain.RouteRemediate:
-			// #842 consumes this immutable engine fact. Until then the run parks.
 		case domain.RouteDefer, domain.RouteDecline:
 			if item == nil && entry.FindingID != "" && entry.Producer != domain.AdjudicationProducerHuman {
 				var finding domain.Finding
@@ -1825,8 +1705,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 		}
 	}
 
-	// A decided card holds the round's review identity, so an external review
-	// cycle whose dispute outlives the card ends on the handoff item below.
 	if needsDisputeAttention && (item == nil || !externalFirstRound) {
 		if item != nil {
 			return productionReviewPending, nil
@@ -1872,8 +1750,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 		return diminishingState, nil
 	}
 	if task.reevaluation != nil && len(dispatchableRemediationFindingIDs(artifact, routes)) > 0 {
-		// A reevaluation can recheck a completed cycle, but cannot replace
-		// its dispatched task with a new remediation producer.
 		if err := w.putReviewAttentionWithActionsAndID(ctx, task, record,
 			publicationContinuationReason,
 			domain.AttentionReviewDispute,
@@ -1885,8 +1761,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 	}
 	var remediation *preparedRemediationIntent
 	if w.artifacts != nil {
-		// A deterministic undeliverable-input refusal terminalized on a prior
-		// reconcile parks the run; re-preparing would just re-refuse and re-diff.
 		parked, checkErr := w.remediationUndeliverableRecorded(ctx, task, record)
 		if checkErr != nil {
 			return productionReviewPending, checkErr
@@ -1894,12 +1768,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 		if parked {
 			return productionReviewPending, nil
 		}
-		// A remediate route records no disposition, so this gate is re-entered
-		// on every reconcile until the remediation export arrives. Once the
-		// round's invocation is queued the intent is committed; preparing it
-		// again would re-put the same input artifact with a fresh created_at
-		// and trip the immutable-row guard, which stopped the daemon durably
-		// on the first live remediation round.
 		dispatched, checkErr := w.remediationDispatched(ctx, task, record)
 		if checkErr != nil {
 			return productionReviewPending, checkErr
@@ -1907,11 +1775,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 		if dispatched {
 			return productionReviewPending, nil
 		}
-		// The audit runs here, after the dispatched check: a round whose
-		// remediation is queued already acted on its verdict, and a round
-		// dispatched before the audit existed must not park under it. An
-		// external review cycle's first round runs none: the audit's verdict
-		// parks a round on an item that answers only the record's findings.
 		var simplification *driftSimplification
 		if !externalFirstRound {
 			var driftParked bool
@@ -1927,11 +1790,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 		remediation, err = w.prepareRemediationIntent(
 			ctx, task, record, artifact, routes, candidateRoot, simplification)
 		if errors.Is(err, ErrRemediationInputUndeliverable) {
-			// A deterministic pre-invocation preparation refusal (for example a
-			// remediation input larger than the deliverable limit) can never
-			// succeed on retry. Terminalize it as a durable per-run escalation so
-			// the production publication lane advances instead of stopping
-			// lane-fatally when reconcileTask propagates the raw error.
 			if putErr := w.recordRemediationUndeliverable(ctx, task, record, err); putErr != nil {
 				return productionReviewPending, putErr
 			}
@@ -1942,9 +1800,6 @@ func (w *productionPublicationWorkflow) executeFindingAdjudication(
 		}
 	}
 
-	// Deferred findings are searched for duplicates, and the new ones
-	// drafted, before the write that proposes their filings: both call a
-	// model, and the search calls GitHub.
 	drafts, err := w.prepareFollowUpFilings(ctx, task.ProjectID, artifact, routes,
 		domain.FollowUpSourceDeferredDisposition)
 	if err != nil {
@@ -2012,9 +1867,6 @@ func persistFindingRouteDispositions(ctx context.Context, tx *store.WriteTx, art
 		if err != nil {
 			return err
 		}
-		// No review record lists an external finding, so its outcome is the
-		// record of its own kind, keyed by the cycle's first round, which is
-		// the round this adjudication belongs to.
 		if finding.External != nil {
 			digest := artifact.Digest
 			if err := tx.PutExternalFindingDisposition(ctx, domain.ExternalFindingDisposition{
@@ -2035,9 +1887,6 @@ func persistFindingRouteDispositions(ctx context.Context, tx *store.WriteTx, art
 	return nil
 }
 
-// reenterFindingAdjudication validates the structured dissent carrier. The
-// next units attach it to a newly recorded review round; this unit deliberately
-// grants no transition or scope-widening authority to the carrier itself.
 func validateFindingAdjudicationDissent(dissent findingAdjudicationDissent) error {
 	if len(dissent.FindingIDs) == 0 || !slices.IsSorted(dissent.FindingIDs) ||
 		strings.TrimSpace(dissent.Evidence) == "" {

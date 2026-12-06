@@ -611,3 +611,60 @@ func TestSubmitTaskRollbackAllowsFirstCommitWithSameIdentity(t *testing.T) {
 		t.Fatal("manual retry did not commit one run")
 	}
 }
+
+func TestSubmissionRunIDSeparatesEveryBinding(t *testing.T) {
+	t.Parallel()
+	digest := func(c string) domain.Digest { return domain.Digest("sha256:" + strings.Repeat(c, 64)) }
+	base := engine.SubmissionRunID("project-1", digest("a"), digest("b"), digest("c"), "")
+	if again := engine.SubmissionRunID("project-1", digest("a"), digest("b"), digest("c"), ""); again != base {
+		t.Fatalf("an exact resubmission derived %s, want %s", again, base)
+	}
+	for name, id := range map[string]domain.RunID{
+		"project":     engine.SubmissionRunID("project-2", digest("a"), digest("b"), digest("c"), ""),
+		"source":      engine.SubmissionRunID("project-1", digest("d"), digest("b"), digest("c"), ""),
+		"policy":      engine.SubmissionRunID("project-1", digest("a"), digest("d"), digest("c"), ""),
+		"publication": engine.SubmissionRunID("project-1", digest("a"), digest("b"), digest("d"), ""),
+		"work unit":   engine.SubmissionRunID("project-1", digest("a"), digest("b"), digest("c"), digest("d")),
+	} {
+		if id == base {
+			t.Errorf("another %s derived the same run id %s", name, id)
+		}
+	}
+}
+
+func TestRegisterSubmissionArtifactKeepsTheFirstRowAndRefusesADivergentDigest(t *testing.T) {
+	t.Parallel()
+	s := storetest.Open(t, t.TempDir()+"/engine.db", store.Options{})
+	digest := domain.Digest("sha256:" + strings.Repeat("ab", 32))
+	first, err := engine.SubmissionArtifact(domain.ArtifactKindSpecification, digest, domain.EvidenceMediaTextMarkdown, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay := first
+	replay.Metadata.CreatedAt = first.Metadata.CreatedAt.Add(time.Hour)
+	divergent := first
+	divergent.Digest = domain.Digest("sha256:" + strings.Repeat("cd", 32))
+	register := func(a domain.Artifact) error {
+		return s.Write(t.Context(), func(tx *store.WriteTx) error {
+			return engine.RegisterSubmissionArtifact(t.Context(), tx, a)
+		})
+	}
+	if err := register(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := register(replay); err != nil {
+		t.Fatalf("a replayed registration of the same bytes = %v, want nil", err)
+	}
+	if err := register(divergent); !errors.Is(err, store.ErrImmutableConflict) {
+		t.Fatalf("a divergent digest under the same id = %v, want ErrImmutableConflict", err)
+	}
+	if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
+		got, err := tx.GetArtifact(t.Context(), first.ID)
+		if err == nil && !got.Metadata.CreatedAt.Equal(first.Metadata.CreatedAt) {
+			t.Errorf("stored created_at = %v, want the first registration's %v", got.Metadata.CreatedAt, first.Metadata.CreatedAt)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

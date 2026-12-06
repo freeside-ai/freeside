@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reviewDiminishingRoute is a decided review_diminishing_returns item's
-// order for its round. cause is the stop cause the item's Reason binds, and
-// command the decision; both are set exactly when item is.
 type reviewDiminishingRoute struct {
 	action  domain.Action
 	item    *domain.AttentionItem
@@ -52,10 +49,6 @@ func (w *productionPublicationWorkflow) reconcileReviewDiminishing(
 	return reviewDiminishingRoute{}, productionReviewPending, true, nil
 }
 
-// parkReviewDiminishing raises the round's one review_diminishing_returns
-// item. Every stop cause shares the item identity, so a round parks once and
-// a replay re-puts the same item. facts is the typed card payload (plan §7
-// Review Drift); its cause is the one the item's Reason binds.
 func (w *productionPublicationWorkflow) parkReviewDiminishing(
 	ctx context.Context,
 	task productionPublicationTask,

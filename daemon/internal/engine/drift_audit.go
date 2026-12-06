@@ -16,24 +16,14 @@ import (
 
 const driftAuditFailureVersion = "freeside.drift-audit-failure/v1"
 
-// The failure fact names a coarse reason only. An inference error can quote
-// model output, which has no place in a stored daemon fact.
 const (
 	driftAuditFailureInput = "input_unavailable"
 	driftAuditFailureSite  = "site_unavailable"
 	driftAuditFailureAudit = "audit_unavailable"
 )
 
-// errDriftAuditInputUnavailable marks an audit input the engine cannot build
-// from what the round retained: a missing blob, a diff that does not render,
-// or a round-1 candidate no stored input reconstructs. It is a fail-safe
-// result, never a store integrity error.
 var errDriftAuditInputUnavailable = errors.New("drift audit input unavailable")
 
-// driftAuditFailure is the body of the fact that a round's audit failed (plan
-// §7 Review Drift, Fail-safe default). Its artifact has one ID per run and
-// round, so a later reconcile of the round finds it and does not call the
-// site again.
 type driftAuditFailure struct {
 	Version string       `json:"version"`
 	RunID   domain.RunID `json:"run_id"`
@@ -46,10 +36,6 @@ func driftAuditFailureArtifactID(runID domain.RunID, round int) domain.ArtifactI
 	return domain.ArtifactID(fmt.Sprintf("drift-audit-failure-%d-%s", round, runID))
 }
 
-// driftSimplification is what a simplification round adds to the round's
-// remediation: the validated reversal list for the remediator, and the fixed
-// dispositions the round supersedes, under the authority that ordered it.
-// superseded is in reversal order.
 type driftSimplification struct {
 	auditDigest domain.Digest
 	reversals   []remediationReversal
@@ -57,19 +43,6 @@ type driftSimplification struct {
 	authority   domain.DispositionSupersessionAuthority
 }
 
-// reconcileDriftAudit runs the round's drift audit and routes its verdict
-// (plan §7 Review Drift). It is called once the batch is adjudicated,
-// convergence found no deterministic stop, and no remediation is dispatched.
-//
-// A non-nil simplification makes the round's remediation a simplification
-// round. parked reports that the verdict raised the round's
-// review_diminishing_returns item. Neither means the ordinary flow continues:
-// the audit is off, below its trigger round, converged, or failed.
-//
-// diminishing is the round's decided item, if any. A round a deterministic
-// cause stopped runs no audit, whatever the human then decided. A decided
-// drift_audit item runs the simplification round only on continue_under_policy
-// and only when its card promised one.
 func (w *productionPublicationWorkflow) reconcileDriftAudit(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -79,13 +52,9 @@ func (w *productionPublicationWorkflow) reconcileDriftAudit(
 	diminishing reviewDiminishingRoute,
 	baseRoot, candidateRoot string,
 ) (*driftSimplification, bool, error) {
-	// A reevaluation rechecks a completed cycle and cannot start a
-	// remediation, so a verdict could not route.
 	if task.reevaluation != nil || record.Outcome != domain.ReviewFindings {
 		return nil, false, nil
 	}
-	// The dispatch needs a routed finding, so a batch without one cannot
-	// carry a reversal list.
 	routedFix := len(dispatchableRemediationFindingIDs(artifact, routes)) > 0
 	if diminishing.item != nil {
 		simplification, err := w.decidedDriftSimplification(
@@ -109,7 +78,6 @@ func (w *productionPublicationWorkflow) reconcileDriftAudit(
 		Explanation: audit.Explanation,
 		Reversals:   append([]domain.DriftReversal{}, audit.Reversals...),
 	}
-	// The switch dispatches on the verdict, so it omits default.
 	switch audit.Verdict {
 	case domain.DriftVerdictConverged:
 		return nil, false, nil
@@ -138,11 +106,6 @@ func (w *productionPublicationWorkflow) reconcileDriftAudit(
 	return nil, true, nil
 }
 
-// decidedDriftSimplification answers a decided item. The card's promise is
-// recomputed from stored records instead of trusted: the store proved it when
-// it loaded the item, and the engine's own two conditions (a routed fix, a
-// surface for every reversal) are deterministic for the round. Anything short
-// of the full promise keeps the action's landed meaning, an ordinary round.
 func (w *productionPublicationWorkflow) decidedDriftSimplification(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -178,11 +141,6 @@ func (w *productionPublicationWorkflow) decidedDriftSimplification(
 	return simplification, nil
 }
 
-// driftSimplificationForRound reads the store's route gate and, for a list the
-// gate validated, derives each reversal's surface from the cited finding's
-// normalized location. The audit's undo text is advisory and never chooses a
-// path. The simplification is nil when the list is not valid or a cited
-// finding has no derivable surface.
 func (w *productionPublicationWorkflow) driftSimplificationForRound(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -238,10 +196,6 @@ func (w *productionPublicationWorkflow) driftSimplificationForRound(
 	}, nil
 }
 
-// driftAuditForRound returns the round's audit, calling the site at most once
-// per round. A nil audit with no error is the fail-safe result: the audit
-// failed, now or on an earlier reconcile, and the round continues as it would
-// with the audit off.
 func (w *productionPublicationWorkflow) driftAuditForRound(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -288,18 +242,11 @@ func (w *productionPublicationWorkflow) driftAuditForRound(
 	}
 	audit, err := w.inference.AuditDrift(ctx, project, string(task.RunID), input)
 	if err != nil {
-		// The site folds every failure into one sentinel, a cancelled context
-		// included. A cancellation is this reconcile ending, not the audit
-		// failing, so it must not use up the round's one call.
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 		return nil, w.recordDriftAuditFailure(ctx, task, record, driftAuditFailureAudit)
 	}
-	// The artifact's binding fields come from the stored rows the input was
-	// built from, and the site refuses a reversal naming a finding it was not
-	// shown. A store refusal here is therefore a contradiction between stored
-	// rows, not a failed audit, and it propagates.
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutDriftAudit(ctx, audit)
 	}); err != nil {
@@ -308,9 +255,6 @@ func (w *productionPublicationWorkflow) driftAuditForRound(
 	return &audit, nil
 }
 
-// recordDriftAuditFailure stores the round's failure fact as an engine
-// evidence artifact. It reads before writing: re-putting the artifact with a
-// fresh created_at would trip the immutable-row guard.
 func (w *productionPublicationWorkflow) recordDriftAuditFailure(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -354,10 +298,6 @@ func (w *productionPublicationWorkflow) recordDriftAuditFailure(
 	})
 }
 
-// driftAuditEntries collects the current entries of every adjudicated round,
-// leaving out the entries for external findings. The adjudication list is in
-// round then revision order, so the last artifact of a round is its current
-// one.
 func driftAuditEntries(
 	adjudications []domain.FindingAdjudication, external []domain.Finding,
 ) []domain.FindingAdjudicationEntry {
@@ -378,9 +318,6 @@ func driftAuditEntries(
 	return entries
 }
 
-// driftAuditorInput loads the audit's whole input from daemon records. A store
-// read failure propagates: the rest of the round reads the same rows. Only
-// content the round did not retain is reported as unavailable.
 func (w *productionPublicationWorkflow) driftAuditorInput(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -423,7 +360,6 @@ func (w *productionPublicationWorkflow) driftAuditorInput(
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		// A round recorded without metrics is a gap, not a failure.
 		metrics, err := tx.GetReviewRoundDiffMetrics(ctx, task.RunID, record.Round)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -460,10 +396,6 @@ func (w *productionPublicationWorkflow) driftAuditorInput(
 	if err != nil {
 		return unavailable("round-1 diff", err)
 	}
-	// An external review cycle's first round also judged the cycle's external
-	// findings (issue #1767); no review record lists one, and the store
-	// refuses a reversal that names a finding outside the records, so their
-	// entries stay out of the input.
 	entries := driftAuditEntries(adjudications, external)
 	return string(run.ProjectID), inference.DriftAuditorInput{
 		RunID: task.RunID, Round: record.Round,
@@ -479,13 +411,6 @@ func (w *productionPublicationWorkflow) driftAuditorInput(
 	}, nil
 }
 
-// driftRoundOneDiff returns the bound base against the round-1 candidate head.
-// Each pass rebuilds the candidate as a fresh commit on the base, so an
-// earlier head is not in the review workspace. When round 1 reviewed the
-// current head the current diff is the answer. Otherwise the round-1
-// remediation input retained that candidate as a full base-to-candidate patch.
-// A round-1 head no stored input covers (an operator-feedback successor after
-// a clean round 1) cannot be rebuilt, and the audit fails safe.
 func (w *productionPublicationWorkflow) driftRoundOneDiff(
 	records []domain.ReviewRecord,
 	record domain.ReviewRecord,

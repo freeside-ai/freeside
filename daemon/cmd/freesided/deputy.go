@@ -31,28 +31,18 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The bindings the real-work script hard-coded. A deputy is always an
-// ephemeral instance of the current build that borrows prod's App authority
-// under the production rig lease (#1583) and runs unattended with the full
-// conformance suite; none of these is a setting.
 const (
-	deputyEnvironment           = environmentEphemeral
-	deputyOwnerNote             = "freesided deputy"
-	deputyContainerBin          = "container"
-	deputyPreflightItemPrefix   = "system-health-deputy-preflight-"
-	deputyInterruptedItemPrefix = "system-health-deputy-interrupted-"
-	// deputyPreflightFailedCode is the preflight card's diagnostic code;
-	// prelaunch reads it to say a deputy start closes the card.
-	deputyPreflightFailedCode = "deputy_preflight_failed"
-	// deputyCompositionManifestName sits beside the database, where submit
-	// looks for it under --require-composition.
+	deputyEnvironment             = environmentEphemeral
+	deputyOwnerNote               = "freesided deputy"
+	deputyContainerBin            = "container"
+	deputyPreflightItemPrefix     = "system-health-deputy-preflight-"
+	deputyInterruptedItemPrefix   = "system-health-deputy-interrupted-"
+	deputyPreflightFailedCode     = "deputy_preflight_failed"
 	deputyCompositionManifestName = "composition-manifest.json"
 )
 
 var errDeputyUsage = errors.New("usage")
 
-// deputyPaths is the fixed layout under -root. Every path is derived, so the
-// operator names one directory and the settings file inside it.
 type deputyPaths struct {
 	StateRoot   string
 	Settings    string
@@ -77,14 +67,10 @@ func newDeputyPaths(stateRoot string) deputyPaths {
 		AdoptReport: filepath.Join(stateRoot, "auth-adopt.json"),
 		AdoptLog:    filepath.Join(stateRoot, "auth-adopt.log"),
 		TreeScratch: filepath.Join(stateRoot, "agent-tree-scratch"),
-		// Evidence sits at the standing root, beside daemon/, where the
-		// script keeps it and the README names it.
 		EvidenceDir: filepath.Join(filepath.Dir(stateRoot), "production-evidence", "composition"),
 	}
 }
 
-// deputyHost is what a deputy start touches outside its root. Tests replace
-// the rig host and the lease root; production uses the real ones.
 type deputyHost struct {
 	rig          rigHost
 	preflight    preflightEnvironment
@@ -92,8 +78,6 @@ type deputyHost struct {
 	leaseRoot    string
 	now          func() time.Time
 	tailscaleIPs func() ([]netip.Addr, error)
-	// inspectImage checks that the local container store holds a pinned
-	// reference.
 	inspectImage func(ctx context.Context, ref string) error
 }
 
@@ -122,11 +106,6 @@ func runDeputyMain(args []string) {
 	}
 }
 
-// runDeputy starts one deputy: it loads the root's settings, takes the
-// production rig lease in-process, checks the composition before any spend,
-// and serves until its context ends. A failed check leaves execution
-// disabled and says why on a system_health card; the daemon still serves
-// pairing and state so the card reaches the operator's clients.
 func runDeputy(
 	ctx context.Context, stop func(), args []string, stdout, stderr io.Writer, host deputyHost,
 ) (err error) {
@@ -144,13 +123,11 @@ func runDeputy(
 	if err != nil {
 		return fmt.Errorf("%w: %w", errDeputyUsage, err)
 	}
-	// The settings file exists, so the state root does; the lease records
-	// the canonical path, and the stale-lease match compares against it.
-	stateRoot, err := filepath.EvalSymlinks(filepath.Join(*root, "daemon"))
+	canonicalStateRoot, err := filepath.EvalSymlinks(filepath.Join(*root, "daemon"))
 	if err != nil {
 		return err
 	}
-	paths := newDeputyPaths(stateRoot)
+	paths := newDeputyPaths(canonicalStateRoot)
 	_, _ = fmt.Fprintf(stderr, "freesided deputy: settings %s; publishes to %s (repository %d), base %s\n",
 		settings.Digest, settings.Repository.Repo, settings.Repository.RepositoryID, settings.Repository.BaseRef)
 	homes, err := deputyPreLeaseChecks(settings, paths, host.tailscaleIPs)
@@ -164,18 +141,11 @@ func runDeputy(
 	}
 	var end deputyRunEnd
 	defer func() {
-		// A run that may have interrupted a task run abandons the lease, so
-		// the next start recovers what it left and files the interrupted
-		// card (deputyRunEnd.clean). The clean release still abandons when
-		// the rig can't be proved clear.
 		err = errors.Join(err, releaseDeputyLease(ctx, host.rig, paths, lease, end.clean()))
 	}()
 	if err := writeDeputyAcquisition(paths.Acquisition, lease); err != nil {
 		return err
 	}
-	// The run is the App authority's one writer from here until it ends. A
-	// held lock means an executing prod or another holder; the deferred
-	// release above frees the lease.
 	authority, err := acquireAppAuthority(settings.Prod.AppStateDir)
 	if err != nil {
 		return err
@@ -185,8 +155,6 @@ func runDeputy(
 		lease.Manifest().Resources.LeaseRoot, settings.Prod.InstalledDaemon); err != nil {
 		return err
 	}
-	// A manifest left by an earlier start must never bind this run's
-	// submissions; only this start's preflight writes a new one.
 	if err := removeIfPresent(paths.Manifest); err != nil {
 		return err
 	}
@@ -209,9 +177,6 @@ func runDeputy(
 	if err != nil {
 		return err
 	}
-	// Remove image scratch a crashed process left before the preflight's
-	// seed_root check inspects the checkout; this start already holds the
-	// rig lease and the App authority lock.
 	seedRoot := lease.Manifest().Resources.SeedRoot
 	if err := daemoncompose.SweepImageScratch(seedRoot, logger); err != nil {
 		logger.Warn("sweep leftover image scratch", "seed_root", seedRoot, "error", err)
@@ -235,10 +200,6 @@ func runDeputy(
 
 	daemonConfig := deputyDaemonConfig(settings, paths, launch, logger)
 	daemonConfig.AuthorityLock = authority
-	// A run that fails before it serves takes the clean release: its
-	// engine loops start only in startup's last steps, and Start closes
-	// the sessions they resumed and waits for its goroutines before it
-	// returns the error, so the release's proof sees what they left.
 	h, err := run(ctx, stop, daemonConfig)
 	if err != nil {
 		return err
@@ -248,10 +209,7 @@ func runDeputy(
 		stop()
 		return errors.Join(err, h.Close())
 	}
-	reportDeputyPairing(stderr, stateRoot, h.Readiness())
-	// The watch only reads the gate, so nothing above or in serving waits
-	// on it. Serve calls its stop before it closes the store, so stopping
-	// the watch there keeps it from reading a closed store.
+	reportDeputyPairing(stderr, canonicalStateRoot, h.Readiness())
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	watched := make(chan struct{})
 	go func() {
@@ -274,24 +232,14 @@ func runDeputy(
 	return nil
 }
 
-// deputyRunEnd is how a deputy run ended, which decides how its lease is
-// released. Served is set once the daemon started and so could serve;
-// driver when it ran with an execution driver, without which it runs no
-// agent; ok when it served and ended without an error.
 type deputyRunEnd struct {
 	served, driver, ok bool
 }
 
-// clean reports whether the lease takes the clean release. Only a run that
-// served with a driver can have interrupted a task run beyond startup's
-// last steps, so only its failed end abandons the lease outright.
 func (e deputyRunEnd) clean() bool {
 	return !e.served || !e.driver || e.ok
 }
 
-// reportDeputyPairing tells the operator how to pair a client once the
-// deputy serves: the startup code in the readiness line expires, and an
-// attention item reaches no one until a device pairs.
 func reportDeputyPairing(stderr io.Writer, stateRoot string, ready daemonshell.Readiness) {
 	executable, err := os.Executable()
 	if err != nil {
@@ -301,15 +249,10 @@ func reportDeputyPairing(stderr io.Writer, stateRoot string, ready daemonshell.R
 		ready.ExpiresAt.Format(time.RFC3339), executable, stateRoot)
 }
 
-// deputyHomes are the two homes the environment checks run against: $HOME
-// and the account's own, which a launchd-started prod reads.
 type deputyHomes struct {
 	home, account string
 }
 
-// deputyPreLeaseChecks refuses settings and paths a deputy start would
-// refuse before it takes the rig lease. A settings refusal wraps
-// errDeputyUsage; a path refusal does not.
 func deputyPreLeaseChecks(
 	settings loadedDeputySettings, paths deputyPaths, tailscaleIPs func() ([]netip.Addr, error),
 ) (deputyHomes, error) {
@@ -324,9 +267,6 @@ func deputyPreLeaseChecks(
 	if err != nil {
 		return deputyHomes{}, err
 	}
-	// Path checks only, before the lease creates the state and seed roots:
-	// the App directories are exempt only as prod's own, and the
-	// authority itself is checked under the lease.
 	envPaths := environmentPaths{
 		DB: paths.DB, StateDir: paths.StateRoot,
 		PublicationStateDir: settings.Prod.AppStateDir, PublicationCredentialsDir: settings.Prod.AppCredentialsDir,
@@ -340,18 +280,8 @@ func deputyPreLeaseChecks(
 	return deputyHomes{home: home, account: accountHome}, nil
 }
 
-// deputyReleaseTimeout bounds the container cleanup at the end of a run. The
-// run's own context is already cancelled by then.
 const deputyReleaseTimeout = 2 * time.Minute
 
-// releaseDeputyLease ends the run's lease. A clean release is what rig hold
-// and the script's `rig cleanup` did together: delete the recorded
-// containers, prove every recorded resource absent, then release. The
-// resources are read from the lease's own manifest on disk, where the driver
-// records them as it binds them. A failed proof, or an end the caller does
-// not call clean, abandons the lease instead, so the next start recovers
-// what was left and files the interrupted card. Either way the composition
-// manifest is removed, so it binds nothing once this run is gone.
 func releaseDeputyLease(
 	ctx context.Context, host rigHost, paths deputyPaths, lease *daemonlock.RigLease, clean bool,
 ) error {
@@ -379,11 +309,6 @@ func proveDeputyRigClear(ctx context.Context, host rigHost, stateRoot string) er
 		clearWithRigRecover("the next deputy start on this root recovers them, or ", stateRoot))
 }
 
-// acquireDeputyLease takes the production rig lease for this root. A stale
-// lease recorded for this same root is the previous deputy's: it is
-// recovered (its recorded containers, volumes, and networks removed) and
-// returned so the run is recorded as interrupted. A stale lease for another
-// root is not this deputy's to recover, and a live holder refuses.
 func acquireDeputyLease(
 	ctx context.Context, host deputyHost, paths deputyPaths, settings loadedDeputySettings, stderr io.Writer,
 ) (*daemonlock.RigLease, *daemonlock.RigManifest, error) {
@@ -402,10 +327,6 @@ func acquireDeputyLease(
 		_, _ = fmt.Fprintf(stderr, "freesided deputy: recovering the interrupted run's lease from %s@%s pid=%d acquired %s\n",
 			stale.Manifest.Owner.User, stale.Manifest.Owner.Host, stale.Manifest.Owner.PID,
 			stale.Manifest.AcquiredAt.Format(time.RFC3339))
-		// Migrate: the operator is running this build on this root, whose
-		// start opens the same database through store.Open and so migrates
-		// it anyway. A start that fails before that open still leaves it
-		// migrated, which the next start of this build would do too.
 		if err := recoverStaleRig(ctx, stderr, host.rig, paths.StateRoot, deputyContainerBin, true, true); err != nil {
 			return nil, nil, fmt.Errorf("recover the interrupted run's lease: %w", err)
 		}
@@ -422,8 +343,6 @@ func acquireDeputyLease(
 	return lease, interrupted, nil
 }
 
-// deputyRigAcquireConfig is the production rig lease a deputy root binds:
-// its state root, database, listener, and seed root, owned by this process.
 func deputyRigAcquireConfig(
 	paths deputyPaths, settings loadedDeputySettings, leaseRoot, note string,
 ) (daemonlock.RigAcquireConfig, error) {
@@ -444,8 +363,6 @@ func deputyRigAcquireConfig(
 	}, nil
 }
 
-// writeDeputyAcquisition writes the lease token where the driver and the
-// prod-authority check read it, as rig hold's stdout did for the script.
 func writeDeputyAcquisition(path string, lease *daemonlock.RigLease) error {
 	body, err := json.Marshal(daemoncompose.RigHoldOutput{Token: lease.Token(), Manifest: lease.Manifest()})
 	if err != nil {
@@ -474,15 +391,6 @@ func withDeputyStore(
 	return fn(st)
 }
 
-// openDeputyTaskCoverage opens the root's task runtime coverage record
-// before the self-check writes this start's composition manifest. Unattended
-// submission needs that manifest, so every task submitted for the run is
-// saved after the record and its Stop can be proven; a task saved before a
-// root's first start stays uncovered, as it would under run(). It holds the
-// database daemon lock while it lists tasks and writes the record, and
-// releases it, because the self-check's preflight takes the same lock. run()
-// opens the same file through OpenTaskRuntimeCoverage, since the deputy
-// passes it paths.StateRoot as its state directory.
 func openDeputyTaskCoverage(ctx context.Context, paths deputyPaths, settings loadedDeputySettings) error {
 	lock, err := daemonlock.Acquire(paths.DB)
 	if err != nil {
@@ -495,20 +403,6 @@ func openDeputyTaskCoverage(ctx context.Context, paths deputyPaths, settings loa
 	return errors.Join(err, lock.Close())
 }
 
-// recordDeputyIdentities records the writer and reviewer identities a fresh
-// root lacks, so auth adopt can enroll them. A recorded identity is checked,
-// never rewritten: settings that disagree with the store refuse the launch.
-// A Claude reviewer on its own identity is not recorded here: its
-// setup-token volume and account come from auth add, so the operator enrolls
-// it before the first run, and adoption reuses that enrollment (#397). A
-// Claude reviewer on the writer's identity is recorded as the writer (#3173).
-//
-// It also refuses a root whose store holds an enabled Claude identity with a
-// credential volume that the settings name as neither writer nor the
-// reviewer (#2653). A writer identity the settings changed or dropped keeps
-// its enrollment. No agent runs on it, since the committed tree must match
-// adoption's, but the scheduled usage collection still calls the provider
-// under its credential, which the operator no longer means to use.
 func recordDeputyIdentities(
 	ctx context.Context, st *store.Store, settings loadedDeputySettings, now func() time.Time,
 ) error {
@@ -551,8 +445,6 @@ func recordDeputyIdentities(
 	})
 }
 
-// deputyIdentities are the writer, any second writer, and, with a Codex
-// reviewer, the reviewer identities the settings bind.
 func deputyIdentities(settings loadedDeputySettings) ([]domain.AuthIdentity, error) {
 	writer := func(id, volume string) domain.AuthIdentity {
 		return domain.AuthIdentity{
@@ -568,8 +460,6 @@ func deputyIdentities(settings loadedDeputySettings) ([]domain.AuthIdentity, err
 	if settings.reviewHarness() == domain.HarnessClientCodexCLI {
 		reviewSnapshot, err := filepath.EvalSymlinks(settings.Review.AuthSnapshot)
 		if errors.Is(err, fs.ErrNotExist) {
-			// Only enrollment creates the store: a raw login placed there would
-			// be spent by the first refresh and leave the reviewer unenrolled.
 			return nil, fmt.Errorf("review.auth_snapshot %s does not exist: enroll the reviewer before "+
 				"the first start with freesided enroll-codex -db <root>/daemon/freeside.db -project %s "+
 				"-auth-identity %s -input-root <separate login root> -input-file <login auth.json> "+
@@ -593,9 +483,6 @@ func deputyIdentities(settings loadedDeputySettings) ([]domain.AuthIdentity, err
 	return identities, nil
 }
 
-// deputySelfCheckResult is the start-up verdict: the failed check names, in
-// order, and the first one's remediation. No failed check means execution
-// may be enabled.
 type deputySelfCheckResult struct {
 	Failed      []string
 	Remediation string
@@ -603,22 +490,8 @@ type deputySelfCheckResult struct {
 
 func (r deputySelfCheckResult) passed() bool { return len(r.Failed) == 0 }
 
-// deputyReadinessPoll is how often the deputy re-reads its project's
-// readiness gate while it waits to announce it is ready for submissions.
 const deputyReadinessPoll = time.Second
 
-// watchDeputyReadiness logs the line an operator waits for before
-// submitting. It means the self-check wrote the composition manifest, the
-// daemon published its control address (both of which
-// submit -require-composition needs), and the readiness gate admits new
-// work for the deputy's project. The project's first readiness
-// observation runs after the daemon serves, and until it commits the gate
-// refuses new work as not yet evaluated (#3969), so the watch reads gate
-// at once and then on each tick of interval. While gate refuses, it logs
-// why, once for each distinct refusal; a store error is logged the same
-// way and doesn't end the watch. It returns after the ready line or when
-// ctx ends. A failed check logs nothing and never reads gate, since
-// execution stays disabled.
 func watchDeputyReadiness(
 	ctx context.Context, stderr io.Writer, check deputySelfCheckResult, db string, interval time.Duration,
 	gate func(context.Context) error,
@@ -650,11 +523,6 @@ func watchDeputyReadiness(
 	}
 }
 
-// deputySelfCheck adopts the agent tree and runs the composition preflight,
-// in that order, as the script did. Both need the database idle and the
-// listener free, so they run before the daemon opens either. An error is a
-// failure to evaluate; a failed check is the result. The launch carries the
-// manifest's digest only when the check passed.
 func deputySelfCheck(
 	ctx context.Context, host deputyHost, paths deputyPaths, settings loadedDeputySettings,
 	lease *daemonlock.RigLease, authority *publish.AuthorityWriterLock, stderr io.Writer,
@@ -697,12 +565,6 @@ func deputySelfCheck(
 	return result, deputyLaunch{ManifestDigest: submissionBytes(body).digest, Manifest: manifest}, nil
 }
 
-// adoptDeputyAgentTree runs auth adopt in-process and compares the tree it
-// emits with the agent tree commit. The operator reviews and commits the
-// patch; a deputy never edits the checkout. Auth adopt creates its
-// credential observer from the exporter image, so an exporter the local
-// container store no longer holds fails exporter_image first, naming the
-// image, instead of surfacing as a failed adopt.
 func adoptDeputyAgentTree(
 	ctx context.Context, host deputyHost, paths deputyPaths, settings loadedDeputySettings,
 ) (deputySelfCheckResult, bool) {
@@ -719,12 +581,6 @@ func adoptDeputyAgentTree(
 	return deputySelfCheckResult{}, true
 }
 
-// adoptAgentTree runs auth adopt in-process and reports whether the tree it
-// emitted at paths.Patch matches agent_tree.commit. A failure is a check
-// that could not run to that answer: a missing exporter, a failed adoption,
-// or a comparison that did not complete. It reads only host.inspectImage
-// and host.adopt, and of paths only DB, Patch, AdoptReport, AdoptLog, and
-// TreeScratch, so auth prepare runs it on prod's database too.
 func adoptAgentTree(
 	ctx context.Context, host deputyHost, paths deputyPaths, settings loadedDeputySettings,
 ) (bool, deputySelfCheckResult) {
@@ -734,8 +590,6 @@ func adoptAgentTree(
 	if err := removeIfPresent(paths.Patch); err != nil {
 		return failed("could not clear " + paths.Patch)
 	}
-	// The remediation reaches the attention card, so it carries the
-	// classified evidence, not the CLI's output.
 	if err := host.inspectImage(ctx, settings.Images.Exporter); err != nil {
 		evidence, fix := daemoncompose.ImageStoreFailure(settings.Images.Exporter, err)
 		return false, deputySelfCheckResult{
@@ -790,12 +644,9 @@ func deputyAdoptArgs(settings loadedDeputySettings, paths deputyPaths) []string 
 		"-specification-prompt-package", settings.Prompts.SpecificationPromptPackage,
 		"-remediation-prompt-package", settings.Prompts.RemediationPromptPackage,
 	}
-	// Adoption opens the store, so it approves what the deputy's store does.
 	for _, recipe := range settings.RetainedRecipes {
 		args = append(args, "-approved-recipe", string(recipe))
 	}
-	// A Codex reviewer's live store is under the review input root; a Claude
-	// reviewer adopts its setup-token volume and takes no store root.
 	if settings.reviewHarness() == domain.HarnessClientCodexCLI {
 		args = append(args, "-auth-store-root", settings.Review.InputRoot)
 	}
@@ -824,14 +675,8 @@ func deputyAdoptArgs(settings loadedDeputySettings, paths deputyPaths) []string 
 	return append(args, "-patch", paths.Patch)
 }
 
-// deputyAgentTreePaths are the policy paths auth adopt writes.
 var deputyAgentTreePaths = []string{"policy/agents", "policy/fragments", "policy/lineup", "policy/agents.lock"}
 
-// agentTreeMatches applies patch to an empty scratch repository and compares
-// the resulting tree entries under the policy paths with commit's. Git runs
-// with no operator configuration, so a whitespace or line-ending setting
-// cannot change the bytes compared. A commit the checkout lacks compares as
-// a mismatch, not an error, because the remedy is the same: commit the tree.
 func agentTreeMatches(ctx context.Context, patch, checkout, commit, scratch string) (bool, error) {
 	const limit = 1 << 20
 	format, err := runPreflightAuthorGit(ctx, checkout, limit, "rev-parse", "--show-object-format")
@@ -865,8 +710,6 @@ func agentTreeMatches(ctx context.Context, patch, checkout, commit, scratch stri
 	return bytes.Equal(want, have), nil
 }
 
-// deputyPreflightConfig composes the run, not one submission: submit binds
-// each submission to this manifest.
 func deputyPreflightConfig(
 	settings loadedDeputySettings, paths deputyPaths, lease *daemonlock.RigLease,
 	authority *publish.AuthorityWriterLock,
@@ -914,10 +757,6 @@ func deputyJudgments(settings loadedDeputySettings, expectedDigest string) daemo
 	}
 }
 
-// publishCompositionEvidence keeps a content-addressed, no-clobber copy of a
-// passing manifest under the state root, as the script did: an exact replay
-// converges on the same bytes, and different inputs can never replace
-// earlier acceptance evidence.
 func publishCompositionEvidence(dir string, body []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -937,11 +776,6 @@ func publishCompositionEvidence(dir string, body []byte) (string, error) {
 	return path, nil
 }
 
-// deputyDaemonConfig maps the settings onto the daemon configuration the
-// script's flags built. A failed self-check, a launch with no manifest
-// digest, leaves the driver unset, so the daemon serves pairing and state
-// and runs no agent. Either way the daemon holds the launch, so it binds
-// new work to it.
 func deputyDaemonConfig(
 	settings loadedDeputySettings, paths deputyPaths, launch deputyLaunch, logger *slog.Logger,
 ) config {
@@ -981,10 +815,6 @@ func deputyClaudeDriverConfig(
 	})
 }
 
-// checkDeputyDaemonSettings refuses known startup failures before any lease,
-// credential adoption, or passing evidence. Startup still revalidates mutable
-// files and addresses when it uses them. It also refuses a configuration
-// whose writers could never be admitted.
 func checkDeputyDaemonSettings(
 	settings loadedDeputySettings, paths deputyPaths, tailscaleIPs func() ([]netip.Addr, error),
 ) error {
@@ -1007,12 +837,6 @@ func checkDeputyDaemonSettings(
 	return nil
 }
 
-// checkDeputyWriterBackend refuses a project whose writer class resolves to
-// the cordon when the deputy configures neither a local cordon nor a named
-// host launcher. Without one, a run passes startup, spends a specification,
-// and then holds every writer under backend_not_conformant. It judges the
-// project's class alone: a task's own warded requirement isn't known here.
-// Deputy settings always name images.agent, so hasImage is true.
 func checkDeputyWriterBackend(settings loadedDeputySettings) error {
 	var project *domain.RunnerBackendClass
 	if settings.Repository.WriterClass != "" {
@@ -1031,9 +855,6 @@ func checkDeputyWriterBackend(settings loadedDeputySettings) error {
 	return nil
 }
 
-// convergeDeputyPreflightCard keeps one open card for a failed start-up
-// check: earlier deputy preflight cards are resolved, and a failure files a
-// new one naming what failed now.
 func convergeDeputyPreflightCard(
 	ctx context.Context, st *store.Store, check deputySelfCheckResult, now func() time.Time,
 ) error {
@@ -1067,8 +888,6 @@ func convergeDeputyPreflightCard(
 	})
 }
 
-// fileDeputyInterruptedCard records a previous deputy on this root that
-// ended without releasing its lease, which is how a dead deputy is noticed.
 func fileDeputyInterruptedCard(
 	ctx context.Context, st *store.Store, interrupted daemonlock.RigManifest, now func() time.Time,
 ) error {

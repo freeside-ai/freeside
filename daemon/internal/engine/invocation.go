@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// This value mirrors signet's private outbox kind. The string is durable
-// storage vocabulary, not an exported signet API: the engine is the intended
-// production consumer while signet remains the producer.
 const kindAgentInvocationRequested = string(domain.AgentInvocationRequestedKind)
 
 type invocationRequest struct {
@@ -30,9 +27,7 @@ type invocationBinding struct {
 	item         domain.AttentionItem
 	invocation   domain.AgentInvocation
 	conversation domain.Conversation
-	// purpose is why a specification invocation runs, decided by the chain
-	// check that authorized it (#3044). It is nil on every other lane.
-	purpose *domain.AttemptPurpose
+	purpose      *domain.AttemptPurpose
 }
 
 func (e *Engine) reconcileInvocations(ctx context.Context) (int, int, error) {
@@ -47,11 +42,6 @@ func (e *Engine) reconcileInvocations(ctx context.Context) (int, int, error) {
 	return started, accepted, nil
 }
 
-// dispatchPendingInvocations converts signet's committed outbox request into
-// durable engine state before starting the external effect. The Run attempt is
-// the engine's restart index; after Start succeeds, the outbox row can follow
-// its store contract and become dispatched without making the result
-// undiscoverable after a daemon restart.
 func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 	if e.refreshUnattendedHealth != nil {
 		if err := e.refreshUnattendedHealth(ctx); err != nil {
@@ -68,29 +58,8 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 		holdReason domain.RunHoldReason
 	)
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		// An engine that is not explicitly configured attended_dev honours
-		// the whole operating-state gate — the durable operator stop and
-		// the blocking system_health rule — before dispatching anything
-		// (#319, #321): the intents stay pending, the pass reports no error
-		// (a hold is operator-visible state in signet, not a failure, and a
-		// Run-loop error would halt attended work too), and a resume or a
-		// cleared blocker makes a later pass pick them up. An engine with
-		// no admission configuration is included: its dispatches record no
-		// operating mode, so whether they are unattended is unknowable, and
-		// unknown fails closed against the full gate — the one shared
-		// predicate, so this path cannot cover one half and miss the other
-		// (a daemon restarted without its configuration runs no
-		// in-transaction gate at all for an unrecorded intent). Every
-		// durable window routes through this per-pass check; the residual
-		// in-process race with a hold committing mid-pass is closed for
-		// admitted work by the store's gate inside each admitting
-		// transaction, mapped to the same quiet hold below.
 		if e.admission == nil || e.admission.environment.OperatingMode == domain.ModeUnattended {
 			if err := tx.RequireUnattendedOperationOpen(ctx); err != nil {
-				// A held pass still lists the pending production intents so
-				// the hold and its typed cause are observable per run
-				// (issue #394); the listing is a read, and dispatch below is
-				// skipped exactly as before.
 				reason, ok := operatingGateHold(err)
 				if !ok {
 					return err
@@ -129,8 +98,6 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	// An attempt recorded on a host declared lost is ended here, not run, so
-	// no hold and no other intent's refusal keeps it (#2167).
 	ended, err := e.dispatchIntents(ctx, lost, true)
 	if err != nil {
 		return ended, err
@@ -227,14 +194,10 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 	return ended + started, err
 }
 
-// dispatchIntents dispatches each pending intent in turn. onLostHost says
-// they are splitLostHostIntents' second part, whose dispatch starts nothing.
 func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, onLostHost bool) (int, error) {
 	started := 0
 	var namingRuns []domain.Run
 	defer func() {
-		// Dispatch all starts before queuing advisory calls. A later hold or error must
-		// not skip naming for tasks whose dispatch already became durable.
 		for _, run := range namingRuns {
 			e.enqueueTaskName(run)
 		}
@@ -294,10 +257,6 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 		} else if waits {
 			continue
 		}
-		// Submission records durable intent before a daemon composition is
-		// available to materialize it. Classify a permanent source-input
-		// refusal here, before recording an attempt, so a valid submission
-		// cannot remain pending forever when the specifier cannot carry it.
 		if !attemptRecorded(binding.run, request.InvocationID) {
 			if err := e.validateSpecificationInvocationDelivery(ctx, binding.run, binding.invocation); err != nil {
 				if errors.Is(err, ErrSpecificationInputUndeliverable) {
@@ -547,12 +506,6 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 		}
 	}
 	for _, entry := range pending.production {
-		// The production kind is engine-owned, so a malformed row is broken
-		// owned state, never another workflow's: it is quarantined behind an
-		// operator notice and skipped, never dispatched. Failing the pass
-		// instead would hold every later healthy intent in the ordered outbox
-		// behind one row that no pass can ever decode (#424). A row this lane
-		// could not have filed names no run to quarantine, so it stays loud.
 		markerRunID, attributable := productionRunIDFromInvocationID(
 			domain.InvocationID(entry.IdempotencyKey))
 		request, err := authenticateProductionMarker(entry, markerRunID)
@@ -569,21 +522,7 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 			}
 			return started, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 		}
-		// The production lane is real unattended execution. A missing or
-		// attended admission composition keeps the intent durable and pending;
-		// starting it would either hand the driver a zero spec or violate
-		// attended_dev's prohibition on automatic publication. Hold rather than
-		// fail so the daemon's other lanes remain healthy and an unattended
-		// composition can pick up the same row untouched.
 		if !onLostHost && (e.admission == nil || e.admission.environment.OperatingMode != domain.ModeUnattended) {
-			// Every queued production run is held by this composition, not
-			// just the entry that surfaced the condition, and the ordered
-			// outbox would stop each later pass on this same oldest row: so
-			// record the typed hold for this authenticated entry and every
-			// remaining attributable one (projection writes only; the
-			// remaining rows keep their ordinary authentication for the
-			// unattended composition that eventually dispatches them), then
-			// return exactly as before.
 			if err := e.observeRunHold(ctx, request.RunID, request.InvocationID,
 				domain.HoldAttendedModeActive, holdDetail{}); err != nil {
 				return started, err
@@ -637,28 +576,15 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 				}
 				continue
 			}
-			// A classified hold or refusal is operator-visible run state:
-			// record its typed cause before taking the same quiet path as
-			// before (issue #394).
 			if reason, ok := dispatchHoldReason(err); ok &&
 				(invocationDispatchHold(err) || unattendedDispatchRefusal(err)) {
 				if obsErr := e.observeRunHold(ctx, request.RunID, request.InvocationID, reason, holdDetailFor(err)); obsErr != nil {
 					return started, obsErr
 				}
 			}
-			// Input materialization is scoped to this invocation. Preserve its
-			// pending row, but continue so one unavailable blob cannot starve
-			// every later healthy submission in the ordered outbox.
 			if invocationDispatchHold(err) {
 				continue
 			}
-			// A backend below the floor holds unattended work instead of
-			// ending the daemon's reconcile loop. The refusal is already a
-			// typed no-op — nothing appended, nothing started — and its own
-			// contract is that the intent stays pending for a pass under a
-			// conformant backend. Exiting here would mean a daemon started
-			// before its conformance record was produced could never pick the
-			// work up, which is the opposite of running unattended.
 			if unattendedDispatchRefusal(err) {
 				return started, nil
 			}
@@ -731,34 +657,16 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 	return started, nil
 }
 
-// runBaseLeftBranch reports whether err stops run's attempt instead of
-// holding it: image selection found the run's base off its branch
-// (ErrRunBaseLeftBranch), and that base is the one the run recorded at its
-// first admission, so no later pass can admit the attempt. A run with no
-// recorded base selected at the stored tip, which the tip watch may not have
-// reread since a force-push; its refusal holds as input_unavailable
-// (holdClasses) until the next pass admits it at the new tip. A run admitted
-// before #3203 recorded no base either, and holds as it did.
 func runBaseLeftBranch(run domain.Run, err error) bool {
 	return run.Base != nil && errors.Is(err, ErrRunBaseLeftBranch)
 }
 
-// endBaseHold clears the input_unavailable hold an earlier pass may have
-// recorded for run while its base could not be read, before its attempt is
-// stopped (runBaseLeftBranch). The held-work notice reads the hold, so left
-// in place it would keep reporting the stopped run as waiting. It runs
-// before the stop is recorded: a pass that fails between the two stops the
-// attempt again.
 func (e *Engine) endBaseHold(ctx context.Context, runID domain.RunID) error {
 	return e.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.ClearRunHoldCause(ctx, runID, domain.HoldInputUnavailable)
 	})
 }
 
-// dispatchIntent runs the lane-independent half of one dispatch: admit if no
-// attempt exists, record attempt and admission durably, start the driver, and
-// mark the intent dispatched. hold reports the operating-state refusal that
-// should quietly end the pass (see the callers' pre-check).
 func (e *Engine) dispatchIntent(
 	ctx context.Context, entry store.QueueEntry, binding invocationBinding,
 	stage domain.Stage, invocationID domain.InvocationID,
@@ -770,8 +678,6 @@ func (e *Engine) dispatchIntent(
 	); orderErr != nil {
 		return started, hold, errors.Join(err, orderErr)
 	}
-	// A launch the budget refuses for good is reported on its run and
-	// skipped, so it holds back no other dispatch in this pass.
 	if launchMemoryRefusal(err) {
 		if noticeErr := noticeLaunchMemoryRefusal(
 			ctx, e.store, e.signet, &e.pace, binding.run.ID, invocationID, binding.run.ProjectID, err,
@@ -781,18 +687,11 @@ func (e *Engine) dispatchIntent(
 		return started, hold, nil
 	}
 	if err == nil && started {
-		// Admitted, so a notice an earlier pass raised under a smaller budget
-		// no longer describes this run. Not gated on the startup bound: a
-		// budget recorded since may have raised the notice.
 		return started, hold, releaseProductionQuarantine(ctx, e.store, e.signet, launchMemoryRefusedPrefix, binding.run.ID)
 	}
 	return started, hold, err
 }
 
-// refuseStart answers a start the driver or the engine's start-authority
-// check refused: it releases a credentialed attempt's dispatch reservation
-// and returns the refusal wrapped as a failed start. One path for both keeps
-// a refused check from leaving different state than a refused Start.
 func (e *Engine) refuseStart(
 	ctx context.Context, entry store.QueueEntry, invocationID domain.InvocationID, reserved bool, err error,
 ) error {
@@ -807,13 +706,6 @@ func (e *Engine) refuseStart(
 	return fmt.Errorf("intent %q: start: %w", entry.IdempotencyKey, err)
 }
 
-// refuseNotReadyReplay answers a recorded attempt that waits on its project's
-// readiness with a dispatch reservation standing. The reservation counts
-// against the usage pool, so one project's hold would keep another project's
-// attempt from starting; it is released when the driver has no record of the
-// invocation, and the hold stays (#3213). Any other answer from Inspect keeps
-// it: the driver may be running the invocation, and releasing a running
-// invocation's slot would let the pool run past its limit.
 func (e *Engine) refuseNotReadyReplay(
 	ctx context.Context, entry store.QueueEntry, invocationID domain.InvocationID, refusal error,
 ) error {
@@ -823,7 +715,6 @@ func (e *Engine) refuseNotReadyReplay(
 	return e.refuseStart(ctx, entry, invocationID, true, refusal)
 }
 
-// dispatchAdmittedIntent admits, records, and starts one pending intent.
 func (e *Engine) dispatchAdmittedIntent(
 	ctx context.Context, entry store.QueueEntry, binding invocationBinding,
 	stage domain.Stage, invocationID domain.InvocationID,
@@ -831,33 +722,15 @@ func (e *Engine) dispatchAdmittedIntent(
 	if retired, err := e.retireClosedInvocationIntent(ctx, entry, binding.run.ID, binding.invocation.ConversationID, true); err != nil || retired {
 		return false, false, err
 	}
-	// Durable state decides first. The run snapshot already says whether
-	// this invocation has an attempt, and a recorded attempt starts under
-	// the admission stored beside it, so the live capability gate runs
-	// only for an attempt that does not exist yet. Admitting first would
-	// let a backend that no longer clears the floor strand work that was
-	// already admitted, which is the same mistake as letting the current
-	// configuration decide whether to read the record at all.
 	var (
 		fresh        *store.AdmissionOffers
 		admittedBase domain.BaseRevision
-		// held is an attempt the driver started whose configuration moved.
-		held bool
+		held         bool
 	)
 	if !attemptRecorded(binding.run, invocationID) {
 		if err := e.requireQuotaWindowReset(ctx, binding.run, invocationID); err != nil {
 			return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 		}
-		// An update drain holds a new attempt, in every operating mode, and
-		// nothing else: a recorded attempt is running work that must start
-		// and finish (issue #3104). It comes after the quota park, so a parked
-		// attempt keeps the hold that names its window. recordAttempt checks
-		// again in the transaction that appends the attempt.
-		// A project that is not ready holds its new attempt before admission
-		// is derived, so it pays for no base fetch or image selection each
-		// pass, and before admission's own policy checks, whose refusals
-		// end the pass for every project (#3212). recordAttempt checks
-		// again in the same transaction.
 		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 			if err := tx.RequireNewWorkOpen(ctx); err != nil {
 				return err
@@ -871,9 +744,6 @@ func (e *Engine) dispatchAdmittedIntent(
 		}
 		offers, base, admitted, err := e.admitAttemptOffers(ctx, binding, stage, invocationID)
 		if err != nil {
-			// A backend below the floor is a typed refusal (§5.7): nothing
-			// is appended and nothing is started, so the intent stays
-			// pending for a pass under a backend that clears the floor.
 			return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 		}
 		if admitted {
@@ -882,22 +752,10 @@ func (e *Engine) dispatchAdmittedIntent(
 	} else if lost, err := e.lostHostAdmission(ctx, invocationID); err != nil {
 		return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 	} else if lost != nil {
-		// The operator's word ends the attempt: the driver refuses the start
-		// and commits its failed outcome, which grants nothing, so nothing
-		// that decides whether it may run applies. Admitting it again would
-		// move it to another host instead (#2167).
 		return e.startRecorded(ctx, entry, binding, invocationID, exec.StartSpecFromAdmission(*lost), func(err error) error {
 			return e.refuseStart(ctx, entry, invocationID, false, err)
 		})
 	} else if reserved, started, err := e.readmitStaleAdmission(ctx, binding, stage, invocationID); err != nil {
-		// A recorded attempt that never started and was admitted under a
-		// configuration this daemon no longer yields is admitted again here,
-		// so the replay below starts under the fresh admission (#3433). A
-		// refusal leaves the state the start authority's refusal of the
-		// stored admission left: an operating-state refusal holds as
-		// recordAttempt's does below, and any other returns the dispatch
-		// reservation the stored admission holds, so a held attempt keeps
-		// no pool slot.
 		if reason, ok := operatingGateHold(err); ok {
 			if obsErr := e.observeRunHold(ctx, binding.run.ID, invocationID, reason, holdDetailFor(err)); obsErr != nil {
 				return false, false, obsErr
@@ -908,22 +766,10 @@ func (e *Engine) dispatchAdmittedIntent(
 	} else {
 		held = started
 	}
-	// recordAttempt reports the admission that is actually durable: on a
-	// replay it is the stored one, not a freshly built value whose
-	// admission instant (and therefore identity) has moved since. Starting
-	// under a fresh id would hand the driver an admission no reader can
-	// reconstruct.
 	_, effective, bound, err := e.recordAttempt(
 		ctx, binding.run.ID, stage.ID, invocationID, binding.purpose, entry.Status, fresh, admittedBase,
 	)
 	if err != nil {
-		// The admitting transaction's operating-state refusal (a stop or a
-		// blocking system_health item committed since the pass began) is
-		// the pre-check's race-free backstop: hold the remaining intents
-		// for a later pass instead of failing the loop. The operator
-		// already sees why — the stop notice or the blocking item is open
-		// in signet — and the run records the same typed hold the
-		// pre-check records, whatever its lane (issue #435).
 		if reason, ok := operatingGateHold(err); ok {
 			if obsErr := e.observeRunHold(ctx, binding.run.ID, invocationID, reason, holdDetailFor(err)); obsErr != nil {
 				return false, false, obsErr
@@ -933,20 +779,11 @@ func (e *Engine) dispatchAdmittedIntent(
 		if fresh == nil && entry.Status == "dispatching" && errors.Is(err, domain.ErrProjectNotReady) {
 			return false, false, e.refuseNotReadyReplay(ctx, entry, invocationID, err)
 		}
-		// A host's recheck can begin between the pass that read its proof as
-		// open and this write, or the host can be removed. Either stores no
-		// admission to classify by.
 		if fresh != nil {
 			err = e.holdOffers(ctx, err, fresh.Admissions...)
 		}
 		return false, false, err
 	}
-	// A pre-fix daemon may already have recorded a production admission that
-	// exceeds the configured driver's deterministic prompt boundary. Inspect
-	// first: Start can have succeeded before the outbox dispatch bit committed,
-	// and a known invocation's eventual result outranks a replay-time delivery
-	// refusal. Only a driver-proven unknown invocation is still safe to refuse.
-	// Re-admission's Inspect already proved the driver knows a held one.
 	if bound && fresh == nil && !held {
 		if err := e.validateProductionReplayDelivery(ctx, invocationID, effective); err != nil {
 			return false, false, fmt.Errorf(
@@ -966,11 +803,6 @@ func (e *Engine) dispatchAdmittedIntent(
 		}
 	}
 	if e.startAuthority != nil {
-		// The driver's first start-authority check can wait on GitHub, so it
-		// runs outside the pass and this invocation holds until a later pass
-		// finds the answer (#3224). A pending check keeps the dispatch
-		// reservation; a refused one is refused as a failed Start is. A
-		// passed check grants nothing: Start below checks again.
 		checked, err := e.startChecks.take(ctx, startCheckKey{invocationID, startSpec.AdmissionID}, func(ctx context.Context) error {
 			return e.startAuthority(ctx, invocationID, startSpec)
 		})
@@ -984,8 +816,6 @@ func (e *Engine) dispatchAdmittedIntent(
 	return e.startRecorded(ctx, entry, binding, invocationID, startSpec, refuse)
 }
 
-// startRecorded hands a recorded attempt to the driver and marks its intent
-// dispatched. refuse answers a start the driver refused.
 func (e *Engine) startRecorded(
 	ctx context.Context, entry store.QueueEntry, binding invocationBinding,
 	invocationID domain.InvocationID, startSpec exec.StartSpec, refuse func(error) error,
@@ -1007,36 +837,20 @@ func (e *Engine) startRecorded(
 		if err := tx.MarkOutboxDispatched(ctx, entry.IdempotencyKey); err != nil {
 			return err
 		}
-		// A capacity, memory, image-upkeep, or quota window hold is current
-		// scheduling state, not history; clear those causes when this
-		// invocation starts (clearOnStartHoldReasons).
 		for _, cause := range clearOnStartHoldReasons {
 			if err := tx.ClearRunHoldCause(ctx, binding.run.ID, cause); err != nil {
 				return err
 			}
 		}
-		// The started milestone rides the dispatch bookkeeping transaction:
-		// it also converges for a replay whose Start already happened
-		// (ErrDuplicateStart above), because the fact being recorded is that
-		// the invocation was handed to the driver, not that it was handed
-		// over just now (issue #394).
 		invocation := invocationID
 		return tx.AppendRunMilestone(ctx, domain.RunMilestone{
 			RunID: binding.run.ID, Kind: domain.MilestoneInvocationStarted,
 			InvocationID: &invocation, RecordedAt: time.Now().UTC(),
 		})
 	}); err != nil {
-		// The start already happened, so it counts even though the
-		// bookkeeping mark failed; the caller adds startedNow before
-		// returning the error.
 		return startedNow, false, fmt.Errorf("intent %q: mark dispatched: %w", entry.IdempotencyKey, err)
 	}
-	// The hold those clears ended no longer paces the next one: the same
-	// reason returning inside the refresh interval is a new wait, and
-	// skipping it would leave the run showing no hold at all (#727).
 	e.pace.forget("hold:" + string(binding.run.ID))
-	// The driver holds the invocation now, so a notice that this daemon could
-	// not run it (refuseHeldReplay) no longer describes the run.
 	if err := releaseProductionQuarantine(
 		ctx, e.store, e.signet, admissionConfigurationChangedPrefix, binding.run.ID,
 	); err != nil {
@@ -1177,10 +991,6 @@ func (e *Engine) acceptAttempt(ctx context.Context, run domain.Run, attempt doma
 	if err := e.signet.AcceptAgentCompletion(ctx, attempt.InvocationID, signet.AgentReply{
 		Body: result.Summary, Attachments: result.Artifacts,
 	}, signet.WithPreCommitGate(func(ctx context.Context, tx *store.ReadTx) error {
-		// Reading the admission re-runs the mutable reconstruction gate. Signet
-		// invokes this closure after dedup and inside the same transaction that
-		// commits a genuinely new completion, so the verdict cannot go stale
-		// before acceptance.
 		_, _, err := tx.LookupExecutionAdmission(ctx, attempt.InvocationID)
 		if err != nil {
 			return fmt.Errorf("invocation %q is no longer admissible: %w", attempt.InvocationID, err)
@@ -1192,40 +1002,15 @@ func (e *Engine) acceptAttempt(ctx context.Context, run domain.Run, attempt doma
 	return true, nil
 }
 
-// collectTerminal inspects one attempt and collects its terminal result:
-// the lane-independent half of acceptance. ready is false while the
-// invocation is still pending or running, or while an unknown invocation's
-// intent is still pending dispatch. A gone session without a committed
-// result returns an error wrapping ErrInvocationLost; the lanes decide
-// whether that is a loop failure (walking skeleton) or a terminal outcome
-// to record (production).
 func (e *Engine) collectTerminal(ctx context.Context, runID domain.RunID, attempt domain.Attempt) (exec.StageResult, bool, error) {
 	return e.collectWorkflowTerminal(ctx, runID, attempt, false)
 }
 
-// collectWorkflowTerminal is collectTerminal for an attempt whose workflow
-// may be closed. With closed set, an unknown invocation returns an error
-// wrapping exec.ErrUnknownInvocation whatever its intent's dispatch state.
 func (e *Engine) collectWorkflowTerminal(ctx context.Context, runID domain.RunID, attempt domain.Attempt, closed bool) (exec.StageResult, bool, error) {
 	inspection, err := e.driver.Inspect(ctx, attempt.InvocationID)
 	if err != nil {
-		// An invocation the driver does not know is ambiguous: a pending
-		// outbox intent is bookkeeping, not proof of an unstarted driver
-		// (Start can succeed and the daemon die before MarkOutboxDispatched).
-		// The driver's own answer disambiguates: unknown *and* still pending
-		// means the launch never happened — the crash window between the
-		// admitting transaction and Start, or a dispatch held by the
-		// operator stop (#319) — and the start is the dispatch loop's to
-		// replay, so acceptance waits without error. Unknown but already
-		// dispatched is a genuinely lost invocation and stays the failure it
-		// always was. A known invocation proceeds to collection regardless
-		// of the intent's state: a stop halts new starts, never the
-		// acceptance of work already running.
 		if errors.Is(err, exec.ErrUnknownInvocation) {
 			if closed {
-				// A closed workflow dispatches nothing more, so the intent's
-				// dispatch state can't make unknown a wait: the closed-run
-				// collector decides what the absence records.
 				return exec.StageResult{}, false, fmt.Errorf("inspect: %w", err)
 			}
 			var pendingDispatch, stopped bool
@@ -1236,8 +1021,6 @@ func (e *Engine) collectWorkflowTerminal(ctx context.Context, runID domain.RunID
 				}
 				pendingDispatch = !entry.Dispatched()
 				if !pendingDispatch {
-					// A Stop that proved the launch never happened retired the
-					// intent (retireStoppedInvocations).
 					stopped, getErr = endedUnderStop(ctx, tx, runID, attempt.InvocationID)
 				}
 				return getErr
@@ -1250,16 +1033,9 @@ func (e *Engine) collectWorkflowTerminal(ctx context.Context, runID domain.RunID
 		}
 		return exec.StageResult{}, false, fmt.Errorf("inspect: %w", err)
 	}
-	// The inspection is a returned object: validate it before anything
-	// trusts its fields, so a driver reporting an impossible pair (a lost
-	// session claimed live) fails closed here instead of projecting a lost
-	// invocation as observed_live.
 	if err := inspection.Validate(); err != nil {
 		return exec.StageResult{}, false, fmt.Errorf("inspect: %w", err)
 	}
-	// Record the paced liveness observation before classifying: what the
-	// daemon just saw is observable state whether or not the pass advances
-	// (issue #394). Only the mirrored status and live bit cross over.
 	if err := e.observeInvocation(ctx, runID, attempt.InvocationID, inspection); err != nil {
 		return exec.StageResult{}, false, fmt.Errorf("record observation: %w", err)
 	}
@@ -1268,7 +1044,6 @@ func (e *Engine) collectWorkflowTerminal(ctx context.Context, runID domain.RunID
 	case exec.StatusPending, exec.StatusRunning:
 		return exec.StageResult{}, false, nil
 	case exec.StatusCompleted, exec.StatusFailed, exec.StatusCanceled, exec.StatusBlocked, exec.StatusGone:
-		// Collect below. A gone session may still carry a committed result.
 	default:
 		return exec.StageResult{}, false, fmt.Errorf("inspect returned status %q: %w", status, exec.ErrInvalidStatus)
 	}
@@ -1322,10 +1097,6 @@ func (e *Engine) loadInvocationRequest(ctx context.Context, entry store.QueueEnt
 	return request, binding, nil
 }
 
-// attemptRecorded reports whether the run snapshot already carries an attempt
-// for this invocation. It reads the snapshot the pass already loaded rather
-// than the store, and recordAttempt re-checks authoritatively inside its own
-// transaction, so a concurrent append between the two is still caught.
 func attemptRecorded(run domain.Run, invocationID domain.InvocationID) bool {
 	for _, stage := range run.Stages {
 		for _, attempt := range stage.Attempts {
@@ -1337,9 +1108,6 @@ func attemptRecorded(run domain.Run, invocationID domain.InvocationID) bool {
 	return false
 }
 
-// attemptIDFor is the deterministic attempt identity for an invocation: the
-// engine derives it rather than generating one, so a replayed dispatch and the
-// admission recorded beside it name the same attempt.
 func attemptIDFor(invocationID domain.InvocationID) domain.AttemptID {
 	return domain.AttemptID("attempt-" + string(invocationID))
 }
@@ -1433,9 +1201,6 @@ func completionAlreadyAccepted(conversation domain.Conversation, invocationID do
 			break
 		}
 	}
-	// A later discuss may already have returned the conversation to awaiting
-	// while this older attempt remains in the append-only Run history. Its own
-	// immutable agent message is sufficient proof that this result was accepted.
 	if found {
 		return true, nil
 	}
@@ -1465,18 +1230,6 @@ func decodeInvocationRequest(payload []byte) (invocationRequest, error) {
 	return request, nil
 }
 
-// recordAttempt appends the attempt that makes an invocation discoverable
-// after a restart and, when the dispatch was admitted, records that admission
-// in the same transaction. Splitting the two would leave either an attempt
-// with no audited class or an admission for an attempt that was never
-// appended, and a crash between them is exactly when the record matters.
-// purpose is written only on a new attempt; a replay leaves the recorded
-// attempt, purpose included, as it is. fresh is the new attempt's offers,
-// one per host it may run on, and the write records the one the store
-// places (store.AdmissionOffers); the offers differ only in their host, so
-// every check here reads the first. admittedBase is the run's base fresh
-// was admitted from (admitAttemptOffers), which the write records on a run
-// that has none; it is unused without fresh.
 func (e *Engine) recordAttempt(
 	ctx context.Context, runID domain.RunID, stageID domain.StageID,
 	invocationID domain.InvocationID, purpose *domain.AttemptPurpose,
@@ -1502,23 +1255,6 @@ func (e *Engine) recordAttempt(
 						return fmt.Errorf("invocation %q is already bound to attempt %q in stage %q: %w",
 							invocationID, attempt.ID, stage.ID, domain.ErrParentKeyMismatch)
 					}
-					// The attempt is already durable, so this pass must start
-					// under whatever admission is stored beside it, never
-					// under the one it just built (whose instant, and so
-					// whose identity, has moved). The lookup does not depend
-					// on this process being configured to admit: an attempt
-					// that was admitted stays admitted, and a restart that
-					// happens to have lost the configuration must not
-					// downgrade it to an unbound start. Reading the record
-					// also re-gates it, so a floor raised in the meantime
-					// stops the replay here.
-					//
-					// Readiness is asked of the record as it stands, before
-					// that re-gate: a refused re-gate ends the pass for every
-					// project, so a project that is not ready would keep the
-					// others waiting on a stale policy of its own, and its
-					// reservation would stay (#3213). The un-regated record only
-					// refuses here; everything below reads the re-gated one.
 					record, err := tx.GetExecutionAdmissionRecord(ctx, invocationID)
 					if err != nil && !errors.Is(err, store.ErrNotFound) {
 						return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
@@ -1534,17 +1270,8 @@ func (e *Engine) recordAttempt(
 					stored, found, err := tx.LookupExecutionAdmission(ctx, invocationID)
 					switch {
 					case err != nil:
-						// Reconstruction was refused, which is not the same as
-						// having no record: fail the replay rather than
-						// treating a closed gate as a legacy attempt.
 						return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 					case found:
-						// A recorded admission whose driver never started is
-						// still new unattended operation about to begin, so
-						// the operating-state gate holds here too (#319): a
-						// stop between the record and this dispatch must not
-						// leak one last start. The record itself stays
-						// readable — this gates the start, not the row.
 						if err := tx.RequireUnattendedAdmissible(ctx, stored); err != nil {
 							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 						}
@@ -1565,11 +1292,6 @@ func (e *Engine) recordAttempt(
 							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 						}
 						effective, bound = stored, true
-						// A refused or held start gave the reservation back.
-						// Taking it again here, in the transaction that checked
-						// the pool, keeps a crash after the driver starts, or
-						// another lane's admission, from counting this slot as
-						// free. A write that changes nothing rolls back below.
 						if stored.AuthIdentityID != nil {
 							reserved, err := tx.TryMarkOutboxDispatching(ctx, string(invocationID))
 							if err != nil {
@@ -1581,18 +1303,8 @@ func (e *Engine) recordAttempt(
 							}
 						}
 					case e.admission == nil:
-						// No record exists, so there is no durable decision to
-						// honour here and the only question is what to do in
-						// its absence. That question, unlike anything about a
-						// record that does exist, is legitimately the current
-						// configuration's: an engine that admits nothing
-						// starts the attempt as it always did, while a
-						// configured one falls through and fails closed rather
-						// than starting unaudited work.
 						bound = false
 					default:
-						// Configured to admit, but the attempt carries no
-						// audited class: fail closed rather than invent one.
 						return fmt.Errorf("replayed invocation %q has no admission: %w",
 							invocationID, store.ErrNotFound)
 					}
@@ -1606,8 +1318,6 @@ func (e *Engine) recordAttempt(
 		if stageIndex < 0 {
 			return fmt.Errorf("run %q has no stage %q", runID, stageID)
 		}
-		// The race-free half of dispatchAdmittedIntent's drain check: a drain
-		// requested since that read appends no new attempt.
 		if err := tx.RequireNewWorkOpen(ctx); err != nil {
 			return err
 		}
@@ -1618,10 +1328,6 @@ func (e *Engine) recordAttempt(
 			if err := e.requireReviewConfigurationApproved(ctx, tx, fresh.Admissions[0]); err != nil {
 				return err
 			}
-			// The run's first admission records the base every later one
-			// starts from (runBase). A run that recorded another base since
-			// this admission read it would put this attempt on a commit
-			// the run no longer starts at.
 			switch {
 			case run.Base == nil:
 				run.Base = &admittedBase
@@ -1650,11 +1356,6 @@ func (e *Engine) recordAttempt(
 			if effective, err = tx.RecordExecutionAdmissionReserving(ctx, *fresh, memory); err != nil {
 				return err
 			}
-			// §5.7 requires a waived admission to surface its degraded
-			// posture, not only to record the waiver. It lands in this same
-			// transaction: an admission committed without its notice would
-			// leave unattended work running on the exception with nothing
-			// telling the operator so.
 			if effective.BackupEncryptionWaiver != nil {
 				createdAt := e.admission.now().UTC()
 				subject := domain.Subject{
@@ -1688,11 +1389,6 @@ func (e *Engine) recordAttempt(
 	return added, effective, bound, nil
 }
 
-// requireAdmissionProjectReady holds an unattended admission of a project
-// that is not ready, in the admitting transaction (#3212): the readiness
-// gate's refusal holds that one invocation (holdClasses), so a project whose
-// readiness broke holds only its own launches. An attended admission is not
-// gated, as the operating gate never gated one.
 func (e *Engine) requireAdmissionProjectReady(
 	ctx context.Context, tx *store.ReadTx, admission domain.ExecutionAdmission, project domain.ProjectID,
 ) error {
@@ -1710,11 +1406,6 @@ func (e *Engine) requireReviewConfigurationApproved(
 	}
 	if e.admission == nil ||
 		e.admission.environment.OperatingMode != domain.ModeUnattended {
-		// A replay under an unconfigured or attended engine remains governed
-		// by its immutable admission record. Such an engine has no live
-		// reviewer configuration to compare; the production unattended
-		// composition always configures one, which is where this mutable
-		// cross-repository gate applies.
 		return nil
 	}
 	return tx.RequireReviewConfigurationApproved(

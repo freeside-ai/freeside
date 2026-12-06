@@ -1186,3 +1186,83 @@ func TestTaskRecordWallSecondsFollowTimelineClocks(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectTaskRecordVerificationsPairsStartsWithResultsInFirstAppearanceOrder(t *testing.T) {
+	t.Parallel()
+	at := func(minutes int) time.Time { return taskRecordAsOf.Add(time.Duration(minutes) * time.Minute) }
+	milestone := func(kind domain.RunMilestoneKind, invocation domain.InvocationID, minutes int) domain.RunMilestone {
+		return domain.RunMilestone{Kind: kind, InvocationID: &invocation, RecordedAt: at(minutes)}
+	}
+	got := projectTaskRecordVerifications([]domain.RunMilestone{
+		milestone(domain.MilestoneVerificationFailed, "verify-refused", 1),
+		milestone(domain.MilestoneVerificationStarted, "verify-passed", 2),
+		milestone(domain.MilestoneInvocationStarted, "writer", 3),
+		milestone(domain.MilestoneVerificationStarted, "verify-running", 4),
+		milestone(domain.MilestoneVerificationPassed, "verify-passed", 5),
+	})
+	want := []taskRecordVerification{
+		{InvocationID: "verify-refused", FinishedAt: new(at(1)), Result: new(domain.VerificationFailed)},
+		{InvocationID: "verify-passed", StartedAt: new(at(2)), FinishedAt: new(at(5)), Result: new(domain.VerificationPassed)},
+		{InvocationID: "verify-running", StartedAt: new(at(4))},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("verifications = %s, want %s", mustJSON(t, got), mustJSON(t, want))
+	}
+	if got := projectTaskRecordVerifications(nil); got == nil || len(got) != 0 {
+		t.Fatalf("verifications of a run that never verified = %v, want an empty list", got)
+	}
+}
+
+func TestTaskRecordHasErrorKindSeesSectionsItemsRunsAndClosureCards(t *testing.T) {
+	t.Parallel()
+	unapproved := &taskRecordError{Kind: taskRecordErrorUnapprovedRecipe, Message: "recipe not approved"}
+	for name, record := range map[string]taskRecord{
+		"task section":       {TaskError: unapproved},
+		"timeline section":   {TimelineError: unapproved},
+		"items section":      {ItemsError: unapproved},
+		"task lines section": {TaskLinesError: unapproved},
+		"writer class":       {WriterClassError: unapproved},
+		"slot verification":  {SlotVerificationError: unapproved},
+		"item":               {Items: []taskRecordItem{{ID: "item", Error: unapproved}}},
+		"run":                {Runs: []taskRecordRun{{Errors: []taskRecordRunError{{Kind: taskRecordErrorUnapprovedRecipe}}}}},
+		"closure card":       {Runs: []taskRecordRun{{ClosureCards: []proposalCard{{ItemID: "card", Error: unapproved}}}}},
+	} {
+		if !record.hasErrorKind(taskRecordErrorUnapprovedRecipe) {
+			t.Errorf("%s: an unapproved-recipe error is not reported", name)
+		}
+		if record.hasErrorKind(taskRecordErrorIntegrity) {
+			t.Errorf("%s: reports an integrity error it does not hold", name)
+		}
+	}
+}
+
+func TestTaskRecordKeepsVerificationsPastAFailedStatusCheck(t *testing.T) {
+	t.Parallel()
+	st, _ := openSeededStore(t)
+	id, admission, observed := fixtureRunningRun(t, st)
+	failed := domain.ObservedStatusFailed
+	verifier := domain.InvocationID("verify-kept")
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		if err := tx.AppendRunMilestone(t.Context(), domain.RunMilestone{
+			RunID: admission.RunID, Kind: domain.MilestoneVerificationStarted,
+			InvocationID: &verifier, RecordedAt: observed.ObservedAt,
+		}); err != nil {
+			return err
+		}
+		return tx.AppendRunMilestone(t.Context(), domain.RunMilestone{
+			RunID: admission.RunID, Kind: domain.MilestoneTerminalRecorded,
+			InvocationID: &admission.InvocationID, Terminal: &failed,
+			RecordedAt: observed.ObservedAt.Add(time.Minute),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record := readRecord(t, st, id)
+	run := record.Runs[len(record.Runs)-1]
+	if !slices.Equal(runErrorSections(run), []taskRecordRunSection{taskRecordRunObservation}) {
+		t.Fatalf("run errors = %+v, want the observation section alone", run.Errors)
+	}
+	if len(run.Verifications) != 1 || run.Verifications[0].InvocationID != verifier {
+		t.Fatalf("verifications = %+v, want the started verification", run.Verifications)
+	}
+}

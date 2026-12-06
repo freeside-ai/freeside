@@ -796,3 +796,34 @@ func TestRunRefusesNonLoopbackBeforeCreatingState(t *testing.T) {
 		}
 	}
 }
+
+func TestRunRefusesADoctorIntervalThatIsNotWholeSeconds(t *testing.T) {
+	t.Parallel()
+	for _, interval := range []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond, -time.Second} {
+		t.Run(interval.String(), func(t *testing.T) {
+			t.Parallel()
+			h, err := run(t.Context(), nil, config{
+				Environment: environmentEphemeral,
+				DBPath:      filepath.Join(t.TempDir(), "freeside.db"),
+				ListenAddr:  "127.0.0.1:0", DoctorInterval: interval,
+			})
+			if err == nil {
+				_ = h.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "whole number of seconds") {
+				t.Fatalf("run with doctor interval %s = %v, want the whole-seconds refusal", interval, err)
+			}
+		})
+	}
+}
+
+func TestMainKeepsTheCheckSubmissionCaseLineThatExitRootGreps(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(source), "\t\tcase \"check-submission\":\n") {
+		t.Fatal(`main.go lacks the exact line case "check-submission": that scripts/exit-root.sh greps for`)
+	}
+}

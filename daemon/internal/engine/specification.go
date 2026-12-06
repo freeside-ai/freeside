@@ -27,12 +27,10 @@ import (
 )
 
 const (
-	KindSpecificationInvocationRequested = string(domain.SpecificationInvocationRequestedKind)
-	KindSpecificationDiscussionRequested = string(domain.SpecificationDiscussionRequestedKind)
-	kindSpecificationTerminal            = "specification_stage_terminal"
-	kindSpecificationDiscussionTerminal  = "specification_discussion_terminal"
-	// KindSpecificationImplementationClaim reserves the future implementation
-	// run identity before approval and remains dispatched for durable replay.
+	KindSpecificationInvocationRequested          = string(domain.SpecificationInvocationRequestedKind)
+	KindSpecificationDiscussionRequested          = string(domain.SpecificationDiscussionRequestedKind)
+	kindSpecificationTerminal                     = "specification_stage_terminal"
+	kindSpecificationDiscussionTerminal           = "specification_discussion_terminal"
 	KindSpecificationImplementationClaim          = "specification_implementation_claim"
 	specificationStageName                        = "specification"
 	specificationRequestVersion                   = "freeside.specification-request/v1"
@@ -108,14 +106,6 @@ func specificationStageID(runID domain.RunID) domain.StageID {
 	return domain.SpecificationStageID(runID)
 }
 
-// NewReservedSpecificationRun builds the bare reserved specification run the
-// label-intake admission persists before a start (#659), the shape the
-// issue-subject arm of SubmitSpecificationRun adopts: one empty specification stage,
-// the daemon-authored work-item document's digest as SpecDigest, the resolved
-// policy digest, and no dispatch markers. The constructor lives beside the
-// adopter so the reserved shape and the shape submitIssueSubjectSpecificationRun
-// verifies cannot drift; the specification reconciler does not own the run until a
-// start creates its iteration-1 marker.
 func NewReservedSpecificationRun(
 	specificationRunID domain.RunID, projectID domain.ProjectID, specDigest, policyDigest domain.Digest,
 ) domain.Run {
@@ -135,18 +125,11 @@ func specificationInvocationID(runID domain.RunID, iteration int) domain.Invocat
 
 const specificationImplementationClaimKeyPrefix = "claim-specification-implementation-"
 
-// specificationImplementationClaimKey names the outbox row that reserves the
-// implementation identity.
 func specificationImplementationClaimKey(implementationRunID domain.RunID) string {
 	return specificationImplementationClaimKeyPrefix + string(implementationRunID)
 }
 
-// SpecificationRunSpec keeps the pre-approval run separate from the immutable
-// implementation run. The latter does not exist until its current spec wins
-// a digest-bound approval.
 type SpecificationRunSpec struct {
-	// ManualSubmission binds a new manual intake to its request and own task.
-	// Nil preserves label intake and historical execution/revision semantics.
 	ManualSubmission    *domain.ManualSubmission
 	SpecificationRunID  domain.RunID
 	ImplementationRunID domain.RunID
@@ -160,25 +143,9 @@ type SpecificationRunSpec struct {
 	WorkUnit            *domain.WorkUnitDeclarationInput
 	CampaignID          domain.CampaignID
 	AttemptNumber       int
-	// SourceBytes is the submitted document, used only for its operator heading
-	// and to record the issue a bare issue URL names.
-	SourceBytes []byte
-	// OperatorName is an optional operator-chosen task name, set only by the
-	// client task-submission path (plan §5.11). When non-empty it names the
-	// task with source operator on the create path, taking precedence over the
-	// document-heading fallback; the CLI submit leaves it empty, so its naming
-	// is unchanged. It is stored only in its canonical form (operatorTaskName):
-	// a name that fails that bound fails the submission, storing nothing. It
-	// never enters the request payload or any run identity, so it does not
-	// affect convergence.
-	OperatorName string
-	// Source optionally names what this run specifies from as a typed union
-	// (plan §5.12, #720). SubmitSpecificationRun executes only the spec_artifact
-	// arm and requires it to agree with SourceArtifactID; the issue_subject arm
-	// is nameable for the label-intake reconciliation loop (#659), which owns
-	// its assembly and submission. A zero Source keeps the legacy spec-artifact
-	// behaviour so existing callers are unaffected.
-	Source domain.SpecificationSource
+	SourceBytes         []byte
+	OperatorName        string
+	Source              domain.SpecificationSource
 }
 
 type specificationRequest struct {
@@ -198,30 +165,9 @@ type specificationRequest struct {
 	WorkUnit            *domain.WorkUnitDeclarationInput `json:"work_unit,omitempty"`
 	CampaignID          domain.CampaignID                `json:"campaign_id,omitempty"`
 	AttemptNumber       int                              `json:"attempt_number,omitempty"`
-	// FirstIteration is the run's first specification iteration. It is absent
-	// (treated as 1) for every ordinary run, whose specification starts at
-	// iteration 1. A specification-revision campaign's run (#1083) has no
-	// iteration-1 marker: its first request is the revision itself at iteration
-	// 2, so FirstIteration is 2 there and the MaxIterations budget counts the
-	// revision run's own iterations from it. It is a run-constant carried across
-	// every iteration and checked as a root field.
-	FirstIteration int `json:"first_iteration,omitempty"`
-	// IssueSubject marks the label-intake issue-subject arm and pins the
-	// occurrence-bound issue the run specifies (plan §5.12, #659). Nil on the
-	// spec-artifact arm (freesided submit). It carries only issue coordinates,
-	// never issue content; the coordinates-only work-item document is delivered
-	// in the specification role from run.SpecDigest, and the issue's text enters
-	// specification only as specifier-fetched research. Pinned in the canonical
-	// encode/decode and re-checked in authenticateSpecificationRoot so a retargeted
-	// request cannot swap the bound subject.
-	IssueSubject *domain.IssueSubjectRef `json:"issue_subject,omitempty"`
-	// RetryReason is the operator's reason for an explicit retry (#2315): set
-	// only on an iteration that repeats the preceding one's inputs after that
-	// invocation ended failed, canceled, or lost. It belongs to that one
-	// iteration, so every other transition clears it. It never reaches the
-	// specifier. Absent on every other request, so rows written before the
-	// field stay canonical.
-	RetryReason string `json:"retry_reason,omitempty"`
+	FirstIteration      int                              `json:"first_iteration,omitempty"`
+	IssueSubject        *domain.IssueSubjectRef          `json:"issue_subject,omitempty"`
+	RetryReason         string                           `json:"retry_reason,omitempty"`
 }
 
 type specificationTerminal struct {
@@ -232,26 +178,18 @@ type specificationTerminal struct {
 	SpecArtifactID      *domain.ArtifactID  `json:"spec_artifact_id,omitempty"`
 	ApprovalItemID      *domain.ItemID      `json:"approval_item_id,omitempty"`
 	SummaryDigest       *domain.Digest      `json:"summary_digest,omitempty"`
-	// DecisionArtifactID and QuestionItemID bind a needs_decision terminal:
-	// the specifier stopped on owner decisions and the run carries no
-	// specification, so no implementation can start from it. QuestionItemID
-	// is the agent_question item the answer transaction re-enters through.
-	DecisionArtifactID *domain.ArtifactID `json:"decision_artifact_id,omitempty"`
-	QuestionItemID     *domain.ItemID     `json:"question_item_id,omitempty"`
+	DecisionArtifactID  *domain.ArtifactID  `json:"decision_artifact_id,omitempty"`
+	QuestionItemID      *domain.ItemID      `json:"question_item_id,omitempty"`
 }
 
 type specificationPriorArtifactEnvelope struct {
-	Version string                  `json:"version"`
-	Role    string                  `json:"role"`
-	ID      string                  `json:"id,omitempty"`
-	Digest  domain.Digest           `json:"digest"`
-	Source  *specify.ResearchSource `json:"source,omitempty"`
-	// PlanCommentID is set only on a research block that is the bound
-	// issue's first comments page holding its one current implementation
-	// plan (specification_plan.go). Omitted when empty, so every other
-	// block renders byte for byte as before the field existed.
-	PlanCommentID int64  `json:"plan_comment_id,omitempty"`
-	Body          string `json:"body"`
+	Version       string                  `json:"version"`
+	Role          string                  `json:"role"`
+	ID            string                  `json:"id,omitempty"`
+	Digest        domain.Digest           `json:"digest"`
+	Source        *specify.ResearchSource `json:"source,omitempty"`
+	PlanCommentID int64                   `json:"plan_comment_id,omitempty"`
+	Body          string                  `json:"body"`
 }
 
 func specificationFeedbackEnvelopeID(id domain.ArtifactID) string {
@@ -349,7 +287,6 @@ func (e *Engine) encodeSpecificationPriorArtifact(
 	return envelope, nil
 }
 
-// SpecificationRun reports the durable identities one submission converges on.
 type SpecificationRun struct {
 	Run                        domain.Run
 	ImplementationRunID        domain.RunID
@@ -359,9 +296,6 @@ type SpecificationRun struct {
 	ImplementationStageID      domain.StageID
 }
 
-// SpecificationRunIDForImplementation derives the private specification identity
-// from the operator-visible implementation identity without duplicating an
-// engine-private formula in callers.
 func SpecificationRunIDForImplementation(implementationRunID domain.RunID) (domain.RunID, error) {
 	if implementationRunID == "" {
 		return "", fmt.Errorf("derive specification run id: %w", domain.ErrEmptyID)
@@ -369,8 +303,6 @@ func SpecificationRunIDForImplementation(implementationRunID domain.RunID) (doma
 	return domain.SpecificationRunIDForImplementation(implementationRunID), nil
 }
 
-// ProductionCampaignIDForImplementation derives the stable campaign identity
-// from attempt 1's byte-for-byte-compatible implementation run identity.
 func ProductionCampaignIDForImplementation(implementationRunID domain.RunID) (domain.CampaignID, error) {
 	if implementationRunID == "" {
 		return "", fmt.Errorf("derive production campaign id: %w", domain.ErrEmptyID)
@@ -379,20 +311,11 @@ func ProductionCampaignIDForImplementation(implementationRunID domain.RunID) (do
 	return domain.CampaignID("campaign-" + hex.EncodeToString(sum[:])), nil
 }
 
-// derivedRevisionImplementationRunID mints the fresh campaign's implementation
-// run identity deterministically from the answer_and_retry command that chose
-// revise_specification (#1083 D6). Keying on the immutable command means an
-// outbox redelivery reproduces the same run, campaign, and specification run
-// and converges on the store's idempotent-replay path rather than minting a
-// twin. Its own version string keeps it distinct from the retry derivation.
 func derivedRevisionImplementationRunID(commandID string) domain.RunID {
 	sum := sha256.Sum256([]byte("freeside.specification-revision-run/v1\x00" + commandID))
 	return domain.RunID("run-" + hex.EncodeToString(sum[:]))
 }
 
-// ProductionAttemptRunID derives retry run identities from the stable
-// campaign identity and store-allocated ordinal. Attempt 1 deliberately uses
-// the pre-existing content-addressed derivation and never calls this helper.
 func ProductionAttemptRunID(campaignID domain.CampaignID, attemptNumber int) (domain.RunID, error) {
 	if campaignID == "" || attemptNumber < 2 {
 		return "", fmt.Errorf("derive production attempt run id: campaign and retry ordinal are required")
@@ -402,18 +325,10 @@ func ProductionAttemptRunID(campaignID domain.CampaignID, attemptNumber int) (do
 	return domain.RunID("run-" + hex.EncodeToString(sum[:])), nil
 }
 
-// SpecificationDispatchMarkerKey is the outbox key of a reserved specification run's
-// iteration-1 dispatch marker. A caller with an open transaction (the
-// label-intake departure retire) uses it to check start atomically alongside its
-// own state change, so a start decided in the same instant is not stranded.
 func SpecificationDispatchMarkerKey(specificationRunID domain.RunID) string {
 	return string(specificationInvocationID(specificationRunID, 1))
 }
 
-// HasSpecificationDispatchMarker reports whether a reserved specification run has
-// been started, i.e. its iteration-1 dispatch marker exists. The label-intake
-// loop uses it to make the start decision idempotent: a run whose marker is
-// present is already launched and must not be re-decided.
 func HasSpecificationDispatchMarker(
 	ctx context.Context, st *store.Store, specificationRunID domain.RunID,
 ) (bool, error) {
@@ -445,19 +360,12 @@ func SubmitSpecificationRun(ctx context.Context, st *store.Store, spec Specifica
 	if err := validateSpecificationRunSpec(spec); err != nil {
 		return SpecificationRun{}, err
 	}
-	// The issue-subject arm (label-intake, #659) adopts the reserved run the
-	// admission persisted rather than creating one; the shared validation above
-	// applies to both arms, so branch only the write here.
 	if spec.Source.Kind == domain.SpecificationSourceIssueSubject {
 		return submitIssueSubjectSpecificationRun(ctx, st, spec)
 	}
 	var sr SpecificationRun
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		var e error
-		// No readiness gate: this arm has no production caller. Operator and
-		// client submissions use SubmitSpecificationRunTx with the daemon's
-		// gate, and label intake (the issue-subject arm above) is gated
-		// before it admits an occurrence.
 		sr, e = submitSpecArtifactRunTx(ctx, tx, spec, nil)
 		return e
 	}); err != nil {
@@ -466,14 +374,6 @@ func SubmitSpecificationRun(ctx context.Context, st *store.Store, spec Specifica
 	return sr, nil
 }
 
-// SubmitSpecificationRunTx is the transaction-scoped spec-artifact entry the
-// client task-submission path uses: it runs the same validation and
-// create-or-converge write as SubmitSpecificationRun's spec-artifact arm, but
-// inside a caller-owned transaction so the whole submit_task command (device
-// gate, task record, and this run) commits atomically. The issue-subject arm
-// keeps its own store handling in SubmitSpecificationRun and is refused here.
-// gate is the daemon's project readiness gate, applied to new work only; a
-// replay of a recorded submission is never refused by it.
 func SubmitSpecificationRunTx(
 	ctx context.Context, tx *store.WriteTx, spec SpecificationRunSpec, gate ProjectReadinessGate,
 ) (SpecificationRun, error) {
@@ -488,21 +388,12 @@ func SubmitSpecificationRunTx(
 	return submitSpecArtifactRunTx(ctx, tx, spec, gate)
 }
 
-// validateSpecificationRunSpec runs the shared, store-independent validation
-// both SubmitSpecificationRun and SubmitSpecificationRunTx apply before the
-// write. The caller checks store availability separately.
 func validateSpecificationRunSpec(spec SpecificationRunSpec) error {
 	if spec.SpecificationRunID == "" || spec.ImplementationRunID == "" ||
 		spec.SpecificationRunID == spec.ImplementationRunID || spec.ProjectID == "" ||
 		spec.SourceArtifactID == "" || spec.PolicyArtifactID == "" {
 		return errors.New("submit specification run: distinct run IDs, project, source, and policy are required")
 	}
-	// A named source must be well-formed and consistent with SourceArtifactID.
-	// The spec-artifact arm's Source names that same artifact; the issue-subject
-	// arm (label-intake, #659) names an occurrence-bound issue and its
-	// SourceArtifactID is the daemon-authored coordinates-only work-item
-	// Specification the admission registered. A zero Source (Kind == "") keeps
-	// the legacy spec-artifact behaviour so existing callers are unaffected.
 	if spec.Source.Kind != "" {
 		if err := spec.Source.Validate(); err != nil {
 			return fmt.Errorf("submit specification run source: %w", err)
@@ -549,15 +440,6 @@ func validateSpecificationRunSpec(spec SpecificationRunSpec) error {
 	return nil
 }
 
-// submitSpecArtifactRunTx builds the spec-artifact run's first request and
-// performs the create-or-converge write inside the caller's transaction, then
-// wraps the resulting run in the SpecificationRun the callers return. The
-// shared validation has already run.
-//
-// It is where operator and client submissions create new work, so it runs
-// the readiness gate first when the specification run does not exist yet.
-// A run that exists is a replay, which converges on what was recorded and
-// is never refused for readiness.
 func submitSpecArtifactRunTx(
 	ctx context.Context, tx *store.WriteTx, spec SpecificationRunSpec, gate ProjectReadinessGate,
 ) (SpecificationRun, error) {
@@ -590,11 +472,6 @@ func submitSpecArtifactRunTx(
 	}, nil
 }
 
-// specificationRunSeed carries the specification-revision extras a fresh
-// campaign's first request needs (#1083 D2, D3): the task it continues, the
-// prior approved specification and the answer feedback that seed the first
-// request, the iteration to continue from, and the typed link back to the
-// blocked run.
 type specificationRunSeed struct {
 	taskID              domain.TaskID
 	priorSpecArtifactID domain.ArtifactID
@@ -604,12 +481,6 @@ type specificationRunSeed struct {
 	revisionCommandID   string
 }
 
-// specificationFirstRequest builds a specification run's first request. Without
-// a seed it is the ordinary iteration-1, source-only request, so the operator
-// and issue-subject arms keep their exact payload. With a seed it is a revision
-// campaign's first request: the iteration continues the prior campaign's count
-// and the inputs carry the prior specification and answer feedback in
-// role-canonical order (source, prior specification, feedback).
 func specificationFirstRequest(
 	spec SpecificationRunSpec, seed *specificationRunSeed,
 ) (specificationRequest, domain.InvocationID) {
@@ -637,14 +508,6 @@ func specificationFirstRequest(
 	return request, invocationID
 }
 
-// submitSpecificationRunTx performs the create-or-converge write for a
-// specification run inside a caller-owned transaction: the transaction-scoped
-// variant of SubmitSpecificationRun the contract calls for (#1083).
-// SubmitSpecificationRun wraps it in its own store.Write with seed nil, keeping
-// its behaviour unchanged. The specification-revision path calls it inside the
-// operator-feedback transaction with a seed so the fresh campaign's attempt
-// carries the revision link and its first request carries the prior
-// specification and answer feedback.
 func submitSpecificationRunTx(
 	ctx context.Context, tx *store.WriteTx, spec SpecificationRunSpec,
 	request specificationRequest, invocation domain.AgentInvocation, payload []byte,
@@ -755,14 +618,6 @@ func submitSpecificationRunTx(
 	if err := tx.AssignTask(ctx, &want, &sourceRef); err != nil {
 		return domain.Run{}, err
 	}
-	// A revision campaign adopts the blocked run's existing task, which already
-	// carries its name; only the ordinary first submission names the task. An
-	// operator-supplied name (the client submission path, plan §5.11) takes
-	// precedence over the document-heading fallback; both are operator-sourced,
-	// so a later fetch of the same task keeps whichever the first submission won.
-	// A submitted text that is exactly one managed-repository issue URL records
-	// that issue on the task; the naming worker then names it from the issue's
-	// title.
 	if seed == nil {
 		if sourceRef.Kind == domain.SpecificationSourceWorkItemArtifact {
 			issue, err := managedSourceIssue(ctx, &tx.ReadTx, spec.ProjectID, spec.SourceBytes)
@@ -776,10 +631,6 @@ func submitSpecificationRunTx(
 			}
 		}
 		if spec.OperatorName != "" {
-			// Fail closed for any caller: the client path pre-canonicalizes and the
-			// helper is idempotent on the already-canonical name, but a future
-			// caller supplying a raw name is refused here rather than storing a
-			// name that bypasses the operator-name bound.
 			name, err := operatorTaskName(spec.OperatorName)
 			if err != nil {
 				return domain.Run{}, err
@@ -822,8 +673,6 @@ func submitSpecificationRunTx(
 	if err := tx.MarkOutboxDispatched(ctx, claim.IdempotencyKey); err != nil {
 		return domain.Run{}, err
 	}
-	// The submission and the task start it records share one instant, so the
-	// timeline's same-instant tie-break orders the start below the submission.
 	submittedAt := time.Now().UTC()
 	observedInvocation := invocationID
 	if err := tx.AppendRunMilestone(ctx, domain.RunMilestone{
@@ -832,27 +681,12 @@ func submitSpecificationRunTx(
 	}); err != nil {
 		return domain.Run{}, err
 	}
-	// An admitted spec-run submission is a task start unless the task already
-	// holds its WIP slot (issue #1318 D3).
 	if err := tx.RecordTaskStart(ctx, spec.SpecificationRunID, submittedAt); err != nil {
 		return domain.Run{}, err
 	}
 	return want, nil
 }
 
-// submitIssueSubjectSpecificationRun executes the label-intake issue-subject arm
-// of specification submission (#659). Unlike the spec-artifact arm it ADOPTS the
-// reserved specification run the admission already persisted rather than creating
-// it: MintIntakeDeclaration requires that run to exist before the proposal is
-// admitted, so the run (bare, no markers), its resolved policy, the policy
-// artifact, and the daemon-authored coordinates-only work-item Specification
-// artifact all exist at admission. A start adds only the iteration-1 invocation,
-// dispatch marker, implementation claim, and run-submitted milestone, converging
-// when they already exist. The work-item document is delivered to the specifier
-// in the specification role from run.SpecDigest (GQ1: a daemon-authored,
-// issue-content-free document in the spec role), so no issue content is
-// authority; its bytes are the run's SpecDigest and must be in the blob store.
-// See devlog/2026-08-13-2210-label-intake-reconciliation.md.
 func submitIssueSubjectSpecificationRun(
 	ctx context.Context, st *store.Store, spec SpecificationRunSpec,
 ) (SpecificationRun, error) {
@@ -878,7 +712,6 @@ func submitIssueSubjectSpecificationRun(
 	}
 	var run domain.Run
 	err = st.Write(ctx, func(tx *store.WriteTx) error {
-		// The reserved specification run must already exist: this arm adopts it.
 		existing, err := tx.GetRun(ctx, spec.SpecificationRunID)
 		if err != nil {
 			return fmt.Errorf("issue-subject specification adopts a reserved run: %w", err)
@@ -887,10 +720,6 @@ func submitIssueSubjectSpecificationRun(
 		if err != nil {
 			return err
 		}
-		// The work-item artifact is the run's own specification source: a
-		// daemon-authored coordinates-only Specification whose digest is the
-		// reserved run's SpecDigest. A mismatch means the caller named a foreign
-		// artifact, so fail closed.
 		if source.Type != domain.ArtifactKindSpecification || source.Digest != existing.SpecDigest {
 			return fmt.Errorf("issue-subject work-item artifact disagrees with the reserved run spec: %w",
 				domain.ErrParentKeyMismatch)
@@ -916,12 +745,6 @@ func submitIssueSubjectSpecificationRun(
 		if !ok || len(existing.Stages) != 1 {
 			return fmt.Errorf("reserved specification run stage disagrees: %w", domain.ErrParentKeyMismatch)
 		}
-		// Bind the adopted work unit to the declaration the admission minted for
-		// this reserved run: the caller-supplied WorkUnit flows unchanged to the
-		// implementation run at spec approval, so a wider DeclaredPaths, a
-		// retargeted BoundIssue, or a dropped declaration must not be trusted. The
-		// minted intake declaration is the authority, and an issue-subject run
-		// always carries one.
 		minted, err := tx.GetWorkUnitDeclarationByRun(ctx, spec.SpecificationRunID)
 		if err != nil {
 			return fmt.Errorf("issue-subject specification requires a minted declaration: %w", err)
@@ -930,22 +753,12 @@ func submitIssueSubjectSpecificationRun(
 			return fmt.Errorf("issue-subject work unit disagrees with the minted declaration: %w",
 				domain.ErrParentKeyMismatch)
 		}
-		// Bind the adopted issue subject's issue to the same authoritative issue
-		// the declaration carries. The caller's Source.IssueSubject is otherwise
-		// pinned only across later iterations (sameIssueSubject), never against the
-		// reservation, so the initial subject would be trusted. The declaration's
-		// BoundIssue is the store's occurrence re-gate authority (#720/#740, which
-		// binds it to the occurrence's repository and project); the issue number is
-		// bound here so a caller cannot adopt a run under a foreign issue.
 		if request.IssueSubject == nil || minted.BoundIssue == nil ||
 			request.IssueSubject.IssueNumber != *minted.BoundIssue {
 			return fmt.Errorf("issue-subject issue disagrees with the minted declaration: %w",
 				domain.ErrParentKeyMismatch)
 		}
 		run = existing
-		// Adopt-or-converge on the dispatch marker. When present, every derived
-		// record must match byte-for-byte, so a crash-recovery replay converges
-		// instead of conflicting.
 		marker, markerErr := tx.GetOutbox(ctx, string(invocationID))
 		if markerErr == nil {
 			claim, claimErr := tx.GetOutbox(ctx, specificationImplementationClaimKey(spec.ImplementationRunID))
@@ -962,11 +775,6 @@ func submitIssueSubjectSpecificationRun(
 		} else if !errors.Is(markerErr, store.ErrNotFound) {
 			return markerErr
 		}
-		// At first start the reserved run must still be bare: a stage carrying a
-		// pre-existing attempt (corruption or tampering between admission and
-		// start) is not the shape this arm reserves, so fail closed rather than
-		// wrapping ownership markers around a rogue attempt the specification
-		// reconciler would then stall on.
 		if len(stage.Attempts) != 0 {
 			return fmt.Errorf("reserved specification run stage is not bare: %w", domain.ErrImmutableTransition)
 		}
@@ -978,8 +786,6 @@ func submitIssueSubjectSpecificationRun(
 		}); err != nil {
 			return err
 		}
-		// First start: the implementation run is created fresh at spec approval,
-		// so it must not exist yet.
 		if _, err := tx.GetRun(ctx, spec.ImplementationRunID); err == nil {
 			return fmt.Errorf("implementation run %q already exists: %w",
 				spec.ImplementationRunID, domain.ErrImmutableTransition)
@@ -1009,8 +815,6 @@ func submitIssueSubjectSpecificationRun(
 		if err := tx.MarkOutboxDispatched(ctx, claim.IdempotencyKey); err != nil {
 			return err
 		}
-		// One instant for the submission and any start it records, as in the
-		// spec-artifact arm.
 		submittedAt := time.Now().UTC()
 		observedInvocation := invocationID
 		if err := tx.AppendRunMilestone(ctx, domain.RunMilestone{
@@ -1019,10 +823,6 @@ func submitIssueSubjectSpecificationRun(
 		}); err != nil {
 			return err
 		}
-		// An admitted spec-run submission is a task start (issue #1318 D3). Label
-		// intake may have released this run's admitted start while its card was
-		// still undecided (#1770); this branch is the run's first launch, so it
-		// takes the slot again with a fresh start.
 		if released, err := issueSubjectStartReleased(ctx, tx, existing); err != nil {
 			return err
 		} else if released {
@@ -1042,9 +842,6 @@ func submitIssueSubjectSpecificationRun(
 	}, nil
 }
 
-// issueSubjectStartReleased reports whether the reserved run's task has its
-// newest start on this run and no longer holds the slot: the state label
-// intake leaves when it releases an undecided admitted start.
 func issueSubjectStartReleased(ctx context.Context, tx *store.WriteTx, run domain.Run) (bool, error) {
 	if run.TaskID == "" {
 		return false, nil
@@ -1057,11 +854,6 @@ func issueSubjectStartReleased(ctx context.Context, tx *store.WriteTx, run domai
 	return start != nil && start.RunID == run.ID && !domain.TaskWIP(task), nil
 }
 
-// specificationWorkUnitMatchesDeclaration reports whether the caller-supplied work
-// unit is exactly the one the admission minted for the reserved run (the
-// issue-subject arm's authority). A nil work unit, or one that widens the
-// declared paths, retargets the bound issue, changes the completion criterion,
-// or adds dependency or contract-serialization claims, does not match.
 func specificationWorkUnitMatchesDeclaration(
 	in *domain.WorkUnitDeclarationInput, decl domain.WorkUnitDeclaration,
 ) bool {
@@ -1109,9 +901,6 @@ func (r specificationRequest) validate() error {
 	return r.validateWithPublication(ProductionPublication.Validate)
 }
 
-// firstIteration is the run's first specification iteration: 1 for an ordinary
-// run and the recorded value (2) for a specification-revision campaign's run,
-// which has no iteration-1 marker (#1083). Absent (0) means 1.
 func (r specificationRequest) firstIteration() int {
 	if r.FirstIteration <= 0 {
 		return 1
@@ -1127,16 +916,9 @@ func (r specificationRequest) validateWithPublication(validatePublication func(P
 		r.InvocationID != specificationInvocationID(r.SpecificationRunID, r.Iteration) {
 		return fmt.Errorf("invalid specification request identity: %w", domain.ErrParentKeyMismatch)
 	}
-	// FirstIteration is absent (1) for ordinary runs and exactly 2 for a
-	// revision run's root (#1083). A revision campaign always roots at
-	// iteration 2 (enqueueSpecificationRevisionCampaign seeds startIteration: 2,
-	// and a revision of a revision re-roots at 2, not 3), so no other value has
-	// a legitimate producer; a decoded FirstIteration outside {absent, 2} is a
-	// forged marker and fails closed at this reconstruction boundary.
 	if (r.FirstIteration != 0 && r.FirstIteration != 2) || r.Iteration < r.firstIteration() {
 		return fmt.Errorf("invalid specification request first iteration: %w", domain.ErrParentKeyMismatch)
 	}
-	// A retry repeats an earlier iteration, so a run's first one cannot be one.
 	if r.RetryReason != strings.TrimSpace(r.RetryReason) ||
 		r.RetryReason != "" && r.Iteration == r.firstIteration() {
 		return fmt.Errorf("invalid specification retry reason: %w", domain.ErrParentKeyMismatch)
@@ -1164,10 +946,6 @@ func (r specificationRequest) validateWithPublication(validatePublication func(P
 			return err
 		}
 	}
-	// The issue-subject arm pins the occurrence-bound issue. Its work-item
-	// document is a daemon-produced Specification artifact bound at index 0
-	// (run.SpecDigest), so the input-shape rules below are unchanged; only the
-	// subject reference is additionally validated.
 	if r.IssueSubject != nil {
 		if err := r.IssueSubject.Validate(); err != nil {
 			return err
@@ -1231,11 +1009,6 @@ func encodeSpecificationRequest(request specificationRequest) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode specification request: %w", err)
 	}
-	// Enforce the decoder's aggregate limit at encode time so an oversized
-	// but otherwise-valid request (for example a work unit with many declared
-	// paths) fails fast at submission instead of persisting a durable row that
-	// decodeSpecificationPayload later rejects on every reconcile pass, halting
-	// dispatch for unrelated runs.
 	if strictjson.Limit(len(body)) > maxSpecificationContractBytes {
 		return nil, fmt.Errorf("encoded specification request is %d bytes, over the %d-byte limit: %w",
 			len(body), int64(maxSpecificationContractBytes), domain.ErrClaimTextTooLarge)
@@ -1277,9 +1050,6 @@ func decodeSpecificationPayloadWithPublication(
 	if err := request.validateWithPublication(validatePublication); err != nil {
 		return specificationRequest{}, err
 	}
-	// The bounded decode and validation above have already checked the request.
-	// Re-encode its original fields, without applying live publication policy
-	// again when the caller is retaining historical data for backup.
 	canonical, err := json.Marshal(request)
 	if err != nil {
 		return specificationRequest{}, err
@@ -1290,8 +1060,6 @@ func decodeSpecificationPayloadWithPublication(
 	return request, nil
 }
 
-// SpecificationInvocationBackupPayloadDigests authenticates a dispatch marker
-// for backup closure. Its artifact references are store IDs, not raw digests.
 func SpecificationInvocationBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	if _, err := decodeSpecificationRequestWithPublication(entry, ProductionPublication.validateRetained); err != nil {
 		return nil, err
@@ -1299,10 +1067,6 @@ func SpecificationInvocationBackupPayloadDigests(entry store.QueueEntry) ([]doma
 	return nil, nil
 }
 
-// AuthenticateSpecificationInvocationMarker checks a standalone marker's
-// canonical run/stage identity. It does not grant execution authority because
-// it has no store snapshot in which to reconstruct the preceding transitions;
-// execution callers use AuthenticateSpecificationInvocationTransition.
 func AuthenticateSpecificationInvocationMarker(
 	entry store.QueueEntry, runID domain.RunID, stageID domain.StageID,
 ) error {
@@ -1317,11 +1081,6 @@ func AuthenticateSpecificationInvocationMarker(
 	return nil
 }
 
-// AuthenticateSpecificationInvocationTransition binds a dispatch marker to its
-// admitted run and stage and reconstructs the complete authorizing history in
-// the caller's store snapshot. Commit-author attribution belongs only to the
-// later implementation lane; specification still requires durable ownership,
-// but never a publication author.
 func AuthenticateSpecificationInvocationTransition(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1340,8 +1099,6 @@ func AuthenticateSpecificationInvocationTransition(
 	return err
 }
 
-// SpecificationImplementationClaimBackupPayloadDigests authenticates the
-// dispatched reservation marker for backup closure.
 func SpecificationImplementationClaimBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	if entry.Kind != KindSpecificationImplementationClaim || !entry.Dispatched() {
 		return nil, domain.ErrParentKeyMismatch
@@ -1372,10 +1129,6 @@ func authenticateSpecificationRoot(
 	if err != nil {
 		return err
 	}
-	// The root shape differs by run kind. An ordinary run roots at a source-only
-	// iteration 1. A specification-revision campaign's run has no iteration-1
-	// marker: its root is the revision itself at iteration 2, whose prior
-	// specification and feedback are authorized by the RevisesRunID link (#1083).
 	if firstIteration == 1 {
 		if root.Iteration != 1 || len(root.InputArtifactIDs) != 1 || root.PriorSpecArtifactID != nil ||
 			len(root.FeedbackArtifactIDs) != 0 {
@@ -1409,20 +1162,6 @@ func authenticateSpecificationRoot(
 	return nil
 }
 
-// specificationRevisionFeedbackBody composes the daemon-authored feedback a
-// specification-revision campaign delivers to the specifier and shows as the
-// revision comment (#1083 D7). It carries the blocking decision(s) the
-// implementation stopped on and the operator's answer, so the specifier knows
-// what to revise. It is the single source of that text: both the enqueue that
-// writes the feedback artifact and the card build that reconstructs the comment
-// compute it identically, and the chain authorization binds the artifact digest
-// to it. The answer is already trimmed by the caller; the result is trimmed.
-//
-// The body must fit the revision-comment bound, but the operator's answer alone
-// may already fill it (MaxAnswerMessageBytes equals MaxSpecRevisionCommentBytes):
-// when the decision framing would push it over, drop the framing and deliver the
-// answer alone, which always fits and matches the in-run request_changes comment
-// shape. This is deterministic on the same inputs, so every recomputation agrees.
 func specificationRevisionFeedbackBody(question domain.AgentQuestionFacts, answer string) string {
 	var b strings.Builder
 	b.WriteString("The implementation stopped for an operator decision, answered by revising the specification.\n")
@@ -1440,16 +1179,6 @@ func specificationRevisionFeedbackBody(question domain.AgentQuestionFacts, answe
 	return body
 }
 
-// verifyRevisionRoot authorizes a specification-revision campaign's iteration-2
-// root against the production attempt's RevisesRunID link (#1083), the way the
-// ordinary chain authorizes a revision iteration against a preceding
-// request_changes. It returns the source, the prior specification, and the
-// feedback artifact ids the root must name. The prior specification is the
-// blocked campaign's approved specification, bound by digest to the blocked
-// attempt so the link cannot point at a foreign spec; the feedback is the
-// daemon-authored answer artifact whose digest matches the composed body of the
-// blocked run's agent_question and the operator's answer. Returned rows are
-// never trusted: every binding is reconstructed here.
 func verifyRevisionRoot(
 	ctx context.Context, tx *store.ReadTx, request specificationRequest,
 ) (source, priorSpec, feedback domain.ArtifactID, err error) {
@@ -1509,11 +1238,6 @@ func verifyRevisionRoot(
 	if err != nil {
 		return "", "", "", err
 	}
-	// Pin the full daemon-minted provenance tuple, not a subset: the feedback
-	// artifact is minted with the same output provenance every specification
-	// artifact carries (producer daemon, the iteration-2 dispatch invocation,
-	// head-independent, no source head, no recipe, normal sensitivity), so a
-	// forged row that differs in any of those fields must fail closed here.
 	if err := requireSpecificationOutputProvenance(feedbackArtifact, domain.ArtifactKindResearch,
 		domain.ProducerDaemon, specificationInvocationID(request.SpecificationRunID, request.firstIteration())); err != nil {
 		return "", "", "", err
@@ -1525,10 +1249,6 @@ func verifyRevisionRoot(
 	return request.InputArtifactIDs[0], priorSpec, feedback, nil
 }
 
-// sameIssueSubject reports whether two optional issue-subject references are the
-// same arm and value: both absent (the spec-artifact arm), or both present and
-// equal. It pins the label-intake subject across a run's iterations so a
-// retargeted request cannot adopt a foreign occurrence's issue.
 func sameIssueSubject(left, right *domain.IssueSubjectRef) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
@@ -1674,9 +1394,6 @@ func nextSpecificationRevisionRequest(
 	return next
 }
 
-// nextSpecificationRetryRequest repeats request as the next iteration after
-// its invocation ended failed, canceled, or lost. Every input stays as it
-// was; only the identity advances and the operator's reason is recorded.
 func nextSpecificationRetryRequest(request specificationRequest, reason string) specificationRequest {
 	next := request
 	next.Iteration++
@@ -1791,12 +1508,6 @@ func verifySpecificationOutput(
 	return artifact, nil
 }
 
-// verifySpecificationQuestion re-derives a needs_decision terminal from
-// current state: the decisions artifact carries the invocation's agent
-// provenance, the agent_question item exists with the expected identity, its
-// facts name this invocation, and the item's single Question claim binds
-// the artifact's digest, which is the content address of the facts'
-// decisions. A decoded terminal is never trusted to have created either.
 func verifySpecificationQuestion(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1913,8 +1624,6 @@ func verifySpecificationApprovalClaims(
 	expectedDigests := []domain.Digest{specification.Digest}
 	expectedClaims := 1
 	if summaryDigest == nil {
-		// Historical specification approvals predate summary claims and revision
-		// facts. Their single artifact-backed claim remains valid.
 		if request.PriorSpecArtifactID != nil || item.SpecRevision != nil {
 			return fmt.Errorf("specification approval item %q legacy claim carries revision facts: %w",
 				item.ID, domain.ErrParentKeyMismatch)
@@ -1971,10 +1680,6 @@ func verifySpecificationApprovalClaims(
 	return nil
 }
 
-// verifySpecificationChain reconstructs the complete transition history that
-// authorized current. It derives each request's ordered input vector from the
-// preceding terminal or request_changes command instead of trusting a
-// self-consistent request/invocation pair recovered from durable storage.
 func verifySpecificationChain(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1983,9 +1688,6 @@ func verifySpecificationChain(
 	if err := authenticateSpecificationRoot(ctx, tx, current); err != nil {
 		return verifiedSpecificationBinding{}, err
 	}
-	// A specification-revision campaign's run has no iteration-1 marker; its root
-	// is the revision at iteration 2 (#1083). The walk therefore starts at the
-	// run's first iteration rather than a fixed 1.
 	firstIteration := current.firstIteration()
 	rootEntry, err := tx.GetOutbox(ctx, string(specificationInvocationID(current.SpecificationRunID, firstIteration)))
 	if err != nil {
@@ -2015,8 +1717,6 @@ func verifySpecificationChain(
 	if err != nil {
 		return verifiedSpecificationBinding{}, fmt.Errorf("%w: %w", errSpecificationMarkerUnreadable, err)
 	}
-	// Count the run's own iterations from its first, so a revision run starting
-	// at iteration 2 gets the same budget as an ordinary run, not one fewer.
 	if current.Iteration-firstIteration+1 > settings.MaxIterations {
 		return verifiedSpecificationBinding{}, fmt.Errorf(
 			"specification iteration %d exceeds the policy maximum %d: %w",
@@ -2044,18 +1744,9 @@ func verifySpecificationChain(
 	feedback := []domain.ArtifactID{}
 	answers := []domain.ArtifactID{}
 	var priorSpec *domain.ArtifactID
-	// retryReason is the reason the preceding transition authorized for this
-	// iteration: empty except after a retry, so a reason no retry
-	// authorized is refused.
 	var retryReason string
 	var currentInvocation domain.AgentInvocation
-	// purpose records which transition below authorized the current
-	// iteration (#3044). It reports the branch the walk already takes and
-	// decides nothing.
 	purpose := domain.AttemptPurposeFirstDraft
-	// A revision run's root already carries the prior specification and feedback,
-	// authorized by verifyRevisionRoot in authenticateSpecificationRoot; seed the
-	// reconstruction state with them so the walk's first iteration matches.
 	if firstIteration > 1 {
 		priorSpec = root.PriorSpecArtifactID
 		feedback = slices.Clone(root.FeedbackArtifactIDs)
@@ -2135,8 +1826,6 @@ func verifySpecificationChain(
 		}
 		if terminal.InvocationID == invocationID && terminal.Iteration == iteration &&
 			retryableSpecificationStatus(terminal.Status) {
-			// The research, feedback, and answers the failed request carried
-			// all stay as they were for its retry.
 			if err := authenticateSpecificationRetryTransition(ctx, tx, run, request, nextRequest); err != nil {
 				return verifiedSpecificationBinding{}, err
 			}
@@ -2346,11 +2035,6 @@ func specificationRunIDFromInvocationID(id domain.InvocationID) (domain.RunID, b
 	return domain.SpecificationRunIDFromInvocationID(id)
 }
 
-// IsSpecificationInvocationIdentity reports whether the invocation, admitted
-// run, and admitted stage form one deterministic specification identity. It lets
-// the final driver-start boundary distinguish a genuinely absent production
-// marker from a damaged specification marker without duplicating private ID
-// formulas in the daemon composition.
 func IsSpecificationInvocationIdentity(
 	id domain.InvocationID,
 	runID domain.RunID,
@@ -2387,12 +2071,6 @@ func (e *Engine) quarantinePendingSpecificationMarker(
 		run.ID, run.ProjectID, specificationQuarantineUnreadable)
 }
 
-// specificationUnconfigured reports whether this engine has no specification
-// workflow, and keeps the run's notice in step: an engine without the workflow
-// records why the intent waits, unless the task has a Stop, and an engine with
-// it retires that notice. A stopped task gets no notice, and any open notice is
-// retired, because the cancellation fence keeps its intent from ever
-// dispatching, so the notice's text would be false.
 func (e *Engine) specificationUnconfigured(ctx context.Context, run domain.Run) (bool, error) {
 	waits := e.specification == nil
 	if waits {
@@ -2418,8 +2096,6 @@ func (e *Engine) ownsSpecificationRun(ctx context.Context, run domain.Run) (bool
 	}
 	var entry store.QueueEntry
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		// A revision run has no iteration-1 marker; bind against its first
-		// dispatch marker (iteration 2 for a revision run, 1 otherwise, #1083).
 		key, present, err := tx.FirstSpecificationMarkerKey(ctx, run.ID)
 		if err != nil {
 			return err
@@ -2496,12 +2172,6 @@ func (e *Engine) acceptSpecificationAttempt(ctx context.Context, run domain.Run,
 		return false, err
 	}
 	if err := e.cancelExpiredSpecification(ctx, attempt, settings.StageActiveTime); err != nil {
-		// The expiry cancellation inspects through the same policy-gated driver
-		// as collection, so a mutable-policy refusal (a backend recheck in
-		// progress) must hold here too, not exit the loop into a durable stop
-		// (issue #761): this runs before the collect hold below, so classifying
-		// only there would still durable-stop an expired attempt. The
-		// cancellation defers to a later pass once the refusal clears.
 		if MutableAdmissionPolicyRefusal(err) {
 			return false, e.observeRefusalHold(ctx, run.ID, attempt.InvocationID, err)
 		}
@@ -2512,25 +2182,12 @@ func (e *Engine) acceptSpecificationAttempt(ctx context.Context, run domain.Run,
 		if errors.Is(err, ErrInvocationLost) {
 			return false, e.recordSpecificationFailure(ctx, run, request, exec.StatusGone, err.Error())
 		}
-		// A mutable-policy refusal at the collect re-gate (a backend recheck in
-		// progress, a floor that later lifts) is a fail-closed verdict that can
-		// clear without changing the recorded attempt. Hold the invocation for
-		// a later pass instead of exiting the engine loop into a durable stop
-		// (issue #761): the dispatch path, the production collector, and the
-		// specification admissibility re-check below already take this exact hold.
-		// A same-configuration recheck is tolerated upstream by
-		// AuthenticateBackendConformant, so what reaches here is a genuine
-		// refusal the next pass re-evaluates against fresh state.
 		if MutableAdmissionPolicyRefusal(err) {
 			return false, e.observeRefusalHold(ctx, run.ID, attempt.InvocationID, err)
 		}
 		return false, err
 	}
 	if !ready {
-		// Still running with every policy gate passed: an earlier refusal has
-		// recovered, so its hold goes (issue #435). A failed or lost attempt
-		// needs no clear here; its execution-failure milestone clears every
-		// hold on the run.
 		return false, e.clearRefusalHold(ctx, run.ID)
 	}
 	if result.Status != exec.StatusCompleted {
@@ -2542,13 +2199,6 @@ func (e *Engine) acceptSpecificationAttempt(ctx context.Context, run domain.Run,
 		}
 		return false, err
 	}
-	// The admission re-check is the last gate before the acceptance write,
-	// which re-reads the same admission and refuses only on a race, so an
-	// earlier refusal has recovered here. An accepted specification records
-	// no terminal milestone to clear the hold, so the clear runs before the
-	// write rather than after it: a clear that failed after the write would
-	// strand an accepted attempt behind a reconcile error. A racing refusal
-	// in the write re-records.
 	if err := e.clearRefusalHold(ctx, run.ID); err != nil {
 		return false, err
 	}
@@ -2618,10 +2268,6 @@ func (e *Engine) specificationAttemptAlreadyAccepted(
 func (e *Engine) validateSpecificationAddressals(
 	ctx context.Context, request specificationRequest, specification specify.Specification,
 ) error {
-	// The prompt shows every human_feedback block, Request Changes comments
-	// and operator answers alike, with the id specificationFeedbackEnvelopeID
-	// writes, and asks the specifier to name it; so an addressal may name
-	// exactly those ids.
 	humanFeedbackIDs := slices.Concat(request.FeedbackArtifactIDs, request.AnswerArtifactIDs)
 	expected := make(map[string]struct{}, len(humanFeedbackIDs))
 	for _, id := range humanFeedbackIDs {
@@ -2731,8 +2377,6 @@ func (e *Engine) cancelExpiredSpecification(ctx context.Context, attempt domain.
 	}
 	inspection, err := e.driver.Inspect(ctx, attempt.InvocationID)
 	if errors.Is(err, exec.ErrUnknownInvocation) {
-		// Nothing launched, so nothing is running to cancel. The collection
-		// that follows decides whether the launch is pending, stopped, or lost.
 		return nil
 	}
 	if err != nil {
@@ -2744,10 +2388,6 @@ func (e *Engine) cancelExpiredSpecification(ctx context.Context, attempt domain.
 	return nil
 }
 
-// researchScope names the run's own project as the only repository whose
-// issue endpoints the research fetcher may authenticate to, whatever URLs a
-// writer requests. A run whose project isn't registered gets the zero scope,
-// which authenticates nothing and leaves research as it was.
 func researchScope(ctx context.Context, tx *store.ReadTx, projectID domain.ProjectID) (specify.ManagedRepository, error) {
 	project, err := tx.GetProject(ctx, projectID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -2759,14 +2399,6 @@ func researchScope(ctx context.Context, tx *store.ReadTx, projectID domain.Proje
 	return specify.ManagedRepository{Repo: project.Repo, RepositoryID: project.RepositoryID}, nil
 }
 
-// acceptResearchRequests fetches the research a specifier asked for and
-// starts its next iteration. The fetches run outside the pass, one loop per
-// specifier invocation (#3215): the pass that starts them, and any pass while
-// they run, returns not accepted, and the next pass after they finish
-// accepts. The acceptance write's own checks are the re-check of what the
-// pass knew when the fetches began. A restart forgets a finished loop; the
-// next loop finds each registered fetch by its artifact id and fetches
-// nothing again.
 func (e *Engine) acceptResearchRequests(ctx context.Context, run domain.Run, request specificationRequest, requests []specify.FetchRequest, settings specify.Policy) (bool, error) {
 	var scope specify.ManagedRepository
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -2792,17 +2424,11 @@ func (e *Engine) acceptResearchRequests(ctx context.Context, run domain.Run, req
 		return false, nil
 	}
 	if err != nil {
-		// A fetch that fails comes back to the specifier as research naming
-		// the cause; only a refusal or limit fails the run.
 		if specify.IsResearchRequestFailure(err) {
 			return false, e.recordSpecificationInterpretationFailure(ctx, run, request, researchFailureCause(err), err.Error())
 		}
 		return false, err
 	}
-	// Rebuild the vector by role instead of appending to the persisted order.
-	// Revision feedback and the current prior specification trail all
-	// terminal-authorized research, even when research is fetched after a
-	// request_changes transition.
 	research := specificationResearchArtifactIDs(request)
 	research = append(research, ids...)
 	inputs := specificationInputs(
@@ -2920,8 +2546,6 @@ func (e *Engine) validateProspectiveDelivery(
 		ctx, binding, inputDigest, promptPackage, isSpecification, true, prospective,
 	)
 	if errors.Is(err, errOperatorInputsUndeliverable) {
-		// The specification validator's caller records this sentinel for
-		// both the specifier and the implementation it prospectively checks.
 		return errors.Join(ErrSpecificationInputUndeliverable, err)
 	}
 	if err != nil {
@@ -2958,8 +2582,6 @@ func (e *Engine) acceptSpecification(ctx context.Context, run domain.Run, reques
 	if e.admission == nil && e.specification.validateDelivery != nil {
 		return false, errors.New("implementation delivery validation requires admission")
 	}
-	// The store binds the implementation run to its specification run's task
-	// (the campaign's), so the prospective run names that task now.
 	implementationRun := domain.Run{
 		ID: request.ImplementationRunID, ProjectID: request.ProjectID, TaskID: run.TaskID,
 		SpecDigest: digest, PolicyDigest: run.PolicyDigest,
@@ -3126,22 +2748,14 @@ func (e *Engine) acceptSpecification(ctx context.Context, run domain.Run, reques
 	return true, nil
 }
 
-// specificationDecisionArtifactID names the content-addressed decisions
-// artifact a needs_decision terminal binds, keyed like the specification
-// artifact so a replay converges on the same identity.
 func specificationDecisionArtifactID(request specificationRequest) domain.ArtifactID {
 	return domain.ArtifactID(fmt.Sprintf("decisions-%s-%d", request.ImplementationRunID, request.Iteration))
 }
 
-// specificationQuestionItemID names the agent_question item a needs_decision
-// terminal creates; the answer transactions locate the asking invocation
-// through the item's Question claim, not through this id.
 func specificationQuestionItemID(request specificationRequest) domain.ItemID {
 	return domain.ItemID("question-" + string(request.InvocationID))
 }
 
-// Scan decoded card text separately because JSON string escaping can hide
-// credential delimiters from the encoded decisions artifact scan.
 func decisionsContainSecret(decisions []domain.Decision) bool {
 	for _, decision := range decisions {
 		if importer.ContainsSecret([]byte(decision.Question)) ||
@@ -3159,12 +2773,6 @@ func decisionsContainSecret(decisions []domain.Decision) bool {
 	return false
 }
 
-// acceptSpecificationDecisions records a needs_decision result: the decisions
-// as an agent artifact, one agent_question item bound to the run and the
-// asking invocation, and a completed terminal with no specification. The run
-// stays implementation-ineligible under either spec_approval setting until
-// answer_and_retry re-invokes the specifier with the answer as a
-// human_feedback prior artifact (#919's transaction).
 func (e *Engine) acceptSpecificationDecisions(
 	ctx context.Context, run domain.Run, request specificationRequest, decisions []domain.Decision,
 ) (bool, error) {
@@ -3230,8 +2838,6 @@ func (e *Engine) acceptSpecificationDecisions(
 			CreatedAt: &createdAt, DisplayNames: names,
 		}, nil)
 	}
-	// Built once without previous answers before the write, so a decision
-	// set the item refuses fails before anything durable.
 	item, err := questionItem(nil)
 	if err != nil {
 		return false, err
@@ -3276,11 +2882,6 @@ func (e *Engine) acceptSpecificationDecisions(
 		if err := tx.PutArtifact(ctx, artifact); err != nil {
 			return err
 		}
-		// Looked up here, once per invocation: a replay returned above, so a
-		// later answer can't make a replay's item disagree with the stored
-		// one. The answers are only defaults, so a failed lookup, or
-		// defaults the item refuses, records the question without them
-		// rather than fail it.
 		asked := item
 		previous, err := specificationPreviousAnswers(ctx, &tx.ReadTx, run, decisions)
 		if err == nil && len(previous) != 0 {
@@ -3363,9 +2964,6 @@ func (e *Engine) buildSpecRevision(
 	}
 	addressals := make([]domain.SpecAddressalClaim, 0, len(specification.Addressals))
 	for _, addressal := range specification.Addressals {
-		// The card pairs each claimed addressal with a Request Changes
-		// comment it shows, so an addressal of an operator's answer, which
-		// the validator also accepts, stays off the card.
 		if _, ok := requestChanges[addressal.CommentID]; !ok {
 			continue
 		}
@@ -3386,8 +2984,6 @@ func (e *Engine) buildSpecRevision(
 	addressalsArtifact, err := domain.NewArtifact(domain.ArtifactInput{
 		ID: addressalsID, Type: domain.ArtifactKindSpecification, Digest: addressalsDigest,
 		Provenance: provenance,
-		// The addressals body is a JSON array of the agent's per-comment
-		// responses; size is its exact byte length.
 		Metadata: domain.EvidenceMetadata{
 			MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: int64(len(addressalsBody)),
 			CreatedAt: e.specification.now().UTC(), Source: domain.EvidenceSourceRun,
@@ -3438,7 +3034,6 @@ func (e *Engine) readSpecRevisionComment(
 	}
 	switch command.Action {
 	case domain.ActionRequestChanges:
-		// The in-run revision path (#920): a request_changes on a spec_approval.
 		iteration, err := specApprovalIteration(command.ItemID, implementationRunID)
 		if err != nil || strings.TrimSpace(command.Message) != body {
 			return domain.SpecRevisionComment{}, fmt.Errorf(
@@ -3450,11 +3045,6 @@ func (e *Engine) readSpecRevisionComment(
 			RaisedOnItemID: command.ItemID, Iteration: iteration, Body: body,
 		}, nil
 	case domain.ActionAnswerAndRetry:
-		// The cross-campaign revision seed (#1083): an implementation-stage
-		// agent_question answered with revise_specification. The comment is raised
-		// on that question at the adopted baseline (conceptual revision 1, one
-		// below the revision run's first iteration of 2); its body is the composed
-		// decision-and-answer the specifier received.
 		if command.AnswerRoute == nil || *command.AnswerRoute != domain.AnswerRouteReviseSpecification {
 			return domain.SpecRevisionComment{}, fmt.Errorf(
 				"feedback artifact %q answer command carries no revision route: %w",
@@ -3501,20 +3091,14 @@ func unifiedLineDiff(before, after string) domain.SpecDiff {
 	return domain.DeriveSpecDiff(before, after)
 }
 
-// recordSpecificationFailure records a failure the engine detected itself,
-// whose cause nothing classified.
 func (e *Engine) recordSpecificationFailure(ctx context.Context, run domain.Run, request specificationRequest, status exec.Status, summary string) error {
 	return e.recordSpecificationFailureWithCause(ctx, run, request, status, summary, "", "")
 }
 
-// recordSpecificationResultFailure records a driver's non-completed result
-// with the cause the driver reported.
 func (e *Engine) recordSpecificationResultFailure(ctx context.Context, run domain.Run, request specificationRequest, result exec.StageResult) error {
 	return e.recordSpecificationFailureWithCause(ctx, run, request, result.Status, result.Summary, result.Cause, "")
 }
 
-// recordSpecificationInterpretationFailure records a failure the engine found
-// after the invocation completed and exported, typed by interpretation.
 func (e *Engine) recordSpecificationInterpretationFailure(
 	ctx context.Context, run domain.Run, request specificationRequest,
 	interpretation domain.InterpretationFailureCause, summary string,
@@ -3522,10 +3106,6 @@ func (e *Engine) recordSpecificationInterpretationFailure(
 	return e.recordSpecificationFailureWithCause(ctx, run, request, exec.StatusFailed, summary, "", interpretation)
 }
 
-// recordSpecificationFailureWithCause records the terminal and its failure
-// item. An outcome-backed failure carries cause in execution-failure facts;
-// an exported invocation has no outcome, so its item carries interpretation
-// in interpretation-failure facts instead.
 func (e *Engine) recordSpecificationFailureWithCause(
 	ctx context.Context, run domain.Run, request specificationRequest, status exec.Status, summary string,
 	cause domain.FailureCause, interpretation domain.InterpretationFailureCause,
@@ -3581,7 +3161,6 @@ func (e *Engine) recordSpecificationFailureWithCause(
 		if err != nil {
 			return err
 		}
-		// Only a card that could offer Retry reads the chain for its budget.
 		retryCanStart := false
 		if !stopped && facts != nil && facts.OffersSameAgentRetry() {
 			retryCanStart, err = specificationRetryWithinBudget(ctx, &tx.ReadTx, request)
@@ -3598,18 +3177,10 @@ func (e *Engine) recordSpecificationFailureWithCause(
 		if err := tx.PutAttentionItem(ctx, item); err != nil {
 			return err
 		}
-		// A terminal refusal is final for this deterministic intent. Retiring
-		// it in the same transaction prevents a later composition change from
-		// dispatching an invocation whose result is already terminal.
 		return tx.MarkOutboxDispatched(ctx, string(request.InvocationID))
 	})
 }
 
-// recordSpecificationRevisionFailure records a refusal to create the next
-// specification invocation. The current invocation has already completed with
-// an accepted specification, so replacing its terminal would violate the
-// immutable result record. A deterministic failure item makes the refusal
-// durable and idempotent while retaining that accepted terminal for audit.
 func (e *Engine) recordSpecificationRevisionFailure(
 	ctx context.Context, run domain.Run, request specificationRequest,
 	cause domain.InterpretationFailureCause, summary string,
@@ -3629,9 +3200,6 @@ func (e *Engine) recordSpecificationRevisionFailure(
 	})
 }
 
-// specificationRevisionFailureItem builds the failure item for a refusal
-// found after request's invocation completed with an accepted output. The
-// item names that accepted invocation, whose export is its terminal record.
 func (e *Engine) specificationRevisionFailureItem(
 	ctx context.Context, tx *store.WriteTx, run domain.Run, request specificationRequest, id domain.ItemID,
 	cause domain.InterpretationFailureCause, summary string,
@@ -3709,8 +3277,6 @@ func specificationFailureItem(
 	}, nil)
 }
 
-// outputFailureCause types an error from reading an exported specification
-// transcript: the output was read and rejected, or could not be read.
 func outputFailureCause(err error) domain.InterpretationFailureCause {
 	if errors.Is(err, specify.ErrInvalidOutput) {
 		return domain.InterpretationFailureInvalidOutput
@@ -3718,8 +3284,6 @@ func outputFailureCause(err error) domain.InterpretationFailureCause {
 	return domain.InterpretationFailureTranscriptUnreadable
 }
 
-// researchFailureCause types a research request failure. The fetcher wraps a
-// too-large body inside a fetch failure, so the size check runs first.
 func researchFailureCause(err error) domain.InterpretationFailureCause {
 	switch {
 	case errors.Is(err, specify.ErrResearchURLRefused):
@@ -3919,8 +3483,6 @@ func (e *Engine) reconcileSpecificationGates(ctx context.Context) (int, error) {
 		}
 		switch item.Status {
 		case domain.StatusOpen:
-			// An open approval is the operator's whole signal for this wait;
-			// reconcile raises nothing beside it however long it stays open.
 		case domain.StatusResolved:
 			if len(commands) == 1 && commands[0].Action == domain.ActionStop {
 				continue
@@ -4133,9 +3695,6 @@ func (e *Engine) enqueueSpecRevision(ctx context.Context, run domain.Run, reques
 	if err != nil {
 		return err
 	}
-	// Rebuild by role so the current prior specification and chronological
-	// feedback precede every operator answer, regardless of which transition
-	// produced the persisted input order being revised.
 	next := nextSpecificationRevisionRequest(request, priorSpec, feedbackID)
 	payload, err := encodeSpecificationRequest(next)
 	if err != nil {

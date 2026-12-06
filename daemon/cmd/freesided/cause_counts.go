@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runCauseCountsMain is the operator entry point that prints how often each
-// typed cause occurred over a period, and in the period before it (issue
-// #3238), and how often and how long each hold reason held runs (#3239). It
-// is a read: no model runs and nothing is written.
 func runCauseCountsMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -49,7 +45,6 @@ func runCauseCountsCommand(ctx context.Context, args []string, stdout, stderr io
 	if *period <= 0 {
 		return errors.New("-period must be positive")
 	}
-	// now is read once: it is the default -end and where an open hold ends.
 	now := time.Now().UTC()
 	end := now
 	if *endFlag != "" {
@@ -65,7 +60,6 @@ func runCauseCountsCommand(ctx context.Context, args []string, stdout, stderr io
 		return fmt.Errorf("open store: %w", err)
 	}
 	if client != nil {
-		// The daemon reruns these arguments, so a default -end is its now.
 		return callCommand(ctx, client, "/cause-counts", args, stdout)
 	}
 	defer func() { err = errors.Join(err, handle.Close()) }()
@@ -103,8 +97,6 @@ func runCauseCountsCommand(ctx context.Context, args []string, stdout, stderr io
 	return nil
 }
 
-// toCauseOccurrences restates the store's per-table rows as the pure counting
-// package's occurrences, naming each slice's source.
 func toCauseOccurrences(rows store.CauseRows) []causecount.Occurrence {
 	var out []causecount.Occurrence
 	for _, source := range []struct {

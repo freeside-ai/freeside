@@ -288,3 +288,19 @@ func TestValidateSubmitApplyChecksAttachments(t *testing.T) {
 		}
 	}
 }
+
+func TestSubmitSavesNoJournalWhenAttachmentBytesCannotBeStored(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := attachmentSubmitConfig(t, root, "unstorable-attach")
+	cfg.AttachPaths = []string{writeAttachment(t, filepath.Join(root, "notes.txt"), []byte("notes"))}
+	if err := os.WriteFile(cfg.DBPath+".blobs", []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSubmitCommand(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "store attachment bytes") {
+		t.Fatalf("submit = %v, want the attachment store failure", err)
+	}
+	if _, err := os.Stat(submissionJournalPath(cfg.DBPath, cfg.SubmissionID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("journal after unstored attachment bytes: %v, want absent", err)
+	}
+}

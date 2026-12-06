@@ -17,30 +17,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// The queue holds distinct tasks: a task already queued or being named is not
-// queued again. A full advisory queue leaves the identifier fallback; dispatch
-// never waits for naming. The queue is process-local and deliberately not
-// recovery state.
 const taskNameQueueCapacity = 32
 
-// maxTaskNameRunes bounds every stored task display name by Unicode code point
-// (rune), the count the agent namer and the heading fallback already apply. The
-// OpenAPI maxLength and the mock validator mirror this exact value.
 const maxTaskNameRunes = 60
 
-// errInvalidOperatorName marks an operator-supplied name that fails the canonical
-// rule. Its messages never include the name text, because the text may be the
-// secret the credential check refused; callers at the request boundary surface
-// the message verbatim.
 var errInvalidOperatorName = errors.New("operator task name")
 
-// operatorTaskName canonicalizes an operator-supplied task name into the single
-// bounded form the daemon stores, or rejects it. It trims surrounding whitespace
-// (the one repair, since trailing whitespace is never intended), then requires
-// one line of 1 to maxTaskNameRunes code points, valid UTF-8, with no
-// credential-shaped token. An operator name is permanent (store.SetTaskName
-// treats source operator as final), so a name that fails is refused rather than
-// silently truncated or first-lined into a name the operator never chose.
 func operatorTaskName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
 	switch {
@@ -58,20 +40,8 @@ func operatorTaskName(raw string) (string, error) {
 	return name, nil
 }
 
-// taskNamerPurpose is the research purpose of the namer's one issue read. The
-// issue-title name and the agent namer read the issue under the same
-// invocation and ordinal, so they must share the purpose: the fetcher
-// recovers a stored read only when its purpose matches.
 const taskNamerPurpose = "Name the task from the issue's requested outcome"
 
-// enqueueTaskName queues run's task for naming unless it is already queued or
-// in the worker. Every dispatch pass re-enqueues the runs it touched, including
-// ones it started earlier; that re-enqueue is what names a task after a
-// fallback or a restart, and the dedupe keeps it from filling the queue with
-// copies of one task. The send never blocks, so holding the mutex across it
-// cannot stall dispatch. A full queue warns once until an enqueue succeeds.
-// It queues whether or not the namer site is configured, because an
-// issue-backed task is named from its issue's title without the site.
 func (e *Engine) enqueueTaskName(run domain.Run) {
 	e.taskNamesMu.Lock()
 	defer e.taskNamesMu.Unlock()
@@ -90,9 +60,6 @@ func (e *Engine) enqueueTaskName(run domain.Run) {
 	}
 }
 
-// runTaskNames is joined by Run before the daemon can close the store. One
-// worker is enough: names are advisory, and a busy naming site makes the next
-// call wait its turn.
 func (e *Engine) runTaskNames(ctx context.Context) {
 	for ctx.Err() == nil {
 		select {
@@ -102,9 +69,6 @@ func (e *Engine) runTaskNames(ctx context.Context) {
 			if err := e.nameTaskIfUnnamed(ctx, run); err != nil {
 				e.logger.Warn("task naming unavailable", "task_id", run.TaskID, "error", err)
 			}
-			// Release after naming, not at dequeue, so a pass during the
-			// inference call does not queue a second copy. This loop is the
-			// queue's only reader, so every dequeued id is released.
 			e.taskNamesMu.Lock()
 			delete(e.taskNamesActive, run.TaskID)
 			e.taskNamesMu.Unlock()
@@ -112,7 +76,6 @@ func (e *Engine) runTaskNames(ctx context.Context) {
 	}
 }
 
-// taskHeadingName bounds display text without changing the separate commit-title contract.
 func taskHeadingName(body []byte) (string, string) {
 	title, failure := fallbackSpecificationTitle(body)
 	count := 0
@@ -126,10 +89,6 @@ func taskHeadingName(body []byte) (string, string) {
 	return strings.TrimSpace(title), failure
 }
 
-// issueTaskName bounds an issue title into a stored task name: its first
-// non-blank line, trimmed and cut to maxTaskNameRunes code points. It reports
-// false for a title with no usable line, invalid UTF-8, or a credential-shaped
-// token, so the caller falls back to agent naming.
 func issueTaskName(title string) (string, bool) {
 	if !utf8.ValidString(title) || importer.ContainsSecret([]byte(title)) {
 		return "", false
@@ -147,13 +106,6 @@ func issueTaskName(title string) (string, bool) {
 	return "", false
 }
 
-// nameTaskIfUnnamed runs only after a durable dispatch, outside transactions.
-// Its caller logs failures without changing the workflow's dispatch result.
-// An issue-backed task takes its issue's title (source issue) whatever its
-// current name, unless an operator or the issue already named it; it never
-// calls the namer model, and a failed issue read names nothing. Any other
-// task, or one whose title is unusable, gets today's agent name when it still
-// has only its identifier and the namer site is configured.
 func (e *Engine) nameTaskIfUnnamed(ctx context.Context, run domain.Run) error {
 	if e.specification == nil {
 		return nil
@@ -181,10 +133,6 @@ func (e *Engine) nameTaskIfUnnamed(ctx context.Context, run domain.Run) error {
 		if named {
 			return nil
 		}
-		// An unreadable issue leaves a submitted task to an agent name from
-		// its text, which the issue title replaces once a later dispatch
-		// reads the issue. An intake task's agent name needs that same
-		// issue, so it waits for the retry.
 		if err != nil && (task.Source.Kind == domain.SpecificationSourceIssueSubject ||
 			!errors.Is(err, errTaskSourceUnavailable)) {
 			return err
@@ -228,11 +176,6 @@ func (e *Engine) nameTaskIfUnnamed(ctx context.Context, run domain.Run) error {
 	return err
 }
 
-// nameTaskFromIssue stores the issue's title as the task's name. It reports
-// false with no error when the title isn't a usable name, so the caller falls
-// back to agent naming. A failed issue read returns its error and names
-// nothing; the task's next dispatch retries it, since only an issue or
-// operator name stops the retry.
 func (e *Engine) nameTaskFromIssue(
 	ctx context.Context, run domain.Run, taskID domain.TaskID, issue domain.IssueSubjectRef, invocation domain.InvocationID,
 ) (bool, error) {
@@ -250,9 +193,6 @@ func (e *Engine) nameTaskFromIssue(
 	return err == nil, err
 }
 
-// taskSource is a task's source as a judgment site reads it: the work item's
-// text, or the source issue's coordinates, title, body, and label names. A
-// task with no source, or of another kind, reads as empty.
 type taskSource struct {
 	Text        string
 	Repository  string
@@ -262,14 +202,8 @@ type taskSource struct {
 	IssueLabels []string
 }
 
-// errTaskSourceUnavailable marks a source the daemon could not read or
-// fetch: the work item's blob, or the issue from GitHub. A failed store read
-// is returned unmarked.
 var errTaskSourceUnavailable = errors.New("task source unavailable")
 
-// readTaskSource reads the task's source for a judgment site. An issue is
-// fetched through the specification's research fetcher under invocation and
-// purpose, inside the run's research allowlist and byte bound.
 func (e *Engine) readTaskSource(
 	ctx context.Context, run domain.Run, task domain.Task, invocation domain.InvocationID, purpose string,
 ) (taskSource, error) {
@@ -298,11 +232,6 @@ func (e *Engine) readTaskSource(
 	return source, nil
 }
 
-// readIssueSource fetches the issue's title, body, and label names through
-// the specification's research fetcher under invocation and purpose, inside
-// the run's research allowlist and byte bound. It fetches the repository-ID
-// endpoint built from issue, so the request names the repository by its
-// numeric identity, never by a URL a submitter wrote.
 func (e *Engine) readIssueSource(
 	ctx context.Context, run domain.Run, issue domain.IssueSubjectRef, invocation domain.InvocationID, purpose string,
 ) (taskSource, error) {
@@ -356,10 +285,6 @@ func (e *Engine) readIssueSource(
 	return source, nil
 }
 
-// truncateForSite cuts the fields, in order, to UTF-8 prefixes that fit a
-// site's input bound. JSON can expand each input byte to six bytes, so it
-// reserves room for field names and coordinates and shares the rest out in
-// the order given.
 func truncateForSite(maxInputBytes int, fields ...*string) {
 	remaining := maxInputBytes/6 - 1024
 	for _, field := range fields {

@@ -9,13 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reviewRoundDiffMetrics computes the diff metrics for the round record is
-// about to become (plan §7 Review Drift). A nil result is a gap: the round is
-// recorded without metrics and the growth rule skips it. Metrics are never
-// backfilled, so a gap is permanent. A count that cannot be computed is
-// therefore a gap only when retrying could not help; a cancelled context or an
-// environmental failure is an error, and the pass retries before the record
-// is written.
 func (w *productionPublicationWorkflow) reviewRoundDiffMetrics(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -24,10 +17,6 @@ func (w *productionPublicationWorkflow) reviewRoundDiffMetrics(
 	record domain.ReviewRecord,
 ) (*domain.ReviewRoundDiffMetrics, error) {
 	if task.reentersInPlace() {
-		// The round reviewed commits Freeside did not produce, possibly a
-		// prospective merge the record does not name. Counting the record's
-		// base to its head would not describe what was reviewed, so the
-		// round keeps the gap an uncountable round already has.
 		return nil, nil
 	}
 	var previous *domain.ReviewRecord
@@ -64,8 +53,6 @@ func (w *productionPublicationWorkflow) reviewRoundDiffMetrics(
 	return &metrics, nil
 }
 
-// reviewRoundMetricsGap returns nil when err is a deterministic refusal the
-// round records as a gap, and the error to retry on otherwise.
 func reviewRoundMetricsGap(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
@@ -76,12 +63,6 @@ func reviewRoundMetricsGap(ctx context.Context, err error) error {
 	return nil
 }
 
-// diffStatsSincePreviousRound counts previous.HeadSHA..record.HeadSHA. Each
-// pass rebuilds the candidate as a fresh commit on the base, so a changed head
-// leaves the previous one out of the review workspace. After a remediation its
-// tree is rebuilt from the remediation input's candidate patch and checked
-// against the tree the verification checkpoint recorded for that head. Any
-// other changed head (an operator-feedback successor) is refused.
 func (w *productionPublicationWorkflow) diffStatsSincePreviousRound(
 	ctx context.Context,
 	task productionPublicationTask,

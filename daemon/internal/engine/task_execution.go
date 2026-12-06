@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// ResumeTaskInvocation applies the task fence before concrete stage recovery
-// can restart a pre-journal invocation. It uses the same launch ordering as a
-// new dispatch, including a task cancellation context for the new pipeline.
 func (e *Engine) ResumeTaskInvocation(ctx context.Context, id domain.RunID, launch func(context.Context) error) error {
 	var run domain.Run
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -33,9 +30,6 @@ func (e *Engine) ResumeTaskInvocation(ctx context.Context, id domain.RunID, laun
 	return err
 }
 
-// RecoverTaskInvocation observes an existing handoff under Stop's registration.
-// Administrative closure grants no launch permission but does not prevent its
-// authenticated result and real resource release from being recovered.
 func (e *Engine) RecoverTaskInvocation(ctx context.Context, id domain.RunID, observe func(context.Context) error) error {
 	var run domain.Run
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -72,8 +66,6 @@ type taskExecution struct {
 	idle   chan struct{}
 }
 
-// BeginRunWork registers owned work for Stop and cleanup. Registration grants
-// no dispatch authority: engine preparation must finish before claimRunDispatch.
 func (e *Engine) BeginRunWork(ctx context.Context, id domain.RunID) (context.Context, func(), error) {
 	var run domain.Run
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -102,9 +94,6 @@ func (e *Engine) taskExecution(id domain.TaskID) *taskExecution {
 	return running
 }
 
-// CommitTaskStop orders the accepting transaction against invocation launch.
-// Registration and dispatch claims hold this lock, never provider execution
-// or teardown. The database remains the durable authority after a restart.
 func (e *Engine) CommitTaskStop(ctx context.Context, id domain.TaskID, commit func() error) error {
 	running := e.taskExecution(id)
 	running.mu.Lock()
@@ -124,9 +113,6 @@ func (e *Engine) CommitTaskStop(ctx context.Context, id domain.TaskID, commit fu
 	})
 }
 
-// CommitTaskWorkflowClosure orders live closure against engine dispatch claims.
-// A winning claim remains valid through downstream preparation and execution;
-// closure neither revokes it nor cancels the registered work.
 func (e *Engine) CommitTaskWorkflowClosure(ctx context.Context, id domain.TaskID, commit func() error) error {
 	running := e.taskExecution(id)
 	running.mu.Lock()
@@ -137,9 +123,6 @@ func (e *Engine) CommitTaskWorkflowClosure(ctx context.Context, id domain.TaskID
 	return commit()
 }
 
-// claimRunDispatch is the last engine step before each provider entry or stage
-// launch. The mutex orders the claim, never provider execution, against closure.
-// Every engine retry must claim again; the database fences claims after restart.
 func (e *Engine) claimRunDispatch(ctx context.Context, id domain.RunID) error {
 	var run domain.Run
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -168,7 +151,6 @@ func (e *Engine) launchTaskInvocation(ctx context.Context, run domain.Run, launc
 	}
 	err = launch(stage.WithTaskCancellation(workCtx, e.taskExecution(run.TaskID).ctx))
 	if err != nil && workCtx.Err() != nil && ctx.Err() == nil {
-		// A task Stop is an ordinary hold, not failure of the shared loop.
 		if fence := e.store.Read(ctx, func(tx *store.ReadTx) error {
 			return requireTaskExecutionOpen(ctx, tx, run.ID)
 		}); errors.Is(fence, store.ErrTaskCancellationFenced) {

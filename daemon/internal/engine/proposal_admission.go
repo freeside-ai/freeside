@@ -12,39 +12,21 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ProposalAdmission is the complete trusted context for one occurrence. The
-// parameters carry no target identity or authority; the store resolves their
-// opaque WorkUnitID handle to daemon-owned declaration and policy state.
 type ProposalAdmission struct {
-	ProjectID       domain.ProjectID
-	ProposalBatchID domain.ProposalBatchID
-	AdmissionKey    domain.ProposalAdmissionKey
-	Kind            domain.EffectKind
-	Parameters      any
-	Priority        domain.Priority
-	// RequestedDecision, when set, is the exact offered-action set for the
-	// created item; empty defaults to the full task_proposal set. Label intake
-	// omits start_with_changes because a label proposal's subject is fixed to
-	// the occurrence's own issue, so revising the subject is not a label-intake
-	// flow and offering it would strand the occurrence (#659, decision note
-	// Decision 4). Signet policy still requires the set be a non-empty subset of
-	// the type's allowed actions.
+	ProjectID         domain.ProjectID
+	ProposalBatchID   domain.ProposalBatchID
+	AdmissionKey      domain.ProposalAdmissionKey
+	Kind              domain.EffectKind
+	Parameters        any
+	Priority          domain.Priority
 	RequestedDecision []domain.Action
 }
 
-// ProposalAdmissionResult is the atomically committed occurrence and its
-// digest-bound task_proposal attention item.
 type ProposalAdmissionResult struct {
 	Instance domain.ProposalInstance
 	Item     domain.AttentionItem
 }
 
-// AdmitProposal validates through the closed registry, allocates the effect
-// identity under the occurrence key, and creates its item in one transaction.
-// The proposal's evidence body goes to the engine's artifact store before its
-// carrier row, so an engine without one refuses admission.
-// A retry after an acknowledged or lost response returns the same committed
-// identity and consumes no second client-visible revision.
 func (e *Engine) AdmitProposal(
 	ctx context.Context,
 	request ProposalAdmission,
@@ -157,8 +139,6 @@ func newProposalItem(
 	if instance.Proposal.Kind != domain.EffectTaskProposal || instance.Proposal.TaskProposal == nil {
 		return domain.AttentionItem{}, domain.ErrEffectProposalInconsistent
 	}
-	// The default full set; a caller may narrow it (label intake drops
-	// start_with_changes). NewAttentionItem and signet policy re-gate the set.
 	if len(requestedDecision) == 0 {
 		requestedDecision = []domain.Action{
 			domain.ActionStart, domain.ActionStartWithChanges, domain.ActionDecline, domain.ActionSnooze,

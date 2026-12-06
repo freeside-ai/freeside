@@ -106,3 +106,18 @@ func TestDiffStatsSincePreviousRound(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewRoundDiffMetricsLeaveAnInPlaceReentryAGap(t *testing.T) {
+	t.Parallel()
+	repo, baseSHA, headSHA := reviewRoundMetricsRepo(t)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	workflow := &productionPublicationWorkflow{store: st, workDir: t.TempDir()}
+	task := productionPublicationTask{RunID: "run-1", Successor: &domain.PublicationSuccessor{
+		Reentry: &domain.PublicationSuccessorReentry{Reason: domain.ReadinessInvalidationHeadChanged},
+	}}
+	record := domain.ReviewRecord{RunID: task.RunID, Round: 1, BaseSHA: baseSHA, HeadSHA: headSHA}
+	metrics, err := workflow.reviewRoundDiffMetrics(t.Context(), task, productionBinding{}, repo, record)
+	if err != nil || metrics != nil {
+		t.Fatalf("in-place re-entry metrics = %#v, %v; want a gap", metrics, err)
+	}
+}

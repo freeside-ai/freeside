@@ -3141,3 +3141,23 @@ func TestFindingAdjudicationTextCarriesNoEnumValues(t *testing.T) {
 		}
 	}
 }
+
+func TestRemediationUndeliverableItemIDNeverSharesARoundsReviewIdentity(t *testing.T) {
+	t.Parallel()
+	const runID domain.RunID = "run-undeliverable"
+	for round := 1; round <= 3; round++ {
+		id := productionRemediationUndeliverableItemID(runID, round)
+		for _, other := range []domain.ItemID{
+			productionReviewItemID(runID, round),
+			productionFindingAdjudicationItemID(runID, round, 1),
+			productionFindingAdjudicationItemID(runID, round, 2),
+		} {
+			if id == other {
+				t.Fatalf("round %d undeliverable identity %q collides with a review identity", round, id)
+			}
+		}
+		if id == productionRemediationUndeliverableItemID(runID, round+1) {
+			t.Fatalf("rounds %d and %d share the undeliverable identity %q", round, round+1, id)
+		}
+	}
+}

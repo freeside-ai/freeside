@@ -26,18 +26,12 @@ func runSetPoolLimitMain(args []string) {
 }
 
 type setPoolLimitConfig struct {
-	DBPath string
-	PoolID domain.UsagePoolID
-	// MaxParallelExecutions and MaxCallsPerSite are the limits to set; zero
-	// leaves that limit as it is. At least one is given.
+	DBPath                string
+	PoolID                domain.UsagePoolID
 	MaxParallelExecutions int
 	MaxCallsPerSite       int
 }
 
-// setPoolLimitResult reports the revision: each limit before and after it, so
-// a limit the command left alone reads the same in both. Recorded is false
-// when the pool already carried the requested limits, so no revision was
-// written.
 type setPoolLimitResult struct {
 	Pool                          domain.UsagePoolID `json:"pool"`
 	PreviousMaxParallelExecutions int                `json:"previous_max_parallel_executions"`
@@ -47,12 +41,6 @@ type setPoolLimitResult struct {
 	Recorded                      bool               `json:"recorded"`
 }
 
-// runSetPoolLimitCommand records a newer revision of an existing usage pool
-// that changes only the limits given: its parallel-execution limit, its
-// judgment-call limit per site, or both. The admission gate and the inference
-// client read the current revision on every admission and every call, so a
-// running daemon applies it to the next launch or call without a restart. An identity with no pool of its own is
-// addressed by its effective pool, identity:<id>, as auth list prints it.
 func runSetPoolLimitCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
 ) (err error) {

@@ -8,15 +8,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// proposalCardsVersion names the read's JSON shape; a shape change changes
-// it. The task record embeds proposalCard, so a change to that type also
-// changes taskRecordVersion.
 const proposalCardsVersion = "freeside-proposal-cards-v1"
 
-// proposalCards is what `freesided inspect proposals` prints: every open
-// task_proposal and effect_proposal card on the root, read under one store
-// revision. No other read lists them all: a card's subject is its proposal
-// batch, so a task's record shows only the closure cards of its runs.
 type proposalCards struct {
 	Version      string                   `json:"version"`
 	AsOfRevision int64                    `json:"as_of_revision"`
@@ -25,15 +18,6 @@ type proposalCards struct {
 	RefusedRows  []systemHealthRefusedRow `json:"refused_rows"`
 }
 
-// proposalCard says what a card proposes and what it is bound to: its kind,
-// the work unit it resolves to, and for a closure the merge it would close
-// the issue on. Like taskRecordItem it leaves out the item's reason,
-// evidence, and claims, and it prints none of the proposal's parameters.
-//
-// The item's own fields are null exactly when the store refused the item, and
-// every later field from the first supporting read that failed; Error says
-// which read and why. Merge, Decision, and SnoozedUntil are otherwise null
-// when the card has none.
 type proposalCard struct {
 	ItemID            domain.ItemID               `json:"item_id"`
 	Type              *domain.AttentionType       `json:"type"`
@@ -52,8 +36,6 @@ type proposalCard struct {
 	Error             *taskRecordError            `json:"error"`
 }
 
-// proposalCardDecision is the instance's ledger decision. A policy closure
-// approval has no card, so it never appears here.
 type proposalCardDecision struct {
 	CommandID      string         `json:"command_id"`
 	Action         domain.Action  `json:"action"`
@@ -61,8 +43,6 @@ type proposalCardDecision struct {
 	DecidedAt      time.Time      `json:"decided_at"`
 }
 
-// hasErrorKind reports whether a card or refused row was left unread by an
-// error of the given kind.
 func (c proposalCards) hasErrorKind(kind taskRecordErrorKind) bool {
 	for _, row := range c.RefusedRows {
 		if row.Error.Kind == kind {
@@ -91,9 +71,6 @@ func readProposalCardsFrom(ctx context.Context, st *store.Store) (proposalCards,
 	return cards, err
 }
 
-// readProposalCards builds the read in the caller's transaction. Only a
-// failed enumeration fails it: a refused row and a card whose supporting
-// rows fail a check are reported in place.
 func readProposalCards(ctx context.Context, tx *store.ReadTx, asOf time.Time) (proposalCards, error) {
 	state, err := tx.ServerState(ctx)
 	if err != nil {
@@ -122,8 +99,6 @@ func readProposalCards(ctx context.Context, tx *store.ReadTx, asOf time.Time) (p
 	return cards, nil
 }
 
-// readProposalCard reads one card by id, as the task record lists a run's
-// closure cards: an item the store refuses is the card's id and error.
 func readProposalCard(ctx context.Context, tx *store.ReadTx, id domain.ItemID) proposalCard {
 	item, err := tx.GetAttentionItem(ctx, id)
 	if err != nil {
@@ -132,8 +107,6 @@ func readProposalCard(ctx context.Context, tx *store.ReadTx, id domain.ItemID) p
 	return projectProposalCard(ctx, tx, item)
 }
 
-// projectProposalCard reads a card's binding through the store's gated
-// reads, in order, and stops at the first that fails.
 func projectProposalCard(ctx context.Context, tx *store.ReadTx, item domain.AttentionItem) proposalCard {
 	card := proposalCard{
 		ItemID: item.ID, Type: &item.Type, ProjectID: &item.ProjectID, Status: &item.Status,

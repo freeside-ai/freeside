@@ -22,18 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// putArtifactIdempotent write-once registers a content-addressed research
-// artifact without conflicting on a replay whose only difference is the
-// recorded created_at. The reconcile transitions that build these artifacts
-// (enqueueSpecificationAnswer, enqueueSpecRevision, enqueueSpecDiscussion) re-run
-// on every engine tick while their answered item and command persist, and they
-// write the artifact before their outbox idempotence guard; a plain PutArtifact
-// of the byte-different (fresh created_at) artifact would raise
-// ErrImmutableConflict and wedge the reconcile loop. The artifact's identity is
-// a deterministic function of the immutable command and its content, so an
-// existing row with the same id names the same bytes: its digest must match,
-// and the original recorded time stays authoritative. A genuine content
-// divergence is still surfaced as a conflict.
 func putArtifactIdempotent(ctx context.Context, tx *store.WriteTx, artifact domain.Artifact) error {
 	existing, err := tx.GetArtifact(ctx, artifact.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -50,8 +38,6 @@ func putArtifactIdempotent(ctx context.Context, tx *store.WriteTx, artifact doma
 }
 
 const (
-	// KindOperatorFeedbackInvocationRequested is the durable invocation intent
-	// created from answer_and_retry or return_to_agent.
 	KindOperatorFeedbackInvocationRequested = string(domain.OperatorFeedbackInvocationRequestedKind)
 	operatorFeedbackRequestVersion          = domain.OperatorFeedbackInvocationIntentVersion
 	operatorFeedbackInputVersion            = "freeside.operator-feedback-input/v1"
@@ -126,10 +112,6 @@ func operatorFeedbackUndeliverableItemID(commandID string) domain.ItemID {
 	return domain.ItemID("operator-feedback-undeliverable-" + commandID)
 }
 
-// operatorFeedbackInputIDs preserves the source implementation's cumulative
-// input chain. A blocked retry keeps every prior daemon-authored input,
-// including remediation context or an earlier candidate patch, and appends
-// only the new answer.
 func operatorFeedbackInputIDs(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -194,9 +176,6 @@ func decodeOperatorFeedbackRequest(entry store.QueueEntry) (operatorFeedbackRequ
 	return request, nil
 }
 
-// OperatorFeedbackInvocationBackupPayloadDigests authenticates a queued
-// feedback intent. The payload references a store artifact rather than a raw
-// backup blob, so it contributes no additional digest closure.
 func OperatorFeedbackInvocationBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	if _, err := decodeOperatorFeedbackRequest(entry); err != nil {
 		return nil, err
@@ -269,17 +248,6 @@ func implementationSourceInvocation(item domain.AttentionItem, run domain.Run) (
 	})
 }
 
-// requireUnchangedFeedbackItem is the in-transaction check that an answered
-// item still matches the copy reconcileOperatorFeedbackActions loaded. The
-// gated read runs first so its current-policy gates still fail closed, but the
-// comparison is record to record: the caller loaded item through
-// GetAttentionItemRecord, and GetAttentionItem projects the task's current
-// name into DisplayNames, so a task rename after the answer (a specification
-// title or heading, the task namer) would otherwise reject every consumed
-// answer on every later pass (#1556). Timing is left out of the comparison: a
-// notification accepted or opened between the caller's read and this
-// transaction changes the record without changing what was answered (#1946),
-// and a mismatch here ends the engine loop.
 func requireUnchangedFeedbackItem(
 	ctx context.Context, tx *store.ReadTx, item domain.AttentionItem,
 ) (domain.AttentionItem, error) {
@@ -379,10 +347,6 @@ func (e *Engine) reconcileOperatorFeedbackActions(
 				}
 				continue
 			}
-			// An implementation-stage answer names its route at submit.
-			// revise_specification files the answer as specification feedback and
-			// starts a fresh campaign under the same task (#1083); only
-			// retry_implementation re-invokes the implementer, below.
 			switch {
 			case command.AnswerRoute != nil && *command.AnswerRoute == domain.AnswerRouteReviseSpecification:
 				made, err := e.enqueueSpecificationRevisionCampaign(ctx, run, item, command)
@@ -393,7 +357,6 @@ func (e *Engine) reconcileOperatorFeedbackActions(
 				}
 				continue
 			case command.AnswerRoute != nil && *command.AnswerRoute == domain.AnswerRouteRetryImplementation:
-				// Retry the implementer through enqueueImplementationFeedback below.
 			default:
 				joined = errors.Join(joined, fmt.Errorf(
 					"operator feedback command %q has no implementation answer route: %w",
@@ -572,15 +535,6 @@ func (e *Engine) enqueueSpecificationAnswer(
 	return inserted, nil
 }
 
-// enqueueSpecificationRevisionCampaign starts a fresh campaign under the same
-// task when an implementation-stage agent_question is answered with
-// revise_specification (#1083). It files the answer as a daemon-authored
-// feedback artifact and creates a new specification run rooted at the revision
-// (iteration 2): its first request carries the blocked campaign's approved
-// specification as the prior spec and the feedback as the change request, and
-// its initial attempt links back to the blocked run and the answering command.
-// The blocked run is untouched. The new run's identity is deterministic from
-// the command, so an outbox redelivery converges instead of minting a twin.
 func (e *Engine) enqueueSpecificationRevisionCampaign(
 	ctx context.Context, blockedRun domain.Run, item domain.AttentionItem, command domain.Command,
 ) (bool, error) {
@@ -596,11 +550,6 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 	if answer == "" {
 		return false, domain.ErrParentKeyMismatch
 	}
-	// Signet has already superseded the question by the time this reconcile runs,
-	// so if the revision request cannot be built the operator has no way to retry
-	// the decision. A prior pass may have recorded that as an undeliverable
-	// failure item; treat it as handled instead of rebuilding (mirrors the retry
-	// route's idempotence guard in enqueueImplementationFeedback).
 	if parked, err := e.operatorFeedbackUndeliverableRecorded(ctx, item, command); err != nil || parked {
 		return false, err
 	}
@@ -650,10 +599,6 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 			!operatorFeedbackCommandMatchesItem(storedCommand, currentItem) {
 			return errors.Join(err, domain.ErrParentKeyMismatch)
 		}
-		// Recover the blocked campaign's durable inputs. loadReattemptInputs binds
-		// against the blocked spec run's first dispatch marker, so a blocked run
-		// that is itself a revision campaign (root at iteration 2) is handled too:
-		// a second revision reads that run's iteration-2 root the same way.
 		var (
 			parentRun      domain.Run
 			parentPolicy   domain.ResolvedPolicy
@@ -717,13 +662,6 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 		return nil
 	})
 	if errors.Is(err, domain.ErrClaimTextTooLarge) {
-		// The composed revision request exceeds maxSpecificationContractBytes.
-		// A near-limit original contract can legally reach that size, and the
-		// revision adds the prior-spec, feedback, and link fields on top. Because
-		// the answer already superseded the question, returning the raw error
-		// would poison-loop the reconcile with no operator recovery; surface an
-		// undeliverable failure item instead, as the retry route does for an
-		// oversize operator-feedback input.
 		return e.recordSpecificationRevisionUndeliverable(ctx, item, command)
 	}
 	if err != nil {
@@ -732,11 +670,6 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 	return inserted, nil
 }
 
-// recordSpecificationRevisionUndeliverable surfaces an operator-visible failure
-// when a revise_specification answer cannot start a revision campaign because
-// the composed request would exceed the specification contract size limit
-// (#1083). It reuses the shared undeliverable-feedback item so the reconcile
-// converges instead of retrying the same oversize build forever.
 func (e *Engine) recordSpecificationRevisionUndeliverable(
 	ctx context.Context, source domain.AttentionItem, command domain.Command,
 ) (bool, error) {
@@ -788,8 +721,6 @@ func (e *Engine) enqueueImplementationFeedback(
 				return err
 			}
 			decoded, err := decodeProductionPublicationTask(entry)
-			// A re-entered ready item never offers this action, and its task
-			// carries no replay for the lines below to read.
 			if err != nil || !entry.Dispatched() || decoded.HeadSHA != item.PRHeadSHA ||
 				decoded.reentersInPlace() {
 				return errors.Join(err, domain.ErrParentKeyMismatch)
@@ -807,9 +738,6 @@ func (e *Engine) enqueueImplementationFeedback(
 	patch := []byte(nil)
 	if task != nil {
 		patch, err = e.productionPublication.operatorFeedbackPatch(ctx, *task)
-		// A profile encoding bump leaves this run's admitted profile
-		// unreadable: the patch can't be rebuilt, so this one command is
-		// undeliverable rather than an engine fault (#3171).
 		if errors.Is(err, errAdmittedTrustProfileUnreadable) {
 			return e.recordOperatorFeedbackUndeliverable(ctx, item, command)
 		}
@@ -822,8 +750,6 @@ func (e *Engine) enqueueImplementationFeedback(
 	)
 }
 
-// closureReturnedToAgentReason is the closed card's sentence for a closure
-// proposal whose publication the operator returned to the agent.
 const closureReturnedToAgentReason = "Superseded because the pull request was returned to the agent."
 
 func (e *Engine) persistImplementationFeedback(
@@ -882,7 +808,6 @@ func (e *Engine) persistImplementationFeedback(
 	artifact, err := domain.NewArtifact(domain.ArtifactInput{
 		ID: request.InputArtifactID, Type: domain.ArtifactKindEvidence, Digest: digest,
 		Provenance: provenance,
-		// body is the JSON operator-feedback input the digest names.
 		Metadata: domain.EvidenceMetadata{
 			MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: int64(len(body)),
 			CreatedAt: e.productionPublication.now().UTC(), Source: domain.EvidenceSourceRun,
@@ -957,8 +882,6 @@ func (e *Engine) persistImplementationFeedback(
 		if !made {
 			return errReplay
 		}
-		// The returned publication's closure card names a merge that will not
-		// happen; the feedback cycle's own publication proposes closure again.
 		if command.Action == domain.ActionReturnToAgent {
 			if _, err := tx.RetireOpenClosureProposals(ctx, runID,
 				closureReturnedToAgentReason, e.productionPublication.now().UTC()); err != nil {
@@ -1069,26 +992,17 @@ func (e *Engine) recordOperatorFeedbackUndeliverable(
 	return e.recordOperatorFeedbackDeliveryFailure(ctx, source, command)
 }
 
-// The caller authenticates its accepted command before using the shared
-// immutable delivery-failure recorder.
 func (e *Engine) recordOperatorFeedbackDeliveryFailure(ctx context.Context, source domain.AttentionItem, command domain.Command) (bool, error) {
 	return e.recordOperatorFeedbackFailure(ctx, source, command,
 		"Operator feedback input cannot be delivered to the implementation agent because the cumulative input exceeds delivery limits.")
 }
 
-// recordOperatorFeedbackFailure records the shared undeliverable-feedback
-// notice as a system_health advisory offering acknowledge. Every caller records
-// the same type: the signet policy table excludes acknowledge from
-// execution_failure, so an execution_failure notice offering only acknowledge
-// would be an item nothing can close (#1342).
 func (e *Engine) recordOperatorFeedbackFailure(ctx context.Context, source domain.AttentionItem, command domain.Command, reason string) (bool, error) {
 	itemID := operatorFeedbackUndeliverableItemID(command.CommandID)
 	created := false
 	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		existing, err := tx.GetAttentionItem(ctx, itemID)
 		if err == nil {
-			// A later notice for the same command preserves the first one,
-			// including its reason: the verifier never compares reasons.
 			return verifyOperatorFeedbackUndeliverableItem(existing, source, command)
 		}
 		if !errors.Is(err, store.ErrNotFound) {
@@ -1107,9 +1021,6 @@ func (e *Engine) recordOperatorFeedbackFailure(ctx context.Context, source domai
 			Subject: subject, Type: domain.AttentionSystemHealth, Priority: domain.PriorityHigh,
 			Reason:            reason,
 			RequestedDecision: []domain.Action{domain.ActionAcknowledge},
-			// Advisory: the run is already superseded or concluded, so no
-			// operator capability is degraded; the notice only reports that an
-			// accepted feedback action could not be delivered.
 			HealthDiagnostic: &domain.HealthDiagnostic{
 				Code: "operator_feedback_undeliverable", Impairs: domain.ImpairedCapabilityNone,
 			},
@@ -1134,7 +1045,6 @@ func verifyOperatorFeedbackUndeliverableItem(
 	validSubject := source.Subject.RunID != nil && item.Subject.Type == domain.SubjectRun &&
 		item.Subject.ID == domain.SubjectID(*source.Subject.RunID) && item.Subject.RunID != nil &&
 		*item.Subject.RunID == *source.Subject.RunID
-	// The write path creates the notice as a system_health advisory.
 	if item.ID != operatorFeedbackUndeliverableItemID(command.CommandID) ||
 		item.Type != domain.AttentionSystemHealth ||
 		item.Posture == nil || *item.Posture != domain.HealthPostureAdvisory ||
@@ -1156,8 +1066,6 @@ func (w *productionPublicationWorkflow) operatorFeedbackPatch(
 		return nil, err
 	}
 	defer os.RemoveAll(scratch) //nolint:errcheck // daemon-owned scratch
-	// A marked fetch failure keeps the fetch error's text and errors.Is
-	// behavior, so it returns unchanged like any other error here.
 	_, checkoutDir, err := w.fetchAdmittedBase(ctx, scratch, binding.admission.Base)
 	if err != nil {
 		return nil, err
@@ -1279,9 +1187,6 @@ func authenticateOperatorFeedbackTransition(
 	return request, rootMarker.Publication, nil
 }
 
-// AuthenticateOperatorFeedbackInvocationTransition returns the immutable
-// publication authority inherited by a feedback invocation after rebuilding
-// the item, command, run, artifact, and source-task bindings.
 func AuthenticateOperatorFeedbackInvocationTransition(
 	ctx context.Context, tx *store.ReadTx, entry store.QueueEntry,
 	runID domain.RunID, stageID domain.StageID,
@@ -1388,13 +1293,6 @@ func (e *Engine) authenticateOperatorFeedbackInput(
 	return authenticateOperatorFeedbackInputBody(request, command, item, body)
 }
 
-// authenticateOperatorFeedbackInputBody binds the stored feedback input to the
-// immutable accepted command. Every command-derived field is recomputed and
-// compared, so the operator text delivered to the agent is always the accepted
-// one. The candidate patch is taken from the stored input rather than rebuilt:
-// it is daemon-authored content sealed by the same content-addressed digest in
-// the same store as the command, so regenerating it would only move the root
-// of trust while putting forge I/O on the global dispatch path.
 func authenticateOperatorFeedbackInputBody(
 	request operatorFeedbackRequest,
 	command domain.Command,

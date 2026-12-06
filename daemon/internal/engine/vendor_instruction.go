@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// VendorInstructionConfig identifies the operator-owned instruction file and
-// conformed native delivery binding for one vendor. HostPath is resolved by
-// the kernel at admission; a final symlink is allowed and its target bytes are
-// frozen, while the live path is never exposed to the container.
 type VendorInstructionConfig struct {
 	Vendor             domain.AgentVendor
 	Delivery           domain.VendorInstructionDelivery
@@ -47,12 +43,6 @@ func (c VendorInstructionConfig) validate() error {
 	return nil
 }
 
-// snapshotVendorInstructions freezes the bytes reached through the configured
-// path. Lstat first distinguishes a genuinely missing path (admitted absence)
-// from a dangling symlink or a source removed during admission (failure).
-// O_NONBLOCK prevents a raced FIFO or device from hanging before fstat can
-// reject it; omitting O_NOFOLLOW is deliberate because the configured final
-// symlink is an accepted operator mechanism.
 func snapshotVendorInstructions(
 	ctx context.Context, cfg VendorInstructionConfig,
 ) (domain.VendorInstructionSnapshot, []byte, error) {

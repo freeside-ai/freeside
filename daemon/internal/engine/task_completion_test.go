@@ -522,3 +522,22 @@ func TestReconcileCompletedTaskItemsContinuesPastABadTask(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOpenAtCompletionCountsALegacyItemWithNoCreationTime(t *testing.T) {
+	t.Parallel()
+	completed := domain.TaskLifecycleFact{RecordedAt: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)}
+	before, at, after := completed.RecordedAt.Add(-time.Second), completed.RecordedAt, completed.RecordedAt.Add(time.Second)
+	for name, tc := range map[string]struct {
+		createdAt *time.Time
+		want      bool
+	}{
+		"legacy":        {nil, true},
+		"before":        {&before, true},
+		"at completion": {&at, true},
+		"after":         {&after, false},
+	} {
+		if got := openAtCompletion(domain.AttentionItem{CreatedAt: tc.createdAt}, completed); got != tc.want {
+			t.Errorf("%s: openAtCompletion = %t, want %t", name, got, tc.want)
+		}
+	}
+}

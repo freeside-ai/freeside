@@ -137,3 +137,28 @@ func TestDeviceTaskWithARefusalSourceGetsTheOrdinaryAdmission(t *testing.T) {
 			admission.Base, admission.WorkspaceHydration)
 	}
 }
+
+func TestRepairTaskRefusalNamesOnlyARefusalOnTheRunsRepository(t *testing.T) {
+	t.Parallel()
+	repair := repairTestRefusal(t, domain.ImageUpkeepRefusalRepair, 1, strings.Repeat("c", 40))
+	h := newSelectionHoldFixtureSubmitting(t, submitRepairRun(repair, true))
+	var run domain.Run
+	if err := h.fixture.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		var err error
+		if run, err = tx.GetRun(t.Context(), "specification-run"); err != nil {
+			return err
+		}
+		return tx.RegisterProject(t.Context(), domain.Project{
+			ID: "project-other", Repo: "owner/other", RepositoryID: 77,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readRepairTaskRefusal(t.Context(), h.fixture.store, run); err != nil || got == nil || got.ID != repair.ID {
+		t.Fatalf("refusal for the run on its repository = %v err=%v, want %s", got, err, repair.ID)
+	}
+	run.ProjectID = "project-other"
+	if got, err := readRepairTaskRefusal(t.Context(), h.fixture.store, run); err != nil || got != nil {
+		t.Fatalf("refusal for a run on another repository = %v err=%v, want none", got, err)
+	}
+}

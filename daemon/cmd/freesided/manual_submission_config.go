@@ -24,10 +24,6 @@ type manualSubmissionProject struct {
 	CommitAuthor engine.ProductionCommitAuthor `json:"commit_author"`
 }
 
-// loadManualSubmissionConfig snapshots operator-owned configuration before the
-// daemon serves commands. It supplies no label initiators or publication
-// authority; production still authenticates the claimed author and admits the
-// policy before execution. A restart changes only future task creation.
 func loadManualSubmissionConfig(path string) (func(domain.ProjectID) (engine.ManualInitiator, bool), error) {
 	projects, err := readManualSubmissionProjects(path, nil)
 	if err != nil {
@@ -36,15 +32,6 @@ func loadManualSubmissionConfig(path string) (func(domain.ProjectID) (engine.Man
 	return daemoncompose.ManualInitiatorLookup(projects), nil
 }
 
-// readManualSubmissionProjects reads and validates the config's projects. No
-// path is no projects. Whether their sizes fit the memory budget waits for
-// the budget the start resolves once its store is open
-// (requireManualProjectsFit).
-//
-// A key the Workflow settings pane exposes resolves from the store's layers,
-// never from this file (engine.ResolveWorkflowPolicyKeys), so the loader drops
-// one the file sets and warns on logger, when there is one, naming the
-// project and key. A file written before the pane still loads.
 func readManualSubmissionProjects(
 	path string, logger *slog.Logger,
 ) (map[domain.ProjectID]engine.ManualInitiator, error) {
@@ -75,15 +62,11 @@ func readManualSubmissionProjects(
 			if logger != nil {
 				for _, key := range project.PolicyKeys {
 					if domain.IsWorkflowPolicyKey(key.Key) {
-						// The value is logged so an operator can set it in the
-						// pane: dropping it falls back to the store layers,
-						// which may be looser than the file was.
 						logger.Warn("manual submission config sets a key the Workflow settings pane owns; ignoring it, set it in the Workflow pane instead",
 							"project", project.ProjectID, "key", key.Key, "value", key.Value)
 					}
 				}
 			}
-			// This temporary identity validates policy without persisting a run.
 			policy, err := domain.NewResolvedPolicy("manual-submission-config", keys)
 			if err != nil {
 				return nil, fmt.Errorf("manual submission config project %d policy: %w", index, err)
@@ -97,7 +80,6 @@ func readManualSubmissionProjects(
 			if _, err := specify.ParsePolicy(policy); err != nil {
 				return nil, fmt.Errorf("manual submission config project %d: %w", index, err)
 			}
-			// A bad size would otherwise surface only when a writer starts.
 			if _, err := ward.ResolveLaunchSizes(policy.Keys, ward.LaunchBound{}); err != nil {
 				return nil, fmt.Errorf("manual submission config project %d: %w", index, err)
 			}

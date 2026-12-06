@@ -17,8 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// prepareSubmission freezes inputs in memory or restores a manual retry.
-// Validation uses this snapshot before a new recovery journal is published.
 func prepareSubmission(cfg submitCommandConfig) (submitCommandConfig, error) {
 	if cfg.DBPath == "" {
 		return cfg, errors.New("submit: -db is required")
@@ -77,15 +75,10 @@ func prepareSubmission(cfg submitCommandConfig) (submitCommandConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
-	// The journal matched these files' references, so their bytes are the
-	// ones it names; storing them again converges.
 	saved.attachmentFiles = files
 	return saved, nil
 }
 
-// retainSubmission publishes the validated snapshot before database acceptance.
-// A manual retry always keeps the original bytes, even when a repeated request
-// supplies equivalent JSON with different formatting.
 func retainSubmission(cfg submitCommandConfig) (submitCommandConfig, error) {
 	path := submissionJournalPath(cfg.DBPath, cfg.SubmissionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -105,8 +98,6 @@ func retainSubmission(cfg submitCommandConfig) (submitCommandConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
-	// Linking publishes a complete journal atomically without replacing the
-	// original when an identity is delivered again.
 	if err := os.Link(tmp.Name(), path); err != nil {
 		if !errors.Is(err, os.ErrExist) {
 			return cfg, err
@@ -142,11 +133,6 @@ func matchingRetainedSubmission(cfg submitCommandConfig) (submitCommandConfig, e
 	return saved, nil
 }
 
-// retainedSubmissionHolds reports whether the recovery journal saved under a
-// submission identity holds this task and an equivalent publication file.
-// Preflight uses it to let a session resume whose inputs a later rule would
-// refuse as new. It exempts nothing at submission: submit still decides
-// against the database whether that identity was accepted.
 func retainedSubmissionHolds(db, id string, task, publication []byte) bool {
 	saved := retainedSubmissionInputs(db, id)
 	return saved != nil && sameSubmissionInputs(
@@ -154,16 +140,11 @@ func retainedSubmissionHolds(db, id string, task, publication []byte) bool {
 		map[string][]byte{"task": task, "publication": publication})
 }
 
-// retainedUndeclaredSubmissionHolds is retainedSubmissionHolds for a journal
-// that also saved no work-unit declaration: the session it lets resume
-// submitted before a declaration was required.
 func retainedUndeclaredSubmissionHolds(db, id string, task, publication []byte) bool {
 	_, declared := retainedSubmissionInputs(db, id)["work-unit"]
 	return !declared && retainedSubmissionHolds(db, id, task, publication)
 }
 
-// retainedSubmissionInputs returns the inputs the recovery journal saved
-// under a submission identity, or nil when there is no such journal.
 func retainedSubmissionInputs(db, id string) map[string][]byte {
 	if db == "" || !validSubmissionID(id) {
 		return nil
@@ -203,8 +184,6 @@ func sameSubmissionInputs(a, b map[string][]byte) bool {
 	return true
 }
 
-// Compare the same decoded contract types acceptance uses. Formatting and key
-// order carry no identity, while typed integers retain their full precision.
 func decodedSubmissionInput(role string, body []byte) (any, error) {
 	var value any
 	utf8Policy := strictjson.TolerateInvalidUTF8

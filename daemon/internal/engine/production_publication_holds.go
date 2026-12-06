@@ -30,8 +30,6 @@ func (w *productionPublicationWorkflow) pruneHeldTaskRetries(pending []store.Que
 	}
 }
 
-// heldTaskDue reports whether a task's retry window has passed, forgetting
-// a window that has.
 func (w *productionPublicationWorkflow) heldTaskDue(task productionPublicationTask) bool {
 	w.pacingMu.Lock()
 	defer w.pacingMu.Unlock()
@@ -46,8 +44,6 @@ func (w *productionPublicationWorkflow) heldTaskDue(task productionPublicationTa
 	return true
 }
 
-// countLaggingSuccessorObservation counts one more successor attempt of the
-// task that saw GitHub's PR view lagging, and returns the count.
 func (w *productionPublicationWorkflow) countLaggingSuccessorObservation(task productionPublicationTask) int {
 	w.pacingMu.Lock()
 	defer w.pacingMu.Unlock()
@@ -58,14 +54,12 @@ func (w *productionPublicationWorkflow) countLaggingSuccessorObservation(task pr
 	return w.successorObservationPending[task.intentKey()]
 }
 
-// endLaggingSuccessorObservation ends the task's lagging window.
 func (w *productionPublicationWorkflow) endLaggingSuccessorObservation(task productionPublicationTask) {
 	w.pacingMu.Lock()
 	defer w.pacingMu.Unlock()
 	delete(w.successorObservationPending, task.intentKey())
 }
 
-// reviewRetryDeadline returns the run's process-local review retry deadline.
 func (w *productionPublicationWorkflow) reviewRetryDeadline(runID domain.RunID) (time.Time, bool) {
 	w.pacingMu.Lock()
 	defer w.pacingMu.Unlock()
@@ -88,11 +82,6 @@ func (w *productionPublicationWorkflow) clearReviewRetryDeadline(runID domain.Ru
 	delete(w.reviewRetryAfter, runID)
 }
 
-// recordAttendedPublicationHolds records the attended_mode_active hold for
-// every queued publication task the hold-only composition is pausing, paced
-// the same way as the engine's dispatch-side holds. A malformed task key
-// records nothing here: the unquarantined-row handling belongs to the
-// active composition, and the projection never widens its authority.
 func (w *productionPublicationWorkflow) recordAttendedPublicationHolds(ctx context.Context) error {
 	var pending []store.QueueEntry
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -123,8 +112,6 @@ func (w *productionPublicationWorkflow) recordAttendedPublicationHolds(ctx conte
 		if entry.Kind == signet.PublicationReevaluationRequestedKind {
 			task, err := w.reconstructProductionReevaluationTask(ctx, entry)
 			if _, waiting := waitingReevaluationRun(entry, err); waiting {
-				// The run's unfinished predecessor row is pending too and
-				// records the run's hold.
 				continue
 			}
 			if err != nil {
@@ -172,12 +159,6 @@ func (w *productionPublicationWorkflow) deferHeldTask(task productionPublication
 	w.holdRetryAfter[task.intentKey()] = w.now().Add(w.holdRetryInterval)
 }
 
-// recordPublicationEnvironmentHold states the typed cause behind every
-// environmental pause of one task: a work directory the daemon cannot
-// prepare, a lock it cannot take, or a retryable reconcile failure (issue
-// #394). The bounded retry window paces the write. A cancelled context is the
-// daemon stopping rather than a cause an operator can act on, so it records
-// nothing; any other write failure is a store fault the caller joins loud.
 func (w *productionPublicationWorkflow) recordPublicationEnvironmentHold(
 	ctx context.Context, task productionPublicationTask,
 ) error {
@@ -190,22 +171,6 @@ func (w *productionPublicationWorkflow) recordPublicationEnvironmentHold(
 	})
 }
 
-// recordRetryableHold records the hold behind a retryable reconcile failure:
-// update_drain for a verification job or image build an update drain held;
-// blocking_system_health for a re-entry cycle refused because its project
-// is not ready; machine_capacity, or the can-never-fit notice, for a verification job the
-// memory budget refused, under the invocation that reserved;
-// cordoned_launch_cap or backend_not_conformant for a verification whose
-// checks wait for a place or can't be admitted (admitChecks), under
-// the verification invocation, with a notice naming the setting when the
-// project's settings are what refuses them;
-// image_upkeep_pending for a task waiting on an image (a re-entry whose base
-// waits on upkeep, or a rebuild the busy builder could not start), and
-// publication_environment for any other environmental back-off. A
-// verification job whose macOS executor has every slot quarantined keeps
-// publication_environment and also raises a notice on the run naming the
-// executor, because no retry gets a slot until the daemon restarts
-// (retireHostSlotsNotice retires it).
 func (w *productionPublicationWorkflow) recordRetryableHold(
 	ctx context.Context, task productionPublicationTask, err error,
 ) error {
@@ -224,9 +189,6 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 		})
 	}
 	if errors.Is(err, domain.ErrProjectNotReady) {
-		// A re-entry cycle refused because the project is not ready waits
-		// on the readiness gate under blocking_system_health, the reason a
-		// project that is not ready holds its launches (#3205, #3212).
 		return w.store.Write(ctx, func(tx *store.WriteTx) error {
 			return recordRunHold(ctx, tx, task.RunID, invocationID,
 				domain.HoldBlockingSystemHealth, holdDetail{}, w.now().UTC())
@@ -238,17 +200,11 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 	}
 	var capacity *domain.MachineCapacityError
 	if errors.As(err, &capacity) {
-		// Recorded each retry window, which paces it, so its numbers stay
-		// current while the job waits.
 		return w.store.Write(ctx, func(tx *store.WriteTx) error {
 			return recordRunHold(ctx, tx, task.RunID, invocationID,
 				domain.HoldMachineCapacity, holdDetailFor(err), w.now().UTC())
 		})
 	}
-	// A verification whose checks wait for a cordoned place holds under the
-	// cap's reason and fact, as a cordoned writer does; one whose checks
-	// can't be admitted at all holds under backend_not_conformant. Each is
-	// recorded every retry window, so the fact stays current while it waits.
 	var reason domain.RunHoldReason
 	switch {
 	case errors.Is(err, domain.ErrCordonedLaunchCap):
@@ -262,7 +218,6 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 			noticeErr error
 		)
 		if errors.As(err, &refused) {
-			// The hold's reason can't say which setting is off.
 			noticeErr = recordProductionQuarantine(ctx, w.store, w.attention, uncordonedCheckRefusedPrefix,
 				task.RunID, task.ProjectID, uncordonedCheckRefusedReason(refused))
 		}
@@ -293,21 +248,14 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 	}); err != nil {
 		return err
 	}
-	// The clear after an attempt that no longer waits must not be paced
-	// away while this hold is on the read surface.
 	w.holdPace.forget(imageUpkeepClearKey(task))
 	return nil
 }
 
-// imageUpkeepClearKey paces clearImageUpkeepHold per run.
 func imageUpkeepClearKey(task productionPublicationTask) string {
 	return "image-upkeep:" + string(task.RunID)
 }
 
-// clearImageUpkeepHold ends the image_upkeep_pending hold once an attempt
-// ends without waiting on an image again. It runs after the attempt, not at
-// its start, so a wait that recurs keeps its row and its span. Paced, so a
-// run that never held costs one delete per pacing window, not one per pass.
 func (w *productionPublicationWorkflow) clearImageUpkeepHold(
 	ctx context.Context, task productionPublicationTask,
 ) error {
@@ -324,23 +272,13 @@ func (w *productionPublicationWorkflow) clearImageUpkeepHold(
 	return nil
 }
 
-// waitsOnImage reports whether a reconcile failure is a wait on a project
-// image (recordRetryableHold), which keeps the image_upkeep_pending hold.
 func waitsOnImage(err error) bool {
 	return productionPublicationRetryableFailure(err) &&
 		(errors.Is(err, ErrImageUpkeepPending) || errors.Is(err, ErrProjectImageBuilderBusy))
 }
 
-// publicationAttemptPaceState paces the clear below on the hold key without
-// ever naming a hold reason: it is the pacer's record that this run's
-// attended-mode hold was already cleared, not an observation of a hold.
 const publicationAttemptPaceState = "attempt-accepted"
 
-// clearAttendedPublicationHold ends the hold-only composition's pause once an
-// active composition accepts the queued task. Cause-scoped, so a hold this
-// attempt is about to re-record keeps its row and its span, and paced like
-// the hold writes so the reconcile cadence does not turn an already-cleared
-// run into a delete per pass.
 func (w *productionPublicationWorkflow) clearAttendedPublicationHold(
 	ctx context.Context, task productionPublicationTask,
 ) error {

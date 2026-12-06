@@ -4,14 +4,6 @@ import (
 	"fmt"
 )
 
-// resolveMemoryBudget is the memory budget, in MiB, every ward launch of this
-// instance reserves against (plan §5.4). An explicit value wins. A prod
-// instance with none takes half of physical memory, so it shares the machine
-// with the dev and ephemeral instances beside it. A dev or ephemeral instance
-// that launches containers must declare one, because only the operator knows
-// what else the machine runs; one that launches none (disabled, fake,
-// scenario) runs unbudgeted, and reserves like a real composition when given
-// one. Zero means no budget.
 func resolveMemoryBudget(
 	env environment, launchesContainers bool, declaredMiB int, physicalBytes func() (uint64, error),
 ) (int, error) {

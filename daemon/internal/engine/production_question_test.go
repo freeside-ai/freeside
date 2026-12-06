@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -618,4 +620,31 @@ func TestBlockedImplementationAnswerRevisesSpecification(t *testing.T) {
 	}
 	requireAttemptPurposes(t, f.store, newSpec, domain.AttemptPurposeRevision)
 	requireAttemptPurposes(t, f.store, blockedRunID, "")
+}
+
+type substitutedBlobArtifacts struct {
+	ArtifactStore
+	body []byte
+}
+
+func (s substitutedBlobArtifacts) Open(domain.Digest) (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(s.body)), nil
+}
+
+func TestReadBoundedArtifactBlobRefusesBytesThatMissTheirDigest(t *testing.T) {
+	t.Parallel()
+	body := []byte("stored blocked outcome")
+	digest := domain.Digest(contentaddr.Sum(body))
+	if got, err := readBoundedArtifactBlob(substitutedBlobArtifacts{body: body}, digest, 1<<10); err != nil ||
+		!bytes.Equal(got, body) {
+		t.Fatalf("matching blob = %q, %v", got, err)
+	}
+	if got, err := readBoundedArtifactBlob(
+		substitutedBlobArtifacts{body: []byte("substituted outcome")}, digest, 1<<10); err == nil {
+		t.Fatalf("substituted blob = %q, want a digest refusal", got)
+	}
+	if got, err := readBoundedArtifactBlob(
+		substitutedBlobArtifacts{body: body}, digest, int64(len(body)-1)); err == nil {
+		t.Fatalf("blob over its bound = %q, want a size refusal", got)
+	}
 }

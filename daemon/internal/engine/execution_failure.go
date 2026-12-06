@@ -59,9 +59,6 @@ func executionFailureFacts(
 		return nil, err
 	}
 	if _, exportErr := tx.GetExecutionExportRecord(ctx, invocationID); exportErr == nil {
-		// A completed execution can fail later while its output is interpreted.
-		// The immutable export is its terminal authority, so no non-export
-		// failure fact can be minted for that card.
 		return nil, nil
 	} else if !errors.Is(exportErr, store.ErrNotFound) {
 		return nil, exportErr
@@ -80,11 +77,6 @@ func executionFailureFacts(
 	return failureFactsOf(ctx, tx, outcome, stage, admittedFacts(admission, role))
 }
 
-// failureFactsOf builds a card's execution-failure facts from the
-// invocation's outcome record: its status, cause, and handoff check, the
-// first gauntlet findings of an export rejection, and the retry outlook
-// derived from them. The rejection record is written best-effort before the
-// outcome, so a missing one leaves the card without findings.
 func failureFactsOf(
 	ctx context.Context, tx *store.WriteTx, outcome domain.ExecutionOutcome,
 	stage domain.StageName, admitted *domain.InvocationAdmissionFacts,
@@ -107,18 +99,11 @@ func failureFactsOf(
 	return facts, nil
 }
 
-// admittedFacts is what ran the failed invocation, as its admission recorded
-// it, for the card's admitted facts (#979). role is the ward role the attempt
-// ran as, or empty when no ward role runs its stage.
 func admittedFacts(admission domain.ExecutionAdmission, role domain.RoleName) *domain.InvocationAdmissionFacts {
 	facts := domain.AdmittedFactsOfExecution(admission, role)
 	return &facts
 }
 
-// interpretationFailureFacts types a failure the engine found after
-// invocationID completed and exported, which executionFailureFacts leaves
-// unclassified. It returns nil when the invocation has no admission or no
-// export, so such a failure keeps the fact-less card it raised before.
 func interpretationFailureFacts(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -139,9 +124,6 @@ func interpretationFailureFacts(
 	return &domain.InterpretationFailureFacts{Cause: cause, Stage: stage, InvocationID: invocationID}, nil
 }
 
-// failureTranscriptClaims makes retained diagnostics discoverable through the
-// existing attention evidence surface. It never copies transcript bytes into
-// the card, and only a durable failed invocation may supply the claim.
 func failureTranscriptClaims(ctx context.Context, tx *store.WriteTx, facts *domain.ExecutionFailureFacts) ([]domain.AgentClaim, error) {
 	if facts == nil || facts.Outcome != domain.ExecutionOutcomeFailed {
 		return nil, nil

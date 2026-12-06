@@ -29,13 +29,9 @@ const executionHostCountRoute = "/execution-hosts/cordoned-count"
 type executionHostCountConfig struct {
 	DBPath string
 	HostID domain.ExecutionHostID
-	// Count is the override to set, nil for a clear.
-	Count *int
+	Count  *int
 }
 
-// executionHostCountResult reports the host's cordoned count after the
-// command: Override is null once cleared, Count is the count placement uses,
-// and Changed is false when the host already had that override.
 type executionHostCountResult struct {
 	HostID      domain.ExecutionHostID `json:"host_id"`
 	Override    *int                   `json:"cordoned_count_override"`
@@ -44,12 +40,6 @@ type executionHostCountResult struct {
 	TakesEffect string                 `json:"takes_effect"`
 }
 
-// runExecutionHostCountCommand sets or clears one execution host's override
-// of how many cordoned launches it runs at once (#2166). It replaces the
-// retired cordoned_launches setting, which bounded every host together. The
-// store refuses a host that doesn't exist and an override below 1. Placement
-// reads the host's count in the admitting transaction, so a running daemon
-// needs no restart, and lowering it stops no launch already running.
 func runExecutionHostCountCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseExecutionHostCountConfig(args, stderr)
 	if err != nil {
@@ -88,9 +78,6 @@ func runExecutionHostCountCommand(ctx context.Context, args []string, stdout, st
 	return nil
 }
 
-// parseExecutionHostCountConfig reads `set -host <id> -count <n>` or
-// `clear -host <id>`, each with -db. It refuses a count below 1 here, so the
-// refusal reads the same whether or not the daemon runs.
 func parseExecutionHostCountConfig(args []string, output io.Writer) (executionHostCountConfig, error) {
 	if len(args) == 0 || (args[0] != "set" && args[0] != "clear") {
 		return executionHostCountConfig{}, errors.New("usage: execution-host-count set -db <path> -host <id> -count <n> | " +

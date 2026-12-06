@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -512,5 +513,96 @@ func TestHoldObservationsPassTheLeakAxisEnumeration(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestObservationRefreshFitsFarInsideTheFreshnessWindow(t *testing.T) {
+	t.Parallel()
+	if 2*observationRefreshInterval >= domain.DefaultObservationFreshnessWindow {
+		t.Fatalf("refresh interval %s is not far inside the freshness window %s",
+			observationRefreshInterval, domain.DefaultObservationFreshnessWindow)
+	}
+}
+
+func TestObservationPaceSweepDropsOnlyStaleStamps(t *testing.T) {
+	t.Parallel()
+	var p observationPace
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for i := range observationPaceSweepSize - 1 {
+		p.due(fmt.Sprintf("stale-%d", i), "s", ts)
+	}
+	later := ts.Add(observationRefreshInterval)
+	p.due("live", "s", later)
+	p.due("new", "s", later)
+	if got := len(p.stamp); got != 2 {
+		t.Fatalf("stamps after the sweep = %d, want the live and new ones", got)
+	}
+	if p.due("live", "s", later.Add(time.Second)) {
+		t.Fatal("the sweep dropped a live stamp")
+	}
+}
+
+func TestFailedHoldWriteIsNotPacedAway(t *testing.T) {
+	t.Parallel()
+	f := newSpecificationFixture(t, false, 4)
+	f.submit(t)
+	engine := f.newEngine(t, f.newDriver(t))
+	runID := domain.RunID("specification-run")
+	id := specificationInvocationID(runID, 1)
+	pool := domain.UsagePoolID("pool-a")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := engine.observeRunHold(canceled, runID, id, domain.HoldUsagePoolExhausted,
+		holdDetail{usagePool: &pool}); err == nil {
+		t.Fatal("a hold write under a canceled context succeeded")
+	}
+	if err := engine.observeRunHold(t.Context(), runID, id, domain.HoldUsagePoolExhausted,
+		holdDetail{usagePool: &pool}); err != nil {
+		t.Fatal(err)
+	}
+	if hold := storedRunHold(t, f.store, runID); hold == nil || hold.Reason != domain.HoldUsagePoolExhausted {
+		t.Fatalf("hold after the retry = %+v, want the pool hold", hold)
+	}
+}
+
+func TestClearRefusalHoldIsPacedUntilARefusalReturns(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	f.submit(t)
+	engine := f.newEngine(t, f.newDriver(t))
+	runID := domain.RunID("specification-run")
+	id := specificationInvocationID(runID, 1)
+	refused := func() error {
+		return engine.observeRunHold(ctx, runID, id, domain.HoldAdmissionPolicyRefused, holdDetail{})
+	}
+	if err := refused(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.clearRefusalHold(ctx, runID); err != nil {
+		t.Fatal(err)
+	}
+	if hold := storedRunHold(t, f.store, runID); hold != nil {
+		t.Fatalf("hold after the clear = %+v, want none", hold)
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		return recordRunHold(ctx, tx, runID, id, domain.HoldAdmissionPolicyRefused, holdDetail{}, *f.now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.clearRefusalHold(ctx, runID); err != nil {
+		t.Fatal(err)
+	}
+	if hold := storedRunHold(t, f.store, runID); hold == nil {
+		t.Fatal("a clear inside the refresh interval wrote again")
+	}
+	if err := refused(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.clearRefusalHold(ctx, runID); err != nil {
+		t.Fatal(err)
+	}
+	if hold := storedRunHold(t, f.store, runID); hold != nil {
+		t.Fatalf("hold after a refusal returned and cleared = %+v, want none", hold)
 	}
 }

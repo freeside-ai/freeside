@@ -18,13 +18,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// notifyTestClientTimeout outlasts the daemon's own bound on each publish for
-// the handful of devices one operator pairs.
 const notifyTestClientTimeout = 2 * time.Minute
 
 type notifyTestRequest struct {
 	StateDir string `json:"state_dir"`
-	// DeviceID limits the test to one device; empty tests every active one.
 	DeviceID string `json:"device_id"`
 }
 
@@ -32,15 +29,11 @@ type notifyTestResult struct {
 	Devices []notifyTestDevice `json:"devices"`
 }
 
-// notifyTestDevice is one device's outcome. It names the device and never
-// its topic, which is the capability to read that device's notifications.
 type notifyTestDevice struct {
 	DeviceID    string `json:"device_id"`
 	DisplayName string `json:"display_name"`
 	Accepted    bool   `json:"accepted"`
-	// Failure is why the notice was not accepted: a provider status or a
-	// failure class.
-	Failure string `json:"failure"`
+	Failure     string `json:"failure"`
 }
 
 func runNotifyTestMain(args []string) {
@@ -50,10 +43,6 @@ func runNotifyTestMain(args []string) {
 	}
 }
 
-// runNotifyTestCommand asks the running daemon to publish a test notification
-// to each active paired device and prints one line per device. The line says
-// whether the channel accepted the notice; whether the phone showed it, and
-// whether tapping it opened Freeside, is what the operator is checking.
 func runNotifyTestCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("freesided notify-test", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -104,8 +93,6 @@ func runNotifyTestCommand(ctx context.Context, args []string, stdout, stderr io.
 			failed++
 			outcome = "not sent: " + device.Failure
 		}
-		// A display name is device-supplied text: quote it so it cannot
-		// write terminal control sequences.
 		if _, err := fmt.Fprintf(stdout, "%q (%s): %s\n", device.DisplayName, device.DeviceID, outcome); err != nil {
 			return fmt.Errorf("write test notification result: %w", err)
 		}
@@ -116,9 +103,6 @@ func runNotifyTestCommand(ctx context.Context, args []string, stdout, stderr io.
 	return nil
 }
 
-// registerNotifyTest serves the notify-test command on the host control
-// socket. Like pairing-code it is keyed to the state directory, which is all
-// the command knows of the daemon it is addressing.
 func (p *pairingControl) registerNotifyTest(mux *http.ServeMux, st *store.Store, attention *signet.Service) {
 	if p.stateDir == "" {
 		return
@@ -141,9 +125,6 @@ func (p *pairingControl) registerNotifyTest(mux *http.ServeMux, st *store.Store,
 	})
 }
 
-// sendTestNotices publishes a test notice to only, or to every active device
-// when only is empty, one at a time in the store's order. A device that is
-// unknown or revoked is left out, so an empty result means nothing matched.
 func sendTestNotices(
 	ctx context.Context, st *store.Store, attention *signet.Service, only domain.DeviceID,
 ) ([]notifyTestDevice, error) {
@@ -174,9 +155,6 @@ func sendTestNotices(
 	return results, nil
 }
 
-// testNoticeFailure is the text the command prints for a notice that was not
-// accepted. SendTestNotice's errors never carry a topic; the channel's two
-// are unwrapped to their own text, which reads better than the wrapped form.
 func testNoticeFailure(err error) string {
 	var (
 		rejected  *signet.ChannelRejectionError

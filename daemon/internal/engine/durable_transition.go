@@ -5,9 +5,6 @@ import (
 	"fmt"
 )
 
-// DurableTransition names a production workflow boundary whose before/after
-// crash behavior is exercised by the deterministic restart matrix. The list is
-// intentionally closed so a new boundary has one registration point.
 type DurableTransition string
 
 const (
@@ -29,9 +26,6 @@ const (
 	DurableTransitionDaemonRerun           DurableTransition = "daemon_rerun"
 )
 
-// AllDurableTransitions is the production engine's crash-matrix registry.
-// Stage-driver seed/export boundaries and atomic AttentionItem resolution have
-// sibling registries in their owning test suites.
 var AllDurableTransitions = []DurableTransition{
 	DurableTransitionSpecificationOutcome,
 	DurableTransitionSpecificationAnswer,
@@ -75,8 +69,6 @@ func (transition DurableTransition) valid() bool {
 	}
 }
 
-// DurableTransitionSide identifies which side of the durable boundary loses
-// the process.
 type DurableTransitionSide string
 
 const (
@@ -84,7 +76,6 @@ const (
 	DurableTransitionAfter  DurableTransitionSide = "after"
 )
 
-// AllDurableTransitionSides is the crash matrix's side registry.
 var AllDurableTransitionSides = []DurableTransitionSide{
 	DurableTransitionBefore,
 	DurableTransitionAfter,
@@ -99,8 +90,6 @@ func (side DurableTransitionSide) valid() bool {
 	}
 }
 
-// DurableTransitionHook is a nil-default fault-injection seam. Production
-// composition leaves it nil; tests return an error to model process loss.
 type DurableTransitionHook func(DurableTransition, DurableTransitionSide) error
 
 func runDurableTransitionHook(

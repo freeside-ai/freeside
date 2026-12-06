@@ -13,15 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// WithMachineCapacity bounds ward launches by the instance's memory budget
-// (plan §5.4). Each execution admission, review admission, and verification
-// job reserves its declared memory plus the runtime's per-VM overhead in the
-// transaction that admits it, and a launch that does not fit waits under a
-// machine_capacity hold in its task's submission order. bound is the bound the
-// instance started with; a budget the operator records later
-// (freesided set-memory-budget) replaces its BudgetMiB from the next pass
-// (launchBoundAt). An unbudgeted bound reserves nothing until then, so it
-// carries ward.RuntimeNone for a composition that starts no VM.
 func WithMachineCapacity(bound ward.LaunchBound) Option {
 	return func(e *Engine) error {
 		if bound.BudgetMiB < 0 {
@@ -32,11 +23,6 @@ func WithMachineCapacity(bound ward.LaunchBound) Option {
 	}
 }
 
-// launchBoundAt is the bound a launch attempt reserves under: the startup
-// bound with the budget the operator recorded since in place of its own. A
-// launch reads it in the transaction that gates it, where it has one, so the
-// reservation and the gate see one budget, and a recorded change applies from
-// the next admission pass with no restart.
 func launchBoundAt(ctx context.Context, tx *store.ReadTx, startup ward.LaunchBound) (ward.LaunchBound, error) {
 	budgetMiB, recorded, err := tx.MemoryBudget(ctx)
 	if err != nil {
@@ -48,8 +34,6 @@ func launchBoundAt(ctx context.Context, tx *store.ReadTx, startup ward.LaunchBou
 	return startup, nil
 }
 
-// currentLaunchBound reads launchBoundAt in a transaction of its own, for a
-// path that must know whether a budget applies before it writes anything.
 func currentLaunchBound(ctx context.Context, st *store.Store, startup ward.LaunchBound) (ward.LaunchBound, error) {
 	var bound ward.LaunchBound
 	err := st.Read(ctx, func(tx *store.ReadTx) error {
@@ -60,15 +44,6 @@ func currentLaunchBound(ctx context.Context, st *store.Store, startup ward.Launc
 	return bound, err
 }
 
-// executionMemory is the reservation an execution admission of run makes,
-// read in the transaction that gates it: the writer size the run's policy
-// resolves, which is the size the stage driver will declare. It is nil with
-// no budget, for an admission that names no identity, which takes no pool
-// slot and starts no ward writer (store.RequireExecutionMemory), and for a
-// cordoned or uncordoned admission, which starts no VM: its host's cordoned
-// count bounds it instead (store placement; #3471, #2166). Whether it
-// fits is the gate's to decide, so a replayed admission that already holds
-// its reservation passes under a budget lowered below it.
 func (e *Engine) executionMemory(
 	ctx context.Context, tx *store.ReadTx, run domain.Run, admission domain.ExecutionAdmission,
 ) (*store.MemoryReservation, error) {
@@ -97,27 +72,18 @@ func (e *Engine) executionMemory(
 	}, nil
 }
 
-// reviewReservation is the reservation a review admission makes at the ward's
-// review size; ok is false with no budget.
 func reviewReservation(
 	bound ward.LaunchBound, runID domain.RunID, id domain.InvocationID,
 ) (domain.LaunchReservation, bool, error) {
 	return bound.LaunchReservation(id, runID, domain.ReservationReview, ward.DefaultLaunchSize(ward.LaunchReview))
 }
 
-// launchMemoryRefusedPrefix names the notice of a launch the budget refuses
-// for good (productionQuarantineOccurrenceID).
 const launchMemoryRefusedPrefix = "launch-memory-refused-"
 
-// launchMemoryRefusal reports whether err refuses a launch for good under the
-// budget: its reservation exceeds the whole budget, or the runtime has no
-// recorded overhead to reserve with. Neither is a wait, so neither holds.
 func launchMemoryRefusal(err error) bool {
 	return errors.Is(err, domain.ErrLaunchNeverFits) || errors.Is(err, domain.ErrRuntimeOverheadUnknown)
 }
 
-// launchMemoryRefusalReason is the notice's operator-facing reason, naming the
-// numbers or the runtime version the refusal names.
 func launchMemoryRefusalReason(err error) string {
 	var never *domain.LaunchNeverFitsError
 	if errors.As(err, &never) {
@@ -135,16 +101,6 @@ func launchMemoryRefusalReason(err error) string {
 	return "This task's launch was refused under the machine's memory budget."
 }
 
-// noticeLaunchMemoryRefusal records the execution_failure notice for a launch
-// the budget refuses for good. The launch stays pending, so a raised budget
-// or a later start whose runtime fits it continues the task; the notice
-// converges on the open one across passes and offers stop. A launch that
-// waited for memory before the budget was lowered below it no longer waits:
-// its machine_capacity hold is cleared, and it leaves the memory order so it
-// holds back no launch behind it. Both are read first because the refusal
-// repeats every pass and a write would move the revision each time. The
-// cleared hold no longer paces the next one in pace, so a wait that returns
-// inside the refresh interval is recorded (#727).
 func noticeLaunchMemoryRefusal(
 	ctx context.Context, st *store.Store, attention attentionService, pace *observationPace,
 	runID domain.RunID, invocationID domain.InvocationID, projectID domain.ProjectID, refusal error,
@@ -176,26 +132,6 @@ func noticeLaunchMemoryRefusal(
 		ctx, st, attention, launchMemoryRefusedPrefix, runID, projectID, launchMemoryRefusalReason(refusal))
 }
 
-// recordLaunchOrder keeps a launch's place in a launch order in step with
-// why it was refused. A launch refused for memory joins the memory order, and
-// one cordoned placement refused, but not an uncordoned launch or one no host
-// is open to (errHostsClosed, store.ErrUncordonedUnplaced), joins the cordoned
-// launch order
-// (store.LaunchWaitResource), or refreshes its wait so the gate keeps
-// counting it (store.LaunchWaitRefresh); one refused for anything else, such
-// as a pool slot taken since it joined, leaves it, so it holds back no launch
-// on another pool. An update drain
-// changes nothing: it holds every launch alike, so a waiter keeps its place
-// for the lift (issue #3104). A refused launch is retried every pass and
-// every write advances the revision, so the order is written only when it
-// changes or the
-// wait is due a refresh. Between a publication-lane launch's refusals, the
-// pass running keeps its wait alive (launchWaitKeeper), so a wait's refused_at
-// stays its latest real refusal, which this throttles by. With no budget
-// nothing joins the memory order, so nothing is written. A launch whose wait
-// is on the other resource rewrites it at once.
-// A launch that joins fits the budget, so a notice that a smaller budget
-// refused it for good no longer describes its run and is retired.
 func recordLaunchOrder(
 	ctx context.Context, st *store.Store, attention attentionService,
 	runID domain.RunID, invocationID domain.InvocationID, refusal error, now time.Time,
@@ -204,8 +140,6 @@ func recordLaunchOrder(
 		return nil
 	}
 	resource, join := store.LaunchWaitMemory, errors.Is(refusal, domain.ErrMachineCapacity)
-	// An uncordoned launch the store found no room for, and any launch no host
-	// can take, hold under the cap's reason but take no place in its order.
 	if errors.Is(refusal, domain.ErrCordonedLaunchCap) &&
 		!errors.Is(refusal, errHostsClosed) && !errors.Is(refusal, store.ErrUncordonedUnplaced) {
 		resource, join = store.LaunchWaitCordonedLaunch, true
@@ -239,33 +173,13 @@ func recordLaunchOrder(
 	return nil
 }
 
-// launchWaitKeeper keeps the production publication lane's memory waits alive
-// while any of its task goroutines runs (store.KeepLaunchWaits). The lane
-// refuses a launch it waits on again only when a pass starts that launch's
-// task, and a run's tasks wait for that run's goroutine: one long
-// verification of another task of the run would otherwise outlast the wait's
-// lease and let a newer launch take memory ahead of it (#2953). A daemon
-// that is gone runs no task, so its waits still lapse.
-//
-// Each holder keeps the waits refused since the start of the pass before
-// the one that started it, as one serial pass did before the lane ran tasks
-// at once (#3214). The keeper keeps from the earliest such start among the
-// running holders, so a task goroutine that outlives many short passes still
-// keeps the waits its own run pursues.
 type launchWaitKeeper struct {
 	mu        sync.Mutex
 	lastStart time.Time
-	// holders counts the running holders by the since each keeps from.
-	holders map[time.Time]int
-	// stop ends the ticker goroutine and waits for it; nil while no holder
-	// runs.
-	stop func()
+	holders   map[time.Time]int
+	stop      func()
 }
 
-// startPass records a pass's start and returns the since the holders it
-// starts keep from: the start of the pass before it, or its own start on
-// the first pass of the process. Passes are serialized, so lastStart is
-// always the previous pass's.
 func (k *launchWaitKeeper) startPass(start time.Time) (since time.Time) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -277,15 +191,6 @@ func (k *launchWaitKeeper) startPass(start time.Time) (since time.Time) {
 	return since
 }
 
-// keep counts one holder that keeps the waits refused since since minus the
-// lease, until the returned end is called. The first holder starts a ticker
-// that writes a keepalive about every store.LaunchWaitRefresh and the last
-// one's end stops and joins it. Each tick reads the waits afresh, so a wait
-// first refused while a holder runs is kept from the next tick on. A failed
-// keepalive is logged, not returned: it costs a wait at most its place in the
-// order, and the task itself surfaces a broken store. The ticker writes under
-// a context detached from ctx, since a holder that started it may end before
-// later ones; end is what stops it.
 func (k *launchWaitKeeper) keep(
 	ctx context.Context, st *store.Store, now func() time.Time, logger *slog.Logger, since time.Time,
 ) (end func()) {
@@ -318,8 +223,6 @@ func (k *launchWaitKeeper) keep(
 	}
 }
 
-// earliestSince is the since the keepalive keeps from, and false when no
-// holder runs.
 func (k *launchWaitKeeper) earliestSince() (time.Time, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()

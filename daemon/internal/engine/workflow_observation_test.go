@@ -133,3 +133,14 @@ func TestWorkflowClosureRetainsReviewHistoryAcrossConfigurationChange(t *testing
 		})
 	}
 }
+
+func TestClosedReviewWithoutARetainedRequestStartsNothing(t *testing.T) {
+	t.Parallel()
+	e, run, attempt := usageEngineFixture(t, true)
+	w := &productionPublicationWorkflow{store: e.store}
+	source := &closedReviewSource{failure: errors.New("polled a review with no retained request")}
+	binding := domain.ReviewRequestRecord{InvocationID: attempt.InvocationID, RunID: run.ID, Round: 1}
+	if err := w.observeClosedReview(t.Context(), binding, attempt.InvocationID, source); err != nil {
+		t.Fatalf("observation without a retained request = %v, want nothing observed", err)
+	}
+}

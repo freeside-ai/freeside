@@ -387,3 +387,34 @@ func TestRunJoinsAStartAuthorityCheck(t *testing.T) {
 		t.Fatalf("Start called %d times, want 1", got)
 	}
 }
+
+func TestReconcileLoopLogsTheErrorThatStopsIt(t *testing.T) {
+	t.Parallel()
+	var logs strings.Builder
+	failed := errors.New("store refused the pass")
+	err := runReconcileLoop(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), "test loop", time.Hour,
+		func(context.Context) error { return failed })
+	if !errors.Is(err, failed) {
+		t.Fatalf("loop = %v, want %v", err, failed)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), failed.Error()) {
+		t.Fatalf("the stopping error was not logged:\n%s", logs.String())
+	}
+}
+
+func TestReconcileLoopTreatsCancellationDuringAPassAsShutdown(t *testing.T) {
+	t.Parallel()
+	var logs strings.Builder
+	ctx, cancel := context.WithCancel(t.Context())
+	err := runReconcileLoop(ctx, slog.New(slog.NewTextHandler(&logs, nil)), "test loop", time.Hour,
+		func(context.Context) error {
+			cancel()
+			return context.Canceled
+		})
+	if err != nil {
+		t.Fatalf("loop canceled during a pass = %v, want nil", err)
+	}
+	if strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("shutdown logged as a failure:\n%s", logs.String())
+	}
+}

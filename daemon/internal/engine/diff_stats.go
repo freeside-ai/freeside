@@ -31,12 +31,6 @@ func deriveDiffStats(
 	return numstatDiffStats(ctx, runner, baseSHA, baseSHA, headSHA)
 }
 
-// deriveDiffStatsFromPatch counts the change from a commit the checkout no
-// longer holds to headSHA. A review workspace holds only the current
-// candidate, so the previous round's head is rebuilt as a tree (patchedTree)
-// from patch, the stored base-to-previous-head diff. The patch is not trusted
-// to name that commit. The rebuilt tree must equal wantTree, the tree the
-// daemon recorded for absentSHA, or the count is refused.
 func deriveDiffStatsFromPatch(
 	ctx context.Context, workDir, checkoutDir, patchBaseSHA string, patch []byte,
 	wantTree, absentSHA, headSHA string,
@@ -57,11 +51,6 @@ func deriveDiffStatsFromPatch(
 	return numstatDiffStats(ctx, runner, wantTree, absentSHA, headSHA)
 }
 
-// patchedTree rebuilds a commit the checkout does not hold as a tree: patch,
-// a stored diff from patchBaseSHA, is applied to patchBaseSHA in a scratch
-// index. New objects go to an object directory under scratch, never the
-// checkout. It returns the tree and the runner that can read it; the caller
-// owns scratch.
 func patchedTree(
 	ctx context.Context, scratch, checkoutDir, patchBaseSHA string, patch []byte,
 ) (*gitrun.Runner, string, error) {
@@ -92,8 +81,6 @@ func patchedTree(
 	if _, err := runner.Run(ctx, nil, "read-tree", patchBaseSHA); err != nil {
 		return nil, "", fmt.Errorf("read patched-tree base: %w", err)
 	}
-	// git apply rejects an empty patch, which is what an unchanged candidate
-	// stores.
 	if len(patch) > 0 {
 		if _, err := runner.Run(
 			ctx, bytes.NewReader(patch), "apply", "--cached", "--binary", "-",
@@ -108,16 +95,10 @@ func patchedTree(
 	return runner, strings.TrimSpace(string(tree)), nil
 }
 
-// quoteAlternateObjectDirectory renders one path as a single entry of
-// GIT_ALTERNATE_OBJECT_DIRECTORIES. Git splits that list at ':' and reads an
-// entry that starts with a double quote as C-style quoted, so a bare work
-// directory holding either character would name other directories.
 func quoteAlternateObjectDirectory(path string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`
 }
 
-// numstatDiffStats counts from..headSHA and labels the pair baseSHA..headSHA;
-// from is baseSHA itself or the tree of a baseSHA the checkout lacks.
 func numstatDiffStats(
 	ctx context.Context, runner *gitrun.Runner, from, baseSHA, headSHA string,
 ) (*domain.DiffStats, error) {

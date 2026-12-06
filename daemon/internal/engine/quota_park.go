@@ -11,25 +11,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// A provider quota refusal parks the task on its task line until the refused
-// window resets (plan §4, §5.4, revision 103). The refusal marks the pool's
-// window exhausted and allocates the role's next attempt on the same
-// campaign, in the transaction that records the refused terminal. The next
-// attempt carries quotaParkReattemptReason, and dispatch holds it while the
-// pool's record still marks the window its parent's terminal names.
-//
-// The gate reads only durable facts: the run's attempt reason, its parent's
-// stored terminal, and the pool's record. The hold row is the operator's view
-// of it, never the gate, because a milestone or another hold replaces that
-// row.
-
-// quotaParkReattemptReason is the attempt reason of a parked attempt. It
-// marks the attempt as one dispatch holds until the window resets.
 const quotaParkReattemptReason = "Provider quota window exhausted; resume after its reset."
 
-// quotaRefusalPool returns the usage pool a refused invocation ran on: the
-// pool its admitted identity meters. An admission with no identity, or one
-// whose identity is gone, has no pool, so nothing can mark it.
 func quotaRefusalPool(
 	ctx context.Context, tx *store.ReadTx, invocationID domain.InvocationID,
 ) (domain.UsagePoolID, bool, error) {
@@ -37,9 +20,6 @@ func quotaRefusalPool(
 	return pool, found, err
 }
 
-// admittedPool returns an invocation's admission and the usage pool its
-// admitted identity meters. found is false when the invocation has no
-// admission, the admission no identity, or the identity is gone.
 func admittedPool(
 	ctx context.Context, tx *store.ReadTx, invocationID domain.InvocationID,
 ) (admission domain.ExecutionAdmission, pool domain.UsagePoolID, found bool, err error) {
@@ -63,20 +43,6 @@ func admittedPool(
 	return admission, identity.EffectiveUsagePool(), true, nil
 }
 
-// quotaParkHold marks the refused window and returns the hold its next
-// attempt waits under, or nil when the terminal keeps today's failure card.
-// That is: no quota refusal on the run's root implementation invocation, no
-// pool, no reset ahead from the refusal or the window's reading, no
-// enrollment to own the mark, or no attempt to park (a closed or stopped
-// task, a run outside a campaign or not its latest attempt). A refused
-// remediation round or operator-feedback invocation keeps the card: a fresh
-// attempt would discard the run's reviewed work, and the resume gate reads
-// only the root's terminal. The mark is written
-// whenever a reset and an enrollment exist, since it is a fact about the pool
-// whatever happens to this task.
-//
-// Under agent selection the hold carries the agents the operator may move the
-// task to (parkedTaskOffers).
 func quotaParkHold(
 	ctx context.Context, tx *store.WriteTx, selection *AgentSelection, run domain.Run,
 	terminal productionTerminalRecord, now time.Time,
@@ -105,8 +71,6 @@ func quotaParkHold(
 		Window: refusal.Window, InvocationID: terminal.InvocationID, ResetsAt: resetsAt, SetAt: now,
 	}, now)
 	if errors.Is(err, store.ErrNotFound) {
-		// The pool has no enrollment to own a record (DefaultPoolCollector),
-		// so nothing could clear a park.
 		return nil, nil
 	}
 	if err != nil {
@@ -115,7 +79,6 @@ func quotaParkHold(
 	if record, err = tx.GetPoolUsageObservation(ctx, pool); err != nil {
 		return nil, err
 	}
-	// The mark the record now derives may be a later one than this refusal.
 	mark, marked := record.ExhaustedWindowMark(refusal.Window, now)
 	if !marked || mark.ResetsAt == nil {
 		return nil, nil
@@ -130,11 +93,6 @@ func quotaParkHold(
 	return &domain.QuotaWindowHold{Pool: pool, ExhaustedMark: mark, AlternateAgents: offers}, nil
 }
 
-// parkedTaskOffers returns the enrollments a task parked on its
-// implementer's quota refusal may move to, nil when there is no agent
-// selection or none qualifies. Only enrollments the routing policy in effect
-// orders for the implementer are offered: a move re-pins the task's lines as
-// the router would (MoveParkedTaskTx).
 func parkedTaskOffers(
 	ctx context.Context, tx *store.ReadTx, selection *AgentSelection, taskID domain.TaskID,
 	refused domain.InvocationID, now time.Time,
@@ -145,8 +103,6 @@ func parkedTaskOffers(
 	return selection.alternateAgentOffers(ctx, tx, parkedTaskFailure(taskID, refused), now)
 }
 
-// parkedTaskFailure is the failure a parked task's offers answer: its
-// implementer's quota refusal on the parked attempt's parent.
 func parkedTaskFailure(taskID domain.TaskID, refused domain.InvocationID) alternateAgentFailure {
 	return alternateAgentFailure{
 		taskID: taskID, role: domain.RoleImplementer, cause: domain.FailureCauseQuota,
@@ -154,11 +110,6 @@ func parkedTaskFailure(taskID domain.TaskID, refused domain.InvocationID) altern
 	}
 }
 
-// productionAttemptParkable reports whether reattemptProductionRunTx can
-// allocate the run's next attempt. It answers the refusals that would
-// otherwise fail the terminal's whole transaction: the allocation writes
-// before it checks the task's stop, and it refuses a parent that is not the
-// campaign's latest attempt.
 func productionAttemptParkable(ctx context.Context, tx *store.WriteTx, run domain.Run) (bool, error) {
 	if run.CampaignID == "" || run.TaskID == "" {
 		return false, nil
@@ -182,9 +133,6 @@ func productionAttemptParkable(ctx context.Context, tx *store.WriteTx, run domai
 	return task.Cancellation == nil, nil
 }
 
-// parkProductionAttempt allocates the refused run's next attempt and records
-// its hold. It runs after the refused terminal's milestone, which the
-// allocation reads to know the parent run is final.
 func parkProductionAttempt(
 	ctx context.Context, tx *store.WriteTx, run domain.Run, hold domain.QuotaWindowHold, now time.Time,
 ) error {
@@ -198,19 +146,6 @@ func parkProductionAttempt(
 		domain.HoldQuotaWindowExhausted, holdDetail{quotaWindow: &hold}, now)
 }
 
-// requireQuotaWindowReset holds a parked attempt's implementation invocation
-// while the pool's record still marks the window its parent was refused on.
-// Any other run or invocation passes. A window the record no longer marks, or
-// marks with no reset, lets the attempt start: the provider decides then. So
-// does a parent with no refused window or pool to wait on, as when an
-// operator's reattempt happens to carry the park's reason: the gate holds
-// only on a refusal it can read, and never stops dispatch over one it can't.
-//
-// Under agent selection, an implementer line that now resolves to another
-// pool also lets it start: the operator moved the task off the refused pool
-// (moveParkedTask) or changed its line, and the window no longer bounds it. A
-// line that resolves to no pool keeps the hold. The hold it returns carries
-// the offers current at now, so the hold row a client reads stays fresh.
 func (e *Engine) requireQuotaWindowReset(
 	ctx context.Context, run domain.Run, invocationID domain.InvocationID,
 ) error {
@@ -267,11 +202,6 @@ func (e *Engine) requireQuotaWindowReset(
 	})
 }
 
-// implementerMovedOffPool reports whether the run's current implementer line
-// runs a selection that resolves to a pool other than refused (lineRoute). No
-// selection, no line, a line that fails its anchor, or a selection that no
-// longer resolves reports false: the park holds, and admission refuses a bad
-// line when the window resets.
 func implementerMovedOffPool(
 	ctx context.Context, tx *store.ReadTx, selection *AgentSelection, runID domain.RunID, refused domain.UsagePoolID,
 ) (bool, error) {
@@ -289,8 +219,6 @@ func implementerMovedOffPool(
 	return candidate.pool != refused, nil
 }
 
-// agentSelection is the engine's agent selection, nil when it admits under
-// one configured identity.
 func (e *Engine) agentSelection() *AgentSelection {
 	if e.admission == nil {
 		return nil

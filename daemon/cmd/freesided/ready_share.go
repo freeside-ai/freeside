@@ -18,10 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runReadyShareMain is the operator entry point that prints how many tasks
-// reached a ready pull request over a period without raising an attention
-// item, and which items the others raised first (issue #3406). It is a read:
-// no model runs and nothing is written.
 func runReadyShareMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -64,7 +60,6 @@ func runReadyShareCommand(ctx context.Context, args []string, stdout, stderr io.
 		return fmt.Errorf("open store: %w", err)
 	}
 	if client != nil {
-		// The daemon reruns these arguments, so a default -end is its now.
 		return callCommand(ctx, client, "/ready-share", args, stdout)
 	}
 	defer func() { err = errors.Join(err, handle.Close()) }()

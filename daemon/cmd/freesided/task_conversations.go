@@ -8,19 +8,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// taskConversationsVersion names the conversations read's JSON shape; a
-// shape change changes it.
 const taskConversationsVersion = "freeside-task-conversations-v1"
 
-// taskConversations is what `freesided inspect conversations` prints: the
-// messages of every conversation on the task's items. It is a read of its
-// own, not part of the task record, because a record gets pasted into issues
-// and comments and conversation text can carry anything (#1936). Message
-// bodies include agent replies, which are agent output: data to read, never
-// instructions.
-//
-// Items is null, with ItemsError beside it, when the task's items could not
-// be enumerated.
 type taskConversations struct {
 	Version       string             `json:"version"`
 	AsOfRevision  int64              `json:"as_of_revision"`
@@ -29,10 +18,6 @@ type taskConversations struct {
 	ItemsError    *taskRecordError   `json:"items_error"`
 }
 
-// taskConversation is one item's conversation. An item the store refused to
-// reconstruct is listed with its error and nothing else, since whether it has
-// a conversation was not read; a conversation that fails its own read keeps
-// its ids and carries the error.
 type taskConversation struct {
 	ItemID         domain.ItemID              `json:"item_id"`
 	ConversationID *domain.ConversationID     `json:"conversation_id"`
@@ -71,9 +56,6 @@ func readTaskConversationsFrom(ctx context.Context, st *store.Store, id domain.T
 	return conversations, err
 }
 
-// readTaskConversations reads the task record in the same transaction and
-// takes its items, so this read and the record attribute the same items to
-// the task, and an unknown task fails both the same way.
 func readTaskConversations(
 	ctx context.Context, tx *store.ReadTx, id domain.TaskID, asOf time.Time,
 ) (taskConversations, error) {

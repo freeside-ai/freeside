@@ -17,13 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// publicationFormatsCheckTimeout bounds the installed daemon's
-// publication-formats run, which only prints two constants.
 const publicationFormatsCheckTimeout = 10 * time.Second
 
-// publicationFormatsOutput is the publication-formats wire shape: per state
-// file, the version the build writes and every version it accepts, so a later
-// build that reads two versions can say so without a new shape.
 type publicationFormatsOutput struct {
 	InstallationAuthority      stateFormat `json:"installation_authority"`
 	InstallationJanitorJournal stateFormat `json:"installation_janitor_journal"`
@@ -34,8 +29,6 @@ type stateFormat struct {
 	Accepts []int `json:"accepts"`
 }
 
-// currentPublicationFormats reports this build, which reads only the version
-// it writes.
 func currentPublicationFormats() publicationFormatsOutput {
 	versions := publish.CurrentStateFormatVersions()
 	return publicationFormatsOutput{
@@ -58,13 +51,6 @@ func runPublicationFormats(args []string, stdout io.Writer) error {
 	return json.NewEncoder(stdout).Encode(currentPublicationFormats())
 }
 
-// checkProdPublicationFormats refuses unless the installed prod daemon at
-// prodDaemon and this build each accept every App authority state format the
-// other writes. A run that shares prod's App directories must never leave
-// prod a file it refuses to read, nor start on state prod wrote that the run
-// can't read. Any doubt fails closed: a failed command (including an
-// installed build that predates the subcommand), malformed output, or a
-// missing field, which decodes as version 0 or an empty list.
 func checkProdPublicationFormats(ctx context.Context, prodDaemon string) error {
 	if !filepath.IsAbs(prodDaemon) {
 		return fmt.Errorf("-prod-daemon %q must be an absolute path", prodDaemon)

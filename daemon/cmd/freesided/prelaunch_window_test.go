@@ -389,3 +389,107 @@ func TestPrelaunchWindowMacosExecutor(t *testing.T) {
 		})
 	}
 }
+
+func TestPrelaunchExpiryRuleTakesTheMarginAloneForAWardlessRole(t *testing.T) {
+	t.Parallel()
+	const budget = time.Hour
+	enrollment := domain.ClientEnrollment{RefreshStrategy: domain.RefreshOnDemand}
+	added, margin, checked := prelaunchExpiryRule(domain.RoleTaskNamer, enrollment, budget)
+	if added != 0 || margin != daemoncompose.AgentExpiryMargin || !checked {
+		t.Errorf("wardless rule = %s, %s, %t; want no added time and the agent margin", added, margin, checked)
+	}
+	added, margin, checked = prelaunchExpiryRule(domain.RoleImplementer, enrollment, budget)
+	if added != budget || margin != daemoncompose.AgentExpiryMargin || !checked {
+		t.Errorf("writer rule = %s, %s, %t; want the attempt budget and the agent margin", added, margin, checked)
+	}
+	added, margin, checked = prelaunchExpiryRule(domain.RoleReviewer,
+		domain.ClientEnrollment{RefreshStrategy: domain.RefreshExternal}, budget)
+	if added != 0 || margin != 0 || !checked {
+		t.Errorf("externally refreshed reviewer rule = %s, %s, %t; want an expiry read with nothing added", added, margin, checked)
+	}
+}
+
+func TestPrelaunchUsageWindowsResumeAtAKnownResetBeforeAnUnknownOne(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	tree := loadAgentTreeAt(t, f.load(t))
+	window := prelaunchWindow{now: prelaunchTestNow, until: prelaunchTestUntil}
+	inside := prelaunchTestNow.Add(2 * time.Hour)
+	const codex, claude = "codex-review/codex_cli", "claude-main/claude_code"
+	policy := &domain.RoutingPolicy{Roles: []domain.RoutingPolicyRole{{
+		Role: domain.RoleReviewer, Enrollments: []domain.ClientEnrollmentID{claude, codex},
+	}}}
+	f.adopt.withStore(t, func(st *store.Store) {
+		observedAt := prelaunchTestNow.Add(-time.Hour)
+		recordPrelaunchUsageReading(t, st, observedAt, &inside)
+		if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+			identity, err := tx.GetAuthIdentity(t.Context(), "claude-main")
+			if err != nil {
+				return err
+			}
+			generation, err := tx.CurrentEnrollmentGeneration(t.Context(), claude)
+			if err != nil {
+				return err
+			}
+			return tx.RecordPoolUsageObservation(t.Context(), domain.PoolUsageObservation{
+				Pool: identity.EffectiveUsagePool(), Collector: claude,
+				LastAttempt: &domain.CollectionAttempt{Status: domain.CollectionAttemptSucceeded, At: observedAt},
+				Windows: []domain.WindowReading{{
+					Window: "weekly", EnrollmentID: claude, Generation: generation.Ordinal,
+					Status: domain.WindowStatusExhausted, ObservedAt: observedAt,
+				}},
+			}, observedAt)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var record prelaunchRecord
+		reviewer := slices.DeleteFunc(prelaunchRunRoles(prelaunchTaskLines{tree: tree}, policy), func(role prelaunchRole) bool {
+			return role.label != string(domain.RoleReviewer)
+		})
+		checkPrelaunchUsageWindows(t.Context(), &record, st, reviewer, window)
+		check := findPrelaunchCheck(record, prelaunchGroupWindow, prelaunchWindowUsage)
+		if check.Status != compositionPassed || !strings.Contains(check.Evidence, "reviewer resumes at "+formatPrelaunchTime(inside)) {
+			t.Errorf("usage_windows = %+v, want the reviewer resuming at the codex pool's known reset", check)
+		}
+	})
+}
+
+func TestPrelaunchMacverifySpecRefusesSlotsAnInstallDoesNotName(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		slots []string
+		ok    bool
+	}{
+		"numbered from one":      {[]string{"fvslot2", "fvslot1"}, true},
+		"a gap in the numbering": {[]string{"fvslot1", "fvslot3"}, false},
+		"no prefix":              {[]string{"1", "2"}, false},
+		"mixed prefixes":         {[]string{"fvslot1", "other2"}, false},
+	} {
+		section := domain.MacosVerificationSettings{
+			Root: "/Library/Freeside/macverify", Slots: tc.slots, XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
+		}
+		if _, ok := prelaunchMacverifySpec(section); ok != tc.ok {
+			t.Errorf("%s: spec for %v inspectable = %t, want %t", name, tc.slots, ok, tc.ok)
+		}
+	}
+}
+
+func TestPrelaunchMacverifyBackendMatchesTheDeputyComposition(t *testing.T) {
+	t.Parallel()
+	section := domain.MacosVerificationSettings{
+		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
+		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
+	}
+	prelaunch, err := prelaunchMacverifyBackend(section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composed, err := daemoncompose.ComposeHostVerificationExecutor(t.Context(), openDeputyTestStore(t),
+		daemoncompose.NewMacverifyExecutorConfig(&section, 0), false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := prelaunch.ConfigurationDigest(), composed.ConfigurationDigest(); got != want {
+		t.Errorf("prelaunch digest %s, want the deputy's %s", got, want)
+	}
+}

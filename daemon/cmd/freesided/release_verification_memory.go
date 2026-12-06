@@ -32,13 +32,6 @@ type releaseVerificationMemoryConfig struct {
 	CommandGone bool
 }
 
-// runReleaseVerificationMemoryCommand re-runs the absence proof for a task's
-// held verification reservations and releases each one it proves (#2977).
-// The proof and the release run inside the running daemon, under its
-// publication lane, so the command refuses when no daemon runs and reports
-// the lane busy rather than waiting for a pass. -command-gone is the
-// operator's word that no CLI of a crash-interrupted command still runs; the
-// daemon still proves every owned container absent.
 func runReleaseVerificationMemoryCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
 ) (err error) {

@@ -24,11 +24,6 @@ func runSwiftCacheMain(args []string) {
 	}
 }
 
-// runCacheCommand is the operator's door to one of the macOS verification
-// executor's offline caches, named by verb: swift-cache for Swift
-// dependencies (#2880), go-cache for the Go toolchain and modules (#3155).
-// It only parses flags; macverify owns every check and write, so this file
-// and go_cache.go stay off the Tier A list.
 func runCacheCommand(ctx context.Context, verb string, args []string, stdout, stderr io.Writer,
 	populate func(context.Context, macverify.PopulateOptions) (macverify.PopulateResult, error),
 ) error {

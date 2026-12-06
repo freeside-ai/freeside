@@ -1180,3 +1180,14 @@ func recordFakeReviewIdentities(t *testing.T, st *store.Store) {
 		t.Fatal(err)
 	}
 }
+
+func TestShadowReviewInvocationIDsKeepTheirOwnNamespace(t *testing.T) {
+	t.Parallel()
+	for round := 1; round <= 3; round++ {
+		shadow := string(ProductionShadowReviewInvocationID("run-namespace", round))
+		routed := string(ProductionReviewInvocationID("run-namespace", round))
+		if !strings.HasPrefix(shadow, "shadow-review-") || strings.HasPrefix(routed, "shadow-review-") {
+			t.Fatalf("round %d: shadow %q and routed %q share a namespace", round, shadow, routed)
+		}
+	}
+}

@@ -83,3 +83,24 @@ func TestDiscoverCodexReviewInstructionsBoundsAggregateSources(t *testing.T) {
 		t.Fatalf("aggregate exact-base instruction refusal = %v", err)
 	}
 }
+
+func TestReviewHostInstructionsAbsenceCarriesNoContent(t *testing.T) {
+	t.Parallel()
+	body := []byte("host rules\n")
+	if err := (ReviewHostInstructions{}).validate(); err != nil {
+		t.Fatalf("explicit absence = %v, want valid", err)
+	}
+	if err := (ReviewHostInstructions{Present: true, Digest: reviewInstructionDigest(body), Body: body}).validate(); err != nil {
+		t.Fatalf("present instructions = %v, want valid", err)
+	}
+	for name, host := range map[string]ReviewHostInstructions{
+		"absent with a body":     {Body: body},
+		"absent with a digest":   {Digest: reviewInstructionDigest(body)},
+		"present, other digest":  {Present: true, Digest: reviewInstructionDigest([]byte("other\n")), Body: body},
+		"present with no digest": {Present: true, Body: body},
+	} {
+		if err := host.validate(); err == nil {
+			t.Errorf("%s validated", name)
+		}
+	}
+}
