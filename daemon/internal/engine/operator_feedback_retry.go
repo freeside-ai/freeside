@@ -67,8 +67,6 @@ func (e *Engine) offerOperatorFeedbackRetry(ctx context.Context, id domain.ItemI
 		}
 		parent, err := tx.OperatorFeedbackRetryParent(ctx, item)
 		if err != nil {
-			// A pre-publication question or a damaged lineage is not an offer.
-			// Dispatch still diagnoses any invalid retained execution markers.
 			if errors.Is(err, store.ErrNotFound) || errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, domain.ErrImmutableTransition) {
 				return nil
 			}
@@ -122,8 +120,6 @@ func (e *Engine) enqueueOperatorFeedbackRetry(ctx context.Context, command domai
 			return domain.ErrParentKeyMismatch
 		}
 		sourceItem = item
-		// Reconstruct exactly the open card accepted by this command. The
-		// recorded command and concluded card remain untouched.
 		item.Status, item.DecidedAt, item.Conclusion = domain.StatusOpen, nil, nil
 		item.ItemVersion--
 		parent, err := tx.OperatorFeedbackRetryParent(ctx, item)

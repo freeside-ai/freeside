@@ -11,17 +11,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// agentRetirementDevice is the device a retirement Stop is recorded under.
-// No paired client commanded it, so it names the command.
 const agentRetirementDevice = domain.DeviceID("auth-adopt-retirement")
 
-// stopRetiredTasks records a Stop (plan §5.7) for each open task the retired
-// identity owns and returns the tasks it found. It runs under auth adopt,
-// with no daemon on the store, so nothing launches beside it; the daemon's
-// cancellation loop tears the work down and confirms it after its next
-// start. A task whose current episode already has a cancellation is left
-// alone, and the command id is derived from the identity, the task, and the
-// episode, so a rerun records no second Stop.
 func stopRetiredTasks(
 	ctx context.Context, st *store.Store, identity domain.AuthIdentityID, now time.Time,
 ) ([]domain.TaskID, error) {

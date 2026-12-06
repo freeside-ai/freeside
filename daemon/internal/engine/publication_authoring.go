@@ -22,25 +22,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// productionAuthoringCheckpointKind marks the engine-private inbox entry that
-// records the authoring answer for one reviewed candidate. Like
-// productionVerificationCheckpoint it is an inbox row, not a domain type: recipe
-// v2 needs no migration for it (issue #1419, settled item 3).
 const productionAuthoringCheckpointKind = "production_authoring_checkpoint"
 
 const productionAuthoringCheckpointVersion = "1"
 
-// maxAuthorOutcomeInputBytes bounds the verification and review outcome text the
-// engine feeds the author. Neither is digest-bound, so a bounded prefix is safe;
-// the builder separately bounds the diff and issue body.
 const maxAuthorOutcomeInputBytes = 16 << 10
 
-// productionAuthoringCheckpoint is the once-per-candidate authoring answer. A
-// reviewed candidate is one head SHA on one base SHA (§7); the key binds both,
-// so a base advance or a new head gets its own author run and never renders an
-// artifact written for a different candidate (issue #1419, settled item 2).
-// Either ArtifactDigest names the stored artifact, or Fallback records that this
-// candidate fell back to v1 so a retry never calls the author again.
 type productionAuthoringCheckpoint struct {
 	Version        string        `json:"version"`
 	RunID          domain.RunID  `json:"run_id"`
@@ -51,21 +38,10 @@ type productionAuthoringCheckpoint struct {
 	Reason         string        `json:"reason,omitempty"`
 }
 
-// productionAuthoringCheckpointKey keys the authoring answer by run, head, and
-// base. Including the base SHA (not only the head, as the verification
-// checkpoint key does) makes a base advance select a fresh key, so the next
-// clean review gets its own author run with fresh inputs.
 func productionAuthoringCheckpointKey(runID domain.RunID, headSHA, baseSHA string) string {
 	return "production-authoring/" + string(runID) + "/" + headSHA + "/" + baseSHA
 }
 
-// reconcilePublicationAuthoring runs the publication-author role once per
-// reviewed candidate, after the final clean review and before the candidate body
-// is composed. It is idempotent: an existing checkpoint (success or fallback)
-// stops it, so retry, restart, and drift repair never call the author again. It
-// never blocks publication: an unavailable author, a build fault, or a screen
-// failure records a durable v1 fallback rather than failing the pass. Only a
-// store fault the daemon should retry propagates as an error.
 func (w *productionPublicationWorkflow) reconcilePublicationAuthoring(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -103,8 +79,6 @@ func (w *productionPublicationWorkflow) reconcilePublicationAuthoring(
 	}
 	authored, err := w.inference.AuthorPublication(ctx, input)
 	if err != nil {
-		// An error paired with a non-fallback result is a hard inference fault;
-		// treat it as a fallback so the author role never blocks publication.
 		return w.recordAuthoringFallback(ctx, key, base, "author call failed")
 	}
 	if authored.Fallback {
@@ -132,15 +106,9 @@ func (w *productionPublicationWorkflow) reconcilePublicationAuthoring(
 	if err != nil {
 		return w.recordAuthoringFallback(ctx, key, base, "build authored artifact failed")
 	}
-	// Screen the free-text fields before storing or rendering: v2 is at least as
-	// strict as v1, and a refused artifact falls back rather than reaching a PR.
 	if err := screenAuthoredText(artifact); err != nil {
 		return w.recordAuthoringFallback(ctx, key, base, "authored artifact screen failed: "+err.Error())
 	}
-	// The title is model-controlled and neither the explain-site schema, the
-	// artifact constructor, nor the screen enforces the single-line title contract
-	// literal and v1 publication titles hold. Enforce it before storing so a
-	// multiline or padded title never becomes malformed forge metadata.
 	if !validAuthoredPublicationTitle(artifact.Title) {
 		return w.recordAuthoringFallback(ctx, key, base, "authored title is not one non-empty trimmed line")
 	}
@@ -149,9 +117,6 @@ func (w *productionPublicationWorkflow) reconcilePublicationAuthoring(
 	return w.storeAuthoredArtifact(ctx, key, success, artifact)
 }
 
-// The fixed names of buildPublicationAuthorInput's steps. A failure carries its
-// step so the closure step can record which one failed without copying the
-// underlying error, whose text may name forge paths or carry provider output.
 const (
 	authorInputStageVisibility      = "read target visibility"
 	authorInputStageInstructions    = "read instruction snapshot"
@@ -161,8 +126,6 @@ const (
 	authorInputStageSourceIssueText = "read source issue text"
 )
 
-// authorInputError is a buildPublicationAuthorInput failure tagged with its
-// step. It prints and unwraps as the plain "<stage>: <cause>" wrap it replaces.
 type authorInputError struct {
 	stage string
 	err   error
@@ -176,10 +139,6 @@ func (e *authorInputError) Error() string { return e.stage + ": " + e.err.Error(
 
 func (e *authorInputError) Unwrap() error { return e.err }
 
-// buildPublicationAuthorInput resolves the author input from real repository
-// state. #1418 put the input checks in the builder; this only resolves the
-// values. The instruction snapshot and PR template come from the trusted base,
-// never the candidate head, so a candidate edit cannot change them.
 func (w *productionPublicationWorkflow) buildPublicationAuthorInput(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -236,8 +195,6 @@ func (w *productionPublicationWorkflow) buildPublicationAuthorInput(
 		SourceIssueRef:   sourceIssueRef,
 		SourceIssueTitle: issueText.Title,
 		SourceIssueBody:  issueText.Body,
-		// Same-repository issue text has the target's visibility. A source
-		// from another repository contributes only its reference.
 		SourceVisibility: visibility,
 
 		Diff:                diff,
@@ -252,12 +209,6 @@ func (w *productionPublicationWorkflow) buildPublicationAuthorInput(
 	}, nil
 }
 
-// authorSourceIssue names the source issue both author sites read. A
-// label-intake record carries no source_issue (its literal checks ban one), so
-// a task bound to an issue subject takes its reference from that daemon-bound
-// subject, the same issue decideClosableSource targets; otherwise the client
-// record's source URL, if any, is the reference. Only a source bound to the
-// target repository yields an issue number for a forge read.
 func (w *productionPublicationWorkflow) authorSourceIssue(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 ) (ref string, number int, sameRepo bool, err error) {
@@ -274,9 +225,6 @@ func (w *productionPublicationWorkflow) authorSourceIssue(
 	}
 	if source != nil && source.Kind == domain.SpecificationSourceIssueSubject && source.IssueSubject != nil {
 		subject := source.IssueSubject
-		// The repository id decides (#1537): a subject bound before a rename
-		// keeps the old name, so a same-repository reference takes the
-		// current one.
 		if subject.RepositoryID == binding.admission.Base.RepositoryID {
 			return fmt.Sprintf("https://github.com/%s/issues/%d", binding.admission.Base.Repo, subject.IssueNumber),
 				subject.IssueNumber, true, nil
@@ -290,7 +238,6 @@ func (w *productionPublicationWorkflow) authorSourceIssue(
 	return task.Publication.SourceIssue, 0, false, nil
 }
 
-// authoredReviewOutcome summarizes the run's latest clean review for the author.
 func (w *productionPublicationWorkflow) authoredReviewOutcome(
 	ctx context.Context, runID domain.RunID,
 ) (string, error) {
@@ -308,15 +255,6 @@ func (w *productionPublicationWorkflow) authoredReviewOutcome(
 	), nil
 }
 
-// publicationTitleBody renders the PR title and body for a task's publication
-// record. A v1 or literal record renders as today. A v2 record renders the
-// stored authored artifact when its checkpoint names a digest, the artifact and
-// its evidence gate still hold, and the repository is no more open than the
-// stored class allows; every other case (no checkpoint, a recorded fallback, or
-// a store or gate failure) renders v1 and never blocks. Every publication path
-// routes through here, so for a given candidate, while its stored artifact and
-// the repository's visibility are unchanged, retry, restart, and drift repair
-// replay identical bytes.
 func (w *productionPublicationWorkflow) publicationTitleBody(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -344,13 +282,6 @@ func (w *productionPublicationWorkflow) publicationTitleBody(
 	return renderV1()
 }
 
-// renderStoredAuthoring reads the stored artifact, re-runs its evidence gate,
-// and renders it when the stored class still covers the repository's current
-// visibility. It returns ok=false (render v1) on a store or gate failure, a
-// run-ID mismatch, an affirmatively observed opening past the stored class, or
-// a rendered body that would not fit the candidate budget. A transient
-// visibility read failure keeps the stored class and renders the stored
-// artifact, so it cannot flip an already published v2 PR to v1.
 func (w *productionPublicationWorkflow) renderStoredAuthoring(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -368,38 +299,17 @@ func (w *productionPublicationWorkflow) renderStoredAuthoring(
 	if artifact.RunID != task.RunID {
 		return "", "", false
 	}
-	// Re-screen and re-check the title on every render. A stored artifact is
-	// reconstructed at this boundary, and the screening policy can tighten between
-	// authoring and a later replay (retry, restart, or drift repair). The store
-	// re-runs the evidence and class gates but not the text screen, so a newly
-	// banned secret pattern, directive, or reserved section in stored prose, or a
-	// title that no longer meets the single-line contract, must fall back to v1
-	// rather than reach a public PR. The screen, not the class, is the leak guard.
 	if screenAuthoredText(artifact) != nil || !validAuthoredPublicationTitle(artifact.Title) {
 		return "", "", false
 	}
 	class, err := w.publisher.RepositoryClass(ctx, publish.Candidate{Repo: binding.admission.Base.Repo})
 	if err != nil {
-		// The visibility read failed, so the repository's current openness is
-		// unknown. The sensitivity class, not the screen, is the load-bearing
-		// control for content sensitivity: the screen is syntactic and cannot
-		// recognize confidential context the model paraphrased, so it cannot make
-		// sensitive-authored prose safe on a repository that may now be more open.
 		if artifact.SensitivityClass != domain.SensitivityNormal {
-			// Fail closed to v1: a first publish after a private->public transition
-			// must never put private-authored prose on a now-public PR when the
-			// current visibility cannot be confirmed.
 			return "", "", false
 		}
-		// Public-grade (normal) content is safe under any visibility, so keep the
-		// stored class and replay byte-for-byte: a transient read failure cannot
-		// flip an already published public v2 PR to v1.
 		class = artifact.SensitivityClass
 	}
 	if artifact.SensitivityClass.MoreRestrictiveThan(class) {
-		// The repository is now more open than the stored class allows: the
-		// content was authored for a more restrictive audience, so fall back to
-		// the deterministic v1 rendering (issue #1419, settled item 9).
 		return "", "", false
 	}
 	title, body := renderAuthoredPublication(task.Publication.Recipe, artifact)
@@ -409,14 +319,6 @@ func (w *productionPublicationWorkflow) renderStoredAuthoring(
 	return title, body, true
 }
 
-// loadAuthoringCheckpoint reads the authoring answer for a candidate key and
-// re-validates the decoded row against the candidate identity the key encodes.
-// A stored row is untrusted at this reconstruction boundary: a restored or
-// corrupted row under the current key could otherwise name an artifact from
-// another head or base in the same run, or carry a forged fallback bit that
-// permanently suppresses authoring. Every field mismatch fails closed with
-// ErrParentKeyMismatch so the caller either retries (reconcile) or renders v1
-// (publicationTitleBody) rather than trusting stale prose or a spoofed state.
 func (w *productionPublicationWorkflow) loadAuthoringCheckpoint(
 	ctx context.Context, key string, want productionAuthoringCheckpoint,
 ) (productionAuthoringCheckpoint, bool, error) {
@@ -450,10 +352,6 @@ func (w *productionPublicationWorkflow) loadAuthoringCheckpoint(
 	return checkpoint, found, nil
 }
 
-// validateAuthoringCheckpoint fails closed unless the decoded checkpoint matches
-// the expected candidate identity and holds the fallback/artifact invariant. A
-// valid row is exactly one of: a fallback (Fallback set, no digest) or a success
-// (digest set, Fallback clear); Fallback == (ArtifactDigest == "") captures both.
 func validateAuthoringCheckpoint(got, want productionAuthoringCheckpoint) error {
 	switch {
 	case got.Version != productionAuthoringCheckpointVersion:
@@ -471,9 +369,6 @@ func validateAuthoringCheckpoint(got, want productionAuthoringCheckpoint) error 
 	return nil
 }
 
-// recordAuthoringFallback durably records that a candidate fell back to v1, so a
-// retry renders v1 without calling the author again (issue #1419, settled item
-// 3). A store fault here is retryable, so it propagates.
 func (w *productionPublicationWorkflow) recordAuthoringFallback(
 	ctx context.Context, key string, checkpoint productionAuthoringCheckpoint, reason string,
 ) error {
@@ -482,9 +377,6 @@ func (w *productionPublicationWorkflow) recordAuthoringFallback(
 	return w.putAuthoringCheckpoint(ctx, key, checkpoint)
 }
 
-// storeAuthoredArtifact writes the authored artifact and its success checkpoint
-// in one transaction, so a crash between them cannot leave a checkpoint that
-// names an unstored artifact.
 func (w *productionPublicationWorkflow) storeAuthoredArtifact(
 	ctx context.Context, key string, checkpoint productionAuthoringCheckpoint, artifact domain.PublicationAuthoring,
 ) error {
@@ -512,8 +404,6 @@ func (w *productionPublicationWorkflow) putAuthoringCheckpoint(
 	})
 }
 
-// recordAuthoringInbox records the checkpoint row and confirms it converged
-// byte-for-byte, the same immutability guard persistCheckpoint applies.
 func recordAuthoringInbox(ctx context.Context, tx *store.WriteTx, key string, payload []byte) error {
 	entry, _, err := tx.RecordInbox(ctx, key, productionAuthoringCheckpointKind, payload)
 	if err != nil {
@@ -526,13 +416,6 @@ func recordAuthoringInbox(ctx context.Context, tx *store.WriteTx, key string, pa
 	return nil
 }
 
-// readArtifactText reads a stored artifact's bytes as a string. An empty digest
-// yields empty content (no instruction snapshot resolved). The bytes are
-// re-hashed and verified against the requested digest: the store is not
-// guaranteed to return content that matches its key (a corrupted blob or an
-// incorrectly restored row), so an unverified read at this reconstruction
-// boundary could substitute trusted control-plane text. A mismatch is an error,
-// which the author input builder turns into a v1 fallback.
 func (w *productionPublicationWorkflow) readArtifactText(digest domain.Digest) (string, error) {
 	if digest == "" {
 		return "", nil
@@ -552,9 +435,6 @@ func (w *productionPublicationWorkflow) readArtifactText(digest domain.Digest) (
 	return string(data), nil
 }
 
-// repositoryVisibilityForClass maps the derived sensitivity class to the
-// author-input visibility enum: normal is public, anything more restrictive is
-// private.
 func repositoryVisibilityForClass(class domain.SensitivityClass) inference.RepositoryVisibility {
 	if class == domain.SensitivityNormal {
 		return inference.RepositoryPublic
@@ -562,18 +442,10 @@ func repositoryVisibilityForClass(class domain.SensitivityClass) inference.Repos
 	return inference.RepositoryPrivate
 }
 
-// validAuthoredPublicationTitle enforces the single-line title contract literal
-// and v1 publication titles hold (production_workflow.go): a non-empty, trimmed
-// line with no embedded carriage return or newline. The authored title is
-// model-controlled, so v2 applies the same contract before storing and again on
-// render, failing closed to v1 on violation.
 func validAuthoredPublicationTitle(title string) bool {
 	return title != "" && title == strings.TrimSpace(title) && !strings.ContainsAny(title, "\r\n")
 }
 
-// trustedControlFile wraps trusted-base content as a digest-consistent control
-// file. Empty content is valid: it names a base commit and its own empty-content
-// digest, which the builder's check accepts.
 func trustedControlFile(content, baseSHA string) inference.ControlFile {
 	return inference.ControlFile{
 		Content:           content,
@@ -582,8 +454,6 @@ func trustedControlFile(content, baseSHA string) inference.ControlFile {
 	}
 }
 
-// PublicationPRTemplatePaths is the common trusted-base selection order for
-// runtime resolution and read-only preflight.
 func PublicationPRTemplatePaths() []string {
 	return []string{
 		".github/PULL_REQUEST_TEMPLATE.md",
@@ -595,14 +465,6 @@ func PublicationPRTemplatePaths() []string {
 	}
 }
 
-// readPRTemplate reads the repository's pull-request template from the trusted
-// base commit's objects, best effort. The production FetchBase checkout has no
-// working tree (transport.go: HEAD detached at the base, no working-tree
-// content), so the template must be read from the base commit's tree rather
-// than the filesystem; reading a worktree path would always return empty in
-// production and only appear to work behind a materialized test transport. A
-// missing template yields empty content, which is a valid control file. Only
-// the conventional locations are consulted.
 func readPRTemplate(ctx context.Context, workDir, checkoutDir, baseSHA string) string {
 	if checkoutDir == "" || baseSHA == "" {
 		return ""
@@ -620,9 +482,6 @@ func readPRTemplate(ctx context.Context, workDir, checkoutDir, baseSHA string) s
 		return ""
 	}
 	for _, rel := range PublicationPRTemplatePaths() {
-		// cat-file blob resolves the path within the base tree and errors if the
-		// object is missing or not a blob, so a missing template or a same-named
-		// directory is skipped rather than mistaken for content.
 		data, err := runner.Run(ctx, nil, "cat-file", "blob", baseSHA+":"+rel)
 		if err == nil && utf8.Valid(data) {
 			return string(data)
@@ -631,9 +490,6 @@ func readPRTemplate(ctx context.Context, workDir, checkoutDir, baseSHA string) s
 	return ""
 }
 
-// authoredCandidateDiff renders the candidate's raw unified diff over the
-// trusted base-to-head pair from the daemon-owned checkout. The builder bounds
-// it, so the full diff is passed.
 func authoredCandidateDiff(ctx context.Context, workDir, candidateRoot, baseSHA, headSHA string) (string, error) {
 	scratch, err := os.MkdirTemp(workDir, ".author-diff-")
 	if err != nil {
@@ -656,8 +512,6 @@ func authoredCandidateDiff(ctx context.Context, workDir, candidateRoot, baseSHA,
 	return string(diff), nil
 }
 
-// boundValidText returns a valid-UTF-8 prefix of s no longer than max bytes,
-// cut on a rune boundary. It is used for the non-digest-bound outcome inputs.
 func boundValidText(s string, max int) string {
 	s = strings.ToValidUTF8(s, "")
 	if len(s) <= max {

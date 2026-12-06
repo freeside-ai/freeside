@@ -10,15 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// RetireSettledClosureProposals supersedes the work unit's open closure cards
-// once the observers have recorded a fact that settles them: its pull request
-// merged or closed unmerged, or its bound issue closed. A card asks whether
-// the merge should close the source issue, so a merge, a close, or an issue
-// already closed leaves nothing to decide. It keys on the recorded facts, not
-// on the task's completion, so it reaches a unit whose completion is
-// foreclosed. A card is stamped at the settling fact's observed_at, never
-// before its own creation. A unit with no PR binding or no settling fact
-// retires nothing.
 func RetireSettledClosureProposals(
 	ctx context.Context, tx *store.WriteTx, declaration domain.WorkUnitDeclaration,
 ) ([]domain.ItemID, error) {
@@ -29,11 +20,6 @@ func RetireSettledClosureProposals(
 	return tx.RetireOpenClosureProposals(ctx, declaration.RunID, reason, at)
 }
 
-// settledClosure returns the sentence and instant of the first fact that
-// settles the unit's closure cards, or an empty reason while none does. Only
-// the PR's identity is read from the binding, so the immutable first record
-// serves; the effective binding would add successor reads that cannot change
-// it.
 func settledClosure(
 	ctx context.Context, tx *store.ReadTx, declaration domain.WorkUnitDeclaration,
 ) (string, time.Time, error) {
@@ -64,9 +50,6 @@ func settledClosure(
 	case errors.Is(err, store.ErrNotFound):
 	case err != nil:
 		return "", time.Time{}, err
-	// Issue facts are keyed by issue, not unit: a closed fact observed before
-	// this unit's PR existed belongs to an earlier unit bound to the same
-	// issue, which may since have been reopened, so it settles nothing here.
 	case issue.State == domain.IssueClosed && !issue.ObservedAt.Before(binding.RecordedAt):
 		return fmt.Sprintf("Superseded because issue #%d is already closed.", issue.IssueNumber),
 			issue.ObservedAt.UTC(), nil
@@ -74,12 +57,6 @@ func settledClosure(
 	return "", time.Time{}, nil
 }
 
-// reconcileSettledClosureProposals retires settled closure cards on every
-// pass, so it converges after a crash and reaches cards opened before the
-// sweep existed. The engine reconciles many times a second and a held card
-// can wait hours, so candidates are settled in one read and only a unit with
-// a settling fact costs a write. A unit whose declaration or facts fail their
-// gates stays visible and is logged; the pass continues with the other units.
 func (e *Engine) reconcileSettledClosureProposals(ctx context.Context) error {
 	var declarations []domain.WorkUnitDeclaration
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {

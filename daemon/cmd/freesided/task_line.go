@@ -31,9 +31,6 @@ type taskLineConfig struct {
 	Request engine.ChangeTaskLineRequest
 }
 
-// taskLineResult reports the change. Recorded is false when the role already
-// had the requested line, so nothing was written. Line is the role's newest
-// version after the request, null when the role has never had a line.
 type taskLineResult struct {
 	TaskID   domain.TaskID    `json:"task_id"`
 	Role     domain.RoleName  `json:"role"`
@@ -41,10 +38,6 @@ type taskLineResult struct {
 	Line     *domain.TaskLine `json:"line"`
 }
 
-// runTaskLineCommand changes or clears a task's line for a role while no
-// attempt of that role runs. The change applies to attempts admitted after it
-// commits, so a running daemon needs no restart; an admission that read the
-// old line before the commit may still run on it.
 func runTaskLineCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseTaskLineConfig(args, stderr)
 	if err != nil {
@@ -71,8 +64,6 @@ func runTaskLineCommand(ctx context.Context, args []string, stdout, stderr io.Wr
 	return nil
 }
 
-// parseTaskLineConfig checks only that the flags form one request. The role
-// and selection are refused by the engine, whose errors never repeat them.
 func parseTaskLineConfig(args []string, output io.Writer) (taskLineConfig, error) {
 	var (
 		cfg                       taskLineConfig

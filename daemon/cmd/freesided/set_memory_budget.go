@@ -29,21 +29,12 @@ type setMemoryBudgetConfig struct {
 	MemoryBudgetMiB int
 }
 
-// setMemoryBudgetResult reports the change. PreviousMemoryBudgetMiB is null
-// when no budget was recorded, so the instance ran under its declared one.
-// Recorded is false when the requested budget was already recorded, so
-// nothing was written.
 type setMemoryBudgetResult struct {
 	PreviousMemoryBudgetMiB *int `json:"previous_memory_budget_mib"`
 	MemoryBudgetMiB         int  `json:"memory_budget_mib"`
 	Recorded                bool `json:"recorded"`
 }
 
-// runSetMemoryBudgetCommand records the instance's memory budget (plan §5.4).
-// Every launch reads the recorded budget in the transaction that gates it, so
-// a running daemon applies it at the next admission pass without a restart,
-// and it wins over -memory-budget-mib on every later start. A lower budget
-// limits only new reservations: memory already reserved stays reserved.
 func runSetMemoryBudgetCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
 ) (err error) {

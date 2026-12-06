@@ -43,19 +43,6 @@ func (e *Engine) capabilityManifestForRun(
 		digest, domain.ErrCapabilityManifestInvalid)
 }
 
-// offerableManifests returns the capability choices a failed writer attempt's
-// card may offer: each policy manifest that names a profile other than the one
-// the attempt was admitted under and that the retry's admission would not
-// refuse. The retry inherits this run's policy keys, so a choice refused here
-// could only allocate a run that holds at admission and never clears. That
-// covers a profile the composition does not enforce and a provider_registry
-// manifest under a policy with no valid declared set. A policy whose
-// manifests do not reconstruct offers nothing.
-//
-// A host_open attempt offers nothing either. Only a cordoned writer is
-// admitted under host_open (WithAdmission refuses it for the ward), and a
-// manifest names a profile the ward's proxy enforces: the retry would
-// resolve the cordon again and hold on the manifest it can't apply (#3472).
 func offerableManifests(
 	enforceable []domain.EgressProfile, policy domain.ResolvedPolicy, admitted domain.EgressProfile,
 ) []domain.CapabilityManifestOffer {

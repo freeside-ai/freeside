@@ -87,10 +87,6 @@ func productionTaskForInvocation(ctx context.Context, tx *store.ReadTx, runID do
 		}
 		successor = &sealed
 	}
-	// The lookup also requires every sealed successor of the run to
-	// authenticate, not only the one this invocation names: a run holding a
-	// record no current rule admits, such as a retired version 5 or 6
-	// re-entry (issue #3341), resolves to no task.
 	if _, err := tx.PublicationSuccessorChain(ctx, runID); err != nil {
 		return store.QueueEntry{}, err
 	}
@@ -156,9 +152,6 @@ func authenticateTaskSuccessor(ctx context.Context, tx *store.ReadTx, task produ
 		return errors.Join(err, domain.ErrParentKeyMismatch)
 	}
 	if task.reentersInPlace() {
-		// No producer stands behind a re-entered cycle. The store sealed its
-		// authority against the predecessor item's binding and the review
-		// that covered it, and the read above re-ran that gate.
 		return nil
 	}
 	if task.ProducingInvocationID == successor.FeedbackInvocationID {
@@ -185,9 +178,6 @@ func authenticateTaskSuccessor(ctx context.Context, tx *store.ReadTx, task produ
 }
 
 func (w *productionPublicationWorkflow) bindSuccessorCandidate(ctx context.Context, task productionPublicationTask, candidate *publish.Candidate) error {
-	// A handoff conflict's remediation in a run that never published has no
-	// pull request to update: it is still the run's first publication, under
-	// its authority's publication identity.
 	if task.Successor == nil || task.Successor.MakesFirstPublication() {
 		return nil
 	}

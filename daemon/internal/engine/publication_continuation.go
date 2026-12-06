@@ -54,8 +54,6 @@ func (e *Engine) reconcilePublicationContinuations(ctx context.Context) (int, er
 	return created, nil
 }
 
-// Completed rechecks are absent from the pending task scan. Upgrade only their
-// still-open legacy disputes, without replaying the task or accepting a command.
 func (e *Engine) offerPublicationContinuation(ctx context.Context, recheck domain.Command) error {
 	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		item, err := tx.GetAttentionItem(ctx, domain.ItemID(domain.PublicationContinuationItemPrefix+recheck.CommandID))
@@ -122,8 +120,6 @@ func (e *Engine) offerPublicationContinuation(ctx context.Context, recheck domai
 		item.ItemVersion++
 		return tx.PutAttentionItem(ctx, item)
 	})
-	// Missing or damaged retained evidence cannot grant a new action. Existing
-	// command/task reconciliation owns diagnosis; a repair is only an offer.
 	if errors.Is(err, errPublicationContinuationOfferUnchanged) || errors.Is(err, store.ErrNotFound) || errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, domain.ErrImmutableTransition) {
 		return nil
 	}
@@ -146,8 +142,6 @@ func (e *Engine) enqueuePublicationContinuation(ctx context.Context, command dom
 		runID := *item.Subject.RunID
 		r.Successor.RunID, r.Successor.CommandID = runID, command.CommandID
 		if _, err := tx.GetOutbox(ctx, r.Key()); err == nil {
-			// Pending payloads are authenticated and quarantined by the task
-			// scan. Do not turn a damaged row into a lane-fatal command replay.
 			replayed = true
 			return nil
 		} else if !errors.Is(err, store.ErrNotFound) {
@@ -206,7 +200,6 @@ func (e *Engine) enqueuePublicationContinuation(ctx context.Context, command dom
 	if err != nil {
 		return false, err
 	}
-	// Reconstruct the completed recheck before creating any new authority.
 	if _, err := e.productionPublication.reconstructPublicationContinuationTask(ctx, store.QueueEntry{IdempotencyKey: r.Key(), Kind: domain.PublicationContinuationRequestedKind, Payload: payload}); err != nil {
 		return false, err
 	}
@@ -314,9 +307,6 @@ func (w *productionPublicationWorkflow) startPublicationContinuation(ctx context
 		return productionTaskOutcome{}, err
 	}
 	if intent == nil {
-		// A continuation queued before a mixed adjudication began parking the
-		// run has remediation findings but no longer has a dispatchable intent.
-		// Retire that accepted command rather than retrying an immutable mismatch.
 		if len(remediationFindingIDs(artifact, routes)) > 0 {
 			return w.refusePublicationContinuation(ctx, source,
 				"The accepted remediation continuation cannot start because its review contains a route that holds the run.")
@@ -335,8 +325,6 @@ func (w *productionPublicationWorkflow) startPublicationContinuation(ctx context
 		if err := persistFindingRouteDispositions(ctx, tx, artifact, routes, artifact.CreatedAt); err != nil {
 			return err
 		}
-		// An accepted separate-work route was proposed when its decision
-		// landed; only the deferred rows are new here.
 		return w.proposeFollowUpFilings(ctx, tx, source.ProjectID, artifact, routes,
 			domain.FollowUpSourceDeferredDisposition, drafts)
 	})
@@ -377,7 +365,7 @@ func PublicationContinuationBackupPayloadDigests(entry store.QueueEntry) ([]doma
 	if err != nil || entry.Kind != domain.PublicationContinuationRequestedKind || entry.IdempotencyKey != r.Key() {
 		return nil, errors.Join(err, domain.ErrParentKeyMismatch)
 	}
-	return nil, nil // Source replay and adjudication blobs are rooted by their own records.
+	return nil, nil
 }
 
 func persistContinuationAuthority(ctx context.Context, tx *store.WriteTx, r domain.PublicationContinuationIntent) error {

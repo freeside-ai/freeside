@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// productionFindingAdjudicator adapts the engine's already-derived residue to
-// the daemon-side inference boundary. It re-loads every immutable body from
-// the request's version binding and never receives implementer reasoning.
 type productionFindingAdjudicator struct {
 	client        *inference.Client
 	store         *store.Store
@@ -57,7 +54,6 @@ func (a *productionFindingAdjudicator) Adjudicate(
 		if err != nil {
 			return err
 		}
-		// A round recorded without metrics is a gap, not a failure.
 		metrics, err := tx.GetReviewRoundDiffMetrics(ctx, request.RunID, request.Round)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -129,10 +125,6 @@ func (a *productionFindingAdjudicator) Adjudicate(
 		})
 }
 
-// adjudicationFindingInputs splits the residue into the two lists the
-// adjudicator reads. A reviewer outside Freeside wrote an external finding's
-// message, so the adjudicator reads it quoted and cut, in a list of its own,
-// and never as a finding (issue #1767 decision 3).
 func adjudicationFindingInputs(inputs []findingAdjudicationInput) (
 	[]inference.AdjudicationFinding, []inference.ExternalAdjudicationFinding, error,
 ) {

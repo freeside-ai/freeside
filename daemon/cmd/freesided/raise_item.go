@@ -20,9 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// raiseAlert names an alert whose attention item `freesided raise-item` can
-// raise. It names the alert, not the attention type, because the stall and
-// held-work alerts share system_health.
 type raiseAlert string
 
 const (
@@ -31,8 +28,6 @@ const (
 	raiseAlertReviewGrowth raiseAlert = "review-growth"
 )
 
-// AllRaiseAlerts is the single registration point for raisable alerts;
-// `raise-item -list` prints it.
 var AllRaiseAlerts = []raiseAlert{
 	raiseAlertStall,
 	raiseAlertHeldWork,
@@ -48,8 +43,6 @@ func (a raiseAlert) valid() bool {
 	}
 }
 
-// needsRun reports whether the alert's item is about one run. The stall
-// notice's subject is the daemon, so it takes none.
 func (a raiseAlert) needsRun() bool {
 	switch a {
 	case raiseAlertHeldWork, raiseAlertReviewGrowth:
@@ -63,8 +56,6 @@ func (a raiseAlert) needsRun() bool {
 const (
 	raiseItemRoute = "/attention/raise"
 
-	// raisedMarker labels every value the command invents, so a raised item
-	// names itself as synthetic wherever that value is shown.
 	raisedMarker = "synthetic-raise-item"
 )
 
@@ -72,15 +63,6 @@ var errRaiseItemNoDaemon = errors.New(
 	"raise-item needs a running daemon started with -environment " + string(environmentEphemeral) +
 		"; no daemon holds this database")
 
-// runRaiseItemMain implements `freesided raise-item` (issue #1941): it raises
-// the attention item behind one alert on a running ephemeral daemon, so an
-// alert whose condition cannot be caused on cue (a stalled writer, held work,
-// a review that keeps growing) can still be proven to reach the operator.
-//
-// The item is synthetic. Nothing stalled, nothing is held, and no review
-// round stands behind it: the Go tests prove each condition raises its item,
-// and this command proves the item is then delivered. It only adds items; it
-// changes no run, hold, or existing item.
 func runRaiseItemMain(args []string) {
 	cfg, list, err := parseRaiseItemCommand(args, os.Stderr)
 	if err != nil {
@@ -116,8 +98,6 @@ func writeRaiseAlerts(w io.Writer) error {
 	return nil
 }
 
-// parseRaiseItemCommand reports list when -list was given: that mode prints
-// the alert names and contacts no daemon, so it takes no other flag.
 func parseRaiseItemCommand(args []string, stderr io.Writer) (_ raiseItemCommandConfig, list bool, _ error) {
 	flags := flag.NewFlagSet("freesided raise-item", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -150,7 +130,6 @@ type raiseItemCommandConfig struct {
 	RunID  domain.RunID
 }
 
-// raiseItemResult names the raised item so an exit record can cite it.
 type raiseItemResult struct {
 	ItemID domain.ItemID        `json:"item_id"`
 	Type   domain.AttentionType `json:"type"`
@@ -174,9 +153,6 @@ func validateRaiseItemConfig(cfg raiseItemCommandConfig) error {
 	}
 }
 
-// runRaiseItemCommand sends the request to the daemon that holds the
-// database. With no daemon it refuses instead of opening the store, because
-// only a running daemon knows its tier: the store records none.
 func runRaiseItemCommand(ctx context.Context, cfg raiseItemCommandConfig) (raiseItemResult, error) {
 	if err := validateRaiseItemConfig(cfg); err != nil {
 		return raiseItemResult{}, fmt.Errorf("raise-item: %w", err)
@@ -195,13 +171,6 @@ func runRaiseItemCommand(ctx context.Context, cfg raiseItemCommandConfig) (raise
 	return result, err
 }
 
-// raiseItem is the control route's body. The tier check comes first and is
-// the only authority for it: the request names no tier, and a dev or prod
-// daemon writes nothing.
-//
-// The write is the one every item takes, signet's intake policy and then
-// tx.PutAttentionItem, so a raised item reaches the clients and the delivery
-// pass exactly as the real condition's item does.
 func raiseItem(
 	ctx context.Context, st *store.Store, env environment, now time.Time, req raiseItemCommandConfig,
 ) (raiseItemResult, error) {
@@ -232,19 +201,6 @@ func raiseItem(
 	return raiseItemResult{ItemID: item.ID, Type: item.Type, Alert: req.Alert}, nil
 }
 
-// requireCompletedRun refuses a review-growth item on any run the engine may
-// still review. Such an item is the run's own decision record for its round:
-// the engine and the store's convergence reads authenticate every item at a
-// round's ID against that round's review record, and a raised item fails
-// that proof. Raised past the run's last review, it is read by nothing
-// until the run reviews that far.
-//
-// Only a run whose work unit is recorded complete never does. A published run
-// reviews again in an external review cycle, a failed one after a retry, and
-// a blocked one after its publication is re-evaluated, so a concluded run is
-// not enough. The completion record is the authority the scheduler and the
-// resource watch stop on, and the store re-derives it from the merge and
-// issue facts on every read.
 func requireCompletedRun(ctx context.Context, tx *store.WriteTx, runID domain.RunID) error {
 	declaration, err := tx.GetWorkUnitDeclarationByRun(ctx, runID)
 	if err == nil {
@@ -262,8 +218,6 @@ func raisedItem(
 ) (domain.AttentionItem, error) {
 	switch req.Alert {
 	case raiseAlertStall:
-		// The real hook's builder, for an invocation no run has. Like every
-		// stall notice, the item resolves at the next daemon start.
 		return daemoncompose.InvocationStalledItem(ctx, tx, raisedMarker, daemoncompose.StallInterval(0), now)
 	case raiseAlertHeldWork:
 		return raisedHeldWorkItem(ctx, tx, req.RunID, now)
@@ -273,8 +227,6 @@ func raisedItem(
 	return domain.AttentionItem{}, fmt.Errorf("alert %q is not one of %v", req.Alert, AllRaiseAlerts)
 }
 
-// raisedHeldWorkItem builds the engine's work_held notice for a hold that
-// exists only here: no hold row is written, so the run is not held.
 func raisedHeldWorkItem(
 	ctx context.Context, tx *store.WriteTx, runID domain.RunID, now time.Time,
 ) (domain.AttentionItem, error) {
@@ -286,8 +238,6 @@ func raisedHeldWorkItem(
 	if err != nil {
 		return domain.AttentionItem{}, err
 	}
-	// The revision this write commits at keeps a second raise for the same
-	// run from colliding with the first, as the stall notice's ID does.
 	id := domain.ItemID(fmt.Sprintf("%s%s-%d", daemoncompose.RaisedHeldWorkItemPrefix, runID, state.Revision+1))
 	hold := domain.RunHoldObservation{
 		RunID: runID, Reason: domain.HoldAdmissionPolicyRefused, FirstObservedAt: now, LastObservedAt: now,
@@ -295,17 +245,6 @@ func raisedHeldWorkItem(
 	return engine.HeldWorkNoticeItem(ctx, tx, id, run, hold, now)
 }
 
-// raisedReviewGrowthItem builds a review_diminishing_returns item with the
-// growth_without_blockers cause, in the shape the store's card gate accepts.
-// The real builder needs a live publication task and review record, so this
-// one fills the binding the item's Reason carries with the run's own review
-// policy and with labelled placeholders where a review would supply the
-// finding batch, its adjudication, and the head it reviewed.
-//
-// Those placeholders mean no stored record proves the binding. The engine
-// reads a decision only through the store's authenticated decision record,
-// which refuses this card, so a decision made on it closes the card and is
-// acted on by nothing. The card is for the notification proof only.
 func raisedReviewGrowthItem(
 	ctx context.Context, tx *store.WriteTx, runID domain.RunID, now time.Time,
 ) (domain.AttentionItem, error) {
@@ -357,14 +296,6 @@ func raisedReviewGrowthItem(
 	}, nil)
 }
 
-// raisedReviewRound returns the first round no review can take and no item
-// holds yet. A round with a review record is never used: the item at that
-// round's ID is that review's decision record.
-//
-// The round after the last review is left free too. The engine checks for a
-// completion once, when a publication pass starts, so a pass that started
-// before the completion was recorded can still write that one round's
-// record. Every later pass stops at the check.
 func raisedReviewRound(ctx context.Context, tx *store.ReadTx, runID domain.RunID) (int, error) {
 	records, err := tx.ListReviewRecords(ctx, runID)
 	if err != nil {

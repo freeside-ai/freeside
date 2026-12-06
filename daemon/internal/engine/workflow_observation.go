@@ -36,13 +36,6 @@ func (w *productionPublicationWorkflow) reconcileClosedRunPublication(ctx contex
 	return w.publisher.ReconcileClosedWorkflowRun(ctx, runID)
 }
 
-// Closed runs keep their real provider and forge outcomes. This sweep is
-// independent of publication tasks: a ready task can already have left the
-// queue while its shadow review or an external acknowledgement is outstanding.
-// closedObservationMu serializes the sweep for the publication pacing state.
-// Each run's observation holds that run in the lane (holdRuns), so it never
-// runs beside a task goroutine of the run that closed while it ran; such a
-// run is observed on a later pass, once its goroutine has returned.
 func (w *productionPublicationWorkflow) observeClosedWorkflows(ctx context.Context) error {
 	w.closedObservationMu.Lock()
 	defer w.closedObservationMu.Unlock()
@@ -69,7 +62,6 @@ func (w *productionPublicationWorkflow) observeClosedWorkflows(ctx context.Conte
 	return nil
 }
 
-// observeClosedRun observes one closed run's reviews and publication.
 func (w *productionPublicationWorkflow) observeClosedRun(ctx context.Context, runID domain.RunID) error {
 	var reviews []domain.ReviewRequestRecord
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -99,32 +91,16 @@ func (w *productionPublicationWorkflow) observeClosedRun(ctx context.Context, ru
 	return nil
 }
 
-// closedPublicationPace is one closed run's place in its publication
-// observation schedule. failures counts every consecutive failed attempt and
-// sets the backoff; unsettled counts only the attempts since the last settle
-// that the forge answered with no settled outcome, and alone raises the hold.
 type closedPublicationPace struct {
 	due       time.Time
 	failures  int
 	unsettled int
 }
 
-// closedPublicationRetryDelay waits holdRetryInterval after the first failed
-// attempt and doubles per further failure, up to the cap.
 func closedPublicationRetryDelay(interval time.Duration, failures int) time.Duration {
 	return interval << min(failures-1, closedPublicationMaxBackoffShift)
 }
 
-// observeClosedPublication paces one closed run's publication observation
-// (#2343). Without it the lane's 100 ms cadence turned an intent nothing can
-// settle into a GitHub call per pass, on every later start of the root. A
-// transient failure backs off like an unsettled one but records no hold: only
-// an outcome that lasts until something outside the daemon changes the branch
-// tells the operator to look. The hold is the run's existing projection, not
-// an attention item, because closure retirement expires a closed episode's
-// items on every pass. A failed hold write is logged and retried on the next
-// due attempt, like this sweep's other observation failures. Closures are
-// never deleted, so a run's entry lives until its intent settles.
 func (w *productionPublicationWorkflow) observeClosedPublication(ctx context.Context, runID domain.RunID) {
 	now := w.now()
 	pace, paced := w.closedPublicationRetry[runID]
@@ -136,8 +112,6 @@ func (w *productionPublicationWorkflow) observeClosedPublication(ctx context.Con
 		if !paced {
 			return
 		}
-		// Only a run that failed in this process clears: clearing on every
-		// settled pass would write once per pass for every closed run.
 		if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
 			return tx.ClearRunHoldCause(ctx, runID, domain.HoldExternalConflict)
 		}); err != nil {
@@ -160,10 +134,6 @@ func (w *productionPublicationWorkflow) observeClosedPublication(ctx context.Con
 		return
 	}
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
-		// A task held at publication before it was abandoned already carries
-		// this cause under its publication invocation. Keeping that invocation
-		// keeps the hold's first instant, so the operator still sees when the
-		// conflict began; a different cause names none.
 		var invocation domain.InvocationID
 		held, found, err := tx.GetRunHold(ctx, runID)
 		if err != nil {
@@ -210,7 +180,7 @@ func (w *productionPublicationWorkflow) observeClosedReview(
 		return nil
 	})
 	if !retained && errors.Is(err, store.ErrNotFound) {
-		return nil // No authenticated dispatched request; never start one.
+		return nil
 	}
 	if err != nil {
 		return err
@@ -226,8 +196,6 @@ func (w *productionPublicationWorkflow) observeClosedReview(
 	if err := verifier.VerifyRequestAuthority(ctx, id, authority); err != nil {
 		return err
 	}
-	// Inspect can relaunch a retained request after restart. Poll collects
-	// only a result that already exists and releases real provider capacity.
 	result, err := source.Poll(ctx, id)
 	if errors.Is(err, exec.ErrResultNotReady) || errors.Is(err, exec.ErrUnknownInvocation) {
 		return nil
@@ -269,9 +237,6 @@ func (w *productionPublicationWorkflow) observeClosedReview(
 	if err := source.Verify(ctx, id, request.BaseSHA, request.HeadSHA); err != nil {
 		return err
 	}
-	// The source authenticates its retained result, including its historical
-	// configuration digest. Today's configuration grants no new authority
-	// here and may legitimately differ after restart.
 	if err := appendUsageObservations(ctx, w.store, id, result.Usage); err != nil {
 		return err
 	}

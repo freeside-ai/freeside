@@ -18,15 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runStopMain implements `freesided stop -db <database> -task <id>` (issue
-// #3063): it records the same Stop a client's stop_task command records,
-// through the running daemon, so an operator or a session acting for one can
-// stop a task without a client. The daemon's cancellation loop tears the
-// work down and concludes the Stop as it does for a client's.
-//
-// It needs a running daemon and never opens the store itself: with no daemon,
-// nothing would tear the work down until the next start, and `freesided
-// abandon` already gives a task up offline.
 func runStopMain(args []string) {
 	cfg, err := parseStopCommand(args, os.Stderr)
 	if err != nil {
@@ -63,7 +54,6 @@ func parseStopCommand(args []string, stderr io.Writer) (stopCommandConfig, error
 	return cfg, nil
 }
 
-// stopCommandConfig is also the /tasks/stop control payload.
 type stopCommandConfig struct {
 	DBPath string        `json:"db_path"`
 	TaskID domain.TaskID `json:"task_id"`
@@ -80,7 +70,6 @@ func validateStopConfig(cfg stopCommandConfig) error {
 	}
 }
 
-// runStopCommand forwards the Stop to the daemon that holds cfg.DBPath.
 func runStopCommand(ctx context.Context, cfg stopCommandConfig) (domain.StopTaskReceipt, error) {
 	if err := validateStopConfig(cfg); err != nil {
 		return domain.StopTaskReceipt{}, fmt.Errorf("stop: %w", err)
@@ -91,7 +80,6 @@ func runStopCommand(ctx context.Context, cfg stopCommandConfig) (domain.StopTask
 	}
 	defer func() { _ = access.Close() }()
 	if access.client == nil {
-		// The lock was free, so no daemon runs; release it unopened.
 		return domain.StopTaskReceipt{}, fmt.Errorf(
 			"stop: no daemon is running on %s; start the daemon, or give the task up with freesided abandon", cfg.DBPath)
 	}
@@ -103,15 +91,6 @@ func runStopCommand(ctx context.Context, cfg stopCommandConfig) (domain.StopTask
 	return receipt, nil
 }
 
-// stopTaskInDaemon records the Stop inside the running daemon under the
-// engine's launch guard, so it is ordered against invocation launch exactly
-// as a client's Stop is.
-//
-// It skips the client path's active-device gate: no paired device sent it,
-// and the control socket's peer check already limits callers to the daemon's
-// account, which the receipt names as cli:<account>. It refuses a task that
-// is already final, which the client's Stop does not check, so an operator
-// learns there was nothing to stop instead of getting a receipt.
 func stopTaskInDaemon(ctx context.Context, daemon daemonStoreContext, taskID domain.TaskID) (domain.StopTaskReceipt, error) {
 	account, err := user.Current()
 	if err != nil {
@@ -128,7 +107,6 @@ func stopTaskInDaemon(ctx context.Context, daemon daemonStoreContext, taskID dom
 			if lifecycle := task.DisplayLifecycle(nil); lifecycle != nil {
 				return fmt.Errorf("stop: task %q is already %s; nothing to stop", taskID, *lifecycle)
 			}
-			// Reading the binding in the same write keeps it from going stale.
 			state, err := tx.ServerState(ctx)
 			if err != nil {
 				return err

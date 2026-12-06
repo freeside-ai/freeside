@@ -16,65 +16,40 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// taskRecordVersion names the record's JSON shape. Any change to that shape,
-// including to signet.TaskTimeline or proposalCard, which the record embeds,
-// changes it.
 const taskRecordVersion = "freeside-task-record-v24"
 
-// taskRecord is what `freesided inspect task` prints: one task's recorded
-// facts, read under one store revision, for an agent to read. It is built
-// here, not in internal/observe, because that package may not import the
-// store.
-//
-// A section that was not read renders null, and the error beside it says
-// why. An empty slice means "read, and there are none".
 type taskRecord struct {
-	Version       string               `json:"version"`
-	AsOfRevision  int64                `json:"as_of_revision"`
-	AsOf          time.Time            `json:"as_of"`
-	TaskID        domain.TaskID        `json:"task_id"`
-	Task          *taskRecordTask      `json:"task"`
-	TaskError     *taskRecordError     `json:"task_error"`
-	Timeline      *signet.TaskTimeline `json:"timeline"`
-	TimelineError *taskRecordError     `json:"timeline_error"`
-	Runs          []taskRecordRun      `json:"runs"`
-	Items         []taskRecordItem     `json:"items"`
-	ItemsError    *taskRecordError     `json:"items_error"`
-	// TaskLines is every line version of the task, ordered by role and then
-	// version, so which agent each role ran on, and who chose it, reads
-	// here.
-	TaskLines      []taskRecordTaskLine `json:"task_lines"`
-	TaskLinesError *taskRecordError     `json:"task_lines_error"`
-	// WriterClass is the task's requirement that its writers run warded
-	// (#3471), null when it has none and its writers take the project's
-	// class.
-	WriterClass      *taskRecordWriterClass `json:"writer_class"`
-	WriterClassError *taskRecordError       `json:"writer_class_error"`
-	// SlotVerification is the task's setting that the host executor's slots
-	// verify its cordoned candidates (#3628), null when it has none and its
-	// candidates take the project's.
+	Version               string                      `json:"version"`
+	AsOfRevision          int64                       `json:"as_of_revision"`
+	AsOf                  time.Time                   `json:"as_of"`
+	TaskID                domain.TaskID               `json:"task_id"`
+	Task                  *taskRecordTask             `json:"task"`
+	TaskError             *taskRecordError            `json:"task_error"`
+	Timeline              *signet.TaskTimeline        `json:"timeline"`
+	TimelineError         *taskRecordError            `json:"timeline_error"`
+	Runs                  []taskRecordRun             `json:"runs"`
+	Items                 []taskRecordItem            `json:"items"`
+	ItemsError            *taskRecordError            `json:"items_error"`
+	TaskLines             []taskRecordTaskLine        `json:"task_lines"`
+	TaskLinesError        *taskRecordError            `json:"task_lines_error"`
+	WriterClass           *taskRecordWriterClass      `json:"writer_class"`
+	WriterClassError      *taskRecordError            `json:"writer_class_error"`
 	SlotVerification      *taskRecordSlotVerification `json:"slot_verification"`
 	SlotVerificationError *taskRecordError            `json:"slot_verification_error"`
 	Counts                taskRecordCounts            `json:"counts"`
 }
 
-// taskRecordSlotVerification lists a task slot verification's fields.
 type taskRecordSlotVerification struct {
 	SetBy string    `json:"set_by"`
 	SetAt time.Time `json:"set_at"`
 }
 
-// taskRecordWriterClass lists a task writer class requirement's fields.
 type taskRecordWriterClass struct {
 	Class domain.RunnerBackendClass `json:"class"`
 	SetBy string                    `json:"set_by"`
 	SetAt time.Time                 `json:"set_at"`
 }
 
-// taskRecordTaskLine lists a task line's fields instead of embedding
-// domain.TaskLine, whose JSON form follows its encoding. Agent is a v1
-// line's agent name and Selection a v2 line's choice; a cleared line has
-// neither.
 type taskRecordTaskLine struct {
 	ID            domain.Digest              `json:"id"`
 	Role          domain.RoleName            `json:"role"`
@@ -89,8 +64,6 @@ type taskRecordTaskLine struct {
 	Cleared       bool                       `json:"cleared"`
 }
 
-// taskRecordTask lists the task's fields instead of embedding domain.Task,
-// which also carries the specification source.
 type taskRecordTask struct {
 	ProjectID      domain.ProjectID           `json:"project_id"`
 	CreatedAt      time.Time                  `json:"created_at"`
@@ -111,9 +84,6 @@ type taskRecordAcknowledgement struct {
 	RecordedAt     time.Time                    `json:"recorded_at"`
 }
 
-// taskRecordRun holds one run's facts. Each is read on its own, so a failed
-// check leaves the others in place. A null field was not read exactly when
-// Errors names its section; otherwise null means the run has none.
 type taskRecordRun struct {
 	RunID                domain.RunID                   `json:"run_id"`
 	Conclusion           *taskRecordConclusion          `json:"conclusion"`
@@ -122,39 +92,17 @@ type taskRecordRun struct {
 	Admissions           []taskRecordAdmission          `json:"admissions"`
 	ResolvedPolicyDigest *domain.Digest                 `json:"resolved_policy_digest"`
 	BillableCost         *domain.CostSoFar              `json:"billable_cost"`
-	// Usage is each admitted invocation's token coverage, its token totals,
-	// and its wall time, in invocation-id order.
-	Usage       []taskRecordInvocationUsage `json:"usage"`
-	Publication *taskRecordPublication      `json:"publication"`
-	// Verifications are the run's verification steps, in the order each
-	// first appears on its milestones; empty for a run that never verified.
-	Verifications []taskRecordVerification `json:"verifications"`
-	// ClosureCards are the closure cards of the run's work unit, open or
-	// closed, in item-id order. Each publication admits its own closure
-	// instance, so a run that published more than once can hold several.
-	ClosureCards []proposalCard `json:"closure_cards"`
-	// Closure is the closure answer of the cycle Publication shows (the
-	// current cycle before any publishes), null until that cycle's closure
-	// step records one.
-	Closure *taskRecordClosure `json:"closure"`
-	// SpecificationRetries are the operator's retries of the run's failed
-	// specification invocations, oldest first; empty for a run with none.
+	Usage                []taskRecordInvocationUsage    `json:"usage"`
+	Publication          *taskRecordPublication         `json:"publication"`
+	Verifications        []taskRecordVerification       `json:"verifications"`
+	ClosureCards         []proposalCard                 `json:"closure_cards"`
+	Closure              *taskRecordClosure             `json:"closure"`
 	SpecificationRetries []taskRecordSpecificationRetry `json:"specification_retries"`
-	// ReviewAdmissions are the run's routed and shadow review admissions, in
-	// admission order, so the agent, model, and effort each review ran on
-	// read here.
-	ReviewAdmissions []taskRecordReviewAdmission `json:"review_admissions"`
-	// Outcomes is the run's outcome list, as the run timeline serves it:
-	// what the run posted or tried to post, and the findings it set aside.
-	Outcomes *signet.RunOutcomes  `json:"outcomes"`
-	Errors   []taskRecordRunError `json:"errors"`
+	ReviewAdmissions     []taskRecordReviewAdmission    `json:"review_admissions"`
+	Outcomes             *signet.RunOutcomes            `json:"outcomes"`
+	Errors               []taskRecordRunError           `json:"errors"`
 }
 
-// taskRecordInvocationUsage is one invocation's usage. Tokens holds only the
-// metrics its route reported, and is empty for a missing invocation.
-// WallSeconds is the invocation's working time in the record's timeline
-// clocks, rounded down; it is null while the invocation is working, when it
-// never started, and when the timeline didn't read (timeline_error).
 type taskRecordInvocationUsage struct {
 	InvocationID domain.InvocationID  `json:"invocation_id"`
 	Coverage     domain.UsageCoverage `json:"coverage"`
@@ -162,10 +110,6 @@ type taskRecordInvocationUsage struct {
 	WallSeconds  *int64               `json:"wall_seconds"`
 }
 
-// taskRecordVerification is one verification step, read from the run's
-// verification milestones. StartedAt is null for a verdict recorded without
-// running the verifier (a refused rebuild or host executor); FinishedAt and
-// Result are null while it runs. Result is passed or failed.
 type taskRecordVerification struct {
 	InvocationID domain.InvocationID         `json:"invocation_id"`
 	StartedAt    *time.Time                  `json:"started_at"`
@@ -173,9 +117,6 @@ type taskRecordVerification struct {
 	Result       *domain.VerificationOutcome `json:"result"`
 }
 
-// projectTaskRecordVerifications pairs each verification invocation's start
-// with its result. Milestones are first observation wins per kind and
-// invocation, so each step has at most one of each.
 func projectTaskRecordVerifications(milestones []domain.RunMilestone) []taskRecordVerification {
 	steps := []taskRecordVerification{}
 	step := func(invocation domain.InvocationID) *taskRecordVerification {
@@ -212,8 +153,6 @@ func projectTaskRecordVerifications(milestones []domain.RunMilestone) []taskReco
 	return steps
 }
 
-// taskRecordReviewAdmission is one review invocation's admission. It leaves
-// out the auth identity, as taskRecordAdmission does.
 type taskRecordReviewAdmission struct {
 	InvocationID domain.InvocationID `json:"invocation_id"`
 	Role         domain.RoleName     `json:"role"`
@@ -222,47 +161,25 @@ type taskRecordReviewAdmission struct {
 	Agent        taskRecordAgent     `json:"agent"`
 }
 
-// taskRecordSpecificationRetry is one retry: the iteration it added, the
-// failed invocation it repeats, and the operator's reason.
 type taskRecordSpecificationRetry struct {
 	InvocationID        domain.InvocationID `json:"invocation_id"`
 	RetriedInvocationID domain.InvocationID `json:"retried_invocation_id"`
 	Reason              string              `json:"reason"`
 }
 
-// taskRecordClosure is a publication's source-issue-closure answer. Origin is
-// null when no proposal was made, and policy_default when the default policy
-// closed without asking the propose site (#3023). Provenance is the admitted
-// proposal's provenance, read from its instance through the store's gated
-// read, and null exactly when Origin is. FallbackCause is a daemon_fallback's
-// fixed-text cause, null for any other origin and for a fallback recorded
-// before causes were, except an older control-file refusal, which stored the
-// refusal text alone.
 type taskRecordClosure struct {
 	Origin        *domain.ClosureFlagOrigin `json:"origin"`
 	Provenance    *domain.ClosureProvenance `json:"provenance"`
 	FallbackCause *string                   `json:"fallback_cause"`
 }
 
-// taskRecordPublication is a run's last published pull request and the facts
-// that prove it: the head the producing attempt exported, whether the ready
-// item carries its evidence, and the outcome the publisher recorded. These
-// are the facts the real-run verifier checks, so a run's proof reads here
-// without a test binary.
 type taskRecordPublication struct {
 	ReadyItemID             domain.ItemID                `json:"ready_item_id"`
 	ExportHeadSHA           string                       `json:"export_head_sha"`
 	EvidenceSnapshotPresent bool                         `json:"evidence_snapshot_present"`
 	Outcome                 taskRecordPublicationOutcome `json:"outcome"`
-	// Completion is null while the work unit is not done, and also when its
-	// read failed, which Errors then names.
-	Completion *taskRecordCompletion `json:"completion"`
-	// RebaseProofs are the work unit's recorded verdicts on heads a lander
-	// pushed (issue #2129), oldest first, read under the completion section.
-	// Each is the stored verdict: whether a merge of a proven head was
-	// accepted is Completion's to say, because the store honors a proof only
-	// while its reviewed pair is still the latest review's.
-	RebaseProofs []taskRecordRebaseProof `json:"rebase_proofs"`
+	Completion              *taskRecordCompletion        `json:"completion"`
+	RebaseProofs            []taskRecordRebaseProof      `json:"rebase_proofs"`
 }
 
 type taskRecordRebaseProof struct {
@@ -290,34 +207,23 @@ type taskRecordCompletion struct {
 	RecordedAt     time.Time                      `json:"recorded_at"`
 }
 
-// taskRecordRunSection names one of a run's reads.
 type taskRecordRunSection string
 
 const (
-	taskRecordRunAdmissions taskRecordRunSection = "admissions"
-	taskRecordRunPolicy     taskRecordRunSection = "resolved_policy_digest"
-	taskRecordRunCost       taskRecordRunSection = "billable_cost"
-	taskRecordRunUsage      taskRecordRunSection = "usage"
-	// taskRecordRunObservation covers Hold and Invocations, which one read
-	// returns.
-	taskRecordRunObservation taskRecordRunSection = "observation"
-	taskRecordRunConclusion  taskRecordRunSection = "conclusion"
-	// taskRecordRunPublication covers Publication other than its Completion.
-	taskRecordRunPublication taskRecordRunSection = "publication"
-	taskRecordRunCompletion  taskRecordRunSection = "completion"
-	// taskRecordRunClosureCards is the enumeration of ClosureCards; a card
-	// whose own reads fail carries its error instead.
-	taskRecordRunClosureCards taskRecordRunSection = "closure_cards"
-	taskRecordRunClosure      taskRecordRunSection = "closure"
-	// taskRecordRunSpecificationRetries reads the retries after
-	// authenticating the run's specification chain.
+	taskRecordRunAdmissions           taskRecordRunSection = "admissions"
+	taskRecordRunPolicy               taskRecordRunSection = "resolved_policy_digest"
+	taskRecordRunCost                 taskRecordRunSection = "billable_cost"
+	taskRecordRunUsage                taskRecordRunSection = "usage"
+	taskRecordRunObservation          taskRecordRunSection = "observation"
+	taskRecordRunConclusion           taskRecordRunSection = "conclusion"
+	taskRecordRunPublication          taskRecordRunSection = "publication"
+	taskRecordRunCompletion           taskRecordRunSection = "completion"
+	taskRecordRunClosureCards         taskRecordRunSection = "closure_cards"
+	taskRecordRunClosure              taskRecordRunSection = "closure"
 	taskRecordRunSpecificationRetries taskRecordRunSection = "specification_retries"
 	taskRecordRunReviewAdmissions     taskRecordRunSection = "review_admissions"
 	taskRecordRunOutcomes             taskRecordRunSection = "outcomes"
-	// taskRecordRunOutcomeEntries is one entry of Outcomes the read could not
-	// reconstruct. Outcomes stays, marked incomplete, with that entry
-	// unreadable or missing.
-	taskRecordRunOutcomeEntries taskRecordRunSection = "outcome_entries"
+	taskRecordRunOutcomeEntries       taskRecordRunSection = "outcome_entries"
 )
 
 var allTaskRecordRunSections = []taskRecordRunSection{
@@ -354,16 +260,12 @@ type taskRecordConclusion struct {
 	Final          bool                             `json:"final"`
 }
 
-// taskRecordAdmission is the governing identity of one recorded admission.
-// It leaves out the workspace and the auth identity.
 type taskRecordAdmission struct {
-	ID           domain.Digest       `json:"id"`
-	InvocationID domain.InvocationID `json:"invocation_id"`
-	StageID      domain.StageID      `json:"stage_id"`
-	AttemptID    domain.AttemptID    `json:"attempt_id"`
-	AdmittedAt   time.Time           `json:"admitted_at"`
-	// Backend is the runner class the attempt was placed on, so a reader
-	// sees whether a writer ran warded or cordoned (#3472).
+	ID                 domain.Digest         `json:"id"`
+	InvocationID       domain.InvocationID   `json:"invocation_id"`
+	StageID            domain.StageID        `json:"stage_id"`
+	AttemptID          domain.AttemptID      `json:"attempt_id"`
+	AdmittedAt         time.Time             `json:"admitted_at"`
 	Backend            string                `json:"backend"`
 	OperatingMode      domain.OperatingMode  `json:"operating_mode"`
 	CredentialMode     domain.CredentialMode `json:"credential_mode"`
@@ -377,9 +279,6 @@ type taskRecordAdmission struct {
 	Agent              *taskRecordAgent      `json:"agent"`
 }
 
-// taskRecordAgent is an admission's agent binding: which enrollment, model,
-// and effort it ran on, and what chose them. An empty value renders null. It
-// leaves out the binding's store manifest, egress, pricing, and cost owner.
 type taskRecordAgent struct {
 	AgentDigest          domain.Digest                `json:"agent_digest"`
 	LaunchDigest         domain.Digest                `json:"launch_digest"`
@@ -399,42 +298,26 @@ type taskRecordAgent struct {
 	LineageGroup         *string                      `json:"lineage_group"`
 }
 
-// taskRecordItem leaves out the item's evidence and claims, and its reason:
-// several writers compose the reason from a claim's text, an agent's
-// question, a reviewer's finding, or a driver error that names host paths.
-// The typed causes say why the item exists. The conclusion's reason is kept:
-// the daemon writes it from fixed sentences and identifiers it owns.
-//
-// An item the store refused to reconstruct carries only its id and Error;
-// every other field is null, because nothing else about it was read.
 type taskRecordItem struct {
-	ID               domain.ItemID                 `json:"id"`
-	Error            *taskRecordError              `json:"error"`
-	Type             *domain.AttentionType         `json:"type"`
-	Status           *domain.ItemStatus            `json:"status"`
-	RunID            *domain.RunID                 `json:"run_id"`
-	CreatedAt        *time.Time                    `json:"created_at"`
-	DecidedAt        *time.Time                    `json:"decided_at"`
-	Conclusion       *domain.Conclusion            `json:"conclusion"`
-	HealthDiagnostic *domain.HealthDiagnostic      `json:"health_diagnostic"`
-	ExecutionFailure *domain.ExecutionFailureFacts `json:"execution_failure"`
-	// InterpretationFailure types a failure found after the invocation
-	// exported; an item carries it or ExecutionFailure, never both.
+	ID                    domain.ItemID                      `json:"id"`
+	Error                 *taskRecordError                   `json:"error"`
+	Type                  *domain.AttentionType              `json:"type"`
+	Status                *domain.ItemStatus                 `json:"status"`
+	RunID                 *domain.RunID                      `json:"run_id"`
+	CreatedAt             *time.Time                         `json:"created_at"`
+	DecidedAt             *time.Time                         `json:"decided_at"`
+	Conclusion            *domain.Conclusion                 `json:"conclusion"`
+	HealthDiagnostic      *domain.HealthDiagnostic           `json:"health_diagnostic"`
+	ExecutionFailure      *domain.ExecutionFailureFacts      `json:"execution_failure"`
 	InterpretationFailure *domain.InterpretationFailureFacts `json:"interpretation_failure"`
 	PublishBlock          *domain.PublishBlockFacts          `json:"publish_block"`
 	BlockedOn             *domain.BlockedWait                `json:"blocked_on"`
-	// ConversationID is the item's conversation; its messages read through
-	// `freesided inspect conversations`, never here.
-	ConversationID *domain.ConversationID `json:"conversation_id"`
-	// AlternateAgents are the agents the card offers to retry its failed
-	// role on, empty when it offers none.
-	AlternateAgents []domain.AlternateAgentOffer `json:"alternate_agents"`
-	Commands        []taskRecordCommand          `json:"commands"`
-	Deliveries      []taskRecordDelivery         `json:"deliveries"`
+	ConversationID        *domain.ConversationID             `json:"conversation_id"`
+	AlternateAgents       []domain.AlternateAgentOffer       `json:"alternate_agents"`
+	Commands              []taskRecordCommand                `json:"commands"`
+	Deliveries            []taskRecordDelivery               `json:"deliveries"`
 }
 
-// taskRecordCommand leaves out the command's message and attachments, which
-// are conversation content.
 type taskRecordCommand struct {
 	CommandID string          `json:"command_id"`
 	Action    domain.Action   `json:"action"`
@@ -451,22 +334,12 @@ type taskRecordDelivery struct {
 	OpenedAt          *time.Time            `json:"opened_at"`
 }
 
-// taskRecordCounts counts what the record holds. The three item counts are
-// null when the items were not read, and FailedStops when the task was not.
-//
-// UnattributedRefusedItems counts the refused item rows the record did not
-// attribute to this task. A refused row is attributed by its stored subject
-// columns, which nothing verified, so a corrupt row of this task can land
-// here instead of in Items; a nonzero count says the store refused rows this
-// record does not show.
-// RunsHeld counts the holds that were read.
 type taskRecordCounts struct {
-	ItemsByType         []taskRecordTypeCount `json:"items_by_type"`
-	HealthNoticesByCode []taskRecordCodeCount `json:"health_notices_by_code"`
-	RunsHeld            int                   `json:"runs_held"`
-	FailedStops         *int                  `json:"failed_stops"`
-	// UnattributedRefusedItems: see the type comment.
-	UnattributedRefusedItems *int `json:"unattributed_refused_items"`
+	ItemsByType              []taskRecordTypeCount `json:"items_by_type"`
+	HealthNoticesByCode      []taskRecordCodeCount `json:"health_notices_by_code"`
+	RunsHeld                 int                   `json:"runs_held"`
+	FailedStops              *int                  `json:"failed_stops"`
+	UnattributedRefusedItems *int                  `json:"unattributed_refused_items"`
 }
 
 type taskRecordTypeCount struct {
@@ -479,22 +352,12 @@ type taskRecordCodeCount struct {
 	Count int    `json:"count"`
 }
 
-// taskRecordErrorKind says which class of check left a section unread.
 type taskRecordErrorKind string
 
 const (
-	// taskRecordErrorIntegrity is a stored row that contradicts its own
-	// history or a row it is bound to.
-	taskRecordErrorIntegrity taskRecordErrorKind = "integrity"
-	// taskRecordErrorUnapprovedRecipe is evidence the reading store does not
-	// approve: the usual cause is a read with no daemon and no
-	// -approved-recipe.
+	taskRecordErrorIntegrity        taskRecordErrorKind = "integrity"
 	taskRecordErrorUnapprovedRecipe taskRecordErrorKind = "unapproved_recipe"
-	// taskRecordErrorOther is a failure the store does not classify, a
-	// database error included. The record reports it instead of failing: the
-	// message is in the output either way, and failing would drop the whole
-	// record for a check the store leaves untyped.
-	taskRecordErrorOther taskRecordErrorKind = "other"
+	taskRecordErrorOther            taskRecordErrorKind = "other"
 )
 
 var allTaskRecordErrorKinds = []taskRecordErrorKind{
@@ -527,8 +390,6 @@ func newTaskRecordError(err error) *taskRecordError {
 	return &taskRecordError{Kind: kind, Message: err.Error()}
 }
 
-// hasErrorKind reports whether any section of the record, or any item or
-// run in it, was left unread by an error of the given kind.
 func (r taskRecord) hasErrorKind(kind taskRecordErrorKind) bool {
 	for _, e := range []*taskRecordError{
 		r.TaskError, r.TimelineError, r.ItemsError, r.TaskLinesError, r.WriterClassError, r.SlotVerificationError,
@@ -555,10 +416,6 @@ func (r taskRecord) hasErrorKind(kind taskRecordErrorKind) bool {
 	return false
 }
 
-// readTaskRecord builds the record in the caller's transaction, so every
-// section is read at one store revision. Only an unknown task and a failed
-// transaction fail it: a section that fails a store check is reported in the
-// record instead, so a broken task still reads.
 func readTaskRecord(ctx context.Context, tx *store.ReadTx, id domain.TaskID, asOf time.Time) (taskRecord, error) {
 	state, err := tx.ServerState(ctx)
 	if err != nil {
@@ -570,8 +427,6 @@ func readTaskRecord(ctx context.Context, tx *store.ReadTx, id domain.TaskID, asO
 		projected := projectTaskRecordTask(task)
 		record.Task = &projected
 	case errors.Is(err, store.ErrNotFound):
-		// The store also answers not-found for a task whose own rows are
-		// incomplete; no read tells the two apart.
 		return taskRecord{}, fmt.Errorf("task %q: %w", id, err)
 	default:
 		record.TaskError = newTaskRecordError(err)
@@ -621,7 +476,6 @@ func readTaskRecord(ctx context.Context, tx *store.ReadTx, id domain.TaskID, asO
 		record.Counts.UnattributedRefusedItems = &unattributed
 	}
 	if record.Task != nil {
-		// The store keeps the latest cancellation only, so this is 0 or 1.
 		failedStops := 0
 		if c := record.Task.Cancellation; c != nil && c.Acknowledgement != nil &&
 			c.Acknowledgement.State == domain.TaskCancellationFailed {
@@ -629,17 +483,12 @@ func readTaskRecord(ctx context.Context, tx *store.ReadTx, id domain.TaskID, asO
 		}
 		record.Counts.FailedStops = &failedStops
 	}
-	// A cancelled or expired read fails every later section the same way;
-	// that is a failed transaction, not a finding about the task.
 	if err := ctx.Err(); err != nil {
 		return taskRecord{}, err
 	}
 	return record, nil
 }
 
-// fillTaskRecordWallSeconds sets each usage entry's wall time from its run's
-// clocks in the timeline, so the two can't disagree. An invocation's wall
-// time sums its active intervals, and stays null if any is still open.
 func fillTaskRecordWallSeconds(timeline signet.TaskTimeline, runs []taskRecordRun) {
 	clocks := make(map[domain.RunID]*domain.RunClocks)
 	for _, section := range timeline.Sections {
@@ -698,9 +547,6 @@ func readTaskRecordRun(ctx context.Context, tx *store.ReadTx, runID domain.RunID
 			Section: section, Kind: classified.Kind, Message: classified.Message,
 		})
 	}
-	// The record read, not the re-gated one: a later policy change must not
-	// hide what a run was admitted under. It scans every run's admissions,
-	// so one unreadable admission row fails this section for every run.
 	if admissions, err := tx.ListRunExecutionAdmissionRecords(ctx, runID); err != nil {
 		fail(taskRecordRunAdmissions, err)
 	} else {
@@ -787,26 +633,17 @@ func readTaskRecordRun(ctx context.Context, tx *store.ReadTx, runID domain.RunID
 	}
 	observation, err := tx.ObserveRun(ctx, runID) //nolint:forbidigo // the conclusion reads the stored observation, so a status authentication failure leaves it standing
 	if err != nil {
-		// The conclusion is classified from the observation.
 		fail(taskRecordRunObservation, err)
 		fail(taskRecordRunConclusion, err)
 		return out
 	}
-	// The verification milestones are projection, which the overlay below
-	// leaves as stored, so a failed status check doesn't hide them.
 	out.Verifications = projectTaskRecordVerifications(observation.Milestones)
 	run, err := tx.GetRun(ctx, runID)
 	if err != nil {
-		// The invocations' statuses are authenticated against the run, and
-		// the raw rows would print a status a recorded terminal overrides.
 		fail(taskRecordRunObservation, err)
 		fail(taskRecordRunConclusion, err)
 		return out
 	}
-	// An invocation row is a paced last look and can lag the invocation's
-	// recorded terminal indefinitely, so the record shows the authenticated
-	// terminal status the app's run views show (#785's authority rule). A
-	// terminal fact that fails authentication blanks this section only.
 	settleWith := observation
 	if overlaid, err := signet.ReadRunObservation(ctx, tx, run); err != nil {
 		fail(taskRecordRunObservation, err)
@@ -815,18 +652,11 @@ func readTaskRecordRun(ctx context.Context, tx *store.ReadTx, runID domain.RunID
 		out.Invocations = append([]domain.InvocationObservation{}, overlaid.Invocations...)
 		settleWith = overlaid
 	}
-	// The conclusion reads the store's observation, so a status failure
-	// above leaves it standing. It matches `freesided follow`'s, which
-	// reads the overlaid one: the overlay changes no milestone.
 	conclusion, err := authenticatedTaskRecordConclusion(ctx, tx, run, observation)
 	if err != nil {
 		fail(taskRecordRunConclusion, err)
 		return out
 	}
-	// Settlement reads invocation statuses, so it takes the overlaid ones
-	// follow settles with (#3043). The overlay only turns a lagging row
-	// terminal, so when it failed the stored rows can keep an abandoned run
-	// pending longer but never settle one early.
 	conclusion, err = signet.SettledRunConclusion(ctx, tx, run, settleWith, conclusion)
 	if err != nil {
 		fail(taskRecordRunConclusion, err)
@@ -839,11 +669,6 @@ func readTaskRecordRun(ctx context.Context, tx *store.ReadTx, runID domain.RunID
 	return out
 }
 
-// authenticatedTaskRecordConclusion classifies a run the way `freesided
-// follow` does (observedb's authenticateRunConclusion), so the two reads
-// cannot disagree about one run. A milestone-only domain.ConcludeRun would
-// report a block that a later accepted reevaluation resolved, and a
-// completion nothing authenticates.
 func authenticatedTaskRecordConclusion(
 	ctx context.Context, tx *store.ReadTx, run domain.Run, observation domain.RunObservation,
 ) (domain.RunConclusion, error) {
@@ -861,11 +686,6 @@ func authenticatedTaskRecordConclusion(
 	return signet.AuthenticatedRunConclusion(ctx, tx, run, observation, readyAuthenticated)
 }
 
-// readTaskRecordClosure reads the closure answer of the run's published cycle
-// and, when a proposal was made, the provenance of the instance it names. It
-// returns nil until that cycle records an answer. A proposal whose instance
-// the store refuses, or that is not a closure proposal, fails the whole
-// answer, so the record never shows an origin without its provenance.
 func readTaskRecordClosure(ctx context.Context, tx *store.ReadTx, runID domain.RunID) (*taskRecordClosure, error) {
 	answer, found, err := engine.ProductionPublicationClosure(ctx, tx, runID)
 	if err != nil || !found {
@@ -892,10 +712,6 @@ func readTaskRecordClosure(ctx context.Context, tx *store.ReadTx, runID domain.R
 	return out, nil
 }
 
-// readTaskRecordPublication reads the run's last published cycle the way the
-// real-run verifier does (readRealRunCheckpoint in internal/integration),
-// keeping the history reads so a later policy change cannot hide what was
-// published. A run that never published returns nil and no error.
 func readTaskRecordPublication(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID,
 ) (*taskRecordPublication, domain.ReadyItemPRBinding, error) {
@@ -940,11 +756,6 @@ func readTaskRecordPublication(
 	}, binding, nil
 }
 
-// readTaskRecordCompletion reads the run's work-unit completion and binds it
-// to the published pull request, as the verifier's
-// realRunCompletedCheckpoint does: a completion of some other pull request,
-// or a ready binding of some other run, is a contradiction, not this run's
-// done fact. No declaration or no completion is nil and no error.
 func readTaskRecordCompletion(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, ready domain.ReadyItemPRBinding,
 ) (*taskRecordCompletion, error) {
@@ -986,9 +797,6 @@ func readTaskRecordCompletion(
 	}, nil
 }
 
-// readTaskRecordRebaseProofs lists the run's work-unit rebase proofs. A
-// proof of some other pull request is a contradiction, as a completion of one
-// is. No declaration is nil and no error.
 func readTaskRecordRebaseProofs(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID, ready domain.ReadyItemPRBinding,
 ) ([]taskRecordRebaseProof, error) {
@@ -1065,7 +873,6 @@ func projectTaskRecordTaskLines(lines []domain.TaskLine) []taskRecordTaskLine {
 	return out
 }
 
-// optionalString renders an empty value as null.
 func optionalString[T ~string](value T) *T {
 	if value == "" {
 		return nil
@@ -1073,12 +880,6 @@ func optionalString[T ~string](value T) *T {
 	return &value
 }
 
-// readTaskRecordItems returns every attention item that belongs to the task,
-// open or closed, in item-id order. The store has no read of items by task,
-// so this filters the whole list. ListAttentionItemRows re-runs every
-// reconstruction gate on each row and reports a refused row in place, so one
-// refused row, this task's or another's, hides no other item. The error is
-// the enumeration's own failure.
 func readTaskRecordItems(
 	ctx context.Context, tx *store.ReadTx, id domain.TaskID, runs []taskRecordRun,
 ) (items []taskRecordItem, unattributed int, err error) {
@@ -1098,8 +899,6 @@ func readTaskRecordItems(
 			SubmittedAt: d.SubmittedAt, ChannelAcceptedAt: d.ChannelAcceptedAt, OpenedAt: d.OpenedAt,
 		})
 	}
-	// A run's closure_cards already place a refused closure card in this
-	// task, with its error, so it is not counted as unattributed.
 	closureCards := make(map[domain.ItemID]bool)
 	for _, run := range runs {
 		for _, card := range run.ClosureCards {
@@ -1108,8 +907,6 @@ func readTaskRecordItems(
 	}
 	items = []taskRecordItem{}
 	for _, row := range stored {
-		// A refused row's subject columns are unverified; they only route
-		// its id and error to this record, and nothing else of it is read.
 		if !taskRecordOwnsItem(row.ID, row.SubjectTaskID, row.SubjectRunID, id, runs) {
 			if row.Err != nil && !closureCards[row.ID] {
 				unattributed++
@@ -1146,12 +943,6 @@ func readTaskRecordItems(
 	return items, unattributed, nil
 }
 
-// taskRecordOwnsItem reports whether an item belongs to the task: its
-// subject names the task or one of its runs, or it is the writer-stall or
-// stalled-recovery notice of one of the task's invocations. Both notices have
-// the system as their subject, so only the id ties one to an invocation; the
-// invocation ids come from the run's admissions and observations, whichever
-// were read.
 func taskRecordOwnsItem(
 	itemID domain.ItemID, subjectTaskID *domain.TaskID, subjectRunID *domain.RunID,
 	id domain.TaskID, runs []taskRecordRun,
@@ -1177,17 +968,11 @@ func taskRecordOwnsItem(
 	return false
 }
 
-// isInvocationNotice reports whether itemID is a system-subject notice filed
-// for exactly this invocation.
 func isInvocationNotice(itemID domain.ItemID, id domain.InvocationID) bool {
 	return daemoncompose.IsInvocationStallNotice(string(itemID), id) ||
 		daemoncompose.IsStageRecoveryNotice(string(itemID), id)
 }
 
-// countTaskRecordItems counts the items that were read by type, listing
-// every type so a zero is explicit, and health notices by code, listing only
-// the codes that occur. A refused item has no type to count; it shows in the
-// items list with its error.
 func countTaskRecordItems(items []taskRecordItem) ([]taskRecordTypeCount, []taskRecordCodeCount) {
 	byType := make([]taskRecordTypeCount, len(domain.AllAttentionTypes))
 	for index, attentionType := range domain.AllAttentionTypes {

@@ -13,24 +13,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// externalReviewReentryPlan is the cycle one trigger pass decided to start,
-// derived from reads alone.
 type externalReviewReentryPlan struct {
 	item      domain.AttentionItem
 	successor domain.PublicationSuccessor
 	task      productionPublicationTask
 }
 
-// planExternalReviewReentry decides, from reads, whether an admitted external
-// finding should start a cycle for a ready item, and returns nil when none
-// should. It is the whole decision: the read-only probe and the writer both
-// run it, so the writer never acts on a decision made in another transaction.
-//
-// A cycle starts only when the item is the run's open, current ready item,
-// the task that wrote it has ended, its latest review covers the published
-// head, that head is one Freeside pushed, and a stored external finding on
-// it is one the repository's active trust profile admits and no earlier
-// cycle answered. One finding starts one cycle, the earliest first.
 func planExternalReviewReentry(
 	ctx context.Context, tx *store.ReadTx, itemID domain.ItemID,
 ) (*externalReviewReentryPlan, error) {
@@ -53,7 +41,6 @@ func planExternalReviewReentry(
 	if err != nil {
 		return nil, err
 	}
-	// Most passes end here: nothing was left on the published head.
 	findings, err := tx.ListExternalFindings(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -71,8 +58,6 @@ func planExternalReviewReentry(
 	if err != nil {
 		return nil, err
 	}
-	// Anyone can comment on a pull request, so the gated admission read below
-	// runs only for reviewers the profile lists. It still decides.
 	findings = slices.DeleteFunc(findings, func(finding domain.Finding) bool {
 		_, listed := profile.ExternalReviewAuthorityFor(
 			finding.External.Forge, finding.External.ReviewerAccountID, finding.External.ReviewerLogin)
@@ -109,11 +94,6 @@ func planExternalReviewReentry(
 	if current != item.ID {
 		return nil, nil
 	}
-	// The task that wrote this ready item ends a few records after it, and a
-	// pass can fail in between. Until that task ends it still acts for the
-	// run: a cycle started under it would be judged a second time by a task
-	// whose round has passed. The task heals on its next pass, and this
-	// decision is made again on the pass after.
 	owner, err := tx.GetOutbox(ctx, taskKey)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
@@ -121,8 +101,6 @@ func planExternalReviewReentry(
 	if err == nil && !owner.Dispatched() {
 		return nil, nil
 	}
-	// A cycle answers every open finding it admits, not only the one that
-	// started it, and a finding with an outcome starts no second cycle.
 	dispositions, err := tx.ListExternalFindingDispositions(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -137,8 +115,6 @@ func planExternalReviewReentry(
 	if err != nil {
 		return nil, err
 	}
-	// The cycle reviews the published head against the base its last review
-	// used. A record from before reviews carried a base has none to reuse.
 	if latest.HeadSHA != binding.HeadSHA || latest.BaseSHA == "" {
 		return nil, nil
 	}
@@ -149,8 +125,6 @@ func planExternalReviewReentry(
 	if err == nil && failure.Round > latest.Round {
 		return nil, nil
 	}
-	// The store refuses this authority on a head someone else pushed. Decided
-	// here, the refusal leaves the ready item open.
 	foreign, err := tx.ReadyHeadIsForeign(ctx, item.ID)
 	if err != nil || foreign {
 		return nil, err
@@ -188,17 +162,11 @@ func planExternalReviewReentry(
 	}
 	task := newReentryTask(item.ProjectID, successor)
 	if err := task.validate(); err != nil {
-		// Coordinates the lane could not decode again start nothing: a task
-		// row it would quarantine on every pass is worse than no cycle.
 		return nil, nil
 	}
 	return &externalReviewReentryPlan{item: item, successor: successor, task: task}, nil
 }
 
-// ExternalReviewReentryDue reports whether StartExternalReviewReentry would
-// start a cycle for the item now. A write transaction advances the
-// client-visible revision even when it writes nothing, so a caller that runs
-// on every pass asks here first and opens one only when a cycle is due.
 func ExternalReviewReentryDue(
 	ctx context.Context, tx *store.ReadTx, itemID domain.ItemID,
 ) (bool, error) {
@@ -206,21 +174,6 @@ func ExternalReviewReentryDue(
 	return plan != nil, err
 }
 
-// StartExternalReviewReentry starts the cycle that answers an external
-// reviewer's finding on a published pull request (plan §5.19, §7; issue
-// #524), and reports whether it started one. Unlike StartReadinessReentry
-// nothing has invalidated the ready item: this function supersedes it, seals
-// the authority, and queues the cycle's task, all in the caller's
-// transaction, so readiness is never withdrawn without a cycle behind it.
-//
-// Whether to start is decided again here, from this transaction's reads and
-// before its first write, so a pass with nothing to start leaves the item
-// untouched. Any failure after the first write is returned and must fail the
-// caller's transaction.
-//
-// gate is the project readiness gate. A project that is not ready returns
-// its refusal before any write; the item stays open and the caller offers
-// the cycle again on its next pass (#3205).
 func StartExternalReviewReentry(
 	ctx context.Context, tx *store.WriteTx, itemID domain.ItemID, gate ProjectReadinessGate,
 ) (bool, error) {

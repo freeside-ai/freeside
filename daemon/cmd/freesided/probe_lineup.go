@@ -26,8 +26,6 @@ import (
 )
 
 const (
-	// lineupProbeRecordName sits beside the composition manifest. Nothing
-	// that composes the manifest reads it (#2208).
 	lineupProbeRecordName    = "lineup-probe.json"
 	lineupProbeRecordVersion = "freeside-lineup-probe-v1"
 )
@@ -41,8 +39,6 @@ func runProbeLineupMain(args []string) {
 	}
 }
 
-// lineupSurface is what a probe call runs through. The zero value "" is
-// invalid by design.
 type lineupSurface string
 
 const (
@@ -51,7 +47,6 @@ const (
 	lineupSurfaceJudgmentBinary lineupSurface = "judgment_binary"
 )
 
-// allLineupSurfaces is the single registration point for lineupSurface.
 var allLineupSurfaces = []lineupSurface{
 	lineupSurfaceAgentImage, lineupSurfaceReviewImage, lineupSurfaceJudgmentBinary,
 }
@@ -65,9 +60,6 @@ func (s lineupSurface) valid() bool {
 	}
 }
 
-// lineupVerdict is how one probe call ended: the CLI answered, the CLI
-// refused, or the probe could not run. The zero value "" is invalid by
-// design.
 type lineupVerdict string
 
 const (
@@ -76,7 +68,6 @@ const (
 	lineupVerdictError   lineupVerdict = "error"
 )
 
-// allLineupVerdicts is the single registration point for lineupVerdict.
 var allLineupVerdicts = []lineupVerdict{lineupVerdictPass, lineupVerdictRefused, lineupVerdictError}
 
 func (v lineupVerdict) valid() bool {
@@ -88,8 +79,6 @@ func (v lineupVerdict) valid() bool {
 	}
 }
 
-// lineupCall is one distinct launch the settings name, with every role that
-// launches it. Model is the value the launch passes; empty passes none.
 type lineupCall struct {
 	Roles           []domain.RoleName
 	Surface         lineupSurface
@@ -101,8 +90,6 @@ type lineupCall struct {
 	PinnedBuild     string
 }
 
-// lineupProbeRecord is lineup-probe.json: evidence that each launch the
-// settings name was answered by its pinned CLI, written on pass and fail.
 type lineupProbeRecord struct {
 	Version        string                  `json:"version"`
 	SettingsDigest domain.Digest           `json:"settings_digest"`
@@ -112,9 +99,6 @@ type lineupProbeRecord struct {
 	Calls          []lineupProbeCallRecord `json:"calls"`
 }
 
-// lineupProbeCallRecord is one call. Image is null for the judgment binary;
-// ObservedBuild and Refusal are null when the probe has none. A mismatch
-// between the pinned and observed build does not fail the probe (#2209).
 type lineupProbeCallRecord struct {
 	Roles           []domain.RoleName        `json:"roles"`
 	Surface         lineupSurface            `json:"surface"`
@@ -130,18 +114,14 @@ type lineupProbeCallRecord struct {
 	Usage           ward.LineupProbeUsage    `json:"usage"`
 }
 
-// lineupProber makes one probe call and returns what the CLI printed. Its
-// error is a probe that could not run, never a refusal.
 type lineupProber interface {
 	probe(ctx context.Context, call lineupCall) (ward.LineupProbeOutput, error)
 }
 
 type probeLineupConfig struct {
-	Root         string
-	RigTokenFile string
-	ContainerBin string
-	// ReviewCredentialOnly checks only the reviewer credential's remaining
-	// lifetime and probes nothing (#3967).
+	Root                 string
+	RigTokenFile         string
+	ContainerBin         string
 	ReviewCredentialOnly bool
 }
 
@@ -169,10 +149,6 @@ func parseProbeLineupConfig(args []string, stderr io.Writer) (probeLineupConfig,
 	return cfg, nil
 }
 
-// runProbeLineupCommand probes every launch the root's deputy settings name
-// and writes lineup-probe.json beside the composition manifest. It refuses
-// while a daemon holds the root's database, and fails when any call does.
-// With -review-credential-only it runs checkReviewCredential instead.
 func runProbeLineupCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	cfg, err := parseProbeLineupConfig(args, stderr)
 	if err != nil {
@@ -198,7 +174,7 @@ func runProbeLineupCommand(ctx context.Context, args []string, stdout, stderr io
 	if err != nil {
 		return fmt.Errorf("a daemon holds this root, or its lock is unreadable: %w", err)
 	}
-	defer func() { _ = lock.Close() }() // Nothing follows the close to report its error to.
+	defer func() { _ = lock.Close() }()
 	prober, err := newProductionLineupProber(&settings, stateRoot, cfg.RigTokenFile, cfg.ContainerBin)
 	if err != nil {
 		return err
@@ -208,9 +184,6 @@ func runProbeLineupCommand(ctx context.Context, args []string, stdout, stderr io
 	return reportLineupProbe(stateRoot, record, stdout, stderr)
 }
 
-// reviewCredentialVerdict is what -review-credential-only prints: which
-// reviewer it read and how long its access token lasts, never token bytes.
-// Checked is false for a reviewer with no expiry to check.
 type reviewCredentialVerdict struct {
 	Checked       bool                     `json:"checked"`
 	Harness       domain.HarnessClientKind `json:"harness"`
@@ -219,14 +192,6 @@ type reviewCredentialVerdict struct {
 	LifetimeFloor string                   `json:"lifetime_floor"`
 }
 
-// checkReviewCredential refuses a Codex reviewer whose access token won't
-// outlast an exit rehearsal's image build, so the rehearsal stops before it
-// spends an attempt (#3967). It holds the token to the production floor
-// (one hour), the floor renew-codex guarantees, through the same
-// derivation the deputy preflight's codex_credentials check uses. It reads
-// only the reviewer's host store: no container, no provider call, no
-// record. The lineup probe's own ten-minute floor still applies later, to
-// a token that aged during the build.
 func checkReviewCredential(settings *loadedDeputySettings, now time.Time, stdout io.Writer) error {
 	floor := ward.CodexAuthProductionLifetimeFloor
 	verdict := reviewCredentialVerdict{
@@ -238,12 +203,9 @@ func checkReviewCredential(settings *loadedDeputySettings, now time.Time, stdout
 			domain.AuthIdentityID(settings.AgentTree.ReviewAuthIdentity), now,
 			floor, ward.CodexAuthProductionRefreshThreshold, false,
 		)
-		// The ward's errors are fixed text; none carries credential bytes.
 		switch {
 		case err == nil:
 		case expiresAt != nil && expiresAt.Sub(now) < floor:
-			// exit-root.sh tells this refusal from the others by its
-			// "under the lifetime floor" text.
 			return fmt.Errorf("reviewer access token in %s expires at %s, under the lifetime floor of %s: %w; "+
 				"it must outlast the rehearsal's image build; run freesided renew-codex first "+
 				"(docs/production-walkthrough.md, Recover Expired Reviewer Credentials)",
@@ -264,8 +226,6 @@ func checkReviewCredential(settings *loadedDeputySettings, now time.Time, stdout
 	return err
 }
 
-// reportLineupProbe writes the record, prints it, and names each failed
-// call: its roles, model, effort, and CLI build, with the CLI's words.
 func reportLineupProbe(stateRoot string, record lineupProbeRecord, stdout, stderr io.Writer) error {
 	body, err := writeLineupProbe(stateRoot, record)
 	if err != nil {
@@ -284,8 +244,6 @@ func reportLineupProbe(stateRoot string, record lineupProbeRecord, stdout, stder
 	return fmt.Errorf("%d of %d lineup calls failed; see %s", len(failed), len(record.Calls), lineupProbeRecordName)
 }
 
-// writeLineupProbe writes the record as lineup-probe.json under stateRoot
-// and returns the bytes written.
 func writeLineupProbe(stateRoot string, record lineupProbeRecord) ([]byte, error) {
 	body, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
@@ -298,8 +256,6 @@ func writeLineupProbe(stateRoot string, record lineupProbeRecord) ([]byte, error
 	return body, nil
 }
 
-// failedLineupCalls names each call that did not pass: its roles, model,
-// effort, and CLI build, with the CLI's words.
 func failedLineupCalls(record lineupProbeRecord) []string {
 	var failed []string
 	for _, call := range record.Calls {
@@ -316,15 +272,8 @@ func failedLineupCalls(record lineupProbeRecord) []string {
 	return failed
 }
 
-// lineupCalls lists the distinct launches the settings name: the writers,
-// including the escalated specifier when the settings set one, on the agent
-// image, the reviewer on the review image, and, when judgments are on, every
-// judgment role on the pinned host binary. Roles that launch the same
-// surface, model, and effort share one call.
 func lineupCalls(settings *loadedDeputySettings) ([]lineupCall, error) {
 	var calls []lineupCall
-	// addAs names the settings field in a translation error, so an escalated
-	// specifier's bad effort isn't blamed on writers.specifier.
 	addAs := func(field string, role domain.RoleName, call lineupCall) error {
 		translation, err := domain.TranslateEffort(call.Harness, call.RequestedEffort)
 		if err != nil {
@@ -357,9 +306,6 @@ func lineupCalls(settings *loadedDeputySettings) ([]lineupCall, error) {
 			return nil, err
 		}
 	}
-	// The escalated specifier launches as the specifier role; settings
-	// validation refuses a pair equal to writers.specifier, so its call is
-	// told apart from the specifier's by model and effort.
 	if escalated := settings.Writers.SpecifierEscalated; escalated != nil {
 		if err := addAs("specifier_escalated", domain.RoleSpecifier, writerCall(*escalated)); err != nil {
 			return nil, err
@@ -375,8 +321,6 @@ func lineupCalls(settings *loadedDeputySettings) ([]lineupCall, error) {
 	case domain.HarnessClientClaudeCode:
 		reviewer.PinnedBuild = agentbaseline.ClaudeCodeHarnessBuild
 	case domain.HarnessClientAntigravityCLI:
-		// No pinned build: settings validation refuses an Antigravity
-		// reviewer, and the probe has no Antigravity launch.
 	}
 	if err := add(domain.RoleReviewer, reviewer); err != nil {
 		return nil, err
@@ -396,8 +340,6 @@ func lineupCalls(settings *loadedDeputySettings) ([]lineupCall, error) {
 	return calls, nil
 }
 
-// judgmentProbeRoles is every role a judgment site with an instruction
-// serves, in JudgmentSites order: the roles the judgment line binds.
 func judgmentProbeRoles() []domain.RoleName {
 	var roles []domain.RoleName
 	for _, site := range daemoncompose.JudgmentSites(inference.Budget{}) {
@@ -410,10 +352,6 @@ func judgmentProbeRoles() []domain.RoleName {
 	return roles
 }
 
-// probeLineup runs every call in order and judges it. A call that could not
-// run is recorded as an error, so the record names every call either way.
-// Once ctx ends, the remaining calls are recorded as errors without being
-// started, so an interrupted probe binds no further runtime objects.
 func probeLineup(
 	ctx context.Context, calls []lineupCall, prober lineupProber,
 	settingsDigest domain.Digest, build string, now time.Time,
@@ -455,10 +393,6 @@ func probeLineup(
 	return record
 }
 
-// productionLineupProber runs image calls through the container runtime and
-// judgment calls through the pinned host binary. It reads the agent tree's
-// setup token once, through the exporter image as the judgment credential
-// reader does, and shares it between the writers and judgment.
 type productionLineupProber struct {
 	settings  *loadedDeputySettings
 	runtime   ward.Runtime
@@ -467,8 +401,6 @@ type productionLineupProber struct {
 	token     *ward.SetupToken
 }
 
-// newProductionLineupProber binds the probe's runtime objects into the rig
-// that rigTokenFile holds; an empty file binds none.
 func newProductionLineupProber(
 	settings *loadedDeputySettings, stateRoot, rigTokenFile, containerBin string,
 ) (*productionLineupProber, error) {

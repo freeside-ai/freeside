@@ -15,25 +15,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// updateDrainRoute is the control route behind freesided drain.
 const updateDrainRoute = "/update-drain"
 
-// drainAction is what one freesided drain asks of the daemon.
 type drainAction string
 
 const (
-	// drainRequest puts an update drain in force, or keeps the one in force.
 	drainRequest drainAction = "request"
-	// drainForce puts a forced drain in force, or keeps the one in force,
-	// and cancels every running root implementation invocation.
-	drainForce drainAction = "force"
-	// drainCancel lifts the drain in force, if any.
-	drainCancel drainAction = "cancel"
-	// drainStatus changes nothing.
-	drainStatus drainAction = "status"
+	drainForce   drainAction = "force"
+	drainCancel  drainAction = "cancel"
+	drainStatus  drainAction = "status"
 )
 
-// allDrainActions registers every drainAction.
 var allDrainActions = []drainAction{drainRequest, drainForce, drainCancel, drainStatus}
 
 func (a drainAction) valid() bool {
@@ -45,19 +37,6 @@ func (a drainAction) valid() bool {
 	}
 }
 
-// runDrainMain implements
-// `freesided drain -db <database> [-force | -cancel | -status]` (issue
-// #3104). With no flag it asks the running daemon to drain for an update: it
-// starts no new work and lets what runs finish. -force drains too, and
-// cancels every running root implementation invocation instead of waiting
-// for it; each gets its next attempt, held until the drain lifts (issue
-// #3105). -cancel lifts the drain and -status changes nothing. Each form
-// prints the daemon's restart readiness as JSON, so the installer can poll
-// -status until it reads ready.
-//
-// It needs a running daemon and never opens the store itself: the drain
-// holds what a running daemon launches, and a daemon that isn't running has
-// nothing to drain.
 func runDrainMain(args []string) {
 	cfg, err := parseDrainCommand(args, os.Stderr)
 	if err != nil {
@@ -115,7 +94,6 @@ func parseDrainCommand(args []string, stderr io.Writer) (drainCommandConfig, err
 	return cfg, nil
 }
 
-// drainCommandConfig is also the /update-drain control payload.
 type drainCommandConfig struct {
 	DBPath string      `json:"db_path"`
 	Action drainAction `json:"action"`
@@ -132,7 +110,6 @@ func validateDrainConfig(cfg drainCommandConfig) error {
 	}
 }
 
-// runDrainCommand forwards the action to the daemon that holds cfg.DBPath.
 func runDrainCommand(ctx context.Context, cfg drainCommandConfig) (signet.RestartReadinessResponse, error) {
 	if err := validateDrainConfig(cfg); err != nil {
 		return signet.RestartReadinessResponse{}, fmt.Errorf("drain: %w", err)
@@ -143,7 +120,6 @@ func runDrainCommand(ctx context.Context, cfg drainCommandConfig) (signet.Restar
 	}
 	defer func() { _ = access.Close() }()
 	if access.client == nil {
-		// The lock was free, so no daemon runs; release it unopened.
 		return signet.RestartReadinessResponse{}, fmt.Errorf(
 			"drain: no daemon is running on %s; there is nothing to drain", cfg.DBPath)
 	}
@@ -155,11 +131,6 @@ func runDrainCommand(ctx context.Context, cfg drainCommandConfig) (signet.Restar
 	return readiness, nil
 }
 
-// updateDrainInDaemon applies action inside the running daemon, then reads
-// restart readiness after it. The control socket's peer check already limits
-// callers to the daemon's account, so the drain needs no other binding: it
-// holds work and grants nothing. cancelRoots is a forced drain's
-// cancellation (engine.Engine.CancelRootImplementations).
 func updateDrainInDaemon(
 	ctx context.Context, drain engine.UpdateDrain, cancelRoots func(context.Context) error,
 	attention *signet.Service, action drainAction,

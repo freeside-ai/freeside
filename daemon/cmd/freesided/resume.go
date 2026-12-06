@@ -16,9 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runResumeMain reattaches observation to one exact non-terminal run. It
-// never derives or allocates another identity; terminal runs explicitly point
-// the operator to reattempt.
 func runResumeMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -121,10 +118,6 @@ func latestTaskRun(ctx context.Context, st *store.Store, taskID domain.TaskID) (
 	return latest, err
 }
 
-// terminalResumeError refuses a final run. Its hint names the next step for
-// the outcome: a handed-off specification run's work continues in its
-// implementation run, and a stopped task's cancellation fence refuses a
-// reattempt, so only the other outcomes point to reattempt.
 func terminalResumeError(runID domain.RunID, conclusion domain.RunConclusion) error {
 	if !conclusion.Final {
 		return nil

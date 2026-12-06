@@ -13,7 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// attachFlag collects repeated --attach PATH values.
 type attachFlag []string
 
 func (f *attachFlag) String() string { return "" }
@@ -26,19 +25,11 @@ func (f *attachFlag) Set(value string) error {
 	return nil
 }
 
-// attachmentFile is one --attach file read for a submission: the reference
-// the recovery journal saves, and the bytes stored before the journal.
 type attachmentFile struct {
 	input signet.TaskAttachmentInput
 	body  []byte
 }
 
-// readAttachmentFiles reads the --attach files in order and checks every rule
-// the daemon checks again when it records them: each is a regular file within
-// its size limit, named by its base name, and the list meets the count, the
-// per-task budget, and the name rules. It runs before anything is saved, so a
-// refused list leaves no journal and no blob. The per-task budget is checked
-// while reading, which bounds the bytes held in memory.
 func readAttachmentFiles(paths []string) ([]attachmentFile, error) {
 	if len(paths) == 0 {
 		return nil, nil
@@ -75,10 +66,6 @@ func readAttachmentFiles(paths []string) ([]attachmentFile, error) {
 	return files, nil
 }
 
-// readAttachmentFile reads one regular file under the per-file limit. A
-// directory is refused: --attach takes files, and a folder upload is not
-// part of the CLI. The kind is checked before the open, which would block
-// on a FIFO with no writer.
 func readAttachmentFile(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -105,10 +92,6 @@ func readAttachmentFile(path string) ([]byte, error) {
 	return body, nil
 }
 
-// claimedAttachmentType is the media type the file's extension suggests,
-// without parameters, or application/octet-stream when the extension names
-// none or the system's table gives a malformed one. It is only the claim the
-// daemon keeps as a display hint; the daemon sniffs the type it records.
 func claimedAttachmentType(path string) string {
 	claim, _, err := mime.ParseMediaType(mime.TypeByExtension(filepath.Ext(path)))
 	if err != nil || domain.ValidateTaskAttachmentClaim(claim) != nil {
@@ -128,10 +111,6 @@ func attachmentInputs(files []attachmentFile) []signet.TaskAttachmentInput {
 	return inputs
 }
 
-// storeAttachmentFiles puts the files' bytes in the blob store the daemon on
-// this database opens, so the daemon finds every reference the journal names.
-// Put is atomic and converges per digest, so a daemon reading the same
-// directory sees a complete blob or none.
 func storeAttachmentFiles(dbPath string, files []attachmentFile) error {
 	if len(files) == 0 {
 		return nil

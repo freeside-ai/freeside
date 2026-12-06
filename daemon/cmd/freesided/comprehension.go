@@ -18,9 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// runComprehensionMain is the operator entry point for the §9 comprehension
-// signals the wave-10 exit evaluation reads. With no subcommand it prints the
-// measures as JSON; `record-defect` records one operator-found defect.
 func runComprehensionMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -89,8 +86,6 @@ func runComprehensionMeasures(ctx context.Context, args []string, stdout, stderr
 	return nil
 }
 
-// toMeasureCommands restates the store projection in the pure measures
-// package's domain-only terms.
 func toMeasureCommands(rows []store.DecidedCommand) []comprehension.DecidedCommand {
 	out := make([]comprehension.DecidedCommand, len(rows))
 	for i, row := range rows {

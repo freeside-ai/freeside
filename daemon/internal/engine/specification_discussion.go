@@ -98,8 +98,6 @@ func decodeSpecificationDiscussionRequest(entry store.QueueEntry) (specification
 	return request, nil
 }
 
-// SpecificationDiscussionBackupPayloadDigests authenticates a discussion marker
-// for backup closure. The payload contains artifact IDs, not bare digests.
 func SpecificationDiscussionBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	if _, err := decodeSpecificationDiscussionRequest(entry); err != nil {
 		return nil, err
@@ -352,15 +350,6 @@ func (e *Engine) enqueuePendingSpecDiscussion(
 	return e.enqueueSpecDiscussion(ctx, verified, *discussion, markerID)
 }
 
-// enqueueSpecDiscussion re-derives the marker on every pass, so markerID is
-// the identity the stored marker already carries rather than one minted from
-// the command. A marker queued before the rename (#986) keeps its key
-// forever, because its agent-invocation row, dispatched marks, and terminal
-// inbox key all embed it; minting the current family beside it would queue a
-// second marker for the same accepted command and start both (#1100).
-// markerID names this function's command: loadAttentionDiscussion verified
-// that the pending entry's key is its invocation ID, and the caller resolved
-// markerID from that same key.
 func (e *Engine) enqueueSpecDiscussion(
 	ctx context.Context, verified verifiedSpecificationTerminal,
 	discussion attentionDiscussion, markerID domain.InvocationID,
@@ -382,7 +371,6 @@ func (e *Engine) enqueueSpecDiscussion(
 			ProducerInvocationID: base.InvocationID, HeadBinding: domain.HeadIndependent,
 			SensitivityClass: domain.SensitivityNormal,
 		},
-		// prefix is the JSON-encoded conversation prefix the digest names.
 		Metadata: domain.EvidenceMetadata{
 			MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: int64(len(prefix)),
 			CreatedAt: e.specification.now().UTC(), Source: domain.EvidenceSourceRun,
@@ -517,8 +505,6 @@ func (e *Engine) acceptSpecificationDiscussionAttempt(
 		ready = true
 	}
 	if !ready {
-		// Still running with every policy gate passed: an earlier refusal
-		// has recovered (issue #435).
 		return false, e.clearRefusalHold(ctx, run.ID)
 	}
 	reply := unavailableSpecDiscussionReply
@@ -536,8 +522,6 @@ func (e *Engine) acceptSpecificationDiscussionAttempt(
 			reply = *output.Reply
 		}
 	}
-	// No policy gate follows, so clear before the reply commits, for the
-	// reason acceptSpecificationAttempt gives.
 	if err := e.clearRefusalHold(ctx, run.ID); err != nil {
 		return false, err
 	}

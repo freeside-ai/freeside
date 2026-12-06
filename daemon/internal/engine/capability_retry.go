@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reconcileCapabilityRetries turns each accepted capability choice into one
-// campaign attempt. The command id is persisted on that attempt, making the
-// item-conclusion/allocation crash window replay-safe.
 func (e *Engine) reconcileCapabilityRetries(ctx context.Context) (int, error) {
 	var selected []domain.Command
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {

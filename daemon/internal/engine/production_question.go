@@ -14,19 +14,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// productionQuestionItemID names the agent_question item a blocked
-// implementation terminal creates.
 func productionQuestionItemID(invocationID domain.InvocationID) domain.ItemID {
 	return domain.ItemID("question-" + string(invocationID))
 }
 
-// recordProductionQuestion turns a blocked implementation terminal into one
-// agent_question item inside the terminal's recording transaction. The
-// decisions are re-read from the invocation's persisted claims and blob,
-// never from the result, and the outcome record the observation projection
-// authenticates against is written when the driver did not already write
-// it. No publication candidate, task, or execution_failure item exists for
-// a blocked terminal.
 func (e *Engine) recordProductionQuestion(
 	ctx context.Context, tx *store.WriteTx, run domain.Run,
 	terminal productionTerminalRecord, createdAt time.Time,
@@ -96,10 +87,6 @@ func (e *Engine) recordProductionQuestion(
 	return tx.PutAttentionItem(ctx, item)
 }
 
-// ensureBlockedOutcomeRecord converges on the driver's write-once blocked
-// outcome, or writes it when the driver in use records none, so the
-// observation projection and the signet run authentication see one
-// authority for the terminal.
 func ensureBlockedOutcomeRecord(
 	ctx context.Context, tx *store.WriteTx, terminal productionTerminalRecord, recordedAt time.Time,
 ) error {
@@ -124,8 +111,6 @@ func ensureBlockedOutcomeRecord(
 	})
 }
 
-// readArtifactBlob reads one persisted evidence blob within a byte bound and
-// re-verifies its content address before the bytes are interpreted.
 func (e *Engine) readArtifactBlob(digest domain.Digest, limit int64) ([]byte, error) {
 	return readBoundedArtifactBlob(e.artifacts, digest, limit)
 }

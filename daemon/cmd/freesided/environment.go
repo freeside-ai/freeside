@@ -38,10 +38,6 @@ func (env environment) valid() bool {
 	}
 }
 
-// locksDatabaseExclusively reports whether the tier's daemon holds its live
-// database against every other process. The supervised tiers do, so nothing
-// outside the daemon can open or write their file while it runs; ephemeral
-// keeps normal locking for tests and scratch runs.
 func (env environment) locksDatabaseExclusively() bool {
 	switch env {
 	case environmentProd, environmentDev:
@@ -66,11 +62,7 @@ type environmentPaths struct {
 	PublicationStateDir       string
 	PublicationCredentialsDir string
 	ReviewInputRoot           string
-	// ProdAppAuthority exempts exactly prod's two App directories from the
-	// ephemeral tier's supervised-root refusal, so an attended real-work run
-	// shares prod's one App authority (#1583). main sets it only for
-	// -prod-app-authority, after checkProdAppAuthority passes.
-	ProdAppAuthority bool
+	ProdAppAuthority          bool
 }
 
 type guardedPath struct {
@@ -101,8 +93,6 @@ func supervisedRoots(home string) map[environment]string {
 	}
 }
 
-// resolveExisting follows symlinks even when the final path or its target has
-// not been created yet. A database sidecar can itself be a dangling symlink.
 func resolveExisting(path string) (string, error) {
 	current := path
 	if !filepath.IsAbs(current) {
@@ -132,7 +122,6 @@ func resolveExisting(path string) (string, error) {
 					return "", err
 				}
 				if !filepath.IsAbs(target) {
-					// Keep .. after a symlink component until EvalSymlinks walks it.
 					target = current[:strings.LastIndex(current, string(filepath.Separator))+1] + target
 				}
 				current = target
@@ -146,8 +135,6 @@ func resolveExisting(path string) (string, error) {
 				resolved = filepath.Join(resolved, missing[i])
 			}
 			if resolved != original {
-				// Re-check a path reconstructed after a missing component. Joining
-				// can expose a symlink through a later ".." component.
 				current = resolved
 				original = current
 				missing = nil
@@ -221,9 +208,6 @@ func underRoot(path, root string) bool {
 		return true
 	}
 	if caseFoldUnderRoot(path, root) {
-		// On a case-insensitive filesystem a differently cased spelling names the
-		// same directory. On a case-sensitive filesystem it must not grant a
-		// supervised tier access to a separate directory.
 		rootInfo, rootErr := os.Stat(root)
 		aliasInfo, aliasErr := os.Stat(path[:len(root)])
 		if rootErr == nil && aliasErr == nil && os.SameFile(rootInfo, aliasInfo) {
@@ -234,9 +218,6 @@ func underRoot(path, root string) bool {
 	return rootIdentityContains(path, root, false)
 }
 
-// mayBeUnderRoot is deliberately conservative when rejecting access to a
-// supervised root. A missing root has no inode to compare, so its suffix is
-// folded only after the existing ancestor identity has matched.
 func mayBeUnderRoot(path, root string) bool {
 	return underRoot(path, root) || rootIdentityContains(path, root, true)
 }
@@ -372,10 +353,6 @@ func checkEnvironment(env environment, home string, paths environmentPaths, list
 	return nil
 }
 
-// requireProdAppDirectories accepts the two publication directories only when
-// they are prod's own App directories: the same directories, by identity, as
-// <prod root>/daemon and <prod root>/credentials. Nothing else under the root,
-// and no copy outside it, qualifies.
 func requireProdAppDirectories(prodRoot string, paths environmentPaths) error {
 	for _, dir := range []struct {
 		flag string
@@ -403,13 +380,6 @@ func requireProdAppDirectories(prodRoot string, paths environmentPaths) error {
 	return nil
 }
 
-// checkProdAppAuthority gates -prod-app-authority before the path check
-// grants its exemption. The run must hold the live production rig lease,
-// whose manifest also keeps a starting prod driverless
-// (daemoncompose.AppAuthority);
-// $HOME and the account home must name one prod root, so the run and a
-// launchd-started prod can't read different authorities; and the installed
-// prod daemon must accept every App authority state format this build writes.
 func checkProdAppAuthority(ctx context.Context, env environment, home, accountHome, rigTokenFile, leaseRoot, prodDaemon string) error {
 	if env != environmentEphemeral {
 		return fmt.Errorf("-prod-app-authority requires -environment ephemeral, not %s", env)
@@ -429,13 +399,6 @@ func checkProdAppAuthority(ctx context.Context, env environment, home, accountHo
 	return checkProdPublicationFormats(ctx, prodDaemon)
 }
 
-// checkProdDriverless refuses -prod-app-authority unless the prod daemon that
-// owns the App authority is stopped or reports -driver disabled on its control
-// socket, which the installed daemon does whenever no driver runs, so the run stays the authority's only writer (#2080). The deputy's
-// preflight records the same probe as prod_execution; this keeps a daemon
-// started by hand, without that preflight, under the same rule. main runs it
-// after the lease is authenticated, so a prod that starts later finds the
-// lease and serves driverless (daemoncompose.AppAuthority).
 func checkProdDriverless(
 	ctx context.Context,
 	probe func(context.Context, string) (executionMode, bool, error),
@@ -452,8 +415,6 @@ func checkProdDriverless(
 	return nil
 }
 
-// authenticateProductionRigLease proves the caller holds the live rig lease
-// published under leaseRoot, the root prod checks at startup.
 func authenticateProductionRigLease(rigTokenFile, leaseRoot string) error {
 	if rigTokenFile == "" {
 		return errors.New("-prod-app-authority requires -rig-token-file naming the live production rig lease")
@@ -473,8 +434,6 @@ func authenticateProductionRigLease(rigTokenFile, leaseRoot string) error {
 	if manifest.Resources.LeaseRoot != resolvedLeaseRoot {
 		return fmt.Errorf("rig lease under %q is not the production rig lease under %q", manifest.Resources.LeaseRoot, resolvedLeaseRoot)
 	}
-	// prod checks the manifest, not the lock: a lease whose manifest is gone
-	// would not stop a prod starting with a driver.
 	present, err := daemonlock.RigManifestPresent(resolvedLeaseRoot)
 	if err != nil {
 		return fmt.Errorf("check the production rig manifest under %q: %w", resolvedLeaseRoot, err)
@@ -485,8 +444,6 @@ func authenticateProductionRigLease(rigTokenFile, leaseRoot string) error {
 	return nil
 }
 
-// requireOtherDaemon refuses a -prod-daemon that is this binary: the run's own
-// build always accepts its own formats, so the check would prove nothing.
 func requireOtherDaemon(prodDaemon string) error {
 	self, err := os.Executable()
 	if err != nil {
@@ -506,8 +463,6 @@ func requireOtherDaemon(prodDaemon string) error {
 	return nil
 }
 
-// requireOneProdRoot compares the two prod roots by directory identity: a
-// case-only or firmlinked spelling of one home names the same root.
 func requireOneProdRoot(home, accountHome string) error {
 	fromHome := supervisedRoots(home)[environmentProd]
 	fromAccount := supervisedRoots(accountHome)[environmentProd]

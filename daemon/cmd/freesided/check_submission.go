@@ -25,14 +25,6 @@ func runCheckSubmissionMain(args []string) {
 	}
 }
 
-// runCheckSubmissionCommand is `freesided check-submission`: prelaunch's
-// inputs submission check alone (checkPrelaunchInputs), so the installed-prod
-// rehearsal (#4004) refuses the inputs `freesided submit` would refuse before
-// it builds an image or books an operator. It reads <root>/daemon/settings.json
-// and the input files and nothing else: it opens no database, takes no rig
-// lease or authority lock, mints no token, and writes no file. It returns nil
-// when the inputs pass, an errCheckSubmissionUsage error on a usage error, and
-// any other error when the settings don't load or the check refuses the inputs.
 func runCheckSubmissionCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("freesided check-submission", flag.ContinueOnError)
 	flags.SetOutput(stderr)

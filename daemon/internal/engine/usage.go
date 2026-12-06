@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// billableCostSoFar is the attention-card spend figure. The aggregate lives
-// on the store read transaction (store.ReadTx.BillableCostSoFar) so the runs
-// projection and the cards compute it the same way by construction.
 func billableCostSoFar(
 	ctx context.Context, st *store.Store, runID domain.RunID,
 ) (*domain.CostSoFar, error) {
@@ -27,11 +24,6 @@ func billableCostSoFar(
 	return cost, nil
 }
 
-// appendUsageObservations records measurements in their own client-visible
-// transaction, so the revision moves as soon as the spend figure does (#1145).
-// A collect repeats for the same terminal, including to authenticate one
-// already recorded, so a replay that inserts nothing rolls back rather than
-// raising the revision on every pass.
 func appendUsageObservations(
 	ctx context.Context,
 	st *store.Store,

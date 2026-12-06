@@ -87,9 +87,6 @@ func runReattemptCommand(ctx context.Context, cfg reattemptCommandConfig) (submi
 	}
 	defer func() { _ = handle.Close() }()
 	st := handle.store
-	// specificationRunID is set when -task names a task whose specification
-	// is not approved yet: the retry then repeats its failed specification
-	// invocation instead of starting an implementation attempt.
 	var specificationRunID domain.RunID
 	if cfg.TaskID != "" {
 		if err := st.Read(ctx, func(tx *store.ReadTx) error {
@@ -98,8 +95,6 @@ func runReattemptCommand(ctx context.Context, cfg reattemptCommandConfig) (submi
 				return fmt.Errorf("reattempt: task %q: %w", cfg.TaskID, err)
 			}
 			if len(task.CampaignIDs) == 0 {
-				// Label intake starts no campaign; its one specification run
-				// is the only thing to retry.
 				specificationRunID, err = onlySpecificationRun(ctx, tx, task.ID)
 				if err != nil {
 					return err
@@ -118,13 +113,9 @@ func runReattemptCommand(ctx context.Context, cfg reattemptCommandConfig) (submi
 			if err != nil {
 				return err
 			}
-			// Campaign ownership follows this immutable specification root;
-			// the task's decoded campaign list alone cannot authorize a retry.
 			if root.TaskID != task.ID || root.ProjectID != task.ProjectID {
 				return fmt.Errorf("reattempt: task %q campaign %q: %w", task.ID, cfg.CampaignID, domain.ErrParentKeyMismatch)
 			}
-			// The implementation run exists only once its specification is
-			// approved.
 			if _, err := tx.GetRun(ctx, initial.ImplementationRunID); errors.Is(err, store.ErrNotFound) {
 				specificationRunID = root.ID
 			} else if err != nil {
@@ -171,10 +162,6 @@ func runReattemptCommand(ctx context.Context, cfg reattemptCommandConfig) (submi
 	return result, nil
 }
 
-// retrySpecification repeats a specification run's failed invocation. The
-// result's specification fields name the new iteration; it starts no
-// implementation run, so the implementation fields and their run, invocation,
-// and stage aliases stay empty.
 func retrySpecification(
 	ctx context.Context, st *store.Store, runID domain.RunID, reason string,
 ) (submitResult, error) {
@@ -199,8 +186,6 @@ func retrySpecification(
 	}, nil
 }
 
-// onlySpecificationRun returns the task's one run with a specification
-// stage, or "" when it has none.
 func onlySpecificationRun(ctx context.Context, tx *store.ReadTx, taskID domain.TaskID) (domain.RunID, error) {
 	runIDs, err := tx.TaskRunIDs(ctx, taskID)
 	if err != nil {

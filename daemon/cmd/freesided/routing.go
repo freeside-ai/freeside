@@ -21,13 +21,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// routingPolicyRoute carries both verbs: the args it forwards name the verb,
-// so the running daemon runs the same dispatch.
 const routingPolicyRoute = "/routing-policy"
 
-// runRoutingMain is the routing policy verb (plan §5.4, routing policy):
-// `routing set` records a new revision and `routing show` prints the current
-// one. The router reads the current revision at a task's first admission.
 func runRoutingMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -50,10 +45,6 @@ func runRoutingCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	return errors.New("unknown routing command (want set or show)")
 }
 
-// routingOrderFlag collects repeated -order role=enrollment1,enrollment2
-// values. It checks only that form; the engine validates the set. The ids
-// are comma-separated, so an id holding a comma cannot be ordered here, and
-// an empty one is refused rather than guessed at.
 type routingOrderFlag []domain.RoutingPolicyRole
 
 func (f *routingOrderFlag) String() string { return "" }
@@ -79,23 +70,14 @@ type routingSetConfig struct {
 	AgentTreeCheckout string
 	AgentTreeCommit   string
 	Orders            routingOrderFlag
-	// DrainFirst is the drain-first account's usage pool; empty names none.
-	DrainFirst string
+	DrainFirst        string
 }
 
-// routingSetResult reports the request. Recorded is false when the current
-// revision already held the orders and account, so nothing was written. Policy is the
-// current revision after the request.
 type routingSetResult struct {
 	Recorded bool                 `json:"recorded"`
 	Policy   domain.RoutingPolicy `json:"policy"`
 }
 
-// runRoutingSetCommand records a new revision validated against the store's
-// enrollments and the lineup of the committed tree at -agent-tree-commit,
-// which gives each ordered role the model and effort its enrollments run. A running daemon runs it from its forwarded
-// args, so the daemon's process reads the tree and the record names its
-// account, which the control socket's peer check makes the caller's.
 func runRoutingSetCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseRoutingSetConfig(args[1:], stderr)
 	if err != nil {
@@ -117,8 +99,6 @@ func runRoutingSetCommand(ctx context.Context, args []string, stdout, stderr io.
 	if err != nil {
 		return fmt.Errorf("current account: %w", err)
 	}
-	// Every set is the whole policy, so a set without -drain-first clears
-	// any account the current revision names.
 	var drainFirst *domain.UsagePoolID
 	if cfg.DrainFirst != "" {
 		drainFirst = new(domain.UsagePoolID(cfg.DrainFirst))
@@ -160,8 +140,6 @@ func parseRoutingSetConfig(args []string, output io.Writer) (routingSetConfig, e
 		return routingSetConfig{}, errors.New("-db is required")
 	case cfg.AgentTreeCheckout == "":
 		return routingSetConfig{}, errors.New("-agent-tree is required")
-	// A running daemon reads this path from its own working directory, so a
-	// relative one would name a different checkout there than here.
 	case !filepath.IsAbs(cfg.AgentTreeCheckout):
 		return routingSetConfig{}, errors.New("-agent-tree must be an absolute path")
 	case cfg.AgentTreeCommit == "":
@@ -172,8 +150,6 @@ func parseRoutingSetConfig(args []string, output io.Writer) (routingSetConfig, e
 	return cfg, nil
 }
 
-// runRoutingShowCommand prints the current revision, null when none was set,
-// or with -revisions every revision in order.
 func runRoutingShowCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	flags := flag.NewFlagSet("freesided routing show", flag.ContinueOnError)
 	flags.SetOutput(stderr)

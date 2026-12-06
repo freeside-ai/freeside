@@ -16,8 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// ReviewHostInstructions is the exact operator-host source admitted for new
-// Codex review requests. Present=false is explicit source absence.
 type ReviewHostInstructions struct {
 	Present bool
 	Digest  domain.Digest
@@ -39,8 +37,6 @@ func (h ReviewHostInstructions) validate() error {
 	return nil
 }
 
-// SnapshotReviewHostInstructions applies the same stable regular-file read
-// and explicit-absence contract used by execution admission.
 func SnapshotReviewHostInstructions(
 	ctx context.Context, path string, forbiddenHostPaths ...string,
 ) (ReviewHostInstructions, error) {
@@ -86,8 +82,6 @@ func (w *productionPublicationWorkflow) composeReviewInstructions(
 	}
 	bundle, binding, err := exec.ComposeCodexReviewInstructions(host, sources)
 	if err != nil {
-		// The pure composer rejects instruction content or its delivery budget;
-		// filesystem and artifact-store failures retain their original errors.
 		return exec.ReviewInstructionBinding{}, fmt.Errorf("%w: %w", errReviewInstructionsRefused, err)
 	}
 	if w.reviewHostInstructions.Present &&
@@ -144,8 +138,6 @@ func discoverCodexReviewInstructions(root string) ([]exec.ReviewInstructionSourc
 	return sources, nil
 }
 
-// SelectCodexReviewInstructionPaths applies the same per-directory override
-// precedence to filesystem discovery and exact-tree preflight discovery.
 func SelectCodexReviewInstructionPaths(paths []string) []string {
 	candidates := make(map[string]reviewInstructionCandidates)
 	for _, path := range paths {

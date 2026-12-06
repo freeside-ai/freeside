@@ -12,8 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// recoverScopeConflictTask parks a valid candidate before any verification,
-// review, or forge effect. The immutable policy and export remain its authority.
 func (w *productionPublicationWorkflow) recoverScopeConflictTask(
 	ctx context.Context, task *productionPublicationTask, binding productionBinding,
 ) (*productionTaskOutcome, error) {
@@ -52,8 +50,6 @@ func (w *productionPublicationWorkflow) recoverScopeConflictTask(
 		if source != nil {
 			return nil, domain.ErrParentKeyMismatch
 		}
-		// A replacement candidate cannot erase a recorded obligation or reuse
-		// consent bound to another head.
 		err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 			var err error
 			task.scopeDecision, err = tx.ScopeDecisionForCandidate(ctx, task.RunID, task.HeadSHA)

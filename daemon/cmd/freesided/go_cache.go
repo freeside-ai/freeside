@@ -10,9 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 )
 
-// runGoCacheMain is freesided go-cache populate: it installs the pinned Go
-// toolchain and fills the offline Go module cache entry for a checkout, for
-// the macOS verification executor (#3155). runCacheCommand parses its flags.
 func runGoCacheMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

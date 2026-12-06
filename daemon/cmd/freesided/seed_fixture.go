@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/seedfixture"
 )
 
-// parseSeedFixture resolves -seed-fixture and refuses every configuration in
-// which fixture state could reach a supervised store or an engine: fixtures
-// are development data for an ephemeral, driverless daemon only (#1503).
 func parseSeedFixture(cfg config) (seedfixture.Name, error) {
 	name, err := seedfixture.Parse(cfg.SeedFixture)
 	if err != nil {

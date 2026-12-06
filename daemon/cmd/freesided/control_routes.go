@@ -113,14 +113,8 @@ func openObservation(ctx context.Context, dbPath string, approvedRecipes ...doma
 	return &lockedObservation{Source: source, access: access}, nil
 }
 
-// executionReportVersion names the GET /execution answer's shape; a reader
-// refuses any other.
 const executionReportVersion = "freeside-execution-v1"
 
-// executionReport is what a daemon may run. The control socket serves it, not
-// /health, because /health is unauthenticated and its schema is paired with
-// generated clients; a real-work run reads it to prove prod runs without a
-// driver.
 type executionReport struct {
 	Version     string        `json:"version"`
 	Environment environment   `json:"environment"`
@@ -133,12 +127,8 @@ func decodeControlPayload[T any](body json.RawMessage) (T, error) {
 	return value, err
 }
 
-// pairingControlSocket is the control socket a start opens: the pairing
-// control, and the facts its routes read from main's configuration.
 type pairingControlSocket struct {
-	pairing *pairingControl
-	// repositoryIDs is the flag configuration's one repository, empty
-	// without a driver configured by flags.
+	pairing       *pairingControl
 	repositoryIDs []int64
 	environment   environment
 	execution     executionMode
@@ -164,8 +154,6 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 		in.IntegrityProbe, in.Usage, s.environment, effectiveExecution(s.execution, in.Execution), in.Attention, s.launch, in.CommitWorkflowClosure, in.CommitTaskStop,
 		in.ReleaseVerificationMemory, in.ReleaseDaemonMemory, in.UpdateDrain, in.CancelRootImplementations, in.Running,
 		in.ProjectReadinessGate)
-	// Only prod's gated order takes the App authority writer lock, so only
-	// prod serves the pause that releases it and in-daemon onboarding under it.
 	if s.environment == environmentProd {
 		s.pairing.registerExecutionPauseRoute(s.pairing.mux, in.ExecutionPause)
 		s.pairing.registerOnboardRoute(s.pairing.mux, in.Onboard)
@@ -174,10 +162,6 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 
 func (s pairingControlSocket) Publish() error { return s.pairing.publish() }
 
-// effectiveExecution is the mode GET /execution reports: the configured mode
-// when a driver runs, and disabled when the start ran none, such as a prod
-// whose gated order or stored settings declined. A deputy reads it to decide whether prod may
-// open the App authority beside it.
 func effectiveExecution(configured executionMode, state daemoncompose.ExecutionState) executionMode {
 	if !state.Runs() {
 		return executionDisabled
@@ -296,7 +280,6 @@ func (p *pairingControl) registerControlRoutes(
 		return result, nil
 	})
 	p.handle(mux, "/tasks/stop", func(ctx context.Context, body json.RawMessage) (any, error) {
-		// The envelope's database path is already bound to this daemon.
 		cfg, err := decodeControlPayload[stopCommandConfig](body)
 		if err != nil {
 			return nil, err
@@ -360,8 +343,6 @@ func (p *pairingControl) registerControlRoutes(
 		if err != nil {
 			return nil, err
 		}
-		// The store context lets a --replace cleanup close the workflow
-		// under the daemon's closure guard, as /tasks/abandon does.
 		return applyLaunchSubmission(withStore(ctx), st, blobs, req, launch, readinessGate)
 	})
 }

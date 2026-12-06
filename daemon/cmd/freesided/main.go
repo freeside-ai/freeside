@@ -39,13 +39,8 @@ const defaultNtfyURL = "https://ntfy.sh"
 
 const defaultDoctorInterval = 24 * time.Hour
 
-// defaultSchedulerInterval is the §5.16 scheduler's due-scan tick: how often
-// durable schedules are checked for due fires, not any schedule's cadence.
 const defaultSchedulerInterval = time.Second
 
-// defaultAttentionDeliveryInterval is how often the freesided command looks
-// for notifications it owes paired devices: the longest a new item waits
-// before its first send. It is not the retry wait, which the sender owns.
 const defaultAttentionDeliveryInterval = 5 * time.Second
 
 type repositoryIDFlag struct {
@@ -79,8 +74,6 @@ func (f *repositoryIDFlag) Value() *int64 {
 	return &value
 }
 
-// currentAccountHome comes from the operating system's account record rather
-// than the caller-controlled HOME environment variable.
 func currentAccountHome() (string, error) {
 	account, err := user.Current()
 	if err != nil {
@@ -92,11 +85,6 @@ func currentAccountHome() (string, error) {
 	return account.HomeDir, nil
 }
 
-// reviewFlagValues are the daemon's review flags. No model and no effort is
-// among them: each review role's agent names the pair its launch passes
-// (ResolveReviewSelection), so a command line that still passes
-// -review-model, -review-reasoning-effort, -shadow-review-model, or
-// -shadow-review-reasoning-effort is refused, not silently ignored.
 type reviewFlagValues struct {
 	Image, InputRoot, AuthMode, AuthSnapshot, Instructions string
 	WorkspaceSizeMB                                        int64
@@ -119,9 +107,6 @@ func reviewFlags(flags *flag.FlagSet, v *reviewFlagValues) {
 }
 
 func main() {
-	// §10 verbs never collide with the original flag-mode invocation because
-	// flags begin with '-'. Keeping dispatch here preserves compatibility with
-	// the already-proven daemon command line while packaging operations.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "setup":
@@ -238,8 +223,6 @@ func main() {
 		case "prelaunch":
 			runPrelaunchMain(os.Args[2:])
 			return
-		// scripts/exit-root.sh greps this exact case line to tell a build
-		// that has the verb from an older one; keep it on one line here.
 		case "check-submission":
 			runCheckSubmissionMain(os.Args[2:])
 			return
@@ -449,14 +432,6 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	// A daemon started with a driver takes the App authority writer lock
-	// before run, so it never opens the authority beside another holder. A
-	// -prod-app-authority daemon takes it under the rig lease and before it
-	// probes prod, so a prod that holds it is refused here. prod takes it in
-	// its gated order instead, once its own database is open, and serves
-	// driverless rather than exit when it cannot (daemoncompose.AppAuthority).
-	// The installed daemon, prod with no -driver, runs that order when its
-	// stored settings turn execution on.
 	var authorityLock *publish.AuthorityWriterLock
 	var prodAuthority *daemoncompose.ProdAuthorityGate
 	if env == environmentProd && (execution == executionClaude || execution == executionDisabled) {
@@ -527,7 +502,6 @@ func main() {
 	case executionFake:
 		daemonConfig.FakeDriverEnabled = true
 	case executionScenario:
-		// scenarioFromFlags set daemonConfig.Scenario above.
 	case executionClaude:
 		id := int64(0)
 		if v := repositoryID.Value(); v != nil {
@@ -586,9 +560,6 @@ func main() {
 		os.Exit(1)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(h.Readiness()); err != nil {
-		// Restore signal disposition before teardown here too, for the reason
-		// serve documents: an unstopped Close keeps absorbing the operator's
-		// SIGTERM, leaving SIGKILL as the only way out of a slow teardown.
 		stop()
 		_ = h.Close()
 		fmt.Fprintln(os.Stderr, "freesided:", err)
@@ -597,7 +568,6 @@ func main() {
 
 	if err := daemonshell.Serve(ctx, stop, h.Shell); err != nil {
 		if errors.Is(err, daemonshell.ErrRestartRequested) {
-			// Serve returns the request alone only after a clean teardown.
 			fmt.Fprintln(os.Stderr, "freesided: exiting for the restart this daemon requested")
 			return
 		}
@@ -606,9 +576,6 @@ func main() {
 	}
 }
 
-// executionMode is what a daemon's -driver lets it run. Every daemon reports
-// it on its control socket (GET /execution), so a real-work run can prove the
-// prod it shares an App authority with runs nothing (#2080).
 type executionMode string
 
 const (
@@ -635,11 +602,6 @@ func (mode executionMode) valid() bool {
 }
 
 type config struct {
-	// Environment is the tier this daemon runs as. It is stamped into the
-	// readiness handshake so an app of another tier refuses to follow it
-	// (#1504); the zero value is rejected so no start publishes an empty stamp.
-	// It also gates SeedFixture and the ephemeral driverless admission floor
-	// in storeOptions.
 	Environment                        environment
 	ManualSubmissionConfigPath         string
 	DBPath                             string
@@ -653,88 +615,24 @@ type config struct {
 	SchedulerInterval                  time.Duration
 	ApprovedRecipes                    map[domain.Digest]bool
 	BackupEncryptionWaiverRepositoryID *int64
-	// SeedWalkingSkeleton seeds the 1A.0 walking-skeleton demo run at startup
-	// under an explicitly selected fake driver. Seeding alone never enables it.
-	SeedWalkingSkeleton bool
-	// SeedFixture names a seedfixture loaded into an empty store at startup
-	// (#1503). It is refused outside the ephemeral tier and with any driver,
-	// so fixture state never reaches a supervised store and the seeding start
-	// runs no engine. The fixture's dispatch intents are recorded already
-	// dispatched, so a later driver start on the store has none to execute.
-	SeedFixture string
-	// IntakeInitiators are the configured label initiators the label-intake
-	// reconciler observes (#659). Empty leaves the loop supervised but idle; the
-	// rein resolver and workflow-definition parsing that populate it are a later
-	// unit, so a composition (or a test) supplies them directly for now.
-	IntakeInitiators []daemoncompose.IntakeInitiator
-	// MemoryBudgetMiB is the declared budget for every ward launch's memory
-	// (resolveMemoryBudget). A budget recorded with freesided
-	// set-memory-budget wins over it (startupLaunchBound). Zero, with none
-	// recorded, runs unbudgeted: nothing is reserved and no launch waits for
-	// memory.
-	MemoryBudgetMiB int
-	// AttentionDeliveryInterval is how often the daemon sends the
-	// notifications it owes paired devices (#1924). Zero leaves the sender
-	// off, so a test that pairs a device neither publishes to the hosted
-	// default server nor has its items' entity versions move under the
-	// commands it prepares.
-	//
-	// The freesided command sets it from -attention-delivery-interval, so
-	// the sender runs there unless the operator passes 0. A delivery changes
-	// an item's timing and entity_version and leaves its item_version alone,
-	// so engine work bound to the item stays bound
-	// (devlog/2026-10-11-1750-timing-keeps-item-version.md).
-	AttentionDeliveryInterval time.Duration
-	// Logger is the process logger the long-running loops report through.
-	// Nil discards their records, which keeps every test composition quiet
-	// without each one having to build a handler.
-	Logger *slog.Logger
-	// seams are the start's test seams (startSeams). Production leaves them
-	// unset.
-	seams daemoncompose.StartSeams
-	// Claude configures real execution and its ward gate. Without it, explicit
-	// FakeDriverEnabled, or Scenario, the daemon serves setup and state
-	// without an engine.
-	Claude *daemoncompose.ClaudeDriverConfig
-	// Scenario plays one scripted run on the production engine composition
-	// over fakes (-driver scenario). It is refused outside the ephemeral tier,
-	// because the fake backend's conformance record claims a containment
-	// nothing provides.
-	Scenario *daemoncompose.Scenario
-	// DeputyLaunch is set only by deputy: the composition this daemon serves
-	// under, which every new submission must bind (deputyLaunch.admit).
-	DeputyLaunch *deputyLaunch
-	// AuthorityLock is the App authority writer lock a Claude-mode daemon
-	// opens the authority under, taken before run by main or the deputy.
-	AuthorityLock *publish.AuthorityWriterLock
-	// ProdAuthority is prod's gated order, set in place of AuthorityLock for
-	// a Claude-mode prod: the start takes the lock itself and serves
-	// driverless when it cannot. The installed daemon, prod with no
-	// -driver, runs it too, with StoredExecution.
-	ProdAuthority *daemoncompose.ProdAuthorityGate
-	// StoredExecution is set for the installed daemon: the start composes
-	// the driver from the stored settings (daemoncompose.StoredExecution).
-	StoredExecution *daemoncompose.StoredExecution
-	// ListenWait is set for the installed daemon, which waits a bounded time
-	// for its Tailscale address and then serves on loopback rather than exit
-	// (daemoncompose.ListenWait).
-	ListenWait *daemoncompose.ListenWait
+	SeedWalkingSkeleton                bool
+	SeedFixture                        string
+	IntakeInitiators                   []daemoncompose.IntakeInitiator
+	MemoryBudgetMiB                    int
+	AttentionDeliveryInterval          time.Duration
+	Logger                             *slog.Logger
+	seams                              daemoncompose.StartSeams
+	Claude                             *daemoncompose.ClaudeDriverConfig
+	Scenario                           *daemoncompose.Scenario
+	DeputyLaunch                       *deputyLaunch
+	AuthorityLock                      *publish.AuthorityWriterLock
+	ProdAuthority                      *daemoncompose.ProdAuthorityGate
+	StoredExecution                    *daemoncompose.StoredExecution
+	ListenWait                         *daemoncompose.ListenWait
 }
 
-// defaultLogLevel emits what an unattended daemon's operator needs and
-// nothing per loop iteration. The reconcile, scheduler, and active-resource
-// loops all tick on fixed cadences forever, so their per-pass records live
-// at debug: a page of "pass complete" every quarter hour is a log that gets
-// filtered out wholesale, taking the 401 with it.
 const defaultLogLevel = "info"
 
-// newLogger builds the process logger over w. Text key=value rather than
-// JSON because the LaunchAgent captures stderr straight to a file the
-// operator greps; a line they can read beats one that needs a tool.
-//
-// The level parses through slog's own text unmarshaler, so the accepted
-// spellings are exactly slog's (including "warn" and offsets like
-// "error+1") rather than a second vocabulary that drifts from it.
 func newLogger(w io.Writer, level string) (*slog.Logger, error) {
 	var parsed slog.Level
 	if err := parsed.UnmarshalText([]byte(level)); err != nil {
@@ -743,9 +641,6 @@ func newLogger(w io.Writer, level string) (*slog.Logger, error) {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: parsed})), nil
 }
 
-// execution is the mode this configuration runs: a Claude driver, configured
-// or composed from the stored settings, the fake driver, or neither. GET
-// /execution reports it only while a driver runs (effectiveExecution).
 func (cfg config) execution() executionMode {
 	switch {
 	case cfg.Claude != nil, cfg.StoredExecution != nil:
@@ -770,8 +665,6 @@ func (cfg config) storeOptions() (store.Options, error) {
 			domain.ErrBackupEncryptionWaiverUnsupported)
 	}
 	if cfg.Scenario != nil {
-		// The scenario runs unattended, so its store re-gates admissions
-		// against the unattended floor, as a Claude-mode store does.
 		opts.AdmissionFloors = map[domain.OperatingMode]domain.CapabilitySnapshot{
 			domain.ModeUnattended: daemoncompose.AdmissionCapabilitySnapshot(domain.ModeUnattended),
 		}
@@ -784,23 +677,12 @@ func (cfg config) storeOptions() (store.Options, error) {
 	}
 	if cfg.Claude == nil {
 		if cfg.Environment == environmentEphemeral && !cfg.FakeDriverEnabled {
-			// An ephemeral daemon without a driver admits nothing itself, so
-			// the only admissions in its store are seeded fixture records.
-			// The attended_dev floor lets those read back, on the seeding
-			// start and on every restart of the same store; without it the
-			// re-gate fails them closed. Decision:
-			// devlog/2026-09-25-1608-seed-fixture-admission-floor.md.
 			opts.AdmissionFloors = map[domain.OperatingMode]domain.CapabilitySnapshot{
 				domain.ModeAttendedDev: daemoncompose.AdmissionCapabilitySnapshot(domain.ModeAttendedDev),
 			}
 		}
 		return opts, nil
 	}
-	// The store re-gates every recorded admission against the operator's
-	// policy, so a claude-mode daemon has to configure that policy or its own
-	// admissions are refused at persistence: an unset floor is "no policy
-	// configured", which fails closed, not "no minimum". The floor here is
-	// the same mode-specific minimum the engine admits against.
 	opts.AdmissionFloors = map[domain.OperatingMode]domain.CapabilitySnapshot{
 		cfg.Claude.OperatingMode: daemoncompose.AdmissionCapabilitySnapshot(cfg.Claude.OperatingMode),
 	}
@@ -808,20 +690,11 @@ func (cfg config) storeOptions() (store.Options, error) {
 	return opts, nil
 }
 
-// The launch bindings of an unattended run that no setting holds: the
-// provider endpoint its egress allows and the review workspace's size. The
-// deputy and the installed daemon both compose their drivers with them.
 const (
 	unattendedProviderEndpoints     = "api.anthropic.com:443"
 	unattendedReviewWorkspaceSizeMB = 8192
 )
 
-// storedExecution is the launch the installed daemon composes its driver
-// from: prod with no -driver (#2083). The App authority's directories sit
-// under prod's supervised root (supervisedRoots), beside the database's.
-// installedTailscaleWait bounds how long the installed daemon waits at start
-// for Tailscale to report its listen address, which at login can trail the
-// LaunchAgent by some seconds.
 const installedTailscaleWait = time.Minute
 
 func storedExecution(root, stateDir, listenAddr string, logger *slog.Logger) *daemoncompose.StoredExecution {
@@ -830,9 +703,6 @@ func storedExecution(root, stateDir, listenAddr string, logger *slog.Logger) *da
 	}, Launch: prodRunLaunch(stateDir, filepath.Join(root, "daemon"), filepath.Join(root, "credentials"), listenAddr)}
 }
 
-// prodRunLaunch is the launch the installed daemon composes its driver from.
-// auth prepare computes the review configuration digest prod's start
-// requires from the same launch, so the two can't bind different values.
 func prodRunLaunch(stateDir, appStateDir, appCredentialsDir, listenAddr string) daemoncompose.RunLaunch {
 	return daemoncompose.RunLaunch{
 		StateDir:    stateDir,
@@ -846,14 +716,6 @@ func prodRunLaunch(stateDir, appStateDir, appCredentialsDir, listenAddr string) 
 	}
 }
 
-// runWithDriverlessRetry runs the start on a context from newContext. When the
-// installed daemon chose to compose its driver from the stored settings and
-// could not, it starts again with the failure carried in, so the daemon
-// serves driverless with a card naming it instead of exiting, which
-// KeepAlive would loop on. The failed start released everything it took,
-// the App authority writer lock included, and may have stopped its signal
-// context, so the second start runs on a new one. It returns the context
-// and stop of the start it returns.
 func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg config) (*daemon, context.Context, func(), error) {
 	ctx, stop := newContext()
 	h, err := run(ctx, stop, cfg)
@@ -868,8 +730,6 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 	retry := *cfg.StoredExecution
 	retry.CompositionFailure = composition.Err
 	cfg.StoredExecution = &retry
-	// The failed start already waited for the Tailscale address, so this one
-	// tries it once.
 	if cfg.ListenWait != nil {
 		once := *cfg.ListenWait
 		once.Wait = 0
@@ -880,18 +740,11 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 	return h, ctx, stop, err
 }
 
-// daemon is what run() starts: the started daemon, and the pairing control
-// its control socket serves, which a test reads.
 type daemon struct {
 	*daemoncompose.Daemon
 	pairing *pairingControl
 }
 
-// run translates the configuration into start options and starts the
-// daemon. It validates and defaults cfg and reads the files the flags name
-// before start acquires anything, so a refused configuration leaves no
-// lock, listener, or store behind. Everything a start acquires, and every
-// cleanup of a failed start, belongs to start.
 func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 	if err := validateRunConfig(cfg); err != nil {
 		return nil, err
@@ -924,10 +777,6 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 		cfg.DoctorInterval = defaultDoctorInterval
 	}
 	if cfg.DoctorInterval < time.Second || cfg.DoctorInterval%time.Second != 0 {
-		// Durable schedules carry whole-second cadences (§5.16): a
-		// sub-second doctor interval was never meaningful for a pass that
-		// runs conformance, and a fractional one would be silently truncated
-		// at arming.
 		return nil, fmt.Errorf("doctor interval %s must be a whole number of seconds", cfg.DoctorInterval)
 	}
 	if cfg.SchedulerInterval == 0 {
@@ -949,9 +798,6 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The control routes approve the store's recipe set, which a scenario
-	// extends with its own recipe, and the recipes adopted for the Claude
-	// driver's repository; with no Claude driver there is none.
 	var repositoryIDs []int64
 	if cfg.Claude != nil {
 		repositoryIDs = []int64{cfg.Claude.RepositoryID}
@@ -1003,10 +849,6 @@ func parseOperatingMode(raw string) (domain.OperatingMode, error) {
 	}
 }
 
-// autoScriptStageDriver gives the standalone 1A.0 daemon a complete fake
-// workflow while preserving explicitly registered fixture scripts. The first
-// Start is side-effect free when it reports ErrUnscripted, so registering the
-// deterministic fallback and retrying cannot duplicate an invocation intent.
 type autoScriptStageDriver struct {
 	*fake.StageDriver
 }

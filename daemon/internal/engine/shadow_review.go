@@ -31,8 +31,6 @@ var (
 	errShadowReviewStopped     = errors.New("operator stopped after credible shadow review finding")
 )
 
-// ProductionShadowReviewInvocationID gives the shadow arm a namespace that
-// can never collide with routed review evidence for the same run and round.
 func ProductionShadowReviewInvocationID(runID domain.RunID, round int) domain.InvocationID {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("shadow\x00%s\x00%d", runID, round)))
 	return domain.InvocationID(fmt.Sprintf("shadow-review-%x", sum[:12]))
@@ -43,9 +41,6 @@ func shadowReviewAttentionItemID(id domain.InvocationID) domain.ItemID {
 	return domain.ItemID(fmt.Sprintf("item-shadow-review-%x", sum[:12]))
 }
 
-// resolvedShadowReviewRate treats malformed policy as unavailable and uses
-// the composed default. Numeric overrides are bounded to the declared [0,1]
-// probability range rather than becoming an unbounded policy effect.
 func resolvedShadowReviewRate(policy domain.ResolvedPolicy, fallback float64) float64 {
 	for _, key := range policy.Keys {
 		if key.Key != shadowReviewRatePolicyKey {
@@ -68,15 +63,10 @@ func shadowReviewSelected(runID domain.RunID, round int, rate float64) bool {
 		return true
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("shadow-rate-v1\x00%s\x00%d", runID, round)))
-	// Use the high 53 bits so conversion to float64 is exact and stable.
 	draw := float64(binary.BigEndian.Uint64(sum[:8])>>11) / float64(uint64(1)<<53)
 	return draw < rate
 }
 
-// reconcileShadowReview advances one selected observation-only pass. A
-// source failure is classified, reported, and abandoned without changing the
-// routed gate. Store and trust-boundary failures still fail loudly because
-// silently losing a completed shadow result would invalidate the ceiling.
 func (w *productionPublicationWorkflow) reconcileShadowReview(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -93,9 +83,6 @@ func (w *productionPublicationWorkflow) reconcileShadowReview(
 		existing, err = tx.GetShadowReviewRecord(ctx, id)
 		return err
 	}); err == nil {
-		// The persisted record crossed the source/configuration trust boundary
-		// before commit. Re-gate its routed bindings here, but do not require a
-		// later process to compose the same optional source configuration.
 		if existing.RunID != task.RunID || existing.ShadowedRound != routed.Round ||
 			existing.Source != domain.ShadowReviewClaudeLocal ||
 			existing.InstructionDigest != instructions.ResultDigest ||
@@ -109,18 +96,12 @@ func (w *productionPublicationWorkflow) reconcileShadowReview(
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	// A completed result is durable independently of whether a later process
-	// composes or selects the optional arm. Recover its classifier samples and
-	// safety gate before applying current launch policy, closing the crash
-	// window between record persistence and evidence finalization.
 	if w.shadowReviewSource == nil || w.holdOnly ||
 		!shadowReviewSelected(task.RunID, routed.Round,
 			resolvedShadowReviewRate(binding.resolvedPolicy, w.shadowReviewDefaultRate)) {
 		return true, nil
 	}
 
-	// An abandoned observation stays abandoned. Its admission still stands, so
-	// a later pass would otherwise launch it without asking the pool again.
 	var released bool
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -133,9 +114,6 @@ func (w *productionPublicationWorkflow) reconcileShadowReview(
 		return true, w.removeReviewWorkspace(id)
 	}
 
-	// The shadow arm has no request row; its admission snapshot is the one
-	// durable fact written before the source is asked. A refusal abandons the
-	// observation as a source failure and never touches the routed gate.
 	admission, err := w.ensureReviewAdmission(ctx, domain.RoleShadowReviewer, task.RunID, id)
 	if err != nil {
 		return w.refuseShadowReviewAdmission(ctx, task, routed, id, err)
@@ -255,10 +233,6 @@ func (w *productionPublicationWorkflow) reconcileShadowReview(
 			reviewSourceFailureWithUsage(
 				domain.ReviewFailureContradiction, domain.ErrParentKeyMismatch, result.Usage))
 	}
-	// As on the routed arm: a returned snapshot that differs from the stored
-	// one names an agent the daemon did not admit, and no record is written.
-	// The snapshot carries the identity that pays, so this also covers what
-	// the cost-owner comparison covered.
 	if !result.Admission.Equal(admission) {
 		return w.abandonStartedShadowReview(ctx, task, routed.Round, id, authorityVerifier,
 			reviewSourceFailureWithUsage(domain.ReviewFailureContradiction,
@@ -321,12 +295,6 @@ func (w *productionPublicationWorkflow) reconcileShadowReview(
 	return true, w.removeReviewWorkspace(id)
 }
 
-// refuseShadowReviewAdmission handles a shadow admission the gate refused. A
-// source failure abandons the observation, and a full pool, memory, or an
-// update drain waits within the shadow window. The shadow arm only observes, so a launch the budget refuses for good abandons
-// the observation rather than hold the routed gate; it may have waited for
-// memory under a higher budget, so it leaves the order and its hold as an
-// expired wait does.
 func (w *productionPublicationWorkflow) refuseShadowReviewAdmission(
 	ctx context.Context, task productionPublicationTask, routed domain.ReviewRecord,
 	id domain.InvocationID, err error,
@@ -346,9 +314,6 @@ func (w *productionPublicationWorkflow) refuseShadowReviewAdmission(
 	return false, err
 }
 
-// waitForShadowReviewSlot holds a shadow review refused for a full pool or
-// for memory until capacity frees, within the window that bounds any shadow pass: past it the
-// observation is abandoned rather than holding the routed gate longer.
 func (w *productionPublicationWorkflow) waitForShadowReviewSlot(
 	ctx context.Context, task productionPublicationTask, routed domain.ReviewRecord,
 	id domain.InvocationID, cause error,
@@ -359,15 +324,9 @@ func (w *productionPublicationWorkflow) waitForShadowReviewSlot(
 	return w.abandonWaitingShadowReview(ctx, task, routed.Round, id, cause)
 }
 
-// abandonWaitingShadowReview abandons a shadow review that may have waited for
-// a pool slot or memory: it first leaves the memory order and clears the run's
-// capacity hold, so an observation that will never launch holds back no
-// launch behind it.
 func (w *productionPublicationWorkflow) abandonWaitingShadowReview(
 	ctx context.Context, task productionPublicationTask, round int, id domain.InvocationID, cause error,
 ) (bool, error) {
-	// A refused review has no admission to release, so this pass repeats while
-	// the run stays parked, and a write here would move the revision each time.
 	var held, waiting bool
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		hold, present, err := tx.GetRunHold(ctx, task.RunID)
@@ -402,10 +361,6 @@ func (w *productionPublicationWorkflow) abandonWaitingShadowReview(
 	return w.abandonShadowReview(ctx, task, round, id, cause)
 }
 
-// abandonShadowReview ends the observation. The shadow arm leaves no durable
-// record of its own, so it releases the admission's slot here; the release
-// does not outrank the ward, and a launched review keeps its slot until the
-// ward proves it gone.
 func (w *productionPublicationWorkflow) abandonShadowReview(
 	ctx context.Context, task productionPublicationTask, round int, id domain.InvocationID, cause error,
 ) (bool, error) {
@@ -449,9 +404,6 @@ func (w *productionPublicationWorkflow) abandonStartedShadowReview(
 	); err != nil {
 		return false, err
 	}
-	// The authority verifier's contract includes durable teardown before it
-	// rejects a mismatched authority. Use that existing source boundary to reap
-	// a credential-bearing topology instead of merely ceasing to poll it.
 	sum := sha256.Sum256([]byte("shadow-review-abort\x00" + string(id)))
 	abortAuthority := domain.Digest(contentaddr.Format(sum[:]))
 	if err := verifier.VerifyRequestAuthority(ctx, id, abortAuthority); err == nil {
@@ -704,10 +656,6 @@ func (w *productionPublicationWorkflow) reviewComparisonTrace(
 	return findings, classifications, err
 }
 
-// classifyMatchingRoutedFindings completes only the comparison trace that
-// this shadow finding can join. A shadow source may finish before routed
-// adjudication runs, and immutable samples must not freeze that timing race as
-// indeterminate; unrelated routed findings must not consume sampling budget.
 func (w *productionPublicationWorkflow) classifyMatchingRoutedFindings(
 	ctx context.Context,
 	task productionPublicationTask,

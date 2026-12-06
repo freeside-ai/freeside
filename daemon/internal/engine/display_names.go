@@ -13,10 +13,6 @@ func displayNames(
 	projectID domain.ProjectID,
 	subject domain.Subject,
 ) (*domain.DisplayNames, error) {
-	// Some pure constructor tests intentionally omit persistence. Keep their
-	// presentation deterministic with the same identifier fallback the store
-	// accessor uses; live workflows always provide a store and enrich it from
-	// project and work-unit records.
 	if st == nil {
 		names := &domain.DisplayNames{
 			Project: domain.DisplayName{

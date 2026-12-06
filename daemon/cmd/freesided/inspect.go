@@ -18,12 +18,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// inspectIndexVersion names the index's JSON shape; a shape change changes it.
 const inspectIndexVersion = "freeside-inspect-index-v1"
 
-// inspectIndex is what `freesided inspect` prints: the machine-readable
-// reads freesided offers and the tasks the store holds, so an agent can reach
-// a task's record without reading source.
 type inspectIndex struct {
 	Version      string        `json:"version"`
 	AsOfRevision int64         `json:"as_of_revision"`
@@ -35,8 +31,7 @@ type inspectRead struct {
 	Name    string   `json:"name"`
 	Command string   `json:"command"`
 	IDs     []string `json:"ids"`
-	// Version is the read's shape version, nil when its JSON carries none.
-	Version *string `json:"version"`
+	Version *string  `json:"version"`
 }
 
 type inspectTask struct {
@@ -46,9 +41,6 @@ type inspectTask struct {
 	LatestRunID *domain.RunID    `json:"latest_run_id"`
 }
 
-// inspectReads is the one list of freesided's machine-readable reads: the
-// commands that print what the store holds as JSON and write nothing. A new
-// read is registered here, or the index does not know it exists.
 func inspectReads() []inspectRead {
 	index, record, health, proposals := inspectIndexVersion, taskRecordVersion, systemHealthVersion, proposalCardsVersion
 	conversations, item, images := taskConversationsVersion, attentionItemReadVersion, projectImagesVersion
@@ -177,15 +169,12 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 			return readProjectImagesFrom(ctx, st)
 		}
 	}
-	// storeExisting: a read never migrates a database.
 	handle, client, err := openCommandStore(ctx, *dbPath, store.Options{ApprovedRecipes: approvedRecipes}, storeExisting)
 	if err != nil {
 		return err
 	}
 	if client != nil {
 		defer client.Close()
-		// Print the daemon's bytes instead of decoding and re-encoding them,
-		// so both paths print what one encoder wrote.
 		var body json.RawMessage
 		if err := client.get(ctx, route, nil, &body); err != nil {
 			return err
@@ -200,8 +189,6 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	if err := json.NewEncoder(stdout).Encode(value); err != nil {
 		return err
 	}
-	// Only a direct read gets the note: a served record was read under the
-	// running daemon's own recipe set, which no flag can add to.
 	if reporter, ok := value.(errorKindReporter); ok && reporter.hasErrorKind(taskRecordErrorUnapprovedRecipe) {
 		_, err := fmt.Fprintf(stderr, unapprovedRecipeNote, len(approvedRecipes))
 		return err
@@ -209,14 +196,10 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	return nil
 }
 
-// errorKindReporter is a read that reports the errors that left part of it
-// unread: the task record, the conversations read, the item read, the
-// system-health read, and the proposal cards.
 type errorKindReporter interface {
 	hasErrorKind(kind taskRecordErrorKind) bool
 }
 
-// unapprovedRecipeNote goes to stderr, so stdout stays one JSON value.
 const unapprovedRecipeNote = "freesided inspect: this read approved %d verification recipes, so it " +
 	"could not read evidence it reports as unapproved_recipe. Pass -approved-recipe " +
 	"once per digest the daemon was launched with: approved_recipe in <root>/daemon/settings.json " +

@@ -17,17 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// messageRoute is the control route the message verb calls.
 const messageRoute = "/runs/message"
 
-// runMessageMain implements `freesided message -db <database> -run <id>
-// -invocation <id> [-text <text>]` (issue #3632): it sends an operator's
-// message to a running cordoned writer through the running daemon, as a
-// client's send_writer_message command does, and prints the message's
-// record. With no -text it reads the text from stdin.
-//
-// It needs a running daemon and never opens the store itself: only the
-// running daemon's driver can offer the message to the run.
 func runMessageMain(args []string) {
 	cfg, err := parseMessageCommand(args, os.Stdin, os.Stderr)
 	if err != nil {
@@ -46,7 +37,6 @@ func runMessageMain(args []string) {
 	}
 }
 
-// messageCommandConfig is also the messageRoute control payload.
 type messageCommandConfig struct {
 	DBPath       string              `json:"db_path"`
 	RunID        domain.RunID        `json:"run_id"`
@@ -73,8 +63,6 @@ func parseMessageCommand(args []string, stdin io.Reader, stderr io.Writer) (mess
 	textSet := false
 	flags.Visit(func(f *flag.Flag) { textSet = textSet || f.Name == "text" })
 	if !textSet {
-		// One byte past the bound, so an oversized message is refused by
-		// the record's own check rather than cut short here.
 		read, err := io.ReadAll(io.LimitReader(stdin, domain.MaxOperatorMessageBytes+1))
 		if err != nil {
 			return messageCommandConfig{}, fmt.Errorf("read the message from stdin: %w", err)
@@ -100,8 +88,6 @@ func validateMessageConfig(cfg messageCommandConfig) error {
 	}
 }
 
-// runMessageCommand forwards the message to the daemon that holds
-// cfg.DBPath.
 func runMessageCommand(ctx context.Context, cfg messageCommandConfig) (domain.OperatorMessage, error) {
 	if err := validateMessageConfig(cfg); err != nil {
 		return domain.OperatorMessage{}, fmt.Errorf("message: %w", err)
@@ -112,7 +98,6 @@ func runMessageCommand(ctx context.Context, cfg messageCommandConfig) (domain.Op
 	}
 	defer func() { _ = access.Close() }()
 	if access.client == nil {
-		// The lock was free, so no daemon runs; release it unopened.
 		return domain.OperatorMessage{}, fmt.Errorf(
 			"message: no daemon is running on %s; a message reaches only a running writer", cfg.DBPath)
 	}
@@ -124,10 +109,6 @@ func runMessageCommand(ctx context.Context, cfg messageCommandConfig) (domain.Op
 	return record, nil
 }
 
-// sendMessageInDaemon sends the message inside the running daemon. It skips
-// the client path's active-device gate: no paired device sent it, and the
-// control socket's peer check already limits callers to the daemon's
-// account, which the record names as cli:<account>, as freesided stop does.
 func sendMessageInDaemon(
 	ctx context.Context, attention *signet.Service, cfg messageCommandConfig,
 ) (domain.OperatorMessage, error) {

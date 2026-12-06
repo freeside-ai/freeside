@@ -17,9 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// RetireAbandonedTaskItems is the current-episode convenience entry point.
-// Explicit command repair uses RetireClosedTaskWorkflowItems with its captured
-// ordinal. Neither helper grants closure authority from display lifecycle.
 func RetireAbandonedTaskItems(ctx context.Context, tx *store.WriteTx, taskID domain.TaskID) ([]domain.ItemID, error) {
 	task, err := tx.GetTask(ctx, taskID)
 	if err != nil {
@@ -36,11 +33,6 @@ func RetireAbandonedTaskItems(ctx context.Context, tx *store.WriteTx, taskID dom
 	return RetireClosedTaskWorkflowItems(ctx, tx, taskID, task.CurrentStart().Ordinal)
 }
 
-// OpenTaskWorkflowItems lists the open items the task's workflow episode
-// owns: those bound to the task, and the effect and task proposals that
-// resolve to it through their declaring run though their subject names no
-// task. These are what closing the episode retires, so submit --replace
-// reads the same set before it abandons (#3443).
 func OpenTaskWorkflowItems(ctx context.Context, tx *store.ReadTx, taskID domain.TaskID, ordinal int) ([]domain.AttentionItem, error) {
 	candidates, err := tx.ListOpenAttentionItemRecordsForTask(ctx, taskID)
 	if err != nil {
@@ -70,8 +62,6 @@ func OpenTaskWorkflowItems(ctx context.Context, tx *store.ReadTx, taskID domain.
 	return owned, nil
 }
 
-// RetireClosedTaskWorkflowItems expires only decisions owned by a durable
-// closure. Expiry is not an operator decision and never sets decided_at.
 func RetireClosedTaskWorkflowItems(ctx context.Context, tx *store.WriteTx, taskID domain.TaskID, ordinal int) ([]domain.ItemID, error) {
 	closure, err := tx.GetTaskWorkflowClosure(ctx, taskID, ordinal)
 	if err != nil {
@@ -85,9 +75,6 @@ func RetireClosedTaskWorkflowItems(ctx context.Context, tx *store.WriteTx, taskI
 	}
 	for _, item := range items {
 		item.ItemVersion++
-		// Some readers authenticate structured reason suffixes. The closure
-		// record carries the retirement reason without rewriting those bytes,
-		// and the conclusion repeats it for the closed card.
 		expired, err := item.ConcludeByDaemon(domain.ConcludedByExpiry, closure.ClosedAt.UTC(), reason, nil)
 		if err != nil {
 			return nil, fmt.Errorf("expire abandoned-task item %q: %w", item.ID, err)
@@ -101,9 +88,6 @@ func RetireClosedTaskWorkflowItems(ctx context.Context, tx *store.WriteTx, taskI
 	return retired, nil
 }
 
-// Cleanup is restartable and never supplies the fence. A card whose current
-// evidence policy fails stays visible for repair while other tasks continue.
-// inPass is retireClosedInvocationIntent's.
 func (e *Engine) reconcileWorkflowClosures(ctx context.Context, inPass bool) error {
 	var closures []store.TaskWorkflowClosure
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -134,15 +118,12 @@ func (e *Engine) reconcileWorkflowClosures(ctx context.Context, inPass bool) err
 	return nil
 }
 
-// invocationIntentKinds is every outbox kind that asks for an invocation.
 var invocationIntentKinds = []string{
 	KindProductionInvocationRequested, KindSpecificationInvocationRequested,
 	KindSpecificationDiscussionRequested, KindRemediationInvocationRequested,
 	KindOperatorFeedbackInvocationRequested, kindAgentInvocationRequested,
 }
 
-// pendingIntentBinding authenticates a pending intent's owning run. An empty
-// run means the intent's kind names none here.
 func (e *Engine) pendingIntentBinding(ctx context.Context, entry store.QueueEntry) (invocationBinding, error) {
 	var binding invocationBinding
 	var err error
@@ -188,9 +169,6 @@ func (e *Engine) pendingIntentBinding(ctx context.Context, entry store.QueueEntr
 	return binding, err
 }
 
-// Retirement runs before admission/health holds. Loaders authenticate each
-// request's owning run; unreadable requests remain for their ordinary
-// quarantine path and can never gain closure authority from guessed fields.
 func (e *Engine) retireClosedWorkflowIntents(ctx context.Context, inPass bool) error {
 	for _, kind := range invocationIntentKinds {
 		var pending []store.QueueEntry
@@ -214,17 +192,9 @@ func (e *Engine) retireClosedWorkflowIntents(ctx context.Context, inPass bool) e
 	return nil
 }
 
-// retireClosedInvocationIntent retires entry when its run's workflow is
-// closed, and ends the launch it would have started when that holds its host
-// (unstartedHostLaunch). Only the engine's own pass, which inPass names,
-// calls Start, so only it knows that a launch the driver doesn't know isn't
-// starting: any other caller leaves that launch's intent to the pass.
 func (e *Engine) retireClosedInvocationIntent(
 	ctx context.Context, entry store.QueueEntry, runID domain.RunID, conversationID *domain.ConversationID, inPass bool,
 ) (bool, error) {
-	// Read before the write, because the driver's inspection reads the store
-	// too. A closed workflow stays closed, so a closure the read misses is the
-	// next pass's to retire, with the launch it ends.
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error { return tx.RequireRunWorkflowOpen(ctx, runID) })
 	if !errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return false, err
@@ -259,9 +229,6 @@ func (e *Engine) retireClosedInvocationIntent(
 	return retired, err
 }
 
-// retireInvocationIntent marks entry dispatched without a launch, with the
-// discussion intent it pairs, and idles the conversation that waited on it. An
-// intent already dispatched returns errReplay.
 func retireInvocationIntent(
 	ctx context.Context, tx *store.WriteTx, entry store.QueueEntry, runID domain.RunID, conversationID *domain.ConversationID,
 ) error {
@@ -306,20 +273,10 @@ func retireInvocationIntent(
 	return tx.MarkOutboxDispatched(ctx, entry.IdempotencyKey)
 }
 
-// closedWorkflowResultKey is the inbox key of an attempt's settled result in
-// a closed workflow.
 func closedWorkflowResultKey(id domain.InvocationID) string {
 	return "closed-workflow-result/" + string(id)
 }
 
-// collectClosedRun retains validated provider observations and usage without
-// feeding them to specification, recovery, readiness or publication consumers.
-// An attempt's closed-workflow-result row is written only after its
-// conversation reply has landed, so the row marks the attempt settled, and a
-// settled attempt is never inspected again: re-inspecting it would only
-// repeat a driver call on every pass for as long as the run is kept. A row
-// a daemon before #3452 wrote ahead of a reply that then failed is taken as
-// settled too, so that reply is not retried (accepted in the issue's plan).
 func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, error) {
 	accepted := 0
 	for _, stage := range run.Stages {
@@ -328,7 +285,7 @@ func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, err
 			err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 				entry, err := tx.GetOutbox(ctx, string(attempt.InvocationID))
 				if errors.Is(err, store.ErrNotFound) {
-					return nil // A stage owned by another workflow has no intent here.
+					return nil
 				}
 				if err != nil {
 					return err
@@ -343,7 +300,7 @@ func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, err
 				}
 				admission, err := tx.GetExecutionAdmissionRecord(ctx, attempt.InvocationID)
 				if errors.Is(err, store.ErrNotFound) {
-					return nil // Attended fixtures may predate durable admission.
+					return nil
 				}
 				if err != nil {
 					return err
@@ -374,14 +331,6 @@ func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, err
 				continue
 			}
 			result, ready, err := e.collectWorkflowTerminal(ctx, run.ID, attempt, true)
-			// Absence is neither successful cancellation nor completion, so
-			// neither branch accepts a result or settles the attempt. A lost
-			// session already has its gone observation, written before
-			// Collect found no result. An unknown one gets it here when its
-			// last row still reads pending or running: such a row comes only
-			// from a successful Inspect, so the driver once held the intent
-			// and has lost it since. Gone records that the session is lost,
-			// not how it ended; its terminal class stays unrecorded.
 			if errors.Is(err, exec.ErrUnknownInvocation) {
 				if err := e.recordClosedAttemptGone(ctx, run.ID, attempt.InvocationID); err != nil {
 					return accepted, err
@@ -405,9 +354,6 @@ func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, err
 			if err != nil {
 				return accepted, err
 			}
-			// The reply lands before the row that settles the attempt; a
-			// failed reply leaves it unsettled, so the next pass retries it.
-			// The reply is idempotent, so a crash between the two replays it.
 			if err := e.acceptClosedConversationReply(ctx, run, attempt, result); err != nil {
 				return accepted, err
 			}
@@ -438,11 +384,6 @@ func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, err
 	return accepted, nil
 }
 
-// recordClosedAttemptGone records a closed run's attempt the driver no
-// longer knows as gone and not live, but only over a last observation that
-// reads pending or running. With no row the launch may never have been
-// observed, and any other status already ends the attempt's flight, so
-// either way it writes nothing.
 func (e *Engine) recordClosedAttemptGone(ctx context.Context, runID domain.RunID, invocationID domain.InvocationID) error {
 	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		observations, err := tx.ListInvocationObservations(ctx, runID)
@@ -504,8 +445,6 @@ func (e *Engine) acceptClosedConversationReply(ctx context.Context, run domain.R
 		if err != nil {
 			return err
 		}
-		// Retain an actual authenticated reply only. A refused or malformed
-		// result stays in the observation inbox, with no invented answer.
 		if output.Reply == nil || importer.ContainsSecret([]byte(*output.Reply)) {
 			return nil
 		}
@@ -523,7 +462,7 @@ func (e *Engine) acceptClosedConversationReply(ctx context.Context, run domain.R
 	}, signet.WithPreCommitGate(func(ctx context.Context, tx *store.ReadTx) error {
 		admission, err := tx.GetExecutionAdmissionRecord(ctx, invocation.ID)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil // Legacy attended work has no admission record.
+			return nil
 		}
 		if err != nil {
 			return err

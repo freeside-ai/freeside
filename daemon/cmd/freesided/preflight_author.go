@@ -32,10 +32,6 @@ func compositionChecksPassed(manifest *compositionManifest, names ...string) boo
 	return true
 }
 
-// checkPreflightAuthorInputs reads only objects named by the admitted base
-// commit. It never consults the checkout's working tree or writes to its Git
-// metadata, so candidate edits cannot alter repository or template sources.
-// The admitted host snapshot remains a separate explicit input.
 func checkPreflightAuthorInputs(ctx context.Context, cfg preflightConfig, host engine.ReviewHostInstructions) error {
 	tree, err := preflightBaseTree(ctx, cfg.RepositoryCheckout, cfg.BaseSHA)
 	if err != nil {
@@ -90,8 +86,6 @@ func checkPreflightAuthorInputs(ctx context.Context, cfg preflightConfig, host e
 }
 
 func preflightBaseTree(ctx context.Context, checkout, baseSHA string) (map[string]string, error) {
-	// Match the publication materializer's tree-listing budget so preflight
-	// does not reject supported repositories before selecting author sources.
 	data, err := runPreflightAuthorGit(ctx, checkout, 64<<20, "ls-tree", "-rz", "--full-tree", baseSHA)
 	if err != nil {
 		return nil, err

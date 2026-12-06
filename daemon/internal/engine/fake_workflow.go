@@ -13,9 +13,6 @@ import (
 
 const feedbackStageName = "conversation_feedback"
 
-// FakeRunSpec is the fixed input needed to seed the 1A.0 walking skeleton.
-// The digests are opaque here; the caller registered the approved spec and
-// resolved policy before starting the run (plan §5.12).
 type FakeRunSpec struct {
 	RunID        domain.RunID
 	ProjectID    domain.ProjectID
@@ -23,9 +20,6 @@ type FakeRunSpec struct {
 	PolicyDigest domain.Digest
 }
 
-// StartFakeRun idempotently persists one fake run and ensures its first
-// approval item exists. Existing progress is preserved; a retry with changed
-// fixed bindings fails rather than retargeting the run.
 func (e *Engine) StartFakeRun(ctx context.Context, spec FakeRunSpec) (domain.Run, error) {
 	want := domain.Run{
 		ID: spec.RunID, ProjectID: spec.ProjectID,
@@ -95,10 +89,6 @@ func (e *Engine) reconcileRuns(ctx context.Context) (int, error) {
 		} else if err != nil {
 			return transitions, err
 		}
-		// A Run has no workflow-kind discriminator. StartFakeRun's deterministic
-		// approval item is therefore the concrete 1A.0 ownership marker; never
-		// attach this walking skeleton to unrelated runs merely because they
-		// share the same store.
 		owned, err := e.ownsFakeRun(ctx, snapshotted.Value)
 		if err != nil {
 			return transitions, err
@@ -237,11 +227,7 @@ func initialItem(run domain.Run, displayNames *domain.DisplayNames) domain.Atten
 		ID: initialItemID(run.ID), ProjectID: run.ProjectID,
 		Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(run.ID), RunID: &runID},
 		Type:    domain.AttentionSpecApproval, Priority: domain.PriorityNormal,
-		Reason: "Approve the fake run before conversation feedback.",
-		// Approval is the only concluding choice in this walking skeleton. A
-		// stop command also resolves an item, and the current immutable command
-		// store intentionally has no item-indexed query; offering stop here
-		// would make the two outcomes indistinguishable to the engine.
+		Reason:            "Approve the fake run before conversation feedback.",
 		RequestedDecision: []domain.Action{domain.ActionApprove},
 		DisplayNames:      displayNames,
 		ItemVersion:       1, InterruptionClass: domain.InterruptionPlannedGate,

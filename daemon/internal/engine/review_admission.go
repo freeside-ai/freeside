@@ -11,26 +11,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ReviewRole is what the daemon's composition fixes about one review role's
-// source, which the lineup's agent is held to: the code-owned prompt the
-// source reviews with, the harness client it drives and the vendor whose
-// native instructions it consumes, the allowlist its proxy admits, and the
-// model shape its launch can pass as one argument.
 type ReviewRole struct {
-	Role          domain.RoleName
-	PromptName    string
-	PromptDigest  domain.Digest
-	HarnessClient domain.HarnessClientKind
-	Vendor        domain.AgentVendor
-	// EffectiveEgress is recorded on the snapshot. It is not held to the
-	// route's inference authorities (domain.ValidateReviewAdmissionDerivations).
+	Role            domain.RoleName
+	PromptName      string
+	PromptDigest    domain.Digest
+	HarnessClient   domain.HarnessClientKind
+	Vendor          domain.AgentVendor
 	EffectiveEgress []string
 	ValidModel      func(string) bool
 }
 
-// ReviewRoleAgent is a review role's resolved selection with what its
-// launch passes: the selection's model as the launch names it and the effort
-// as the harness names it.
 type ReviewRoleAgent struct {
 	RoleAgent
 	Model, NativeEffort string
@@ -38,51 +28,11 @@ type ReviewRoleAgent struct {
 	launch domain.LaunchSpec
 }
 
-// ReviewAdmitter resolves the snapshot one review invocation is admitted
-// under. The publication workflow calls it once per invocation, before the
-// review source is asked, and stores what it returns; a refusal fails the
-// invocation and nothing is requested.
 type ReviewAdmitter func(
 	ctx context.Context, role domain.RoleName, runID domain.RunID,
 	invocationID domain.InvocationID, admittedAt time.Time,
 ) (domain.ReviewAdmission, error)
 
-// CheckReviewRole runs the review admission steps for one role (plan §5.4
-// steps 1, 2, and 4): the role's line, the task's or else the lineup's,
-// names an enrollment whose enabled identity and route join; the line names
-// the code-owned review prompt; the enrollment's harness is the one the
-// role's source drives, and the adapter the review launch shape picks for it
-// is that source's vendor; the line's model and effort resolve against the
-// enrollment's catalog under that adapter; the enrollment holds a current
-// credential at now; and the selection names a model and an effort the
-// launch can pass.
-//
-// Step 3, launch coverage, is not enforced for the review roles: the review
-// launch forbids auxiliary inference and no review adapter declares that
-// control yet (#1980), so the launch shape waives it when it picks the
-// adapter. A review has no attempt budget, so the credential is held to the
-// instant of the check. A selection names no offer, so no offer deadline is
-// checked.
-//
-// runID names the run a review is about to be requested for; it is empty at
-// startup and preflight, where no task is in view. A task line for the role
-// selects what runs the way it does for a writer (resolveAttemptRole): the
-// prompt stays the lineup line's, and a line that fails any step refuses the
-// review and never falls back to the lineup's line. So is a line that does
-// not hold against the command that set it. The line selects within the
-// source the daemon composed: the harness and vendor checks refuse a
-// selection the role's source does not drive (#397). The shadow reviewer
-// takes no task line and is not checked for one.
-//
-// The generation's integrity mark is read in the same transaction as the
-// rest but reported after every other step. Any non-nil error refuses
-// admission. Only a *domain.GenerationIntegrityMarkedError returns a checked
-// agent alongside the error, so startup can compose the source while each
-// launch still refuses. Every other error returns a zero agent.
-//
-// The selection gate is not consulted. It holds new writer work until no
-// retired identity owns open work, and that work finishes through its
-// reviews.
 func CheckReviewRole(
 	ctx context.Context, st *store.Store, tree agenttree.Tree,
 	launch func(domain.RoleName) (domain.LaunchSpec, error),
@@ -101,9 +51,6 @@ func CheckReviewRole(
 		found  bool
 		marked error
 	)
-	// One read transaction, so the task's line, the enrollment, its
-	// identity, its current generation, its mark, and its catalog are one
-	// consistent view.
 	err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		if runID != "" && role.TaskLineEligible() {
@@ -120,7 +67,6 @@ func CheckReviewRole(
 			return fmt.Errorf("role %s: %w", role, err)
 		}
 		if err := agent.requireUnmarked(ctx, tx); err != nil {
-			// Only the mark is held for last; a failed read refuses now.
 			if !errors.Is(err, domain.ErrGenerationIntegrityMarked) {
 				return fmt.Errorf("role %s: %w", role, err)
 			}
@@ -132,8 +78,6 @@ func CheckReviewRole(
 		return ReviewRoleAgent{}, errors.Join(ErrAgentNotAdmissible, err)
 	}
 	if found {
-		// Every later refusal names the line that selected the selection.
-		// What it names is printed only as describe allows.
 		refuseRole := refuse
 		refuse = func(format string, args ...any) (ReviewRoleAgent, error) {
 			return refuseRole("task line %s: "+format, append([]any{line.ID}, args...)...)
@@ -147,8 +91,6 @@ func CheckReviewRole(
 		return refuse("%s runs harness client %s, the %s source drives %s",
 			agent.describe(), agent.Enrollment.HarnessClient, role, spec.HarnessClient)
 	}
-	// A store the review source refreshes under its lease has no expiry to
-	// hold it to here; any other observable expiry must not have passed.
 	if agent.Enrollment.RefreshStrategy != domain.RefreshOnDemand {
 		if err := domain.ValidateGenerationExpiryMargin(agent.Enrollment, agent.Generation, now, 0); err != nil {
 			return refuse("%v", err)
@@ -157,9 +99,6 @@ func CheckReviewRole(
 	if agent.launch, err = launch(role); err != nil {
 		return refuse("launch: %v", err)
 	}
-	// The adapter the review launch shape picks for the enrollment's client
-	// and the line's effort. The shape waives auxiliary-inference control,
-	// for the reason review admission skips step 3 (the doc comment above).
 	adapter, err := tree.AdapterForLaunch(
 		agent.Enrollment.HarnessClient, agent.launch, agent.Line.Names.Effort,
 		domain.LaunchCapAuxiliaryInferenceControl,
@@ -174,10 +113,6 @@ func CheckReviewRole(
 	if agent.RoleAgent, err = agent.Select(adapter); err != nil {
 		return refuse("%v", err)
 	}
-	// Every review launch passes a model and an effort, and the approved
-	// review configuration digest covers both. A selection that names
-	// neither would be a launch nobody approved, so it is refused, not run on
-	// the harness's own defaults.
 	agent.Model, agent.NativeEffort = agent.Selection.LaunchValues(adapter.ClientKind)
 	if agent.Model == "" {
 		return refuse("%s names the native-default model, and a review launch always passes one", agent.describe())
@@ -195,12 +130,6 @@ func CheckReviewRole(
 	return agent, nil
 }
 
-// AdmitReview resolves the snapshot one review invocation is admitted under
-// (plan §5.4 step 5): CheckReviewRole's checks for the invocation's run at
-// admittedAt, then the binding an execution admission records, built the same
-// way and citing the task line that chose the selection, with the lineage
-// group its client and model derive and the identity the enrollment belongs
-// to. The caller stores it once and never resolves the invocation again.
 func (s AgentSelection) AdmitReview(
 	ctx context.Context, st *store.Store, spec ReviewRole, runID domain.RunID,
 	invocationID domain.InvocationID, admittedAt time.Time,
@@ -211,9 +140,6 @@ func (s AgentSelection) AdmitReview(
 	if runID == "" {
 		return refuse(errors.New("a review is admitted for a run"))
 	}
-	// As for a writer stage: route the task at its first routable admission,
-	// and hold a routed reviewer whose pool is marked. A hold returns as a
-	// QuotaWindowExhaustedError, not a refusal.
 	if err := s.routeBeforeAdmission(ctx, st, runID, spec.Role, admittedAt); err != nil {
 		return domain.ReviewAdmission{}, fmt.Errorf("admission snapshot: %w", err)
 	}
@@ -233,8 +159,6 @@ func (s AgentSelection) AdmitReview(
 	if err != nil {
 		return refuse(err)
 	}
-	// The closure recheck, so a resolver bug cannot store a snapshot the
-	// domain would refuse.
 	if err := domain.ValidateReviewAdmissionDerivations(
 		admission, agent.Selection, agent.Adapter, agent.Route, agent.launch,
 		agent.Enrollment, agent.Generation, agent.Identity,
