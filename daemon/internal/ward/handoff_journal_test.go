@@ -600,3 +600,86 @@ func TestHandoffWriterFailureMarkFailureLeavesRecordAndLeaseToRecovery(t *testin
 	t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
 	fx.assertReaped(t)
 }
+
+func journalClaimsWantOnlyIdentityLookups(t *testing.T, calls []string) {
+	t.Helper()
+	for _, call := range calls {
+		if !strings.HasPrefix(call, "identity-volume ") {
+			t.Errorf("runtime or leaser saw %q before the refusal; want only identity lookups (calls: %v)", call, calls)
+		}
+	}
+}
+
+type journalClaimsUnatomicJournal struct {
+	HandoffJournal
+}
+
+func TestLeasedHandoffRefusesAJournalWithoutTheAtomicLeasedOpener(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	j := fx.journalled()
+	hs, _ := fx.leased(t)
+	fx.cfg.Journal = journalClaimsUnatomicJournal{j}
+
+	_, err := fx.runSpec(t, hs)
+	wantCheckFailure(t, err, CheckAuthStoreMutationLease)
+	journalClaimsWantOnlyIdentityLookups(t, fx.rt.calls)
+	if rec := j.snapshot(hs.RunID); rec != nil {
+		t.Errorf("journal opened %+v without the atomic leased opener", rec)
+	}
+}
+
+func TestReadHeldHandoffRefusesAJournalWithoutTheAtomicReadHeldOpener(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	j := fx.journalled()
+	_, l := fx.leased(t)
+	fx.cfg.Journal = journalClaimsUnatomicJournal{j}
+	hs := testReadHeldHandoffSpec("run-read-unatomic", "inv-a")
+
+	_, err := fx.runSpec(t, hs)
+	wantCheckFailure(t, err, CheckAuthStoreMutationLease)
+	journalClaimsWantOnlyIdentityLookups(t, fx.rt.calls)
+	if n := l.liveReadHolds(); n != 0 {
+		t.Errorf("%d read holds live after the refusal, want none", n)
+	}
+	if rec := j.snapshot(hs.RunID); rec != nil {
+		t.Errorf("journal opened %+v without the atomic read-held opener", rec)
+	}
+}
+
+func TestHandoffJournalsTheInstructionBundleBeforeTheWriterIsCreated(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	j := fx.journalled()
+	hs := fx.seed(t)
+	hs.Agent.LaunchState = LaunchStateClaudeClean
+	names := namesFor(hs.RunID)
+	var created bool
+	fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+		if spec.Name != names.Agent {
+			return nil
+		}
+		created = true
+		if rec := j.snapshot(hs.RunID); rec == nil || rec.Instructions == nil {
+			t.Errorf("writer created before the instruction bundle was journalled: %+v", rec)
+		}
+		return nil
+	}
+	if _, err := fx.runSpec(t, hs); err != nil {
+		t.Fatalf("Handoff = %v, want success", err)
+	}
+	if !created {
+		t.Fatal("fixture created no writer")
+	}
+}
+
+func TestHandoffQuiescentRefusesAnOpenRecord(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	hs := testHandoffSpec()
+	fx.openRecord(t, hs)
+	if err := fx.backend(t).HandoffQuiescent(context.Background(), hs.RunID); !errors.Is(err, ErrInvalidJournalRecord) {
+		t.Fatalf("HandoffQuiescent(open) = %v, want ErrInvalidJournalRecord", err)
+	}
+}

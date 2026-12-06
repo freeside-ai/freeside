@@ -188,3 +188,19 @@ func sortedResourceNames(r RuntimeResourceNames) RuntimeResourceNames {
 		Networks:   slices.Sorted(slices.Values(r.Networks)),
 	}
 }
+
+func TestInstructionObserverAttestsExactlyTheBundleOrAnEmptyOverlay(t *testing.T) {
+	t.Parallel()
+	script := instructionObserverScript("nonce")
+	file := shellQuote(instructionVolumeTarget + "/" + instructionFileName)
+	for _, required := range []string{
+		"if [ -f " + file + " ] && [ ! -L " + file + " ]; then p=yes;",
+		"-mindepth 1 -maxdepth 1 -print",
+		`{ [ "$p" = yes ] && [ "$n" = 1 ]; }`,
+		`{ [ "$p" = no ] && [ "$n" = 0 ]; }`,
+	} {
+		if !strings.Contains(script, required) {
+			t.Errorf("instruction observer omits %q: %s", required, script)
+		}
+	}
+}

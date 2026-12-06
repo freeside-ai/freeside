@@ -523,3 +523,17 @@ func TestReviewLaunchWithInputsLeasesTheInputVolumeAfterTheReviewSet(t *testing.
 		t.Fatalf("lease volumes = %v, want %v", leaser.volumes, want)
 	}
 }
+
+func TestReviewProviderContainerEnvNamesNoCredentialVariable(t *testing.T) {
+	t.Parallel()
+	for _, p := range allReviewProviders() {
+		for _, entry := range p.containerEnv() {
+			name, _, _ := strings.Cut(entry, "=")
+			for _, marker := range []string{"TOKEN", "KEY", "SECRET", "AUTH", "PASSWORD"} {
+				if strings.Contains(name, marker) {
+					t.Errorf("%s review container env carries credential-shaped %q", p.sourceLabel(), entry)
+				}
+			}
+		}
+	}
+}

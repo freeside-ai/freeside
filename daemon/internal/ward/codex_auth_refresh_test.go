@@ -1337,3 +1337,29 @@ func TestCodexAuthHTTPRefresherDropsAnUnknownVendorCode(t *testing.T) {
 		t.Fatalf("refresh error = %+v, want status only, no code, not revoked", refreshErr)
 	}
 }
+
+func TestCodexAPIKeyReviewLeaseIsANonNilNoOp(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	strategy := codexCredentialStrategy{lc: &CodexReviewLifecycle{}}
+	lease, err := strategy.acquireLease(ctx, CodexReviewConfig{}, CodexReviewLaunchSpec{AuthMode: CodexAuthAPIKey})
+	if err != nil || lease == nil {
+		t.Fatalf("acquireLease = %v, %v; want a non-nil lease", lease, err)
+	}
+	if err := lease.verifyStillAdmissible(ctx); err != nil {
+		t.Fatalf("verifyStillAdmissible = %v, want nil for a no-refresh lease", err)
+	}
+	startCtx, cancel, err := lease.reserveStartAdmission(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if startCtx.Err() == nil || ctx.Err() != nil {
+		t.Fatal("start context is not a cancelable child of the launch context")
+	}
+	for range 2 {
+		if err := lease.release(ctx); err != nil {
+			t.Fatalf("release = %v, want a repeatable no-op", err)
+		}
+	}
+}
