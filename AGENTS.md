@@ -405,8 +405,7 @@ unit, never a fix in passing (Monorepo Scope Discipline).
   re-gate guards against a bit gone stale under current policy, not against
   tampering with the daemon's own database. Other rows decode with plain
   validation (Tier B) or skip and log a bad row (Tier C); see Assurance
-  Tiers. Detail: `daemon/internal/store/entities.go`,
-  `daemon/internal/domain/artifact.go`.
+  Tiers. Detail: `daemon/internal/store/artifact_boundary_test.go`.
 - **Timer-dependent tests:** a test whose behavior depends on real stdlib
   time in the code under test (`time.Timer`, `time.Ticker`, `time.After`, a
   `context` deadline) runs inside a `testing/synctest` bubble, not a
@@ -420,13 +419,13 @@ unit, never a fix in passing (Monorepo Scope Discipline).
   directly or through `PATH`, writes it with `execfixture.Write`, so a
   parallel fork can't make the exec fail with `text file busy`. Fixtures
   nothing executes stay as they are; this is a ratchet, not a sweep.
-  Detail: `daemon/internal/execfixture/execfixture.go`.
+  Detail: `daemon/internal/execfixture/doc.go`.
 - **Fixture git environments:** a test helper that runs git starting from
   the process environment builds it from `gitenv.Scrubbed()` and appends its
   pins, so an inherited `GIT_DIR` never retargets it at the developer's
   repository. `scripts/check.sh daemon test` fails when a helper that skips
   it writes through an inherited `GIT_DIR`. Detail:
-  `daemon/internal/gitenv/gitenv.go`.
+  `daemon/internal/gitenv/doc.go`.
 - **Test shapes:** a new or substantially revised test takes none of the
   seven shapes the 2026-11-16 audit found: a test per add-only migration, a
   store test that migrates from empty, a reopen or kill test per record
