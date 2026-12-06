@@ -2,6 +2,7 @@ package cordon
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -709,4 +710,85 @@ func TestDeviceHoldRefusesWhatItCantShow(t *testing.T) {
 			t.Errorf("%q is registered but invalid", r)
 		}
 	}
+}
+
+func TestDeviceHoldIsNothingForAnUnknownRunOrARecordedEnd(t *testing.T) {
+	t.Parallel()
+	const id = "run-1"
+	cfg := testConfig(t)
+	b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+	if hold, err := b.DeviceHold(t.Context(), id); hold != nil || err != nil {
+		t.Fatalf("DeviceHold(no directory) = %+v, %v; want nothing", hold, err)
+	}
+	l := layoutFor(cfg.RunsRoot, id)
+	if err := os.MkdirAll(l.ctl, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceRecord(l.deviceHold, holdRecord{Version: holdVersion, RunID: id, Reason: HoldRunningDevice, Devices: []string{madeOne}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEndRecord(l, endRecord{RunID: id, EndedBy: EndedByExited}); err != nil {
+		t.Fatal(err)
+	}
+	if hold, err := b.DeviceHold(t.Context(), id); hold != nil || err != nil {
+		t.Fatalf("DeviceHold(recorded end) = %+v, %v; want the stale hold ignored", hold, err)
+	}
+}
+
+func TestHeldDevicesAreBoundedSortedAndDistinct(t *testing.T) {
+	t.Parallel()
+	var devices []string
+	for i := 2*maxHeldDevices - 1; i >= 0; i-- {
+		id := fmt.Sprintf("00000000-0000-0000-0000-%012X", i)
+		devices = append(devices, id, id)
+	}
+	hold := heldBy(HoldRunningDevice, devices)
+	if len(hold.Devices) != maxHeldDevices || !slices.IsSorted(hold.Devices) || len(slices.Compact(slices.Clone(hold.Devices))) != maxHeldDevices {
+		t.Fatalf("heldBy named %d devices %v, want the first %d, sorted, each once", len(hold.Devices), hold.Devices, maxHeldDevices)
+	}
+	if !hold.Valid() {
+		t.Fatalf("heldBy = %+v, which Valid refuses", hold)
+	}
+}
+
+func TestDeviceStepSaysAnUnchangedFailureOnce(t *testing.T) {
+	t.Parallel()
+	var said []string
+	d := &deviceEnd{said: func(err error) { said = append(said, err.Error()) }}
+	for _, msg := range []string{"a", "a", "b", "a"} {
+		d.say(errors.New(msg))
+	}
+	if want := []string{"a", "b", "a"}; !slices.Equal(said, want) {
+		t.Fatalf("said %q, want %q", said, want)
+	}
+}
+
+func TestDeviceStepRetriesAHoldItCouldNotShow(t *testing.T) {
+	t.Parallel()
+	const id = "run-1"
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		f := ownedHost(id)
+		d := deviceStep(t, cfg, id, f)
+		f.boot(madeTwo, "phone", 710)
+		if err := os.Mkdir(d.l.deviceHold, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- d.await(t.Context()) }()
+		synctest.Wait()
+		if err := os.Remove(d.l.deviceHold); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * simulatorPollInterval)
+		synctest.Wait()
+		var rec holdRecord
+		if err := readRecord(d.l.deviceHold, &rec); err != nil || rec.Reason != HoldRunningDevice || !slices.Equal(rec.Devices, []string{madeTwo}) {
+			t.Fatalf("hold record = %+v, %v; want the running device shown once it could be", rec, err)
+		}
+		f.stop(madeTwo)
+		if err := <-done; err != nil {
+			t.Fatalf("await = %v", err)
+		}
+	})
 }
