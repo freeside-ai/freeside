@@ -14,17 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// ExtractClaudeUsage returns the measurements from the terminal result
-// envelopes in a Claude JSON or JSONL transcript, under source. A streamed
-// writer that took an operator's message ends one turn per result, and the
-// CLI (2.1.332, measured) reports each result's token counts for its own
-// turn but its total_cost_usd for the whole session so far. So the token
-// counts are summed over the results and the cost is the last result's
-// (sumClaudeResults). A transcript with no result envelope, because the
-// invocation was killed or lost before it ended, falls back to the partial
-// sum (claudePartialUsage) under domain.UsageSourcePartialTranscript.
-// Malformed or missing telemetry, in any result, is observation absence,
-// not a stage error.
 func ExtractClaudeUsage(
 	transcript []byte,
 	observedAt time.Time,
@@ -59,11 +48,6 @@ func ExtractClaudeUsage(
 	return partial.measurements(observedAt.UTC())
 }
 
-// sumClaudeResults folds each result's measurements into one reading, in
-// the order each metric first appears: the latest billable cost, already a
-// running total, and the sum of every result's token counts by metric. It
-// returns nil when any result had no readable telemetry, since a sum
-// missing a turn would under-report, or when a sum overflows.
 func sumClaudeResults(results [][]UsageMeasurement) []UsageMeasurement {
 	var summed []UsageMeasurement
 	for _, result := range results {
@@ -89,18 +73,6 @@ func sumClaudeResults(results [][]UsageMeasurement) []UsageMeasurement {
 	return summed
 }
 
-// claudePartialUsage sums the usage of a transcript's assistant messages.
-// The pinned CLI (2.1.319) writes one assistant line per content block, and
-// every line of one API message carries that message's id and repeats its
-// usage, so each id counts once and its last line wins. Subagent messages
-// (a parent_tool_use_id) are spend too and count.
-//
-// Each line's usage is the message's usage at the start of its stream: the
-// input and cache counts are final there, but output_tokens is the stream's
-// starting placeholder, not what the message produced, and the CLI never
-// writes the final count to the transcript. So the partial sum leaves output
-// out and reports it as unobserved, rather than record a number that is not
-// output usage (devlog/2026-11-20-1017-partial-usage-source.md).
 type claudePartialUsage struct {
 	messages map[string]claudeMessageUsage
 }
@@ -111,8 +83,6 @@ type claudeMessageUsage struct {
 	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
 }
 
-// add reads one assistant line. A line that doesn't decode, or carries no
-// message id or usage, is skipped, as a cut final line is.
 func (p *claudePartialUsage) add(line []byte) {
 	var record struct {
 		Message *struct {
@@ -128,8 +98,6 @@ func (p *claudePartialUsage) add(line []byte) {
 	p.messages[record.Message.ID] = *record.Message.Usage
 }
 
-// measurements returns one reported_usage measurement per metric any message
-// reported, or nil when none did, a count is negative, or a sum overflows.
 func (p *claudePartialUsage) measurements(observedAt time.Time) []UsageMeasurement {
 	measurements := make([]UsageMeasurement, 0, 3)
 	for _, metric := range []struct {
@@ -245,26 +213,10 @@ func roundUSDMicros(number json.Number) (int64, bool) {
 	return quantity.Int64(), true
 }
 
-// ClaudeUsageRequestID is the control request id the writer's in-container
-// driver sends get_usage under. Only the answer to that request is read, so
-// an initialize response or any other control record is ignored.
 const ClaudeUsageRequestID = "usage-read"
 
-// maxUnixResetSeconds is the last second of year 9999, the largest instant a
-// time.Time can still marshal as JSON. A larger reset would make the stage
-// result unwritable, so it is refused as malformed.
 const maxUnixResetSeconds = 253402300799
 
-// ExtractClaudeUsageCapture reads what the writer's turn told the CLI about
-// the token's provider windows: the last rate_limit_event record for each
-// window, and the last answer to the driver's get_usage request. The
-// transcript is agent output, so the capture is untrusted. Any doubt gives
-// nil, never an error: no result record (the turn did not finish), an
-// unreadable line, a malformed event or answer, a share outside 0 to 100, a
-// capture Validate refuses, or nothing captured. An answer whose rate_limits
-// is null, one that says rate limits are unavailable, or an error answer
-// gives no windows but keeps the events; an answer with no response body is
-// malformed.
 func ExtractClaudeUsageCapture(
 	transcript []byte,
 	observedAt time.Time,
@@ -283,8 +235,6 @@ func ExtractClaudeUsageCapture(
 		if len(line) == 0 {
 			continue
 		}
-		// Unlike the telemetry reader, an unreadable line is doubt, not a
-		// line to skip: it may be the answer or an event.
 		if rejectDuplicateKeys(line) != nil {
 			return nil
 		}
@@ -307,8 +257,6 @@ func ExtractClaudeUsageCapture(
 			if !ok {
 				return nil
 			}
-			// A long turn repeats the event on every request; the last one
-			// is the window's latest status.
 			events[event.Window] = event
 		case "control_response":
 			if record.Response.RequestID == ClaudeUsageRequestID {
@@ -335,18 +283,8 @@ func ExtractClaudeUsageCapture(
 	return &capture
 }
 
-// claudeRejectedStatus is the rate_limit_event status the pinned CLI reports
-// for a window the provider refused, as the Claude collector reads it.
 const claudeRejectedStatus = "rejected"
 
-// ClassifyClaudeQuotaRefusal reads a failed writer turn's transcript for the
-// provider's quota refusal: the one window whose last rate_limit_event is
-// rejected, with that event's reset. The transcript is agent output and the
-// refusal only feeds scheduling. Any doubt gives nil, never a guess: an
-// unreadable line, a malformed event, no rejected window, more than one, or
-// a refusal Validate refuses. A rejected event with no reset is still a
-// refusal, with a nil reset. Unlike ExtractClaudeUsageCapture it requires no
-// result record, because a refused turn need not finish.
 func ClassifyClaudeQuotaRefusal(
 	transcript []byte, rejectDuplicateKeys func([]byte) error,
 ) *domain.QuotaRefusal {
@@ -374,8 +312,6 @@ func ClassifyClaudeQuotaRefusal(
 		if !ok {
 			return nil
 		}
-		// The last event is the window's latest status, so a later allowed
-		// event clears an earlier rejection.
 		events[event.Window] = event
 	}
 	var refusal *domain.QuotaRefusal
@@ -417,22 +353,10 @@ func decodeClaudeRateLimitEvent(line []byte) (ClaudeRateLimitEvent, bool) {
 	return event, true
 }
 
-// ClaudeFableWindow is the window the pinned CLI names the Fable weekly
-// bucket: the seed it builds from a turn's anthropic-ratelimit-unified-7d_oi
-// headers and the rateLimitType of a rate_limit_event that bucket binds. Its
-// get_usage answer carries the same bucket as rate_limits.model_scoped, which
-// decodeClaudeUsageAnswer reads under this name so the answer, the events, and
-// a refusal all describe one window
-// (devlog/2026-11-10-1830-claude-fable-window.md).
 const ClaudeFableWindow = "seven_day_overage_included"
 
-// claudeModelScopedKey is the rate_limits key the pinned CLI (2.1.319) puts
-// per-model weekly buckets under, as an array rather than a named window.
 const claudeModelScopedKey = "model_scoped"
 
-// decodeClaudeUsageAnswer reads one get_usage control response. ok is false
-// only for a malformed answer; a refused or empty answer is ok with no
-// windows.
 func decodeClaudeUsageAnswer(line []byte) ([]ClaudeUsageWindow, bool) {
 	var record struct {
 		Response struct {
@@ -490,22 +414,11 @@ func decodeClaudeUsageAnswer(line []byte) ([]ClaudeUsageWindow, bool) {
 	return windows, true
 }
 
-// claudeUsageLimit is one named window of a get_usage answer.
 type claudeUsageLimit struct {
 	Utilization *float64 `json:"utilization"`
 	ResetsAt    *string  `json:"resets_at"`
 }
 
-// decodeClaudeFableWindow reads rate_limits.model_scoped. On the setup-token
-// path the CLI builds it from the turn's 7d_oi headers alone, so it holds at
-// most one entry, named by the CLI's overage-included-models allowlist
-// ("Fable" by default). That one entry, when it names Fable and carries a
-// share, is the ClaudeFableWindow reading; found is false for anything else
-// the CLI may report there (no entry, no share, another model, or several
-// buckets from an account read), which this reader can't name, so it is left
-// out rather than sinking the answer's other windows. ok is false only when
-// the value is not an array of entries, or the Fable entry's share or reset is
-// malformed.
 func decodeClaudeFableWindow(raw json.RawMessage) (window ClaudeUsageWindow, found, ok bool) {
 	var entries []struct {
 		DisplayName string   `json:"display_name"`
@@ -524,17 +437,11 @@ func decodeClaudeFableWindow(raw json.RawMessage) (window ClaudeUsageWindow, fou
 	return window, ok, ok
 }
 
-// namesFable reports whether a model_scoped display name is Fable: "Fable"
-// or a versioned "Fable 5.1", in any case. The CLI takes the name from its
-// allowlist, whose entries include both.
 func namesFable(displayName string) bool {
 	name := strings.ToLower(displayName)
 	return name == "fable" || strings.HasPrefix(name, "fable ")
 }
 
-// claudeUsageWindow builds one window from a share in percent and an
-// optional RFC 3339 reset. ok is false for a share that rounds outside 0 to
-// 100 or a reset that does not parse.
 func claudeUsageWindow(name string, utilization float64, resetsAt *string) (ClaudeUsageWindow, bool) {
 	share := math.Round(utilization)
 	if share < 0 || share > 100 {

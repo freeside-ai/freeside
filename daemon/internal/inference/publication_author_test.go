@@ -585,3 +585,20 @@ func TestAuthorResultFitsDomainArtifact(t *testing.T) {
 		t.Fatalf("artifact = %+v", artifact)
 	}
 }
+
+func TestAuthorDiffOverItsBudgetIsTruncatedOnARuneBoundaryNotRefused(t *testing.T) {
+	driver := fake.New()
+	scriptExplain(driver, `{"title":"t","body":"b","reviewer_notes":null,"evidence_refs":[],"outcome_summary":"s"}`)
+	client, _, _ := testClient(t, driver, 10)
+	input := authorInput()
+	kept := strings.Repeat("a", (256<<10)-1)
+	input.Diff = kept + "é and the rest"
+	result, err := client.AuthorPublication(t.Context(), input)
+	if err != nil || result.Fallback {
+		t.Fatalf("an oversized diff was refused: %+v, %v", result, err)
+	}
+	requests := driver.Requests()
+	if len(requests) != 1 || requests[0].Fields["diff"] != kept+"\n\n[content truncated to fit the model input budget]" {
+		t.Fatalf("diff sent as %d bytes, want the budget cut before the split rune plus the marker", len(requests[0].Fields["diff"]))
+	}
+}

@@ -14,8 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// Defaults for Config fields left zero. The daemon sets RefreshAge to twice
-// the doctor interval: a reading is stale once one scheduled pass is missed.
 const (
 	DefaultRefreshAge  = 48 * time.Hour
 	DefaultBackoffBase = 5 * time.Minute
@@ -23,37 +21,23 @@ const (
 )
 
 var (
-	// ErrNoCollector means no collector is registered for the harness client
-	// of the pool's collector enrollment, so nothing can be collected.
 	ErrNoCollector = errors.New("no usage collector for the collector enrollment's harness client")
-	// ErrNotRunning means the coordinator's Run has not started or has
-	// returned, so no collection can start.
-	ErrNotRunning = errors.New("usage collection is not running")
+	ErrNotRunning  = errors.New("usage collection is not running")
 
 	errCollectorChanged = errors.New("the pool's collector changed during collection")
 	errDiscarded        = errors.New("reading discarded")
 	errUnchanged        = errors.New("collector unchanged")
 )
 
-// Outcome is how one collection ended. The zero value is invalid by design.
 type Outcome string
 
 const (
-	// OutcomeCollected means the collector answered, supported or
-	// unsupported, and the record holds the answer.
-	OutcomeCollected Outcome = "collected"
-	// OutcomeFailed means the attempt failed; the record keeps its readings
-	// and holds the failure as its refresh status.
-	OutcomeFailed Outcome = "failed"
-	// OutcomeDiscarded means the answer was taken under a collector or
-	// generation since replaced, so nothing was written.
-	OutcomeDiscarded Outcome = "discarded"
-	// OutcomeBackingOff means an earlier failure's backoff had not ended, so
-	// the collector was not asked.
+	OutcomeCollected  Outcome = "collected"
+	OutcomeFailed     Outcome = "failed"
+	OutcomeDiscarded  Outcome = "discarded"
 	OutcomeBackingOff Outcome = "backing_off"
 )
 
-// AllOutcomes is the single registration point for outcomes.
 var AllOutcomes = []Outcome{OutcomeCollected, OutcomeFailed, OutcomeDiscarded, OutcomeBackingOff}
 
 func (o Outcome) valid() bool {
@@ -65,8 +49,6 @@ func (o Outcome) valid() bool {
 	}
 }
 
-// Report is a pool's record after a refresh, with each window's freshness.
-// Observation is nil when the pool has no record yet.
 type Report struct {
 	Pool         domain.UsagePoolID           `json:"pool"`
 	Outcome      Outcome                      `json:"outcome"`
@@ -75,7 +57,6 @@ type Report struct {
 	Windows      []WindowFreshness            `json:"windows"`
 }
 
-// Config tunes a Coordinator. A zero field takes its default.
 type Config struct {
 	RefreshAge  time.Duration
 	BackoffBase time.Duration
@@ -84,10 +65,6 @@ type Config struct {
 	Logger      *slog.Logger
 }
 
-// Coordinator runs collection for every pool. At most one collection per pool
-// is in flight; a trigger that arrives while one runs joins it. Backoff and
-// reset timers are in memory: a restart starts with no backoff and rearms
-// the timers from the stored records.
 type Coordinator struct {
 	store      *store.Store
 	collectors map[domain.HarnessClientKind]ward.UsageCollector
@@ -98,23 +75,17 @@ type Coordinator struct {
 	inflight map[domain.UsagePoolID]*collection
 	backoffs map[domain.UsagePoolID]backoff
 	resets   map[domain.UsagePoolID]*time.Timer
-	// epochs counts each pool's reassignments, so a collection that settles
-	// after one leaves the new collector's backoff and timer alone.
-	epochs  map[domain.UsagePoolID]int
-	running sync.WaitGroup
+	epochs   map[domain.UsagePoolID]int
+	running  sync.WaitGroup
 }
 
 type collection struct {
-	done   chan struct{}
-	report Report
-	err    error
-	// again asks for another collection after this one; guarded by c.mu.
-	again bool
-	// againPastBackoff makes that next collection start even when this one
-	// fails into backoff; guarded by c.mu. Only CaptureArrived sets it.
+	done             chan struct{}
+	report           Report
+	err              error
+	again            bool
 	againPastBackoff bool
-	// epoch is the pool's reassignment count when this collection started.
-	epoch int
+	epoch            int
 }
 
 type backoff struct {
@@ -122,8 +93,6 @@ type backoff struct {
 	until    time.Time
 }
 
-// New returns a coordinator over st that collects through collectors, one per
-// harness client. Nothing collects until Start.
 func New(
 	st *store.Store, collectors map[domain.HarnessClientKind]ward.UsageCollector, cfg Config,
 ) *Coordinator {
@@ -151,10 +120,6 @@ func New(
 	}
 }
 
-// Start serves triggers until ctx ends. It arms a reset timer for every
-// stored record, and starts a collection now for a pool whose window reset
-// passed after its reading, as while the daemon was down. It returns once
-// triggers are served, so a caller starts it before anything can trigger.
 func (c *Coordinator) Start(ctx context.Context) {
 	c.mu.Lock()
 	c.runCtx = ctx
@@ -180,8 +145,6 @@ func (c *Coordinator) Start(ctx context.Context) {
 	}
 }
 
-// Wait returns after Start's ctx ends, the reset timers stop, and every
-// collection in flight finishes.
 func (c *Coordinator) Wait() {
 	c.mu.Lock()
 	ctx := c.runCtx
@@ -196,8 +159,6 @@ func (c *Coordinator) Wait() {
 	c.running.Wait()
 }
 
-// CollectAll starts one collection for every pool that has an enrollment, the
-// scheduled doctor pass's trigger, and returns without waiting for them.
 func (c *Coordinator) CollectAll(ctx context.Context) error {
 	var pools []domain.UsagePoolID
 	if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -229,34 +190,14 @@ func (c *Coordinator) CollectAll(ctx context.Context) error {
 	return nil
 }
 
-// RequestRefresh starts a collection that begins after the request, and
-// returns without waiting for it: the client's refresh, after its command
-// commits. A collection in flight gets another after it. During backoff it
-// starts nothing, as Refresh does not ask the collector then.
 func (c *Coordinator) RequestRefresh(pool domain.UsagePoolID) {
 	c.trigger(pool, "operator refresh", true)
 }
 
-// RateLimitEvent starts a collection for a pool whose run reported a provider
-// rate-limit event, and returns without waiting for it.
 func (c *Coordinator) RateLimitEvent(pool domain.UsagePoolID) {
 	c.trigger(pool, "rate-limit event", false)
 }
 
-// CaptureArrived starts a collection for a pool whose collector now holds a
-// new answer in memory: the writer turn's usage capture that a Claude
-// collector keeps (ward.ClaudeUsageCollector). It does nothing unless
-// enrollment is the pool's collector at its current generation, since only
-// that capture can reach the record. It returns without waiting for the
-// collection.
-//
-// Unlike every other trigger it starts the collection during backoff, and a
-// collection in flight gets another after it even if that one fails into
-// backoff. Backoff spares a provider repeated requests; asking a collector
-// that answers from memory costs the provider nothing, and the backoff an
-// empty memory built up after a restart would otherwise hold the first
-// capture for hours. A collector that calls the provider must not be fed by
-// this trigger.
 func (c *Coordinator) CaptureArrived(
 	ctx context.Context, pool domain.UsagePoolID, enrollment domain.ClientEnrollmentID, generation int,
 ) error {
@@ -288,9 +229,6 @@ func (c *Coordinator) CaptureArrived(
 	return nil
 }
 
-// Refresh joins the pool's collection in flight, or starts one, and returns
-// the record it left. During backoff it returns the stored record and when
-// the backoff ends, without asking the collector.
 func (c *Coordinator) Refresh(ctx context.Context, pool domain.UsagePoolID) (Report, error) {
 	running, until, err := c.start(pool, false)
 	if err != nil {
@@ -313,11 +251,6 @@ func (c *Coordinator) Refresh(ctx context.Context, pool domain.UsagePoolID) (Rep
 	}
 }
 
-// ApplyPartial records one window reading a run's live event carried, leaving
-// every other window, and reports whether it was recorded. A reading from
-// anyone but the collector, or before the collector's last attempt
-// succeeded, is dropped and a full collection starts instead. A reading taken
-// under a replaced generation, or older than the one held, is discarded.
 func (c *Coordinator) ApplyPartial(
 	ctx context.Context, pool domain.UsagePoolID, reading domain.WindowReading,
 ) (bool, error) {
@@ -358,8 +291,6 @@ func (c *Coordinator) ApplyPartial(
 	return true, nil
 }
 
-// SetCollector reassigns the pool's collector, then starts a collection under
-// the new one. The old collector's backoff and reset timer go with it.
 func (c *Coordinator) SetCollector(
 	ctx context.Context, pool domain.UsagePoolID, collector domain.ClientEnrollmentID,
 ) (Reassignment, error) {
@@ -371,10 +302,6 @@ func (c *Coordinator) SetCollector(
 	return result, nil
 }
 
-// CollectorReassigned drops the old collector's backoff and reset timer and
-// starts a collection under the new one, without waiting for it. Call it
-// once a recorded reassignment has committed, never before: a collection
-// that started earlier would read the old collector.
 func (c *Coordinator) CollectorReassigned(pool domain.UsagePoolID) {
 	c.mu.Lock()
 	c.epochs[pool]++
@@ -387,8 +314,6 @@ func (c *Coordinator) CollectorReassigned(pool domain.UsagePoolID) {
 	c.trigger(pool, "collector reassigned", true)
 }
 
-// Reassignment is the outcome of a collector reassignment. Recorded is false
-// when the pool already had that collector, so no revision was written.
 type Reassignment struct {
 	Pool              domain.UsagePoolID        `json:"pool"`
 	PreviousCollector domain.ClientEnrollmentID `json:"previous_collector"`
@@ -396,10 +321,6 @@ type Reassignment struct {
 	Recorded          bool                      `json:"recorded"`
 }
 
-// Reassign records collector as the pool's collector, stamped by now inside
-// the write, as a new record revision, without starting a collection: the
-// operator's explicit action and the only way the collector changes. An
-// enrollment not on the pool fails with store.ErrEnrollmentNotOnPool.
 func Reassign(
 	ctx context.Context, st *store.Store, pool domain.UsagePoolID, collector domain.ClientEnrollmentID,
 	now func() time.Time,
@@ -409,13 +330,10 @@ func Reassign(
 		applyErr error
 	)
 	err := st.Write(ctx, func(tx *store.WriteTx) error {
-		// Stamped inside the transaction, so no writer that committed first
-		// holds a later instant.
 		if result, applyErr = ReassignTx(ctx, tx, pool, collector, now()); applyErr != nil {
 			return applyErr
 		}
 		if !result.Recorded {
-			// Nothing written: roll back so the revision does not move.
 			return errUnchanged
 		}
 		return nil
@@ -431,10 +349,6 @@ func Reassign(
 	return result, nil
 }
 
-// ReassignTx is Reassign in the caller's transaction, so the record commits
-// with whatever else the caller writes. It writes nothing when the pool
-// already has collector, and refuses an enrollment not on the pool with
-// store.ErrEnrollmentNotOnPool whatever the stored record's stamp.
 func ReassignTx(
 	ctx context.Context, tx *store.WriteTx, pool domain.UsagePoolID, collector domain.ClientEnrollmentID, at time.Time,
 ) (Reassignment, error) {
@@ -445,9 +359,6 @@ func ReassignTx(
 		if record.Collector == collector {
 			return result, nil
 		}
-		// Membership first: the write checks revision order before it
-		// reaches its own membership check, so a newer stored record would
-		// report a stale write in place of the real refusal.
 		err = tx.RequireEnrollmentOnPool(ctx, pool, collector)
 	}
 	if err == nil {
@@ -460,8 +371,6 @@ func ReassignTx(
 	return result, nil
 }
 
-// trigger starts a collection without waiting for it, logging why none
-// could start. A fresh trigger needs a collection that starts after it.
 func (c *Coordinator) trigger(pool domain.UsagePoolID, reason string, fresh bool) {
 	if _, until, err := c.start(pool, fresh); err != nil {
 		c.cfg.Logger.Warn("usage collection not started", "pool", pool, "trigger", reason, "error", err)
@@ -470,10 +379,6 @@ func (c *Coordinator) trigger(pool domain.UsagePoolID, reason string, fresh bool
 	}
 }
 
-// start returns the pool's collection in flight or a new one. During backoff
-// it returns no collection and when the backoff ends. A fresh start that
-// joins a collection in flight has another run after it: that one may have
-// read the pool before the event the trigger reports.
 func (c *Coordinator) start(pool domain.UsagePoolID, fresh bool) (*collection, time.Time, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -494,8 +399,6 @@ func (c *Coordinator) start(pool domain.UsagePoolID, fresh bool) (*collection, t
 	go func() {
 		defer c.running.Done()
 		report, retryAfter, err := c.collect(ctx, pool)
-		// A reassignment during the call discards the old collector's answer;
-		// the new collector collects next.
 		changed := errors.Is(err, errCollectorChanged)
 		if changed {
 			report, err = c.report(pool, OutcomeDiscarded, nil), nil
@@ -520,9 +423,6 @@ func (c *Coordinator) start(pool domain.UsagePoolID, fresh bool) (*collection, t
 	return running, time.Time{}, nil
 }
 
-// settle updates the pool's backoff and reset timer after a collection. A
-// collection that started before a reassignment settles nothing: its outcome
-// is the old collector's. The caller holds c.mu.
 func (c *Coordinator) settle(pool domain.UsagePoolID, running *collection, report Report, retryAfter time.Duration) {
 	if running.epoch != c.epochs[pool] {
 		return
@@ -547,12 +447,6 @@ func (c *Coordinator) settle(pool domain.UsagePoolID, running *collection, repor
 	}
 }
 
-// armReset arms the pool's one reset timer at the record's next reset, so the
-// pool collects once after it, and no sooner than a backoff ends. When owed,
-// after a collection that did not land, a reset the record has not seen since
-// it passed is still owed its collection, so the timer also retries it, no
-// sooner than one backoff base: a collector that keeps answering without
-// landing is asked at that pace at most. The caller holds c.mu.
 func (c *Coordinator) armReset(record domain.PoolUsageObservation, owed bool) {
 	if timer := c.resets[record.Pool]; timer != nil {
 		timer.Stop()
@@ -576,10 +470,6 @@ func (c *Coordinator) armReset(record domain.PoolUsageObservation, owed bool) {
 	c.resets[pool] = time.AfterFunc(at.Sub(now), func() { c.resetReached(pool) })
 }
 
-// resetReached collects once after a window's reset. During backoff it tries
-// again when the backoff ends, so the reset is not lost. That timer replaces
-// the pool's reset timer: an earlier reset would wait for the backoff too, and
-// the collection at its end re-arms any later reset the record names.
 func (c *Coordinator) resetReached(pool domain.UsagePoolID) {
 	_, until, err := c.start(pool, true)
 	if err != nil || until.IsZero() {
@@ -596,10 +486,6 @@ func (c *Coordinator) resetReached(pool domain.UsagePoolID) {
 	c.resets[pool] = time.AfterFunc(until.Sub(c.cfg.Now()), func() { c.resetReached(pool) })
 }
 
-// collect runs one collection: read the record and the collector's current
-// generation, ask the collector outside any transaction, then reread and
-// write in one client-visible transaction. The write discards an answer
-// taken under a collector or generation since replaced.
 func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Report, time.Duration, error) {
 	var (
 		record     domain.PoolUsageObservation
@@ -646,12 +532,8 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 	if errors.As(callErr, &throttle) {
 		retryAfter = throttle.RetryAfter
 	}
-	// held is the record as the write found it, which a discarded answer
-	// leaves in place.
 	var written, held domain.PoolUsageObservation
 	err := c.store.Write(ctx, func(tx *store.WriteTx) error {
-		// Stamped inside the transaction, so no writer that committed first
-		// holds a later instant.
 		at := c.cfg.Now()
 		stored, err := storedOrDefault(ctx, &tx.ReadTx, pool)
 		if err != nil {
@@ -661,13 +543,9 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 		if stored.Collector != record.Collector {
 			return errCollectorChanged
 		}
-		// A reading that landed during the call, such as a partial update, is
-		// later than this answer, which would replace it or drop its window.
 		if !sameReadings(stored.Windows, record.Windows) {
 			return errDiscarded
 		}
-		// An answer taken under a generation since replaced is discarded
-		// whole, readings or not: it describes a credential that is gone.
 		if current, err := currentGeneration(ctx, &tx.ReadTx, record.Collector); err != nil {
 			return err
 		} else if current != generation {
@@ -677,12 +555,8 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 		err = tx.RecordPoolUsageObservation(ctx, written, at)
 		switch {
 		case errors.Is(err, store.ErrReadingGenerationReplaced), errors.Is(err, store.ErrStaleWrite):
-			// A later reading of a window, such as a partial update that
-			// committed during the call, supersedes this answer.
 			return errDiscarded
 		case err != nil && callErr == nil:
-			// The answer itself was refused, so the attempt failed: keep the
-			// readings and record why.
 			callErr = err
 			written = applyCollection(stored, ward.UsageCollection{}, err, at)
 			return tx.RecordPoolUsageObservation(ctx, written, at)
@@ -702,7 +576,6 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 	return c.report(pool, outcome, &written), retryAfter, nil
 }
 
-// storedRecord returns the pool's record, nil when it has none.
 func (c *Coordinator) storedRecord(ctx context.Context, pool domain.UsagePoolID) (*domain.PoolUsageObservation, error) {
 	var record *domain.PoolUsageObservation
 	err := c.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -726,8 +599,6 @@ func (c *Coordinator) report(pool domain.UsagePoolID, outcome Outcome, record *d
 	return report
 }
 
-// storedOrDefault returns the pool's record, or an empty one under the pool's
-// default collector when it has none.
 func storedOrDefault(ctx context.Context, tx *store.ReadTx, pool domain.UsagePoolID) (domain.PoolUsageObservation, error) {
 	record, err := tx.GetPoolUsageObservation(ctx, pool)
 	if !errors.Is(err, store.ErrNotFound) {
@@ -740,8 +611,6 @@ func storedOrDefault(ctx context.Context, tx *store.ReadTx, pool domain.UsagePoo
 	return domain.PoolUsageObservation{Pool: pool, Collector: collector}, nil
 }
 
-// currentGeneration returns the enrollment's current generation ordinal, zero
-// when it has none.
 func currentGeneration(ctx context.Context, tx *store.ReadTx, id domain.ClientEnrollmentID) (int, error) {
 	current, err := tx.CurrentEnrollmentGeneration(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -750,8 +619,6 @@ func currentGeneration(ctx context.Context, tx *store.ReadTx, id domain.ClientEn
 	return current.Ordinal, err
 }
 
-// sameReadings reports whether two window sets hold the same readings. A new
-// reading of a window always carries a later observation time.
 func sameReadings(left, right []domain.WindowReading) bool {
 	return slices.EqualFunc(left, right, func(l, r domain.WindowReading) bool {
 		return l.Window == r.Window && l.EnrollmentID == r.EnrollmentID && l.Generation == r.Generation &&
@@ -759,9 +626,6 @@ func sameReadings(left, right []domain.WindowReading) bool {
 	})
 }
 
-// requireStamped refuses an answer with a reading the collector did not stamp
-// with the enrollment and generation it was asked under. The collector's
-// stamp is its claim, so a mismatch is a failed attempt, not a reading.
 func requireStamped(readings []domain.WindowReading, enrollment domain.ClientEnrollmentID, generation int) error {
 	for _, reading := range readings {
 		if reading.EnrollmentID != enrollment || reading.Generation != generation {

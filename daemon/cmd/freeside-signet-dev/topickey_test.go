@@ -349,3 +349,17 @@ func TestLoadOrCreateTopicKeyRejectsFifo(t *testing.T) {
 		t.Fatal("loadOrCreateTopicKey blocked on a FIFO key path instead of failing closed")
 	}
 }
+
+func TestResolveTopicKeyRejectsStorePathsDifferingOnlyInCase(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "signet.db")
+	for _, keyPath := range []string{
+		filepath.Join(dir, "SIGNET.DB"),
+		filepath.Join(dir, "Signet.db.BLOBS", "ab", "cdef"),
+	} {
+		if _, err := resolveTopicKey(keyPath, dbPath, false); !errors.Is(err, errTopicKeyInStore) {
+			t.Errorf("%s: err = %v, want errTopicKeyInStore", keyPath, err)
+		}
+	}
+}

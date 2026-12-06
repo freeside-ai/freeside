@@ -8,9 +8,6 @@ import (
 
 const convergenceSubmissionProject domain.ProjectID = "submission-convergence"
 
-// The convergence harness accepts submissions but runs no engine dispatcher.
-// Its fixed test project exercises the real transaction and approval boundary
-// without starting an agent or publishing anything.
 func convergenceManualInitiator(project domain.ProjectID) (engine.ManualInitiator, bool) {
 	if project != convergenceSubmissionProject {
 		return engine.ManualInitiator{}, false

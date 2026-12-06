@@ -59,3 +59,10 @@ func TestPinnedTemplateConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestScreenFieldRefusesAnUnknownFieldWithoutNamingIt(t *testing.T) {
+	err := ScreenField("forged_field", "plain prose", 100)
+	if err == nil || strings.Contains(err.Error(), "forged_field") {
+		t.Fatalf("ScreenField(unknown) = %v, want a refusal that does not echo the name", err)
+	}
+}

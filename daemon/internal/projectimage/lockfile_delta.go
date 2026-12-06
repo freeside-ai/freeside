@@ -17,11 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// RebuildRefusal is domain.RebuildRefusal; the gate and the engine keep naming
-// it here.
 type RebuildRefusal = domain.RebuildRefusal
 
-// The refusal clauses, re-exported from domain.
 const (
 	RebuildRefusalUndeclaredAuthority    = domain.RebuildRefusalUndeclaredAuthority
 	RebuildRefusalUnpinnedSource         = domain.RebuildRefusalUnpinnedSource
@@ -35,27 +32,14 @@ const (
 	RebuildRefusalProofFailed            = domain.RebuildRefusalProofFailed
 )
 
-// AllRebuildRefusals is domain.AllRebuildRefusals.
 var AllRebuildRefusals = domain.AllRebuildRefusals
 
-// LockfileDelta summarizes what a candidate's lockfile changes against its
-// base's: package-lock.json for an npm image, go.sum for a Go image. It is the
-// account a rebuild record keeps, never the parsed tree.
 type LockfileDelta struct {
-	// Changed counts packages, or Go module versions, the head lockfile adds
-	// or pins differently; for Go, also a version go.mod newly requires.
-	Changed int `json:"changed"`
-	// Removed counts packages, or Go module versions, only the base lockfile
-	// holds.
-	Removed int `json:"removed"`
-	// Hosts are the registry hosts the changed packages resolve from, sorted.
-	// For a Go image that is the build's one module proxy.
-	Hosts []string `json:"hosts"`
+	Changed int      `json:"changed"`
+	Removed int      `json:"removed"`
+	Hosts   []string `json:"hosts"`
 }
 
-// lockfileRefusal is a gate verdict from the lockfile reader: the clause and
-// a short account of what failed it. Detail may quote text the candidate
-// wrote, always bounded and quoted.
 type lockfileRefusal struct {
 	clause RebuildRefusal
 	detail string
@@ -65,11 +49,6 @@ func refuseLockfile(clause RebuildRefusal, format string, args ...any) *lockfile
 	return &lockfileRefusal{clause: clause, detail: fmt.Sprintf(format, args...)}
 }
 
-// gateFindings collects every clause the gate refuses, in the order the gate
-// reaches them, keeping the first detail of each clause. The first finding
-// is the refusal the gate reported before it collected findings, which the
-// publication lane still reports alone; the upkeep job classifies them all.
-// One finding per clause bounds what a lockfile of thousands of entries adds.
 type gateFindings []lockfileRefusal
 
 func (f *gateFindings) add(refusal *lockfileRefusal) {
@@ -81,8 +60,6 @@ func (f *gateFindings) add(refusal *lockfileRefusal) {
 	*f = append(*f, *refusal)
 }
 
-// quotedLockfileText bounds and quotes candidate-written text for a refusal
-// detail: a lockfile key or URL can be megabytes long and hold any bytes.
 func quotedLockfileText(text string) string {
 	const limit = 200
 	if len(text) > limit {
@@ -91,79 +68,33 @@ func quotedLockfileText(text string) string {
 	return strconv.Quote(text)
 }
 
-// The lockfile and package.json are the candidate's bytes, and npm reads them
-// again inside the build with network access. So this reader is a
-// returned-object trust boundary with one rule: anything it does not
-// positively recognize in what the candidate changed refuses the gate.
-//
-// What npm does with these files decides what must be recognized. `npm ci`
-// trusts a lock entry's `resolved` only while every dependency edge that
-// reaches the entry is satisfied by it. An edge whose spec is a URL, a git
-// reference, or a path is satisfied only by an entry resolved from that exact
-// source, so npm quietly re-resolves it from the spec, and its lockfile check
-// compares nothing but location and version. An entry with no `resolved` is
-// fetched by name and version, or by its `version` when that is a URL. The
-// package name npm fetches is spliced from the entry's key. A `hasShrinkwrap`
-// entry hands resolution to a file inside its tarball.
-
 const (
 	packageNamePattern = `[A-Za-z0-9][A-Za-z0-9._-]*`
 	scopedNamePattern  = `(?:@` + packageNamePattern + `/)?` + packageNamePattern
 )
 
 var (
-	// lockfileKeyPattern is the only shape of `packages` key a changed entry
-	// may have: nested node_modules directories of plain package names. npm
-	// derives the name it fetches from the key, so a key holding `:`, `@`, or
-	// `#` past the scope would be parsed as a source.
 	lockfileKeyPattern = regexp.MustCompile(
 		`^node_modules/` + scopedNamePattern + `(?:/node_modules/` + scopedNamePattern + `)*$`)
-	packageNameRegexp = regexp.MustCompile(`^` + scopedNamePattern + `$`)
-	// exactVersionPattern is a plain semantic version, never a URL or a range.
+	packageNameRegexp   = regexp.MustCompile(`^` + scopedNamePattern + `$`)
 	exactVersionPattern = regexp.MustCompile(
 		`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
-	// registrySpecPattern holds the characters of a version, a range, or a
-	// dist-tag. It has no `:`, `/`, `@`, `#`, or `\`, the characters every
-	// URL, git, alias, and path spec needs.
-	registrySpecPattern = regexp.MustCompile(`^[0-9A-Za-z^~<>=|*+ .-]*$`)
-	// tarballSpecPattern is npm's own test for a spec that names a local file,
-	// copied with its unescaped dot so the two agree on every input.
-	tarballSpecPattern = regexp.MustCompile(`(?i)[.](?:tgz|tar.gz|tar)$`)
-	// sha512IntegrityPattern is one sha512 SRI value. npm verifies a tarball
-	// against the strongest hash it recognizes and against nothing at all when
-	// it recognizes none, so a weaker or malformed value is no pin.
+	registrySpecPattern    = regexp.MustCompile(`^[0-9A-Za-z^~<>=|*+ .-]*$`)
+	tarballSpecPattern     = regexp.MustCompile(`(?i)[.](?:tgz|tar.gz|tar)$`)
 	sha512IntegrityPattern = regexp.MustCompile(`^sha512-[A-Za-z0-9+/]{86}==$`)
 )
 
-// dependencyFields are the maps of name to spec that both package.json and a
-// lock entry declare dependency edges with.
 var dependencyFields = []string{
 	"dependencies", "devDependencies", "optionalDependencies", "peerDependencies",
 }
 
-// gitForgeHosts are the hosts npm reads a URL on as a git repository, which it
-// clones without checking an integrity value. A registry that shares one of
-// these hosts is refused with it.
 var gitForgeHosts = []string{"github.com", "gist.github.com", "gitlab.com", "bitbucket.org", "git.sr.ht"}
 
-// inertEntryFields are the lock-entry fields that say nothing about where a
-// package comes from or what resolves beneath it.
 var inertEntryFields = []string{
 	"dev", "optional", "devOptional", "peer", "hasInstallScript", "deprecated",
 	"license", "engines", "os", "cpu", "libc", "bin", "funding", "peerDependenciesMeta",
 }
 
-// decodeObject decodes one JSON object into its members, refusing a repeated
-// key. Fields are then looked up by exact key, never through struct tags:
-// encoding/json matches struct fields case-insensitively and npm does not, so
-// a struct decode would let `"Resolved"` shadow the `"resolved"` npm fetches.
-//
-// The repeat check is also what keeps two parsers on one answer. Go decodes an
-// unpaired surrogate escape as U+FFFD and JavaScript keeps it, so a key npm
-// sees as distinct can land on another here; the two then repeat. The check is
-// the daemon's shared one, which also refuses two keys that differ only by
-// case, at any depth. npm tells those apart, so this refuses a tree that holds
-// both, which no case-insensitive filesystem could install either.
 func decodeObject(raw []byte) (map[string]json.RawMessage, error) {
 	if !bytes.HasPrefix(bytes.TrimLeft(raw, " \t\r\n"), []byte("{")) {
 		return nil, errors.New("is not a JSON object")
@@ -178,7 +109,6 @@ func decodeObject(raw []byte) (map[string]json.RawMessage, error) {
 	return members, nil
 }
 
-// jsonString reads a member that must be a JSON string.
 func jsonString(raw json.RawMessage) (string, bool) {
 	var value string
 	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &value) != nil {
@@ -187,10 +117,6 @@ func jsonString(raw json.RawMessage) (string, bool) {
 	return value, true
 }
 
-// sameJSON reports whether two members hold the same bytes apart from
-// whitespace. Byte equality is the one comparison that needs no model of what
-// npm reads: an entry the base holds byte for byte is the entry a person
-// already approved. An absent member equals only an absent one.
 func sameJSON(a, b json.RawMessage) bool {
 	if len(a) == 0 || len(b) == 0 {
 		return len(a) == len(b)
@@ -202,18 +128,11 @@ func sameJSON(a, b json.RawMessage) bool {
 	return bytes.Equal(compactA.Bytes(), compactB.Bytes())
 }
 
-// registrySpec reports whether spec asks the registry for a package by
-// version, range, or tag. Every other kind of spec names its own source. An
-// `npm:` alias is refused with them: it asks the registry too, but for another
-// package than the entry's key names, and the gate does not model how npm
-// matches the two.
 func registrySpec(spec string) bool {
 	return registrySpecPattern.MatchString(spec) && !strings.HasPrefix(spec, ".") &&
 		!tarballSpecPattern.MatchString(spec)
 }
 
-// dependencySpecs reads one dependency map of a package object: absent is
-// empty, and anything but an object of strings is an error.
 func dependencySpecs(pkg map[string]json.RawMessage, field string) (map[string]string, error) {
 	raw, present := pkg[field]
 	if !present {
@@ -234,7 +153,6 @@ func dependencySpecs(pkg map[string]json.RawMessage, field string) (map[string]s
 	return specs, nil
 }
 
-// declaredDependencies reads every dependency map of one package object.
 func declaredDependencies(pkg map[string]json.RawMessage) (map[string]map[string]string, error) {
 	declared := make(map[string]map[string]string, len(dependencyFields))
 	for _, field := range dependencyFields {
@@ -248,20 +166,15 @@ func declaredDependencies(pkg map[string]json.RawMessage) (map[string]map[string
 }
 
 type parsedLockfile struct {
-	root map[string]json.RawMessage
-	// packages holds every entry but the root's, undecoded.
+	root     map[string]json.RawMessage
 	packages map[string]json.RawMessage
 }
 
-// parseLockfile reads the frame of an npm v2 or v3 package-lock.json: its
-// version, its root entry, and its package entries by key.
 func parseLockfile(content []byte) (parsedLockfile, error) {
 	top, err := decodeObject(content)
 	if err != nil {
 		return parsedLockfile{}, fmt.Errorf("package-lock.json %w", err)
 	}
-	// The literal token, not a decoded number: "3" and 3.0 are forms npm does
-	// not write, and nothing here needs to guess how it would read them.
 	if version := string(top["lockfileVersion"]); version != "2" && version != "3" {
 		return parsedLockfile{}, errors.New("package-lock.json lockfileVersion is not 2 or 3")
 	}
@@ -281,7 +194,6 @@ func parseLockfile(content []byte) (parsedLockfile, error) {
 	return parsedLockfile{root: root, packages: packages}, nil
 }
 
-// enclosingPackage is the key of the package whose directory holds key's.
 func enclosingPackage(key string) (string, bool) {
 	cut := strings.LastIndex(key, "/node_modules/")
 	if cut < 0 {
@@ -290,10 +202,6 @@ func enclosingPackage(key string) (string, bool) {
 	return key[:cut], true
 }
 
-// examineChangedPackage applies the gate to one lock entry the candidate adds
-// or changes, adding each clause it fails to findings, and returns the host it
-// resolves from. A nil registries skips only the authority check: the run
-// declares no set to check a host against, which the gate refuses on its own.
 func examineChangedPackage(
 	key string, raw json.RawMessage, registries *domain.RegistrySet, findings *gateFindings,
 ) string {
@@ -328,9 +236,6 @@ func examineChangedPackage(
 				integrity = text
 			}
 		case field == "link" || field == "inBundle" || field == "hasShrinkwrap" || field == "extraneous":
-			// Each hands the package's source to something the lockfile does
-			// not pin: a local directory, another package's tarball, or a
-			// second lockfile inside this one's tarball.
 			if string(value) != "false" {
 				findings.add(refuseLockfile(RebuildRefusalUnpinnedSource,
 					"package %s is marked %s, so the lockfile does not pin its source", quotedKey, field))
@@ -352,8 +257,6 @@ func examineChangedPackage(
 			}
 		case slices.Contains(inertEntryFields, field):
 		default:
-			// Among them `name`, which an aliased entry is fetched under, and
-			// `bundleDependencies`.
 			findings.add(refuseLockfile(RebuildRefusalUnpinnedSource,
 				"package %s carries %s, which the gate does not admit on a changed package",
 				quotedKey, quotedLockfileText(field)))
@@ -374,11 +277,6 @@ func examineChangedPackage(
 			quotedKey, quotedLockfileText(resolved)))
 		return ""
 	}
-	// The declared set holds bare lowercase host names. A port is part of the
-	// authority, so a URL that names one matches nothing declared. The literal
-	// prefix is the second half of the check: npm parses this string with a
-	// different URL parser, and a string that begins with exactly this scheme,
-	// host, and slash names that host to any parser.
 	if registries != nil && (!slices.Contains(registries.Hosts, source.Host) ||
 		!strings.HasPrefix(resolved, "https://"+source.Host+"/")) {
 		findings.add(refuseLockfile(RebuildRefusalUndeclaredAuthority,
@@ -393,8 +291,6 @@ func examineChangedPackage(
 	return source.Host
 }
 
-// optionalPeers reads the names a package's peerDependenciesMeta marks
-// optional. Anything it cannot read is not optional.
 func optionalPeers(pkg map[string]json.RawMessage) map[string]bool {
 	optional := map[string]bool{}
 	meta, err := decodeObject(pkg["peerDependenciesMeta"])
@@ -409,8 +305,6 @@ func optionalPeers(pkg map[string]json.RawMessage) map[string]bool {
 	return optional
 }
 
-// resolveDependency finds the entry npm resolves name to from the package at
-// key ("" for the root): the nearest node_modules directory at or above it.
 func resolveDependency(packages map[string]json.RawMessage, key, name string) (string, bool) {
 	for {
 		candidate := "node_modules/" + name
@@ -427,38 +321,6 @@ func resolveDependency(packages map[string]json.RawMessage, key, name string) (s
 	}
 }
 
-// evaluateLockfileDelta applies the dependency clauses of the rebuild gate to
-// one candidate. It holds when:
-//
-//   - The candidate leaves package.json's overrides, workspaces, and
-//     packageManager as its base has them. Each changes how every dependency
-//     resolves, or what resolves it.
-//   - Every dependency package.json adds or respecifies is a registry version,
-//     range, or tag.
-//   - The head lockfile's root declares the dependencies package.json does.
-//   - Every lock entry the candidate adds or changes is a registry tarball
-//     from a declared host (examineChangedPackage).
-//   - The lockfile holds an entry for every dependency of the root and of each
-//     added or changed entry, and no peer dependency resolves to an entry
-//     nested under its own dependent (checkDependencyEdges).
-//
-// The last rule is narrower than what it guards. npm keeps a lock entry only
-// while every dependency reaching it is satisfied, and otherwise asks the
-// default registry for the package and follows whatever that registry's
-// metadata names. This reader checks that a dependency has an entry, not that
-// the entry's version satisfies the dependency's range, so it does not bound
-// that case; only a control on the build's own connections can.
-//
-// An entry the base lockfile holds byte for byte is not re-examined: it is in
-// the image a person approved. The one exception is a bundled entry with no
-// source of its own, which is only as approved as the package that ships it.
-// A package the head drops needs no check.
-//
-// Every clause is applied, and each one that refuses is returned in the order
-// the reader reaches it (gateFindings); no findings means the delta holds. A
-// lockfile or manifest that will not parse stops the reading there, because
-// nothing after it can read the tree. A nil registries skips only the
-// authority check.
 func evaluateLockfileDelta(
 	basePackageJSON, basePackageLock, headPackageJSON, headPackageLock []byte,
 	registries *domain.RegistrySet,
@@ -515,8 +377,6 @@ func evaluateLockfileDelta(
 			}
 		}
 	}
-	// npm installs optional dependencies as dependencies, and its lockfile
-	// root may record them under either name, so the two compare as one map.
 	for _, side := range []map[string]map[string]string{declared, locked} {
 		maps.Copy(side["dependencies"], side["optionalDependencies"])
 		delete(side, "optionalDependencies")
@@ -541,8 +401,6 @@ func evaluateLockfileDelta(
 		}
 	}
 	hosts := map[string]bool{}
-	// Sorted so the first refusal, and so the block a person reads, is the
-	// same on every pass.
 	for _, key := range slices.Sorted(maps.Keys(head.packages)) {
 		if !unchanged(key) {
 			delta.Changed++
@@ -560,16 +418,11 @@ func evaluateLockfileDelta(
 		if _, sourced := entry["resolved"]; sourced || string(entry["inBundle"]) != "true" {
 			continue
 		}
-		// A bundled entry ships inside the enclosing package's tarball. With
-		// that package dropped or replaced nothing ships it, and npm fetches
-		// it by name from the default registry, unpinned. An enclosing package
-		// that is itself bundled is held to this same rule in its own turn.
 		if enclosing, nested := enclosingPackage(key); !nested || !unchanged(enclosing) {
 			findings.add(refuseLockfile(RebuildRefusalUnpinnedSource,
 				"bundled package %s no longer ships inside an unchanged package", quotedLockfileText(key)))
 		}
 	}
-	// Every refusal this check makes is one clause, so its first is enough.
 	findings.add(checkDependencyEdges(base, head, manifest, declared, unchanged))
 	if len(findings) != 0 {
 		return LockfileDelta{}, findings
@@ -578,16 +431,6 @@ func evaluateLockfileDelta(
 	return delta, nil
 }
 
-// checkDependencyEdges refuses a head lockfile in which a dependency has no
-// entry to resolve to, or a peer dependency resolves to an entry nested under
-// the package that declares it. npm treats both as unresolved, whatever the
-// entries pin: it asks the default registry for the package, and from there
-// follows that registry's metadata and not the lockfile.
-//
-// The root and every added or changed entry are held to it in full. An entry
-// the base holds byte for byte is held only to what the candidate could have
-// changed around it: a dependency the base resolved must still resolve, and a
-// nested peer must be the base's own.
 func checkDependencyEdges(
 	base, head parsedLockfile,
 	manifest map[string]json.RawMessage,
@@ -599,7 +442,6 @@ func checkDependencyEdges(
 			"package-lock.json holds no package for %s, which %s depends on",
 			quotedLockfileText(name), from)
 	}
-	// declared holds the root's optional dependencies among its dependencies.
 	rootOptionalPeers := optionalPeers(manifest)
 	for _, field := range []string{"dependencies", "devDependencies", "peerDependencies"} {
 		for _, name := range slices.Sorted(maps.Keys(declared[field])) {
@@ -619,12 +461,10 @@ func checkDependencyEdges(
 		}
 		kept := unchanged(key)
 		optional := optionalPeers(entry)
-		// A dependency's own development dependencies are not installed.
 		for _, field := range []string{"dependencies", "optionalDependencies", "peerDependencies"} {
 			specs, err := dependencySpecs(entry, field)
 			if err != nil {
 				if kept {
-					// The base's own shape, which npm read the same way then.
 					continue
 				}
 				return refuseLockfile(RebuildRefusalLockfileInconsistent,
@@ -642,8 +482,6 @@ func checkDependencyEdges(
 					}
 					return missing("package "+quotedLockfileText(key), name)
 				}
-				// A nested peer the base already holds is the image a person
-				// approved; any other is the candidate's.
 				if field == "peerDependencies" && target == key+"/node_modules/"+name &&
 					(!kept || !unchanged(target)) {
 					return refuseLockfile(RebuildRefusalLockfileInconsistent,

@@ -8,15 +8,12 @@ import (
 	"path/filepath"
 )
 
-// Writer stages bytes in a temporary file for one later atomic commit.
 type Writer struct {
 	dir  string
 	file *os.File
 	name string
 }
 
-// Create opens a temporary file in dir. Abort removes it unless Commit has
-// already renamed it into place.
 func Create(dir, pattern string) (*Writer, error) {
 	if dir == "" {
 		return nil, errors.New("atomic file directory is empty")
@@ -28,7 +25,6 @@ func Create(dir, pattern string) (*Writer, error) {
 	return &Writer{dir: filepath.Clean(dir), file: file, name: file.Name()}, nil
 }
 
-// Write appends bytes to the staged file.
 func (w *Writer) Write(p []byte) (int, error) {
 	if w == nil || w.file == nil {
 		return 0, fs.ErrClosed
@@ -36,16 +32,10 @@ func (w *Writer) Write(p []byte) (int, error) {
 	return w.file.Write(p)
 }
 
-// Commit syncs and closes the staged file, renames it over target, and syncs
-// the target's parent directory. Target must be in the directory passed to
-// Create so the rename is one atomic filesystem operation.
 func (w *Writer) Commit(target string) error {
 	return w.commit(target, os.Rename, SyncDir)
 }
 
-// CommitWithSync is Commit with a caller-supplied directory barrier. It keeps
-// failure injection at the real publication boundary for callers that already
-// test retry after a visible-but-unsynced entry.
 func (w *Writer) CommitWithSync(target string, syncDir func(string) error) error {
 	if syncDir == nil {
 		return errors.New("atomic file directory sync is nil")
@@ -78,8 +68,6 @@ func (w *Writer) commit(
 	return syncDir(w.dir)
 }
 
-// Abort closes and removes the staged file. It is idempotent and is a no-op
-// after Commit has renamed the temporary path.
 func (w *Writer) Abort() error {
 	if w == nil {
 		return nil
@@ -99,8 +87,6 @@ func (w *Writer) Abort() error {
 	return errors.Join(closeErr, removeErr)
 }
 
-// SyncDir persists directory-entry changes and reports both sync and close
-// failures.
 func SyncDir(dir string) error {
 	file, err := os.Open(dir) //nolint:gosec // callers supply daemon-owned directories
 	if err != nil {
@@ -109,13 +95,10 @@ func SyncDir(dir string) error {
 	return errors.Join(file.Sync(), file.Close())
 }
 
-// WriteFile durably replaces path with data and mode perm.
 func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	return writeFile(path, data, perm, os.Rename)
 }
 
-// WriteFileNoReplace durably creates path without replacing an existing
-// target. It returns an error matching fs.ErrExist when another target wins.
 func WriteFileNoReplace(path string, data []byte, perm fs.FileMode) error {
 	return writeFile(path, data, perm, RenameNoReplace)
 }
@@ -143,9 +126,6 @@ func writeFile(
 	return w.commit(path, rename, SyncDir)
 }
 
-// withCleanup makes cleanup failure authoritative. In particular, callers
-// must not classify an fs.ErrExist race as clean when its losing temporary
-// file could not be removed.
 func withCleanup(operationErr, cleanupErr error) error {
 	if cleanupErr == nil {
 		return operationErr

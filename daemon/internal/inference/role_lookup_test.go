@@ -938,3 +938,61 @@ func TestLedgerStateIsReportedWithTheRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestObservationIsRecordedWhenTheOutputFailsItsSchema(t *testing.T) {
+	site := inference.ClassifierSite(testBudget(10))
+	driver := fake.New()
+	driver.Script(site.ID, fake.Script{Response: inference.Response{
+		Output: []byte(`{}`), ComputeUnits: 4, Observed: inference.Observed{ModelID: "observed-model"},
+	}})
+	client, statePath := lookupClient(t, fake.Roles{Provider: "fake", Model: "test", Driver: driver},
+		nil, []inference.Site{site})
+	result, err := client.Call(context.Background(), site.ID, "project-1", "run-1", siteFields(site))
+	if err != nil || result.Reason != inference.FallbackOutputSchemaRejected {
+		t.Fatalf("result = %+v, %v; want output_schema_rejected", result, err)
+	}
+	if observed := onlyIdentity(t, statePath).Observed; observed == nil || observed.ModelID == nil ||
+		*observed.ModelID != "observed-model" {
+		t.Fatalf("observed = %+v; want the answering model recorded", observed)
+	}
+}
+
+func TestV1LedgerCarryingAuditDebtIsRefused(t *testing.T) {
+	site := inference.ClassifierSite(testBudget(10))
+	roles := fake.Roles{Provider: "fake", Model: "test", Driver: fake.New()}
+	call := func(statePath, root string) inference.CallResult {
+		t.Helper()
+		client, err := inference.New(inference.Config{
+			StatePath: statePath, Roles: roles, Sites: []inference.Site{site},
+			Advisory: advisory.Unavailable(errors.New("unused")),
+			Now:      func() time.Time { return time.Unix(100, 0).UTC() },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := client.Call(context.Background(), site.ID, "project-1", root, siteFields(site))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	v1 := func(auditDebt map[string]any) string {
+		t.Helper()
+		statePath := filepath.Join(t.TempDir(), "ledger.json")
+		if result := call(statePath, "run-1"); result.Identity == nil {
+			t.Fatalf("seed call reserved no record: %+v", result)
+		}
+		rewriteLedger(t, statePath, func(state map[string]any) {
+			state["version"] = "freeside.inference-budget/v1"
+			state["calls"] = []any{}
+			state["audit_debt"] = auditDebt
+		})
+		return statePath
+	}
+	if result := call(v1(map[string]any{}), "run-2"); result.Reason == inference.FallbackLedgerUnavailable {
+		t.Fatalf("a v1 ledger with no audit debt was refused: %+v", result)
+	}
+	if result := call(v1(map[string]any{site.ID: true}), "run-2"); result.Reason != inference.FallbackLedgerUnavailable {
+		t.Fatalf("a v1-labelled ledger carrying audit debt was used: %+v", result)
+	}
+}

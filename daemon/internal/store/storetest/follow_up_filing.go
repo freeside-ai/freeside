@@ -10,40 +10,20 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// filingSeedAt anchors every instant a seeded follow-up filing records. The
-// ledger re-gates a filing against its own rows, never the wall clock, so a
-// fixed anchor keeps the seed deterministic.
 var filingSeedAt = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
-// filingSeedBotUserID stands in for the App bot account a seeded filing's
-// candidate search listed under. No seed reads it back against a live App.
 const filingSeedBotUserID int64 = 4100
 
-// filingSeedDigest is a well-formed digest standing in for content the seed
-// never stores (a spec, an instruction set, a provenance source).
 func filingSeedDigest(name string) domain.Digest {
 	return domain.Digest(contentaddr.Sum([]byte("follow-up-filing-seed/" + name)))
 }
 
-// FollowUpFiling names where a seeded follow-up filing lands: the project
-// that proposes it and the repository its derived target names. Distinct
-// project ids give distinct runs, so one store can hold several, in the same
-// repository or in different ones.
 type FollowUpFiling struct {
 	ProjectID    domain.ProjectID
 	Repo         string
 	RepositoryID int64
 }
 
-// DispatchFollowUpFiling seeds an approved follow-up filing through the
-// store's public API and records its intent and one started create attempt,
-// with no response. That is the state a crash between sending the create and
-// reading its answer leaves: the daemon may have created an issue in the
-// repository and no ledger row says which. It returns the filing's proposal
-// instance.
-//
-// A repository holds one outstanding intent at a time, so a second seed in
-// the same repository needs the first resolved (LedgerFiledFollowUpIssue).
 func DispatchFollowUpFiling(t testing.TB, st *store.Store, filing FollowUpFiling) domain.ProposalInstanceID {
 	t.Helper()
 	instance := approveFollowUpFiling(t, st, filing)
@@ -52,7 +32,6 @@ func DispatchFollowUpFiling(t testing.TB, st *store.Store, filing FollowUpFiling
 		if _, err := tx.OpenFollowUpFilingIntent(t.Context(), instance, opened); err != nil {
 			return err
 		}
-		// An attempt needs the candidate search recorded first; it found nothing.
 		if _, err := tx.RecordFollowUpFilingPreDispatch(
 			t.Context(), instance, nil, filingSeedBotUserID, opened.Add(time.Minute)); err != nil {
 			return err
@@ -65,9 +44,6 @@ func DispatchFollowUpFiling(t testing.TB, st *store.Store, filing FollowUpFiling
 	return instance
 }
 
-// LedgerFiledFollowUpIssue is DispatchFollowUpFiling whose create returned
-// issueNumber: the intent resolves as ledgered and the filing ledger holds
-// the row that makes issueNumber a daemon-filed issue in the repository.
 func LedgerFiledFollowUpIssue(t testing.TB, st *store.Store, filing FollowUpFiling, issueNumber int) {
 	t.Helper()
 	instance := DispatchFollowUpFiling(t, st, filing)
@@ -80,11 +56,6 @@ func LedgerFiledFollowUpIssue(t testing.TB, st *store.Store, filing FollowUpFili
 	}
 }
 
-// approveFollowUpFiling seeds everything the filing gate re-derives (the
-// project, its run and resolved policy with the filing keys, the declaration,
-// and a review round whose adjudication defers one finding with its
-// disposition recorded), admits the filing proposal for that finding, opens
-// its card, and records the approve decision.
 func approveFollowUpFiling(t testing.TB, st *store.Store, filing FollowUpFiling) domain.ProposalInstanceID {
 	t.Helper()
 	ctx := t.Context()
@@ -201,9 +172,6 @@ func approveFollowUpFiling(t testing.TB, st *store.Store, filing FollowUpFiling)
 	return instance.ID
 }
 
-// openFollowUpFilingCard opens the effect_proposal item over an admitted
-// filing instance and stores the approve command against it, the two rows an
-// approve decision must name.
 func openFollowUpFilingCard(
 	t testing.TB, tx *store.WriteTx, projectID domain.ProjectID, instance domain.ProposalInstance,
 ) (domain.Command, error) {

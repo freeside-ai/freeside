@@ -202,3 +202,11 @@ func TestOriginEvidenceDemotesAutoStart(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTaskWIPCapNeedsNoInitiatorMode(t *testing.T) {
+	resolved := resolvedWith(t, policyKey(PolicyRunWIPCap, "3", domain.ProvenancePreset))
+	got, err := ParseTaskWIPCap(resolved)
+	if err != nil || got != 3 {
+		t.Fatalf("ParseTaskWIPCap = %d, %v; want 3 with no initiator-mode key", got, err)
+	}
+}

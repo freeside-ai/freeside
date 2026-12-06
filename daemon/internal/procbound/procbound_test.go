@@ -160,3 +160,13 @@ func requireExited(t *testing.T, pid int) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestBindNeverSelectsAnUnboundedWait(t *testing.T) {
+	for _, waitDelay := range []time.Duration{0, -time.Second} {
+		cmd := exec.CommandContext(context.Background(), "true")
+		Bind(cmd, waitDelay)
+		if cmd.WaitDelay != DefaultWaitDelay {
+			t.Errorf("Bind(%v) WaitDelay = %v, want %v", waitDelay, cmd.WaitDelay, DefaultWaitDelay)
+		}
+	}
+}

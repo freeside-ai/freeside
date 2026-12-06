@@ -13,8 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// itemSpec is the per-type part of an attention item; itemInput fills the
-// fields every fixture item shares.
 type itemSpec struct {
 	id        domain.ItemID
 	project   project
@@ -39,8 +37,6 @@ func (spec itemSpec) input() domain.AttentionItemInput {
 	}
 }
 
-// putItem runs signet's intake policy (per-type actions, no caller-set
-// decision instant) before the store's own gates, as generic intake does.
 func putItem(s seeder, in domain.AttentionItemInput) error {
 	item, err := domain.NewAttentionItem(in, nil)
 	if err != nil {
@@ -52,17 +48,12 @@ func putItem(s seeder, in domain.AttentionItemInput) error {
 	return s.write(func(tx *store.WriteTx) error { return tx.PutAttentionItem(s.ctx, item) })
 }
 
-// seedItems opens one item per attention type the generic store path admits.
-// spec_approval and ready_for_final_review come from the runs that own them;
-// task_proposal and effect_proposal need their dedicated openers and are not
-// seeded (#1503 follow-up).
 func seedItems(s seeder, failed, active, verification domain.Run) error {
 	p := freesideProject
 	at := base.Add(2 * time.Hour)
 	var inputs []domain.AttentionItemInput
 
 	executionFailure := itemSpec{
-		// The fixture keys this card by its run, not an invocation.
 		id: domain.ExecutionFailureItemID(domain.InvocationID(failed.ID)), project: p, runID: failed.ID,
 		itemType: domain.AttentionExecutionFailure, priority: domain.PriorityHigh,
 		reason:  "The implementation attempt failed before producing a candidate.",
@@ -97,8 +88,6 @@ func seedItems(s seeder, failed, active, verification domain.Run) error {
 	}.input()
 	inputs = append(inputs, diminishing)
 
-	// ReviewDispute stays nil, so the dispute binding gate has nothing to
-	// authenticate; the card renders from the item alone.
 	dispute := itemSpec{
 		id: "review-dispute-" + domain.ItemID(active.ID), project: p, runID: active.ID,
 		itemType: domain.AttentionReviewDispute, priority: domain.PriorityNormal,
@@ -175,11 +164,6 @@ func seedItems(s seeder, failed, active, verification domain.Run) error {
 	return seedInterpretationFailure(s, failed.ID, at.Add(9*time.Minute))
 }
 
-// seedInterpretationFailure records a failure found after the retry
-// campaign's specification invocation exported: an execution_failure that
-// carries the interpretation fact instead of an execution outcome. It is
-// resolved, so the failed implementation attempt's item stays the one open
-// execution_failure.
 func seedInterpretationFailure(s seeder, implementationRunID domain.RunID, at time.Time) error {
 	specificationRunID, err := engine.SpecificationRunIDForImplementation(implementationRunID)
 	if err != nil {
@@ -208,9 +192,6 @@ func seedInterpretationFailure(s seeder, implementationRunID domain.RunID, at ti
 	})
 }
 
-// seedFindingAdjudication records a review round's finding and its
-// adjudication artifact on the active run, then the item whose binding
-// projects them, as the store re-gate requires.
 func seedFindingAdjudication(s seeder, run domain.Run, at time.Time) error {
 	const round = 3
 	findingID := domain.FindingID("finding-" + string(run.ID))
@@ -221,9 +202,6 @@ func seedFindingAdjudication(s seeder, run domain.Run, at time.Time) error {
 		Message:  "The retry path drops the operator's reason.",
 		RawText:  "The retry path drops the operator's reason.", CreatedAt: at,
 	}
-	// The seeded admission shows the reviewer as openai and gpt-codex/high.
-	// No admission row is stored: -seed-fixture runs without a driver, so
-	// nothing re-gates the seeded round.
 	invocationID := domain.InvocationID(fmt.Sprintf("review-%s-%d", run.ID, round))
 	record, err := domain.NewReviewRecord(domain.ReviewRecord{
 		InvocationID: invocationID, RunID: run.ID, Round: round,
@@ -270,8 +248,6 @@ func seedFindingAdjudication(s seeder, run domain.Run, at time.Time) error {
 		},
 		createdAt: at,
 	}.input()
-	// The proposal projects the seeded finding's coordinates and the artifact
-	// entry's evidence and alternatives; the store re-gate refuses any other.
 	in.FindingAdjudication = &domain.FindingAdjudicationBinding{
 		RunID: run.ID, Round: round, AdjudicationDigest: artifact.Digest,
 		Proposals: []domain.FindingAdjudicationProposal{{
@@ -292,10 +268,6 @@ func seedFindingAdjudication(s seeder, run domain.Run, at time.Time) error {
 	return nil
 }
 
-// seedAgentQuestion records a specification run whose invocation stopped to
-// ask a question: the run, its agent invocation, the decisions artifact, the
-// execution admission, and the specification terminal naming the item, then
-// the item itself.
 func seedAgentQuestion(s seeder, at time.Time) error {
 	const iteration = 1
 	p := freesideProject
@@ -314,8 +286,6 @@ func seedAgentQuestion(s seeder, at time.Time) error {
 			},
 			Recommendation: "Current and previous",
 		}},
-		// The owner answered this on an earlier task with the same source
-		// (#3443), so the card opens with that answer chosen.
 		PreviousAnswers: []domain.PreviousAnswer{{
 			DecisionIndex: 0, OptionLabel: new("Current only"), ItemID: "question-earlier-task",
 		}},

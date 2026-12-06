@@ -52,7 +52,6 @@ const (
 	ComponentPanic                 ComponentKind = "panic"
 )
 
-// AllComponentKinds is the complete exit-classification registration set.
 var AllComponentKinds = []ComponentKind{
 	ComponentHTTP,
 	ComponentPairingControl,
@@ -102,7 +101,6 @@ const (
 	exitInvoluntary exitDisposition = "involuntary"
 )
 
-// AllExitDispositions is the complete process-exit classification set.
 var AllExitDispositions = []exitDisposition{
 	exitDurableStop,
 	exitRestartSafe,
@@ -260,9 +258,6 @@ func durableStopReason(cause error) string {
 	)
 }
 
-// EnableDurableStopRecovery offers the explicit operator recovery only after
-// a fresh daemon start. A same-process recurrence strips the offer again,
-// because the failed loop has returned and is not safe to resume in place.
 func (s *Shell) EnableDurableStopRecovery(ctx context.Context) error {
 	return s.store.Write(ctx, func(tx *store.WriteTx) error {
 		open, err := tx.ListOpenAttentionItems(ctx, domain.AttentionSystemHealth)

@@ -1,4 +1,3 @@
-// Package fake provides a deterministic scripted inference driver.
 package fake
 
 import (
@@ -9,14 +8,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// Script is one deterministic response selected by site id and call count.
 type Script struct {
 	Response inference.Response
 	Err      error
 	Wait     <-chan struct{}
 }
 
-// Driver replays scripts in registration order without clocks or goroutines.
 type Driver struct {
 	mu       sync.Mutex
 	scripts  map[string][]Script

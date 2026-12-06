@@ -10,87 +10,35 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Prompt is the name and content digest a lineup line records for a role's
-// prompt.
 type Prompt struct {
 	Name   string
 	Digest domain.Digest
 }
 
-// Selection is the model and effort level a role's lineup line names. The
-// line records the effort the role's harness sends for that level
-// (domain.TranslateEffort), so a Codex max is recorded as xhigh.
 type Selection struct {
 	Model  string
 	Effort domain.EffortLevel
 }
 
-// TreeInput is what adoption knows that the code does not: the enrollments
-// the roles run under, the operator's dated terms attestation, the model and
-// effort each writer, review, and judgment role launches with, and each
-// role's prompt.
 type TreeInput struct {
-	// ClaudeEnrollment and CodexEnrollment are the adopted enrollments. Each
-	// enrollment's route is the route fragment the tree carries for it.
-	ClaudeEnrollment domain.ClientEnrollment
-	// CodexEnrollment is nil when the review identity could not be adopted;
-	// the tree then carries no Codex route or adapter and no reviewer line.
-	CodexEnrollment *domain.ClientEnrollment
-	// ClaudeReviewEnrollment is the review identity's claude_code enrollment
-	// when the reviewer runs Claude instead (#397). At most one of it and
-	// CodexEnrollment is set: the reviewer line names one enrollment.
+	ClaudeEnrollment       domain.ClientEnrollment
+	CodexEnrollment        *domain.ClientEnrollment
 	ClaudeReviewEnrollment *domain.ClientEnrollment
-	// Writers is the model and effort each writer role launches with, keyed
-	// by specifier, implementer, and remediator. Every writer role needs one
-	// that names a model and an effort: the native-default id leaves the
-	// role on whatever the pinned CLI defaults to, which the operator can
-	// neither see in the tree nor pin.
-	Writers map[domain.RoleName]Selection
-	// SpecifierEscalated is the model and effort of the specifier's
-	// escalated counterpart (plan §5.13, Specifier Triage), or nil for none.
-	// When set, the lineup carries an escalated line on the specifier's
-	// enrollment naming it. It must differ from the specifier's own
-	// selection, or escalation would change nothing.
-	SpecifierEscalated *Selection
-	// SecondClaudeEnrollment is a second writer subscription's claude_code
-	// enrollment (#2653), or nil for none. Its writer roles get no role
-	// lines, since the routing policy reaches it through task lines; with
-	// SpecifierEscalated it gets a second escalated line, keyed by its own
-	// enrollment. It must be another identity's enrollment on the first
-	// one's route.
+	Writers                map[domain.RoleName]Selection
+	SpecifierEscalated     *Selection
 	SecondClaudeEnrollment *domain.ClientEnrollment
-	// ReviewModel is the reviewer's model id, and ReviewEffort the effort it
-	// asks. A review launch always passes both, so a tree with a review
-	// enrollment needs a model and an effort other than harness_default.
-	ReviewModel  string
-	ReviewEffort domain.EffortLevel
-	// ShadowReviewModel and ShadowReviewEffort are the same two values for
-	// the shadow reviewer, needed exactly when Prompts names
-	// shadow_reviewer.
-	ShadowReviewModel  string
-	ShadowReviewEffort domain.EffortLevel
-	// JudgmentModel is the exact model every baseline judgment line launches
-	// with. Empty leaves the call adapter out of the tree, so no judgment
-	// role can have a line. JudgmentEffort is the effort every judgment call
-	// asks, needed exactly when JudgmentModel is set.
-	JudgmentModel  string
-	JudgmentEffort domain.EffortLevel
-	// TermsBasisDate dates the operator's basis for both routes (YYYY-MM-DD).
-	TermsBasisDate string
-	// Prompts maps each role that gets a line to its prompt. A role absent
-	// from the map gets no line: shadow_reviewer is present only while the
-	// shadow arm is on, and publication_author only when the operator names
-	// its prompt file.
-	Prompts map[domain.RoleName]Prompt
+	ReviewModel            string
+	ReviewEffort           domain.EffortLevel
+	ShadowReviewModel      string
+	ShadowReviewEffort     domain.EffortLevel
+	JudgmentModel          string
+	JudgmentEffort         domain.EffortLevel
+	TermsBasisDate         string
+	Prompts                map[domain.RoleName]Prompt
 }
 
-// WriterRoles are the ward roles that run the Claude writer launches, in
-// lineup order. Each takes its model and effort from TreeInput.Writers.
 var WriterRoles = []domain.RoleName{domain.RoleSpecifier, domain.RoleImplementer, domain.RoleRemediator}
 
-// JudgmentRoles returns the wardless roles with a built judgment site, in
-// role order: the roles a baseline lineup can name on the call adapter. The
-// briefer has no site yet, so it has no line.
 func JudgmentRoles() []domain.RoleName {
 	var roles []domain.RoleName
 	for _, role := range domain.AllRoleNames {
@@ -101,10 +49,6 @@ func JudgmentRoles() []domain.RoleName {
 	return roles
 }
 
-// Tree builds the baseline tree: the routes and adapters the adopted
-// enrollments need, and a lineup line for each role with a prompt, in role
-// order: the writer roles (the specifier's escalated lines right after its
-// own), the review roles, then the judgment roles.
 func Tree(in TreeInput) (agenttree.Tree, error) {
 	if in.ClaudeEnrollment.HarnessClient != domain.HarnessClientClaudeCode {
 		return agenttree.Tree{}, errors.New("baseline tree: the Claude enrollment is not a claude_code enrollment")
@@ -134,8 +78,6 @@ func Tree(in TreeInput) (agenttree.Tree, error) {
 	if err := writerSelections(roles, in, in.ClaudeEnrollment); err != nil {
 		return agenttree.Tree{}, err
 	}
-	// The second identity's writer selections are checked like the first's
-	// but get no role line; only its escalated line is written.
 	if in.SecondClaudeEnrollment != nil {
 		if err := writerSelections(map[domain.RoleName]domain.AgentSelectionNames{}, in, *in.SecondClaudeEnrollment); err != nil {
 			return agenttree.Tree{}, err
@@ -217,7 +159,6 @@ func Tree(in TreeInput) (agenttree.Tree, error) {
 		}
 		tree.Lineup = append(tree.Lineup, lineupLine(string(role), *judgment, prompt))
 	}
-	// Tree slices are sorted by name, so the rendered files are stable.
 	tree.Sort()
 	if _, err := agenttree.Render(tree); err != nil {
 		return agenttree.Tree{}, fmt.Errorf("baseline tree: %w", err)
@@ -232,10 +173,6 @@ func lineupLine(key string, names domain.AgentSelectionNames, prompt Prompt) age
 	}
 }
 
-// checkSecondClaudeEnrollment refuses a second writer enrollment that is not
-// another identity's claude_code enrollment on the first one's route. One
-// identity under both would be one usage pool under two names, and adoption
-// gives every Claude enrollment one route.
 func checkSecondClaudeEnrollment(in TreeInput) error {
 	second := in.SecondClaudeEnrollment
 	switch {
@@ -252,10 +189,6 @@ func checkSecondClaudeEnrollment(in TreeInput) error {
 	return nil
 }
 
-// writerSelections records, for each writer role, the selection its line
-// names on the enrollment. The ward launch passes the model and effort
-// (#1618), so a selection that names neither is refused here rather than
-// written as a line the daemon then runs on the CLI's default.
 func writerSelections(
 	roles map[domain.RoleName]domain.AgentSelectionNames, in TreeInput, enrollment domain.ClientEnrollment,
 ) error {
@@ -270,9 +203,6 @@ func writerSelections(
 	return nil
 }
 
-// escalatedSelection is the specifier's escalated counterpart on the
-// enrollment. It shares the specifier's enrollment, as the pairing rule
-// requires: escalation changes the model and effort, never the credential.
 func escalatedSelection(in TreeInput, enrollment domain.ClientEnrollment) (domain.AgentSelectionNames, error) {
 	selection := *in.SpecifierEscalated
 	if selection == in.Writers[domain.RoleSpecifier] {
@@ -283,17 +213,12 @@ func escalatedSelection(in TreeInput, enrollment domain.ClientEnrollment) (domai
 	return claudeSelection("escalated specifier", enrollment, selection.Model, selection.Effort)
 }
 
-// claudeSelection is selectionNames on a claude_code enrollment.
 func claudeSelection(
 	role string, enrollment domain.ClientEnrollment, model string, effort domain.EffortLevel,
 ) (domain.AgentSelectionNames, error) {
 	return selectionNames(role, enrollment, domain.HarnessClientClaudeCode, model, effort)
 }
 
-// selectionNames is the selection a line names for a role on the
-// enrollment: the model as given and the effort the client sends for the
-// level. A baseline launch always passes both, so the model must be one and
-// not the native-default id, and the effort must be explicit.
 func selectionNames(
 	role string, enrollment domain.ClientEnrollment, client domain.HarnessClientKind,
 	model string, effort domain.EffortLevel,
@@ -313,11 +238,6 @@ func selectionNames(
 	}, nil
 }
 
-// addClaudeCall adds the call adapter every judgment line runs on and
-// returns the selection those lines name. The call shares the writer's
-// enrollment: the same subscription answers a call through a launch with no
-// tools. The operator's model is taken as exact, like the review model; the
-// driver refuses an answer that reports another model.
 func addClaudeCall(tree *agenttree.Tree, in TreeInput) (domain.AgentSelectionNames, error) {
 	names, err := claudeSelection("judgment", in.ClaudeEnrollment, in.JudgmentModel, in.JudgmentEffort)
 	if err != nil {
@@ -331,11 +251,6 @@ func addClaudeCall(tree *agenttree.Tree, in TreeInput) (domain.AgentSelectionNam
 	return names, nil
 }
 
-// addClaudeReview records the routed reviewer's selection when it runs
-// Claude (#397), on the review identity's claude_code enrollment and the
-// Claude ward adapter. A review enrollment on another route than the
-// writer's gets that route; the route fragment is the same Anthropic
-// subscription route.
 func addClaudeReview(
 	tree *agenttree.Tree, roles map[domain.RoleName]domain.AgentSelectionNames, in TreeInput,
 	route domain.RouteFragment,
@@ -355,8 +270,6 @@ func addClaudeReview(
 	return nil
 }
 
-// addCodexReview adds the Codex route and review adapter and records the
-// reviewer's selection on the Codex enrollment.
 func addCodexReview(tree *agenttree.Tree, roles map[domain.RoleName]domain.AgentSelectionNames, in TreeInput) error {
 	enrollment := *in.CodexEnrollment
 	if enrollment.HarnessClient != domain.HarnessClientCodexCLI {
@@ -389,9 +302,6 @@ func addCodexReview(tree *agenttree.Tree, roles map[domain.RoleName]domain.Agent
 	return nil
 }
 
-// explicitEffort refuses the efforts a baseline launch must not run on:
-// none, an effort the level set does not know, and harness_default, which
-// sends none and leaves the pinned CLI's default in charge.
 func explicitEffort(role string, effort domain.EffortLevel) error {
 	if effort == "" || effort == domain.EffortHarnessDefault || !slices.Contains(domain.AllEffortLevels, effort) {
 		return fmt.Errorf("baseline tree: %s effort %q names no effort for the launch to pass", role, effort)

@@ -1,16 +1,3 @@
-// Command freeside-project-image manually exercises the reusable project-image
-// builder that freesided onboard will later invoke directly.
-//
-// With -reuse-if-admissible and -source, it first looks for an image already
-// recorded in -db that serves the request, and returns it without building.
-// The checks mirror onboarding's reuse of an admitted image: the same
-// repository, recipe, base, preparation command, toolchain directories, and
-// destination; this binary's toolchain and preparation sources; admissibility
-// at -commit over the inputs read from -source; and the image still present in
-// the local container store at its recorded digest. Any failed check refuses
-// that candidate and the next older one is tried; with none left it builds as
-// it would without the flag. In that mode the last stderr line on success is
-// image_source=reused or image_source=built, so a script can tell which ran.
 package main
 
 import (
@@ -166,17 +153,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// reuseProbe reads the two facts reuse needs from outside the database: the
-// commit's image inputs under an image's layout, and the digest the local
-// container store holds for a reference.
 type reuseProbe struct {
 	baseInputs  func(context.Context, domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error)
 	localDigest func(context.Context, string) (string, error)
 }
 
-// admissibleImage returns the newest of images (in recorded order, oldest
-// first) that serves request, or nil when none does. It logs one line per
-// refused candidate, naming the image and the reason.
 func admissibleImage(
 	ctx context.Context, images []domain.ProjectImage, request projectimage.Request,
 	probe reuseProbe, log io.Writer,
@@ -192,10 +173,6 @@ func admissibleImage(
 	return nil
 }
 
-// reuseRefusal says why image does not serve request, or nil when it does.
-// The checks follow onboarding's servingImage, which reuses an admitted
-// image on the same terms, and add the local store check because a rehearsal
-// runs the image from this host's container store.
 func reuseRefusal(
 	ctx context.Context, image domain.ProjectImage, request projectimage.Request, probe reuseProbe,
 ) error {
@@ -217,9 +194,6 @@ func reuseRefusal(
 		return fmt.Errorf("bakes Go module directory %q and Swift package directory %q; the request declares %q and %q",
 			layout.GoModuleDir, layout.SwiftPackageDir, request.GoModuleDir, request.SwiftPackageDir)
 	}
-	// AdmissibleAt accepts any image at its own build commit, and a retry at
-	// the same commit is the common case, so this binary's sources are
-	// checked here too.
 	if image.Environment == nil || image.Environment.PreparationDigest != projectimage.PreparationDigest() {
 		return fmt.Errorf("not built with this binary's toolchain and preparation sources")
 	}

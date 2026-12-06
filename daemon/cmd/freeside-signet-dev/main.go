@@ -1,15 +1,3 @@
-// Command freeside-signet-dev composes the signet HTTP surface into a
-// runnable process for the §5.14 real-daemon convergence pass (issue #72):
-// store, service, and request authorizer behind the contract handler on one
-// loopback listener, plus a dev-only control surface on a second loopback
-// listener for test choreography the contract deliberately does not offer
-// (minting pairing codes, checkpointing and restoring the store through the
-// real §5.14 epoch-rotating restore path, rotating the sync epoch on its own,
-// seeding attention items). It is a test harness, not the product daemon:
-// `freesided` and its operational surface stay with plan §10. Both listeners
-// refuse non-loopback addresses outright (plan §5.2), and the pairing key is
-// random per process, so nothing this binary serves can outlive or leave the
-// machine that ran it.
 package main
 
 import (
@@ -60,8 +48,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "freeside-signet-dev:", err)
 		os.Exit(1)
 	}
-	// One readiness line on stdout is the whole startup protocol: the
-	// orchestration script reads it to learn both bound URLs.
 	if err := json.NewEncoder(os.Stdout).Encode(h.readiness()); err != nil {
 		fmt.Fprintln(os.Stderr, "freeside-signet-dev:", err)
 		os.Exit(1)
@@ -75,25 +61,13 @@ func main() {
 }
 
 type config struct {
-	DBPath      string
-	ListenAddr  string
-	ControlAddr string
-	// NtfyURL points delivery submission at an ntfy server (the convergence
-	// suite scripts a local fake). Empty means no channel is composed and
-	// POST /control/deliveries reports the pipeline's fail-closed refusal.
-	NtfyURL string
-	// TopicKeyFile persists the ntfy topic key so device topics survive a
-	// restart against the same store (issue #133). Empty keeps the historical
-	// per-process key, which is safe only against a fresh store; reusing a
-	// pre-existing store without it fails closed rather than silently
-	// rekeying paired devices. It must be disjoint from DBPath and its
-	// ".blobs" and ".checkpoints" siblings: those are the backup/workspace
-	// surfaces this credential must stay out of.
+	DBPath       string
+	ListenAddr   string
+	ControlAddr  string
+	NtfyURL      string
 	TopicKeyFile string
 }
 
-// readiness is the startup line: both bound URLs, so callers never guess
-// ports (the defaults bind port 0).
 type readiness struct {
 	APIURL     string `json:"api_url"`
 	ControlURL string `json:"control_url"`
@@ -108,19 +82,11 @@ type harness struct {
 	serveErrs     chan error
 }
 
-// run opens the store, composes the two servers, and starts serving. It is
-// main's whole body behind a testable seam; Close releases everything run
-// acquired.
 func run(ctx context.Context, cfg config) (_ *harness, err error) {
 	if cfg.DBPath == "" {
 		return nil, errors.New("-db is required")
 	}
 
-	// One rollback for every partial-construction failure: each acquired
-	// resource registers its closer, and the deferred guard unwinds them in
-	// reverse order unless success flips true. On success the listeners and
-	// store pass to the harness (Close owns them), so the guard must not fire
-	// and double-close them.
 	var cleanup []func()
 	success := false
 	defer func() {
@@ -143,15 +109,6 @@ func run(ctx context.Context, cfg config) (_ *harness, err error) {
 	}
 	cleanup = append(cleanup, func() { _ = controlListener.Close() })
 
-	// Checkpoints are standalone SQLite snapshot files beside the store; the
-	// control surface writes them here and restores from them through the real
-	// §5.14 restore (epoch rotation included). A snapshot carries the whole
-	// store (device credentials, pairing rows), and this path is predictable
-	// and persists across runs, so a pre-existing loose or symlinked directory
-	// must fail closed rather than silently receive them: MkdirAll leaves an
-	// existing directory's mode untouched, so re-assert owner-only access.
-	// Validated before store.Open so a rejected directory cannot strand a
-	// just-created, never-paired store behind the issue #133 topic-key gate.
 	checkpointDir := cfg.DBPath + ".checkpoints"
 	if err := os.MkdirAll(checkpointDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create checkpoint dir: %w", err)
@@ -160,23 +117,12 @@ func run(ctx context.Context, cfg config) (_ *harness, err error) {
 		return nil, err
 	}
 
-	// storePreexisting must be sampled before store.Open, which creates the
-	// database file when absent: a pre-existing store is the conservative
-	// proxy for "may already hold paired devices" that gates topic-key
-	// creation below (issue #133). The store exposes no device count, and
-	// over-refusing an existing-but-empty store fails safe.
 	_, statErr := os.Stat(cfg.DBPath)
 	storePreexisting := statErr == nil
 	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
 		return nil, fmt.Errorf("stat store path: %w", statErr)
 	}
 
-	// Resolve the ntfy topic key before opening the store: store.Open creates
-	// and migrates the database when absent, so a bad -topic-key-file (rejected
-	// path or unreadable key) must fail here rather than leave a fresh store
-	// behind. A left-behind store would flip storePreexisting to true on the
-	// operator's corrected retry and refuse the still-absent key as a possible
-	// rekey (issue #133), stranding a never-paired setup.
 	var topicKey []byte
 	if cfg.NtfyURL != "" {
 		topicKey, err = resolveTopicKey(cfg.TopicKeyFile, cfg.DBPath, storePreexisting)
@@ -198,17 +144,10 @@ func run(ctx context.Context, cfg config) (_ *harness, err error) {
 		return nil, err
 	}
 
-	// A random per-process pairing key: codes minted through the control
-	// surface are redeemable only against this process, which is exactly the
-	// harness's lifetime.
 	pairingKey := make([]byte, 32)
 	if _, err := rand.Read(pairingKey); err != nil {
 		return nil, fmt.Errorf("generate pairing key: %w", err)
 	}
-	// Attachments live in a digest-addressed directory beside the store
-	// (plan §5.14: text in SQLite, blobs in the artifact store by digest);
-	// composing it here keeps PUT/GET /attachments serviceable rather than
-	// failing closed on a nil blob store.
 	blobs, err := signet.NewBlobStore(cfg.DBPath + ".blobs")
 	if err != nil {
 		return nil, fmt.Errorf("open blob store: %w", err)
@@ -218,15 +157,11 @@ func run(ctx context.Context, cfg config) (_ *harness, err error) {
 		signet.WithServedProjects([]domain.ProjectID{convergenceSubmissionProject}),
 		signet.WithPairingKey(pairingKey),
 		signet.WithBlobStore(blobs),
-		// Fixed dev facts: the harness always listens on loopback
-		// (listenLoopback), and a fixed name keeps the convergence pass
-		// deterministic across machines.
 		signet.WithHostFacts(signet.HostFacts{
 			DisplayName: "freeside-signet-dev", ConnectionMode: domain.ConnectionLoopback,
 		}),
 	}
 	if cfg.NtfyURL != "" {
-		// topicKey was resolved before store.Open (above).
 		options = append(options, signet.WithNtfy(signet.NtfyConfig{
 			BaseURL:  cfg.NtfyURL,
 			TopicKey: topicKey,
@@ -248,8 +183,6 @@ func run(ctx context.Context, cfg config) (_ *harness, err error) {
 		},
 		serveErrs: make(chan error, 2),
 	}
-	// Shutdown releases open revision long-polls, so Close does not wait
-	// out their bound.
 	h.apiServer.RegisterOnShutdown(service.Shutdown)
 	go func() { h.serveErrs <- h.apiServer.Serve(apiListener) }()
 	go func() { h.serveErrs <- h.controlServer.Serve(controlListener) }()
@@ -264,8 +197,6 @@ func (h *harness) readiness() readiness {
 	}
 }
 
-// Close shuts both servers down gracefully and closes the store. Safe to
-// call once; returns the first shutdown error.
 func (h *harness) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -280,10 +211,6 @@ func (h *harness) Close() error {
 	return errors.Join(errs...)
 }
 
-// listenLoopback binds addr and fails closed unless the bound address is
-// loopback: the §5.2 constraint NewHTTPHandler's contract delegates to the
-// composition, and the control surface is unauthenticated by design so it
-// must never be reachable off-host.
 func listenLoopback(addr string) (net.Listener, error) {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -299,11 +226,6 @@ func listenLoopback(addr string) (net.Listener, error) {
 
 const maxControlBodyBytes = 1 << 20
 
-// assertPrivateDir fails closed unless path is a real directory (not a
-// symlink) reachable only by its owner, mirroring the keystore's permission
-// gate (internal/publish) for a credential-bearing path. Lstat, not Stat: a
-// symlinked checkpoint directory would carry snapshots outside the validated
-// location, so it must fail the kind check rather than be followed.
 func assertPrivateDir(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -312,20 +234,12 @@ func assertPrivateDir(path string) error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("checkpoint dir %s is not a plain directory", path)
 	}
-	// Require exactly 0700: reject group/other bits (a leak), and also a
-	// missing owner write/execute bit (e.g. 0500), which would pass a
-	// group/other-only check yet fail closed only later, at the first
-	// /control/checkpoint write, instead of here at startup.
 	if info.Mode().Perm() != 0o700 {
 		return fmt.Errorf("checkpoint dir %s is mode %04o, want owner-only 0700", path, info.Mode().Perm())
 	}
 	return nil
 }
 
-// newControlHandler serves the dev-only choreography surface. It lives in
-// package main, never in internal/signet, so the contract handler cannot
-// grow a control route by accident: what production composes is exactly what
-// this binary's api listener serves.
 func newControlHandler(service *signet.Service, st *store.Store, checkpointDir string) http.Handler {
 	c := controlHandler{service: service, store: st, checkpointDir: checkpointDir}
 	mux := http.NewServeMux()
@@ -345,18 +259,8 @@ type controlHandler struct {
 	checkpointDir string
 }
 
-// checkpointName matches the filenames POST /control/checkpoint issues: 16
-// random bytes as hex plus ".db". Restore accepts only these, so a control
-// caller cannot make Store.Restore copy an arbitrary database (whose raw table
-// copy bypasses the write-time domain gates) from outside the daemon-issued
-// set.
 var checkpointName = regexp.MustCompile(`^[0-9a-f]{32}\.db$`)
 
-// resolveCheckpoint constrains a caller-supplied checkpoint reference to a
-// file this handler issued: an issued name inside checkpointDir that is a
-// regular file, not a symlink. The path is derived from the validated base
-// name alone, so any directory the caller supplies (including traversal) is
-// discarded.
 func (c controlHandler) resolveCheckpoint(supplied string) (string, error) {
 	name := filepath.Base(supplied)
 	if !checkpointName.MatchString(name) {
@@ -373,8 +277,6 @@ func (c controlHandler) resolveCheckpoint(supplied string) (string, error) {
 	return path, nil
 }
 
-// checkpoint snapshots the live store to a fresh file and returns its path, so
-// a later restore can roll the daemon back to exactly this state.
 func (c controlHandler) checkpoint(w http.ResponseWriter, r *http.Request) {
 	var name [16]byte
 	if _, err := rand.Read(name[:]); err != nil {
@@ -389,14 +291,10 @@ func (c controlHandler) checkpoint(w http.ResponseWriter, r *http.Request) {
 	controlJSON(w, http.StatusCreated, map[string]string{"checkpoint": path})
 }
 
-// restoreRequest names a checkpoint produced by POST /control/checkpoint.
 type restoreRequest struct {
 	Checkpoint string `json:"checkpoint"`
 }
 
-// restore is the real §5.14 restore: it rolls the store back to the named
-// checkpoint and rotates the sync epoch in the same operation, so a client
-// cached against the intervening state must discard and bootstrap.
 func (c controlHandler) restore(w http.ResponseWriter, r *http.Request) {
 	var req restoreRequest
 	if !decodeControlRequest(w, r, &req) {
@@ -431,9 +329,6 @@ func (c controlHandler) mintPairingCode(w http.ResponseWriter, r *http.Request) 
 	controlJSON(w, http.StatusCreated, map[string]string{"pairing_code": plaintext})
 }
 
-// rotateEpoch rotates the sync epoch on its own, without a data restore: the
-// minimal §5.14 test-8 stimulus for "a bare epoch change evicts the cache".
-// The real restore (data rollback plus rotation) is POST /control/restore.
 func (c controlHandler) rotateEpoch(w http.ResponseWriter, r *http.Request) {
 	state, err := c.store.NewEpoch(r.Context())
 	if err != nil {
@@ -446,25 +341,13 @@ func (c controlHandler) rotateEpoch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// putItemRequest seeds or advances one attention item. The item body is
-// constructed here, mirroring signet's own test fixture, so the Swift suite
-// never re-encodes the full domain shape and the domain gates (Validate,
-// per-type action policy) still run on every put. Type and RequestedDecision
-// are optional overrides: an omitted type seeds ready_for_final_review, and an
-// omitted (nil, never merely empty) action set seeds that type's default offer.
-// The policy-parity suite (#204) sets both to drive the whole
-// attention-type/action matrix, including the invalid/unknown strings the typed
-// Swift enums cannot represent, through the real per-type action policy.
 type putItemRequest struct {
 	ID                string   `json:"id"`
 	ItemVersion       int      `json:"item_version"`
 	Reason            string   `json:"reason"`
 	Type              string   `json:"type"`
 	RequestedDecision []string `json:"requested_decision"`
-	// TextClaim, when non-empty, attaches one markdown text claim carrying
-	// this content (#217), digest-bound server-side by ComputeDigest, so the
-	// convergence suite can assert the inline carrier survives the real wire.
-	TextClaim string `json:"text_claim"`
+	TextClaim         string   `json:"text_claim"`
 }
 
 func (c controlHandler) putItem(w http.ResponseWriter, r *http.Request) {
@@ -475,11 +358,6 @@ func (c controlHandler) putItem(w http.ResponseWriter, r *http.Request) {
 	if req.Reason == "" {
 		req.Reason = "seeded by the convergence harness"
 	}
-	// Type and the offered action set default to the historical fixture
-	// (ready_for_final_review offering open_pr/stop/dismiss), so the sync tests'
-	// seedItem(id, version) calls are unchanged. An explicit empty action set is
-	// deliberately distinct from an omitted one (nil): the parity suite sends
-	// [] to drive the ErrNoActions rejection.
 	itemType := domain.AttentionReadyForFinalReview
 	if req.Type != "" {
 		itemType = domain.AttentionType(req.Type)
@@ -649,9 +527,6 @@ func (c controlHandler) putItem(w http.ResponseWriter, r *http.Request) {
 		Status:                           domain.StatusOpen,
 	}, nil)
 	if err != nil {
-		// NewAttentionItem's Validate rejects an unknown type or a malformed
-		// action string here, before policy runs: a client-visible 400, not a
-		// harness 500. This is the invalid/unknown-input arm of the parity suite.
 		controlJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
 		return
 	}
@@ -672,14 +547,6 @@ func (c controlHandler) putItem(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
-		// PutItem rejects policy violations before its Write; anything
-		// else (store contention, I/O) is the harness's fault, not the
-		// request's, and must not read as a scripted 400 in a test log.
-		// ErrActionNotAllowedForType (a valid action wrong for the type) and
-		// ErrNoActions (a type offering nothing) are per-type policy
-		// rejections. A valid task proposal reaches the later specialized-admission
-		// rejection because this generic test route cannot create its authority
-		// records atomically. All three are definitive client-visible 400s.
 		if errors.Is(err, signet.ErrActionNotAllowedForType) || errors.Is(err, domain.ErrNoActions) ||
 			errors.Is(err, signet.ErrProposalAdmissionRequired) {
 			controlJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
@@ -856,10 +723,7 @@ func (c controlHandler) seedFindingAdjudicationAuthority(
 	return domain.FindingAdjudicationBinding{
 		RunID: runID, Round: 1, AdjudicationDigest: artifact.Digest,
 		Proposals: []domain.FindingAdjudicationProposal{{
-			FindingID: findingID,
-			// Project the daemon-authenticated coordinates from the seeded Finding
-			// and the evidence from the artifact entry so the seeded item passes the
-			// extended store re-gate; a minted value would now fail closed (#892).
+			FindingID:        findingID,
 			FindingMessage:   domain.NormalizeFindingMessage(finding.Message),
 			FindingLocation:  finding.Location,
 			Producer:         entry.Producer,
@@ -867,8 +731,6 @@ func (c controlHandler) seedFindingAdjudicationAuthority(
 			Route: entry.Route, Rationale: entry.Rationale, Evidence: slices.Clone(entry.Evidence),
 			CitedRules: entry.CitedRules, Assumptions: entry.Assumptions,
 			OpenQuestions: entry.OpenQuestions, Confidence: entry.Confidence,
-			// Copy the artifact entry's digest-bound offered set so the seeded item
-			// matches the store re-gate; a minted set would now fail closed (#893).
 			OfferedAlternatives: slices.Clone(entry.OfferedAlternatives),
 		}},
 	}, nil
@@ -878,9 +740,6 @@ type putRunRequest struct {
 	ID string `json:"id"`
 }
 
-// putRun seeds one complete run-list/timeline fixture through the real store
-// APIs. The Swift convergence suite supplies only the identity; every
-// operator-visible fact is daemon-constructed and domain-validated here.
 func (c controlHandler) putRun(w http.ResponseWriter, r *http.Request) {
 	var req putRunRequest
 	if !decodeControlRequest(w, r, &req) {
@@ -904,9 +763,6 @@ func (c controlHandler) putRun(w http.ResponseWriter, r *http.Request) {
 			}},
 		}},
 	}
-	// The control route is an idempotent convergence fixture: replaying the
-	// same run must reconstruct the same immutable schedule even when calls
-	// cross a wall-clock second.
 	now := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
 	fireAt := now.Add(time.Hour)
 	itemID := domain.ItemID("item-" + req.ID)
@@ -976,8 +832,6 @@ func (c controlHandler) putRun(w http.ResponseWriter, r *http.Request) {
 	controlJSON(w, http.StatusOK, map[string]any{"revision": state.Revision})
 }
 
-// submitDeliveryRequest drives one notification attempt through the real
-// pipeline (delivery row, timing recompute, ntfy publish).
 type submitDeliveryRequest struct {
 	ItemID   string `json:"item_id"`
 	DeviceID string `json:"device_id"`
@@ -1000,9 +854,6 @@ func (c controlHandler) submitDelivery(w http.ResponseWriter, r *http.Request) {
 		controlJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
 		return
 	case errors.Is(err, signet.ErrChannelRejected):
-		// The submitted-only row is committed and honest; the provider said
-		// no. 502 keeps a scripted channel failure distinct from a harness
-		// fault.
 		controlJSON(w, http.StatusBadGateway, map[string]any{"message": err.Error(), "delivery": row})
 		return
 	default:
@@ -1012,13 +863,6 @@ func (c controlHandler) submitDelivery(w http.ResponseWriter, r *http.Request) {
 	controlJSON(w, http.StatusOK, map[string]any{"delivery": row})
 }
 
-// decodeControlRequest enforces the dev control boundary uniformly for every
-// POST handler: the body cap (413 on overflow, including a valid prefix
-// trailed by over-cap bytes), unknown-field rejection, and exactly one JSON
-// value with no trailing non-whitespace (400). The control surface remains a
-// separate, dev-only boundary while sharing the daemon's strict JSON gate.
-// On an unacceptable body it writes the response and returns false, so the
-// caller returns without touching the store, preserving decode-before-mutate.
 func decodeControlRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxControlBodyBytes)
 	err := strictjson.DecodeReader(
@@ -1046,6 +890,5 @@ func controlError(w http.ResponseWriter, err error) {
 func controlJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	// The status line is already written; an encode failure has no recovery.
 	_ = json.NewEncoder(w).Encode(body)
 }

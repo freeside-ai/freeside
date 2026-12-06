@@ -8,7 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// releasedScopeConflict reads only the launcher-declared, digest-bound channel.
 func releasedScopeConflict(out exportOutcome) (domain.ScopeConflict, bool, error) {
 	var conflict domain.ScopeConflict
 	present := false

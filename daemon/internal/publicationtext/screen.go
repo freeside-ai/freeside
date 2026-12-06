@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// ScreenField attaches a fixed author field name to a content-free refusal.
-// Unknown names fail closed without being interpolated into the diagnostic.
 func ScreenField(field, text string, maxBytes int) error {
 	switch field {
 	case "title", "body", "outcome_summary", "reviewer_notes":
@@ -24,19 +22,10 @@ func ScreenField(field, text string, maxBytes int) error {
 	return nil
 }
 
-// Screen preserves the source screen for v1 and additionally checks the
-// Markdown visible-text approximation for authored v2 fields. Each HTML decode
-// and optional Markdown collapse is screened until stable. The candidate-body
-// check has its own smaller budget, independent of the field's storage bound.
-// Errors identify the failing screen, never its input or a nested error.
 func Screen(text string, maxBytes int, collapseMarkdown bool) error {
 	return screenStages(text, maxBytes, collapseMarkdown, nil)
 }
 
-// screenStages is the fixpoint behind Screen. extra, when set, is one more
-// check run on every stage, so a ruleset that adds rules has them re-checked
-// after each HTML decode and Markdown collapse like the rules above. Its
-// errors must be content-free, as every error here is.
 func screenStages(text string, maxBytes int, collapseMarkdown bool, extra func(string) error) error {
 	if !utf8.ValidString(text) || len(text) > maxBytes {
 		return errors.New("encoding_or_size")

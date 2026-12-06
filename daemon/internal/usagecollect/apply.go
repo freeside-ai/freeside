@@ -1,12 +1,3 @@
-// Package usagecollect runs usage collection and refresh over each usage
-// pool's observation record (plan §10, usage collection rules). It decides
-// when the pool's one collector is asked and what of its answer reaches the
-// record; the collector itself is a ward.UsageCollector.
-//
-// Collection only observes. It calls the collector, never another enrollment,
-// and writes nothing but the observation record: it redeems no reset credit,
-// refreshes no token, and writes no auth store. Its imports are held to that
-// by containment_test.go.
 package usagecollect
 
 import (
@@ -19,12 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// applyCollection returns record after its collector's full attempt at at. A
-// supported answer replaces the window set, so a window the report no longer
-// names is dropped. An unsupported answer clears the windows, which the record
-// refuses under an unsupported attempt. A failed attempt keeps the readings
-// and their observation times and records only the failure. Every answer
-// updates the collector's own availability entry.
 func applyCollection(
 	record domain.PoolUsageObservation, result ward.UsageCollection, callErr error, at time.Time,
 ) domain.PoolUsageObservation {
@@ -59,24 +44,12 @@ func applyCollection(
 	return record
 }
 
-// maxCollectionDetailBytes bounds the attempt detail the record stores and
-// every paired client receives. A collector's error or detail can carry text
-// that came from outside the daemon, such as a window name an agent wrote.
 const maxCollectionDetailBytes = 512
 
-// collectionDetailHeadBytes is how much of an over-long detail's start is
-// kept; the rest of the budget goes to its end, because a wrapped error
-// carries its cause last.
 const collectionDetailHeadBytes = 128
 
-// collectionDetailMarker joins the head and tail of a cut detail.
 const collectionDetailMarker = " … "
 
-// boundedDetail returns detail unchanged when it fits
-// maxCollectionDetailBytes, and otherwise its head and tail joined by
-// collectionDetailMarker, cut on rune boundaries as
-// exec.TruncateFailureSummary cuts a failure summary. The package may not
-// import internal/exec (containment_test.go), so the cut is its own.
 func boundedDetail(detail string) string {
 	if len(detail) <= maxCollectionDetailBytes {
 		return detail
@@ -92,14 +65,10 @@ func boundedDetail(detail string) string {
 	return detail[:head] + collectionDetailMarker + detail[tail:]
 }
 
-// continuationByte reports whether b continues a UTF-8 sequence (10xxxxxx),
-// so a cut before it would split a rune.
 func continuationByte(b byte) bool {
 	return b&0xC0 == 0x80
 }
 
-// withAvailability returns entries with entry in place of any earlier answer
-// from its enrollment, in enrollment order.
 func withAvailability(
 	entries []domain.EnrollmentAvailability, entry domain.EnrollmentAvailability,
 ) []domain.EnrollmentAvailability {
@@ -113,11 +82,6 @@ func withAvailability(
 	return entries
 }
 
-// applyPartial returns record with reading in place of its window's reading,
-// leaving every other window. It refuses a reading from anyone but the
-// collector, and any reading before the collector's last attempt succeeded:
-// the store accepts a new reading only under a succeeded attempt, and a
-// partial update must not stand in for the full report that would set one.
 func applyPartial(
 	record domain.PoolUsageObservation, reading domain.WindowReading,
 ) (domain.PoolUsageObservation, bool) {
@@ -136,10 +100,6 @@ func applyPartial(
 	return record, true
 }
 
-// reassigned returns record under a new collector. Every reading must come
-// from the current collector, so the old collector's windows, model map, plan,
-// and refresh status go; the availability answers and refusal marks stay,
-// because they describe the pool, not the collector.
 func reassigned(record domain.PoolUsageObservation, collector domain.ClientEnrollmentID) domain.PoolUsageObservation {
 	record.Collector = collector
 	record.Plan = nil
@@ -149,8 +109,6 @@ func reassigned(record domain.PoolUsageObservation, collector domain.ClientEnrol
 	return record
 }
 
-// nextReset returns the earliest reset after now that the record names, on a
-// reading or a refusal mark, and false when there is none.
 func nextReset(record domain.PoolUsageObservation, now time.Time) (time.Time, bool) {
 	var resets []time.Time
 	for _, reading := range record.Windows {
@@ -169,9 +127,6 @@ func nextReset(record domain.PoolUsageObservation, now time.Time) (time.Time, bo
 	return slices.MinFunc(resets, time.Time.Compare), true
 }
 
-// resetMissed reports whether a reset the record names passed with no
-// collection landing since: a window's reset after its reading, or a refusal
-// mark's reset after the collector's last answer or before a failed one.
 func resetMissed(record domain.PoolUsageObservation, now time.Time) bool {
 	for _, reading := range record.Windows {
 		if reading.ResetsAt != nil && !reading.ResetsAt.After(now) && reading.ObservedAt.Before(*reading.ResetsAt) {

@@ -1,4 +1,3 @@
-// Package topicstore opens daemon stores through the ntfy topic-key boundary.
 package topicstore
 
 import (
@@ -16,23 +15,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// KeySuffix is the fixed sibling suffix for a store's ntfy topic key.
 const KeySuffix = ".ntfy-topic.key"
 
 var (
-	// ErrKeyPermissions reports a topic key exposed through its type, mode, or links.
 	ErrKeyPermissions = errors.New("topic key is not a private (0600) regular file")
-	// ErrKeyMalformed reports a topic key with the wrong byte length.
-	ErrKeyMalformed = errors.New("topic key is corrupt")
-	// ErrKeyMissing reports an existing store whose topic key has been lost.
-	ErrKeyMissing = errors.New("topic key is absent for an existing store")
+	ErrKeyMalformed   = errors.New("topic key is corrupt")
+	ErrKeyMissing     = errors.New("topic key is absent for an existing store")
 )
 
 type writeKeyFile func(string, []byte, fs.FileMode) error
 
-// Open makes key creation part of store birth. The key must be durable before
-// store.Open can create the database: an orphan key is safe to reuse, while an
-// existing database without its key must fail closed.
 func Open(
 	ctx context.Context, dbPath string, opts store.Options,
 ) (*store.Store, []byte, error) {
@@ -58,15 +50,10 @@ func open(
 	return st, topicKey, nil
 }
 
-// LoadOrCreateKey keeps per-device capability topics stable across daemon
-// restarts. An existing store without its key fails closed instead of silently
-// re-keying every paired device.
 func LoadOrCreateKey(dbPath string, storePreexisting bool) ([]byte, error) {
 	return loadOrCreateKey(dbPath, storePreexisting, atomicfile.WriteFileNoReplace)
 }
 
-// InspectKey validates an existing topic key without creating or replacing
-// any state. It returns only readiness, never the credential bytes.
 func InspectKey(dbPath string) error {
 	path := dbPath + KeySuffix
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // fixed sibling credential path

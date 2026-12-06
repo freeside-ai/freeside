@@ -8,24 +8,13 @@ import (
 )
 
 const (
-	// maxFailingTestLines bounds the failing-test lines a proof error lists.
-	maxFailingTestLines = 20
-	// maxFailingTestLineBytes cuts each listed line, so a long test name or
-	// message can't crowd out the rest.
+	maxFailingTestLines     = 20
 	maxFailingTestLineBytes = 240
-	// maxPendingLineBytes bounds the partial line carried between writes. The
-	// match needs only a line's start, so the rest of a longer line is dropped.
-	maxPendingLineBytes = 4 << 10
+	maxPendingLineBytes     = 4 << 10
 )
 
-// failingTestLine matches the lines `go test` prints for a failed test, at
-// any subtest indent, and for a failed package. A bare FAIL line, which only
-// closes a package's verbose output, doesn't name anything and isn't kept.
 var failingTestLine = regexp.MustCompile(`^(\s*--- FAIL: |FAIL\t\S)`)
 
-// failingTests collects the failing Go test lines from a command's whole
-// output stream, which the bounded tail can't hold. Write never returns an
-// error (see commandSpec.Output). It is not safe for concurrent use.
 type failingTests struct {
 	pending []byte
 	lines   []string
@@ -70,8 +59,6 @@ func (f *failingTests) endLine() {
 	f.lines = append(f.lines, line)
 }
 
-// summary lists the kept lines and a count of the rest, or returns "" when
-// none matched. A last line with no newline counts.
 func (f *failingTests) summary() string {
 	if len(f.pending) > 0 {
 		f.endLine()

@@ -10,25 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// ObserveBaseInputs reads, from one exact commit in checkoutDir, what that
-// commit holds for every input a project image of layout records, for each
-// toolchain the layout includes: the root npm manifests and npm's
-// unsupported inputs, the Go module's go.mod and go.sum at its directory and
-// Go's unsupported inputs, or the Swift package's Package.swift and
-// Package.resolved at its directory and Swift's unsupported inputs. It is
-// the base half of domain.ProjectImage.AdmissibleAt: the image record supplies
-// what was baked, this supplies what a run at commitSHA would bring.
-//
-// It reads the commit's tree through the verifier's hardened plumbing, so the
-// checkout needs the commit's objects but no worktree. The caller owns proving
-// that checkoutDir is the intended repository and holds the intended commit.
-//
-// A manifest the base does not hold comes back as an empty hash, which no
-// record matches. A recipe it does not hold comes back as an empty digest,
-// which AdmissibleAt reads as "declares none": a repository onboarded with a
-// recipe supplied outside its tree never holds one. An entry the base holds in
-// a shape the builder would refuse (a symlink, an oversized blob) is an error:
-// there are no bytes to compare.
 func ObserveBaseInputs(
 	ctx context.Context,
 	gitPath string,
@@ -60,11 +41,9 @@ func observeBaseInputs(
 	}
 	var (
 		unsupported []string
-		// manifests is ordered, toolchain by toolchain in Members order, so
-		// the unsupported inputs a manifest reports come out in a fixed order.
-		manifests []manifest
-		goMod     string
-		resolved  string
+		manifests   []manifest
+		goMod       string
+		resolved    string
 	)
 	for _, member := range layout.Toolchain.Members() {
 		switch member {
@@ -86,15 +65,9 @@ func observeBaseInputs(
 				manifest{path.Join(layout.SwiftPackageDir, "Package.swift"), &inputs.PackageSwiftSHA256},
 				manifest{resolved, &inputs.PackageResolvedSHA256})
 		case domain.ProjectToolchainGoSwift:
-			// Members never yields a composite.
 		}
 	}
 	for _, name := range unsupported {
-		// Only existence matters, in any shape: the builder refuses a commit
-		// that has an entry here at all, and the helper refuses a workspace
-		// that does. The one-byte cap reads nothing worth keeping, and an
-		// entry the reader refuses (a directory such as vendor/ included)
-		// still exists.
 		_, present, err := reader.ReadFile(ctx, commitSHA, name, 1)
 		if errors.Is(err, verify.ErrCommitFileUnreadable) {
 			present = true

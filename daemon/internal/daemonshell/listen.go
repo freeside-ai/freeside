@@ -21,18 +21,12 @@ var (
 
 const tailscaleIPTimeout = 5 * time.Second
 
-// ErrTailscaleAddressAbsent is a listen address in Tailscale's ranges that
-// Tailscale does not report as this host's, or that Tailscale could not be
-// asked about. At login it can mean Tailscale has not connected yet, so a
-// caller may wait for it; any other listen failure it does not wrap.
 var ErrTailscaleAddressAbsent = errors.New("the Tailscale address is not assigned to this host")
 
 func ListenPrivileged(addr string) (net.Listener, error) {
 	return ListenPrivilegedReading(addr, ReadTailscaleIPs)
 }
 
-// ListenPrivilegedReading is ListenPrivileged with the reader of this host's
-// Tailscale addresses supplied.
 func ListenPrivilegedReading(addr string, tailscaleIPs func() ([]netip.Addr, error)) (net.Listener, error) {
 	return listenPrivilegedWith(
 		addr,
@@ -68,8 +62,6 @@ func listenPrivilegedWith(
 	return listener, nil
 }
 
-// ResolveListenAddress checks listener policy without binding, so deputy
-// settings can be refused before taking a production rig lease.
 func ResolveListenAddress(addr string, tailscaleIPs func() ([]netip.Addr, error)) (*net.TCPAddr, error) {
 	resolved, err := net.ResolveTCPAddr("tcp", addr)
 	if err != nil {
@@ -94,11 +86,6 @@ func ResolveListenAddress(addr string, tailscaleIPs func() ([]netip.Addr, error)
 	return resolved, nil
 }
 
-// loopbackTwinAddr returns the loopback address that mirrors a non-loopback
-// primary listener: 127.0.0.1 at the primary's port. It reports false when the
-// primary is already loopback, so a loopback listener stays single. An IPv6
-// Tailscale primary still twins onto 127.0.0.1, so same-host clients follow one
-// rule (#1449).
 func loopbackTwinAddr(bound *net.TCPAddr) (*net.TCPAddr, bool) {
 	if bound == nil || bound.IP.IsLoopback() {
 		return nil, false
@@ -106,13 +93,6 @@ func loopbackTwinAddr(bound *net.TCPAddr) (*net.TCPAddr, bool) {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: bound.Port}, true
 }
 
-// ListenLoopbackTwin opens the loopback companion for a primary bound to a
-// Tailscale-owned address, so a same-host client always has a path a host VPN
-// cannot drop (#1449). It returns a nil listener when the primary is already
-// loopback. It binds after the primary so a :0 primary has its real port. A
-// bind failure, or a bound address that is not loopback at that port, is
-// returned as an error naming the loopback address; startup then fails, which
-// is the contract: the daemon never runs reachable only over Tailscale.
 func ListenLoopbackTwin(
 	primary net.Listener,
 	bind func(string, *net.TCPAddr) (net.Listener, error),
@@ -138,10 +118,6 @@ func ListenLoopbackTwin(
 	return listener, nil
 }
 
-// LoopbackTwinListenAddress mirrors loopbackTwinAddr for a listen address in
-// host:port text, so the daemon and the rig and preflight probes share one rule
-// for which primary addresses also answer on loopback (#1449). It reports false
-// for a loopback address. The callers pass an IP literal, so no DNS occurs.
 func LoopbackTwinListenAddress(address string) (string, bool, error) {
 	resolved, err := net.ResolveTCPAddr("tcp", address)
 	if err != nil {
@@ -154,11 +130,6 @@ func LoopbackTwinListenAddress(address string) (string, bool, error) {
 	return twin.String(), true, nil
 }
 
-// ConnectionModeOf names how clients reach a listener listenPrivilegedWith
-// bound: loopback for a loopback address, tailscale for a Tailscale-owned
-// one. Those are the only two addresses it admits, so any other bound
-// address is a composition defect, not a third mode; a relay mode arrives
-// with the §5.19 relay.
 func ConnectionModeOf(bound net.Addr) (domain.ConnectionMode, error) {
 	tcp, ok := bound.(*net.TCPAddr)
 	if !ok {
@@ -181,10 +152,6 @@ func isTailscaleIP(ip net.IP) bool {
 	return isTailscaleAddr(addr)
 }
 
-// ReadTailscaleIPs reads this host's Tailscale addresses from a source a
-// process on the daemon's own account can't stand in for: first tailscaled's
-// local API socket, answered by a root server, then a root-owned Tailscale
-// CLI from a fixed list. It never looks a program up on PATH.
 func ReadTailscaleIPs() ([]netip.Addr, error) {
 	socketCtx, cancelSocket := context.WithTimeout(context.Background(), tailscaleIPTimeout)
 	addrs, socketErr := readTailscaledIPs(socketCtx, tailscaledSocket, 0)
@@ -209,7 +176,6 @@ func readTailscaleCLIIPs() ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), tailscaleIPTimeout)
 	defer cancel()
 
-	// cli is one of the fixed paths, checked root-owned by chooseTailscaleCLI.
 	cmd := osexec.CommandContext(ctx, cli, "ip") //nolint:gosec // G204: cli comes only from tailscaleCLIPaths.
 	procbound.Bind(cmd, procbound.DefaultWaitDelay)
 	defer procbound.Reap(cmd)

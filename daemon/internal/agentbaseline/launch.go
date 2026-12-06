@@ -6,21 +6,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Output contract identifiers. The launch pins which contract applies; the
-// stage enforces it (the fixed-path outcome files for the writer stages, the
-// review result schema for review).
 const (
 	SpecificationOutputContract  = "freeside.specification.outcome/v1"
 	ImplementationOutputContract = "freeside.implementation.outcome/v1"
 	ReviewOutputContract         = "freeside.review.result/v1"
 )
 
-// Launch returns the launch a ward stage hands its harness. The values state
-// what the daemon's launches do today: every launch is one-shot and severed
-// from user-level configuration, the two writer stages run a writable
-// workspace and only observe auxiliary inference, and review is read-only
-// and forbids it (§5.4, "The Stage Owns the Launch"). A stage with no ward
-// launch (verification) has none.
 func Launch(stage domain.StageName) (domain.LaunchSpec, error) {
 	launch := domain.LaunchSpec{
 		EncodingVersion: domain.LaunchEncodingVersion, Stage: stage,
@@ -37,7 +28,6 @@ func Launch(stage domain.StageName) (domain.LaunchSpec, error) {
 		launch.OutputContract = ReviewOutputContract
 		launch.AuxiliaryInference = domain.AuxiliaryForbidden
 	case domain.StageNameVerification:
-		// Verification is an engine job in a clean ward: no harness, no agent.
 		return domain.LaunchSpec{}, fmt.Errorf("stage %q has no ward launch: %w", stage, domain.ErrInvalidStageName)
 	}
 	if launch.OutputContract == "" {
@@ -51,7 +41,6 @@ func Launch(stage domain.StageName) (domain.LaunchSpec, error) {
 	return launch, nil
 }
 
-// RoleLaunch returns the launch of the stage a ward role runs in.
 func RoleLaunch(role domain.RoleName) (domain.LaunchSpec, error) {
 	stage, ok := role.Stage()
 	if !ok {

@@ -7,18 +7,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// callSlotKey is one site on one usage pool: the unit the pool's call limit
-// counts (domain.UsagePool.MaxCallsPerSite).
 type callSlotKey struct {
 	pool domain.UsagePoolID
 	site string
 }
 
-// callSlots counts the judgment calls running at each site on each pool and
-// queues the calls waiting for a place, first come first served. Its mutex
-// guards only the counts and queues and is never held while a call waits or
-// runs: a waiter blocks on its own channel, so a waiting call holds nothing
-// another task needs.
 type callSlots struct {
 	mu    sync.Mutex
 	state map[callSlotKey]*callSlotState
@@ -26,9 +19,6 @@ type callSlots struct {
 
 type callSlotState struct {
 	running int
-	// limit is the pool's call limit as the latest arriving call read it. A
-	// raised limit admits waiters when the next call arrives or ends; nothing
-	// wakes them at the moment of the edit.
 	limit   int
 	waiters []chan struct{}
 }
@@ -37,10 +27,6 @@ func newCallSlots() *callSlots {
 	return &callSlots{state: map[callSlotKey]*callSlotState{}}
 }
 
-// acquire takes a place at key under limit, waiting behind earlier callers
-// until one is free or ctx ends. waited reports whether the caller queued, so
-// it knows the admission it read before the wait may be stale. On a ctx
-// error the caller holds no place.
 func (s *callSlots) acquire(ctx context.Context, key callSlotKey, limit int) (waited bool, err error) {
 	s.mu.Lock()
 	state := s.state[key]
@@ -74,13 +60,10 @@ func (s *callSlots) acquire(ctx context.Context, key callSlotKey, limit int) (wa
 		}
 	}
 	s.mu.Unlock()
-	// The place was granted as ctx ended; hand it to the next waiter.
 	s.release(key)
 	return true, ctx.Err()
 }
 
-// release gives back a place acquire granted and admits the next waiters the
-// limit allows.
 func (s *callSlots) release(key callSlotKey) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

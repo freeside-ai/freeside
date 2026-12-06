@@ -44,67 +44,36 @@ type ledgerState struct {
 }
 
 type callRecord struct {
-	ID               string    `json:"id"`
-	Site             string    `json:"site"`
-	Project          string    `json:"project"`
-	RootLineage      string    `json:"root_lineage"`
-	Producer         string    `json:"producer"`
-	InputDigest      string    `json:"input_digest"`
-	CalledAt         time.Time `json:"called_at"`
-	RetainUntil      time.Time `json:"retain_until"`
-	Ordinal          int64     `json:"ordinal"`
-	AuditRequired    bool      `json:"audit_required"`
-	AuditComplete    bool      `json:"audit_complete"`
-	AuditTransferred bool      `json:"audit_transferred"`
-	// Identity is what the call ran as. Every call reserved since v3 carries
-	// one; a record a v2 ledger wrote has none, and stays readable until
-	// retention prunes it.
-	Identity *callIdentity `json:"identity,omitempty"`
+	ID               string        `json:"id"`
+	Site             string        `json:"site"`
+	Project          string        `json:"project"`
+	RootLineage      string        `json:"root_lineage"`
+	Producer         string        `json:"producer"`
+	InputDigest      string        `json:"input_digest"`
+	CalledAt         time.Time     `json:"called_at"`
+	RetainUntil      time.Time     `json:"retain_until"`
+	Ordinal          int64         `json:"ordinal"`
+	AuditRequired    bool          `json:"audit_required"`
+	AuditComplete    bool          `json:"audit_complete"`
+	AuditTransferred bool          `json:"audit_transferred"`
+	Identity         *callIdentity `json:"identity,omitempty"`
 }
 
-// callIdentity stamps a call with the admission it ran under and what it
-// was compared by (plan §5.4, §8). It is written when the call is reserved,
-// before the driver runs, and only Observed is written afterwards.
 type callIdentity struct {
-	// Admission is the wardless admission result: role, agent and prompt
-	// digests, lineup revision, enrollment generation, and the launch proof.
-	Admission          domain.WardlessAdmission `json:"admission"`
-	TreatmentDigest    domain.Digest            `json:"treatment_digest"`
-	SiteContractDigest domain.Digest            `json:"site_contract_digest"`
-	// CredentialSource says whose bytes authenticated the call, beside the
-	// enrollment generation the admission names.
-	CredentialSource CredentialSource `json:"credential_source"`
-	// RequestedModelID and RequestedEffort are the admitted selection's, and
-	// EffectiveEffort is what its launch sent: the harness-native value, or
-	// harness_default when it sent none, as the treatment digest covers it
-	// (domain.EffortTranslation.Effective). The two efforts differing is a
-	// clamp. A record a v3 ledger wrote has no effective effort. The model
-	// the launch sent is the requested one; Observed is the CLI's own
-	// account, and the driver refuses a completion that reports another
-	// model than the launch passed. A record written while the daemon had a
-	// -judgment-model flag may name the native-default offer's id here,
-	// which launched with that flag's model.
-	RequestedModelID string             `json:"requested_model_id"`
-	RequestedEffort  domain.EffortLevel `json:"requested_effort"`
-	EffectiveEffort  string             `json:"effective_effort,omitempty"`
-	// Observed is null until a driver answered within the site's contract.
-	Observed *observedCall `json:"observed"`
-	// ShadowOf is the record id of the call this one shadows. Nothing writes
-	// it yet (#1429).
-	ShadowOf *string `json:"shadow_of"`
-	// SelectionSource and SelectionRecordID are omitted when the lineup
-	// selected the agent, as domain.AdmissionAgentBinding omits them; the
-	// alternate-agent card adds its value (#1432).
-	SelectionSource   domain.AgentSelectionSource `json:"selection_source,omitempty"`
-	SelectionRecordID domain.Digest               `json:"selection_record_id,omitempty"`
-	// Independence is the judging roles' record (plan §7): one entry per
-	// writing role, in domain.WritingRoles order. It is null for every other
-	// role. It is a recorded fact and gates nothing.
-	Independence []independenceEntry `json:"independence"`
+	Admission          domain.WardlessAdmission    `json:"admission"`
+	TreatmentDigest    domain.Digest               `json:"treatment_digest"`
+	SiteContractDigest domain.Digest               `json:"site_contract_digest"`
+	CredentialSource   CredentialSource            `json:"credential_source"`
+	RequestedModelID   string                      `json:"requested_model_id"`
+	RequestedEffort    domain.EffortLevel          `json:"requested_effort"`
+	EffectiveEffort    string                      `json:"effective_effort,omitempty"`
+	Observed           *observedCall               `json:"observed"`
+	ShadowOf           *string                     `json:"shadow_of"`
+	SelectionSource    domain.AgentSelectionSource `json:"selection_source,omitempty"`
+	SelectionRecordID  domain.Digest               `json:"selection_record_id,omitempty"`
+	Independence       []independenceEntry         `json:"independence"`
 }
 
-// observedCall is what the driver reported. A null identifier is a fact the
-// driver does not have.
 type observedCall struct {
 	ModelID         *string `json:"model_id"`
 	ServingOperator *string `json:"serving_operator"`
@@ -146,11 +115,6 @@ func (i callIdentity) validate() error {
 		!contentaddr.Valid(string(i.SelectionRecordID)):
 		return errors.New("invalid inference call selection source")
 	}
-	// A stored record is history, so it is checked for shape and never
-	// against today's registries: which roles write, which roles judge, and
-	// which role a site belongs to can all change while a record is retained,
-	// and a ledger that then failed to load would send every site to its
-	// fallback with no way to prune the records that did it.
 	for _, entry := range i.Independence {
 		if !slices.Contains(domain.AllRoleNames, entry.WritingRole) || entry.Lineage.Validate() != nil {
 			return errors.New("invalid inference call independence record")
@@ -222,9 +186,6 @@ func openLedger(path, anchorPath string, now func() time.Time) (*ledger, error) 
 	migrate := false
 	switch l.state.Version {
 	case ledgerVersionV1:
-		// V1 had no durable summary for a required audit whose detailed call
-		// record was retention-pruned. Refuse a v1-labelled file carrying the
-		// new field; a rolled-back binary would ignore and erase it.
 		if len(l.state.AuditDebt) != 0 || recordsCarryIdentity(l.state.Calls) {
 			l.disabled = errors.New("decode inference ledger")
 			return l, nil
@@ -232,9 +193,6 @@ func openLedger(path, anchorPath string, now func() time.Time) (*ledger, error) 
 		l.state.Version = ledgerVersion
 		migrate = true
 	case ledgerVersionV2:
-		// V2 records carry no call identity. Refuse a v2-labelled file that
-		// carries one, for the reason v1 refuses audit debt: the binary that
-		// writes v2 would ignore the field and erase it on its next write.
 		if recordsCarryIdentity(l.state.Calls) {
 			l.disabled = errors.New("decode inference ledger")
 			return l, nil
@@ -242,9 +200,6 @@ func openLedger(path, anchorPath string, now func() time.Time) (*ledger, error) 
 		l.state.Version = ledgerVersion
 		migrate = true
 	case ledgerVersionV3:
-		// V3 identities carry no effective effort. Refuse a v3-labelled file
-		// that carries one, for the same reason again: the binary that
-		// writes v3 would drop the field on its next write.
 		if recordsCarryEffectiveEffort(l.state.Calls) {
 			l.disabled = errors.New("decode inference ledger")
 			return l, nil
@@ -279,11 +234,6 @@ func openLedger(path, anchorPath string, now func() time.Time) (*ledger, error) 
 	return l, nil
 }
 
-// disabledBy is the cause a failed step disables the ledger with. A path
-// error keeps its operation and its underlying error but not its path: a
-// persist fails on a temporary file whose random name would make the same
-// fault a new cause, and so a new health item, on every start. The paths
-// are the configured ones and the daemon log carries the full error.
 func disabledBy(step string, err error) error {
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
@@ -328,8 +278,6 @@ func validateLedgerState(state ledgerState) error {
 			(record.AuditTransferred && !record.AuditComplete) {
 			return errors.New("invalid inference call record")
 		}
-		// A record written before v3 has no identity; one that has an
-		// identity has a whole one.
 		if identity := record.Identity; identity != nil {
 			if err := identity.validate(); err != nil {
 				return err
@@ -351,17 +299,12 @@ func validateLedgerState(state ledgerState) error {
 
 var errBudgetExhausted = errors.New("inference cumulative budget exhausted")
 
-// disabledCause returns why the ledger is disabled, or nil while it is
-// loaded. A ledger stays disabled for the process: nothing clears the cause
-// before a start that loads the file again.
 func (l *ledger) disabledCause() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.disabled
 }
 
-// reserveCall admits one call against the cumulative budgets and writes its
-// record, identity included, before the driver runs.
 func (l *ledger) reserveCall(
 	site Site, project, root, producer, digest string, identity callIdentity,
 ) (callRecord, error) {
@@ -394,9 +337,6 @@ func (l *ledger) reserveCall(
 	if !exhausted && forceAudit {
 		for index := range calls {
 			if calls[index].Site == site.ID && calls[index].AuditRequired && !calls[index].AuditComplete {
-				// A crash, provider failure, invalid response, or advisory failure
-				// produced no accepted sample. Transfer that exact obligation only
-				// after a replacement carrying it has been admitted.
 				calls[index].AuditComplete = true
 				calls[index].AuditTransferred = true
 			}
@@ -496,8 +436,6 @@ func (l *ledger) completeAudit(id string) error {
 	return errors.New("unknown inference call record")
 }
 
-// recordObserved writes what the driver reported onto the call's record. It
-// is the only write to an identity after the call was reserved.
 func (l *ledger) recordObserved(id string, observed observedCall) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

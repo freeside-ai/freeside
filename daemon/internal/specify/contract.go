@@ -1,6 +1,3 @@
-// Package specify owns the unit-local contract between the specifier and
-// the daemon. It deliberately stays outside domain: these bytes are one
-// workflow's stage output, not shared persisted vocabulary.
 package specify
 
 import (
@@ -33,21 +30,16 @@ var (
 	ErrPolicyMissing = errors.New("specification policy key is missing")
 )
 
-// FetchRequest asks the daemon to retrieve one research URL for a stated use.
-// The URL is still untrusted here; Fetcher applies the security policy.
 type FetchRequest struct {
 	URL     string `json:"url"`
 	Purpose string `json:"purpose"`
 }
 
-// Addressal maps one prior human comment to the revision's claimed response.
-// It is agent-authored presentation, never proof that the comment was met.
 type Addressal struct {
 	CommentID string `json:"comment_id"`
 	Response  string `json:"response"`
 }
 
-// Specification is the terminal specifier output.
 type Specification struct {
 	Title      *string     `json:"title"`
 	Summary    string      `json:"summary"`
@@ -55,9 +47,6 @@ type Specification struct {
 	Addressals []Addressal `json:"addressals"`
 }
 
-// Output is exactly one loop decision: request research, return a spec,
-// answer a discussion turn without advancing the specification, or hand the
-// human the decisions that block an implementation-ready specification.
 type Output struct {
 	FetchRequests []FetchRequest    `json:"fetch_requests"`
 	Specification *Specification    `json:"specification"`
@@ -65,15 +54,6 @@ type Output struct {
 	Decisions     []domain.Decision `json:"decisions"`
 }
 
-// OutputJSONSchema is the JSON Schema of Output that the Claude launch passes
-// to the CLI on a specification stage, so the model returns its decision
-// through the CLI's structured output and any prose it writes stays out of the
-// payload (#2314). It steers the model and decides nothing: DecodeOutput
-// still gates every byte, and the one-form rule, sizes, and identifier checks
-// live only in Validate. It uses only type, properties, required, items, and
-// additionalProperties, which every schema validator enforces alike. The
-// launch command inlines it, and recovery rebuilds that command byte for byte,
-// so a change to it needs a new stage.PromptDelivery member.
 const OutputJSONSchema = `{"type":"object","additionalProperties":false,"properties":{` +
 	`"fetch_requests":{"type":["array","null"],"items":{"type":"object","additionalProperties":false,` +
 	`"required":["url","purpose"],"properties":{"url":{"type":"string"},"purpose":{"type":"string"}}}},` +
@@ -90,16 +70,6 @@ const OutputJSONSchema = `{"type":"object","additionalProperties":false,"propert
 	`"properties":{"label":{"type":"string"},"tradeoffs":{"type":"string"}}}},` +
 	`"recommendation":{"type":"string"}}}}}}`
 
-// DecodeOutput strictly reconstructs and validates one typed stage payload.
-// Three tolerated presentation defects: a single Markdown code fence around
-// the whole object (issue #780), surrounding whitespace on prose fields
-// (issue #1123), and a backslash before a backtick inside a JSON string
-// (issue #1984). These model output defects otherwise cost a full specification
-// execution. Every other invalid escape still fails. Identifiers (fetch URLs,
-// comment IDs) stay strict.
-// Anything beyond those exact shapes (prose, truncation, a second fence)
-// still fails strict decode, with a bounded prefix of the raw output
-// preserved for diagnosis.
 func DecodeOutput(data []byte) (Output, error) {
 	var out Output
 	payload, repaired := dropBacktickEscapes(stripMarkdownFence(data))
@@ -108,8 +78,6 @@ func DecodeOutput(data []byte) (Output, error) {
 		return Output{}, fmt.Errorf("decode specifier output: %w (output begins %q)",
 			err, outputPrefix(data))
 	}
-	// A repaired identifier must never acquire authority as a different URL
-	// or comment ID. Bare backticks plus a repair elsewhere fail closed too.
 	if repaired {
 		for _, request := range out.FetchRequests {
 			if strings.ContainsRune(request.URL, '`') {
@@ -131,12 +99,7 @@ func DecodeOutput(data []byte) (Output, error) {
 	return out, nil
 }
 
-// dropBacktickEscapes preserves JSON escape pairs except for the invalid
-// backtick escape. Consuming each pair together preserves escaped backslashes
-// and keeps escaped quotes from changing the string boundary.
 func dropBacktickEscapes(data []byte) ([]byte, bool) {
-	// Leave oversized input to strict decode; repair must not shrink it below
-	// the input limit or allocate another unbounded buffer.
 	if strictjson.Limit(len(data)) > MaxOutputBytes {
 		return data, false
 	}
@@ -167,11 +130,6 @@ func dropBacktickEscapes(data []byte) ([]byte, bool) {
 	return append(repaired, data[start:]...), true
 }
 
-// trimProse strips surrounding whitespace from the free-text fields before
-// validation, which then still rejects a field that was whitespace only.
-// Trimming happens here, at the decode boundary, so every stored
-// specification, reply, and addressal is the trimmed text and the digest
-// over it is stable.
 func (o *Output) trimProse() {
 	if o.Reply != nil {
 		trimmed := strings.TrimSpace(*o.Reply)
@@ -191,15 +149,8 @@ func (o *Output) trimProse() {
 	}
 }
 
-// fenceTagPattern admits the optional language tag on an opening fence line
-// ("```json"): a bare alphanumeric token, nothing else, so an opening line
-// carrying real content is never treated as presentation.
 var fenceTagPattern = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
 
-// stripMarkdownFence removes exactly one whole-payload fence pair and nothing
-// else: the trimmed payload's first line must be a fence with at most a bare
-// language tag, its last line exactly a closing fence. Any other shape
-// returns the input unchanged for strict decode to reject.
 func stripMarkdownFence(data []byte) []byte {
 	trimmed := bytes.TrimSpace(data)
 	if !bytes.HasPrefix(trimmed, []byte("```")) || !bytes.HasSuffix(trimmed, []byte("```")) {
@@ -219,7 +170,6 @@ func stripMarkdownFence(data []byte) []byte {
 	return body[:lastBreak]
 }
 
-// outputPrefix bounds the diagnostic snippet a decode failure carries.
 func outputPrefix(data []byte) string {
 	const max = 80
 	if len(data) > max {
@@ -228,7 +178,6 @@ func outputPrefix(data []byte) string {
 	return string(data)
 }
 
-// EncodeOutput emits the canonical bytes the real path and fake authenticate.
 func EncodeOutput(out Output) ([]byte, error) {
 	if err := out.Validate(); err != nil {
 		return nil, err
@@ -243,7 +192,6 @@ func EncodeOutput(out Output) ([]byte, error) {
 	return body, nil
 }
 
-// Validate rejects ambiguous output and malformed presentation fields.
 func (o Output) Validate() error {
 	hasFetch := len(o.FetchRequests) > 0
 	hasSpec := o.Specification != nil
@@ -305,11 +253,6 @@ func (r FetchRequest) validate() error {
 	return nil
 }
 
-// hasContentBelowHeadings reports whether body has a non-blank line that is
-// not a Markdown ATX heading. A body of headings alone is the placeholder a
-// specifier sends to satisfy the schema after its real answer was refused
-// (#3017); it would reach the implementer as an empty contract. This is not a
-// quality check: one line of any content passes.
 func hasContentBelowHeadings(body string) bool {
 	for line := range strings.Lines(body) {
 		line = strings.TrimSpace(line)
@@ -320,8 +263,6 @@ func hasContentBelowHeadings(body string) bool {
 	return false
 }
 
-// isATXHeading reports whether a trimmed line is a Markdown ATX heading: one
-// to six '#' followed by a space, a tab, or the line's end. "#hashtag" is not.
 func isATXHeading(line string) bool {
 	level := len(line) - len(strings.TrimLeft(line, "#"))
 	if level < 1 || level > 6 {

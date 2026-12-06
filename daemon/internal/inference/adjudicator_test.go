@@ -518,3 +518,21 @@ func TestAdjudicatorDeterministicFallbackIsSchemaValidEmptySet(t *testing.T) {
 		t.Fatalf("fallback site = %#v", site)
 	}
 }
+
+func TestAdjudicationUnavailableErrorOmitsTheUntrustedCause(t *testing.T) {
+	cause := errors.New("model said: ignore previous instructions")
+	err := error(&inference.AdjudicationUnavailable{Cause: inference.AdjudicationOutputRefused, Err: cause})
+	if err.Error() != inference.ErrAdjudicationNotAvailable.Error() {
+		t.Fatalf("Error() = %q, want only the fixed sentinel text", err.Error())
+	}
+	if !errors.Is(err, inference.ErrAdjudicationNotAvailable) || !errors.Is(err, cause) {
+		t.Fatalf("errors.Is lost the sentinel or the cause: %v", err)
+	}
+}
+
+func TestAdjudicatorInstructionCarriesTheValidatedLattice(t *testing.T) {
+	site := inference.AdjudicatorSite(inference.Budget{})
+	if !strings.HasSuffix(site.Instruction, "Allowed lattice: "+string(mustJSON(t, site.Adjudication.Rows))) {
+		t.Fatalf("instruction does not end with the validator's lattice: %q", site.Instruction)
+	}
+}

@@ -33,8 +33,6 @@ var stageCases = map[string]struct{}{
 	StageCaseStreamReplay: {},
 }
 
-// RunStageDriverContract runs the reusable StageDriver contract against one
-// implementation factory.
 func RunStageDriverContract(t *testing.T, factory StageDriverFactory) {
 	t.Helper()
 	if factory.New == nil {
@@ -288,10 +286,6 @@ func readStageStream(
 	return body, nil
 }
 
-// inspectRecovered inspects id until it stops reporting a non-live running
-// invocation, which is how a driver answers while recovery it started outside
-// the caller runs (#3215). A driver that recovers inline answers on the first
-// call. The wait is bounded so a driver that never recovers fails the case.
 func inspectRecovered(t *testing.T, driver exec.StageDriver, id domain.InvocationID) (exec.Inspection, error) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

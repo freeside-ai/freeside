@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// BindSubject supplies a minimal run parent for a run-scoped test item and
-// binds its task before any decision-surface commitment is computed. Tests of
-// run lineage should create their full run instead of using this helper.
 func BindSubject(ctx context.Context, tx *store.WriteTx, item *domain.AttentionItem) error {
 	var runID domain.RunID
 	if item.Subject.RunID != nil {

@@ -1241,3 +1241,16 @@ func TestComputeAndStarvationAreReservedBeforeDriverCall(t *testing.T) {
 		t.Fatalf("second reserved call = %#v, %v; requests = %d", second, err, len(driver.Requests()))
 	}
 }
+
+func TestConservativeClassifierDecisionIsTheSiteFallbackAndPassesRevalidation(t *testing.T) {
+	critical := finding("critical")
+	decision := inference.ConservativeClassifierDecision(critical, 1)
+	if !decision.Fallback || !decision.RequiresAttention || decision.ReducesWork ||
+		decision.Classification.Materiality != "high" || decision.Classification.Confidence != "low" {
+		t.Fatalf("conservative decision = %#v", decision)
+	}
+	requires, err := inference.EvaluateClassifierClassification(critical, decision.Classification)
+	if err != nil || !requires {
+		t.Fatalf("revalidated conservative decision = requires %v, %v", requires, err)
+	}
+}

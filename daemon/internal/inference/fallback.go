@@ -1,6 +1,5 @@
 package inference
 
-// FallbackReason names a daemon-authored cause, never provider or input text.
 type FallbackReason string
 
 const (

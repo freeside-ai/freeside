@@ -1,8 +1,3 @@
-// Package causecount counts how often each typed cause occurred over a period,
-// so a cause that keeps coming back is visible without an analysis (issue
-// #3238). It is pure: the operator command reads the stored rows through the
-// store and hands them here as occurrences, and nothing in this package reaches
-// the store. The counts are advisory (Tier C) and grant nothing.
 package causecount
 
 import (
@@ -15,32 +10,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Source names where a cause is stored. Each source's values are one domain
-// cause type, which known checks against.
 type Source string
 
-// Sources counted. The comment on each names its stored column.
 const (
-	// SourceFailureCause is a failed execution outcome's cause
-	// (execution_outcomes.cause, a domain.FailureCause).
-	SourceFailureCause Source = "failure_cause"
-	// SourceTerminal is the terminal recorded for one of a run's invocations,
-	// completed included (run_milestones.terminal, a
-	// domain.ObservedInvocationStatus). A run whose terminal a later invocation
-	// clears records another, so occurrences can exceed runs.
-	SourceTerminal Source = "terminal"
-	// SourcePublicationBlocked is the reason publication was blocked for one
-	// of a run's invocations (run_milestones.reason, a domain.RunHoldReason).
-	SourcePublicationBlocked Source = "publication_blocked"
-	// SourceReviewFailure is a failed review invocation's class
-	// (review_failures.failure_class, a domain.ReviewFailureClass).
-	SourceReviewFailure Source = "review_failure"
-	// SourceAttentionConclusion is how an attention item closed (the
-	// conclusion's cause in attention_items.body, a domain.ConclusionCause).
+	SourceFailureCause        Source = "failure_cause"
+	SourceTerminal            Source = "terminal"
+	SourcePublicationBlocked  Source = "publication_blocked"
+	SourceReviewFailure       Source = "review_failure"
 	SourceAttentionConclusion Source = "attention_conclusion"
 )
 
-// AllSources lists every source in report order.
 var AllSources = []Source{
 	SourceFailureCause, SourceTerminal, SourcePublicationBlocked,
 	SourceReviewFailure, SourceAttentionConclusion,
@@ -56,9 +35,6 @@ func (s Source) valid() bool {
 	}
 }
 
-// known reports whether value is a member of the source's cause type in this
-// build. A stored value a newer or older build wrote is still counted, under
-// its stored string, so nothing silently drops out of the report.
 func known(source Source, value string) bool {
 	switch source {
 	case SourceFailureCause:
@@ -75,8 +51,6 @@ func known(source Source, value string) bool {
 	return false
 }
 
-// Occurrence is one stored cause. An empty RunID means the row names no run,
-// so it adds to Occurrences but not to Runs.
 type Occurrence struct {
 	Source Source
 	Value  string
@@ -84,7 +58,6 @@ type Occurrence struct {
 	At     time.Time
 }
 
-// Window is a half-open interval of time, [Start, End).
 type Window struct {
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
@@ -94,13 +67,10 @@ func (w Window) contains(at time.Time) bool {
 	return !at.Before(w.Start) && at.Before(w.End)
 }
 
-// Previous is the window of the same length that ends where w starts.
 func (w Window) Previous() Window {
 	return Window{Start: w.Start.Add(-w.End.Sub(w.Start)), End: w.Start}
 }
 
-// Count is one cause's tally. FirstSeen and LastSeen bound its occurrences in
-// the period and are nil when it occurred only in the previous period.
 type Count struct {
 	Source              Source     `json:"source"`
 	Cause               string     `json:"cause"`
@@ -112,16 +82,12 @@ type Count struct {
 	PreviousOccurrences int        `json:"previous_occurrences"`
 }
 
-// Skipped is a stored row the read couldn't decode. The report carries it,
-// rather than a log line, because the control route discards stderr.
 type Skipped struct {
 	Table string `json:"table"`
 	Row   string `json:"row"`
 	Error string `json:"error"`
 }
 
-// Report is the printed shape of `freesided cause-counts`. ProjectID is nil
-// when every project counts.
 type Report struct {
 	ProjectID      *domain.ProjectID `json:"project_id"`
 	Period         Window            `json:"period"`
@@ -131,9 +97,6 @@ type Report struct {
 	Skipped        []Skipped         `json:"skipped"`
 }
 
-// Compute tallies every (source, value) that occurs in period or in the
-// period before it, sorted by source in AllSources order, then by cause.
-// Occurrences outside both windows are ignored.
 func Compute(occurrences []Occurrence, period Window) []Count {
 	previous := period.Previous()
 	type key struct {
@@ -188,12 +151,6 @@ func Compute(occurrences []Occurrence, period Window) []Count {
 	return counts
 }
 
-// Validate checks the invariants Compute guarantees for a report: a non-empty
-// period with its previous period adjacent, and per cause a known source, a
-// non-empty value, at least one occurrence across the two periods, no more
-// runs than occurrences, and first and last seen set, ordered, and inside the
-// period exactly when the cause occurred in it. It also checks the hold
-// section (Holds.validate).
 func (r Report) Validate() error {
 	if !r.Period.Start.Before(r.Period.End) {
 		return errors.New("period is empty")

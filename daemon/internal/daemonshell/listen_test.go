@@ -433,3 +433,29 @@ func TestParseTailscaleIPs(t *testing.T) {
 		})
 	}
 }
+
+func TestReadinessExpiryNeverOutlivesThePairingCode(t *testing.T) {
+	t.Parallel()
+	primary, err := net.ResolveTCPAddr("tcp", "127.0.0.1:8443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Shell{listener: &listenerStub{addr: primary}}
+	expires := time.Date(2026, 1, 2, 3, 4, 5, 999_000_000, time.FixedZone("east", 3600))
+	stateDir := t.TempDir()
+	if err := d.PublishReadiness(stateDir, "test-code", expires, "prod"); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(stateDir, ReadinessFileName)) //nolint:gosec // test-owned temporary path
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ready Readiness
+	if err := json.Unmarshal(body, &ready); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 1, 2, 2, 4, 5, 0, time.UTC)
+	if !ready.ExpiresAt.Equal(want) || ready.ExpiresAt.Location() != time.UTC {
+		t.Fatalf("readiness expiry = %v, want %v", ready.ExpiresAt, want)
+	}
+}

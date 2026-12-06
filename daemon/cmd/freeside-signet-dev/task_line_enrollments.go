@@ -9,17 +9,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// convergenceSeededAt stamps the seeded identities, enrollments, and
-// discovery record. It is fixed, so seeding a store again writes the bytes
-// already there and converges.
 var convergenceSeededAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// seedConvergenceEnrollments records the enrollments a client's task line
-// selections name (#2598): signet refuses a selection whose enrollment the
-// store lacks. The Claude enrollment has a discovered catalog, so the
-// harness checks a selection's model and effort against it; the Codex one
-// has none, so any well-formed model and effort pass. Neither runs anything:
-// the harness admits no attempt.
 func seedConvergenceEnrollments(ctx context.Context, st *store.Store) error {
 	claude := domain.AuthIdentity{
 		ID: "convergence-claude", Provider: domain.AuthProviderClaude, AccountBinding: "acct-convergence-claude",

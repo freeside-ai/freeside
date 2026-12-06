@@ -1,46 +1,13 @@
 package projectimage
 
-// The two fixed scripts that bake a Swift image's dependency mirrors. They
-// live in their own file so the macOS offline Swift cache (#2880) can lift
-// them.
 const (
-	// swiftMirrorDiscoveryPath holds the discovery in the stage that runs it.
-	// The image does not ship that stage.
 	swiftMirrorDiscoveryPath = "/opt/freeside/project-toolchain/discover-swift-mirrors"
-	// swiftMirrorBakePath holds the script that clones the mirrors, in both
-	// the discovery stage and the image.
-	swiftMirrorBakePath = "/opt/freeside/project-toolchain/bake-swift-mirrors"
-	// swiftMirrorURLsPath is the discovered URL list, one per line, in the
-	// discovery stage: the only thing the shipped stage reads from it.
-	swiftMirrorURLsPath = "/opt/freeside/project-toolchain/swift-mirror-urls"
-	// swiftMirrorListMount is where the shipped stage's bake reads that list,
-	// through a read-only bind mount of the discovery stage, so no discovery
-	// layer becomes part of the image.
-	swiftMirrorListMount = "/tmp/freeside-swift-mirror-urls"
-	// swiftMirrorRecordPath is the bake's record of the URLs it mirrored, the
-	// validated lines of the list, kept in the image.
-	swiftMirrorRecordPath = SwiftMirrorsPath + "/urls"
+	swiftMirrorBakePath      = "/opt/freeside/project-toolchain/bake-swift-mirrors"
+	swiftMirrorURLsPath      = "/opt/freeside/project-toolchain/swift-mirror-urls"
+	swiftMirrorListMount     = "/tmp/freeside-swift-mirror-urls"
+	swiftMirrorRecordPath    = SwiftMirrorsPath + "/urls"
 )
 
-// swiftMirrorDiscovery finds the repositories a Swift package's dependency
-// closure clones. It runs in a build stage the image does not ship, because
-// it evaluates Package.swift and every dependency's manifest, as any resolve
-// does, and SwiftPM runs manifest code unsandboxed on Linux: whatever that
-// code writes stays in that stage. It works from the two baked seeds alone:
-// a resolve loads only Package.swift and Package.resolved, never the
-// package's targets. In order, it:
-//
-//  1. Refuses a Package.swift that declares a local path dependency, which
-//     would make the image depend on files neither manifest binds.
-//  2. Resolves the closure Package.resolved pins through the build proxy.
-//  3. Lists every repository that resolve cloned, from the clones' own
-//     origin URLs, and every submodule of each checkout, recursively, so
-//     clones git made on SwiftPM's behalf are covered without intercepting
-//     git. The list goes to swiftMirrorURLsPath.
-//  4. Bakes mirrors from that list with swiftMirrorBake, as the image will.
-//  5. Proves the mirrors alone serve the closure: a fresh resolve with every
-//     proxy pointed at a closed port must succeed and leave Package.resolved
-//     byte-identical to the seed.
 const swiftMirrorDiscovery = `#!/usr/bin/busybox sh
 set -eu
 seed=/opt/freeside/project-seed
@@ -88,36 +55,6 @@ if ! /usr/bin/busybox cmp -s "$work/package/Package.resolved" "$seed/Package.res
 fi
 `
 
-// swiftMirrorBake clones each URL in the list file named by its one argument
-// once into SwiftMirrorsPath, under the SHA-256 of its spelling without a
-// trailing .git, and writes the gitconfig the launcher points
-// GIT_CONFIG_GLOBAL at: an insteadOf rewrite for both spellings of each URL,
-// and file transport allowed for submodules. It records each URL it accepted
-// in swiftMirrorRecordPath. It runs no project or dependency code, so the
-// image runs it in a layer it ships.
-//
-// The list comes out of the discovery stage, where manifest code ran as root,
-// so nothing about it is trusted. It must be a regular file: a directory
-// would read as an empty list. Each line must be an https URL of printable
-// characters with no space, and git config escapes every value it writes.
-// Manifest code chooses the lines and their order, so a crafted line can
-// claim a rewrite another dependency's URL also matches. That changes only
-// which clone serves a fetch: every checkout must reach the exact revision
-// Package.resolved pins, and the room compares Package.resolved with the
-// baked seed after its resolve.
-//
-// git rewrites a URL by its longest matching insteadOf prefix, so a
-// dependency whose URL merely begins with another's still reaches its own
-// mirror, and one with no mirror is rewritten to a path that does not exist
-// and fails offline.
-//
-// A clone that receives under low_speed_limit bytes a second for
-// low_speed_time seconds aborts, and each URL gets one more try after a
-// failure of any kind; a second failure fails the bake with a message naming
-// the URL. A stalled GitHub transfer once hung an onboarding approval for over
-// 13 minutes, and a transient build-proxy 502 once cost a whole attempt. The
-// retry relies on git removing a failed clone's directory: a leftover one
-// fails the second clone loudly.
 const swiftMirrorBake = `#!/usr/bin/busybox sh
 set -eu
 list=$1

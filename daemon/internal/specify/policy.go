@@ -9,7 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// policyKeyPrefix names the specification section of the resolved policy.
 const policyKeyPrefix = "specification."
 
 const (
@@ -23,7 +22,6 @@ const (
 	MaxResearchResponseBytes    = 16 << 20
 )
 
-// Policy is the typed engine-side view over the authenticated ResolvedPolicy bag.
 type Policy struct {
 	SpecApproval      bool
 	MaxIterations     int
@@ -32,7 +30,6 @@ type Policy struct {
 	ResearchMaxBytes  int64
 }
 
-// ParsePolicy fails closed when a required key is missing or malformed.
 func ParsePolicy(resolved domain.ResolvedPolicy) (Policy, error) {
 	if err := resolved.Validate(); err != nil {
 		return Policy{}, fmt.Errorf("specification policy: %w", err)

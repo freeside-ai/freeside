@@ -13,59 +13,28 @@ import (
 
 const DriftAuditorSiteID = "drift_auditor"
 
-// ErrDriftAuditNotAvailable is the typed fail-safe result for a missing,
-// malformed, over-budget, or otherwise unavailable drift-auditor response. No
-// artifact exists for a failed audit, so the failure can never count as a
-// run's first over_hardened verdict (plan §7 Review Drift, Fail-safe default).
 var ErrDriftAuditNotAvailable = errors.New("drift audit unavailable")
 
-// driftAuditFailSafe carries no verdict, so it fails the site's own output
-// schema: the fallback bytes can never be parsed into an artifact.
 const driftAuditFailSafe = `{"verdict":null}`
 
-// DriftAuditorInput is the allowlisted input to one drift audit. It
-// intentionally carries no implementer reasoning history. The caller loads
-// every field from daemon records; none is model output.
 type DriftAuditorInput struct {
-	// RunID and Round identify the audited review round. Both are sent and
-	// both bind the artifact.
-	RunID domain.RunID
-	Round int
-	// BaseSHA and HeadSHA are the round's bound base and candidate head from
-	// its review record. They bind the artifact and are not sent as fields of
-	// their own; DiffMetrics already names both commits.
-	BaseSHA string
-	HeadSHA string
-	// ApprovedSpecDigest and ApprovedSpecification are the run's approved
-	// specification and its content address.
-	ApprovedSpecDigest    domain.Digest
-	ApprovedSpecification string
-	// InstructionSnapshotDigest and InstructionSnapshot are the repository
-	// instructions the run was admitted under.
+	RunID                     domain.RunID
+	Round                     int
+	BaseSHA                   string
+	HeadSHA                   string
+	ApprovedSpecDigest        domain.Digest
+	ApprovedSpecification     string
 	InstructionSnapshotDigest domain.Digest
 	InstructionSnapshot       string
-	// ResolvedPolicyDigest is the run's resolved policy. It is sent and binds
-	// the artifact.
-	ResolvedPolicyDigest domain.Digest
-	// DeclaredPaths is the work unit's declared scope.
-	DeclaredPaths []string
-	// RoundOneDiff is the bound base against the round-1 candidate head, and
-	// CurrentDiff the bound base against this round's. Both are engine-computed
-	// patches, sent whole: an input over the site's limit fails safe instead of
-	// being shortened.
-	RoundOneDiff string
-	CurrentDiff  string
-	// Dispositions and AdjudicationEntries are the run's review history so far.
-	// A reversal may cite only a finding one of them names.
-	Dispositions        []domain.ReviewDispositionRecord
-	AdjudicationEntries []domain.FindingAdjudicationEntry
-	// DiffMetrics is the round's diff shape, nil when nothing was recorded for
-	// the round. It is sent as diff_metrics (null for a gap).
-	DiffMetrics *domain.ReviewRoundDiffMetrics
+	ResolvedPolicyDigest      domain.Digest
+	DeclaredPaths             []string
+	RoundOneDiff              string
+	CurrentDiff               string
+	Dispositions              []domain.ReviewDispositionRecord
+	AdjudicationEntries       []domain.FindingAdjudicationEntry
+	DiffMetrics               *domain.ReviewRoundDiffMetrics
 }
 
-// driftAuditorOutput is the whole model response. Every field is a pointer so
-// an omitted field is distinguishable from an empty one.
 type driftAuditorOutput struct {
 	Verdict     *domain.DriftVerdict           `json:"verdict"`
 	Confidence  *domain.AdjudicationConfidence `json:"confidence"`
@@ -73,12 +42,6 @@ type driftAuditorOutput struct {
 	Explanation *string                        `json:"explanation"`
 }
 
-// decodeDriftAuditorOutput is the site's whole output schema. The strict
-// decoder alone is not enough: encoding/json matches object keys to struct
-// fields case-insensitively, so "Verdict" beside "verdict" is neither an
-// unknown field nor a byte-exact duplicate, and the later one would win. The
-// exact-key check requires the response and each reversal to carry their keys
-// byte for byte and no others.
 func decodeDriftAuditorOutput(data []byte) (driftAuditorOutput, error) {
 	var output driftAuditorOutput
 	if err := decodeStrictObject(data, &output, domain.MaxDriftAuditBytes); err != nil {
@@ -123,7 +86,6 @@ func hasExactKeys(object map[string]json.RawMessage, names ...string) bool {
 	return true
 }
 
-// DriftAuditorSite declares the third ceiling-bounded annotation site.
 func DriftAuditorSite(budget Budget) Site {
 	classifier := ClassifierSite(Budget{}).Annotation
 	contract := &DriftAuditContract{
@@ -152,11 +114,8 @@ func DriftAuditorSite(budget Budget) Site {
 			{Name: "current_diff", Sensitivity: SensitivityRepository},
 			{Name: "disposition_history", Sensitivity: SensitivityRepository},
 			{Name: "adjudication_entries", Sensitivity: SensitivityRepository},
-			// Counts and commit ids only; no repository text.
 			{Name: "diff_metrics", Sensitivity: SensitivityOperational},
 		},
-		// The limits are the adjudicator's, so the composition's shared per-root
-		// allowance (sized to the largest site bound) still holds.
 		FailSafe: driftAuditFailSafe, Retention: 30 * 24 * time.Hour, Timeout: 120 * time.Second,
 		MaxInputBytes: 2 << 20, MaxOutputBytes: domain.MaxDriftAuditBytes,
 		MaxComputeUnits: 10_000, Budget: budget, AuditEvery: 10,
@@ -168,13 +127,6 @@ func DriftAuditorSite(budget Budget) Site {
 	}
 }
 
-// AuditDrift obtains one drift audit for a review round and returns it as a
-// digest-addressed artifact bound to the input's run, round, commits, and
-// digests. The caller passes the run id as root, which charges the call to
-// the run's lineage. Every failure returns ErrDriftAuditNotAvailable and the
-// zero artifact, so callers cannot confuse fail-safe bytes with a verdict; a
-// low-confidence verdict is a valid artifact, and routing it is the caller's
-// decision. The site makes one call and never retries.
 func (c *Client) AuditDrift(
 	ctx context.Context, project, root string, input DriftAuditorInput,
 ) (domain.DriftAudit, error) {
@@ -222,10 +174,6 @@ func (c *Client) AuditDrift(
 	return audit, nil
 }
 
-// driftAuditFromOutput turns a schema-validated response into the artifact.
-// The response supplies only the verdict, confidence, reversals, and
-// explanation; every binding field comes from the input. It re-runs the
-// schema check instead of trusting that the caller did.
 func driftAuditFromOutput(
 	body []byte, input DriftAuditorInput, createdAt time.Time,
 ) (domain.DriftAudit, error) {
@@ -233,9 +181,6 @@ func driftAuditFromOutput(
 	if err != nil {
 		return domain.DriftAudit{}, err
 	}
-	// A reversal may cite only a finding the site was shown. The store
-	// re-checks each id against the run's review records when the artifact is
-	// stored; this check keeps an invented identity from becoming a verdict.
 	shown := make(map[domain.FindingID]bool, len(input.Dispositions)+len(input.AdjudicationEntries))
 	for _, disposition := range input.Dispositions {
 		shown[disposition.FindingID] = true
@@ -248,9 +193,6 @@ func driftAuditFromOutput(
 			return domain.DriftAudit{}, errors.New("drift auditor reversal cites a finding it was not shown")
 		}
 	}
-	// NewDriftAudit enforces the rest: the reversal count each verdict
-	// requires, distinct finding ids, and nonempty undo, rationale, and
-	// explanation text.
 	audit, err := domain.NewDriftAudit(domain.DriftAuditInput{
 		RunID: input.RunID, Round: input.Round, BaseSHA: input.BaseSHA, HeadSHA: input.HeadSHA,
 		ApprovedSpecDigest: input.ApprovedSpecDigest, ResolvedPolicyDigest: input.ResolvedPolicyDigest,
@@ -261,8 +203,6 @@ func driftAuditFromOutput(
 	if err != nil {
 		return domain.DriftAudit{}, err
 	}
-	// The binding fields make the artifact larger than the response, and the
-	// store refuses an encoding over the bound.
 	encoded, err := audit.Encode()
 	if err != nil {
 		return domain.DriftAudit{}, err

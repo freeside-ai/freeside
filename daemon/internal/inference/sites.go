@@ -26,7 +26,6 @@ type taskNamerOutput struct {
 	Name string `json:"name"`
 }
 
-// TaskNamerSite produces a display claim, never an input to workflow policy.
 func TaskNamerSite(budget Budget) Site {
 	return Site{
 		ID: TaskNamerSiteID, Authority: AuthorityExplain,
@@ -58,8 +57,6 @@ func TaskNamerSite(budget Budget) Site {
 	}
 }
 
-// TaskNamerInput carries source evidence and daemon-owned budget attribution.
-// Unused source fields remain empty so every call supplies the full allowlist.
 type TaskNamerInput struct {
 	Project     string
 	RootLineage string
@@ -71,8 +68,6 @@ type TaskNamerInput struct {
 	IssueBody   string
 }
 
-// NameTask retains the producer-labeled advisory claim before returning a name
-// for display. A fallback leaves the task's identifier name in place.
 func (c *Client) NameTask(ctx context.Context, input TaskNamerInput) (string, bool, error) {
 	result, err := c.Call(ctx, TaskNamerSiteID, input.Project, input.RootLineage, map[string]InputField{
 		"source_kind":  {Value: input.SourceKind, Sensitivity: SensitivityOperational},
@@ -101,7 +96,6 @@ func (c *Client) NameTask(ctx context.Context, input TaskNamerInput) (string, bo
 	return output.Name, false, nil
 }
 
-// Ordinal is the landed materiality and confidence vocabulary (§7).
 type Ordinal string
 
 const (
@@ -127,9 +121,6 @@ type classifierOutput struct {
 	Note        string  `json:"note"`
 }
 
-// ClassificationDecision keeps policy effects deterministic and outside the
-// model output. ReducesWork is true for the sole ceiling-permitted reduction;
-// RequiresAttention is the critical/high, non-high-confidence guard.
 type ClassificationDecision struct {
 	Classification    domain.Classification
 	ReducesWork       bool
@@ -137,10 +128,6 @@ type ClassificationDecision struct {
 	Fallback          bool
 }
 
-// ConservativeClassifierDecision is the classifier site's deterministic
-// fail-safe when the daemon has no inference client. It preserves the site's
-// declared high-materiality, low-confidence fallback without letting an
-// unavailable model turn a shadow finding into missing evidence.
 func ConservativeClassifierDecision(
 	finding domain.Finding, version int,
 ) ClassificationDecision {
@@ -162,7 +149,6 @@ func ConservativeClassifierDecision(
 	}
 }
 
-// ClassifierSite declares the first ceiling-bounded annotation site.
 func ClassifierSite(budget Budget) Site {
 	fallback := `{"materiality":"high","confidence":"low","note":"inference unavailable; conservative classification"}`
 	return Site{
@@ -218,8 +204,6 @@ func ClassifierSite(budget Budget) Site {
 	}
 }
 
-// ClassifyFinding produces one versioned annotation without mutating the raw
-// finding or deriving credibility, trust, transitions, or publication state.
 func (c *Client) ClassifyFinding(
 	ctx context.Context, project, root string, finding domain.Finding, version int,
 ) (ClassificationDecision, error) {
@@ -253,19 +237,12 @@ func (c *Client) ClassifyFinding(
 	}, nil
 }
 
-// EvaluateClassification revalidates a persisted annotation before the
-// engine consumes its ceiling. Stored strings never become trusted merely by
-// surviving reconstruction.
 func (c *Client) EvaluateClassification(
 	finding domain.Finding, classification domain.Classification,
 ) (requiresAttention bool, err error) {
 	return EvaluateClassifierClassification(finding, classification)
 }
 
-// EvaluateClassifierClassification revalidates a classifier annotation
-// without requiring a live inference client. Reconstruction and the
-// deterministic unavailable-client fallback therefore consume the same
-// lattice and producer-label contract as a live site.
 func EvaluateClassifierClassification(
 	finding domain.Finding, classification domain.Classification,
 ) (requiresAttention bool, err error) {
@@ -283,9 +260,6 @@ func EvaluateClassifierClassification(
 	), nil
 }
 
-// findingLocationText renders a finding's optional location as the annotation
-// input string: empty for a nil (review-level) location, otherwise its
-// canonical textual form.
 func findingLocationText(loc *domain.FindingLocation) string {
 	if loc == nil {
 		return ""
@@ -312,8 +286,6 @@ func (c *AnnotationContract) requiresSecondAdjudication(severity, confidence str
 	return false
 }
 
-// ReserveAttention attributes one stable-identity attention sink before it is
-// created. Replays of the same item id do not consume the bound again.
 func (c *Client) ReserveAttention(siteID, project, root, itemID string) error {
 	site, ok := c.sites[siteID]
 	if !ok || project == "" || root == "" || itemID == "" {
@@ -333,8 +305,6 @@ func (c *AnnotationContract) normalizedSeverity(source, raw string) string {
 	case "critical", "high", "medium", "low":
 		return severity
 	default:
-		// A missing or unrecognized scale member is malformed returned data,
-		// never permission to bypass the critical/high ceiling.
 		return c.UnknownSeverityFallback
 	}
 }
@@ -344,7 +314,6 @@ type diagnosticOutput struct {
 	Explanation   string `json:"explanation"`
 }
 
-// DiagnosticSite declares the first advisory-only site.
 func DiagnosticSite(budget Budget) Site {
 	return Site{
 		ID: DiagnosticSiteID, Authority: AuthorityExplain,
@@ -372,8 +341,6 @@ func DiagnosticSite(budget Budget) Site {
 	}
 }
 
-// DiagnosticInput contains daemon facts only; the returned claim is stored in
-// the advisory lane and is never returned to the policy caller.
 type DiagnosticInput struct {
 	Project      string
 	RootLineage  string
@@ -383,9 +350,6 @@ type DiagnosticInput struct {
 	Reason       string
 }
 
-// DiagnoseExecutionFailure writes a labeled advisory claim. Inference-down or
-// invalid output skips the claim and returns nil so the control plane remains
-// operable.
 func (c *Client) DiagnoseExecutionFailure(ctx context.Context, input DiagnosticInput) error {
 	result, err := c.Call(ctx, DiagnosticSiteID, input.Project, input.RootLineage, map[string]InputField{
 		"run_id":        {Value: input.RunID, Sensitivity: SensitivityOperational},
@@ -414,9 +378,6 @@ type discussionOutput struct {
 	Reply string `json:"reply"`
 }
 
-// DiscussionSite declares the advisory-only producer for attention-item
-// conversation replies. Its inputs are daemon facts and the immutable
-// conversation prefix; its output cannot feed policy or mutate a decision set.
 func DiscussionSite(budget Budget) Site {
 	return Site{
 		ID: AttentionDiscussionSiteID, Authority: AuthorityExplain,
@@ -447,9 +408,6 @@ func DiscussionSite(budget Budget) Site {
 	}
 }
 
-// DiscussionInput contains daemon facts and one immutable conversation
-// prefix. The returned reply is written only to the conversation and the
-// advisory store by their respective callers.
 type DiscussionInput struct {
 	Project      string
 	RootLineage  string
@@ -459,9 +417,6 @@ type DiscussionInput struct {
 	Conversation string
 }
 
-// DiscussAttentionItem produces and records one producer-labeled advisory
-// reply. Fallback remains explicit so the engine can use its fixed fail-safe
-// human-facing text while preserving the site's unavailable result.
 func (c *Client) DiscussAttentionItem(
 	ctx context.Context, input DiscussionInput,
 ) (reply string, fallback bool, err error) {
@@ -479,8 +434,6 @@ func (c *Client) DiscussAttentionItem(
 	if err := json.Unmarshal(result.Output, &output); err != nil {
 		return "", false, fmt.Errorf("decode validated discussion output: %w", err)
 	}
-	// The fixed fail-safe is engine-owned and must remain deliverable when the
-	// advisory store is the unavailable dependency that caused the fallback.
 	if result.Fallback {
 		return output.Reply, true, nil
 	}

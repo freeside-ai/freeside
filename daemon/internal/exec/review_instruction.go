@@ -16,16 +16,11 @@ import (
 
 const ReviewInstructionCompositionVersion = "codex_explicit_bundle_v2"
 
-// ReviewInstructionSource binds one path-scoped repository instruction file
-// from the reviewed repository's exact trusted base.
 type ReviewInstructionSource struct {
 	Path   string        `json:"path"`
 	Digest domain.Digest `json:"digest"`
 }
 
-// ReviewInstructionBinding is the content-addressed authority for the exact
-// instruction bundle used by one review pass. A nil HostDigest is explicit
-// admitted absence, not an omitted reconstruction input.
 type ReviewInstructionBinding struct {
 	CompositionVersion string                    `json:"composition_version"`
 	HostDigest         *domain.Digest            `json:"host_digest"`
@@ -33,9 +28,6 @@ type ReviewInstructionBinding struct {
 	ResultDigest       domain.Digest             `json:"result_digest"`
 }
 
-// Validate requires the one canonical source order used by composition and
-// persistence. That makes reordering an authority change rather than an
-// alternative encoding of the same request.
 func (b ReviewInstructionBinding) Validate() error {
 	if b.CompositionVersion != ReviewInstructionCompositionVersion ||
 		!contentaddr.Valid(string(b.ResultDigest)) {
@@ -59,8 +51,6 @@ func (b ReviewInstructionBinding) Validate() error {
 	return nil
 }
 
-// ArtifactDigests returns every source and result blob the request needs for
-// deterministic reconstruction after backup restore.
 func (b ReviewInstructionBinding) ArtifactDigests() ([]domain.Digest, error) {
 	if err := b.Validate(); err != nil {
 		return nil, err
@@ -77,24 +67,16 @@ func (b ReviewInstructionBinding) ArtifactDigests() ([]domain.Digest, error) {
 	return slices.Compact(digests), nil
 }
 
-// ReviewInstructionSourceInput carries trusted bytes only while composing or
-// reconstructing a bundle. Durable authority is the digest-only binding.
 type ReviewInstructionSourceInput struct {
 	Path string
 	Body []byte
 }
 
-// ReviewHostInstructionInput preserves the distinction between a present
-// empty regular file and explicit admitted absence.
 type ReviewHostInstructionInput struct {
 	Present bool
 	Body    []byte
 }
 
-// ComposeCodexReviewInstructions deterministically combines explicit host
-// absence or bytes with path-scoped exact-base repository instructions. The
-// host block is final and globally authoritative; deeper repository scopes
-// override shallower repository scopes before that final operator boundary.
 func ComposeCodexReviewInstructions(
 	host ReviewHostInstructionInput,
 	repository []ReviewInstructionSourceInput,

@@ -12,55 +12,24 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The Go module reader is the Go counterpart of the lockfile reader, and the
-// same trust boundary: go.mod and go.sum are the candidate's bytes, and Go
-// reads them again inside the build with network access. Anything it does not
-// positively recognize refuses the gate.
-//
-// What Go does with these files decides what must be recognized. The warm
-// step fetches every module from goModuleProxyHost, never from the module's
-// own VCS host, and verifies each download against go.sum, or against the
-// checksum database for a module go.sum does not pin. So go.mod and go.sum
-// choose which module versions are fetched, never where from: the gate checks
-// that go.sum pins what go.mod requires and that the project declares the
-// proxy, and leaves the content to Go's own verification.
-
 var (
-	// goModulePathPattern is a module path as Go's module.CheckPath accepts
-	// it, narrowed to plain elements: a lowercase first element holding a
-	// dot, then elements of letters, digits, and "-_.~" that neither start
-	// nor end with a dot.
 	goModulePathPattern = regexp.MustCompile(
 		`^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*)*$`)
-	// goModuleVersionPattern is a canonical module version: a semantic
-	// version with an optional prerelease (a pseudo-version is one) and no
-	// build metadata but +incompatible. A prerelease identifier of digits
-	// alone has no leading zero, as semver requires; Go reads a version that
-	// breaks this as a query and asks the proxy to resolve it.
 	goModuleVersionPattern = regexp.MustCompile(
 		`^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)` +
 			`(?:-` + goPrereleaseIdentifier + `(?:\.` + goPrereleaseIdentifier + `)*)?(?:\+incompatible)?$`)
-	// goSumHashPattern is the one hash kind Go checks a download against.
-	// Go reads a line holding another kind and then checks nothing against
-	// it, so such a line pins nothing.
 	goSumHashPattern = regexp.MustCompile(`^h1:[A-Za-z0-9+/]{43}=$`)
 )
 
 const (
 	goPrereleaseIdentifier = `(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`
-	// goEmptyGoModHash is the h1 hash of an empty go.mod, which an old Go bug
-	// wrote into go.sum files. Go drops a go.sum line holding it, so such a
-	// line pins nothing.
-	goEmptyGoModHash = "h1:G7mAYYxgmS0lVkHyy2hEOLQCFB0DlQFTMLWggykrydY="
+	goEmptyGoModHash       = "h1:G7mAYYxgmS0lVkHyy2hEOLQCFB0DlQFTMLWggykrydY="
 )
 
-// goModVerbs are the directives Go 1.27 reads in a main module's go.mod; it
-// refuses any other.
 var goModVerbs = []string{
 	"module", "go", "toolchain", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore",
 }
 
-// goModuleVersion is one version of one module.
 type goModuleVersion struct {
 	path, version string
 }
@@ -71,26 +40,16 @@ func compareGoModuleVersions(a, b goModuleVersion) int {
 	return cmp.Or(strings.Compare(a.path, b.path), strings.Compare(a.version, b.version))
 }
 
-// goSumKey is what one go.sum line pins: a module version's zip, or with
-// goMod its go.mod alone.
 type goSumKey struct {
 	module goModuleVersion
 	goMod  bool
 }
 
-// goModuleManifests is what one commit's go.mod and go.sum say about the
-// modules a build fetches.
 type goModuleManifests struct {
-	// requires are go.mod's requirements, each already resolved through its
-	// replace directives to the module version Go fetches for it.
 	requires []goModuleVersion
-	// sums are go.sum's pins by key.
-	sums map[goSumKey]string
+	sums     map[goSumKey]string
 }
 
-// readGoModuleManifests reads one commit's go.mod and go.sum. An absent file
-// reads as empty bytes; the caller refuses a candidate that lacks either,
-// since the builder copies both.
 func readGoModuleManifests(goMod, goSum []byte) (goModuleManifests, error) {
 	requires, err := goModuleRequirements(goMod)
 	if err != nil {
@@ -103,10 +62,6 @@ func readGoModuleManifests(goMod, goSum []byte) (goModuleManifests, error) {
 	return goModuleManifests{requires: requires, sums: sums}, nil
 }
 
-// readGoModuleChange reads the go.mod and go.sum of the module in moduleDir at
-// baseSHA and at the head that observed holds. A head lacking either file, or
-// either commit holding one the reader refuses, is the gate's
-// go_dependency_changed refusal; an error is a fault reading the checkout.
 func readGoModuleChange(
 	read func(commitSHA, name string) ([]byte, error),
 	moduleDir string,
@@ -114,9 +69,6 @@ func readGoModuleChange(
 	baseSHA string,
 ) (base, head goModuleManifests, refusal *lockfileRefusal, err error) {
 	goModPath, goSumPath := path.Join(moduleDir, "go.mod"), path.Join(moduleDir, "go.sum")
-	// The builder copies both files, so a candidate must hold both. The base
-	// is the commit an image was built from, so an absent file there reads
-	// as empty.
 	for _, manifest := range []struct{ name, hash string }{
 		{goModPath, observed.GoModSHA256}, {goSumPath, observed.GoSumSHA256},
 	} {
@@ -145,10 +97,6 @@ func readGoModuleChange(
 	return base, head, nil, nil
 }
 
-// parseGoSum reads go.sum as Go does, splitting each line into fields and
-// dropping a line that holds goEmptyGoModHash, and admits only lines of the
-// shape Go writes: a module path, a version with or without /go.mod, and an
-// h1 hash. A key go.sum pins twice must pin the same hash both times.
 func parseGoSum(goSum []byte) (map[goSumKey]string, error) {
 	sums := map[goSumKey]string{}
 	for index, line := range strings.Split(string(goSum), "\n") {
@@ -177,14 +125,6 @@ func parseGoSum(goSum []byte) (map[goSumKey]string, error) {
 	return sums, nil
 }
 
-// goModuleRequirements reads go.mod's requirements, resolved through its
-// replace directives as Go resolves them: a replace naming a version applies
-// to that version alone and wins over one naming none. It first applies
-// checkGoModule, and refuses a directive Go does not read; a require,
-// exclude, or replace that is not plain module paths and canonical versions;
-// a retract of anything but canonical versions, which Go would ask the proxy
-// to resolve; and two replaces of one module version with different targets,
-// which Go refuses as conflicting.
 func goModuleRequirements(goMod []byte) ([]goModuleVersion, error) {
 	if err := checkGoModule(goMod); err != nil {
 		return nil, err
@@ -226,9 +166,6 @@ func goModuleRequirements(goMod []byte) ([]goModuleVersion, error) {
 					directive.line)
 			}
 		case "replace":
-			// Go's own shape: "old [version] => new version". checkGoModule
-			// has already refused a target that is a filesystem path, the
-			// one target that takes no version.
 			args := directive.args
 			arrow := slices.Index(args, "=>")
 			if (arrow != 1 && arrow != 2) || len(args) != arrow+3 {
@@ -272,8 +209,6 @@ func goModuleRequirements(goMod []byte) ([]goModuleVersion, error) {
 	return requires, nil
 }
 
-// goRetractIsCanonical reports whether a retract directive's arguments are a
-// canonical version or an interval "[low, high]" of canonical versions.
 func goRetractIsCanonical(args []string) bool {
 	switch len(args) {
 	case 1:
@@ -289,22 +224,6 @@ func goRetractIsCanonical(args []string) bool {
 	}
 }
 
-// evaluateGoModuleDelta applies the Go module clauses of the rebuild gate to
-// a candidate whose go.mod or go.sum differs from its base's. It holds when:
-//
-//   - go.sum holds the go.mod hash of every module version go.mod requires,
-//     after its replace directives. Only that hash is required: a tidy go.sum
-//     holds it for every required module, but no zip hash for a module that
-//     provides no packages.
-//   - When go.sum adds or changes any module version, or go.mod comes to
-//     require one its base did not, the project's registry set declares
-//     goModuleProxyHost, the one host the build fetches from. The second
-//     case matters because a tidy go.sum already holds the go.mod hash of
-//     versions the build never fetched, so go.mod alone can switch to one.
-//
-// Each refusing clause is returned once, in that order; no findings means the
-// delta holds. A nil registries skips only the authority check, as in
-// evaluateLockfileDelta.
 func evaluateGoModuleDelta(
 	base, head goModuleManifests, registries *domain.RegistrySet,
 ) (LockfileDelta, gateFindings) {
@@ -318,7 +237,6 @@ func evaluateGoModuleDelta(
 			break
 		}
 	}
-	// A module version counts once, whichever of its two lines changed.
 	held, changed, removed := map[goModuleVersion]bool{}, map[goModuleVersion]bool{}, map[goModuleVersion]bool{}
 	for key, hash := range head.sums {
 		held[key.module] = true

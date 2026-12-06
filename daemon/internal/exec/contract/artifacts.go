@@ -24,37 +24,18 @@ var artifactsCases = map[string]struct{}{
 	ArtifactsCaseSnapshotOnRecord: {},
 }
 
-// ArtifactsHarness realizes an Artifacts implementation for the contract runner.
-// The runner owns the assertions; a harness only forwards RecordClaims to the
-// implementation under test and exposes its durable readback, so the fake and
-// production implementations are held to one RecordClaims contract together.
 type ArtifactsHarness interface {
-	// PrepareInvocation establishes any precondition the implementation needs
-	// before claims for id may be recorded. The store-backed adapter foreign-keys
-	// the claim record to a persisted invocation row; an in-memory fake makes this
-	// a no-op.
 	PrepareInvocation(t *testing.T, id domain.InvocationID)
-	// RecordClaims records the set through the implementation and returns its
-	// error verbatim, so the runner can classify a conflict via IsConflict.
 	RecordClaims(t *testing.T, id domain.InvocationID, claims []domain.AgentClaim) error
-	// ReadClaims returns the durably recorded set for id; found is false when no
-	// record exists (the empty-set case records nothing).
 	ReadClaims(t *testing.T, id domain.InvocationID) (claims []domain.AgentClaim, found bool, err error)
-	// IsConflict reports whether a RecordClaims error is the write-once conflict a
-	// differing re-record must raise, hiding each implementation's own sentinel.
 	IsConflict(err error) bool
 }
 
-// ArtifactsFactory constructs an isolated implementation harness per case.
 type ArtifactsFactory struct {
 	New              func(*testing.T) ArtifactsHarness
 	KnownDivergences []KnownDivergence
 }
 
-// RunArtifactsContract runs the reusable Artifacts.RecordClaims contract against
-// one implementation factory: a complete labeled set survives readback intact,
-// an identical replay converges, any differing set is a write-once conflict, and
-// an empty set records nothing.
 func RunArtifactsContract(t *testing.T, factory ArtifactsFactory) {
 	t.Helper()
 	if factory.New == nil {
@@ -130,9 +111,6 @@ func RunArtifactsContract(t *testing.T, factory ArtifactsFactory) {
 		if err := h.RecordClaims(t, id, claims); err != nil {
 			return fmt.Errorf("record: %w", err)
 		}
-		// Mutate the caller-owned set after recording, both a top-level field and a
-		// nested Text pointer. A faithful record snapshots at write time, so neither
-		// the readback nor the replay identity may observe the mutation.
 		claims[0].Label = "mutated-after-record"
 		claims[1].Text.Content = "mutated body"
 		got, found, err := h.ReadClaims(t, id)
@@ -169,11 +147,6 @@ func RunArtifactsContract(t *testing.T, factory ArtifactsFactory) {
 	})
 }
 
-// artifactsClaimSet is the canonical two-claim fixture the contract records: an
-// image claim and a text claim whose digest binds its inline content, so a
-// faithful readback must carry the label, provenance (sensitivity included), and
-// inline text, not the artifact identity alone. Provenance names id as its
-// producer so the set is well-formed for that invocation.
 func artifactsClaimSet(id domain.InvocationID) []domain.AgentClaim {
 	text := domain.ClaimText{
 		MediaType: domain.MediaTypeTextMarkdown,
@@ -206,9 +179,6 @@ func artifactsClaimSet(id domain.InvocationID) []domain.AgentClaim {
 	}
 }
 
-// sameClaims compares two claim sets by their canonical JSON, the encoding the
-// record round-trips through: a dropped label, missing inline text, or elided
-// provenance field surfaces as a body difference.
 func sameClaims(want, got []domain.AgentClaim) error {
 	wantBody, err := json.Marshal(want)
 	if err != nil {

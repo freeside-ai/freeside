@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// The Go toolchain path (plan §5.7, Toolchains). The builder pins one Go
-// release and the golangci-lint release CI pins
-// (.github/workflows/daemon-ci.yml); a module whose go.mod asks for anything
-// newer is refused rather than letting Go fetch a toolchain.
 const (
 	goToolchainVersion       = "1.27.4"
 	goToolchainArchiveSHA256 = "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
@@ -37,20 +33,9 @@ const (
 	seedGoModPath = "/opt/freeside/project-seed/go.mod"
 	seedGoSumPath = "/opt/freeside/project-seed/go.sum"
 
-	// goModuleProxyHost is the one host a Go image's build fetches modules
-	// from, with no direct fallback to a module's VCS host. The rebuild gate
-	// reads it as the authority every Go module resolves from.
 	goModuleProxyHost = "proxy.golang.org"
 )
 
-// The tools a Go image bakes beside Go so Freeside's own api/ and scripts/
-// checks run offline (#2376): the OpenAPI linter, shellcheck, a Python for
-// the scripts and their suites, and procps for the process-group checks
-// BusyBox's ps cannot run (it has no -p). vacuum and shellcheck are the
-// releases CI pins; Python is a python-build-standalone build, named by its
-// CPython version and release tag. procps has no upstream release binary, so
-// it is Debian trixie's package and the library it links, fetched from a
-// fixed snapshot.debian.org timestamp so the URL never moves.
 const (
 	vacuumVersion       = "0.29.9"
 	vacuumArchiveSHA256 = "058c377bb837faf24a940b41c15be8775f2c4770df910a71dc608fdd96c93c1b"
@@ -77,36 +62,11 @@ const (
 	psLauncherPath         = "/usr/bin/ps"
 )
 
-// goLauncherPaths is every path a Go image installs goToolchainLauncher at.
 var goLauncherPaths = []string{
 	goLauncherPath, gofmtLauncherPath, golangciLintLauncherPath,
 	vacuumLauncherPath, shellcheckLauncherPath, pythonLauncherPath, psLauncherPath,
 }
 
-// goToolchainLauncher is installed at every Go image launcher path and
-// dispatches on the name it was run as.
-//
-// For go, gofmt, and golangci-lint it works like the Node launcher: it
-// extracts the verified archives once per process tree into a private
-// directory, and every descendant reuses that tree through
-// FREESIDE_PROJECT_GO_ROOT. It owns the Go environment of a project room: the
-// room passes only HOME and LC_ALL, and the image may set no ENV.
-// GOTOOLCHAIN=local forbids Go from fetching a toolchain, GOPROXY=off makes a
-// missing module an immediate offline refusal instead of a network attempt,
-// GOWORK=off ignores any go.work, and GOMODCACHE is the baked module cache.
-// GOCACHE keeps a caller's value and otherwise lives under HOME, so build
-// output never lands in the image's own paths. The umask is left alone: the
-// extraction directory is already private, and a recipe's tests may assert
-// the modes they create.
-//
-// vacuum, shellcheck, python3, and ps instead extract their own archives once
-// per room into a fixed /tmp tree and exec the tool, so it keeps the
-// launcher's PID: scripts/test-check.sh runs python3 to setsid and then
-// signals the group named by the PID it started. Concurrent first calls each
-// extract into a staging directory and rename it into place; the rename
-// fails onto a populated tree, and the loser discards its copy. A per-tree
-// root would need the launcher to outlive the tool to remove it, and
-// scripts call python3 many times, each extraction costing about a second.
 const goToolchainLauncher = `#!/usr/bin/busybox sh
 set -eu
 case "${0##*/}" in
@@ -211,22 +171,12 @@ fi
 "$@"
 `
 
-// goPrepareScript renders the Go preparation helper for one module
-// directory. It holds every fresh workspace to the inputs the image baked,
-// the same way the npm helper does, and then proves the baked module cache
-// serves the module offline. moduleDir has passed
-// domain.ValidProjectGoModuleDir, whose grammar admits no quote or shell
-// metacharacter, so single quotes carry it and the paths built from it
-// verbatim.
 func goPrepareScript(moduleDir string) string {
 	return "#!/usr/bin/busybox sh\nset -eu\n" + goPrepareChecks(moduleDir) + `cd "$module_dir"
 exec go mod download
 `
 }
 
-// goPrepareChecks is the Go helper's body up to the module download: it sets
-// module_dir and refuses a workspace whose module inputs the image does not
-// serve. The Go and Swift helper runs it too.
 func goPrepareChecks(moduleDir string) string {
 	unsupported := goUnsupportedEntries(moduleDir)
 	for index, entry := range unsupported {
@@ -247,10 +197,6 @@ done
 `
 }
 
-// goMaskedProbe is the cache-masked negative probe for a Go image: the
-// module download the preparation helper runs, from the module directory,
-// with the module cache masked. go -C changes directory before anything
-// else, so the probe never depends on the room's working directory.
 func goMaskedProbe(moduleDir string) []string {
 	if moduleDir == "" {
 		return []string{"go", "mod", "download"}
@@ -259,9 +205,6 @@ func goMaskedProbe(moduleDir string) []string {
 }
 
 func renderGoContainerfile(request Request, recipeDigest domain.Digest) string {
-	// Every interpolated value is a builder constant or has passed
-	// validateRequest's restricted grammar. The module manifests and exact
-	// recipe bytes enter through COPY, never through instruction text.
 	return fmt.Sprintf(`# Generated runtime artifact for %s at %s.
 # It deliberately contributes no ENV, WORKDIR, ENTRYPOINT, CMD, USER, or
 # VOLUME: project images pass the same ward realized-shape gate as agent bases.
@@ -288,11 +231,6 @@ LABEL org.opencontainers.image.title="freeside-project-image" \
 		"# Bound recipe digest: " + string(recipeDigest) + "\n"
 }
 
-// The fragments below are the Go path's Containerfile text, shared by the Go
-// and the Go and Swift renderers so the two cannot drift.
-
-// goToolchainArgs declares the Go path's pinned versions and archive hashes
-// as global build arguments.
 func goToolchainArgs() string {
 	return fmt.Sprintf(`ARG PROJECT_GO_VERSION=%s
 ARG PROJECT_GO_SHA256=%s
@@ -315,8 +253,6 @@ ARG PROJECT_LIBPROC2_SHA256=%s
 		procpsVersion, procpsSnapshot, procpsArchiveSHA256, libproc2ArchiveSHA256)
 }
 
-// goToolchainStage is the stage, named stage, that downloads and verifies
-// every Go path archive.
 func goToolchainStage(stage string) string {
 	return `# Verification toolchains belong to the project image, not the provider base.
 # This stage downloads and verifies every pinned archive independently and
@@ -396,7 +332,6 @@ RUN set -eux; \
 `
 }
 
-// goFinalArgs brings the Go path's build arguments into the final stage.
 const goFinalArgs = `ARG PROJECT_GO_VERSION
 ARG PROJECT_GO_SHA256
 ARG PROJECT_GOLANGCI_LINT_VERSION
@@ -412,9 +347,6 @@ ARG PROJECT_PROCPS_SHA256
 ARG PROJECT_LIBPROC2_SHA256
 `
 
-// goToolchainInstall copies the archives stage verified into the final
-// stage, installs the launcher the build context holds as launcher at every
-// Go launcher path, and proves each tool runs through it.
 func goToolchainInstall(stage, launcher string) string {
 	var copies strings.Builder
 	for _, path := range []string{
@@ -446,10 +378,8 @@ RUN set -eux; \
 `
 }
 
-// goSeedCopy bakes the module manifests as the dependency seed.
 const goSeedCopy = "COPY go.mod go.sum /opt/freeside/project-seed/\n"
 
-// goModuleWarm fills the module cache from the seed.
 func goModuleWarm() string {
 	return `# Cache warming builds and runs nothing from the repository: it downloads the
 # module closure go.mod and go.sum pin into the module cache, verifying every
@@ -473,7 +403,6 @@ RUN set -eux; \
 `
 }
 
-// goLabels are the Go path's provenance label lines, each continued.
 func goLabels() string {
 	return `	ai.freeside.project.toolchain.go.version="${PROJECT_GO_VERSION}" \
 	ai.freeside.project.toolchain.go.archive-sha256="${PROJECT_GO_SHA256}" \
@@ -492,14 +421,9 @@ func goLabels() string {
 `
 }
 
-// stageGoInputs refuses a Go module no project image supports and copies
-// its go.mod and go.sum into the build context. moduleDir has passed
-// domain.ValidProjectGoModuleDir.
 func stageGoInputs(contextDir, sourceDir, moduleDir string) error {
 	module := sourceDir
 	if moduleDir != "" {
-		// Each segment must be a real directory: a symlinked segment would
-		// let the bound manifests live outside the path the record names.
 		for _, segment := range strings.Split(moduleDir, "/") {
 			module = filepath.Join(module, segment)
 			info, err := os.Lstat(module)
@@ -536,11 +460,6 @@ func stageGoInputs(contextDir, sourceDir, moduleDir string) error {
 	return nil
 }
 
-// goUnsupportedEntries lists, as repository-relative paths, the entries
-// whose presence in any shape makes a Go module unsupported: the module's
-// vendor directory, which would replace the module cache the record binds,
-// and a go.work in the module directory or any directory above it up to
-// the root, since no image supports a workspace.
 func goUnsupportedEntries(moduleDir string) []string {
 	entries := []string{path.Join(moduleDir, "vendor")}
 	for dir := moduleDir; ; dir = path.Dir(dir) {
@@ -554,15 +473,10 @@ func goUnsupportedEntries(moduleDir string) []string {
 	}
 }
 
-// goLocalReplaceInput names the unsupported input a go.mod holding a replace
-// whose target is a filesystem path reports.
 func goLocalReplaceInput(moduleDir string) string {
 	return path.Join(moduleDir, "go.mod") + " replace with a local path"
 }
 
-// goModHasLocalReplace reports whether goMod holds a replace whose target is
-// a filesystem path. A go.mod this reader cannot parse reports false: its
-// hash differs from any baked one, which refuses it on its own.
 func goModHasLocalReplace(goMod []byte) bool {
 	directives, err := goModDirectives(goMod)
 	if err != nil {
@@ -582,22 +496,6 @@ func goModHasLocalReplace(goMod []byte) bool {
 	return false
 }
 
-// checkGoModule refuses a go.mod the baked toolchain cannot serve offline or
-// whose inputs the image record would not bind:
-//
-//   - A go directive above the baked Go version: GOTOOLCHAIN=local refuses
-//     it at run time.
-//   - A toolchain directive naming any version but the baked one. Under
-//     GOTOOLCHAIN=local Go would ignore it, but the owner's pin (#2115) is
-//     that a module declaring another toolchain is not one the image serves.
-//   - A replace whose target is a filesystem path. One outside the module
-//     would make the image depend on files neither go.mod nor go.sum binds,
-//     and one inside cannot warm the cache, which is filled from a seed
-//     holding only go.mod and go.sum.
-//
-// It reads only the go, toolchain, and replace directives, in their line and
-// block forms; anything else is left to Go, which reads the same file inside
-// the image.
 func checkGoModule(goMod []byte) error {
 	directives, err := goModDirectives(goMod)
 	if err != nil {
@@ -637,9 +535,6 @@ func checkGoModule(goMod []byte) error {
 	return nil
 }
 
-// goReplacementIsLocalPath reports whether a replace target is a filesystem
-// path, by Go's rule: absolute, or ".", "..", or starting "./" or "../". A
-// module-path target is not one.
 func goReplacementIsLocalPath(target string) bool {
 	return strings.HasPrefix(target, "/") || strings.HasPrefix(target, "./") ||
 		strings.HasPrefix(target, "../") || target == "." || target == ".."
@@ -651,9 +546,6 @@ type goModDirective struct {
 	args []string
 }
 
-// goModDirectives splits go.mod into directives, expanding "verb ( ... )"
-// blocks into one directive per line. Comments are dropped and quoted
-// arguments unquoted.
 func goModDirectives(goMod []byte) ([]goModDirective, error) {
 	var (
 		directives []goModDirective
@@ -687,10 +579,6 @@ func goModDirectives(goMod []byte) ([]goModDirective, error) {
 	return directives, nil
 }
 
-// goModFields tokenizes one go.mod line as Go's own lexer does: words end at
-// whitespace, a parenthesis, or a comment; "(" and ")" are words of their
-// own, so "replace(" opens a block; Go interpreted or raw string literals are
-// one unquoted word; and "//" starts a comment outside a literal.
 func goModFields(line string) ([]string, error) {
 	var fields []string
 	for {

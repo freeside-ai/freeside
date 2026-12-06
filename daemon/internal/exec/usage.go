@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// UsageMeasurement is a numbers-only measurement reported by a stage adapter
-// or review source. Attribution is added from the stored admission when the
-// measurement enters the usage ledger.
 type UsageMeasurement struct {
 	Source     domain.UsageSource          `json:"source"`
 	Kind       domain.UsageMeasurementKind `json:"kind"`
@@ -20,7 +17,6 @@ type UsageMeasurement struct {
 	ObservedAt time.Time                   `json:"observed_at"`
 }
 
-// Validate reports whether the measurement is well-formed.
 func (m UsageMeasurement) Validate() error {
 	observation := domain.UsageObservation{
 		InvocationID:    "validation",

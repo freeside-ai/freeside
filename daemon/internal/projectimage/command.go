@@ -13,14 +13,10 @@ import (
 const maxCommandOutputBytes = 1 << 20
 
 type commandSpec struct {
-	Path string
-	Args []string
-	Dir  string
-	Env  []string
-	// Output, when set, also receives the command's whole stdout and stderr
-	// as they arrive. Its Write must never return an error: io.MultiWriter
-	// stops at the first one, and a failed write fails the command, which
-	// would turn a proof's verdict into a runtime fault.
+	Path   string
+	Args   []string
+	Dir    string
+	Env    []string
 	Output io.Writer
 }
 
@@ -44,8 +40,6 @@ func (execRunner) Run(ctx context.Context, spec commandSpec) (commandOutput, err
 		cmd.Env = append([]string{}, spec.Env...)
 	}
 	output := tailBuffer{max: maxCommandOutputBytes}
-	// One value for both streams, so os/exec copies them with one goroutine
-	// and the writers see the two interleaved as the child wrote them.
 	var stream io.Writer = &output
 	if spec.Output != nil {
 		stream = io.MultiWriter(&output, spec.Output)
@@ -73,9 +67,6 @@ func resolveExecutable(configured, fallback string) (string, error) {
 	return path, nil
 }
 
-// tailBuffer bounds external tool output while retaining the failure detail
-// commands conventionally print at the end. Write always reports full
-// consumption so a noisy child cannot block on its own diagnostics.
 type tailBuffer struct {
 	buf       []byte
 	max       int
@@ -103,7 +94,6 @@ func (b *tailBuffer) bytes() []byte {
 	return append([]byte{}, b.buf...)
 }
 
-// runError reports a command that failed and marks it a runtime fault.
 func runError(action string, output commandOutput, err error) error {
 	if err == nil {
 		return nil
@@ -114,10 +104,6 @@ func runError(action string, output commandOutput, err error) error {
 	return runtimeFault{fmt.Errorf("%s: %w", action, err)}
 }
 
-// runtimeFault marks an error from a host tool or container-runtime command
-// that failed instead of answering, so the check it served has no result.
-// The builder keeps a marked error out of ErrProofFailed. The marker adds no
-// text: it changes how an error is classed, not what it says.
 type runtimeFault struct{ err error }
 
 func (f runtimeFault) Error() string { return f.err.Error() }

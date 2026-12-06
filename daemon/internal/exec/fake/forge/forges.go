@@ -13,9 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// Forges serves several repositories on one address, each by its own Forge,
-// keyed by owner/name. A request no Forge serves is answered 404 and reaches
-// none of them.
 type Forges map[string]*Forge
 
 func (f Forges) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -33,9 +30,6 @@ func (f Forges) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	forge.ServeHTTP(w, r)
 }
 
-// repository names the repository the request reaches, or "" for none of
-// them. A GraphQL request's body is read and replaced, because its
-// repository is named only there.
 func (f Forges) repository(r *http.Request) (string, error) {
 	for repo := range f {
 		root := "/repos/" + repo
@@ -51,8 +45,6 @@ func (f Forges) repository(r *http.Request) (string, error) {
 		return "", err
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	// A node id names its repository (Forge.prNodeID), and the GraphQL
-	// calls the publisher makes name nothing else.
 	for repo := range f {
 		if bytes.Contains(body, []byte(`"PR_node_`+repo+`_`)) {
 			return repo, nil
@@ -61,10 +53,6 @@ func (f Forges) repository(r *http.Request) (string, error) {
 	return "", nil
 }
 
-// RoundTripper is the client side of the repositories the Forges serve: it
-// calls before with a request's repository and its method and path, then
-// sends the request. http.Client returns only once RoundTrip does, so a test
-// that blocks in before isn't released by the client's timeout.
 func (f Forges) RoundTripper(before func(repo, call string)) http.RoundTripper {
 	return roundTripper(func(r *http.Request) (*http.Response, error) {
 		sent := r.Clone(r.Context())
@@ -81,8 +69,6 @@ type roundTripper func(*http.Request) (*http.Response, error)
 
 func (rt roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return rt(r) }
 
-// TokenSources mints each repository's own token, so a request that carries
-// another repository's is one its Forge reports.
 type TokenSources map[string]TokenSource
 
 func (s TokenSources) Token(ctx context.Context, repo string) (publish.InstallationToken, error) {
@@ -93,7 +79,6 @@ func (s TokenSources) Token(ctx context.Context, repo string) (publish.Installat
 	return source.Token(ctx, repo)
 }
 
-// Auditors returns each repository's own fixed workflow audit.
 type Auditors map[string]Auditor
 
 func (a Auditors) Audit(ctx context.Context, repo, baseRef string) (domain.WorkflowAudit, error) {
@@ -104,9 +89,6 @@ func (a Auditors) Audit(ctx context.Context, repo, baseRef string) (domain.Workf
 	return auditor.Audit(ctx, repo, baseRef)
 }
 
-// Transports is the publication transport of several repositories. FetchBase
-// goes to the repository's Transport and every other call to its checkout's,
-// which refuses a checkout another one made.
 type Transports map[string]*Transport
 
 var (
@@ -114,8 +96,6 @@ var (
 	_ engine.RebaseProofTransport = Transports(nil)
 )
 
-// repository is the repository's Transport, for the named call. Every method
-// gets its Transport here, so none skips Transport.Before.
 func (t Transports) repository(repo, call string) (*Transport, error) {
 	transport, ok := t[repo]
 	if !ok {

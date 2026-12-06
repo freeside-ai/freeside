@@ -1,6 +1,3 @@
-// Package contract holds reusable tests for implementations of the execution
-// interfaces. Implementations call the runners from their own test packages;
-// production binaries do not import this package.
 package contract
 
 import (
@@ -11,8 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// Outcome names the durable/crash scenario an implementation harness must
-// realize. It deliberately mirrors the permanent fake's crash taxonomy.
 type Outcome string
 
 const (
@@ -22,7 +17,6 @@ const (
 	OutcomeCrashAfterResult  Outcome = "crash_after_result"
 )
 
-// AllOutcomes is the single registration point for contract scenarios.
 var AllOutcomes = []Outcome{
 	OutcomeComplete,
 	OutcomeFail,
@@ -39,24 +33,17 @@ func (o Outcome) valid() bool {
 	}
 }
 
-// Scenario is one implementation-independent lifecycle setup.
 type Scenario struct {
 	Outcome    Outcome
 	Transcript []byte
 }
 
-// KnownDivergence admits one already-filed implementation mismatch. The case
-// still runs; only the observed failure is skipped, and a now-passing case
-// fails until the stale allowance is removed.
 type KnownDivergence struct {
-	Case  string
-	Issue int
-	// Failure is the exact cited observed failure. A different failure in the
-	// same scenario remains a contract failure.
+	Case    string
+	Issue   int
 	Failure string
 }
 
-// StageDriverHarness realizes scenarios while the runner owns assertions.
 type StageDriverHarness interface {
 	Prepare(*testing.T, domain.InvocationID, Scenario) exec.StartSpec
 	Driver() exec.StageDriver
@@ -65,14 +52,11 @@ type StageDriverHarness interface {
 	Restart(*testing.T) exec.StageDriver
 }
 
-// StageDriverFactory constructs an isolated implementation harness per case.
 type StageDriverFactory struct {
 	New              func(*testing.T) StageDriverHarness
 	KnownDivergences []KnownDivergence
 }
 
-// ReviewSourceHarness realizes review scenarios while the runner owns
-// assertions.
 type ReviewSourceHarness interface {
 	Prepare(*testing.T, domain.InvocationID, Scenario) exec.ReviewRequest
 	Source() exec.ReviewSource
@@ -82,7 +66,6 @@ type ReviewSourceHarness interface {
 	AuthorityRejectionComplete(*testing.T, domain.InvocationID) error
 }
 
-// ReviewSourceFactory constructs an isolated implementation harness per case.
 type ReviewSourceFactory struct {
 	New              func(*testing.T) ReviewSourceHarness
 	KnownDivergences []KnownDivergence

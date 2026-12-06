@@ -9,27 +9,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// UpkeepAdoption is what an image-policy adoption card would adopt to answer
-// a policy-class upkeep refusal at a tip (plan §5.7, Project-image upkeep):
-// the tip's recipe digest when the recipe changed, and the hosts the tip's
-// changed lockfile entries resolve from that the repository's effective
-// registry set does not hold. Hosts is sorted and never nil.
 type UpkeepAdoption struct {
 	RecipeDigest *domain.Digest
 	Hosts        []string
 }
 
-// DeriveUpkeepAdoption re-derives an adoption card's facts from the tree at
-// tipSHA, measured from image's build commit as EvaluateUpkeep measures it.
-// The refusal record keeps clause names and free-text detail only, so this
-// is the card's one source for the exact digest and hosts.
-//
-// adoptable is false when no adoption could answer the delta: the
-// effective registry set is malformed (the operator's declaration is broken,
-// and an adopted host cannot repair it), or the lockfile delta refuses on a
-// clause other than the authority check, which makes the refusal a repair
-// rather than a policy refusal. checkoutDir must hold the build commit and
-// tipSHA.
 func DeriveUpkeepAdoption(
 	ctx context.Context,
 	gitPath string,
@@ -70,9 +54,6 @@ func DeriveUpkeepAdoption(
 	if err != nil {
 		return UpkeepAdoption{}, false, nil
 	}
-	// With no registry set the authority check is skipped, so every finding
-	// left is a clause no adoption answers, and the delta's hosts are every
-	// host the changed dependencies resolve from.
 	delta, answerable, err := hostDelta(
 		ctx, reader, layout, head, measured.Environment.ChangedManifests(head), image.CommitSHA, tipSHA)
 	if err != nil || !answerable {
@@ -86,9 +67,6 @@ func DeriveUpkeepAdoption(
 	return adoption, true, nil
 }
 
-// hostDelta measures the dependency delta from baseSHA to tipSHA with the
-// authority check skipped. answerable is false when any other clause refuses.
-// changed names the manifests that differ at the tip.
 func hostDelta(
 	ctx context.Context, reader *verify.CommitReader, layout domain.ProjectImageInputLayout,
 	head domain.ProjectImageBaseInputs, changed []string, baseSHA, tipSHA string,
@@ -102,9 +80,6 @@ func hostDelta(
 		}
 		return delta, len(findings) == 0, nil
 	case domain.ProjectToolchainGo, domain.ProjectToolchainGoSwift:
-		// A Go and Swift image's delta is its Go module's, and only while
-		// the Swift package is unchanged: no adoption answers a Swift
-		// change. Every manifest a Go image changes is its module's.
 		if _, swiftChanged := splitGoSwiftInputs(layout, changed); len(swiftChanged) != 0 ||
 			len(head.UnsupportedInputs) != 0 {
 			return LockfileDelta{}, false, nil
@@ -119,8 +94,6 @@ func hostDelta(
 		delta, findings = evaluateGoModuleDelta(base, tip, nil)
 		return delta, len(findings) == 0, nil
 	case domain.ProjectToolchainSwift:
-		// No rule measures a Swift dependency change yet, so no adoption
-		// answers one: the operator rebuilds the image.
 		return LockfileDelta{}, false, nil
 	}
 	return LockfileDelta{}, false, fmt.Errorf("project image toolchain %q: %w", layout.Toolchain, domain.ErrProjectImageInvalid)

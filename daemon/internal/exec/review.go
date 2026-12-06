@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ReviewSourceFailure classifies an invocation failure at the source
-// boundary. The engine persists the classification before it retries, raises
-// attention, or returns a contradiction loudly.
 type ReviewSourceFailure struct {
 	Class domain.ReviewFailureClass
 	Err   error
@@ -27,8 +24,6 @@ func (e *ReviewSourceFailure) Error() string {
 
 func (e *ReviewSourceFailure) Unwrap() error { return e.Err }
 
-// ClassifyReviewSourceFailure returns the declared source class. Unclassified
-// failures are contradictions, never guessed into a retryable bucket.
 func ClassifyReviewSourceFailure(err error) domain.ReviewFailureClass {
 	var failure *ReviewSourceFailure
 	if errors.As(err, &failure) && failure.Class != "" {
@@ -37,9 +32,6 @@ func ClassifyReviewSourceFailure(err error) domain.ReviewFailureClass {
 	return domain.ReviewFailureContradiction
 }
 
-// ReviewSourceFailureUsage returns numbers-only telemetry carried by a
-// terminal source failure. Nil keeps an unobserved failure distinct from an
-// observed zero measurement.
 func ReviewSourceFailureUsage(err error) []UsageMeasurement {
 	var failure *ReviewSourceFailure
 	if errors.As(err, &failure) {
@@ -48,75 +40,23 @@ func ReviewSourceFailureUsage(err error) []UsageMeasurement {
 	return nil
 }
 
-// ReviewSource requests and reconciles external reviews (plan §5.3).
-// Invocation-id-first like StageDriver: every operation is keyed by the
-// daemon-generated id passed to RequestReview, and operations on an id never
-// requested return ErrUnknownInvocation.
 type ReviewSource interface {
-	// RequestReview commits the review intent for the given head and begins
-	// the review. A second request with the same id returns
-	// ErrDuplicateStart (one committed intent per id, §5.3).
 	RequestReview(ctx context.Context, id domain.InvocationID, req ReviewRequest) error
-	// Inspect reports the review invocation's current lifecycle status.
 	Inspect(ctx context.Context, id domain.InvocationID) (Status, error)
-	// Poll returns the committed review result. It is idempotent: repeated
-	// polls re-deliver the identical result, and accepting it at most once
-	// is the caller's job. Before a result is committed it returns
-	// ErrResultNotReady; if the review ended without committing one it
-	// returns ErrNoResult.
 	Poll(ctx context.Context, id domain.InvocationID) (ReviewResult, error)
-	// Verify checks the committed result's freshness: it fails with
-	// ErrStaleHead when the head the review actually ran against differs
-	// from expectedHead (a review of a superseded head must never gate the
-	// current one, §5.3).
 	Verify(ctx context.Context, id domain.InvocationID, expectedBase, expectedHead string) error
 }
 
-// ReviewRequestAuthorityVerifier is the mandatory production extension that
-// binds a reconstructed request to the engine's current verification
-// checkpoint. The engine verifies twice per reconciliation: before Inspect,
-// so a rewritten-but-valid persisted request fails closed before it can
-// relaunch anything, and again before a delivered result may satisfy
-// readiness. A verifier for an id with no persisted request returns
-// ErrUnknownInvocation, which the engine treats as "nothing to gate yet".
-// On a mismatch the source must reconcile what the original request
-// already started before reporting the contradiction — abort a started
-// invocation through its durable teardown protocol and reap any prepared
-// workspace — because the engine terminalizes on the contradiction and
-// never inspects the invocation again; a rejected request must not strand
-// a credential-bearing topology. While that teardown is still converging
-// the verifier reports a transient failure so the engine retries.
 type ReviewRequestAuthorityVerifier interface {
 	VerifyRequestAuthority(
 		ctx context.Context, id domain.InvocationID, expected domain.Digest,
 	) error
 }
 
-// ReviewRequestSupersessionVerifier recognizes a persisted request whose only
-// authority change is an updated trusted instruction binding. It must tear
-// down that request before returning ErrSupersededReviewRequest; a finished
-// request's outcome and evidence stay.
 type ReviewRequestSupersessionVerifier interface {
 	VerifyReviewRequestSupersession(ctx context.Context, id domain.InvocationID, expected ReviewRequest) error
 }
 
-// ReviewRequest is what a review source needs to review one exact candidate.
-//
-// HeadSHA is always the head the forge shows, and the review record binds it;
-// the workspace holds it, and review covers it (plan revision 110).
-//
-// Admission is the snapshot the engine admitted the invocation under before
-// it asked the source (plan §5.4): the agent the lineup selected, the identity
-// it runs under, and its launch values. The source returns it unchanged on
-// the ReviewResult. Validate refuses a request without one, such as one a
-// daemon before review admission persisted.
-//
-// Inputs are the task's attachments the reviewer reads read-only, as
-// task/<name> in submitted order (plan §5.7). The engine reads them when it
-// builds the request, and they enter the authority digest, so a rewritten
-// list fails the request's re-check. Empty is omitted, which keeps a request
-// for a task without attachments in the shape and digest it had before
-// reviewers received inputs.
 type ReviewRequest struct {
 	RunID        domain.RunID                  `json:"run_id"`
 	Round        int                           `json:"round"`
@@ -133,10 +73,6 @@ type ReviewRequest struct {
 	RequestedAt  time.Time                     `json:"requested_at"`
 }
 
-// ReviewVerificationEvidence is the compact, content-addressed account of
-// the clean verification that preceded a review pass. It gives the reviewer
-// the verdict and exact evidence identities without any implementer
-// transcript or reasoning history.
 type ReviewVerificationEvidence struct {
 	Outcome                domain.VerificationOutcome `json:"outcome"`
 	RecipeDigest           domain.Digest              `json:"recipe_digest"`
@@ -185,9 +121,6 @@ func (e ReviewVerificationEvidence) Validate() error {
 	return nil
 }
 
-// Validate reports whether the request binds one candidate, its
-// verification, its instructions, and the admission its invocation runs
-// under.
 func (r ReviewRequest) Validate() error {
 	switch {
 	case r.RunID == "":
@@ -217,10 +150,6 @@ func (r ReviewRequest) Validate() error {
 	return nil
 }
 
-// validateReviewInputs holds a request's input list to the rules a stage's
-// list meets: each entry valid for its media type, at most
-// domain.MaxTaskAttachments files and domain.MaxTaskAttachmentsTotalBytes in
-// total, and names that coexist on a case-sensitive filesystem.
 func validateReviewInputs(inputs []domain.StageInputAttachment) error {
 	list := make([]domain.TaskAttachment, len(inputs))
 	for i, input := range inputs {
@@ -238,10 +167,6 @@ func validateReviewInputs(inputs []domain.StageInputAttachment) error {
 	return nil
 }
 
-// AuthorityDigest binds the reviewer to every request field that can change
-// which candidate or verification authority it reviews, or which admitted
-// agent reviews it, and which operator files it reads. Request time is an
-// operational observation, not delegated authority.
 func (r ReviewRequest) AuthorityDigest() (domain.Digest, error) {
 	if err := r.Validate(); err != nil {
 		return "", err
@@ -273,18 +198,10 @@ func (r ReviewRequest) AuthorityDigest() (domain.Digest, error) {
 	return domain.Digest(contentaddr.Sum(body)), nil
 }
 
-// ReviewResult is the committed outcome of a review invocation: the
-// serialized contract the store persists and the engine accepts (at most
-// once, §5.3). A clean pass is an empty Findings list; there is no separate
-// verdict field to drift from it.
 type ReviewResult struct {
-	InvocationID domain.InvocationID `json:"invocation_id"`
-	BaseSHA      string              `json:"base_sha"`
-	HeadSHA      string              `json:"head_sha"`
-	// Admission is the request's admission snapshot, returned unchanged. It
-	// says which agent reviewed, under which identity; the engine holds it
-	// against the snapshot it stored for the invocation and writes no record
-	// when they differ, so Validate checks only that it is well-formed.
+	InvocationID        domain.InvocationID    `json:"invocation_id"`
+	BaseSHA             string                 `json:"base_sha"`
+	HeadSHA             string                 `json:"head_sha"`
 	Admission           domain.ReviewAdmission `json:"admission"`
 	ConfigurationDigest domain.Digest          `json:"configuration_digest"`
 	InstructionDigest   domain.Digest          `json:"instruction_digest"`
@@ -294,10 +211,6 @@ type ReviewResult struct {
 	Usage               []UsageMeasurement     `json:"usage"`
 }
 
-// Validate reports whether the result is well-formed: reconcilable
-// (non-empty invocation id), head-bound (a review unbindable to a head can
-// never pass Verify), and carrying only well-formed findings. It is the
-// deserialization backstop for results reconstructed from the store.
 func (r ReviewResult) Validate() error {
 	if r.InvocationID == "" {
 		return fmt.Errorf("review result invocation_id: %w", domain.ErrEmptyID)

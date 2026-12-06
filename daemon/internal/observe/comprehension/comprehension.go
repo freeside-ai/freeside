@@ -1,10 +1,3 @@
-// Package comprehension computes the plan §9 comprehension measures from the
-// telemetry the store records (issue #924). It is pure: it takes slices and
-// returns typed results with explicit numerators and denominators (§9
-// normalization by volume), importing only the domain vocabulary. The operator
-// command fetches the rows through the store's observation-only surface and
-// hands them here; nothing in this package reaches the store, so it stays
-// trivially testable and structurally unable to influence policy.
 package comprehension
 
 import (
@@ -14,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// DecidedCommand is one accepted command joined to its item's type, decided
-// instant, and subject run: the store's DecidedCommand projection restated in
-// domain-only terms so this package need not import the store.
 type DecidedCommand struct {
 	Command      domain.Command
 	ItemType     domain.AttentionType
@@ -24,9 +14,6 @@ type DecidedCommand struct {
 	SubjectRunID domain.RunID
 }
 
-// approvingActions are the accepted actions that advance work; a later
-// returning action on the same subject run reverses one (plan §9, the planner's
-// reading recorded in issue #924, veto-able on the plan comment).
 var approvingActions = map[domain.Action]bool{
 	domain.ActionApprove:                true,
 	domain.ActionAcceptRecommendedRoute: true,
@@ -39,23 +26,12 @@ var approvingActions = map[domain.Action]bool{
 	domain.ActionContinueUnderPolicy:    true,
 }
 
-// returningActions are the accepted actions that send work back.
 var returningActions = map[domain.Action]bool{
 	domain.ActionRequestChanges: true,
 	domain.ActionReturnToAgent:  true,
 	domain.ActionStop:           true,
 }
 
-// nonConcludingActions are the accepted actions that do not conclude the item:
-// the record-only navigations (viewing a PR, mark_seen, acknowledge,
-// inspect_trust_failure, run_doctor), discuss (appends to a conversation),
-// snooze (defers a proposal), and convert_to_policy (pending its owning unit).
-// They mirror the signet actionOutcome classifications that yield no resulting
-// item status (daemon/internal/signet/service.go). Such a command is not a
-// decision even when it carries a recommendation's evidence, so it is excluded
-// from the override denominator entirely, neither an override nor unclassified
-// (plan §9; owner-approved on issue #924). A new record-only Action must be
-// added here so it cannot inflate the override rate.
 var nonConcludingActions = map[domain.Action]bool{
 	domain.ActionOpenPR:              true,
 	domain.ActionMarkSeen:            true,
@@ -67,7 +43,6 @@ var nonConcludingActions = map[domain.Action]bool{
 	domain.ActionConvertToPolicy:     true,
 }
 
-// Measures is the full §9 comprehension read.
 type Measures struct {
 	OpenToDecision []OpenToDecisionByType `json:"open_to_decision"`
 	Reversal       ReversalRate           `json:"reversal"`
@@ -76,32 +51,22 @@ type Measures struct {
 	DefectCount    int                    `json:"defect_count"`
 }
 
-// OpenToDecisionByType is the median open-to-decision time for one item type,
-// with the sample count as its denominator. Open is the item's earliest
-// card_opened event; a decided item with no card_opened event contributes no
-// sample.
 type OpenToDecisionByType struct {
 	ItemType      domain.AttentionType `json:"item_type"`
 	Samples       int                  `json:"samples"`
 	MedianSeconds float64              `json:"median_seconds"`
 }
 
-// ReversalRate is reversed approvals over run-scoped approvals.
 type ReversalRate struct {
 	Approvals int `json:"approvals"`
 	Reversed  int `json:"reversed"`
 }
 
-// DrillDownRate is decided items that drilled down before deciding over decided
-// items.
 type DrillDownRate struct {
 	DecidedItems int `json:"decided_items"`
 	DrilledDown  int `json:"drilled_down"`
 }
 
-// OverrideStratum is the override classification for one (item type,
-// recommendation source). Decisions is the classified denominator (followed
-// plus both override kinds); Unclassified is excluded from both rates.
 type OverrideStratum struct {
 	ItemType           domain.AttentionType        `json:"item_type"`
 	Source             domain.RecommendationSource `json:"recommendation_source"`
@@ -111,7 +76,6 @@ type OverrideStratum struct {
 	Unclassified       int                         `json:"unclassified"`
 }
 
-// Compute derives every §9 measure from the recorded telemetry.
 func Compute(
 	events []domain.ComprehensionEvent,
 	surfaces []domain.DecisionActionSurface,
@@ -127,8 +91,6 @@ func Compute(
 	}
 }
 
-// earliestByKind returns, per item, the earliest OccurredAt among events of the
-// given kind.
 func earliestByKind(events []domain.ComprehensionEvent, kind domain.ComprehensionEventKind) map[domain.ItemID]time.Time {
 	out := map[domain.ItemID]time.Time{}
 	for _, e := range events {
@@ -144,8 +106,6 @@ func earliestByKind(events []domain.ComprehensionEvent, kind domain.Comprehensio
 
 func openToDecision(events []domain.ComprehensionEvent, decided []DecidedCommand) []OpenToDecisionByType {
 	opened := earliestByKind(events, domain.ComprehensionCardOpened)
-	// One sample per decided item (dedupe multiple commands on one item), keyed
-	// by item, taking the first decided instant seen.
 	type sample struct {
 		itemType  domain.AttentionType
 		decidedAt time.Time
@@ -191,13 +151,6 @@ func median(values []float64) float64 {
 }
 
 func reversalRate(events []domain.ComprehensionEvent, decided []DecidedCommand) ReversalRate {
-	// Gate the approval denominator on instrumentation. Migration 0065
-	// backfills no comprehension events, and older clients emit none, so a
-	// decided item with no card_opened event predates instrumentation. Counting
-	// its approval would dilute the reversal rate toward a false zero, so only
-	// an instrumented approval enters the denominator (plan §9; owner-approved
-	// on issue #924). Whether a later returning action reverses it is a separate
-	// fact and is not itself gated.
 	opened := earliestByKind(events, domain.ComprehensionCardOpened)
 	byRun := map[domain.RunID][]DecidedCommand{}
 	for _, d := range decided {
@@ -241,10 +194,6 @@ func drillDownRate(events []domain.ComprehensionEvent, decided []DecidedCommand)
 		if d.DecidedAt.IsZero() {
 			continue
 		}
-		// Gate the denominator on instrumentation: an item with no card_opened
-		// event is pre-instrumentation (or older-client) history that migration
-		// 0065 backfills none for, so counting it would dilute the rate toward a
-		// false zero (plan §9; owner-approved on issue #924).
 		if _, ok := opened[d.Command.ItemID]; !ok {
 			continue
 		}
@@ -283,20 +232,12 @@ func overrideRates(events []domain.ComprehensionEvent, surfaces []domain.Decisio
 	}
 	for _, d := range decided {
 		ev := d.Command.DecisionEvidence
-		// Only decisions carrying a recommendation are override candidates.
 		if ev == nil || ev.RecommendedAction == nil || ev.RecommendationSource == nil {
 			continue
 		}
-		// A record-only or otherwise non-concluding action is navigation, not a
-		// decision: it leaves the item open, so it never enters the override
-		// denominator even carrying a recommendation's evidence (plan §9).
 		if nonConcludingActions[d.Command.Action] {
 			continue
 		}
-		// Gate the denominator on instrumentation: an item with no card_opened
-		// event is pre-instrumentation (or older-client) history that migration
-		// 0065 backfills none for, so counting it would dilute the override
-		// rates toward false zeros (plan §9; owner-approved on issue #924).
 		if _, ok := opened[d.Command.ItemID]; !ok {
 			continue
 		}
@@ -309,7 +250,7 @@ func overrideRates(events []domain.ComprehensionEvent, surfaces []domain.Decisio
 		}
 		s.Decisions++
 		if d.Command.Action == *ev.RecommendedAction {
-			continue // followed the recommendation
+			continue
 		}
 		if surface.Offers(*ev.RecommendedAction) {
 			s.VoluntaryOverrides++

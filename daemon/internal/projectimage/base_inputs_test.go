@@ -339,3 +339,10 @@ func TestObserveBaseInputsPinsOnceAndClosesItsReader(t *testing.T) {
 		t.Fatalf("scratch after calls = %v, %v", entries, err)
 	}
 }
+
+func TestPreparationDigestSeparatesSourceBoundaries(t *testing.T) {
+	t.Parallel()
+	if preparationDigest([]string{"ab", "c"}) == preparationDigest([]string{"a", "bc"}) {
+		t.Fatal("two source sets with one concatenation share a digest")
+	}
+}

@@ -622,3 +622,13 @@ func TestReadCommitRefusesATagInABlobEntry(t *testing.T) {
 		t.Fatalf("ReadCommit = %v, want %v", err, agenttree.ErrMalformed)
 	}
 }
+
+func TestFragmentNamesAreLowercaseWithInteriorSeparators(t *testing.T) {
+	for _, name := range []string{"", "Upper", "-lead", "trail.", "_lead", "has/slash", "has space"} {
+		tree := fixtureTree(t)
+		tree.Routes[0].Name = name
+		if _, err := agenttree.Render(tree); !errors.Is(err, agenttree.ErrMalformed) {
+			t.Errorf("Render with route name %q = %v, want %v", name, err, agenttree.ErrMalformed)
+		}
+	}
+}

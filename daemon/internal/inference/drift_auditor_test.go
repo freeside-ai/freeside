@@ -464,3 +464,19 @@ func TestDriftAuditorRepeatedCallsStopAtCumulativeBound(t *testing.T) {
 		t.Fatalf("provider calls = %d, want two bounded calls", got)
 	}
 }
+
+func TestDriftAuditorLatticeOutsideTheDomainIsRefusedAtRegistration(t *testing.T) {
+	dir := t.TempDir()
+	store, err := advisory.Open(dir+"/advisory.json", 20, 16<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := inference.DriftAuditorSite(testBudget(10))
+	if _, err := inference.New(inference.Config{StatePath: dir + "/ledger.json", Sites: []inference.Site{site}, Advisory: store}); err != nil {
+		t.Fatalf("the domain lattice was refused: %v", err)
+	}
+	site.DriftAudit.Verdicts = append(slices.Clone(site.DriftAudit.Verdicts), "abandoned")
+	if _, err := inference.New(inference.Config{StatePath: dir + "/ledger.json", Sites: []inference.Site{site}, Advisory: store}); err == nil {
+		t.Fatal("a drift-audit verdict the domain does not know was registered")
+	}
+}

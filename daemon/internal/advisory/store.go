@@ -1,5 +1,3 @@
-// Package advisory owns inference-produced claims and audit samples that may
-// be shown to humans but can never participate in policy evaluation.
 package advisory
 
 import (
@@ -22,7 +20,6 @@ const fileVersion = "freeside.advisory/v1"
 
 var ErrInvalidEntry = errors.New("invalid advisory entry")
 
-// Entry is an untrusted, producer-labeled advisory claim or audit sample.
 type Entry struct {
 	ID          string    `json:"id"`
 	RootLineage string    `json:"root_lineage"`
@@ -49,8 +46,6 @@ type diskState struct {
 	Entries []Entry `json:"entries"`
 }
 
-// Store is an append-only logical store with bounded physical retention.
-// It deliberately exposes no policy query or aggregation surface.
 type Store struct {
 	mu           sync.Mutex
 	path         string
@@ -61,10 +56,8 @@ type Store struct {
 	disabled     error
 }
 
-// Option configures the advisory store without widening its read/write API.
 type Option func(*Store)
 
-// WithClock installs the daemon clock used for retention decisions.
 func WithClock(now func() time.Time) Option {
 	return func(s *Store) {
 		if now != nil {
@@ -73,7 +66,6 @@ func WithClock(now func() time.Time) Option {
 	}
 }
 
-// Open loads or creates an owner-only advisory store.
 func Open(path string, maxEntries, maxBodyBytes int, opts ...Option) (*Store, error) {
 	if path == "" || maxEntries < 1 || maxBodyBytes < 1 {
 		return nil, errors.New("invalid advisory store configuration")
@@ -124,7 +116,6 @@ func Open(path string, maxEntries, maxBodyBytes int, opts ...Option) (*Store, er
 	return s, nil
 }
 
-// Append persists an entry, retaining only the newest configured count.
 func (s *Store) Append(_ context.Context, entry Entry) error {
 	if err := entry.validate(s.maxBodyBytes); err != nil {
 		return err
@@ -172,7 +163,6 @@ func (s *Store) persist(entries []Entry) error {
 	return nil
 }
 
-// Prune physically removes entries whose declared retention has elapsed.
 func (s *Store) Prune(_ context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -196,8 +186,6 @@ func (s *Store) Prune(_ context.Context) error {
 	return nil
 }
 
-// List returns retained advisory entries for a human-facing reader and
-// reports any physical-retention failure.
 func (s *Store) List(ctx context.Context) ([]Entry, error) {
 	if err := s.Prune(ctx); err != nil {
 		return nil, err
@@ -212,8 +200,6 @@ type unavailableWriter struct{ err error }
 func (w unavailableWriter) Append(context.Context, Entry) error { return w.err }
 func (w unavailableWriter) Prune(context.Context) error         { return w.err }
 
-// Unavailable returns a write boundary that keeps a state failure out of the
-// daemon's startup path while making every inference audit fail closed.
 func Unavailable(err error) interface {
 	Append(context.Context, Entry) error
 	Prune(context.Context) error

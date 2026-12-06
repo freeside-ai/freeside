@@ -1,5 +1,3 @@
-// Package domaintest builds domain values that tests in several packages
-// need and production code never constructs this way.
 package domaintest
 
 import (
@@ -9,19 +7,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ConcludedAt is the instant MustConclude stamps on a daemon close.
 var ConcludedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// MustConclude returns item, already carrying its closing status, with the
-// conclusion that close records (#2097), so a fixture that closes an item by
-// hand passes the store's transition gate. An item with decided_at gets a
-// decision conclusion at that instant, from a fixed test command and device;
-// a dismissed item without one is decided at ConcludedAt, since only a
-// decision dismisses; any other closed item gets the daemon cause its status
-// implies, at ConcludedAt, with a fixed reason. An item that already carries
-// a conclusion is returned unchanged. It panics on an item no close
-// produces, such as an open one, because that is a broken fixture rather
-// than a case under test.
 func MustConclude(item domain.AttentionItem) domain.AttentionItem {
 	if item.Conclusion != nil {
 		return item
