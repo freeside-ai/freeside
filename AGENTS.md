@@ -364,13 +364,19 @@ and their share of lines was rising. Decision record:
   doesn't do, file an issue; don't write a test that passes around it.
 - **Enforcement is this instruction alone.** No hook or check fails on a
   comment. Re-running the strip tool clears comments that come back.
-- **Tools:** run from `daemon/`. They stay for re-draining: run them on a
-  file whose comments came back.
+- **Tools:** for Go, run from `daemon/`. They stay for re-draining: run
+  them on a file whose comments came back.
   `go run ./cmd/freeside-comment-strip <file>...` removes every comment
   but the survivors from the named Go files.
   `go run ./cmd/freeside-comment-proof <base> <head> <path>...` proves
   that the change between two revisions touched nothing but comments.
-  Detail: `daemon/internal/gocomment/doc.go`.
+  Detail: `daemon/internal/gocomment/doc.go`. For Swift, run from the
+  repository root.
+  `swift run --package-path app/CommentTools freeside-swift-comment-strip <file>...`
+  and
+  `swift run --package-path app/CommentTools freeside-swift-comment-proof <base> <head> <path>...`
+  do the same for the app's Swift files; the strip doesn't format, so
+  run swift-format before the proof. Detail: `app/CommentTools/README.md`.
 - **Size check:** a `doc.go` past roughly 150 lines prompts the reviewer
   to ask what in it belongs in a test or a name. It is a review prompt,
   not a limit. Decision record:
