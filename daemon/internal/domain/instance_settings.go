@@ -14,10 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// InstanceSettingsSection names one section of the instance settings: the
-// host and build bindings every project's runs share (plan §3.2, the
-// instance scope; issue #2082). A revision sets or clears exactly one
-// section, so each section validates alone.
 type InstanceSettingsSection string
 
 const (
@@ -32,46 +28,15 @@ const (
 	InstanceSectionManualSubmissionConfig InstanceSettingsSection = "manual_submission_config"
 	InstanceSectionBuild                  InstanceSettingsSection = "build"
 	InstanceSectionMacosVerification      InstanceSettingsSection = "macos_verification"
-	// InstanceSectionExecutionPause is the operator's pause of prod's
-	// execution. Only freesided execution pause and resume write it; it
-	// configures no run.
-	InstanceSectionExecutionPause InstanceSettingsSection = "execution_pause"
-	// InstanceSectionCordonedLaunches is retired (#2166): it bounded how
-	// many cordoned launches ran at once across the instance (#3471), and
-	// each host's cordoned count (ExecutionHost.CordonedCount) replaced it.
-	// Nothing reads it. It stays a section so stored revisions still fold,
-	// and settings set refuses to write a value.
-	InstanceSectionCordonedLaunches InstanceSettingsSection = "cordoned_launches"
-	// InstanceSectionExecution is the operator's switch that lets the
-	// installed daemon compose its driver from the stored settings (#2083).
-	// Unset reads as off, and settings import never writes it, so an import
-	// alone starts no work. prod reads it only at start.
-	InstanceSectionExecution InstanceSettingsSection = "execution"
-	// InstanceSectionImageBuilds bounds how many project image builds run
-	// at once (#3210). Unset reads as one. The daemon reads it only at
-	// start.
-	InstanceSectionImageBuilds InstanceSettingsSection = "image_builds"
-	// InstanceSectionAgentBase names the one repository the daemon may build
-	// the Claude agent base from (plan §5.7, Agent-base upkeep). Unset, no
-	// base is built and project images keep the base they have.
-	InstanceSectionAgentBase InstanceSettingsSection = "agent_base"
-	// InstanceSectionCordon configures the cordon on the daemon's own host
-	// (#3850): the agent CLI and its digest, the projects directory, and the
-	// other roots a cordoned launch is denied. It holds what the -cordon-*
-	// path flags hold, so the installed daemon and a deputy can compose the
-	// cordon without them. Unset, no cordon is composed on the daemon's host.
-	// The retired cordoned_launches name stays with its old section.
-	InstanceSectionCordon InstanceSettingsSection = "cordon"
-	// InstanceSectionExecutionHostLauncher names the socket the daemon reaches
-	// named execution hosts' launchers through, as
-	// -execution-host-launcher-socket does. It is apart from cordon because
-	// the daemon reaches named hosts whether or not it composes a cordon on
-	// its own host. Unset, no named host is reached.
-	InstanceSectionExecutionHostLauncher InstanceSettingsSection = "execution_host_launcher"
+	InstanceSectionExecutionPause         InstanceSettingsSection = "execution_pause"
+	InstanceSectionCordonedLaunches       InstanceSettingsSection = "cordoned_launches"
+	InstanceSectionExecution              InstanceSettingsSection = "execution"
+	InstanceSectionImageBuilds            InstanceSettingsSection = "image_builds"
+	InstanceSectionAgentBase              InstanceSettingsSection = "agent_base"
+	InstanceSectionCordon                 InstanceSettingsSection = "cordon"
+	InstanceSectionExecutionHostLauncher  InstanceSettingsSection = "execution_host_launcher"
 )
 
-// AllInstanceSettingsSections lists every InstanceSettingsSection in the
-// order a record shows them; it is the single registration point.
 var AllInstanceSettingsSections = []InstanceSettingsSection{
 	InstanceSectionHostTools, InstanceSectionImages, InstanceSectionSeedRoot, InstanceSectionPrompts,
 	InstanceSectionAgentTree, InstanceSectionReview, InstanceSectionJudgment, InstanceSectionTimeouts,
@@ -95,7 +60,6 @@ func (s InstanceSettingsSection) valid() bool {
 	}
 }
 
-// ParseInstanceSettingsSection returns the section a name names.
 func ParseInstanceSettingsSection(name string) (InstanceSettingsSection, error) {
 	if s := InstanceSettingsSection(name); s.valid() {
 		return s, nil
@@ -103,8 +67,6 @@ func ParseInstanceSettingsSection(name string) (InstanceSettingsSection, error) 
 	return "", fmt.Errorf("instance settings section %q: %w", name, ErrUnknownSettingsSection)
 }
 
-// Optional reports whether the instance settings are complete without the
-// section, so a revision may clear it.
 func (s InstanceSettingsSection) Optional() bool {
 	switch s {
 	case InstanceSectionJudgment, InstanceSectionManualSubmissionConfig, InstanceSectionMacosVerification,
@@ -119,29 +81,16 @@ func (s InstanceSettingsSection) Optional() bool {
 	return false
 }
 
-// HostToolsSettings holds the absolute paths of the host tools a run starts.
-// The installed daemon runs under launchd, whose PATH need not hold them, so
-// the container tool is named by path rather than looked up.
 type HostToolsSettings struct {
 	Container string `json:"container"`
 }
 
-// InstanceImageSettings are the digest-pinned images every project's runs
-// share. Each project with an image names its own agent image.
-//
-// AgentBase is the images.agent_base key: the Freeside Claude agent base a
-// project with no project image runs its warded specifier on (#3705). It is
-// not the agent_base section, which names the repository upkeep builds the
-// base from. It is optional and left out when unset, so an images value
-// stored before the key existed still decodes and keeps its bytes.
 type InstanceImageSettings struct {
 	Exporter  ImageRef  `json:"exporter"`
 	Review    ImageRef  `json:"review"`
 	AgentBase *ImageRef `json:"agent_base,omitempty"`
 }
 
-// PromptSettings are the prompt packages and the vendor instructions the
-// writers launch with.
 type PromptSettings struct {
 	PromptPackage              string `json:"prompt_package"`
 	SpecificationPromptPackage string `json:"specification_prompt_package"`
@@ -149,17 +98,11 @@ type PromptSettings struct {
 	VendorInstructions         string `json:"vendor_instructions"`
 }
 
-// AgentTreeSettings is the admitted-agent checkout and the commit it must
-// hold. The adoption inputs that produce that commit are stored in the
-// identity scope when the deputy adopts them, not here.
 type AgentTreeSettings struct {
 	Checkout string `json:"checkout"`
 	Commit   string `json:"commit"`
 }
 
-// InstanceReviewSettings are the reviewer's inputs. AuthMode is the credential form
-// the reviewer takes; whether a mode suits the reviewer's harness is checked
-// once its line is resolved, as it is for the daemon's flags.
 type InstanceReviewSettings struct {
 	InputRoot    string `json:"input_root"`
 	AuthMode     string `json:"auth_mode"`
@@ -167,23 +110,17 @@ type InstanceReviewSettings struct {
 	Instructions string `json:"instructions"`
 }
 
-// JudgmentSettings name the pinned Claude CLI subscription judgments run and
-// the publication author's prompt. The section is absent when judgments are
-// off.
 type JudgmentSettings struct {
 	ClaudeBin               string `json:"claude_bin"`
 	ClaudeSHA256            string `json:"claude_sha256"`
 	PublicationAuthorPrompt string `json:"publication_author_prompt"`
 }
 
-// TimeoutSettings are Go durations; "0s" selects the ward default.
 type TimeoutSettings struct {
 	WriterStop  string `json:"writer_stop"`
 	WriterStall string `json:"writer_stall"`
 }
 
-// Durations parses both timeouts, naming the field that does not parse or is
-// negative.
 func (t TimeoutSettings) Durations() (writerStop, writerStall time.Duration, err error) {
 	if writerStop, err = nonNegativeDuration(t.WriterStop); err != nil {
 		return 0, 0, fmt.Errorf("timeouts.writer_stop: %w", err)
@@ -194,23 +131,12 @@ func (t TimeoutSettings) Durations() (writerStop, writerStall time.Duration, err
 	return writerStop, writerStall, nil
 }
 
-// BuildSettings are the project-image rebuild inputs; all empty disables
-// rebuilds. Without a base ref the proxy still names preflight's build
-// egress, but there is no rebuild for DNS servers to serve.
 type BuildSettings struct {
 	Proxy        string   `json:"proxy"`
 	BaseBuildRef string   `json:"base_build_ref"`
 	DNS          []string `json:"dns"`
 }
 
-// MacosVerificationSettings names the macOS verification executor macos_host
-// recipe commands run on (#2978): the same values as the -macverify-* flags,
-// for configuration that comes from settings rather than flags. It feeds the
-// configuration the executor's conformance pass proves and a later restore
-// re-checks. Every key but port_base is required; the slots have no
-// default. port_base alone may be omitted, for macverify.DefaultPortBase: no
-// port base disables anything, and slot-run refuses a job whose ports.conf
-// disagrees with it.
 type MacosVerificationSettings struct {
 	Root       string   `json:"root"`
 	Slots      []string `json:"slots"`
@@ -219,12 +145,6 @@ type MacosVerificationSettings struct {
 	PortBase   int      `json:"port_base,omitempty"`
 }
 
-// Validate refuses settings that cannot name an executor, one line naming
-// the field. It refuses an empty value rather than reading it as "none", so
-// a half-written section cannot quietly disable the executor. The
-// toolchain tokens' formats stay with macverify.New, which enforces them at
-// daemon start for the flags too. The deputy settings file's check calls it,
-// so the file and the store hold one rule.
 func (m MacosVerificationSettings) Validate() error {
 	if !filepath.IsAbs(m.Root) {
 		return errors.New("macos_verification.root must be an absolute path")
@@ -252,13 +172,6 @@ func (m MacosVerificationSettings) Validate() error {
 	return nil
 }
 
-// CordonSettings is the cordon section's value: the same values as the
-// -cordon-agent-cli, -cordon-agent-cli-sha256, -cordon-projects, and
-// repeatable -cordon-protected-root flags, for a daemon that composes its
-// cordon from settings. protected_roots may be omitted; it is the only way to
-// deny a cordoned launch another instance's root on the same Mac, such as a
-// deputy's beside prod's. The cordon's durations are not stored: a cordon
-// composed from settings runs with the flags' defaults.
 type CordonSettings struct {
 	AgentCLI       string   `json:"agent_cli"`
 	AgentCLISHA256 string   `json:"agent_cli_sha256"`
@@ -266,14 +179,8 @@ type CordonSettings struct {
 	ProtectedRoots []string `json:"protected_roots,omitempty"`
 }
 
-// cordonSHA256 is the digest form cordon.Config requires of the agent CLI.
 var cordonSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// Validate refuses settings that cannot configure a cordon, one line naming
-// the field. Whether the paths exist and the account can use them stays with
-// the cordon's own configuration, which runs at daemon start for the flags
-// too. The deputy settings file's check calls it, so the file and the store
-// hold one rule.
 func (c CordonSettings) Validate() error {
 	if err := requireCleanAbsolutePath("cordon.agent_cli", c.AgentCLI); err != nil {
 		return err
@@ -295,33 +202,21 @@ func (c CordonSettings) Validate() error {
 	return nil
 }
 
-// ExecutionHostLauncherSettings is the execution_host_launcher section's
-// value: the socket -execution-host-launcher-socket names.
 type ExecutionHostLauncherSettings struct {
 	Socket string `json:"socket"`
 }
 
-// Validate refuses a socket that is not a clean absolute path, naming the
-// field. The deputy settings file's check calls it.
 func (e ExecutionHostLauncherSettings) Validate() error {
 	return requireCleanAbsolutePath("execution_host_launcher.socket", e.Socket)
 }
 
-// ExecutionPauseState is how far an operator's pause of prod's execution has
-// gone. The zero value is invalid.
 type ExecutionPauseState string
 
 const (
-	// ExecutionPauseRequested: the operator asked prod to pause; it admits
-	// no new work and waits for running work to end.
 	ExecutionPauseRequested ExecutionPauseState = "requested"
-	// ExecutionPauseReleased: running work ended and prod gave up the App
-	// authority; it starts driverless until the pause clears.
-	ExecutionPauseReleased ExecutionPauseState = "released"
+	ExecutionPauseReleased  ExecutionPauseState = "released"
 )
 
-// AllExecutionPauseStates is the single registration point for
-// ExecutionPauseState.
 var AllExecutionPauseStates = []ExecutionPauseState{ExecutionPauseRequested, ExecutionPauseReleased}
 
 func (s ExecutionPauseState) valid() bool {
@@ -333,30 +228,18 @@ func (s ExecutionPauseState) valid() bool {
 	}
 }
 
-// ExecutionPauseSettings is the execution_pause section's value. The section
-// is absent when no pause is in force.
 type ExecutionPauseSettings struct {
 	State ExecutionPauseState `json:"state"`
 }
 
-// CordonedLaunchSettings is the retired cordoned_launches section's value:
-// the most cordoned launches that ran at once across the instance before each
-// host's cordoned count replaced it (#2166). It decodes and validates so a
-// stored revision still folds; nothing reads it.
 type CordonedLaunchSettings struct {
 	MaxConcurrent int `json:"max_concurrent"`
 }
 
-// ImageBuildSettings is the image_builds section's value: the most project
-// image builds that may run at once. Builds still take turns on the host's
-// one builder VM and on one repository's image pointer; the limit bounds
-// the rest of a build (the recipe read, the probes, the publish).
 type ImageBuildSettings struct {
 	MaxConcurrent int `json:"max_concurrent"`
 }
 
-// ImageBuildLimit is the most project image builds that may run at once:
-// the image_builds section's value, or one when the section is unset.
 func (s InstanceSettings) ImageBuildLimit() int {
 	if s.ImageBuilds == nil {
 		return 1
@@ -364,27 +247,15 @@ func (s InstanceSettings) ImageBuildLimit() int {
 	return s.ImageBuilds.MaxConcurrent
 }
 
-// EnabledSettings is the value of a switch section: the instance's
-// execution section and a project's enabled section. The key is required,
-// so a value always says which way the switch is set; an unset section
-// reads as off.
 type EnabledSettings struct {
 	Enabled bool `json:"enabled"`
 }
 
-// AgentBaseSettings is the agent_base section's value: the forge identity
-// and slug of the repository whose AgentBaseSourceDir defines the Claude
-// agent base. The ID is the binding; the slug is what the daemon compares
-// with its own project's repository and shows the operator.
 type AgentBaseSettings struct {
 	RepositoryID int64  `json:"repository_id"`
 	Repository   string `json:"repository"`
 }
 
-// InstanceSettings is every instance section's value. An optional section is
-// a pointer, nil when unset. The rules here are shape rules only; the rules
-// of the packages that use a value (the allowed review auth modes, the build
-// proxy's form) are re-run by the settings gate in daemoncompose.
 type InstanceSettings struct {
 	HostTools              HostToolsSettings              `json:"host_tools"`
 	Images                 InstanceImageSettings          `json:"images"`
@@ -406,8 +277,6 @@ type InstanceSettings struct {
 	ExecutionHostLauncher  *ExecutionHostLauncherSettings `json:"execution_host_launcher"`
 }
 
-// Validate checks every section that is set and that every required one
-// holds a value.
 func (s InstanceSettings) Validate() error {
 	for _, section := range AllInstanceSettingsSections {
 		if section.Optional() && s.unset(section) {
@@ -420,7 +289,6 @@ func (s InstanceSettings) Validate() error {
 	return nil
 }
 
-// unset reports whether an optional section is nil.
 func (s InstanceSettings) unset(section InstanceSettingsSection) bool {
 	switch section {
 	case InstanceSectionJudgment:
@@ -450,10 +318,6 @@ func (s InstanceSettings) unset(section InstanceSettingsSection) bool {
 	return false
 }
 
-// ValidateSection checks one section's value alone. Every cross-field rule
-// the deputy settings file enforces on a stored field sits inside one
-// section, so a section needs no other to validate. Each refusal names the
-// field.
 func (s InstanceSettings) ValidateSection(section InstanceSettingsSection) error {
 	switch section {
 	case InstanceSectionHostTools:
@@ -587,8 +451,6 @@ func validateReviewSettings(r InstanceReviewSettings) error {
 	return nil
 }
 
-// validateJudgmentSettings holds the file's all-or-nothing rule as presence:
-// a set section names every field, and judgments off is no section.
 func validateJudgmentSettings(j *JudgmentSettings) error {
 	if j == nil {
 		return errors.New("judgment is required")
@@ -602,8 +464,6 @@ func validateJudgmentSettings(j *JudgmentSettings) error {
 	return requireCleanAbsolutePath("judgment.publication_author_prompt", j.PublicationAuthorPrompt)
 }
 
-// field returns a pointer to the field that holds section, for decoding a
-// revision's value into and encoding it from.
 func (s *InstanceSettings) field(section InstanceSettingsSection) any {
 	switch section {
 	case InstanceSectionHostTools:
@@ -646,8 +506,6 @@ func (s *InstanceSettings) field(section InstanceSettingsSection) any {
 	return nil
 }
 
-// SectionValue encodes one section's value as a revision stores it, nil for
-// an unset optional section.
 func (s InstanceSettings) SectionValue(section InstanceSettingsSection) (json.RawMessage, error) {
 	if !section.valid() {
 		return nil, fmt.Errorf("instance settings section %q: %w", section, ErrUnknownSettingsSection)
@@ -658,9 +516,6 @@ func (s InstanceSettings) SectionValue(section InstanceSettingsSection) (json.Ra
 	return json.Marshal(s.field(section))
 }
 
-// DecodeInstanceSection strictly decodes a non-null value into a fresh
-// settings value's section and validates it there, returning that settings
-// value and the section's canonical encoding.
 func DecodeInstanceSection(section InstanceSettingsSection, raw json.RawMessage) (InstanceSettings, json.RawMessage, error) {
 	var s InstanceSettings
 	if !section.valid() {
@@ -679,22 +534,12 @@ func DecodeInstanceSection(section InstanceSettingsSection, raw json.RawMessage)
 	return s, canonical, nil
 }
 
-// InstanceSettingsInput carries the caller-supplied fields of an
-// InstanceSettingsRevision. It has no Revision: the store assigns it inside
-// the write transaction.
 type InstanceSettingsInput struct {
 	Section InstanceSettingsSection
-	// Value is the section's new value as JSON; nil (or null) clears it.
-	Value json.RawMessage
-	// SetBy is who set it: cli:<username> for an operator command.
-	SetBy string
+	Value   json.RawMessage
+	SetBy   string
 }
 
-// InstanceSettingsRevision is one change to one instance section: it sets the
-// section's value, or clears it when Value is null. Revisions number the
-// instance's changes from 1 and are never rewritten, so a revision number
-// names one state of the instance settings for good: the latest value of each
-// section among revisions 1 to N.
 type InstanceSettingsRevision struct {
 	Revision int                     `json:"revision"`
 	Section  InstanceSettingsSection `json:"section"`
@@ -703,9 +548,6 @@ type InstanceSettingsRevision struct {
 	SetAt    time.Time               `json:"set_at"`
 }
 
-// NewInstanceSettingsRevision builds a validated revision: a set value is
-// strictly decoded, checked against its section's rules, and stored in its
-// canonical encoding, and the timestamp is normalized to UTC.
 func NewInstanceSettingsRevision(in InstanceSettingsInput, revision int, setAt time.Time) (InstanceSettingsRevision, error) {
 	r := InstanceSettingsRevision{Revision: revision, Section: in.Section, SetBy: in.SetBy, SetAt: setAt.UTC()}
 	if !settingsValueCleared(in.Value) && in.Section.valid() {
@@ -721,9 +563,6 @@ func NewInstanceSettingsRevision(in InstanceSettingsInput, revision int, setAt t
 	return r, nil
 }
 
-// Validate reports whether the revision is well-formed: a known section, a
-// value its section accepts or a clear of an optional section, and who set
-// it and when. The store re-runs it on every decode.
 func (r InstanceSettingsRevision) Validate() error {
 	if r.Revision < 1 {
 		return fmt.Errorf("instance settings revision %d: %w", r.Revision, ErrNonPositive)
@@ -744,20 +583,13 @@ func (r InstanceSettingsRevision) Validate() error {
 	return nil
 }
 
-// Cleared reports whether the revision clears its section.
 func (r InstanceSettingsRevision) Cleared() bool { return settingsValueCleared(r.Value) }
 
-// InstanceSettingsRecord is the instance settings folded from its revisions:
-// the head revision and the revision that holds each set section, in
-// AllInstanceSettingsSections order.
 type InstanceSettingsRecord struct {
 	Revision int                        `json:"revision"`
 	Sections []InstanceSettingsRevision `json:"sections"`
 }
 
-// NewInstanceSettingsRecord folds revisions, which must number 1, 2, 3, and so
-// on in order: a later change to a section replaces an earlier one, and a
-// clear removes it.
 func NewInstanceSettingsRecord(revisions []InstanceSettingsRevision) (InstanceSettingsRecord, error) {
 	var record InstanceSettingsRecord
 	held := make(map[InstanceSettingsSection]InstanceSettingsRevision)
@@ -781,8 +613,6 @@ func NewInstanceSettingsRecord(revisions []InstanceSettingsRevision) (InstanceSe
 	return record, nil
 }
 
-// Settings is the record's settings. It refuses a record that lacks a
-// required section and names the section.
 func (r InstanceSettingsRecord) Settings() (InstanceSettings, error) {
 	var settings InstanceSettings
 	set := make([]InstanceSettingsSection, 0, len(r.Sections))
@@ -803,41 +633,26 @@ func (r InstanceSettingsRecord) Settings() (InstanceSettings, error) {
 	return settings, nil
 }
 
-// ExecutionPause is the execution pause the record holds, or nil when none
-// is in force. It reads only that section, so it works on a record that
-// lacks the sections a run needs, as prod's does until it composes from
-// settings.
 func (r InstanceSettingsRecord) ExecutionPause() (*ExecutionPauseSettings, error) {
 	settings, _, err := r.sectionAlone(InstanceSectionExecutionPause)
 	return settings.ExecutionPause, err
 }
 
-// ExecutionEnabled reports whether the operator turned execution on. It
-// reads only that section, so it answers for a record that lacks the
-// sections a run needs; an unset section is off.
 func (r InstanceSettingsRecord) ExecutionEnabled() (bool, error) {
 	settings, _, err := r.sectionAlone(InstanceSectionExecution)
 	return settings.Execution != nil && settings.Execution.Enabled, err
 }
 
-// AgentBase is the agent-base source the record names, or nil when none is
-// set. It reads only that section, so agent-base upkeep works on a record
-// that lacks the sections a run needs.
 func (r InstanceSettingsRecord) AgentBase() (*AgentBaseSettings, error) {
 	settings, _, err := r.sectionAlone(InstanceSectionAgentBase)
 	return settings.AgentBase, err
 }
 
-// Images returns the instance's images section, read alone so it works on a
-// record that lacks the other sections a run needs; ok is false when the
-// section is unset.
 func (r InstanceSettingsRecord) Images() (_ InstanceImageSettings, ok bool, _ error) {
 	settings, set, err := r.sectionAlone(InstanceSectionImages)
 	return settings.Images, set, err
 }
 
-// sectionAlone decodes and validates one section of the record into an
-// otherwise empty settings value; set is false when the section is unset.
 func (r InstanceSettingsRecord) sectionAlone(section InstanceSettingsSection) (_ InstanceSettings, set bool, _ error) {
 	var settings InstanceSettings
 	for _, revision := range r.Sections {
@@ -855,14 +670,8 @@ func (r InstanceSettingsRecord) sectionAlone(section InstanceSettingsSection) (_
 	return InstanceSettings{}, false, nil
 }
 
-// maxSettingsValueBytes bounds one section's value: the largest is a list of
-// allowed paths, far under this.
 const maxSettingsValueBytes = strictjson.Limit(64 << 10)
 
-// decodeSettingsValue strictly decodes one section's value: unknown keys,
-// duplicate keys, and invalid UTF-8 are refused, and so is an object that
-// leaves out a key, as the deputy settings file refuses one, so a value
-// never holds a zero nobody wrote.
 func decodeSettingsValue(raw json.RawMessage, dst any) error {
 	if err := strictjson.Decode(raw, dst, strictjson.RejectInvalidUTF8, maxSettingsValueBytes); err != nil {
 		return err
@@ -870,9 +679,6 @@ func decodeSettingsValue(raw json.RawMessage, dst any) error {
 	return requireSettingsKeys(raw, reflect.TypeOf(dst))
 }
 
-// requireSettingsKeys refuses an object value that lacks one of its type's
-// keys; a key tagged omitempty is optional. A value whose type is not a
-// struct has no keys to require.
 func requireSettingsKeys(raw json.RawMessage, t reflect.Type) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -897,8 +703,6 @@ func requireSettingsKeys(raw json.RawMessage, t reflect.Type) error {
 	return nil
 }
 
-// settingsValueCleared reports whether a revision's value clears its
-// section: absent, or JSON null as a decoded body holds it.
 func settingsValueCleared(raw json.RawMessage) bool {
 	return len(raw) == 0 || string(raw) == "null"
 }

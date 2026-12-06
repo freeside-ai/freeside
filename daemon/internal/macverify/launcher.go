@@ -15,40 +15,21 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// errHelperAbandoned marks a helper operation the daemon stopped waiting for.
-// The helper runs as root and may still be acting on the slot, so the slot
-// cannot be torn down or released.
 var errHelperAbandoned = errors.New("slot-run is still running")
 
-// launcher is the room's seam over slot-run, so the room's sequencing and
-// absence rule are testable without root.
 type launcher interface {
-	// prepare refuses a slot that owns a live process, resets its home,
-	// temporary, and cache directories, and copies workdir into a fresh job
-	// directory, installing profile as the job's sandbox profile. caches
-	// names the dependency cache entries the job uses.
 	prepare(ctx context.Context, slot, jobID, workdir string, profile []byte, caches jobCaches) (preparedJob, error)
-	// run starts the command as the slot and returns a channel that receives
-	// exactly one outcome once it is done.
 	run(req runRequest, output io.Writer) (<-chan runOutcome, error)
-	// reap kills every process the slot owns and reports the slot's uid.
 	reap(ctx context.Context, slot string) (int, error)
-	// cleanup removes the job directory and resets the home again.
 	cleanup(ctx context.Context, slot, jobID string) error
-	// ownsProcess reports whether uid owns a live process.
 	ownsProcess(uid int) (bool, error)
 }
 
-// jobCaches names a job's dependency cache entries by key, "" for none:
-// Swift is the entry whose seed prepare copies into the job directory and
-// the home, and Go the entry whose module cache the command reads in place.
 type jobCaches struct {
 	Swift string
 	Go    string
 }
 
-// preparedJob is what slot-run reports for a prepared slot. Caches are the
-// entries it checked and set the job up from.
 type preparedJob struct {
 	Root   string
 	UID    int
@@ -56,14 +37,9 @@ type preparedJob struct {
 	Tmp    string
 	Cache  string
 	Caches jobCaches
-	// Ports are the slot's reserved ports, as slot-run read them from
-	// bin/ports.conf.
-	Ports slotPortSet
+	Ports  slotPortSet
 }
 
-// runRequest is one command launch as a slot. Env and Params are the exact
-// environment and sandbox parameters the room expects; slot-run refuses the
-// run unless they are the ones it derives itself.
 type runRequest struct {
 	Slot   string
 	JobID  string
@@ -72,23 +48,16 @@ type runRequest struct {
 	Argv   []string
 }
 
-// runOutcome is a finished run: the command's exit status (-1 for a signal
-// death), or Err when slot-run failed before the command ran.
 type runOutcome struct {
 	ExitCode int
 	Err      error
 }
 
 const (
-	sudoPath = "/usr/bin/sudo"
-	// maxHelperReport bounds what the daemon keeps of a helper operation's
-	// own stdout and stderr.
+	sudoPath        = "/usr/bin/sudo"
 	maxHelperReport = 64 << 10
 )
 
-// sudoLauncher reaches slot-run through `sudo -n`. The helper and everything
-// it starts run as root or as the slot, so the daemon cannot signal them:
-// a context bounds how long the daemon waits, never the helper itself.
 type sudoLauncher struct {
 	helper    string
 	waitDelay time.Duration
@@ -98,8 +67,6 @@ func (l sudoLauncher) command(op string, args ...string) *exec.Cmd {
 	return exec.Command(sudoPath, append([]string{"-n", l.helper, op}, args...)...) //nolint:gosec // G204: fixed helper path; slot-run validates every argument
 }
 
-// invoke runs one helper operation and returns its stdout. A helper still
-// running when ctx ends is left running and reported as errHelperAbandoned.
 func (l sudoLauncher) invoke(ctx context.Context, stdin []byte, op string, args ...string) ([]byte, error) {
 	cmd := l.command(op, args...)
 	if stdin != nil {
@@ -158,18 +125,10 @@ func (l sudoLauncher) run(req runRequest, output io.Writer) (<-chan runOutcome, 
 	return done, nil
 }
 
-// outcomeOf maps the run's wait error the way verify.ProcRoom does, with one
-// addition: slot-run's reserved status means it refused before handing over,
-// which is a room failure. prepare has already passed every check run
-// repeats, so a command that itself exits with that status is the only way
-// to reach it after a successful prepare; it reads as a room failure too
-// rather than as a verdict on the candidate.
 func outcomeOf(err error) runOutcome {
 	if err == nil {
 		return runOutcome{}
 	}
-	// A command that exited 0 while a descendant still held the output pipe
-	// is not a clean verification.
 	if errors.Is(err, exec.ErrWaitDelay) {
 		return runOutcome{ExitCode: -1}
 	}
@@ -202,9 +161,6 @@ func (l sudoLauncher) cleanup(ctx context.Context, slot, jobID string) error {
 
 func (sudoLauncher) ownsProcess(uid int) (bool, error) { return uidOwnsProcess(uid) }
 
-// parsePrepared reads prepare's report: exactly root, uid, home, tmp, cache,
-// swift_cache, and go_cache, with every path clean and absolute and each
-// cache either none or a cache key.
 func parsePrepared(out []byte) (preparedJob, error) {
 	fields, err := parseReport(out, "root", "uid", "home", "tmp", "cache", "ports", "swift_cache", "go_cache")
 	if err != nil {
@@ -240,8 +196,6 @@ func parsePrepared(out []byte) (preparedJob, error) {
 	}, nil
 }
 
-// parsePorts reads a slot's reserved ports as slot-run reports them, in
-// slotPortSet.String's form, each in canonical decimal.
 func parsePorts(s string) (slotPortSet, error) {
 	var set slotPortSet
 	parts := strings.Split(s, ",")
@@ -258,8 +212,6 @@ func parsePorts(s string) (slotPortSet, error) {
 	return set, nil
 }
 
-// parseReport reads key=value lines and requires exactly the given keys,
-// each once.
 func parseReport(out []byte, keys ...string) (map[string]string, error) {
 	fields := make(map[string]string, len(keys))
 	for line := range strings.Lines(string(out)) {

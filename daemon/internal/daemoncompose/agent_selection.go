@@ -24,10 +24,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// Adapter proofs have no task admission. Bind only their unpredictable
-// invocation IDs to the resolved enrollment generation; ordinary invocations
-// still use wardstore's admission-bound resolver. Embedding preserves both the
-// mutation-lease and shared-read interfaces and their store-backed checks.
 type AdapterConformanceLeaser struct {
 	*wardstore.Leaser
 	Store    *store.Store
@@ -78,10 +74,6 @@ func (l *AdapterConformanceLeaser) Bind(id domain.InvocationID, agent engine.Rol
 	}
 }
 
-// RecordObservedAdapterConformance uses the declaration only as a ceiling.
-// Failed observations supersede older passes, including declaration-only ones.
-// The caller records nothing when no subscription could run the proof
-// (proveAdapterOnCandidates).
 func RecordObservedAdapterConformance(ctx context.Context, st *store.Store, observed domain.LaunchCapabilitySet, runErr error, provedAt time.Time) error {
 	adapter, err := agentbaseline.ClaudeWardAdapter()
 	if err != nil {
@@ -100,7 +92,6 @@ func RecordObservedAdapterConformance(ctx context.Context, st *store.Store, obse
 	if err != nil {
 		return err
 	}
-	// A timeout must still revoke the prior pass.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	return st.WriteInternal(writeCtx, func(tx *store.InternalTx) error {
@@ -113,14 +104,8 @@ type adapterConformanceGate interface {
 	Handoff(context.Context, ward.HandoffSpec) (*ward.HandoffResult, error)
 }
 
-// adapterProofBudget is how long one adapter proof may run. A credential
-// that expires inside it is not launched (proveAdapterOnCandidates).
 const adapterProofBudget = 3 * time.Minute
 
-// errAdapterProofBudget is the cause of an adapter proof's context when
-// adapterProofBudget ends it, so a runtime call the budget kills names it.
-// It wraps context.DeadlineExceeded because a caller that returns
-// context.Cause (net/http does) must keep that class.
 var errAdapterProofBudget = fmt.Errorf("adapter proof passed its adapterProofBudget of %s: %w",
 	adapterProofBudget, context.DeadlineExceeded)
 
@@ -145,9 +130,6 @@ func runAdapterConformance(ctx context.Context, gate adapterConformanceGate, inp
 	return claude.JudgeConformance(result, input.Task, input.InvocationID, authorities)
 }
 
-// adapterProofBudgetError says a proof that failed once its own budget ended
-// ran out of time, which under load reads otherwise as a defect (#3337). It
-// keeps err's chain and leaves a failure under any other cause as it was.
 func adapterProofBudgetError(ctx context.Context, started time.Time, err error) error {
 	if !errors.Is(context.Cause(ctx), errAdapterProofBudget) {
 		return err
@@ -155,10 +137,6 @@ func adapterProofBudgetError(ctx context.Context, started time.Time, err error) 
 	return &adapterProofOverranError{elapsed: time.Since(started).Round(100 * time.Millisecond), err: err}
 }
 
-// adapterProofOverranError is a proof that failed only because
-// adapterProofBudget ended it, which the daemon retries (#3574). The
-// deadline stays in its text, never its chain (#3337): Unwrap returns the
-// runtime's error alone.
 type adapterProofOverranError struct {
 	elapsed time.Duration
 	err     error
@@ -172,10 +150,6 @@ func (e *adapterProofOverranError) Error() string {
 
 func (e *adapterProofOverranError) Unwrap() error { return e.err }
 
-// adapterProofOverran reports whether err is, or wraps, a proof that ran out
-// its budget and nothing else: a join is one only when every member is, so
-// an overrun joined with another failure, such as a reservation release
-// that did not land (daemonWorkRunner.reserved), fails as that failure.
 func adapterProofOverran(err error) bool {
 	switch e := err.(type) { //nolint:errorlint // walks the chain itself: errors.As would take one overran member of a join for the whole
 	case nil:
@@ -196,11 +170,6 @@ func adapterProofOverran(err error) bool {
 	return false
 }
 
-// proveClaudeAdapter proves the Claude ward adapter in image, the image the
-// pass's suite proved, on the lineup implementer's subscription or a
-// substitute for it, with a task at base, the observed tip the conformance
-// pass read. A selection that cannot load records failed;
-// ProveSelectedClaudeAdapter decides the rest.
 func proveClaudeAdapter(
 	ctx context.Context, st *store.Store, backend *ward.Backend, cfg ClaudeDriverConfig, image domain.ImageRef,
 	base domain.BaseRevision, leaser *AdapterConformanceLeaser,
@@ -214,25 +183,6 @@ func proveClaudeAdapter(
 	})
 }
 
-// ProveSelectedClaudeAdapter proves the Claude ward adapter through observe,
-// on the lineup implementer's subscription first and then on each other
-// subscription that could run the implementer's line
-// (engine.AgentSelection.AdapterProofSubstitutes), until one proof passes
-// (proveAdapterOnCandidates). The adapter record is keyed by adapter digest,
-// not enrollment, so a proof that fails for its subscription's sake, such as
-// an expired, refused, or marked credential, would otherwise refuse every
-// Claude writer on every subscription. A pass on any subscription observes
-// the same adapter digest on the same image (#2971).
-//
-// A marked implementer is skipped, not refused: a mark holds only the
-// admissions that would run on its own generation (the owner decision on
-// #1740), as CheckWriterRoles holds at startup. Any other failure to resolve
-// the implementer or select its launch records failed and tries no
-// substitute: startup already holds the whole lineup for those, so the
-// record holds nothing wider.
-//
-// A proof that ran out its budget on every subscription it ran on returns
-// the error proveAdapterOnCandidates does, for the daemon to retry.
 func ProveSelectedClaudeAdapter(ctx context.Context, st *store.Store, selection engine.AgentSelection, observe func(engine.RoleAgent) (domain.LaunchCapabilitySet, error)) error {
 	var candidates []engine.RoleAgent
 	implementer, err := engine.ResolveRole(ctx, st, selection.Tree, domain.RoleImplementer)
@@ -254,8 +204,6 @@ func ProveSelectedClaudeAdapter(ctx context.Context, st *store.Store, selection 
 		return fmt.Errorf("adapter proof substitutes: %w", err)
 	}
 	for _, substitute := range substitutes {
-		// A substitute's launch must resolve as the implementer's would on
-		// its enrollment; one that does not cannot run the proof.
 		selected, err := selectForLaunch(selection, domain.RoleImplementer, substitute)
 		if err != nil {
 			slog.Info("Claude adapter conformance skips a subscription whose launch does not resolve",
@@ -268,17 +216,8 @@ func ProveSelectedClaudeAdapter(ctx context.Context, st *store.Store, selection 
 	return proveAdapterOnCandidates(ctx, st, candidates, recheck, observe)
 }
 
-// errProofCandidateStale is a candidate whose credential changed after the
-// candidate list was read. It no longer qualifies, so its proof does not run.
 var errProofCandidateStale = errors.New("the subscription changed after the adapter proof's candidates were read")
 
-// recheckProofCandidate re-reads, just before a candidate's proof launches,
-// what its selection rested on that can change while earlier proofs run: its
-// identity is still enabled and bound to its enrollment, the generation it
-// would mount is still the enrollment's current one, and that generation is
-// unmarked. Each earlier proof may run for adapterProofBudget, long enough
-// for the credential-integrity probe to mark a later candidate. A change
-// returns errProofCandidateStale; anything else is a store failure.
 func recheckProofCandidate(ctx context.Context, st *store.Store, agent engine.RoleAgent) error {
 	return st.Read(ctx, func(tx *store.ReadTx) error {
 		enrollment, err := tx.GetClientEnrollment(ctx, agent.Enrollment.ID)
@@ -311,9 +250,6 @@ func recheckProofCandidate(ctx context.Context, st *store.Store, agent engine.Ro
 	})
 }
 
-// selectForLaunch resolves the selection the role's resolved line names
-// under the adapter the role's launch shape picks for its enrollment's
-// client and effort, as stage admission does.
 func selectForLaunch(selection engine.AgentSelection, role domain.RoleName, agent engine.RoleAgent) (engine.RoleAgent, error) {
 	launch, err := selection.Launch(role)
 	if err != nil {
@@ -326,28 +262,6 @@ func selectForLaunch(selection engine.AgentSelection, role domain.RoleName, agen
 	return agent.Select(adapter)
 }
 
-// proveAdapterOnCandidates runs the Claude ward adapter proof on each
-// candidate in order and stops at the first full pass: observe returned no
-// error and saw every capability the adapter declares. It records that pass.
-// It does not launch a candidate whose launch picks another adapter, whose
-// credential, where its auth method observes expiry, would not outlive
-// adapterProofBudget, or that recheck finds stale (errProofCandidateStale);
-// any other recheck error is returned. A canceled ctx launches no further
-// candidate.
-//
-// When no proof passes, it records the first proof that ran, so an adapter
-// that fails everywhere still revokes an older pass and a lone subscription
-// records what it records today. It then returns an error that
-// adapterProofOverran reports true for when every proof that ran failed only
-// by running out its budget, which the daemon retries after a backoff, and
-// nil when any failed on its merits, which no retry would change. When none
-// ran, it records nothing, returns nil, and the adapter's last record
-// stands. An adapterRecoveryPending error records its proof and returns at
-// once, launching no further candidate.
-//
-// Substitutes copy the implementer's line, so they bind its client unless a
-// recorded catalog serves another client's model; an implementer on another
-// adapter therefore leaves nothing here to launch, as before #2971.
 func proveAdapterOnCandidates(
 	ctx context.Context, st *store.Store, candidates []engine.RoleAgent,
 	recheck func(engine.RoleAgent) error, observe func(engine.RoleAgent) (domain.LaunchCapabilitySet, error),
@@ -401,8 +315,6 @@ func proveAdapterOnCandidates(
 		}
 		slog.Warn("Claude adapter conformance fell short on one subscription",
 			"enrollment", candidate.Enrollment.ID, "missing", missing, "error", runErr)
-		// A proof that saw too little without an error, or failed any other
-		// way, failed on its merits.
 		allOverran = allOverran && adapterProofOverran(runErr)
 		if !ran {
 			ran, firstSeen, firstErr, firstAgent = true, observed, runErr, candidate.Enrollment.ID
@@ -497,9 +409,6 @@ type adapterRecoveryGate interface {
 	Recover(context.Context, string, ward.HandoffSpec) (*ward.RecoveryResult, error)
 }
 
-// Keep the intent and seed until ward proves runtime absence. Recovery owns
-// cleanup failures and process crashes; it never converts recovered output
-// into a new proof, since its original observation window may have expired.
 func retireAdapterConformance(ctx context.Context, backend adapterRecoveryGate, intent adapterConformanceIntent, path string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
 	defer cancel()

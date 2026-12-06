@@ -8,12 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// hostSupported reports whether this host can realize the executor's
-// confinements at all.
 const hostSupported = true
 
-// ephemeralPortFirst reads the first port of the host's ephemeral range,
-// which reserved ports must stay below.
 func ephemeralPortFirst() (int, error) {
 	first, err := unix.SysctlUint32("net.inet.ip.portrange.first")
 	if err != nil {

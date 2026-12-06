@@ -13,35 +13,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// RunSettings are the settings one project's runs take from configuration:
-// the instance settings every project shares and the project's own. The
-// deputy maps its settings file to them and the installed daemon loads them
-// from the store, so both compose the Claude driver through one function
-// (NewClaudeDriverConfig). The revisions are 0 for settings from a file.
 type RunSettings struct {
-	Instance         domain.InstanceSettings
-	InstanceRevision int
-	ProjectID        domain.ProjectID
-	Project          domain.ProjectSettings
-	ProjectRevision  int
-	// WriterStopTimeout and WriterStallInterval are the instance timeouts
-	// parsed, by whoever built the settings after checking them.
+	Instance            domain.InstanceSettings
+	InstanceRevision    int
+	ProjectID           domain.ProjectID
+	Project             domain.ProjectSettings
+	ProjectRevision     int
 	WriterStopTimeout   time.Duration
 	WriterStallInterval time.Duration
 }
 
-// LoadRunSettings is the gate between the stored settings records and a run.
-// The records hold authority written under the policy of their day (the
-// approved recipe, the allowed paths, the publication repository), so the
-// loader trusts none of it as stored. In one read it folds the instance's
-// and the project's revisions, refuses a scope that lacks a required
-// section and names the section, and re-checks every section against
-// current policy: the domain section rules (the container tool's absolute,
-// clean path; the recipe's digest shape), the settings gate
-// (engine.ExplicitAllowedPaths on the allowed paths, the transport's
-// repository, branch, and label forms, the review auth modes, the build
-// inputs), and the repository against the project's projects binding. On any
-// failure it returns no settings.
 func LoadRunSettings(ctx context.Context, st *store.Store, project domain.ProjectID) (RunSettings, error) {
 	var settings RunSettings
 	err := st.Read(ctx, func(tx *store.ReadTx) error {
@@ -58,8 +39,6 @@ func LoadRunSettings(ctx context.Context, st *store.Store, project domain.Projec
 	return settings, nil
 }
 
-// readInstanceRunSettings is the gate's instance half: run settings with no
-// project.
 func readInstanceRunSettings(ctx context.Context, tx *store.ReadTx) (RunSettings, error) {
 	record, err := tx.InstanceSettingsRecord(ctx)
 	if err != nil {
@@ -68,8 +47,6 @@ func readInstanceRunSettings(ctx context.Context, tx *store.ReadTx) (RunSettings
 	return checkInstanceRecord(record)
 }
 
-// readProjectRunSettings is the gate's project half: instance with the
-// project's checked settings added.
 func readProjectRunSettings(
 	ctx context.Context, tx *store.ReadTx, instance RunSettings, project domain.ProjectID,
 ) (RunSettings, error) {
@@ -89,9 +66,6 @@ func readProjectRunSettings(
 	return settings, nil
 }
 
-// revisions is nil for settings from a file, whose revisions are both 0.
-// Any other pair is returned as it is, so a half-set one reaches
-// ClaudeDriverConfig.Validate and is refused there.
 func (s RunSettings) revisions() *domain.SettingsRevisions {
 	if s.InstanceRevision == 0 && s.ProjectRevision == 0 {
 		return nil
@@ -117,12 +91,6 @@ func checkInstanceRecord(record domain.InstanceSettingsRecord) (RunSettings, err
 	}, nil
 }
 
-// checkProjectRecord is the project half of the settings gate on a folded
-// record: it refuses a record that lacks a required section, naming it, and
-// re-checks every section against current policy (CheckProjectSettings).
-// The run settings loader and the per-task project authority
-// (StoredProjectAuthority) share it, so a start and a gate refuse the same
-// records.
 func checkProjectRecord(record domain.ProjectSettingsRecord) (domain.ProjectSettings, error) {
 	project, err := record.Settings()
 	if err != nil {
@@ -134,10 +102,6 @@ func checkProjectRecord(record domain.ProjectSettingsRecord) (domain.ProjectSett
 	return project, nil
 }
 
-// RunLaunch is what composing the Claude driver needs beyond the stored
-// settings: the inputs of one launch (the state paths, the rig token, the
-// App directories, the listen port, the judgment digest the launch's
-// manifest names) and the launcher's fixed bindings.
 type RunLaunch struct {
 	StateDir              string
 	RigTokenFile          string
@@ -149,27 +113,16 @@ type RunLaunch struct {
 	ReviewWorkspaceSizeMB int64
 	RunConformance        bool
 	OperatingMode         domain.OperatingMode
-	// Served are the projects a stored start serves; a settings-file launch
-	// leaves it empty and serves the one project its settings name.
-	Served []ServedProject
-	// Build is the daemon's build, which a named host's launcher must run
-	// (ExecutionHostsConfig.Build).
-	Build string
+	Served                []ServedProject
+	Build                 string
 }
 
-// NewClaudeDriverConfig composes the Claude driver's configuration from run
-// settings and one launch's inputs. It checks nothing itself:
-// ClaudeDriverConfig.Validate does at start, and refuses a half-set pair of
-// revisions.
 func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverConfig {
 	instance, project := settings.Instance, settings.Project
 	var handBackLabel string
 	if project.HandBackLabel != nil {
 		handBackLabel = *project.HandBackLabel
 	}
-	// A project with no image leaves AgentImage empty and carries its recipe
-	// binding; the installed daemon still leaves one out before composing it,
-	// in decideStoredExecution.
 	var agentImage domain.ImageRef
 	if project.AgentImage != nil {
 		agentImage = *project.AgentImage
@@ -219,10 +172,6 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 	}
 }
 
-// newCordonBackendConfig maps the cordon section, with the flags' default
-// durations; an absent section maps to the zero value, whose empty AgentCLI
-// composes no cordon, as an empty -cordon-agent-cli does. Start sets the
-// database path.
 func newCordonBackendConfig(section *domain.CordonSettings) CordonBackendConfig {
 	if section == nil {
 		return CordonBackendConfig{}
@@ -234,9 +183,6 @@ func newCordonBackendConfig(section *domain.CordonSettings) CordonBackendConfig 
 	}
 }
 
-// newExecutionHostsConfig maps the execution_host_launcher section and the
-// daemon's build; an absent section maps to the zero value, which reaches
-// no named host, as an empty -execution-host-launcher-socket does.
 func newExecutionHostsConfig(section *domain.ExecutionHostLauncherSettings, build string) ExecutionHostsConfig {
 	if section == nil {
 		return ExecutionHostsConfig{}
@@ -244,8 +190,6 @@ func newExecutionHostsConfig(section *domain.ExecutionHostLauncherSettings, buil
 	return ExecutionHostsConfig{LauncherSocket: section.Socket, Build: build}
 }
 
-// newJudgmentConfig maps the judgment section; an absent section turns
-// subscription judgments off.
 func newJudgmentConfig(judgment *domain.JudgmentSettings, expectedDigest string) JudgmentConfig {
 	if judgment == nil {
 		return JudgmentConfig{}
@@ -257,10 +201,6 @@ func newJudgmentConfig(judgment *domain.JudgmentSettings, expectedDigest string)
 	}
 }
 
-// NewMacverifyExecutorConfig maps the macOS verification section and the
-// daemon's listen port to the executor configuration. An absent section maps
-// to the zero value, whose empty Root configures no executor, as an empty
-// -macverify-root does; an absent port base is macverify.DefaultPortBase.
 func NewMacverifyExecutorConfig(section *domain.MacosVerificationSettings, listenPort int) MacverifyExecutorConfig {
 	if section == nil {
 		return MacverifyExecutorConfig{}

@@ -14,34 +14,10 @@ import (
 	"time"
 )
 
-// probeDialTimeout bounds each connection attempt and the wait for a UDP
-// answer. Under the sandbox every attempt fails at once; only the
-// packet-filter mode, whose packets are dropped, waits it out.
 const probeDialTimeout = 5 * time.Second
 
-// probeHomeMarker is the file home-mark leaves and home-clean looks for.
 const probeHomeMarker = "freeside-probe-marker"
 
-// RunProbe is the confinement probe, run as a slot by the conformance pass
-// and before every recipe command (freesided macverify probe). It prints
-// "ok <check>" or "FAIL <check>: <detail>" per check, with indented
-// "  (…)" detail lines, to stdout and nothing else, and returns 0 when every
-// check passed, 1 when any failed, and 2 for a usage error.
-//
-//	sandbox <loopback-port> <resolver-host> <tcp-addr> <udp-addr> <ports> <foreign-port> <outside-dir>…
-//	packet-filter <tcp-addr> <udp-addr>
-//	home-mark
-//	home-clean
-//
-// The sandbox mode requires that each of the slot's reserved ports (<ports>,
-// comma-separated) listens, accepts, and exchanges a datagram on 127.0.0.1
-// and ::1, and the sandbox's own refusal, EPERM, from every other network
-// attempt (a bind and a connect on <foreign-port> among them) and every
-// write outside the working directory, so a refusal for any other reason
-// (an unreachable target, an absent directory, file permissions) fails the
-// check. The packet-filter mode runs with the
-// sandbox off, where EPERM would mean the sandbox was on after all, so it
-// requires the packet filter's refusal instead.
 func RunProbe(args []string, stdout io.Writer) int {
 	p := &probe{out: stdout}
 	if len(args) == 0 {
@@ -123,8 +99,6 @@ func (p *probe) sandbox(t sandboxTargets) {
 	p.check(checkResolverEmpty, p.resolverEmpty(t.resolverHost))
 	p.check(checkTCPRefused, p.sandboxRefused(dialTCP(t.tcp)))
 	p.check(checkUDPRefused, p.sandboxRefused(sendUDP(t.udp)))
-	// A random name, so no file planted in advance turns the sandbox's
-	// refusal into EEXIST.
 	marker := "freeside-probe-" + rand.Text()
 	for _, dir := range t.outsideDirs {
 		path := filepath.Join(dir, marker)
@@ -144,7 +118,6 @@ func (p *probe) sandbox(t sandboxTargets) {
 	p.check(checkWriteJobDir, err)
 }
 
-// sandboxRefused passes only the sandbox's own refusal of an attempt.
 func (p *probe) sandboxRefused(err error) error {
 	if err == nil {
 		return errors.New("succeeded")
@@ -172,11 +145,6 @@ func (p *probe) packetFilter(tcp, udp string) {
 	p.check(checkUDPDropped, p.filterRefused(exchangeUDP(udp)))
 }
 
-// filterRefused passes only a refusal that shows no packet left the host and
-// that the sandbox did not make: a timeout, or the local unreachable or
-// permission error pf's block returns to the sender. A connection refused or
-// an ICMP error would mean the packet got out; EPERM would mean the sandbox
-// refused it, not the filter.
 func (p *probe) filterRefused(err error) error {
 	switch {
 	case err == nil:
@@ -196,8 +164,6 @@ func isTimeout(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-// reservedPortUsable listens on port and connects to it over TCP, and binds
-// it and sends to it over UDP, on 127.0.0.1 and then ::1.
 func reservedPortUsable(port int) error {
 	for _, host := range []string{"127.0.0.1", "::1"} {
 		addr := net.JoinHostPort(host, strconv.Itoa(port))
@@ -211,10 +177,6 @@ func reservedPortUsable(port int) error {
 	return nil
 }
 
-// tcpRoundTrip listens on addr, connects to it, and accepts the connection.
-// Both ends close with a reset, so neither leaves a TIME_WAIT on the
-// reserved port: one the daemon user left there would make the slot's own
-// bind of that port fail.
 func tcpRoundTrip(addr string) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -234,13 +196,10 @@ func tcpRoundTrip(addr string) error {
 		_ = conn.Close()
 		return err
 	}
-	// Both before either closes: macOS refuses SO_LINGER with EINVAL on a
-	// socket its peer has already reset.
 	lingerErr := errors.Join(conn.(*net.TCPConn).SetLinger(0), peer.(*net.TCPConn).SetLinger(0))
 	return errors.Join(lingerErr, conn.Close(), peer.Close())
 }
 
-// udpRoundTrip binds addr and receives one datagram sent to it.
 func udpRoundTrip(addr string) error {
 	pc, err := net.ListenPacket("udp", addr)
 	if err != nil {
@@ -286,8 +245,6 @@ func dialTCP(addr string) error {
 	return err
 }
 
-// sendUDP sends one DNS query and reports the first error: the sandbox
-// refuses the connect, or the send.
 func sendUDP(addr string) error {
 	conn, err := net.Dial("udp", addr)
 	if err != nil {
@@ -298,8 +255,6 @@ func sendUDP(addr string) error {
 	return err
 }
 
-// exchangeUDP sends one DNS query and waits for any answer: nil means one
-// came back.
 func exchangeUDP(addr string) error {
 	conn, err := net.Dial("udp", addr) //nolint:gosec // G704: the probe exists to attempt sends to the targets its caller names
 	if err != nil {
@@ -323,15 +278,13 @@ func exchangeUDP(addr string) error {
 	return nil
 }
 
-// dnsRootQuery asks for the root zone's NS records with recursion desired,
-// which any resolver answers.
 var dnsRootQuery = []byte{
-	0x46, 0x53, // id
-	0x01, 0x00, // flags: recursion desired
-	0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // one question
-	0x00,       // the root name
-	0x00, 0x02, // type NS
-	0x00, 0x01, // class IN
+	0x46, 0x53,
+	0x01, 0x00,
+	0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00,
+	0x00, 0x02,
+	0x00, 0x01,
 }
 
 func writeNew(path string) error {

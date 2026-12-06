@@ -21,83 +21,37 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// PopulateOptions names the cache a populate run fills and the project
-// checkout it fills it for.
 type PopulateOptions struct {
-	// ExecutorRoot is the executor root whose swift-cache or go-cache
-	// directory the entry goes in. The operator creates that directory,
-	// owned by the daemon user and not group- or world-writable.
 	ExecutorRoot string
-	// Source is a checkout of the project at the commit to serve. Populate
-	// works on scratch copies and never writes to it.
-	Source string
-	// Progress, when set, receives one line per step.
-	Progress io.Writer
+	Source       string
+	Progress     io.Writer
 }
 
-// PopulateResult reports a populate run: the key, the Package.resolved
-// files it covers, and whether this run filled the entry (false when it was
-// already complete).
 type PopulateResult struct {
 	Key       string
 	Files     []string
 	Populated bool
 }
 
-// PopulateSwiftCache fills the cache entry for opts.Source's Swift
-// dependencies, with network, outside any job. In order, it:
-//
-//  1. Copies the source twice into scratch, leaving out .git and .build,
-//     and keys the copy. A key whose entry is complete is left as it is.
-//  2. Classifies each Package.resolved as a SwiftPM package's or one Xcode
-//     project's or workspace's, refusing anything else and a second Xcode
-//     container by name.
-//  3. Removes an entry lookup does not accept, then resolves the first copy
-//     online with SwiftPM's manifest sandbox left on and every shared cache
-//     bypassed.
-//  4. Lists every repository that resolve cloned, from the clones' own
-//     origin URLs, and every submodule of each checkout, recursively, as
-//     #2183's discovery does, refusing a URL that is not https or that
-//     holds a space or control character.
-//  5. Clones each as a bare mirror and writes the seed: a gitconfig that
-//     rewrites both spellings of each URL to its mirror, and a mirrors.json
-//     for each SwiftPM package mapping both spellings.
-//  6. Proves the entry offline in the second copy, overlaid with the seed as
-//     a job's workspace is: with the seed gitconfig, every proxy pointed at
-//     a closed port, and no shared cache, each resolve must succeed and
-//     leave every Package.resolved byte-identical. The Xcode resolve writes
-//     the seed's SourcePackages.
-//  7. Writes record.json last. On any failure it removes the entry, so no
-//     partial entry ever looks complete.
-//
-// One populate runs at a time per cache, under a lock file in it.
 func PopulateSwiftCache(ctx context.Context, opts PopulateOptions) (PopulateResult, error) {
 	return populateSwiftCache(ctx, opts, hostPopulateTools())
 }
 
-// toolCommand is one host tool invocation populate makes.
 type toolCommand struct {
 	Path string
 	Args []string
 	Env  []string
 }
 
-// populateTools is populate's seam over the host tools, so its sequencing
-// and checks run with fakes.
 type populateTools struct {
-	// run runs a command and returns its standard output.
 	run       func(ctx context.Context, c toolCommand) ([]byte, error)
 	toolchain func(ctx context.Context) (Toolchain, error)
 }
 
 const (
-	xcrunPath = "/usr/bin/xcrun"
-	gitPath   = "/usr/bin/git"
-	// closedProxy is a port nothing listens on: a fetch the mirrors do not
-	// serve fails instead of reaching the network.
-	closedProxy = "http://127.0.0.1:9"
-	// maxToolStdout bounds what populate keeps of a tool's standard output;
-	// it parses only git's, which is a URL list.
+	xcrunPath     = "/usr/bin/xcrun"
+	gitPath       = "/usr/bin/git"
+	closedProxy   = "http://127.0.0.1:9"
 	maxToolStdout = 1 << 20
 )
 
@@ -119,13 +73,8 @@ func runHostTool(ctx context.Context, c toolCommand) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// swiftLayout is where a workspace's Package.resolved files belong.
 type swiftLayout struct {
-	// packages are the SwiftPM package directories, slash-separated and
-	// relative to the workspace.
-	packages []string
-	// container is the Xcode project or workspace, relative to the
-	// workspace, or "" for none; containerFlag is its xcodebuild flag.
+	packages      []string
 	container     string
 	containerFlag string
 }
@@ -263,9 +212,6 @@ func populateSwiftCache(ctx context.Context, opts PopulateOptions, tools populat
 	return result, nil
 }
 
-// checkOwnedCacheDir refuses a cache directory that is not a real directory
-// owned by this user and closed to group and other writes, as slot-run
-// refuses to seed from one.
 func checkOwnedCacheDir(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -293,9 +239,6 @@ func lockPopulate(path string) (func(), error) {
 	return func() { _ = f.Close() }, nil
 }
 
-// copySource makes the online and proof copies of src and keys them,
-// refusing a source with no Package.resolved or one that changed between
-// the copies.
 func copySource(src, online, proof string) (swiftCacheKey, error) {
 	var keys [2]swiftCacheKey
 	for i, dst := range []string{online, proof} {
@@ -317,10 +260,6 @@ func copySource(src, online, proof string) (swiftCacheKey, error) {
 	return keys[0], nil
 }
 
-// copyTree copies src's directories, regular files, and symlinks into dst,
-// skipping directories skip names. It replaces a file or symlink already at
-// a target and refuses to write through a symlink, as tar's extraction
-// does, so overlaying the seed matches what slot-run's copy would do.
 func copyTree(src, dst string, skip func(name string) bool) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -349,7 +288,6 @@ func copyTree(src, dst string, skip func(name string) bool) error {
 			return nil
 		}
 		if !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
-			// Sockets, devices, and pipes: nothing a resolve reads.
 			return nil
 		}
 		if info, err := os.Lstat(target); err == nil {
@@ -397,11 +335,6 @@ const (
 	xcodeWorkspaceSuffix = "/xcshareddata/swiftpm"
 )
 
-// classifyResolved places each Package.resolved: beside a Package.swift it
-// is a SwiftPM package's; at <X>.xcodeproj/project.xcworkspace/
-// xcshareddata/swiftpm or <X>.xcworkspace/xcshareddata/swiftpm it is that
-// Xcode container's. Anything else, or a second container, is refused by
-// name.
 func classifyResolved(workdir string, key swiftCacheKey) (swiftLayout, error) {
 	var layout swiftLayout
 	var containers []string
@@ -441,10 +374,6 @@ func classifyResolved(workdir string, key swiftCacheKey) (swiftLayout, error) {
 	return layout, nil
 }
 
-// refuseNonGitPins refuses a Package.resolved that pins a package by any
-// kind but remoteSourceControl: a registry package is fetched over HTTP, not
-// git, so no mirror can serve it (refuseDownloads), and a local package lives
-// outside the cache. A version 1 file has no kinds and pins git only.
 func refuseNonGitPins(workdir, rel string) error {
 	body, err := os.ReadFile(filepath.Join(workdir, filepath.FromSlash(rel))) //nolint:gosec // G304: a keyed file in populate's own scratch copy
 	if err != nil {
@@ -467,10 +396,6 @@ func refuseNonGitPins(workdir, rel string) error {
 	return nil
 }
 
-// removeUnacceptedEntry removes whatever is at entry, which the caller has
-// found lookup does not accept: a directory a failed or interrupted populate
-// left without a record. entry is <root>/swift-cache/<64 hex>, under a cache
-// directory this user owns, and RemoveAll never follows a symlink inside it.
 func removeUnacceptedEntry(entry string) error {
 	if _, err := os.Lstat(entry); errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -480,9 +405,6 @@ func removeUnacceptedEntry(entry string) error {
 	return os.RemoveAll(entry)
 }
 
-// resolveLayout resolves every SwiftPM package and the Xcode container in
-// workdir, with SwiftPM's manifest sandbox on and every shared cache and
-// configuration redirected under caches.
 func resolveLayout(ctx context.Context, tools populateTools, workdir string, layout swiftLayout,
 	sourcePackages, caches string, env []string,
 ) error {
@@ -514,8 +436,6 @@ func resolveLayout(ctx context.Context, tools populateTools, workdir string, lay
 	return err
 }
 
-// dependencyStores lists where a resolve of workdir leaves what it fetched:
-// each SwiftPM package's .build and xcodebuild's SourcePackages.
 func dependencyStores(workdir string, layout swiftLayout, sourcePackages string) []string {
 	var stores []string
 	for _, pkg := range layout.packages {
@@ -527,11 +447,6 @@ func dependencyStores(workdir string, layout swiftLayout, sourcePackages string)
 	return stores
 }
 
-// refuseDownloads refuses a resolve that downloaded binary artifacts or
-// registry archives. SwiftPM fetches those over HTTP with URLSession, which
-// ignores the proxy variables that close the offline proof, so the proof
-// could pass while a job, with networking denied, cannot fetch them. The
-// cache serves git dependencies only.
 func refuseDownloads(stores []string) error {
 	for _, store := range stores {
 		for _, dir := range []string{"artifacts", filepath.Join("registry", "downloads")} {
@@ -551,11 +466,6 @@ func refuseDownloads(stores []string) error {
 	return nil
 }
 
-// discoverDependencyURLs lists the origin URL of every repository the
-// online resolve cloned into stores and of every submodule of each checkout,
-// recursively, so clones git made on SwiftPM's or Xcode's behalf are
-// covered without intercepting git. Each URL must be https, of printable
-// ASCII with no space.
 func discoverDependencyURLs(ctx context.Context, tools populateTools, stores []string, env []string) ([]string, error) {
 	seen := map[string]bool{}
 	add := func(out []byte) error {
@@ -613,7 +523,6 @@ func discoverDependencyURLs(ctx context.Context, tools populateTools, stores []s
 	return urls, nil
 }
 
-// subdirectories lists dir's real subdirectories; a missing dir has none.
 func subdirectories(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -631,8 +540,6 @@ func subdirectories(dir string) ([]string, error) {
 	return dirs, nil
 }
 
-// mirrorNamePattern is what a mirror's last path component may be: it
-// becomes a directory name and SwiftPM's identity for the package.
 var mirrorNamePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 
 func validateDependencyURL(url string) error {
@@ -651,8 +558,6 @@ func validateDependencyURL(url string) error {
 	return nil
 }
 
-// planMirrors names each URL's mirror: mirrors/<SHA-256 of the URL without
-// .git>/<its last component>.git, one mirror per URL spelling pair.
 func planMirrors(entry string, urls []string) ([]swiftMirror, error) {
 	byKey := map[string]swiftMirror{}
 	for _, url := range urls {
@@ -684,12 +589,6 @@ type swiftpmMirror struct {
 	Original string `json:"original"`
 }
 
-// writeSeed writes the gitconfig the job's home gets, which rewrites both
-// spellings of each URL to its mirror for every git a job runs (submodules
-// never read mirrors.json), allows the file transport, and marks each
-// mirror safe, since the slot reads repositories this user owns; and one
-// mirrors.json per SwiftPM package. git writes the gitconfig, so every value
-// is escaped.
 func writeSeed(ctx context.Context, tools populateTools, entry, gitconfig string, layout swiftLayout,
 	mirrors []swiftMirror, env []string,
 ) error {
@@ -729,8 +628,6 @@ func writeSeed(ctx context.Context, tools populateTools, entry, gitconfig string
 	return nil
 }
 
-// checkResolvedUnchanged requires every keyed Package.resolved in workdir to
-// be byte-identical to the one the key names.
 func checkResolvedUnchanged(workdir string, key swiftCacheKey) error {
 	for _, f := range key.Files {
 		body, err := os.ReadFile(filepath.Join(workdir, filepath.FromSlash(f.Path))) //nolint:gosec // G304: a keyed file in populate's own scratch copy
@@ -745,9 +642,6 @@ func checkResolvedUnchanged(workdir string, key swiftCacheKey) error {
 	return nil
 }
 
-// makeEntryReadable gives every directory 0755 and every regular file 0644,
-// or 0755 when it was executable, so slots can read the mirrors in place and
-// no one but this user can write the entry.
 func makeEntryReadable(entry string) error {
 	return filepath.WalkDir(entry, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

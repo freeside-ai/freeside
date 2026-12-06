@@ -18,21 +18,14 @@ import (
 	"strings"
 )
 
-// goToolchainBaseURL is where populate downloads the pinned archive from.
 const goToolchainBaseURL = "https://go.dev/dl/"
 
-// tarPath extracts the toolchain archive.
 const tarPath = "/usr/bin/tar"
 
-// goPopulateTools is Go populate's seam over the host tools and the
-// toolchain download, so its sequencing and checks run with fakes.
 type goPopulateTools struct {
-	run func(ctx context.Context, c toolCommand) ([]byte, error)
-	// fetch writes the body at url to w.
+	run   func(ctx context.Context, c toolCommand) ([]byte, error)
 	fetch func(ctx context.Context, url string, w io.Writer) error
-	// pin names the toolchain archive to fetch and its SHA-256
-	// (goToolchainPin).
-	pin func() (archive, sha256 string, err error)
+	pin   func() (archive, sha256 string, err error)
 }
 
 func hostGoPopulateTools() goPopulateTools {
@@ -56,28 +49,6 @@ func httpFetch(ctx context.Context, url string, w io.Writer) error {
 	return err
 }
 
-// PopulateGoCache fills the Go module cache entry for opts.Source, with
-// network, outside any job, and installs the pinned Go toolchain when it is
-// absent. In order, it:
-//
-//  1. Copies the source into scratch, leaving out .git and .build, and keys
-//     the copy by every go.mod and go.sum outside testdata.
-//  2. Refuses a go.mod whose go or toolchain line asks for a Go newer than
-//     the pin, since a slot runs with GOTOOLCHAIN=local.
-//  3. Installs the pinned toolchain if it is absent: downloads the archive,
-//     refuses it unless its SHA-256 is the pin's, extracts it into scratch
-//     space in the cache, and renames it into place.
-//  4. Leaves a complete entry as it is. Otherwise removes what is there and
-//     runs go mod download for each module into the entry's module cache,
-//     through the Go module proxy and checksum database.
-//  5. Proves the entry offline as a job would use it: GOPROXY=off, no
-//     checksum database, every proxy pointed at a closed port, and
-//     go list -deps -test ./... for each module.
-//  6. Writes record.json last. On any failure it removes the entry, so no
-//     partial entry ever looks complete.
-//
-// It shares Swift populate's lock discipline: one populate at a time per
-// cache, under a lock file in it.
 func PopulateGoCache(ctx context.Context, opts PopulateOptions) (PopulateResult, error) {
 	return populateGoCache(ctx, opts, hostGoPopulateTools())
 }
@@ -193,10 +164,6 @@ func displayModule(mod string) string {
 	return mod
 }
 
-// populateGoEnv is the environment both of populate's Go phases share: the
-// pinned toolchain only, no user go env file, writable module directories so
-// a failed entry can be removed (makeEntryReadable then closes them), and a
-// build cache in scratch.
 func populateGoEnv(root, modcache, gocache string) []string {
 	env := []string{"PATH=" + filepath.Join(goToolchainRoot(root), "bin") + ":" + commandPath}
 	for _, kv := range toolEnv() {
@@ -209,9 +176,6 @@ func populateGoEnv(root, modcache, gocache string) []string {
 		"GOMODCACHE="+modcache, "GOCACHE="+gocache)
 }
 
-// refuseNewerGo refuses a module whose go.mod asks, by its go or toolchain
-// line, for a Go newer than the pin: with GOTOOLCHAIN=local the pinned
-// toolchain would refuse to build it in every job.
 func refuseNewerGo(src string, modules []string) error {
 	pin := "go" + goToolchainVersion
 	for _, mod := range modules {
@@ -249,11 +213,6 @@ func refuseNewerGo(src string, modules []string) error {
 	return nil
 }
 
-// ensureGoToolchain installs the pinned toolchain under root's Go cache
-// when it is absent. It extracts into a scratch directory inside the cache
-// and renames the toolchain into place, so the toolchain is whole or absent;
-// a directory at the toolchain's name that lacks its go binary is refused
-// for the operator to remove.
 func ensureGoToolchain(ctx context.Context, tools goPopulateTools, root, scratch string, progress io.Writer) error {
 	if checkGoToolchain(root) == nil {
 		return nil

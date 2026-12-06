@@ -14,18 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// CheckInstanceSettingsSection is the settings gate for one instance
-// section: it checks the section's value against current policy, so an
-// operator set and a load at start refuse the same values. It re-runs the
-// domain section rules (among them the container tool's absolute, clean
-// path), then the rules domain cannot hold: review.auth_mode is one of
-// ReviewAuthModes, and the build section passes projectimage's proxy and
-// rebuild-input checks, and agent_base.repository is a repository the
-// forge transport accepts. The cordon and execution_host_launcher sections
-// have no rule beyond domain's shape: whether their paths exist and the
-// cordon's account can use them is checked when the daemon composes from
-// them, which refuses a value the host can't configure. Each refusal names
-// the field.
 func CheckInstanceSettingsSection(settings domain.InstanceSettings, section domain.InstanceSettingsSection) error {
 	if err := settings.ValidateSection(section); err != nil {
 		return err
@@ -38,8 +26,6 @@ func CheckInstanceSettingsSection(settings domain.InstanceSettings, section doma
 	case domain.InstanceSectionBuild:
 		return checkBuildSettings(settings.Build)
 	case domain.InstanceSectionAgentBase:
-		// The slug is what the daemon compares with its project's
-		// repository, so it must be one the forge transport accepts.
 		if err := publish.ValidateRepository(settings.AgentBase.Repository); err != nil {
 			return fmt.Errorf("agent_base.repository: %w", err)
 		}
@@ -54,9 +40,6 @@ func CheckInstanceSettingsSection(settings domain.InstanceSettings, section doma
 	return nil
 }
 
-// checkBuildSettings holds the settings file's build rule: without a base
-// ref the proxy still names preflight's build egress, so it must be a valid
-// proxy or empty; with one, the inputs are the daemon's rebuild flags.
 func checkBuildSettings(build domain.BuildSettings) error {
 	if build.BaseBuildRef == "" {
 		if err := projectimage.ValidateBuildProxy(build.Proxy); err != nil {
@@ -70,8 +53,6 @@ func checkBuildSettings(build domain.BuildSettings) error {
 	return nil
 }
 
-// RebuildInputs are the daemon's rebuild flags, which it takes only with a
-// base ref.
 func RebuildInputs(build domain.BuildSettings) projectimage.BuildInputs {
 	if build.BaseBuildRef == "" {
 		return projectimage.BuildInputs{}
@@ -79,18 +60,6 @@ func RebuildInputs(build domain.BuildSettings) projectimage.BuildInputs {
 	return projectimage.BuildInputs{BaseBuildRef: build.BaseBuildRef, BuildProxy: build.Proxy, DNS: build.DNS}
 }
 
-// CheckProjectSettingsSection is the settings gate for one project section:
-// it checks the section's value against current policy. It re-runs the
-// domain section rules, then the rules domain cannot hold: the repository
-// is a valid transport repository and its base ref a branch name, the
-// allowed paths pass engine.ExplicitAllowedPaths (the rule the Claude
-// driver refuses at start), the approved recipe is a sha256 digest, and the
-// hand-back label is a label name, and a recipe binding names a valid
-// transport repository. The writer class's only rule is the
-// domain's: it names one of the two writer classes. Each refusal names the
-// field. The
-// repository's binding to the project's projects row is store state, which
-// the loader and the store's append check.
 func CheckProjectSettingsSection(settings domain.ProjectSettings, section domain.ProjectSettingsSection) error {
 	if err := settings.ValidateSection(section); err != nil {
 		return err
@@ -126,8 +95,6 @@ func CheckProjectSettingsSection(settings domain.ProjectSettings, section domain
 	return nil
 }
 
-// CheckInstanceSettings runs the instance gate on every section that is
-// set.
 func CheckInstanceSettings(settings domain.InstanceSettings) error {
 	for _, section := range domain.AllInstanceSettingsSections {
 		value, err := settings.SectionValue(section)
@@ -144,19 +111,6 @@ func CheckInstanceSettings(settings domain.InstanceSettings) error {
 	return nil
 }
 
-// CheckProjectSettings runs the project gate on every section that is set,
-// then the rules that span sections. It re-checks:
-//   - the domain's cross-section rules (ProjectSettings.Validate): exactly
-//     one of agent_image and recipe_binding, and neither a warded
-//     writer_class nor slot_verification without an image;
-//   - a recipe binding against the repository section: the same repository
-//     and id, so a binding can't carry another repository's recipe;
-//   - a recipe binding's digest against approved_recipe, so no run composes
-//     from a recipe that isn't the project's approved one; this is the
-//     binding's counterpart of the image's recipe check in CheckWriterImage.
-//     The engine still checks the pinned digest at each use against its whole
-//     approved set, which keeps any image-policy adoptions the repository
-//     recorded while it had an image.
 func CheckProjectSettings(settings domain.ProjectSettings) error {
 	for _, section := range domain.AllProjectSettingsSections {
 		value, err := settings.SectionValue(section)

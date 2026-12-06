@@ -17,58 +17,29 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// Agent-base upkeep (plan §5.7) builds the Claude agent base from
-// domain.AgentBaseSourceDir at the agent_base source repository's merged
-// tip, probes it, and publishes it beside the project image it will serve.
-// Review at merge is the gate on what the directory's Containerfile runs;
-// the build only refuses a Containerfile whose base images are not digest
-// pinned, and the probes refuse an image that does not carry the CLI the
-// daemon pins or fails the ward's allowlist.
-
-// AgentBaseImageName is the image name the daemon publishes an agent base
-// under and tags it with locally.
 const AgentBaseImageName = "freeside-agent-claude"
 
-// claudeVersionArg is the Containerfile argument that pins the Claude CLI.
 const claudeVersionArg = "CLAUDE_CODE_VERSION"
 
-// maxContainerfileBytes bounds the Containerfile read from a commit.
 const maxContainerfileBytes = 64 << 10
 
-// ErrAgentBaseSource marks a source tree the daemon will not build a base
-// from: no source directory, or a Containerfile without digest-pinned base
-// images or a readable CLI pin.
 var ErrAgentBaseSource = errors.New("agent base source is not buildable")
 
-// claudeVersionPattern bounds what a pin may be before it reaches a build
-// argument or a comparison.
 var claudeVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`)
 
-// AgentBaseLocalTag is the local tag a project-image build resolves an
-// admitted base through (Request.BaseBuildRef). It is derived from the
-// base's digest, so it names exactly one base and a project rebuild can
-// find the tag of any base the daemon admitted.
 func AgentBaseLocalTag(ref domain.ImageRef) string {
 	hex := contentaddr.Hex(imageDigest(ref))
 	if hex == "" {
-		// Not a digest-pinned reference: no tag, which every build refuses.
 		return ""
 	}
 	return AgentBaseImageName + ":admitted-" + hex[:12]
 }
 
-// AgentBaseSource is what a commit's source directory pins.
 type AgentBaseSource struct {
-	// TreeSHA is the git tree of domain.AgentBaseSourceDir.
-	TreeSHA string
-	// ClaudeVersion is the Containerfile's CLAUDE_CODE_VERSION default.
+	TreeSHA       string
 	ClaudeVersion string
 }
 
-// ReadAgentBaseSource reads domain.AgentBaseSourceDir at commitSHA in the
-// checkout: its tree, and the CLI pin of a Containerfile whose base images
-// are all digest pinned. A commit without the directory, or with a
-// Containerfile that fails either rule, is ErrAgentBaseSource.
 func ReadAgentBaseSource(ctx context.Context, gitPath, checkoutDir, commitSHA string) (AgentBaseSource, error) {
 	reader, err := verify.OpenCommitReader(ctx, gitPath, checkoutDir)
 	if err != nil {
@@ -98,18 +69,8 @@ func ReadAgentBaseSource(ctx context.Context, gitPath, checkoutDir, commitSHA st
 	return AgentBaseSource{TreeSHA: tree, ClaudeVersion: version}, nil
 }
 
-// parserDirective matches BuildKit's syntax directive, which names a
-// frontend image the build pulls and runs, and its escape directive, which
-// changes the continuation character logicalLines joins on.
 var parserDirective = regexp.MustCompile(`(?i)^#\s*(syntax|escape)\s*=`)
 
-// checkAgentBaseContainerfile returns the CLI pin of a Containerfile whose
-// every image reference (a FROM, a COPY or ADD --from, or a RUN --mount
-// from) names an earlier stage or a digest-pinned image, directly or
-// through an ARG default declared before the first FROM, and that names no
-// syntax frontend or escape character. A build argument could still
-// override such a default; the daemon's base build passes none but the
-// proxy's.
 func checkAgentBaseContainerfile(content []byte) (string, error) {
 	globals := map[string]string{}
 	stages := map[string]bool{}
@@ -192,12 +153,6 @@ func checkAgentBaseContainerfile(content []byte) (string, error) {
 	return version, nil
 }
 
-// logicalLines returns the Containerfile's instructions with each one's
-// backslash-continued lines joined, as the builder joins them before it
-// reads the instruction, so a flag on a continued line is checked with the
-// instruction it belongs to. A comment or blank line inside a continuation
-// is dropped, as the builder drops it; a comment outside one is its own
-// line, so a directive is still seen.
 func logicalLines(content []byte) ([]string, error) {
 	var (
 		lines   []string
@@ -228,8 +183,6 @@ func logicalLines(content []byte) ([]string, error) {
 	return lines, nil
 }
 
-// flagImages returns the images an instruction flag reads from: the value
-// of --from, or the from option of a --mount.
 func flagImages(flag string) []string {
 	if image, ok := strings.CutPrefix(flag, "--from="); ok {
 		return []string{image}
@@ -247,7 +200,6 @@ func flagImages(flag string) []string {
 	return images
 }
 
-// resolveFromImage expands a FROM image that is wholly one ARG reference.
 func resolveFromImage(image string, globals map[string]string) (string, error) {
 	name := ""
 	switch {
@@ -268,43 +220,21 @@ func resolveFromImage(image string, globals map[string]string) (string, error) {
 	return value, nil
 }
 
-// AgentBaseRequest is one agent-base build.
 type AgentBaseRequest struct {
-	// SourceDir is a git checkout holding CommitSHA.
-	SourceDir string
-	CommitSHA string
-	// ClaudeVersion is the CLI version the daemon pins. The Containerfile
-	// must pin it and the built image must report it.
+	SourceDir     string
+	CommitSHA     string
 	ClaudeVersion string
-	// Destination is an image in the registry the base publishes to: the
-	// project image the base will serve.
-	Destination domain.ImageRef
-	DNS         []string
-	BuildProxy  string
+	Destination   domain.ImageRef
+	DNS           []string
+	BuildProxy    string
 }
 
-// AgentBase is a built, probed, and published base.
 type AgentBase struct {
-	ImageRef domain.ImageRef
-	// ClaudeVersion is the version `claude --version` reported in the image.
+	ImageRef      domain.ImageRef
 	ClaudeVersion string
-	// LocalTag is AgentBaseLocalTag(ImageRef), left tagged on the host.
-	LocalTag string
+	LocalTag      string
 }
 
-// BuildAgentBase builds the base from domain.AgentBaseSourceDir at the
-// request's commit behind the build proxy, proves it, publishes it, and
-// leaves AgentBaseLocalTag on the host for project rebuilds. It admits
-// nothing: the caller records the base. The proofs, each refusing the base
-// with ErrProofFailed:
-//
-//   - The ward's post-create allowlist, on the local and the published
-//     image, as scripts/check-agent-image.sh checks an operator's base.
-//   - `claude --version` with no network reports exactly the pinned
-//     version, as scripts/build-agent-claude-image.sh asserts.
-//   - The managed settings the image carries disable every built-in plugin
-//     and are readable by the uid a launch drops to, as that script also
-//     asserts.
 func (b *Builder) BuildAgentBase(ctx context.Context, request AgentBaseRequest) (result AgentBase, err error) {
 	if !commitPattern.MatchString(request.CommitSHA) || request.SourceDir == "" ||
 		!claudeVersionPattern.MatchString(request.ClaudeVersion) {
@@ -397,8 +327,6 @@ func (b *Builder) BuildAgentBase(ctx context.Context, request AgentBaseRequest) 
 	if err != nil {
 		return AgentBase{}, fmt.Errorf("publish agent base: %w", err)
 	}
-	// The same deferred order as Build: release the lease last, after any
-	// owned registry is cleaned and residue discarded.
 	defer func() {
 		if published.release == nil {
 			return
@@ -454,16 +382,11 @@ func (b *Builder) BuildAgentBase(ctx context.Context, request AgentBaseRequest) 
 	return AgentBase{ImageRef: ref, ClaudeVersion: reported, LocalTag: tag}, nil
 }
 
-// probeAgentBase runs the two offline probes and returns the reported CLI
-// version.
 func (b *Builder) probeAgentBase(ctx context.Context, ref, want string) (string, error) {
 	run, err := b.backend.Run(ctx, runSpec{ImageRef: ref, Argv: []string{"claude", "--version"}})
 	if err != nil {
 		return "", fmt.Errorf("probe agent base CLI version: %w", err)
 	}
-	// `claude --version` prints "<version> (Claude Code)". The version is
-	// compared whole, never as a substring, which would take 2.1.220 for
-	// a pin of 2.1.2.
 	fields := strings.Fields(string(run.Output))
 	if run.ExitCode != 0 || len(fields) == 0 || fields[0] != want {
 		return "", fmt.Errorf("agent base reports Claude Code %q (exit %d), not the pinned %s: %w",
@@ -485,7 +408,6 @@ func (b *Builder) probeAgentBase(ctx context.Context, ref, want string) (string,
 	return fields[0], nil
 }
 
-// boundedProbeText keeps a probe's output short enough for an error.
 func boundedProbeText(output []byte) string {
 	text := strings.TrimSpace(string(output))
 	if len(text) > 200 {
@@ -494,8 +416,6 @@ func boundedProbeText(output []byte) string {
 	return text
 }
 
-// publishedRegistry parses the registry an image was published to: a
-// loopback registry's port, or a registry host and path.
 func publishedRegistry(ref domain.ImageRef) (registry string, localPort int, err error) {
 	if err := ref.Validate(); err != nil {
 		return "", 0, fmt.Errorf("publication destination: %w: %w", err, ErrInvalidRequest)
@@ -516,8 +436,6 @@ func publishedRegistry(ref domain.ImageRef) (registry string, localPort int, err
 	return registry, 0, nil
 }
 
-// publishedRepository is the repository part a published reference to
-// name in registry must carry.
 func publishedRepository(registry string, localPort int, name string) string {
 	if localPort != 0 {
 		registry = "127.0.0.1:" + strconv.Itoa(localPort)

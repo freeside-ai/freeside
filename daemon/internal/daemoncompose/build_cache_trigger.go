@@ -12,9 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 )
 
-// openBuildCaches opens the daemon's build cache store under its state dir,
-// which the cordon denies a cordoned writer. A store that won't open is
-// logged and nil, so verifications run cold: a cache only saves time.
 func openBuildCaches(stateDir string, logger *slog.Logger) *buildcache.Store {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -27,9 +24,6 @@ func openBuildCaches(stateDir string, logger *slog.Logger) *buildcache.Store {
 	return caches
 }
 
-// composeBuildCaches gives each upkeep's repository its build cache builds,
-// for a daemon that verifies candidates. An attended one verifies none and
-// builds none. The caller has set each upkeep's Running.
 func composeBuildCaches(
 	upkeeps imageUpkeeps, caches *buildcache.Store, cfg ClaudeStartupConfig, wiring *ClaudeComposition,
 	memory *engine.DaemonMemory, scratchDir string,
@@ -50,24 +44,15 @@ func composeBuildCaches(
 	}
 }
 
-// buildCacheTrigger builds the cache of each tip image upkeep says its
-// image serves, on one worker per repository. A build runs the whole
-// recipe, so it never runs on an upkeep worker: the next pass would wait
-// for it. A tip served while a build runs waits, and a newer one replaces
-// it.
 type buildCacheTrigger struct {
 	workers []buildCacheWorker
 }
 
 type buildCacheWorker struct {
-	caches *engine.BuildCacheUpkeep
-	// pending holds at most the newest tip the worker has not taken yet.
+	caches  *engine.BuildCacheUpkeep
 	pending chan string
 }
 
-// newBuildCacheTrigger has a worker for each repository composeBuildCaches
-// gave one, and points that repository's upkeep at it. It runs before any
-// upkeep pass.
 func newBuildCacheTrigger(upkeeps imageUpkeeps) *buildCacheTrigger {
 	t := &buildCacheTrigger{}
 	for _, served := range upkeeps {
@@ -81,9 +66,6 @@ func newBuildCacheTrigger(upkeeps imageUpkeeps) *buildCacheTrigger {
 	return t
 }
 
-// tipServed hands the worker a tip and never blocks. Two passes served at
-// once may leave the older tip pending; the next pass offers the newer one
-// again.
 func (w buildCacheWorker) tipServed(tipSHA string) {
 	for {
 		select {
@@ -98,8 +80,6 @@ func (w buildCacheWorker) tipServed(tipSHA string) {
 	}
 }
 
-// Run runs every worker until ctx ends, and returns once all have stopped.
-// A failed build is logged; verifications run cold or from an older cache.
 func (t *buildCacheTrigger) Run(ctx context.Context, logger *slog.Logger) {
 	var workers sync.WaitGroup
 	for _, worker := range t.workers {

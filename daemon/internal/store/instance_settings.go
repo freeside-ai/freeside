@@ -12,11 +12,6 @@ const insertInstanceSettingsRevisionSQL = `
 INSERT INTO instance_settings_revisions (revision, section, set_by, set_at, body)
 VALUES (?, ?, ?, ?, ?)`
 
-// AppendInstanceSettingsRevision records the next instance settings
-// revision, which the store numbers here, after the instance's last. The
-// domain constructor refuses a value its section's rules refuse and a clear
-// of a required section. It is on WriteTx because client projections read
-// instance settings (GET /settings), so each write advances the sync revision.
 func (tx *WriteTx) AppendInstanceSettingsRevision(
 	ctx context.Context, in domain.InstanceSettingsInput, setAt time.Time,
 ) (domain.InstanceSettingsRevision, error) {
@@ -40,13 +35,6 @@ func (tx *WriteTx) AppendInstanceSettingsRevision(
 	return revision, nil
 }
 
-// InstanceSettingsRevisions returns every instance settings revision in
-// revision order. A row that fails its decode, or whose columns disagree with
-// its body, fails the read.
-//
-// The rows are not a grant: they hold authority-bearing values written under
-// the policy of their day. The run settings loader in daemoncompose is the
-// gate that re-checks them against current policy before a run uses them.
 func (tx *ReadTx) InstanceSettingsRevisions(ctx context.Context) ([]domain.InstanceSettingsRevision, error) {
 	revisions, err := queryAll(ctx, tx.tx, scanInstanceSettingsRevision,
 		`SELECT revision, section, body FROM instance_settings_revisions ORDER BY revision`)
@@ -56,9 +44,6 @@ func (tx *ReadTx) InstanceSettingsRevisions(ctx context.Context) ([]domain.Insta
 	return revisions, nil
 }
 
-// InstanceSettingsRecord folds the instance settings revisions into the
-// current value of each section; none set is an empty record at revision 0.
-// Like InstanceSettingsRevisions, it is not a grant.
 func (tx *ReadTx) InstanceSettingsRecord(ctx context.Context) (domain.InstanceSettingsRecord, error) {
 	revisions, err := tx.InstanceSettingsRevisions(ctx)
 	if err != nil {

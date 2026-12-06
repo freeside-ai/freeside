@@ -11,60 +11,26 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// AgentBaseBuilder builds, probes, and publishes an agent base from a
-// checkout (projectimage.Builder.BuildAgentBase).
 type AgentBaseBuilder interface {
 	BuildAgentBase(context.Context, projectimage.AgentBaseRequest) (projectimage.AgentBase, error)
 }
 
-// AgentBaseUpkeep is what image upkeep needs to keep the Claude agent base
-// current (plan §5.7, Agent-base upkeep). Upkeep builds a base only from the
-// repository it serves, only from a source whose CLI pin is the one this
-// daemon's adapter pins, and only when the operator's agent_base setting
-// names that repository. Review at merge is the gate on the source; the
-// build's probes are the gate on the image.
 type AgentBaseUpkeep struct {
-	Builder AgentBaseBuilder
-	// Source reads the agent_base instance setting at the pass, nil when
-	// unset. It is read on every pass, so a change takes effect at the next.
-	Source func(context.Context) (*domain.AgentBaseSettings, error)
-	// Repository is the slug of the repository the daemon serves, which a
-	// source setting must name together with its ID.
-	Repository string
-	// HarnessBuild is the harness build this daemon's adapter pins
-	// (agentbaseline.ClaudeCodeHarnessBuild).
+	Builder      AgentBaseBuilder
+	Source       func(context.Context) (*domain.AgentBaseSettings, error)
+	Repository   string
 	HarnessBuild string
-	// LocalDigest resolves a local image reference to its digest, so a pass
-	// can tell whether an admitted base's local tag still names it.
-	LocalDigest func(ctx context.Context, ref string) (string, error)
+	LocalDigest  func(ctx context.Context, ref string) (string, error)
 }
 
-// agentBaseFailure is a base build that failed for a source tree and pin.
-// A pass does not build that pair again until the tip's source or the
-// daemon's pin changes, or the daemon restarts, so a failing build does not
-// repeat on every scheduled pass.
 type agentBaseFailure struct {
 	tree, harnessBuild, fault string
 }
 
-// harnessBuildFor is the harness build a source's CLI pin names, in the form
-// the adapter pins it.
 func harnessBuildFor(claudeVersion string) string {
 	return "claude-code " + claudeVersion
 }
 
-// keepAgentBase brings the admitted agent base up to the tip's source, when
-// agent-base upkeep is configured, and returns the base the pointed-to
-// project image should build FROM: the admitted base, or nil when the daemon
-// has admitted none. A fault says why the base could not be kept current;
-// the project image is still kept on the base the daemon last admitted.
-//
-// The stored pointer decides every project image's base, so it is re-gated
-// against the current setting and this daemon's pin on each pass: it
-// applies only while the agent_base setting names the repository this
-// daemon serves, the base was built from it, and the base carries the
-// harness build this daemon pins. Otherwise nil leaves each image on the
-// base it has.
 func (u *ImageUpkeep) keepAgentBase(
 	ctx context.Context, dir, tipSHA string, image domain.ProjectImage,
 ) (*domain.AdmittedAgentBase, string, error) {
@@ -87,9 +53,6 @@ func (u *ImageUpkeep) keepAgentBase(
 			"the agent_base setting names %s (id %d), not the repository this daemon serves, %s (id %d)",
 			settings.Repository, settings.RepositoryID, keeper.Repository, u.RepositoryID), nil
 	}
-	// Taken before the pointer read and held through the admit, so this
-	// repository's other pass waits, then reads the base this one admitted
-	// instead of building it again. It is released before rebuild takes it.
 	if err := u.pointerTurn.acquire(ctx, 1); err != nil {
 		return nil, "", err
 	}
@@ -176,9 +139,6 @@ func (u *ImageUpkeep) keepAgentBase(
 	return &record, "", nil
 }
 
-// agentBaseTagged reports whether the admitted base's local tag still
-// resolves to it, so a project build can use it. A tag that is gone or names
-// another image is rebuilt from source rather than trusted.
 func (u *ImageUpkeep) agentBaseTagged(ctx context.Context, base domain.AdmittedAgentBase) (bool, error) {
 	_, digest, _ := strings.Cut(string(base.ImageRef), "@")
 	observed, err := u.AgentBase.LocalDigest(ctx, projectimage.AgentBaseLocalTag(base.ImageRef))
@@ -193,14 +153,6 @@ func (u *ImageUpkeep) agentBaseTagged(ctx context.Context, base domain.AdmittedA
 	return observed == digest, nil
 }
 
-// buildAgentBase builds the base under the shared gate and a memory
-// reservation, as a project rebuild does. It returns the built base, or with
-// a nil base, a fault or nothing: an update drain, an execution pause, or a
-// lack of memory holds the build without a fault, and the next pass builds.
-// Its bool reports a fault the source itself caused (it isn't buildable, its
-// install failed, or a probe refused the image), which the same tree and pin
-// would cause again. A host fault or the time bound is not remembered, so
-// the next pass builds again, as a project rebuild's host fault does.
 func (u *ImageUpkeep) buildAgentBase(
 	ctx context.Context, dir, tipSHA string, image domain.ProjectImage, source projectimage.AgentBaseSource,
 ) (*projectimage.AgentBase, string, bool, error) {
@@ -244,8 +196,6 @@ func (u *ImageUpkeep) buildAgentBase(
 	if timeout == 0 {
 		timeout = defaultProjectImageRebuildTimeout
 	}
-	// As a project build's, the bound pauses while the build waits for the
-	// builder VM's turn, which is not the build's own work.
 	bounded, cancel := context.WithCancelCause(reservation.Context(ctx))
 	defer cancel(nil)
 	bound := startBuildBound(timeout, cancel)
@@ -276,18 +226,12 @@ func (u *ImageUpkeep) buildAgentBase(
 	return nil, "the agent base could not be built at the tip: " + boundedRebuildText(err.Error()), remember, nil
 }
 
-// TipAgentBaseVersion is the Claude CLI release the agent base source pinned
-// at the last tip a pass read it at, or empty when no pass has. The bump
-// schedule reads it so a bump that merged opens no second task while the
-// daemon that pins the release is not yet installed.
 func (u *ImageUpkeep) TipAgentBaseVersion() string {
 	u.settledMu.Lock()
 	defer u.settledMu.Unlock()
 	return u.tipBaseVersion
 }
 
-// joinUpkeepFaults is the one health fault for a pass: the agent base's and
-// the project image's, either of which may be empty.
 func joinUpkeepFaults(base, image string) string {
 	switch {
 	case base == "":

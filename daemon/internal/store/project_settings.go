@@ -14,28 +14,11 @@ const insertProjectSettingsRevisionSQL = `
 INSERT INTO project_settings_revisions (project_id, revision, section, set_by, set_at, body)
 VALUES (?, ?, ?, ?, ?, ?)`
 
-// ErrProjectRepositoryMismatch is returned when a project's settings name a
-// repository other than the one its projects row binds it to for good.
 var ErrProjectRepositoryMismatch = errors.New("project settings name a repository other than the project's binding")
 
-// AppendProjectSettingsRevision records a project's next settings revision,
-// which the store numbers here, after that project's last. The domain
-// constructor refuses a value its section's rules refuse and a clear of a
-// required section. A repository section is refused when the project's
-// projects row binds it to a different repository id, and so is a
-// recipe_binding naming another; with no row, the append creates none,
-// because label intake and admission write that binding. An agent_image,
-// recipe_binding, writer_class, or slot_verification revision is refused
-// when the record it would make holds both an image and a binding, or a
-// binding and either a warded writer_class or slot_verification set on
-// (ProjectSettingsRecord.CheckRecipeSource). It is on
-// WriteTx because client projections read project settings (GET /settings),
-// so each write advances the sync revision.
 func (tx *WriteTx) AppendProjectSettingsRevision(
 	ctx context.Context, in domain.ProjectSettingsInput, setAt time.Time,
 ) (domain.ProjectSettingsRevision, error) {
-	// The recipe memo answers for the settings this transaction has read; an
-	// append changes them.
 	tx.baseRecipes = nil
 	var last int
 	if err := tx.tx.QueryRowContext(ctx,
@@ -70,10 +53,6 @@ func (tx *WriteTx) AppendProjectSettingsRevision(
 	return revision, nil
 }
 
-// checkRecipeSource runs the record's recipe-source rules over the
-// project's revisions with this one appended, when this one changes a
-// section those rules read. A set recipe_binding must also name the
-// project's bound repository.
 func (tx *InternalTx) checkRecipeSource(ctx context.Context, revision domain.ProjectSettingsRevision) error {
 	switch revision.Section {
 	case domain.ProjectSectionAgentImage, domain.ProjectSectionWriterClass, domain.ProjectSectionSlotVerification:
@@ -103,9 +82,6 @@ func (tx *InternalTx) checkRecipeSource(ctx context.Context, revision domain.Pro
 	return record.CheckRecipeSource()
 }
 
-// CheckProjectRepositoryBinding refuses a repository id other than the one
-// the project's projects row binds it to, with ErrProjectRepositoryMismatch.
-// A project with no row passes: nothing binds it yet.
 func (tx *ReadTx) CheckProjectRepositoryBinding(ctx context.Context, project domain.ProjectID, repositoryID int64) error {
 	bound, err := tx.GetProject(ctx, project)
 	if errors.Is(err, ErrNotFound) {
@@ -121,14 +97,6 @@ func (tx *ReadTx) CheckProjectRepositoryBinding(ctx context.Context, project dom
 	return nil
 }
 
-// ProjectSettingsRevisions returns one project's settings revisions in
-// revision order. A row that fails its decode, or whose columns disagree
-// with its body, fails the read.
-//
-// The rows are not a grant: they hold authority-bearing values written under
-// the policy of their day. The run settings loader in daemoncompose is the
-// gate that re-checks them against current policy and the project's
-// repository binding before a run uses them.
 func (tx *ReadTx) ProjectSettingsRevisions(ctx context.Context, project domain.ProjectID) ([]domain.ProjectSettingsRevision, error) {
 	revisions, err := queryAll(ctx, tx.tx, scanProjectSettingsRevision,
 		`SELECT project_id, revision, section, body FROM project_settings_revisions
@@ -139,9 +107,6 @@ func (tx *ReadTx) ProjectSettingsRevisions(ctx context.Context, project domain.P
 	return revisions, nil
 }
 
-// SettingsProjects returns every project that holds at least one settings
-// revision, in project id order. The installed daemon reads it at start to
-// find the enabled project (#2083).
 func (tx *ReadTx) SettingsProjects(ctx context.Context) ([]domain.ProjectID, error) {
 	projects, err := queryAll(ctx, tx.tx, func(row scanner) (domain.ProjectID, error) {
 		var project string
@@ -154,15 +119,6 @@ func (tx *ReadTx) SettingsProjects(ctx context.Context) ([]domain.ProjectID, err
 	return projects, nil
 }
 
-// storedProjectRecipes returns every stored project's current approved
-// recipe, enabled or not, so evidence recorded under a recipe the operator
-// sets while the daemon runs reads at once (#3209), and a project turned off
-// keeps its evidence readable. A replaced recipe stays in the set the store
-// opened with until the next start, which then drops it, as before. The set
-// grants no task anything: the publication lane gates each task against its
-// own project's recipe. A recipe section that does not read approves
-// nothing, as at the start (readStoredSwitches). A database without the
-// settings table, such as a backup older than it, has none.
 func (tx *ReadTx) storedProjectRecipes(ctx context.Context) (map[domain.Digest]bool, error) {
 	recipes := map[domain.Digest]bool{}
 	exists, err := tx.tableExists(ctx, "project_settings_revisions")
@@ -185,9 +141,6 @@ func (tx *ReadTx) storedProjectRecipes(ctx context.Context) (map[domain.Digest]b
 	return recipes, nil
 }
 
-// ProjectSettingsRecord folds one project's settings revisions into the
-// current value of each section; none set is an empty record at revision 0.
-// Like ProjectSettingsRevisions, it is not a grant.
 func (tx *ReadTx) ProjectSettingsRecord(ctx context.Context, project domain.ProjectID) (domain.ProjectSettingsRecord, error) {
 	revisions, err := tx.ProjectSettingsRevisions(ctx, project)
 	if err != nil {

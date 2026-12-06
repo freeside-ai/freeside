@@ -19,25 +19,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// Agent-base upkeep's composition (plan §5.7): the stored source setting
-// upkeep builds from, and the weekly bump schedule that opens a task to move
-// the agent base's Claude CLI pin to the newest release.
-
 const (
-	agentBaseBumpScheduleID = domain.ScheduleID("schedule-agent-base-bump")
-	agentBaseBumpInterval   = 7 * 24 * time.Hour
-	// claudeCodeLatestURL is the npm registry's document for the release
-	// the latest dist-tag names.
-	claudeCodeLatestURL = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest"
-	// maxNPMDocumentBytes bounds the registry document read; a larger one
-	// is refused.
-	maxNPMDocumentBytes strictjson.Limit = 4 << 20
+	agentBaseBumpScheduleID                  = domain.ScheduleID("schedule-agent-base-bump")
+	agentBaseBumpInterval                    = 7 * 24 * time.Hour
+	claudeCodeLatestURL                      = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest"
+	maxNPMDocumentBytes     strictjson.Limit = 4 << 20
 )
 
-// agentBaseSourceSetting reads the agent_base instance setting at each call,
-// nil when unset. The stored section is re-checked against the settings gate
-// on every read, so a value current policy refuses never chooses what the
-// daemon builds its agent base from.
 func agentBaseSourceSetting(st *store.Store) func(context.Context) (*domain.AgentBaseSettings, error) {
 	return func(ctx context.Context) (*domain.AgentBaseSettings, error) {
 		var record domain.InstanceSettingsRecord
@@ -61,11 +49,6 @@ func agentBaseSourceSetting(st *store.Store) func(context.Context) (*domain.Agen
 	}
 }
 
-// agentBaseSourceFor is the agent_base setting as one served repository's
-// keeper reads it: nil, which keeps nothing, while the setting names another
-// repository cfg serves, whose keeper builds it. A setting that names no
-// served repository still reaches every keeper, which reports it as a fault
-// (engine.ImageUpkeep).
 func agentBaseSourceFor(
 	cfg ClaudeDriverConfig, repositoryID int64, source func(context.Context) (*domain.AgentBaseSettings, error),
 ) func(context.Context) (*domain.AgentBaseSettings, error) {
@@ -81,12 +64,8 @@ func agentBaseSourceFor(
 	}
 }
 
-// claudeRelease is a plain major.minor.patch release. A pre-release or any
-// other shape is not one, so the bump never moves to it.
 var claudeRelease = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 
-// newerClaudeRelease reports whether candidate is a plain release later than
-// current. Either one malformed is not newer.
 func newerClaudeRelease(candidate, current string) bool {
 	a, b := claudeRelease.FindStringSubmatch(candidate), claudeRelease.FindStringSubmatch(current)
 	if a == nil || b == nil {
@@ -102,10 +81,6 @@ func newerClaudeRelease(candidate, current string) bool {
 	return false
 }
 
-// readLatestClaudeCode reads the release npm's latest dist-tag names. The
-// registry is untrusted: the answer only decides whether a bump task is
-// opened, never what it asks, and a version that is not a plain release is
-// refused here.
 func readLatestClaudeCode(ctx context.Context, client *http.Client, url string) (string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -143,8 +118,6 @@ func boundedVersionText(version string) string {
 	return version
 }
 
-// agentBaseBump opens the bump task an agent_base_bump occurrence asks for,
-// when a Claude Code release newer than every pin the daemon knows exists.
 type agentBaseBump struct {
 	store        *store.Store
 	attention    *signet.Service
@@ -153,20 +126,12 @@ type agentBaseBump struct {
 	source       func(context.Context) (*domain.AgentBaseSettings, error)
 	repository   string
 	repositoryID int64
-	// pinned is the release this daemon's adapter pins, and tipPinned the
-	// release the source pinned at the last tip upkeep read, empty when
-	// none was read.
-	pinned    string
-	tipPinned func() string
-	latest    func(context.Context) (string, error)
-	logger    *slog.Logger
+	pinned       string
+	tipPinned    func() string
+	latest       func(context.Context) (string, error)
+	logger       *slog.Logger
 }
 
-// handle submits the occurrence's bump task, or nothing when the agent_base
-// setting does not name the bump's repository, the project's writers run
-// warded, upkeep has read no release pinned at the tip, or no newer release
-// exists. Only a cordoned writer can reach the
-// npm registry the task's measurements need.
 func (b *agentBaseBump) handle(ctx context.Context, occurrence domain.ScheduleEvent) error {
 	source, err := b.source(ctx)
 	if err != nil {
@@ -189,9 +154,6 @@ func (b *agentBaseBump) handle(ctx context.Context, occurrence domain.ScheduleEv
 			"project", b.project, "writer_class", *authority.WriterClass)
 		return nil
 	}
-	// Until upkeep has read a plain release at the tip, a bump that already
-	// merged is indistinguishable from none, so the fire opens nothing
-	// rather than a second bump.
 	tip := b.tipPinned()
 	if !claudeRelease.MatchString(tip) {
 		b.logger.Info("agent base bump: upkeep has read no release pinned at the tip; opened no task", "tip", tip)
@@ -218,9 +180,6 @@ func (b *agentBaseBump) handle(ctx context.Context, occurrence domain.ScheduleEv
 	return nil
 }
 
-// agentBaseBumps are the served repositories' bumps. A fire runs every one,
-// and at most the one on the repository the agent_base setting names opens a
-// task (agentBaseBump.handle).
 type agentBaseBumps []*agentBaseBump
 
 func (b agentBaseBumps) handle(ctx context.Context, occurrence domain.ScheduleEvent) error {
@@ -233,11 +192,6 @@ func (b agentBaseBumps) handle(ctx context.Context, occurrence domain.ScheduleEv
 	return errors.Join(failed...)
 }
 
-// composeAgentBaseBumps composes the bump schedule's handlers: one for each
-// repository with upkeep and a project configured for manual submission to
-// take the task (the project its maintenance tasks go to,
-// ImageRepairProject). Each compares the tip read of its own repository's
-// upkeep, the one that keeps the agent base when the setting names it.
 func composeAgentBaseBumps(
 	st *store.Store, attention *signet.Service, cfg ClaudeStartupConfig, wiring *ClaudeComposition,
 	upkeeps imageUpkeeps,
@@ -266,8 +220,6 @@ func composeAgentBaseBumps(
 	return bumps
 }
 
-// harnessBuildRelease is the release a harness build pin names
-// (agentbaseline.ClaudeCodeHarnessBuild).
 func harnessBuildRelease(harnessBuild string) string {
 	release, _ := strings.CutPrefix(harnessBuild, "claude-code ")
 	return release
