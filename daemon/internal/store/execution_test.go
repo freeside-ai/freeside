@@ -283,6 +283,129 @@ func TestExecutionAdmissionRejectsRetiredWaiver(t *testing.T) {
 	}
 }
 
+func TestRecordExecutionAdmissionReservingRefusesWaiverOnLaterOffer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	profile := testTrustProfile(t, "owner/repo", 424242)
+	const configDigest = domain.Digest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
+	offer := func(host domain.ExecutionHostID, waiver *domain.BackupEncryptionWaiver) domain.ExecutionAdmission {
+		t.Helper()
+		return newAdmissionFixture(t, func(in *domain.ExecutionAdmissionInput) {
+			in.Backend = string(domain.BackendCordonedHostProcess)
+			in.Capabilities = domain.CordonedCapabilities()
+			in.BackendConfigurationDigest = configDigest
+			in.OperatingMode = domain.ModeUnattended
+			in.EgressProfile = domain.EgressHostOpen
+			in.TrustProfileDigest = &profile.ProfileDigest
+			in.BackupEncryptionWaiver = waiver
+			in.ExecutionHostID = host
+		}).admission
+	}
+	base := newAdmissionFixture(t, nil)
+	s := storetest.Open(t, tempDBPath(t), unattendedSupersedeOptions())
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RegisterProject(ctx, domain.Project{
+			ID: "proj-1", Repo: "owner/repo", RepositoryID: 424242,
+		}); err != nil {
+			return err
+		}
+		task, err := tx.GetOrCreateTask(ctx, "proj-1", domain.SpecificationSource{
+			Kind: domain.SpecificationSourceIssueSubject,
+			IssueSubject: &domain.IssueSubjectRef{
+				Repo: "owner/repo", RepositoryID: 424242, IssueNumber: 1,
+			},
+		})
+		if err != nil {
+			return err
+		}
+		base.run.TaskID = task.ID
+		if err := tx.PutRun(ctx, base.run); err != nil {
+			return err
+		}
+		if err := tx.RecordAuthIdentity(ctx, base.identity, admissionEpoch); err != nil {
+			return err
+		}
+		if err := tx.AddExecutionHost(ctx, extraExecutionHost("a-studio", "studio")); err != nil {
+			return err
+		}
+		_, err = tx.SetExecutionHostCondition(
+			ctx, domain.DaemonHostID, domain.ExecutionHostMemoryPressure, admissionEpoch,
+		)
+		return err
+	}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	recordTrustProfileRevision(t, s, profile, admissionEpoch)
+	cordonedProof, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+		Backend:             domain.BackendCordonedHostProcess,
+		Outcome:             domain.ConformancePassed,
+		ConfigurationDigest: configDigest,
+		Capabilities:        domain.CordonedCapabilities(),
+		ProvedAt:            admissionEpoch,
+	})
+	if err != nil {
+		t.Fatalf("NewBackendConformance: %v", err)
+	}
+	recordConformanceOn(t, s, domain.DaemonHostID, cordonedProof)
+	recordConformanceOn(t, s, "a-studio", cordonedProof)
+
+	requireNoStoredAdmission := func() {
+		t.Helper()
+		var (
+			got   domain.ExecutionAdmission
+			found bool
+		)
+		if err := s.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			got, found, err = tx.LookupExecutionAdmission(ctx, base.admission.InvocationID)
+			return err
+		}); err != nil {
+			t.Fatalf("LookupExecutionAdmission: %v", err)
+		}
+		if found {
+			t.Fatalf("stored admission %s on host %q (waiver=%+v), want no row",
+				got.ID, got.Host(), got.BackupEncryptionWaiver)
+		}
+	}
+
+	waiverA := &domain.BackupEncryptionWaiver{RepositoryID: 424242, Reason: "phase 1a.2 supervised runs"}
+	waiverB := &domain.BackupEncryptionWaiver{RepositoryID: 424242, Reason: "phase 1a.2 supervised runs"}
+
+	mixed := store.AdmissionOffers{
+		Admissions: []domain.ExecutionAdmission{
+			offer(domain.DaemonHostID, nil),
+			offer("a-studio", waiverA),
+		},
+	}
+	var chosen domain.ExecutionAdmission
+	err = s.Write(ctx, func(tx *store.WriteTx) error {
+		var err error
+		chosen, err = tx.RecordExecutionAdmissionReserving(ctx, mixed, nil)
+		return err
+	})
+	if !errors.Is(err, store.ErrInvalidAdmissionOffers) {
+		t.Fatalf("record mixed-waiver offers = (%s on %q, %v), want %v",
+			chosen.ID, chosen.Host(), err, store.ErrInvalidAdmissionOffers)
+	}
+	requireNoStoredAdmission()
+
+	uniform := store.AdmissionOffers{
+		Admissions: []domain.ExecutionAdmission{
+			offer(domain.DaemonHostID, waiverA),
+			offer("a-studio", waiverB),
+		},
+	}
+	err = s.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.RecordExecutionAdmissionReserving(ctx, uniform, nil)
+		return err
+	})
+	if !errors.Is(err, domain.ErrBackupEncryptionWaiverUnsupported) {
+		t.Fatalf("record uniform-waiver offers = %v, want %v",
+			err, domain.ErrBackupEncryptionWaiverUnsupported)
+	}
+	requireNoStoredAdmission()
+}
+
 func testTrustProfile(t *testing.T, repo string, repositoryID int64) domain.AutomationTrustProfile {
 	t.Helper()
 	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{

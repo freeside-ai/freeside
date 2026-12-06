@@ -23,6 +23,13 @@ var ErrUncordonedUnplaced = errors.New("the launch waits outside the cordoned la
 
 var ErrInvalidAdmissionOffers = errors.New("invalid admission offers")
 
+func sameBackupEncryptionWaiver(a, b *domain.BackupEncryptionWaiver) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func (o AdmissionOffers) validate() error {
 	if len(o.Admissions) == 0 {
 		return fmt.Errorf("no admission offered: %w", ErrInvalidAdmissionOffers)
@@ -33,7 +40,8 @@ func (o AdmissionOffers) validate() error {
 		if admission.InvocationID != first.InvocationID || admission.RunID != first.RunID ||
 			admission.StageID != first.StageID || admission.AttemptID != first.AttemptID ||
 			admission.Backend != first.Backend || admission.OperatingMode != first.OperatingMode ||
-			admission.Base != first.Base {
+			admission.Base != first.Base ||
+			!sameBackupEncryptionWaiver(admission.BackupEncryptionWaiver, first.BackupEncryptionWaiver) {
 			return fmt.Errorf("offer %q differs from offer %q beyond its host: %w",
 				admission.ID, first.ID, ErrInvalidAdmissionOffers)
 		}
