@@ -325,3 +325,23 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 		t.Fatalf("cordoned digest with no cordon = %q, want none", got)
 	}
 }
+
+func TestCordonRunsRootIsTheConfigurationsRunsRoot(t *testing.T) {
+	t.Parallel()
+	cfg, account, state := cordonFixture(t)
+	link := filepath.Join(filepath.Dir(state), "state-link")
+	if err := os.Symlink(state, link); err != nil {
+		t.Fatal(err)
+	}
+	configured, err := CordonConfig(cfg, account, link, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := cordonRunsRoot(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != configured.RunsRoot {
+		t.Fatalf("cordonRunsRoot = %q, want the configuration's runs root %q", got, configured.RunsRoot)
+	}
+}

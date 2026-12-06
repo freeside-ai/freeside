@@ -73,3 +73,20 @@ func TestComposeConfiguredCordonNamesTheCordonCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestLookupCordonAccountIgnoresTmpdir(t *testing.T) {
+	replaced, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", replaced)
+	account, err := LookupCordonAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{"UserTemp": account.UserTemp, "UserCache": account.UserCache} {
+		if strings.HasPrefix(dir, replaced) {
+			t.Errorf("%s = %q, read from TMPDIR %q", name, dir, replaced)
+		}
+	}
+}
