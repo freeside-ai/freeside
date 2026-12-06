@@ -322,12 +322,13 @@ pkill -x FreesideMac
 ### Iterating on a Visible Change
 
 Look at a change through selected renders, check and record only the surface
-family it touches, and run the whole screenshot matrix once before push. The
-full `surfacesMatchRecordedPixels` pass draws 2,632 images across 17 named
-families one at a time on the main actor: a light surface at `large`,
-`xxxlarge`, `ax1`, and `ax5`, the sizes where an explicit Dynamic Type check
-branches, and a dark surface at `large`, plus `ax5` for six named wrapped-text
-specimens (#2250). Each family's digests live in its own flat resource file,
+family it touches, and run the full app test suite once before push. The
+`surfacesMatchRecordedPixels` pass compares the 36-key smoke set
+(`ScreenshotRegressionTests.smokeKeys`, spanning all 17 named families across
+light and dark surfaces, contrast, and `large`, `xxxlarge`, `ax1`, and `ax5`),
+while `makeSurfaces(at:)` still builds every primary surface across all 17
+families for selected renders and the accessibility insertion pass. Each
+family's digests live in its own flat resource file,
 `Tests/FreesideCoreTests/Resources/ScreenshotDigests-<family>.json` (mapped by
 longest dash-delimited prefix in `Tests/FreesideCoreTests/ScreenshotFamilies.swift`):
 
@@ -361,11 +362,11 @@ longest dash-delimited prefix in `Tests/FreesideCoreTests/ScreenshotFamilies.swi
      bash app/scripts/render-surfaces.sh /tmp/renders decision-system_health message-composer
    ```
 
-   A surface is a primary-surface key from
-   `Tests/FreesideCoreTests/Resources/ScreenshotDigests-<family>.json` without
-   its text-size suffix; `FREESIDE_RENDER_SIZES` defaults to `large` and takes
-   all six suite sizes, including `xsmall` and `ax3`, which the comparison
-   matrix skips. The script
+   A surface is any primary-surface name built by
+   `ScreenshotRegressionTests.makeSurfaces(at:)` (including surfaces outside
+   the 36-key smoke manifest); `FREESIDE_RENDER_SIZES` defaults to `large` and
+   takes all six suite sizes (`xsmall`, `large`, `xxxlarge`, `ax1`, `ax3`,
+   `ax5`). The script
    wraps the probe described under
    [Screenshot Regression Determinism](#screenshot-regression-determinism),
    which rejects the manifest's supplemental fixtures. It names each key the
@@ -427,22 +428,22 @@ longest dash-delimited prefix in `Tests/FreesideCoreTests/ScreenshotFamilies.swi
 
 5. **Then run the full suite once, before push.**
    `bash scripts/check.sh app test` compares every family's digests and runs
-   the rest of the app tests (including `taskHistoryEvidence`,
-   `publishedHandoffSurfaces`, the mounted countdown pairs, and the full
-   accessibility insertion pass). It comes after recording because a change
-   that moves pixels fails the comparison until its digests are recorded.
+   the rest of the app tests (including the mounted countdown pairs and the
+   full accessibility insertion pass). It comes after recording because a
+   change that moves pixels fails the comparison until its digests are
+   recorded.
 
 CI renders the matrix as two slices beside the other suites (see the
 Swift build cache under [Build and test](#build-and-test)).
 `FREESIDE_SCREENSHOT_SHARD=<index>/<count>`, with a zero-based index,
 selects one slice: every `count`th key of the sorted manifest. A slice
-compares only its own keys, and slice 0 also renders any key the manifest
-lacks and runs the whole-matrix checks against the manifest. Recording
-refuses a slice. The same selector splits the accessibility insertion pass
-(`insertingASurfaceUnderAnAssistiveClientDoesNotRecurse`) by sorted light
-surface name, so a slice inserts only its own surfaces; CI runs each
-slice's share of both, and slice 0 alone runs the suite's other tests. To
-run one slice of either locally, from `app/`:
+compares only its own keys, and slice 0 also renders any smoke key the
+manifest lacks and runs the whole-matrix checks against the manifest.
+Recording refuses a slice. The same selector splits the accessibility
+insertion pass (`insertingASurfaceUnderAnAssistiveClientDoesNotRecurse`)
+by sorted light surface name, so a slice inserts only its own surfaces;
+CI runs each slice's share of both, and slice 0 alone runs the suite's
+other tests. To run one slice of either locally, from `app/`:
 
 ```sh
 FREESIDE_SCREENSHOT_SHARD=0/2 swift test --only-use-versions-from-resolved-file --filter ScreenshotRegressionTests/surfacesMatchRecordedPixels
@@ -451,11 +452,11 @@ FREESIDE_SCREENSHOT_SHARD=1/2 swift test --only-use-versions-from-resolved-file 
 
 ### Screenshot Regression Determinism
 
-The macOS package tests compare exact dimensions-plus-RGBA digests at the
-Dynamic Type sizes where an explicit Dynamic Type check branches: a light
-surface at `large`, `xxxlarge`, `ax1`, and `ax5`, a dark surface at
-`large`, and six dark wrapped-text specimens also at `ax5` (the rule is
-`ScreenshotRegressionTests.matrixSizeNames`). Capture draws through
+The macOS package tests compare exact dimensions-plus-RGBA digests for the
+36-key smoke set spanning all 17 families across light and dark surfaces,
+desktop and phone widths, standard and increased contrast, and Dynamic Type
+sizes `large`, `xxxlarge`, `ax1`, and `ax5` (the rule is
+`ScreenshotRegressionTests.smokeKeys`). Capture draws through
 `ImageRenderer.render` into an explicit sRGB bitmap; comparison and recording use that same path. Explicit
 contrast is scoped in memory, and screenshot disclosure preferences use
 separate temporary suites. Ordinary launch inputs and host contrast behavior
@@ -740,8 +741,9 @@ and don't add up to the test phase. The script's header defines each phase's
 boundaries. It looks through the newest M pull request runs (default 200),
 which takes several minutes.
 
-`swift test` renders the whole screenshot matrix. While iterating on a
-visible change, follow
+`swift test` compares the smoke screenshot set and runs the full accessibility
+insertion pass across every light surface. While iterating on a visible
+change, follow
 [Iterating on a Visible Change](#iterating-on-a-visible-change) instead of
 re-running it after every step.
 

@@ -148,7 +148,7 @@
     "daemon/internal/ward/instruction_test.go": 9,
     "daemon/internal/ward/spec_test.go": 9
   },
-  "screenshot_digests": 2864,
+  "screenshot_digests": 36,
   "store_raw_mutation_tests": [
     "daemon/internal/store/admitted_image_internal_test.go",
     "daemon/internal/store/agent_base_upkeep_migration_internal_test.go",
