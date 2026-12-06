@@ -88,6 +88,9 @@ func (b *CodexReviewLifecycle) prepareReviewWorkspace(
 		if st.seedSnapshotDir != "" {
 			_ = os.RemoveAll(st.seedSnapshotDir)
 		}
+		if st.baseArchiveDir != "" {
+			_ = os.RemoveAll(st.baseArchiveDir)
+		}
 		if cleanup {
 			retErr = errors.Join(retErr, b.teardown(context.WithoutCancel(ctx), names, st))
 		}

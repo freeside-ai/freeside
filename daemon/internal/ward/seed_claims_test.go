@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -351,6 +353,120 @@ func TestHandoffRemovesTheBaseProofArchiveBeforeTheWriterIsCreated(t *testing.T)
 	}
 	if !checked {
 		t.Fatal("the writer was never created")
+	}
+}
+
+//nolint:paralleltest // Serial: fx.isolateScratch redirects the host temp dir with t.Setenv("TMPDIR")
+func TestHandoffTeardownRemovesBaseProofDirWhenReadBaseProofRemovalFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes a file from a read-only directory")
+	}
+	fx := newHandoffFixture(t)
+	fx.isolateScratch(t)
+	hs := fx.seed(t)
+	names := namesFor(hs.RunID)
+	var baseDir string
+	verifiedStillPresent := false
+	fx.rt.onExport = func(id string, _ io.Writer) error {
+		if id != names.Observer {
+			return nil
+		}
+		matches, err := filepath.Glob(filepath.Join(fx.scratchRoot, "freeside-handoff-"+hs.RunID+"-base-*"))
+		if err != nil {
+			return fmt.Errorf("glob base proof archive dir: %w", err)
+		}
+		if len(matches) != 1 {
+			return fmt.Errorf("base proof archive dirs = %q; want one", matches)
+		}
+		baseDir = matches[0]
+		t.Cleanup(func() { _ = os.Chmod(baseDir, 0o700) }) //nolint:gosec // test-owned directory
+		return os.Chmod(baseDir, 0o500)                    //nolint:gosec // test-owned directory
+	}
+	fx.rt.onDeleteContainer = func(id string) (bool, error) {
+		if id != names.Observer {
+			return false, nil
+		}
+		if baseDir == "" {
+			return false, errors.New("observer export did not capture base proof archive dir")
+		}
+		if _, err := os.Stat(baseDir); err != nil {
+			return false, fmt.Errorf("base proof archive dir missing before teardown retry: %w", err)
+		}
+		verifiedStillPresent = true
+		if err := os.Chmod(baseDir, 0o700); err != nil { //nolint:gosec // test-owned directory
+			return false, err
+		}
+		return false, nil
+	}
+	res, err := fx.backend(t).Handoff(context.Background(), hs)
+	if res != nil {
+		t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
+	}
+	if err != nil {
+		t.Fatalf("Handoff = %v", err)
+	}
+	if !verifiedStillPresent {
+		t.Fatal("observer delete hook never verified the failed first removal")
+	}
+	if _, err := os.Stat(baseDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("os.Stat(%q) after Handoff = %v, want os.ErrNotExist", baseDir, err)
+	}
+}
+
+//nolint:paralleltest // Serial: fx.isolateScratch redirects the host temp dir with t.Setenv("TMPDIR")
+func TestPrepareCodexReviewWorkspaceTeardownRemovesBaseProofDirWhenReadBaseProofRemovalFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes a file from a read-only directory")
+	}
+	fx := newHandoffFixture(t)
+	fx.isolateScratch(t)
+	seedSpec := fx.seed(t)
+	backend := fx.codexReviewLifecycle(t)
+	const runID = "review-base-teardown"
+	names := namesFor(runID)
+	var baseDir string
+	verifiedStillPresent := false
+	fx.rt.onExport = func(id string, _ io.Writer) error {
+		if id != names.Observer {
+			return nil
+		}
+		matches, err := filepath.Glob(filepath.Join(fx.scratchRoot, "freeside-handoff-"+runID+"-base-*"))
+		if err != nil {
+			return fmt.Errorf("glob base proof archive dir: %w", err)
+		}
+		if len(matches) != 1 {
+			return fmt.Errorf("base proof archive dirs = %q; want one", matches)
+		}
+		baseDir = matches[0]
+		t.Cleanup(func() { _ = os.Chmod(baseDir, 0o700) }) //nolint:gosec // test-owned directory
+		return os.Chmod(baseDir, 0o500)                    //nolint:gosec // test-owned directory
+	}
+	fx.rt.onDeleteContainer = func(id string) (bool, error) {
+		if id != names.Observer {
+			return false, nil
+		}
+		if baseDir == "" {
+			return false, errors.New("observer export did not capture base proof archive dir")
+		}
+		if _, err := os.Stat(baseDir); err != nil {
+			return false, fmt.Errorf("base proof archive dir missing before teardown retry: %w", err)
+		}
+		verifiedStillPresent = true
+		if err := os.Chmod(baseDir, 0o700); err != nil { //nolint:gosec // test-owned directory
+			return false, err
+		}
+		return false, nil
+	}
+	if _, err := backend.PrepareCodexReviewWorkspace(
+		t.Context(), &fakeCodexReviewJournal{}, runID, seedSpec.Seed.SourceDir, seedSpec.Seed.Base, 64,
+	); err != nil {
+		t.Fatalf("PrepareCodexReviewWorkspace = %v", err)
+	}
+	if !verifiedStillPresent {
+		t.Fatal("observer delete hook never verified the failed first removal")
+	}
+	if _, err := os.Stat(baseDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("os.Stat(%q) after PrepareCodexReviewWorkspace = %v, want os.ErrNotExist", baseDir, err)
 	}
 }
 

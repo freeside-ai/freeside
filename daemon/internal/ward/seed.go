@@ -799,8 +799,9 @@ func (b runtimeOps) readBaseProof(ctx context.Context, runID, id string, st *run
 	}
 	st.baseArchiveDir = dir
 	defer func() {
-		_ = os.RemoveAll(dir)
-		st.baseArchiveDir = ""
+		if err := os.RemoveAll(dir); err == nil {
+			st.baseArchiveDir = ""
+		}
 	}()
 	tarPath := filepath.Join(dir, "observer.tar")
 	if err := b.materializeRootFS(ctx, id, tarPath, CheckObservedBaseIdentity); err != nil {
