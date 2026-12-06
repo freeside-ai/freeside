@@ -16,10 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// CheckRerunKind is the package-owned outbox intent to rerun the failed jobs
-// of one workflow run attempt on a ready item's head, because its required
-// check failed on infrastructure (#3598). The reconciler enqueues it in the
-// transaction that raises the card's rerun count; CheckRerunner sends it.
 const CheckRerunKind = "publish.check_rerun"
 
 type checkRerun struct {
@@ -31,15 +27,10 @@ type checkRerun struct {
 	Attempt       int           `json:"attempt"`
 }
 
-// CheckRerunKey is the outbox key of the intent to rerun one attempt of a
-// workflow run for item. It names the attempt, so each attempt is rerun at
-// most once.
 func CheckRerunKey(item domain.ItemID, workflowRunID int64, attempt int) string {
 	return fmt.Sprintf("check-rerun/%s/%d/%d", item, workflowRunID, attempt)
 }
 
-// CheckRerunIntent is the key and payload of the intent to rerun run's
-// failed jobs on the pull request of a ready item bound to head.
 func CheckRerunIntent(item domain.ItemID, repo string, prNumber int, head string, run CheckRun) (string, []byte, error) {
 	intent := checkRerun{
 		ItemID: item, Repo: repo, PRNumber: prNumber, HeadSHA: head,
@@ -80,8 +71,6 @@ func decodeCheckRerun(entry store.QueueEntry) (checkRerun, error) {
 	return c, nil
 }
 
-// CheckRerunBackupPayloadDigests validates an intent before backup accepts
-// the outbox as complete. The intent references no artifact.
 func CheckRerunBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	if _, err := decodeCheckRerun(entry); err != nil {
 		return nil, err
@@ -89,20 +78,11 @@ func CheckRerunBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, er
 	return nil, nil
 }
 
-// CheckRerunner sends pending rerun intents: POST
-// /repos/{repo}/actions/runs/{id}/rerun-failed-jobs, on a token that holds
-// only CheckRerunPermissions. Before it sends, it re-reads the intent's ready
-// item and the run, and completes the intent without sending when the item
-// left the head or the run is no longer the failed attempt the intent names.
-// That read, not the outbox mark, is what keeps a crash between the POST and
-// the mark from rerunning the attempt twice. It writes to no other endpoint.
 type CheckRerunner struct {
 	store *store.Store
 	forge *forge
 }
 
-// NewCheckRerunner wires the rerunner. tokens must mint only
-// CheckRerunPermissions (CheckRerunTokenSource).
 func NewCheckRerunner(s *store.Store, tokens TokenSource, client *http.Client, baseURL string) (*CheckRerunner, error) {
 	if s == nil || tokens == nil || client == nil || strings.TrimSpace(baseURL) == "" {
 		return nil, errors.New("check rerun: nil or empty dependency")
@@ -110,8 +90,6 @@ func NewCheckRerunner(s *store.Store, tokens TokenSource, client *http.Client, b
 	return &CheckRerunner{store: s, forge: newForge(tokens, client, strings.TrimRight(baseURL, "/"))}, nil
 }
 
-// Run sends on the supplied interval until ctx ends. Pass errors are reported
-// without stopping later passes.
 func (r *CheckRerunner) Run(ctx context.Context, interval time.Duration, report func(error)) error {
 	if interval <= 0 {
 		return errors.New("check rerun: interval must be positive")
@@ -130,17 +108,13 @@ func (r *CheckRerunner) Run(ctx context.Context, interval time.Duration, report 
 		}
 		select {
 		case <-ctx.Done():
-			running.Lock() // wait for the pass in flight
+			running.Lock()
 			return nil
 		case <-ticker.C:
 		}
 	}
 }
 
-// Pass sends every pending intent once. Errors crossing this boundary are
-// fixed text: transports and token sources may echo credentials. A refused
-// mint, which an installation that has not accepted actions: write gets,
-// leaves every intent pending for the next pass.
 func (r *CheckRerunner) Pass(ctx context.Context) error {
 	var pending []store.QueueEntry
 	if err := r.store.Read(ctx, func(tx *store.ReadTx) (err error) {
@@ -196,9 +170,6 @@ func (r *CheckRerunner) send(ctx context.Context, entry store.QueueEntry) error 
 	})
 }
 
-// itemOnHead reports whether the intent's item is still an open ready item
-// on the intent's pull request and head. A rerun for anything else is
-// stale and completes without sending.
 func (r *CheckRerunner) itemOnHead(ctx context.Context, intent checkRerun) (bool, error) {
 	var item domain.AttentionItem
 	err := r.store.Read(ctx, func(tx *store.ReadTx) (err error) {
@@ -216,9 +187,6 @@ func (r *CheckRerunner) itemOnHead(ctx context.Context, intent checkRerun) (bool
 		item.PRReference.Repo == intent.Repo && item.PRReference.Number == intent.PRNumber, nil
 }
 
-// rerunDue reads the workflow run and reports whether it is still the
-// completed attempt the intent names. A later attempt or a run in progress
-// means the rerun already happened.
 func (f *forge) rerunDue(ctx context.Context, repo repoRef, intent checkRerun) (bool, error) {
 	path := fmt.Sprintf("/repos/%s/actions/runs/%d", repo.path(), intent.WorkflowRunID)
 	resp, err := f.do(ctx, http.MethodGet, repo, path, "", nil)
@@ -244,8 +212,6 @@ func (f *forge) rerunDue(ctx context.Context, repo repoRef, intent checkRerun) (
 	return run.RunAttempt == intent.Attempt && run.Status == "completed", nil
 }
 
-// rerunFailedJobs asks GitHub to rerun a run's failed jobs. A refusal that
-// says the run is already running is the state the call asks for.
 func (f *forge) rerunFailedJobs(ctx context.Context, repo repoRef, runID int64) error {
 	path := fmt.Sprintf("/repos/%s/actions/runs/%d/rerun-failed-jobs", repo.path(), runID)
 	resp, err := f.do(ctx, http.MethodPost, repo, path, "", nil)
@@ -267,29 +233,20 @@ func (f *forge) rerunFailedJobs(ctx context.Context, repo repoRef, runID int64) 
 	return fmt.Errorf("rerun failed jobs: %w", &APIError{Status: resp.StatusCode, RequestPath: path})
 }
 
-// CheckRerunTokenSource caches only the rerun grant, separately from
-// publication, filing, label, and read credentials. Each call revalidates
-// trust and the App binding before it looks in the cache.
 type CheckRerunTokenSource struct {
 	minter *Minter
 	now    func() time.Time
-	// cache holds no lock across the authority resolution or the mint
-	// (tokenCache).
-	cache *tokenCache
+	cache  *tokenCache
 }
 
 func NewCheckRerunTokenSource(m *Minter, now func() time.Time) *CheckRerunTokenSource {
 	return &CheckRerunTokenSource{minter: m, now: now, cache: newTokenCache(now)}
 }
 
-// Format renders the source without its cache.
 func (*CheckRerunTokenSource) Format(f fmt.State, _ rune) {
 	io.WriteString(f, "publish.CheckRerunTokenSource") //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
 }
 
-// Token mints only CheckRerunPermissions for the repository's current
-// trusted installation. An installation that has not accepted actions: write
-// refuses the mint.
 func (s *CheckRerunTokenSource) Token(ctx context.Context, repo string) (InstallationToken, error) {
 	if s == nil || s.minter == nil || s.now == nil {
 		return InstallationToken{}, errors.New("check rerun token: nil dependency")

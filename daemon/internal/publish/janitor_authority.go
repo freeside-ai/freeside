@@ -9,17 +9,11 @@ import (
 	"time"
 )
 
-// TrustedOwner is one owner account the operator has approved for a public
-// registration. Login and ID are both required: neither a renamed account nor
-// a reused login may inherit the other coordinate's authority.
 type TrustedOwner struct {
 	Login string
 	ID    int64
 }
 
-// TrustedInstallation binds one canonical installation to the exact repository
-// IDs it may serve. The source aggregates every trusted repository for an
-// installation into one record so reconciliation compares one complete set.
 type TrustedInstallation struct {
 	RegistrationID int64
 	InstallationID int64
@@ -28,11 +22,6 @@ type TrustedInstallation struct {
 	RepositoryIDs  []int64
 }
 
-// PendingInstallationEnvelope is the bounded, non-authoritative exception that
-// lets a native install or selected-repository expansion finish without racing
-// the janitor. A zero InstallationID is allowed only before GitHub assigns one.
-// CurrentRepositoryIDs bind an expansion to the trusted base set;
-// ExpectedRepositoryIDs are the exact post-change set.
 type PendingInstallationEnvelope struct {
 	ActiveEpoch            int64
 	DurableIntentRevision  int64
@@ -46,25 +35,15 @@ type PendingInstallationEnvelope struct {
 	ExpiresAt              time.Time
 }
 
-// InstallationAuthority is the canonical local snapshot for one registration.
-// ActiveEpoch and DurableIntentRevision identify the only pending envelope that
-// may receive the temporary reconciliation exception. Trusted installations
-// remain authoritative independently of that pending-intent frontier.
 type InstallationAuthority struct {
-	ActiveEpoch           int64
-	DurableIntentRevision int64
-	TrustedOwners         []TrustedOwner
-	TrustedInstallations  []TrustedInstallation
-	Pending               *PendingInstallationEnvelope
-	// QuarantinedInstallationIDs are terminal exclusions from the journal,
-	// including IDs no longer present in the authored active bindings.
+	ActiveEpoch                int64
+	DurableIntentRevision      int64
+	TrustedOwners              []TrustedOwner
+	TrustedInstallations       []TrustedInstallation
+	Pending                    *PendingInstallationEnvelope
 	QuarantinedInstallationIDs []int64
 }
 
-// InstallationAuthoritySource supplies the canonical installation bindings and
-// pending envelope for one stable numeric App registration. Returned values are
-// trusted local policy, but still validated before they can drive credentials
-// or destructive effects.
 type InstallationAuthoritySource interface {
 	InstallationAuthority(ctx context.Context, registrationID int64) (InstallationAuthority, error)
 }
@@ -75,21 +54,15 @@ type trustedOwnerKey struct {
 }
 
 type authorityCandidate struct {
-	pending bool
-	// kept marks an installation that only an expired envelope matches. The
-	// janitor leaves it in place from its metadata alone: it mints no token
-	// for it, gives it no coverage, and never reports it ready.
-	kept                  bool
-	activeEpoch           int64
-	durableIntentRevision int64
-	installationID        int64
-	account               string
-	accountID             int64
-	repositoryIDs         []int64
-	allowedRepositoryIDs  []int64
-	// expiredExpansionRepositoryIDs is the post-change set an expired
-	// envelope named for this trusted installation. A grant equal to it is
-	// not drift, but coverage stays allowedRepositoryIDs.
+	pending                       bool
+	kept                          bool
+	activeEpoch                   int64
+	durableIntentRevision         int64
+	installationID                int64
+	account                       string
+	accountID                     int64
+	repositoryIDs                 []int64
+	allowedRepositoryIDs          []int64
 	expiredExpansionRepositoryIDs []int64
 }
 
@@ -97,18 +70,10 @@ type validatedInstallationAuthority struct {
 	trustedOwners map[trustedOwnerKey]struct{}
 	trusted       map[int64]authorityCandidate
 	pending       *authorityCandidate
-	// expired is the current epoch and revision's envelope once its expiry
-	// has passed. Only candidate reads it, to keep the installation it names;
-	// it is never pending authority, so it authorizes no onboarding token,
-	// coverage, or readiness.
-	expired     *authorityCandidate
-	quarantined map[int64]struct{}
+	expired       *authorityCandidate
+	quarantined   map[int64]struct{}
 }
 
-// InstallationAuthorityAllowsRepository re-runs the credential-bound
-// authority gate and reports whether a durable trusted installation currently
-// names repositoryID. Callers must not infer repository authority by reading
-// the exported snapshot fields directly.
 func InstallationAuthorityAllowsRepository(
 	app AppCredentials,
 	snapshot InstallationAuthority,
@@ -269,9 +234,6 @@ func validateInstallationAuthority(
 		}
 	}
 
-	// Stale or superseded envelopes are structurally valid history, but grant
-	// no reconciliation exception. Ordinary unknown-installation cleanup
-	// therefore resumes without trusting them.
 	if pending.ActiveEpoch != snapshot.ActiveEpoch ||
 		pending.DurableIntentRevision != snapshot.DurableIntentRevision {
 		return validated, nil
@@ -289,10 +251,6 @@ func validateInstallationAuthority(
 		repositoryIDs:         expectedIDs,
 		allowedRepositoryIDs:  currentIDs,
 	}
-	// An expired envelope at the current frontier still names the
-	// installation this daemon is onboarding. Deleting it would cost the
-	// operator a reinstall (#3434), so it keeps that installation until a
-	// replacement intent covers it, but it is never pending authority.
 	if !pending.ExpiresAt.After(now) {
 		envelope.pending = false
 		validated.expired = envelope
@@ -385,9 +343,6 @@ func (a validatedInstallationAuthority) candidate(
 		}
 		return authorityCandidate{}, false, true
 	}
-	// Validation already refused an envelope that omits or contradicts a
-	// trusted binding, so an expired envelope reaching here names an
-	// installation no trusted binding holds.
 	if a.expired != nil &&
 		(a.expired.installationID == 0 || a.expired.installationID == installation.ID) {
 		if a.expired.account == strings.ToLower(installation.Account.Login) &&

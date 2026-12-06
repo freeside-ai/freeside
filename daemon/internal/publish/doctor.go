@@ -6,8 +6,6 @@ import (
 	"fmt"
 )
 
-// CredentialFindingCode is the closed vocabulary for publish-credential
-// doctor findings.
 type CredentialFindingCode string
 
 const (
@@ -25,8 +23,6 @@ const (
 	CredentialFindingUnexpectedEntry    CredentialFindingCode = "unexpected_keystore_entry"
 )
 
-// AllCredentialFindingCodes is the single registration point for doctor
-// findings.
 var AllCredentialFindingCodes = []CredentialFindingCode{
 	CredentialFindingBadPermissions,
 	CredentialFindingMissingKey,
@@ -75,8 +71,6 @@ func credentialFinding(
 	}
 }
 
-// CredentialFinding carries safe numeric coordinates. KeyID is populated only
-// for detectable key reuse and is the public SHA-256 fingerprint GitHub shows.
 type CredentialFinding struct {
 	Code           CredentialFindingCode
 	RegistrationID int64
@@ -84,11 +78,6 @@ type CredentialFinding struct {
 	KeyID          string
 }
 
-// janitorFaultSource is the reporting half of the always-on janitor. The
-// doctor discovers it on the JanitorStatus it already holds rather than taking
-// it as a second dependency, so the fault explaining a shut gate always comes
-// from the janitor that shut it. A JanitorStatus that does not implement it
-// degrades to the generic inactive finding.
 type janitorFaultSource interface {
 	RegistrationFaults() []JanitorRegistrationFault
 }
@@ -101,9 +90,6 @@ type janitorIncompleteSource interface {
 	IncompleteRegistrations() []JanitorRegistrationIncomplete
 }
 
-// CredentialDoctor checks the local keystore and canonical App metadata. It
-// reports conformance findings but returns operational/API failures as errors,
-// so an unreachable forge cannot look like a clean bill of health.
 type CredentialDoctor struct {
 	onboarder *CredentialOnboarder
 	janitor   JanitorStatus
@@ -113,9 +99,6 @@ func NewCredentialDoctor(onboarder *CredentialOnboarder, janitor JanitorStatus) 
 	return &CredentialDoctor{onboarder: onboarder, janitor: janitor}
 }
 
-// Check verifies every local registration plus every expected registration.
-// Expected registrations let a restored or new machine diagnose the absence of
-// its per-machine key before that key exists in the local keystore.
 func (d *CredentialDoctor) Check(
 	ctx context.Context,
 	expected []AppRegistration,
@@ -140,11 +123,6 @@ func (d *CredentialDoctor) Check(
 		return []CredentialFinding{credentialFinding(CredentialFindingLegacyLayout, 0, 0, "")}, nil
 	}
 
-	// Enumeration skips an entry that could never be a registration rather
-	// than denying every one of them (#284), so the doctor is where a skipped
-	// entry surfaces. It is gathered before enumeration and carried through
-	// the failure returns below: a damaged record must not hide the artifact
-	// sitting next to it.
 	var findings []CredentialFinding
 	unexpected, err := d.onboarder.keystore.UnexpectedEntries()
 	if err != nil {
@@ -159,12 +137,6 @@ func (d *CredentialDoctor) Check(
 
 	apps, err := d.onboarder.keystore.ListApps()
 	if err != nil {
-		// Enumeration fails closed on the whole keystore, so whenever the
-		// failure belongs to one record its owner ID rides every finding
-		// code, not only the unreadable one: an operator told "missing key"
-		// or "bad permissions" with no owner cannot tell which of several
-		// registrations is blocking every resolver and janitor cycle. A
-		// keystore-wide failure carries no owner and reports zero.
 		var unreadable *UnreadableRegistrationError
 		var ownerID int64
 		if errors.As(err, &unreadable) {
@@ -249,13 +221,6 @@ func (d *CredentialDoctor) Check(
 	return findings, nil
 }
 
-// janitorCode separates a registration the janitor is actively failing or
-// repeatedly removing from one that is merely waiting for its first pass. All
-// shut the same gate, but #281 made failures survivable and #290 makes removal
-// churn diagnosable, so neither state has another announcement path. A fault
-// takes precedence; its reason stays in the janitor because it may quote a
-// remote or operator-authored value, while CredentialFinding carries safe
-// coordinates only.
 func (d *CredentialDoctor) janitorCode(registrationID int64) CredentialFindingCode {
 	if faults, ok := d.janitor.(janitorFaultSource); ok {
 		for _, fault := range faults.RegistrationFaults() {

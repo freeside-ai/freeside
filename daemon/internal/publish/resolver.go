@@ -16,10 +16,6 @@ const (
 	installationMaxPages = 100
 )
 
-// InstallationBinding is the non-secret identity selected for a repository
-// owner. RegistrationID is GitHub's stable numeric App ID; OwnerID identifies
-// the account that owns the registration; InstallationID and AccountID name
-// the selected installation and its account.
 type InstallationBinding struct {
 	RegistrationID      int64
 	RegistrationOwner   string
@@ -29,8 +25,6 @@ type InstallationBinding struct {
 	AccountID           int64
 }
 
-// ResolutionFailureReason is the safe, closed vocabulary retained for an
-// installation object that failed validation.
 type ResolutionFailureReason string
 
 const (
@@ -41,8 +35,6 @@ const (
 	ResolutionPrivateOwnerMismatch         ResolutionFailureReason = "private_installation_owner_mismatch"
 )
 
-// AllResolutionFailureReasons is the single registration point for auditable
-// installation-resolution failure reasons.
 var AllResolutionFailureReasons = []ResolutionFailureReason{
 	ResolutionPrivateMultipleInstallations,
 	ResolutionIdentityMismatch,
@@ -64,9 +56,6 @@ func (r ResolutionFailureReason) valid() bool {
 	}
 }
 
-// ResolutionFailure records safe coordinates for a returned installation
-// object that failed validation. It deliberately omits the observed account
-// text: every decoded string is untrusted and may contain credential material.
 type ResolutionFailure struct {
 	RegistrationID int64
 	ExpectedOwner  string
@@ -84,10 +73,6 @@ func (e *ResolutionFailure) Error() string {
 
 func (e *ResolutionFailure) Is(target error) bool { return target == ErrInstallationResolution }
 
-// InstallationResolver discovers the installation for a repository owner by
-// enumerating every locally trusted App registration. Installation IDs are
-// observations, never configuration: each Resolve re-reads GitHub and validates
-// the returned App and account identities before selecting one.
 type InstallationResolver struct {
 	keystore *Keystore
 	client   *http.Client
@@ -116,31 +101,10 @@ type resolverJanitorRepositoryAwaiter interface {
 	AwaitAllowsRepository(registrationID, installationID, repositoryID int64) bool
 }
 
-// NewInstallationResolver wires owner resolution without janitor coverage.
-// It exists for explicit fail-closed construction tests; every registration
-// will be refused before GitHub is contacted.
 func NewInstallationResolver(ks *Keystore, client *http.Client, baseURL string, now func() time.Time) *InstallationResolver {
-	// Trailing slash trimmed: installation paths concatenate a leading-slash
-	// path onto baseURL, so a raw trailing slash would double the separator.
 	return &InstallationResolver{keystore: ks, client: noRedirect(client), baseURL: strings.TrimRight(baseURL, "/"), now: now}
 }
 
-// NewInstallationResolverWithJanitor wires resolution to the always-on
-// installation janitor. The status gates resolution twice: nothing reaches
-// GitHub while no candidate registration is covered by the janitor's latest
-// successful pass, and a binding is only returned for a registration that pass
-// covered. Coverage of a registration that produced no match for the requested
-// owner is therefore no longer required, since that registration never provides
-// the token the gate exists to prove cleanup for; every registration is still
-// enumerated and matched, so ambiguity detection is untouched (#291).
-//
-// This narrows the janitor gate only. Resolution still fails closed for every
-// owner when a registration cannot be enumerated or validated at all, because
-// an unreadable registration's accounts are unknown and the match set it would
-// have contributed to must be complete for ambiguity detection to be sound
-// (keystore.go's enumeration rule, #279). A registration whose fault also
-// breaks its listing (a revoked key, a forge outage scoped to it) therefore
-// still denies unrelated owners.
 func NewInstallationResolverWithJanitor(
 	ks *Keystore,
 	client *http.Client,
@@ -168,17 +132,10 @@ type installationResponse struct {
 	} `json:"account"`
 }
 
-// Resolve returns the unique registration and installation whose canonical
-// installation account matches owner. A private registration may have only
-// its owner's single installation. No match or more than one match fails
-// closed.
 func (r *InstallationResolver) Resolve(ctx context.Context, owner string) (InstallationBinding, error) {
 	return r.resolve(ctx, owner, 0)
 }
 
-// ResolveRegistration returns the installation for owner under one explicitly
-// selected registration. Onboarding uses this scoped form so another local App
-// cannot satisfy the selected registration's prerequisite.
 func (r *InstallationResolver) ResolveRegistration(
 	ctx context.Context,
 	owner string,
@@ -234,19 +191,6 @@ func (r *InstallationResolver) resolve(
 		}
 		apps = selected
 	}
-	// A candidate set with no covered registration can never produce a usable
-	// binding, so refusing it here spares GitHub every App key while the
-	// janitor is absent, starting, or stopped. The scoped form's candidate set
-	// is one registration, so its gate is unchanged (#291).
-	//
-	// This is a guard, not an invariant, and no snapshot of coverage could make
-	// it one: a pass may begin after the count and before the requests go out,
-	// so a listing can always reach GitHub for a registration whose pass is
-	// about to fail and withdraw it. The invariant is the token gate below,
-	// which is re-read after matching and re-checked at the mint.
-	// The floor needs one covered registration, so it reads the served view
-	// first and waits for a running pass only when that view covers none: a
-	// faulted sibling must not hold this resolution for a whole pass.
 	covered := slices.ContainsFunc(apps, func(app AppCredentials) bool {
 		return r.janitor != nil && r.janitor.ActiveFor(app.AppID)
 	}) || slices.ContainsFunc(apps, func(app AppCredentials) bool {
@@ -322,15 +266,6 @@ func (r *InstallationResolver) resolve(
 		}
 	}
 
-	// Every registration was enumerated and matched above, so the match set is
-	// still computed over the complete candidate set and an uncovered
-	// registration that does match still denies: a narrowing can never launder
-	// an ambiguity into a confident single match. What no longer denies is a
-	// registration that produced no match, because it never provides the token
-	// the gate exists to prove cleanup for (#291).
-	//
-	// The floor above returns unless some registration is covered, so a janitor
-	// is present by the time any match exists.
 	for _, match := range matches {
 		if !janitorActiveFor(r.janitor, match.RegistrationID) {
 			return InstallationBinding{}, janitorInactiveError(r.janitor, match.RegistrationID)
@@ -405,9 +340,6 @@ func janitorInactiveError(status JanitorStatus, registrationIDs ...int64) error 
 			)
 		}
 	}
-	// Before repository matching, any candidate without a completed-pass cause
-	// may still become covered by its first pass. Only a known single
-	// registration, or a candidate set diagnosed in full, is definitive.
 	if len(causeByRegistration) == len(requested) {
 		causes := make([]error, 0, len(requested))
 		seen := make(map[int64]struct{}, len(requested))

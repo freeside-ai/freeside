@@ -11,15 +11,11 @@ import (
 	"time"
 )
 
-// AppBotIdentity is the public Git attribution GitHub binds to one App.
-// It carries no credential or publication authority.
 type AppBotIdentity struct {
 	AppSlug   string
 	BotUserID int64
 }
 
-// GitHubAppBotIdentityResolver derives commit attribution from the same
-// trusted App registration selected by the repository token source.
 type GitHubAppBotIdentityResolver struct {
 	tokens   TokenSource
 	keystore *Keystore
@@ -27,11 +23,6 @@ type GitHubAppBotIdentityResolver struct {
 	baseURL  string
 	now      func() time.Time
 
-	// mu guards only cache and looking. It is never held across the token
-	// source or the GitHub bot lookup, so one repository's slow call never
-	// delays another's identity. Cold callers for one repository wait on
-	// the lookup already running for it (looking), so they don't burst the
-	// identity endpoint.
 	mu      sync.Mutex
 	cache   map[string]appBotIdentityCacheEntry
 	looking map[string]chan struct{}
@@ -47,9 +38,6 @@ type appBotIdentityCacheEntry struct {
 	identity       AppBotIdentity
 }
 
-// NewGitHubAppBotIdentityResolver constructs a resolver over the production
-// token and credential authorities. The client never follows redirects so its
-// installation token cannot be forwarded to another endpoint.
 func NewGitHubAppBotIdentityResolver(
 	tokens TokenSource,
 	keystore *Keystore,
@@ -67,10 +55,6 @@ func NewGitHubAppBotIdentityResolver(
 	}, nil
 }
 
-// InspectAppBotIdentity resolves one keystore-validated App registration's
-// public bot account without minting or circulating an installation token.
-// It shares the production resolver's strict response validation and returns
-// only public attribution coordinates.
 func InspectAppBotIdentity(
 	ctx context.Context,
 	app AppCredentials,
@@ -83,10 +67,6 @@ func InspectAppBotIdentity(
 	return lookupAppBotIdentity(ctx, app, noRedirect(client), strings.TrimRight(baseURL, "/"), "")
 }
 
-// Resolve authenticates the current token and registration binding, then
-// reuses the canonical bot observation while that exact token lease remains
-// usable. Invocation-level callers decide when this current-authority check is
-// required; a cache hit here never bypasses it.
 func (r *GitHubAppBotIdentityResolver) Resolve(
 	ctx context.Context,
 	repo string,
@@ -97,7 +77,6 @@ func (r *GitHubAppBotIdentityResolver) Resolve(
 	return r.revalidate(ctx, repo)
 }
 
-// Revalidate names the import boundary's explicit current-binding check.
 func (r *GitHubAppBotIdentityResolver) Revalidate(
 	ctx context.Context,
 	repo string,
@@ -108,9 +87,6 @@ func (r *GitHubAppBotIdentityResolver) Revalidate(
 	return r.revalidate(ctx, repo)
 }
 
-// revalidate authenticates the selected registration/token binding and only
-// then trusts or refreshes the returned GitHub bot object. Every call takes
-// the token first, so a cache hit still runs the current-authority check.
 func (r *GitHubAppBotIdentityResolver) revalidate(
 	ctx context.Context,
 	repo string,

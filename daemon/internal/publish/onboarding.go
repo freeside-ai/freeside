@@ -17,10 +17,6 @@ import (
 
 const maxImportedPEMBytes = 64 << 10
 
-// AppRegistration is the non-secret identity needed to provision a distinct
-// private key on another machine. Portable enrollment owns how this metadata
-// reaches that machine; this package verifies it against GitHub before the
-// imported key can replace local credentials.
 type AppRegistration struct {
 	Owner      string        `json:"owner"`
 	OwnerID    int64         `json:"owner_id"`
@@ -65,7 +61,6 @@ func (r AppRegistration) validate() error {
 	return nil
 }
 
-// Registration returns the credential's non-secret registration identity.
 func (c AppCredentials) Registration() AppRegistration {
 	return AppRegistration{
 		Owner: c.Owner, OwnerID: c.OwnerID, Visibility: c.Visibility,
@@ -73,8 +68,6 @@ func (c AppCredentials) Registration() AppRegistration {
 	}
 }
 
-// CredentialStepKind is the next operator action in the public per-user
-// credential prerequisite.
 type CredentialStepKind string
 
 const (
@@ -84,8 +77,6 @@ const (
 	CredentialStepReady    CredentialStepKind = "ready"
 )
 
-// AllCredentialStepKinds is the single registration point for onboarding
-// steps.
 var AllCredentialStepKinds = []CredentialStepKind{
 	CredentialStepRegister,
 	CredentialStepKey,
@@ -109,10 +100,6 @@ func credentialStep(step CredentialStep) CredentialStep {
 	return step
 }
 
-// CredentialStep describes one safe operator action. ManifestFields is present
-// only for registration and contains no credential. URL is present for key
-// generation or installation. Binding is present only when the prerequisite is
-// complete.
 type CredentialStep struct {
 	Kind                            CredentialStepKind
 	Registration                    *AppRegistration
@@ -124,9 +111,6 @@ type CredentialStep struct {
 	Binding                         *InstallationBinding
 }
 
-// CredentialRequest supplies the operator identity, repository owner, and any
-// already durable registration identity. A nil Registration means this is the
-// first machine and no registration is known yet.
 type CredentialRequest struct {
 	Operator        string
 	OperatorID      int64
@@ -136,8 +120,6 @@ type CredentialRequest struct {
 	Manifest        Manifest
 }
 
-// CredentialOnboarder composes the registrar, keystore, and installation
-// resolver into the prerequisite steps consumed by setup/onboard packaging.
 type CredentialOnboarder struct {
 	keystore   *Keystore
 	registrar  *Registrar
@@ -148,9 +130,6 @@ type CredentialOnboarder struct {
 	now        func() time.Time
 }
 
-// NewCredentialOnboarder constructs the public per-user onboarding flow.
-// Janitor coverage remains mandatory because even installation discovery must
-// not make a registration operational without reconciliation.
 func NewCredentialOnboarder(
 	ks *Keystore,
 	client *http.Client,
@@ -158,9 +137,6 @@ func NewCredentialOnboarder(
 	now func() time.Time,
 	janitor JanitorStatus,
 ) *CredentialOnboarder {
-	// Normalize once so every consumer (the onboarder's own URL builders and
-	// the registrar/resolver it composes) shares the same trailing-slash-free
-	// base; the leaf constructors trim again defensively for direct callers.
 	apiBaseURL = strings.TrimRight(apiBaseURL, "/")
 	webBaseURL = strings.TrimRight(webBaseURL, "/")
 	return &CredentialOnboarder{
@@ -174,9 +150,6 @@ func NewCredentialOnboarder(
 	}
 }
 
-// Next returns the next prerequisite action without performing an interactive
-// browser effect. The packaging layer owns opening the emitted URL or posting
-// the manifest form.
 func (o *CredentialOnboarder) Next(ctx context.Context, req CredentialRequest) (CredentialStep, error) {
 	if o == nil || o.keystore == nil || o.registrar == nil || o.resolver == nil ||
 		o.client == nil || o.now == nil || o.apiBaseURL == "" || o.webBaseURL == "" {
@@ -264,11 +237,6 @@ func (o *CredentialOnboarder) Next(ctx context.Context, req CredentialRequest) (
 		req.RepositoryOwner,
 		registration.AppID,
 	)
-	// A temporarily inactive janitor (starting up, or mid-pass with coverage
-	// deliberately cleared) is not-ready, not a fatal error: coverage cannot
-	// yet confirm an installation, so surface the install/resume step just as
-	// a confirmed absence does. WaitForInstallation treats the two conditions
-	// identically; Next stays symmetric.
 	if errors.Is(err, ErrNoInstallation) || errors.Is(err, ErrJanitorInactive) {
 		installURL, urlErr := o.InstallationURL(*registration)
 		if urlErr != nil {
@@ -293,8 +261,6 @@ func (o *CredentialOnboarder) Next(ctx context.Context, req CredentialRequest) (
 	}), nil
 }
 
-// CompleteRegistration exchanges the manifest code for the operator's public
-// personal registration and lands its initial key directly in the keystore.
 func (o *CredentialOnboarder) CompleteRegistration(
 	ctx context.Context,
 	code, operator string,
@@ -308,9 +274,6 @@ func (o *CredentialOnboarder) CompleteRegistration(
 	})
 }
 
-// KeySettingsURL is the personal-account App settings page containing the
-// private-key generator. The public default never uses an organization-owned
-// registration.
 func (o *CredentialOnboarder) KeySettingsURL(registration AppRegistration) (string, error) {
 	if o == nil || o.webBaseURL == "" {
 		return "", errors.New("credential onboarding: empty web base URL")
@@ -324,7 +287,6 @@ func (o *CredentialOnboarder) KeySettingsURL(registration AppRegistration) (stri
 	return o.webBaseURL + "/settings/apps/" + url.PathEscape(registration.Slug), nil
 }
 
-// InstallationURL is GitHub's native install-or-request-approval page.
 func (o *CredentialOnboarder) InstallationURL(registration AppRegistration) (string, error) {
 	if o == nil || o.webBaseURL == "" {
 		return "", errors.New("credential onboarding: empty web base URL")
@@ -335,16 +297,8 @@ func (o *CredentialOnboarder) InstallationURL(registration AppRegistration) (str
 	return o.webBaseURL + "/apps/" + url.PathEscape(registration.Slug) + "/installations/new", nil
 }
 
-// rsaPrivateKeyPEMHeader opens the one key format GitHub's manifest flow
-// returns. It is split so the source holds no credential-shaped line: agents
-// work on this repository, and one that quoted the whole header into its
-// transcript or a reply would trip the export scan and the importer's
-// credential rules (#3305).
 const rsaPrivateKeyPEMHeader = "-----BEGIN " + "RSA PRIVATE KEY-----"
 
-// ImportKey verifies a downloaded PEM against the canonical App and its
-// visibility before it can replace local credentials. The bounded PEM bytes
-// are cleared after parsing; only the parsed key reaches SaveApp.
 func (o *CredentialOnboarder) ImportKey(
 	ctx context.Context,
 	registration AppRegistration,
@@ -394,9 +348,6 @@ func (o *CredentialOnboarder) ImportKey(
 		if !sameRegistration(existing.Registration(), registration) {
 			return AppCredentials{}, fmt.Errorf("credential onboarding: %w", ErrAppRegistrationMismatch)
 		}
-		// Additional-key downloads do not reissue the one-time manifest
-		// secrets. Preserve them when this is an in-place machine-key
-		// rotation instead of erasing still-valid local metadata.
 		creds.WebhookSecret = existing.WebhookSecret
 		creds.ClientSecret = existing.ClientSecret
 	} else if !errors.Is(err, ErrNoAppRegistration) {
@@ -412,8 +363,6 @@ func (o *CredentialOnboarder) ImportKey(
 	return creds, nil
 }
 
-// WaitForInstallation polls canonical App-authenticated discovery until the
-// selected installation appears or the context ends.
 func (o *CredentialOnboarder) WaitForInstallation(
 	ctx context.Context,
 	registrationID int64,
@@ -431,9 +380,6 @@ func (o *CredentialOnboarder) WaitForInstallation(
 		if err == nil {
 			return binding, nil
 		}
-		// The always-on janitor deliberately clears coverage while each new
-		// exhaustive pass is in flight. Both no installation and temporarily
-		// inactive coverage mean "keep observing", never "operate anyway".
 		if !errors.Is(err, ErrNoInstallation) && !errors.Is(err, ErrJanitorInactive) {
 			return InstallationBinding{}, fmt.Errorf("credential onboarding: wait for installation: %w", err)
 		}

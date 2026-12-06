@@ -1,5 +1,3 @@
-// Package publishtest holds test helpers for opening the App authority. It is
-// imported only by tests.
 package publishtest
 
 import (
@@ -16,11 +14,6 @@ var (
 	held   = map[string]*publish.AuthorityWriterLock{}
 )
 
-// HoldAuthority creates stateDir owner-only when it is missing and returns the
-// App authority writer lock on it, released when the test that first took it
-// ends. A test that opens the keystore and the authority store over one
-// directory, as a process does, gets the same handle for both: a second
-// acquisition would conflict with the first.
 func HoldAuthority(t testing.TB, stateDir string) *publish.AuthorityWriterLock {
 	t.Helper()
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
@@ -49,8 +42,6 @@ func HoldAuthority(t testing.TB, stateDir string) *publish.AuthorityWriterLock {
 	return lock
 }
 
-// Release closes the lock HoldAuthority took on stateDir, so code under test
-// can take its own.
 func Release(t testing.TB, stateDir string) {
 	t.Helper()
 	key, err := filepath.EvalSymlinks(stateDir)

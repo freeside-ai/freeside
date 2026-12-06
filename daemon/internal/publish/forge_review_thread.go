@@ -9,25 +9,14 @@ import (
 	"strconv"
 )
 
-// reviewThreadResolutionResult classifies one attempt to find and resolve an
-// inline pull request review thread on GitHub. The zero value "" is invalid.
 type reviewThreadResolutionResult string
 
 const (
-	// reviewThreadResolved: the matching thread is now resolved (either already
-	// resolved or confirmed resolved by resolveReviewThread).
 	reviewThreadResolved reviewThreadResolutionResult = "resolved"
-	// reviewThreadRetry: GitHub refused nothing (transport error, 5xx, 429, or
-	// a rate-limited 403 / 200 GraphQL error); the caller may retry within its
-	// attempt bound.
-	reviewThreadRetry reviewThreadResolutionResult = "retry"
-	// reviewThreadFailed: GitHub refused the call, the thread could not be
-	// uniquely identified, or the returned object failed verification.
-	reviewThreadFailed reviewThreadResolutionResult = "failed"
+	reviewThreadRetry    reviewThreadResolutionResult = "retry"
+	reviewThreadFailed   reviewThreadResolutionResult = "failed"
 )
 
-// allReviewThreadResolutionResults is the single registration point for the
-// thread-resolution vocabulary; the zero value "" is invalid by design.
 var allReviewThreadResolutionResults = []reviewThreadResolutionResult{
 	reviewThreadResolved,
 	reviewThreadRetry,
@@ -52,18 +41,6 @@ func unhandledReviewThreadResolutionResult(r reviewThreadResolutionResult) error
 
 const maxReviewThreadPages = 100
 
-// resolveReviewThread finds the single review thread on repo/number whose first
-// comment has REST ID root and resolves it when it is still unresolved. It
-// returns a Go error only when nothing was sent (invalid input, canceled
-// context, or request construction / token mint failure), and never echoes a
-// token or response body.
-//
-// Tier A returned-object gate: every query page must carry no GraphQL errors,
-// name repo.path() and pull number, include pageInfo.hasNextPage and a non-nil
-// nodes list, give every thread a non-empty id, an explicit isResolved bool,
-// and a valid fullDatabaseId on any first comment, and advance with a non-empty
-// unseen cursor. The resolveReviewThread mutation must carry no GraphQL errors
-// and return the exact thread id with isResolved present and true.
 func (f *forge) resolveReviewThread(ctx context.Context, repo repoRef, number int, root int64) (reviewThreadResolutionResult, error) {
 	if repo.owner == "" || repo.name == "" || number <= 0 || root <= 0 {
 		return "", errors.New("resolve review thread: invalid target")
@@ -225,10 +202,6 @@ func (f *forge) resolveReviewThread(ctx context.Context, repo repoRef, number in
 	return reviewThreadResolved, nil
 }
 
-// postReviewThreadGraphQL sends one GraphQL request and classifies HTTP,
-// transport, and GraphQL-error responses without leaking tokens or bodies.
-// A non-nil error means nothing was sent or ctx was canceled; an empty outcome
-// with nil error means HTTP 200 decoded with no GraphQL errors.
 func postReviewThreadGraphQL[T any](ctx context.Context, f *forge, repo repoRef, body any) (T, reviewThreadResolutionResult, error) {
 	var zero T
 	req, err := f.newRequest(ctx, http.MethodPost, repo, "/graphql", "", body)
@@ -236,7 +209,6 @@ func postReviewThreadGraphQL[T any](ctx context.Context, f *forge, repo repoRef,
 		if ctx.Err() != nil {
 			return zero, "", ctx.Err()
 		}
-		// Never return raw token-source errors across this boundary.
 		return zero, "", errors.New("resolve review thread: request unavailable")
 	}
 	resp, err := f.client.Do(req)
@@ -244,7 +216,6 @@ func postReviewThreadGraphQL[T any](ctx context.Context, f *forge, repo repoRef,
 		if ctx.Err() != nil {
 			return zero, "", ctx.Err()
 		}
-		// Transport errors may echo credentials; map to a retry without text.
 		return zero, reviewThreadRetry, nil
 	}
 	defer drainAndClose(resp.Body)
@@ -273,7 +244,6 @@ func postReviewThreadGraphQL[T any](ctx context.Context, f *forge, repo repoRef,
 			return zero, "", ctx.Err()
 		}
 		if respBody.err != nil {
-			// A mid-body read error is a transport failure; retry without echoing text.
 			return zero, reviewThreadRetry, nil
 		}
 		return zero, reviewThreadFailed, nil
@@ -287,8 +257,6 @@ func postReviewThreadGraphQL[T any](ctx context.Context, f *forge, repo repoRef,
 	return envelope.Data, "", nil
 }
 
-// readErrorRecorder lets the caller tell a dropped connection (GitHub refused
-// nothing, so retry) from a body that arrived whole but doesn't decode (fail).
 type readErrorRecorder struct {
 	r   io.Reader
 	err error
@@ -302,8 +270,6 @@ func (r *readErrorRecorder) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// parseFullDatabaseID strictly parses GitHub's GraphQL BigInt comment ID
-// string, matching parseExternalReplyThread's canonical positive-integer check.
 func parseFullDatabaseID(raw string) (int64, error) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {

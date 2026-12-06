@@ -12,26 +12,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// workflowFacts is the policy-neutral result of parsing the live GitHub
-// Actions documents. The auditor combines it with repository settings before
-// constructing the trusted WorkflowAudit observation.
 type workflowFacts struct {
-	EffectiveTokenPerms domain.TokenPermissionsMode
-	OIDCAvailable       bool
-	EnvironmentSecrets  bool
-	SecretBearingPRJobs bool
-	SelfHostedRunners   bool
-	PullRequestTarget   bool
-	ReusableWorkflows   bool
-	PackagePublishing   bool
-	ArtifactConsumers   bool
-	// IssueCommentWorkflows and IssueWorkflows are filled by workflowsForEvent,
-	// not analyzeWorkflows: they list workflows rather than deriving a privilege.
+	EffectiveTokenPerms   domain.TokenPermissionsMode
+	OIDCAvailable         bool
+	EnvironmentSecrets    bool
+	SecretBearingPRJobs   bool
+	SelfHostedRunners     bool
+	PullRequestTarget     bool
+	ReusableWorkflows     bool
+	PackagePublishing     bool
+	ArtifactConsumers     bool
 	IssueCommentWorkflows []domain.IssueCommentWorkflow
 	IssueWorkflows        []domain.IssueCommentWorkflow
-	// PullRequestChecks is filled by pullRequestChecks, not analyzeWorkflows:
-	// it also reads the required checks, and it is not a privilege.
-	PullRequestChecks bool
+	PullRequestChecks     bool
 }
 
 type workflowSource struct {
@@ -78,10 +71,6 @@ type workflowStep struct {
 	Env  map[string]any `yaml:"env"`
 }
 
-// analyzeWorkflows derives every privilege axis from active workflow YAML.
-// Unknown YAML fields are harmless, but malformed documents and dynamic
-// permission expressions fail closed: an auditor must never turn syntax it
-// cannot prove safe into a read-only observation.
 func analyzeWorkflows(sources []workflowSource, actionSources []localActionSource, defaultPerms domain.TokenPermissionsMode, secretEnvironments map[string]bool, selfHostedRunners []auditRunner) (workflowFacts, error) {
 	facts := workflowFacts{EffectiveTokenPerms: domain.TokenPermissionsReadOnly}
 	normalizedSecretEnvironments := make(map[string]bool, len(secretEnvironments))
@@ -112,16 +101,10 @@ func analyzeWorkflows(sources []workflowSource, actionSources []localActionSourc
 		if err != nil {
 			return workflowFacts{}, fmt.Errorf("analyze workflow %s: %w", source.Path, err)
 		}
-		// A workflow_call document can be invoked by a pull-request workflow.
-		// Treat it as PR-reachable because this local analysis does not build a
-		// complete caller graph, and under-reporting its authority would fail open.
 		prTriggered := events["pull_request"] || events["pull_request_target"] || events["workflow_call"]
 		workflowHasSecretEnv := anyContainsSecret(doc.Env)
 		if events["pull_request_target"] {
 			facts.PullRequestTarget = true
-			// Keep this axis fail-high even when YAML narrows permissions:
-			// pull_request_target executes in the base repository's privileged
-			// context, so approval requires the explicit read-write profile mode.
 			facts.EffectiveTokenPerms = domain.TokenPermissionsReadWrite
 		}
 		inheritedPerms := defaultPerms
@@ -287,8 +270,6 @@ func runsOnSelfHosted(n yaml.Node, runners []auditRunner) bool {
 		return false
 	}
 	if nodeContains(n, "${{") || n.Kind == yaml.MappingNode {
-		// Expressions and groups can resolve to organization or enterprise
-		// runners that the repository-scoped runner endpoint does not expose.
 		return true
 	}
 
@@ -353,8 +334,6 @@ func workflowEvents(n yaml.Node) (map[string]bool, error) {
 	case yaml.MappingNode:
 		for i := 0; i < len(n.Content); i += 2 {
 			key := n.Content[i]
-			// A merge key (<<) would hide the triggers it merges in, so it
-			// fails closed rather than reading as an event named "<<".
 			if key.Kind != yaml.ScalarNode || key.Value == "" || key.ShortTag() == "!!merge" {
 				return nil, errors.New("invalid workflow trigger map")
 			}

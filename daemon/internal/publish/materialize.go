@@ -36,8 +36,6 @@ const (
 )
 
 type cappedMaterializationBuffer struct {
-	// Keep this named: embedding bytes.Buffer promotes ReadFrom, which lets
-	// io.Copy bypass the limiting Write method entirely.
 	buffer    bytes.Buffer
 	remaining int64
 	exceeded  bool
@@ -45,9 +43,6 @@ type cappedMaterializationBuffer struct {
 
 var errMaterializationTreeListingLimit = errors.New("materialization tree listing limit exceeded")
 
-// ErrMaterializationRefused marks a deterministic tree-shape, attribute, or
-// resource-limit refusal discovered before workspace mutation. It retains the
-// broader transport class for callers that only distinguish transport errors.
 var ErrMaterializationRefused = fmt.Errorf("git tree materialization refused: %w", ErrGitTransport)
 
 func (b *cappedMaterializationBuffer) Write(p []byte) (int, error) {
@@ -168,21 +163,12 @@ func (w *countingMaterializationWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// materializeWorktree writes commitSHA's raw tree bytes into dir while
-// preserving dir's own .git directory. Checkout and reset plumbing are
-// deliberately excluded: both honor candidate-controlled .gitattributes, so
-// Git can call transformed bytes clean while Ward's --no-filters proof
-// correctly rejects them. This implementation stays independent from Ward's
-// prover so the proof can detect producer defects instead of sharing them.
 func materializeWorktree(ctx context.Context, r *netRunner, dir, commitSHA string) error {
 	entries, err := validatedMaterializationTree(ctx, r, commitSHA)
 	if err != nil {
 		return err
 	}
 
-	// Validation above is read-only. From here on the checkout the caller has
-	// already claimed is intentionally rebuilt; FetchBase owns failure cleanup
-	// for its fresh checkout, and RetainWorktree owns its fresh destination.
 	if err := clearMaterializationWorktree(dir); err != nil {
 		return err
 	}
@@ -659,9 +645,6 @@ func walkMaterializationStrays(root *os.Root, entries map[string]materialization
 	if err := walk("."); err != nil {
 		return err
 	}
-	// Exact-name membership matters on case- or Unicode-folding filesystems:
-	// Lstat of both tree spellings can resolve to the same on-disk file. Ward's
-	// expected-path proof distinguishes them, so detect the collapse here too.
 	for treePath := range entries {
 		if _, ok := observed[treePath]; !ok {
 			return fmt.Errorf("materialized worktree is missing exact path %s: %w", treePath, ErrGitTransport)

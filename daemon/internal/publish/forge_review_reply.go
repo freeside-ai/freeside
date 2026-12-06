@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// replyComment carries only the identity needed to reconcile a send. Comment
-// text is deliberately absent: it cannot prove authorship or reach an error.
 type replyComment struct {
 	ID          int64
 	AuthorID    int64
@@ -41,7 +39,6 @@ type replyCreateResult struct {
 	Comment *replyComment
 }
 
-// Build before marking dispatching: a construction error proves no send.
 func (f *forge) newReviewReplyRequest(ctx context.Context, repo repoRef, number int, root int64, body string) (*http.Request, error) {
 	path := fmt.Sprintf("/repos/%s/issues/%d/comments", repo.path(), number)
 	if root > 0 {
@@ -55,8 +52,6 @@ func (f *forge) newReviewReplyRequest(ctx context.Context, repo repoRef, number 
 func (f *forge) sendReviewReply(req *http.Request, repo repoRef, number int, root int64) (replyCreateResult, error) {
 	resp, err := f.client.Do(req)
 	if err != nil {
-		// A transport may include credentials in its error. No raw error
-		// from the send crosses the poster's boundary.
 		return replyCreateResult{}, errors.New("review reply: transport failed")
 	}
 	defer drainAndClose(resp.Body)

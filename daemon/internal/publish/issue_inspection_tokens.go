@@ -7,14 +7,6 @@ import (
 	"io"
 )
 
-// IssueInspectionTokenSource mints one repository-scoped, issue-read token
-// from an exact durable installation-authority binding, the issue-read sibling
-// of AuthorityInspectionTokenSource. Prelaunch reads the run's target issue
-// with it before spend, while no publication janitor runs: IssueReadTokenSource
-// resolves through the janitor gate and so cannot serve that read, and running
-// a janitor pass would write janitor state. It has no cache because prelaunch
-// mints once per run; every mint passes the ordinary grant validation and the
-// minter's audit recorder.
 type IssueInspectionTokenSource struct {
 	minter         *Minter
 	authority      InstallationAuthoritySource
@@ -22,7 +14,6 @@ type IssueInspectionTokenSource struct {
 	repositoryID   int64
 }
 
-// NewIssueInspectionTokenSource wires the narrow prelaunch issue-read source.
 func NewIssueInspectionTokenSource(
 	minter *Minter,
 	authority InstallationAuthoritySource,
@@ -34,16 +25,10 @@ func NewIssueInspectionTokenSource(
 	}
 }
 
-// Format renders the source without its minter, whose keystore holds the
-// App's private key; fmt prints values behind unexported fields raw.
 func (*IssueInspectionTokenSource) Format(f fmt.State, _ rune) {
 	io.WriteString(f, "publish.IssueInspectionTokenSource") //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
 }
 
-// Token revalidates the selected App and durable trusted installation on every
-// call, through the same resolution AuthorityInspectionTokenSource uses, then
-// mints only IssueInspectionPermissions. Pending installation envelopes never
-// authorize this source.
 func (s *IssueInspectionTokenSource) Token(
 	ctx context.Context,
 	repo string,

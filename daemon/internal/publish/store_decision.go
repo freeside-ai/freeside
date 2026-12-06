@@ -9,11 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// storePublicationDecision closes the local trust/intent TOCTOU seam: one
-// SQLite transaction records the fresh live audit, resolves the explicitly
-// active profile, evaluates drift, reconstructs the candidate authorization,
-// and commits the publication intent. GitHub effects remain outside SQLite;
-// no local transaction can be atomic with that external system.
 type storePublicationDecision struct {
 	store *store.Store
 }
@@ -139,9 +134,6 @@ func (d *storePublicationDecision) prepare(
 			},
 			func(runID domain.RunID) (domain.ReviewConfigurationRecoveryTransition, bool, error) {
 				transition, found, err := tx.LatestReviewConfigurationRecoveryTransition(ctx, runID)
-				// The store's ineffective classification (a tampered, unbacked,
-				// moved-on, or over-broad adoption) grants nothing: report
-				// absence so the gate fails closed as ordinary drift.
 				if errors.Is(err, domain.ErrReviewConfigRecoveryIneffective) {
 					return domain.ReviewConfigurationRecoveryTransition{}, false, nil
 				}
@@ -199,17 +191,7 @@ func (d *storePublicationDecision) prepare(
 				decisionErr = err
 				return nil
 			}
-			// A newly settled execution publication must carry a satisfied
-			// handoff check: the tip its handoff resolved, and for a tip that
-			// moved past the evidence base, the verified merge into it. An
-			// already-committed intent may continue after a base advance:
-			// effects may have begun, and recovery must converge them instead
-			// of stranding a branch.
 			if reservationState == invocationReserved {
-				// A first publication a later first-publication cycle
-				// replaced may no longer commit an intent: a handoff
-				// conflict's remediation sealed against the reservation
-				// this one would settle.
 				current, err := tx.CurrentPublicationSuccessor(ctx, c.RunID)
 				if err != nil {
 					return fmt.Errorf("read current publication successor: %w", err)
@@ -228,10 +210,6 @@ func (d *storePublicationDecision) prepare(
 		}
 		stored, inserted, err := commitReservedIntent(ctx, tx, key, IntentKindPublication, payload, claim)
 		if err != nil {
-			// A refusal the publication itself earned (a quarantined intent,
-			// an invocation another owner reserved) is a decision, not a
-			// transaction failure: the fresh audit this transaction recorded
-			// is a real observation and must still commit.
 			if isPublicationRefusal(err) {
 				decisionErr = err
 				return nil

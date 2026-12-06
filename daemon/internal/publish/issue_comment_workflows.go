@@ -12,34 +12,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// issueCommentClosureVersion tags the canonical body a closure digest
-// addresses. Changing that body is a new version, and every profile that
-// accepted a set under the old one then drifts until the owner re-reviews it.
 const issueCommentClosureVersion = "freeside-issue-comment-closure/v1"
 
-// issueCommentWorkflows lists every active workflow triggered by issue_comment
-// (plan §5.5, §5.11) with the digest of its local closure.
 func issueCommentWorkflows(sources []workflowSource, actionSources []localActionSource) ([]domain.IssueCommentWorkflow, error) {
 	return workflowsForEvent("issue_comment", sources, actionSources)
 }
 
-// issueWorkflows lists every active workflow triggered by issues (plan §5.5,
-// §5.17) with the digest of its local closure, using the same closure version
-// and digest as issueCommentWorkflows so a workflow on both events carries one
-// digest.
 func issueWorkflows(sources []workflowSource, actionSources []localActionSource) ([]domain.IssueCommentWorkflow, error) {
 	return workflowsForEvent("issues", sources, actionSources)
 }
 
-// workflowsForEvent lists every active workflow triggered by event with the
-// digest of its local closure: the workflow file, each local reusable workflow
-// its jobs call, and each local composite action its steps use (every audited
-// file in the action's directory, so a script the action runs from its own
-// path is covered), followed transitively. Remote uses references are not
-// followed; their ref strings are part of the file that names them. A listed
-// workflow that cannot be parsed, or names a local dependency the audited
-// files do not hold, fails the audit closed. The result is sorted by path and
-// nil when no workflow is listed.
 func workflowsForEvent(event string, sources []workflowSource, actionSources []localActionSource) ([]domain.IssueCommentWorkflow, error) {
 	actions, err := indexLocalActions(actionSources)
 	if err != nil {
@@ -79,13 +61,6 @@ func workflowsForEvent(event string, sources []workflowSource, actionSources []l
 	return listed, nil
 }
 
-// addWorkflowClosure adds the workflow and its local dependencies to files,
-// keyed by repository path. followed records each workflow and action
-// metadata file whose references have been read: the cycle guard, which also
-// keeps a shared dependency to one pass. It is kept apart from files because
-// an action's directory sweep can add a nested action's metadata before that
-// action is followed, so a file being present says nothing about whether its
-// references were read.
 func addWorkflowClosure(source workflowSource, workflows map[string]workflowSource, actions map[string]localActionSource, actionSources []localActionSource, files map[string][]byte, followed map[string]bool) error {
 	if followed[source.Path] {
 		return nil
@@ -117,12 +92,6 @@ func addWorkflowClosure(source workflowSource, workflows map[string]workflowSour
 	return nil
 }
 
-// addActionClosure adds every audited file in a local composite action's
-// directory, its metadata file included, and the local actions its steps use,
-// one nested in that directory included. The reference rules are analyzeLocalAction's, so a
-// reference the privilege analysis would refuse is refused here too, including
-// one to an action that is not composite and so runs code this closure cannot
-// see.
 func addActionClosure(ref string, actions map[string]localActionSource, actionSources []localActionSource, files map[string][]byte, followed map[string]bool) error {
 	clean := path.Clean(ref)
 	if !strings.HasPrefix(ref, "./") || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
@@ -170,8 +139,6 @@ type issueCommentClosureBody struct {
 	Files    []issueCommentClosureFile `json:"files"`
 }
 
-// issueCommentClosureDigest addresses the closure as a canonical JSON body: the
-// version, the listed workflow's path, and every file sorted by path.
 func issueCommentClosureDigest(workflow string, files map[string][]byte) (domain.Digest, error) {
 	body := issueCommentClosureBody{Version: issueCommentClosureVersion, Workflow: workflow}
 	for filePath, content := range files {

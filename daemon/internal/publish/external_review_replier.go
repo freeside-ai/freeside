@@ -19,9 +19,6 @@ import (
 )
 
 const (
-	// ExternalReplyIntentKind, ExternalReplyOutcomeKind, and
-	// ExternalReviewThreadResolutionKind are package-owned outbox records.
-	// They contain no artifact references.
 	ExternalReplyIntentKind            = "publish.external_review_reply_intent"
 	ExternalReplyOutcomeKind           = "publish.external_review_reply_outcome"
 	ExternalReviewThreadResolutionKind = "publish.external_review_thread_resolution"
@@ -56,9 +53,7 @@ type externalReplyOutcome struct {
 	FindingID domain.FindingID `json:"finding_id"`
 	Round     int              `json:"round"`
 	CommentID int64            `json:"comment_id"`
-	// Code is empty for a posted reply, or one of the health diagnostic
-	// codes below. Revocation is terminal without an attention item.
-	Code string `json:"code"`
+	Code      string           `json:"code"`
 }
 
 const (
@@ -72,9 +67,7 @@ const (
 type externalReviewThreadResolution struct {
 	FindingID domain.FindingID `json:"finding_id"`
 	Round     int              `json:"round"`
-	// Code is empty when the thread is resolved, or
-	// externalReplyThreadUnresolved when resolution failed permanently.
-	Code string `json:"code"`
+	Code      string           `json:"code"`
 }
 
 func decodeExternalReplyIntent(entry store.QueueEntry) (externalReplyIntent, error) {
@@ -94,8 +87,6 @@ func decodeExternalReplyIntent(entry store.QueueEntry) (externalReplyIntent, err
 	return i, nil
 }
 
-// ExternalReplyBackupPayloadDigests validates either self-contained reply
-// record before backup accepts the outbox as complete.
 func ExternalReplyBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	if entry.Kind == ExternalReplyIntentKind {
 		_, err := decodeExternalReplyIntent(entry)
@@ -125,8 +116,6 @@ func decodeExternalReviewThreadResolution(entry store.QueueEntry) (externalRevie
 	return r, nil
 }
 
-// ExternalReviewThreadResolutionBackupPayloadDigests validates a thread
-// resolution record before backup accepts the outbox as complete.
 func ExternalReviewThreadResolutionBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	_, err := decodeExternalReviewThreadResolution(entry)
 	return nil, err
@@ -138,8 +127,6 @@ type externalReplyCollection struct {
 	root         int64
 }
 
-// replyCollection authenticates each intent against its own historical
-// publication. Repository names can change; numeric identity cannot.
 func replyCollection(ctx context.Context, tx *store.ReadTx, i externalReplyIntent) (externalReplyCollection, error) {
 	binding, err := tx.GetReadyItemPRBinding(ctx, i.ItemID)
 	if err != nil {
@@ -197,18 +184,12 @@ func (r *ExternalReviewReplier) priorAmbiguousReply(ctx context.Context, i exter
 	return ambiguous, err
 }
 
-// ExternalReviewReplier publishes recorded dispositions and reconciles
-// uncertain sends. One daemon owns the store.
 type ExternalReviewReplier struct {
-	store    *store.Store
-	forge    *forge
-	identity FollowUpFilingIdentitySource
-	now      func() time.Time
-	// projects runs each project's dispositions apart, so one repository's
-	// stalled GitHub call holds up only its own replies (#3215). An intent
-	// belongs to one project, so only that project's run touches its keys.
-	projects keyedrun.Group[domain.ProjectID]
-	// mu guards only the three maps below and is never held across a call.
+	store       *store.Store
+	forge       *forge
+	identity    FollowUpFilingIdentitySource
+	now         func() time.Time
+	projects    keyedrun.Group[domain.ProjectID]
 	mu          sync.Mutex
 	settleAfter map[string]time.Time
 	attempts    map[string]int
@@ -225,16 +206,12 @@ func NewExternalReviewReplier(s *store.Store, tokens TokenSource, client *http.C
 	}, nil
 }
 
-// Run recovers at startup, then sweeps on the supplied interval. Pass errors
-// are reported without stopping future recovery; cancellation ends the loop.
 func (r *ExternalReviewReplier) Run(ctx context.Context, interval time.Duration, report func(error)) error {
 	if interval <= 0 {
 		return errors.New("review replier: interval must be positive")
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	// Each pass runs on its own goroutine, so a pass waiting on a stalled
-	// project never delays the next tick; that pass skips the busy project.
 	var passes sync.WaitGroup
 	defer passes.Wait()
 	for {
@@ -251,11 +228,6 @@ func (r *ExternalReviewReplier) Run(ctx context.Context, interval time.Duration,
 	}
 }
 
-// Pass reconstructs source authority every time. It drives each project's
-// dispositions on its own goroutine and returns once the projects it started
-// finish; a project whose previous run has not returned is skipped. Errors
-// crossing this public boundary are fixed text: transports and token sources
-// may echo credentials.
 func (r *ExternalReviewReplier) Pass(ctx context.Context) error {
 	if err := r.pass(ctx); err != nil {
 		if ctx.Err() != nil {
@@ -281,7 +253,6 @@ func (r *ExternalReviewReplier) pass(ctx context.Context) error {
 	return err
 }
 
-// driveRuns drives one project's runs in order.
 func (r *ExternalReviewReplier) driveRuns(ctx context.Context, runs []store.Snapshotted[domain.Run]) error {
 	var errs []error
 	for _, snapshot := range runs {
@@ -309,15 +280,11 @@ func (r *ExternalReviewReplier) driveRuns(ctx context.Context, runs []store.Snap
 }
 
 type externalReplySource struct {
-	finding domain.Finding
-	binding domain.ReadyItemPRBinding
-	// adjudication is the entry that decided a declined or deferred outcome,
-	// and nil for a fixed one.
+	finding      domain.Finding
+	binding      domain.ReadyItemPRBinding
 	adjudication *domain.FindingAdjudicationEntry
 }
 
-// source is the current publication and active-profile gate. A fixed reply
-// cannot precede publication of a head reviewed in the remediation round.
 func replySource(ctx context.Context, tx *store.ReadTx, d domain.ExternalFindingDisposition) (externalReplySource, error) {
 	var source externalReplySource
 	item, err := tx.PublishedProductionReadyItemID(ctx, d.RunID)
@@ -336,9 +303,6 @@ func replySource(ctx context.Context, tx *store.ReadTx, d domain.ExternalFinding
 	return source, err
 }
 
-// replyAdjudication loads the entry a declined or deferred outcome names. The
-// store lists an outcome only when its adjudication authorizes it, so a
-// missing entry is a broken record and fails closed.
 func replyAdjudication(ctx context.Context, tx *store.ReadTx, d domain.ExternalFindingDisposition) (*domain.FindingAdjudicationEntry, error) {
 	if d.Disposition == domain.ReviewDispositionFixed {
 		return nil, nil
@@ -391,24 +355,6 @@ func reviewDispositionAllowsThreadResolution(disposition domain.ReviewDispositio
 	return false
 }
 
-// reviewThreadResolutionTarget is the Tier A gate deciding whether a posted
-// external review reply should now resolve its inline GitHub review thread. It
-// re-checks, in cheapest-first order:
-//   - that outcomeRow decodes to a posted reply (empty Code, CommentID > 0) for
-//     d's finding and round, and that d.Disposition is declined or deferred;
-//   - that no resolution row already exists at key+"/resolve" (decoding and
-//     verifying any existing row so corruption fails closed);
-//   - that the run's workflow is still open (RequireRunWorkflowOpen) and the
-//     finding's reviewer is still admitted by the active trust profile
-//     (GetAdmittedExternalFinding);
-//   - that the finding names an inline review thread (root > 0);
-//   - that the reply's intent at key decodes, is dispatched, matches the
-//     finding's run, round, disposition, and thread, and still authenticates
-//     against its pinned ReadyItemPRBinding via replyCollection;
-//   - that every other external finding in the same inline thread (excluding
-//     Freeside's own replies authored by intent.BotID) has a highest-round
-//     declined or deferred disposition with a decoded posted-reply outcome
-//     (empty Code, CommentID > 0).
 func reviewThreadResolutionTarget(ctx context.Context, tx *store.ReadTx, run domain.Run, d domain.ExternalFindingDisposition, outcomeRow store.QueueEntry) (externalReviewThreadTarget, bool, error) {
 	outcome, err := decodeExternalReplyOutcome(outcomeRow)
 	if err != nil {
@@ -481,9 +427,6 @@ func reviewThreadResolutionTarget(ctx context.Context, tx *store.ReadTx, run dom
 	if err != nil {
 		return externalReviewThreadTarget{}, false, err
 	}
-	// Multiple inline comments in one thread each become a finding sharing
-	// ThreadID. Do not collapse the thread while any other finding (aside from
-	// Freeside's own replies) still needs it open or has not yet settled.
 	findings, err := tx.ListExternalFindings(ctx, run.ID)
 	if err != nil {
 		return externalReviewThreadTarget{}, false, err
@@ -556,8 +499,6 @@ func (r *ExternalReviewReplier) drive(ctx context.Context, run domain.Run, d dom
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		// Only a claimed request has an external outcome to observe after
-		// closure. A pending intent is never authority to send a new reply.
 		if entry.Status != "dispatching" {
 			if err := tx.RequireRunWorkflowOpen(ctx, run.ID); err != nil {
 				return err
@@ -690,9 +631,6 @@ func (r *ExternalReviewReplier) resolve(ctx context.Context, run domain.Run, d d
 	})
 }
 
-// A pending reply was never sent or was released after a proven rejection.
-// Recheck its state with closure in one writer transaction: a dispatching
-// claim still belongs to its sender and may have an external outcome.
 func (r *ExternalReviewReplier) retireClosed(ctx context.Context, run domain.Run, d domain.ExternalFindingDisposition) error {
 	return r.store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.RequireRunWorkflowOpen(ctx, run.ID); !errors.Is(err, store.ErrTaskWorkflowClosed) {
@@ -727,8 +665,6 @@ func (r *ExternalReviewReplier) retireClosed(ctx context.Context, run domain.Run
 	})
 }
 
-// open serializes reservation by repository and PR inside the store write,
-// including intents from other runs. Network reads happen before that lock.
 func (r *ExternalReviewReplier) open(ctx context.Context, run domain.Run, d domain.ExternalFindingDisposition, source externalReplySource) error {
 	thread, err := parseExternalReplyThread(source.finding.External.ThreadID)
 	if err != nil {
@@ -833,8 +769,6 @@ func (r *ExternalReviewReplier) send(ctx context.Context, run domain.Run, d doma
 	if err != nil {
 		return err
 	}
-	// Reload the pinned publication instead of trusting a decoded head and
-	// digest. This also permits a prior published head after a later cycle.
 	var binding domain.ReadyItemPRBinding
 	err = r.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -871,8 +805,6 @@ func (r *ExternalReviewReplier) send(ctx context.Context, run domain.Run, d doma
 	}
 	var claimed bool
 	err = r.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		// Recheck after token and identity resolution, immediately before
-		// making the irreversible dispatch claim.
 		if err := tx.RequireRunWorkflowOpen(ctx, run.ID); err != nil {
 			return err
 		}
@@ -920,8 +852,6 @@ func (r *ExternalReviewReplier) settle(ctx context.Context, run domain.Run, d do
 	r.mu.Lock()
 	deadline, ok := r.settleAfter[i.key()]
 	if !ok {
-		// A restart cannot know when a pending row was last dispatched.
-		// Wait a full interval from first observation, not from intent age.
 		r.settleAfter[i.key()] = r.now().Add(externalReplySettle)
 	}
 	r.mu.Unlock()
@@ -931,8 +861,6 @@ func (r *ExternalReviewReplier) settle(ctx context.Context, run domain.Run, d do
 	if r.now().Before(deadline) {
 		return nil
 	}
-	// An earlier unknown send can commit after its terminal outcome, so
-	// even a unique new comment cannot identify this later request.
 	ambiguous, err := r.priorAmbiguousReply(ctx, i)
 	if err != nil {
 		return err
