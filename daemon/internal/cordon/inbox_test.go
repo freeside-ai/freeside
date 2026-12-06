@@ -2,14 +2,17 @@ package cordon
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -282,5 +285,125 @@ func TestTheLongestMessageFitsItsRecord(t *testing.T) {
 	got, err := readMessage(f.waiting, "run-long", 1)
 	if err != nil || got.Text != text {
 		t.Fatalf("readMessage: %v", err)
+	}
+}
+
+func TestSendMessageRefusesARunWhoseCancellationWasRequested(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+	l := layoutFor(cfg.RunsRoot, "run-stopping")
+	if err := os.MkdirAll(l.messages, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExclusive(l.request, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RequestCancellation(t.Context(), "run-stopping"); err != nil {
+		t.Fatalf("RequestCancellation: %v", err)
+	}
+	if err := b.SendMessage(t.Context(), "run-stopping", 1, "cmd-1", "hello"); !errors.Is(err, ErrRunEnded) {
+		t.Fatalf("SendMessage to a run being canceled = %v, want ErrRunEnded", err)
+	}
+	if _, err := os.Lstat(filesFor(l, 1).waiting); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused message was left waiting: %v", err)
+	}
+}
+
+func TestSendMessageLeavesItsMessageWaitingWhenCanceled(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost(), script: func(_ processSpec, p *fakeProcess) {
+			<-release
+			p.exit(0)
+		}})
+		done := launchInBackground(t, b, request("run-waiting"))
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			time.Sleep(time.Second)
+			cancel()
+		}()
+		if err := b.SendMessage(ctx, "run-waiting", 1, "cmd-1", "hello"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("SendMessage = %v, want context.Canceled", err)
+		}
+		f := filesFor(layoutFor(cfg.RunsRoot, "run-waiting"), 1)
+		if _, err := os.Stat(f.waiting); err != nil {
+			t.Fatalf("the canceled offer's message isn't waiting: %v", err)
+		}
+		close(release)
+		if r := <-done; r.err != nil {
+			t.Fatalf("Launch: %v", r.err)
+		}
+	})
+}
+
+func TestSendMessageRefusesTextThatIsNotOneToMaxBytesOfUTF8(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+		l := layoutFor(cfg.RunsRoot, "run-text")
+		if err := os.MkdirAll(l.messages, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeExclusive(l.request, nil); err != nil {
+			t.Fatal(err)
+		}
+		for name, text := range map[string]string{
+			"empty":     "",
+			"too long":  strings.Repeat("a", MaxMessageBytes+1),
+			"not UTF-8": "caf\xe9",
+		} {
+			if err := b.SendMessage(t.Context(), "run-text", 1, "cmd-1", text); err == nil {
+				t.Errorf("SendMessage of %s text succeeded", name)
+			}
+		}
+		if entries, err := os.ReadDir(l.messages); err != nil || len(entries) != 0 {
+			t.Fatalf("refused text reached the inbox: %v, %v", entries, err)
+		}
+	})
+}
+
+func TestReadMessageRefusesAnotherRunsOrOrdinalsMessage(t *testing.T) {
+	t.Parallel()
+	l := layoutFor(t.TempDir(), "run-a")
+	if err := os.MkdirAll(l.messages, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filesFor(l, 1).waiting
+	if err := writeRecord(path, inboxMessage{Version: messageVersion, RunID: "run-a", Ordinal: 1, CommandID: "cmd-1", Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := readMessage(path, "run-a", 1); err != nil || m.Text != "hello" {
+		t.Fatalf("readMessage of its own message = %+v, %v", m, err)
+	}
+	for _, tc := range []struct {
+		runID   string
+		ordinal int64
+	}{{"run-b", 1}, {"run-a", 2}} {
+		if _, err := readMessage(path, tc.runID, tc.ordinal); err == nil {
+			t.Errorf("readMessage read run-a's message 1 as %s's message %d", tc.runID, tc.ordinal)
+		}
+	}
+}
+
+func TestTakeWaitingTakesMessagesInOrdinalOrder(t *testing.T) {
+	t.Parallel()
+	l := layoutFor(t.TempDir(), "run-order")
+	if err := os.MkdirAll(l.messages, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, ordinal := range []int64{10, 2, 1} {
+		m := inboxMessage{Version: messageVersion, RunID: "run-order", Ordinal: ordinal, CommandID: fmt.Sprint("cmd-", ordinal), Text: fmt.Sprint(ordinal)}
+		if err := writeRecord(filesFor(l, ordinal).waiting, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	texts, err := takeWaiting(l, "run-order")
+	if err != nil || !slices.Equal(texts, []string{"1", "2", "10"}) {
+		t.Fatalf("takeWaiting = %q, %v; want ordinals 1, 2, 10 in order", texts, err)
 	}
 }
