@@ -3,8 +3,12 @@ package cordon
 import (
 	"encoding/binary"
 	"os"
+	"os/exec"
 	"slices"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestProcessesReadsThisProcess reads the kernel's real list.
@@ -22,6 +26,32 @@ func TestProcessesReadsThisProcess(t *testing.T) {
 	args, err := processArgs(os.Getpid())
 	if err != nil || !slices.Equal(args, os.Args) {
 		t.Fatalf("processArgs = %q, %v; want %q", args, err, os.Args)
+	}
+}
+
+func TestProcessesLeavesOutAZombie(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("/usr/bin/true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Wait() }()
+	pid := cmd.Process.Pid
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+		if err == nil && int(k.Proc.P_pid) == pid && k.Proc.P_stat == zombieState {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d never became a zombie: %v", pid, err)
+		}
+	}
+	procs, err := systemSimulator{}.processes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(procs, func(p simProcess) bool { return p.pid == pid }) {
+		t.Fatalf("processes() lists the zombie %d", pid)
 	}
 }
 
