@@ -315,7 +315,7 @@
         }
 
         private func settle(_ host: NSView) {
-            let deadline = Date().addingTimeInterval(0.3)
+            let deadline = Date().addingTimeInterval(0.05)
             repeat {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.01))
