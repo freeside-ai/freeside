@@ -2,16 +2,22 @@ package projectimage
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
 type UpkeepAdoption struct {
-	RecipeDigest *domain.Digest
-	Hosts        []string
+	RecipeDigest   *domain.Digest
+	Hosts          []string
+	SwiftManifests *domain.SwiftManifestAdoption
 }
 
 func DeriveUpkeepAdoption(
@@ -22,6 +28,7 @@ func DeriveUpkeepAdoption(
 	tipSHA string,
 	policy domain.ResolvedPolicy,
 	adoptedHosts []string,
+	adoptedSwift []domain.SwiftManifestAdoption,
 ) (adoption UpkeepAdoption, adoptable bool, err error) {
 	reader, err := verify.OpenCommitReader(ctx, gitPath, checkoutDir)
 	if err != nil {
@@ -34,8 +41,14 @@ func DeriveUpkeepAdoption(
 	}
 	layout := image.InputLayout()
 	head, err := observeBaseInputs(ctx, reader, tipSHA, layout)
+	if errors.Is(err, verify.ErrCommitFileUnreadable) {
+		return UpkeepAdoption{}, false, nil
+	}
 	if err != nil {
 		return UpkeepAdoption{}, false, fmt.Errorf("observe project-image inputs at tip %s: %w", tipSHA, err)
+	}
+	if len(head.UnsupportedInputs) != 0 {
+		return UpkeepAdoption{}, false, nil
 	}
 	base, err := observeBaseInputs(ctx, reader, image.CommitSHA, layout)
 	if err != nil {
@@ -47,15 +60,25 @@ func DeriveUpkeepAdoption(
 		digest := head.RecipeDigest
 		adoption.RecipeDigest = &digest
 	}
-	if len(measured.Environment.ChangedManifests(head)) == 0 {
+	changed, swiftChanged := splitSwiftInputs(layout, measured.Environment.ChangedManifests(head))
+	if manifests := headSwiftManifests(layout, head); len(swiftChanged) != 0 && !slices.Contains(adoptedSwift, manifests) {
+		if manifests.Validate() != nil {
+			return UpkeepAdoption{}, false, nil
+		}
+		versioned, err := holdsSwiftVersionSpecificManifest(ctx, gitPath, checkoutDir, tipSHA, layout.SwiftPackageDir)
+		if err != nil || versioned {
+			return UpkeepAdoption{}, false, err
+		}
+		adoption.SwiftManifests = &manifests
+	}
+	if len(changed) == 0 {
 		return adoption, true, nil
 	}
 	registries, declared, err := domain.EffectiveRegistrySet(policy, adoptedHosts)
 	if err != nil {
 		return UpkeepAdoption{}, false, nil
 	}
-	delta, answerable, err := hostDelta(
-		ctx, reader, layout, head, measured.Environment.ChangedManifests(head), image.CommitSHA, tipSHA)
+	delta, answerable, err := hostDelta(ctx, reader, layout, head, image.CommitSHA, tipSHA)
 	if err != nil || !answerable {
 		return UpkeepAdoption{}, false, err
 	}
@@ -67,9 +90,20 @@ func DeriveUpkeepAdoption(
 	return adoption, true, nil
 }
 
+func splitSwiftInputs(layout domain.ProjectImageInputLayout, names []string) (other, swift []string) {
+	switch layout.Toolchain {
+	case domain.ProjectToolchainSwift:
+		return nil, names
+	case domain.ProjectToolchainGoSwift:
+		return splitGoSwiftInputs(layout, names)
+	case domain.ProjectToolchainNPM, domain.ProjectToolchainGo:
+	}
+	return names, nil
+}
+
 func hostDelta(
 	ctx context.Context, reader *verify.CommitReader, layout domain.ProjectImageInputLayout,
-	head domain.ProjectImageBaseInputs, changed []string, baseSHA, tipSHA string,
+	head domain.ProjectImageBaseInputs, baseSHA, tipSHA string,
 ) (delta LockfileDelta, answerable bool, err error) {
 	var findings gateFindings
 	switch layout.Toolchain {
@@ -80,10 +114,6 @@ func hostDelta(
 		}
 		return delta, len(findings) == 0, nil
 	case domain.ProjectToolchainGo, domain.ProjectToolchainGoSwift:
-		if _, swiftChanged := splitGoSwiftInputs(layout, changed); len(swiftChanged) != 0 ||
-			len(head.UnsupportedInputs) != 0 {
-			return LockfileDelta{}, false, nil
-		}
 		read := func(commitSHA, name string) ([]byte, error) {
 			return readManifest(ctx, reader, commitSHA, name)
 		}
@@ -97,4 +127,38 @@ func hostDelta(
 		return LockfileDelta{}, false, nil
 	}
 	return LockfileDelta{}, false, fmt.Errorf("project image toolchain %q: %w", layout.Toolchain, domain.ErrProjectImageInvalid)
+}
+
+func holdsSwiftVersionSpecificManifest(
+	ctx context.Context, gitPath, checkoutDir, tipSHA, packageDir string,
+) (bool, error) {
+	scratch, err := os.MkdirTemp("", "freeside-swift-manifests-*")
+	if err != nil {
+		return false, fmt.Errorf("create Swift manifest listing scratch: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	runner, err := gitrun.New(gitrun.Options{
+		GitPath: gitPath, Scratch: scratch, Class: verify.ErrGitPlumbing,
+		EnvExtra: []string{"GIT_LITERAL_PATHSPECS=1"},
+	})
+	if err != nil {
+		return false, err
+	}
+	if _, err := runner.PinCheckout(ctx, checkoutDir); err != nil {
+		return false, fmt.Errorf("open checkout: %w", err)
+	}
+	args := []string{"ls-tree", "-z", "--name-only", "--full-tree", tipSHA}
+	if packageDir != "" {
+		args = append(args, "--", packageDir+"/")
+	}
+	out, err := runner.Run(ctx, nil, args...)
+	if err != nil {
+		return false, fmt.Errorf("list Swift package directory at tip %s: %w", tipSHA, err)
+	}
+	for name := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if isSwiftVersionSpecificManifest(path.Base(name)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -962,7 +962,13 @@ public enum AttentionFixtures {
                         repository: .init(repo: "owner/repo", repository_id: 84_958_515),
                         refusal_record_id: "sha256:" + String(repeating: "e", count: 64),
                         recipe_digest: .init(value1: "sha256:" + String(repeating: "d", count: 64)),
-                        registry_authorities: ["proxy.golang.org"])))
+                        registry_authorities: ["proxy.golang.org"],
+                        swift_manifests: .init(
+                            value1: .init(
+                                package_dir: "app",
+                                changed_manifests: ["app/Package.resolved"],
+                                package_swift_sha256: String(repeating: "a", count: 64),
+                                package_resolved_sha256: String(repeating: "b", count: 64))))))
         }
         if snapshot.item.id == issueCommentItemID {
             return .init(

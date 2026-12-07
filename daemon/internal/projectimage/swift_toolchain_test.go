@@ -514,7 +514,7 @@ func TestEvaluateRebuildAppliesTheSwiftClauses(t *testing.T) {
 				t.Fatalf("decision = %+v, want needed=%t", decision, test.needed)
 			}
 			check(t, decision)
-			decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, head, gatePolicy(t, ""), nil)
+			decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, head, gatePolicy(t, ""), nil, nil)
 			if err != nil || !decision.Needed {
 				t.Fatalf("EvaluateUpkeep = %+v, %v; want the gate applied", decision, err)
 			}
@@ -554,5 +554,81 @@ func TestRebuildRequestKeepsTheDeclaredSwiftPackage(t *testing.T) {
 		BuildInputs{BaseBuildRef: "freeside-agent-claude:local"})
 	if err != nil || request.SwiftPackageDir != "app" || request.GoModuleDir != "" {
 		t.Fatalf("RebuildRequest = %+v, %v; want the image's package directory", request, err)
+	}
+}
+
+func TestEvaluateUpkeepHonorsOnlyTheExactAdoptedSwiftPair(t *testing.T) {
+	t.Parallel()
+	edited := testPackageSwift + "// edit\n"
+	adopted := domain.SwiftManifestAdoption{
+		PackageDir: "app", PackageSwiftSHA256: manifestSHA256([]byte(edited)),
+		PackageResolvedSHA256: manifestSHA256([]byte(testPackageResolved)),
+	}
+	otherResolved := adopted
+	otherResolved.PackageResolvedSHA256 = manifestSHA256([]byte(strings.Replace(testPackageResolved, "1.1.4", "1.1.5", 1)))
+	otherDir := adopted
+	otherDir.PackageDir = "ios"
+	for _, layout := range []struct {
+		name        string
+		tree        map[string]string
+		environment *domain.ProjectImageEnvironment
+	}{
+		{"swift", map[string]string{
+			"app/Package.swift": testPackageSwift, "app/Package.resolved": testPackageResolved,
+			"app/Sources/App/App.swift": "public let app = 1\n", verify.DefaultRecipePath: testRecipe,
+		}, swiftTestEnvironment()},
+		{"go+swift", goSwiftBaseTree(), goSwiftTestEnvironment()},
+	} {
+		for _, test := range []struct {
+			name    string
+			changes map[string]string
+			adopted []domain.SwiftManifestAdoption
+			want    []RebuildRefusal
+		}{
+			{
+				"the adopted pair",
+				map[string]string{"app/Package.swift": edited},
+				[]domain.SwiftManifestAdoption{otherDir, adopted},
+				nil,
+			},
+			{
+				"another Package.resolved",
+				map[string]string{"app/Package.swift": edited},
+				[]domain.SwiftManifestAdoption{otherResolved},
+				[]RebuildRefusal{RebuildRefusalSwiftDependencyChanged},
+			},
+			{
+				"another package directory",
+				map[string]string{"app/Package.swift": edited},
+				[]domain.SwiftManifestAdoption{otherDir},
+				[]RebuildRefusal{RebuildRefusalSwiftDependencyChanged},
+			},
+			{"an unsupported input beside the adopted pair", map[string]string{
+				"app/Package.swift": edited, "app/.swiftpm/config": "{}",
+			}, []domain.SwiftManifestAdoption{adopted}, []RebuildRefusal{RebuildRefusalSwiftDependencyChanged}},
+		} {
+			t.Run(layout.name+"/"+test.name, func(t *testing.T) {
+				t.Parallel()
+				repo := newBaseInputsRepo(t)
+				base := repo.commit(layout.tree)
+				image := domain.ProjectImage{
+					CommitSHA: base, RecipeDigest: verify.RecipeDigest([]byte(testRecipe)), Environment: layout.environment,
+				}
+				head := repo.commit(test.changes)
+				decision, err := EvaluateUpkeep(
+					t.Context(), "git", repo.dir, image, head, gatePolicy(t, ""), nil, test.adopted)
+				if err != nil || !decision.Needed {
+					t.Fatalf("EvaluateUpkeep = %+v, %v; want the gate applied", decision, err)
+				}
+				if got := findingClauses(decision.Findings); !slices.Equal(got, test.want) {
+					t.Fatalf("findings = %+v, want clauses %v", decision.Findings, test.want)
+				}
+				rebuild, err := EvaluateRebuild(
+					t.Context(), "git", repo.dir, image, base, head, gatePolicy(t, ""), nil)
+				if err != nil || len(rebuild.Findings) == 0 {
+					t.Fatalf("EvaluateRebuild = %+v, %v; want the production rebuild to refuse every Swift change", rebuild, err)
+				}
+			})
+		}
 	}
 }

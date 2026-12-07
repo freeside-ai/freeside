@@ -69,10 +69,32 @@ func (p TaskProposalParameters) Validate() error {
 }
 
 type ImagePolicyAdoptionParameters struct {
-	ProjectID           ProjectID `json:"project_id"`
-	RefusalRecordID     Digest    `json:"refusal_record_id"`
-	RecipeDigest        *Digest   `json:"recipe_digest"`
-	RegistryAuthorities []string  `json:"registry_authorities"`
+	ProjectID           ProjectID              `json:"project_id"`
+	RefusalRecordID     Digest                 `json:"refusal_record_id"`
+	RecipeDigest        *Digest                `json:"recipe_digest"`
+	RegistryAuthorities []string               `json:"registry_authorities"`
+	SwiftManifests      *SwiftManifestAdoption `json:"swift_manifests,omitempty"`
+}
+
+type SwiftManifestAdoption struct {
+	PackageDir            string `json:"package_dir"`
+	PackageSwiftSHA256    string `json:"package_swift_sha256"`
+	PackageResolvedSHA256 string `json:"package_resolved_sha256"`
+}
+
+func (m SwiftManifestAdoption) Validate() error {
+	if !ValidProjectSwiftPackageDir(m.PackageDir) {
+		return fmt.Errorf("swift manifest adoption package_dir %q: %w", m.PackageDir, ErrEffectProposalInconsistent)
+	}
+	if !projectSHA256Pattern.MatchString(m.PackageSwiftSHA256) {
+		return fmt.Errorf("swift manifest adoption package_swift_sha256 %q: %w",
+			m.PackageSwiftSHA256, ErrEffectProposalInconsistent)
+	}
+	if !projectSHA256Pattern.MatchString(m.PackageResolvedSHA256) {
+		return fmt.Errorf("swift manifest adoption package_resolved_sha256 %q: %w",
+			m.PackageResolvedSHA256, ErrEffectProposalInconsistent)
+	}
+	return nil
 }
 
 func (p ImagePolicyAdoptionParameters) Validate() error {
@@ -90,8 +112,13 @@ func (p ImagePolicyAdoptionParameters) Validate() error {
 	if p.RegistryAuthorities == nil {
 		return fmt.Errorf("image policy adoption registry_authorities is null: %w", ErrEffectProposalInconsistent)
 	}
-	if p.RecipeDigest == nil && len(p.RegistryAuthorities) == 0 {
+	if p.RecipeDigest == nil && len(p.RegistryAuthorities) == 0 && p.SwiftManifests == nil {
 		return fmt.Errorf("image policy adoption proposes nothing: %w", ErrEffectProposalInconsistent)
+	}
+	if p.SwiftManifests != nil {
+		if err := p.SwiftManifests.Validate(); err != nil {
+			return fmt.Errorf("image policy adoption: %w", err)
+		}
 	}
 	if len(p.RegistryAuthorities) > MaxImagePolicyAdoptionAuthorities {
 		return fmt.Errorf("image policy adoption has %d registry authorities, limit %d: %w",

@@ -1192,6 +1192,7 @@ import Testing
                 .init("Repository", "owner/repo", monospaced: true),
                 .init("Recipe", "sha256:dddddddd", monospaced: true),
                 .init("Registry Hosts", "proxy.golang.org", monospaced: true),
+                .init("Swift Manifests", "app/Package.resolved", monospaced: true),
             ])
     }
 
@@ -1201,15 +1202,32 @@ import Testing
         #expect(
             AttentionDisplay.effectBinding(facts)
                 == .init(
-                    lead: "Approving adds the tip's recipe and registry host ",
+                    lead: "Approving adds the tip's recipe, the tip's Swift manifests, and registry host ",
                     head: "proxy.golang.org",
                     outcome: " to the repository's image policy, so upkeep can rebuild the image."))
         #expect(
-            AttentionDisplay.effectProposalCardRows(facts).map(\.label) == ["Repository", "Recipe", "Registry Hosts"])
+            AttentionDisplay.effectProposalCardRows(facts).map(\.label)
+                == ["Repository", "Recipe", "Registry Hosts", "Swift Manifests"])
     }
 
     @Test func imagePolicyAdoptionSentenceNamesOnlyWhatTheAdoptionAdds() throws {
         var facts = try adoptionFacts()
+        facts.image_policy_adoption?.value1.registry_authorities = []
+        facts.image_policy_adoption?.value1.recipe_digest = nil
+        #expect(
+            AttentionDisplay.effectBinding(facts)?.plain
+                == "Approving adds the tip's Swift manifests to the repository's image policy, "
+                + "so upkeep can rebuild the image.")
+
+        facts = try adoptionFacts()
+        facts.image_policy_adoption?.value1.swift_manifests = nil
+        #expect(
+            AttentionDisplay.effectBinding(facts)?.plain
+                == "Approving adds the tip's recipe and registry host proxy.golang.org "
+                + "to the repository's image policy, so upkeep can rebuild the image.")
+        #expect(
+            AttentionDisplay.effectProposalCardRows(facts).map(\.label) == ["Repository", "Recipe", "Registry Hosts"])
+
         facts.image_policy_adoption?.value1.recipe_digest = nil
         facts.image_policy_adoption?.value1.registry_authorities = ["proxy.golang.org", "registry.npmjs.org"]
         #expect(
@@ -1218,6 +1236,7 @@ import Testing
                 + "to the repository's image policy, so upkeep can rebuild the image.")
 
         facts = try adoptionFacts()
+        facts.image_policy_adoption?.value1.swift_manifests = nil
         facts.image_policy_adoption?.value1.registry_authorities = []
         #expect(
             AttentionDisplay.effectBinding(facts)?.plain
@@ -1234,9 +1253,18 @@ import Testing
             AttentionDisplay.imagePolicyAdoptionDetailRows(facts) == [
                 .init(label: "Repository ID", value: "84958515"),
                 .init(label: "Recipe Digest", value: "sha256:" + String(repeating: "d", count: 64)),
+                .init(label: "Swift Package", value: "app"),
+                .init(label: "Package.swift SHA-256", value: String(repeating: "a", count: 64)),
+                .init(label: "Package.resolved SHA-256", value: String(repeating: "b", count: 64)),
                 .init(label: "Upkeep Refusal", value: "sha256:" + String(repeating: "e", count: 64)),
             ])
 
+        facts.image_policy_adoption?.value1.swift_manifests?.value1.package_dir = ""
+        #expect(
+            AttentionDisplay.imagePolicyAdoptionDetailRows(facts).first { $0.label == "Swift Package" }?.value
+                == "Repository root")
+
+        facts.image_policy_adoption?.value1.swift_manifests = nil
         facts.image_policy_adoption?.value1.recipe_digest = nil
         #expect(
             AttentionDisplay.imagePolicyAdoptionDetailRows(facts).map(\.label) == ["Repository ID", "Upkeep Refusal"])

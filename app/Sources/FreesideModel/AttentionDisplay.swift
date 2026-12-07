@@ -525,7 +525,7 @@ package enum AttentionDisplay {
     private static func imagePolicyAdoptionRows(
         _ adoption: Components.Schemas.ImagePolicyAdoptionFacts
     ) -> [FactRow] {
-        [
+        var rows: [FactRow] = [
             .init(effectFactLabel, effectKindLabel(.image_policy_adoption)),
             .init("Repository", adoption.repository.repo, monospaced: true),
             .init(
@@ -537,6 +537,14 @@ package enum AttentionDisplay {
                 adoption.registry_authorities.isEmpty ? "None" : adoption.registry_authorities.joined(separator: ", "),
                 monospaced: !adoption.registry_authorities.isEmpty),
         ]
+        if let swift = adoption.swift_manifests?.value1 {
+            rows.append(
+                .init(
+                    "Swift Manifests",
+                    swift.changed_manifests.isEmpty ? "Unchanged" : swift.changed_manifests.joined(separator: ", "),
+                    monospaced: !swift.changed_manifests.isEmpty))
+        }
+        return rows
     }
 
     static func shortDigest(_ digest: String) -> String {
@@ -580,18 +588,23 @@ package enum AttentionDisplay {
 
     private static func adoptionBinding(_ adoption: Components.Schemas.ImagePolicyAdoptionFacts) -> EffectBinding? {
         let hosts = adoption.registry_authorities
-        let hostNoun = hosts.count == 1 ? "registry host " : "registry hosts "
-        let lead: String
-        switch (adoption.recipe_digest != nil, hosts.isEmpty) {
-        case (true, false): lead = "Approving adds the tip's recipe and " + hostNoun
-        case (false, false): lead = "Approving adds " + hostNoun
-        case (true, true): lead = "Approving adds the tip's recipe"
-        case (false, true): return nil
-        }
+        var additions: [String] = []
+        if adoption.recipe_digest != nil { additions.append("the tip's recipe") }
+        if adoption.swift_manifests != nil { additions.append("the tip's Swift manifests") }
+        if !hosts.isEmpty { additions.append(hosts.count == 1 ? "registry host" : "registry hosts") }
+        guard !additions.isEmpty else { return nil }
         return .init(
-            lead: lead,
+            lead: "Approving adds " + listedInProse(additions) + (hosts.isEmpty ? "" : " "),
             head: hosts.joined(separator: ", "),
             outcome: " to the repository's image policy, so upkeep can rebuild the image.")
+    }
+
+    private static func listedInProse(_ items: [String]) -> String {
+        switch items.count {
+        case 0, 1: return items.joined()
+        case 2: return items.joined(separator: " and ")
+        default: return items.dropLast().joined(separator: ", ") + ", and " + items[items.count - 1]
+        }
     }
 
     package static func effectProposalCardRows(
@@ -738,6 +751,13 @@ package enum AttentionDisplay {
         ]
         if let digest = adoption.recipe_digest?.value1 {
             rows.append(.init(label: "Recipe Digest", value: digest))
+        }
+        if let swift = adoption.swift_manifests?.value1 {
+            rows.append(contentsOf: [
+                .init(label: "Swift Package", value: swift.package_dir.isEmpty ? "Repository root" : swift.package_dir),
+                .init(label: "Package.swift SHA-256", value: swift.package_swift_sha256),
+                .init(label: "Package.resolved SHA-256", value: swift.package_resolved_sha256),
+            ])
         }
         rows.append(.init(label: "Upkeep Refusal", value: adoption.refusal_record_id))
         return rows

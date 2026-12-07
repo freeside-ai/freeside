@@ -1109,7 +1109,7 @@ func TestEvaluateUpkeepMeasuresTheTipFromTheBuildCommit(t *testing.T) {
 			if test.changes != nil {
 				tip = repo.commit(test.changes)
 			}
-			decision, err := EvaluateUpkeep(t.Context(), "git", repo.dir, test.image, tip, gatePolicy(t, test.policy), nil)
+			decision, err := EvaluateUpkeep(t.Context(), "git", repo.dir, test.image, tip, gatePolicy(t, test.policy), nil, nil)
 			if err != nil {
 				t.Fatalf("EvaluateUpkeep: %v", err)
 			}
@@ -1141,19 +1141,19 @@ func TestEvaluateUpkeepAdmitsAGoToolchainOnlyDelta(t *testing.T) {
 		},
 	}
 	sourceOnly := repo.commit(map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
-	decision, err := EvaluateUpkeep(t.Context(), "git", repo.dir, image, sourceOnly, domain.ResolvedPolicy{}, nil)
+	decision, err := EvaluateUpkeep(t.Context(), "git", repo.dir, image, sourceOnly, domain.ResolvedPolicy{}, nil, nil)
 	if err != nil || !decision.Needed || len(decision.Findings) != 0 {
 		t.Fatalf("decision = %+v, %v; want the toolchain-only delta admitted", decision, err)
 	}
 	recipe := repo.commit(map[string]string{verify.DefaultRecipePath: `{"commands":[["true"]],"capture":"none"}`})
-	decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, recipe, domain.ResolvedPolicy{}, nil)
+	decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, recipe, domain.ResolvedPolicy{}, nil, nil)
 	if err != nil || !slices.Equal(findingClauses(decision.Findings), []RebuildRefusal{RebuildRefusalRecipeChanged}) {
 		t.Fatalf("decision = %+v, %v; want the recipe change refused", decision, err)
 	}
 	module := repo.commit(map[string]string{
 		"go.mod": goMod + "\nrequire example.test/dep v1.0.0\n", "go.sum": strings.SplitAfter(testGoSum, "\n")[0],
 	})
-	decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, module, gatePolicy(t, `["proxy.golang.org"]`), nil)
+	decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, module, gatePolicy(t, `["proxy.golang.org"]`), nil, nil)
 	if err != nil || !slices.Equal(findingClauses(decision.Findings),
 		[]RebuildRefusal{RebuildRefusalRecipeChanged, RebuildRefusalUnpinnedSource}) {
 		t.Fatalf("decision = %+v, %v; want the recipe change and the unpinned module refused", decision, err)
@@ -1185,7 +1185,7 @@ func TestRebuildGateAdmitsAnAdoptedHost(t *testing.T) {
 			if err != nil {
 				t.Fatalf("EvaluateRebuild: %v", err)
 			}
-			upkeep, err := EvaluateUpkeep(t.Context(), "git", repo.dir, image, head, gatePolicy(t, test.policy), test.adopted)
+			upkeep, err := EvaluateUpkeep(t.Context(), "git", repo.dir, image, head, gatePolicy(t, test.policy), test.adopted, nil)
 			if err != nil {
 				t.Fatalf("EvaluateUpkeep: %v", err)
 			}

@@ -157,6 +157,22 @@ func (tx *ReadTx) AdoptedRegistryHosts(ctx context.Context, repositoryID int64) 
 	return slices.Compact(hosts), nil
 }
 
+func (tx *ReadTx) AdoptedSwiftManifests(
+	ctx context.Context, repositoryID int64,
+) ([]domain.SwiftManifestAdoption, error) {
+	adoptions, err := tx.ListImagePolicyAdoptions(ctx, repositoryID)
+	if err != nil {
+		return nil, err
+	}
+	var manifests []domain.SwiftManifestAdoption
+	for _, adoption := range adoptions {
+		if adoption.SwiftManifests != nil {
+			manifests = append(manifests, *adoption.SwiftManifests)
+		}
+	}
+	return manifests, nil
+}
+
 func (tx *ReadTx) storeRecipeSet(ctx context.Context) (map[domain.Digest]bool, error) {
 	adoptions, err := tx.imagePolicyAdoptions(ctx)
 	if err != nil {
@@ -259,6 +275,7 @@ func (tx *ReadTx) gateImagePolicyAdoption(ctx context.Context, adoption domain.I
 	if params.ProjectID != recorded.ProjectID || params.RefusalRecordID != recorded.RefusalRecordID ||
 		!optionalDigestEqual(params.RecipeDigest, recorded.RecipeDigest) ||
 		!slices.Equal(params.RegistryAuthorities, recorded.RegistryAuthorities) ||
+		!optionalSwiftManifestsEqual(params.SwiftManifests, recorded.SwiftManifests) ||
 		project.RepositoryID != adoption.RepositoryID {
 		return errRowInconsistent
 	}
@@ -266,6 +283,13 @@ func (tx *ReadTx) gateImagePolicyAdoption(ctx context.Context, adoption domain.I
 }
 
 func optionalDigestEqual(a, b *domain.Digest) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func optionalSwiftManifestsEqual(a, b *domain.SwiftManifestAdoption) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}

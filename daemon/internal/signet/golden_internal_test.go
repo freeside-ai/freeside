@@ -559,6 +559,11 @@ func imagePolicyAdoptionFactsFixture() EffectProposalFactsSnapshot {
 			RefusalRecordID:     domain.Digest("sha256:" + strings.Repeat("e", 64)),
 			RecipeDigest:        &recipe,
 			RegistryAuthorities: []string{"registry.example.com"},
+			SwiftManifests: &SwiftManifestAdoptionFacts{
+				PackageDir: "app", ChangedManifests: []string{"app/Package.swift"},
+				PackageSwiftSHA256:    strings.Repeat("a", 64),
+				PackageResolvedSHA256: strings.Repeat("b", 64),
+			},
 		},
 	}
 }

@@ -19,6 +19,12 @@ func validAdoptionParameters() domain.ImagePolicyAdoptionParameters {
 	}
 }
 
+func validSwiftManifests() *domain.SwiftManifestAdoption {
+	return &domain.SwiftManifestAdoption{
+		PackageDir: "app", PackageSwiftSHA256: strings.Repeat("a1", 32), PackageResolvedSHA256: strings.Repeat("b1", 32),
+	}
+}
+
 func TestImagePolicyAdoptionRoundTrip(t *testing.T) {
 	proposal, err := domain.NewImagePolicyAdoptionProposal(validAdoptionParameters())
 	if err != nil {
@@ -99,6 +105,11 @@ func TestImagePolicyAdoptionParametersValidate(t *testing.T) {
 	if err := authoritiesOnly.Validate(); err != nil {
 		t.Fatalf("authorities only: %v", err)
 	}
+	swiftOnly := validAdoptionParameters()
+	swiftOnly.RecipeDigest, swiftOnly.RegistryAuthorities, swiftOnly.SwiftManifests = nil, []string{}, validSwiftManifests()
+	if err := swiftOnly.Validate(); err != nil {
+		t.Fatalf("Swift manifests only: %v", err)
+	}
 	badRecipe := domain.Digest("sha256:short")
 	tooMany := make([]string, domain.MaxImagePolicyAdoptionAuthorities+1)
 	for i := range tooMany {
@@ -140,6 +151,18 @@ func TestImagePolicyAdoptionParametersValidate(t *testing.T) {
 			func(p *domain.ImagePolicyAdoptionParameters) { p.RegistryAuthorities = tooMany },
 			domain.ErrProposalParameterTooLarge,
 		},
+		"Swift package directory": {func(p *domain.ImagePolicyAdoptionParameters) {
+			p.SwiftManifests = validSwiftManifests()
+			p.SwiftManifests.PackageDir = "../app"
+		}, domain.ErrEffectProposalInconsistent},
+		"Package.swift digest": {func(p *domain.ImagePolicyAdoptionParameters) {
+			p.SwiftManifests = validSwiftManifests()
+			p.SwiftManifests.PackageSwiftSHA256 = ""
+		}, domain.ErrEffectProposalInconsistent},
+		"Package.resolved digest": {func(p *domain.ImagePolicyAdoptionParameters) {
+			p.SwiftManifests = validSwiftManifests()
+			p.SwiftManifests.PackageResolvedSHA256 = "sha256:" + strings.Repeat("b1", 32)
+		}, domain.ErrEffectProposalInconsistent},
 	} {
 		params := validAdoptionParameters()
 		tc.mutate(&params)
@@ -243,6 +266,35 @@ func TestGateImagePolicyAdoption(t *testing.T) {
 		"hosts without clause":     {withRefusal(recipeOnlyRefusal.ID), project, recipeOnlyRefusal},
 	} {
 		if err := gate(tc.params, tc.project, tc.refusal); !errors.Is(err, domain.ErrImagePolicyAdoptionUnbacked) {
+			t.Errorf("%s: gate = %v, want ErrImagePolicyAdoptionUnbacked", name, err)
+		}
+	}
+
+	swift := refusalWith(t, refusal, domain.ImageUpkeepRefusalSwiftPackageDelta,
+		domain.ImageUpkeepClauseFinding{Clause: domain.RebuildRefusalSwiftDependencyChanged, Detail: "app/Package.swift"},
+		domain.ImageUpkeepClauseFinding{Clause: domain.RebuildRefusalRecipeChanged, Detail: "recipe changed"})
+	swiftAndRecipe := withRefusal(swift.ID)
+	swiftAndRecipe.RegistryAuthorities, swiftAndRecipe.SwiftManifests = []string{}, validSwiftManifests()
+	if err := gate(swiftAndRecipe, project, swift); err != nil {
+		t.Fatalf("Swift manifests and recipe on swift_package_delta: %v", err)
+	}
+	recipeWithoutSwift := swiftAndRecipe
+	recipeWithoutSwift.SwiftManifests = nil
+	swiftOnPolicy := params
+	swiftOnPolicy.SwiftManifests = validSwiftManifests()
+	unreadable := refusalWith(t, refusal, domain.ImageUpkeepRefusalSwiftPackageDelta,
+		domain.ImageUpkeepClauseFinding{Clause: domain.RebuildRefusalGoDependencyChanged, Detail: "go.mod"})
+	swiftWithoutClause := swiftAndRecipe
+	swiftWithoutClause.RecipeDigest, swiftWithoutClause.RefusalRecordID = nil, unreadable.ID
+	for name, tc := range map[string]struct {
+		params  domain.ImagePolicyAdoptionParameters
+		refusal domain.ImageUpkeepRefusal
+	}{
+		"swift_package_delta without Swift manifests": {recipeWithoutSwift, swift},
+		"Swift manifests on a policy refusal":         {swiftOnPolicy, refusal},
+		"Swift manifests without the Swift clause":    {swiftWithoutClause, unreadable},
+	} {
+		if err := gate(tc.params, project, tc.refusal); !errors.Is(err, domain.ErrImagePolicyAdoptionUnbacked) {
 			t.Errorf("%s: gate = %v, want ErrImagePolicyAdoptionUnbacked", name, err)
 		}
 	}

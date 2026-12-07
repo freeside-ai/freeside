@@ -2954,7 +2954,7 @@ public enum Components {
                 case issue_comment
             }
         }
-        /// The policy change an adoption card proposes to answer one policy-class project-image upkeep refusal (plan §5.7, Project-image upkeep): the refusal record it answers and the recipe digest to approve, the registry authorities to add, or both, and the repository the adoption widens, served from the card's project's current record. Approving the card records the adoption in the daemon's own image policy, for the card's repository only. Mirrors domain.ImagePolicyAdoptionParameters plus the repository.
+        /// The change an adoption card proposes to answer one policy-class or Swift-manifest-class project-image upkeep refusal (plan §5.7, Project-image upkeep): the refusal record it answers; the recipe digest to approve, the registry authorities to add, and the Swift manifests to adopt, each present only when the refusal needs it; and the repository the adoption widens, served from the card's project's current record. Approving the card records the adoption in the daemon's own image policy, for the card's repository only. Mirrors domain.ImagePolicyAdoptionParameters plus the repository and the manifests that changed.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts`.
@@ -2992,6 +2992,32 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/registry_authorities`.
             public var registry_authorities: [Swift.String]
+            /// The Swift manifests to adopt; null when the refusal names no Swift dependency change.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/swift_manifests`.
+            public struct swift_manifestsPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/swift_manifests/value1`.
+                public var value1: Components.Schemas.SwiftManifestAdoptionFacts
+                /// Creates a new `swift_manifestsPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                public init(value1: Components.Schemas.SwiftManifestAdoptionFacts) {
+                    self.value1 = value1
+                }
+                public init(from decoder: any Swift.Decoder) throws {
+                    self.value1 = try .init(from: decoder)
+                }
+                public func encode(to encoder: any Swift.Encoder) throws {
+                    try self.value1.encode(to: encoder)
+                }
+            }
+            /// The Swift manifests to adopt; null when the refusal names no Swift dependency change.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/swift_manifests`.
+            public var swift_manifests: Components.Schemas.ImagePolicyAdoptionFacts.swift_manifestsPayload?
             /// Creates a new `ImagePolicyAdoptionFacts`.
             ///
             /// - Parameters:
@@ -2999,22 +3025,74 @@ public enum Components {
             ///   - refusal_record_id:
             ///   - recipe_digest: The recipe digest to approve; null when the recipe did not change.
             ///   - registry_authorities: Registry host names to add to the project's registry set, strictly ascending; empty when only the recipe changed.
+            ///   - swift_manifests: The Swift manifests to adopt; null when the refusal names no Swift dependency change.
             public init(
                 repository: Components.Schemas.ProjectRepository,
                 refusal_record_id: Components.Schemas.Digest,
                 recipe_digest: Components.Schemas.ImagePolicyAdoptionFacts.recipe_digestPayload? = nil,
-                registry_authorities: [Swift.String]
+                registry_authorities: [Swift.String],
+                swift_manifests: Components.Schemas.ImagePolicyAdoptionFacts.swift_manifestsPayload? = nil
             ) {
                 self.repository = repository
                 self.refusal_record_id = refusal_record_id
                 self.recipe_digest = recipe_digest
                 self.registry_authorities = registry_authorities
+                self.swift_manifests = swift_manifests
             }
             public enum CodingKeys: String, CodingKey {
                 case repository
                 case refusal_record_id
                 case recipe_digest
                 case registry_authorities
+                case swift_manifests
+            }
+        }
+        /// The exact Swift package manifests an adoption card proposes to adopt for its repository: the tip's Swift package directory and the SHA-256 digests of its Package.swift and Package.resolved. Once approved, image upkeep rebuilds at any tip whose manifests equal this pair.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts`.
+        public struct SwiftManifestAdoptionFacts: Codable, Hashable, Sendable {
+            /// The Swift package directory relative to the repository root; empty for the root.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts/package_dir`.
+            public var package_dir: Swift.String
+            /// The repository-relative paths of the manifests whose digests differ from the image the refusal was measured from.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts/changed_manifests`.
+            public var changed_manifests: [Swift.String]
+            /// The SHA-256 digest of the tip's Package.swift, lowercase hex.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts/package_swift_sha256`.
+            public var package_swift_sha256: Swift.String
+            /// The SHA-256 digest of the tip's Package.resolved, lowercase hex.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts/package_resolved_sha256`.
+            public var package_resolved_sha256: Swift.String
+            /// Creates a new `SwiftManifestAdoptionFacts`.
+            ///
+            /// - Parameters:
+            ///   - package_dir: The Swift package directory relative to the repository root; empty for the root.
+            ///   - changed_manifests: The repository-relative paths of the manifests whose digests differ from the image the refusal was measured from.
+            ///   - package_swift_sha256: The SHA-256 digest of the tip's Package.swift, lowercase hex.
+            ///   - package_resolved_sha256: The SHA-256 digest of the tip's Package.resolved, lowercase hex.
+            public init(
+                package_dir: Swift.String,
+                changed_manifests: [Swift.String],
+                package_swift_sha256: Swift.String,
+                package_resolved_sha256: Swift.String
+            ) {
+                self.package_dir = package_dir
+                self.changed_manifests = changed_manifests
+                self.package_swift_sha256 = package_swift_sha256
+                self.package_resolved_sha256 = package_resolved_sha256
+            }
+            public enum CodingKeys: String, CodingKey {
+                case package_dir
+                case changed_manifests
+                case package_swift_sha256
+                case package_resolved_sha256
             }
         }
         /// One digest-bound, bounded side of an effect-proposal revision.

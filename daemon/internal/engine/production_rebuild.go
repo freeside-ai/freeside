@@ -551,7 +551,7 @@ func (w *productionPublicationWorkflow) bindRepairVerificationImage(
 		return productionBinding{}, nil, err
 	}
 	decision, err := projectimage.EvaluateUpkeep(
-		ctx, "git", checkoutDir, binding.image, verifiedSHA, binding.resolvedPolicy, adoptedHosts)
+		ctx, "git", checkoutDir, binding.image, verifiedSHA, binding.resolvedPolicy, adoptedHosts, nil)
 	if err != nil {
 		return productionBinding{}, nil, err
 	}
@@ -839,6 +839,20 @@ func reentryRebuildRefusedReason(
 	return fmt.Sprintf(
 		"Readiness re-entry stopped because pull request head %s changes its dependency manifests against base %s and Freeside could not rebuild the project image for it: %s No verification ran. Rerun the work once the change is within the project's policy, or rebuild the project image.",
 		task.HeadSHA, baseSHA, refused.refusal.account()), true
+}
+
+func adoptedSwiftManifests(
+	ctx context.Context, st *store.Store, repositoryID int64,
+) ([]domain.SwiftManifestAdoption, error) {
+	var manifests []domain.SwiftManifestAdoption
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		manifests, err = tx.AdoptedSwiftManifests(ctx, repositoryID)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("read adopted Swift manifests: %w", err)
+	}
+	return manifests, nil
 }
 
 func adoptedRegistryHosts(ctx context.Context, st *store.Store, repositoryID int64) ([]string, error) {

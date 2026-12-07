@@ -244,7 +244,12 @@ func (u *ImageUpkeep) pass(ctx context.Context, tipSHA string, reuseVerdict bool
 	if err != nil {
 		return imageUpkeepOutcome{}, err
 	}
-	decision, err := projectimage.EvaluateUpkeep(ctx, "git", dir, image, tipSHA, u.Policy, adoptedHosts)
+	adoptedSwift, err := adoptedSwiftManifests(ctx, u.Store, u.RepositoryID)
+	if err != nil {
+		return imageUpkeepOutcome{}, err
+	}
+	decision, err := projectimage.EvaluateUpkeep(
+		ctx, "git", dir, image, tipSHA, u.Policy, adoptedHosts, adoptedSwift)
 	if err != nil {
 		if ctx.Err() != nil {
 			return imageUpkeepOutcome{}, err
@@ -262,7 +267,7 @@ func (u *ImageUpkeep) pass(ctx context.Context, tipSHA string, reuseVerdict bool
 			return imageUpkeepOutcome{}, err
 		}
 		outcome, err := u.refuse(ctx, image, tipSHA, class, decision.Findings, "")
-		if err != nil || class != domain.ImageUpkeepRefusalPolicy {
+		if err != nil || !adoptionMayAnswer(class) {
 			return outcome, err
 		}
 		return outcome, u.proposeAdoption(ctx, dir, image, *outcome.refusal)

@@ -2528,15 +2528,17 @@ components:
     ImagePolicyAdoptionFacts:
       type: object
       description: >
-        The policy change an adoption card proposes to answer one policy-class
-        project-image upkeep refusal (plan §5.7, Project-image upkeep): the
-        refusal record it answers and the recipe digest to approve, the
-        registry authorities to add, or both, and the repository the
-        adoption widens, served from the card's project's current record.
-        Approving the card records the adoption in the daemon's own image
-        policy, for the card's repository only. Mirrors
-        domain.ImagePolicyAdoptionParameters plus the repository.
-      required: [repository, refusal_record_id, recipe_digest, registry_authorities]
+        The change an adoption card proposes to answer one policy-class or
+        Swift-manifest-class project-image upkeep refusal (plan §5.7,
+        Project-image upkeep): the refusal record it answers; the recipe
+        digest to approve, the registry authorities to add, and the Swift
+        manifests to adopt, each present only when the refusal needs it; and
+        the repository the adoption widens, served from the card's project's
+        current record. Approving the card records the adoption in the
+        daemon's own image policy, for the card's repository only. Mirrors
+        domain.ImagePolicyAdoptionParameters plus the repository and the
+        manifests that changed.
+      required: [repository, refusal_record_id, recipe_digest, registry_authorities, swift_manifests]
       properties:
         repository:
           $ref: "#/components/schemas/ProjectRepository"
@@ -2557,6 +2559,47 @@ components:
             type: string
             minLength: 1
             maxLength: 253
+        swift_manifests:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/SwiftManifestAdoptionFacts"
+          description: >
+            The Swift manifests to adopt; null when the refusal names no Swift
+            dependency change.
+
+    SwiftManifestAdoptionFacts:
+      type: object
+      description: >
+        The exact Swift package manifests an adoption card proposes to adopt
+        for its repository: the tip's Swift package directory and the SHA-256
+        digests of its Package.swift and Package.resolved. Once approved,
+        image upkeep rebuilds at any tip whose manifests equal this pair.
+      required: [package_dir, changed_manifests, package_swift_sha256, package_resolved_sha256]
+      properties:
+        package_dir:
+          type: string
+          maxLength: 255
+          description: >
+            The Swift package directory relative to the repository root;
+            empty for the root.
+        changed_manifests:
+          type: array
+          maxItems: 2
+          description: >
+            The repository-relative paths of the manifests whose digests
+            differ from the image the refusal was measured from.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 272
+        package_swift_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: The SHA-256 digest of the tip's Package.swift, lowercase hex.
+        package_resolved_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: The SHA-256 digest of the tip's Package.resolved, lowercase hex.
 
     EffectProposalRevisionFacts:
       type: object

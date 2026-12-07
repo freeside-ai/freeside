@@ -960,7 +960,12 @@ lists only the names resolved against it. All under `daemon/`:
   with the launches the host holds),
   `internal/engine/image_upkeep_adoption.go`,
   `internal/projectimage/rebuild_gate.go` (repository manifests gate image
-  rebuilds), `internal/daemoncompose/project_loops.go` (chooses the
+  rebuilds), `internal/projectimage/adoption_params.go` (re-derives from
+  the tip's tree the recipe digest, registry hosts, and Swift manifest
+  digests an adoption card proposes),
+  `internal/domain/image_policy_adoption.go` (`GateImagePolicyAdoption`,
+  which decides which refusal a card may answer and what its approval
+  records), `internal/daemoncompose/project_loops.go` (chooses the
   registry set that gate bounds each repository's upkeep rebuild with),
   and `internal/projectimage/preparation_gate.go` (re-gates a decoded
   preparation command before it reaches the root launch argv).

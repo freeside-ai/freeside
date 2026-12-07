@@ -30,13 +30,17 @@ func (u *ImageUpkeep) proposeAdoption(
 	if err != nil {
 		return err
 	}
+	adoptedSwift, err := adoptedSwiftManifests(ctx, u.Store, u.RepositoryID)
+	if err != nil {
+		return err
+	}
 	adoption, adoptable, err := projectimage.DeriveUpkeepAdoption(
-		ctx, "git", dir, image, refusal.TipSHA, u.Policy, adoptedHosts)
+		ctx, "git", dir, image, refusal.TipSHA, u.Policy, adoptedHosts, adoptedSwift)
 	if err != nil {
 		return fmt.Errorf("derive the adoption for refusal %s: %w", refusal.ID, err)
 	}
 	if !adoptable || !adoptionAnswers(adoption, refusal) {
-		u.Logger.Warn("image upkeep: no adoption answers the policy refusal", "refusal", refusal.ID)
+		u.Logger.Warn("image upkeep: no adoption answers the refusal", "refusal", refusal.ID, "class", refusal.Class)
 		return nil
 	}
 	now := u.Now().UTC()
@@ -53,6 +57,7 @@ func (u *ImageUpkeep) proposeAdoption(
 		params := domain.ImagePolicyAdoptionParameters{
 			ProjectID: project, RefusalRecordID: refusal.ID,
 			RecipeDigest: adoption.RecipeDigest, RegistryAuthorities: adoption.Hosts,
+			SwiftManifests: adoption.SwiftManifests,
 		}
 		if err := params.Validate(); err != nil {
 			u.Logger.Warn("image upkeep: the tip's adoption facts are not a card",
@@ -74,6 +79,10 @@ func (u *ImageUpkeep) proposeAdoption(
 	})
 }
 
+func adoptionMayAnswer(class domain.ImageUpkeepRefusalClass) bool {
+	return class == domain.ImageUpkeepRefusalPolicy || class == domain.ImageUpkeepRefusalSwiftPackageDelta
+}
+
 func adoptionAnswers(adoption projectimage.UpkeepAdoption, refusal domain.ImageUpkeepRefusal) bool {
 	for _, finding := range refusal.Findings {
 		switch finding.Clause {
@@ -83,6 +92,10 @@ func adoptionAnswers(adoption projectimage.UpkeepAdoption, refusal domain.ImageU
 			}
 		case domain.RebuildRefusalUndeclaredAuthority, domain.RebuildRefusalNoRegistrySet:
 			if len(adoption.Hosts) == 0 {
+				return false
+			}
+		case domain.RebuildRefusalSwiftDependencyChanged:
+			if adoption.SwiftManifests == nil {
 				return false
 			}
 		default:
