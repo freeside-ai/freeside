@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -372,5 +373,100 @@ func TestAuthorSourceIssueSelection(t *testing.T) {
 	}
 	if ref != task.Publication.SourceIssue || number != 0 || sameRepo {
 		t.Errorf("cross-repo client source = (%q, %d, %t), want (%q, 0, false)", ref, number, sameRepo, task.Publication.SourceIssue)
+	}
+}
+
+func publicationClosureTask(runID domain.RunID, recipe, sourceIssue string) productionPublicationTask {
+	return productionPublicationTask{
+		RunID: runID, PublicationID: "pub-1", HeadSHA: strings.Repeat("c", 40),
+		Publication: ProductionPublication{Recipe: recipe, SourceIssue: sourceIssue},
+	}
+}
+
+func publicationClosureWant(task productionPublicationTask) productionClosureCheckpoint {
+	return productionClosureCheckpoint{
+		Version: productionClosureCheckpointVersion, RunID: task.RunID, PublicationID: task.PublicationID,
+	}
+}
+
+func publicationClosureKey(task productionPublicationTask) string {
+	return productionClosureCheckpointKey(task.RunID, task.PublicationID)
+}
+
+func TestCrossRepositoryClientSourceRecordsANoProposalAnswer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, policy, taskID := seedClosureChainWithSource(t, "run-cross", nil)
+	w := &productionPublicationWorkflow{store: s}
+	binding := closureStoreBinding(policy, taskID)
+	task := publicationClosureTask(policy.RunID, clientPublicationRecipeV2, "https://github.com/other/repo/issues/9")
+	if _, _, ok, err := w.decideClosableSource(ctx, task, binding); ok || err != nil {
+		t.Fatalf("cross-repository client source: closable=%t err=%v, want none", ok, err)
+	}
+	decided, err := w.reconcileClosureDecision(ctx, task, binding, productionVerificationCheckpoint{},
+		exec.ReviewInstructionBinding{}, "", nil)
+	if err != nil || decided.HasProposal {
+		t.Fatalf("closure decision = %+v, %v; want no proposal", decided, err)
+	}
+	stored, found, err := w.loadClosureCheckpoint(ctx, publicationClosureKey(task), publicationClosureWant(task))
+	if err != nil || !found || stored != decided {
+		t.Fatalf("stored answer = %+v (found %t, err %v), want %+v", stored, found, err, decided)
+	}
+}
+
+func TestClosureGateRejectionDegradesToNoProposalButAStoreFaultPropagates(t *testing.T) {
+	t.Parallel()
+	if err := closureBindNonBlocking(fmt.Errorf("bind: %w", domain.ErrClosableSourceAbsent)); err != nil {
+		t.Errorf("a re-gate refusal blocked the bind: %v", err)
+	}
+	fault := errors.New("database is locked")
+	if err := closureBindNonBlocking(fault); !errors.Is(err, fault) {
+		t.Errorf("a store fault = %v, want it propagated", err)
+	}
+	ctx := context.Background()
+	s, policy, _ := seedClosureChain(t, "run-regate")
+	w := &productionPublicationWorkflow{store: s}
+	task := publicationClosureTask(policy.RunID, clientPublicationRecipeV2, "")
+	recommended := domain.ClosableSource{
+		Present: true, Provenance: domain.ClosureProvenanceRecommended,
+		Repo: closureStoreRepo, RepositoryID: closureStoreRepoID,
+	}
+	target := domain.IssueSubjectRef{Repo: closureStoreRepo, RepositoryID: closureStoreRepoID, IssueNumber: 99}
+	_, admitted, err := w.admitClosureProposal(ctx, publicationClosureKey(task), publicationClosureWant(task), task,
+		recommended, target, domain.ClosureFlagOriginPolicyDefault, true, "")
+	if admitted || err != nil {
+		t.Fatalf("a source the store refuses: admitted=%t err=%v, want no proposal and no error", admitted, err)
+	}
+}
+
+func TestClosureAdmissionAllocatesNothingWhenItsAnswerCannotBeRecorded(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, policy, taskID := seedClosureChain(t, "run-atomic")
+	w := &productionPublicationWorkflow{store: s}
+	task := publicationClosureTask(policy.RunID, clientPublicationRecipeV2, "")
+	source, target, ok, err := w.decideClosableSource(ctx, task, closureStoreBinding(policy, taskID))
+	if err != nil || !ok {
+		t.Fatalf("decide closable source: ok=%t err=%v", ok, err)
+	}
+	if err := w.putClosureCheckpoint(ctx, publicationClosureKey(task), publicationClosureWant(task)); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = w.admitClosureProposal(ctx, publicationClosureKey(task), publicationClosureWant(task), task,
+		source, target, domain.ClosureFlagOriginPolicyDefault, true, "")
+	if !errors.Is(err, domain.ErrImmutableTransition) {
+		t.Fatalf("admission over a recorded answer = %v, want ErrImmutableTransition", err)
+	}
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		batch, err := tx.ListProposalBatch(ctx, closureProposalBatchID(task.RunID))
+		if err != nil {
+			return err
+		}
+		if len(batch) != 0 {
+			t.Errorf("refused admission left %d allocated instances, want none", len(batch))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

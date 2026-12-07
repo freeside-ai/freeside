@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -955,5 +956,140 @@ WHERE id = 'enroll-1'`); err != nil {
 	})
 	if !errors.Is(err, errRowInconsistent) {
 		t.Fatalf("harness column disagreeing with its body = %v, want %v", err, errRowInconsistent)
+	}
+}
+
+func TestGetClientEnrollmentRefusesARecordedInstantOutsideUTC(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		tamper string
+		want   error
+	}{
+		{
+			"the same instant at another offset",
+			`UPDATE client_enrollments SET body = json_set(body, '$.recorded_at', '2026-01-02T04:01:00+01:00')
+WHERE id = 'enroll-1'`,
+			domain.ErrTimestampNotUTC,
+		},
+		{
+			"a zero instant in column and body",
+			`UPDATE client_enrollments SET recorded_at = '0001-01-01T00:00:00Z',
+body = json_set(body, '$.recorded_at', '0001-01-01T00:00:00Z') WHERE id = 'enroll-1'`,
+			domain.ErrMissingTimestamp,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := openEnrollmentStore(t)
+			recordEnrollmentFixtures(t, s)
+			result, err := s.db.ExecContext(ctx, tc.tamper)
+			if err != nil {
+				t.Fatalf("tamper: %v", err)
+			}
+			if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+				t.Fatalf("tamper changed %d rows, %v", changed, err)
+			}
+			err = s.Read(ctx, func(tx *ReadTx) error {
+				_, err := tx.GetClientEnrollment(ctx, "enroll-1")
+				return err
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("enrollment with %s = %v, want %v", tc.name, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestEnrollmentGenerationReadCrossChecksEachColumnAlone(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, tc := range []struct{ name, tamper string }{
+		{"auth_store_volume", `UPDATE client_enrollment_generations SET auth_store_volume = 'other-store'
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`},
+		{"store_manifest_digest", `UPDATE client_enrollment_generations SET store_manifest_digest =
+			'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`},
+		{"account_binding", `UPDATE client_enrollment_generations SET account_binding = 'acct-2'
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`},
+		{"token_expiry", `UPDATE client_enrollment_generations SET token_expiry = '2026-01-09T00:00:00Z'
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`},
+		{"absent token_expiry", `UPDATE client_enrollment_generations SET token_expiry = NULL
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`},
+		{"recorded_at", `UPDATE client_enrollment_generations SET recorded_at = '2026-01-09T00:00:00Z'
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`},
+		{"body ordinal", `UPDATE client_enrollment_generations SET body = json_set(body, '$.ordinal', 2)
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := openEnrollmentStore(t)
+			recordEnrollmentFixtures(t, s)
+			appendBootstrapGeneration(t, s)
+			result, err := s.db.ExecContext(ctx, tc.tamper)
+			if err != nil {
+				t.Fatalf("tamper: %v", err)
+			}
+			if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+				t.Fatalf("tamper changed %d rows, %v", changed, err)
+			}
+			err = s.Read(ctx, func(tx *ReadTx) error {
+				_, err := tx.CurrentEnrollmentGeneration(ctx, "enroll-1")
+				return err
+			})
+			if !errors.Is(err, errRowInconsistent) {
+				t.Fatalf("%s off its body = %v, want %v", tc.name, err, errRowInconsistent)
+			}
+		})
+	}
+}
+
+func TestRecordedAdmissionResolvesItsOwnGenerationAfterASuccessor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openAgentAdmissionStore(t)
+	first := seedAgentClosure(t, s)
+	admission := agentBoundAdmission(t, first)
+	if err := s.Write(ctx, func(tx *WriteTx) error {
+		return tx.RecordExecutionAdmission(ctx, admission)
+	}); err != nil {
+		t.Fatalf("record admission on generation %d: %v", first.Ordinal, err)
+	}
+	leaseStart := time.Date(2026, 1, 2, 3, 2, 0, 0, time.UTC)
+	rotated := enrollmentEntry(2)
+	rotated.StoreManifestDigest = new(domain.Digest("sha256:" + strings.Repeat("c", 64)))
+	var second domain.EnrollmentGeneration
+	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		if err := tx.ReleaseAuthStoreMutationLease(
+			ctx, "auth-1", "inv-refresh", 1, leaseStart.Add(2*time.Minute)); err != nil {
+			return err
+		}
+		if _, err := tx.AcquireAuthStoreMutationLeaseBound(
+			ctx, "auth-1", "inv-refresh", &domain.LeaseGenerationBinding{
+				EnrollmentID: "enroll-1", Generation: 1,
+				AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
+			}, leaseStart.Add(3*time.Minute), leaseStart.Add(10*time.Minute)); err != nil {
+			return err
+		}
+		var err error
+		second, err = tx.AppendEnrollmentGeneration(ctx, rotated, leaseStart.Add(4*time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("append a generation with another store manifest: %v", err)
+	}
+	if second.Ordinal == first.Ordinal || *second.StoreManifestDigest == *first.StoreManifestDigest {
+		t.Fatalf("second generation %+v does not differ from the first %+v", second, first)
+	}
+	var got domain.ExecutionAdmission
+	if err := s.Read(ctx, func(tx *ReadTx) error {
+		var err error
+		got, err = tx.GetExecutionAdmission(ctx, admission.InvocationID)
+		return err
+	}); err != nil {
+		t.Fatalf("read an admission on generation %d once %d is current: %v", first.Ordinal, second.Ordinal, err)
+	}
+	if got.AgentBinding == nil || got.AgentBinding.EnrollmentGeneration != first.Ordinal {
+		t.Fatalf("read binding = %+v, want generation %d", got.AgentBinding, first.Ordinal)
 	}
 }

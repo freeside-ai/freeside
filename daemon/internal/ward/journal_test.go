@@ -712,3 +712,184 @@ func TestSpecDigest(t *testing.T) {
 		}
 	}
 }
+
+func journalClaimsOpenRecord() HandoffJournalRecord {
+	r := testJournalRecord()
+	r.WriterComplete = false
+	r.ExportDir = ""
+	r.Outcome = nil
+	r.Lease = nil
+	return r
+}
+
+func journalClaimsState() HandoffJournalState {
+	return HandoffJournalState{
+		ConfigRootFingerprint:     "config-root-fingerprint",
+		ContinuityFingerprint:     "continuity-fingerprint",
+		SessionScratchFingerprint: "session-scratch-fingerprint",
+		ConfigRootTarget:          ClaudeConfigRootTarget,
+		ContinuityTarget:          ClaudeContinuityTarget,
+		SessionScratchTarget:      ClaudeSessionScratchTarget,
+		ConfigRootReadOnly:        true,
+		ConfigRootDigest:          strings.Repeat("a1", 32),
+		ContinuityDigest:          strings.Repeat("b2", 32),
+		SessionScratchDigest:      strings.Repeat("c3", 32),
+	}
+}
+
+func journalClaimsReadHold() *HandoffJournalReadHold {
+	return &HandoffJournalReadHold{
+		AuthIdentityID: "identity-fixture",
+		Holder:         "holder-fixture",
+		AcquiredAt:     time.Date(2026, 7, 1, 11, 0, 0, 0, time.UTC),
+		ExpiresAt:      time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC),
+	}
+}
+
+func journalClaimsOutcome(o HandoffJournalOutcome) *HandoffJournalOutcome {
+	return &o
+}
+
+func journalClaimsStatus(s int) *int {
+	return &s
+}
+
+func journalClaimsWantValidity(t *testing.T, name string, r HandoffJournalRecord, valid bool) {
+	t.Helper()
+	err := r.Validate()
+	if valid && err != nil {
+		t.Errorf("%s: Validate() = %v, want nil", name, err)
+	}
+	if !valid && !errors.Is(err, ErrInvalidJournalRecord) {
+		t.Errorf("%s: Validate() = %v, want ErrInvalidJournalRecord", name, err)
+	}
+}
+
+func TestValidateRefusesACanceledCloseWithoutIntentAndIntentClosedAnyOtherWay(t *testing.T) {
+	t.Parallel()
+	canceledWithoutIntent := journalClaimsOpenRecord()
+	canceledWithoutIntent.Outcome = journalClaimsOutcome(HandoffCanceled)
+	journalClaimsWantValidity(t, "canceled without intent", canceledWithoutIntent, false)
+
+	intentClosedAsLoss := journalClaimsOpenRecord()
+	intentClosedAsLoss.CancellationRequested = true
+	intentClosedAsLoss.Outcome = journalClaimsOutcome(HandoffLoss)
+	journalClaimsWantValidity(t, "intent closed as loss", intentClosedAsLoss, false)
+
+	intentClosedAsFailed := journalClaimsOpenRecord()
+	intentClosedAsFailed.CancellationRequested = true
+	intentClosedAsFailed.WriterFailureStatus = journalClaimsStatus(143)
+	intentClosedAsFailed.Outcome = journalClaimsOutcome(HandoffFailed)
+	journalClaimsWantValidity(t, "intent closed as failed", intentClosedAsFailed, false)
+
+	canceled := journalClaimsOpenRecord()
+	canceled.CancellationRequested = true
+	canceled.Outcome = journalClaimsOutcome(HandoffCanceled)
+	journalClaimsWantValidity(t, "canceled with intent", canceled, true)
+
+	openWithIntent := journalClaimsOpenRecord()
+	openWithIntent.CancellationRequested = true
+	journalClaimsWantValidity(t, "open with intent", openWithIntent, true)
+}
+
+func TestValidateRefusesAWriterStatusOutsideOneTo255OrBesideWriterComplete(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{0, -1, 256} {
+		r := journalClaimsOpenRecord()
+		r.WriterFailureStatus = journalClaimsStatus(status)
+		journalClaimsWantValidity(t, "status out of range", r, false)
+	}
+	for _, status := range []int{1, 255} {
+		r := journalClaimsOpenRecord()
+		r.WriterFailureStatus = journalClaimsStatus(status)
+		journalClaimsWantValidity(t, "status in range", r, true)
+	}
+	completeAndFailed := journalClaimsOpenRecord()
+	completeAndFailed.WriterComplete = true
+	completeAndFailed.WriterFailureStatus = journalClaimsStatus(1)
+	journalClaimsWantValidity(t, "complete and failed", completeAndFailed, false)
+}
+
+func TestValidateAcceptsFailureEvidenceOnlyAsOneDispositionOfARecordedFailure(t *testing.T) {
+	t.Parallel()
+	digest := "sha256:" + strings.Repeat("ef", 32)
+	for name, tc := range map[string]struct {
+		status      *int
+		digest      string
+		unavailable bool
+		valid       bool
+	}{
+		"digest without a failure":      {nil, digest, false, false},
+		"unavailable without a failure": {nil, "", true, false},
+		"digest and unavailable":        {journalClaimsStatus(1), digest, true, false},
+		"malformed digest":              {journalClaimsStatus(1), "ef", false, false},
+		"failure with digest":           {journalClaimsStatus(1), digest, false, true},
+		"failure with unavailable":      {journalClaimsStatus(1), "", true, true},
+	} {
+		r := journalClaimsOpenRecord()
+		r.WriterFailureStatus = tc.status
+		r.FailureEvidenceDigest = tc.digest
+		r.FailureEvidenceUnavailable = tc.unavailable
+		journalClaimsWantValidity(t, name, r, tc.valid)
+	}
+}
+
+func TestValidateRefusesAStateBindingWithAHalfPairOrTheWrongMountTopology(t *testing.T) {
+	t.Parallel()
+	valid := journalClaimsOpenRecord()
+	state := journalClaimsState()
+	valid.State = &state
+	journalClaimsWantValidity(t, "clean state", valid, true)
+
+	withInputs := journalClaimsState()
+	withInputs.PromptFingerprint = "prompt-fingerprint"
+	withInputs.PromptDigest = strings.Repeat("d4", 32)
+	withInputs.InputsFingerprint = "inputs-fingerprint"
+	withInputs.InputsDigest = strings.Repeat("e5", 32)
+	withInputsRecord := journalClaimsOpenRecord()
+	withInputsRecord.State = &withInputs
+	journalClaimsWantValidity(t, "prompt and inputs bound", withInputsRecord, true)
+
+	for name, mutate := range map[string]func(*HandoffJournalState){
+		"prompt fingerprint without digest": func(s *HandoffJournalState) { s.PromptFingerprint = "prompt-fingerprint" },
+		"prompt digest without fingerprint": func(s *HandoffJournalState) { s.PromptDigest = strings.Repeat("d4", 32) },
+		"inputs fingerprint without digest": func(s *HandoffJournalState) { s.InputsFingerprint = "inputs-fingerprint" },
+		"inputs digest without fingerprint": func(s *HandoffJournalState) { s.InputsDigest = strings.Repeat("e5", 32) },
+		"missing continuity fingerprint":    func(s *HandoffJournalState) { s.ContinuityFingerprint = "" },
+		"config root at another target":     func(s *HandoffJournalState) { s.ConfigRootTarget = "/elsewhere" },
+		"writable config root":              func(s *HandoffJournalState) { s.ConfigRootReadOnly = false },
+		"read-only continuity":              func(s *HandoffJournalState) { s.ContinuityReadOnly = true },
+		"read-only session scratch":         func(s *HandoffJournalState) { s.SessionScratchReadOnly = true },
+		"malformed manifest digest":         func(s *HandoffJournalState) { s.SessionScratchDigest = "c3" },
+	} {
+		s := journalClaimsState()
+		mutate(&s)
+		r := journalClaimsOpenRecord()
+		r.State = &s
+		journalClaimsWantValidity(t, name, r, false)
+	}
+}
+
+func TestValidateRefusesALeaseBesideAReadHoldAndAReadHoldWithoutIdentityOrWindow(t *testing.T) {
+	t.Parallel()
+	readHeld := journalClaimsOpenRecord()
+	readHeld.ReadHold = journalClaimsReadHold()
+	journalClaimsWantValidity(t, "read hold alone", readHeld, true)
+
+	both := testJournalRecord()
+	both.ReadHold = journalClaimsReadHold()
+	journalClaimsWantValidity(t, "lease and read hold", both, false)
+
+	for name, mutate := range map[string]func(*HandoffJournalReadHold){
+		"no identity":             func(h *HandoffJournalReadHold) { h.AuthIdentityID = "" },
+		"no holder":               func(h *HandoffJournalReadHold) { h.Holder = "" },
+		"no acquisition":          func(h *HandoffJournalReadHold) { h.AcquiredAt = time.Time{} },
+		"expiry at acquiring":     func(h *HandoffJournalReadHold) { h.ExpiresAt = h.AcquiredAt },
+		"expiry before acquiring": func(h *HandoffJournalReadHold) { h.ExpiresAt = h.AcquiredAt.Add(-time.Second) },
+	} {
+		r := journalClaimsOpenRecord()
+		r.ReadHold = journalClaimsReadHold()
+		mutate(r.ReadHold)
+		journalClaimsWantValidity(t, name, r, false)
+	}
+}

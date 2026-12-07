@@ -316,3 +316,27 @@ func TestDuplicateSearchFullWorstCaseRecordFitsTheDecodeBound(t *testing.T) {
 		t.Fatalf("decode a full worst-case record of %d bytes: %v", len(body), err)
 	}
 }
+
+func TestNewDuplicateSearchWithCandidatesRequiresConfidenceAndReason(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		mutate func(*domain.DuplicateSearchInput)
+		want   error
+	}{
+		"empty confidence": {
+			func(in *domain.DuplicateSearchInput) { in.Confidence = "" },
+			domain.ErrInvalidAdjudicationConfidence,
+		},
+		"empty reason": {func(in *domain.DuplicateSearchInput) { in.Reason = "" }, domain.ErrEmptyField},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			input := duplicateSearchInput("")
+			tc.mutate(&input)
+			if _, err := domain.NewDuplicateSearch(input); !errors.Is(err, tc.want) {
+				t.Fatalf("NewDuplicateSearch error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

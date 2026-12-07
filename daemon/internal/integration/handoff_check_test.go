@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -857,5 +858,37 @@ func TestHandoffRefusesAPublishedIntentWithoutASealedCheck(t *testing.T) {
 	if refs, prs := p.forge.Counts(); refs != refsBefore || prs != prsBefore {
 		t.Fatalf("publication effects = %d refs, %d prs, want %d and %d as before the refusal",
 			refs, prs, refsBefore, prsBefore)
+	}
+}
+
+func productionHandoffClaimsFastForwardBaseToHead(t *testing.T, p *productionPublicationHarness) {
+	t.Helper()
+	checkouts, err := filepath.Glob(filepath.Join(filepath.Dir(t.TempDir()), "*", "checkout"))
+	if err != nil || len(checkouts) != 1 {
+		t.Fatalf("replay checkouts = %v, %v; want exactly one", checkouts, err)
+	}
+	runGit(t, p.baseDir, "fetch", "-q", checkouts[0], p.replay.HeadSHA)
+	runGit(t, p.baseDir, "merge", "-q", "--ff-only", p.replay.HeadSHA)
+	if tip := runGit(t, p.baseDir, "rev-parse", "HEAD"); tip != p.replay.HeadSHA {
+		t.Fatalf("target tip = %s, want the head %s", tip, p.replay.HeadSHA)
+	}
+}
+
+func TestHandoffAtATipThatAlreadyIsTheHeadBlocksWithoutAMerge(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	p.startAndRecordExport(t)
+	productionHandoffClaimsFastForwardBaseToHead(t, p)
+	p.audit.AuditedCommitSHA = p.replay.HeadSHA
+	p.recordReviews(t)
+	for range 3 {
+		p.now = p.now.Add(time.Minute)
+		if _, err := p.reconcileLanes(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.assertHandoffBlocked(t, domain.PublicationBlockBaseAdvanced)
+	if check := p.handoffCheck(t); check.TipSHA != p.replay.HeadSHA || check.Merge != nil {
+		t.Fatalf("handoff check = %#v, want the head sealed as the tip with no merge", check)
 	}
 }

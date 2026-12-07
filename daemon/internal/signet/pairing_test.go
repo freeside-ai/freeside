@@ -1,12 +1,14 @@
 package signet_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -532,5 +534,24 @@ func TestPairIssuesA256BitSecretAndStoresTheWholeTokenDigest(t *testing.T) {
 	whole := sha256.Sum256([]byte(grant.DeviceToken))
 	if want := contentaddr.Format(whole[:]); credential.Credential != want {
 		t.Errorf("stored credential = %q, want the sha256 of the whole token %q", credential.Credential, want)
+	}
+}
+
+func TestMintPairingCodeNeverLogsThePlaintext(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var logs bytes.Buffer
+	service := signet.NewService(f.store,
+		signet.WithPairingKey(testPairingKey),
+		signet.WithHostFacts(testHostFacts),
+		signet.WithClock(func() time.Time { return *f.now }),
+		signet.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))),
+	)
+	plaintext, _, err := service.MintPairingCode(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(logs.String(), plaintext) {
+		t.Errorf("minting logged the plaintext code: %s", logs.String())
 	}
 }

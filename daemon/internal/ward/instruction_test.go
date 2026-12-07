@@ -498,3 +498,14 @@ func writeInstructionFixture(t *testing.T, root, rel, body string) {
 		t.Fatal(err)
 	}
 }
+
+func TestComposeClaudeInstructionsRefusesAnImportIntoGitMetadataThatExists(t *testing.T) {
+	t.Parallel()
+	snapshot := t.TempDir()
+	writeInstructionFixture(t, snapshot, ".git/config", "[core]\n")
+	writeInstructionFixture(t, snapshot, "CLAUDE.md", "@.git/config\n")
+	_, _, err := composeClaudeInstructions(HandoffSpec{}, &runState{seedSnapshotDir: snapshot})
+	if !errors.Is(err, ErrConformance) || errors.Is(err, errInstructionImportUnresolved) {
+		t.Fatalf("composeClaudeInstructions = %v, want a fatal git-metadata refusal", err)
+	}
+}

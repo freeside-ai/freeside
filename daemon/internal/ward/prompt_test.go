@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 func TestPromptScriptsHandleFreshVolumeAndRejectUnexpectedContents(t *testing.T) {
@@ -328,4 +330,156 @@ func TestPromptRecoveryReapsInterruptedPreparation(t *testing.T) {
 	}
 	fx.assertReaped(t)
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
+}
+
+func TestPromptObserverEmitsNoProofForAFileThatIsNotARootOwnedReadOnlyRegularFile(t *testing.T) {
+	t.Parallel()
+	body := []byte("observed prompt\n")
+	owner := Label{Key: ownershipLabelKey, Value: "observer-nonce"}
+	hs := HandoffSpec{RunID: "observer-probe"}
+	observer := buildPromptObserverSpec(testConfig(), hs, namesFor(hs.RunID), owner).Command[2]
+	for _, shape := range []string{"accepted", "file_mode", "file_symlink", "root_mode"} {
+		t.Run(shape, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			file := filepath.Join(root, "prompt.txt")
+			if shape == "file_symlink" {
+				target := filepath.Join(t.TempDir(), "target")
+				if err := os.WriteFile(target, body, 0o400); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, file); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(file, body, 0o400); err != nil {
+				t.Fatal(err)
+			}
+			fileMode, rootMode := os.FileMode(0o400), os.FileMode(0o755)
+			if shape == "file_mode" {
+				fileMode = 0o440
+			}
+			if shape == "root_mode" {
+				rootMode = 0o750
+			}
+			if shape != "file_symlink" {
+				if err := os.Chmod(file, fileMode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(root, rootMode); err != nil {
+				t.Fatal(err)
+			}
+			proof := filepath.Join(t.TempDir(), "proof")
+			script := strings.NewReplacer(promptVolumeTarget, root, stateProofPath, proof).Replace(observer)
+			for _, mode := range []string{"755", "400"} {
+				script = strings.ReplaceAll(script, "'"+mode+":0:0'", fmt.Sprintf("'%s:%d:%d'", mode, os.Getuid(), os.Getgid()))
+			}
+			if runtime.GOOS == "darwin" {
+				script = strings.ReplaceAll(script, "stat -c '%a:%u:%g'", "stat -f '%Lp:%u:%g'")
+				script = strings.ReplaceAll(script, "sha256sum ", "shasum -a 256 ")
+			}
+			out, err := osexec.CommandContext(t.Context(), "sh", "-c", script).CombinedOutput() //nolint:gosec // generated script, test-owned paths
+			_, proofErr := os.Stat(proof)
+			if shape == "accepted" {
+				if err != nil || proofErr != nil {
+					t.Fatalf("observer refused a valid prompt: %v %v: %s", err, proofErr, out)
+				}
+				return
+			}
+			if err == nil || proofErr == nil {
+				t.Fatalf("observer accepted %s: exit %v, proof %v", shape, err, proofErr)
+			}
+		})
+	}
+}
+
+func stagedVolumeClaimsPromptHandoff(t *testing.T) (*handoffFixture, HandoffSpec, handoffNames) {
+	t.Helper()
+	fx := newHandoffFixture(t)
+	hs := fx.seed(t)
+	hs.Agent.LaunchState = LaunchStateClaudeClean
+	hs.Agent.PromptFile = NewPromptFile([]byte("approved prompt"))
+	return fx, hs, namesFor(hs.RunID)
+}
+
+func TestStagedVolumeSeederAndObserverEachPassTheSeedRoleAllowlistBeforeTheWriter(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"seeder", "observer"} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			fx, hs, names := stagedVolumeClaimsPromptHandoff(t)
+			target := names.PromptSeeder
+			if role == "observer" {
+				target = names.PromptObserver
+			}
+			fx.rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
+				if id == target {
+					rep.SSH = true
+				}
+				return rep, nil
+			}
+			fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+				if spec.Name == names.Agent {
+					return errors.New("writer created after a staged role failed its allowlist")
+				}
+				return nil
+			}
+			result, err := fx.backend(t).Handoff(t.Context(), hs)
+			if result != nil {
+				t.Cleanup(func() { _ = os.RemoveAll(result.ExportDir) })
+			}
+			wantCheckFailure(t, err, CheckControlPlaneIsolation)
+			if fx.rt.callIndex("create-container "+names.Agent) >= 0 {
+				t.Fatal("writer created after a staged role failed its allowlist")
+			}
+			fx.assertReaped(t)
+		})
+	}
+}
+
+func TestStagedVolumeSeedsNetworklessAndProvesThroughAReadOnlyObserverBeforeTheWriter(t *testing.T) {
+	t.Parallel()
+	fx, hs, names := stagedVolumeClaimsPromptHandoff(t)
+	var created []ContainerSpec
+	fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+		created = append(created, spec)
+		return nil
+	}
+	result, err := fx.backend(t).Handoff(t.Context(), hs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(result.ExportDir) })
+	order := map[string]int{}
+	byName := map[string]ContainerSpec{}
+	for i, spec := range created {
+		order[spec.Name] = i
+		byName[spec.Name] = spec
+	}
+	seeder, observer := byName[names.PromptSeeder], byName[names.PromptObserver]
+	if !seeder.NetworkDisabled || seeder.Network != "" {
+		t.Fatalf("prompt seeder network = %q disabled=%t, want network-disabled", seeder.Network, seeder.NetworkDisabled)
+	}
+	if len(observer.Mounts) != 1 || observer.Mounts[0].Source != names.Prompt || !observer.Mounts[0].ReadOnly {
+		t.Fatalf("prompt observer mounts = %+v, want the prompt volume read-only alone", observer.Mounts)
+	}
+	agent, ok := order[names.Agent]
+	if !ok || order[names.PromptSeeder] >= order[names.PromptObserver] || order[names.PromptObserver] >= agent {
+		t.Fatalf("creation order = %v, want seeder, then observer, then writer", order)
+	}
+	if !bytes.Equal(fx.rt.promptState[names.Prompt], hs.Agent.PromptFile.Body) {
+		t.Fatal("staged prompt bytes never reached the volume")
+	}
+}
+
+func TestComposeClaudeInstructionsChargesEveryScopeAgainstOneBudgetBeforeTheBundleCheck(t *testing.T) {
+	t.Parallel()
+	snapshot := t.TempDir()
+	part := strings.Repeat("x", int(domain.MaxVendorInstructionBytes/2)+1)
+	writeInstructionFixture(t, snapshot, "CLAUDE.md", part)
+	writeInstructionFixture(t, snapshot, "service/CLAUDE.md", part)
+	_, _, err := composeClaudeInstructions(HandoffSpec{}, &runState{seedSnapshotDir: snapshot})
+	if err == nil || !strings.Contains(err.Error(), errInstructionBudget.Error()) {
+		t.Fatalf("composeClaudeInstructions = %v, want the read budget to refuse the second scope", err)
+	}
 }

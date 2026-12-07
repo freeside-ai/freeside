@@ -163,3 +163,23 @@ func TestFollowUpFilingAuthorAcceptsFieldsAtTheirCaps(t *testing.T) {
 		})
 	}
 }
+
+func TestFollowUpFilingAuthorRefusalNamesTheFieldWithoutItsText(t *testing.T) {
+	site := inference.FollowUpFilingAuthorSite(testBudget(10))
+	marker := "agent-marker-5c1e"
+	for key, value := range map[string]string{
+		"title":     marker + "\n" + marker,
+		"objective": marker + strings.Repeat("x", domain.MaxFollowUpFilingObjectiveBytes),
+		"scope":     marker + "\t",
+	} {
+		t.Run(key, func(t *testing.T) {
+			err := site.ValidateOutput([]byte(authorAnswer(t, key, value)))
+			if err == nil {
+				t.Fatal("an invalid field passed the output schema")
+			}
+			if strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), key) {
+				t.Fatalf("refusal = %v, want the field name %q and none of its text", err, key)
+			}
+		})
+	}
+}

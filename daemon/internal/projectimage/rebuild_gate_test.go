@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1233,5 +1234,138 @@ func TestRebuildRequestRefusesADestinationItsParseCannotReproduce(t *testing.T) 
 		BuildInputs{BaseBuildRef: "freeside-agent-claude:local"})
 	if !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("RebuildRequest = %v, want ErrInvalidRequest", err)
+	}
+}
+
+func TestUpkeepMeasuresARecordWithoutEnvironmentAsNeverCurrent(t *testing.T) {
+	t.Parallel()
+	repo, base, image := newGateRepo(t)
+	image.Environment = nil
+	tip := repo.commit(map[string]string{"src/index.js": "export default 4;\n"})
+	reader, err := verify.OpenCommitReader(t.Context(), "git", repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	measured, err := measuredForUpkeep(t.Context(), reader, image)
+	if err != nil {
+		t.Fatalf("measuredForUpkeep: %v", err)
+	}
+	if measured.Environment == nil || measured.Environment.PreparationDigest != "" {
+		t.Fatalf("measured environment = %+v, want the build commit's manifests and no preparation digest", measured.Environment)
+	}
+	inputs, err := observeBaseInputs(t.Context(), reader, tip, image.InputLayout())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = measured.AdmissibleAt(inputs, PreparationDigest())
+	if !errors.Is(err, domain.ErrProjectImageIncompatible) || !strings.Contains(err.Error(), "preparation sources") {
+		t.Fatalf("AdmissibleAt(%s) = %v, want the measured record refused as not current", base, err)
+	}
+}
+
+func TestRebuildGateRefusesARecipeNoBuildCanRead(t *testing.T) {
+	t.Parallel()
+	oversized := `{"commands":[["true"]],"capture":"none","pad":"` +
+		strings.Repeat("x", verify.DefaultMaxRecipeBytes) + `"}`
+	for _, test := range []struct {
+		name string
+		head func(repo baseInputsRepo) string
+	}{
+		{name: "symlinked recipe", head: func(repo baseInputsRepo) string {
+			repo.commit(map[string]string{
+				"package.json": gateHeadPackageJSON, "package-lock.json": gateHeadLock(gateDeclaredEntry),
+			})
+			repo.git("rm", "-q", verify.DefaultRecipePath)
+			repo.git("update-index", "--add", "--cacheinfo", "120000,"+
+				repo.git("hash-object", "-w", "package.json")+","+verify.DefaultRecipePath)
+			repo.git("commit", "-q", "-m", "symlink recipe")
+			return repo.git("rev-parse", "HEAD")
+		}},
+		{name: "oversized recipe", head: func(repo baseInputsRepo) string {
+			return repo.commit(map[string]string{
+				"package.json": gateHeadPackageJSON, "package-lock.json": gateHeadLock(gateDeclaredEntry),
+				verify.DefaultRecipePath: oversized,
+			})
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			repo, base, image := newGateRepo(t)
+			head := test.head(repo)
+			decision, err := EvaluateRebuild(
+				t.Context(), "git", repo.dir, image, base, head, gatePolicy(t, `["registry.npmjs.org"]`), nil)
+			if err != nil {
+				t.Fatalf("EvaluateRebuild: %v", err)
+			}
+			if !decision.Needed || decision.Refusal != RebuildRefusalLockfileInconsistent ||
+				decision.Head.CommitSHA != head {
+				t.Fatalf("decision = %+v, want a lockfile refusal at %s", decision, head)
+			}
+		})
+	}
+}
+
+func TestRebuildGateRefusesAMalformedRegistrySetEvenWithAnAdoptedHost(t *testing.T) {
+	t.Parallel()
+	repo, base, image := newGateRepo(t)
+	head := repo.commit(map[string]string{
+		"package.json": gateHeadPackageJSON,
+		"package-lock.json": gateHeadLock(
+			gateResolvedFrom("https://registry.example.com/right/-/right-2.0.0.tgz")),
+	})
+	decision, err := EvaluateRebuild(t.Context(), "git", repo.dir, image, base, head,
+		gatePolicy(t, `["Registry.npmjs.org"]`), []string{"registry.example.com"})
+	if err != nil {
+		t.Fatalf("EvaluateRebuild: %v", err)
+	}
+	if !decision.Needed || decision.Refusal != RebuildRefusalNoRegistrySet {
+		t.Fatalf("decision = %+v, want the malformed registry set refused despite the adoption", decision)
+	}
+}
+
+func TestRebuildDecisionThatDoesNotApplySetsNothingButItsHead(t *testing.T) {
+	t.Parallel()
+	const declared = `["registry.npmjs.org"]`
+	repo, base, image := newGateRepo(t)
+	passing := map[string]string{
+		"package.json": gateHeadPackageJSON, "package-lock.json": gateHeadLock(gateDeclaredEntry),
+	}
+	symlinkedLock := func() string {
+		repo.git("checkout", "-q", "--detach", base)
+		repo.git("rm", "-q", "package-lock.json")
+		repo.git("update-index", "--add", "--cacheinfo", "120000,"+
+			repo.git("hash-object", "-w", "package.json")+",package-lock.json")
+		repo.git("commit", "-q", "-m", "symlink")
+		return repo.git("rev-parse", "HEAD")
+	}
+	for _, test := range []struct {
+		name   string
+		head   func() string
+		legacy bool
+	}{
+		{name: "source-only head", head: func() string {
+			repo.git("checkout", "-q", "--detach", base)
+			return repo.commit(map[string]string{"src/index.js": "export default 1;\n"})
+		}},
+		{name: "image without environment evidence", legacy: true, head: func() string {
+			repo.git("checkout", "-q", "--detach", base)
+			return repo.commit(passing)
+		}},
+		{name: "unreadable manifest on an image without environment evidence", legacy: true, head: symlinkedLock},
+	} {
+		head := test.head()
+		admitted := image
+		if test.legacy {
+			admitted.Environment = nil
+		}
+		decision, err := EvaluateRebuild(
+			t.Context(), "git", repo.dir, admitted, base, head, gatePolicy(t, declared), nil)
+		if err != nil {
+			t.Fatalf("%s: EvaluateRebuild: %v", test.name, err)
+		}
+		if decision.Head.CommitSHA != head || !reflect.DeepEqual(decision, RebuildDecision{Head: decision.Head}) {
+			t.Fatalf("%s: decision = %+v, want only the head %s", test.name, decision, head)
+		}
 	}
 }

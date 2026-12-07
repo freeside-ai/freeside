@@ -1,6 +1,9 @@
 package ward
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,5 +115,50 @@ func TestCodexModelListSessionAsksForThePickerListWithoutHiddenModels(t *testing
 	t.Parallel()
 	if strings.Contains(codexModelListSession(), "includeHidden") {
 		t.Fatal("the model/list request sets includeHidden, so the picker would list hidden models")
+	}
+}
+
+const lineupProbeClaimsEndlessAppServer = `#!/bin/sh
+while IFS= read -r line; do
+	id="$(printf '%s' "$line" | jq -r '.id // empty')"
+	[ -n "$id" ] || continue
+	printf '{"id":%s,"result":{"data":[{"model":"gpt-%s","displayName":"G","supportedReasoningEfforts":[]}],"nextCursor":"more"}}\n' "$id" "$id"
+done
+exit 0
+`
+
+func TestCodexModelListSessionStopsAtThePageCapWhileTheServerStillHasACursor(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"jq", "mkfifo"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("the session script needs %s", tool)
+		}
+	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	for _, dir := range []string{bin, filepath.Join(root, "out")} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execfixture.Write(t, filepath.Join(bin, "codex"), []byte(lineupProbeClaimsEndlessAppServer), 0o700)
+	script := strings.ReplaceAll(codexModelListSession(), lineupProbeRoot, root)
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script) //nolint:gosec // the generated probe script under test
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("session script: %v: %s", err, out)
+	}
+	stdout, err := os.ReadFile(filepath.Join(root, "out", "stdout")) //nolint:gosec // test-owned temporary root
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := lineupProbeCodexMaxPages + 1
+	if !bytes.Contains(stdout, fmt.Appendf(nil, `"id":%d,`, last)) || bytes.Contains(stdout, fmt.Appendf(nil, `"id":%d,`, last+1)) {
+		t.Fatalf("answers = %s, want pages up to id %d and none after", stdout, last)
+	}
+	report, err := DecodeCodexModelReport(LineupProbeOutput{Version: []byte("codex-cli 0.162.1\n"), Stdout: stdout}, codexModelListCredential())
+	if !errors.Is(err, ErrModelReportIncomplete) {
+		t.Fatalf("decode = %+v, %v, want the list refused as incomplete", report, err)
 	}
 }

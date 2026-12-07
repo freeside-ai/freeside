@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
@@ -1189,5 +1190,58 @@ func TestShadowReviewInvocationIDsKeepTheirOwnNamespace(t *testing.T) {
 		if !strings.HasPrefix(shadow, "shadow-review-") || strings.HasPrefix(routed, "shadow-review-") {
 			t.Fatalf("round %d: shadow %q and routed %q share a namespace", round, shadow, routed)
 		}
+	}
+}
+
+func TestOpenDisputeWithStaleClaimsAdvancesItsWholeSurfaceUnderOneVersion(t *testing.T) {
+	t.Parallel()
+	f := newFindingAdjudicationFixture(t, domain.FindingSeverityP1, nil, "low", "high")
+	ctx, st, w, task, record := f.ctx, f.store, f.workflow, f.task, f.record
+	id := productionReviewItemID(task.RunID, record.Round)
+	actions := []domain.Action{domain.ActionDiscuss, domain.ActionStop}
+	first := productionReviewGateClaimsClaim("first-claim", record.InvocationID)
+	second := productionReviewGateClaimsClaim("second-claim", record.InvocationID)
+	if err := w.putReviewAttentionWithActionsAndID(ctx, task, record, "first reason",
+		domain.AttentionReviewDispute, id, actions, []domain.AgentClaim{first}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() domain.AttentionItem {
+		var item domain.AttentionItem
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			item, err = tx.GetAttentionItem(ctx, id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	before := read()
+	if err := w.putReviewAttentionWithActionsAndID(ctx, task, record, "second reason",
+		domain.AttentionReviewDiminishing, id, actions, []domain.AgentClaim{second}); err != nil {
+		t.Fatal(err)
+	}
+	after := read()
+	if after.ItemVersion != before.ItemVersion+1 || after.Type != domain.AttentionReviewDispute ||
+		after.Reason != "second reason" || len(after.AgentClaims) != 1 || after.AgentClaims[0].Label != second.Label ||
+		after.CreatedAt == nil || before.CreatedAt == nil || !after.CreatedAt.Equal(*before.CreatedAt) {
+		t.Fatalf("repaired dispute = %#v, want the reason and claims advanced under one new version, routing kept", after)
+	}
+}
+
+func productionReviewGateClaimsClaim(label string, invocation domain.InvocationID) domain.AgentClaim {
+	return domain.AgentClaim{
+		Label: label, Artifact: domain.ArtifactID("artifact-" + label),
+		Digest: domain.Digest(contentaddr.Sum([]byte(label))),
+		Provenance: domain.Provenance{
+			ProducerClass:        domain.ProducerAgent,
+			ProducerInvocationID: invocation, HeadBinding: domain.HeadIndependent,
+			SensitivityClass: domain.SensitivityNormal,
+		},
+		Metadata: domain.EvidenceMetadata{
+			MediaType: domain.EvidenceMediaTextPlain, SizeBytes: int64(len(label)),
+			CreatedAt: time.Date(2026, 1, 2, 5, 0, 0, 0, time.UTC),
+			Source:    domain.EvidenceSourceClaim, Availability: domain.EvidenceAvailable,
+		},
 	}
 }

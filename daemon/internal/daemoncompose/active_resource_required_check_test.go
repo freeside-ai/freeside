@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -265,5 +266,68 @@ func TestConvergeRequiredCheckWritesOnlyAnOpenItemOnTheReadHead(t *testing.T) {
 				t.Fatalf("wrote %+v at version %d, want nothing at %d", got.RequiredCheck, got.ItemVersion, item.ItemVersion)
 			}
 		})
+	}
+}
+
+func infrastructureFailureOfRuns(runs ...publish.CheckRun) publish.RequiredCheckObservation {
+	infrastructure := domain.CheckFailureInfrastructure
+	observation := publish.RequiredCheckObservation{
+		State: domain.RequiredCheckFailed, FailureClass: &infrastructure, FailedRuns: runs,
+	}
+	for i, run := range runs {
+		observation.FailedJobs = append(observation.FailedJobs, publish.FailedCheckJob{
+			ID: int64(20 + i), RunID: run.ID, RunAttempt: run.Attempt, Name: "daemon / job " + strconv.Itoa(i),
+		})
+	}
+	return observation
+}
+
+func convergeOnReadyItem(
+	t *testing.T, r *ActiveResourceReconciler, item domain.AttentionItem, check publish.RequiredCheckObservation,
+) error {
+	t.Helper()
+	binding := domain.ReadyItemPRBinding{Repo: "owner/repo", PRNumber: 450, BaseRef: "main", HeadSHA: item.PRHeadSHA}
+	return r.convergeRequiredCheck(context.Background(), item.ID, binding, check, false, activeResourceTestTime)
+}
+
+func TestConvergeRequiredCheckKeepsNoRerunIntentWhenTheCardWriteFails(t *testing.T) {
+	t.Parallel()
+	st := schedTestStore(t)
+	item := activeReadyItem(t, st)
+	r := &ActiveResourceReconciler{Store: st}
+	check := infrastructureFailureOfRuns(publish.CheckRun{ID: 7, Attempt: 1})
+	for i := range domain.MaxRequiredCheckFailedJobs {
+		check.FailedJobs = append(check.FailedJobs, publish.FailedCheckJob{
+			ID: int64(40 + i), RunID: 7, RunAttempt: 1, Name: "daemon / extra " + strconv.Itoa(i),
+		})
+	}
+	if err := convergeOnReadyItem(t, r, item, check); err == nil {
+		t.Fatal("a reading the card refuses was written")
+	}
+	if got := pendingReruns(t, st); len(got) != 0 {
+		t.Fatalf("intents %q survived the refused card write, want none", got)
+	}
+	if got := readActiveItem(t, st, item.ID); got.RequiredCheck != nil || got.ItemVersion != item.ItemVersion {
+		t.Fatalf("item = reading %+v at version %d, want it untouched", got.RequiredCheck, got.ItemVersion)
+	}
+}
+
+func TestConvergeRequiredCheckEnqueuesNoRerunWhenAnyAttemptAlreadyHasOne(t *testing.T) {
+	t.Parallel()
+	st := schedTestStore(t)
+	item := activeReadyItem(t, st)
+	r := &ActiveResourceReconciler{Store: st}
+	if err := convergeOnReadyItem(t, r, item, infrastructureFailureOfRuns(publish.CheckRun{ID: 7, Attempt: 1})); err != nil {
+		t.Fatal(err)
+	}
+	both := infrastructureFailureOfRuns(publish.CheckRun{ID: 7, Attempt: 1}, publish.CheckRun{ID: 8, Attempt: 1})
+	if err := convergeOnReadyItem(t, r, item, both); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := pendingReruns(t, st), []string{publish.CheckRerunKey(item.ID, 7, 1)}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("intents %q, want only the first failure's %q", got, want)
+	}
+	if got := readActiveItem(t, st, item.ID); got.RequiredCheck == nil || got.RequiredCheck.Reruns != 1 {
+		t.Fatalf("reading %+v, want the count left at one", got.RequiredCheck)
 	}
 }
