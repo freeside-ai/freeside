@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 147
+revision: 148
 status: active
-updated: 2026-12-04
+updated: 2026-12-07
 ---
 
 # Freeside
@@ -3380,6 +3380,20 @@ and the exact base tree. Section [11](#11-roadmap-build-order-and-coordination) 
     clause's fail-loud path above. It raises neither a card nor a task. A
     Go module change the gate reads is classed like an npm one (revision
     102).
+  - *Swift manifest change.* The tip changes a Swift package's
+    `Package.swift` or `Package.resolved`, or holds a Swift input no project
+    image supports. The gate never admits such a change by itself. When
+    the tip's manifests are readable and the tip holds no input an image
+    refuses, the job raises one adoption card, bound to its refusal record,
+    the package directory, and the SHA-256 digests of both manifests at the
+    tip; the card also carries the policy-clause facts its refusal names.
+    Approving the card records that pair for the card's repository only,
+    and upkeep then builds a new image at any tip whose manifests equal an
+    adopted pair, with the same positive run and masked-cache proof. A
+    declined card records nothing. A publication rebuild never reads an
+    adopted pair, so a candidate that changes a Swift manifest still
+    stops. An unsupported Swift input or an unreadable manifest raises
+    neither a card nor a task (revision 148).
   - *Unsupported npm input.* The tip holds an npm input no project image
     supports, or changes `package.json`'s `overrides`, `workspaces`, or
     `packageManager`. Such a change is usually deliberate, and a repair
@@ -3405,8 +3419,8 @@ and the exact base tree. Section [11](#11-roadmap-build-order-and-coordination) 
   serves the task's base. The advanced pointer does that for a base at the
   tip; a task on an older base can use any write-once record that still
   serves it. A task ends in the blocked outcome #1784 defines only when its
-  refusal has no pending resolution (an unsupported Go or npm input, a
-  declined adoption) or when no admitted image can serve its base.
+  refusal has no pending resolution (an unsupported Go, Swift, or npm
+  input, a declined adoption) or when no admitted image can serve its base.
 - **Serialization.** How many builders run at once is the builder limit in
   the instance settings (Section [10](#10-operations-and-onboarding),
   Environments), starting at one, and each runs within a bounded time
@@ -4171,8 +4185,9 @@ Image policy is the other exception. It is trusted policy in the
 operator's host configuration, not in any repository. Two reviewed changes
 may change it: the operator's own edit, and an approved image-policy
 adoption card (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), project-image upkeep). The card is narrow. It
-covers one repository, and it proposes only the exact recipe digest or registry hosts bound to a
-recorded policy-class refusal for that repository, as re-derived from the
+covers one repository, and it proposes only the exact recipe digest,
+registry hosts, or Swift manifest digests bound to a recorded policy-class
+or Swift-manifest-class refusal for that repository, as re-derived from the
 tree at the refusal's tip. A host must also meet Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)'s registry
 criterion: a public package registry, consumed read-only; admitting any
 other authority stays a `provider_web_read` decision. A card records only
@@ -9068,50 +9083,31 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 147 ("A Delegated Proof Session Sets Up, Submits, and Watches Its Run"):
+Revision 148 ("A Person Adopts a Swift Manifest Change on a Card"):
 
-1. **The one-run delegation also covers the `prod` commands that set up,
-   submit, and watch a proof run** (Section
-   [10](#10-operations-and-onboarding), Environments). Against `prod`'s
-   database: `freesided settings set` and `settings set -clear` for the
-   sections the proof's contract names, `execution-host-count set` and
-   `clear`, `set-pool-limit`, `submit` of a new task for the issues the
-   owner or the proof's contract names, and the read-only `settings
-   show`, `inspect`, `auth list`, and `execution-host list`. The grant stays
-   one run long, in the owner's own words in that run's session, enforced
-   by the owner's harness permission rules, and closed. It replaces
-   Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)'s
-   rule that the operator records each pool's limits.
-2. **The session restores what it changed** (Section
-   [10](#10-operations-and-onboarding), Environments). Before its first
-   change to a settings section, a host's count, or a pool's limits, it
-   records the current value; at close-out it restores each one unless the
-   proof's contract says to keep the new value, and reports any value it
-   couldn't restore.
-3. **The owner keeps the rest** (Section
-   [10](#10-operations-and-onboarding), Environments): `kill -9`,
-   `freesided onboard` and its approval, including a `settings set` of a
-   project's approved recipe or recipe binding, every `auth` command but
-   `auth list`, `renew-codex`, `rig recover`, `execution-host add`,
-   `remove`, and `public-key`, `settings import`, `submit` with
-   `-replace`, `-retry-submission-id`, `-task-line`, or `-attach`,
-   `launchctl`, edits under `prod`'s state root, the `dev` tier, physical
-   devices, merging real-work pull requests, exit dispositions, the
-   go-ahead to change `prod` or to submit, and the choice of which issues
-   to submit.
+1. **Image upkeep answers a Swift manifest change with an adoption card**
+   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
+   Project-image upkeep). The card is bound to its refusal record, the
+   package directory, and the SHA-256 digests of the tip's `Package.swift`
+   and `Package.resolved`. Approving it records that pair for the
+   repository, and upkeep rebuilds at any tip whose manifests equal an
+   adopted pair. An unsupported Swift input or an unreadable manifest
+   still raises neither a card nor a task, and a publication rebuild
+   never reads an adopted pair.
+2. **The image-policy adoption card may carry Swift manifest digests**
+   (Section [5.8](#58-control-plane-trust)), beside the recipe digest and
+   registry hosts, and only for a Swift-manifest-class refusal.
 
-Rejected: the owner pasting the commands at set points during the run,
-which keeps the owner at the keyboard for steps that need no judgment;
-and covering the other `execution-host` verbs, since `add` and `remove` add or
-drop a host the daemon trusts, and `public-key` prints the daemon's own
-key, writing one under its state directory when none exists, which a
-run's setup doesn't need.
+Rejected: narrowing the gate so a `Package.swift` change that leaves the
+dependencies alone rebuilds without a person, since `Package.swift` is
+Swift code whose dependencies can't be read without running it, and the
+image bakes platform-conditional packages `Package.resolved` doesn't pin;
+and re-onboarding the project for each change, which revision 98 rules out
+as the normal loop.
 
-(Owner decision of 2026-12-04, in the `Plan #3475` session, on the owner's
-2026-12-03 answers in
-[`devlog/2026-12-03-1119-proof-substitution-answers.md`](../devlog/2026-12-03-1119-proof-substitution-answers.md);
-#4040; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-04-0957-delegate-prod-run-setup.md).)
+(Planned in #4316; the owner accepts the revision by merging its pull
+request;
+[decision note](../devlog/2026-12-07-0956-swift-manifest-adoption.md).)
 
 ## 14. Risks
 

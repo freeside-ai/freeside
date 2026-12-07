@@ -4882,3 +4882,29 @@ run's setup doesn't need.
 [`devlog/2026-12-03-1119-proof-substitution-answers.md`](../../devlog/2026-12-03-1119-proof-substitution-answers.md);
 #4040; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-04-0957-delegate-prod-run-setup.md).)
+
+## Revision 148 ("A Person Adopts a Swift Manifest Change on a Card"):
+
+1. **Image upkeep answers a Swift manifest change with an adoption card**
+   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   Project-image upkeep). The card is bound to its refusal record, the
+   package directory, and the SHA-256 digests of the tip's `Package.swift`
+   and `Package.resolved`. Approving it records that pair for the
+   repository, and upkeep rebuilds at any tip whose manifests equal an
+   adopted pair. An unsupported Swift input or an unreadable manifest
+   still raises neither a card nor a task, and a publication rebuild
+   never reads an adopted pair.
+2. **The image-policy adoption card may carry Swift manifest digests**
+   (Section [5.8](../plan.md#58-control-plane-trust)), beside the recipe digest and
+   registry hosts, and only for a Swift-manifest-class refusal.
+
+Rejected: narrowing the gate so a `Package.swift` change that leaves the
+dependencies alone rebuilds without a person, since `Package.swift` is
+Swift code whose dependencies can't be read without running it, and the
+image bakes platform-conditional packages `Package.resolved` doesn't pin;
+and re-onboarding the project for each change, which revision 98 rules out
+as the normal loop.
+
+(Planned in #4316; the owner accepts the revision by merging its pull
+request;
+[decision note](../../devlog/2026-12-07-0956-swift-manifest-adoption.md).)
