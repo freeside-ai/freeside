@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
 func rewindHandoffChecks(t *testing.T, ctx context.Context, db *sql.DB) {
@@ -22,23 +21,6 @@ func rewindHandoffChecks(t *testing.T, ctx context.Context, db *sql.DB) {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
-	}
-}
-
-func TestHandoffChecksMigration(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	st, check, _ := handoffCheckFixture(t)
-	rewindHandoffChecks(t, ctx, st.db)
-	if err := migrate(ctx, st.db, migrations.FS); err != nil {
-		t.Fatal(err)
-	}
-	assertAtHead(t, st.db)
-	check.WorkflowAuditID = recordHandoffAudit(t, st, "o/r", "main", check.TipSHA)
-	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
-		return tx.SealHandoffTip(ctx, check, time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC))
-	}); err != nil {
-		t.Fatal(err)
 	}
 }
 

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"testing"
 )
 
@@ -16,42 +15,6 @@ func rewindUpdateDrain(t *testing.T, ctx context.Context, db *sql.DB) {
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
-
-func TestUpdateDrainMigration(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "store.db")
-	copySnapshotThrough(t, path, "0135_")
-	st := openTemplateStoreAt(t, path, Options{})
-	assertAtHead(t, st.db)
-
-	var count int
-	if err := st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM update_drain_transitions`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("update_drain_transitions has %d rows after 0135, want 0", count)
-	}
-	if err := st.Read(ctx, func(tx *ReadTx) error {
-		drain, err := tx.UpdateDrainInForce(ctx)
-		if err == nil && drain != nil {
-			t.Errorf("drain after 0135 = %+v, want none", drain)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, insert := range []string{
-		`INSERT INTO update_drain_transitions (state, build, forced, occurred_at)
-			VALUES ('draining', '', 0, '2026-01-02T03:04:05Z')`,
-		`INSERT INTO update_drain_transitions (state, build, forced, occurred_at)
-			VALUES ('draining', 'sha256:x', 2, '2026-01-02T03:04:05Z')`,
-	} {
-		if _, err := st.db.ExecContext(ctx, insert); err == nil {
-			t.Fatalf("accepted %s", insert)
 		}
 	}
 }

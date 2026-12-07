@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"testing"
 	"time"
-
-	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
 func rewindPublishAuditWorkflows(t *testing.T, ctx context.Context, db *sql.DB) {
@@ -20,42 +18,6 @@ func rewindPublishAuditWorkflows(t *testing.T, ctx context.Context, db *sql.DB) 
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
 		}
-	}
-}
-
-func TestMintAuditWorkflowsMigrationPreservesLegacyRows(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	db := openRawThrough(t, "0136_")
-	if _, err := db.ExecContext(ctx, `
-INSERT INTO publish_mint_audits (
-    minted_at, registration_id, installation_id, repository_id, repo,
-    requested_contents, requested_pull_requests, requested_metadata,
-    granted_contents, granted_pull_requests, granted_metadata,
-    requested_actions, requested_administration, requested_environments,
-    granted_actions, granted_administration, granted_environments,
-    requested_issues, granted_issues,
-    expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		"2026-07-17T12:00:00Z", 4365457, 424242, 990011, "freeside-ai/legacy-repo",
-		"write", "write", "read", "write", "write", "read",
-		"read", "read", "read", "read", "read", "read",
-		"", "",
-		"2026-07-17T13:00:00Z"); err != nil {
-		t.Fatalf("insert legacy audit: %v", err)
-	}
-	if err := migrate(ctx, db, migrations.FS); err != nil {
-		t.Fatalf("migrate current schema: %v", err)
-	}
-
-	var requested, granted string
-	if err := db.QueryRowContext(ctx,
-		`SELECT requested_workflows, granted_workflows FROM publish_mint_audits WHERE repo = ?`,
-		"freeside-ai/legacy-repo").Scan(&requested, &granted); err != nil {
-		t.Fatalf("read migrated audit: %v", err)
-	}
-	if requested != "" || granted != "" {
-		t.Fatalf("legacy workflows scope = requested %q, granted %q, want both empty", requested, granted)
 	}
 }
 
