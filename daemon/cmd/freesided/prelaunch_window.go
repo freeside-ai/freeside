@@ -506,8 +506,10 @@ func imageUpkeepRefusalFix(class domain.ImageUpkeepRefusalClass) string {
 		return "land the image-repair maintenance task the daemon opens for it, or fix the repository's image inputs at the tip"
 	case domain.ImageUpkeepRefusalHostFault:
 		return "repair the builder or container runtime the refusal names; upkeep retries the tip on its next pass"
-	case domain.ImageUpkeepRefusalGoModuleDelta, domain.ImageUpkeepRefusalUnsupportedNPMInput,
-		domain.ImageUpkeepRefusalSwiftPackageDelta:
+	case domain.ImageUpkeepRefusalSwiftPackageDelta:
+		return "answer the image-policy adoption card for the tip's Swift manifests in a paired client; " +
+			"when no card opens, the tip carries a Swift input no image serves, so change the repository's inputs"
+	case domain.ImageUpkeepRefusalGoModuleDelta, domain.ImageUpkeepRefusalUnsupportedNPMInput:
 		return "change the repository's inputs or the project image so a rebuild accepts the tip; the daemon opens no task for it"
 	}
 	return "run `freesided inspect` on this root and answer the refusal"

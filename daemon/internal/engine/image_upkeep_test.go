@@ -136,13 +136,13 @@ func upkeepImage(t *testing.T, commit string, edit func(*domain.ProjectImageInpu
 }
 
 type upkeepBuilder struct {
-	st       *store.Store
-	requests []projectimage.Request
-	fail     error
-	stall    bool
-	during   func()
-	prepared domain.Digest
-	goModule bool
+	st        *store.Store
+	requests  []projectimage.Request
+	fail      error
+	stall     bool
+	during    func()
+	prepared  domain.Digest
+	toolchain domain.ProjectToolchain
 }
 
 func (b *upkeepBuilder) Build(ctx context.Context, request projectimage.Request) (domain.ProjectImage, error) {
@@ -157,9 +157,11 @@ func (b *upkeepBuilder) Build(ctx context.Context, request projectimage.Request)
 		<-ctx.Done()
 		return domain.ProjectImage{}, ctx.Err()
 	}
-	layout := domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}
-	if b.goModule {
-		layout.Toolchain = domain.ProjectToolchainGo
+	layout := domain.ProjectImageInputLayout{
+		Toolchain: domain.ProjectToolchainNPM, GoModuleDir: request.GoModuleDir, SwiftPackageDir: request.SwiftPackageDir,
+	}
+	if b.toolchain != "" {
+		layout.Toolchain = b.toolchain
 	}
 	inputs, err := projectimage.ObserveBaseInputs(ctx, "git", request.SourceDir, request.CommitSHA, layout)
 	if err != nil {
@@ -171,14 +173,11 @@ func (b *upkeepBuilder) Build(ctx context.Context, request projectimage.Request)
 		prepared = b.prepared
 	}
 	environment := &domain.ProjectImageEnvironment{
+		Toolchain: b.toolchain, GoModuleDir: request.GoModuleDir, SwiftPackageDir: request.SwiftPackageDir,
 		PackageJSONSHA256: inputs.PackageJSONSHA256, PackageLockSHA256: inputs.PackageLockSHA256,
+		GoModSHA256: inputs.GoModSHA256, GoSumSHA256: inputs.GoSumSHA256,
+		PackageSwiftSHA256: inputs.PackageSwiftSHA256, PackageResolvedSHA256: inputs.PackageResolvedSHA256,
 		PreparationDigest: prepared,
-	}
-	if b.goModule {
-		environment = &domain.ProjectImageEnvironment{
-			Toolchain: domain.ProjectToolchainGo, GoModSHA256: inputs.GoModSHA256, GoSumSHA256: inputs.GoSumSHA256,
-			PreparationDigest: prepared,
-		}
 	}
 	image, err := domain.NewProjectImage(domain.ProjectImageInput{
 		Repository: request.Repository, RepositoryID: request.RepositoryID,
@@ -414,7 +413,7 @@ func TestImageUpkeepAdvancesForAWithinPolicyGoModuleChange(t *testing.T) {
 		"go.mod": goMod, "go.sum": goSum, verify.DefaultRecipePath: upkeepRecipe, "main.go": "package main\n",
 	})
 	h := newUpkeepHarness(t, openUpkeepStore(t), repo, `["proxy.golang.org"]`)
-	h.builder.goModule = true
+	h.builder.toolchain = domain.ProjectToolchainGo
 	h.seed(upkeepImage(t, built, func(input *domain.ProjectImageInput) {
 		input.Environment = &domain.ProjectImageEnvironment{
 			Toolchain: domain.ProjectToolchainGo, GoModSHA256: upkeepSHA256(goMod), GoSumSHA256: upkeepSHA256(goSum),

@@ -537,8 +537,9 @@
 //     Upkeep reuses only recorded images built at a commit the checkout holds
 //     because the next pass measures changes from that commit. Rebuilds read
 //     the recipe from the image (changing dependencies, never verification
-//     commands); only an image-policy adoption answers a changed recipe, and
-//     an adopted refusal is unsettled so the tip is measured again.
+//     commands); only an image-policy adoption answers a changed recipe or
+//     Swift manifest, and an adopted refusal is unsettled so the tip is
+//     measured again.
 //   - Rebuilds take three steps in a fixed order: take the pointer turn first
 //     (holding nothing a build slot or release needs), recover leftover builds
 //     under a slot (so memory is not double-counted), and then reserve memory

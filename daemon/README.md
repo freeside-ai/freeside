@@ -5887,8 +5887,9 @@ the Swift helper's checks and resolve. Each toolchain's unsupported inputs
 are refused at its own directory, and admission refuses a change to any of
 the four manifests by name. The rebuild gate applies the Swift refusals to
 the package's inputs, then the Go clauses to the module's, so a Go change
-within policy rebuilds only while the package is unchanged, and a policy
-adoption answers only the module's proxy refusal. An empty flag declares
+within policy rebuilds only while the package is unchanged, and one
+adoption card answers the module's proxy refusal and the package's
+manifest change together. An empty flag declares
 nothing, so a module or a package at the repository root cannot share an
 image with the other toolchain.
 
@@ -7683,7 +7684,7 @@ A refused gate names one clause:
 | `lockfile_inconsistent` | Has a lockfile that is unreadable, repeats a key or holds two that differ only by case, is not v2 or v3, disagrees with `package.json`, lacks an entry for a dependency, or nests a peer dependency under its dependent; or its base's manifests cannot be read to compare with. |
 | `unsupported_npm_input` | Holds `npm-shrinkwrap.json` or `.npmrc`, or changes `package.json`'s `overrides`, `workspaces`, or `packageManager`. |
 | `go_dependency_changed` | Holds a Go input no image serves (`vendor`, `go.work`, a filesystem `replace`), or a `go.mod` or `go.sum` the gate cannot read: absent, not a regular file, a `go` or `toolchain` directive the baked Go refuses, a version that is not canonical, conflicting `replace` directives, or a line not of Go's shape. The detail names the input or the first line refused. Records from before Go module changes were bounded also hold it for any `go.mod` or `go.sum` change. |
-| `swift_dependency_changed` | For a Swift image, changes `Package.swift` or `Package.resolved`, or holds a Swift input no image serves (`.swiftpm/configuration/mirrors.json`, `.swiftpm/config`, an unsupported pin), or a manifest the gate cannot read. No rebuild serves a Swift dependency change yet; the operator rebuilds the image. |
+| `swift_dependency_changed` | For a Swift image, changes `Package.swift` or `Package.resolved`, or holds a Swift input no image serves (`.swiftpm/configuration/mirrors.json`, `.swiftpm/config`, an unsupported pin), or a manifest the gate cannot read. Image upkeep answers a readable manifest change with an image-policy adoption card bound to the tip's package directory and the SHA-256 digests of both manifests; once a person approves it, upkeep rebuilds at any tip whose manifests equal that pair. A publication rebuild still refuses the change. |
 | `no_registry_set` | Runs under a policy with no registry set, or a malformed one. |
 | `rebuild_not_configured` | Passed the gate, but the daemon has no `-base-build-ref`. |
 | `build_or_proof_failed` | Passed the gate, but the image's dependency install failed on the candidate's own manifests, a build-time proof ran and failed, or the build did not finish within one hour. The evidence leads with the installer's error lines for a failed install: npm's, or Go's for a `go.sum` checksum mismatch, a module version `proxy.golang.org` does not serve, or a `go.mod` Go refuses to read. |
@@ -7783,8 +7784,12 @@ Each pass reads the tip, fetches it into a scratch checkout under
   content-addressed refusal. A scheduled pass takes a refusal already
   recorded for the image at the tip as standing and does not fetch or
   build again; the start pass measures again, since a new daemon can
-  decide differently. Raising the policy card and submitting the repair
-  task are later units (#2335, #2336).
+  decide differently. A `policy` refusal, or a `swift_package_delta`
+  refusal whose tip's manifests are readable and hold no input an image
+  refuses, raises one image-policy adoption card; approving it records
+  the recipe digest, registry hosts, or Swift manifest digests for the
+  repository, and the next pass rebuilds. A `repair` refusal opens a
+  maintenance task.
 
 Before checking the seed root or running a pass, a start removes leftover
 per-pass image scratch a crashed daemon left under

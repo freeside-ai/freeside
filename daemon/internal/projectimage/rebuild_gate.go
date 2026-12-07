@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,7 +37,7 @@ func EvaluateRebuild(
 			headSHA, unsupportedInputNames[0], err)
 	}
 	defer reader.Close()
-	return evaluateGate(ctx, reader, image, baseSHA, headSHA, policy, adoptedHosts, false)
+	return evaluateGate(ctx, reader, image, baseSHA, headSHA, policy, adoptedHosts, nil, false)
 }
 
 func EvaluateUpkeep(
@@ -47,6 +48,7 @@ func EvaluateUpkeep(
 	tipSHA string,
 	policy domain.ResolvedPolicy,
 	adoptedHosts []string,
+	adoptedSwift []domain.SwiftManifestAdoption,
 ) (RebuildDecision, error) {
 	reader, err := verify.OpenCommitReader(ctx, gitPath, checkoutDir)
 	if err != nil {
@@ -57,7 +59,7 @@ func EvaluateUpkeep(
 	if err != nil {
 		return RebuildDecision{}, err
 	}
-	return evaluateGate(ctx, reader, measured, image.CommitSHA, tipSHA, policy, adoptedHosts, true)
+	return evaluateGate(ctx, reader, measured, image.CommitSHA, tipSHA, policy, adoptedHosts, adoptedSwift, true)
 }
 
 func measuredForUpkeep(
@@ -85,6 +87,7 @@ func evaluateGate(
 	headSHA string,
 	policy domain.ResolvedPolicy,
 	adoptedHosts []string,
+	adoptedSwift []domain.SwiftManifestAdoption,
 	upkeep bool,
 ) (RebuildDecision, error) {
 	var findings gateFindings
@@ -159,7 +162,7 @@ func evaluateGate(
 			findings.add(refuseLockfile(RebuildRefusalSwiftDependencyChanged,
 				"the candidate contains %s", strings.Join(unsupported, ", ")))
 		}
-		if len(changed) != 0 {
+		if len(changed) != 0 && !slices.Contains(adoptedSwift, headSwiftManifests(image.InputLayout(), head)) {
 			findings.add(refuseLockfile(RebuildRefusalSwiftDependencyChanged,
 				"the candidate changes %s", strings.Join(changed, ", ")))
 		}
@@ -246,6 +249,15 @@ func evaluateGate(
 		findings.add(&finding)
 	}
 	return decide(head, delta), nil
+}
+
+func headSwiftManifests(
+	layout domain.ProjectImageInputLayout, head domain.ProjectImageBaseInputs,
+) domain.SwiftManifestAdoption {
+	return domain.SwiftManifestAdoption{
+		PackageDir: layout.SwiftPackageDir, PackageSwiftSHA256: head.PackageSwiftSHA256,
+		PackageResolvedSHA256: head.PackageResolvedSHA256,
+	}
 }
 
 func readManifest(ctx context.Context, reader *verify.CommitReader, commitSHA, name string) ([]byte, error) {

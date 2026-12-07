@@ -37,8 +37,8 @@
 // that did not cause it. The publication lane still refuses that one run.
 //
 // Because refusal records keep only clause names and free text,
-// DeriveUpkeepAdoption re-derives an adoption card's exact recipe digest and
-// hosts from the tree at the tip.
+// DeriveUpkeepAdoption re-derives an adoption card's exact recipe digest,
+// hosts, and Swift manifest digests from the tree at the tip.
 //
 // A command's Output writer must never return an error: io.MultiWriter stops
 // at the first error, failing the command and turning a proof's verdict into

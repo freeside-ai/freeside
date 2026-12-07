@@ -441,7 +441,7 @@ func TestEvaluateRebuildAppliesEachToolchainsClausesToItsOwnInputs(t *testing.T)
 				t.Fatalf("decision = %+v, want needed=%t", decision, test.needed)
 			}
 			check(t, decision)
-			decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, head, gatePolicy(t, test.policy), nil)
+			decision, err = EvaluateUpkeep(t.Context(), "git", repo.dir, image, head, gatePolicy(t, test.policy), nil, nil)
 			if err != nil || !decision.Needed {
 				t.Fatalf("EvaluateUpkeep = %+v, %v; want the gate applied", decision, err)
 			}

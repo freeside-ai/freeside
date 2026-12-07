@@ -20,26 +20,28 @@ var (
 const imagePolicyAdoptionEncodingVersion = "freeside.image-policy-adoption/v1"
 
 type ImagePolicyAdoption struct {
-	ID                  Digest             `json:"id"`
-	RepositoryID        int64              `json:"repository_id"`
-	Repository          string             `json:"repository"`
-	ProjectID           ProjectID          `json:"project_id"`
-	ProposalInstanceID  ProposalInstanceID `json:"proposal_instance_id"`
-	RefusalRecordID     Digest             `json:"refusal_record_id"`
-	RecipeDigest        *Digest            `json:"recipe_digest"`
-	RegistryAuthorities []string           `json:"registry_authorities"`
-	RecordedAt          time.Time          `json:"recorded_at"`
+	ID                  Digest                 `json:"id"`
+	RepositoryID        int64                  `json:"repository_id"`
+	Repository          string                 `json:"repository"`
+	ProjectID           ProjectID              `json:"project_id"`
+	ProposalInstanceID  ProposalInstanceID     `json:"proposal_instance_id"`
+	RefusalRecordID     Digest                 `json:"refusal_record_id"`
+	RecipeDigest        *Digest                `json:"recipe_digest"`
+	RegistryAuthorities []string               `json:"registry_authorities"`
+	SwiftManifests      *SwiftManifestAdoption `json:"swift_manifests,omitempty"`
+	RecordedAt          time.Time              `json:"recorded_at"`
 }
 
 type canonicalImagePolicyAdoption struct {
-	Version             string             `json:"version"`
-	RepositoryID        int64              `json:"repository_id"`
-	Repository          string             `json:"repository"`
-	ProjectID           ProjectID          `json:"project_id"`
-	ProposalInstanceID  ProposalInstanceID `json:"proposal_instance_id"`
-	RefusalRecordID     Digest             `json:"refusal_record_id"`
-	RecipeDigest        *Digest            `json:"recipe_digest"`
-	RegistryAuthorities []string           `json:"registry_authorities"`
+	Version             string                 `json:"version"`
+	RepositoryID        int64                  `json:"repository_id"`
+	Repository          string                 `json:"repository"`
+	ProjectID           ProjectID              `json:"project_id"`
+	ProposalInstanceID  ProposalInstanceID     `json:"proposal_instance_id"`
+	RefusalRecordID     Digest                 `json:"refusal_record_id"`
+	RecipeDigest        *Digest                `json:"recipe_digest"`
+	RegistryAuthorities []string               `json:"registry_authorities"`
+	SwiftManifests      *SwiftManifestAdoption `json:"swift_manifests,omitempty"`
 }
 
 func NewImagePolicyAdoption(
@@ -59,11 +61,16 @@ func NewImagePolicyAdoption(
 		digest := *params.RecipeDigest
 		recipe = &digest
 	}
+	var swift *SwiftManifestAdoption
+	if params.SwiftManifests != nil {
+		manifests := *params.SwiftManifests
+		swift = &manifests
+	}
 	adoption := ImagePolicyAdoption{
 		RepositoryID: project.RepositoryID, Repository: project.Repo, ProjectID: project.ID,
 		ProposalInstanceID: card.ID, RefusalRecordID: params.RefusalRecordID,
 		RecipeDigest: recipe, RegistryAuthorities: slices.Clone(params.RegistryAuthorities),
-		RecordedAt: recordedAt,
+		SwiftManifests: swift, RecordedAt: recordedAt,
 	}
 	id, err := adoption.ComputeID()
 	if err != nil {
@@ -82,6 +89,7 @@ func (a ImagePolicyAdoption) ComputeID() (Digest, error) {
 		RepositoryID: a.RepositoryID, Repository: a.Repository, ProjectID: a.ProjectID,
 		ProposalInstanceID: a.ProposalInstanceID, RefusalRecordID: a.RefusalRecordID,
 		RecipeDigest: a.RecipeDigest, RegistryAuthorities: a.RegistryAuthorities,
+		SwiftManifests: a.SwiftManifests,
 	})
 	if err != nil {
 		return "", fmt.Errorf("image policy adoption id: %w", err)
@@ -93,6 +101,7 @@ func (a ImagePolicyAdoption) Parameters() ImagePolicyAdoptionParameters {
 	return ImagePolicyAdoptionParameters{
 		ProjectID: a.ProjectID, RefusalRecordID: a.RefusalRecordID,
 		RecipeDigest: a.RecipeDigest, RegistryAuthorities: a.RegistryAuthorities,
+		SwiftManifests: a.SwiftManifests,
 	}
 }
 
@@ -151,7 +160,7 @@ func GateImagePolicyAdoption(proposal EffectProposal, project Project, refusal I
 		return unbacked("project differs")
 	case refusal.ID != params.RefusalRecordID:
 		return unbacked("refusal record differs")
-	case refusal.Class != ImageUpkeepRefusalPolicy:
+	case refusal.Class != ImageUpkeepRefusalPolicy && refusal.Class != ImageUpkeepRefusalSwiftPackageDelta:
 		return unbacked("refusal is class " + string(refusal.Class))
 	case refusal.RepositoryID != project.RepositoryID:
 		return unbacked("refusal belongs to another repository")
@@ -162,6 +171,13 @@ func GateImagePolicyAdoption(proposal EffectProposal, project Project, refusal I
 	if len(params.RegistryAuthorities) > 0 &&
 		!refusalNames(refusal, RebuildRefusalUndeclaredAuthority, RebuildRefusalNoRegistrySet) {
 		return unbacked("registry hosts proposed without an undeclared_authority or no_registry_set refusal")
+	}
+	swiftRefusal := refusal.Class == ImageUpkeepRefusalSwiftPackageDelta
+	if swiftRefusal != (params.SwiftManifests != nil) {
+		return unbacked("swift manifests proposed for a " + string(refusal.Class) + " refusal")
+	}
+	if swiftRefusal && !refusalNames(refusal, RebuildRefusalSwiftDependencyChanged) {
+		return unbacked("swift manifests proposed without a swift_dependency_changed refusal")
 	}
 	return nil
 }

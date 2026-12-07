@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -36,10 +38,17 @@ type adoptionHarness struct {
 
 func newAdoptionHarness(t *testing.T, registrySet string) (*adoptionHarness, string) {
 	t.Helper()
+	return newAdoptionHarnessFrom(t, registrySet, upkeepRepo.npmBase, nil)
+}
+
+func newAdoptionHarnessFrom(
+	t *testing.T, registrySet string, base func(upkeepRepo) string, environment *domain.ProjectImageEnvironment,
+) (*adoptionHarness, string) {
+	t.Helper()
 	ctx := context.Background()
 	st := openUpkeepStore(t)
 	repo := newUpkeepRepo(t)
-	built := repo.npmBase()
+	built := base(repo)
 	h := &adoptionHarness{upkeepHarness: newUpkeepHarness(t, st, repo, registrySet)}
 	blobs, err := signet.NewBlobStore(t.TempDir())
 	if err != nil {
@@ -67,6 +76,9 @@ func newAdoptionHarness(t *testing.T, registrySet string) (*adoptionHarness, str
 		signet.WithClock(func() time.Time { return time.Date(2026, 10, 27, 13, 0, 0, 0, time.UTC) }),
 		signet.WithImageUpkeepWake(func() { h.wakes++ }))
 	h.seed(upkeepImage(t, built, func(input *domain.ProjectImageInput) {
+		if environment != nil {
+			input.Environment = environment
+		}
 		input.Environment.PreparationDigest = projectimage.PreparationDigest()
 	}))
 	return h, built
@@ -112,15 +124,20 @@ func (h *adoptionHarness) onlyCard() (domain.AttentionItem, domain.ImagePolicyAd
 	if len(cards) != 1 {
 		h.t.Fatalf("adoption cards = %d, want 1", len(cards))
 	}
+	return cards[0], h.cardParams(cards[0].ID)
+}
+
+func (h *adoptionHarness) cardParams(id domain.ItemID) domain.ImagePolicyAdoptionParameters {
+	h.t.Helper()
 	var params domain.ImagePolicyAdoptionParameters
 	if err := h.st.Read(context.Background(), func(tx *store.ReadTx) error {
-		instance, _, err := tx.ProposalForItem(context.Background(), cards[0].ID)
+		instance, _, err := tx.ProposalForItem(context.Background(), id)
 		params = *instance.Proposal.AdoptionProposal
 		return err
 	}); err != nil {
 		h.t.Fatal(err)
 	}
-	return cards[0], params
+	return params
 }
 
 func (h *adoptionHarness) decide(item domain.AttentionItem, action domain.Action) {
@@ -401,6 +418,7 @@ func TestAdoptionAnswersOnlyWhenEveryFindingHasItsFact(t *testing.T) {
 		return domain.ImageUpkeepRefusal{Findings: findings}
 	}
 	full := projectimage.UpkeepAdoption{RecipeDigest: &digest, Hosts: []string{adoptionUndeclaredAt}}
+	swift := swiftAdoptionOf(adoptionCommentedSwift, adoptionPackageResolved)
 	for name, test := range map[string]struct {
 		adoption projectimage.UpkeepAdoption
 		refusal  domain.ImageUpkeepRefusal
@@ -425,6 +443,13 @@ func TestAdoptionAnswersOnlyWhenEveryFindingHasItsFact(t *testing.T) {
 			refusal(domain.RebuildRefusalRecipeChanged, domain.RebuildRefusalUnpinnedSource), false,
 		},
 		"no findings": {full, refusal(), false},
+		"Swift change answered": {
+			projectimage.UpkeepAdoption{Hosts: []string{}, SwiftManifests: &swift},
+			refusal(domain.RebuildRefusalSwiftDependencyChanged), true,
+		},
+		"Swift change without the tip's manifests": {
+			full, refusal(domain.RebuildRefusalSwiftDependencyChanged), false,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -580,5 +605,240 @@ func TestPendingAdoptionFindsEachRefusalsOwnCard(t *testing.T) {
 		if err != nil || item != card.ID || pending != (card.Status == domain.StatusOpen) {
 			t.Fatalf("PendingAdoption(%s) = %s %t, %v; want its own card %s (%s)", refusal.ID, item, pending, err, card.ID, card.Status)
 		}
+	}
+}
+
+const (
+	adoptionPackageSwift = "// swift-tools-version: 6.1\nimport PackageDescription\n\n" +
+		"let package = Package(name: \"App\", dependencies: [\n" +
+		"\t.package(url: \"https://github.com/apple/swift-collections\", from: \"1.1.0\"),\n])\n"
+	adoptionPackageResolved = `{"pins":[{"identity":"swift-collections","kind":"remoteSourceControl",` +
+		`"location":"https://github.com/apple/swift-collections","state":` +
+		`{"revision":"671108c96644956dddcd89dd59c203dcdb36cec7","version":"1.1.4"}}],"version":3}`
+	adoptionCommentedSwift = adoptionPackageSwift + "// The package's one dependency.\n"
+	adoptionGoMod          = "module example.test/app\n\ngo 1.26\n\nrequire github.com/google/uuid v1.6.0\n"
+	adoptionGoSum          = "github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=\n" +
+		"github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=\n"
+)
+
+func newSwiftAdoptionHarness(t *testing.T, toolchain domain.ProjectToolchain) *adoptionHarness {
+	t.Helper()
+	files := map[string]string{
+		"app/Package.swift": adoptionPackageSwift, "app/Package.resolved": adoptionPackageResolved,
+		"app/Sources/App/App.swift": "public let app = 1\n", verify.DefaultRecipePath: upkeepRecipe,
+	}
+	environment := &domain.ProjectImageEnvironment{
+		Toolchain: toolchain, SwiftPackageDir: "app",
+		PackageSwiftSHA256:    upkeepSHA256(adoptionPackageSwift),
+		PackageResolvedSHA256: upkeepSHA256(adoptionPackageResolved),
+	}
+	if toolchain == domain.ProjectToolchainGoSwift {
+		files["go.mod"], files["go.sum"], files["main.go"] = adoptionGoMod, adoptionGoSum, "package main\n"
+		environment.GoModSHA256, environment.GoSumSHA256 = upkeepSHA256(adoptionGoMod), upkeepSHA256(adoptionGoSum)
+	}
+	h, _ := newAdoptionHarnessFrom(t, upkeepRegistrySet,
+		func(repo upkeepRepo) string { return repo.commit(files) }, environment)
+	h.builder.toolchain = toolchain
+	return h
+}
+
+func swiftAdoptionOf(packageSwift, packageResolved string) domain.SwiftManifestAdoption {
+	return domain.SwiftManifestAdoption{
+		PackageDir: "app", PackageSwiftSHA256: upkeepSHA256(packageSwift),
+		PackageResolvedSHA256: upkeepSHA256(packageResolved),
+	}
+}
+
+func TestImageUpkeepAdoptsAChangedSwiftManifest(t *testing.T) {
+	t.Parallel()
+	for _, toolchain := range []domain.ProjectToolchain{domain.ProjectToolchainSwift, domain.ProjectToolchainGoSwift} {
+		t.Run(string(toolchain), func(t *testing.T) {
+			t.Parallel()
+			h := newSwiftAdoptionHarness(t, toolchain)
+			built := h.pointer()
+			tip := h.advanceTip(map[string]string{"app/Package.swift": adoptionCommentedSwift})
+
+			refusals := h.refusals()
+			if len(refusals) != 1 || refusals[0].Class != domain.ImageUpkeepRefusalSwiftPackageDelta {
+				t.Fatalf("refusals = %+v, want one swift_package_delta", refusals)
+			}
+			card, params := h.onlyCard()
+			want := swiftAdoptionOf(adoptionCommentedSwift, adoptionPackageResolved)
+			if card.Status != domain.StatusOpen || params.RefusalRecordID != refusals[0].ID ||
+				params.SwiftManifests == nil || *params.SwiftManifests != want ||
+				params.RecipeDigest != nil || len(params.RegistryAuthorities) != 0 {
+				t.Fatalf("card %s %#v, want an open card for the tip's Swift manifests %#v", card.Status, params, want)
+			}
+			if h.pointer().ID != built.ID {
+				t.Fatal("the refused pass moved the pointer")
+			}
+			if hold := h.pending(); hold == nil || hold.ProposalItemID == nil || *hold.ProposalItemID != card.ID {
+				t.Fatalf("hold before approve = %#v, want the adoption card", hold)
+			}
+
+			h.decide(card, domain.ActionApprove)
+			if err := h.upkeep.RunAll(context.Background()); err != nil {
+				t.Fatalf("RunAll after approve: %v", err)
+			}
+			pointed := h.pointer()
+			if pointed.CommitSHA != tip || pointed.Environment.PackageSwiftSHA256 != want.PackageSwiftSHA256 ||
+				pointed.RecipeDigest != built.RecipeDigest {
+				t.Fatalf("pointer = %s with %+v, want the image rebuilt at %s", pointed.CommitSHA, pointed.Environment, tip)
+			}
+			request := h.builder.requests[len(h.builder.requests)-1]
+			if string(request.Recipe) != upkeepRecipe || !strings.HasPrefix(request.RefTag, "rebuild-") ||
+				request.SwiftPackageDir != "app" {
+				t.Fatalf("build request recipe %q tag %q dir %q, want the image's recipe under a rebuild- tag",
+					request.Recipe, request.RefTag, request.SwiftPackageDir)
+			}
+			if hold := h.pending(); hold != nil {
+				t.Fatalf("hold after the new image = %#v, want none", hold)
+			}
+		})
+	}
+}
+
+func TestImageUpkeepDeclinedSwiftCardAdmitsNoImage(t *testing.T) {
+	t.Parallel()
+	h := newSwiftAdoptionHarness(t, domain.ProjectToolchainSwift)
+	built := h.pointer()
+	h.advanceTip(map[string]string{"app/Package.swift": adoptionCommentedSwift})
+	card, _ := h.onlyCard()
+	h.decide(card, domain.ActionDecline)
+	if err := h.upkeep.RunAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if pointed := h.pointer(); pointed.ID != built.ID || len(h.builder.requests) != 0 {
+		t.Fatalf("pointer = %s after %d builds, want %s with none", pointed.CommitSHA, len(h.builder.requests), built.CommitSHA)
+	}
+	if refusals := h.refusals(); len(refusals) != 1 || refusals[0].Class != domain.ImageUpkeepRefusalSwiftPackageDelta {
+		t.Fatalf("refusals after decline = %+v, want the swift_package_delta refusal standing", refusals)
+	}
+	if hold := h.pending(); hold != nil {
+		t.Fatalf("hold after decline = %#v, want none", hold)
+	}
+}
+
+func TestImageUpkeepRaisesNoCardForASwiftInputNoImageServes(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(upkeepRepo) string{
+		"a mirrors file": func(repo upkeepRepo) string {
+			return repo.commit(map[string]string{
+				"app/Package.swift": adoptionCommentedSwift, "app/.swiftpm/configuration/mirrors.json": "{}",
+			})
+		},
+		"a version-specific manifest": func(repo upkeepRepo) string {
+			return repo.commit(map[string]string{
+				"app/Package.swift": adoptionCommentedSwift, "app/Package@swift-6.0.swift": adoptionPackageSwift,
+			})
+		},
+		"a version 1 Package.resolved": func(repo upkeepRepo) string {
+			return repo.commit(map[string]string{
+				"app/Package.resolved": strings.Replace(adoptionPackageResolved, `"version":3`, `"version":1`, 1),
+			})
+		},
+		"a non-remote pin": func(repo upkeepRepo) string {
+			return repo.commit(map[string]string{
+				"app/Package.resolved": strings.Replace(adoptionPackageResolved, "remoteSourceControl", "localSourceControl", 1),
+			})
+		},
+		"an unreadable Package.swift": func(repo upkeepRepo) string {
+			if err := os.Remove(filepath.Join(repo.dir, "app", "Package.swift")); err != nil {
+				repo.t.Fatal(err)
+			}
+			if err := os.Symlink("../outside.swift", filepath.Join(repo.dir, "app", "Package.swift")); err != nil {
+				repo.t.Fatal(err)
+			}
+			return repo.commit(nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newSwiftAdoptionHarness(t, domain.ProjectToolchainSwift)
+			tip := change(h.repo)
+			h.observeTip(tip)
+			if err := h.upkeep.RunAll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if refusals := h.refusals(); len(refusals) != 1 ||
+				refusals[0].Class != domain.ImageUpkeepRefusalSwiftPackageDelta {
+				t.Fatalf("refusals = %+v, want one swift_package_delta", refusals)
+			}
+			if cards := h.cards(); len(cards) != 0 {
+				t.Fatalf("adoption cards = %d, want 0", len(cards))
+			}
+		})
+	}
+}
+
+func TestImageUpkeepHonorsAnAdoptedSwiftPairOnLaterTips(t *testing.T) {
+	t.Parallel()
+	h := newSwiftAdoptionHarness(t, domain.ProjectToolchainSwift)
+	h.advanceTip(map[string]string{"app/Package.swift": adoptionCommentedSwift})
+	card, _ := h.onlyCard()
+	h.decide(card, domain.ActionApprove)
+
+	later := h.advanceTip(map[string]string{"app/Sources/App/App.swift": "public let app = 2\n"})
+	if pointed := h.pointer(); pointed.CommitSHA != later {
+		t.Fatalf("pointer = %s, want the image rebuilt at the later tip %s", pointed.CommitSHA, later)
+	}
+	if cards := h.cards(); len(cards) != 1 {
+		t.Fatalf("adoption cards after a tip with the adopted manifests = %d, want 1", len(cards))
+	}
+
+	other := adoptionPackageSwift + "// Another edit.\n"
+	h.advanceTip(map[string]string{"app/Package.swift": other})
+	cards := h.cards()
+	if len(cards) != 2 {
+		t.Fatalf("adoption cards after other manifests = %d, want 2", len(cards))
+	}
+	if hold := h.pending(); hold == nil || hold.ProposalItemID == nil || *hold.ProposalItemID == card.ID {
+		t.Fatalf("hold = %#v, want a new card for the other manifests", hold)
+	}
+}
+
+func TestImageUpkeepLeavesAnAdoptedSwiftPairOffALaterRecipeCard(t *testing.T) {
+	t.Parallel()
+	h := newSwiftAdoptionHarness(t, domain.ProjectToolchainSwift)
+	h.advanceTip(map[string]string{"app/Package.swift": adoptionCommentedSwift})
+	card, _ := h.onlyCard()
+	h.decide(card, domain.ActionApprove)
+
+	h.advanceTip(map[string]string{verify.DefaultRecipePath: adoptionOtherRecipe})
+	cards := h.cards()
+	if len(cards) != 2 {
+		t.Fatalf("adoption cards after a recipe change beside the adopted manifests = %d, want 2", len(cards))
+	}
+	hold := h.pending()
+	if hold == nil || hold.ProposalItemID == nil || *hold.ProposalItemID == card.ID {
+		t.Fatalf("hold = %#v, want the recipe card", hold)
+	}
+	params := h.cardParams(*hold.ProposalItemID)
+	if params.RecipeDigest == nil || params.SwiftManifests != nil {
+		t.Fatalf("card %#v, want the recipe alone", params)
+	}
+}
+
+func TestImageUpkeepAdoptsASwiftManifestAndRecipeOnOneCard(t *testing.T) {
+	t.Parallel()
+	h := newSwiftAdoptionHarness(t, domain.ProjectToolchainGoSwift)
+	tip := h.advanceTip(map[string]string{
+		"app/Package.swift": adoptionCommentedSwift, verify.DefaultRecipePath: adoptionOtherRecipe,
+	})
+	adopted := verify.RecipeDigest([]byte(adoptionOtherRecipe))
+	card, params := h.onlyCard()
+	if params.RecipeDigest == nil || *params.RecipeDigest != adopted || params.SwiftManifests == nil ||
+		*params.SwiftManifests != swiftAdoptionOf(adoptionCommentedSwift, adoptionPackageResolved) {
+		t.Fatalf("card %#v, want the recipe and the Swift manifests", params)
+	}
+	h.decide(card, domain.ActionApprove)
+	if err := h.upkeep.RunAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if pointed := h.pointer(); pointed.CommitSHA != tip || pointed.RecipeDigest != adopted {
+		t.Fatalf("pointer = %s with recipe %s, want %s with %s", pointed.CommitSHA, pointed.RecipeDigest, tip, adopted)
+	}
+	if request := h.builder.requests[len(h.builder.requests)-1]; !strings.HasPrefix(request.RefTag, "adopt-") {
+		t.Fatalf("build request tag %q, want an adopt- tag", request.RefTag)
 	}
 }
