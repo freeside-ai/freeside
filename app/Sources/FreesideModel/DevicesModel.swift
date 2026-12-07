@@ -223,8 +223,8 @@ package final class DevicesModel {
         notificationsFailure = nil
         // Released early on success, after which another change may start;
         // the defer must not clear that one's marker.
-        var holdsMarker = true
-        defer { if holdsMarker { notificationsChangingID = nil } }
+        var clearChangingIDOnExit = true
+        defer { if clearChangingIDOnExit { notificationsChangingID = nil } }
         do {
             let output = try await coordinator.store.client.setDeviceNotifications(
                 path: .init(device_id: id), body: .json(.init(enabled: enabled)))
@@ -238,7 +238,7 @@ package final class DevicesModel {
                 // The row now holds the answer, so the switch reads it rather
                 // than the requested value through the reload below.
                 notificationsChangingID = nil
-                holdsMarker = false
+                clearChangingIDOnExit = false
                 _ = await coordinator.refreshAfterCommit()
                 await load()
             case .notFound:
