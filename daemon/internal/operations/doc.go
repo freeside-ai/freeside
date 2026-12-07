@@ -1,12 +1,6 @@
 // Package operations composes the already-proven daemon primitives into the
 // operator-facing setup, onboarding, and doctor workflows.
 //
-// Doctor's optional hooks default to the plain pass: a nil BackupHealthSource
-// uses the store's own source, a nil CredentialIntegrityProbe reports only
-// the marks earlier passes recorded, a nil IdentityLabel names an identity by
-// its id, and an empty CordonConfigurationDigest adds no finding for the
-// daemon's own host while every other execution host is still reported.
-//
 // The image-upkeep host fault and a project's readiness card are Advisory
 // because a Blocking item holds every unattended attempt: an upkeep fault
 // leaves runs whose image still serves their base able to run, and a project

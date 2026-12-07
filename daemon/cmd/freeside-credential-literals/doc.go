@@ -6,8 +6,8 @@
 // file echoes it into its transcript, which the export scan reads, and may
 // quote it in a specification or a reply, which the importer screens. Both
 // apply these rules, so one credential-shaped fixture in the tree can refuse
-// a handoff that leaked nothing (#3305). Applying the same rules here, not a
-// copy of their patterns, keeps the check and the gates from drifting.
+// a handoff that leaked nothing. Applying the same rules here, not a copy of
+// their patterns, keeps the check and the gates from drifting.
 //
 // It reads NUL-separated paths on stdin, as `git ls-files -z` prints them:
 //

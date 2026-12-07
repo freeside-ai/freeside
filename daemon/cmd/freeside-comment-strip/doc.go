@@ -2,7 +2,7 @@
 // files, keeping only the comments a tool reads (internal/gocomment), and
 // rewrites each file in place in gofumpt's format.
 //
-// It takes file paths, not directories, so a drain unit chooses its files;
+// It takes file paths, not directories, so the caller chooses its files;
 // for example, from daemon/:
 //
 //	go run ./cmd/freeside-comment-strip $(git ls-files 'internal/scheduler/*.go' ':!:internal/scheduler/*_test.go')
