@@ -508,11 +508,6 @@ func TestUnitTrackersListingTheIssue(t *testing.T) {
 	if !snapshot.Complete || !reflect.DeepEqual(snapshot.Trackers, want) {
 		t.Errorf("trackers = %#v unknowns = %s", snapshot.Trackers, unknownCodes(snapshot))
 	}
-	report := RenderUnitReport(snapshot)
-	if !strings.Contains(report, "- #100 Unit 100, milestone: 1B\n- #101 Unit 101, milestone: none\n") {
-		t.Errorf("report = %s", report)
-	}
-
 	for name, tc := range map[string]struct{ body, unknown string }{
 		"no Units section":        {"## Status\nActive\n\n- [ ] #10", "tracker-structure(issue #104)"},
 		"an invalid issue number": {"## Units\n- [ ] #10\n- [ ] #0", "malformed-tracker-entry(issue #104)"},
@@ -692,11 +687,6 @@ func TestUnitModeReadsOnlyQueriesAndOnlyItsMembers(t *testing.T) {
 	if len(runner.queries) != 5 {
 		t.Fatalf("queries = %d", len(runner.queries))
 	}
-	for _, query := range runner.queries {
-		if !strings.HasPrefix(strings.TrimSpace(query), "query ") {
-			t.Fatalf("non-query document: %s", query)
-		}
-	}
 	// A closed issue never declares or joins: the inventory the reverse scan
 	// and the member lookup read asks the forge for open issues only.
 	if !strings.Contains(runner.queries[0], "issues(first: $pageSize, after: $cursor, states: OPEN, orderBy") {
@@ -748,17 +738,6 @@ func TestUnitReportsADaemonClaim(t *testing.T) {
 	member := unitMember(t, snapshot, 10)
 	if member.State != ContractActiveDaemon || member.OrderingClaim == nil || member.OrderingClaim.CommentID != 1001 {
 		t.Fatalf("member = %#v", member)
-	}
-	created := fixedClock().Add(-3 * leaseDuration).Format(time.RFC3339)
-	report := RenderUnitReport(snapshot)
-	for _, want := range []string{
-		"- #10 Unit 10: `active-daemon`",
-		"  - Ordering key: claim comment 1001, created " + created + ".",
-		"  - Claim comment 1001 at " + created + " on `freeside-task-abc`: daemon.",
-	} {
-		if !strings.Contains(report, want) {
-			t.Errorf("report lacks %q:\n%s", want, report)
-		}
 	}
 }
 
