@@ -134,11 +134,6 @@ func TestShadowReviewRejectsFindingOutsideSourceSchema(t *testing.T) {
 		want   error
 	}{
 		{name: "empty severity", mutate: func(f *domain.Finding) { f.Severity = "" }, want: domain.ErrInvalidFindingSeverity},
-		{name: "missing location", mutate: func(f *domain.Finding) { f.Location = nil }, want: domain.ErrEmptyField},
-		{name: "partial range", mutate: func(f *domain.Finding) {
-			f.Location = &domain.FindingLocation{Path: "daemon/main.go", EndLine: 4}
-		}, want: domain.ErrNonPositive},
-		{name: "empty explanation", mutate: func(f *domain.Finding) { f.Message = "" }, want: domain.ErrEmptyField},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

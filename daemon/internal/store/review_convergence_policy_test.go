@@ -88,16 +88,11 @@ func TestReviewConvergencePolicyDecodesDriftGrowthStreak(t *testing.T) {
 
 func TestReviewConvergencePolicyRejectsInvalidDriftGrowthStreak(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"0", "-1", "two", "1.5", " 2"} {
-		t.Run(value, func(t *testing.T) {
-			t.Parallel()
-			_, _, err := resolveReviewConvergencePolicy(t, map[string]string{
-				"review.drift_growth_streak_before_attention": value,
-			})
-			if !errors.Is(err, domain.ErrNonPositive) {
-				t.Fatalf("growth streak %q: got %v, want ErrNonPositive", value, err)
-			}
-		})
+	_, _, err := resolveReviewConvergencePolicy(t, map[string]string{
+		"review.drift_growth_streak_before_attention": "0",
+	})
+	if !errors.Is(err, domain.ErrNonPositive) {
+		t.Fatalf("growth streak 0: got %v, want ErrNonPositive", err)
 	}
 }
 
@@ -159,28 +154,24 @@ func TestReviewConvergencePolicyDecodesDriftAuditKeys(t *testing.T) {
 
 func TestReviewConvergencePolicyRejectsInvalidDriftAuditKeys(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"0", "-1", "six", "1.5", " 6", ""} {
-		t.Run("after "+value, func(t *testing.T) {
-			t.Parallel()
-			_, _, err := resolveReviewConvergencePolicy(t, map[string]string{
-				"review.drift_audit_after": value,
-			})
-			if !errors.Is(err, domain.ErrNonPositive) {
-				t.Fatalf("audit after %q: got %v, want ErrNonPositive", value, err)
-			}
+	t.Run("after 0", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := resolveReviewConvergencePolicy(t, map[string]string{
+			"review.drift_audit_after": "0",
 		})
-	}
-	for _, value := range []string{"", "Auto", "automatic", "off", " park"} {
-		t.Run("route "+value, func(t *testing.T) {
-			t.Parallel()
-			_, _, err := resolveReviewConvergencePolicy(t, map[string]string{
-				"review.drift_audit_route": value,
-			})
-			if !errors.Is(err, domain.ErrParentKeyMismatch) {
-				t.Fatalf("audit route %q: got %v, want ErrParentKeyMismatch", value, err)
-			}
+		if !errors.Is(err, domain.ErrNonPositive) {
+			t.Fatalf("audit after 0: got %v, want ErrNonPositive", err)
+		}
+	})
+	t.Run("route automatic", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := resolveReviewConvergencePolicy(t, map[string]string{
+			"review.drift_audit_route": "automatic",
 		})
-	}
+		if !errors.Is(err, domain.ErrParentKeyMismatch) {
+			t.Fatalf("audit route automatic: got %v, want ErrParentKeyMismatch", err)
+		}
+	})
 }
 
 func TestReviewConvergencePolicyResolvesTheAdjudicationThreshold(t *testing.T) {

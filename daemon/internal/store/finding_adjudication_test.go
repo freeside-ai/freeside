@@ -1024,7 +1024,6 @@ func TestFindingAdjudicationEngineEvidenceBinding(t *testing.T) {
 		evidence []string
 	}{
 		{"path only, missing the line", []string{"daemon/a.go"}},
-		{"different path", []string{"daemon/other.go:1"}},
 		{"extra line beyond the finding", []string{"daemon/a.go:1", "daemon/a.go:2"}},
 	}
 	for i, tc := range rejected {

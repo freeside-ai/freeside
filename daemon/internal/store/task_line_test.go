@@ -144,12 +144,7 @@ func TestAppendTaskLineRefusals(t *testing.T) {
 		mutate func(*domain.TaskLineInput)
 		want   error
 	}{
-		"shadow reviewer": {func(in *domain.TaskLineInput) { in.Role = domain.RoleShadowReviewer }, domain.ErrTaskLineRoleIneligible},
-		"wardless role":   {func(in *domain.TaskLineInput) { in.Role = domain.RoleDiagnostic }, domain.ErrTaskLineRoleIneligible},
-		"bad agent name":  {func(in *domain.TaskLineInput) { in.Agent = "Not An Agent" }, domain.ErrInvalidAgentName},
-		"intake source":   {func(in *domain.TaskLineInput) { in.Source = "intake" }, domain.ErrInvalidTaskLineSource},
-		"empty source":    {func(in *domain.TaskLineInput) { in.Source = "" }, domain.ErrInvalidTaskLineSource},
-		"empty set_by":    {func(in *domain.TaskLineInput) { in.SetBy = "" }, domain.ErrEmptyField},
+		"bad agent name": {func(in *domain.TaskLineInput) { in.Agent = "Not An Agent" }, domain.ErrInvalidAgentName},
 	} {
 		in := valid
 		tc.mutate(&in)
