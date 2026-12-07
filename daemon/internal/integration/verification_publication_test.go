@@ -209,14 +209,37 @@ func TestTransientCheckpointBlobFaultStaysRetryable(t *testing.T) {
 		t.Fatalf("checkpoint artifacts = %v, %v", checkpoint.Artifacts, err)
 	}
 	blob := filepath.Join(p.blobDir, "sha256-"+strings.TrimPrefix(string(checkpoint.Artifacts[0].Digest), "sha256:"))
-	if err := os.Chmod(blob, 0); err != nil {
+	blobBytes, err := os.ReadFile(blob) //nolint:gosec // test-owned digest path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(blob, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
-	if _, err := p.reconcileLanes(); errors.Is(err, domain.ErrParentKeyMismatch) {
-		t.Fatalf("an unreadable checkpoint blob = %v, want a retryable fault, not a contradiction", err)
+	result, err := p.reconcileLanes()
+	if err != nil || result.ReadyItemsCreated != 0 {
+		t.Fatalf("unreadable checkpoint blob result = %+v, %v; want a retryable hold, not a contradiction or a ready item", result, err)
 	}
-	if err := os.Chmod(blob, 0o600); err != nil {
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		hold, found, err := tx.GetRunHold(p.ctx, p.runID)
+		if err != nil {
+			return err
+		}
+		if !found || hold.Reason != domain.HoldPublicationEnvironment {
+			t.Fatalf("unreadable checkpoint blob hold = %+v, found %t", hold, found)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blob, blobBytes, 0o600); err != nil { //nolint:gosec // test-owned digest path
 		t.Fatal(err)
 	}
 	p.now = p.now.Add(time.Hour)
