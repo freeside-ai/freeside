@@ -58,16 +58,15 @@
             let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
             store.replaceAll(with: [snapshot])
             let recursing = try AccessibilityInsertionProbe.recursingElements(
-                in: DecisionDetailView(store: store, itemID: snapshot.item.id),
-                settling: 0.2)
+                in: DecisionDetailView(store: store, itemID: snapshot.item.id))
             #expect(recursing.isEmpty, "\(snapshot.item.id) recursing: \(recursing)")
         }
     }
 
     @MainActor enum AccessibilityInsertionProbe {
-        static func recursingElements(
-            in view: some View, width: CGFloat = 560, settling: TimeInterval = 0.05
-        ) throws -> [String] {
+        private static let runLoopTurn: TimeInterval = 0.01
+
+        static func recursingElements(in view: some View, width: CGFloat = 560) throws -> [String] {
             _ = FreesideFont.registration
             let detector = try #require(
                 LabelReentryDetector.install(),
@@ -88,7 +87,7 @@
             let root = try #require(window.contentView)
             func settle() {
                 root.layoutSubtreeIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(settling))
+                RunLoop.main.run(until: Date().addingTimeInterval(runLoopTurn))
                 root.layoutSubtreeIfNeeded()
             }
 
