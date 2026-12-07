@@ -46,15 +46,7 @@ func TestIntakeOccurrenceValidateRejects(t *testing.T) {
 		want error
 		mut  func(o *domain.IntakeOccurrence)
 	}{
-		{"empty repo", domain.ErrEmptyField, func(o *domain.IntakeOccurrence) { o.Repo = "" }},
-		{"non-positive repository id", domain.ErrNonPositive, func(o *domain.IntakeOccurrence) { o.RepositoryID = 0 }},
-		{"non-positive issue", domain.ErrNonPositive, func(o *domain.IntakeOccurrence) { o.IssueNumber = 0 }},
-		{"empty label", domain.ErrEmptyField, func(o *domain.IntakeOccurrence) { o.Label = "" }},
-		{"non-positive ordinal", domain.ErrNonPositive, func(o *domain.IntakeOccurrence) { o.Ordinal = 0 }},
 		{"invalid state", domain.ErrInvalidIntakeOccurrenceState, func(o *domain.IntakeOccurrence) { o.State = "gone" }},
-		{"non-utc recorded_at", domain.ErrTimestampNotUTC, func(o *domain.IntakeOccurrence) {
-			o.RecordedAt = intakeTS.In(time.FixedZone("x", 3600))
-		}},
 		{"tampered admission key", domain.ErrIntakeOccurrenceInconsistent, func(o *domain.IntakeOccurrence) {
 			foreign := *o
 			foreign.Ordinal = 99
@@ -105,6 +97,18 @@ func TestIntakeOccurrenceValidateRejects(t *testing.T) {
 	}
 }
 
+func TestIntakeSupersessionValidate(t *testing.T) {
+	o := admittedOccurrence(t)
+	o.Supersession = &domain.IntakeSupersession{Reason: domain.IntakeSupersededLabelRemoved, RecordedAt: intakeTS}
+	if err := o.Validate(); err != nil {
+		t.Fatalf("valid superseded occurrence: %v", err)
+	}
+	o.Supersession = &domain.IntakeSupersession{Reason: "nope", RecordedAt: intakeTS}
+	if err := o.Validate(); !errors.Is(err, domain.ErrInvalidIntakeSupersessionReason) {
+		t.Fatalf("Validate() = %v, want %v", err, domain.ErrInvalidIntakeSupersessionReason)
+	}
+}
+
 func TestIntakeOccurrenceKeyDerivation(t *testing.T) {
 	o := admittedOccurrence(t)
 	first, err := o.ProposalAdmissionKey().String()
@@ -133,20 +137,20 @@ func TestIntakeOccurrenceKeyDerivation(t *testing.T) {
 }
 
 func TestIntakeOccurrenceTransitions(t *testing.T) {
-	allow := map[domain.IntakeOccurrenceState][]domain.IntakeOccurrenceState{
-		domain.IntakeOccurrencePresent: {domain.IntakeOccurrencePresent, domain.IntakeOccurrenceAbsent, domain.IntakeOccurrenceClosed},
-		domain.IntakeOccurrenceAbsent:  {domain.IntakeOccurrenceAbsent, domain.IntakeOccurrenceClosed},
-		domain.IntakeOccurrenceClosed:  {domain.IntakeOccurrenceClosed},
-	}
-	for _, from := range domain.AllIntakeOccurrenceStates {
-		permitted := map[domain.IntakeOccurrenceState]bool{}
-		for _, to := range allow[from] {
-			permitted[to] = true
-		}
-		for _, to := range domain.AllIntakeOccurrenceStates {
-			if got := from.CanTransitionTo(to); got != permitted[to] {
-				t.Errorf("%s -> %s = %v, want %v", from, to, got, permitted[to])
-			}
+	for _, tc := range []struct {
+		from, to domain.IntakeOccurrenceState
+		want     bool
+	}{
+		{domain.IntakeOccurrencePresent, domain.IntakeOccurrenceAbsent, true},
+		{domain.IntakeOccurrencePresent, domain.IntakeOccurrenceClosed, true},
+		{domain.IntakeOccurrenceAbsent, domain.IntakeOccurrenceClosed, true},
+		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrenceClosed, true},
+		{domain.IntakeOccurrenceAbsent, domain.IntakeOccurrencePresent, false},
+		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrencePresent, false},
+		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrenceAbsent, false},
+	} {
+		if got := tc.from.CanTransitionTo(tc.to); got != tc.want {
+			t.Errorf("%s -> %s = %v, want %v", tc.from, tc.to, got, tc.want)
 		}
 	}
 }

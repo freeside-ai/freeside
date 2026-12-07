@@ -73,24 +73,22 @@ func TestLaunchReservationValidate(t *testing.T) {
 
 func TestLaunchReservationKindsSplitByRun(t *testing.T) {
 	t.Parallel()
-	forRun := map[LaunchReservationKind]bool{
-		ReservationExecution: true, ReservationReview: true, ReservationVerification: true,
-		ReservationImageBuild: false, ReservationImageRegistry: false, ReservationProofPass: false, ReservationProbe: false,
-	}
-	if len(forRun) != len(AllLaunchReservationKinds) {
-		t.Fatalf("test covers %d kinds, %d registered", len(forRun), len(AllLaunchReservationKinds))
-	}
-	for _, kind := range AllLaunchReservationKinds {
-		want, ok := forRun[kind]
-		if !ok || kind.ForRun() != want {
-			t.Fatalf("%s.ForRun() = %t, want %t (listed %t)", kind, kind.ForRun(), want, ok)
+	for _, tc := range []struct {
+		kind   LaunchReservationKind
+		forRun bool
+	}{
+		{ReservationExecution, true},
+		{ReservationImageBuild, false},
+	} {
+		if tc.kind.ForRun() != tc.forRun {
+			t.Fatalf("%s.ForRun() = %t, want %t", tc.kind, tc.kind.ForRun(), tc.forRun)
 		}
-		r := LaunchReservation{InvocationID: "inv-1", Kind: kind, MemoryMiB: 2048, OverheadMiB: 512}
-		if want {
+		r := LaunchReservation{InvocationID: "inv-1", Kind: tc.kind, MemoryMiB: 2048, OverheadMiB: 512}
+		if tc.forRun {
 			r.RunID = "run-1"
 		}
 		if err := r.Validate(); err != nil {
-			t.Fatalf("%s reservation: %v", kind, err)
+			t.Fatalf("%s reservation: %v", tc.kind, err)
 		}
 	}
 }

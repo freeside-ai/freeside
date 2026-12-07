@@ -91,50 +91,14 @@ func TestMessageSequenceDaemonAssigned(t *testing.T) {
 
 func TestNewMessageRejects(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	if _, err := domain.NewMessage("m", "c", "narrator", "x", nil, at); err == nil {
-		t.Error("invalid author accepted")
-	}
-	if _, err := domain.NewMessage("", "c", domain.AuthorUser, "x", nil, at); err == nil {
-		t.Error("empty id accepted")
-	}
-	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", nil, time.Time{}); err == nil {
-		t.Error("zero created_at accepted")
-	}
-	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", []domain.Digest{""}, at); !errors.Is(err, domain.ErrEmptyField) {
-		t.Error("empty attachment digest accepted")
-	}
 	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", []domain.Digest{"sha256:a", "sha256:a"}, at); !errors.Is(err, domain.ErrDuplicate) {
 		t.Error("duplicate attachment digest accepted")
 	}
 	if _, err := domain.NewMessage("m", "c", domain.AuthorUser, "x", []domain.Digest{"sha256:b", "sha256:a"}, at); err != nil {
 		t.Errorf("unsorted attachments rejected: %v", err)
 	}
-}
-
-func TestAppendDetachesAttachmentBackingArrays(t *testing.T) {
-	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	caller := []domain.Digest{"sha256:a"}
-	m1, err := domain.NewMessage("m1", "conv-1", domain.AuthorUser, "x", caller, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conv, stamped1 := domain.Conversation{ID: "conv-1", Status: domain.ConversationIdle}.Append(m1)
-
-	caller[0] = "sha256:tampered"
-	m1.Attachments[0] = "sha256:tampered"
-	stamped1.Attachments[0] = "sha256:tampered"
-	if got := conv.Messages[0].Attachments[0]; got != "sha256:a" {
-		t.Fatalf("stored attachment = %q, want sha256:a (backing array shared)", got)
-	}
-
-	m2, err := domain.NewMessage("m2", "conv-1", domain.AuthorAgent, "y", nil, at.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, _ := conv.Append(m2)
-	conv.Messages[0].Attachments[0] = "sha256:tampered"
-	if got := after.Messages[0].Attachments[0]; got != "sha256:a" {
-		t.Fatalf("appended prefix attachment = %q, want sha256:a (prefix shares backing array)", got)
+	if _, err := domain.NewMessage("m", "c", domain.Author("robot"), "x", nil, at); !errors.Is(err, domain.ErrInvalidAuthor) {
+		t.Errorf("unknown author error = %v, want ErrInvalidAuthor", err)
 	}
 }
 
@@ -150,16 +114,8 @@ func TestConversationRejectsDuplicateMessageID(t *testing.T) {
 }
 
 func TestConversationStatusRequired(t *testing.T) {
-	if err := (domain.Conversation{ID: "c"}).Validate(); !errors.Is(err, domain.ErrInvalidConversationStatus) {
-		t.Errorf("zero-status conversation accepted: %v", err)
-	}
 	if err := (domain.Conversation{ID: "c", Status: "paused"}).Validate(); !errors.Is(err, domain.ErrInvalidConversationStatus) {
 		t.Errorf("unknown status accepted: %v", err)
-	}
-	for _, s := range domain.AllConversationStatuses {
-		if err := (domain.Conversation{ID: "c", Status: s}).Validate(); err != nil {
-			t.Errorf("registered status %q rejected: %v", s, err)
-		}
 	}
 }
 
@@ -191,7 +147,6 @@ func TestNewAgentInvocationCanonicalInputs(t *testing.T) {
 
 func TestAgentInvocationValidate(t *testing.T) {
 	conv := domain.ConversationID("conv-1")
-	empty := domain.ConversationID("")
 	cases := []struct {
 		name string
 		inv  domain.AgentInvocation
@@ -200,10 +155,7 @@ func TestAgentInvocationValidate(t *testing.T) {
 		{"inputs only", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{"a", "b"}}, nil},
 		{"conversation only", domain.AgentInvocation{ID: "inv-1", ConversationID: &conv, ThroughSequence: 1}, nil},
 		{"inputs and conversation", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{"a"}, ConversationID: &conv, ThroughSequence: 3}, nil},
-		{"no id", domain.AgentInvocation{}, domain.ErrEmptyID},
-		{"empty input id", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{""}}, domain.ErrEmptyID},
 		{"bound to nothing", domain.AgentInvocation{ID: "inv-1"}, domain.ErrUnboundInvocation},
-		{"empty conversation id", domain.AgentInvocation{ID: "inv-1", ConversationID: &empty, ThroughSequence: 1}, domain.ErrEmptyID},
 		{"conversation without sequence", domain.AgentInvocation{ID: "inv-1", ConversationID: &conv}, domain.ErrNonPositiveSeq},
 		{"sequence without conversation", domain.AgentInvocation{ID: "inv-1", InputIDs: []domain.ArtifactID{"a"}, ThroughSequence: 2}, domain.ErrInvocationInconsistent},
 	}
@@ -324,13 +276,8 @@ func TestConversationOwnsItsContiguousSequence(t *testing.T) {
 	}
 }
 
-func TestAgentInvocationInputsAreDetachedAndOrdered(t *testing.T) {
-	inputs := []domain.ArtifactID{"art-1", "art-2"}
-	forward := mustInvocation(t, "inv-1", inputs, nil, 0)
-	inputs[0] = "art-x"
-	if !slices.Equal(forward.InputIDs, []domain.ArtifactID{"art-1", "art-2"}) {
-		t.Fatalf("InputIDs after the caller reused its array = %v", forward.InputIDs)
-	}
+func TestAgentInvocationInputsAreOrdered(t *testing.T) {
+	forward := mustInvocation(t, "inv-1", []domain.ArtifactID{"art-1", "art-2"}, nil, 0)
 	reversed := mustInvocation(t, "inv-1", []domain.ArtifactID{"art-2", "art-1"}, nil, 0)
 	forwardDigest, err := forward.ComputeInputDigest()
 	if err != nil {

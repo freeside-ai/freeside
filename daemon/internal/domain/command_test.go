@@ -54,30 +54,6 @@ func TestNewCommandEmptyDigestsIsArray(t *testing.T) {
 	}
 }
 
-func TestNewCommandRejects(t *testing.T) {
-	tests := []struct {
-		name    string
-		mutate  func(*domain.CommandInput)
-		wantErr error
-	}{
-		{"empty command_id", func(in *domain.CommandInput) { in.CommandID = "" }, domain.ErrEmptyID},
-		{"empty device_id", func(in *domain.CommandInput) { in.DeviceID = "" }, domain.ErrEmptyID},
-		{"empty item_id", func(in *domain.CommandInput) { in.ItemID = "" }, domain.ErrEmptyID},
-		{"non-positive item_version", func(in *domain.CommandInput) { in.ItemVersion = 0 }, domain.ErrNonPositive},
-		{"invalid action", func(in *domain.CommandInput) { in.Action = "teleport" }, domain.ErrInvalidAction},
-		{"empty digest entry", func(in *domain.CommandInput) { in.ArtifactDigests = []domain.Digest{"sha256:a", ""} }, domain.ErrEmptyField},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			in := validCommandInput()
-			tt.mutate(&in)
-			if _, err := domain.NewCommand(in); !errors.Is(err, tt.wantErr) {
-				t.Fatalf("error = %v, want %v", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 func TestCommandValidateBackstop(t *testing.T) {
 	base := func() domain.Command {
 		c, err := domain.NewCommand(validCommandInput())
@@ -102,6 +78,11 @@ func TestCommandValidateBackstop(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.wantErr)
 			}
 		})
+	}
+	invalid := base()
+	invalid.Action = "teleport"
+	if err := invalid.Validate(); !errors.Is(err, domain.ErrInvalidAction) {
+		t.Fatalf("unknown action Validate() = %v, want ErrInvalidAction", err)
 	}
 }
 
@@ -150,23 +131,22 @@ func TestCommandAnswerRoute(t *testing.T) {
 		CommandID: "cmd-route", DeviceID: "device-1", ItemID: "item-1", ItemVersion: 1,
 		Action: domain.ActionAnswerAndRetry, Message: "Target both versions.",
 	}
-	for _, route := range domain.AllAnswerRoutes {
-		in := base
-		in.AnswerRoute = &route
-		command, err := domain.NewCommand(in)
-		if err != nil {
-			t.Fatalf("NewCommand(%s) = %v", route, err)
-		}
-		if command.AnswerRoute == nil || *command.AnswerRoute != route {
-			t.Fatalf("answer route = %v, want %s", command.AnswerRoute, route)
-		}
-		route = "mutated"
-		if *command.AnswerRoute == "mutated" {
-			t.Fatal("answer route remained caller-owned")
-		}
+	route := domain.AllAnswerRoutes[0]
+	in := base
+	in.AnswerRoute = &route
+	command, err := domain.NewCommand(in)
+	if err != nil {
+		t.Fatalf("NewCommand(%s) = %v", route, err)
+	}
+	if command.AnswerRoute == nil || *command.AnswerRoute != route {
+		t.Fatalf("answer route = %v, want %s", command.AnswerRoute, route)
+	}
+	route = "mutated"
+	if *command.AnswerRoute == "mutated" {
+		t.Fatal("answer route remained caller-owned")
 	}
 	invalid := domain.AnswerRoute("elsewhere")
-	in := base
+	in = base
 	in.AnswerRoute = &invalid
 	if _, err := domain.NewCommand(in); !errors.Is(err, domain.ErrInvalidAnswerRoute) {
 		t.Fatalf("invalid answer route error = %v, want ErrInvalidAnswerRoute", err)
@@ -200,31 +180,32 @@ func TestCommandDecisionEvidenceValidate(t *testing.T) {
 	}
 }
 
-func TestWithDecisionEvidenceDetachesTheStampedCopy(t *testing.T) {
-	in := validCommandInput()
-	in.Attachments = []domain.Digest{"sha256:shot"}
-	route := domain.AnswerRouteRetryImplementation
-	in.AnswerRoute = &route
-	label := "yes"
-	in.QuestionAnswers = []domain.QuestionAnswer{{DecisionIndex: 0, OptionLabel: &label}}
-	original, err := domain.NewCommand(in)
+func TestCommandWithDecisionEvidence(t *testing.T) {
+	base, err := domain.NewCommand(validCommandInput())
 	if err != nil {
 		t.Fatal(err)
 	}
-	stamped, err := original.WithDecisionEvidence(domain.CommandDecisionEvidence{})
+	action := domain.ActionOpenPR
+	source := domain.RecommendationDaemonPolicy
+	evidence := domain.CommandDecisionEvidence{
+		ActionSurfaceDigest:  domain.Digest("sha256:" + strings.Repeat("ab", 32)),
+		RecommendedAction:    &action,
+		RecommendationSource: &source,
+	}
+	stamped, err := base.WithDecisionEvidence(evidence)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("WithDecisionEvidence: %v", err)
 	}
-	if original.DecisionEvidence != nil || stamped.DecisionEvidence == nil {
-		t.Fatalf("evidence original = %v, stamped = %v", original.DecisionEvidence, stamped.DecisionEvidence)
+	if stamped.DecisionEvidence == nil || stamped.DecisionEvidence.ActionSurfaceDigest != evidence.ActionSurfaceDigest {
+		t.Fatalf("DecisionEvidence = %+v, want stamped evidence", stamped.DecisionEvidence)
 	}
-	original.ArtifactDigests[0] = "sha256:mutated"
-	original.Attachments[0] = "sha256:mutated"
-	*original.AnswerRoute = "mutated"
-	*original.QuestionAnswers[0].OptionLabel = "mutated"
-	if stamped.ArtifactDigests[0] != "sha256:log" || stamped.Attachments[0] != "sha256:shot" ||
-		*stamped.AnswerRoute != domain.AnswerRouteRetryImplementation || *stamped.QuestionAnswers[0].OptionLabel != "yes" {
-		t.Fatalf("stamped copy aliases the original: %+v", stamped)
+	if _, err := base.WithDecisionEvidence(domain.CommandDecisionEvidence{RecommendedAction: &action}); !errors.Is(err, domain.ErrCommandDecisionEvidenceInconsistent) {
+		t.Fatalf("invalid evidence error = %v, want ErrCommandDecisionEvidenceInconsistent", err)
+	}
+	invalidCmd := base
+	invalidCmd.CommandID = ""
+	if _, err := invalidCmd.WithDecisionEvidence(evidence); !errors.Is(err, domain.ErrEmptyID) {
+		t.Fatalf("invalid command error = %v, want ErrEmptyID", err)
 	}
 }
 

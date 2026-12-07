@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 var receiptAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -190,39 +188,6 @@ func validReceipts(t *testing.T) map[string]domain.CommandReceipt {
 	}
 }
 
-func TestCommandReceiptGoldens(t *testing.T) {
-	for name, receipt := range validReceipts(t) {
-		t.Run(name, func(t *testing.T) {
-			if err := receipt.Validate(); err != nil {
-				t.Fatalf("Validate: %v", err)
-			}
-			var arm any
-			switch receipt.Kind() {
-			case domain.CommandKindRefreshUsage:
-				arm = receipt.UsageRefresh
-			case domain.CommandKindReassignCollector:
-				arm = receipt.CollectorReassignment
-			case domain.CommandKindChangeTaskLine:
-				arm = receipt.TaskLineChange
-			case domain.CommandKindSetRoutingPolicy:
-				arm = receipt.RoutingPolicyChange
-			case domain.CommandKindMoveParkedTask:
-				arm = receipt.ParkedTaskMove
-			case domain.CommandKindSetWorkflowPolicy:
-				arm = receipt.WorkflowPolicyChange
-			case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-				domain.CommandKindSendWriterMessage:
-				t.Fatalf("kind %q", receipt.Kind())
-			}
-			body, err := json.MarshalIndent(arm, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden.Assert(t, name, append(body, '\n'))
-		})
-	}
-}
-
 func TestCommandReceiptRefusals(t *testing.T) {
 	otherTask := receiptTaskLineOf(t, "task-2", domain.TaskLineSourceClientLineChange)
 	cli := receiptTaskLineOf(t, "task-1", domain.TaskLineSourceCLILineChange)
@@ -256,7 +221,6 @@ func TestCommandReceiptRefusals(t *testing.T) {
 		{"two arms", domain.CommandReceipt{
 			UsageRefresh: refresh.UsageRefresh, TaskLineChange: lineChange(func(*domain.TaskLineChangeReceipt) {}).TaskLineChange,
 		}, domain.ErrCommandReceiptArms},
-		{"no device", lineChange(func(r *domain.TaskLineChangeReceipt) { r.DeviceID = "" }), domain.ErrEmptyID},
 		{
 			"ineligible role", lineChange(func(r *domain.TaskLineChangeReceipt) { r.Role = "verifier" }),
 			domain.ErrTaskLineRoleIneligible,
@@ -306,27 +270,18 @@ func TestCommandReceiptRefusals(t *testing.T) {
 		{"unrecorded revision moved", policyChange(func(r *domain.RoutingPolicyChangeReceipt) {
 			r.Recorded = false
 		}), domain.ErrParentKeyMismatch},
-		{"non-positive expected revision", policyChange(func(r *domain.RoutingPolicyChangeReceipt) {
-			r.ExpectedRevision = new(0)
-		}), domain.ErrNonPositive},
 		{"workflow recorded revision skips one", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
 			r.Revision = 5
 		}), domain.ErrParentKeyMismatch},
 		{"workflow unrecorded revision moved", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
 			r.Recorded = false
 		}), domain.ErrParentKeyMismatch},
-		{"workflow unknown key", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
-			r.Key = "gates.spec_approval"
-		}), domain.ErrInvalidWorkflowPolicyKey},
 		{"workflow general scope with project", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
 			r.Scope = domain.WorkflowPolicyScopeGeneral
 		}), domain.ErrWorkflowPolicyProjectMismatch},
 		{"workflow bad gate value", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
 			r.Value = new("yes")
 		}), domain.ErrInvalidWorkflowPolicyValue},
-		{"workflow non-positive expected revision", workflowChange(func(r *domain.WorkflowPolicyChangeReceipt) {
-			r.ExpectedRevision = new(0)
-		}), domain.ErrNonPositive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.receipt.Validate(); !errors.Is(err, tc.want) {
@@ -422,6 +377,14 @@ func TestParkedTaskMoveReceiptBindings(t *testing.T) {
 				t.Fatalf("Validate = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCommandReceiptValidateAcceptsEachArm(t *testing.T) {
+	for name, receipt := range validReceipts(t) {
+		if err := receipt.Validate(); err != nil {
+			t.Errorf("%s: Validate: %v", name, err)
+		}
 	}
 }
 

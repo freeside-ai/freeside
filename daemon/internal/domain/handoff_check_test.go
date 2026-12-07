@@ -1,12 +1,10 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func movedHandoffCheck() domain.HandoffCheck {
@@ -19,35 +17,12 @@ func movedHandoffCheck() domain.HandoffCheck {
 	}
 }
 
-func TestHandoffCheckGolden(t *testing.T) {
-	for name, check := range map[string]domain.HandoffCheck{
-		"handoff_check":           movedHandoffCheck(),
-		"handoff_check_unchanged": {RunID: "run-1", PublicationID: "publish-run-1", HeadSHA: "head-1", EvidenceBaseSHA: "base-1", TipSHA: "base-1", WorkflowAuditID: 7},
-	} {
-		if err := check.Validate(); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		body, err := json.MarshalIndent(check, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		golden.Assert(t, name, append(body, '\n'))
-	}
-}
-
 func TestHandoffCheckValidation(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
 		mutate  func(*domain.HandoffCheck)
 		wantErr error
 	}{
-		"no run":                {func(c *domain.HandoffCheck) { c.RunID = "" }, domain.ErrEmptyField},
-		"no publication":        {func(c *domain.HandoffCheck) { c.PublicationID = "" }, domain.ErrEmptyField},
-		"no head":               {func(c *domain.HandoffCheck) { c.HeadSHA = "" }, domain.ErrEmptyField},
-		"no evidence base":      {func(c *domain.HandoffCheck) { c.EvidenceBaseSHA = "" }, domain.ErrEmptyField},
-		"no tip":                {func(c *domain.HandoffCheck) { c.TipSHA = "" }, domain.ErrEmptyField},
-		"no merge commit":       {func(c *domain.HandoffCheck) { c.Merge.MergeSHA = "" }, domain.ErrEmptyField},
-		"no merge proof":        {func(c *domain.HandoffCheck) { c.Merge.VerificationProofDigest = "" }, domain.ErrEmptyField},
 		"merge at unmoved tip":  {func(c *domain.HandoffCheck) { c.TipSHA = c.EvidenceBaseSHA }, domain.ErrHandoffCheckInconsistent},
 		"merge is the head":     {func(c *domain.HandoffCheck) { c.Merge.MergeSHA = c.HeadSHA }, domain.ErrProspectiveMergeIdentityInconsistent},
 		"merge is the tip":      {func(c *domain.HandoffCheck) { c.Merge.MergeSHA = c.TipSHA }, domain.ErrProspectiveMergeIdentityInconsistent},

@@ -355,6 +355,13 @@ func TestAdmissionWorkspaceHydrationEncoding(t *testing.T) {
 	if err := stripped.Validate(); !errors.Is(err, domain.ErrAdmissionInconsistent) {
 		t.Fatalf("stripped skip Validate() = %v, want ErrAdmissionInconsistent", err)
 	}
+
+	inWithManifest := admissionInput()
+	inWithManifest.CapabilityManifestDigest = new(stageDigest("e"))
+	withManifest := mustAdmission(t, inWithManifest)
+	if withManifest.ID == unset.ID {
+		t.Fatal("capability manifest digest did not change the admission identity")
+	}
 }
 
 func TestAdmissionSettingsRevisionsEncoding(t *testing.T) {
@@ -455,6 +462,117 @@ func TestAdmissionExecutionHostEncoding(t *testing.T) {
 	edited.ExecutionHostID = domain.DaemonHostID
 	if err := edited.Validate(); !errors.Is(err, domain.ErrAdmissionInconsistent) {
 		t.Fatalf("host added to a stored body: Validate() = %v, want ErrAdmissionInconsistent", err)
+	}
+}
+
+func TestExecutionAdmissionRefusesLegacyAttendedFlag(t *testing.T) {
+	t.Parallel()
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	resolvedPolicy, err := domain.NewResolvedPolicy("run-1", []domain.PolicyKey{{
+		Key: "rein", Value: "tight",
+		Provenance: domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: "sha256:preset"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexStageInput, err := domain.NewStageInputSnapshot(domain.StageInputSnapshotInput{
+		InputDigest:         stageDigest("1"),
+		SpecificationDigest: stageDigest("2"),
+		PromptPackageDigest: stageDigest("3"),
+		PolicyDigest:        resolvedPolicy.Digest,
+		VendorInstructions: &domain.VendorInstructionSnapshot{
+			Vendor:   domain.AgentVendorCodex,
+			Delivery: domain.VendorInstructionDeliveryAppendFile,
+			Digest:   new(stageDigest("8")),
+		},
+		ConversationDigest:   new(stageDigest("7")),
+		PriorArtifactDigests: []domain.Digest{stageDigest("4"), stageDigest("5")},
+		ImageInputDigests:    []domain.Digest{stageDigest("6")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goldenLaunch := launchSpec(t)
+	goldenRoute := routeFragment(t)
+	agentIdentityID := domain.AuthIdentityID("auth-openai-A")
+	agentAdmission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
+		InvocationID: "inv-3", RunID: "run-1", StageID: "stage-1", AttemptID: "attempt-3",
+		Backend: "fresh_vm_read_only_volume_handoff",
+		Capabilities: domain.CapabilitySnapshot{
+			domain.CapPostExitExport, domain.CapDetachableWorkspace,
+		},
+		OperatingMode:  domain.ModeAttendedDev,
+		CredentialMode: domain.CredentialSubscriptionContained,
+		EgressProfile:  domain.EgressProviderOnly,
+		ImageRef:       domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		SpecDigest:     stageDigest("2"), PolicyDigest: resolvedPolicy.Digest, InputDigest: stageDigest("1"),
+		Base:           domain.BaseRevision{Repo: "owner/repo", RepositoryID: 424242, BaseRef: "refs/heads/main", BaseSHA: "deadbeef"},
+		Workspace:      "freeside-handoff-run-1-ws",
+		StageInputs:    &codexStageInput,
+		AuthIdentityID: &agentIdentityID,
+		AgentBinding: &domain.AdmissionAgentBinding{
+			AgentDigest:          "sha256:fba2e91b81488102b4193bb2a7730f4ec9e5198a98b9baa6c0f2fc6ee60c3b8a",
+			LaunchDigest:         goldenLaunch.Digest,
+			TreatmentDigest:      stageDigest("d"),
+			PricingRevision:      "2026-08",
+			LineupRevision:       stageDigest("c"),
+			EnrollmentID:         "enroll-openai-A-codex",
+			EnrollmentGeneration: 2,
+			StoreManifestDigest:  new(stageDigest("9")),
+			EffectiveEgress:      goldenRoute.InferenceAuthorities,
+			SelectionSource:      domain.AgentSelectionSourceLineup,
+		},
+		AdmittedAt: ts,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	control := agentAdmission
+	controlBinding := *agentAdmission.AgentBinding
+	controlBinding.SelectionSource = ""
+	control.AgentBinding = &controlBinding
+	control.ID, err = control.ComputeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlBody, err := json.Marshal(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var controlDecoded domain.ExecutionAdmission
+	if err := json.Unmarshal(controlBody, &controlDecoded); err != nil {
+		t.Fatal(err)
+	}
+	if err := controlDecoded.Validate(); err != nil {
+		t.Fatalf("sourceless admission without attended flag: Validate() = %v, want nil", err)
+	}
+
+	const attendedFlagAdmissionID = "sha256:30c98a416a17ac8c357accdf8cfca31370765dad9e6dafab9a4e427ad647822c"
+	attendedAdmission := agentAdmission
+	attendedBinding := *agentAdmission.AgentBinding
+	attendedBinding.SelectionSource = ""
+	attendedAdmission.AgentBinding = &attendedBinding
+	attendedAdmission.ID = attendedFlagAdmissionID
+	attendedBody, err := json.Marshal(attendedAdmission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attendedFields map[string]any
+	if err := json.Unmarshal(attendedBody, &attendedFields); err != nil {
+		t.Fatal(err)
+	}
+	attendedFields["agent_binding"].(map[string]any)["attended"] = true
+	if attendedBody, err = json.Marshal(attendedFields); err != nil {
+		t.Fatal(err)
+	}
+	var attendedDecoded domain.ExecutionAdmission
+	if err := json.Unmarshal(attendedBody, &attendedDecoded); err != nil {
+		t.Fatal(err)
+	}
+	if err := attendedDecoded.Validate(); !errors.Is(err, domain.ErrAdmissionInconsistent) {
+		t.Fatalf("admission stored with the attended flag: Validate() = %v, want %v",
+			err, domain.ErrAdmissionInconsistent)
 	}
 }
 

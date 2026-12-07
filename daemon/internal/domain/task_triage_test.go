@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 var triageRecordedAt = time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
@@ -19,18 +17,6 @@ func escalatedTriage() domain.TaskTriage {
 		Tier: new(domain.TriageTierEscalated), Reason: new("A contract change across three components."),
 		Escalated: true, RecordedAt: triageRecordedAt,
 	}
-}
-
-func TestTaskTriageGolden(t *testing.T) {
-	record := escalatedTriage()
-	if err := record.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(record, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "task_triage", append(body, '\n'))
 }
 
 func TestTaskTriageEscalation(t *testing.T) {

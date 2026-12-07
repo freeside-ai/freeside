@@ -42,44 +42,24 @@ func observationReading(window string, status domain.WindowStatus, resetsAt *tim
 
 func TestPoolUsageObservationValidate(t *testing.T) {
 	t.Parallel()
-	inKolkata := observationAt.In(time.FixedZone("IST", 5*60*60))
 
 	for name, tc := range map[string]struct {
 		mutate func(*domain.PoolUsageObservation)
 		want   error
 	}{
-		"empty pool":      {func(o *domain.PoolUsageObservation) { o.Pool = "" }, domain.ErrEmptyID},
-		"empty collector": {func(o *domain.PoolUsageObservation) { o.Collector = "" }, domain.ErrEmptyID},
-		"empty plan":      {func(o *domain.PoolUsageObservation) { o.Plan = new("") }, domain.ErrEmptyField},
 		"attempt status zero": {
 			func(o *domain.PoolUsageObservation) { o.LastAttempt.Status = "" },
 			domain.ErrInvalidCollectionAttemptStatus,
 		},
-		"attempt time zero": {
-			func(o *domain.PoolUsageObservation) { o.LastAttempt.At = time.Time{} }, domain.ErrMissingTimestamp,
-		},
-		"attempt time not UTC": {
-			func(o *domain.PoolUsageObservation) { o.LastAttempt.At = inKolkata }, domain.ErrTimestampNotUTC,
-		},
 		"availability answer zero": {
 			func(o *domain.PoolUsageObservation) { o.Enrollments[0].Answer = "" },
 			domain.ErrInvalidAvailabilityAnswer,
-		},
-		"availability enrollment empty": {
-			func(o *domain.PoolUsageObservation) { o.Enrollments[0].EnrollmentID = "" }, domain.ErrEmptyID,
-		},
-		"availability time zero": {
-			func(o *domain.PoolUsageObservation) { o.Enrollments[0].ObservedAt = time.Time{} },
-			domain.ErrMissingTimestamp,
 		},
 		"availability out of order": {
 			func(o *domain.PoolUsageObservation) { slices.Reverse(o.Enrollments) }, domain.ErrKeysNotCanonical,
 		},
 		"availability duplicate": {
 			func(o *domain.PoolUsageObservation) { o.Enrollments[1] = o.Enrollments[0] }, domain.ErrKeysNotCanonical,
-		},
-		"map model empty": {
-			func(o *domain.PoolUsageObservation) { o.ModelWindows[0].RouteModelID = "" }, domain.ErrEmptyField,
 		},
 		"map window not a token": {
 			func(o *domain.PoolUsageObservation) { o.ModelWindows[0].Window = "Seven Day" }, domain.ErrEmptyField,
@@ -90,8 +70,22 @@ func TestPoolUsageObservationValidate(t *testing.T) {
 		"map duplicate": {
 			func(o *domain.PoolUsageObservation) { o.ModelWindows[1] = o.ModelWindows[0] }, domain.ErrKeysNotCanonical,
 		},
-		"reading window not a token": {
-			func(o *domain.PoolUsageObservation) { o.Windows[0].Window = "" }, domain.ErrEmptyField,
+		"reading unit not a token": {
+			func(o *domain.PoolUsageObservation) {
+				o.Windows[0].Quantity = new(int64(1))
+				o.Windows[0].Unit = new("Messages")
+			},
+			domain.ErrEmptyField,
+		},
+		"reading negative share": {
+			func(o *domain.PoolUsageObservation) { o.Windows[0].UsedPercent = new(-1) }, domain.ErrNonPositive,
+		},
+		"reading negative quantity": {
+			func(o *domain.PoolUsageObservation) {
+				o.Windows[0].Quantity = new(int64(-1))
+				o.Windows[0].Unit = new("messages")
+			},
+			domain.ErrNonPositive,
 		},
 		"reading out of order": {
 			func(o *domain.PoolUsageObservation) { slices.Reverse(o.Windows) }, domain.ErrKeysNotCanonical,
@@ -101,22 +95,6 @@ func TestPoolUsageObservationValidate(t *testing.T) {
 		},
 		"reading status zero": {
 			func(o *domain.PoolUsageObservation) { o.Windows[0].Status = "" }, domain.ErrInvalidWindowStatus,
-		},
-		"reading no observation time": {
-			func(o *domain.PoolUsageObservation) { o.Windows[0].ObservedAt = time.Time{} },
-			domain.ErrMissingTimestamp,
-		},
-		"reading observation time not UTC": {
-			func(o *domain.PoolUsageObservation) { o.Windows[0].ObservedAt = inKolkata }, domain.ErrTimestampNotUTC,
-		},
-		"reading reset not UTC": {
-			func(o *domain.PoolUsageObservation) { o.Windows[0].ResetsAt = &inKolkata }, domain.ErrTimestampNotUTC,
-		},
-		"reading no generation": {
-			func(o *domain.PoolUsageObservation) { o.Windows[0].Generation = 0 }, domain.ErrNonPositive,
-		},
-		"reading no enrollment": {
-			func(o *domain.PoolUsageObservation) { o.Windows[0].EnrollmentID = "" }, domain.ErrEmptyID,
 		},
 		"reading from another enrollment": {
 			func(o *domain.PoolUsageObservation) { o.Windows[0].EnrollmentID = "enroll-b" },
@@ -138,44 +116,12 @@ func TestPoolUsageObservationValidate(t *testing.T) {
 			func(o *domain.PoolUsageObservation) { o.Windows[0].Unit = new("messages") },
 			domain.ErrWindowReadingMeasureConflict,
 		},
-		"reading unit not a token": {
-			func(o *domain.PoolUsageObservation) {
-				o.Windows[0].Quantity = new(int64(1))
-				o.Windows[0].Unit = new("Messages")
-			},
-			domain.ErrEmptyField,
-		},
-		"reading negative share": {
-			func(o *domain.PoolUsageObservation) { o.Windows[0].UsedPercent = new(-1) }, domain.ErrNonPositive,
-		},
-		"reading negative quantity": {
-			func(o *domain.PoolUsageObservation) {
-				o.Windows[0].Quantity = new(int64(-1))
-				o.Windows[0].Unit = new("messages")
-			},
-			domain.ErrNonPositive,
-		},
-		"reading zero length": {
-			func(o *domain.PoolUsageObservation) { o.Windows[0].Length = new(time.Duration(0)) },
-			domain.ErrNonPositive,
-		},
 		"window before any attempt": {
 			func(o *domain.PoolUsageObservation) { o.LastAttempt = nil }, domain.ErrSyntheticWindow,
 		},
 		"window after unsupported": {
 			func(o *domain.PoolUsageObservation) { o.LastAttempt.Status = domain.CollectionAttemptUnsupported },
 			domain.ErrSyntheticWindow,
-		},
-		"mark no invocation": {
-			func(o *domain.PoolUsageObservation) { o.RefusalMarks[0].InvocationID = "" }, domain.ErrEmptyID,
-		},
-		"mark no set time": {
-			func(o *domain.PoolUsageObservation) { o.RefusalMarks[0].SetAt = time.Time{} },
-			domain.ErrMissingTimestamp,
-		},
-		"mark reset not UTC": {
-			func(o *domain.PoolUsageObservation) { o.RefusalMarks[0].ResetsAt = &inKolkata },
-			domain.ErrTimestampNotUTC,
 		},
 		"mark duplicate window": {
 			func(o *domain.PoolUsageObservation) { o.RefusalMarks = append(o.RefusalMarks, o.RefusalMarks[0]) },

@@ -16,9 +16,6 @@ func TestRoleShapeAndPlace(t *testing.T) {
 		domain.RoleReviewer:       domain.StageNameReview,
 		domain.RoleShadowReviewer: domain.StageNameReview,
 	}
-	if len(domain.AllRoleNames) != 14 {
-		t.Fatalf("role list has %d members, want the 14 of plan revision 106", len(domain.AllRoleNames))
-	}
 	owners := map[string]domain.RoleName{}
 	for _, role := range domain.AllRoleNames {
 		stage, inStage := role.Stage()

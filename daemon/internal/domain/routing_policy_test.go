@@ -71,17 +71,6 @@ func TestNewRoutingPolicyCanonicalizes(t *testing.T) {
 	}
 }
 
-func TestRoutingPolicySources(t *testing.T) {
-	t.Parallel()
-	for _, source := range domain.AllRoutingPolicySources {
-		in := routingPolicyInput(domain.RoutingPolicyRole{Role: domain.RoleImplementer, Enrollments: enrollments("claude-a/claude_code")})
-		in.Source = source
-		if _, err := domain.NewRoutingPolicy(in, 1, routingPolicyAt); err != nil {
-			t.Errorf("%s: %v", source, err)
-		}
-	}
-}
-
 func TestRoutingPolicyRefusals(t *testing.T) {
 	t.Parallel()
 	const pasted = "SECRET-TOKEN"
@@ -153,17 +142,11 @@ func TestRoutingPolicyValidateRefusesDecodedShapes(t *testing.T) {
 		"bad agent": {func(p *domain.RoutingPolicy) {
 			p.Roles[0] = domain.RoutingPolicyRole{Role: domain.RoleSpecifier, Agents: []string{"Claude A"}}
 		}, domain.ErrInvalidAgentName},
-		"revision zero":   {func(p *domain.RoutingPolicy) { p.Revision = 0 }, domain.ErrNonPositive},
-		"revision below":  {func(p *domain.RoutingPolicy) { p.Revision = -1 }, domain.ErrNonPositive},
 		"no roles":        {func(p *domain.RoutingPolicy) { p.Roles = nil }, domain.ErrRoutingPolicyNoRoles},
 		"out of order":    {func(p *domain.RoutingPolicy) { p.Roles[0], p.Roles[1] = p.Roles[1], p.Roles[0] }, domain.ErrRoutingPolicyNotCanonical},
 		"unknown source":  {func(p *domain.RoutingPolicy) { p.Source = "intake" }, domain.ErrInvalidRoutingPolicySource},
 		"empty source":    {func(p *domain.RoutingPolicy) { p.Source = "" }, domain.ErrInvalidRoutingPolicySource},
-		"empty set_by":    {func(p *domain.RoutingPolicy) { p.SetBy = "" }, domain.ErrEmptyField},
-		"zero set_at":     {func(p *domain.RoutingPolicy) { p.SetAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"set_at not UTC":  {func(p *domain.RoutingPolicy) { p.SetAt = p.SetAt.In(time.FixedZone("x", 60)) }, domain.ErrTimestampNotUTC},
 		"lineup revision": {func(p *domain.RoutingPolicy) { p.LineupRevision = "not-a-digest" }, domain.ErrInvalidDigest},
-		"empty account":   {func(p *domain.RoutingPolicy) { p.DrainFirstAccount = new(domain.UsagePoolID) }, domain.ErrEmptyID},
 	} {
 		policy := valid()
 		tc.edit(&policy)

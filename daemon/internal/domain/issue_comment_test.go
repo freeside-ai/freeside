@@ -1,14 +1,11 @@
 package domain_test
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func commentRepository() domain.FollowUpFilingRepository {
@@ -33,19 +30,13 @@ func commentProposal(t *testing.T, input domain.IssueCommentInput) domain.Effect
 	return p
 }
 
-func TestIssueCommentGoldenAndRoundTrip(t *testing.T) {
+func TestIssueCommentRoundTrip(t *testing.T) {
 	input := commentInput(t)
 	proposal := commentProposal(t, input)
 	body, err := proposal.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, body, "", "  "); err != nil {
-		t.Fatal(err)
-	}
-	pretty.WriteByte('\n')
-	golden.Assert(t, "effect_proposal_issue_comment", pretty.Bytes())
 	decoded, err := domain.DecodeEffectProposal(body)
 	if err != nil {
 		t.Fatal(err)

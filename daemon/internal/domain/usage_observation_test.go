@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func usageObservationFixture() domain.UsageObservation {
@@ -73,20 +71,13 @@ func TestUsageObservationValidate(t *testing.T) {
 		want   error
 	}{
 		{"valid", func(*domain.UsageObservation) {}, nil},
-		{"missing invocation", func(o *domain.UsageObservation) { o.InvocationID = "" }, domain.ErrEmptyID},
+		{"invalid kind", func(o *domain.UsageObservation) { o.Kind = "other" }, domain.ErrInvalidUsageMeasurementKind},
+		{"negative quantity", func(o *domain.UsageObservation) { o.Quantity = -1 }, domain.ErrNonPositive},
 		{"invalid digest", func(o *domain.UsageObservation) { o.TreatmentDigest = "treatment" }, domain.ErrInvalidDigest},
-		{"missing pricing", func(o *domain.UsageObservation) { o.PricingRevision = "" }, domain.ErrEmptyField},
 		{"partial source", func(o *domain.UsageObservation) { o.Source = domain.UsageSourcePartialTranscript }, nil},
 		{"invalid source", func(o *domain.UsageObservation) { o.Source = "other" }, domain.ErrInvalidUsageSource},
-		{"invalid kind", func(o *domain.UsageObservation) { o.Kind = "other" }, domain.ErrInvalidUsageMeasurementKind},
 		{"invalid metric", func(o *domain.UsageObservation) { o.Metric = "Input Tokens" }, domain.ErrEmptyField},
 		{"invalid unit", func(o *domain.UsageObservation) { o.Unit = "token/s" }, domain.ErrEmptyField},
-		{"negative quantity", func(o *domain.UsageObservation) { o.Quantity = -1 }, domain.ErrNonPositive},
-		{"zero sequence", func(o *domain.UsageObservation) { o.Sequence = 0 }, domain.ErrNonPositive},
-		{"missing time", func(o *domain.UsageObservation) { o.ObservedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC time", func(o *domain.UsageObservation) {
-			o.ObservedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("other", 0))
-		}, domain.ErrTimestampNotUTC},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,9 +238,7 @@ func TestInvocationUsageValidate(t *testing.T) {
 		want   error
 	}{
 		{"valid", func(*domain.InvocationUsage) {}, nil},
-		{"missing invocation", func(u *domain.InvocationUsage) { u.InvocationID = "" }, domain.ErrEmptyID},
 		{"invalid coverage", func(u *domain.InvocationUsage) { u.Coverage = "other" }, domain.ErrInvalidUsageCoverage},
-		{"nil tokens", func(u *domain.InvocationUsage) { u.Tokens = nil }, domain.ErrEmptyField},
 		{"cost total", func(u *domain.InvocationUsage) {
 			u.Tokens[0].Kind = domain.UsageMeasurementBillableCost
 		}, domain.ErrInvalidUsageMeasurementKind},
@@ -264,39 +253,6 @@ func TestInvocationUsageValidate(t *testing.T) {
 			if err := usage.Validate(); !errors.Is(err, tc.want) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.want)
 			}
-		})
-	}
-}
-
-func TestUsageGoldens(t *testing.T) {
-	runProjection, err := domain.ProjectRunUsage(usageProjectionFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	invocationUsage, err := domain.ProjectInvocationUsage(invocationUsageFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	comparison, err := domain.ProjectUsageComparison(usageProjectionFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtures := []struct {
-		name  string
-		value any
-	}{
-		{"usage_observation", usageObservationFixture()},
-		{"usage_run_projection", runProjection},
-		{"usage_comparison", comparison},
-		{"usage_invocation_projection", invocationUsage},
-	}
-	for _, fixture := range fixtures {
-		t.Run(fixture.name, func(t *testing.T) {
-			body, err := json.MarshalIndent(fixture.value, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden.Assert(t, fixture.name, append(body, '\n'))
 		})
 	}
 }

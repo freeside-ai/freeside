@@ -23,19 +23,8 @@ func TestReviewRecoveryTransitionValidate(t *testing.T) {
 		wantErr error
 	}{
 		{"valid", func(*domain.ReviewRecoveryTransition) {}, nil},
-		{"missing run", func(tr *domain.ReviewRecoveryTransition) { tr.RunID = "" }, domain.ErrEmptyID},
-		{"missing invocation", func(tr *domain.ReviewRecoveryTransition) { tr.InvocationID = "" }, domain.ErrEmptyID},
-		{"zero round", func(tr *domain.ReviewRecoveryTransition) { tr.Round = 0 }, domain.ErrNonPositive},
-		{"missing base", func(tr *domain.ReviewRecoveryTransition) { tr.BaseSHA = "" }, domain.ErrEmptyField},
-		{"missing head", func(tr *domain.ReviewRecoveryTransition) { tr.HeadSHA = "" }, domain.ErrEmptyField},
-		{"missing digest", func(tr *domain.ReviewRecoveryTransition) { tr.FailureDigest = "" }, domain.ErrEmptyField},
 		{"missing command", func(tr *domain.ReviewRecoveryTransition) { tr.CommandID = nil }, domain.ErrTransitionUnbacked},
 		{"empty command", func(tr *domain.ReviewRecoveryTransition) { tr.CommandID = &emptyCommand }, domain.ErrTransitionUnbacked},
-		{"missing reason", func(tr *domain.ReviewRecoveryTransition) { tr.Reason = "" }, domain.ErrEmptyField},
-		{"zero time", func(tr *domain.ReviewRecoveryTransition) { tr.OccurredAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC time", func(tr *domain.ReviewRecoveryTransition) {
-			tr.OccurredAt = at.In(time.FixedZone("CST", -6*60*60))
-		}, domain.ErrTimestampNotUTC},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

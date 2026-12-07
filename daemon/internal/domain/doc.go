@@ -216,7 +216,7 @@
 //     the zero value ("") is invalid by design and rejected by Validate.
 //   - Invariants are enforced at the validation boundary, not by hiding fields:
 //     types keep exported, json-tagged fields so encoding/json serializes them
-//     for free (golden tests, store/api round-trips), and constructors plus
+//     for free (stored-body compatibility tests, store/api round-trips), and constructors plus
 //     Validate reject illegal states.
 //   - Fields that must never come from a caller (an artifact's publish_eligible,
 //     a message's sequence, an item's derived timing) are omitted from the
@@ -601,8 +601,8 @@
 // with no expiry, running in every operating mode so the doctor and janitor
 // keep their §10 obligations in attended_dev. Every workload consumer admits
 // both modes today, so the dispatch, not the values, is the contract; a
-// consumer that narrows a kind's modes changes the switch and the golden
-// eligibility matrix together.
+// consumer that narrows a kind's modes changes the switch and its mode-eligibility
+// test together.
 //
 // An occurrence is durably redeliverable until its consumption and outcome
 // commit in one transaction, and occurrences are daemon-internal bookkeeping,

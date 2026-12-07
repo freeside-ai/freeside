@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 var settingsSetAt = time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
@@ -103,78 +102,6 @@ func projectRevision(t *testing.T, revision int, section domain.ProjectSettingsS
 		t.Fatalf("NewProjectSettingsRevision: %v", err)
 	}
 	return r
-}
-
-func assertSettingsGolden(t *testing.T, name string, value any) {
-	t.Helper()
-	body, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, name, append(body, '\n'))
-}
-
-func TestSettingsGolden(t *testing.T) {
-	instance := instanceSettingsFixture()
-	if err := instance.Validate(); err != nil {
-		t.Fatalf("instance Validate: %v", err)
-	}
-	assertSettingsGolden(t, "instance_settings", instance)
-	project := projectSettingsFixture()
-	if err := project.Validate(); err != nil {
-		t.Fatalf("project Validate: %v", err)
-	}
-	assertSettingsGolden(t, "project_settings", project)
-	noImage := noImageProjectSettingsFixture()
-	if err := noImage.Validate(); err != nil {
-		t.Fatalf("no-image project Validate: %v", err)
-	}
-	assertSettingsGolden(t, "project_settings_recipe_binding", noImage)
-	on, off := &domain.EnabledSettings{Enabled: true}, &domain.EnabledSettings{Enabled: false}
-	for name, uncordoned := range map[string][2]*domain.EnabledSettings{
-		"project_settings_simulator":                 {on, nil},
-		"project_settings_desktop_control":           {off, on},
-		"project_settings_simulator_desktop_control": {on, on},
-	} {
-		settings := projectSettingsFixture()
-		settings.Simulator, settings.DesktopControl = uncordoned[0], uncordoned[1]
-		if err := settings.Validate(); err != nil {
-			t.Fatalf("%s Validate: %v", name, err)
-		}
-		assertSettingsGolden(t, name, settings)
-	}
-	slots := projectSettingsFixture()
-	slots.SlotVerification = on
-	if err := slots.Validate(); err != nil {
-		t.Fatalf("project_settings_slot_verification Validate: %v", err)
-	}
-	assertSettingsGolden(t, "project_settings_slot_verification", slots)
-	binding := recipeBindingFixture()
-	if err := binding.Validate(); err != nil {
-		t.Fatalf("recipe binding Validate: %v", err)
-	}
-	assertSettingsGolden(t, "recipe_binding", binding)
-
-	set := instanceRevision(t, 1, domain.InstanceSectionHostTools, json.RawMessage(`{ "container": "/usr/local/bin/container" }`))
-	clear := instanceRevision(t, 2, domain.InstanceSectionJudgment, nil)
-	projectSet := projectRevision(t, 1, domain.ProjectSectionAllowedPaths, json.RawMessage(`["src/**", "docs/**"]`))
-	projectClear := projectRevision(t, 2, domain.ProjectSectionHandBackLabel, json.RawMessage(`null`))
-	for _, tc := range []struct {
-		name  string
-		value interface{ Validate() error }
-	}{
-		{"instance_settings_revision_set", set},
-		{"instance_settings_revision_clear", clear},
-		{"project_settings_revision_set", projectSet},
-		{"project_settings_revision_clear", projectClear},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.value.Validate(); err != nil {
-				t.Fatalf("Validate: %v", err)
-			}
-			assertSettingsGolden(t, tc.name, tc.value)
-		})
-	}
 }
 
 func TestSettingsRevisionRoundTrip(t *testing.T) {

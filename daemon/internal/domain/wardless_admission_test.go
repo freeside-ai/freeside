@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 const (
@@ -349,16 +347,4 @@ func TestWardlessAdmissionValidate(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestWardlessAdmissionGolden(t *testing.T) {
-	admission, err := domain.AdmitWardlessRole(validWardlessInput(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(admission, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "wardless_admission", append(body, '\n'))
 }

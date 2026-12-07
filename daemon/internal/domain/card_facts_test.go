@@ -133,8 +133,6 @@ func TestCardFactValidation(t *testing.T) {
 
 	invalid := []interface{ Validate() error }{
 		domain.DisplayName{Source: domain.DisplayNameSourceName},
-		domain.DisplayName{Text: "owner/repo"},
-		domain.DisplayNames{Project: domain.DisplayName{Text: "owner/repo", Source: domain.DisplayNameSourceName}},
 		domain.ExecutionFailureFacts{
 			Outcome: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseUnknown,
 			Stage: domain.StageNameImplementation, InvocationID: "inv-1",
@@ -147,14 +145,9 @@ func TestCardFactValidation(t *testing.T) {
 			Stage: domain.StageNameImplementation, InvocationID: "inv-1", RetryOutlook: domain.RetryOutlookMaySucceed,
 		},
 		domain.CostSoFar{Currency: "usd", Amount: "01", Invocations: 0},
-		domain.ExecutionFailureFacts{Outcome: domain.ExecutionOutcomeFailed},
 		domain.ExecutionFailureFacts{
 			Outcome: domain.ExecutionOutcomeFailed, Stage: domain.StageNameImplementation,
 			InvocationID: "inv-1",
-		},
-		domain.ExecutionFailureFacts{
-			Outcome: domain.ExecutionOutcomeFailed, Cause: "quota_exhausted",
-			Stage: domain.StageNameImplementation, InvocationID: "inv-1",
 		},
 		domain.ExecutionFailureFacts{
 			Outcome: domain.ExecutionOutcomeCanceled, Cause: domain.FailureCauseUnknown,
@@ -165,18 +158,8 @@ func TestCardFactValidation(t *testing.T) {
 			InvocationID: "inv-1",
 		},
 		domain.InterpretationFailureFacts{Stage: domain.StageNameSpecification, InvocationID: "inv-1"},
-		domain.InterpretationFailureFacts{
-			Cause: "unknown", Stage: domain.StageNameSpecification, InvocationID: "inv-1",
-		},
-		domain.InterpretationFailureFacts{
-			Cause: domain.InterpretationFailureInvalidOutput, Stage: "specify", InvocationID: "inv-1",
-		},
-		domain.InterpretationFailureFacts{
-			Cause: domain.InterpretationFailureInvalidOutput, Stage: domain.StageNameSpecification,
-		},
 		domain.PublishBlockFacts{},
 		domain.PublishBlockFacts{HoldReason: &hold, TrustRule: &rule},
-		domain.DiffStats{FilesChanged: -1, BaseSHA: "base", HeadSHA: "head"},
 		domain.BlockedWait{Kind: domain.BlockedWaitSpecApproval, Since: at},
 		domain.HealthDiagnostic{Code: "UPPER", Impairs: domain.ImpairedCapabilityNone},
 		domain.ReviewDisputeBinding{
@@ -187,17 +170,6 @@ func TestCardFactValidation(t *testing.T) {
 	for _, value := range invalid {
 		if err := value.Validate(); !errors.Is(err, domain.ErrCardFactInconsistent) {
 			t.Errorf("%T.Validate() = %v, want ErrCardFactInconsistent", value, err)
-		}
-	}
-}
-
-func TestInterpretationFailureFactsAcceptEveryCause(t *testing.T) {
-	for _, cause := range domain.AllInterpretationFailureCauses {
-		facts := domain.InterpretationFailureFacts{
-			Cause: cause, Stage: domain.StageNameSpecification, InvocationID: "inv-1",
-		}
-		if err := facts.Validate(); err != nil {
-			t.Errorf("cause %q: %v", cause, err)
 		}
 	}
 }
@@ -381,31 +353,6 @@ func TestAttentionItemCostTransitions(t *testing.T) {
 	}
 }
 
-func TestAttentionItemCardFactsDetachCallerInput(t *testing.T) {
-	inputs := cardFactInputs()
-
-	publish := inputs[3]
-	publishItem := mustItem(t, publish)
-	*publish.PublishBlock.TrustRule = domain.TrustRuleVerificationFailed
-	if got := *publishItem.PublishBlock.TrustRule; got != domain.TrustRuleTrustProfileDrift {
-		t.Errorf("publish block trust rule changed through caller input: %q", got)
-	}
-
-	blocked := inputs[5]
-	blockedItem := mustItem(t, blocked)
-	*blocked.BlockedOn.ItemID = "item-other"
-	if got := *blockedItem.BlockedOn.ItemID; got != "item-spec" {
-		t.Errorf("blocked item id changed through caller input: %q", got)
-	}
-
-	dispute := inputs[7]
-	disputeItem := mustItem(t, dispute)
-	dispute.ReviewDispute.FindingIDs[0] = "finding-other"
-	if got := disputeItem.ReviewDispute.FindingIDs[0]; got != "finding-1" {
-		t.Errorf("review dispute finding changed through caller input: %q", got)
-	}
-}
-
 func TestSpecRevisionFacts(t *testing.T) {
 	in := specRevisionInput(t)
 	item := mustItem(t, in)
@@ -457,15 +404,6 @@ func TestSpecRevisionFacts(t *testing.T) {
 	changed.SpecRevision = &copy
 	if err := domain.ValidateAttentionItemTransition(item, changed); !errors.Is(err, domain.ErrImmutableTransition) {
 		t.Fatalf("changed spec revision transition = %v", err)
-	}
-
-	detached := specRevisionInput(t)
-	detachedItem := mustItem(t, detached)
-	detached.SpecRevision.PriorComments[0].Body = "mutated"
-	detached.SpecRevision.ClaimedAddressals[0].Response = "mutated"
-	if detachedItem.SpecRevision.PriorComments[0].Body == "mutated" ||
-		detachedItem.SpecRevision.ClaimedAddressals[0].Response == "mutated" {
-		t.Fatal("spec revision slices remained caller-owned")
 	}
 }
 

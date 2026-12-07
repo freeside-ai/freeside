@@ -1,0 +1,6 @@
+{
+  "encoding_version": 1,
+  "name": "Provider web read",
+  "egress_profile": "provider_web_read",
+  "digest": "sha256:214d34eb5a75854774206934802d17bc8dd5d258a5f1181073479db596cc95aa"
+}

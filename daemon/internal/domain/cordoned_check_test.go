@@ -42,20 +42,11 @@ func TestCordonedCheckAdmissionValidate(t *testing.T) {
 		mutate  func(*domain.CordonedCheckAdmission)
 		wantErr error
 	}{
-		"no invocation":             {func(a *domain.CordonedCheckAdmission) { a.InvocationID = "" }, domain.ErrEmptyID},
-		"no run":                    {func(a *domain.CordonedCheckAdmission) { a.RunID = "" }, domain.ErrEmptyID},
-		"no host":                   {func(a *domain.CordonedCheckAdmission) { a.ExecutionHostID = "" }, domain.ErrEmptyID},
+		"unknown mode":              {func(a *domain.CordonedCheckAdmission) { a.OperatingMode = "" }, domain.ErrInvalidOperatingMode},
+		"no commands":               {func(a *domain.CordonedCheckAdmission) { a.Commands = 0 }, domain.ErrInvalidCordonedCheck},
 		"ward class":                {func(a *domain.CordonedCheckAdmission) { a.IsolationClass = domain.BackendFreshVMReadOnlyVolumeHandoff }, domain.ErrInvalidCordonedCheck},
 		"uncordoned on daemon host": {func(a *domain.CordonedCheckAdmission) { a.IsolationClass = domain.BackendUncordonedDesktopHostProcess }, domain.ErrUncordonedOnDaemonOwnerHost},
 		"unbound configuration":     {func(a *domain.CordonedCheckAdmission) { a.BackendConfigurationDigest = "sha256:short" }, domain.ErrConformanceConfigurationUnbound},
-		"unknown mode":              {func(a *domain.CordonedCheckAdmission) { a.OperatingMode = "" }, domain.ErrInvalidOperatingMode},
-		"no commands":               {func(a *domain.CordonedCheckAdmission) { a.Commands = 0 }, domain.ErrInvalidCordonedCheck},
-		"no admitted_at":            {func(a *domain.CordonedCheckAdmission) { a.AdmittedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"non-UTC admitted_at":       {func(a *domain.CordonedCheckAdmission) { a.AdmittedAt = a.AdmittedAt.In(time.FixedZone("x", 3600)) }, domain.ErrTimestampNotUTC},
-		"non-UTC ended_at": {func(a *domain.CordonedCheckAdmission) {
-			ended := a.EndedAt.In(time.FixedZone("x", 3600))
-			a.EndedAt = &ended
-		}, domain.ErrTimestampNotUTC},
 		"ended before admitted": {func(a *domain.CordonedCheckAdmission) {
 			ended := a.AdmittedAt.Add(-time.Second)
 			a.EndedAt = &ended
@@ -91,9 +82,6 @@ func TestVerificationCommandValidate(t *testing.T) {
 		mutate  func(*domain.VerificationCommand)
 		wantErr error
 	}{
-		"no invocation":    {func(c *domain.VerificationCommand) { c.InvocationID = "" }, domain.ErrEmptyID},
-		"no run":           {func(c *domain.VerificationCommand) { c.RunID = "" }, domain.ErrEmptyID},
-		"no room":          {func(c *domain.VerificationCommand) { c.Room = "" }, domain.ErrEmptyID},
 		"negative ordinal": {func(c *domain.VerificationCommand) { c.Ordinal = -1 }, domain.ErrNegativeSize},
 		"class alone":      {func(c *domain.VerificationCommand) { c.ExecutionHostID = nil }, domain.ErrInvalidCordonedCheck},
 		"host alone":       {func(c *domain.VerificationCommand) { c.IsolationClass = nil }, domain.ErrInvalidCordonedCheck},

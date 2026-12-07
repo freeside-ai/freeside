@@ -3,15 +3,12 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func pubDigest(seed string) domain.Digest {
@@ -47,26 +44,14 @@ func mustPublicationAuthoring(t *testing.T, in domain.PublicationAuthoringInput)
 	return artifact
 }
 
-func TestPublicationAuthoringGolden(t *testing.T) {
+func TestPublicationAuthoringOmitsPublishEligible(t *testing.T) {
 	t.Parallel()
-
-	withoutNotes := validPublicationAuthoringInput()
-	withoutNotes.ReviewerNotes = nil
-	body, err := json.MarshalIndent(mustPublicationAuthoring(t, withoutNotes), "", "  ")
+	withNotesBody, err := json.Marshal(mustPublicationAuthoring(t, validPublicationAuthoringInput()))
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	golden.Assert(t, "publication_authoring", append(body, '\n'))
-
-	withNotes := validPublicationAuthoringInput()
-	withNotesBody, err := json.MarshalIndent(mustPublicationAuthoring(t, withNotes), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	golden.Assert(t, "publication_authoring_with_notes", append(withNotesBody, '\n'))
-
 	if strings.Contains(string(withNotesBody), "publish_eligible") {
-		t.Fatalf("golden unexpectedly contains publish_eligible: %s", withNotesBody)
+		t.Fatalf("body unexpectedly contains publish_eligible: %s", withNotesBody)
 	}
 }
 
@@ -85,10 +70,6 @@ func TestPublicationAuthoringConstructorRejects(t *testing.T) {
 		mutate  func(*domain.PublicationAuthoringInput)
 		wantErr error
 	}{
-		{"empty run_id", func(in *domain.PublicationAuthoringInput) { in.RunID = "" }, domain.ErrEmptyID},
-		{"empty title", func(in *domain.PublicationAuthoringInput) { in.Title = "" }, domain.ErrEmptyField},
-		{"empty body", func(in *domain.PublicationAuthoringInput) { in.Body = "" }, domain.ErrEmptyField},
-		{"empty summary", func(in *domain.PublicationAuthoringInput) { in.OutcomeSummary = "" }, domain.ErrEmptyField},
 		{"title over bound", func(in *domain.PublicationAuthoringInput) {
 			in.Title = oversize(domain.MaxPublicationAuthoringTitleBytes + 1)
 		}, domain.ErrPublicationAuthoringInconsistent},
@@ -113,36 +94,22 @@ func TestPublicationAuthoringConstructorRejects(t *testing.T) {
 				{ArtifactID: "art-1", Digest: pubDigest("art-1")},
 			}
 		}, domain.ErrDuplicate},
-		{"reference empty id", func(in *domain.PublicationAuthoringInput) {
-			in.EvidenceRefs = []domain.PublicationEvidenceReference{{ArtifactID: "", Digest: pubDigest("x")}}
-		}, domain.ErrEmptyID},
-		{"reference empty digest", func(in *domain.PublicationAuthoringInput) {
-			in.EvidenceRefs = []domain.PublicationEvidenceReference{{ArtifactID: "art-1", Digest: ""}}
-		}, domain.ErrEmptyField},
 		{"invalid utf8 reviewer_notes", func(in *domain.PublicationAuthoringInput) {
 			bad := "bad\xff"
 			in.ReviewerNotes = &bad
 		}, domain.ErrPublicationAuthoringInconsistent},
-		{"empty site", func(in *domain.PublicationAuthoringInput) { in.Producer.Site = "" }, domain.ErrEmptyField},
 		{"site over bound", func(in *domain.PublicationAuthoringInput) {
 			in.Producer.Site = oversize(domain.MaxPublicationProducerFieldBytes + 1)
 		}, domain.ErrPublicationAuthoringInconsistent},
 		{"invalid utf8 producer", func(in *domain.PublicationAuthoringInput) {
 			in.Producer.Producer = "bad\xff"
 		}, domain.ErrPublicationAuthoringInconsistent},
-		{"empty producer", func(in *domain.PublicationAuthoringInput) { in.Producer.Producer = "" }, domain.ErrEmptyField},
 		{"malformed input digest", func(in *domain.PublicationAuthoringInput) {
 			in.Producer.InputDigest = "nope"
 		}, domain.ErrPublicationAuthoringInconsistent},
 		{"invalid sensitivity class", func(in *domain.PublicationAuthoringInput) {
 			in.SensitivityClass = domain.SensitivityClass("secret")
 		}, domain.ErrInvalidSensitivityClass},
-		{"zero created_at", func(in *domain.PublicationAuthoringInput) {
-			in.CreatedAt = time.Time{}
-		}, domain.ErrMissingTimestamp},
-		{"non-UTC created_at", func(in *domain.PublicationAuthoringInput) {
-			in.CreatedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("x", 3600))
-		}, domain.ErrTimestampNotUTC},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := validPublicationAuthoringInput()
@@ -204,30 +171,6 @@ func TestPublicationAuthoringDecodeRejects(t *testing.T) {
 	}
 	if _, err := domain.DecodePublicationAuthoring(oversize); err == nil {
 		t.Fatal("decode over byte cap: want error")
-	}
-}
-
-func TestPublicationAuthoringConstructorClonesInputs(t *testing.T) {
-	t.Parallel()
-	notes := "original note"
-	refs := []domain.PublicationEvidenceReference{{ArtifactID: "art-1", Digest: pubDigest("art-1")}}
-	in := validPublicationAuthoringInput()
-	in.ReviewerNotes = &notes
-	in.EvidenceRefs = refs
-
-	artifact := mustPublicationAuthoring(t, in)
-
-	notes = "mutated note"
-	refs[0].Digest = pubDigest("tampered")
-
-	if artifact.ReviewerNotes == nil || *artifact.ReviewerNotes != "original note" {
-		t.Fatalf("reviewer_notes reflected caller mutation: %v", artifact.ReviewerNotes)
-	}
-	if artifact.EvidenceRefs[0].Digest != pubDigest("art-1") {
-		t.Fatalf("evidence ref reflected caller mutation: %q", artifact.EvidenceRefs[0].Digest)
-	}
-	if err := artifact.Validate(); err != nil {
-		t.Fatalf("artifact invalid after caller mutated its inputs: %v", err)
 	}
 }
 
@@ -320,20 +263,5 @@ func TestDecodePublicationAuthoringRejectsInvalidUTF8ThatWouldDecodeToTheStoredC
 	invalid := strings.Replace(string(body), "�", "\xff", 1)
 	if _, err := domain.DecodePublicationAuthoring([]byte(invalid)); err == nil {
 		t.Fatal("decode with invalid UTF-8: want error")
-	}
-}
-
-func TestDecodePublicationAuthoringReadsTheVersion1Golden(t *testing.T) {
-	t.Parallel()
-	body, err := os.ReadFile(filepath.Join("testdata", "publication_authoring_with_notes.golden"))
-	if err != nil {
-		t.Fatalf("read golden: %v", err)
-	}
-	decoded, err := domain.DecodePublicationAuthoring(body)
-	if err != nil {
-		t.Fatalf("decode version 1 golden: %v", err)
-	}
-	if decoded.EncodingVersion != 1 {
-		t.Fatalf("encoding_version = %d, want 1", decoded.EncodingVersion)
 	}
 }

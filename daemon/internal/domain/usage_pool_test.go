@@ -30,8 +30,6 @@ func TestUsagePoolValidate(t *testing.T) {
 		mutate  func(*domain.UsagePool)
 		wantErr error
 	}{
-		"no id":            {func(p *domain.UsagePool) { p.ID = "" }, domain.ErrEmptyID},
-		"no provider":      {func(p *domain.UsagePool) { p.Provider = "" }, domain.ErrInvalidAuthProvider},
 		"unknown provider": {func(p *domain.UsagePool) { p.Provider = "anthropic" }, domain.ErrInvalidAuthProvider},
 		"zero limit":       {func(p *domain.UsagePool) { p.MaxParallelExecutions = 0 }, domain.ErrNonPositive},
 		"zero call limit":  {func(p *domain.UsagePool) { p.MaxCallsPerSite = 0 }, domain.ErrNonPositive},

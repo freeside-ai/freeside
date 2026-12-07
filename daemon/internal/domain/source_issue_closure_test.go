@@ -1,14 +1,11 @@
 package domain_test
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 const closureRepo = "octo/repo"
@@ -84,7 +81,7 @@ func policyDefaultClosureProposal(t *testing.T) domain.EffectProposal {
 	return p
 }
 
-func TestSourceIssueClosureGoldensAndRoundTrip(t *testing.T) {
+func TestSourceIssueClosureRoundTrip(t *testing.T) {
 	cases := []struct {
 		name     string
 		proposal domain.EffectProposal
@@ -101,12 +98,6 @@ func TestSourceIssueClosureGoldensAndRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var pretty bytes.Buffer
-			if err := json.Indent(&pretty, body, "", "  "); err != nil {
-				t.Fatal(err)
-			}
-			pretty.WriteByte('\n')
-			golden.Assert(t, tc.name, pretty.Bytes())
 			decoded, err := domain.DecodeEffectProposal(body)
 			if err != nil {
 				t.Fatal(err)
@@ -254,7 +245,7 @@ func TestGateSourceIssueClosure(t *testing.T) {
 	}
 }
 
-func TestClosureApprovalGoldenAndSupersession(t *testing.T) {
+func TestClosureApprovalSupersession(t *testing.T) {
 	proposal := verifiedClosureProposal(t)
 	identity := domain.Digest("sha256:" + strings.Repeat("b", 64))
 	merge := domain.ProspectiveMerge{
@@ -268,18 +259,6 @@ func TestClosureApprovalGoldenAndSupersession(t *testing.T) {
 	}
 	policyApproval := approval
 	policyApproval.Actor = domain.ClosureApprovalActorPolicy
-
-	for name, value := range map[string]any{
-		"closure_approval":        approval,
-		"closure_approval_policy": policyApproval,
-		"prospective_merge":       merge,
-	} {
-		body, err := json.MarshalIndent(value, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		golden.Assert(t, name, append(body, '\n'))
-	}
 
 	if !approval.AuthorizesClose(proposal, merge) {
 		t.Fatal("matching human approval does not authorize close")

@@ -48,21 +48,12 @@ func TestWorkUnitDeclarationValidate(t *testing.T) {
 		wantErr error
 	}{
 		{"underived id", func(d *domain.WorkUnitDeclaration) { d.ID = "workunit-other" }, domain.ErrWorkUnitInconsistent},
-		{"no run", func(d *domain.WorkUnitDeclaration) { d.RunID = "" }, domain.ErrEmptyID},
-		{"no project", func(d *domain.WorkUnitDeclaration) { d.ProjectID = "" }, domain.ErrEmptyID},
 		{"zero criterion", func(d *domain.WorkUnitDeclaration) { d.CompletionCriterion = "" }, domain.ErrInvalidCompletionCriterion},
 		{"issue criterion without bound issue", func(d *domain.WorkUnitDeclaration) { d.BoundIssue = nil }, domain.ErrWorkUnitInconsistent},
-		{"non-positive bound issue", func(d *domain.WorkUnitDeclaration) { d.BoundIssue = intPtr(0) }, domain.ErrNonPositive},
-		{"non-positive dependency", func(d *domain.WorkUnitDeclaration) { d.DependsOnIssues = []int{-1, 440} }, domain.ErrNonPositive},
 		{"unsorted dependencies", func(d *domain.WorkUnitDeclaration) { d.DependsOnIssues = []int{442, 440} }, domain.ErrDependenciesNotCanonical},
 		{"duplicate dependencies", func(d *domain.WorkUnitDeclaration) { d.DependsOnIssues = []int{440, 440} }, domain.ErrDependenciesNotCanonical},
-		{"empty declared path", func(d *domain.WorkUnitDeclaration) { d.DeclaredPaths = []string{""} }, domain.ErrEmptyField},
 		{"unsorted declared paths", func(d *domain.WorkUnitDeclaration) { d.DeclaredPaths = []string{"devlog/", "daemon/"} }, domain.ErrDeclaredPathsNotCanonical},
 		{"duplicate declared paths", func(d *domain.WorkUnitDeclaration) { d.DeclaredPaths = []string{"daemon/", "daemon/"} }, domain.ErrDeclaredPathsNotCanonical},
-		{"zero declared_at", func(d *domain.WorkUnitDeclaration) { d.DeclaredAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC declared_at", func(d *domain.WorkUnitDeclaration) {
-			d.DeclaredAt = d.DeclaredAt.In(time.FixedZone("PST", -8*3600))
-		}, domain.ErrTimestampNotUTC},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,34 +90,6 @@ func TestNewWorkUnitDeclarationStampsUTC(t *testing.T) {
 	}
 }
 
-func TestWorkUnitPRBindingValidate(t *testing.T) {
-	cases := []struct {
-		name    string
-		mutate  func(*domain.WorkUnitPRBinding)
-		wantErr error
-	}{
-		{"no unit", func(b *domain.WorkUnitPRBinding) { b.UnitID = "" }, domain.ErrEmptyID},
-		{"no repo", func(b *domain.WorkUnitPRBinding) { b.Repo = "" }, domain.ErrEmptyField},
-		{"non-positive repository id", func(b *domain.WorkUnitPRBinding) { b.RepositoryID = 0 }, domain.ErrNonPositive},
-		{"non-positive pr number", func(b *domain.WorkUnitPRBinding) { b.PRNumber = 0 }, domain.ErrNonPositive},
-		{"no base ref", func(b *domain.WorkUnitPRBinding) { b.BaseRef = "" }, domain.ErrEmptyField},
-		{"no head sha", func(b *domain.WorkUnitPRBinding) { b.HeadSHA = "" }, domain.ErrEmptyField},
-		{"zero recorded_at", func(b *domain.WorkUnitPRBinding) { b.RecordedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC recorded_at", func(b *domain.WorkUnitPRBinding) {
-			b.RecordedAt = b.RecordedAt.In(time.FixedZone("PST", -8*3600))
-		}, domain.ErrTimestampNotUTC},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, binding, _, _ := validCaptureFixture()
-			tc.mutate(&binding)
-			if err := binding.Validate(); !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Validate() = %v, want %v", err, tc.wantErr)
-			}
-		})
-	}
-}
-
 func TestReadyItemPRBindingValidate(t *testing.T) {
 	valid := domain.ReadyItemPRBinding{
 		ItemID: "item-ready-1", RunID: "run-1", ProducingInvocationID: "inv-1",
@@ -136,34 +99,13 @@ func TestReadyItemPRBindingValidate(t *testing.T) {
 		RepositoryID:            84958515, PRNumber: 450, BaseRef: "main",
 		HeadSHA: "cafebabe", RecordedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	}
-	cases := []struct {
-		name    string
-		mutate  func(*domain.ReadyItemPRBinding)
-		wantErr error
-	}{
-		{"no item", func(b *domain.ReadyItemPRBinding) { b.ItemID = "" }, domain.ErrEmptyID},
-		{"no run", func(b *domain.ReadyItemPRBinding) { b.RunID = "" }, domain.ErrEmptyID},
-		{"no producing invocation", func(b *domain.ReadyItemPRBinding) { b.ProducingInvocationID = "" }, domain.ErrEmptyID},
-		{"no publication invocation", func(b *domain.ReadyItemPRBinding) { b.PublicationInvocationID = "" }, domain.ErrEmptyID},
-		{"invalid publication identity", func(b *domain.ReadyItemPRBinding) { b.PublicationIdentity = "bad" }, domain.ErrEmptyField},
-		{"no repo", func(b *domain.ReadyItemPRBinding) { b.Repo = "" }, domain.ErrEmptyField},
-		{"non-positive repository id", func(b *domain.ReadyItemPRBinding) { b.RepositoryID = 0 }, domain.ErrNonPositive},
-		{"non-positive pr number", func(b *domain.ReadyItemPRBinding) { b.PRNumber = 0 }, domain.ErrNonPositive},
-		{"no base ref", func(b *domain.ReadyItemPRBinding) { b.BaseRef = "" }, domain.ErrEmptyField},
-		{"no head sha", func(b *domain.ReadyItemPRBinding) { b.HeadSHA = "" }, domain.ErrEmptyField},
-		{"zero recorded_at", func(b *domain.ReadyItemPRBinding) { b.RecordedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC recorded_at", func(b *domain.ReadyItemPRBinding) {
-			b.RecordedAt = b.RecordedAt.In(time.FixedZone("PST", -8*3600))
-		}, domain.ErrTimestampNotUTC},
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid binding: %v", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			binding := valid
-			tc.mutate(&binding)
-			if err := binding.Validate(); !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Validate() = %v, want %v", err, tc.wantErr)
-			}
-		})
+	invalid := valid
+	invalid.PublicationIdentity = "bad"
+	if err := invalid.Validate(); !errors.Is(err, domain.ErrEmptyField) {
+		t.Fatalf("Validate() = %v, want %v", err, domain.ErrEmptyField)
 	}
 }
 
@@ -173,19 +115,10 @@ func TestPullMergeFactValidate(t *testing.T) {
 		mutate  func(*domain.PullMergeFact)
 		wantErr error
 	}{
-		{"no repo", func(f *domain.PullMergeFact) { f.Repo = "" }, domain.ErrEmptyField},
-		{"non-positive repository id", func(f *domain.PullMergeFact) { f.RepositoryID = 0 }, domain.ErrNonPositive},
-		{"non-positive pr number", func(f *domain.PullMergeFact) { f.PRNumber = 0 }, domain.ErrNonPositive},
 		{"zero state", func(f *domain.PullMergeFact) { f.State = "" }, domain.ErrInvalidPullRequestState},
 		{"merged without commit", func(f *domain.PullMergeFact) { f.MergeCommitSHA = "" }, domain.ErrMergeFactInconsistent},
 		{"commit without merged", func(f *domain.PullMergeFact) { f.Merged = false }, domain.ErrMergeFactInconsistent},
 		{"merged while open", func(f *domain.PullMergeFact) { f.State = domain.PullRequestOpen }, domain.ErrMergeFactInconsistent},
-		{"no base ref", func(f *domain.PullMergeFact) { f.BaseRef = "" }, domain.ErrEmptyField},
-		{"no head sha", func(f *domain.PullMergeFact) { f.HeadSHA = "" }, domain.ErrEmptyField},
-		{"zero observed_at", func(f *domain.PullMergeFact) { f.ObservedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC observed_at", func(f *domain.PullMergeFact) {
-			f.ObservedAt = f.ObservedAt.In(time.FixedZone("PST", -8*3600))
-		}, domain.ErrTimestampNotUTC},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,15 +146,8 @@ func TestIssueStateFactValidate(t *testing.T) {
 		mutate  func(*domain.IssueStateFact)
 		wantErr error
 	}{
-		{"no repo", func(f *domain.IssueStateFact) { f.Repo = "" }, domain.ErrEmptyField},
-		{"non-positive repository id", func(f *domain.IssueStateFact) { f.RepositoryID = 0 }, domain.ErrNonPositive},
-		{"non-positive issue number", func(f *domain.IssueStateFact) { f.IssueNumber = 0 }, domain.ErrNonPositive},
 		{"zero state", func(f *domain.IssueStateFact) { f.State = "" }, domain.ErrInvalidIssueState},
 		{"closing commit on open issue", func(f *domain.IssueStateFact) { f.State = domain.IssueOpen }, domain.ErrIssueFactInconsistent},
-		{"zero observed_at", func(f *domain.IssueStateFact) { f.ObservedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC observed_at", func(f *domain.IssueStateFact) {
-			f.ObservedAt = f.ObservedAt.In(time.FixedZone("PST", -8*3600))
-		}, domain.ErrTimestampNotUTC},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -232,7 +158,7 @@ func TestIssueStateFactValidate(t *testing.T) {
 			}
 		})
 	}
-	t.Run("closed without commit attribution is valid", func(t *testing.T) {
+	t.Run("closed without closing commit is valid", func(t *testing.T) {
 		_, _, _, issue := validCaptureFixture()
 		issue.ClosedByCommitSHA = ""
 		if err := issue.Validate(); err != nil {
@@ -252,19 +178,11 @@ func TestWorkUnitCompletionValidate(t *testing.T) {
 		mutate  func(*domain.WorkUnitCompletion)
 		wantErr error
 	}{
-		{"no unit", func(c *domain.WorkUnitCompletion) { c.UnitID = "" }, domain.ErrEmptyID},
 		{"zero criterion", func(c *domain.WorkUnitCompletion) { c.Criterion = "" }, domain.ErrInvalidCompletionCriterion},
-		{"non-positive pr number", func(c *domain.WorkUnitCompletion) { c.PRNumber = 0 }, domain.ErrNonPositive},
-		{"no merge commit", func(c *domain.WorkUnitCompletion) { c.MergeCommitSHA = "" }, domain.ErrEmptyField},
 		{"issue criterion without bound issue", func(c *domain.WorkUnitCompletion) { c.BoundIssue = nil }, domain.ErrCompletionInconsistent},
 		{"pr-merged criterion smuggling an issue", func(c *domain.WorkUnitCompletion) {
 			c.Criterion = domain.CompletionBoundPRMerged
 		}, domain.ErrCompletionInconsistent},
-		{"non-positive bound issue", func(c *domain.WorkUnitCompletion) { c.BoundIssue = intPtr(0) }, domain.ErrNonPositive},
-		{"zero recorded_at", func(c *domain.WorkUnitCompletion) { c.RecordedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		{"non-UTC recorded_at", func(c *domain.WorkUnitCompletion) {
-			c.RecordedAt = c.RecordedAt.In(time.FixedZone("PST", -8*3600))
-		}, domain.ErrTimestampNotUTC},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

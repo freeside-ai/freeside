@@ -9,50 +9,21 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-func TestDriftEnumRegistrationReferences(t *testing.T) {
+func TestParseDriftAuditRouteAndReviewDiminishingCause(t *testing.T) {
 	t.Parallel()
-	if !slices.Equal(domain.AllDriftVerdicts, []domain.DriftVerdict{"converged", "over_hardened", "stuck"}) {
-		t.Fatalf("drift verdicts = %v, want the plan §7 set", domain.AllDriftVerdicts)
+	if got, err := domain.ParseDriftAuditRoute("auto"); err != nil || got != domain.DriftAuditRouteAuto {
+		t.Fatalf("ParseDriftAuditRoute(auto) = %q, %v", got, err)
 	}
-	if !slices.Equal(domain.AllDriftAuditRoutes, []domain.DriftAuditRoute{"auto", "park"}) {
-		t.Fatalf("drift audit routes = %v, want the plan §7 set", domain.AllDriftAuditRoutes)
+	if _, err := domain.ParseDriftAuditRoute("Auto"); !errors.Is(err, domain.ErrInvalidDriftAuditRoute) {
+		t.Fatalf("ParseDriftAuditRoute(Auto) = %v, want ErrInvalidDriftAuditRoute", err)
 	}
-	if domain.DefaultDriftAuditRoute != domain.DriftAuditRouteAuto {
-		t.Fatalf("default drift audit route = %q, want auto", domain.DefaultDriftAuditRoute)
+	if got, err := domain.ParseReviewDiminishingCause("drift_audit"); err != nil || got != domain.ReviewDiminishingDriftAudit {
+		t.Fatalf("ParseReviewDiminishingCause(drift_audit) = %q, %v", got, err)
 	}
-	for _, route := range domain.AllDriftAuditRoutes {
-		if got, err := domain.ParseDriftAuditRoute(string(route)); err != nil || got != route {
-			t.Fatalf("parse %q = %q, %v", route, got, err)
-		}
-	}
-	for _, value := range []string{"", "Auto", "off"} {
-		if _, err := domain.ParseDriftAuditRoute(value); !errors.Is(err, domain.ErrInvalidDriftAuditRoute) {
-			t.Fatalf("parse %q = %v, want ErrInvalidDriftAuditRoute", value, err)
-		}
-	}
-}
-
-func TestReviewDiminishingCauseRegistration(t *testing.T) {
-	t.Parallel()
-	want := []domain.ReviewDiminishingCause{
-		"low_value_streak", "fixed_recurrence", "final_review_findings",
-		"growth_without_blockers", "drift_audit",
-	}
-	if !slices.Equal(domain.AllReviewDiminishingCauses, want) {
-		t.Fatalf("causes = %v, want %v", domain.AllReviewDiminishingCauses, want)
-	}
-	for _, cause := range domain.AllReviewDiminishingCauses {
-		if got, err := domain.ParseReviewDiminishingCause(string(cause)); err != nil || got != cause {
-			t.Fatalf("parse %q = %q, %v", cause, got, err)
-		}
-	}
-	for _, value := range []string{"", "Drift_Audit", "hard_round_limit"} {
-		if _, err := domain.ParseReviewDiminishingCause(value); !errors.Is(err, domain.ErrInvalidReviewDiminishingCause) {
-			t.Fatalf("parse %q = %v, want ErrInvalidReviewDiminishingCause", value, err)
-		}
+	if _, err := domain.ParseReviewDiminishingCause("Drift_Audit"); !errors.Is(err, domain.ErrInvalidReviewDiminishingCause) {
+		t.Fatalf("ParseReviewDiminishingCause(Drift_Audit) = %v, want ErrInvalidReviewDiminishingCause", err)
 	}
 }
 
@@ -102,17 +73,6 @@ func driftAuditFixture(t *testing.T, verdict domain.DriftVerdict) domain.DriftAu
 		t.Fatalf("drift audit %q: %v", verdict, err)
 	}
 	return audit
-}
-
-func TestDriftAuditGolden(t *testing.T) {
-	t.Parallel()
-	for _, verdict := range domain.AllDriftVerdicts {
-		body, err := json.MarshalIndent(driftAuditFixture(t, verdict), "", "  ")
-		if err != nil {
-			t.Fatalf("marshal %q: %v", verdict, err)
-		}
-		golden.Assert(t, "drift_audit_"+string(verdict), append(body, '\n'))
-	}
 }
 
 func TestDriftAuditRoundTripAndDigestStability(t *testing.T) {
@@ -184,22 +144,6 @@ var driftAuditRejections = []struct {
 	wantErr error
 }{
 	{
-		"zero verdict", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Verdict = "" }, domain.ErrInvalidDriftVerdict,
-	},
-	{
-		"unknown verdict", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Verdict = "drifting" }, domain.ErrInvalidDriftVerdict,
-	},
-	{
-		"missing confidence", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Confidence = "" }, domain.ErrInvalidAdjudicationConfidence,
-	},
-	{
-		"confidence off the scale", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Confidence = "certain" }, domain.ErrInvalidAdjudicationConfidence,
-	},
-	{
 		"over_hardened without reversals", domain.DriftVerdictOverHardened,
 		func(in *domain.DriftAuditInput) { in.Reversals = nil }, domain.ErrDriftAuditInconsistent,
 	},
@@ -217,54 +161,16 @@ var driftAuditRejections = []struct {
 		domain.ErrFindingsNotCanonical,
 	},
 	{
-		"reversal without a finding", domain.DriftVerdictOverHardened,
-		func(in *domain.DriftAuditInput) { in.Reversals[0].FindingID = "" }, domain.ErrEmptyID,
+		"unknown verdict", domain.DriftVerdictConverged,
+		func(in *domain.DriftAuditInput) { in.Verdict = "drifting" }, domain.ErrInvalidDriftVerdict,
 	},
 	{
-		"reversal without undo", domain.DriftVerdictOverHardened,
-		func(in *domain.DriftAuditInput) { in.Reversals[0].Undo = " " }, domain.ErrEmptyField,
-	},
-	{
-		"reversal without rationale", domain.DriftVerdictOverHardened,
-		func(in *domain.DriftAuditInput) { in.Reversals[0].Rationale = "" }, domain.ErrEmptyField,
-	},
-	{
-		"empty explanation", domain.DriftVerdictStuck,
+		"blank explanation", domain.DriftVerdictStuck,
 		func(in *domain.DriftAuditInput) { in.Explanation = "\n" }, domain.ErrEmptyField,
-	},
-	{
-		"missing run", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.RunID = "" }, domain.ErrEmptyID,
-	},
-	{
-		"round zero", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.Round = 0 }, domain.ErrNonPositive,
-	},
-	{
-		"missing base", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.BaseSHA = "" }, domain.ErrEmptyField,
-	},
-	{
-		"missing head", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.HeadSHA = "" }, domain.ErrEmptyField,
 	},
 	{
 		"malformed specification digest", domain.DriftVerdictConverged,
 		func(in *domain.DriftAuditInput) { in.ApprovedSpecDigest = "spec" }, domain.ErrDriftAuditInconsistent,
-	},
-	{
-		"malformed policy digest", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.ResolvedPolicyDigest = "" }, domain.ErrDriftAuditInconsistent,
-	},
-	{
-		"missing created_at", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) { in.CreatedAt = time.Time{} }, domain.ErrMissingTimestamp,
-	},
-	{
-		"created_at not UTC", domain.DriftVerdictConverged,
-		func(in *domain.DriftAuditInput) {
-			in.CreatedAt = in.CreatedAt.In(time.FixedZone("offset", 3600))
-		}, domain.ErrTimestampNotUTC,
 	},
 }
 

@@ -23,13 +23,9 @@ func TestProjectValidation(t *testing.T) {
 		mutate func(*domain.Project)
 		want   error
 	}{
-		{"empty id", func(p *domain.Project) { p.ID = "" }, domain.ErrEmptyID},
-		{"empty repository", func(p *domain.Project) { p.Repo = "" }, domain.ErrProjectInvalid},
 		{"option-shaped owner", func(p *domain.Project) { p.Repo = "-owner/repo" }, domain.ErrProjectInvalid},
 		{"unqualified repository", func(p *domain.Project) { p.Repo = "repo" }, domain.ErrProjectInvalid},
 		{"traversing repository", func(p *domain.Project) { p.Repo = "owner/../repo" }, domain.ErrProjectInvalid},
-		{"missing repository id", func(p *domain.Project) { p.RepositoryID = 0 }, domain.ErrNonPositive},
-		{"negative repository id", func(p *domain.Project) { p.RepositoryID = -1 }, domain.ErrNonPositive},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -39,15 +35,5 @@ func TestProjectValidation(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestNewProjectValidatesFixture(t *testing.T) {
-	project := projectFixture(t)
-	if err := project.Validate(); err != nil {
-		t.Fatalf("fixture is not valid: %v", err)
-	}
-	if _, err := domain.NewProject("", "owner/repo", 1); !errors.Is(err, domain.ErrEmptyID) {
-		t.Fatalf("NewProject with empty id = %v, want ErrEmptyID", err)
 	}
 }

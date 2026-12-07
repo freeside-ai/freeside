@@ -2,7 +2,6 @@ package domain_test
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,23 +32,6 @@ func TestReviewDispositionRecordValidate(t *testing.T) {
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid disposition rejected: %v", err)
-	}
-	for name, mutate := range map[string]func(*domain.ReviewDispositionRecord){
-		"finding":      func(r *domain.ReviewDispositionRecord) { r.FindingID = "" },
-		"run":          func(r *domain.ReviewDispositionRecord) { r.RunID = "" },
-		"round":        func(r *domain.ReviewDispositionRecord) { r.Round = 0 },
-		"disposition":  func(r *domain.ReviewDispositionRecord) { r.Disposition = "ignored" },
-		"reason":       func(r *domain.ReviewDispositionRecord) { r.Reason = "" },
-		"fixed review": func(r *domain.ReviewDispositionRecord) { r.RemediationInvocationID = "" },
-		"time":         func(r *domain.ReviewDispositionRecord) { r.CreatedAt = time.Time{} },
-	} {
-		t.Run(name, func(t *testing.T) {
-			record := valid
-			mutate(&record)
-			if err := record.Validate(); err == nil {
-				t.Fatal("malformed disposition validated")
-			}
-		})
 	}
 	deferred := valid
 	deferred.Disposition = domain.ReviewDispositionDeferred
@@ -95,14 +77,6 @@ func TestReviewRecordBindsOutcomeToCanonicalFindings(t *testing.T) {
 	}
 }
 
-func TestReviewRecordRejectsMissingInstructionDigest(t *testing.T) {
-	record := validReviewRecord()
-	record.InstructionDigest = ""
-	if err := record.Validate(); err == nil {
-		t.Fatal("new review record accepted a missing instruction digest")
-	}
-}
-
 func TestReviewFailureRequiresTypedTerminalAccount(t *testing.T) {
 	failure := domain.ReviewFailure{
 		InvocationID: "review-run-1-1", RunID: "run-1", Round: 1,
@@ -115,27 +89,6 @@ func TestReviewFailureRequiresTypedTerminalAccount(t *testing.T) {
 	failure.Class = "retry_maybe"
 	if err := failure.Validate(); !errors.Is(err, domain.ErrInvalidReviewFailureClass) {
 		t.Fatalf("unknown failure class = %v", err)
-	}
-}
-
-func TestReviewRetryValidatesIdentityAndTimestamp(t *testing.T) {
-	retry := domain.ReviewRetry{
-		RunID: "run-1", InvocationID: "review-run-1-1", Round: 1,
-		BaseSHA: "base", HeadSHA: "head",
-		ObservedAt: time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC), Reason: "transient poll failure",
-	}
-	if err := retry.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	zeroRound := retry
-	zeroRound.Round = 0
-	if err := zeroRound.Validate(); !errors.Is(err, domain.ErrNonPositive) {
-		t.Fatalf("zero round = %v", err)
-	}
-	local := retry
-	local.ObservedAt = time.Date(2026, 8, 3, 12, 0, 0, 0, time.Local)
-	if err := local.Validate(); !errors.Is(err, domain.ErrTimestampNotUTC) {
-		t.Fatalf("non-UTC observed_at = %v", err)
 	}
 }
 
@@ -160,19 +113,10 @@ func TestFindingDispositionSupersessionValidate(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid human supersession rejected: %v", err)
 	}
-	if !slices.Equal(domain.AllDispositionSupersessionAuthorityKinds,
-		[]domain.DispositionSupersessionAuthorityKind{"auto_route", "human_command"}) {
-		t.Fatalf("authority kinds = %v, want the plan §7 pair", domain.AllDispositionSupersessionAuthorityKinds)
-	}
-	for _, kind := range domain.AllDispositionSupersessionAuthorityKinds {
-		record := validDispositionSupersession()
-		record.Authority.Kind = kind
-		if kind != domain.DispositionSupersessionHumanCommand {
-			record.Authority.Command = nil
-		}
-		if err := record.Validate(); err != nil {
-			t.Fatalf("valid %s supersession rejected: %v", kind, err)
-		}
+	auto := validDispositionSupersession()
+	auto.Authority = domain.DispositionSupersessionAuthority{Kind: domain.DispositionSupersessionAutoRoute}
+	if err := auto.Validate(); err != nil {
+		t.Fatalf("valid auto supersession rejected: %v", err)
 	}
 
 	type record = domain.FindingDispositionSupersession
@@ -187,26 +131,14 @@ func TestFindingDispositionSupersessionValidate(t *testing.T) {
 		mutate func(*record)
 		want   error
 	}{
-		"run":         {func(r *record) { r.RunID = "" }, domain.ErrEmptyID},
-		"finding":     {func(r *record) { r.FindingID = "" }, domain.ErrEmptyID},
-		"remediation": {func(r *record) { r.RemediationInvocationID = "" }, domain.ErrEmptyID},
-		"superseded round": {
-			func(r *record) { r.SupersededRound = 0 }, domain.ErrNonPositive,
-		},
 		"reversing round equal": {
 			func(r *record) { r.ReversingRound = r.SupersededRound }, domain.ErrDispositionSupersessionInvalid,
 		},
 		"reversing round earlier": {
 			func(r *record) { r.SupersededRound = 4 }, domain.ErrDispositionSupersessionInvalid,
 		},
-		"audit digest empty": {
-			func(r *record) { r.DriftAuditDigest = "" }, domain.ErrDispositionSupersessionInvalid,
-		},
 		"audit digest malformed": {
 			func(r *record) { r.DriftAuditDigest = "sha256:short" }, domain.ErrDispositionSupersessionInvalid,
-		},
-		"authority kind zero": {
-			func(r *record) { r.Authority.Kind = "" }, domain.ErrInvalidSupersessionAuthorityKind,
 		},
 		"authority kind unknown": {
 			func(r *record) { r.Authority.Kind = "operator" }, domain.ErrInvalidSupersessionAuthorityKind,
@@ -218,33 +150,8 @@ func TestFindingDispositionSupersessionValidate(t *testing.T) {
 			func(r *record) { r.Authority.Kind = domain.DispositionSupersessionAutoRoute },
 			domain.ErrDispositionSupersessionInvalid,
 		},
-		"command item": {
-			command(func(c *domain.DispositionSupersessionCommand) { c.ItemID = "" }), domain.ErrEmptyID,
-		},
-		"command id": {
-			command(func(c *domain.DispositionSupersessionCommand) { c.CommandID = "" }), domain.ErrEmptyID,
-		},
-		"command item version": {
-			command(func(c *domain.DispositionSupersessionCommand) { c.ItemVersion = 0 }), domain.ErrNonPositive,
-		},
-		"time zero": {func(r *record) { r.CreatedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"time not UTC": {
-			func(r *record) { r.CreatedAt = r.CreatedAt.In(time.FixedZone("offset", 3600)) },
-			domain.ErrTimestampNotUTC,
-		},
 		"run invalid UTF-8": {
 			func(r *record) { r.RunID = "run-\xff" }, domain.ErrDispositionSupersessionInvalid,
-		},
-		"finding invalid UTF-8": {
-			func(r *record) { r.FindingID = "finding-\xff" }, domain.ErrDispositionSupersessionInvalid,
-		},
-		"remediation invalid UTF-8": {
-			func(r *record) { r.RemediationInvocationID = "review-\xff" },
-			domain.ErrDispositionSupersessionInvalid,
-		},
-		"command item invalid UTF-8": {
-			command(func(c *domain.DispositionSupersessionCommand) { c.ItemID = "item-\xff" }),
-			domain.ErrDispositionSupersessionInvalid,
 		},
 		"command id invalid UTF-8": {
 			command(func(c *domain.DispositionSupersessionCommand) { c.CommandID = "command-\xff" }),

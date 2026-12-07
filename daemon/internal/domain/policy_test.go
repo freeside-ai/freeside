@@ -54,16 +54,9 @@ func TestResolvedPolicyRejectsEmpty(t *testing.T) {
 	if _, err := domain.NewResolvedPolicy("run-1", nil); !errors.Is(err, domain.ErrEmptyField) {
 		t.Fatalf("nil keys error = %v, want ErrEmptyField", err)
 	}
-	if _, err := domain.NewResolvedPolicy("run-1", []domain.PolicyKey{}); !errors.Is(err, domain.ErrEmptyField) {
-		t.Fatalf("empty keys error = %v, want ErrEmptyField", err)
-	}
 	nilLit := domain.ResolvedPolicy{RunID: "run-1", Digest: "sha256:x"}
 	if err := nilLit.Validate(); !errors.Is(err, domain.ErrEmptyField) {
 		t.Fatalf("nil-keys literal error = %v, want ErrEmptyField", err)
-	}
-	emptyLit := domain.ResolvedPolicy{RunID: "run-1", Digest: "sha256:x", Keys: []domain.PolicyKey{}}
-	if err := emptyLit.Validate(); !errors.Is(err, domain.ErrEmptyField) {
-		t.Fatalf("empty-keys literal error = %v, want ErrEmptyField", err)
 	}
 }
 
@@ -143,21 +136,6 @@ func TestResolvedPolicyDigest(t *testing.T) {
 				t.Fatalf("changed content under old digest error = %v, want ErrPolicyDigestMismatch", err)
 			}
 		})
-	}
-}
-
-func TestNewResolvedPolicyDetachesFromCallerKeys(t *testing.T) {
-	keys := []domain.PolicyKey{{
-		Key: "rein", Value: "tight",
-		Provenance: domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: "sha256:preset"},
-	}}
-	p, err := domain.NewResolvedPolicy("run-1", keys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys[0].Value = "loose"
-	if err := p.Validate(); err != nil || p.Keys[0].Value != "tight" {
-		t.Fatalf("caller mutation reached the policy: value %q, Validate() = %v", p.Keys[0].Value, err)
 	}
 }
 

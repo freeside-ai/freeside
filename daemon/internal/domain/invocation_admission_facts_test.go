@@ -84,6 +84,9 @@ func TestInvocationAdmissionFactsValidate(t *testing.T) {
 		{"unknown kind", func(f *domain.InvocationAdmissionFacts) { f.Kind = "inference" }},
 		{"unknown role", func(f *domain.InvocationAdmissionFacts) { f.Role = &bogusRole }},
 		{"unknown harness", func(f *domain.InvocationAdmissionFacts) { f.Harness = &bogusHarness }},
+		{"unknown selection source", func(f *domain.InvocationAdmissionFacts) {
+			f.SelectionSource = new(domain.AgentSelectionSource("intake"))
+		}},
 		{"no admission instant", func(f *domain.InvocationAdmissionFacts) { f.AdmittedAt = time.Time{} }},
 		{"admission instant not UTC", func(f *domain.InvocationAdmissionFacts) {
 			f.AdmittedAt = f.AdmittedAt.In(time.FixedZone("east", 3600))

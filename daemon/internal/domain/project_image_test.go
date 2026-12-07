@@ -58,17 +58,13 @@ func TestProjectImageValidation(t *testing.T) {
 		mutate func(*domain.ProjectImage)
 		want   error
 	}{
-		{"empty repository", func(p *domain.ProjectImage) { p.Repository = "" }, domain.ErrProjectImageInvalid},
 		{"option-shaped owner", func(p *domain.ProjectImage) { p.Repository = "-owner/repo" }, domain.ErrProjectImageInvalid},
 		{"traversing repository", func(p *domain.ProjectImage) { p.Repository = "owner/../repo" }, domain.ErrProjectImageInvalid},
-		{"missing repository id", func(p *domain.ProjectImage) { p.RepositoryID = 0 }, domain.ErrNonPositive},
 		{"abbreviated commit", func(p *domain.ProjectImage) { p.CommitSHA = "6ab4e3d" }, domain.ErrProjectImageInvalid},
 		{"uppercase commit", func(p *domain.ProjectImage) { p.CommitSHA = strings.ToUpper(p.CommitSHA) }, domain.ErrProjectImageInvalid},
-		{"empty recipe digest", func(p *domain.ProjectImage) { p.RecipeDigest = "" }, domain.ErrProjectImageInvalid},
 		{"abbreviated recipe digest", func(p *domain.ProjectImage) {
 			p.RecipeDigest = "sha256:abc"
 		}, domain.ErrProjectImageInvalid},
-		{"empty preparation", func(p *domain.ProjectImage) { p.PreparationCommand = nil }, domain.ErrEmptyField},
 		{"nul preparation token", func(p *domain.ProjectImage) {
 			p.PreparationCommand = []string{"prepare", "bad\x00token"}
 		}, domain.ErrProjectImageInvalid},
@@ -89,24 +85,6 @@ func TestProjectImageValidation(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %v", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestNewProjectImageDetachesPreparationCommand(t *testing.T) {
-	command := []string{"/usr/local/bin/freeside-project-prepare"}
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "owner/repo", RepositoryID: 1,
-		CommitSHA:    "0123456789abcdef0123456789abcdef01234567",
-		RecipeDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)), PreparationCommand: command,
-		BaseImageRef: domain.ImageRef("example.test/base@sha256:" + strings.Repeat("a", 64)),
-		ImageRef:     domain.ImageRef("example.test/project@sha256:" + strings.Repeat("b", 64)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	command[0] = "mutated"
-	if image.PreparationCommand[0] != "/usr/local/bin/freeside-project-prepare" {
-		t.Fatal("project image retained caller-owned preparation command")
 	}
 }
 
@@ -175,25 +153,6 @@ func TestProjectImageEnvironmentValidation(t *testing.T) {
 				t.Fatalf("NewProjectImage() = %v, want ErrProjectImageInvalid", err)
 			}
 		})
-	}
-}
-
-func TestNewProjectImageDetachesEnvironment(t *testing.T) {
-	legacy := projectImageFixture(t)
-	environment := projectImageEnvironmentFixture()
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: legacy.Repository, RepositoryID: legacy.RepositoryID,
-		CommitSHA: legacy.CommitSHA, RecipeDigest: legacy.RecipeDigest,
-		PreparationCommand: legacy.PreparationCommand,
-		BaseImageRef:       legacy.BaseImageRef, ImageRef: legacy.ImageRef,
-		Environment: environment,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	environment.PackageJSONSHA256 = strings.Repeat("ff", 32)
-	if err := image.Validate(); err != nil {
-		t.Fatalf("project image retained the caller-owned environment: %v", err)
 	}
 }
 

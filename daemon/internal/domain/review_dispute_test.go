@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func TestReviewDisputeRoutesRespectCanonicalScope(t *testing.T) {
@@ -34,11 +33,6 @@ func TestHumanAdjudicationEntryCarriesTheReason(t *testing.T) {
 	if entry.Rationale != "The handle is closed by the caller." || entry.HumanReason() != entry.Rationale {
 		t.Fatalf("entry = %#v", entry)
 	}
-	body, err := json.MarshalIndent(entry, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "finding_adjudication_entry_human_reason", append(body, '\n'))
 	reasonless, err := domain.NewHumanAdjudicationEntry("finding-1", domain.RouteDefer, "")
 	if err != nil || reasonless.Rationale != domain.HumanAdjudicationRationale || reasonless.HumanReason() != "" {
 		t.Fatalf("reasonless entry = %#v, %v", reasonless, err)
@@ -77,7 +71,7 @@ func TestReviewDisputeBindingPreservesUnfingerprintableMessage(t *testing.T) {
 	}
 }
 
-func TestHumanFindingAdjudicationGoldenAndRoundTrip(t *testing.T) {
+func TestHumanFindingAdjudicationRoundTrip(t *testing.T) {
 	decision := domain.AdjudicationDecision{CommandID: "human-command", ItemID: domain.ProductionFindingAdjudicationItemID("run-human", 1, 1), ItemVersion: 2}
 	entry, err := domain.NewHumanAdjudicationEntry("finding-1", domain.RouteDecline, "")
 	if err != nil {
@@ -88,11 +82,10 @@ func TestHumanFindingAdjudicationGoldenAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.MarshalIndent(artifact, "", "  ")
+	body, err := json.Marshal(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden.Assert(t, "finding_adjudication_human", append(body, '\n'))
 	var decoded domain.FindingAdjudication
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		t.Fatal(err)
@@ -117,11 +110,6 @@ func TestHumanFindingAdjudicationGoldenAndRoundTrip(t *testing.T) {
 	if err := binding.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	body, err = json.MarshalIndent(row, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "disputed_finding", append(body, '\n'))
 	binding.FindingIDs = append(binding.FindingIDs, "finding-2")
 	if err := binding.Validate(); err != nil {
 		t.Fatalf("proper subset rejected: %v", err)

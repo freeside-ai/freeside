@@ -7,39 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
-
-func TestGoldenOperatorFeedbackIntent(t *testing.T) {
-	request := OperatorFeedbackInvocationIntent{
-		Version:      OperatorFeedbackInvocationIntentVersion,
-		InvocationID: "inv-operator-feedback-command", RunID: "run-1",
-		StageID:   "operator-feedback-inv-operator-feedback-command",
-		CommandID: "command", ItemID: "ready", SourceInvocationID: "inv-implement-run-1",
-		InputArtifactID:     "operator-feedback-command",
-		InputArtifactDigest: Digest("sha256:" + strings.Repeat("a", 64)),
-	}
-	for _, withHeads := range []bool{false, true} {
-		name := "operator_feedback_invocation_intent"
-		fixture := request
-		if withHeads {
-			name += "_with_heads"
-			fixture.BaseSHA = strings.Repeat("1", 40)
-			fixture.HeadSHA = strings.Repeat("2", 40)
-		}
-		t.Run(name, func(t *testing.T) {
-			if err := fixture.Validate(); err != nil {
-				t.Fatalf("invalid golden fixture: %v", err)
-			}
-			body, err := json.MarshalIndent(fixture, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			golden.Assert(t, name, append(body, '\n'))
-		})
-	}
-}
 
 func TestOperatorFeedbackIntentAuthentication(t *testing.T) {
 	request := OperatorFeedbackInvocationIntent{

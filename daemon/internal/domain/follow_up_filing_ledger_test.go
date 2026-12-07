@@ -505,31 +505,3 @@ func TestFiledFollowUpIssueBackedBy(t *testing.T) {
 		}
 	}
 }
-
-func filingLedgerGoldens(t *testing.T) []struct {
-	name  string
-	value any
-} {
-	t.Helper()
-	set := filingPreDispatch(7, 31)
-	transient := filingResponse(domain.FollowUpFilingResponseTransientRejection)
-	retried := []filingStep{set, filingAttempt, transient, filingAttempt}
-	with := func(steps ...filingStep) domain.FollowUpFilingIntent {
-		return filingIntentAfter(t, append(slices.Clone(retried), steps...)...)
-	}
-	return []struct {
-		name  string
-		value any
-	}{
-		{"follow_up_filing_intent_open", filingIntentAfter(t)},
-		{"follow_up_filing_intent_attempts", with()},
-		{"follow_up_filing_intent_ledgered", with(filingLedgerSuccess(40))},
-		{"follow_up_filing_intent_refused", with(transient, filingRefuse(domain.FollowUpFilingRefusalRetryBoundSpent))},
-		{"follow_up_filing_intent_ambiguous", with(filingResponse(domain.FollowUpFilingResponseUnproven), filingAmbiguous)},
-		{"filed_follow_up_issue", domain.FiledFollowUpIssue{
-			InstanceID: "instance-1", RepositoryID: 123, IssueNumber: 40,
-			Origin:     domain.FollowUpFilingOrigin{ProjectID: "proj-1", RunID: "run-1"},
-			LedgeredAt: filingLedgerAt.Add(4 * time.Minute),
-		}},
-	}
-}

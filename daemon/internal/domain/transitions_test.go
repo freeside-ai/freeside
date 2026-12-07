@@ -367,44 +367,42 @@ func TestValidateAttentionItemTimingUpdate(t *testing.T) {
 }
 
 func TestValidateAttentionItemStatusTerminality(t *testing.T) {
-	for _, from := range domain.AllItemStatuses {
-		for _, to := range domain.AllItemStatuses {
-			t.Run(string(from)+" to "+string(to), func(t *testing.T) {
-				oldIn := validItemInput(domain.AttentionSpecApproval)
-				oldIn.Status = from
-				oldIn.ItemVersion = 2
-				updatedIn := validItemInput(domain.AttentionSpecApproval)
-				updatedIn.Status = to
-				updatedIn.ItemVersion = 3
-				err := domain.ValidateAttentionItemTransition(concluded(t, mustItem(t, oldIn)), concluded(t, mustItem(t, updatedIn)))
-				if from == to || from == domain.StatusOpen {
-					if err != nil {
-						t.Fatalf("legal status move rejected: %v", err)
-					}
-					return
+	for _, tc := range []struct {
+		from, to domain.ItemStatus
+		ok       bool
+	}{
+		{domain.StatusOpen, domain.StatusOpen, true},
+		{domain.StatusOpen, domain.StatusResolved, true},
+		{domain.StatusResolved, domain.StatusResolved, true},
+		{domain.StatusResolved, domain.StatusDismissed, false},
+		{domain.StatusDismissed, domain.StatusOpen, false},
+		{domain.StatusResolved, domain.StatusOpen, false},
+	} {
+		t.Run(string(tc.from)+" to "+string(tc.to), func(t *testing.T) {
+			oldIn := validItemInput(domain.AttentionSpecApproval)
+			oldIn.Status = tc.from
+			oldIn.ItemVersion = 2
+			updatedIn := validItemInput(domain.AttentionSpecApproval)
+			updatedIn.Status = tc.to
+			updatedIn.ItemVersion = 3
+			err := domain.ValidateAttentionItemTransition(concluded(t, mustItem(t, oldIn)), concluded(t, mustItem(t, updatedIn)))
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("legal status move rejected: %v", err)
 				}
-				if !errors.Is(err, domain.ErrImmutableTransition) {
-					t.Fatalf("ValidateAttentionItemTransition() = %v, want ErrImmutableTransition", err)
-				}
-			})
-		}
+				return
+			}
+			if !errors.Is(err, domain.ErrImmutableTransition) {
+				t.Fatalf("ValidateAttentionItemTransition() = %v, want ErrImmutableTransition", err)
+			}
+		})
 	}
-
-	t.Run("resolved reopened at advanced version", func(t *testing.T) {
-		resolvedIn := validItemInput(domain.AttentionSpecApproval)
-		resolvedIn.Status = domain.StatusResolved
-		resolvedIn.ItemVersion = 2
-		reopenedIn := validItemInput(domain.AttentionSpecApproval)
-		reopenedIn.ItemVersion = 3
-		err := domain.ValidateAttentionItemTransition(mustItem(t, resolvedIn), mustItem(t, reopenedIn))
-		if !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("reopening a resolved item = %v, want ErrImmutableTransition", err)
-		}
-	})
 }
 
-func TestValidateAttentionItemDecidedAtImmutable(t *testing.T) {
+func TestValidateAttentionItemFieldsImmutable(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	later := ts.Add(time.Hour)
+
 	dismissedIn := validItemInput(domain.AttentionSpecApproval)
 	dismissedIn.Status = domain.StatusDismissed
 	dismissedIn.ItemVersion = 2
@@ -414,199 +412,65 @@ func TestValidateAttentionItemDecidedAtImmutable(t *testing.T) {
 	}
 	decided = concluded(t, decided)
 
-	t.Run("stamping an undecided item", func(t *testing.T) {
-		if err := domain.ValidateAttentionItemTransition(mustItem(t, validItemInput(domain.AttentionSpecApproval)), decided); err != nil {
-			t.Fatalf("nil -> stamped rejected: %v", err)
-		}
-	})
-	t.Run("preserving the stamp", func(t *testing.T) {
-		next := decided
-		next.ItemVersion = 3
-		if err := domain.ValidateAttentionItemTransition(decided, next); err != nil {
-			t.Fatalf("stamp-preserving advance rejected: %v", err)
-		}
-	})
-	t.Run("erasing the stamp", func(t *testing.T) {
-		erasedIn := dismissedIn
-		erasedIn.ItemVersion = 3
-		err := domain.ValidateAttentionItemTransition(decided, mustItem(t, erasedIn))
-		if !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("erasing decided_at = %v, want ErrImmutableTransition", err)
-		}
-	})
-	t.Run("moving the stamp", func(t *testing.T) {
-		movedIn := dismissedIn
-		movedIn.ItemVersion = 3
-		moved, err := mustItem(t, movedIn).WithDecidedAt(ts.Add(time.Hour))
-		if err != nil {
-			t.Fatalf("WithDecidedAt: %v", err)
-		}
-		if err := domain.ValidateAttentionItemTransition(decided, moved); !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("moving decided_at = %v, want ErrImmutableTransition", err)
-		}
-	})
-}
-
-func TestValidateAttentionItemCreatedAtImmutable(t *testing.T) {
-	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	stampedIn := validItemInput(domain.AttentionSpecApproval)
-	stampedIn.CreatedAt = &ts
-	stamped := mustItem(t, stampedIn)
-
-	t.Run("preserving the stamp", func(t *testing.T) {
-		next := stamped
-		next.ItemVersion = 2
-		if err := domain.ValidateAttentionItemTransition(stamped, next); err != nil {
-			t.Fatalf("stamp-preserving advance rejected: %v", err)
-		}
-	})
-	t.Run("erasing the stamp", func(t *testing.T) {
-		erased := stamped
-		erased.ItemVersion = 2
-		erased.CreatedAt = nil
-		if err := domain.ValidateAttentionItemTransition(stamped, erased); !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("erasing created_at = %v, want ErrImmutableTransition", err)
-		}
-	})
-	t.Run("moving the stamp", func(t *testing.T) {
-		moved := stamped
-		moved.ItemVersion = 2
-		later := ts.Add(time.Hour)
-		moved.CreatedAt = &later
-		if err := domain.ValidateAttentionItemTransition(stamped, moved); !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("moving created_at = %v, want ErrImmutableTransition", err)
-		}
-	})
-	t.Run("backfilling legacy nil", func(t *testing.T) {
-		legacy := mustItem(t, validItemInput(domain.AttentionSpecApproval))
-		backfilled := legacy
-		backfilled.ItemVersion = 2
-		backfilled.CreatedAt = &ts
-		if err := domain.ValidateAttentionItemTransition(legacy, backfilled); !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("backfilling created_at = %v, want ErrImmutableTransition", err)
-		}
-	})
-}
-
-func TestValidateAttentionItemReadinessImmutable(t *testing.T) {
-	withSummary := validItemInput(domain.AttentionReadyForFinalReview)
-	withSummary.Readiness = &domain.ReadinessSummary{
-		Class: domain.ReadinessReadyClean, EvaluationSetDigest: "sha256:evaluation",
-	}
-	stored := mustItem(t, withSummary)
-
-	for name, mutate := range map[string]func(*domain.AttentionItem){
-		"remove": func(item *domain.AttentionItem) { item.Readiness = nil },
-		"replace": func(item *domain.AttentionItem) {
-			item.Readiness = &domain.ReadinessSummary{
-				Class: domain.ReadinessReadyDegraded, EvaluationSetDigest: "sha256:other",
-			}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			updated := stored
-			updated.ItemVersion++
-			mutate(&updated)
-			if err := domain.ValidateAttentionItemTransition(stored, updated); !errors.Is(err, domain.ErrImmutableTransition) {
-				t.Fatalf("readiness %s error = %v, want ErrImmutableTransition", name, err)
-			}
-		})
+	if err := domain.ValidateAttentionItemTransition(mustItem(t, validItemInput(domain.AttentionSpecApproval)), decided); err != nil {
+		t.Fatalf("stamping decided_at rejected: %v", err)
 	}
 
-	legacy := mustItem(t, validItemInput(domain.AttentionReadyForFinalReview))
-	backfilled := legacy
-	backfilled.ItemVersion++
-	backfilled.Readiness = withSummary.Readiness
-	if err := domain.ValidateAttentionItemTransition(legacy, backfilled); !errors.Is(err, domain.ErrImmutableTransition) {
-		t.Fatalf("backfilling legacy readiness = %v, want ErrImmutableTransition", err)
-	}
-}
+	createdIn := validItemInput(domain.AttentionSpecApproval)
+	createdIn.CreatedAt = &ts
+	withCreated := mustItem(t, createdIn)
 
-func TestValidateAttentionItemReviewYieldHistoryImmutable(t *testing.T) {
-	withHistory := validItemInput(domain.AttentionReadyForFinalReview)
+	readyIn := validItemInput(domain.AttentionReadyForFinalReview)
+	readyIn.Readiness = &domain.ReadinessSummary{Class: domain.ReadinessReadyClean, EvaluationSetDigest: "sha256:evaluation"}
 	history := validReviewYieldHistory()
-	withHistory.YieldHistory = &history
-	stored := mustItem(t, withHistory)
+	readyIn.YieldHistory = &history
+	withReady := mustItem(t, readyIn)
 
-	for name, mutate := range map[string]func(*domain.AttentionItem){
-		"remove": func(item *domain.AttentionItem) { item.YieldHistory = nil },
-		"replace": func(item *domain.AttentionItem) {
-			replacement := validReviewYieldHistory()
-			replacement.Rounds[0].Declined = 0
-			item.YieldHistory = &replacement
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			updated := stored
-			updated.ItemVersion++
-			mutate(&updated)
-			if err := domain.ValidateAttentionItemTransition(stored, updated); !errors.Is(err, domain.ErrImmutableTransition) {
-				t.Fatalf("yield history %s error = %v, want ErrImmutableTransition", name, err)
+	supIn := validItemInput(domain.AttentionSystemHealth)
+	supIn.BlockingSupersession = &domain.BlockingSupersession{Kind: domain.SupersessionBackupEncryptionWaiver, RepositoryID: 42}
+	withSup := mustItem(t, supIn)
+
+	cases := []struct {
+		name string
+		old  domain.AttentionItem
+		edit func(*domain.AttentionItem)
+	}{
+		{"erase decided_at", decided, func(i *domain.AttentionItem) { i.DecidedAt = nil }},
+		{"move decided_at", decided, func(i *domain.AttentionItem) { i.DecidedAt = &later }},
+		{"erase created_at", withCreated, func(i *domain.AttentionItem) { i.CreatedAt = nil }},
+		{"move created_at", withCreated, func(i *domain.AttentionItem) { i.CreatedAt = &later }},
+		{"backfill created_at", mustItem(t, validItemInput(domain.AttentionSpecApproval)), func(i *domain.AttentionItem) { i.CreatedAt = &ts }},
+		{"remove readiness", withReady, func(i *domain.AttentionItem) { i.Readiness = nil }},
+		{"replace readiness", withReady, func(i *domain.AttentionItem) {
+			i.Readiness = &domain.ReadinessSummary{Class: domain.ReadinessReadyDegraded, EvaluationSetDigest: "sha256:other"}
+		}},
+		{"backfill readiness", mustItem(t, validItemInput(domain.AttentionReadyForFinalReview)), func(i *domain.AttentionItem) { i.Readiness = readyIn.Readiness }},
+		{"remove yield history", withReady, func(i *domain.AttentionItem) { i.YieldHistory = nil }},
+		{"replace yield history", withReady, func(i *domain.AttentionItem) {
+			r := validReviewYieldHistory()
+			r.Rounds[0].Declined = 0
+			i.YieldHistory = &r
+		}},
+		{"backfill yield history", mustItem(t, validItemInput(domain.AttentionReadyForFinalReview)), func(i *domain.AttentionItem) { i.YieldHistory = &history }},
+		{"remove supersession", withSup, func(i *domain.AttentionItem) { i.BlockingSupersession = nil }},
+		{"retarget supersession", withSup, func(i *domain.AttentionItem) {
+			i.BlockingSupersession = &domain.BlockingSupersession{Kind: domain.SupersessionBackupEncryptionWaiver, RepositoryID: 7}
+		}},
+		{"add supersession", mustItem(t, validItemInput(domain.AttentionSystemHealth)), func(i *domain.AttentionItem) { i.BlockingSupersession = supIn.BlockingSupersession }},
+		{"change health posture", mustItem(t, validItemInput(domain.AttentionSystemHealth)), func(i *domain.AttentionItem) {
+			advisory := domain.HealthPostureAdvisory
+			i.Posture = &advisory
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := tc.old
+			next.ItemVersion++
+			tc.edit(&next)
+			if err := domain.ValidateAttentionItemTransition(tc.old, next); !errors.Is(err, domain.ErrImmutableTransition) {
+				t.Fatalf("ValidateAttentionItemTransition = %v, want ErrImmutableTransition", err)
 			}
 		})
-	}
-
-	legacy := mustItem(t, validItemInput(domain.AttentionReadyForFinalReview))
-	backfilled := legacy
-	backfilled.ItemVersion++
-	backfilled.YieldHistory = &history
-	if err := domain.ValidateAttentionItemTransition(legacy, backfilled); !errors.Is(err, domain.ErrImmutableTransition) {
-		t.Fatalf("backfilling legacy yield history = %v, want ErrImmutableTransition", err)
-	}
-}
-
-func TestValidateAttentionItemSupersessionImmutable(t *testing.T) {
-	condIn := validItemInput(domain.AttentionSystemHealth)
-	condIn.BlockingSupersession = &domain.BlockingSupersession{
-		Kind: domain.SupersessionBackupEncryptionWaiver, RepositoryID: 42,
-	}
-	stored := mustItem(t, condIn)
-
-	t.Run("carrying it unchanged", func(t *testing.T) {
-		next := stored
-		next.ItemVersion = 2
-		if err := domain.ValidateAttentionItemTransition(stored, next); err != nil {
-			t.Fatalf("condition-preserving advance rejected: %v", err)
-		}
-	})
-	t.Run("removing it", func(t *testing.T) {
-		removedIn := validItemInput(domain.AttentionSystemHealth)
-		removedIn.ItemVersion = 2
-		err := domain.ValidateAttentionItemTransition(stored, mustItem(t, removedIn))
-		if !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("removing condition = %v, want ErrImmutableTransition", err)
-		}
-	})
-	t.Run("retargeting it", func(t *testing.T) {
-		movedIn := condIn
-		movedIn.ItemVersion = 2
-		movedIn.BlockingSupersession = &domain.BlockingSupersession{
-			Kind: domain.SupersessionBackupEncryptionWaiver, RepositoryID: 7,
-		}
-		err := domain.ValidateAttentionItemTransition(stored, mustItem(t, movedIn))
-		if !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("retargeting condition = %v, want ErrImmutableTransition", err)
-		}
-	})
-	t.Run("adding one later", func(t *testing.T) {
-		bare := mustItem(t, validItemInput(domain.AttentionSystemHealth))
-		addedIn := condIn
-		addedIn.ItemVersion = 2
-		err := domain.ValidateAttentionItemTransition(bare, mustItem(t, addedIn))
-		if !errors.Is(err, domain.ErrImmutableTransition) {
-			t.Fatalf("adding condition = %v, want ErrImmutableTransition", err)
-		}
-	})
-}
-
-func TestValidateAttentionItemHealthPostureImmutable(t *testing.T) {
-	stored := mustItem(t, validItemInput(domain.AttentionSystemHealth))
-	updated := stored
-	updated.ItemVersion = 2
-	posture := domain.HealthPostureAdvisory
-	updated.Posture = &posture
-	if err := domain.ValidateAttentionItemTransition(stored, updated); !errors.Is(err, domain.ErrImmutableTransition) {
-		t.Fatalf("changing posture = %v, want ErrImmutableTransition", err)
 	}
 }
 

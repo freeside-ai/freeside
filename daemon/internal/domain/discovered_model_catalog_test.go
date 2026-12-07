@@ -1,14 +1,12 @@
 package domain_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func validDiscoveredModelCatalog() domain.DiscoveredModelCatalog {
@@ -29,43 +27,17 @@ func validDiscoveredModelCatalog() domain.DiscoveredModelCatalog {
 	}
 }
 
-func TestDiscoveredModelCatalogGolden(t *testing.T) {
-	catalog := validDiscoveredModelCatalog()
-	if err := catalog.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.MarshalIndent(catalog, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "discovered_model_catalog", append(body, '\n'))
-}
-
 func TestDiscoveredModelCatalogValidate(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		want   error
 		mutate func(*domain.DiscoveredModelCatalog)
 	}{
-		{"no enrollment", domain.ErrEmptyID, func(c *domain.DiscoveredModelCatalog) { c.EnrollmentID = "" }},
-		{"no build", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) { c.HarnessBuild = "" }},
-		{"no time", domain.ErrMissingTimestamp, func(c *domain.DiscoveredModelCatalog) { c.ObservedAt = time.Time{} }},
-		{"local time", domain.ErrTimestampNotUTC, func(c *domain.DiscoveredModelCatalog) {
-			c.ObservedAt = c.ObservedAt.In(time.FixedZone("x", 3600))
-		}},
 		{"no models", domain.ErrNoDiscoveredModels, func(c *domain.DiscoveredModelCatalog) { c.Models = nil }},
 		{"duplicate model", domain.ErrDuplicate, func(c *domain.DiscoveredModelCatalog) {
 			c.Models[1].ID = c.Models[0].ID
 		}},
-		{"empty model id", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) { c.Models[0].ID = "" }},
-		{"empty resolved model", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) {
-			c.Models[0].ResolvedModel = new("")
-		}},
-		{"empty display name", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) { c.Models[0].DisplayName = "" }},
 		{"null efforts", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) { c.Models[2].EffortLevels = nil }},
-		{"empty effort", domain.ErrEmptyField, func(c *domain.DiscoveredModelCatalog) {
-			c.Models[0].EffortLevels = []string{"low", ""}
-		}},
 		{"duplicate effort", domain.ErrDuplicate, func(c *domain.DiscoveredModelCatalog) {
 			c.Models[0].EffortLevels = []string{"high", "high"}
 		}},

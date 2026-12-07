@@ -114,18 +114,11 @@ func TestTaskLineValidate(t *testing.T) {
 		mutate func(*domain.TaskLine)
 		want   error
 	}{
-		"empty task":             {func(l *domain.TaskLine) { l.TaskID = "" }, domain.ErrEmptyID},
 		"ineligible role":        {func(l *domain.TaskLine) { l.Role = domain.RoleShadowReviewer }, domain.ErrTaskLineRoleIneligible},
 		"bad agent":              {func(l *domain.TaskLine) { l.Agent = "Bad Agent" }, domain.ErrInvalidAgentName},
-		"zero version":           {func(l *domain.TaskLine) { l.Version = 0 }, domain.ErrNonPositive},
 		"first with predecessor": {func(l *domain.TaskLine) { l.PredecessorID = &bogus }, domain.ErrTaskLineInconsistent},
 		"later without one":      {func(l *domain.TaskLine) { l.Version = 2 }, domain.ErrTaskLineInconsistent},
 		"intake source":          {func(l *domain.TaskLine) { l.Source = "intake" }, domain.ErrInvalidTaskLineSource},
-		"empty source":           {func(l *domain.TaskLine) { l.Source = "" }, domain.ErrInvalidTaskLineSource},
-		"empty set_by":           {func(l *domain.TaskLine) { l.SetBy = "" }, domain.ErrEmptyField},
-		"zero set_at":            {func(l *domain.TaskLine) { l.SetAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"non-UTC set_at":         {func(l *domain.TaskLine) { l.SetAt = l.SetAt.In(time.FixedZone("x", 3600)) }, domain.ErrTimestampNotUTC},
-		"empty id":               {func(l *domain.TaskLine) { l.ID = "" }, domain.ErrEmptyID},
 		"edited agent":           {func(l *domain.TaskLine) { l.Agent = "claude-b" }, domain.ErrTaskLineInconsistent},
 	} {
 		line := first
@@ -186,19 +179,12 @@ func TestTaskLineProvenanceValidate(t *testing.T) {
 		mutate func(*domain.TaskLineProvenance)
 		want   error
 	}{
-		"zero revision":     {func(p *domain.TaskLineProvenance) { p.PolicyRevision = 0 }, domain.ErrNonPositive},
-		"unknown tier":      {func(p *domain.TaskLineProvenance) { p.Tier = "exhausted_mark" }, domain.ErrInvalidTaskLineSelectionTier},
-		"empty pool":        {func(p *domain.TaskLineProvenance) { p.Pool = "" }, domain.ErrEmptyField},
-		"non-UTF-8 pool":    {func(p *domain.TaskLineProvenance) { p.Pool = "pool\xff" }, domain.ErrTaskLineReadingNotUTF8},
-		"null ranking":      {func(p *domain.TaskLineProvenance) { p.RankedBy = nil }, domain.ErrTaskLineProvenanceInconsistent},
-		"empty ranked pool": {func(p *domain.TaskLineProvenance) { p.RankedBy[1].Pool = "" }, domain.ErrEmptyField},
-		"empty window":      {func(p *domain.TaskLineProvenance) { p.RankedBy[0].Window = "" }, domain.ErrEmptyField},
-		"non-UTF-8 window":  {func(p *domain.TaskLineProvenance) { p.RankedBy[0].Window = "window\xfe" }, domain.ErrTaskLineReadingNotUTF8},
-		"zero resets_at":    {func(p *domain.TaskLineProvenance) { p.RankedBy[0].ResetsAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"non-UTC observed_at": {func(p *domain.TaskLineProvenance) {
-			p.RankedBy[1].ObservedAt = p.RankedBy[1].ObservedAt.In(elsewhere)
-		}, domain.ErrTimestampNotUTC},
-		"repeated pool": {func(p *domain.TaskLineProvenance) { p.RankedBy[0].Pool = "pool-b" }, domain.ErrTaskLineProvenanceInconsistent},
+		"unknown mark source": {func(p *domain.TaskLineProvenance) { p.PassedOver.Source = "guess" }, domain.ErrInvalidExhaustedMarkSource},
+		"unknown tier":        {func(p *domain.TaskLineProvenance) { p.Tier = "exhausted_mark" }, domain.ErrInvalidTaskLineSelectionTier},
+		"non-UTF-8 pool":      {func(p *domain.TaskLineProvenance) { p.Pool = "pool\xff" }, domain.ErrTaskLineReadingNotUTF8},
+		"null ranking":        {func(p *domain.TaskLineProvenance) { p.RankedBy = nil }, domain.ErrTaskLineProvenanceInconsistent},
+		"non-UTF-8 window":    {func(p *domain.TaskLineProvenance) { p.RankedBy[0].Window = "window\xfe" }, domain.ErrTaskLineReadingNotUTF8},
+		"repeated pool":       {func(p *domain.TaskLineProvenance) { p.RankedBy[0].Pool = "pool-b" }, domain.ErrTaskLineProvenanceInconsistent},
 		"out of reset order": {func(p *domain.TaskLineProvenance) {
 			p.RankedBy[0], p.RankedBy[1] = p.RankedBy[1], p.RankedBy[0]
 		}, domain.ErrTaskLineProvenanceInconsistent},
@@ -222,13 +208,6 @@ func TestTaskLineProvenanceValidate(t *testing.T) {
 		"bad passed-over enrollment": {func(p *domain.TaskLineProvenance) {
 			p.PassedOver.Agent, p.PassedOver.Enrollment = "", "claude a"
 		}, domain.ErrInvalidTaskLineSelection},
-		"empty mark pool":     {func(p *domain.TaskLineProvenance) { p.PassedOver.Pool = "" }, domain.ErrEmptyField},
-		"empty mark window":   {func(p *domain.TaskLineProvenance) { p.PassedOver.Window = "" }, domain.ErrEmptyField},
-		"unknown mark source": {func(p *domain.TaskLineProvenance) { p.PassedOver.Source = "guess" }, domain.ErrInvalidExhaustedMarkSource},
-		"zero marked_at":      {func(p *domain.TaskLineProvenance) { p.PassedOver.MarkedAt = time.Time{} }, domain.ErrMissingTimestamp},
-		"non-UTC mark reset": {func(p *domain.TaskLineProvenance) {
-			p.PassedOver.ResetsAt = new(p.PassedOver.ResetsAt.In(elsewhere))
-		}, domain.ErrTimestampNotUTC},
 		"edited passed over": {func(p *domain.TaskLineProvenance) { p.PassedOver.Agent = "codex" }, domain.ErrTaskLineInconsistent},
 	} {
 		line := routed

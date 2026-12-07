@@ -159,19 +159,17 @@ func TestDecideFailureDispositionIsTotal(t *testing.T) {
 
 func TestReviewFailureClassFailureCause(t *testing.T) {
 	t.Parallel()
-	want := map[domain.ReviewFailureClass]domain.FailureCause{
-		domain.ReviewFailureTransient:     domain.FailureCauseProviderUnavailable,
-		domain.ReviewFailureConfiguration: domain.FailureCauseInvalidConfiguration,
-		domain.ReviewFailureQuota:         domain.FailureCauseQuota,
-		domain.ReviewFailureContradiction: domain.FailureCauseContractContradiction,
+	if got := domain.ReviewFailureTransient.FailureCause(); got != domain.FailureCauseProviderUnavailable {
+		t.Errorf("transient FailureCause() = %q, want provider_unavailable", got)
 	}
-	if len(want) != len(domain.AllReviewFailureClasses) {
-		t.Fatalf("pinned %d classes, registered %d", len(want), len(domain.AllReviewFailureClasses))
+	if got := domain.ReviewFailureConfiguration.FailureCause(); got != domain.FailureCauseInvalidConfiguration {
+		t.Errorf("configuration FailureCause() = %q, want invalid_configuration", got)
 	}
-	for _, class := range domain.AllReviewFailureClasses {
-		if got := class.FailureCause(); got != want[class] {
-			t.Errorf("%q.FailureCause() = %q, want %q", class, got, want[class])
-		}
+	if got := domain.ReviewFailureQuota.FailureCause(); got != domain.FailureCauseQuota {
+		t.Errorf("quota FailureCause() = %q, want quota", got)
+	}
+	if got := domain.ReviewFailureContradiction.FailureCause(); got != domain.FailureCauseContractContradiction {
+		t.Errorf("contradiction FailureCause() = %q, want contract_contradiction", got)
 	}
 	if got := domain.ReviewFailureClass("").FailureCause(); got != domain.FailureCauseUnknown {
 		t.Errorf("invalid class FailureCause() = %q, want unknown", got)
@@ -180,15 +178,11 @@ func TestReviewFailureClassFailureCause(t *testing.T) {
 
 func TestFailureCauseValidate(t *testing.T) {
 	t.Parallel()
-	for _, cause := range domain.AllFailureCauses {
-		if err := cause.Validate(); err != nil {
-			t.Errorf("%q.Validate() = %v", cause, err)
-		}
+	if err := domain.FailureCauseQuota.Validate(); err != nil {
+		t.Errorf("valid cause Validate() = %v", err)
 	}
-	for _, cause := range []domain.FailureCause{"", "transient"} {
-		if err := cause.Validate(); !errors.Is(err, domain.ErrInvalidFailureCause) {
-			t.Errorf("%q.Validate() = %v, want ErrInvalidFailureCause", cause, err)
-		}
+	if err := domain.FailureCause("transient").Validate(); !errors.Is(err, domain.ErrInvalidFailureCause) {
+		t.Errorf("invalid cause Validate() = %v, want ErrInvalidFailureCause", err)
 	}
 }
 

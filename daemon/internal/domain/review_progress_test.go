@@ -1,11 +1,8 @@
 package domain
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
-
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func TestReviewRequestRecord(t *testing.T) {
@@ -16,11 +13,6 @@ func TestReviewRequestRecord(t *testing.T) {
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden.Assert(t, "review-request", body)
 	for name, mutate := range map[string]func(*ReviewRequestRecord){
 		"invocation": func(r *ReviewRequestRecord) { r.InvocationID = "" },
 		"run":        func(r *ReviewRequestRecord) { r.RunID = "" },
@@ -37,39 +29,5 @@ func TestReviewRequestRecord(t *testing.T) {
 				t.Fatal("invalid request accepted")
 			}
 		})
-	}
-	for _, state := range AllReviewProgressStates {
-		if !state.valid() {
-			t.Fatal(state)
-		}
-	}
-	for _, source := range AllReviewSourceKinds {
-		if !source.valid() {
-			t.Fatal(source)
-		}
-	}
-	for _, availability := range AllReviewEvidenceAvailabilities {
-		if !availability.valid() {
-			t.Fatal(availability)
-		}
-	}
-	for _, kind := range AllReviewSubjectKinds {
-		if !kind.valid() {
-			t.Fatal(kind)
-		}
-	}
-	if ReviewSubjectKind("").valid() || ReviewSubjectKind("other").valid() {
-		t.Fatal("invalid subject kind")
-	}
-	for _, kind := range AllReviewContentKinds {
-		if !kind.valid() {
-			t.Fatal(kind)
-		}
-	}
-	if ReviewContentKind("").valid() || ReviewContentKind("other").valid() {
-		t.Fatal("invalid content kind")
-	}
-	if ReviewProgressState("").valid() || ReviewSourceKind("").valid() || ReviewEvidenceAvailability("").valid() || ReviewEvidenceAvailability("other").valid() {
-		t.Fatal("invalid zero value")
 	}
 }

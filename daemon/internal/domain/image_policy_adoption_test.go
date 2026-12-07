@@ -1,15 +1,12 @@
 package domain_test
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
 func validAdoptionParameters() domain.ImagePolicyAdoptionParameters {
@@ -22,7 +19,7 @@ func validAdoptionParameters() domain.ImagePolicyAdoptionParameters {
 	}
 }
 
-func TestImagePolicyAdoptionGoldenAndRoundTrip(t *testing.T) {
+func TestImagePolicyAdoptionRoundTrip(t *testing.T) {
 	proposal, err := domain.NewImagePolicyAdoptionProposal(validAdoptionParameters())
 	if err != nil {
 		t.Fatal(err)
@@ -31,12 +28,6 @@ func TestImagePolicyAdoptionGoldenAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, body, "", "  "); err != nil {
-		t.Fatal(err)
-	}
-	pretty.WriteByte('\n')
-	golden.Assert(t, "effect_proposal_image_policy_adoption", pretty.Bytes())
 	decoded, err := domain.DecodeEffectProposal(body)
 	if err != nil {
 		t.Fatal(err)

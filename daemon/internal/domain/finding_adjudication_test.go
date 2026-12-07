@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +11,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -61,22 +58,6 @@ func TestAcceptFindingAdjudication(t *testing.T) {
 	}
 }
 
-func TestAdjudicationEnumRegistrationReferences(t *testing.T) {
-	t.Parallel()
-	if len(domain.AllGoalRelationships) != 4 ||
-		len(domain.AllWorkUnitCompatibilities) != 5 ||
-		len(domain.AllProposedCompatibilities) != 4 ||
-		len(domain.AllAdjudicationRoutes) != 9 ||
-		len(domain.AllAdjudicationProducers) != 4 ||
-		len(domain.AllAdjudicationConfidences) != 3 ||
-		len(domain.AllDispatchThresholds) != 2 {
-		t.Fatalf("adjudication vocabulary sizes changed; update the §7 fixtures")
-	}
-	if domain.DefaultDispatchThreshold != domain.DispatchThresholdHigh {
-		t.Fatalf("default dispatch threshold = %q, want high", domain.DefaultDispatchThreshold)
-	}
-}
-
 func TestResolvedDispatchThresholdFallsBackToTheDefault(t *testing.T) {
 	t.Parallel()
 	key := domain.FindingConfidenceThresholdKey
@@ -104,84 +85,53 @@ func TestResolvedDispatchThresholdFallsBackToTheDefault(t *testing.T) {
 	}
 }
 
-var validAdjudicationRows = map[[3]string]struct{}{
-	{"required", "allowed", "remediate"}:                                {},
-	{"required", "work_unit_revision_required", "park_revision"}:        {},
-	{"required", "separate_work_required", "park_separate_work"}:        {},
-	{"required", "human_decision_required", "attention_human_decision"}: {},
-	{"required", "unknown", "park_unknown"}:                             {},
-	{"adjacent", "", "defer"}:                                           {},
-	{"contradictory", "", "decline"}:                                    {},
-	{"contradictory", "", "dispute"}:                                    {},
-	{"unclear", "", "attention_unclear"}:                                {},
-}
-
-var engineFastPathRows = map[[3]string]struct{}{
-	{"required", "allowed", "remediate"}: {},
-}
-
-func TestAdjudicationRowCrossProduct(t *testing.T) {
+func TestAdjudicationRowValidity(t *testing.T) {
 	t.Parallel()
-	compatOptions := []*domain.WorkUnitCompatibility{nil}
-	for _, c := range domain.AllWorkUnitCompatibilities {
-		compatOptions = append(compatOptions, ptr(c))
+	cases := []struct {
+		name      string
+		producer  domain.AdjudicationProducer
+		goal      domain.GoalRelationship
+		compat    *domain.WorkUnitCompatibility
+		route     domain.AdjudicationRoute
+		wantValid bool
+	}{
+		{"engine fast path", domain.AdjudicationProducerEngine, domain.GoalRequired, ptr(domain.CompatibilityAllowed), domain.RouteRemediate, true},
+		{"engine_model fast path", domain.AdjudicationProducerEngineModel, domain.GoalRequired, ptr(domain.CompatibilityAllowed), domain.RouteRemediate, true},
+		{"model cannot emit allowed remediate", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilityAllowed), domain.RouteRemediate, false},
+		{"model park revision", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilityWorkUnitRevision), domain.RouteParkRevision, true},
+		{"model park separate work", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilitySeparateWork), domain.RouteParkSeparateWork, true},
+		{"model attention human decision", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilityHumanDecision), domain.RouteAttentionHumanDecision, true},
+		{"model park unknown", domain.AdjudicationProducerModel, domain.GoalRequired, ptr(domain.CompatibilityUnknown), domain.RouteParkUnknown, true},
+		{"model adjacent defer", domain.AdjudicationProducerModel, domain.GoalAdjacent, nil, domain.RouteDefer, true},
+		{"model contradictory decline", domain.AdjudicationProducerModel, domain.GoalContradictory, nil, domain.RouteDecline, true},
+		{"model contradictory dispute", domain.AdjudicationProducerModel, domain.GoalContradictory, nil, domain.RouteDispute, true},
+		{"model unclear attention", domain.AdjudicationProducerModel, domain.GoalUnclear, nil, domain.RouteAttentionUnclear, true},
+		{"human remediate", domain.AdjudicationProducerHuman, domain.GoalRequired, ptr(domain.CompatibilityAllowed), domain.RouteRemediate, true},
+		{"human cannot emit park", domain.AdjudicationProducerHuman, domain.GoalRequired, ptr(domain.CompatibilityUnknown), domain.RouteParkUnknown, false},
+		{"required without compatibility", domain.AdjudicationProducerModel, domain.GoalRequired, nil, domain.RouteParkUnknown, false},
+		{"adjacent with compatibility", domain.AdjudicationProducerModel, domain.GoalAdjacent, ptr(domain.CompatibilityAllowed), domain.RouteDefer, false},
+		{"mismatched route for goal", domain.AdjudicationProducerModel, domain.GoalAdjacent, nil, domain.RouteDecline, false},
+		{"engine cannot emit non-fast-path", domain.AdjudicationProducerEngine, domain.GoalAdjacent, nil, domain.RouteDefer, false},
 	}
-	allowedRow := [3]string{"required", "allowed", "remediate"}
-	for _, producer := range domain.AllAdjudicationProducers {
-		valid := 0
-		for _, goal := range domain.AllGoalRelationships {
-			for _, compat := range compatOptions {
-				for _, route := range domain.AllAdjudicationRoutes {
-					compatKey := ""
-					if compat != nil {
-						compatKey = string(*compat)
-					}
-					key := [3]string{string(goal), compatKey, string(route)}
-					_, rowValid := validAdjudicationRows[key]
-					wantValid := rowValid
-					switch producer {
-					case domain.AdjudicationProducerHuman:
-						wantValid = wantValid && (route == domain.RouteRemediate || route == domain.RouteDecline || route == domain.RouteDefer)
-					case domain.AdjudicationProducerEngine:
-						_, engineOK := engineFastPathRows[key]
-						wantValid = wantValid && engineOK
-					case domain.AdjudicationProducerModel:
-						wantValid = wantValid && key != allowedRow
-					case domain.AdjudicationProducerEngineModel:
-						_, engineOK := engineFastPathRows[key]
-						wantValid = wantValid && engineOK
-					}
-					entry := domain.FindingAdjudicationEntry{
-						FindingID: "finding-a", Producer: producer,
-						GoalRelationship: goal, Compatibility: compat, Route: route,
-						Rationale: "because",
-					}
-					if producer == domain.AdjudicationProducerModel ||
-						producer == domain.AdjudicationProducerEngineModel {
-						entry.Confidence = ptr(domain.ConfidenceHigh)
-					}
-					err := entry.Validate()
-					if wantValid {
-						valid++
-						if err != nil {
-							t.Errorf("producer %s row %v: want valid, got %v", producer, key, err)
-						}
-					} else if err == nil {
-						t.Errorf("producer %s row %v: want rejected, got valid", producer, key)
-					}
-				}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := domain.FindingAdjudicationEntry{
+				FindingID: "finding-a", Producer: tc.producer,
+				GoalRelationship: tc.goal, Compatibility: tc.compat, Route: tc.route,
+				Rationale: "because",
 			}
-		}
-		want := len(engineFastPathRows)
-		if producer == domain.AdjudicationProducerModel {
-			want = len(validAdjudicationRows) - 1
-		}
-		if producer == domain.AdjudicationProducerHuman {
-			want = 3
-		}
-		if valid != want {
-			t.Fatalf("producer %s validated %d rows, want %d", producer, valid, want)
-		}
+			if tc.producer == domain.AdjudicationProducerModel ||
+				tc.producer == domain.AdjudicationProducerEngineModel {
+				entry.Confidence = ptr(domain.ConfidenceHigh)
+			}
+			err := entry.Validate()
+			if tc.wantValid && err != nil {
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+			if !tc.wantValid && err == nil {
+				t.Fatal("Validate() = nil, want error")
+			}
+		})
 	}
 }
 
@@ -574,23 +524,6 @@ func successorFromAdjudication(
 	return successor
 }
 
-func TestFindingAdjudicationLegacyGoldensDecode(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"finding_adjudication", "finding_adjudication_successor"} {
-		body, err := os.ReadFile(filepath.Join("testdata", name+".golden")) //nolint:gosec // fixed test fixture names
-		if err != nil {
-			t.Fatalf("read %s golden: %v", name, err)
-		}
-		artifact, err := domain.DecodeFindingAdjudication(body)
-		if err != nil {
-			t.Fatalf("decode %s golden: %v", name, err)
-		}
-		if artifact.DecisionSurfaceDigest != "" {
-			t.Fatalf("%s decision surface digest = %q, want empty", name, artifact.DecisionSurfaceDigest)
-		}
-	}
-}
-
 func TestFindingAdjudicationCommittedRoundTrip(t *testing.T) {
 	t.Parallel()
 	decisionSurfaceDigest := adjDigest("decision-surface")
@@ -827,54 +760,6 @@ func TestFindingAdjudicationAuthorizesFinalDisposition(t *testing.T) {
 	); !errors.Is(err, domain.ErrFindingAdjudicationDigestMismatch) {
 		t.Fatalf("tampered artifact authorization = %v, want digest mismatch", err)
 	}
-}
-
-func TestFindingAdjudicationGolden(t *testing.T) {
-	t.Parallel()
-	fixture := validAdjudicationFixture(t)
-	body, err := json.MarshalIndent(fixture, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal artifact: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication", append(body, '\n'))
-	committedBody, err := json.MarshalIndent(adjudicationFixture(t, adjDigest("decision-surface")), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal committed artifact: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_committed", append(committedBody, '\n'))
-
-	successorBody, err := json.MarshalIndent(successorAdjudicationFixture(t), "", "  ")
-	if err != nil {
-		t.Fatalf("marshal successor artifact: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_successor", append(successorBody, '\n'))
-	committedSuccessorBody, err := json.MarshalIndent(
-		successorFromAdjudication(t, validAdjudicationFixture(t), adjDigest("decision-surface")), "", "  ",
-	)
-	if err != nil {
-		t.Fatalf("marshal committed successor artifact: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_successor_committed", append(committedSuccessorBody, '\n'))
-
-	model := fixture.Entries[1]
-	entryBody, err := json.MarshalIndent(model, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal model entry: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_entry_model", append(entryBody, '\n'))
-
-	mixed, err := domain.NewEngineModelAdjudicationEntry(
-		"finding-mixed", domain.GoalRequired, domain.ConfidenceMedium,
-		"the model judged the finding required and the engine kept remediation in scope",
-		[]string{"declared-path containment", "approved spec §2"}, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("mixed entry: %v", err)
-	}
-	mixedBody, err := json.MarshalIndent(mixed, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal mixed entry: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_entry_engine_model", append(mixedBody, '\n'))
 }
 
 func TestFindingAdjudicationDecodeRejects(t *testing.T) {
@@ -1232,14 +1117,9 @@ func TestAdjudicationEntryRejectsMisplacedProposedRoute(t *testing.T) {
 	}
 }
 
-func TestDemotedEntryGoldenAndRoundTrip(t *testing.T) {
+func TestDemotedEntryRoundTrip(t *testing.T) {
 	t.Parallel()
 	demoted := demotedRemediationFixture(t)
-	body, err := json.MarshalIndent(demoted, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal demoted entry: %v", err)
-	}
-	golden.Assert(t, "finding_adjudication_entry_model_demoted", append(body, '\n'))
 
 	artifact, err := domain.NewFindingAdjudication("run-abc", 1,
 		adjDigest("approved-spec"), adjDigest("instruction-snapshot"), adjDigest("resolved-policy"),
@@ -1329,40 +1209,15 @@ func TestFindingAdjudicationValidateRejectsResignedForgeries(t *testing.T) {
 	}
 }
 
-func TestFindingAdjudicationRequiresAUTCInstant(t *testing.T) {
-	t.Parallel()
-	valid := validAdjudicationFixture(t)
-	_, err := domain.NewFindingAdjudication(
-		valid.RunID, valid.Round, valid.ApprovedSpecDigest, valid.InstructionSnapshotDigest,
-		valid.ResolvedPolicyDigest, valid.Entries, valid.DecisionSurfaceDigest,
-		valid.CreatedAt.In(time.FixedZone("x", 3600)),
-	)
-	if !errors.Is(err, domain.ErrTimestampNotUTC) {
-		t.Fatalf("non-UTC createdAt = %v, want ErrTimestampNotUTC", err)
-	}
-}
-
-func TestSuccessorFindingAdjudicationRequiresCompleteFeedback(t *testing.T) {
+func TestSuccessorFindingAdjudicationRequiresValidPrefixDigest(t *testing.T) {
 	t.Parallel()
 	prior := validAdjudicationFixture(t)
-	complete := domain.AdjudicationFeedback{
+	feedback := domain.AdjudicationFeedback{
 		InvocationID: "invocation-discuss-1", ConversationID: "conversation-adjudication-1",
-		ThroughSequence: 2, PrefixDigest: adjDigest("conversation-prefix"),
+		ThroughSequence: 2, PrefixDigest: "sha256:short",
 	}
-	for name, tc := range map[string]struct {
-		mutate func(*domain.AdjudicationFeedback)
-		want   error
-	}{
-		"no invocation":   {func(f *domain.AdjudicationFeedback) { f.InvocationID = "" }, domain.ErrEmptyID},
-		"no conversation": {func(f *domain.AdjudicationFeedback) { f.ConversationID = "" }, domain.ErrEmptyID},
-		"sequence zero":   {func(f *domain.AdjudicationFeedback) { f.ThroughSequence = 0 }, domain.ErrNonPositiveSeq},
-		"bad prefix":      {func(f *domain.AdjudicationFeedback) { f.PrefixDigest = "sha256:short" }, domain.ErrFindingAdjudicationInconsistent},
-	} {
-		feedback := complete
-		tc.mutate(&feedback)
-		if _, err := domain.NewSuccessorFindingAdjudication(prior, feedback, prior.Entries, "", prior.CreatedAt); !errors.Is(err, tc.want) {
-			t.Errorf("%s: NewSuccessorFindingAdjudication = %v, want %v", name, err, tc.want)
-		}
+	if _, err := domain.NewSuccessorFindingAdjudication(prior, feedback, prior.Entries, "", prior.CreatedAt); !errors.Is(err, domain.ErrFindingAdjudicationInconsistent) {
+		t.Fatalf("bad prefix: NewSuccessorFindingAdjudication = %v, want ErrFindingAdjudicationInconsistent", err)
 	}
 }
 

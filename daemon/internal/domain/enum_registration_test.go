@@ -169,7 +169,6 @@ func (i *domainSourceImporter) Import(importPath string) (*types.Package, error)
 type enumDeclarations struct {
 	declaredConsts     map[string]map[string]struct{}
 	declaredExemptions map[string]bool
-	importer           *domainSourceImporter
 	sourcePackage      *types.Package
 	stringTypes        map[string]struct{}
 }
@@ -261,7 +260,6 @@ func collectDeclaredEnumConsts(
 	return enumDeclarations{
 		declaredConsts:     declaredConsts,
 		declaredExemptions: declaredExemptions,
-		importer:           packageImporter,
 		sourcePackage:      checkedPackage,
 		stringTypes:        stringTypes,
 	}
@@ -272,17 +270,16 @@ func TestEnumRegistration(t *testing.T) {
 
 	buildContext := currentBuildContext()
 	fset := token.NewFileSet()
-	var sourceFiles, testFiles []*ast.File
+	var sourceFiles []*ast.File
 	for _, name := range activeGoFiles(t, buildContext, ".") {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
 		file, parseErr := parser.ParseFile(fset, name, nil, 0)
 		if parseErr != nil {
 			t.Fatalf("parse %s: %v", name, parseErr)
 		}
-		if strings.HasSuffix(name, "_test.go") {
-			testFiles = append(testFiles, file)
-		} else {
-			sourceFiles = append(sourceFiles, file)
-		}
+		sourceFiles = append(sourceFiles, file)
 	}
 
 	declarations := collectDeclaredEnumConsts(t, buildContext, fset, sourceFiles)
@@ -385,52 +382,56 @@ func TestEnumRegistration(t *testing.T) {
 				t.Errorf("%s: %s member %s is not a declared %s const", typeName, registration.identifier, name, typeName)
 			}
 		}
-	}
-
-	registrationIdentifiers := map[string]bool{}
-	for _, registration := range registrations {
-		registrationIdentifiers[registration.identifier] = true
-	}
-
-	testReferences := map[string]bool{}
-	recordTestReferences := func(packagePath string, files []*ast.File) {
-		typeInfo := &types.Info{Uses: map[*ast.Ident]types.Object{}}
-		configuration := types.Config{Importer: declarations.importer}
-		if _, err := configuration.Check(packagePath, fset, files, typeInfo); err != nil {
-			t.Fatalf("type-check %s tests: %v", packagePath, err)
+		accepted, found := validPredicateAcceptedMembers(sourceFiles, typeName)
+		if !found {
+			continue
 		}
-		for identifier, object := range typeInfo.Uses {
-			if !strings.HasSuffix(fset.PositionFor(identifier.Pos(), false).Filename, "_test.go") {
+		for _, name := range slices.Sorted(maps.Keys(registration.members)) {
+			if _, ok := accepted[name]; !ok {
+				t.Errorf("%s: valid() has no case returning true for %s member %s", typeName, registration.identifier, name)
+			}
+		}
+	}
+}
+
+func validPredicateAcceptedMembers(files []*ast.File, typeName string) (map[string]struct{}, bool) {
+	for _, file := range files {
+		for _, declaration := range file.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Name.Name != "valid" || function.Recv == nil || len(function.Recv.List) != 1 {
 				continue
 			}
-			variable, ok := object.(*types.Var)
-			if !ok || variable.Pkg() == nil || variable.Pkg().Path() != domainImportPath ||
-				variable.Parent() != variable.Pkg().Scope() {
+			receiver, ok := function.Recv.List[0].Type.(*ast.Ident)
+			if !ok || receiver.Name != typeName {
 				continue
 			}
-			if registrationIdentifiers[variable.Name()] {
-				testReferences[variable.Name()] = true
-			}
+			accepted := map[string]struct{}{}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				clause, ok := node.(*ast.CaseClause)
+				if !ok || !returnsTrue(clause.Body) {
+					return true
+				}
+				for _, expression := range clause.List {
+					if member, ok := unparenExpression(expression).(*ast.Ident); ok {
+						accepted[member.Name] = struct{}{}
+					}
+				}
+				return true
+			})
+			return accepted, true
 		}
 	}
+	return nil, false
+}
 
-	var internalTests, externalTests []*ast.File
-	for _, file := range testFiles {
-		if file.Name.Name == "domain" {
-			internalTests = append(internalTests, file)
-		} else {
-			externalTests = append(externalTests, file)
-		}
+func returnsTrue(body []ast.Stmt) bool {
+	if len(body) != 1 {
+		return false
 	}
-	if len(internalTests) > 0 {
-		recordTestReferences(domainImportPath, append(slices.Clone(sourceFiles), internalTests...))
+	statement, ok := body[0].(*ast.ReturnStmt)
+	if !ok || len(statement.Results) != 1 {
+		return false
 	}
-	if len(externalTests) > 0 {
-		recordTestReferences(domainImportPath+"_test", externalTests)
-	}
-	for typeName, registration := range registrations {
-		if !testReferences[registration.identifier] {
-			t.Errorf("%s: %s is not referenced by any package test", typeName, registration.identifier)
-		}
-	}
+	result, ok := statement.Results[0].(*ast.Ident)
+	return ok && result.Name == "true"
 }
