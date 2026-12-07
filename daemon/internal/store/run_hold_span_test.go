@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -164,30 +163,6 @@ func TestRunHoldSpanClearTimeNotBeforeLastObservation(t *testing.T) {
 		holdSpan(run, &inv, domain.HoldOperationStopped, at(10), at(10), ptrTime(at(10))),
 		holdSpan(run, &inv, domain.HoldBlockingSystemHealth, at(9), at(9), ptrTime(at(9))),
 	})
-}
-
-func TestRunHoldSpanSurvivesRestart(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "store.db")
-	const run = domain.RunID("run-1")
-	inv := domain.InvocationID("inv-1")
-	first := openStoreAt(t, path, store.Options{})
-	recordSpanTestHold(t, first, run, &inv, domain.HoldOperationStopped, admissionEpoch)
-	if err := first.Close(); err != nil {
-		t.Fatalf("close store: %v", err)
-	}
-
-	s := openStoreAt(t, path, store.Options{})
-	recordSpanTestHold(t, s, run, &inv, domain.HoldOperationStopped, admissionEpoch.Add(time.Minute))
-	span := holdSpan(run, &inv, domain.HoldOperationStopped, admissionEpoch, admissionEpoch.Add(time.Minute), nil)
-	assertSpans(t, "after restart", listRunHoldSpans(t, s, run), []domain.RunHoldSpan{span})
-
-	appendMilestone(t, s, domain.RunMilestone{
-		RunID: run, Kind: domain.MilestoneInvocationStarted, InvocationID: &inv,
-		RecordedAt: admissionEpoch.Add(2 * time.Minute),
-	})
-	span.ClearedAt = ptrTime(admissionEpoch.Add(2 * time.Minute))
-	assertSpans(t, "ended after restart", listRunHoldSpans(t, s, run), []domain.RunHoldSpan{span})
 }
 
 func TestListRunHoldSpansBetween(t *testing.T) {

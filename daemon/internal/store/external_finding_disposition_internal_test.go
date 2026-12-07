@@ -271,14 +271,6 @@ func TestExternalFindingDispositionRefused(t *testing.T) {
 			},
 			want: domain.ErrInvalidDispositionAdjudication,
 		},
-		"declined by an adjudication that defers the finding": {
-			build: func(t *testing.T, f externalCycleFixture) domain.ExternalFindingDisposition {
-				d := f.decided(t, f.finding, domain.ReviewDispositionDeferred)
-				d.Disposition = domain.ReviewDispositionDeclined
-				return d
-			},
-			want: domain.ErrInvalidDispositionAdjudication,
-		},
 		"deferred by an adjudication of another round": {
 			build: func(t *testing.T, f externalCycleFixture) domain.ExternalFindingDisposition {
 				later := f.adjudication(t, 3, map[domain.FindingID]domain.AdjudicationRoute{

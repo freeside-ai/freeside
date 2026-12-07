@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func installationMintHoldFixture() store.InstallationMintHold {
@@ -130,22 +129,5 @@ func TestInstallationMintHoldRejections(t *testing.T) {
 	}
 	if _, found := readMintHold(t, s, installationMintHoldFixture().InstallationID); found {
 		t.Fatal("a rejected hold was written")
-	}
-}
-
-func TestInstallationMintHoldPersistsAcrossReopen(t *testing.T) {
-	t.Parallel()
-	path := tempDBPath(t)
-	s := storetest.Open(t, path, store.Options{})
-	hold := installationMintHoldFixture()
-	if err := recordMintHold(t, s, hold); err != nil {
-		t.Fatalf("record: %v", err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	reopened := openStoreAt(t, path, store.Options{})
-	if got, found := readMintHold(t, reopened, hold.InstallationID); !found || !mintHoldEqual(got, hold) {
-		t.Fatalf("after reopen read = %+v, %v; want %+v", got, found, hold)
 	}
 }

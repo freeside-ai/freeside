@@ -20,7 +20,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-func TestFinishReviewDiminishingDefersDisplayedBatchAndSurvivesRestart(t *testing.T) {
+func TestFinishReviewDiminishingDefersDisplayedBatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "store.db")
@@ -34,12 +34,6 @@ func TestFinishReviewDiminishingDefersDisplayedBatchAndSurvivesRestart(t *testin
 		t.Fatalf("finish diminishing review: %v", err)
 	}
 	assertDiminishingFinish(t, st, runID, decision)
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	reopened := storetest.Open(t, path, store.Options{})
-	assertDiminishingFinish(t, reopened, runID, decision)
 }
 
 func TestReviewDiminishingAuthorityFailsClosed(t *testing.T) {

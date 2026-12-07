@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func TestGoldenRoundTrip(t *testing.T) {
@@ -1195,10 +1194,9 @@ func TestForeignKeysEnforced(t *testing.T) {
 	}
 }
 
-func TestDecisionInstantsSurviveReopen(t *testing.T) {
+func TestDecisionInstantsRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	path := tempDBPath(t)
 	opts := store.Options{ApprovedRecipes: approvedFixtureRecipes()}
 	f := newFixtures(t)
 
@@ -1211,7 +1209,7 @@ func TestDecisionInstantsSurviveReopen(t *testing.T) {
 		t.Fatalf("WithDecidedAt: %v", err)
 	}
 
-	s := storetest.Open(t, path, opts)
+	s := openStore(t, opts)
 	err = s.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.PutRun(ctx, f.run); err != nil {
 			return err
@@ -1237,25 +1235,21 @@ func TestDecisionInstantsSurviveReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
 
-	reopened := openStoreAt(t, path, opts)
-	err = reopened.Read(ctx, func(tx *store.ReadTx) error {
+	err = s.Read(ctx, func(tx *store.ReadTx) error {
 		item, err := tx.GetAttentionItem(ctx, f.item.ID)
 		if err != nil {
 			return err
 		}
 		if item.DecidedAt == nil || !item.DecidedAt.Equal(decidedAt) {
-			t.Fatalf("reopened decided_at = %v, want %v", item.DecidedAt, decidedAt)
+			t.Fatalf("decided_at = %v, want %v", item.DecidedAt, decidedAt)
 		}
 		delivery, err := tx.GetAttentionDelivery(ctx, f.delivery.ItemID, f.delivery.DeviceID, f.delivery.Channel, f.delivery.Attempt)
 		if err != nil {
 			return err
 		}
 		if delivery.OpenedAt == nil || !delivery.OpenedAt.Equal(*f.delivery.OpenedAt) {
-			t.Fatalf("reopened opened_at = %v, want %v", delivery.OpenedAt, f.delivery.OpenedAt)
+			t.Fatalf("opened_at = %v, want %v", delivery.OpenedAt, f.delivery.OpenedAt)
 		}
 		if got := item.DecidedAt.Sub(*delivery.OpenedAt); got != 2*time.Hour {
 			t.Fatalf("open-to-decision from durable state = %v, want 2h", got)

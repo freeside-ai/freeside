@@ -839,9 +839,9 @@ still right.
   checks its removals, `TestStoredCorpusResumes` applies it to databases
   earlier builds wrote, and every template store opens the schema it builds.
   Test the new table or column through the store's API on a template store
-  instead. `TestSettingsRevisionsMigrationCreatesTables`, with its
-  `rewindSettingsRevisions` helper, has the shape. Exception: a migration
-  that moves, rewrites, or drops rows, or rebuilds a table, gets a test (the
+  instead. A test that rewinds an add-only migration only to assert the new
+  table or column exists has that shape. Exception: a migration that moves,
+  rewrites, or drops rows, or rebuilds a table, gets a test (the
   data-rewrite rule below).
 - **A store test that migrates from empty.** Open a template store
   (Template store, above): `storetest.Open` outside `package store`,
