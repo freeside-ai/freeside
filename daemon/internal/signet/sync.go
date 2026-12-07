@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -76,6 +77,14 @@ type ImagePolicyAdoptionFacts struct {
 	RefusalRecordID     domain.Digest                   `json:"refusal_record_id"`
 	RecipeDigest        *domain.Digest                  `json:"recipe_digest"`
 	RegistryAuthorities []string                        `json:"registry_authorities"`
+	SwiftManifests      *SwiftManifestAdoptionFacts     `json:"swift_manifests"`
+}
+
+type SwiftManifestAdoptionFacts struct {
+	PackageDir            string   `json:"package_dir"`
+	ChangedManifests      []string `json:"changed_manifests"`
+	PackageSwiftSHA256    string   `json:"package_swift_sha256"`
+	PackageResolvedSHA256 string   `json:"package_resolved_sha256"`
 }
 
 type FollowUpFilingFacts struct {
@@ -646,6 +655,10 @@ func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) 
 				return err
 			}
 			out.ImagePolicyAdoption, err = imagePolicyAdoptionFacts(project, proposal, superseded, merge)
+			if err != nil {
+				return err
+			}
+			out.ImagePolicyAdoption.SwiftManifests, err = swiftManifestAdoptionFacts(ctx, tx, proposal.AdoptionProposal)
 			return err
 		case domain.EffectIssueComment:
 			project, err := tx.GetProject(ctx, item.ProjectID)
@@ -682,6 +695,40 @@ func imagePolicyAdoptionFacts(
 		facts.RecipeDigest = &digest
 	}
 	return facts, nil
+}
+
+func swiftManifestAdoptionFacts(
+	ctx context.Context, tx *store.ReadTx, params *domain.ImagePolicyAdoptionParameters,
+) (*SwiftManifestAdoptionFacts, error) {
+	adopted := params.SwiftManifests
+	if adopted == nil {
+		return nil, nil
+	}
+	refusal, err := tx.GetImageUpkeepRefusal(ctx, params.RefusalRecordID)
+	if err != nil {
+		return nil, err
+	}
+	image, err := tx.GetProjectImage(ctx, refusal.MeasuredFromImageID)
+	if err != nil {
+		return nil, err
+	}
+	measured := image.Environment
+	if measured == nil || measured.SwiftPackageDir != adopted.PackageDir {
+		return nil, ErrInvalidSyncSnapshot
+	}
+	changed := []string{}
+	for _, manifest := range []struct{ name, measured, adopted string }{
+		{"Package.swift", measured.PackageSwiftSHA256, adopted.PackageSwiftSHA256},
+		{"Package.resolved", measured.PackageResolvedSHA256, adopted.PackageResolvedSHA256},
+	} {
+		if manifest.measured != manifest.adopted {
+			changed = append(changed, path.Join(adopted.PackageDir, manifest.name))
+		}
+	}
+	return &SwiftManifestAdoptionFacts{
+		PackageDir: adopted.PackageDir, ChangedManifests: changed,
+		PackageSwiftSHA256: adopted.PackageSwiftSHA256, PackageResolvedSHA256: adopted.PackageResolvedSHA256,
+	}, nil
 }
 
 func sourceIssueClosureFacts(

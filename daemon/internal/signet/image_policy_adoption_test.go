@@ -3,6 +3,7 @@ package signet_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -35,6 +36,11 @@ type adoptionFixture struct {
 
 func newAdoptionFixture(t *testing.T) adoptionFixture {
 	t.Helper()
+	return newAdoptionFixtureFor(t, nil)
+}
+
+func newAdoptionFixtureFor(t *testing.T, swift *domain.SwiftManifestAdoption) adoptionFixture {
+	t.Helper()
 	base := newRunFixture(t)
 	ctx := context.Background()
 	now := *base.now
@@ -42,25 +48,43 @@ func newAdoptionFixture(t *testing.T) adoptionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
+	imageInput := domain.ProjectImageInput{
 		Repository: "owner/repo", RepositoryID: adoptionRepositoryID, CommitSHA: strings.Repeat("a", 40),
 		RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("c", 64)),
 		PreparationCommand: []string{"/prepare"},
 		BaseImageRef:       domain.ImageRef("ghcr.io/owner/base@sha256:" + strings.Repeat("1", 64)),
 		ImageRef:           domain.ImageRef("ghcr.io/owner/project@sha256:" + strings.Repeat("2", 64)),
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	refusal, err := domain.NewImageUpkeepRefusal(domain.ImageUpkeepRefusalInput{
+	refusalInput := domain.ImageUpkeepRefusalInput{
 		RepositoryID: adoptionRepositoryID, Repository: "owner/repo",
-		Harness: domain.HarnessClientClaudeCode, TipSHA: adoptionTip, MeasuredFromImageID: image.ID,
+		Harness: domain.HarnessClientClaudeCode, TipSHA: adoptionTip,
 		Class: domain.ImageUpkeepRefusalPolicy,
 		Findings: []domain.ImageUpkeepClauseFinding{
 			{Clause: domain.RebuildRefusalRecipeChanged, Detail: "the recipe changed"},
 		},
 		RecordedAt: now.Add(-time.Hour),
-	})
+	}
+	params := domain.ImagePolicyAdoptionParameters{
+		ProjectID: adoptionProject, RecipeDigest: new(adoptionRecipe), RegistryAuthorities: []string{},
+	}
+	if swift != nil {
+		imageInput.Environment = &domain.ProjectImageEnvironment{
+			Toolchain: domain.ProjectToolchainSwift, SwiftPackageDir: swift.PackageDir,
+			PackageSwiftSHA256: strings.Repeat("0", 64), PackageResolvedSHA256: swift.PackageResolvedSHA256,
+			PreparationDigest: domain.Digest("sha256:" + strings.Repeat("3", 64)),
+		}
+		refusalInput.Class = domain.ImageUpkeepRefusalSwiftPackageDelta
+		refusalInput.Findings = []domain.ImageUpkeepClauseFinding{
+			{Clause: domain.RebuildRefusalSwiftDependencyChanged, Detail: "the candidate changes app/Package.swift"},
+		}
+		params.RecipeDigest, params.SwiftManifests = nil, swift
+	}
+	image, err := domain.NewProjectImage(imageInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusalInput.MeasuredFromImageID = image.ID
+	refusal, err := domain.NewImageUpkeepRefusal(refusalInput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,10 +111,8 @@ func newAdoptionFixture(t *testing.T) adoptionFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	proposal, err := domain.NewImagePolicyAdoptionProposal(domain.ImagePolicyAdoptionParameters{
-		ProjectID: adoptionProject, RefusalRecordID: refusal.ID,
-		RecipeDigest: new(adoptionRecipe), RegistryAuthorities: []string{},
-	})
+	params.RefusalRecordID = refusal.ID
+	proposal, err := domain.NewImagePolicyAdoptionProposal(params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,6 +238,40 @@ func TestEffectProposalFactsServeTheAdoptionArm(t *testing.T) {
 	wantRepository.Repo = renamed.Repo
 	if facts.ImagePolicyAdoption == nil || facts.ImagePolicyAdoption.Repository != wantRepository {
 		t.Fatalf("adoption facts after a rename = %+v, want repository %+v", facts.ImagePolicyAdoption, wantRepository)
+	}
+}
+
+func TestEffectProposalFactsNameTheChangedSwiftManifests(t *testing.T) {
+	t.Parallel()
+	adopted := domain.SwiftManifestAdoption{
+		PackageDir: "app", PackageSwiftSHA256: strings.Repeat("4", 64), PackageResolvedSHA256: strings.Repeat("5", 64),
+	}
+	f := newAdoptionFixtureFor(t, &adopted)
+	facts, err := f.service.GetEffectProposalFacts(context.Background(), f.item.ID)
+	if err != nil {
+		t.Fatalf("GetEffectProposalFacts: %v", err)
+	}
+	want := signet.SwiftManifestAdoptionFacts{
+		PackageDir: "app", ChangedManifests: []string{"app/Package.swift"},
+		PackageSwiftSHA256: adopted.PackageSwiftSHA256, PackageResolvedSHA256: adopted.PackageResolvedSHA256,
+	}
+	adoption := facts.ImagePolicyAdoption
+	if adoption == nil || adoption.RecipeDigest != nil || adoption.SwiftManifests == nil ||
+		!reflect.DeepEqual(*adoption.SwiftManifests, want) {
+		t.Fatalf("adoption facts = %+v, want Swift manifests %+v", adoption, want)
+	}
+	if err := f.submit(domain.ActionApprove); err != nil {
+		t.Fatal(err)
+	}
+	var manifests []domain.SwiftManifestAdoption
+	if err := f.store.Read(context.Background(), func(tx *store.ReadTx) error {
+		manifests, err = tx.AdoptedSwiftManifests(context.Background(), adoptionRepositoryID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(manifests, []domain.SwiftManifestAdoption{adopted}) {
+		t.Fatalf("adopted Swift manifests = %+v, want %+v", manifests, adopted)
 	}
 }
 

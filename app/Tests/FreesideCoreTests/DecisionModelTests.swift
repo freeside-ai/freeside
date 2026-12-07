@@ -1675,6 +1675,7 @@ import Testing
             case .adoptsNothing:
                 mutated.image_policy_adoption?.value1.recipe_digest = nil
                 mutated.image_policy_adoption?.value1.registry_authorities = []
+                mutated.image_policy_adoption?.value1.swift_manifests = nil
             case .staleItemVersion:
                 mutated.item_version += 1
             case .wrongProposalDigest:
@@ -1702,25 +1703,24 @@ import Testing
         #expect(!model.actionsEnabled)
     }
 
-    @Test func imagePolicyAdoptionWithOnlyARecipeOrOnlyAHostValidates() async {
-        for onlyRecipe in [true, false] {
-            let server = Self.adoptionServer()
-            await server.setEffectProposalFactsTransform { facts in
-                var mutated = facts
-                if onlyRecipe {
-                    mutated.image_policy_adoption?.value1.registry_authorities = []
-                } else {
-                    mutated.image_policy_adoption?.value1.recipe_digest = nil
-                }
-                return mutated
-            }
-            let model = await adoptionModel(server: server)
+    enum AdoptionOnly: CaseIterable { case recipe, host, swiftManifests }
 
-            await model.validate()
-
-            #expect(model.effectProposalFacts?.effect_kind == .image_policy_adoption)
-            #expect(model.actionsEnabled)
+    @Test(arguments: AdoptionOnly.allCases)
+    func imagePolicyAdoptionWithOnlyOneAdditionValidates(only: AdoptionOnly) async {
+        let server = Self.adoptionServer()
+        await server.setEffectProposalFactsTransform { facts in
+            var mutated = facts
+            if only != .recipe { mutated.image_policy_adoption?.value1.recipe_digest = nil }
+            if only != .host { mutated.image_policy_adoption?.value1.registry_authorities = [] }
+            if only != .swiftManifests { mutated.image_policy_adoption?.value1.swift_manifests = nil }
+            return mutated
         }
+        let model = await adoptionModel(server: server)
+
+        await model.validate()
+
+        #expect(model.effectProposalFacts?.effect_kind == .image_policy_adoption)
+        #expect(model.actionsEnabled)
     }
 
     @Test func closureFactsCarryingAFilingArmAreDropped() async throws {

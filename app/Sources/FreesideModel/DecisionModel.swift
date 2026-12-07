@@ -467,7 +467,8 @@ public final class DecisionModel {
                 && facts.follow_up_filing == nil
                 && facts.issue_comment == nil
                 && facts.supersedes == nil
-                && (adoption.recipe_digest != nil || !adoption.registry_authorities.isEmpty)
+                && (adoption.recipe_digest != nil || !adoption.registry_authorities.isEmpty
+                    || adoption.swift_manifests != nil)
         case .issue_comment:
             guard let comment = facts.issue_comment?.value1 else { return false }
             return facts.source_issue_closure == nil

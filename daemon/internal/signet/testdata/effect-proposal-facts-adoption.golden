@@ -16,7 +16,15 @@
     "recipe_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "registry_authorities": [
       "registry.example.com"
-    ]
+    ],
+    "swift_manifests": {
+      "package_dir": "app",
+      "changed_manifests": [
+        "app/Package.swift"
+      ],
+      "package_swift_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "package_resolved_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
   },
   "issue_comment": null
 }
