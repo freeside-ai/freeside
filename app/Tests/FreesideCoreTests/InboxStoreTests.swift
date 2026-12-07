@@ -47,7 +47,7 @@ import Testing
 
     /// An epoch change drops the narrowing with the project filter: the
     /// counts it came from no longer hold.
-    @Test func discardingSnapshotsClearsBothListFilters() {
+    @Test func discardingSnapshotsClearsBothListFiltersSinceTheirCountsNoLongerHold() {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         store.applyListFilters(
             .init(projectID: "freeside", narrowing: .position(.stage("review")), keptTaskID: "task-review"))

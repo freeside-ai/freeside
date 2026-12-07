@@ -194,7 +194,7 @@ import Testing
 
     /// Clearing removes the file rather than writing an empty record, so a
     /// sent draft can't return at relaunch even when writes fail.
-    @Test func clearRemovesTheFileAndWarnsWhenItCant() throws {
+    @Test func clearRemovesTheFileSoASentDraftStaysGoneAndWarnsOnFailure() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let drafts = store()
         drafts.draft.source = "Sent"

@@ -77,7 +77,7 @@ import Testing
     /// The daemon holds a choice to the enrollment's discovered catalog, so
     /// an effort the offered enrollment's model doesn't list can't move the
     /// task.
-    @Test func anEffortTheCatalogDoesNotServeIsRefused() async throws {
+    @Test func anEffortTheEnrollmentCatalogDoesNotListIsRefused() async throws {
         let (server, taskID) = try parkedServer()
         let coordinator = await coordinator(server)
         let model = ParkedTaskMoveModel(coordinator: coordinator)

@@ -173,7 +173,7 @@ import Testing
 
     /// Stop Task… hands its confirmation to the page, which presents it
     /// outside the lazy stack that can drop the row the menu sits in.
-    @Test func taskActionsHandItsStopConfirmationToThePage() throws {
+    @Test func taskActionsHandItsStopConfirmationToThePageOutsideTheLazyStack() throws {
         let (coordinator, _) = try TaskStageFixtures.coordinator(TaskStageFixtures.page(.implementation))
         var held: TaskStopModel.Confirmation?
         let menu = TaskActionsMenu(

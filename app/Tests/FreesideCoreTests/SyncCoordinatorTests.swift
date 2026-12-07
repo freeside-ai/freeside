@@ -1119,7 +1119,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     /// restarted on another build, a change that moves neither the sync epoch
     /// nor the revision. A daemon that omits the list serves none of them,
     /// and a read that fails keeps the last answered set.
-    @Test func eachRoundReadsTheDaemonsFeatures() async {
+    @Test func eachRoundReadsFeaturesAndKeepsTheLastSetOnAFailedRead() async {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         #expect(coordinator.daemonFeatures.isEmpty)

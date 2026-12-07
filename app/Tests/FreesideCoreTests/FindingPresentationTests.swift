@@ -70,7 +70,7 @@ import Testing
 
     /// The underline belongs to the heading, so it draws no rule of its own.
     @Test(arguments: ["Heading\n---\n\nText.", "Two-line\nheading\n===", "Heading\n-"])
-    func setextHeadingIsABlockWithItsUnderline(message: String) {
+    func setextHeadingIsABlockWithItsUnderlineAndDrawsNoRuleOfItsOwn(message: String) {
         let finding = FindingPresentation(message: message)
         #expect(finding.title == nil)
         guard case .heading = finding.body.first else {

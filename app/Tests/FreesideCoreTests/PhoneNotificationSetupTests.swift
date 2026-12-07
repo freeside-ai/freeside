@@ -20,7 +20,7 @@ import Testing
         ("https://ntfy.example", false),
         ("http://127.0.0.1:8080", false),
     ])
-    func onlyNtfysOwnServerIsTheHostedOne(_ serverURL: String, _ hosted: Bool) throws {
+    func onlyNtfysOwnServerNeedsNoServerEnteredInTheSubscribeStep(_ serverURL: String, _ hosted: Bool) throws {
         let subscription = try #require(DeviceNtfySubscription(serverURL: serverURL, topic: Self.topic))
         #expect(subscription.usesHostedServer == hosted)
         // The subscribe step names the server only when the operator has to

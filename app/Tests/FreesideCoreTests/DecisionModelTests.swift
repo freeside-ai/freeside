@@ -2501,7 +2501,7 @@ import Testing
         #expect(model.actionsEnabled)
     }
 
-    @Test func lostResponseAfterANonTerminalCommitIsRecoveredByReplay() async throws {
+    @Test func lostNonTerminalCommitReplaysTheOriginalCommandVerbatim() async throws {
         // The daemon committed acknowledge but the response was lost. The
         // retry resends the original command verbatim so the recorded
         // result is replayed, never a re-prepared body under the reused

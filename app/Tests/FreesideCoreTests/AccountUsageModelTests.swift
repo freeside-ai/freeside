@@ -81,7 +81,7 @@ import Testing
 
     /// A refresh's readings may never come, so its receipt alone settles it,
     /// even when the follow-up sync fails.
-    @Test func aRefreshSettlesOnItsReceipt() async throws {
+    @Test func aRefreshSettlesOnItsReceiptEvenWhenSyncFails() async throws {
         let server = MockServer()
         let coordinator = await coordinator(server)
         let model = AccountUsageModel(coordinator: coordinator)

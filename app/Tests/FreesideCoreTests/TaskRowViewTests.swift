@@ -185,7 +185,7 @@ import Testing
     /// status only when it says more; an issue-backed row names its issue,
     /// a look-alike's context line ends with its short id, which the row
     /// speaks once, and an item row does none of these.
-    @Test @MainActor func finishedRowsDrawAndSpeakTheirOutcome() throws {
+    @Test @MainActor func finishedRowsSpeakOutcomeAndNameTheirIssueOrShortID() throws {
         let retries = TaskFixtures.issueRetries().map(\.task)
         let rows = retries.map {
             FinishedRowView(subject: .task($0, status: TaskDisplay.lifecycleLabel($0).text, showsIdentifier: true))
@@ -213,7 +213,7 @@ import Testing
     /// Acceptance (#1922): the marker is the creation time in the short
     /// time format, then the short task id; the year shows only when it
     /// isn't `now`'s.
-    @Test func theLookAlikeMarkerNamesTheCreationTimeThenTheShortID() throws {
+    @Test func lookAlikeMarkerIsTimeThenShortIDWithYearOnlyWhenNotNow() throws {
         var task = try #require(TaskFixtures.defaultTasks().first).task
         task.id = "task-01JC4XQ2ZB8M5N7P9R3T6V8W0Y"
         let gmt = try #require(TimeZone(identifier: "GMT"))

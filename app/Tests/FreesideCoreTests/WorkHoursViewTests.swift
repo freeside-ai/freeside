@@ -38,7 +38,7 @@ import Testing
 
     /// At 8 PM on Dec 31 in New York it is already Jan 1 in GMT; the
     /// year is the reader's, so a date that year names none.
-    @Test func theYearIsTheReaders() throws {
+    @Test func aDateInTheReadersOwnYearOmitsTheYear() throws {
         let newYork = try #require(TimeZone(identifier: "America/New_York"))
         let now = try #require(ISO8601DateFormatter().date(from: "2027-01-01T01:00:00Z"))
         let date = try #require(CalendarDate("2026-12-31"))

@@ -59,7 +59,7 @@ private struct NewerDaemonTransport: ClientTransport {
     /// arm that decodes. StaleTaskRejection's required fields are a subset of
     /// TaskLineChangeRejection's, so once both tolerate added fields only the
     /// arm order keeps a refused line change from reading as a stale Stop.
-    @Test func eachRejectionDecodesAsItsOwnArm() throws {
+    @Test func rejectionArmOrderKeepsLineChangeFromReadingAsStaleStop() throws {
         let task = try #require(TaskFixtures.defaultTasks().first)
         let lineChange = Components.Schemas.TaskLineChangeRejection(
             message: "an attempt of the role is running", reason: .role_running,

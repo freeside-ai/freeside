@@ -235,7 +235,7 @@ struct RealDaemonConvergenceTests {
 
     // MARK: - Cache semantics (tests 8 and 11)
 
-    @Test func epochChangeDiscardsTheCacheAndBootstraps() async throws {
+    @Test func epochChangeNotRevisionDiscardsCursorsAndBootstraps() async throws {
         // Test 8, client half: a restored daemon issues a new epoch and
         // the client discards cursors and cache and bootstraps fresh.
         // One deliberate difference from the mock test: the real
@@ -432,7 +432,7 @@ struct RealDaemonConvergenceTests {
         #expect(replacement == deviceA.store.snapshotsByID[itemID])
     }
 
-    @Test func discussConvergesTheConversationAcrossTwoDevices() async throws {
+    @Test func engineLessDiscussSyncsConversationToAwaitingAgent() async throws {
         // The harness has no engine, so this proves the signet transaction
         // and cross-device conversation sync through awaiting_agent. Agent
         // completion is covered by the stateful mock and production engine.
@@ -473,7 +473,7 @@ struct RealDaemonConvergenceTests {
         #expect(converged == model.conversation)
     }
 
-    @Test func requestChangesSupersedesAndEmptyInputSendsNothing() async throws {
+    @Test func engineLessRequestChangesSupersedesAndEmptyInputSendsNothing() async throws {
         // The engine-less harness proves the signet half: request_changes
         // concludes superseded with decided_at. It deliberately cannot
         // produce the next spec item; the production engine and mock cover it.

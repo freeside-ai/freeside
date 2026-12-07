@@ -1098,7 +1098,7 @@ import Testing
     /// button (#1107) made the block's own frame the wrong thing to measure:
     /// a long reason leaves the block's top on screen with the button below
     /// the fold, which has to count as not visible.
-    @Test func theRecommendedActionIsVisibleOnlyWhileItsButtonIsOnScreen() {
+    @Test func theRecommendedActionIsVisibleOnlyWhileItsButtonNotItsBlockIsOnScreen() {
         let viewport: CGFloat = 800
 
         // Fully on screen.
@@ -1453,7 +1453,7 @@ import Testing
 
     /// The item looks the same after every accepted press, so the receipt
     /// has to change for a second one to be told from the first.
-    @Test func recordOnlyReceiptCountsARepeat() {
+    @Test func recordOnlyReceiptCountsARepeatBecauseTheItemLooksTheSame() {
         let item = AttentionFixtures.fixture(type: .system_health).item
         let first = DecisionCardComposition.recordOnlyReceipt(
             action: .acknowledge, item: item, repeatCount: 1)
@@ -1503,7 +1503,7 @@ import Testing
 
     /// A closed item takes no command, so its card draws no group of
     /// disabled actions, whatever it once requested (#2097).
-    @Test func closedItemsDrawNoControlGroup() {
+    @Test func closedItemsDrawNoControlGroupSinceTheyTakeNoCommand() {
         for snapshot in AttentionFixtures.closedInbox() {
             #expect(!snapshot.item.requested_decision.isEmpty, "\(snapshot.item.id)")
             #expect(!DecisionDetailView.drawsControlGroup(snapshot.item), "\(snapshot.item.id)")

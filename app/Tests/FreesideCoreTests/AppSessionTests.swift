@@ -1057,7 +1057,7 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
 
     /// Each tier refuses a readiness file stamped for another environment
     /// and never falls through to its persisted URL or fixed port (#1504).
-    @Test func aRefusedReadinessFileStopsAtTheConnectScreenInEveryTier() throws {
+    @Test func aRefusedReadinessFileBeatsPersistedURLAndFixedPortInEveryTier() throws {
         for (environment, other) in [
             (FreesideEnvironment.prod, FreesideEnvironment.dev), (.dev, .prod), (.ephemeral, .dev),
         ] {

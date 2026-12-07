@@ -41,7 +41,7 @@ import Testing
 
     /// The card prints the instant in the view's zone, not the process's,
     /// so a screenshot pinned to UTC renders the same on every machine.
-    @Test func whenPrintsInTheGivenTimeZone() throws {
+    @Test func whenPrintsInTheViewsZoneSoScreenshotsMatchEverywhere() throws {
         let item = AttentionFixtures.decidedReviewDispute().item
         let concludedAt = try #require(item.conclusion?.value1.concluded_at)
         let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))

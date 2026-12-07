@@ -86,7 +86,7 @@ private struct RewrittenTranscriptTransport: ClientTransport {
     /// none past the end it has served, and the prompt. An offset that isn't
     /// a record boundary is the daemon's 400, which the reader answers by
     /// starting again from 0.
-    @Test func aRunningWriterReadsLive() async throws {
+    @Test func aRunningWriterReadsLiveAndRefusesABadOffset() async throws {
         let coordinator = coordinator()
         let runID = RunFixtures.activeRunID
         let invocationID = "inv-\(runID)-2"

@@ -353,7 +353,7 @@ struct UnattendedStoppedPresentationTests {
     }
 
     /// A read-only surface passes no handler, so no action is offered.
-    @Test func noHandlerOffersNoAction() throws {
+    @Test func aReadOnlySurfaceWithNoHandlerOffersNoAction() throws {
         let stop = Components.Schemas.UnattendedStop(
             kind: .operator_stop, item_id: nil, command_id: "cmd", since: Self.now)
         let presentation = try #require(make([stop]))

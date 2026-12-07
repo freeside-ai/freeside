@@ -168,7 +168,7 @@ import Testing
 
     /// A second link to the item already routed changes no route, so the
     /// count is what tells the root to open its card.
-    @Test func aSecondLinkToTheRoutedItemIsCounted() async throws {
+    @Test func aRepeatLinkToTheRoutedItemIsCountedSoTheRootOpensItsCard() async throws {
         let session = try session(server())
         let navigation = NavigationModel(launchInputs: .standard())
         let link = NotificationLink.attentionItem(itemID: Self.itemID, channel: "ntfy", attempt: 1)

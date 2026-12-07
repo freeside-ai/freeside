@@ -108,7 +108,7 @@ private struct HostListTransport: ClientTransport {
 
     /// A host write moves the revision, so the key surfaces load on changes
     /// and the rows are read again.
-    @Test func aHostChangeIsReadAgain() async {
+    @Test func aHostWriteMovesTheRevisionSoRowsAreReadAgain() async {
         let coordinator = await synced()
         let model = coordinator.executionHosts
         await model.loadIfStale()
@@ -198,7 +198,7 @@ private struct HostListTransport: ClientTransport {
     }
 
     /// An answer overtaken by a newer read never replaces it.
-    @Test func aLateAnswerIsDropped() async {
+    @Test func aLateAnswerOvertakenByANewerReadIsDropped() async {
         let coordinator = await synced()
         let model = coordinator.executionHosts
         await control.holdReads()

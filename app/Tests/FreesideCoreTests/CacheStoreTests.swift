@@ -67,7 +67,7 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         #expect(legacy.attentionItems[0].item.created_at == nil)
     }
 
-    @Test func anythingUnreadableLoadsAsAbsent() throws {
+    @Test func anUnreadableCacheLoadsAsAbsentNotAsAnError() throws {
         // The cache is disposable by design: corruption, a foreign
         // format, or a future incompatible version all mean "bootstrap",
         // never a decode error surfaced to the user.
@@ -1063,7 +1063,7 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         #expect(store.load() == state)
     }
 
-    @Test func aLedgerOnlyStateRoundTrips() throws {
+    @Test func aPostEpochDiscardStateKeepsItsLedgerForAVerbatimResend() throws {
         // The post-epoch-discard shape: cursors and rows are dead while
         // an unresolved command still needs its verbatim resend (#115).
         let (store, directory) = temporaryStore()
@@ -1385,7 +1385,7 @@ private func storedItem(_ credential: DeviceCredential) throws -> [String: Any] 
     // read must target only the file-based Keychain. A flag-less delete also
     // reaches the Data Protection Keychain, so the first load after pairing
     // deleted the credential it had just returned.
-    @Test func repeatedLoadsKeepTheAuthoritativeItem() throws {
+    @Test func theLegacyCleanupAfterALoadNeverDeletesTheReturnedCredential() throws {
         let fake = FakeKeychain()
         let value = try credential()
         fake.items[.dataProtection] = try storedItem(value)

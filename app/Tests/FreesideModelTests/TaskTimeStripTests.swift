@@ -207,7 +207,7 @@ import Testing
     /// invocation that started and ended in the same instant is served
     /// start then ending. Reversing the list would put the ending first and
     /// leave the start to run on to the next invocation.
-    @Test func equalInstantsKeepRecordOrder() {
+    @Test func equalInstantsKeepRecordOrderBecauseDaemonSortsNewestFirst() {
         let id = "a"
         let served = [
             Self.milestone(id, .terminal_recorded, 15, invocation: nil),
